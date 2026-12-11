@@ -1,3 +1,94 @@
-//! Built-in allocation-free DSP processors (T-10).
+//! Built-in allocation-free DSP processors (SPEC §4.3, task T-10).
 //!
-//! Stub created by T-01; implementation owned by a later task packet.
+//! Every built-in device implements [`rizz_core::processor::Processor`] and
+//! publishes a `&'static [ParamDesc]` with stable snake_case keys (§3.3):
+//!
+//! - [`GainPan`] (R-DSP-01): gain, constant-power pan or balance (R-ENG-03),
+//!   per-side phase invert, and mono sum.
+//! - [`Filter`] (R-DSP-02): RBJ-cookbook biquad in transposed direct form II,
+//!   with 7 modes and a 12 or 24 dB/oct slope. Parameters are interpolated
+//!   and coefficients are recomputed at most every 16 samples.
+//! - [`Compressor`] (R-DSP-03): feed-forward, stereo-linked, soft-knee
+//!   compressor with a gain-reduction meter slot.
+//!
+//! Supporting pieces:
+//!
+//! - [`Smoother`] and [`LogSmoother`] (R-DSP-05): per-sample linear ramps.
+//! - [`meter`] (R-DSP-06): peak, RMS (300 ms), and clip-latch helpers.
+//! - [`Bypass`] and [`BypassDelay`] (R-DSP-04): bypassing a device keeps its
+//!   reported latency.
+//!
+//! # Determinism (R-ENG-06)
+//!
+//! All processing is per sample. The internal state (smoother ramps, the
+//! 16-sample coefficient-update phase, envelopes) carries across `process`
+//! calls, so splitting a stream into blocks of any size gives bit-identical
+//! output, provided parameter targets change only at the same block
+//! boundaries.
+
+mod compressor;
+mod filter;
+mod gain_pan;
+mod latency;
+pub mod meter;
+mod smoother;
+mod util;
+
+pub use compressor::{Compressor, Detector, compressor_params, static_curve_gain_db};
+pub use filter::{BiquadCoeffs, Filter, FilterMode, FilterSettings, Slope, filter_params};
+pub use gain_pan::{GainPan, gain_pan_params, pan_gains};
+#[cfg(any(test, feature = "test-devices"))]
+pub use latency::LatencyTestDevice;
+pub use latency::{Bypass, BypassDelay};
+pub use smoother::{LogSmoother, Smoother};
+pub use util::{db_to_lin, lin_to_db};
+
+use rizz_core::BuiltinKind;
+use rizz_core::params::ParamDesc;
+use rizz_core::processor::Processor;
+
+/// The parameter table of a built-in device kind (§3.3).
+#[must_use]
+pub fn builtin_params(kind: BuiltinKind) -> &'static [ParamDesc] {
+    match kind {
+        BuiltinKind::GainPan => gain_pan_params(),
+        BuiltinKind::Filter => filter_params(),
+        BuiltinKind::Compressor => compressor_params(),
+    }
+}
+
+/// Creates a built-in device instance (non-RT; allocates). Call
+/// [`Processor::set_sample_rate`] before processing.
+#[must_use]
+pub fn create_builtin(kind: BuiltinKind) -> Box<dyn Processor> {
+    match kind {
+        BuiltinKind::GainPan => Box::new(GainPan::new()),
+        BuiltinKind::Filter => Box::new(Filter::new()),
+        BuiltinKind::Compressor => Box::new(Compressor::new()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_descriptor_tables_are_valid() {
+        for kind in [
+            BuiltinKind::GainPan,
+            BuiltinKind::Filter,
+            BuiltinKind::Compressor,
+        ] {
+            let descs = builtin_params(kind);
+            assert!(!descs.is_empty());
+            for d in descs {
+                assert_eq!(d.check(), Ok(()), "{kind:?} {}", d.key);
+            }
+            let mut keys: Vec<_> = descs.iter().map(|d| d.key).collect();
+            keys.sort_unstable();
+            keys.dedup();
+            assert_eq!(keys.len(), descs.len(), "duplicate keys in {kind:?}");
+            assert_eq!(create_builtin(kind).params(), descs);
+        }
+    }
+}
