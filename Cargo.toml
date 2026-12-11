@@ -54,10 +54,6 @@ cpal = "=0.18.2"
 # Real-time and concurrency
 rtrb = "=0.4.1"
 crossbeam-channel = "=0.5.17"
-# NOTE: assert_no_alloc is licensed BSD-1-Clause, which is not in the D-7
-# allowlist. It is pinned here for visibility only; adding it to any crate
-# requires an owner decision (see docs/environment.md, open findings).
-assert_no_alloc = "=1.1.2"
 
 # Media
 symphonia = "=0.6.1" # MPL-2.0, unmodified (D-6)

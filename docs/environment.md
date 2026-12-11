@@ -34,12 +34,10 @@ RTX 4070 Laptop GPU).
   satisfied D-10) is affected by RUSTSEC-2026-0649, RUSTSEC-2026-0650 and
   RUSTSEC-2026-0659 (all patched in 1.0.157), which makes
   `cargo deny check advisories` fail. Security fixes override the 7-day rule;
-  the integrator should confirm this exception.
-- **assert_no_alloc 1.1.2** is licensed BSD-1-Clause, which is not in the D-7
-  allowlist. It is listed in `[workspace.dependencies]` for visibility only
-  and is not used by any crate. Using it (R-RT-01 allocation guard) needs an
-  owner decision to add BSD-1-Clause to the allowlist, or an in-house
-  global-allocator guard instead.
+  Integrator decision (2026-12-11): exception confirmed (security fix).
+- **assert_no_alloc** is not used (BSD-1-Clause is outside D-7). Integrator
+  decision (2026-12-11): R-RT-01 uses an in-house counting global-allocator
+  guard in test binaries instead; it was removed from the workspace.
 - **wgpu** is pinned to 30.0.2 (not the newest 31.x) because egui-wgpu 0.38
   requires `wgpu ^30.0`.
 - `cargo deny` reports a `syn` duplicate (2.x via serde_derive, 3.x via
