@@ -1,0 +1,224 @@
+//! UI-side handle, retire queue and collector thread (SPEC §2.1, §3.5,
+//! R-RT-02).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use rizz_core::engine_api::{
+    EngineCommandSink, EngineStatus, MeterFrame, ScopeSample, SinkError, TransportCmd,
+};
+use rtrb::{Consumer, Producer, PushError};
+
+use crate::plan::RenderPlan;
+
+/// UI-side handle: implements [`EngineCommandSink`] with
+/// `type Plan = RenderPlan`, and exposes the status block, `MeterQueue` and
+/// `ScopeQueue` consumers. Use from one non-real-time thread.
+pub struct EngineHandle {
+    plans: Producer<Arc<RenderPlan>>,
+    cmds: Producer<TransportCmd>,
+    status: Arc<EngineStatus>,
+    meters: Consumer<MeterFrame>,
+    scope: Consumer<ScopeSample>,
+}
+
+impl std::fmt::Debug for EngineHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EngineHandle")
+            .field("status", &self.status.snapshot())
+            .finish_non_exhaustive()
+    }
+}
+
+impl EngineHandle {
+    pub(crate) fn new(
+        plans: Producer<Arc<RenderPlan>>,
+        cmds: Producer<TransportCmd>,
+        status: Arc<EngineStatus>,
+        meters: Consumer<MeterFrame>,
+        scope: Consumer<ScopeSample>,
+    ) -> Self {
+        Self {
+            plans,
+            cmds,
+            status,
+            meters,
+            scope,
+        }
+    }
+
+    /// Shared engine status (read every UI frame).
+    #[must_use]
+    pub fn status(&self) -> &Arc<EngineStatus> {
+        &self.status
+    }
+
+    /// Pops one meter frame (`MeterQueue`, R-DSP-06).
+    pub fn pop_meter(&mut self) -> Option<MeterFrame> {
+        self.meters.pop().ok()
+    }
+
+    /// Pops one mono master sample (`ScopeQueue`).
+    pub fn pop_scope(&mut self) -> Option<ScopeSample> {
+        self.scope.pop().ok()
+    }
+
+    /// Reads up to `buf.len()` scope samples; returns how many were read.
+    pub fn read_scope(&mut self, buf: &mut [ScopeSample]) -> usize {
+        let mut n = 0;
+        while n < buf.len() {
+            match self.scope.pop() {
+                Ok(s) => {
+                    buf[n] = s;
+                    n += 1;
+                }
+                Err(_) => break,
+            }
+        }
+        n
+    }
+}
+
+impl EngineCommandSink for EngineHandle {
+    type Plan = RenderPlan;
+
+    fn submit_plan(&mut self, plan: Arc<RenderPlan>) -> Result<(), SinkError> {
+        if self.plans.is_abandoned() {
+            return Err(SinkError::Disconnected);
+        }
+        match self.plans.push(plan) {
+            Ok(()) => Ok(()),
+            // The rejected plan is dropped here, on the caller's thread.
+            Err(PushError::Full(_)) => Err(SinkError::QueueFull),
+        }
+    }
+
+    fn transport(&mut self, cmd: TransportCmd) -> Result<(), SinkError> {
+        if self.cmds.is_abandoned() {
+            return Err(SinkError::Disconnected);
+        }
+        self.cmds.push(cmd).map_err(|_| SinkError::QueueFull)
+    }
+}
+
+/// Consumer end of the `RetireQueue` (R-RT-02). Plans popped here may be
+/// dropped (off the audio thread).
+pub struct RetireQueue {
+    rx: Consumer<Arc<RenderPlan>>,
+}
+
+impl std::fmt::Debug for RetireQueue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RetireQueue")
+            .field("len", &self.rx.slots())
+            .finish()
+    }
+}
+
+impl RetireQueue {
+    pub(crate) fn new(rx: Consumer<Arc<RenderPlan>>) -> Self {
+        Self { rx }
+    }
+
+    /// Pops the oldest retired plan.
+    pub fn pop(&mut self) -> Option<Arc<RenderPlan>> {
+        self.rx.pop().ok()
+    }
+
+    /// Number of plans waiting.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.rx.slots()
+    }
+
+    /// Whether no plans are waiting.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rx.is_empty()
+    }
+
+    /// Drops every waiting plan; returns how many.
+    pub fn drain(&mut self) -> usize {
+        let mut n = 0;
+        while let Some(p) = self.pop() {
+            drop(p);
+            n += 1;
+        }
+        n
+    }
+}
+
+/// The collector thread: drops retired plans off the audio thread
+/// (SPEC §2.1, R-RT-02).
+pub struct Collector {
+    stop: Arc<AtomicBool>,
+    collected: Arc<AtomicU64>,
+    thread: Option<JoinHandle<RetireQueue>>,
+}
+
+impl std::fmt::Debug for Collector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Collector")
+            .field("collected", &self.collected())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Collector {
+    /// Default polling interval.
+    pub const POLL: Duration = Duration::from_millis(5);
+
+    /// Spawns the collector thread.
+    ///
+    /// # Errors
+    /// If the OS cannot spawn a thread.
+    pub fn spawn(mut queue: RetireQueue) -> std::io::Result<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let collected = Arc::new(AtomicU64::new(0));
+        let (s, c) = (Arc::clone(&stop), Arc::clone(&collected));
+        let thread = std::thread::Builder::new()
+            .name("rizz-collector".into())
+            .spawn(move || {
+                loop {
+                    let n = queue.drain() as u64;
+                    c.fetch_add(n, Ordering::Relaxed);
+                    if s.load(Ordering::Acquire) {
+                        let n = queue.drain() as u64;
+                        c.fetch_add(n, Ordering::Relaxed);
+                        return queue;
+                    }
+                    std::thread::sleep(Self::POLL);
+                }
+            })?;
+        Ok(Self {
+            stop,
+            collected,
+            thread: Some(thread),
+        })
+    }
+
+    /// Plans dropped so far.
+    #[must_use]
+    pub fn collected(&self) -> u64 {
+        self.collected.load(Ordering::Relaxed)
+    }
+
+    /// Stops the thread after a final drain and returns the queue.
+    #[must_use]
+    pub fn stop(mut self) -> Option<RetireQueue> {
+        self.shutdown()
+    }
+
+    fn shutdown(&mut self) -> Option<RetireQueue> {
+        self.stop.store(true, Ordering::Release);
+        self.thread.take().and_then(|t| t.join().ok())
+    }
+}
+
+impl Drop for Collector {
+    fn drop(&mut self) {
+        let _ = self.shutdown();
+    }
+}

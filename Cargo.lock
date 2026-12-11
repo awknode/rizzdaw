@@ -129,6 +129,10 @@ version = "0.1.0"
 [[package]]
 name = "rizz-engine"
 version = "0.1.0"
+dependencies = [
+ "rizz-core",
+ "rtrb",
+]
 
 [[package]]
 name = "rizz-fixtures"
@@ -165,6 +169,12 @@ version = "0.1.0"
 [[package]]
 name = "rizzdaw-cli"
 version = "0.1.0"
+
+[[package]]
+name = "rtrb"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5974e397833d890f2f74963408e0d4a6cd8eda2f6a445ae06750291b5d7a997e"
 
 [[package]]
 name = "rustversion"

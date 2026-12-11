@@ -1,0 +1,354 @@
+//! Small real-time building blocks: smoothers, delay lines, pan law, meters.
+//!
+//! Everything here is allocation-free after construction (R-RT-01).
+
+use std::f64::consts::FRAC_PI_4;
+
+/// Linear ramp smoother (R-DSP-05). The ramp restarts whenever the target
+/// changes; the per-sample evolution does not depend on block boundaries
+/// (R-ENG-06).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LinearSmoother {
+    current: f32,
+    target: f32,
+    step: f32,
+    remaining: u32,
+    ramp_len: u32,
+}
+
+impl LinearSmoother {
+    /// A smoother resting at `value`, ramping over `ramp_len` samples.
+    pub(crate) fn new(value: f32, ramp_len: u32) -> Self {
+        Self {
+            current: value,
+            target: value,
+            step: 0.0,
+            remaining: 0,
+            ramp_len,
+        }
+    }
+
+    /// Ramp length in samples for `ms` at `sample_rate`.
+    pub(crate) fn ramp_samples(ms: f32, sample_rate: u32) -> u32 {
+        let n = (f64::from(ms) * 1e-3 * f64::from(sample_rate)).round();
+        if n.is_finite() && n > 0.0 {
+            n as u32
+        } else {
+            0
+        }
+    }
+
+    /// Sets a new target; restarts the ramp from the current value.
+    pub(crate) fn set_target(&mut self, target: f32) {
+        if target == self.target {
+            return;
+        }
+        self.target = target;
+        if self.ramp_len == 0 {
+            self.current = target;
+            self.remaining = 0;
+        } else {
+            self.remaining = self.ramp_len;
+            self.step = (target - self.current) / self.ramp_len as f32;
+        }
+    }
+
+    /// Whether a ramp is in progress.
+    pub(crate) fn is_ramping(&self) -> bool {
+        self.remaining > 0
+    }
+
+    /// Current value.
+    pub(crate) fn value(&self) -> f32 {
+        self.current
+    }
+
+    /// Advances one sample and returns the new value.
+    #[inline]
+    pub(crate) fn next_value(&mut self) -> f32 {
+        if self.remaining > 0 {
+            self.remaining -= 1;
+            if self.remaining == 0 {
+                self.current = self.target;
+            } else {
+                self.current += self.step;
+            }
+        }
+        self.current
+    }
+
+    /// Takes over the running state (value, target, ramp) of `other`,
+    /// keeping this smoother's ramp length.
+    pub(crate) fn continue_from(&mut self, other: &Self) {
+        let len = self.ramp_len;
+        *self = *other;
+        self.ramp_len = len;
+    }
+}
+
+/// Fixed delay of `len` samples (preallocated ring; `len == 0` is a no-op).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DelayLine {
+    buf: Box<[f32]>,
+    pos: usize,
+}
+
+impl DelayLine {
+    /// A delay line of `len` samples, filled with silence (non-RT).
+    pub(crate) fn new(len: usize) -> Self {
+        Self {
+            buf: vec![0.0; len].into_boxed_slice(),
+            pos: 0,
+        }
+    }
+
+    /// Delays `x` in place.
+    #[inline]
+    pub(crate) fn process(&mut self, x: &mut [f32]) {
+        let n = self.buf.len();
+        if n == 0 {
+            return;
+        }
+        for s in x {
+            let out = self.buf[self.pos];
+            self.buf[self.pos] = *s;
+            *s = out;
+            self.pos += 1;
+            if self.pos == n {
+                self.pos = 0;
+            }
+        }
+    }
+
+    /// Swaps contents with `other` if both have the same length (state
+    /// carry-over without allocation).
+    pub(crate) fn swap_if_same_len(&mut self, other: &mut Self) {
+        if self.buf.len() == other.buf.len() {
+            std::mem::swap(self, other);
+        }
+    }
+}
+
+/// Stereo delay line.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct StereoDelay {
+    pub(crate) l: DelayLine,
+    pub(crate) r: DelayLine,
+}
+
+impl StereoDelay {
+    pub(crate) fn new(len: usize) -> Self {
+        Self {
+            l: DelayLine::new(len),
+            r: DelayLine::new(len),
+        }
+    }
+    pub(crate) fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
+        self.l.process(l);
+        self.r.process(r);
+    }
+    pub(crate) fn swap_if_same_len(&mut self, other: &mut Self) {
+        self.l.swap_if_same_len(&mut other.l);
+        self.r.swap_if_same_len(&mut other.r);
+    }
+}
+
+/// Constant-power pan gains `(gL, gR)` for `p ∈ [-1, 1]` (R-ENG-03):
+/// `gL = cos((p+1)·π/4)`, `gR = sin((p+1)·π/4)`; centre gives 0.7071 each.
+#[must_use]
+pub fn pan_gains(p: f32) -> (f32, f32) {
+    let p = if p.is_finite() {
+        p.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let a = (f64::from(p) + 1.0) * FRAC_PI_4;
+    (a.cos() as f32, a.sin() as f32)
+}
+
+/// Per-target meter accumulator (R-DSP-06): sample peak since the last
+/// emitted frame and RMS over a sliding 300 ms window.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct MeterAcc {
+    sq_l: Box<[f32]>,
+    sq_r: Box<[f32]>,
+    pos: usize,
+    sum_l: f64,
+    sum_r: f64,
+    peak_l: f32,
+    peak_r: f32,
+    since_emit: u32,
+    interval: u32,
+}
+
+/// Result of one meter interval: `(peak_l, peak_r, rms_l, rms_r)`.
+pub(crate) type MeterReading = (f32, f32, f32, f32);
+
+impl MeterAcc {
+    /// RMS window 300 ms; emits every `sample_rate / 60` samples (≥ 30 Hz).
+    pub(crate) fn new(sample_rate: u32) -> Self {
+        let win = ((f64::from(sample_rate) * 0.3).round() as usize).max(1);
+        Self {
+            sq_l: vec![0.0; win].into_boxed_slice(),
+            sq_r: vec![0.0; win].into_boxed_slice(),
+            pos: 0,
+            sum_l: 0.0,
+            sum_r: 0.0,
+            peak_l: 0.0,
+            peak_r: 0.0,
+            since_emit: 0,
+            interval: sample_rate.div_ceil(60).max(1),
+        }
+    }
+
+    /// Feeds one stereo sample. Returns a reading when an interval completes.
+    #[inline]
+    pub(crate) fn push(&mut self, l: f32, r: f32) -> Option<MeterReading> {
+        self.peak_l = self.peak_l.max(l.abs());
+        self.peak_r = self.peak_r.max(r.abs());
+        let (ql, qr) = (l * l, r * r);
+        self.sum_l += f64::from(ql) - f64::from(self.sq_l[self.pos]);
+        self.sum_r += f64::from(qr) - f64::from(self.sq_r[self.pos]);
+        self.sq_l[self.pos] = ql;
+        self.sq_r[self.pos] = qr;
+        self.pos += 1;
+        if self.pos == self.sq_l.len() {
+            self.pos = 0;
+            // Re-sum once per window to cancel floating-point drift.
+            self.sum_l = self.sq_l.iter().map(|&v| f64::from(v)).sum();
+            self.sum_r = self.sq_r.iter().map(|&v| f64::from(v)).sum();
+        }
+        self.since_emit += 1;
+        if self.since_emit < self.interval {
+            return None;
+        }
+        self.since_emit = 0;
+        let n = self.sq_l.len() as f64;
+        let reading = (
+            self.peak_l,
+            self.peak_r,
+            (self.sum_l.max(0.0) / n).sqrt() as f32,
+            (self.sum_r.max(0.0) / n).sqrt() as f32,
+        );
+        self.peak_l = 0.0;
+        self.peak_r = 0.0;
+        Some(reading)
+    }
+
+    /// Swaps state with `other` if both use the same window (carry-over).
+    pub(crate) fn swap_if_compatible(&mut self, other: &mut Self) {
+        if self.sq_l.len() == other.sq_l.len() && self.interval == other.interval {
+            std::mem::swap(self, other);
+        }
+    }
+}
+
+/// Callback load statistics (R-RT-04): EMA with a 1 s time constant and the
+/// maximum over the last 2 s (9 buckets of 250 ms, so the window covers
+/// between 2.0 and 2.25 s).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LoadMeter {
+    avg: f64,
+    buckets: [f32; 9],
+    bucket: usize,
+    bucket_elapsed: f64,
+}
+
+impl LoadMeter {
+    const BUCKET_S: f64 = 0.25;
+
+    pub(crate) fn new() -> Self {
+        Self {
+            avg: 0.0,
+            buckets: [0.0; 9],
+            bucket: 0,
+            bucket_elapsed: 0.0,
+        }
+    }
+
+    /// Records one callback of `block_s` seconds of audio at `load_pct`.
+    /// Returns `(avg, max_recent)`.
+    pub(crate) fn record(&mut self, load_pct: f64, block_s: f64) -> (f32, f32) {
+        let alpha = 1.0 - (-block_s).exp();
+        self.avg += alpha * (load_pct - self.avg);
+        if self.bucket_elapsed >= Self::BUCKET_S {
+            self.bucket = (self.bucket + 1) % self.buckets.len();
+            self.buckets[self.bucket] = 0.0;
+            self.bucket_elapsed = 0.0;
+        }
+        let b = &mut self.buckets[self.bucket];
+        *b = b.max(load_pct as f32);
+        self.bucket_elapsed += block_s;
+        let max = self.buckets.iter().fold(0.0f32, |m, &v| m.max(v));
+        (self.avg as f32, max)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pan_law_examples() {
+        let (l, r) = pan_gains(0.0);
+        assert!((l - 0.7071).abs() < 1e-4 && (r - 0.7071).abs() < 1e-4);
+        let (l, r) = pan_gains(-1.0);
+        assert!((l - 1.0).abs() < 1e-6 && r.abs() < 1e-6);
+        let (l, r) = pan_gains(1.0);
+        assert!(l.abs() < 1e-6 && (r - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn smoother_ramps_linearly_and_lands() {
+        let mut s = LinearSmoother::new(0.0, 4);
+        s.set_target(1.0);
+        let v: Vec<f32> = (0..6).map(|_| s.next_value()).collect();
+        assert_eq!(v, vec![0.25, 0.5, 0.75, 1.0, 1.0, 1.0]);
+        assert!(!s.is_ramping());
+    }
+
+    #[test]
+    fn delay_line_delays() {
+        let mut d = DelayLine::new(3);
+        let mut x = [1.0, 2.0, 3.0, 4.0, 5.0];
+        d.process(&mut x);
+        assert_eq!(x, [0.0, 0.0, 0.0, 1.0, 2.0]);
+    }
+
+    /// R-DSP-06: a full-scale sine has an RMS of -3.01 dBFS.
+    #[test]
+    fn meter_rms_of_full_scale_sine() {
+        let sr = 48_000;
+        let mut m = MeterAcc::new(sr);
+        let mut last = None;
+        for n in 0..sr {
+            let ph = 2.0 * std::f64::consts::PI * 1000.0 * f64::from(n) / f64::from(sr);
+            let x = ph.sin() as f32;
+            if let Some(r) = m.push(x, x) {
+                last = Some(r);
+            }
+        }
+        let (pl, _, rl, rr) = last.unwrap();
+        let db = 20.0 * rl.log10();
+        assert!((db + 3.01).abs() < 0.01, "{db}");
+        assert!((rl - rr).abs() < 1e-7);
+        assert!((pl - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn meter_emits_at_least_30_hz() {
+        let mut m = MeterAcc::new(48_000);
+        let n = (0..48_000).filter(|_| m.push(0.1, 0.1).is_some()).count();
+        assert!(n >= 30, "{n}");
+    }
+
+    #[test]
+    fn load_meter_ema_and_window() {
+        let mut lm = LoadMeter::new();
+        let mut out = (0.0, 0.0);
+        for _ in 0..1000 {
+            out = lm.record(50.0, 0.01);
+        }
+        assert!((out.0 - 50.0).abs() < 0.01 && out.1 == 50.0);
+    }
+}
