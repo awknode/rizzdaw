@@ -235,3 +235,31 @@ pub fn decode_file_with_progress(
         warnings,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use symphonia::core::codecs::audio::well_known::{
+        CODEC_ID_FLAC, CODEC_ID_MP3, CODEC_ID_PCM_F32LE, CODEC_ID_PCM_F64LE, CODEC_ID_PCM_S16LE,
+        CODEC_ID_PCM_S24LE, CODEC_ID_PCM_S32LE, CODEC_ID_VORBIS,
+    };
+
+    /// MP3 and OGG Vorbis cannot be produced by test code (no encoder with an
+    /// allowed license), so at least verify the decoders are compiled in
+    /// (R-MEDIA-01 format list).
+    #[test]
+    fn required_decoders_are_registered() {
+        let codecs = symphonia::default::get_codecs();
+        for (name, id) in [
+            ("mp3", CODEC_ID_MP3),
+            ("vorbis", CODEC_ID_VORBIS),
+            ("flac", CODEC_ID_FLAC),
+            ("pcm s16", CODEC_ID_PCM_S16LE),
+            ("pcm s24", CODEC_ID_PCM_S24LE),
+            ("pcm s32", CODEC_ID_PCM_S32LE),
+            ("pcm f32", CODEC_ID_PCM_F32LE),
+            ("pcm f64", CODEC_ID_PCM_F64LE),
+        ] {
+            assert!(codecs.get_audio_decoder(id).is_some(), "{name} decoder missing");
+        }
+    }
+}
