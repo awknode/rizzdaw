@@ -75,9 +75,18 @@ fn build(variant: Variant) -> PathBuf {
     let dll = target_dir.join("debug").join(dylib_name());
     assert!(dll.exists(), "missing {}", dll.display());
 
-    let out_dir = target_dir
-        .join("clap")
-        .join(format!("pid-{}", std::process::id()));
+    // Best-effort cleanup of copies left by earlier test processes (a copy
+    // still loaded by a running process cannot be deleted and is skipped).
+    let clap_root = target_dir.join("clap");
+    let own = format!("pid-{}", std::process::id());
+    if let Ok(entries) = std::fs::read_dir(&clap_root) {
+        for e in entries.flatten() {
+            if e.file_name() != own.as_str() {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    let out_dir = clap_root.join(own);
     std::fs::create_dir_all(&out_dir).unwrap();
     let file = match variant {
         Variant::Normal => "rizz-test-plugin.clap",
