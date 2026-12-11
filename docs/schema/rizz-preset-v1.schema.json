@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizzdaw.invalid/schema/rizz-preset-v1.schema.json",
+  "title": "RizzDAW device preset (.rizzpreset), schema_version 1",
+  "description": "SPEC 5.3. Uncompressed UTF-8 JSON. Unknown properties are preserved on re-save. Owned by T-12 (crates/rizz-persist/src/preset.rs).",
+  "type": "object",
+  "required": ["rizz", "schema_version", "device_type", "name"],
+  "properties": {
+    "rizz": { "const": "preset" },
+    "schema_version": { "const": 1 },
+    "device_type": { "enum": ["builtin.gain_pan", "builtin.filter", "builtin.compressor", "clap"] },
+    "plugin_id": { "type": "string" },
+    "name": { "type": "string" },
+    "params": {
+      "type": "object",
+      "additionalProperties": { "oneOf": [ { "type": "number" }, { "type": "string" } ] }
+    },
+    "state_b64": { "type": "string" }
+  },
+  "if": { "properties": { "device_type": { "const": "clap" } } },
+  "then": { "required": ["plugin_id"] }
+}

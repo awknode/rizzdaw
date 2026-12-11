@@ -72,7 +72,7 @@
             "params": {
               "freq_hz": 1000.0,
               "mode": "band_pass",
-              "q": 0.7071
+              "q": 0.75
             },
             "type": "builtin.filter"
           },

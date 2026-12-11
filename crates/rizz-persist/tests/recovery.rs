@@ -5,9 +5,7 @@ mod common;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::{TempDir, TestCodec, dir_entries, sample_document};
-use rizz_persist::autosave::{
-    clear_recovery, list_autosaves, recovery_dir, scan_recovery_root,
-};
+use rizz_persist::autosave::{clear_recovery, list_autosaves, recovery_dir, scan_recovery_root};
 use rizz_persist::{
     AutosavePolicy, Extensions, SaveOptions, discover_recovery, open_project, save_atomic,
     write_autosave,
@@ -151,11 +149,15 @@ fn interrupted_autosave_is_ignored() {
     )
     .unwrap();
     std::fs::write(
-        recovery_dir(root.path(), pid).join("autosave-20261211T100200000Z.rizz.tmp-0123456789abcdef"),
+        recovery_dir(root.path(), pid)
+            .join("autosave-20261211T100200000Z.rizz.tmp-0123456789abcdef"),
         b"partial",
     )
     .unwrap();
     let c = discover_recovery(root.path(), pid, None).unwrap().unwrap();
     assert_eq!(c.autosave.path, good);
-    assert_eq!(*open_project(&c.autosave.path, &TestCodec).unwrap().document, doc);
+    assert_eq!(
+        *open_project(&c.autosave.path, &TestCodec).unwrap().document,
+        doc
+    );
 }

@@ -328,15 +328,19 @@ fn build(plan: &DocPlan) -> Document {
             })
             .collect();
         let (r, g, b) = t.color;
-        let track = Track::new(TrackId::from_u128(next()), t.name.clone(), Rgb::new(r, g, b))
-            .with_volume_db(db(t.volume))
-            .unwrap()
-            .with_pan(t.pan)
-            .unwrap()
-            .with_mute(t.mute)
-            .with_solo(t.solo)
-            .with_clips(clips)
-            .with_devices(build_devices(&t.devices));
+        let track = Track::new(
+            TrackId::from_u128(next()),
+            t.name.clone(),
+            Rgb::new(r, g, b),
+        )
+        .with_volume_db(db(t.volume))
+        .unwrap()
+        .with_pan(t.pan)
+        .unwrap()
+        .with_mute(t.mute)
+        .with_solo(t.solo)
+        .with_clips(clips)
+        .with_devices(build_devices(&t.devices));
         tracks.push(Arc::new(track));
     }
     doc.with_tracks(tracks).with_master(Arc::new(

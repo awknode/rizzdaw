@@ -121,7 +121,7 @@ pub fn sample_document() -> Document {
         ParamValues::new()
             .with("mode", 2.0)
             .with("freq_hz", 1000.0)
-            .with("q", 0.7071),
+            .with("q", 0.75),
     );
     let clap = DeviceSlot::new(
         DeviceId::from_u128(id(21)),
@@ -137,16 +137,24 @@ pub fn sample_document() -> Document {
         DeviceId::from_u128(id(23)),
         DeviceKind::Builtin(BuiltinKind::Compressor),
     )
-    .with_params(ParamValues::new().with("threshold_db", -18.0).with("ratio", 4.0));
+    .with_params(
+        ParamValues::new()
+            .with("threshold_db", -18.0)
+            .with("ratio", 4.0),
+    );
 
-    let drums = Track::new(TrackId::from_u128(id(30)), "Drums", Rgb::new(0xFF, 0x4D, 0x8D))
-        .with_volume_db(Db::new(-1.25).unwrap())
-        .unwrap()
-        .with_pan(-0.5)
-        .unwrap()
-        .with_solo(true)
-        .with_clips(vec![Arc::new(clip1)])
-        .with_devices(vec![Arc::new(filter), Arc::new(clap)]);
+    let drums = Track::new(
+        TrackId::from_u128(id(30)),
+        "Drums",
+        Rgb::new(0xFF, 0x4D, 0x8D),
+    )
+    .with_volume_db(Db::new(-1.25).unwrap())
+    .unwrap()
+    .with_pan(-0.5)
+    .unwrap()
+    .with_solo(true)
+    .with_clips(vec![Arc::new(clip1)])
+    .with_devices(vec![Arc::new(filter), Arc::new(clap)]);
     let pads = Track::new(TrackId::from_u128(id(31)), "Pads ✨", Rgb::new(0, 128, 255))
         .with_volume_db(Db::NEG_INF)
         .unwrap()

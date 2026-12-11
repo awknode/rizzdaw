@@ -96,7 +96,10 @@ fn cleanup_removes_stale_temps_only() {
     std::fs::write(dir.join("song.rizz.tmp-deadbeef"), b"x").unwrap();
     std::fs::write(dir.join("other.rizz.tmp-1"), b"x").unwrap();
     assert_eq!(cleanup_temp_files(&target).unwrap(), 1);
-    assert_eq!(dir_entries(dir.path()), vec!["other.rizz.tmp-1", "song.rizz"]);
+    assert_eq!(
+        dir_entries(dir.path()),
+        vec!["other.rizz.tmp-1", "song.rizz"]
+    );
 }
 
 #[cfg(feature = "fault-injection")]
@@ -161,8 +164,13 @@ mod faults {
         // Flip a byte inside the title string: still valid JSON, different value
         // or invalid UTF-8; either way verification must fail.
         let text = String::from_utf8(
-            rizz_persist::to_json_bytes(&sample_document(), &Extensions::default(), &TestCodec, true)
-                .unwrap(),
+            rizz_persist::to_json_bytes(
+                &sample_document(),
+                &Extensions::default(),
+                &TestCodec,
+                true,
+            )
+            .unwrap(),
         )
         .unwrap();
         let offset = text.find("My Song").unwrap();

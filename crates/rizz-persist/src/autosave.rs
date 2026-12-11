@@ -225,10 +225,7 @@ pub fn write_autosave(
         cleanup_error: None,
     })?;
     let path = dir.join(autosave_file_name(now));
-    let opts = SaveOptions {
-        format: Some(FileFormat::Rizz),
-        ..SaveOptions::default()
-    };
+    let opts = SaveOptions::with_format(FileFormat::Rizz);
     save_atomic(&path, doc, ext, codec, &opts)?;
     let _ = prune_autosaves(root, doc.meta().id, policy.retention());
     Ok(path)
@@ -296,7 +293,7 @@ pub fn scan_recovery_root(root: &Path) -> std::io::Result<Vec<RecoveryCandidate>
             });
         }
     }
-    out.sort_by(|a, b| b.autosave.saved_at.cmp(&a.autosave.saved_at));
+    out.sort_by_key(|c| std::cmp::Reverse(c.autosave.saved_at));
     Ok(out)
 }
 

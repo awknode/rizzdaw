@@ -72,7 +72,11 @@ fn collect_and_save_copies_and_rewrites() {
     let m2 = media(common::id(2), &a.join("snare.wav"), b"snare-A");
     let m3 = media(common::id(3), &b.join("snare.wav"), b"snare-B");
     // Same content as m2 under the same name → reuses the copy.
-    let m4 = media(common::id(4), &src.join("sub").join("snare.wav"), b"snare-A");
+    let m4 = media(
+        common::id(4),
+        &src.join("sub").join("snare.wav"),
+        b"snare-A",
+    );
     let doc = doc_with_media(vec![m1, m2, m3, m4]);
 
     let project_file = proj.join("My Song.rizz");
@@ -205,7 +209,10 @@ fn collect_reports_hash_mismatch() {
         &SaveOptions::default(),
     )
     .unwrap();
-    assert_eq!(report.hash_mismatches, vec![MediaId::from_u128(common::id(1))]);
+    assert_eq!(
+        report.hash_mismatches,
+        vec![MediaId::from_u128(common::id(1))]
+    );
 }
 
 /// R-MEDIA-02 persistence part: move a file, reload, locate it (hash check).
@@ -216,14 +223,24 @@ fn relocate_missing_media() {
     let doc = doc_with_media(vec![media(common::id(1), &src.join("a.wav"), b"abc")]);
     let pf = proj.join("R.rizz");
     let doc = with_relative_paths(&doc, &pf);
-    save_atomic(&pf, &doc, &Extensions::default(), &NoCodec, &SaveOptions::default()).unwrap();
+    save_atomic(
+        &pf,
+        &doc,
+        &Extensions::default(),
+        &NoCodec,
+        &SaveOptions::default(),
+    )
+    .unwrap();
 
     let new_place = src.join("moved.wav");
     std::fs::rename(src.join("a.wav"), &new_place).unwrap();
     let loaded = open_project(&pf, &NoCodec).unwrap();
     let m = loaded.document.media().values().next().unwrap().clone();
     assert_eq!(resolve_media(&m, Some(&pf)), MediaLocation::Missing);
-    assert_eq!(check_relocated(&m, &new_place).unwrap(), RelocateCheck::Match);
+    assert_eq!(
+        check_relocated(&m, &new_place).unwrap(),
+        RelocateCheck::Match
+    );
     std::fs::write(src.join("other.wav"), b"zzz").unwrap();
     assert!(matches!(
         check_relocated(&m, &src.join("other.wav")).unwrap(),
@@ -232,7 +249,10 @@ fn relocate_missing_media() {
     let fixed = relocate_media(&loaded.document, m.id(), &new_place, Some(&pf));
     let fm = fixed.media().values().next().unwrap();
     assert_eq!(fm.path_absolute(), new_place.to_string_lossy());
-    assert!(matches!(resolve_media(fm, Some(&pf)), MediaLocation::Relative(_)));
+    assert!(matches!(
+        resolve_media(fm, Some(&pf)),
+        MediaLocation::Relative(_)
+    ));
 }
 
 // ---------------------------------------------------------------------------
@@ -315,7 +335,10 @@ fn clap_preset_round_trip() {
         },
     );
     let applied = back.apply_to(&other_instance).unwrap();
-    let DeviceKind::Clap { instance, state, .. } = applied.kind() else {
+    let DeviceKind::Clap {
+        instance, state, ..
+    } = applied.kind()
+    else {
         panic!()
     };
     assert_eq!(*instance, PluginInstanceId::from_u128(6));

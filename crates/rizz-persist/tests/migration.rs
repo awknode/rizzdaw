@@ -12,7 +12,9 @@ use std::path::PathBuf;
 use common::{TestCodec, sample_document};
 use rizz_core::{BuiltinKind, DeviceKind, FadeShape};
 use rizz_persist::migrate::{STEPS, v0_to_v1};
-use rizz_persist::{Extensions, NoCodec, decode_json, decode_rizz, encode_rizz, migrate, to_json_bytes};
+use rizz_persist::{
+    Extensions, NoCodec, decode_json, decode_rizz, encode_rizz, migrate, to_json_bytes,
+};
 use serde_json::{Value, json};
 
 fn fixtures_dir() -> PathBuf {
@@ -35,7 +37,10 @@ fn json_fixture(name: &str, value: &Value) {
         std::fs::write(&path, text).unwrap();
     }
     let on_disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(&on_disk, value, "fixture {name} is stale; set RIZZ_REGEN_FIXTURES=1");
+    assert_eq!(
+        &on_disk, value,
+        "fixture {name} is stale; set RIZZ_REGEN_FIXTURES=1"
+    );
 }
 
 const H1: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
@@ -217,17 +222,19 @@ fn v0_file_opens_as_document() {
     assert_eq!((clip.fade_in().get(), clip.fade_out().get()), (480, 960));
     assert_eq!(clip.fade_shape(), FadeShape::Linear);
     assert_eq!(clip.source_offset().get(), 100);
-    assert_eq!(beat.devices()[0].kind(), &DeviceKind::Builtin(BuiltinKind::Filter));
+    assert_eq!(
+        beat.devices()[0].kind(),
+        &DeviceKind::Builtin(BuiltinKind::Filter)
+    );
     assert_eq!(beat.devices()[0].params().get("mode"), Some(1.0));
     assert!(!beat.devices()[1].enabled());
     assert_eq!(doc.tracks()[1].volume_db().get(), f32::NEG_INFINITY);
     assert_eq!(doc.master().volume_db().get(), 1.5);
 
     // Saving a migrated file writes schema v1 with the codec's tokens.
-    let out: Value = serde_json::from_slice(
-        &to_json_bytes(doc, &loaded.extensions, &TestCodec, false).unwrap(),
-    )
-    .unwrap();
+    let out: Value =
+        serde_json::from_slice(&to_json_bytes(doc, &loaded.extensions, &TestCodec, false).unwrap())
+            .unwrap();
     assert_eq!(out["schema_version"], 1);
     assert_eq!(
         out["project"]["tracks"][0]["devices"][0]["params"]["mode"],
@@ -243,7 +250,10 @@ fn bad_v0_is_a_migration_error() {
     let mut v = v0_input();
     v["song"]["lanes"][0]["fx"][0]["kind"] = json!("reverb");
     let err = decode_json(&serde_json::to_vec(&v).unwrap(), &NoCodec).unwrap_err();
-    assert!(matches!(err, rizz_persist::PersistError::Migration(_)), "{err:?}");
+    assert!(
+        matches!(err, rizz_persist::PersistError::Migration(_)),
+        "{err:?}"
+    );
 }
 
 /// The current-format sample project, as `.rizz.json` and `.rizz`, kept as
@@ -261,8 +271,11 @@ fn sample_v1_fixture() {
 
     let rizz_path = fixtures_dir().join("sample-v1.rizz");
     if std::env::var_os("RIZZ_REGEN_FIXTURES").is_some() || !rizz_path.exists() {
-        std::fs::write(&rizz_path, encode_rizz(&doc, &Extensions::default(), &TestCodec).unwrap())
-            .unwrap();
+        std::fs::write(
+            &rizz_path,
+            encode_rizz(&doc, &Extensions::default(), &TestCodec).unwrap(),
+        )
+        .unwrap();
     }
     let loaded = decode_rizz(&std::fs::read(&rizz_path).unwrap(), &TestCodec).unwrap();
     assert_eq!(*loaded.document, doc);

@@ -148,6 +148,18 @@ pub struct SaveOptions {
     pub fault: Option<Fault>,
 }
 
+impl SaveOptions {
+    /// Options with an explicit format and no test hooks.
+    #[must_use]
+    pub fn with_format(format: FileFormat) -> Self {
+        Self {
+            format: Some(format),
+            #[cfg(feature = "fault-injection")]
+            fault: None,
+        }
+    }
+}
+
 /// A completed save.
 #[derive(Debug, Clone)]
 pub struct SaveOutcome {

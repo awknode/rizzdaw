@@ -13,7 +13,13 @@ use serde_json::{Value, json};
 
 fn sample_json() -> Value {
     serde_json::from_slice(
-        &to_json_bytes(&sample_document(), &Extensions::default(), &TestCodec, false).unwrap(),
+        &to_json_bytes(
+            &sample_document(),
+            &Extensions::default(),
+            &TestCodec,
+            false,
+        )
+        .unwrap(),
     )
     .unwrap()
 }
@@ -76,7 +82,14 @@ fn json_field_names_match_spec() {
     assert_eq!(m["rel_path"], "kick.wav");
     assert_eq!(m["abs_path"], "C:\\audio\\kick.wav");
     assert_eq!(m["blake3"].as_str().unwrap().len(), 64);
-    assert_eq!((m["channels"].clone(), m["rate"].clone(), m["frames"].clone()), (json!(2), json!(48000), json!(96000)));
+    assert_eq!(
+        (
+            m["channels"].clone(),
+            m["rate"].clone(),
+            m["frames"].clone()
+        ),
+        (json!(2), json!(48000), json!(96000))
+    );
     assert!(p["media"][1].get("rel_path").is_none());
     let t = &p["tracks"][0];
     assert_eq!(t["name"], "Drums");
@@ -84,7 +97,10 @@ fn json_field_names_match_spec() {
     assert_eq!(t["kind"], "audio");
     assert_eq!(t["volume_db"], -1.25);
     assert_eq!(t["pan"], -0.5);
-    assert_eq!((t["mute"].clone(), t["solo"].clone()), (json!(false), json!(true)));
+    assert_eq!(
+        (t["mute"].clone(), t["solo"].clone()),
+        (json!(false), json!(true))
+    );
     let c = &t["clips"][0];
     assert_eq!(c["media"], m["id"]);
     assert_eq!(c["start_ticks"], 0);
@@ -106,7 +122,7 @@ fn json_field_names_match_spec() {
     // Enumerated param written as its token via the codec (decision T-12/3).
     assert_eq!(f["params"]["mode"], "band_pass");
     assert_eq!(f["params"]["freq_hz"], 1000.0);
-    assert_eq!(f["params"]["q"], 0.7071);
+    assert_eq!(f["params"]["q"], 0.75);
     let clap = &t["devices"][1];
     assert_eq!(clap["type"], "clap");
     assert_eq!(clap["enabled"], false);
@@ -124,13 +140,17 @@ fn json_field_names_match_spec() {
 fn enum_params_without_codec_are_numbers() {
     let bytes = to_json_bytes(&sample_document(), &Extensions::default(), &NoCodec, false).unwrap();
     let v: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(v["project"]["tracks"][0]["devices"][0]["params"]["mode"], 2.0);
+    assert_eq!(
+        v["project"]["tracks"][0]["devices"][0]["params"]["mode"],
+        2.0
+    );
     let loaded = decode_json(&bytes, &NoCodec).unwrap();
     assert_eq!(*loaded.document, sample_document());
 }
 
 /// The §5.2 example (placeholders replaced by concrete values).
 #[test]
+#[allow(clippy::approx_constant)] // 0.7071 is the literal from the spec example
 fn spec_example_loads() {
     let text = r##"{
       "rizz": "project", "schema_version": 1, "app_version": "0.1.0",
@@ -187,10 +207,12 @@ fn spec_example_loads() {
         DeviceKind::Builtin(_) => panic!("expected clap"),
     }
     // The example omits `instance`; a fresh one is assigned with a warning.
-    assert!(loaded
-        .warnings
-        .iter()
-        .any(|w| matches!(w, LoadWarning::MissingPluginInstance { .. })));
+    assert!(
+        loaded
+            .warnings
+            .iter()
+            .any(|w| matches!(w, LoadWarning::MissingPluginInstance { .. }))
+    );
 }
 
 /// R-PLUG-04: the state blob survives load → re-save → load untouched, even
@@ -217,7 +239,10 @@ fn damaged_files_rejected_with_specific_error() {
         mutate(&mut b);
         let e = decode_rizz(&b, &TestCodec).unwrap_err();
         assert!(expected(&e), "unexpected error {e:?}");
-        assert!(e.to_string().starts_with("Invalid or damaged project"), "{e}");
+        assert!(
+            e.to_string().starts_with("Invalid or damaged project"),
+            "{e}"
+        );
     };
     check(&|b| b[3] = b'!', &|e| {
         *e == PersistError::Container(ContainerError::BadMagic)
@@ -226,7 +251,10 @@ fn damaged_files_rejected_with_specific_error() {
         *e == PersistError::Container(ContainerError::HashMismatch)
     });
     check(&|b| b[49] ^= 1, &|e| {
-        matches!(e, PersistError::Container(ContainerError::LengthMismatch { .. }))
+        matches!(
+            e,
+            PersistError::Container(ContainerError::LengthMismatch { .. })
+        )
     });
     check(&|b| b[8] = 9, &|e| {
         *e == PersistError::Container(ContainerError::UnsupportedVersion(9))
@@ -250,9 +278,15 @@ fn damaged_files_rejected_with_specific_error() {
 #[test]
 fn valid_container_with_bad_json_is_rejected() {
     let c = container::encode(b"{not json").unwrap();
-    assert!(matches!(decode_rizz(&c, &NoCodec), Err(PersistError::Json(_))));
+    assert!(matches!(
+        decode_rizz(&c, &NoCodec),
+        Err(PersistError::Json(_))
+    ));
     let c = container::encode(br#"{"rizz":"preset","schema_version":1}"#).unwrap();
-    assert_eq!(decode_rizz(&c, &NoCodec).unwrap_err(), PersistError::NotAProject);
+    assert_eq!(
+        decode_rizz(&c, &NoCodec).unwrap_err(),
+        PersistError::NotAProject
+    );
     let c = container::encode(br#"{"rizz":"project"}"#).unwrap();
     assert_eq!(
         decode_rizz(&c, &NoCodec).unwrap_err(),
@@ -284,10 +318,7 @@ fn invariant_violations_are_refused() {
         Err(PersistError::Invalid(_))
     ));
     // Unknown enum strings / types.
-    for (path, val) in [
-        ("fade_shape", json!("cubic")),
-        ("length_ticks", json!(0)),
-    ] {
+    for (path, val) in [("fade_shape", json!("cubic")), ("length_ticks", json!(0))] {
         let mut v = sample_json();
         v["project"]["tracks"][0]["clips"][0][path] = val;
         assert!(decode_json(&serde_json::to_vec(&v).unwrap(), &TestCodec).is_err());
@@ -354,9 +385,10 @@ fn unknown_fields_of_deleted_entities_are_dropped() {
     let doc = (*loaded.document)
         .clone()
         .with_tracks(vec![loaded.document.tracks()[0].clone()]);
-    let out: Value =
-        serde_json::from_slice(&to_json_bytes(&doc, &loaded.extensions, &TestCodec, false).unwrap())
-            .unwrap();
+    let out: Value = serde_json::from_slice(
+        &to_json_bytes(&doc, &loaded.extensions, &TestCodec, false).unwrap(),
+    )
+    .unwrap();
     assert_eq!(out["project"]["tracks"].as_array().unwrap().len(), 1);
     assert!(out["project"]["tracks"][0].get("future_track").is_none());
 }
@@ -416,7 +448,12 @@ fn non_finite_params() {
     // 1e39 overflows f32 to +inf.
     v["project"]["tracks"][0]["devices"][0]["params"]["freq_hz"] = json!(1e39);
     let loaded = decode_json(&serde_json::to_vec(&v).unwrap(), &TestCodec).unwrap();
-    assert_eq!(loaded.document.tracks()[0].devices()[0].params().get("freq_hz"), None);
+    assert_eq!(
+        loaded.document.tracks()[0].devices()[0]
+            .params()
+            .get("freq_hz"),
+        None
+    );
     assert!(loaded.warnings.contains(&LoadWarning::NonFiniteParam {
         device: "5a5a0000-0000-4000-8000-000000000014".into(),
         key: "freq_hz".into()
@@ -426,7 +463,9 @@ fn non_finite_params() {
     let bad_dev = (*doc.tracks()[0].devices()[0])
         .clone()
         .with_params(rizz_core::ParamValues::new().with("q", f32::NAN));
-    let bad_track = (*doc.tracks()[0]).clone().with_devices(vec![bad_dev.into()]);
+    let bad_track = (*doc.tracks()[0])
+        .clone()
+        .with_devices(vec![bad_dev.into()]);
     let bad = doc.with_tracks(vec![bad_track.into()]);
     assert!(matches!(
         encode_rizz(&bad, &Extensions::default(), &TestCodec),
