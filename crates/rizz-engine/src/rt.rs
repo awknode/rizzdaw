@@ -110,9 +110,7 @@ impl DelayLine {
             return;
         }
         for s in x {
-            let out = self.buf[self.pos];
-            self.buf[self.pos] = *s;
-            *s = out;
+            std::mem::swap(&mut self.buf[self.pos], s);
             self.pos += 1;
             if self.pos == n {
                 self.pos = 0;
@@ -291,7 +289,9 @@ mod tests {
     #[test]
     fn pan_law_examples() {
         let (l, r) = pan_gains(0.0);
-        assert!((l - 0.7071).abs() < 1e-4 && (r - 0.7071).abs() < 1e-4);
+        // Spec value 0.7071 (= 1/sqrt 2 within 1e-4).
+        let c = std::f32::consts::FRAC_1_SQRT_2;
+        assert!((l - c).abs() < 1e-4 && (r - c).abs() < 1e-4);
         let (l, r) = pan_gains(-1.0);
         assert!((l - 1.0).abs() < 1e-6 && r.abs() < 1e-6);
         let (l, r) = pan_gains(1.0);

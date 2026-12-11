@@ -42,7 +42,7 @@ impl OfflineRenderer {
         if block == 0 {
             return Err(EngineError::InvalidConfig);
         }
-        let parts = Engine::new(plan.config())?;
+        let parts = Engine::create(plan.config())?;
         let (mut engine, mut handle) = (parts.engine, parts.handle);
         handle
             .submit_plan(plan)

@@ -752,10 +752,10 @@ impl Compiler<'_> {
                 },
             ));
         }
-        device_index.sort_by(|a, b| a.0.cmp(&b.0));
+        device_index.sort_by_key(|a| a.0);
         let mut track_index: Vec<(TrackId, usize)> =
             tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
-        track_index.sort_by(|a, b| a.0.cmp(&b.0));
+        track_index.sort_by_key(|a| a.0);
 
         let mut nodes: Vec<PlanNode> = tracks
             .iter()

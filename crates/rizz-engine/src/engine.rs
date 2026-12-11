@@ -207,7 +207,7 @@ impl Transport {
 
 /// The audio-thread side of the engine.
 ///
-/// Create with [`Engine::new`]; move into the audio callback (or a
+/// Create with [`Engine::create`]; move into the audio callback (or a
 /// [`crate::NullAudioIo`] / [`crate::OfflineRenderer`]) and call
 /// [`Engine::process_block`] once per callback.
 pub struct Engine {
@@ -245,7 +245,7 @@ impl Engine {
     ///
     /// # Errors
     /// [`EngineError::InvalidConfig`].
-    pub fn new(cfg: EngineConfig) -> Result<EngineParts, EngineError> {
+    pub fn create(cfg: EngineConfig) -> Result<EngineParts, EngineError> {
         Self::with_clock(cfg, Box::new(MonotonicClock::new()))
     }
 
