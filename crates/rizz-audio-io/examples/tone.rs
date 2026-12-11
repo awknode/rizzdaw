@@ -93,7 +93,9 @@ fn main() {
         Err(e) => println!("open failed: {e} (state: {:?})", io.state()),
     }
     if let IoState::Running { device_name, .. } = io.state() {
-        println!("playing 1 kHz at {LEVEL_DBFS} dBFS (amplitude {amp:.4}) on {device_name:?} for 3 s");
+        println!(
+            "playing 1 kHz at {LEVEL_DBFS} dBFS (amplitude {amp:.4}) on {device_name:?} for 3 s"
+        );
     }
 
     let start_frames = frames.load(Ordering::Relaxed);
