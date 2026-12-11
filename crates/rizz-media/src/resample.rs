@@ -3,7 +3,7 @@
 
 use rubato::audioadapter_buffers::direct::SequentialSliceOfVecs;
 use rubato::{
-    Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType,
+    Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters, SincInterpolationType,
     WindowFunction,
 };
 
@@ -12,28 +12,47 @@ use crate::error::MediaError;
 
 /// Input chunk size fed to the resampler.
 const CHUNK: usize = 1024;
+/// Sinc filter length (a multiple of 8, so rubato uses it unchanged).
+const SINC_LEN: usize = 256;
 
 /// Sinc filter settings: 256 taps, Blackman-Harris² window, automatic cutoff,
 /// 256× oversampled table with cubic interpolation ("high quality").
 fn sinc_params() -> SincInterpolationParameters {
-    SincInterpolationParameters::new(256, WindowFunction::BlackmanHarris2)
+    SincInterpolationParameters::new(SINC_LEN, WindowFunction::BlackmanHarris2)
         .oversampling_factor(256)
         .interpolation(SincInterpolationType::Cubic)
 }
 
 /// Resamples planar channels from `from_rate` to `to_rate`.
 ///
-/// The output length is `ceil(frames * to_rate / from_rate)` and the
-/// resampler's group delay is compensated, so output sample `n` lines up with
-/// input time `n / to_rate`. Equal rates return a copy.
+/// See [`resample_planar_with_progress`].
 ///
 /// # Errors
-/// [`MediaError::Resample`] if a rate is zero, channels differ in length, or
-/// rubato reports an error.
+/// See [`resample_planar_with_progress`].
 pub fn resample_planar(
     channels: &[Vec<f32>],
     from_rate: u32,
     to_rate: u32,
+) -> Result<Vec<Vec<f32>>, MediaError> {
+    resample_planar_with_progress(channels, from_rate, to_rate, &mut |_| true)
+}
+
+/// Resamples planar channels from `from_rate` to `to_rate`, reporting
+/// progress in `0..=1`; returning `false` from `progress` cancels.
+///
+/// The output length is exactly `ceil(frames * to_rate / from_rate)`. The
+/// filter's group delay is removed (rounded to the nearest output sample), so
+/// output sample `n` lines up with input time `n / to_rate` to within half an
+/// output sample. Equal rates return a copy.
+///
+/// # Errors
+/// [`MediaError::Resample`] if a rate is zero, channels differ in length, or
+/// rubato reports an error; [`MediaError::Cancelled`] if cancelled.
+pub fn resample_planar_with_progress(
+    channels: &[Vec<f32>],
+    from_rate: u32,
+    to_rate: u32,
+    progress: &mut dyn FnMut(f32) -> bool,
 ) -> Result<Vec<Vec<f32>>, MediaError> {
     if from_rate == 0 || to_rate == 0 {
         return Err(MediaError::Resample("sample rate is zero".to_owned()));
@@ -54,18 +73,49 @@ pub fn resample_planar(
         Async::<f32>::new_sinc(ratio, 1.0, &sinc_params(), CHUNK, nch, FixedAsync::Input)
             .map_err(|e| err(&e))?;
     let input = SequentialSliceOfVecs::new(channels, nch, frames).map_err(|e| err(&e))?;
-    let out_cap = resampler.process_all_needed_output_len(frames);
-    let mut out = vec![vec![0.0f32; out_cap]; nch];
-    let produced = {
-        let mut output =
-            SequentialSliceOfVecs::new_mut(&mut out, nch, out_cap).map_err(|e| err(&e))?;
-        let (_, produced) = resampler
-            .process_all_into_buffer(&input, &mut output, frames, None)
-            .map_err(|e| err(&e))?;
-        produced
-    };
+
+    // Exact output length, computed in integers.
+    let exact = (frames as u64 * u64::from(to_rate)).div_ceil(u64::from(from_rate)) as usize;
+    // Group delay in output samples. Measured for rubato 5.1 sinc resampling:
+    // the centre of the filter lies at `SINC_LEN * ratio / 2 - 1` output
+    // samples (the resampler's own `output_delay()` truncates
+    // `SINC_LEN * ratio / 2`, which leaves up to one sample of misalignment).
+    // Guarded by the `resampled_output_is_time_aligned` test.
+    let delay = (SINC_LEN as f64 * ratio / 2.0 - 1.0).round().max(0.0) as usize;
+    let total = exact + delay;
+
+    let max_out = resampler.output_frames_max();
+    let mut chunk_out = vec![vec![0.0f32; max_out]; nch];
+    let mut out: Vec<Vec<f32>> = (0..nch)
+        .map(|_| Vec::with_capacity(total + max_out))
+        .collect();
+    let mut in_off = 0usize;
+    while out[0].len() < total {
+        let need = resampler.input_frames_next();
+        let remaining = frames.saturating_sub(in_off);
+        let mut indexing = Indexing::new().input_offset(in_off.min(frames));
+        if remaining < need {
+            indexing = indexing.partial_len(remaining);
+        }
+        let (consumed, produced) = {
+            let mut output = SequentialSliceOfVecs::new_mut(&mut chunk_out, nch, max_out)
+                .map_err(|e| err(&e))?;
+            resampler
+                .process_into_buffer(&input, &mut output, Some(&indexing))
+                .map_err(|e| err(&e))?
+        };
+        in_off += consumed;
+        for (dst, src) in out.iter_mut().zip(&chunk_out) {
+            dst.extend_from_slice(&src[..produced]);
+        }
+        let fraction = (out[0].len() as f64 / total as f64).min(1.0) as f32;
+        if !progress(fraction) {
+            return Err(MediaError::Cancelled);
+        }
+    }
     for ch in &mut out {
-        ch.truncate(produced);
+        ch.drain(..delay);
+        ch.truncate(exact);
     }
     Ok(out)
 }
@@ -75,11 +125,24 @@ pub fn resample_planar(
 /// # Errors
 /// See [`resample_planar`].
 pub fn resample_buffer(buffer: &DecodedBuffer, to_rate: u32) -> Result<DecodedBuffer, MediaError> {
+    resample_buffer_with_progress(buffer, to_rate, &mut |_| true)
+}
+
+/// [`resample_buffer`] with progress and cancellation (see
+/// [`resample_planar_with_progress`]).
+///
+/// # Errors
+/// See [`resample_planar_with_progress`].
+pub fn resample_buffer_with_progress(
+    buffer: &DecodedBuffer,
+    to_rate: u32,
+    progress: &mut dyn FnMut(f32) -> bool,
+) -> Result<DecodedBuffer, MediaError> {
     if buffer.sample_rate() == to_rate {
         return Ok(buffer.clone());
     }
     let planar: Vec<Vec<f32>> = buffer.channels().iter().map(|c| c.to_vec()).collect();
-    let out = resample_planar(&planar, buffer.sample_rate(), to_rate)?;
+    let out = resample_planar_with_progress(&planar, buffer.sample_rate(), to_rate, progress)?;
     DecodedBuffer::new(out, to_rate)
         .ok_or_else(|| MediaError::Resample("resampler produced no channels".to_owned()))
 }

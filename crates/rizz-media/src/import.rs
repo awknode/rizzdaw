@@ -21,7 +21,7 @@ use crate::decode::{MediaWarning, decode_file_with_progress};
 use crate::error::MediaError;
 use crate::hash::{hash_file_with_progress, to_hex};
 use crate::peaks::{PeakCache, PeakPyramid, PeaksOrigin};
-use crate::resample::resample_buffer;
+use crate::resample::resample_buffer_with_progress;
 
 // Progress weights of each stage (sum = 1).
 const W_HASH: f32 = 0.10;
@@ -331,7 +331,14 @@ fn run_import(
 
     let resampled = match options.engine_rate {
         Some(rate) if rate == native.sample_rate() => Some(native.clone()),
-        Some(rate) => Some(Arc::new(resample_buffer(&native, rate)?)),
+        Some(rate) => Some(Arc::new(resample_buffer_with_progress(
+            &native,
+            rate,
+            &mut |p| {
+                shared.set_progress(W_HASH + W_DECODE + p * W_RESAMPLE);
+                !cancelled()
+            },
+        )?)),
         None => None,
     };
     shared.set_progress(W_HASH + W_DECODE + W_RESAMPLE);

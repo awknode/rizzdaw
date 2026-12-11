@@ -20,7 +20,10 @@ fn tolerance(format: WavFormat) -> f32 {
 fn assert_close(a: &[f32], b: &[f32], tol: f32, what: &str) {
     assert_eq!(a.len(), b.len(), "{what}: length");
     for (i, (x, y)) in a.iter().zip(b).enumerate() {
-        assert!((x - y).abs() <= tol, "{what}: sample {i}: {x} vs {y} (tol {tol})");
+        assert!(
+            (x - y).abs() <= tol,
+            "{what}: sample {i}: {x} vs {y} (tol {tol})"
+        );
     }
 }
 
@@ -54,7 +57,12 @@ fn wav_full_scale_and_mono() {
         let d = decode_file(&path).unwrap();
         assert_eq!(d.buffer.num_channels(), 1);
         assert_eq!(d.native_rate(), 48_000);
-        assert_close(d.buffer.channel(0), &sig, tolerance(format), &format!("{format:?}"));
+        assert_close(
+            d.buffer.channel(0),
+            &sig,
+            tolerance(format),
+            &format!("{format:?}"),
+        );
     }
 }
 
@@ -83,7 +91,11 @@ fn flac_mono_short() {
     let dir = TempDir::new("flac-mono");
     let sig = dc(0.25, 100);
     let path = dir.file("m.flac");
-    std::fs::write(&path, flac_bytes(std::slice::from_ref(&sig), 22_050, 16).unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        flac_bytes(std::slice::from_ref(&sig), 22_050, 16).unwrap(),
+    )
+    .unwrap();
     let d = decode_file(&path).unwrap();
     assert_eq!(d.native_rate(), 22_050);
     assert_eq!(d.buffer.num_channels(), 1);

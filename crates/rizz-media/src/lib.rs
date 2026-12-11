@@ -30,4 +30,6 @@ pub use import::{
 pub use peaks::{
     PeakCache, PeakLevel, PeakPyramid, PeaksKey, PeaksOrigin, read_peaks, write_peaks,
 };
-pub use resample::{resample_buffer, resample_planar};
+pub use resample::{
+    resample_buffer, resample_buffer_with_progress, resample_planar, resample_planar_with_progress,
+};
