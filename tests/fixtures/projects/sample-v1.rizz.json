@@ -1,0 +1,125 @@
+{
+  "app_version": "0.1.0",
+  "project": {
+    "created_utc": "2026-12-11T10:00:00Z",
+    "extensions": {},
+    "id": "5a5a0000-0000-4000-8000-000000000028",
+    "loop": {
+      "enabled": true,
+      "end_ticks": 15360,
+      "start_ticks": 0
+    },
+    "master": {
+      "devices": [
+        {
+          "enabled": true,
+          "id": "5a5a0000-0000-4000-8000-000000000017",
+          "params": {
+            "ratio": 4.0,
+            "threshold_db": -18.0
+          },
+          "type": "builtin.compressor"
+        }
+      ],
+      "volume_db": 2.0
+    },
+    "media": [
+      {
+        "abs_path": "C:\\audio\\kick.wav",
+        "blake3": "f09b2136a68a271423955b63129a24cc00b1d326f31f481e965f786315000a26",
+        "channels": 2,
+        "frames": 96000,
+        "id": "5a5a0000-0000-4000-8000-000000000001",
+        "rate": 48000,
+        "rel_path": "kick.wav"
+      },
+      {
+        "abs_path": "C:\\audio\\pad.flac",
+        "blake3": "9ee357987449910ac3f69c9b1ecc6039e9fc17af63e0d7be903c325f901ccbb6",
+        "channels": 1,
+        "frames": 441000,
+        "id": "5a5a0000-0000-4000-8000-000000000002",
+        "rate": 44100
+      }
+    ],
+    "modified_utc": "2026-12-11T11:30:00Z",
+    "ppq": 960,
+    "sample_rate_hint": 44100,
+    "tempo_bpm": 128.5,
+    "title": "My Song",
+    "tracks": [
+      {
+        "clips": [
+          {
+            "color": "#010203",
+            "fade_in_ticks": 120,
+            "fade_out_ticks": 240,
+            "fade_shape": "linear",
+            "gain_db": -3.5,
+            "id": "5a5a0000-0000-4000-8000-00000000000a",
+            "length_ticks": 3840,
+            "media": "5a5a0000-0000-4000-8000-000000000001",
+            "name": "Kick 1",
+            "source_offset_frames": 100,
+            "start_ticks": 0
+          }
+        ],
+        "color": "#FF4D8D",
+        "devices": [
+          {
+            "enabled": true,
+            "id": "5a5a0000-0000-4000-8000-000000000014",
+            "params": {
+              "freq_hz": 1000.0,
+              "mode": "band_pass",
+              "q": 0.7071
+            },
+            "type": "builtin.filter"
+          },
+          {
+            "enabled": false,
+            "id": "5a5a0000-0000-4000-8000-000000000015",
+            "instance": "5a5a0000-0000-4000-8000-000000000016",
+            "plugin_id": "com.example.gain",
+            "plugin_name": "Example Gain",
+            "state_b64": "AAEC//4q",
+            "type": "clap"
+          }
+        ],
+        "id": "5a5a0000-0000-4000-8000-00000000001e",
+        "kind": "audio",
+        "mute": false,
+        "name": "Drums",
+        "pan": -0.5,
+        "solo": true,
+        "volume_db": -1.25
+      },
+      {
+        "clips": [
+          {
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "equal_power",
+            "gain_db": "-inf",
+            "id": "5a5a0000-0000-4000-8000-00000000000b",
+            "length_ticks": 7680,
+            "media": "5a5a0000-0000-4000-8000-000000000002",
+            "source_offset_frames": 0,
+            "start_ticks": 1920
+          }
+        ],
+        "color": "#0080FF",
+        "devices": [],
+        "id": "5a5a0000-0000-4000-8000-00000000001f",
+        "kind": "audio",
+        "mute": true,
+        "name": "Pads ✨",
+        "pan": 0.0,
+        "solo": false,
+        "volume_db": "-inf"
+      }
+    ]
+  },
+  "rizz": "project",
+  "schema_version": 1
+}
