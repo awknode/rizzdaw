@@ -159,8 +159,9 @@ impl Plugin for TestPlugin {
 impl DefaultPluginFactory for TestPlugin {
     fn get_descriptor() -> PluginDescriptor {
         // Called while the entry initialises (building the factory).
-        #[cfg(feature = "crash_on_scan")]
-        std::process::abort();
+        if cfg!(feature = "crash_on_scan") {
+            std::process::abort();
+        }
 
         use clack_plugin::plugin::features::{AUDIO_EFFECT, STEREO, UTILITY};
         PluginDescriptor::new(PLUGIN_ID, PLUGIN_NAME)
@@ -271,12 +272,8 @@ impl TestShared<'_> {
                 self.gain.store(EMITTED_GAIN);
                 let id = ClapId::new(PARAM_GAIN);
                 let _ = output.try_push(ParamGestureBeginEvent::new(0, id));
-                let _ = output.try_push(ParamValueEvent::new(
-                    0,
-                    id,
-                    Pckn::match_all(),
-                    EMITTED_GAIN,
-                ));
+                let _ =
+                    output.try_push(ParamValueEvent::new(0, id, Pckn::match_all(), EMITTED_GAIN));
                 let _ = output.try_push(ParamGestureEndEvent::new(0, id));
             }
         }
@@ -405,7 +402,10 @@ impl<'a> PluginAudioProcessor<'a, TestShared<'a>, TestMainThread<'a>> for TestPr
             }
             let gain = shared.gain.load() as f32;
             let from = batch.first_sample().min(frames);
-            let to = batch.next_batch_first_sample().unwrap_or(frames).min(frames);
+            let to = batch
+                .next_batch_first_sample()
+                .unwrap_or(frames)
+                .min(frames);
             for (ch, buf) in bufs.iter_mut().enumerate() {
                 let Some(buf) = buf else { continue };
                 let line = &mut self.delay[ch];
@@ -621,3 +621,66 @@ pub fn decode_state(blob: &[u8]) -> Option<TestState> {
 }
 
 clack_export_entry!(SinglePluginEntry<TestPlugin>);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blob(counter: u64, gain: f64, latency: u32) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(STATE_MAGIC);
+        b.extend_from_slice(&STATE_VERSION.to_le_bytes());
+        b.extend_from_slice(&counter.to_le_bytes());
+        b.extend_from_slice(&gain.to_le_bytes());
+        b.extend_from_slice(&latency.to_le_bytes());
+        b
+    }
+
+    #[test]
+    fn state_blob_decodes_and_validates() {
+        assert_eq!(
+            decode_state(&blob(7, 0.5, 64)),
+            Some(TestState {
+                counter: 7,
+                gain: 0.5,
+                latency: 64
+            })
+        );
+        assert_eq!(decode_state(&blob(1, 9.0, 99_999)).unwrap().gain, MAX_GAIN);
+        assert_eq!(
+            decode_state(&blob(1, 1.0, 99_999)).unwrap().latency,
+            MAX_LATENCY
+        );
+        let mut bad = blob(1, 1.0, 0);
+        bad[0] = b'X';
+        assert_eq!(decode_state(&bad), None);
+        assert_eq!(decode_state(&blob(1, 1.0, 0)[..20]), None);
+        let mut v2 = blob(1, 1.0, 0);
+        v2[4] = 2;
+        assert_eq!(decode_state(&v2), None);
+    }
+
+    #[test]
+    fn actions_map_from_values() {
+        assert_eq!(Action::from_value(0.0), None);
+        assert_eq!(Action::from_value(1.0), Some(Action::RequestRestart));
+        assert_eq!(Action::from_value(2.2), Some(Action::RequestProcess));
+        assert_eq!(Action::from_value(6.0), Some(Action::EmitGainChange));
+        assert_eq!(Action::from_value(7.0), None);
+        for a in [
+            Action::RequestRestart,
+            Action::RequestProcess,
+            Action::LatencyChanged,
+            Action::ParamsRescan,
+            Action::MarkStateDirty,
+            Action::EmitGainChange,
+        ] {
+            assert_eq!(Action::from_value(f64::from(a as u32)), Some(a));
+        }
+    }
+
+    #[test]
+    fn default_latency_is_bounded() {
+        assert!(default_latency() <= MAX_LATENCY);
+    }
+}

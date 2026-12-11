@@ -38,7 +38,11 @@ impl std::fmt::Debug for PluginRegistry {
         f.debug_struct("PluginRegistry")
             .field(
                 "formats",
-                &self.formats.iter().map(|x| x.format_id()).collect::<Vec<_>>(),
+                &self
+                    .formats
+                    .iter()
+                    .map(|x| x.format_id())
+                    .collect::<Vec<_>>(),
             )
             .field("plugins", &self.plugins.len())
             .field("failed", &self.failed.len())

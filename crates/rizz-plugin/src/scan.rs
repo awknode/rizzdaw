@@ -389,8 +389,15 @@ mod tests {
         let args = s.command_args(Path::new("a b.clap"), Path::new("o.json"));
         assert_eq!(
             args,
-            ["--quiet", "scan-plugins", "--one", "a b.clap", "--out", "o.json"]
-                .map(OsString::from)
+            [
+                "--quiet",
+                "scan-plugins",
+                "--one",
+                "a b.clap",
+                "--out",
+                "o.json"
+            ]
+            .map(OsString::from)
         );
         assert_eq!(
             parse_child_args(&args[2..]),
@@ -493,11 +500,20 @@ mod tests {
         let s1 = scan_with_cache(&files, &mut cache, &mut probe, |_, _, _| {});
         assert_eq!((s1.probed, s1.cached, s1.failed, s1.plugins), (2, 0, 1, 1));
         let s2 = scan_with_cache(&files, &mut cache, &mut probe, |_, _, _| {});
-        assert_eq!((s2.probed, s2.cached, s2.failed), (0, 2, 1), "failed skipped");
+        assert_eq!(
+            (s2.probed, s2.cached, s2.failed),
+            (0, 2, 1),
+            "failed skipped"
+        );
         assert!(cache.mark_retry(&b));
         let s3 = scan_with_cache(&files, &mut cache, &mut probe, |_, _, _| {});
         assert_eq!((s3.probed, s3.cached), (1, 1));
-        let s4 = scan_with_cache(std::slice::from_ref(&a), &mut cache, &mut probe, |_, _, _| {});
+        let s4 = scan_with_cache(
+            std::slice::from_ref(&a),
+            &mut cache,
+            &mut probe,
+            |_, _, _| {},
+        );
         assert_eq!((s4.files, s4.failed, cache.entries.len()), (1, 0, 1));
         assert_eq!(probed, vec![a.clone(), b.clone(), b.clone()]);
         std::fs::remove_dir_all(&dir).unwrap();

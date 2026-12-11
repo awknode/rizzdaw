@@ -306,7 +306,10 @@ impl ClapInstance {
 
     fn service_editor(&mut self) {
         let Some(editor) = &self.editor else { return };
-        let close_window = editor.window.as_ref().is_some_and(HostWindow::close_requested);
+        let close_window = editor
+            .window
+            .as_ref()
+            .is_some_and(HostWindow::close_requested);
         let plugin_closed = HostFlags::take(&self.flags.gui_closed);
         if close_window || plugin_closed {
             self.close_editor();
@@ -329,11 +332,7 @@ impl ClapInstance {
         }
     }
 
-    fn embed(
-        &self,
-        gui: PluginGui,
-        hwnd: isize,
-    ) -> Result<(), PluginError> {
+    fn embed(&self, gui: PluginGui, hwnd: isize) -> Result<(), PluginError> {
         let mut inst = self.instance.borrow_mut();
         let handle = inst.plugin_handle();
         // SAFETY: `hwnd` is a live window owned by the host (either the

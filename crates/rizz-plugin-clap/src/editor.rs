@@ -28,12 +28,12 @@ mod imp {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AdjustWindowRectEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW,
-        DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetWindowLongPtrW,
-        IDC_ARROW, IsWindow, LoadCursorW, MSG, PM_REMOVE, PeekMessageW, RegisterClassExW,
-        SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
-        ShowWindow, TranslateMessage, WM_CLOSE, WNDCLASSEXW, WS_CAPTION, WS_CLIPCHILDREN,
-        WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
+        AdjustWindowRectEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
+        DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetWindowLongPtrW, IDC_ARROW, IsWindow,
+        LoadCursorW, MSG, PM_REMOVE, PeekMessageW, RegisterClassExW, SW_SHOW, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
+        WM_CLOSE, WNDCLASSEXW, WS_CAPTION, WS_CLIPCHILDREN, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+        WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
     };
 
     const CLASS_NAME: &str = "RizzDawPluginEditorWindow";
@@ -111,7 +111,12 @@ mod imp {
     impl HostWindow {
         /// Creates a hidden top-level window with a client area of
         /// `width` x `height`.
-        pub(crate) fn create(title: &str, width: u32, height: u32, resizable: bool) -> Option<Self> {
+        pub(crate) fn create(
+            title: &str,
+            width: u32,
+            height: u32,
+            resizable: bool,
+        ) -> Option<Self> {
             register_class();
             let class = wide(CLASS_NAME);
             let title = wide(title);

@@ -77,7 +77,11 @@ pub fn scan_one(path: &Path) -> Result<Vec<PluginDescriptor>, PluginError> {
         out.push(PluginDescriptor {
             format: PluginFormatId::Clap,
             id: id.to_string(),
-            name: if name.is_empty() { id.to_string() } else { name },
+            name: if name.is_empty() {
+                id.to_string()
+            } else {
+                name
+            },
             vendor: lossy(d.vendor()),
             version: lossy(d.version()),
             path: path.to_path_buf(),

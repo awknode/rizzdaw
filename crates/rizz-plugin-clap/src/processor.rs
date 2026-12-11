@@ -184,22 +184,26 @@ impl ClapProcessor {
 
         let ok = match audio.ensure_processing_started() {
             Ok(started) => {
-                let input_audio = in_bufs.descriptors.with_input_buffers(
-                    in_bufs.ports.iter_mut().map(|port| AudioPortBuffer {
-                        latency: 0,
-                        channels: AudioPortBufferType::f32_input_only(
-                            port.iter_mut().map(|b| InputChannel::variable(&mut b[..n])),
-                        ),
-                    }),
-                );
-                let mut output_audio = out_bufs.descriptors.with_output_buffers(
-                    out_bufs.ports.iter_mut().map(|port| AudioPortBuffer {
-                        latency: 0,
-                        channels: AudioPortBufferType::f32_output_only(
-                            port.iter_mut().map(|b| &mut b[..n]),
-                        ),
-                    }),
-                );
+                let input_audio =
+                    in_bufs
+                        .descriptors
+                        .with_input_buffers(in_bufs.ports.iter_mut().map(|port| AudioPortBuffer {
+                            latency: 0,
+                            channels: AudioPortBufferType::f32_input_only(
+                                port.iter_mut().map(|b| InputChannel::variable(&mut b[..n])),
+                            ),
+                        }));
+                let mut output_audio =
+                    out_bufs
+                        .descriptors
+                        .with_output_buffers(out_bufs.ports.iter_mut().map(|port| {
+                            AudioPortBuffer {
+                                latency: 0,
+                                channels: AudioPortBufferType::f32_output_only(
+                                    port.iter_mut().map(|b| &mut b[..n]),
+                                ),
+                            }
+                        }));
                 let list: &[ParamValueEvent] = ev_list.as_slice();
                 let input_events = InputEvents::from_buffer(&list);
                 let mut rt_out = RtOutputEvents {
