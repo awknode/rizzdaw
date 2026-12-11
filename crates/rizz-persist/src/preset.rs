@@ -55,8 +55,7 @@ pub struct Preset {
     pub params: Option<ParamValues>,
     /// Plugin state blob (CLAP presets only).
     pub state: Option<Blob>,
-    /// Unknown fields, preserved on re-save; also holds uninterpretable
-    /// parameter values under `"params"` merging rules of the project format.
+    /// Unknown top-level fields, preserved on re-save.
     pub extra: JsonMap,
     /// Uninterpretable parameter values (written back on save).
     pub raw_params: JsonMap,
