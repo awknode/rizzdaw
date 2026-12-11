@@ -203,6 +203,7 @@ impl Processor for GainPan {
 }
 
 #[cfg(test)]
+#[allow(clippy::approx_constant)] // spec literals (0.7071)
 mod tests {
     use super::*;
 

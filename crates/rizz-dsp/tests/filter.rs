@@ -1,6 +1,9 @@
 //! R-DSP-02 acceptance (expected values from SPEC §4.3) and R-DSP-05
 //! log-domain frequency smoothing.
 
+// Expected values are the spec literals (e.g. 0.7071), not std constants.
+#![allow(clippy::approx_constant)]
+
 mod common;
 
 use common::*;
@@ -172,7 +175,11 @@ fn fast_sweep_q18_is_stable() {
 
 /// Worst-case linear magnitude over the swept cutoffs and audio band.
 fn static_max_gain(mode: FilterMode, slope: f32, gain_db: f32) -> f32 {
-    let slope = if slope >= 0.5 { Slope::Db24 } else { Slope::Db12 };
+    let slope = if slope >= 0.5 {
+        Slope::Db24
+    } else {
+        Slope::Db12
+    };
     let mut max_db = f32::MIN;
     for i in 0..=100 {
         let fc = 20.0 * 1000f32.powf(i as f32 / 100.0);

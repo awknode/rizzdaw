@@ -85,6 +85,9 @@ fn nan_input_does_not_poison_state() {
         p.process(&mut l, &mut r, 64, &block);
         let (mut l, mut r) = (noise(512, 3, 0.5), noise(512, 4, 0.5));
         p.process(&mut l, &mut r, 512, &block);
-        assert!(l.iter().chain(&r).all(|v| v.is_finite()), "{kind:?} recovers after NaN");
+        assert!(
+            l.iter().chain(&r).all(|v| v.is_finite()),
+            "{kind:?} recovers after NaN"
+        );
     }
 }

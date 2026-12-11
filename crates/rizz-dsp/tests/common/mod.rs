@@ -64,7 +64,7 @@ pub fn block_with(p: &dyn Processor, values: &[(&str, f32)]) -> ParamBlock {
 }
 
 pub fn set(b: &ParamBlock, descs: &[rizz_core::params::ParamDesc], key: &str, v: f32) {
-    let (i, _) = rizz_core::params::find_param(descs, key)
-        .unwrap_or_else(|| panic!("unknown key {key}"));
+    let (i, _) =
+        rizz_core::params::find_param(descs, key).unwrap_or_else(|| panic!("unknown key {key}"));
     b.set(i, v);
 }

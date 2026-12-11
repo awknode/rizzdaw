@@ -2,6 +2,9 @@
 //! (metering), and R-DSP-04 (latency kept on bypass). Expected values come
 //! from SPEC §4.2 and §4.3.
 
+// Expected values are the spec literals (e.g. 0.7071), not std constants.
+#![allow(clippy::approx_constant)]
+
 mod common;
 
 use common::*;
@@ -24,8 +27,16 @@ fn close(a: (f32, f32), b: (f32, f32), tol: f32) -> bool {
 
 #[test]
 fn pan_law_examples_r_eng_03() {
-    assert!(close(gain_pan(&[("pan", 0.0)], 1.0, 1.0), (0.7071, 0.7071), 1e-4));
-    assert!(close(gain_pan(&[("pan", -1.0)], 1.0, 1.0), (1.0, 0.0), 1e-6));
+    assert!(close(
+        gain_pan(&[("pan", 0.0)], 1.0, 1.0),
+        (0.7071, 0.7071),
+        1e-4
+    ));
+    assert!(close(
+        gain_pan(&[("pan", -1.0)], 1.0, 1.0),
+        (1.0, 0.0),
+        1e-6
+    ));
     assert!(close(gain_pan(&[("pan", 1.0)], 1.0, 1.0), (0.0, 1.0), 1e-6));
 }
 
@@ -106,9 +117,15 @@ fn pan_is_smoothed() {
     set(&b, g.params(), "pan", 1.0);
     let (mut l, mut r) = (vec![1.0; 2000], vec![1.0; 2000]);
     run(&mut g, &b, &mut l, &mut r, 100);
-    let max_step = l.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+    let max_step = l
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f32::max);
     // Pan moves by 2 over 960 samples; the gain slope is at most π/4 per unit pan.
-    assert!(max_step < 2.0 / 960.0 * std::f32::consts::FRAC_PI_4 * 1.05, "{max_step}");
+    assert!(
+        max_step < 2.0 / 960.0 * std::f32::consts::FRAC_PI_4 * 1.05,
+        "{max_step}"
+    );
     assert!(l[1999].abs() < 1e-6 && (r[1999] - 1.0).abs() < 1e-6);
 }
 
@@ -201,7 +218,11 @@ fn switching_to_bypass_mid_stream_is_seamless() {
     dev.process(&mut l[500..], &mut r[500..], 524, &b);
     assert_eq!(dev.latency_samples(), 32);
     assert!(l[..32].iter().all(|&v| v == 0.0));
-    assert_eq!(&l[32..], &input[..1024 - 32], "output = input delayed by 32");
+    assert_eq!(
+        &l[32..],
+        &input[..1024 - 32],
+        "output = input delayed by 32"
+    );
 }
 
 #[test]

@@ -65,6 +65,11 @@ pub fn assert_no_alloc<R>(f: impl FnOnce() -> R) -> R {
     let r = f();
     ACTIVE.with(|a| a.set(was));
     let after = COUNT.with(Cell::get);
-    assert_eq!(after, before, "allocator called {} time(s) inside guard", after - before);
+    assert_eq!(
+        after,
+        before,
+        "allocator called {} time(s) inside guard",
+        after - before
+    );
     r
 }

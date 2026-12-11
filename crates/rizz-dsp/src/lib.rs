@@ -35,7 +35,10 @@ mod smoother;
 mod util;
 
 pub use compressor::{Compressor, Detector, compressor_params, static_curve_gain_db};
-pub use filter::{BiquadCoeffs, Filter, FilterMode, FilterSettings, Slope, filter_params};
+pub use filter::{
+    BiquadCoeffs, COEFF_UPDATE_INTERVAL, DEFAULT_Q, Filter, FilterMode, FilterSettings, Slope,
+    filter_params,
+};
 pub use gain_pan::{GainPan, gain_pan_params, pan_gains};
 #[cfg(any(test, feature = "test-devices"))]
 pub use latency::LatencyTestDevice;

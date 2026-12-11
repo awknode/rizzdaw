@@ -115,7 +115,12 @@ impl BiquadCoeffs {
             f64::from(DEFAULT_SAMPLE_RATE)
         };
         let f = if freq_hz.is_finite() { freq_hz } else { 1000.0 }.clamp(1.0, 0.49 * sr);
-        let q = if q.is_finite() { q } else { 0.7071 }.clamp(0.01, 100.0);
+        let q = if q.is_finite() {
+            q
+        } else {
+            std::f64::consts::FRAC_1_SQRT_2
+        }
+        .clamp(0.01, 100.0);
         let g = if gain_db.is_finite() { gain_db } else { 0.0 };
         let w0 = 2.0 * PI * f / sr;
         let (sn, cs) = w0.sin_cos();
@@ -218,7 +223,7 @@ impl Default for FilterSettings {
         Self {
             mode: FilterMode::LowPass,
             freq_hz: 1000.0,
-            q: 0.7071,
+            q: DEFAULT_Q,
             gain_db: 0.0,
             slope: Slope::Db12,
         }
@@ -260,6 +265,12 @@ impl FilterSettings {
         (one * self.slope.sections() as f64) as f32
     }
 }
+
+/// Default `q` exactly as written in R-DSP-02 (0.7071, the Butterworth Q
+/// rounded to 4 places). The literal is kept so the persisted default
+/// matches the spec.
+#[allow(clippy::approx_constant)]
+pub const DEFAULT_Q: f32 = 0.7071;
 
 /// Slot indices of [`filter_params`].
 pub mod idx {
@@ -312,7 +323,7 @@ static PARAMS: [ParamDesc; 5] = [
         unit: ParamUnit::None,
         min: 0.1,
         max: 18.0,
-        default: 0.7071,
+        default: DEFAULT_Q,
         scale: ParamScale::Log,
         smoothing_ms: 20.0,
         choices: &[],
@@ -516,13 +527,8 @@ impl Processor for Filter {
                 self.countdown = COEFF_UPDATE_INTERVAL;
                 let key = (self.mode, f, q, g);
                 if self.computed != Some(key) {
-                    self.coeffs = BiquadCoeffs::rbj(
-                        self.mode,
-                        f64::from(f),
-                        f64::from(q),
-                        f64::from(g),
-                        sr,
-                    );
+                    self.coeffs =
+                        BiquadCoeffs::rbj(self.mode, f64::from(f), f64::from(q), f64::from(g), sr);
                     self.computed = Some(key);
                 }
                 let sections = self.slope.sections();
@@ -552,6 +558,7 @@ impl Processor for Filter {
 }
 
 #[cfg(test)]
+#[allow(clippy::approx_constant)] // spec literals (0.7071)
 mod tests {
     use super::*;
 

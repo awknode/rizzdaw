@@ -11,40 +11,76 @@ use rizz_dsp::meter::StereoMeter;
 use rizz_dsp::{Bypass, BypassDelay, Compressor, Filter, GainPan, LatencyTestDevice};
 
 type Factory = fn() -> Box<dyn Processor>;
+type Values = Vec<(&'static str, f32)>;
+type Case = (&'static str, Factory, Values, Values);
 
 /// Every processor under test, with two parameter sets (A and B) that are
 /// switched mid-stream to exercise the smoothing paths.
-fn cases() -> Vec<(&'static str, Factory, Vec<(&'static str, f32)>, Vec<(&'static str, f32)>)> {
+fn cases() -> Vec<Case> {
     vec![
         (
             "gain_pan",
             || Box::new(GainPan::new()),
             vec![("gain_db", -6.0), ("pan", -0.5)],
-            vec![("gain_db", 12.0), ("pan", 0.8), ("phase_invert_l", 1.0), ("mono", 1.0)],
+            vec![
+                ("gain_db", 12.0),
+                ("pan", 0.8),
+                ("phase_invert_l", 1.0),
+                ("mono", 1.0),
+            ],
         ),
         (
             "filter_lp",
             || Box::new(Filter::new()),
             vec![("mode", 0.0), ("freq_hz", 200.0), ("q", 4.0)],
-            vec![("mode", 0.0), ("freq_hz", 8000.0), ("q", 0.5), ("slope", 1.0)],
+            vec![
+                ("mode", 0.0),
+                ("freq_hz", 8000.0),
+                ("q", 0.5),
+                ("slope", 1.0),
+            ],
         ),
         (
             "filter_peak_shelf",
             || Box::new(Filter::new()),
-            vec![("mode", 4.0), ("freq_hz", 300.0), ("q", 2.0), ("gain_db", 9.0)],
-            vec![("mode", 6.0), ("freq_hz", 5000.0), ("q", 0.9), ("gain_db", -12.0)],
+            vec![
+                ("mode", 4.0),
+                ("freq_hz", 300.0),
+                ("q", 2.0),
+                ("gain_db", 9.0),
+            ],
+            vec![
+                ("mode", 6.0),
+                ("freq_hz", 5000.0),
+                ("q", 0.9),
+                ("gain_db", -12.0),
+            ],
         ),
         (
             "compressor_peak",
             || Box::new(Compressor::new()),
             vec![("threshold_db", -30.0), ("ratio", 8.0), ("attack_ms", 1.0)],
-            vec![("threshold_db", -10.0), ("ratio", 2.0), ("release_ms", 30.0), ("mix", 40.0), ("makeup_db", 6.0)],
+            vec![
+                ("threshold_db", -10.0),
+                ("ratio", 2.0),
+                ("release_ms", 30.0),
+                ("mix", 40.0),
+                ("makeup_db", 6.0),
+            ],
         ),
         (
             "compressor_rms",
             || Box::new(Compressor::new()),
-            vec![("detector", 1.0), ("threshold_db", -24.0), ("knee_db", 12.0)],
-            vec![("detector", 0.0), ("threshold_db", -40.0), ("attack_ms", 150.0)],
+            vec![
+                ("detector", 1.0),
+                ("threshold_db", -24.0),
+                ("knee_db", 12.0),
+            ],
+            vec![
+                ("detector", 0.0),
+                ("threshold_db", -40.0),
+                ("attack_ms", 150.0),
+            ],
         ),
         (
             "bypass_enabled",
@@ -52,7 +88,12 @@ fn cases() -> Vec<(&'static str, Factory, Vec<(&'static str, f32)>, Vec<(&'stati
             vec![("freq_hz", 500.0)],
             vec![("freq_hz", 3000.0)],
         ),
-        ("latency_test_device", || Box::new(LatencyTestDevice::new(32)), vec![], vec![]),
+        (
+            "latency_test_device",
+            || Box::new(LatencyTestDevice::new(32)),
+            vec![],
+            vec![],
+        ),
     ]
 }
 
@@ -62,7 +103,13 @@ const SWITCH_AT: usize = 8192; // a multiple of 64, 512, and 4096
 /// Runs `p` over stereo noise in `chunk`-sized blocks, switching from
 /// parameter set A to B at `SWITCH_AT`. Every `process` call runs under the
 /// allocation guard.
-fn render(f: Factory, a: &[(&str, f32)], b: &[(&str, f32)], chunk: usize, sr: u32) -> (Vec<f32>, Vec<f32>) {
+fn render(
+    f: Factory,
+    a: &[(&str, f32)],
+    b: &[(&str, f32)],
+    chunk: usize,
+    sr: u32,
+) -> (Vec<f32>, Vec<f32>) {
     let mut p = f();
     p.set_sample_rate(sr, 4096);
     let block = block_with(p.as_ref(), a);
