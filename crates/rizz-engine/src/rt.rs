@@ -11,7 +11,7 @@ use std::f64::consts::FRAC_PI_4;
 pub(crate) struct LinearSmoother {
     current: f32,
     target: f32,
-    step: f32,
+    start: f32,
     remaining: u32,
     ramp_len: u32,
 }
@@ -22,7 +22,7 @@ impl LinearSmoother {
         Self {
             current: value,
             target: value,
-            step: 0.0,
+            start: value,
             remaining: 0,
             ramp_len,
         }
@@ -49,7 +49,7 @@ impl LinearSmoother {
             self.remaining = 0;
         } else {
             self.remaining = self.ramp_len;
-            self.step = (target - self.current) / self.ramp_len as f32;
+            self.start = self.current;
         }
     }
 
@@ -71,18 +71,18 @@ impl LinearSmoother {
             if self.remaining == 0 {
                 self.current = self.target;
             } else {
-                self.current += self.step;
+                let k = f64::from(self.ramp_len - self.remaining) / f64::from(self.ramp_len);
+                self.current =
+                    (f64::from(self.start) + (f64::from(self.target) - f64::from(self.start)) * k) as f32;
             }
         }
         self.current
     }
 
     /// Takes over the running state (value, target, ramp) of `other`,
-    /// keeping this smoother's ramp length.
+    /// including its ramp length.
     pub(crate) fn continue_from(&mut self, other: &Self) {
-        let len = self.ramp_len;
         *self = *other;
-        self.ramp_len = len;
     }
 }
 
