@@ -7,9 +7,11 @@
 //!
 //! - [`PluginFormat`] methods run on worker or UI threads (never RT).
 //! - [`PluginInstance`] methods run on the **UI (main) thread only**, which is
-//!   the plugin "main thread" for formats that have one (CLAP). The type is
-//!   `Send` so it can be created on one non-RT thread and handed to the UI
-//!   thread, but implementations may assume main-thread calls.
+//!   the plugin "main thread" for formats that have one (CLAP) and runs the
+//!   native message loop needed by plugin GUIs. Instances are created and
+//!   dropped on that thread; the trait is deliberately **not** `Send`
+//!   (CR-draft-T-16: CLAP instances are bound to the thread that created
+//!   them).
 //! - [`PluginProcessor::process`] runs on the audio thread and is RT-safe on
 //!   the host side (R-RT-01, R-PLUG-02).
 
@@ -49,6 +51,40 @@ pub struct PluginDescriptor {
     pub is_instrument: bool,
     /// Audio effect plugin.
     pub is_effect: bool,
+    /// Audio port layout, if it was probed (CLAP: needs an instance, so the
+    /// scanner fills it in). Used to enable only supported layouts
+    /// (R-PLUG-02). Added by CR-draft-T-16; absent in older cache files.
+    #[serde(default)]
+    pub audio_ports: Option<AudioPortLayout>,
+}
+
+impl PluginDescriptor {
+    /// Whether Phase 1 can insert this plugin: a stereo effect with one
+    /// stereo main input and one stereo main output (R-PLUG-02). Unknown
+    /// layouts are unsupported.
+    #[must_use]
+    pub fn is_supported_phase1(&self) -> bool {
+        self.audio_ports
+            .as_ref()
+            .is_some_and(AudioPortLayout::is_stereo_effect)
+    }
+}
+
+/// Channel counts of a plugin's audio ports, main port first (R-PLUG-02).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioPortLayout {
+    /// Channel count of each input port; index 0 is the main port.
+    pub inputs: Vec<u32>,
+    /// Channel count of each output port; index 0 is the main port.
+    pub outputs: Vec<u32>,
+}
+
+impl AudioPortLayout {
+    /// Exactly one stereo input port and one stereo output port.
+    #[must_use]
+    pub fn is_stereo_effect(&self) -> bool {
+        self.inputs == [2] && self.outputs == [2]
+    }
 }
 
 /// Format-specific parameter id (CLAP `clap_id`).
@@ -171,8 +207,22 @@ impl HostRequests {
     }
 }
 
-/// A hosted plugin instance; main-thread side (§3.6).
-pub trait PluginInstance: Send {
+/// A plugin-initiated parameter change (from its processor output events or
+/// its own GUI), surfaced on the main thread (R-PLUG-03). Added by
+/// CR-draft-T-16.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PluginParamChange {
+    /// The user started dragging the control (begin an undo gesture).
+    GestureBegin(PluginParamId),
+    /// New plain value.
+    Value(PluginParamId, f64),
+    /// The user released the control (end the undo gesture).
+    GestureEnd(PluginParamId),
+}
+
+/// A hosted plugin instance; main-thread side (§3.6). Not `Send`: it lives on
+/// the UI (main) thread for its whole life (CR-draft-T-16).
+pub trait PluginInstance {
     /// Activates for a sample rate and maximum block size.
     ///
     /// # Errors
@@ -222,6 +272,13 @@ pub trait PluginInstance: Send {
     /// Services pending plugin callbacks; call at least once per UI frame
     /// (R-PLUG-06). Refinement of §3.6.
     fn poll_main_thread(&mut self) -> HostRequests;
+
+    /// Drains plugin-initiated parameter changes received since the last call
+    /// (R-PLUG-03), oldest first. Call after [`Self::poll_main_thread`].
+    /// Added by CR-draft-T-16; the default reports none.
+    fn take_param_changes(&mut self) -> Vec<PluginParamChange> {
+        Vec::new()
+    }
 
     /// Whether the plugin has its own editor GUI.
     fn has_editor(&self) -> bool;
@@ -370,11 +427,22 @@ mod tests {
             features: vec!["audio-effect".into()],
             is_instrument: false,
             is_effect: true,
+            audio_ports: Some(AudioPortLayout {
+                inputs: vec![2],
+                outputs: vec![2],
+            }),
         };
         let json = serde_json::to_string(&d).unwrap();
         assert!(json.contains("\"format\":\"clap\""));
         assert_eq!(serde_json::from_str::<PluginDescriptor>(&json).unwrap(), d);
+        assert!(d.is_supported_phase1());
         assert!(HostRequests::default().is_empty());
+        // Cache files written before CR-draft-T-16 have no `audio_ports`.
+        let old = json.replace(",\"audio_ports\":{\"inputs\":[2],\"outputs\":[2]}", "");
+        assert!(!old.contains("audio_ports"));
+        let parsed = serde_json::from_str::<PluginDescriptor>(&old).unwrap();
+        assert_eq!(parsed.audio_ports, None);
+        assert!(!parsed.is_supported_phase1());
     }
 
     struct Passthrough;
