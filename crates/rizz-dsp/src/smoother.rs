@@ -17,7 +17,8 @@ use crate::util::ramp_samples;
 pub struct Smoother {
     current: f32,
     target: f32,
-    step: f32,
+    /// Value at the start of the running ramp.
+    start: f32,
     remaining: u32,
     ramp_len: u32,
     initialized: bool,
@@ -31,7 +32,7 @@ impl Smoother {
         Self {
             current: value,
             target: value,
-            step: 0.0,
+            start: value,
             remaining: 0,
             ramp_len,
             initialized: false,
@@ -39,7 +40,7 @@ impl Smoother {
     }
 
     /// Sets the ramp length from a time in milliseconds at a sample rate.
-    /// A ramp that is already running keeps its slope.
+    /// Call only between ramps (at configuration time).
     pub fn set_ramp_ms(&mut self, ms: f32, sample_rate: u32) {
         self.ramp_len = ramp_samples(ms, sample_rate);
     }
@@ -61,8 +62,8 @@ impl Smoother {
             self.snap(target);
         } else if target != self.target {
             self.target = target;
+            self.start = self.current;
             self.remaining = self.ramp_len;
-            self.step = (target - self.current) / self.ramp_len as f32;
         }
     }
 
@@ -71,7 +72,7 @@ impl Smoother {
     pub fn snap(&mut self, value: f32) {
         self.current = value;
         self.target = value;
-        self.step = 0.0;
+        self.start = value;
         self.remaining = 0;
     }
 
@@ -83,7 +84,12 @@ impl Smoother {
             if self.remaining == 0 {
                 self.current = self.target;
             } else {
-                self.current += self.step;
+                // Computed from the ramp start (not accumulated) so f32
+                // rounding cannot drift and cause a jump at the ramp end.
+                let n = f64::from(self.ramp_len);
+                let k = n - f64::from(self.remaining);
+                let (a, b) = (f64::from(self.start), f64::from(self.target));
+                self.current = (a + (b - a) * (k / n)) as f32;
             }
         }
         self.current
@@ -111,7 +117,6 @@ impl Smoother {
     pub fn reset(&mut self) {
         self.initialized = false;
         self.remaining = 0;
-        self.step = 0.0;
     }
 }
 

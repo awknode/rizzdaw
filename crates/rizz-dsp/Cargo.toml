@@ -18,6 +18,8 @@ rizz-core = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+# Enables `test-devices` (LatencyTestDevice) for this crate's integration tests.
+rizz-dsp = { path = ".", features = ["test-devices"] }
 
 [lints]
 workspace = true
