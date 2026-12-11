@@ -21,4 +21,3 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 rizz-fixtures = { workspace = true }
-realfft = { workspace = true }

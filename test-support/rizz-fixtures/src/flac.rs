@@ -154,13 +154,12 @@ pub fn flac_bytes(
     si.put(1, 1);
     si.put(7, 0);
     si.put(24, 34);
-    let min_block = if frames >= BLOCK_SIZE {
-        BLOCK_SIZE
-    } else {
-        frames.max(16)
-    };
-    si.put(16, min_block as u64);
-    si.put(16, BLOCK_SIZE.max(min_block) as u64);
+    // Fixed-blocksize stream: min == max == the nominal block size (the last
+    // frame may be shorter). A stream shorter than one block uses its own
+    // length (at least 16, the format minimum) as the nominal size.
+    let nominal = frames.clamp(16, BLOCK_SIZE);
+    si.put(16, nominal as u64);
+    si.put(16, nominal as u64);
     si.put(24, 0); // min frame size unknown
     si.put(24, 0); // max frame size unknown
     si.put(20, u64::from(sample_rate));
