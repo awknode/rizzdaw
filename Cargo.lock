@@ -314,7 +314,6 @@ name = "rizz-fixtures"
 version = "0.1.0"
 dependencies = [
  "hound",
- "rizz-core",
 ]
 
 [[package]]

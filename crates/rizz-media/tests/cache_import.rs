@@ -9,8 +9,8 @@ use common::TempDir;
 use rizz_core::MediaId;
 use rizz_fixtures::{WavFormat, sine, write_wav};
 use rizz_media::{
-    ImportOptions, ImportState, MediaCache, MediaError, PeakCache, PeaksOrigin, hash_file,
-    import, to_hex,
+    ImportOptions, ImportState, MediaCache, MediaError, PeakCache, PeaksOrigin, hash_file, import,
+    to_hex,
 };
 
 fn write_sine_wav(dir: &TempDir, name: &str, rate: u32, frames: usize) -> std::path::PathBuf {
@@ -37,7 +37,11 @@ fn cache_hit_does_not_rebuild() {
 
     let b = cache.get_or_load(id, 48_000, &path).unwrap();
     let s2 = cache.stats();
-    assert_eq!((s2.decodes, s2.builds, s2.hits), (1, 1, 1), "second load is a hit");
+    assert_eq!(
+        (s2.decodes, s2.builds, s2.hits),
+        (1, 1, 1),
+        "second load is a hit"
+    );
     assert!(Arc::ptr_eq(&a, &b), "the same immutable buffer is shared");
     assert!(Arc::ptr_eq(&a, &cache.get(id, 48_000).unwrap()));
     assert!(cache.contains(id, 48_000));
@@ -115,7 +119,10 @@ fn import_reaches_full_progress_and_publishes() {
         assert!((0.0..=1.0).contains(&p));
         assert!(p >= last, "progress went backwards: {p} < {last}");
         last = p;
-        assert!(matches!(handle.state(), ImportState::Running(_) | ImportState::Done));
+        assert!(matches!(
+            handle.state(),
+            ImportState::Running(_) | ImportState::Done
+        ));
         assert!(Instant::now() < deadline, "import timed out");
         std::thread::sleep(Duration::from_millis(1));
     }

@@ -5,8 +5,7 @@ mod common;
 use common::TempDir;
 use rizz_fixtures::{dc, impulse, sine};
 use rizz_media::peaks::{
-    PEAKS_MAGIC, PeakCache, PeakPyramid, PeaksKey, PeaksOrigin, peaks_path, read_peaks,
-    write_peaks,
+    PEAKS_MAGIC, PeakCache, PeakPyramid, PeaksKey, PeaksOrigin, peaks_path, read_peaks, write_peaks,
 };
 use rizz_media::{DecodedBuffer, MediaError};
 
@@ -88,10 +87,16 @@ fn odd_pair_counts_and_sine_extremes() {
     for l in &p.levels()[1..] {
         for j in 0..l.pairs() - 1 {
             let (lo, hi) = l.min_max(0, j).unwrap();
-            assert!((lo + 0.8).abs() < 1e-3 && (hi - 0.8).abs() < 1e-3, "{lo} {hi}");
+            assert!(
+                (lo + 0.8).abs() < 1e-3 && (hi - 0.8).abs() < 1e-3,
+                "{lo} {hi}"
+            );
         }
         let (lo, hi) = l.min_max(0, l.pairs() - 1).unwrap();
-        assert!(lo.abs() <= LSB && (hi - 0.8).abs() < 1e-3, "last: {lo} {hi}");
+        assert!(
+            lo.abs() <= LSB && (hi - 0.8).abs() < 1e-3,
+            "last: {lo} {hi}"
+        );
     }
     // Level 0 pair 0 covers the positive half cycle.
     let (lo, hi) = p.level(0).unwrap().min_max(0, 0).unwrap();
@@ -121,7 +126,10 @@ fn key_for(hash: blake3::Hash, b: &DecodedBuffer) -> PeaksKey {
 
 fn stereo_buffer() -> DecodedBuffer {
     DecodedBuffer::new(
-        vec![sine(100.0, 0.9, 48_000, 64 * 1500 + 7), dc(-0.3, 64 * 1500 + 7)],
+        vec![
+            sine(100.0, 0.9, 48_000, 64 * 1500 + 7),
+            dc(-0.3, 64 * 1500 + 7),
+        ],
         48_000,
     )
     .unwrap()
@@ -134,7 +142,10 @@ fn rizzpeaks_round_trip_and_layout() {
     let p = PeakPyramid::from_buffer(&b);
     let hash = blake3::hash(b"source file bytes");
     let path = write_peaks(dir.path(), &hash, &p).unwrap();
-    assert_eq!(path, dir.path().join(format!("{}.rizzpeaks", hash.to_hex())));
+    assert_eq!(
+        path,
+        dir.path().join(format!("{}.rizzpeaks", hash.to_hex()))
+    );
     assert_eq!(path, peaks_path(dir.path(), &hash));
 
     let bytes = std::fs::read(&path).unwrap();

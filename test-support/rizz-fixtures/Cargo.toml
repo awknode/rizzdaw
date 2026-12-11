@@ -12,5 +12,4 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-rizz-core = { workspace = true }
 hound = { workspace = true }

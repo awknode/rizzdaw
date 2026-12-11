@@ -307,8 +307,10 @@ impl PeakPyramid {
             };
             pos += n;
             let data = raw
-                .chunks_exact(2)
-                .map(|b| i16::from_le_bytes([b[0], b[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| i16::from_le_bytes(*b))
                 .collect();
             levels.push(PeakLevel {
                 samples_per_pair: u64::from(BASE_SAMPLES_PER_PAIR) << i.min(63),

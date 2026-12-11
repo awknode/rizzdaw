@@ -259,7 +259,10 @@ mod tests {
             ("pcm f32", CODEC_ID_PCM_F32LE),
             ("pcm f64", CODEC_ID_PCM_F64LE),
         ] {
-            assert!(codecs.get_audio_decoder(id).is_some(), "{name} decoder missing");
+            assert!(
+                codecs.get_audio_decoder(id).is_some(),
+                "{name} decoder missing"
+            );
         }
     }
 }

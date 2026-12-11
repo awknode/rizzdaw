@@ -327,7 +327,7 @@ fn run_import(
         !cancelled()
     })?;
     let native = Arc::new(decoded.buffer);
-    let media_id = options.media_id.unwrap_or_else(MediaId::new);
+    let media_id = options.media_id.unwrap_or_default();
 
     let resampled = match options.engine_rate {
         Some(rate) if rate == native.sample_rate() => Some(native.clone()),
