@@ -1,0 +1,180 @@
+//! The Null driver (§2.3 `NullAudioIo`, R-IO-02): keeps the renderer running
+//! from a timer thread at device cadence when no device is available.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use rizz_core::engine_api::EngineStatus;
+
+use crate::bridge::RenderSlot;
+use crate::renderer::AudioRenderer;
+
+/// A timer thread that calls the renderer every `block / sample_rate`
+/// seconds and discards the output.
+///
+/// Deadlines are absolute (`start + n * period`), so the average cadence is
+/// exact even with coarse sleeps. If the thread falls more than one period
+/// behind, it counts an xrun in `EngineStatus` (R-RT-04) and resynchronises
+/// instead of rendering a burst. Stopping (or dropping) joins the thread.
+pub struct NullDriver {
+    stop: Arc<AtomicBool>,
+    frames: Arc<AtomicU64>,
+    handle: Option<JoinHandle<()>>,
+    sample_rate: u32,
+    block: u32,
+}
+
+impl NullDriver {
+    /// Starts the timer thread rendering `block` frames at `sample_rate` Hz
+    /// through `slot`. Publishes the format to `status`.
+    ///
+    /// The caller is responsible for having prepared the bridge at this
+    /// format (see [`NullDriver::start_with_renderer`] for a standalone driver).
+    ///
+    /// # Panics
+    /// If the OS cannot spawn a thread.
+    #[must_use]
+    pub fn start(
+        slot: Arc<RenderSlot>,
+        status: Arc<EngineStatus>,
+        sample_rate: u32,
+        block: u32,
+    ) -> Self {
+        let sample_rate = sample_rate.max(1);
+        let block = block.max(1);
+        status.set_stream_format(sample_rate, block);
+        let stop = Arc::new(AtomicBool::new(false));
+        let frames = Arc::new(AtomicU64::new(0));
+        let period = Duration::from_secs_f64(f64::from(block) / f64::from(sample_rate));
+        let handle = {
+            let stop = Arc::clone(&stop);
+            let frames = Arc::clone(&frames);
+            std::thread::Builder::new()
+                .name("rizz-null-audio".into())
+                .spawn(move || run(&slot, &status, &stop, &frames, period, block))
+                .expect("spawn null audio thread")
+        };
+        Self {
+            stop,
+            frames,
+            handle: Some(handle),
+            sample_rate,
+            block,
+        }
+    }
+
+    /// Standalone Null audio I/O: prepares `renderer` and starts driving it.
+    #[must_use]
+    pub fn start_with_renderer(
+        renderer: Box<dyn AudioRenderer>,
+        status: Arc<EngineStatus>,
+        sample_rate: u32,
+        block: u32,
+    ) -> Self {
+        let slot = Arc::new(RenderSlot::new(renderer));
+        slot.with_exclusive(|b| b.prepare(sample_rate, block as usize));
+        Self::start(slot, status, sample_rate, block)
+    }
+
+    /// Frames rendered so far.
+    #[must_use]
+    pub fn frames_rendered(&self) -> u64 {
+        self.frames.load(Ordering::Relaxed)
+    }
+
+    /// The `(sample_rate, block)` the driver runs at.
+    #[must_use]
+    pub fn format(&self) -> (u32, u32) {
+        (self.sample_rate, self.block)
+    }
+
+    /// Stops and joins the timer thread.
+    pub fn stop(mut self) {
+        self.shutdown();
+    }
+
+    fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for NullDriver {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn run(
+    slot: &RenderSlot,
+    status: &EngineStatus,
+    stop: &AtomicBool,
+    frames: &AtomicU64,
+    period: Duration,
+    block: u32,
+) {
+    let mut next = Instant::now() + period;
+    while !stop.load(Ordering::Relaxed) {
+        let now = Instant::now();
+        if now < next {
+            std::thread::sleep(next - now);
+            continue;
+        }
+        if now > next + period {
+            status.add_xrun();
+            next = now;
+        }
+        if slot
+            .try_with(|b| b.render_discard(block as usize))
+            .is_some()
+        {
+            frames.fetch_add(u64::from(block), Ordering::Relaxed);
+        }
+        next += period;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    struct Counter(Arc<AtomicUsize>);
+    impl AudioRenderer for Counter {
+        fn prepare(&mut self, _: u32, _: usize) {}
+        fn process(&mut self, _: &mut [&mut [f32]], frames: usize) {
+            self.0.fetch_add(frames, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn null_driver_runs_at_device_cadence() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let status = Arc::new(EngineStatus::new());
+        // 480 frames at 48 kHz = 10 ms per block.
+        let d = NullDriver::start_with_renderer(
+            Box::new(Counter(Arc::clone(&count))),
+            Arc::clone(&status),
+            48_000,
+            480,
+        );
+        assert_eq!(d.format(), (48_000, 480));
+        let t0 = Instant::now();
+        std::thread::sleep(Duration::from_millis(500));
+        let frames = count.load(Ordering::Relaxed) as f64;
+        let elapsed = t0.elapsed().as_secs_f64();
+        d.stop();
+        let expected = elapsed * 48_000.0;
+        // Cadence within 15% of real time (scheduler jitter on CI).
+        assert!(
+            (frames - expected).abs() < expected * 0.15,
+            "rendered {frames} frames, expected about {expected}"
+        );
+        let snap = status.snapshot();
+        assert_eq!((snap.sample_rate, snap.block_size), (48_000, 480));
+    }
+}
