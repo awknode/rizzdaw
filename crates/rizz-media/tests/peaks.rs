@@ -82,12 +82,16 @@ fn odd_pair_counts_and_sine_extremes() {
     let p = PeakPyramid::build(&[&x]).unwrap();
     let counts: Vec<usize> = p.levels().iter().map(|l| l.pairs()).collect();
     assert_eq!(counts, vec![2049, 1025, 513]);
-    // From level 1 up each pair spans whole cycles: min ≈ -0.8, max ≈ 0.8.
+    // From level 1 up each pair spans whole cycles: min ≈ -0.8, max ≈ 0.8,
+    // except the last pair, which only covers level-0 pair 2048 (a positive
+    // half cycle) because the pair counts are odd.
     for l in &p.levels()[1..] {
-        for j in 0..l.pairs() {
+        for j in 0..l.pairs() - 1 {
             let (lo, hi) = l.min_max(0, j).unwrap();
             assert!((lo + 0.8).abs() < 1e-3 && (hi - 0.8).abs() < 1e-3, "{lo} {hi}");
         }
+        let (lo, hi) = l.min_max(0, l.pairs() - 1).unwrap();
+        assert!(lo.abs() <= LSB && (hi - 0.8).abs() < 1e-3, "last: {lo} {hi}");
     }
     // Level 0 pair 0 covers the positive half cycle.
     let (lo, hi) = p.level(0).unwrap().min_max(0, 0).unwrap();
