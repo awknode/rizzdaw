@@ -1,0 +1,100 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/rizz-core",
+    "crates/rizz-dsp",
+    "crates/rizz-media",
+    "crates/rizz-engine",
+    "crates/rizz-audio-io",
+    "crates/rizz-persist",
+    "crates/rizz-plugin",
+    "crates/rizz-plugin-clap",
+    "crates/rizz-ui",
+    "apps/rizzdaw",
+    "apps/rizzdaw-cli",
+    "test-support/rizz-test-plugin",
+    "test-support/rizz-fixtures",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+authors = ["RizzDAW contributors"]
+publish = false
+
+# Pinned candidate dependencies (SPEC §7, D-10: latest release published at
+# least 7 days before adoption on 2026-12-11; exact versions locked in Cargo.lock).
+# Member crates opt in with `name = { workspace = true }`.
+[workspace.dependencies]
+# Internal crates
+rizz-core = { path = "crates/rizz-core" }
+rizz-dsp = { path = "crates/rizz-dsp" }
+rizz-media = { path = "crates/rizz-media" }
+rizz-engine = { path = "crates/rizz-engine" }
+rizz-audio-io = { path = "crates/rizz-audio-io" }
+rizz-persist = { path = "crates/rizz-persist" }
+rizz-plugin = { path = "crates/rizz-plugin" }
+rizz-plugin-clap = { path = "crates/rizz-plugin-clap" }
+rizz-ui = { path = "crates/rizz-ui" }
+rizz-fixtures = { path = "test-support/rizz-fixtures" }
+
+# UI (D-3)
+eframe = { version = "=0.38.0", default-features = false }
+egui = "=0.38.0"
+egui-wgpu = "=0.38.0"
+egui_extras = "=0.38.0"
+egui_kittest = "=0.38.0"
+wgpu = "=30.0.2" # matches egui-wgpu 0.38 requirement (^30.0)
+raw-window-handle = "=0.6.2"
+
+# Audio I/O (D-4)
+cpal = "=0.18.2"
+
+# Real-time and concurrency
+rtrb = "=0.4.1"
+crossbeam-channel = "=0.5.17"
+# NOTE: assert_no_alloc is licensed BSD-1-Clause, which is not in the D-7
+# allowlist. It is pinned here for visibility only; adding it to any crate
+# requires an owner decision (see docs/environment.md, open findings).
+assert_no_alloc = "=1.1.2"
+
+# Media
+symphonia = "=0.6.1" # MPL-2.0, unmodified (D-6)
+rubato = "=5.1.0"
+realfft = "=3.5.1"
+rustfft = "=6.4.1"
+hound = "=3.5.1"
+
+# Serialization, compression, hashing, ids
+serde = { version = "=1.0.228", features = ["derive", "rc"] }
+serde_json = "=1.0.154"
+zstd = "=0.14.5"
+blake3 = "=1.8.9"
+uuid = { version = "=1.29.3", features = ["v4", "serde"] }
+
+# CLAP (D-5)
+clack-host = "=0.2.0"
+clack-extensions = "=0.2.0"
+clack-plugin = "=0.2.0"
+clap-sys = "=0.6.0" # fallback only
+
+# Platform / app
+rfd = "=0.18.0"
+directories = "=6.0.0"
+
+# Logging and errors
+tracing = "=0.1.44"
+tracing-subscriber = "=0.3.23"
+thiserror = "=2.0.21"
+anyhow = "=1.0.105"
+
+# Testing
+proptest = "=1.12.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[profile.release]
+debug = "line-tables-only"

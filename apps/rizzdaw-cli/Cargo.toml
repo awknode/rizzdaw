@@ -1,0 +1,12 @@
+[package]
+name = "rizzdaw-cli"
+description = "RizzDAW headless command-line tools (T-24)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

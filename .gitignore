@@ -1,0 +1,6 @@
+/target/
+**/*.rs.bk
+*.pdb
+# Builder worktrees live outside the repository (C:\Users\kyle\projects\rizzdaw-wt\).
+/.vscode/
+/.idea/

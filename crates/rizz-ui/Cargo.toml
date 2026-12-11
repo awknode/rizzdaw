@@ -1,0 +1,12 @@
+[package]
+name = "rizz-ui"
+description = "RizzDAW user interface: design system, views, widgets (T-15)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

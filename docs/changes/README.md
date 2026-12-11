@@ -1,0 +1,37 @@
+# Contract change records
+
+The public types and traits of `rizz-core` (SPEC §3 "Shared contracts") are
+frozen at the git tag `contracts-v1`. After the freeze, any change to them
+follows this procedure (SPEC §3.7).
+
+## Procedure
+
+1. **Builders** who need a contract change do not edit `rizz-core` public
+   contracts. They write `docs/changes/CR-draft-<TASK-ID>.md` in their worktree,
+   continue with a local stub, and mention the draft in their handoff under
+   `CONTRACT CHANGE REQUESTS`.
+2. **The integrator** (contract owner) reviews the draft. If accepted, it is
+   renumbered to `docs/changes/CR-nnn.md` (three digits, sequential, never
+   reused) and merged together with the contract change.
+3. Only the integrator merges CRs. Every task affected by a CR is notified in
+   its next handoff/prompt, and the listed checks are rerun on `main`.
+
+## Required contents of a CR
+
+Each `CR-nnn.md` must contain these sections:
+
+- **Reason** — why the change is needed (link the task and requirement IDs).
+- **Old behaviour** — the current contract (signatures, semantics).
+- **New behaviour** — the proposed contract.
+- **Affected crates and tasks** — e.g. `rizz-engine` (T-13), `rizz-ui` (T-15).
+- **Compatibility impact** — source/serde/file-format impact; whether a
+  persistence migration (R-FILE-04) is needed.
+- **Checks to rerun** — at minimum `./scripts/check.ps1`, plus any crate or
+  journey tests that exercise the changed contract.
+- **Status** — draft | accepted | rejected, with date and approver.
+
+## Index
+
+| CR | Title | Status |
+|---|---|---|
+| — | none yet | — |

@@ -1,0 +1,12 @@
+[package]
+name = "rizz-core"
+description = "Document model, IDs, time units, parameter descriptors, edit API, and engine/plugin contracts (SPEC 3)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

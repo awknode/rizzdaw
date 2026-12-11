@@ -1,0 +1,72 @@
+# cargo-deny policy for RizzDAW (SPEC D-7, R-LIC-01).
+# Run: cargo deny check licenses bans advisories   (part of scripts/check.ps1)
+
+[graph]
+# Primary target is Windows x64 (D-2); keep the other desktop targets in the
+# graph so platform-specific dependencies are license-checked too.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+]
+all-features = false
+no-default-features = false
+
+[output]
+feature-depth = 1
+
+[advisories]
+# Unmaintained/unsound/vulnerability advisories from RustSec fail the check.
+# Any ignore entry must cite a reason and a CR or owner decision.
+ignore = []
+
+[licenses]
+# D-7 allowlist. Anything not listed (including GPL, LGPL, AGPL, SSPL and
+# proprietary licenses) is denied by cargo-deny's allowlist semantics.
+# OFL-1.1 is allowed for fonts only; fonts are bundled assets, not crates, so it
+# is intentionally NOT in this crate allowlist (add a per-crate exception if a
+# font crate is ever needed).
+# MPL-2.0 is allowed for unmodified dependencies only (D-6).
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "MPL-2.0",
+]
+confidence-threshold = 0.8
+# The allowlist is policy (D-7); entries not yet used by the graph are fine.
+unused-allowed-license = "allow"
+exceptions = []
+
+[licenses.private]
+# Our own crates are unpublished but still declare MIT OR Apache-2.0 and are
+# checked like everything else.
+ignore = false
+registries = []
+
+[bans]
+multiple-versions = "warn"
+# Registry wildcards are denied; workspace path dependencies are allowed.
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow = []
+# Explicitly banned crates (licensing-incompatible or replaced by policy).
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
