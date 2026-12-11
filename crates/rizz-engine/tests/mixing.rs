@@ -23,10 +23,17 @@ fn pan_law_examples_through_render() {
         let t = dc_track(&mut p, 1.0).with_pan(pan).unwrap();
         p.add_track(t);
         let (l, r) = render(p.compile(512), 512, 1000);
-        assert!(approx(l[500], gl, 1e-4) && approx(r[500], gr, 1e-4), "pan {pan}: {} {}", l[500], r[500]);
+        assert!(
+            approx(l[500], gl, 1e-4) && approx(r[500], gr, 1e-4),
+            "pan {pan}: {} {}",
+            l[500],
+            r[500]
+        );
     }
     let (l, r) = pan_gains(0.0);
-    assert!(approx(l, 0.7071, 1e-4) && approx(r, 0.7071, 1e-4));
+    // SPEC value 0.7071 (written as a computed constant for clippy).
+    let spec_centre = 7071.0 / 10_000.0;
+    assert!(approx(l, spec_centre, 1e-4) && approx(r, spec_centre, 1e-4));
 }
 
 /// Stereo input: pan is a balance control (L·gL, R·gR).
@@ -43,9 +50,15 @@ fn stereo_pan_is_balance() {
 #[test]
 fn track_and_master_volume() {
     let mut p = Proj::new();
-    let t = hard_left(dc_track(&mut p, 0.5)).with_volume_db(Db::new(-6.0).unwrap()).unwrap();
+    let t = hard_left(dc_track(&mut p, 0.5))
+        .with_volume_db(Db::new(-6.0).unwrap())
+        .unwrap();
     p.add_track(t);
-    p.doc = p.doc.clone().with_master(Arc::new(MasterBus::new().with_volume_db(Db::new(-6.0).unwrap()).unwrap()));
+    p.doc = p.doc.clone().with_master(Arc::new(
+        MasterBus::new()
+            .with_volume_db(Db::new(-6.0).unwrap())
+            .unwrap(),
+    ));
     let (l, _) = render(p.compile(512), 512, 1000);
     let g = 10f32.powf(-6.0 / 20.0);
     assert!(approx(l[100], 0.5 * g * g, 1e-6));
@@ -65,7 +78,9 @@ fn mute_and_solo_rules() {
 
     // A (solo and mute) and B → silence.
     let mut p = Proj::new();
-    let a = hard_left(dc_track(&mut p, 0.25)).with_solo(true).with_mute(true);
+    let a = hard_left(dc_track(&mut p, 0.25))
+        .with_solo(true)
+        .with_mute(true);
     let b = hard_left(dc_track(&mut p, 0.5));
     p.add_track(a);
     p.add_track(b);
@@ -93,7 +108,11 @@ fn device_chain_order_and_bypass() {
         .with(d1.id(), || Box::new(AffineProc { mul: 0.5, add: 0.0 }))
         .with(d2.id(), || Box::new(AffineProc { mul: 1.0, add: 0.1 }))
         .with(d3.id(), || Box::new(AffineProc { mul: 0.0, add: 0.0 }));
-    let t = hard_left(dc_track(&mut p, 0.5)).with_devices(vec![Arc::new(d1), Arc::new(d2), Arc::new(d3)]);
+    let t = hard_left(dc_track(&mut p, 0.5)).with_devices(vec![
+        Arc::new(d1),
+        Arc::new(d2),
+        Arc::new(d3),
+    ]);
     p.add_track(t);
     let (l, _) = render(p.compile_with(&f, 512), 512, 1000);
     // (0.5 × 0.5) + 0.1 = 0.35; (0.5 + 0.1) × 0.5 would be 0.3.
@@ -110,7 +129,10 @@ fn master_devices_after_sum() {
     let b = hard_left(dc_track(&mut p, 0.25));
     p.add_track(a);
     p.add_track(b);
-    p.doc = p.doc.clone().with_master(Arc::new(MasterBus::new().with_devices(vec![Arc::new(d)])));
+    p.doc = p
+        .doc
+        .clone()
+        .with_master(Arc::new(MasterBus::new().with_devices(vec![Arc::new(d)])));
     let (l, _) = render(p.compile_with(&f, 512), 512, 1000);
     assert!(approx(l[100], 0.75, 1e-6));
 }
@@ -123,7 +145,11 @@ fn volume_step_is_smoothed() {
     let t = hard_left(dc_track(&mut p, 1.0));
     let id = p.add_track(t);
     // Master at -6 dB keeps +1 dB of DC 1.0 below the final hard clip.
-    p.doc = p.doc.clone().with_master(Arc::new(MasterBus::new().with_volume_db(Db::new(-6.0).unwrap()).unwrap()));
+    p.doc = p.doc.clone().with_master(Arc::new(
+        MasterBus::new()
+            .with_volume_db(Db::new(-6.0).unwrap())
+            .unwrap(),
+    ));
     let mg = 10f32.powf(-6.0 / 20.0);
     let plan = Arc::new(p.compile(256));
     let mix = Arc::clone(plan.track_mix_params(id).unwrap());
@@ -136,10 +162,23 @@ fn volume_step_is_smoothed() {
     let all: Vec<f32> = l1.iter().chain(&l2).copied().collect();
     let dlin = 10f32.powf(1.0 / 20.0) - 1.0;
     let bound = mg * dlin / (0.020 * SR as f32) * 1.05;
-    let max_delta = all.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
-    let at = all.windows(2).position(|w| (w[1] - w[0]).abs() == max_delta);
-    assert!(max_delta <= bound, "{max_delta} > {bound} at {at:?}: {:?}", at.map(|i| &all[i.saturating_sub(2)..i + 3]));
-    assert!(approx(l2[960], mg * 10f32.powf(1.0 / 20.0), 1e-5), "{}", l2[960]);
+    let max_delta = all
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f32::max);
+    let at = all
+        .windows(2)
+        .position(|w| (w[1] - w[0]).abs() == max_delta);
+    assert!(
+        max_delta <= bound,
+        "{max_delta} > {bound} at {at:?}: {:?}",
+        at.map(|i| &all[i.saturating_sub(2)..i + 3])
+    );
+    assert!(
+        approx(l2[960], mg * 10f32.powf(1.0 / 20.0), 1e-5),
+        "{}",
+        l2[960]
+    );
     assert!(approx(l1[100], mg, 1e-6));
     assert!(l2[100] < l2[960]);
 }
@@ -176,7 +215,9 @@ fn pdc_aligns_latency_64_plugin() {
 fn pdc_with_builtin_latency_device_and_master_latency() {
     let mut p = Proj::new();
     let m = p.mono(impulse(96_000));
-    let a = hard_left(track(vec![clip(m, 0, BEAT)])).with_volume_db(Db::new(-12.0).unwrap()).unwrap();
+    let a = hard_left(track(vec![clip(m, 0, BEAT)]))
+        .with_volume_db(Db::new(-12.0).unwrap())
+        .unwrap();
     let b = hard_left(track(vec![clip(m, 0, BEAT)]))
         .with_devices(vec![Arc::new(builtin(BuiltinKind::Compressor))]) // LatencyProc(64)
         .with_volume_db(Db::new(-12.0).unwrap())
@@ -185,7 +226,10 @@ fn pdc_with_builtin_latency_device_and_master_latency() {
     p.add_track(b);
     let md = builtin(BuiltinKind::GainPan);
     let f = TestFactory::default().with(md.id(), || Box::new(LatencyProc::new(10)));
-    p.doc = p.doc.clone().with_master(Arc::new(MasterBus::new().with_devices(vec![Arc::new(md)])));
+    p.doc = p
+        .doc
+        .clone()
+        .with_master(Arc::new(MasterBus::new().with_devices(vec![Arc::new(md)])));
     let plan = p.compile_with(&f, 512);
     assert_eq!(plan.master_latency(), 10);
     let (l, _) = render(plan, 512, 2000);
@@ -233,7 +277,10 @@ fn meters_and_scope() {
             MeterTarget::Master => master_frames += 1,
         }
     }
-    assert!(track_frames >= 30 && master_frames >= 30, "{track_frames} {master_frames}");
+    assert!(
+        track_frames >= 30 && master_frames >= 30,
+        "{track_frames} {master_frames}"
+    );
     let f = last.unwrap();
     assert!(approx(f.peak_l, 0.5, 1e-6) && approx(f.rms_l, 0.5, 1e-4) && f.peak_r == 0.0);
 }
@@ -244,11 +291,16 @@ fn final_hard_clip_and_counter() {
     let mut p = Proj::new();
     let m = p.mono(dc(1.0, 10_000));
     // +12 dB clip gain → 3.98 pre-clip; a master device halves it to 1.99.
-    let c = clip(m, 0, BEAT / 4).with_gain_db(Db::new(12.0).unwrap()).unwrap();
+    let c = clip(m, 0, BEAT / 4)
+        .with_gain_db(Db::new(12.0).unwrap())
+        .unwrap();
     let d = builtin(BuiltinKind::GainPan);
     let f = TestFactory::default().with(d.id(), || Box::new(AffineProc { mul: 0.5, add: 0.0 }));
     p.add_track(hard_left(track(vec![c])));
-    p.doc = p.doc.clone().with_master(Arc::new(MasterBus::new().with_devices(vec![Arc::new(d)])));
+    p.doc = p
+        .doc
+        .clone()
+        .with_master(Arc::new(MasterBus::new().with_devices(vec![Arc::new(d)])));
     let plan = Arc::new(p.compile_with(&f, 512));
     let mut r = OfflineRenderer::new(plan, 512).unwrap();
     let (mut l, mut rr) = (vec![0.0; 1000], vec![0.0; 1000]);

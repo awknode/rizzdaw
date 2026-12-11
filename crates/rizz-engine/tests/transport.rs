@@ -9,7 +9,9 @@ use std::time::Duration;
 use common::*;
 use rizz_core::engine_api::{EngineCommandSink, SinkError, TransportCmd};
 use rizz_core::{BuiltinKind, Db, FadeShape, ParamValues, Ticks};
-use rizz_engine::{Engine, EngineConfig, MIX_PAN_SLOT, MIX_VOLUME_SLOT, NullAudioIo, OfflineRenderer};
+use rizz_engine::{
+    Engine, EngineConfig, MIX_PAN_SLOT, MIX_VOLUME_SLOT, NullAudioIo, OfflineRenderer,
+};
 
 /// A ramp whose value identifies the media frame: `k / 2^17` (exact).
 fn ramp(len: usize) -> Vec<f32> {
@@ -86,7 +88,10 @@ fn play_stop_fades_and_return_position() {
     h.transport(TransportCmd::Play).unwrap();
     let (l, _) = block(&mut e, 512);
     for (i, v) in l.iter().enumerate().take(240) {
-        assert!(approx(*v, 0.5 * (i + 1) as f32 / 240.0, 1e-6), "fade-in {i}: {v}");
+        assert!(
+            approx(*v, 0.5 * (i + 1) as f32 / 240.0, 1e-6),
+            "fade-in {i}: {v}"
+        );
     }
     assert_eq!(l[240], 0.5);
     assert_eq!(h.status().snapshot().position_samples, 24_512);
@@ -95,11 +100,18 @@ fn play_stop_fades_and_return_position() {
     h.transport(TransportCmd::Stop).unwrap();
     let (l, _) = block(&mut e, 512);
     for (i, v) in l.iter().enumerate().take(240) {
-        assert!(approx(*v, 0.5 * (239 - i) as f32 / 240.0, 1e-6), "fade-out {i}: {v}");
+        assert!(
+            approx(*v, 0.5 * (239 - i) as f32 / 240.0, 1e-6),
+            "fade-out {i}: {v}"
+        );
     }
     assert!(l[239..].iter().all(|v| *v == 0.0));
     assert!(!e.is_playing());
-    assert_eq!(e.position_samples(), 24_000, "Stop returns to the play start");
+    assert_eq!(
+        e.position_samples(),
+        24_000,
+        "Stop returns to the play start"
+    );
     let snap = h.status().snapshot();
     assert!(!snap.playing);
     assert_eq!(snap.position_samples, 24_000);
@@ -159,16 +171,22 @@ fn fixture() -> (Proj, rizz_core::TrackId) {
             .unwrap(),
     ])
     .with_devices(vec![
-        Arc::new(builtin(BuiltinKind::GainPan).with_params(ParamValues::new().with("gain_db", -9.0))),
+        Arc::new(
+            builtin(BuiltinKind::GainPan).with_params(ParamValues::new().with("gain_db", -9.0)),
+        ),
         Arc::new(builtin(BuiltinKind::Filter)),
     ])
     .with_pan(-0.3)
     .unwrap();
-    let b = track(vec![clip(ms, 13, 2 * BAR).with_fades(Ticks(77), Ticks(BEAT), FadeShape::Linear).unwrap()])
-        .with_devices(vec![
-            Arc::new(builtin(BuiltinKind::Compressor)), // latency 64
-            Arc::new(plugin_slot("test.latency7")),
-        ]);
+    let b = track(vec![
+        clip(ms, 13, 2 * BAR)
+            .with_fades(Ticks(77), Ticks(BEAT), FadeShape::Linear)
+            .unwrap(),
+    ])
+    .with_devices(vec![
+        Arc::new(builtin(BuiltinKind::Compressor)), // latency 64
+        Arc::new(plugin_slot("test.latency7")),
+    ]);
     let ta = p.add_track(a);
     p.add_track(b);
     p.set_loop(BEAT / 2, BAR + 7);
@@ -180,7 +198,9 @@ fn render_fixture(block: usize, max_block: usize) -> (Vec<f32>, Vec<f32>) {
     let plan = p.compile(max_block);
     // Track-volume and pan steps before the first block: ramps start at
     // sample 0 for any block size.
-    plan.track_mix_params(ta).unwrap().set(MIX_VOLUME_SLOT, -4.0);
+    plan.track_mix_params(ta)
+        .unwrap()
+        .set(MIX_VOLUME_SLOT, -4.0);
     plan.track_mix_params(ta).unwrap().set(MIX_PAN_SLOT, 0.4);
     render(plan, block, 250_000)
 }
@@ -207,8 +227,16 @@ fn block_size_independence() {
 #[test]
 fn determinism() {
     let (a, b) = (render_fixture(512, 512), render_fixture(512, 512));
-    assert!(a.0.iter().zip(&b.0).all(|(x, y)| x.to_bits() == y.to_bits()));
-    assert!(a.1.iter().zip(&b.1).all(|(x, y)| x.to_bits() == y.to_bits()));
+    assert!(
+        a.0.iter()
+            .zip(&b.0)
+            .all(|(x, y)| x.to_bits() == y.to_bits())
+    );
+    assert!(
+        a.1.iter()
+            .zip(&b.1)
+            .all(|(x, y)| x.to_bits() == y.to_bits())
+    );
 }
 
 /// `NullAudioIo` drives the same `process_block` from a timer thread.
@@ -234,9 +262,15 @@ fn command_sink_errors() {
     let mut h = parts.handle;
     let p = Proj::new();
     h.submit_plan(Arc::new(p.compile(64))).unwrap();
-    assert_eq!(h.submit_plan(Arc::new(p.compile(64))), Err(SinkError::QueueFull));
+    assert_eq!(
+        h.submit_plan(Arc::new(p.compile(64))),
+        Err(SinkError::QueueFull)
+    );
     drop(parts.engine);
-    assert_eq!(h.transport(TransportCmd::Play), Err(SinkError::Disconnected));
+    assert_eq!(
+        h.transport(TransportCmd::Play),
+        Err(SinkError::Disconnected)
+    );
 }
 
 #[test]

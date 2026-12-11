@@ -72,8 +72,9 @@ impl LinearSmoother {
                 self.current = self.target;
             } else {
                 let k = f64::from(self.ramp_len - self.remaining) / f64::from(self.ramp_len);
-                self.current =
-                    (f64::from(self.start) + (f64::from(self.target) - f64::from(self.start)) * k) as f32;
+                self.current = (f64::from(self.start)
+                    + (f64::from(self.target) - f64::from(self.start)) * k)
+                    as f32;
             }
         }
         self.current

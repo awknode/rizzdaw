@@ -437,7 +437,10 @@ impl Engine {
     fn process_inner(&mut self, out: &mut [&mut [f32]], frames: usize) {
         // 1. Plan swap at the block boundary (R-RT-02).
         if let Some(p) = self.holding.take() {
-            self.retire_plan(p);
+            // Retry; a plan already counted as missed is not counted again.
+            if let Err(PushError::Full(p)) = self.retire.push(p) {
+                self.holding = Some(p);
+            }
         }
         while self.holding.is_none() {
             match self.plans.pop() {

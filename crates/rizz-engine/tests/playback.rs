@@ -42,7 +42,10 @@ fn overlapping_clips_latest_wins() {
     let a = p.mono(dc(0.5, 200_000));
     let b = p.mono(dc(0.25, 200_000));
     // a covers beats 0..4, b covers beats 1..2 → 0.5, 0.25, 0.5, 0.5.
-    p.add_track(hard_left(track(vec![clip(a, 0, 4 * BEAT), clip(b, BEAT, BEAT)])));
+    p.add_track(hard_left(track(vec![
+        clip(a, 0, 4 * BEAT),
+        clip(b, BEAT, BEAT),
+    ])));
     let (l, _) = render(p.compile(512), 512, 96_000);
     assert_eq!(l[0], 0.5);
     assert_eq!(l[23_999], 0.5);
@@ -69,11 +72,12 @@ fn channel_mapping() {
     let three = p.add_media(vec![dc(0.5, 10_000), dc(0.25, 10_000), dc(0.9, 10_000)]);
     p.add_track(track(vec![clip(three, 0, BEAT / 4)]));
     let plan = p.compile(512);
-    assert!(plan
-        .report()
-        .warnings
-        .iter()
-        .any(|w| w.kind == CompileIssueKind::ExtraChannelsIgnored));
+    assert!(
+        plan.report()
+            .warnings
+            .iter()
+            .any(|w| w.kind == CompileIssueKind::ExtraChannelsIgnored)
+    );
     let (l, r) = render(plan, 512, 1000);
     assert!(approx(l[10], 0.5 * CENTRE, 1e-6));
     assert!(approx(r[10], 0.25 * CENTRE, 1e-6));
@@ -88,7 +92,9 @@ fn source_offset_converted_from_native_rate() {
     let ramp: Vec<f32> = (0..96_000).map(|k| k as f32 / 131_072.0).collect();
     // Declared at 24 kHz native: 48,000 native frames = 2 s.
     let m = p.add_media_native(vec![ramp], 24_000, 48_000);
-    let c = clip(m, 0, BEAT).with_source_offset(Samples(12_000)).unwrap(); // 0.5 s
+    let c = clip(m, 0, BEAT)
+        .with_source_offset(Samples(12_000))
+        .unwrap(); // 0.5 s
     p.add_track(hard_left(track(vec![c])));
     let (l, _) = render(p.compile(512), 512, 100);
     assert_eq!(l[0], 24_000.0 / 131_072.0);
@@ -102,11 +108,12 @@ fn source_range_clamped_to_media_with_warning() {
     // 1 beat = 24,000 samples but media has 1,000 frames.
     p.add_track(hard_left(track(vec![clip(m, 0, BEAT)])));
     let plan = p.compile(512);
-    assert!(plan
-        .report()
-        .warnings
-        .iter()
-        .any(|w| w.kind == CompileIssueKind::SourceClamped));
+    assert!(
+        plan.report()
+            .warnings
+            .iter()
+            .any(|w| w.kind == CompileIssueKind::SourceClamped)
+    );
     let (l, _) = render(plan, 512, 2000);
     assert_eq!(l[999], 0.5);
     assert_eq!(l[1000], 0.0);
@@ -119,7 +126,12 @@ fn missing_media_is_silent_with_warning() {
     p.media.buffers.clear(); // not decoded yet
     p.add_track(track(vec![clip(m, 0, BEAT)]));
     let plan = p.compile(512);
-    assert!(plan.report().warnings.iter().any(|w| w.kind == CompileIssueKind::MediaUnavailable));
+    assert!(
+        plan.report()
+            .warnings
+            .iter()
+            .any(|w| w.kind == CompileIssueKind::MediaUnavailable)
+    );
     let (l, r) = render(plan, 512, 2000);
     assert!(nonzero(&l).is_empty() && nonzero(&r).is_empty());
 }
@@ -172,14 +184,18 @@ fn clip_gain_linear_multiplier() {
     let mut p = Proj::new();
     let m = p.mono(dc(0.5, 10_000));
     p.add_track(hard_left(track(vec![
-        clip(m, 0, BEAT / 4).with_gain_db(Db::new(-6.0).unwrap()).unwrap(),
+        clip(m, 0, BEAT / 4)
+            .with_gain_db(Db::new(-6.0).unwrap())
+            .unwrap(),
     ])));
     let (l, _) = render(p.compile(512), 512, 100);
     assert!(approx(l[5], 0.5 * 10f32.powf(-6.0 / 20.0), 1e-6));
 
     let mut p = Proj::new();
     let m = p.mono(dc(0.5, 10_000));
-    p.add_track(hard_left(track(vec![clip(m, 0, BEAT / 4).with_gain_db(Db::NEG_INF).unwrap()])));
+    p.add_track(hard_left(track(vec![
+        clip(m, 0, BEAT / 4).with_gain_db(Db::NEG_INF).unwrap(),
+    ])));
     let (l, _) = render(p.compile(512), 512, 100);
     assert!(nonzero(&l).is_empty());
 }

@@ -252,7 +252,11 @@ pub struct TestFactory {
 }
 
 impl TestFactory {
-    pub fn with(mut self, id: DeviceId, f: impl Fn() -> Box<dyn Processor> + Send + Sync + 'static) -> Self {
+    pub fn with(
+        mut self,
+        id: DeviceId,
+        f: impl Fn() -> Box<dyn Processor> + Send + Sync + 'static,
+    ) -> Self {
         self.overrides.insert(id, Arc::new(f));
         self
     }
@@ -281,7 +285,13 @@ pub struct DelayPlugin {
 }
 
 impl PluginProcessor for DelayPlugin {
-    fn process(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]], frames: usize, _: &[ParamEvent]) {
+    fn process(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        _: &[ParamEvent],
+    ) {
         for i in 0..frames {
             let (xl, xr) = (inputs[0][i], inputs[1][i]);
             if self.n == 0 {
@@ -387,7 +397,12 @@ impl Proj {
 
     /// Adds media whose engine-rate buffer is `channels`, declared at
     /// `native_rate` with `native_frames` frames.
-    pub fn add_media_native(&mut self, channels: Vec<Vec<f32>>, native_rate: u32, native_frames: u64) -> MediaId {
+    pub fn add_media_native(
+        &mut self,
+        channels: Vec<Vec<f32>>,
+        native_rate: u32,
+        native_frames: u64,
+    ) -> MediaId {
         let id = MediaId::new();
         let n = channels.len() as u16;
         let r = MediaRef::new(
@@ -426,7 +441,13 @@ impl Proj {
             .doc
             .tracks()
             .iter()
-            .map(|x| if x.id() == t.id() { Arc::new(t.clone()) } else { Arc::clone(x) })
+            .map(|x| {
+                if x.id() == t.id() {
+                    Arc::new(t.clone())
+                } else {
+                    Arc::clone(x)
+                }
+            })
             .collect();
         self.doc = self.doc.clone().with_tracks(tracks);
     }
@@ -444,7 +465,14 @@ impl Proj {
     }
 
     pub fn compile_with(&self, f: &TestFactory, max_block: usize) -> RenderPlan {
-        compile(&self.doc, &self.media, f, &TestPlugins::default(), cfg(max_block)).unwrap()
+        compile(
+            &self.doc,
+            &self.media,
+            f,
+            &TestPlugins::default(),
+            cfg(max_block),
+        )
+        .unwrap()
     }
 
     pub fn compile(&self, max_block: usize) -> RenderPlan {
@@ -468,7 +496,8 @@ pub fn clip(media: MediaId, start: i64, len: i64) -> Clip {
 
 /// A track with the given clips (sorted by the caller) at 0 dB.
 pub fn track(clips: Vec<Clip>) -> Track {
-    Track::new(TrackId::new(), "T", Rgb::new(1, 2, 3)).with_clips(clips.into_iter().map(Arc::new).collect())
+    Track::new(TrackId::new(), "T", Rgb::new(1, 2, 3))
+        .with_clips(clips.into_iter().map(Arc::new).collect())
 }
 
 pub fn hard_left(t: Track) -> Track {
