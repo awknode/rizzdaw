@@ -168,6 +168,13 @@ impl FakeBackend {
         Some(out)
     }
 
+    /// A clone of the open stream's callbacks, to drive the real-time
+    /// callback path directly (e.g. under an allocation guard).
+    #[must_use]
+    pub fn callbacks(&self) -> Option<StreamCallbacks> {
+        self.world().active.as_ref().map(|a| a.callbacks.clone())
+    }
+
     /// The open stream's device id and format, if any.
     #[must_use]
     pub fn active_stream(&self) -> Option<(String, StreamFormat, bool)> {
