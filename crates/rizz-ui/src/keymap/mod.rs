@@ -1,0 +1,285 @@
+//! The single keyboard-shortcut table (R-UI-08) and the command registry.
+//!
+//! [`COMMANDS`] lists every command that the palette (R-UI-05), menus and
+//! shortcuts can invoke. Each entry has at most one shortcut. Help →
+//! Shortcuts renders this same table, so the displayed bindings cannot drift
+//! from the real ones.
+
+use egui::{Context, Key, KeyboardShortcut, Modifiers};
+
+/// Identifies a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[allow(missing_docs)]
+pub enum CommandId {
+    // Transport
+    PlayStop,
+    ReturnToStart,
+    ToggleLoop,
+    GoToStart,
+    GoToEnd,
+    // Edit
+    Undo,
+    Redo,
+    Copy,
+    Cut,
+    Paste,
+    Duplicate,
+    Delete,
+    Split,
+    NudgeLeft,
+    NudgeRight,
+    NudgeUp,
+    NudgeDown,
+    SelectAll,
+    // File
+    NewProject,
+    OpenProject,
+    Save,
+    SaveAs,
+    ImportAudio,
+    // View
+    CommandPalette,
+    ToggleBottomDock,
+    ToggleBrowser,
+    ShowMixer,
+    ShowDevices,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    ToggleReduceMotion,
+    // Help / developer
+    ShowShortcuts,
+    ToggleDevOverlay,
+    StyleGallery,
+}
+
+/// Command group, used for headings in Help → Shortcuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum Group {
+    Transport,
+    Edit,
+    File,
+    View,
+    Help,
+}
+
+impl Group {
+    /// Display name.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Transport => "Transport",
+            Self::Edit => "Edit",
+            Self::File => "File",
+            Self::View => "View",
+            Self::Help => "Help",
+        }
+    }
+}
+
+/// One row of the command table.
+#[derive(Debug, Clone, Copy)]
+pub struct CommandSpec {
+    /// The command.
+    pub id: CommandId,
+    /// Human label shown in the palette and menus.
+    pub label: &'static str,
+    /// Group heading.
+    pub group: Group,
+    /// Default shortcut, if any.
+    pub shortcut: Option<KeyboardShortcut>,
+    /// Extra search keywords for the palette.
+    pub keywords: &'static str,
+}
+
+const NONE: Modifiers = Modifiers::NONE;
+const CTRL: Modifiers = Modifiers::COMMAND;
+const CTRL_SHIFT: Modifiers = Modifiers {
+    alt: false,
+    ctrl: false,
+    shift: true,
+    mac_cmd: false,
+    command: true,
+};
+
+const fn sc(modifiers: Modifiers, key: Key) -> Option<KeyboardShortcut> {
+    Some(KeyboardShortcut::new(modifiers, key))
+}
+
+macro_rules! cmd {
+    ($id:ident, $label:literal, $group:ident, $sc:expr, $kw:literal) => {
+        CommandSpec {
+            id: CommandId::$id,
+            label: $label,
+            group: Group::$group,
+            shortcut: $sc,
+            keywords: $kw,
+        }
+    };
+}
+
+/// The one shortcut table (R-UI-08).
+pub const COMMANDS: &[CommandSpec] = &[
+    cmd!(PlayStop, "Play / Stop", Transport, sc(NONE, Key::Space), "start pause transport"),
+    cmd!(ReturnToStart, "Return to Start", Transport, sc(NONE, Key::Enter), "rewind home"),
+    cmd!(ToggleLoop, "Toggle Loop", Transport, sc(NONE, Key::L), "cycle repeat"),
+    cmd!(GoToStart, "Go to Project Start", Transport, sc(NONE, Key::Home), "beginning"),
+    cmd!(GoToEnd, "Go to Project End", Transport, sc(NONE, Key::End), "finish"),
+    cmd!(Undo, "Undo", Edit, sc(CTRL, Key::Z), "revert back"),
+    cmd!(Redo, "Redo", Edit, sc(CTRL, Key::Y), "again forward"),
+    cmd!(Copy, "Copy", Edit, sc(CTRL, Key::C), "clipboard"),
+    cmd!(Cut, "Cut", Edit, sc(CTRL, Key::X), "clipboard"),
+    cmd!(Paste, "Paste", Edit, sc(CTRL, Key::V), "clipboard insert"),
+    cmd!(Duplicate, "Duplicate", Edit, sc(CTRL, Key::D), "clone repeat"),
+    cmd!(Delete, "Delete", Edit, sc(NONE, Key::Delete), "remove erase"),
+    cmd!(Split, "Split at Playhead", Edit, sc(NONE, Key::S), "cut razor scissors"),
+    cmd!(NudgeLeft, "Nudge Left", Edit, sc(NONE, Key::ArrowLeft), "move earlier grid"),
+    cmd!(NudgeRight, "Nudge Right", Edit, sc(NONE, Key::ArrowRight), "move later grid"),
+    cmd!(NudgeUp, "Move to Track Above", Edit, sc(NONE, Key::ArrowUp), "move"),
+    cmd!(NudgeDown, "Move to Track Below", Edit, sc(NONE, Key::ArrowDown), "move"),
+    cmd!(SelectAll, "Select All", Edit, sc(CTRL, Key::A), "everything"),
+    cmd!(NewProject, "New Project", File, sc(CTRL, Key::N), "create blank"),
+    cmd!(OpenProject, "Open Project…", File, sc(CTRL, Key::O), "load file"),
+    cmd!(Save, "Save", File, sc(CTRL, Key::S), "write store"),
+    cmd!(SaveAs, "Save As…", File, sc(CTRL_SHIFT, Key::S), "write copy"),
+    cmd!(ImportAudio, "Import Audio…", File, None, "add files wav sample"),
+    cmd!(CommandPalette, "Command Palette", View, sc(CTRL, Key::K), "search actions"),
+    cmd!(ToggleBottomDock, "Toggle Bottom Dock", View, sc(NONE, Key::Tab), "mixer devices panel"),
+    cmd!(ToggleBrowser, "Toggle Browser", View, None, "files sidebar panel"),
+    cmd!(ShowMixer, "Show Mixer", View, None, "channels faders"),
+    cmd!(ShowDevices, "Show Devices", View, None, "chain effects"),
+    cmd!(ZoomIn, "Zoom In", View, sc(CTRL, Key::Equals), "magnify timeline"),
+    cmd!(ZoomOut, "Zoom Out", View, sc(CTRL, Key::Minus), "timeline"),
+    cmd!(ZoomReset, "Zoom to Fit", View, sc(CTRL, Key::Num0), "reset timeline"),
+    cmd!(ToggleReduceMotion, "Toggle Reduce Motion", View, None, "animation accessibility"),
+    cmd!(ShowShortcuts, "Keyboard Shortcuts", Help, None, "keys bindings keymap help"),
+    cmd!(ToggleDevOverlay, "Developer Overlay", Help, sc(NONE, Key::F12), "frame time debug fps"),
+    cmd!(StyleGallery, "Style Gallery", Help, None, "widgets design debug"),
+];
+
+/// Looks up a command spec.
+#[must_use]
+pub fn spec(id: CommandId) -> &'static CommandSpec {
+    COMMANDS
+        .iter()
+        .find(|c| c.id == id)
+        .expect("every CommandId has a COMMANDS row")
+}
+
+/// Formats a shortcut as Windows-style text, e.g. `Ctrl+Shift+S`.
+#[must_use]
+pub fn format_shortcut(sc: &KeyboardShortcut) -> String {
+    let mut s = String::new();
+    let m = sc.modifiers;
+    if m.command || m.ctrl {
+        s.push_str("Ctrl+");
+    }
+    if m.shift {
+        s.push_str("Shift+");
+    }
+    if m.alt {
+        s.push_str("Alt+");
+    }
+    let key = match sc.logical_key {
+        Key::Equals => "+".to_owned(),
+        Key::Minus => "−".to_owned(),
+        Key::Num0 => "0".to_owned(),
+        Key::ArrowLeft => "←".to_owned(),
+        Key::ArrowRight => "→".to_owned(),
+        Key::ArrowUp => "↑".to_owned(),
+        Key::ArrowDown => "↓".to_owned(),
+        k => k.name().to_owned(),
+    };
+    s.push_str(&key);
+    s
+}
+
+/// Shortcut text of a command, if it has one.
+#[must_use]
+pub fn shortcut_text(id: CommandId) -> Option<String> {
+    spec(id).shortcut.as_ref().map(format_shortcut)
+}
+
+/// Returns the commands whose shortcuts were pressed this frame, consuming
+/// the key events.
+///
+/// Single-key shortcuts (no Ctrl/Alt) are ignored while a widget has keyboard
+/// focus or a text field is being edited, so typing and keyboard navigation
+/// keep working. Tab toggles the dock only when no widget is focused; once a
+/// widget has focus, Tab moves focus as usual.
+#[must_use]
+pub fn pressed_commands(ctx: &Context) -> Vec<CommandId> {
+    let focused = ctx.memory(|m| m.focused().is_some()) || ctx.egui_wants_keyboard_input();
+    let mut out = Vec::new();
+    ctx.input_mut(|i| {
+        // Longest modifier sets first, so Ctrl+Shift+S wins over Ctrl+S.
+        let mut rows: Vec<&CommandSpec> = COMMANDS.iter().filter(|c| c.shortcut.is_some()).collect();
+        rows.sort_by_key(|c| {
+            let m = c.shortcut.map(|s| s.modifiers).unwrap_or_default();
+            std::cmp::Reverse(u8::from(m.shift) + u8::from(m.command) + u8::from(m.alt))
+        });
+        for c in rows {
+            let Some(sc) = c.shortcut else { continue };
+            let plain = !sc.modifiers.command && !sc.modifiers.alt && !sc.modifiers.ctrl;
+            if plain && focused && sc.logical_key != Key::F12 {
+                continue;
+            }
+            if i.consume_shortcut(&sc) {
+                out.push(c.id);
+            }
+        }
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn every_command_has_one_row() {
+        let ids: HashSet<_> = COMMANDS.iter().map(|c| c.id).collect();
+        assert_eq!(ids.len(), COMMANDS.len());
+    }
+
+    #[test]
+    fn no_duplicate_shortcuts() {
+        let mut seen = HashSet::new();
+        for c in COMMANDS {
+            if let Some(sc) = c.shortcut {
+                assert!(seen.insert(format_shortcut(&sc)), "duplicate {}", c.label);
+            }
+        }
+    }
+
+    #[test]
+    fn r_ui_08_bindings() {
+        let t = |id| shortcut_text(id).expect("bound");
+        assert_eq!(t(CommandId::PlayStop), "Space");
+        assert_eq!(t(CommandId::ReturnToStart), "Enter");
+        assert_eq!(t(CommandId::ToggleLoop), "L");
+        assert_eq!(t(CommandId::GoToStart), "Home");
+        assert_eq!(t(CommandId::GoToEnd), "End");
+        assert_eq!(t(CommandId::Undo), "Ctrl+Z");
+        assert_eq!(t(CommandId::Redo), "Ctrl+Y");
+        assert_eq!(t(CommandId::Copy), "Ctrl+C");
+        assert_eq!(t(CommandId::Cut), "Ctrl+X");
+        assert_eq!(t(CommandId::Paste), "Ctrl+V");
+        assert_eq!(t(CommandId::Duplicate), "Ctrl+D");
+        assert_eq!(t(CommandId::Delete), "Delete");
+        assert_eq!(t(CommandId::Split), "S");
+        assert_eq!(t(CommandId::NudgeLeft), "←");
+        assert_eq!(t(CommandId::SelectAll), "Ctrl+A");
+        assert_eq!(t(CommandId::Save), "Ctrl+S");
+        assert_eq!(t(CommandId::SaveAs), "Ctrl+Shift+S");
+        assert_eq!(t(CommandId::OpenProject), "Ctrl+O");
+        assert_eq!(t(CommandId::NewProject), "Ctrl+N");
+        assert_eq!(t(CommandId::CommandPalette), "Ctrl+K");
+        assert_eq!(t(CommandId::ToggleBottomDock), "Tab");
+        assert_eq!(t(CommandId::ZoomIn), "Ctrl++");
+        assert_eq!(t(CommandId::ZoomOut), "Ctrl+−");
+        assert_eq!(t(CommandId::ZoomReset), "Ctrl+0");
+    }
+}

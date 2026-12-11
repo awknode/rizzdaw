@@ -1,0 +1,255 @@
+//! Numeric value field: drag to change, double-click to type an exact value
+//! (R-UI-04), arrow keys when focused.
+
+use std::ops::RangeInclusive;
+
+use egui::{
+    Align2, CursorIcon, Id, Key, Rect, Response, Role, Sense, Stroke, StrokeKind, TextEdit, Ui,
+    Vec2, Widget, WidgetInfo,
+};
+
+use super::InteractState;
+use crate::theme::{self, ACCENT_A, BG, RADIUS_CONTROL, STROKE, TEXT, TEXT_DIM, lerp_color};
+
+/// State of an in-progress exact entry.
+#[derive(Debug, Clone, Default)]
+struct EditState {
+    text: String,
+    focus_requested: bool,
+}
+
+/// Opens exact entry for widget `id` with the current value.
+pub fn begin_exact_entry(ui: &Ui, id: Id, value: f64, decimals: usize) {
+    let text = format!("{value:.decimals$}");
+    ui.data_mut(|d| {
+        d.insert_temp(
+            id.with("exact"),
+            EditState {
+                text,
+                focus_requested: false,
+            },
+        );
+    });
+}
+
+/// Whether exact entry is active for `id`.
+#[must_use]
+pub fn exact_entry_active(ui: &Ui, id: Id) -> bool {
+    ui.data(|d| d.get_temp::<EditState>(id.with("exact")).is_some())
+}
+
+/// Shows the exact-entry text field over `rect` if active. Returns
+/// `Some(value)` when the user commits a valid number (Enter or focus loss).
+/// Escape cancels. The value is clamped to `range`.
+pub fn exact_entry(ui: &mut Ui, id: Id, rect: Rect, range: &RangeInclusive<f64>) -> Option<f64> {
+    let key = id.with("exact");
+    let mut st = ui.data(|d| d.get_temp::<EditState>(key))?;
+    let mut out = None;
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    let edit = TextEdit::singleline(&mut st.text)
+        .id(key.with("te"))
+        .font(theme::mono(theme::FONT_MONO))
+        .align(egui::Align2::CENTER_CENTER)
+        .desired_width(rect.width())
+        .min_size(rect.size())
+        .margin(egui::Margin::symmetric(4, 2));
+    let r = child.add(edit);
+    if !st.focus_requested {
+        r.request_focus();
+        st.focus_requested = true;
+    }
+    let (enter, esc) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+    let mut done = false;
+    if esc {
+        done = true;
+    } else if enter || r.lost_focus() {
+        let cleaned: String = st
+            .text
+            .chars()
+            .filter(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | ','))
+            .collect::<String>()
+            .replace(',', ".");
+        if let Ok(v) = cleaned.parse::<f64>() {
+            out = Some(v.clamp(*range.start(), *range.end()));
+        }
+        done = true;
+    }
+    ui.data_mut(|d| {
+        if done {
+            d.remove::<EditState>(key);
+        } else {
+            d.insert_temp(key, st);
+        }
+    });
+    if done {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    out
+}
+
+/// A compact numeric field.
+#[must_use = "add it with `ui.add(...)`"]
+pub struct ValueField<'a> {
+    value: &'a mut f64,
+    range: RangeInclusive<f64>,
+    label: String,
+    suffix: String,
+    decimals: usize,
+    speed: f64,
+    width: f32,
+    enabled: bool,
+}
+
+impl<'a> ValueField<'a> {
+    /// A field editing `value` within `range`.
+    pub fn new(value: &'a mut f64, range: RangeInclusive<f64>) -> Self {
+        Self {
+            value,
+            range,
+            label: String::new(),
+            suffix: String::new(),
+            decimals: 2,
+            speed: 0.01,
+            width: 80.0,
+            enabled: true,
+        }
+    }
+    /// Accessible name (and tooltip).
+    pub fn label(mut self, l: impl Into<String>) -> Self {
+        self.label = l.into();
+        self
+    }
+    /// Unit suffix, e.g. `" BPM"`.
+    pub fn suffix(mut self, s: impl Into<String>) -> Self {
+        self.suffix = s.into();
+        self
+    }
+    /// Decimal places shown.
+    pub fn decimals(mut self, d: usize) -> Self {
+        self.decimals = d;
+        self
+    }
+    /// Value change per dragged point.
+    pub fn speed(mut self, s: f64) -> Self {
+        self.speed = s;
+        self
+    }
+    /// Width in points.
+    pub fn width(mut self, w: f32) -> Self {
+        self.width = w;
+        self
+    }
+    /// Enables or disables the field.
+    pub fn enabled(mut self, e: bool) -> Self {
+        self.enabled = e;
+        self
+    }
+}
+
+impl Widget for ValueField<'_> {
+    fn ui(self, ui: &mut Ui) -> Response {
+        let size = Vec2::new(self.width, 28.0);
+        let sense = if self.enabled {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        };
+        let (rect, mut response) = ui.allocate_exact_size(size, sense);
+        let id = response.id;
+        let old = *self.value;
+
+        if exact_entry_active(ui, id) {
+            if let Some(v) = exact_entry(ui, id, rect, &self.range) {
+                *self.value = v;
+            }
+        } else if self.enabled {
+            if response.double_clicked() {
+                begin_exact_entry(ui, id, *self.value, self.decimals);
+                ui.ctx().request_repaint();
+            } else if response.dragged() {
+                let d = response.drag_delta();
+                let fine = if ui.input(|i| i.modifiers.shift) {
+                    0.1
+                } else {
+                    1.0
+                };
+                *self.value += f64::from(d.x - d.y) * self.speed * fine;
+            }
+            if response.has_focus() {
+                let step = self.speed * 10.0;
+                ui.input(|i| {
+                    if i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::ArrowRight) {
+                        *self.value += step;
+                    }
+                    if i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowLeft) {
+                        *self.value -= step;
+                    }
+                });
+                if ui.input(|i| i.key_pressed(Key::Enter)) {
+                    begin_exact_entry(ui, id, *self.value, self.decimals);
+                }
+            }
+            response = response.on_hover_cursor(CursorIcon::ResizeHorizontal);
+        }
+        *self.value = self.value.clamp(*self.range.start(), *self.range.end());
+        if (*self.value - old).abs() > f64::EPSILON {
+            response.mark_changed();
+        }
+
+        let value = *self.value;
+        let label = self.label.clone();
+        let enabled = self.enabled;
+        response.widget_info(|| {
+            let mut i = WidgetInfo::new(Role::SpinButton);
+            i.enabled = enabled;
+            i.label = Some(label.clone());
+            i.value = Some(value);
+            i
+        });
+
+        if ui.is_rect_visible(rect) && !exact_entry_active(ui, id) {
+            let st = InteractState::new(ui, &response, self.enabled);
+            paint_value_field(
+                ui,
+                rect,
+                &format!("{value:.prec$}{}", self.suffix, prec = self.decimals),
+                &st,
+            );
+        }
+        if !self.label.is_empty() {
+            response = response.on_hover_text(format!(
+                "{} — drag to change, double-click to type",
+                self.label
+            ));
+        }
+        response
+    }
+}
+
+/// Paints a value field body with `text` in state `st`.
+pub fn paint_value_field(ui: &Ui, rect: Rect, text: &str, st: &InteractState) {
+    let p = ui.painter();
+    let stroke = if st.pressed {
+        ACCENT_A
+    } else {
+        lerp_color(STROKE, ACCENT_A, 0.5 * st.hover)
+    };
+    p.rect(
+        rect,
+        RADIUS_CONTROL,
+        if st.enabled { BG } else { BG.gamma_multiply(0.6) },
+        Stroke::new(1.0, stroke),
+        StrokeKind::Inside,
+    );
+    let col = if st.enabled { TEXT } else { TEXT_DIM.gamma_multiply(0.6) };
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        theme::mono(theme::FONT_MONO),
+        col,
+    );
+    if st.focused {
+        theme::paint_focus_ring(p, rect, RADIUS_CONTROL);
+    }
+}
