@@ -1,3 +1,27 @@
-//! Format-agnostic plugin host abstraction, registry, and scan cache (T-16).
+//! Format-agnostic plugin hosting support (SPEC §2.2, §3.6, R-PLUG-01..06).
 //!
-//! Stub created by T-01; implementation owned by a later task packet.
+//! The host-abstraction traits themselves live in [`rizz_core::plugin_api`]
+//! and are re-exported here. This crate adds the format-independent pieces:
+//!
+//! - [`paths`]: the CLAP search-path builder and the recursive `*.clap` file
+//!   finder (R-PLUG-01).
+//! - [`cache`]: the JSON scan cache keyed by path + size + modification time,
+//!   including failed entries with a reason and a retry flag (R-PLUG-01).
+//! - [`scan`]: crash-isolated scanning: the parent-side child-process
+//!   orchestration (`scan-plugins --one <path> --out <json>`, 20 s timeout)
+//!   and the child-side report writer (R-PLUG-01).
+//! - [`registry`]: the [`PluginRegistry`] of formats and known plugins.
+//!
+//! Format backends (e.g. `rizz-plugin-clap`) implement
+//! [`PluginFormat`]/[`PluginInstance`]/[`PluginProcessor`].
+
+pub mod cache;
+pub mod paths;
+pub mod registry;
+pub mod scan;
+
+pub use cache::{CacheEntry, CacheError, EntryStatus, FileKey, ScanCache};
+pub use paths::{MAX_SCAN_DEPTH, SearchPaths, find_plugin_files};
+pub use registry::PluginRegistry;
+pub use rizz_core::plugin_api::*;
+pub use scan::{ChildScanner, ProbeOutcome, ScanOneReport, ScanSummary, scan_with_cache};
