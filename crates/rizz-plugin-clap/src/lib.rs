@@ -1,3 +1,146 @@
-//! In-process CLAP implementation of the rizz-plugin traits (T-16/T-23).
+//! In-process CLAP hosting for RizzDAW (SPEC §3.6, R-PLUG-01..06), built on
+//! `clack-host` / `clack-extensions` (D-5).
 //!
-//! Stub created by T-01; implementation owned by a later task packet.
+//! - [`scan_one`]: the probe that runs **inside the scan child process**
+//!   (`rizzdaw-cli scan-plugins --one <path> --out <json>`, R-PLUG-01). The
+//!   parent side lives in [`rizz_plugin::scan`].
+//! - [`ClapFormat`]: the [`PluginFormat`] backend (in-process scan helper and
+//!   instantiation).
+//! - [`ClapInstance`]: the main-thread instance (lifecycle, parameters, state,
+//!   latency, editor, main-thread callbacks).
+//! - [`ClapProcessor`]: the RT-side processor moved into the render plan.
+//! - [`editor`]: Win32 helpers for the host-created editor window.
+//!
+//! # Threading
+//!
+//! `ClapInstance` must be created, used, and dropped on the UI (main) thread,
+//! which also runs the native message loop that plugin GUIs need. The
+//! processor is `Send` and runs on the audio thread; drop it off the audio
+//! thread (the engine's collector thread), then call
+//! [`PluginInstance::deactivate`].
+
+use std::path::{Path, PathBuf};
+
+use rizz_core::plugin_api::{
+    InstantiateConfig, PluginDescriptor, PluginError, PluginFormat, PluginFormatId, PluginInstance,
+};
+
+pub mod editor;
+mod host;
+mod instance;
+mod processor;
+
+pub use instance::{CHANGE_QUEUE_CAPACITY, ClapInstance, PARAM_QUEUE_CAPACITY};
+pub use processor::{ClapProcessor, MAX_EVENTS_PER_BLOCK, ProcessorStats};
+
+/// File extension of CLAP plugins.
+pub const CLAP_EXTENSION: &str = "clap";
+
+/// CLAP feature tag of instruments.
+pub const FEATURE_INSTRUMENT: &str = "instrument";
+/// CLAP feature tag of audio effects.
+pub const FEATURE_AUDIO_EFFECT: &str = "audio-effect";
+
+/// Probes one CLAP file and returns its plugins (R-PLUG-01).
+///
+/// Loads the binary, reads every descriptor from its plugin factory, and
+/// instantiates each plugin once (without activating it) to read its audio
+/// port layout (R-PLUG-02). A plugin that fails to instantiate is still
+/// listed, with `audio_ports: None` (shown disabled).
+///
+/// This runs arbitrary plugin code in the calling process: the app calls it
+/// only inside the scan child process (`scan-plugins --one`).
+///
+/// # Errors
+/// [`PluginError::LoadFailed`] if the file is not a loadable CLAP binary or
+/// has no plugin factory.
+pub fn scan_one(path: &Path) -> Result<Vec<PluginDescriptor>, PluginError> {
+    let entry = instance::load_entry(path)?;
+    let factory = entry
+        .get_plugin_factory()
+        .ok_or_else(|| PluginError::LoadFailed(format!("{}: no plugin factory", path.display())))?;
+    let lossy = |s: Option<&std::ffi::CStr>| {
+        s.map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let mut out = Vec::new();
+    for d in factory.plugin_descriptors() {
+        let Some(id) = d.id().and_then(|s| s.to_str().ok()) else {
+            continue;
+        };
+        let features: Vec<String> = d
+            .features()
+            .map(|f| f.to_string_lossy().into_owned())
+            .collect();
+        let has = |tag: &str| features.iter().any(|f| f == tag);
+        let name = lossy(d.name());
+        out.push(PluginDescriptor {
+            format: PluginFormatId::Clap,
+            id: id.to_string(),
+            name: if name.is_empty() { id.to_string() } else { name },
+            vendor: lossy(d.vendor()),
+            version: lossy(d.version()),
+            path: path.to_path_buf(),
+            is_instrument: has(FEATURE_INSTRUMENT),
+            is_effect: has(FEATURE_AUDIO_EFFECT),
+            features,
+            audio_ports: None,
+        });
+    }
+    for desc in &mut out {
+        desc.audio_ports = ClapInstance::from_entry(&entry, path, &desc.id)
+            .ok()
+            .map(|i| i.audio_port_layout().clone());
+    }
+    Ok(out)
+}
+
+/// The CLAP [`PluginFormat`] backend.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ClapFormat;
+
+impl ClapFormat {
+    /// New backend.
+    #[must_use]
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Creates a concrete [`ClapInstance`] (same as
+    /// [`PluginFormat::instantiate`] without boxing).
+    ///
+    /// # Errors
+    /// See [`ClapInstance::load`].
+    pub fn instantiate_clap(
+        &self,
+        plugin_id: &str,
+        cfg: &InstantiateConfig,
+    ) -> Result<ClapInstance, PluginError> {
+        ClapInstance::load(&cfg.path, plugin_id)
+    }
+}
+
+impl PluginFormat for ClapFormat {
+    fn format_id(&self) -> PluginFormatId {
+        PluginFormatId::Clap
+    }
+
+    /// In-process scan of files/folders (recursing like the app scanner).
+    /// Files that fail are skipped. **Not crash-isolated**: the app uses
+    /// [`rizz_plugin::ChildScanner`] instead; this is for tools and tests.
+    fn scan(&self, paths: &[PathBuf]) -> Vec<PluginDescriptor> {
+        rizz_plugin::find_plugin_files(paths, CLAP_EXTENSION)
+            .iter()
+            .filter_map(|p| scan_one(p).ok())
+            .flatten()
+            .collect()
+    }
+
+    fn instantiate(
+        &self,
+        plugin_id: &str,
+        cfg: &InstantiateConfig,
+    ) -> Result<Box<dyn PluginInstance>, PluginError> {
+        Ok(Box::new(self.instantiate_clap(plugin_id, cfg)?))
+    }
+}
