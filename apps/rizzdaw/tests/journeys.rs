@@ -210,3 +210,147 @@ fn recovery_preserves_extensions_and_missing_plugin_through_all_writers() {
     drop(s);
     assert!(p.session().recovery_path().is_none());
 }
+
+/// Run after `cargo build -p rizz-test-plugin -p rizzdaw-cli`.
+#[test]
+#[ignore = "requires prebuilt CLAP fixture and scanner CLI beside the GUI"]
+fn clap_restart_save_and_retire() {
+    let profile = Profile::new();
+    let bin = Path::new(env!("CARGO_BIN_EXE_rizzdaw")).parent().unwrap();
+    let dll = bin.join(format!(
+        "{}rizz_test_plugin{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    ));
+    let plugin = profile.0.join("fixture.clap");
+    std::fs::copy(dll, &plugin).unwrap();
+    std::fs::write(
+        profile.0.join("settings.json"),
+        serde_json::to_vec(&serde_json::json!({"plugin_folders":[profile.0]})).unwrap(),
+    )
+    .unwrap();
+    let mut options = profile.options();
+    options.scanner = Some(bin.join(format!("rizzdaw-cli{}", std::env::consts::EXE_SUFFIX)));
+    let mut s = Session::new(&options).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while s.host().scan_running() {
+        assert!(Instant::now() < deadline);
+        s.tick().unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    s.apply(A::InsertDevice("RizzDAW Test Plugin".into()))
+        .unwrap();
+    wait(&mut s);
+    let slot = &s.document().master().devices()[0];
+    let device = slot.id();
+    let DeviceKind::Clap { instance, .. } = *slot.kind() else {
+        panic!()
+    };
+    assert_eq!(s.host().checked_out_instances(), vec![instance]);
+    let start = s.plan_submissions();
+    s.set_plugin_param(instance, 1, 0.5).unwrap();
+    s.set_plugin_param(instance, 2, 64.).unwrap();
+    while s.device_latency(device) != Some(64) {
+        assert!(Instant::now() < deadline);
+        s.tick().unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(s.plan_submissions() >= start + 2);
+    assert_eq!(s.undo_len(), 1);
+    std::thread::sleep(Duration::from_millis(520));
+    wait(&mut s);
+    assert_eq!(s.undo_len(), 2);
+    let path = profile.0.join("state.rizz");
+    s.save_as(&path).unwrap();
+    wait(&mut s);
+    drop(s);
+    let mut s = Session::new(&options).unwrap();
+    s.open(path).unwrap();
+    wait(&mut s);
+    assert_eq!(s.device_latency(device), Some(64));
+    assert_eq!(
+        s.host().generic_params(instance).unwrap()[0].value,
+        Some(0.5)
+    );
+    s.apply(A::Edit(E::RemoveDevice { device })).unwrap();
+    wait(&mut s);
+    assert!(s.host().checked_out_instances().is_empty());
+    s.apply(A::Undo).unwrap();
+    wait(&mut s);
+    assert_eq!(s.device_latency(device), Some(64));
+}
+
+// Parent watches the *real* T-12 temporary file, rather than relying on a
+// time estimate for when serialization is likely to be in progress.
+#[test]
+fn kill_during_save_and_recover() {
+    const CHILD: &str = "RIZZ_T22_KILL_PROFILE";
+    if let Some(dir) = std::env::var_os(CHILD) {
+        let dir = PathBuf::from(dir);
+        let mut s = Session::new(&AppOptions {
+            null_audio: true,
+            paths: Some(AppPaths::under(&dir)),
+            ..Default::default()
+        })
+        .unwrap();
+        let path = dir.join("song.rizz");
+        s.save_as(&path).unwrap();
+        wait(&mut s);
+        s.apply(A::SetTempo(143.)).unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+        s.autosave().unwrap();
+        wait(&mut s);
+        let bytes: Vec<u8> = (0..512 * 1024).map(|i| (i % 211) as u8).collect();
+        s.apply(A::Edit(E::AddDevice {
+            target: DeviceTarget::Master,
+            index: 0,
+            id: DeviceId::new(),
+            kind: DeviceKind::Clap {
+                instance: PluginInstanceId::new(),
+                plugin_id: "test.unavailable".into(),
+                plugin_name: "Unavailable".into(),
+                state: Some(Blob::new(bytes)),
+            },
+        }))
+        .unwrap();
+        std::fs::write(dir.join("ready"), b"").unwrap();
+        s.save_as(path).unwrap();
+        wait(&mut s);
+        panic!("parent did not kill during verified save");
+    }
+    let profile = Profile::new();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "kill_during_save_and_recover"])
+        .env(CHILD, &profile.0)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let ready = profile.0.join("ready");
+    loop {
+        if ready.exists()
+            && std::fs::read_dir(&profile.0).unwrap().flatten().any(|f| {
+                f.file_name()
+                    .to_string_lossy()
+                    .starts_with("song.rizz.tmp-")
+            })
+        {
+            break;
+        }
+        if Instant::now() >= deadline || child.try_wait().unwrap().is_some() {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("did not observe in-flight write");
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    let original =
+        rizz_persist::open_project(&profile.0.join("song.rizz"), &rizz_persist::NoCodec).unwrap();
+    assert_eq!(original.document.tempo().get(), 120.);
+    let mut relaunched = profile.session();
+    assert!(relaunched.recovery_path().is_some());
+    relaunched.restore_recovery().unwrap();
+    assert_eq!(relaunched.doc().tempo_bpm, 143.);
+    assert!(relaunched.is_dirty());
+}
