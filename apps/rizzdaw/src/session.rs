@@ -96,6 +96,9 @@ impl Session {
     pub fn plan_submissions(&self) -> u64 {
         self.audio.submissions
     }
+    pub fn device_latency(&self, device: DeviceId) -> Option<u32> {
+        self.audio.plan.as_ref()?.device_latency(device)
+    }
     pub fn read_only(&self) -> bool {
         self.read_only
     }
