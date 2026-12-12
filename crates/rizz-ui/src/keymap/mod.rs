@@ -108,6 +108,7 @@ pub struct CommandSpec {
 }
 
 const NONE: Modifiers = Modifiers::NONE;
+const ALT: Modifiers = Modifiers::ALT;
 const CTRL: Modifiers = Modifiers::COMMAND;
 const CTRL_SHIFT: Modifiers = Modifiers {
     alt: false,
@@ -167,34 +168,46 @@ pub const COMMANDS: &[CommandSpec] = &[
     cmd!(LoopTwo, "Loop 2 bars", Transport, None, "repeat playhead"),
     cmd!(LoopFour, "Loop 4 bars", Transport, None, "repeat playhead"),
     cmd!(LoopEight, "Loop 8 bars", Transport, None, "repeat playhead"),
-    cmd!(MidiStudio, "MIDI Studio", Transport, None, "studio notes"),
+    cmd!(
+        MidiStudio,
+        "MIDI Studio",
+        Transport,
+        sc(ALT, Key::Num1),
+        "studio notes"
+    ),
     cmd!(
         Drums,
         "Drums",
         Transport,
-        None,
+        sc(ALT, Key::Num2),
         "studio beat pattern step sequencer"
     ),
     cmd!(
         MixMap,
         "Mix Map",
         View,
-        None,
+        sc(ALT, Key::Num5),
         "studio routing groups buses sends echo room duck automation volume pan"
     ),
     cmd!(
         Ideas,
         "Ideas",
         View,
-        None,
+        sc(ALT, Key::Num6),
         "studio local assistant track fade pan filter quieter send duck recipe"
     ),
-    cmd!(Sampler, "Sampler", Transport, None, "studio sample"),
+    cmd!(
+        Sampler,
+        "Sampler",
+        Transport,
+        sc(ALT, Key::Num3),
+        "studio sample"
+    ),
     cmd!(
         Record,
         "Record",
         Transport,
-        None,
+        sc(ALT, Key::Num4),
         "studio capture microphone"
     ),
     cmd!(
@@ -433,6 +446,54 @@ pub fn shortcut_text(id: CommandId) -> Option<String> {
     spec(id).shortcut.as_ref().map(format_shortcut)
 }
 
+fn is_tool(id: CommandId) -> bool {
+    use CommandId::*;
+    matches!(id, MidiStudio | Drums | Sampler | Record | MixMap | Ideas)
+}
+
+/// Consume tool launch chords before a focused editor can treat digits as pad
+/// hits. Ignore auto-repeat and require exact modifiers (not AltGr or Shift).
+#[must_use]
+pub fn pressed_tool(ctx: &Context) -> Option<CommandId> {
+    if ctx.text_edit_focused()
+        || ctx.any_popup_open()
+        || ctx.memory(|m| m.top_modal_layer().is_some())
+    {
+        return None;
+    }
+    let mut tool = None;
+    ctx.input_mut(|i| {
+        i.events.retain(|event| {
+            let egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                repeat,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            if !modifiers.alt {
+                return true;
+            }
+            let Some(row) = COMMANDS.iter().find(|row| {
+                is_tool(row.id)
+                    && row.shortcut.is_some_and(|sc| {
+                        sc.logical_key == *key && modifiers.matches_exact(sc.modifiers)
+                    })
+            }) else {
+                return true;
+            };
+            if !repeat {
+                tool = Some(row.id);
+            }
+            false
+        })
+    });
+    tool
+}
+
 /// Returns the commands whose shortcuts were pressed this frame, consuming
 /// the key events.
 ///
@@ -448,10 +509,13 @@ pub fn pressed_commands(ctx: &Context) -> Vec<CommandId> {
     let editor_blocked =
         editing_text || ctx.any_popup_open() || ctx.memory(|m| m.top_modal_layer().is_some());
     let mut out = Vec::new();
+    out.extend(pressed_tool(ctx));
     ctx.input_mut(|i| {
         // Longest modifier sets first, so Ctrl+Shift+S wins over Ctrl+S.
-        let mut rows: Vec<&CommandSpec> =
-            COMMANDS.iter().filter(|c| c.shortcut.is_some()).collect();
+        let mut rows: Vec<&CommandSpec> = COMMANDS
+            .iter()
+            .filter(|c| c.shortcut.is_some() && !is_tool(c.id))
+            .collect();
         rows.sort_by_key(|c| {
             let m = c.shortcut.map(|s| s.modifiers).unwrap_or_default();
             std::cmp::Reverse(u8::from(m.shift) + u8::from(m.command) + u8::from(m.alt))
@@ -501,6 +565,33 @@ mod tests {
     }
 
     #[test]
+    fn tool_chords_do_not_retrigger_or_swallow_plain_pad_keys() {
+        let ctx = Context::default();
+        for (modifiers, repeat, expected, stays) in [
+            (ALT, false, Some(CommandId::Drums), false),
+            (ALT, true, None, false),
+            (ALT | CTRL, false, None, true),
+            (ALT | Modifiers::SHIFT, false, None, true),
+            (NONE, false, None, true),
+        ] {
+            ctx.input_mut(|i| {
+                i.events = vec![egui::Event::Key {
+                    key: Key::Num2,
+                    physical_key: None,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                }]
+            });
+            assert_eq!(
+                pressed_commands(&ctx),
+                expected.into_iter().collect::<Vec<_>>()
+            );
+            assert_eq!(ctx.input(|i| i.key_pressed(Key::Num2)), stays);
+        }
+    }
+
+    #[test]
     fn zoom_in_consumes_plus_and_equals_once_per_frame() {
         let ctx = Context::default();
         for keys in [
@@ -541,6 +632,7 @@ mod tests {
             );
         h.run_steps(3);
         for (modifiers, key) in [
+            (ALT, Key::Num3),
             (CTRL, Key::E),
             (CTRL, Key::Equals),
             (CTRL, Key::Plus),
@@ -569,6 +661,12 @@ mod tests {
         assert_eq!(t(CommandId::Delete), "Delete");
         assert_eq!(t(CommandId::Split), "S");
         assert_eq!(t(CommandId::EditSelectedClip), "Ctrl+E");
+        assert_eq!(t(CommandId::MidiStudio), "Alt+1");
+        assert_eq!(t(CommandId::Drums), "Alt+2");
+        assert_eq!(t(CommandId::Sampler), "Alt+3");
+        assert_eq!(t(CommandId::Record), "Alt+4");
+        assert_eq!(t(CommandId::MixMap), "Alt+5");
+        assert_eq!(t(CommandId::Ideas), "Alt+6");
         assert_eq!(t(CommandId::NudgeLeft), "←");
         assert_eq!(t(CommandId::SelectAll), "Ctrl+A");
         assert_eq!(t(CommandId::Save), "Ctrl+S");

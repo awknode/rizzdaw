@@ -1,7 +1,10 @@
 //! Presentation belongs to the workspace, not to the project-scoped editor.
 use super::{CommandId, RizzApp, Workspace};
 use egui::{Context, Event, Frame, Key, LayerId, Rect, Ui, UiBuilder, Vec2, vec2};
-use rizz_ui::{keymap, theme, widgets::Button};
+use rizz_ui::{
+    keymap, theme,
+    widgets::{Button, ButtonKind},
+};
 
 #[cfg(test)]
 mod shortcuts;
@@ -46,10 +49,6 @@ impl Host {
 
 impl RizzApp {
     pub(super) fn workspace(&mut self, ui: &mut Ui) {
-        if !self.studio.visible() {
-            self.arrangement(ui, Workspace::default());
-            return;
-        }
         let ctx = ui.ctx().clone();
         let exclusive = self.studio.exclusive();
         let blocked = !exclusive
@@ -64,6 +63,15 @@ impl RizzApp {
                 || !self.session.requests.is_empty()
                 || ctx.input(|i| i.viewport().close_requested())
                 || ctx.memory(|m| m.top_modal_layer().is_some()));
+        if blocked || exclusive {
+            // Host dialogs can precede egui's modal layer by a frame. Don't
+            // let their shortcuts reach the arrangement behind the dialog.
+            let _ = keymap::pressed_tool(&ctx);
+        }
+        if !self.studio.visible() {
+            self.arrangement(ui, Workspace::default());
+            return;
+        }
         let focused = exclusive || (!blocked && self.host.owns_keyboard(&ctx));
         let docked = !self.shell.layout.studio_floating;
         self.studio.set_editor_focus(focused);
@@ -199,6 +207,7 @@ impl RizzApp {
 }
 
 fn global_shortcut(ctx: &Context) -> Option<CommandId> {
+    let tool = keymap::pressed_tool(ctx);
     [
         CommandId::SaveAs,
         CommandId::Save,
@@ -214,6 +223,7 @@ fn global_shortcut(ctx: &Context) -> Option<CommandId> {
             .shortcut
             .is_some_and(|sc| ctx.input_mut(|i| i.consume_shortcut(&sc)))
     })
+    .or(tool)
 }
 
 // Even widgets outside the command map can read raw keys. Leave releases
@@ -257,7 +267,7 @@ fn header(ui: &mut Ui, floating: bool, focused: bool, exclusive: bool) -> Option
     let accent = if exclusive {
         theme::WARNING
     } else if focused {
-        theme::TRACK_COLORS[7]
+        theme::TRACK_COLORS[8]
     } else {
         theme::TEXT_DIM
     };
@@ -275,46 +285,32 @@ fn header(ui: &mut Ui, floating: bool, focused: bool, exclusive: bool) -> Option
             theme::TEXT_DIM,
         );
     }
-    p.text(
-        rect.left_center() + vec2(13., 0.),
-        egui::Align2::LEFT_CENTER,
-        "Studio",
-        theme::medium(15.),
-        theme::TEXT,
-    );
-    if rect.width() > 580. {
-        let label = if exclusive {
-            "Studio busy · edits locked"
-        } else if focused {
-            "Studio keys"
-        } else {
-            "Arrangement keys"
-        };
-        p.text(
-            rect.left_center() + vec2(76., 0.),
-            egui::Align2::LEFT_CENTER,
-            label,
-            theme::mono(11.),
-            accent,
-        );
-    }
+    p.hline(rect.x_range(), rect.bottom() - 0.5, (1., theme::STROKE));
     let mut row = ui.new_child(
         UiBuilder::new()
             .max_rect(rect.shrink2(vec2(6., 0.)))
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     row.spacing_mut().item_spacing.x = 4.;
-    let close = Button::icon(theme::Icon::X, "Close Studio")
-        .enabled(!exclusive)
-        .min_size(vec2(28., 26.))
-        .tooltip(if exclusive {
-            "Finish the take, job or dialog first"
-        } else {
-            "Close Studio · keep the draft in this project (Esc)"
-        });
+    let close = if rect.width() >= 720. {
+        Button::new("Close Studio")
+            .with_icon(theme::Icon::X)
+            .kind(ButtonKind::Ghost)
+    } else {
+        Button::icon(theme::Icon::X, "Close Studio")
+    }
+    .enabled(!exclusive)
+    .min_size(vec2(28., 26.))
+    .tooltip(if exclusive {
+        "Finish the take, job or dialog first"
+    } else {
+        "Close Studio · keep the draft in this project"
+    })
+    .shortcut((focused && !exclusive).then(|| "Esc".to_owned()));
     if row.add(close).clicked() {
         action = Some(Action::Close);
     }
+    row.separator();
     let mode = if floating { "Dock" } else { "Float" };
     if row
         .add(
@@ -331,11 +327,13 @@ fn header(ui: &mut Ui, floating: bool, focused: bool, exclusive: bool) -> Option
     {
         action = Some(Action::Move);
     }
-    if rect.width() > 390. {
+    if row.available_width() > 260. {
+        row.separator();
         for (title, large) in [("Expand", true), ("Compact", false)] {
             if row
                 .add(
                     Button::new(title)
+                        .kind(ButtonKind::Ghost)
                         .min_size(vec2(0., 26.))
                         .tooltip(if floating {
                             "Resize Studio · drag the header to move"
@@ -348,6 +346,70 @@ fn header(ui: &mut Ui, floating: bool, focused: bool, exclusive: bool) -> Option
                 action = Some(Action::Size(large));
             }
         }
+    }
+    let left = row.available_rect_before_wrap().shrink2(vec2(7., 0.));
+    let mut info = ui.new_child(
+        UiBuilder::new()
+            .max_rect(left)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    info.shrink_clip_rect(left);
+    info.spacing_mut().item_spacing.x = 10.;
+    if info.available_width() > 50. {
+        info.label(
+            egui::RichText::new("Studio")
+                .font(theme::medium(15.))
+                .color(theme::TEXT),
+        );
+    }
+    let label = if exclusive {
+        "Studio busy · edits locked"
+    } else if focused {
+        "Studio keys"
+    } else {
+        "Arrangement keys"
+    };
+    let status_width = info
+        .painter()
+        .layout_no_wrap(label.into(), theme::mono(11.), accent)
+        .size()
+        .x
+        + 36.;
+    if info.available_width() >= status_width {
+        Frame::NONE
+            .fill(theme::PANEL)
+            .corner_radius(5)
+            .inner_margin(egui::Margin::symmetric(7, 4))
+            .show(&mut info, |ui| {
+                ui.spacing_mut().item_spacing.x = 5.;
+                let (icon, _) = ui.allocate_exact_size(Vec2::splat(14.), egui::Sense::hover());
+                theme::Icon::Keyboard.paint(ui, icon, 14., accent);
+                ui.label(
+                    egui::RichText::new(label)
+                        .font(theme::mono(11.))
+                        .color(accent),
+                );
+            })
+            .response
+            .on_hover_text(if exclusive {
+                "Finish the take, job or dialog before switching tools"
+            } else {
+                "Click in Studio or the arrangement to send editing keys there"
+            });
+    }
+    if info.available_width() > 220. && !exclusive {
+        let first = keymap::shortcut_text(CommandId::MidiStudio).unwrap_or_default();
+        let last = keymap::shortcut_text(CommandId::Ideas).unwrap_or_default();
+        let hint = if focused {
+            format!("{first}–{last} tools   ·   Esc close")
+        } else {
+            format!("{first}–{last} tools")
+        };
+        info.label(
+            egui::RichText::new(hint)
+                .font(theme::mono(11.))
+                .color(theme::TEXT_DIM),
+        );
     }
     action
 }
