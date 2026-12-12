@@ -2,6 +2,8 @@
 
 mod driver;
 mod fixture;
+#[cfg(feature = "gui")]
+mod gui;
 mod playback;
 mod plugin;
 mod recovery;
