@@ -94,14 +94,32 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
             EXIT_INVALID_PROJECT,
         ));
     }
+    let invalid_action = |index, message| Failure {
+        code: "invalid_action",
+        index: Some(index),
+        message,
+        exit: EXIT_USAGE,
+    };
     let mut doc = (*loaded.document).clone();
+    let mut timing_change = None;
     for (index, action) in recipe.actions.iter().enumerate() {
-        doc = step(&doc, action).map_err(|message| Failure {
-            code: "invalid_action",
-            index: Some(index),
-            message,
-            exit: EXIT_USAGE,
-        })?;
+        doc = step(&doc, action).map_err(|message| invalid_action(index, message))?;
+        // MIDI edits already validate the whole arrangement. Later moves,
+        // trims and tempo changes can change overlapping voice reservations.
+        match action.value["op"].as_str() {
+            Some("compose" | "notes") => timing_change = None,
+            Some("tempo") => timing_change = Some(index),
+            Some("clip")
+                if action.value.get("start_ticks").is_some()
+                    || action.value.get("length_ticks").is_some() =>
+            {
+                timing_change = Some(index)
+            }
+            _ => {}
+        }
+    }
+    if let Some(index) = timing_change {
+        crate::studio::validate_budget(&doc).map_err(|message| invalid_action(index, message))?;
     }
     let warnings: Vec<_> = loaded
         .warnings

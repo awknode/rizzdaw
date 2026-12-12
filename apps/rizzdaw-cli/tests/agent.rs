@@ -279,6 +279,75 @@ fn uuid_selectors_never_redirect_midi_to_a_namesake() {
 }
 
 #[test]
+fn plan_and_apply_recheck_synth_budget_after_timing_changes() {
+    let s = Session::new();
+    let mut data = s.data("in.rizz.json");
+    let clips = &mut data["project"]["tracks"][0]["clips"];
+    let lead = clips[0].clone();
+    let notes: Vec<_> = (48..80)
+        .map(|key| json!({"key":key,"start":0,"duration":960,"velocity":96}))
+        .collect();
+    // Eight pads fill all 256 lanes; the lead starts just after them.
+    let mut pads = Vec::new();
+    for i in 0..8 {
+        let mut pad = lead.clone();
+        pad["name"] = json!(format!("Pad {i}"));
+        pad["id"] = json!(ClipId::new());
+        pad["org.rizzdaw.pattern"]["midi"]["notes"] = json!(notes);
+        pads.push(pad);
+    }
+    pads.push(lead);
+    pads[8]["start_ticks"] = json!(3840);
+    *clips = Value::Array(pads);
+    let check = |data: &Value, actions: Value, index: usize| {
+        let source = data.to_string();
+        fs::write(s.0.join("in.rizz.json"), &source).unwrap();
+        let recipe = json!({"version":1,"actions":actions});
+        let plan = s.call(&["plan", "in.rizz.json", "-"], &recipe.to_string(), false);
+        assert_eq!(plan, s.apply(actions, false));
+        assert_eq!(plan["error"]["code"], "invalid_action");
+        assert_eq!(plan["error"]["index"], index);
+        assert!(
+            plan["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("256 concurrent"),
+            "{plan}"
+        );
+        assert_eq!(
+            fs::read_to_string(s.0.join("in.rizz.json")).unwrap(),
+            source
+        );
+        assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
+    };
+    let edit = json!({"op":"notes","track":"Lead","clip":"Hook","notes":notes});
+    let overlap = json!({"op":"clip","track":"Lead","clip":"Hook","start_ticks":0});
+    check(
+        &data,
+        json!([edit,overlap,{"op":"master","volume_db":-6}]),
+        1,
+    );
+    check(&data, json!([overlap]), 0);
+    // Extending the last short pad by one tick consumes the remaining lanes.
+    let mut trimmed = data.clone();
+    trimmed["project"]["tracks"][0]["clips"][0]["length_ticks"] = json!(3839);
+    trimmed["project"]["tracks"][0]["clips"][8]["start_ticks"] = json!(3839);
+    check(
+        &trimmed,
+        json!([{"op":"clip","track":"Lead","clip":"Pad 0","length_ticks":3840}]),
+        0,
+    );
+
+    // A faster tempo pushes a delayed note into the earlier notes' releases.
+    let clips = &mut data["project"]["tracks"][0]["clips"];
+    clips[8]["start_ticks"] = json!(0);
+    clips[7]["org.rizzdaw.pattern"]["midi"]["notes"][31]["start"] = json!(1500);
+    let one = json!({"op":"notes","track":"Lead","clip":"Hook","notes":[notes[0]]});
+    check(&data, json!([one,{"op":"tempo","bpm":999}]), 1);
+    s.apply(json!([one,{"op":"tempo","bpm":120}]), true);
+}
+
+#[test]
 fn indexed_rejections_are_atomic() {
     let s = Session::new();
     let original = fs::read(s.0.join("in.rizz.json")).unwrap();
