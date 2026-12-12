@@ -106,7 +106,7 @@ def verify(cli, folder):
     assert set(folder.iterdir()) == before and not (folder.parent / 'escape.rizz').exists()
 
     listing, saved, reopened = session(request('tools/list'), apply(), tool('inspect', song=output), write=True)
-    assert {t['name'] for t in listing['result']['tools']} == readonly | {'rizz_apply'}
+    assert {t['name'] for t in listing['result']['tools']} == readonly | {'rizz_apply', 'rizz_new_song'}
     after = data(reopened)
     assert revision != after['revision'] == data(saved)['revision']
     assert next(t for t in after['tracks'] if t['name'] == 'Lead')['pan'] == -0.375
@@ -114,7 +114,46 @@ def verify(cli, folder):
     for reply in session(apply(), apply(song), write=True):
         data(reply, 'output_exists')
     assert source.read_bytes() == original and (folder / output).read_bytes() == copy
-    print('MCP: discovery, protocol errors, path guards, dry run, guarded copy and reopen passed')
+    settings = dict(folder='New idea', bars=1, bpm=144, root=57, scale='minor', swing=25)
+    create = tool('new_song', **settings)
+    assert session(create)[0]['error']['code'] == -32602
+    assert not (folder / 'New idea').exists()
+    bad_names = ['../escape', 'A/B', r'A\B', 'NUL', '.hidden', 'trailing.', 'bad ', 'C:drive', '']
+    for reply in session(*(tool('new_song', **dict(settings, folder=n)) for n in bad_names), write=True):
+        data(reply, 'invalid_folder')
+    for field, value in [('root', 85), ('bars', True), ('scale', '--help'), ('swing', 61), ('bpm', 19)]:
+        bad = tool('new_song', **{**settings, field: value})
+        data(session(bad, write=True)[0], 'invalid_option')
+    created, duplicate = session(create, create, write=True)
+    data(duplicate, 'output_exists')
+    idea = data(created)
+    path = idea['song']
+    assert path == idea['project'] == 'New idea/Song.rizz'
+    assert idea['bars'] == 1 and idea['bpm'] == 144
+    home = folder / 'New idea'
+    (home / 'Deep').mkdir()
+    shutil.copyfile(folder / path, home / 'Deep/Song.rizz')
+    blocked = ['New idea/Deep/Song.rizz', 'New idea//Song.rizz', 'New idea/../' + song]
+    if os.name != 'nt':
+        (folder / 'Alias').symlink_to(home)
+        (home / 'Link.rizz').symlink_to(source)
+        blocked += ['Alias/Song.rizz', 'New idea/Link.rizz']
+    for reply in session(*(tool('inspect', song=n) for n in blocked)):
+        data(reply, 'invalid_song')
+    listed, inspected = session(tool('songs'), tool('inspect', song=path))
+    assert data(listed)['songs'] == sorted([song, output, path])
+    assert data(inspected)['revision'] == idea['revision']
+    edits = dict(song=path, recipe=dict(recipe, revision=idea['revision']))
+    preview, cross, take = session(tool('plan', **edits),
+                                   tool('apply', **edits, output='Directory.rizz/Copy.rizz'),
+                                   tool('apply', **edits, output='Copy.rizz'), write=True)
+    assert data(preview)['dry_run']
+    data(cross, 'invalid_output')
+    assert data(take)['output'] == 'New idea/Copy.rizz'
+    original, edited = session(tool('inspect', song=path), tool('inspect', song=data(take)['output']))
+    assert data(original)['revision'] == idea['revision'] != data(edited)['revision']
+    assert next(t for t in data(edited)['tracks'] if t['name'] == 'Lead')['pan'] == -0.375
+    print('MCP: discovery, guards, new song, root and one-level plan/apply/reopen passed')
 
 
 if __name__ == '__main__':
