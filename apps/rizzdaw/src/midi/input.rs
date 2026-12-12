@@ -264,7 +264,7 @@ impl MidiStudio {
         use egui::Key::*;
         let now = Instant::now();
         if !self.input.keyboard
-            || ui.ctx().wants_keyboard_input()
+            || ui.ctx().egui_wants_keyboard_input()
             || !ui.input(|i| i.focused && !i.modifiers.command && !i.modifiers.alt)
         {
             self.release_computer(now);
