@@ -5,14 +5,14 @@ use egui::{
 };
 use rizz_ui::theme::tokens::*;
 
-const NAMES: [&str; 12] = [
+pub(super) const NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
 const ROWS: u8 = 18;
-const MINT: Color32 = Color32::from_rgb(101, 232, 203);
-const LILAC: Color32 = Color32::from_rgb(179, 163, 255);
+pub(super) const MINT: Color32 = Color32::from_rgb(101, 232, 203);
+pub(super) const LILAC: Color32 = Color32::from_rgb(179, 163, 255);
 
-fn pitch(key: u8) -> String {
+pub(super) fn pitch(key: u8) -> String {
     format!("{}{}", NAMES[key as usize % 12], (key / 12) as i8 - 1)
 }
 
@@ -100,8 +100,23 @@ impl MidiStudio {
     pub(super) fn focus_notes(&mut self) {
         self.view.selected = None;
         if let Some(n) = self.pattern.notes.iter().min_by_key(|n| n.start) {
-            self.view.low = n.key.saturating_sub(5).min(128 - ROWS);
             self.view.bar = n.start / BAR;
+            let end = (self.view.bar + if self.view.zoom { 1 } else { 2 }) * BAR;
+            let (low, high) = self
+                .pattern
+                .notes
+                .iter()
+                .filter(|note| note.start < end)
+                .fold((n.key, n.key), |(lo, hi), note| {
+                    (lo.min(note.key), hi.max(note.key))
+                });
+            // Keep the entire visible voicing in reach when it fits the roll.
+            self.view.low = if high - low < ROWS {
+                low.saturating_sub((ROWS - 1 - (high - low)) / 2)
+            } else {
+                n.key.saturating_sub(5)
+            }
+            .min(128 - ROWS);
         }
     }
 
@@ -111,17 +126,28 @@ impl MidiStudio {
             ui.spacing_mut().item_spacing = vec2(5., 4.);
             ui.spacing_mut().button_padding = vec2(6., 3.);
             ui.spacing_mut().interact_size.y = 24.;
+            if self.generator.is_some() {
+                self.generator_panel(ui);
+                return;
+            }
             ui.horizontal(|ui| {
+                if ui.add_enabled(!self.recording() && self.view.drag.is_none(),
+                    Button::new(egui::RichText::new("Generate").strong().color(BG)).fill(MINT))
+                    .on_hover_text("Try chords, an arpeggio or a bass line before changing the piano roll")
+                    .clicked() {
+                    self.generator = Some(super::generate::Generator::new(&self.pattern));
+                }
+                ui.separator();
                 self.input_bar(ui, bpm, playhead);
                 ui.separator();
-                ui.colored_label(TEXT_DIM, "Voice");
+                let voice = ui.colored_label(TEXT_DIM, "Voice");
                 ui.add_enabled_ui(!self.recording(), |ui| {
                     let before = self.pattern.clone();
                     ComboBox::from_id_salt("voice").width(84.).selected_text(format!("{:?}", self.pattern.tone)).show_ui(ui, |ui| {
                         for tone in [Tone::Silk, Tone::Prism, Tone::Hollow] {
                             if ui.selectable_value(&mut self.pattern.tone, tone, format!("{tone:?}")).clicked() { self.trigger(60, self.view.velocity); }
                         }
-                    });
+                    }).response.labelled_by(voice.id);
                     self.checkpoint(before);
                     ui.separator();
                     if ui.button("Import").on_hover_text("Replace with notes from a .mid file (16 bars max)").clicked() {
@@ -171,7 +197,7 @@ impl MidiStudio {
         ui.separator();
         let before = self.pattern.clone();
         let p = &mut self.pattern;
-        ui.colored_label(TEXT_DIM, "Grid");
+        let grid = ui.colored_label(TEXT_DIM, "Grid");
         let step = STEPS.iter().find(|s| s.0 == p.step).map_or("", |s| s.1);
         ComboBox::from_id_salt("grid")
             .width(76.)
@@ -180,7 +206,9 @@ impl MidiStudio {
                 for (t, name) in STEPS {
                     ui.selectable_value(&mut p.step, t, name);
                 }
-            });
+            })
+            .response
+            .labelled_by(grid.id);
         if ui
             .button("Quantize")
             .on_hover_text("Align all starts to the nearest grid division")
@@ -196,7 +224,9 @@ impl MidiStudio {
                 for (i, name) in NAMES.iter().enumerate() {
                     ui.selectable_value(&mut p.root, i as u8, *name);
                 }
-            });
+            })
+            .response
+            .on_hover_text("Root note");
         ComboBox::from_id_salt("scale")
             .width(108.)
             .selected_text(format!("{:?}", p.scale))
@@ -210,7 +240,9 @@ impl MidiStudio {
                 ] {
                     ui.selectable_value(&mut p.scale, scale, format!("{scale:?}"));
                 }
-            });
+            })
+            .response
+            .on_hover_text("Scale");
         if ui
             .add_enabled(p.scale != Scale::Chromatic, Button::new("Fit"))
             .on_hover_text("Move every pitch to the nearest highlighted scale degree")
@@ -290,8 +322,9 @@ impl MidiStudio {
             v.low = (v.low + 12).min(128 - ROWS);
         }
         ui.separator();
-        ui.colored_label(TEXT_DIM, "New velocity");
-        ui.add(egui::Slider::new(&mut v.velocity, 1..=127));
+        let velocity = ui.colored_label(TEXT_DIM, "New velocity");
+        ui.add(egui::Slider::new(&mut v.velocity, 1..=127))
+            .labelled_by(velocity.id);
         ui.separator();
         ui.colored_label(LILAC, "960 PPQ");
     }

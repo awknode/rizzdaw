@@ -104,6 +104,75 @@ fn frame(ctx: &egui::Context, studio: &mut MidiStudio, events: Vec<Event>) {
 }
 
 #[test]
+fn preview_and_audition_are_non_destructive_then_one_undo_restores_everything() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut studio = MidiStudio::default();
+    studio.pattern.notes.push(note(69));
+    let before = studio.save();
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(egui::vec2(920., 460.))
+        .build_ui_state(|ui, s: &mut MidiStudio| s.ui(ui, 120., None), studio);
+    for label in ["Generate", "02\nG", "Am", "Cancel"] {
+        h.get_by_label(label).click();
+        h.run();
+        assert_eq!(h.state().save(), before);
+        assert_eq!(h.state().revision(), 0);
+    }
+    assert_eq!(
+        h.state_mut().take_triggers(),
+        [(67, 92), (71, 78), (74, 84), (69, 92), (72, 78), (76, 84)]
+    );
+    for label in ["Generate", "Arpeggio", "Minor", "Drift", "Replace 1 note"] {
+        h.get_by_label(label).click();
+        h.run();
+    }
+    let spec = serde_json::json!({"style":"arp", "scale":"minor", "bars":2, "progression":[6,4]});
+    let expected = rizz_engine::compose::generate(&spec).unwrap();
+    assert_eq!(h.state().save(), expected);
+    assert_eq!(h.state().revision(), 1);
+    h.get_by_label("Undo").click();
+    h.run();
+    assert_eq!(h.state().save(), before);
+    h.get_by_label("Redo").click();
+    h.run();
+    assert_eq!(h.state().save(), expected);
+}
+
+#[test]
+fn full_length_generator_fits_and_all_styles_restore_and_render() {
+    let ctx = egui::Context::default();
+    rizz_ui::theme::install(&ctx);
+    for style in ["chords", "bass", "arp"] {
+        let spec = serde_json::json!({"style":style,"bars":16,"scale":"minor","tone":"Prism",
+            "root":61,"swing":60,"progression":[2,7]});
+        let value = rizz_engine::compose::generate(&spec).unwrap();
+        let mut studio = MidiStudio::default();
+        studio.restore(&value).unwrap();
+        assert_eq!(studio.save(), value);
+        assert!(
+            studio
+                .pattern
+                .notes
+                .iter()
+                .all(|n| studio.pattern.in_scale(n.key))
+        );
+        let audio = studio.render(120., 12000).unwrap();
+        assert!(
+            audio
+                .chunks(24000)
+                .all(|bar| bar.iter().any(|s| s[0].abs() > 0.05))
+        );
+        let mut g = generate::Generator::new(&studio.pattern);
+        g.style = style;
+        g.degrees.fill(2);
+        studio.generator = Some(g);
+        frame(&ctx, &mut studio, vec![]);
+        assert_eq!(studio.save(), value);
+    }
+}
+
+#[test]
 fn computer_chord_triggers_once_and_releases() {
     let ctx = egui::Context::default();
     let mut studio = MidiStudio::default();

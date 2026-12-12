@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod generate;
 mod input;
 mod roll;
 mod smf;
@@ -75,6 +76,17 @@ impl Default for Pattern {
 }
 
 impl Pattern {
+    fn decode(data: &Value) -> Result<Self, String> {
+        if data["notes"].as_array().is_none_or(|a| a.len() > MAX_NOTES) {
+            return Err("Missing or oversized MIDI note list".into());
+        }
+        let pattern = Self::deserialize(data).map_err(|e| e.to_string())?;
+        if !pattern.valid() {
+            return Err("Invalid MIDI pattern or unsupported version".into());
+        }
+        Ok(pattern)
+    }
+
     fn valid(&self) -> bool {
         self.version == 1
             && (1..=MAX_BARS).contains(&self.bars)
@@ -149,6 +161,7 @@ pub struct MidiStudio {
     revision: u64,
     triggers: Vec<(u8, u8)>,
     input: input::Input,
+    generator: Option<generate::Generator>,
     view: roll::View,
     message: String,
 }
@@ -193,15 +206,8 @@ impl MidiStudio {
 
     /// Validate before touching the live pattern. Connections and takes aren't project data.
     pub fn restore(&mut self, data: &Value) -> Result<(), String> {
-        if data["notes"].as_array().is_none_or(|a| a.len() > MAX_NOTES) {
-            return Err("Missing or oversized MIDI note list".into());
-        }
-        let pattern: Pattern = Pattern::deserialize(data).map_err(|e| e.to_string())?;
-        if !pattern.valid() {
-            return Err("Invalid MIDI pattern or unsupported version".into());
-        }
         *self = Self {
-            pattern,
+            pattern: Pattern::decode(data)?,
             revision: self.revision.wrapping_add(1),
             ..Self::default()
         };
