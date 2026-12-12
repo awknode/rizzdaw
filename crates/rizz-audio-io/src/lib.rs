@@ -1,7 +1,7 @@
 //! Audio device I/O for RizzDAW (SPEC §4.8, task T-14).
 //!
-//! This crate is the bridge between an output device (cpal, WASAPI host on
-//! Windows) and the engine's single real-time entry point. It provides:
+//! This crate bridges an output device (cpal, ALSA on Linux and WASAPI on
+//! Windows) to the engine's single real-time entry point. It provides:
 //!
 //! - device enumeration with supported rates and buffer ranges (R-IO-01):
 //!   [`AudioIo::output_devices`], [`DeviceInfo`];

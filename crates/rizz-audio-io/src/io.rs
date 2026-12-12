@@ -42,8 +42,8 @@ use crossbeam_channel::{Receiver, Sender};
 use rizz_core::engine_api::EngineStatus;
 
 use crate::backend::{
-    AudioBackend, BackendStream, DeviceInfo, DeviceState, FaultMsg, StreamCallbacks, StreamFault,
-    StreamRequest,
+    AudioBackend, BackendStream, DeviceInfo, DeviceState, StreamCallbacks, StreamFault,
+    StreamRequest, StreamSignals,
 };
 use crate::bridge::RenderSlot;
 use crate::cpal_backend::CpalBackend;
@@ -155,8 +155,6 @@ impl Default for AudioIoConfig {
     }
 }
 
-const FAULT_CAPACITY: usize = 64;
-
 /// The audio device controller (R-IO-01..03). Owned by the app; call
 /// [`AudioIo::poll`] regularly (e.g. every UI frame) from a non-real-time
 /// thread.
@@ -175,9 +173,7 @@ pub struct AudioIo {
     opened_device_rate: Option<u32>,
     /// `(rate, block)` of the last running format; used by the Null driver.
     last_format: (u32, u32),
-    generation: u64,
-    fault_tx: Sender<FaultMsg>,
-    fault_rx: Receiver<FaultMsg>,
+    signals: Option<Arc<StreamSignals>>,
     event_tx: Sender<AudioEvent>,
     event_rx: Receiver<AudioEvent>,
     last_check: Option<Instant>,
@@ -193,7 +189,6 @@ impl AudioIo {
         status: Arc<EngineStatus>,
         config: AudioIoConfig,
     ) -> Self {
-        let (fault_tx, fault_rx) = crossbeam_channel::bounded(FAULT_CAPACITY);
         let (event_tx, event_rx) = crossbeam_channel::unbounded();
         let mut io = Self {
             stream: None,
@@ -206,9 +201,7 @@ impl AudioIo {
             state: IoState::Null,
             opened_device_rate: None,
             last_format: (config.null_sample_rate, config.null_block),
-            generation: 0,
-            fault_tx,
-            fault_rx,
+            signals: None,
             event_tx,
             event_rx,
             last_check: None,
@@ -348,13 +341,13 @@ impl AudioIo {
     /// `monitor_interval`), performing the state transitions in the module
     /// docs. Call regularly from a non-real-time thread.
     pub fn poll(&mut self) {
-        let mut fatal: Option<StreamFault> = None;
-        while let Ok(msg) = self.fault_rx.try_recv() {
-            if msg.generation == self.generation && matches!(self.state, IoState::Running { .. }) {
-                // DeviceNotAvailable dominates other faults.
-                if fatal != Some(StreamFault::DeviceNotAvailable) {
-                    fatal = Some(msg.fault);
-                }
+        let mut fatal = None;
+        if let (Some(signals), IoState::Running { format, .. }) = (&self.signals, &mut self.state) {
+            fatal = signals.take_fault();
+            let frames = signals.frames();
+            if frames != 0 && frames != format.buffer_size {
+                format.buffer_size = frames;
+                self.status.set_stream_format(format.sample_rate, frames);
             }
         }
         let due = self
@@ -477,12 +470,11 @@ impl AudioIo {
     /// and starts playback. On failure the Null driver keeps (or resumes)
     /// running and the state is unchanged.
     fn open_target(&mut self, dev: &DeviceState) -> Result<StreamFormat, AudioIoError> {
-        self.generation += 1;
+        let signals = Arc::new(StreamSignals::default());
         let callbacks = StreamCallbacks::new(
             Arc::clone(&self.slot),
             Arc::clone(&self.status),
-            self.fault_tx.clone(),
-            self.generation,
+            Arc::clone(&signals),
         );
         let request = StreamRequest {
             device_id: dev.id.clone(),
@@ -495,15 +487,25 @@ impl AudioIo {
             null.stop();
         }
         let max_block = fmt.buffer_size.max(request.buffer_size).max(1);
-        self.prepare_renderer(fmt.sample_rate, max_block);
+        let old_rate = self.prepare_renderer(fmt.sample_rate, max_block);
         if let Err(e) = stream.play() {
             drop(stream);
+            // A failed play after a rate change must not leave a 44.1 kHz
+            // renderer on a 48 kHz null clock, or announce a phantom change.
+            self.prepare_renderer(self.last_format.0, self.last_format.1);
             self.ensure_null();
             return Err(e);
+        }
+        if old_rate != 0 && old_rate != fmt.sample_rate {
+            self.emit(AudioEvent::RateChanged {
+                old: old_rate,
+                new: fmt.sample_rate,
+            });
         }
         self.status
             .set_stream_format(fmt.sample_rate, fmt.buffer_size);
         self.stream = Some(stream);
+        self.signals = Some(signals);
         self.opened_device_rate = dev.current_rate;
         self.last_format = (fmt.sample_rate, fmt.buffer_size.max(1));
         self.state = IoState::Running {
@@ -514,23 +516,17 @@ impl AudioIo {
         Ok(fmt)
     }
 
-    /// Re-prepares the renderer if the format changed; emits `RateChanged`
-    /// when the rate differs from the previously prepared one (R-IO-03).
-    fn prepare_renderer(&mut self, rate: u32, block: u32) {
+    /// Re-prepare exclusively and return the previously prepared rate. Only
+    /// announce a rate change after the device has started (R-IO-03).
+    fn prepare_renderer(&mut self, rate: u32, block: u32) -> u32 {
         let block = block as usize;
-        let old_rate = self.slot.with_exclusive(|b| {
+        self.slot.with_exclusive(|b| {
             let old = b.sample_rate();
             if (old, b.max_block()) != (rate, block) {
                 b.prepare(rate, block);
             }
             old
-        });
-        if old_rate != 0 && old_rate != rate {
-            self.emit(AudioEvent::RateChanged {
-                old: old_rate,
-                new: rate,
-            });
-        }
+        })
     }
 
     fn ensure_null(&mut self) {
@@ -557,7 +553,7 @@ impl AudioIo {
         if let Some(stream) = self.stream.take() {
             drop(stream);
         }
-        self.generation += 1;
+        self.signals = None;
         self.opened_device_rate = None;
     }
 

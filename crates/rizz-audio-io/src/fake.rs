@@ -53,6 +53,7 @@ struct World {
     devices: Vec<FakeDevice>,
     default_id: Option<String>,
     fail_open: Option<AudioIoError>,
+    fail_play: bool,
     fail_enumeration: bool,
     open_count: usize,
     next_stream: u64,
@@ -140,6 +141,11 @@ impl FakeBackend {
     /// Makes subsequent opens fail with `err` (`None` to succeed again).
     pub fn set_fail_open(&self, err: Option<AudioIoError>) {
         self.world().fail_open = err;
+    }
+
+    /// Fail at stream start, after negotiation and renderer preparation.
+    pub fn set_fail_play(&self, fail: bool) {
+        self.world().fail_play = fail;
     }
 
     /// Makes device enumeration fail.
@@ -297,7 +303,11 @@ impl BackendStream for FakeStream {
 
     fn play(&mut self) -> Result<(), AudioIoError> {
         let id = self.stream_id;
-        if let Some(a) = self.world().active.as_mut().filter(|a| a.stream_id == id) {
+        let mut world = self.world();
+        if world.fail_play {
+            return Err(AudioIoError::Backend("fake start failure".into()));
+        }
+        if let Some(a) = world.active.as_mut().filter(|a| a.stream_id == id) {
             a.playing = true;
         }
         Ok(())

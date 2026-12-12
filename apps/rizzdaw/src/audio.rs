@@ -169,8 +169,12 @@ impl Audio {
 
     pub fn status(&self) -> EngineStatusSnapshot {
         let mut status = self.handle.status().snapshot();
+        let backend = self.backend_status.snapshot();
         status.sample_rate = self.rate();
-        status.xrun_count += self.backend_status.snapshot().xrun_count;
+        // Settings shows device frames, not the last engine sub-block (or
+        // MAX_BLOCK before the first callback). Null publishes its cadence too.
+        status.block_size = backend.block_size;
+        status.xrun_count += backend.xrun_count;
         status
     }
 
