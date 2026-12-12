@@ -14,6 +14,7 @@ use rizzdaw_cli::Staging;
 use crate::Session;
 
 mod chart;
+mod load;
 mod plan;
 #[cfg(test)]
 mod tests;
@@ -25,7 +26,7 @@ pub(crate) struct Coach {
     request: String,
     focus: bool,
     preview: Option<Result<Box<plan::Proposals>, String>>,
-    feedback: Option<Result<PathBuf, String>>,
+    feedback: Option<Result<String, String>>,
 }
 
 impl Coach {
@@ -115,12 +116,40 @@ impl Coach {
         response.inner || response.should_close()
     }
 
-    fn editor(&mut self, ui: &mut Ui, session: &mut Session, id: TrackId) -> bool {
-        let name = self.snapshot.track(id).map_or("", |t| t.name());
-        ui.label(
-            RichText::new(format!("What would you like to try on “{name}”?"))
-                .font(theme::semibold(theme::FONT_HEADING)),
+    fn load_recipe(&mut self, path: &Path, id: TrackId) {
+        self.feedback = None;
+        self.request.clear();
+        self.preview = Some(
+            load::load(path, &self.snapshot, id).map(|(request, plans)| {
+                self.request = request;
+                self.feedback = Some(Ok(
+                    "Recipe loaded · Review the variation before applying.".into()
+                ));
+                Box::new(plans)
+            }),
         );
+    }
+
+    fn editor(&mut self, ui: &mut Ui, session: &mut Session, id: TrackId) -> bool {
+        let mut loaded = false;
+        ui.horizontal_wrapped(|ui| {
+            let name = self.snapshot.track(id).map_or("", |t| t.name());
+            ui.label(
+                RichText::new(format!("What would you like to try on “{name}”?"))
+                    .font(theme::semibold(theme::FONT_HEADING)),
+            );
+            let load = Button::new("Load recipe…")
+                .tooltip("Preview a JSON recipe saved by Ideas for this track");
+            if ui.add(load).clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .set_title("Preview an Ideas recipe")
+                    .add_filter("JSON recipe", &["json"])
+                    .pick_file()
+            {
+                self.load_recipe(&path, id);
+                loaded = true;
+            }
+        });
         let input = ui.add(
             TextEdit::singleline(&mut self.request)
                 .char_limit(160)
@@ -197,7 +226,8 @@ impl Coach {
                     }
                 }
             });
-        // Give each changed phrase or variation a frame of review first.
+        // Give each changed phrase, recipe or variation a frame of review first.
+        changed |= loaded;
         if changed {
             ui.ctx().request_repaint();
         }
@@ -220,7 +250,9 @@ impl Coach {
                     .add_filter("JSON recipe", &["json"])
                     .set_file_name("recipe.json")
                     .save_file()
-                    .map(|path| save_recipe(path, plan));
+                    .map(|path| {
+                        save_recipe(path, plan).map(|p| format!("Recipe saved · {}", p.display()))
+                    });
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let apply = Button::new("Apply")
@@ -232,6 +264,7 @@ impl Coach {
                 {
                     match session.set_mix_patch(id, plan.patch.clone()) {
                         Ok(()) => {
+                            let name = self.snapshot.track(id).map_or("", |t| t.name());
                             session
                                 .notices
                                 .push(format!("Idea applied to {name}  ·  Ctrl+Z to undo"));
@@ -246,8 +279,8 @@ impl Coach {
             });
         });
         match &self.feedback {
-            Some(Ok(path)) => {
-                ui.colored_label(theme::SUCCESS, format!("Recipe saved · {}", path.display()));
+            Some(Ok(message)) => {
+                ui.colored_label(theme::SUCCESS, message);
             }
             Some(Err(error)) => {
                 ui.colored_label(theme::WARNING, error);
