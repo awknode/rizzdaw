@@ -128,13 +128,13 @@ Select a track in the arrangement and open **Ideas**. Choose a suggestion
 or type `fade in`, `move left to right`, `open filter`, `quieter`,
 `make space for Drums` or `send to Echo`. Use your actual track and bus
 names in the last two. Ideas recognizes these phrases locally. The preview
-describes one change; choose **Apply** to commit it, or **Copy recipe** to
+describes one change; choose **Apply** to commit it, or **Save recipe** to
 give the proposed action to an agent. Existing automation and connections
 are protected. Ctrl+Z undoes the change.
 
 ![Opening the filter on Lead with a guided local suggestion](screenshots/pulse-ideas.png)
 
-The copied recipe uses IDs from this particular song. Inspect its current
+The saved recipe uses IDs from this particular song. Inspect its current
 revision and set `revision` before applying the recipe to the saved file.
 For the beat generator, audio attachment and loudness analysis, see
 [From a beat to a finished mix](pulse.md).

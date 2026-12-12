@@ -68,6 +68,12 @@ Mute the original part to hear the new sound alone. Preview still uses the
 built-in synth or sampler. To change the notes, edit the pattern and print
 again. The print contains audio, not a persistent plugin instance.
 
+**Print and remember patch** starts from defaults and stores the instrument's
+state after printing. Save the project to keep it. **Print using saved patch**
+loads that state for the matching scanned instrument. **Clear saved patch**
+empties the single project slot. Use trusted projects and instruments for
+recall. State support is required, with a 256 KiB project limit.
+
 The instrument needs a native CLAP note input, no audio inputs and one
 mono or stereo output. Rescan after updating a plugin. The worker is a
 separate process for crash containment; use only plugins you trust.
@@ -216,6 +222,8 @@ before overdubbing and check the first transient against the grid.
 ![Afterglow with a recorded take and a one-bar sampler print below the original tracks](screenshots/studio-prints.png)
 
 ### Compare consecutive takes
+
+![Two consecutive recorded passes in the session take picker](screenshots/pulse-takes.png)
 
 Choose **Punch** in bars and set **Passes** to 2–8 for multiple takes.
 Setting Punch to zero selects a single recording with manual stop. You can

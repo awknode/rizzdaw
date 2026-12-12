@@ -56,7 +56,7 @@ recipe previews from an agent client, see [MCP setup](docs/mcp.md).
 
 For a first mix change, select a track and choose **Ideas**. Try **Open
 filter** to brighten the sound through the first bar. Read the proposed
-change, then apply it or copy its recipe. These six guided suggestions
+change, then apply it or save its recipe. These six guided suggestions
 run locally. The [agent guide](docs/agent-guide.md#from-a-suggestion-to-a-recipe)
 shows how to reuse them.
 
@@ -102,7 +102,7 @@ use **Ctrl+Shift+S** and choose a new `.rizz` filename.
 | [Fit a loop](docs/studio.md#fit-a-loop-to-your-tempo) | Check the detected BPM and fit a sample to a musical duration with independent pitch control. |
 | [Chop a break](docs/studio.md#chop-the-drums) | Detect transients or set your own cuts, play 16 pads, then rearrange the hits on a one-bar sequencer. |
 | [Write a melody](docs/studio.md#make-a-melody) | Draw notes in the piano roll, overdub from MIDI or the computer keyboard, and play the synth or your own sampled sound. |
-| [Print a CLAP instrument](docs/studio.md#print-a-clap-instrument) | Render piano-roll notes through a scanned instrument's default patch on a new audio track. |
+| [Print a CLAP instrument](docs/studio.md#print-a-clap-instrument) | Print a trusted instrument and remember a patch to recall on a later print. |
 | [Loop the song](docs/studio.md#three-things-you-can-loop) | Select clips or pick a 1/2/4/8-bar range from the Studio strip. |
 
 **Edit a timeline melody:** select the **MIDI · Glass keys** clip, open
