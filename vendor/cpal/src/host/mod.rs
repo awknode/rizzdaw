@@ -239,6 +239,7 @@ pub(crate) use error_emit::try_emit_error;
     feature = "audioworklet",
 ))]
 #[inline]
+#[allow(dead_code)] // used only by backends outside the Windows build
 pub(crate) fn frames_to_duration(
     frames: crate::FrameCount,
     rate: crate::SampleRate,
