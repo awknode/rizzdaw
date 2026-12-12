@@ -233,6 +233,19 @@ pub fn save_atomic(
     codec: &dyn ParamCodec,
     opts: &SaveOptions,
 ) -> Result<SaveOutcome, SaveError> {
+    save_atomic_checked(target, doc, ext, codec, opts, |_| Ok(()))
+}
+
+/// Run a last check on the verified generation before (and never after)
+/// committing it. Used by Collect to recheck the actual delivered files.
+pub(crate) fn save_atomic_checked(
+    target: &Path,
+    doc: &Document,
+    ext: &Extensions,
+    codec: &dyn ParamCodec,
+    opts: &SaveOptions,
+    before_replace: impl FnOnce(&[u8]) -> Result<(), SaveError>,
+) -> Result<SaveOutcome, SaveError> {
     let format = opts.format.unwrap_or_else(|| FileFormat::from_path(target));
 
     // 1. Serialize.
@@ -261,7 +274,36 @@ pub fn save_atomic(
 
     // 3..7 with cleanup of the temp file on failure.
     let temp = temp_path(target);
-    let result = write_verify_replace(target, &temp, &bytes, (doc, ext), &expected, codec, opts);
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .map_err(|e| SaveError::io(SaveStep::WriteTemp, &e))?;
+    // Only a successful create_new gives us ownership and arms cleanup.
+    let result = (|| {
+        // 3. Write the temp file.
+        file.write_all(&bytes)
+            .map_err(|e| SaveError::io(SaveStep::WriteTemp, &e))?;
+        check_fault(opts, SaveStep::WriteTemp)?;
+
+        // 4. Flush and sync.
+        file.flush()
+            .map_err(|e| SaveError::io(SaveStep::Sync, &e))?;
+        file.sync_all()
+            .map_err(|e| SaveError::io(SaveStep::Sync, &e))?;
+        drop(file);
+        check_fault(opts, SaveStep::Sync)?;
+        corrupt_temp(opts, &temp)?;
+
+        verify(&temp, doc, ext, &expected, codec)?;
+        check_fault(opts, SaveStep::Verify)?;
+        before_replace(&bytes)?;
+
+        // 6. Atomic replace (rename replaces existing files on Windows too).
+        fs::rename(&temp, target).map_err(|e| SaveError::io(SaveStep::Replace, &e))?;
+        // 7. Sync the directory (best effort; the save already succeeded).
+        Ok::<_, SaveError>(sync_dir(target))
+    })();
     match result {
         Ok(dir_synced) => Ok(SaveOutcome {
             path: target.to_path_buf(),
@@ -279,34 +321,13 @@ pub fn save_atomic(
     }
 }
 
-fn write_verify_replace(
-    target: &Path,
+fn verify(
     temp: &Path,
-    bytes: &[u8],
-    (doc, ext): (&Document, &Extensions),
+    doc: &Document,
+    ext: &Extensions,
     expected: &serde_json::Value,
     codec: &dyn ParamCodec,
-    opts: &SaveOptions,
-) -> Result<bool, SaveError> {
-    // 3. Write the temp file (create_new: never clobber anything).
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(temp)
-        .map_err(|e| SaveError::io(SaveStep::WriteTemp, &e))?;
-    file.write_all(bytes)
-        .map_err(|e| SaveError::io(SaveStep::WriteTemp, &e))?;
-    check_fault(opts, SaveStep::WriteTemp)?;
-
-    // 4. Flush and sync.
-    file.flush()
-        .map_err(|e| SaveError::io(SaveStep::Sync, &e))?;
-    file.sync_all()
-        .map_err(|e| SaveError::io(SaveStep::Sync, &e))?;
-    drop(file);
-    check_fault(opts, SaveStep::Sync)?;
-    corrupt_temp(opts, temp)?;
-
+) -> Result<(), SaveError> {
     // 5. Re-open, decode fully, compare semantically.
     let written = fs::read(temp).map_err(|e| SaveError::io(SaveStep::Verify, &e))?;
     let loaded = decode_any(&written, codec)
@@ -321,13 +342,7 @@ fn write_verify_replace(
             SaveErrorKind::VerifyMismatch,
         ));
     }
-    check_fault(opts, SaveStep::Verify)?;
-
-    // 6. Atomic replace (rename replaces existing files on Windows too).
-    fs::rename(temp, target).map_err(|e| SaveError::io(SaveStep::Replace, &e))?;
-
-    // 7. Sync the directory (best effort; the save already succeeded).
-    Ok(sync_dir(target))
+    Ok(())
 }
 
 #[cfg(unix)]

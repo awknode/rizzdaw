@@ -15,7 +15,7 @@ use rizz_core::{
 use rizz_persist::collect::CollectError;
 use rizz_persist::paths::{
     MediaLocation, RelocateCheck, check_relocated, relocate_media, resolve_media,
-    with_relative_paths,
+    resolve_verified_media, with_relative_paths, with_verified_media_paths,
 };
 use rizz_persist::preset::PresetApplyError;
 use rizz_persist::{
@@ -194,25 +194,138 @@ fn collect_with_missing_media_writes_nothing() {
 }
 
 #[test]
-fn collect_reports_hash_mismatch() {
+fn collect_rejects_hash_mismatch_before_any_copy_or_replacement() {
     let src = TempDir::new("src4");
     let proj = TempDir::new("proj4");
-    let m = media(common::id(1), &src.join("a.wav"), b"original");
+    let m = media(common::id(2), &src.join("a.wav"), b"original");
     std::fs::write(src.join("a.wav"), b"changed!").unwrap();
-    let doc = doc_with_media(vec![m]);
-    let (_, report) = collect_and_save(
-        &doc,
+    let doc = doc_with_media(vec![
+        media(common::id(1), &src.join("good.wav"), b"valid"),
+        m,
+    ]);
+    let target = proj.join("P.rizz");
+    save_atomic(
+        &target,
+        &sample_document(),
         &Extensions::default(),
-        &NoCodec,
-        &proj.join("P.rizz"),
-        None,
+        &TestCodec,
         &SaveOptions::default(),
     )
     .unwrap();
-    assert_eq!(
-        report.hash_mismatches,
-        vec![MediaId::from_u128(common::id(1))]
+    let old = std::fs::read(&target).unwrap();
+    let err = collect_and_save(
+        &doc,
+        &Extensions::default(),
+        &NoCodec,
+        &target,
+        None,
+        &SaveOptions::default(),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, CollectError::HashMismatch { id, .. } if id == MediaId::from_u128(common::id(2)))
     );
+    assert!(err.to_string().contains("a.wav"));
+    assert_eq!(std::fs::read(&target).unwrap(), old);
+    assert_eq!(common::dir_entries(proj.path()), ["P.rizz"]);
+    assert_eq!(std::fs::read(src.join("a.wav")).unwrap(), b"changed!");
+}
+
+#[test]
+fn moved_relative_media_wins_over_changed_absolute_on_save_and_save_as() {
+    let old = TempDir::new("before");
+    let moved = TempDir::new("after");
+    let export = TempDir::new("export");
+    let original = old.join("a.wav");
+    let reference =
+        media(common::id(1), &original, b"original").with_path_relative(Some("a.wav".into()));
+    let id = reference.id();
+    let doc = doc_with_media(vec![reference]);
+    let source = moved.join("Song.rizz");
+    let ext = Extensions::default();
+    let opts = SaveOptions::default();
+    save_atomic(&old.join("Song.rizz"), &doc, &ext, &NoCodec, &opts).unwrap();
+    std::fs::rename(old.join("Song.rizz"), &source).unwrap();
+    std::fs::rename(&original, moved.join("a.wav")).unwrap();
+    std::fs::write(&original, b"different").unwrap();
+    let loaded = open_project(&source, &NoCodec).unwrap();
+    let verified = with_verified_media_paths(&loaded.document, Some(&source));
+    for target in [source.clone(), export.join("Copy.rizz")] {
+        let updated = with_relative_paths(&verified, &target);
+        save_atomic(&target, &updated, &loaded.extensions, &NoCodec, &opts).unwrap();
+        let roundtrip = open_project(&target, &NoCodec).unwrap();
+        let m = &roundtrip.document.media()[&id];
+        assert_eq!(Path::new(m.path_absolute()), moved.join("a.wav"));
+        assert!(matches!(
+            resolve_verified_media(m, Some(&target)),
+            Ok(MediaLocation::Relative(_))
+        ));
+    }
+    // Inverse: if the relative file changed, Collect must verify and use the absolute fallback.
+    std::fs::write(&original, b"original").unwrap();
+    std::fs::write(moved.join("a.wav"), b"other").unwrap();
+    let (out, _) = collect_and_save(
+        &doc,
+        &ext,
+        &NoCodec,
+        &export.join("Copy.rizz"),
+        Some(&source),
+        &opts,
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read(out.media()[&id].path_absolute()).unwrap(),
+        b"original"
+    );
+}
+
+#[test]
+fn final_media_check_catches_changed_copy_and_reused_file() {
+    // ParamCodec is invoked while serializing the project, after copying.
+    struct ChangeCopy(std::path::PathBuf);
+    impl rizz_persist::ParamCodec for ChangeCopy {
+        fn choices(&self, ty: &str, key: &str) -> Option<&'static [&'static str]> {
+            std::fs::write(&self.0, b"changed after copy").unwrap();
+            rizz_persist::ParamCodec::choices(&TestCodec, ty, key)
+        }
+    }
+    let src = TempDir::new("copy-src");
+    let proj = TempDir::new("copy-proj");
+    let mut doc = sample_document();
+    for m in sample_document().media().values() {
+        let (filename, bytes) = if m.channels() == 2 {
+            ("kick.wav", b"kick".as_slice())
+        } else {
+            ("pad.flac", b"pad".as_slice())
+        };
+        let p = src.join(filename);
+        std::fs::write(&p, bytes).unwrap();
+        doc = relocate_media(&doc, m.id(), &p, None);
+    }
+    let target = proj.join("Song.rizz");
+    std::fs::write(&target, b"existing").unwrap();
+    let copy = proj.join("Song Media/kick.wav");
+    for reuse in [false, true] {
+        if reuse {
+            std::fs::write(&copy, b"kick").unwrap();
+        }
+        let error = collect_and_save(
+            &doc,
+            &Extensions::default(),
+            &ChangeCopy(copy.clone()),
+            &target,
+            None,
+            &SaveOptions::default(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("hash mismatch"), "{error}");
+        assert_eq!(std::fs::read(&target).unwrap(), b"existing");
+        assert_eq!(
+            common::dir_entries(proj.path()),
+            ["Song Media", "Song.rizz"]
+        );
+        assert_eq!(std::fs::read(src.join("kick.wav")).unwrap(), b"kick");
+    }
 }
 
 /// R-MEDIA-02 persistence part: move a file, reload, locate it (hash check).
