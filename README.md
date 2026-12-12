@@ -95,6 +95,8 @@ cargo run -p rizzdaw-cli -- scan-plugins
 
 ### Export from the Wave 3 app
 
+Use the [Wave 3 preview instructions](docs/HANDOFF.md#build-a-wave-3-preview-without-merging)
+to create a checkout with the app, engine, host and exporter together.
 Build both binaries together with `cargo build --locked -p rizzdaw -p rizzdaw-cli`.
 Choose **Project → Export WAV…**, select the sample rate, block size and format,
 and enter a new filename on a filesystem that supports hard links. The export

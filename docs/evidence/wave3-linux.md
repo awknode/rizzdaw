@@ -127,6 +127,27 @@ The host can now distinguish a busy processor from a missing plugin. Verify
 that the app retries transient compile failures after release; a passing
 engine retry test alone does not establish automatic app recovery.
 
+### J-5, layout and recovery rerun
+
+Using T-33 `2838e14`, T-42 `36b1566` and T-43 `2d9c31f` with the above
+inputs produced tree `6da31c1c7873b0ba177b184172067b28fddb56b3`. The locked
+GUI journey run passed **14/14** in 33.35 seconds. J-5 compares the disk
+snapshot independently loaded via `open_project` to the entire reopened
+document. It checks the checkpoint identity, undo length and extensions,
+and verifies that the only permissible difference between checkpoint and
+disk is the test plugin's nondecreasing eight-byte processing counter.
+
+The six `cargo test -q --locked -p rizz-ui --test live_docks` tests passed.
+The integrator repeated the native smoke test below with the new UI and
+T-42 audio recovery; the GUI and CLI WAVs still had the same full-file hash.
+This run preceded the T-41 session recovery changes.
+
+T-42 `9b73ad7` adds the busy-processor retry and timeout to this checkout.
+`cargo test --locked -p rizzdaw -q --lib audio::tests -- --include-ignored`
+passed 4/4, including the bounded retry. The T-42 branch requires the later
+T-37 engine (`6c63773`) for `CompileIssueKind::ProcessorBusy`. Apply the
+T-42 diff **after** T-37; the excluded T-42 input `e49d6f3` predates this API.
+
 ## Native export smoke test
 
 With the first run's debug binaries and the T-31 `rizz-perf generate` fixture,
