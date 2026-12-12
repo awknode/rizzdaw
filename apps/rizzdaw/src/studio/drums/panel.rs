@@ -1,6 +1,6 @@
 use super::{
     Drums, Rack,
-    grid::{COLORS, HEADER},
+    grid::{COLORS, HEADER, VELOCITIES},
     import,
 };
 use crate::{Session, studio::Studio};
@@ -9,8 +9,20 @@ use egui::{
 };
 use rizz_ui::{
     model::UiModel,
-    theme::{BG, RAISED, SUCCESS, TEXT_DIM, WARNING},
+    theme::{BG, RAISED, STROKE, SUCCESS, TEXT_DIM, TRACK_COLORS, WARNING},
 };
+
+fn control(label: &str) -> Button<'_> {
+    Button::new(label).min_size(vec2(0., 23.)).corner_radius(5)
+}
+
+fn cluster() -> Frame {
+    Frame::new()
+        .fill(RAISED)
+        .stroke((1., STROKE))
+        .corner_radius(7)
+        .inner_margin(3)
+}
 
 impl Studio {
     pub(in crate::studio) fn drum_editor(
@@ -19,6 +31,9 @@ impl Studio {
         session: &Session,
         head: Option<u32>,
     ) {
+        if self.exclusive() {
+            ui.disable();
+        }
         let drums = &mut self.drums;
         if let Some(reason) = &drums.protected {
             ui.colored_label(
@@ -72,7 +87,7 @@ impl Drums {
     pub(in crate::studio) fn files(&mut self, ui: &mut Ui, status: &mut String) {
         let dialog = || rfd::FileDialog::new().add_filter("Drum rack", &["json"]);
         if ui
-            .button("Import JSON…")
+            .add_enabled(self.protected.is_none(), control("Import JSON…"))
             .on_hover_text("Replace this rack · Undo to restore it")
             .clicked()
             && let Some(path) = dialog().pick_file()
@@ -87,7 +102,7 @@ impl Drums {
             }
         }
         if ui
-            .button("Export JSON…")
+            .add_enabled(self.protected.is_none(), control("Export JSON…"))
             .on_hover_text("Save this rack for the beat command · choose a new name")
             .clicked()
             && let Some(mut path) = dialog().set_file_name("beat.json").save_file()
@@ -117,41 +132,55 @@ impl Drums {
             });
         }
         ui.horizontal(|ui| {
-            ui.label("Groove");
-            for name in ["Pulse", "Breaks", "House", "Empty"] {
-                if ui
-                    .button(name)
-                    .on_hover_text("Load a starting groove, sounds and swing")
-                    .clicked()
-                {
-                    match Rack::preset(&name.to_ascii_lowercase()) {
-                        Ok(rack) => self.rack = rack,
-                        Err(e) => *status = e,
-                    }
-                }
-            }
-            ui.separator();
-            ui.label("Swing");
-            ui.add(Slider::new(&mut self.rack.swing, 0..=60).suffix("%"))
-                .accessible_name("Swing (%)")
-                .on_hover_text("Delay every second step for a looser feel");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                undo = ui
-                    .add_enabled(!self.history.is_empty(), Button::new("Undo beat"))
-                    .on_hover_text("Undo a rack edit · Ctrl+Z")
-                    .clicked();
-                if ui
-                    .button("Clear steps")
-                    .on_hover_text("Keep sounds, levels and swing")
-                    .clicked()
-                {
-                    for pad in &mut self.rack.pads {
-                        pad.steps.fill(0);
+            ui.spacing_mut().item_spacing.x = 5.;
+            cluster().show(ui, |ui| {
+                ui.colored_label(TRACK_COLORS[8], "Groove");
+                for name in ["Pulse", "Breaks", "House", "Empty"] {
+                    if ui
+                        .add(control(name))
+                        .on_hover_text("Replace the beat, sounds and swing · Undo beat to restore")
+                        .clicked()
+                    {
+                        match Rack::preset(&name.to_ascii_lowercase()) {
+                            Ok(rack) => self.rack = rack,
+                            Err(e) => *status = e,
+                        }
                     }
                 }
             });
+            cluster().show(ui, |ui| {
+                ui.colored_label(TEXT_DIM, "Swing");
+                ui.add(Slider::new(&mut self.rack.swing, 0..=60).suffix("%"))
+                    .accessible_name("Swing (%)")
+                    .on_hover_text("Delay every second step for a looser feel");
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                cluster().show(ui, |ui| {
+                    undo = ui
+                        .add_enabled(!self.history.is_empty(), control("Undo beat"))
+                        .on_hover_text("Undo a rack edit · Ctrl+Z")
+                        .on_disabled_hover_text("No beat edits to undo")
+                        .clicked();
+                    if ui
+                        .add_enabled(
+                            self.rack.pads.iter().any(|pad| pad.steps != [0; 16]),
+                            control("Clear steps"),
+                        )
+                        .on_hover_text("Keep sounds, levels and swing")
+                        .on_disabled_hover_text("All steps are already off")
+                        .clicked()
+                    {
+                        for pad in &mut self.rack.pads {
+                            pad.steps.fill(0);
+                        }
+                    }
+                });
+            });
         });
         undo || (focused
+            && ui.is_enabled()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && !ui.ctx().any_popup_open()
             && !ui.ctx().text_edit_focused()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Z)))
     }
@@ -195,19 +224,29 @@ impl Drums {
                         .selected_text(sound)
                         .show_ui(ui, |ui| {
                             for sound in ["kick", "snare", "hat", "clap", "perc"] {
-                                ui.selectable_value(
-                                    &mut pad.sound,
-                                    sound.into(),
-                                    sound_name(sound),
-                                );
+                                if ui
+                                    .selectable_value(
+                                        &mut pad.sound,
+                                        sound.into(),
+                                        sound_name(sound),
+                                    )
+                                    .clicked()
+                                {
+                                    ui.close();
+                                }
                             }
                             ui.separator();
                             for slice in 1..=16 {
-                                ui.selectable_value(
-                                    &mut pad.sound,
-                                    format!("slice:{slice}"),
-                                    format!("Slice {slice}"),
-                                );
+                                if ui
+                                    .selectable_value(
+                                        &mut pad.sound,
+                                        format!("slice:{slice}"),
+                                        format!("Slice {slice}"),
+                                    )
+                                    .clicked()
+                                {
+                                    ui.close();
+                                }
                             }
                         })
                         .response
@@ -229,10 +268,8 @@ impl Drums {
 
     fn velocity(&mut self, ui: &mut Ui, compact: bool) {
         let pad = &mut self.rack.pads[self.row];
-        Frame::new()
-            .fill(RAISED)
-            .corner_radius(8)
-            .inner_margin(if compact { 3 } else { 9 })
+        cluster()
+            .inner_margin(if compact { 3 } else { 6 })
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.set_width(ui.available_width());
@@ -254,25 +291,39 @@ impl Drums {
                             self.row + 1,
                             self.step + 1
                         ));
-                    for (label, value) in
-                        [("Off", 0), ("Soft", 48), ("Regular", 100), ("Accent", 127)]
-                    {
-                        ui.selectable_value(velocity, value, label);
+                    ui.separator();
+                    for (label, value) in std::iter::once(("Off", 0)).chain(VELOCITIES) {
+                        let button = if *velocity == value {
+                            Button::new(RichText::new(label).color(BG).strong())
+                                .min_size(vec2(0., 23.))
+                                .corner_radius(5)
+                                .selected(true)
+                                .fill(TRACK_COLORS[8])
+                        } else {
+                            control(label)
+                        };
+                        if ui
+                            .add(button)
+                            .on_hover_text(format!("Set velocity to {value}"))
+                            .clicked()
+                        {
+                            *velocity = value;
+                        }
                     }
-                    if ui.available_width() > 260. {
+                    if ui.available_width() > 230. {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.colored_label(TEXT_DIM, "Right-click to select without editing");
+                            ui.colored_label(TEXT_DIM, "Right-click for step and row actions");
                         });
                     }
                 });
             });
-        ui.colored_label(TEXT_DIM, "On the grid: click or Space to toggle   ·   Arrow keys to move   ·   + / − for velocity   ·   1–4 to play pads");
+        ui.colored_label(TEXT_DIM, "Click or Space: toggle   ·   Arrows: move   ·   + / −: velocity   ·   1–4: play pads   ·   Right-click or Shift+F10: step menu");
     }
 
     fn slices(&mut self, ui: &mut Ui, rate: u32) {
         ui.separator();
         ui.horizontal(|ui| {
-            if ui.add_enabled(self.loading.is_none(), Button::new("Load slice audio…"))
+            if ui.add_enabled(self.loading.is_none(), control("Load slice audio…"))
                 .on_hover_text("One shared file up to 16 MiB · choose a Slice in any sound menu")
                 .clicked() && let Some(path) = rfd::FileDialog::new().add_filter("Audio", &["wav", "flac", "ogg", "mp3"]).pick_file() {
                 self.load(path, rate);
