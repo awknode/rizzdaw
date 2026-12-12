@@ -12,13 +12,17 @@ use rizz_core::{
     BuiltinKind, Clip, ClipId, Db, DeviceId, DeviceKind, DeviceSlot, Document, FadeShape,
     MasterBus, MediaId, MediaRef, ParamValues, ProjectId, ProjectMeta, Rgb, Ticks, Track, TrackId,
 };
+use rizz_engine::{
+    DspProcessorFactory, EngineConfig, MediaCacheProvider, NoPlugins, RenderPlan, compile,
+};
 use rizz_fixtures::{WavFormat, noise, write_wav};
-use rizz_media::{hash_file, to_hex};
+use rizz_media::{ImportOptions, MediaCache, hash_file, import_blocking, to_hex};
 use rizz_persist::{Extensions, NoCodec, SaveOptions, open_project, save_atomic};
 
 pub const PROJECT: &str = "perf.rizz";
 pub const RATE: u32 = 48_000;
 pub const BLOCK: usize = 256;
+pub const CONFIG: EngineConfig = EngineConfig::new(RATE, BLOCK);
 pub const FRAMES: usize = CLIPS as usize * FRAMES_PER_BAR;
 const TRACKS: usize = 32;
 const CLIPS: i64 = 8;
@@ -150,6 +154,40 @@ pub fn load(dir: &Path) -> Result<Arc<Document>> {
         "fixture mismatch; generate into a new directory on this machine"
     );
     Ok(loaded.document)
+}
+
+pub fn import(doc: &Document) -> Result<Arc<MediaCache>> {
+    let cache = Arc::new(MediaCache::new());
+    for media in doc.media().values() {
+        let options = ImportOptions {
+            media_id: Some(media.id()),
+            engine_rate: Some(RATE),
+            peaks: None,
+            cache: Some(cache.clone()),
+        };
+        let decoded = import_blocking(Path::new(media.path_absolute()), &options)?;
+        ensure!(
+            decoded.warnings.is_empty() && decoded.content_hash == *media.content_hash(),
+            "unexpected media"
+        );
+    }
+    Ok(cache)
+}
+
+pub fn plan(doc: &Document, cache: Arc<MediaCache>) -> Result<Arc<RenderPlan>> {
+    let plan = compile(
+        doc,
+        &MediaCacheProvider::new(cache),
+        &DspProcessorFactory::new(),
+        &NoPlugins,
+        CONFIG,
+    )?;
+    ensure!(
+        plan.report().warnings.is_empty(),
+        "compile warnings: {:?}",
+        plan.report().warnings
+    );
+    Ok(Arc::new(plan))
 }
 
 #[cfg(test)]
