@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rizz_core::document::Blob;
@@ -16,6 +17,22 @@ use rizz_plugin_clap::host_service::{
 use rizz_ui::model::{DocumentController, ModelAction, UiModel};
 
 const QUIET: Duration = Duration::from_millis(500);
+// Give an enabled processor several callbacks to consume its queue. A
+// bypassed processor won't consume anything, so retire it immediately.
+const PROCESS_GRACE: Duration = Duration::from_millis(200);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Capture {
+    Quiet,
+    Checkpoint,
+    Save,
+}
+
+struct Dirty {
+    changed: Instant,
+    waiting_since: Option<Instant>,
+    failed: bool,
+}
 
 pub(crate) fn slots(doc: &Document) -> impl Iterator<Item = &DeviceSlot> {
     doc.tracks()
@@ -34,8 +51,9 @@ pub(crate) struct Plugins {
     requested: BTreeMap<(Id, u32), f64>,
     retiring: BTreeSet<Id>,
     restarting: BTreeSet<Id>,
-    dirty: BTreeMap<Id, Instant>,
+    dirty: BTreeMap<Id, Dirty>,
     gestures: BTreeSet<(Id, u32)>,
+    rebuild: bool,
     pub warnings: Vec<String>,
 }
 
@@ -53,6 +71,7 @@ impl Plugins {
             restarting: BTreeSet::new(),
             dirty: BTreeMap::new(),
             gestures: BTreeSet::new(),
+            rebuild: false,
             warnings: vec![],
         };
         plugins.scan(folders);
@@ -83,6 +102,9 @@ impl Plugins {
     }
     pub fn dirty(&self) -> bool {
         !self.dirty.is_empty()
+    }
+    pub fn take_rebuild(&mut self) -> bool {
+        std::mem::take(&mut self.rebuild)
     }
     pub fn active(&self) -> bool {
         !self.live.is_empty() || self.pending() || self.host.scan_running()
@@ -180,7 +202,13 @@ impl Plugins {
         for report in self.host.restore_instances_from_document(ready) {
             self.report(report.instance, report.outcome);
         }
-        for slot in slots(ready) {
+        self.adopt_collected(ready);
+    }
+
+    // Collect replaces the editor document with the serialized snapshot. A
+    // metadata refresh is not a reason to retire its still-live processors.
+    pub fn adopt_collected(&mut self, doc: &Document) {
+        for slot in slots(doc) {
             if let DeviceKind::Clap { instance, .. } = slot.kind() {
                 self.live.insert(*instance, slot.kind().clone());
             }
@@ -227,39 +255,61 @@ impl Plugins {
         }
     }
 
-    pub fn poll(&mut self, now: Instant) -> bool {
-        let mut rebuild = false;
+    fn restart(&mut self, id: Id) -> Result<(), String> {
+        if !self.restarting.contains(&id) {
+            if self.host.restart_instance(id).map_err(|e| e.to_string())?
+                == RestartRequestResult::PendingRetirement
+            {
+                self.restarting.insert(id);
+            }
+            self.rebuild = true;
+        }
+        Ok(())
+    }
+
+    fn changed(&mut self, id: Id, now: Instant) {
+        let revision = self.dirty.entry(id).or_insert(Dirty {
+            changed: now,
+            waiting_since: None,
+            failed: false,
+        });
+        revision.changed = now;
+        revision.failed = false;
+    }
+
+    pub fn poll(&mut self, now: Instant) {
         for event in self.host.poll() {
             match event {
                 Event::RestartRequested { instance } | Event::LatencyChanged { instance, .. }
                     if self.live.contains_key(&instance) =>
                 {
-                    if self.restarting.contains(&instance) {
-                        continue;
+                    if let Err(e) = self.restart(instance) {
+                        self.warnings.push(e);
                     }
-                    match self.host.restart_instance(instance) {
-                        Ok(RestartRequestResult::PendingRetirement) => {
-                            self.restarting.insert(instance);
-                        }
-                        Ok(RestartRequestResult::Ready) => (),
-                        Err(e) => self.warnings.push(e.to_string()),
-                    }
-                    rebuild = true;
                 }
                 Event::RestartReady { instance } => {
                     self.restarting.remove(&instance);
-                    rebuild = true;
+                    self.rebuild = true;
                 }
-                Event::InstanceRemoved { instance } => {
+                Event::ProcessorReleased { instance } if !self.host.is_active(instance) => {
+                    // Deactivation flushed the complete outstanding FIFO. Keep
+                    // the revision dirty until capture *also* succeeds.
+                    self.requested.retain(|(id, _), _| *id != instance);
+                }
+                Event::InstanceRemoved { instance }
+                    if self.host.instance_plugin_id(instance).is_none() =>
+                {
                     self.retiring.remove(&instance);
-                    rebuild = true;
+                    self.rebuild = true;
                 }
                 Event::StateDirty { instance } | Event::ParamValueChanged { instance, .. }
                     if self.live.contains_key(&instance) =>
                 {
-                    self.dirty.insert(instance, now);
+                    self.changed(instance, now);
                 }
-                Event::ParamGestureBegin { instance, param } => {
+                Event::ParamGestureBegin { instance, param }
+                    if self.live.contains_key(&instance) =>
+                {
                     self.gestures.insert((instance, param));
                 }
                 Event::ParamGestureEnd { instance, param } => {
@@ -280,7 +330,7 @@ impl Plugins {
                         .collect::<Vec<_>>()
                     {
                         self.remove(id);
-                        rebuild = true;
+                        self.rebuild = true;
                     }
                 }
                 Event::ScanWorkerLost => self
@@ -289,14 +339,16 @@ impl Plugins {
                 _ => (), // ProcessRequested: the stream already processes at device cadence.
             }
         }
-        rebuild
     }
 
     pub fn set_param(&mut self, instance: Id, param: u32, value: f64) -> Result<(), String> {
+        if !self.live.contains_key(&instance) {
+            return Err("Plugin is being replaced. Retry shortly.".into());
+        }
         self.host
             .set_param(instance, param, value)
             .map_err(|e| e.to_string())?;
-        self.dirty.insert(instance, Instant::now());
+        self.changed(instance, Instant::now());
         self.requested.insert((instance, param), value);
         Ok(())
     }
@@ -326,20 +378,8 @@ impl Plugins {
                 }
             }
         }
-        // Active host edits enter the processor at the next block. A click
-        // before that boundary must not silently capture the old value.
-        for (&(instance, param), &value) in &self.requested {
-            let params = self
-                .host
-                .generic_params(instance)
-                .map_err(|e| e.to_string())?;
-            if !params
-                .iter()
-                .any(|p| p.info.id == param && p.value == Some(value))
-            {
-                return Err("Waiting for plugin parameters. Retry export shortly.".into());
-            }
-        }
+        // Only T-36's queue acknowledgement can tell us whether *all* edits
+        // landed. Reading one parameter can miss overflow or a repeated value.
         let capture = self.host.capture_states_into_document(doc);
         if let Some(failure) = capture.failures.first() {
             return Err(format!("Cannot capture plugin state: {}", failure.error));
@@ -347,28 +387,67 @@ impl Plugins {
         Ok(capture.document)
     }
 
+    /// A pending result retains the entire edit set. Never keep a partial
+    /// snapshot across frames: retry against the latest revisions, on this
+    /// thread, with no poll or UI input between capture and commit.
     pub fn capture(
         &mut self,
         editor: &mut DocumentController,
         now: Instant,
-        save: bool,
-    ) -> Result<(), String> {
-        if save && self.pending() {
-            return Err("Plugins are restarting. Please retry the save shortly.".into());
+        mode: Capture,
+    ) -> Result<Option<Arc<Document>>, String> {
+        let save = mode == Capture::Save;
+        if !save && !self.dirty() {
+            return Ok(Some(editor.document().clone()));
         }
-        if !save
-            && (editor.undo_stack().in_gesture()
-                || !self.dirty.iter().any(|(id, t)| {
-                    now.saturating_duration_since(*t) >= QUIET
-                        && !self.gestures.iter().any(|(g, _)| g == id)
-                }))
+        if self.pending()
+            || (self.dirty() && editor.undo_stack().in_gesture())
+            || (mode != Capture::Quiet && !self.gestures.is_empty())
         {
-            return Ok(());
+            return Ok(None);
+        }
+        let due: BTreeSet<_> = self
+            .dirty
+            .iter()
+            .filter_map(|(id, revision)| {
+                (mode != Capture::Quiet
+                    || (!revision.failed
+                        && now.saturating_duration_since(revision.changed) >= QUIET
+                        && !self.gestures.iter().any(|(g, _)| g == id)))
+                .then_some(*id)
+            })
+            .collect();
+        if !save && due.is_empty() {
+            return Ok(Some(editor.document().clone()));
         }
         let old = editor.document().clone();
         let captured = self.host.capture_states_into_document(&old);
-        if let Some(failure) = captured.failures.first() {
+        let mut waiting = false;
+        for failure in &captured.failures {
+            let id = failure.instance;
+            if !save && !due.contains(&id) {
+                continue;
+            }
+            // State errors do not distinguish pending edits. Only retry
+            // while a real processor can have outstanding UI events. Once
+            // retired, a further failure is a real save error, not a loop.
+            if let Some(revision) = self.dirty.get_mut(&id) {
+                if self.host.is_active(id) && self.requested.keys().any(|(i, _)| *i == id) {
+                    let since = *revision.waiting_since.get_or_insert(now);
+                    if now.saturating_duration_since(since) >= PROCESS_GRACE
+                        || slots(&old).any(|slot| slot.id() == failure.device && !slot.enabled())
+                    {
+                        self.restart(id)?;
+                    }
+                    waiting = true;
+                    continue;
+                }
+                revision.failed = true;
+            }
             return Err(format!("Cannot capture plugin state: {}", failure.error));
+        }
+        if waiting {
+            return Ok(None);
         }
         for (before, after) in slots(&old).zip(slots(&captured.document)) {
             let DeviceKind::Clap {
@@ -377,13 +456,9 @@ impl Plugins {
             else {
                 continue;
             };
-            if !save
-                && (self
-                    .dirty
-                    .get(instance)
-                    .is_none_or(|t| now.saturating_duration_since(*t) < QUIET)
-                    || self.gestures.iter().any(|(id, _)| id == instance))
-            {
+            // A save also refreshes runtime metadata (e.g. block counters).
+            // Only user edits create history and invalidate redo.
+            if !due.contains(instance) {
                 continue;
             }
             if before.kind() != after.kind() {
@@ -396,7 +471,11 @@ impl Plugins {
             self.dirty.remove(instance);
             self.requested.retain(|(id, _), _| id != instance);
         }
-        Ok(())
+        Ok(Some(if save && captured.captured != 0 {
+            Arc::new(captured.document)
+        } else {
+            editor.document().clone()
+        }))
     }
 }
 

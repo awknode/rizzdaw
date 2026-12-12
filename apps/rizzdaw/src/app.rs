@@ -103,7 +103,9 @@ impl RizzApp {
         if let Err(e) = self.session.end_frame() {
             self.windows.error = Some(e);
         }
-        if self.session.busy() || start.elapsed().as_millis() > 0 {
+        if (self.session.busy() && !self.session.waiting_on_plugins())
+            || start.elapsed().as_millis() > 0
+        {
             ctx.request_repaint();
         }
         ctx.request_repaint_after(self.session.poll_interval());

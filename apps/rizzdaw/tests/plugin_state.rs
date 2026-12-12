@@ -50,6 +50,126 @@ fn settle(s: &mut Session) {
     }
 }
 
+fn insert(s: &mut Session, bypass: bool) -> (DeviceId, PluginInstanceId) {
+    s.apply(A::InsertDevice(NAME.into())).unwrap();
+    let slot = &s.document().master().devices()[0];
+    let device = slot.id();
+    let DeviceKind::Clap { instance, .. } = *slot.kind() else {
+        panic!("expected a CLAP insert");
+    };
+    if bypass {
+        // Never submit an enabled plan: the callback cannot consume events.
+        s.apply(A::Edit(E::SetDeviceEnabled {
+            device,
+            enabled: false,
+        }))
+        .unwrap();
+    }
+    settle(s);
+    assert_eq!(s.host().checked_out_instances(), [instance]);
+    (device, instance)
+}
+
+fn gain(s: &Session, id: PluginInstanceId) -> f64 {
+    s.host().generic_params(id).unwrap()[0].value.unwrap()
+}
+
+#[test]
+#[ignore = "build rizzdaw-cli and rizz-test-plugin first"]
+fn immediate_save_stopped_then_undo_and_save_refresh_preserves_redo() {
+    let (dir, mut s) = fixture();
+    let (_, id) = insert(&mut s, false);
+    let path = dir.path().join("immediate.rizz");
+    assert!(!s.engine().playing);
+    s.set_plugin_param(id, 1, 0.5).unwrap();
+    s.save_as(&path).unwrap();
+    settle(&mut s);
+    assert_eq!(s.undo_len(), 2);
+    assert!(!s.is_dirty());
+    s.open(&path).unwrap();
+    settle(&mut s);
+    assert_eq!(gain(&s, id), 0.5);
+
+    // A newer edit, after snapshot capture but before writer completion.
+    s.save_as(&path).unwrap();
+    s.set_plugin_param(id, 1, 0.25).unwrap();
+    settle(&mut s);
+    assert!(s.is_dirty());
+    s.apply(A::Undo).unwrap();
+    settle(&mut s);
+    assert_eq!(gain(&s, id), 0.5);
+    assert!(!s.is_dirty());
+    assert!(s.can_redo());
+    let before = s.document().clone();
+    std::thread::sleep(Duration::from_millis(40)); // runtime counter advances
+    s.save_as(&path).unwrap();
+    settle(&mut s);
+    assert!(std::sync::Arc::ptr_eq(&before, s.document()));
+    assert!(s.can_redo());
+    s.apply(A::Redo).unwrap();
+    settle(&mut s);
+    assert_eq!(gain(&s, id), 0.25);
+}
+
+#[test]
+#[ignore = "build rizzdaw-cli and rizz-test-plugin first"]
+fn bypass_overflow_and_edit_during_retirement_are_saved_together() {
+    let (dir, mut s) = fixture();
+    let (device, id) = insert(&mut s, true);
+    let path = dir.path().join("bypass.rizz");
+    s.save_as(&path).unwrap();
+    settle(&mut s);
+    let before = fs::read(&path).unwrap();
+    let plans = s.plan_submissions();
+    let entries = s.undo_len();
+    for _ in 0..1025 {
+        s.set_plugin_param(id, 1, 0.75).unwrap();
+    }
+    s.set_plugin_param(id, 2, 64.).unwrap();
+    assert_eq!(gain(&s, id), 1.);
+    let output = dir.path().join("early.wav");
+    assert!(s.export_wav(&output, WavOptions::default()).is_err());
+    assert!(!output.exists());
+    s.save_as(&path).unwrap();
+    assert!(s.is_saving() && s.is_dirty());
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let mut shell = rizz_ui::RizzUi::new(&egui::Context::default());
+    assert!(!shell.request_close(&s));
+    assert!(s.open(&path).is_err());
+    s.set_plugin_param(id, 1, 0.125).unwrap();
+    settle(&mut s);
+    assert!(!s.is_dirty());
+    assert_eq!(s.undo_len(), entries + 1);
+    assert!(s.plan_submissions() >= plans + 2);
+    assert_eq!(s.device_latency(device), Some(64));
+    s.open(&path).unwrap();
+    settle(&mut s);
+    assert!(!s.document().master().devices()[0].enabled());
+    assert_eq!(s.device_latency(device), Some(64));
+    assert_eq!(gain(&s, id), 0.125);
+}
+
+#[test]
+#[ignore = "build rizzdaw-cli and rizz-test-plugin first"]
+fn immediate_remove_checkpoints_even_bypassed_edits_for_undo() {
+    let (_dir, mut s) = fixture();
+    let (device, id) = insert(&mut s, true);
+    let entries = s.undo_len();
+    s.set_plugin_param(id, 1, 0.375).unwrap();
+    s.apply(A::Edit(E::RemoveDevice { device })).unwrap();
+    assert!(s.busy() && s.is_dirty());
+    settle(&mut s);
+    assert!(s.document().master().devices().is_empty());
+    assert!(s.host().checked_out_instances().is_empty());
+    assert_eq!(s.undo_len(), entries + 2);
+    s.apply(A::Undo).unwrap();
+    settle(&mut s);
+    assert_eq!(gain(&s, id), 0.375);
+    s.apply(A::Undo).unwrap();
+    settle(&mut s);
+    assert_eq!(gain(&s, id), 1.);
+}
+
 #[test]
 #[ignore = "build rizzdaw-cli and rizz-test-plugin first"]
 fn rejected_restore_remains_offline_and_byte_exact_even_after_retry() {
