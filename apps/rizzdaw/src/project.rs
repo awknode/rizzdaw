@@ -9,11 +9,11 @@ use std::time::{Duration, SystemTime};
 
 use rizz_audio_io::AudioSettings;
 use rizz_core::{BuiltinKind, Document, ProjectId, ProjectMeta};
-use rizz_persist::autosave::{format_utc_compact, recovery_dir, scan_recovery_root};
+use rizz_persist::autosave::{RecoveryOffer, RecoverySession, format_utc_compact, scan_recovery};
 use rizz_persist::paths::{MediaLocation, relocate_media, resolve_media, with_relative_paths};
 use rizz_persist::{
-    AutosavePolicy, Extensions, FileFormat, LoadedProject, ParamCodec, RecoveryCandidate,
-    SaveOptions, collect_and_save, discover_recovery, open_project, save_atomic, write_autosave,
+    AutosavePolicy, Extensions, FileFormat, LoadedProject, ParamCodec, SaveOptions,
+    collect_and_save, open_project, save_atomic,
 };
 use rizz_ui::LayoutState;
 use serde::{Deserialize, Serialize};
@@ -45,28 +45,40 @@ impl AppPaths {
         self.local.join("recovery")
     }
 
-    pub(crate) fn scan(&self) -> Result<Vec<Recovery>, String> {
-        let root = self.recovery();
-        let mut out = Vec::new();
-        for candidate in scan_recovery_root(&root).map_err(|e| e.to_string())? {
-            let origin = recovery_dir(&root, candidate.project).join("origin.json");
-            let source: Option<PathBuf> = fs::read(origin)
-                .ok()
-                .and_then(|data| serde_json::from_slice(&data).ok());
-            if let Some(candidate) = discover_recovery(&root, candidate.project, source.as_deref())
-                .map_err(|e| e.to_string())?
-            {
-                out.push(Recovery { candidate, source });
-            }
-        }
-        out.sort_by_key(|r| r.candidate.autosave.saved_at);
+    pub(crate) fn scan(&self) -> std::io::Result<Vec<RecoveryOffer>> {
+        let mut out = scan_recovery(&self.recovery(), &DspCodec)?;
+        out.reverse(); // the modal takes the last (newest) offer
         Ok(out)
     }
 }
 
+/// One editor's recovery lifetime. Clones are held by save workers until
+/// publication completes. A dropped dirty editor releases leases but keeps
+/// the files; only explicit discard and verified project saves retire them.
+#[derive(Clone)]
 pub(crate) struct Recovery {
-    pub candidate: RecoveryCandidate,
-    pub source: Option<PathBuf>,
+    pub owner: RecoverySession,
+    pub restored: Option<RecoveryOffer>,
+}
+
+impl Recovery {
+    pub fn new(paths: &AppPaths, project: ProjectId) -> Self {
+        Self {
+            owner: RecoverySession::new(&paths.recovery(), project),
+            restored: None,
+        }
+    }
+
+    pub fn clear(&self) {
+        if let Err(e) = self.owner.clear() {
+            tracing::warn!("Cannot clear this editor's autosaves: {e}");
+        }
+        if let Some(offer) = &self.restored
+            && let Err(e) = offer.discard()
+        {
+            tracing::warn!("Cannot retire restored autosave: {e}");
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -128,7 +140,7 @@ fn write_json(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
     fs::rename(temp, path)
 }
 
-struct DspCodec;
+pub(crate) struct DspCodec;
 impl ParamCodec for DspCodec {
     fn choices(&self, ty: &str, key: &str) -> Option<&'static [&'static str]> {
         let desc = rizz_dsp::builtin_params(BuiltinKind::from_type_str(ty)?)
@@ -232,6 +244,7 @@ impl Snapshot {
         kind: SaveKind,
         target: PathBuf,
         policy: AutosavePolicy,
+        recovery: Recovery,
     ) -> Result<Saved, String> {
         let Self {
             doc: snapshot,
@@ -245,6 +258,18 @@ impl Snapshot {
             doc = Arc::new(relocate_media(&doc, id, &path, source.as_deref()));
         }
         let mut collected = None;
+        if matches!(kind, SaveKind::Project | SaveKind::Collect)
+            && source.as_ref() == Some(&target)
+            && let Some(offer) = &recovery.restored
+            && offer
+                .restore(&DspCodec)
+                .ok()
+                .and_then(|(_, path)| path)
+                .as_ref()
+                != Some(&target)
+        {
+            return Err("The original project changed after recovery. Use Save As.".into());
+        }
         let path = match kind {
             SaveKind::Project | SaveKind::Json => {
                 let format = if kind == SaveKind::Json {
@@ -276,14 +301,21 @@ impl Snapshot {
                 collected = Some(updated);
                 report.saved.path
             }
-            SaveKind::Autosave => {
-                let dir = recovery_dir(&target, doc.meta().id);
-                fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                write_json(&dir.join("origin.json"), &source).map_err(|e| e.to_string())?;
-                write_autosave(&target, &doc, &ext, &DspCodec, &policy, SystemTime::now())
-                    .map_err(|e| e.to_string())?
-            }
+            SaveKind::Autosave => recovery
+                .owner
+                .write_autosave(
+                    &doc,
+                    &ext,
+                    &DspCodec,
+                    &policy,
+                    SystemTime::now(),
+                    source.as_deref(),
+                )
+                .map_err(|e| e.to_string())?,
         };
+        if matches!(kind, SaveKind::Project | SaveKind::Collect) {
+            recovery.clear();
+        }
         Ok(Saved {
             path,
             snapshot,
@@ -298,10 +330,11 @@ impl Snapshot {
         kind: SaveKind,
         target: PathBuf,
         policy: AutosavePolicy,
+        recovery: Recovery,
     ) -> Result<JoinHandle<Result<Saved, String>>, String> {
         thread::Builder::new()
             .name("rizz-save".into())
-            .spawn(move || self.write(kind, target, policy))
+            .spawn(move || self.write(kind, target, policy, recovery))
             .map_err(|e| e.to_string())
     }
 }

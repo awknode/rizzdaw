@@ -7,7 +7,7 @@ use crate::project::{self, Recovery, Saved, Settings, Snapshot};
 use crate::{AppOptions, AppPaths, SaveKind};
 use rizz_core::edit::{DeviceTarget, EditCommand};
 use rizz_core::{BuiltinKind, DeviceId, DeviceKind, Document, PluginInstanceId};
-use rizz_persist::autosave::clear_recovery;
+use rizz_persist::autosave::RecoveryOffer;
 use rizz_persist::{Extensions, FileFormat};
 use rizz_ui::keymap::CommandId;
 use rizz_ui::model::{
@@ -47,7 +47,8 @@ pub struct Session {
     saving: Option<Saving>,
     waiting: Option<(Instant, Request)>,
     last_save: Instant,
-    pub(crate) recovery: Vec<Recovery>,
+    recovery: Vec<RecoveryOffer>,
+    editor_recovery: Recovery,
     pub(crate) notices: Vec<String>,
     pub(crate) requests: Vec<ModelAction>,
 }
@@ -72,7 +73,13 @@ impl Session {
         let audio = Audio::new(options.null_audio, &settings.audio)?;
         let media = Media::new(paths.local.join("cache/peaks"));
         let doc = project::untitled();
-        let recovery = paths.scan()?;
+        let mut notices = Vec::new();
+        let recovery = paths.scan().unwrap_or_else(|e| {
+            tracing::warn!("Could not scan recovery folder: {e}");
+            notices.push(format!("Could not scan recovery folder: {e}"));
+            Vec::new()
+        });
+        let editor_recovery = Recovery::new(&paths, doc.meta().id);
         let mut s = Self {
             audio,
             plugins,
@@ -89,7 +96,8 @@ impl Session {
             waiting: None,
             last_save: Instant::now(),
             recovery,
-            notices: vec![],
+            editor_recovery,
+            notices,
             requests: vec![],
         };
         if s.recovery.is_empty()
@@ -121,7 +129,7 @@ impl Session {
     pub fn recovery_path(&self) -> Option<&Path> {
         self.recovery
             .last()
-            .map(|r| r.candidate.autosave.path.as_path())
+            .map(|r| r.candidate().autosave.path.as_path())
     }
     pub fn host(&self) -> &rizz_plugin_clap::host_service::PluginHostService {
         &self.plugins.host
@@ -135,6 +143,10 @@ impl Session {
         recovered: bool,
         read_only: bool,
     ) {
+        // Reached only after the open succeeded and the old editor passed
+        // the save/discard guard. Save As never goes through this reset.
+        self.editor_recovery.clear();
+        self.editor_recovery = Recovery::new(&self.paths, doc.meta().id);
         self.waiting = None;
         self.audio.transport(TransportCmd::Stop);
         self.audio
@@ -194,25 +206,42 @@ impl Session {
             return Err("Save the current project first".into());
         }
         let r = self.recovery.last().ok_or("Nothing to recover")?;
-        let loaded = project::load(&r.candidate.autosave.path, r.source.as_deref())?;
+        let (loaded, source) = r
+            .restore(&project::DspCodec)
+            .map_err(|e| format!("Cannot restore autosave: {e}"))?;
+        if source.is_none() {
+            self.notices
+                .push("Recovered as an unsaved copy. Use Save As to choose a destination.".into());
+        }
+        for warning in &loaded.warnings {
+            tracing::warn!(?warning);
+        }
         self.reset(
             loaded.document,
             loaded.extensions,
-            r.source.clone(),
+            source,
             true,
             loaded.read_only,
         );
+        self.editor_recovery.restored = self.recovery.pop();
         self.recovery.clear(); // other candidates remain on disk for next launch
         Ok(())
     }
 
     pub fn discard_recovery(&mut self) -> Result<(), String> {
         if let Some(r) = self.recovery.last() {
-            clear_recovery(&self.paths.recovery(), r.candidate.project)
-                .map_err(|e| e.to_string())?;
+            r.discard().map_err(|e| e.to_string())?;
             self.recovery.pop();
         }
         Ok(())
+    }
+
+    /// Called only after the shell explicitly confirmed closing with Don't Save.
+    pub(crate) fn discard_on_close(&mut self) {
+        if self.is_dirty() && !self.is_saving() {
+            self.editor_recovery.clear();
+            self.editor_recovery.restored = None;
+        }
     }
 
     pub fn save_as(&mut self, path: impl AsRef<Path>) -> Result<(), String> {
@@ -276,9 +305,13 @@ impl Session {
         };
         self.saving = Some(Saving {
             editor: self.document().clone(),
-            worker: snapshot.spawn(kind, path, self.settings.policy())?,
+            worker: snapshot.spawn(
+                kind,
+                path,
+                self.settings.policy(),
+                self.editor_recovery.clone(),
+            )?,
         });
-        self.last_save = now;
         Ok(None)
     }
 
@@ -320,7 +353,11 @@ impl Session {
             return Ok(());
         };
         let saved = worker.join().map_err(|_| "Save worker stopped")??;
+        if saved.kind != SaveKind::Json {
+            self.last_save = Instant::now();
+        }
         if matches!(saved.kind, SaveKind::Project | SaveKind::Collect) {
+            self.editor_recovery.restored = None;
             self.settings.remember(&saved.path);
             self.source = Some(saved.path.clone());
             debug_assert_eq!(editor.meta().id, saved.snapshot.meta().id);
@@ -663,7 +700,7 @@ impl Drop for Session {
             tracing::error!("{e}");
         }
         if !self.is_dirty() && !self.read_only {
-            let _ = clear_recovery(&self.paths.recovery(), self.document().meta().id);
+            self.editor_recovery.clear();
         }
         if let Err(e) = self.settings.write(&self.paths) {
             tracing::error!("Cannot save settings: {e}");

@@ -95,6 +95,7 @@ impl RizzApp {
             self.windows.error = Some(e);
         }
         if self.shell.take_close_confirmed() {
+            self.session.discard_on_close();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.windows.show(&ctx, &mut self.session);
