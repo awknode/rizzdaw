@@ -19,8 +19,9 @@ PATCHES = [
     ('21e6632', '62acff6'),  # T-39
     ('e49d6f3', '9b73ad7'),  # T-42
     ('8c5bd29', '2d9c31f'),  # T-43
+    ('8c5bd29', 'e2fd482'),  # T-41
 ]
-EXPECTED_TREE = '6a68bc00166dc5cec3f43795b28b8e083a25fb4e'
+EXPECTED_TREE = 'cd5471357c04d0937ebe0fd4ac956d02d852e48b'
 
 
 def assemble(index):
