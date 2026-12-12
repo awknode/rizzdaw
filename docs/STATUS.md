@@ -70,8 +70,9 @@ see `AGENTS.md`.
 - No manual end-to-end test with a third-party commercial CLAP plugin yet —
   only the in-tree test plugin. Editor embedding (DPI/resize) is incomplete.
 - `rizz-engine` uses unsafe `RtCell`; needs independent review (T-32).
-- T-22 uses stable IDs. Review the changed device dock against the T-21 demo
-  snapshot. Live compressor detector/gain-reduction values need an engine
+- T-22 uses stable IDs. `046dbaa` restored the T-21 demo device chain; its
+  Linux dock image matches the baseline byte-for-byte. Live compressor
+  detector/gain-reduction values need an engine
   accessor. Collect and Save currently replaces the controller on adoption;
   check undo continuity before acceptance.
 - The `rizz_dsp::Bypass` wrapper and the engine both track enablement; the
