@@ -22,6 +22,7 @@ pub enum Variant {
     Normal,
     /// `--features crash_on_scan`.
     CrashOnScan,
+    NoState,
 }
 
 impl Variant {
@@ -29,6 +30,7 @@ impl Variant {
         match self {
             Self::Normal => "normal",
             Self::CrashOnScan => "crash_on_scan",
+            Self::NoState => "no_state",
         }
     }
 }
@@ -65,8 +67,8 @@ fn build(variant: Variant) -> PathBuf {
         .arg(&target_dir)
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_BUILD_TARGET_DIR");
-    if variant == Variant::CrashOnScan {
-        cmd.args(["--features", "crash_on_scan"]);
+    if variant != Variant::Normal {
+        cmd.args(["--features", variant.name()]);
     }
     let status = cmd.status().expect("run cargo build for rizz-test-plugin");
     assert!(
@@ -92,6 +94,7 @@ fn build(variant: Variant) -> PathBuf {
     let file = match variant {
         Variant::Normal => "rizz-test-plugin.clap",
         Variant::CrashOnScan => "rizz-test-plugin-crash.clap",
+        Variant::NoState => "rizz-test-plugin-no-state.clap",
     };
     let clap = out_dir.join(file);
     std::fs::copy(&dll, &clap).expect("copy plugin dll to .clap");
@@ -103,9 +106,11 @@ fn build(variant: Variant) -> PathBuf {
 pub fn plugin_path(variant: Variant) -> PathBuf {
     static NORMAL: OnceLock<PathBuf> = OnceLock::new();
     static CRASH: OnceLock<PathBuf> = OnceLock::new();
+    static NO_STATE: OnceLock<PathBuf> = OnceLock::new();
     let cell = match variant {
         Variant::Normal => &NORMAL,
         Variant::CrashOnScan => &CRASH,
+        Variant::NoState => &NO_STATE,
     };
     cell.get_or_init(|| build(variant)).clone()
 }

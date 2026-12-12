@@ -235,8 +235,8 @@ impl PluginHostEvent {
 pub enum RestoreOutcome {
     /// The plugin was instantiated and its state (if present) loaded.
     Restored,
-    /// The plugin was instantiated, but loading its state failed. The
-    /// instance remains usable with its current/default state.
+    /// The plugin rejected its state. A preserving placeholder replaces the
+    /// potentially partially restored instance until explicit retry/removal.
     StateError(String),
     /// The plugin is missing or could not be instantiated. A pass-through
     /// placeholder was installed and the blob is preserved byte-for-byte.
@@ -617,6 +617,13 @@ impl PluginHostService {
                 path: desc.path.clone(),
             },
         )?;
+        // The project format stores opaque plugin state, not a parameter
+        // snapshot. Never insert a live effect whose edits we cannot save.
+        if !instance.supports_state() {
+            return Err(PluginError::Unsupported(format!(
+                "{plugin_id} has no CLAP state extension"
+            )));
+        }
         Ok((desc.name.clone(), instance))
     }
 
@@ -624,8 +631,8 @@ impl PluginHostService {
     /// not fail project load: it creates a missing-plugin placeholder that
     /// passes audio through and preserves `state` byte-for-byte (R-PLUG-04).
     ///
-    /// State loading, when the plugin exists, happens before the first
-    /// activation as required by R-PLUG-04.
+    /// State loading happens before activation. A rejected blob is preserved
+    /// just like a missing plugin; the failed instance is never published.
     pub fn restore_instance(
         &mut self,
         plugin_id: &str,
@@ -636,61 +643,52 @@ impl PluginHostService {
         if self.instances.borrow().contains_key(&instance_id) {
             return RestoreOutcome::Missing(format!("duplicate plugin instance id {instance_id}"));
         }
-        let created = self.create_instance(plugin_id, instance_id);
-        match created {
-            Ok((scanned_name, mut instance)) => {
-                let outcome = match state {
-                    Some(bytes) => match instance.load_state(bytes) {
-                        Ok(()) => RestoreOutcome::Restored,
-                        Err(e) => RestoreOutcome::StateError(e.to_string()),
-                    },
-                    None => RestoreOutcome::Restored,
-                };
-                let name = if plugin_name.is_empty() {
-                    scanned_name
+        let preserve = |error: &PluginError| HostedState::Missing {
+            reason: error.to_string(),
+            state: state.map(<[u8]>::to_vec),
+        };
+        let (name, hosted, outcome) = match self.create_instance(plugin_id, instance_id) {
+            Ok((name, mut instance)) => {
+                if let Some(bytes) = state
+                    && let Err(error) = instance.load_state(bytes)
+                {
+                    (
+                        name,
+                        preserve(&error),
+                        RestoreOutcome::StateError(error.to_string()),
+                    )
+                } else {
+                    (
+                        name,
+                        HostedState::Real(Box::new(instance)),
+                        RestoreOutcome::Restored,
+                    )
+                }
+            }
+            Err(error) => (
+                plugin_id.to_owned(),
+                preserve(&error),
+                RestoreOutcome::Missing(error.to_string()),
+            ),
+        };
+        self.instances.borrow_mut().insert(
+            instance_id,
+            HostedInstance {
+                plugin_id: plugin_id.to_owned(),
+                plugin_name: if plugin_name.is_empty() {
+                    name
                 } else {
                     plugin_name.to_owned()
-                };
-                self.instances.borrow_mut().insert(
-                    instance_id,
-                    HostedInstance {
-                        plugin_id: plugin_id.to_owned(),
-                        plugin_name: name,
-                        state: HostedState::Real(Box::new(instance)),
-                        checkout: None,
-                        active_config: None,
-                        remove_when_free: false,
-                        restart_when_free: false,
-                        deactivate_when_free: false,
-                    },
-                );
-                outcome
-            }
-            Err(e) => {
-                let reason = e.to_string();
-                self.instances.borrow_mut().insert(
-                    instance_id,
-                    HostedInstance {
-                        plugin_id: plugin_id.to_owned(),
-                        plugin_name: if plugin_name.is_empty() {
-                            plugin_id.to_owned()
-                        } else {
-                            plugin_name.to_owned()
-                        },
-                        state: HostedState::Missing {
-                            reason: reason.clone(),
-                            state: state.map(<[u8]>::to_vec),
-                        },
-                        checkout: None,
-                        active_config: None,
-                        remove_when_free: false,
-                        restart_when_free: false,
-                        deactivate_when_free: false,
-                    },
-                );
-                RestoreOutcome::Missing(reason)
-            }
-        }
+                },
+                state: hosted,
+                checkout: None,
+                active_config: None,
+                remove_when_free: false,
+                restart_when_free: false,
+                deactivate_when_free: false,
+            },
+        );
+        outcome
     }
 
     /// Restores every CLAP instance referenced by `doc` (track and master

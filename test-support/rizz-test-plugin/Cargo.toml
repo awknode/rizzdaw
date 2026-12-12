@@ -16,6 +16,8 @@ default = []
 # Abort the process inside the CLAP entry's `init` (while building the plugin
 # factory), to prove scan crash isolation (R-PLUG-01).
 crash_on_scan = []
+# Stereo effect without clap.state, for testing admission and preservation.
+no_state = []
 
 [dependencies]
 clack-plugin = { workspace = true }

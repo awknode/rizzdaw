@@ -152,8 +152,10 @@ impl Plugin for TestPlugin {
         builder
             .register::<PluginAudioPorts>()
             .register::<PluginParams>()
-            .register::<PluginState>()
             .register::<PluginLatency>();
+        if !cfg!(feature = "no_state") {
+            builder.register::<PluginState>();
+        }
         gui::declare(builder);
     }
 }
