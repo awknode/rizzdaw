@@ -140,6 +140,111 @@ fn run_gain_processor(processor: &mut dyn PluginProcessor, input: &[f32]) -> (Ve
 }
 
 #[test]
+fn capture_waits_for_successful_processing_including_fifo_overflow() {
+    let mut host = service();
+    let id = host.instantiate(PLUGIN_ID).unwrap();
+    let mut dev = host.processor_for_instance(id, 48_000, 1).unwrap();
+    let pending = || {
+        assert!(
+            host.capture_state(id)
+                .unwrap_err()
+                .to_string()
+                .contains("pending")
+        )
+    };
+    host.set_param(id, PARAM_GAIN, 0.5).unwrap();
+    pending();
+    assert_eq!(run_gain_processor(dev.processor.as_mut(), &[1.0]).0, [0.5]);
+    let blob = host.capture_state(id).unwrap().unwrap();
+    assert_eq!(rizz_test_plugin::decode_state(&blob).unwrap().gain, 0.5);
+    // 512 + 512 in the 1024-slot queue, plus one beyond its capacity.
+    // The preceding call also makes the following reads wrap the FIFO.
+    for gain in [0.25, 0.75] {
+        for _ in 0..512 {
+            host.set_param(id, PARAM_GAIN, gain).unwrap();
+        }
+    }
+    host.set_param(id, PARAM_GAIN, 1.25).unwrap();
+    for gain in [0.25, 0.75, 1.25] {
+        pending();
+        assert_eq!(run_gain_processor(dev.processor.as_mut(), &[1.0]).0, [gain]);
+    }
+    let blob = host.capture_state(id).unwrap().unwrap();
+    drop(dev);
+    host.poll();
+    let mut fresh = service();
+    assert_eq!(
+        fresh.restore_instance(PLUGIN_ID, "Gain", id, Some(&blob)),
+        RestoreOutcome::Restored
+    );
+    let mut reopened = fresh.processor_for_instance(id, 48_000, 1).unwrap();
+    assert_eq!(
+        run_gain_processor(reopened.processor.as_mut(), &[1.0]).0,
+        [1.25]
+    );
+    drop(reopened);
+    fresh.poll();
+}
+
+fn disabled_document(id: rizz_core::PluginInstanceId, bytes: &[u8]) -> rizz_core::Document {
+    use rizz_core::document::{Blob, DeviceKind, DeviceSlot, Document, MasterBus, ProjectMeta};
+    use std::sync::Arc;
+    let slot = DeviceSlot::new(
+        rizz_core::DeviceId::new(),
+        DeviceKind::Clap {
+            plugin_id: PLUGIN_ID.into(),
+            plugin_name: "Gain".into(),
+            instance: id,
+            state: Some(Blob::new(bytes.to_vec())),
+        },
+    )
+    .with_enabled(false);
+    Document::new(ProjectMeta::new(
+        rizz_core::ProjectId::new(),
+        "Test",
+        "2026-12-12T00:00:00Z",
+        "test",
+    ))
+    .with_master(Arc::new(
+        MasterBus::new().with_devices(vec![Arc::new(slot)]),
+    ))
+}
+
+#[test]
+fn bypassed_capture_preserves_slot_and_restart_flushes_unprocessed_edits() {
+    let mut host = service();
+    let id = host.instantiate(PLUGIN_ID).unwrap();
+    let doc = disabled_document(id, &host.capture_state(id).unwrap().unwrap());
+    let dev = host.processor_for_instance(id, 48_000, 1).unwrap();
+    // A bypassed processor is held by the graph but never called.
+    host.set_param(id, PARAM_GAIN, 0.25).unwrap();
+    for _ in 0..3 {
+        host.poll();
+        let capture = host.capture_states_into_document(&doc);
+        assert_eq!(capture.failures.len(), 1);
+        assert!(capture.failures[0].error.contains("pending"));
+        assert_eq!(capture.document.master().devices(), doc.master().devices());
+    }
+    assert_eq!(
+        host.restart_instance(id).unwrap(),
+        RestartRequestResult::PendingRetirement
+    );
+    // The gain stays in the ring; the final latency change is in overflow.
+    for _ in 0..1024 {
+        host.set_param(id, rizz_test_plugin::PARAM_LATENCY, 64.0)
+            .unwrap();
+    }
+    host.set_param(id, rizz_test_plugin::PARAM_LATENCY, 128.0)
+        .unwrap();
+    assert!(host.capture_state(id).is_err());
+    drop(dev);
+    host.poll();
+    let state = rizz_test_plugin::decode_state(&host.capture_state(id).unwrap().unwrap()).unwrap();
+    assert_eq!((state.gain, state.latency), (0.25, 128));
+    assert!(host.capture_states_into_document(&doc).failures.is_empty());
+}
+
+#[test]
 fn rejected_state_is_quarantined_until_explicit_replacement() {
     let mut service = service();
     let id = rizz_core::PluginInstanceId::new();
@@ -147,6 +252,11 @@ fn rejected_state_is_quarantined_until_explicit_replacement() {
     let result = service.restore_instance(PLUGIN_ID, "Original", id, Some(original));
     assert!(matches!(result, RestoreOutcome::StateError(_)));
     assert!(service.is_missing(id));
+    let doc = disabled_document(id, original);
+    let captured = service.capture_states_into_document(&doc);
+    assert!(captured.failures.is_empty());
+    assert_eq!(captured.missing_preserved, 1);
+    assert_eq!(captured.document.master().devices(), doc.master().devices());
     assert!(matches!(
         service.processor_for_instance(id, 48_000, 256),
         Err(PluginHostError::MissingPlugin { .. })

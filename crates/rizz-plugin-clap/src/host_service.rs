@@ -934,6 +934,9 @@ impl PluginHostService {
 
     /// Captures the current state blob for one instance on the plugin's main
     /// thread. Missing placeholders return their original blob unchanged.
+    /// If edits are pending, keep the document dirty and retry after further
+    /// processing. For a bypassed effect, retire the processor and poll so
+    /// deactivation can flush edits. Do not wait for a callback on this thread.
     ///
     /// # Errors
     /// Plugin state errors or unknown instance.
@@ -954,6 +957,8 @@ impl PluginHostService {
     /// Returns a copy of `doc` with every hosted CLAP state blob refreshed for
     /// saving (R-PLUG-04). Missing plugins keep their original blob untouched,
     /// so the blob survives a re-save even when the plugin is not installed.
+    /// Do not commit this snapshot if `failures` is nonempty: it includes
+    /// pending edits (see [`Self::capture_state`]) as well as plugin errors.
     #[must_use]
     pub fn capture_states_into_document(&self, doc: &Document) -> StateCapture {
         let mut captured = 0;
