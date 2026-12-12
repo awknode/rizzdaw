@@ -1,0 +1,27 @@
+[package]
+name = "rizz-journeys"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Standalone test target. Use the checkout's lock as a seed (see README).
+[workspace]
+
+[[test]]
+name = "journeys"
+path = "journeys.rs"
+
+[dev-dependencies]
+rizz-core = { path = "../../crates/rizz-core" }
+rizz-dsp = { path = "../../crates/rizz-dsp" }
+rizz-engine = { path = "../../crates/rizz-engine" }
+rizz-media = { path = "../../crates/rizz-media" }
+rizz-persist = { path = "../../crates/rizz-persist" }
+rizz-plugin = { path = "../../crates/rizz-plugin" }
+rizz-plugin-clap = { path = "../../crates/rizz-plugin-clap" }
+rizz-fixtures = { path = "../../test-support/rizz-fixtures" }
+rizz-test-plugin = { path = "../../test-support/rizz-test-plugin" }
+hound = "=3.5.1"
+serde_json = "=1.0.157"
