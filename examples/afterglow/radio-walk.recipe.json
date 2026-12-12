@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "actions": [
+    {"op":"rack","rack":"breaks"},
+    {"op":"audio","file":"Breaks.wav","name":"Kit","repeat":4},
+    {"op":"mix","track":"Kit","volume_db":-5},
+    {"op":"route","track":"Bass","duck_from":"Kit","duck_db":4},
+    {"op":"automate","track":"Lead","lane":"cutoff","points":[
+      {"tick":0,"value":350}, {"tick":7680,"value":9500},
+      {"tick":11520,"value":1500}, {"tick":15360,"value":15000}
+    ]}
+  ]
+}
