@@ -26,6 +26,84 @@ mod mix;
 #[cfg(test)]
 mod studio_tests;
 
+#[test]
+fn beat_import_is_guarded_atomic_and_scoped_to_one_print() {
+    use rizz_engine::rack::Rack;
+    use serde_json::{Value, json};
+
+    fn settle(s: &mut Session) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while s.media.pending() > 0 {
+            s.tick().unwrap();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut s = Session::new(&AppOptions {
+        null_audio: true,
+        paths: Some(AppPaths::under(root.path())),
+        ..Default::default()
+    })
+    .unwrap();
+    let path = root.path().join("beat.wav");
+    let mut wav = hound::WavWriter::create(
+        &path,
+        hound::WavSpec {
+            sample_rate: 48000,
+            channels: 1,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .unwrap();
+    for _ in 0..1024 {
+        wav.write_sample(0_i16).unwrap();
+    }
+    wav.finalize().unwrap();
+    let rack = Rack::preset("house").unwrap();
+    let mut invalid = rack.clone();
+    invalid.pads[0].sound = "private.wav".into();
+    assert!(s.import_beat(path.clone(), 0, invalid).is_err());
+    s.read_only = true;
+    assert!(s.import_beat(path.clone(), 0, rack.clone()).is_err());
+    s.read_only = false;
+    s.waiting = Some((Instant::now(), Request::Edit(Box::new(ModelAction::Undo))));
+    assert!(s.import_beat(path.clone(), 0, rack.clone()).is_err());
+    s.waiting = None;
+    assert_eq!(s.media.pending(), 0);
+    s.apply(ModelAction::ImportFiles {
+        paths: vec![path.clone()],
+        track: None,
+        at_ticks: 0,
+    })
+    .unwrap();
+    s.import_beat(path.clone(), 960, rack.clone()).unwrap();
+    settle(&mut s);
+    assert_eq!(s.undo_len(), 2);
+    let tracks = s.document().tracks();
+    assert!(tracks[0].clips()[0].passthrough().as_json().is_none());
+    let clip = &tracks[1].clips()[0];
+    assert_eq!(clip.start().get(), 960);
+    assert_eq!(s.selection().clips, [clip.id()]);
+    assert_eq!(s.media.loaded_paths.get(&clip.media()), Some(&path));
+    let extra: Value = serde_json::from_str(clip.passthrough().as_json().unwrap()).unwrap();
+    assert_eq!(extra, json!({"org.rizzdaw.rack":rack}));
+    assert!(s.studio_data().is_none());
+    s.apply(ModelAction::Undo).unwrap();
+    assert_eq!(s.document().tracks().len(), 1);
+    assert_eq!(s.document().media().len(), 1);
+    let project = root.path().join("song.rizz");
+    s.save_as(&project).unwrap();
+    s.finish_save().unwrap();
+    std::fs::write(&path, b"replaced").unwrap();
+    s.open(&project).unwrap();
+    assert!(s.media.loaded_paths.is_empty());
+    settle(&mut s);
+    assert!(s.media.loaded_paths.is_empty());
+}
+
 enum Request {
     Save(SaveKind, PathBuf),
     Edit(Box<ModelAction>),
@@ -370,7 +448,7 @@ impl Session {
             Request::Edit(action) => return self.apply_editor(*action),
             Request::Save(kind, path) => (kind, path),
         };
-        let mut locations = self.media.loaded_paths.clone();
+        let mut locations = self.media.candidates.clone();
         locations.extend(self.media.located.clone());
         let snapshot = Snapshot {
             doc,
@@ -409,7 +487,7 @@ impl Session {
         {
             return Err("Finish editing, saving or importing before exporting.".into());
         }
-        let mut locations = self.media.loaded_paths.clone();
+        let mut locations = self.media.candidates.clone();
         locations.extend(self.media.located.clone());
         Ok(Snapshot {
             doc: Arc::new(self.plugins.capture_export(self.document())?),
@@ -453,7 +531,7 @@ impl Session {
             // imports that started while the worker was copying files.
             for (&id, media) in saved.snapshot.media() {
                 self.media
-                    .loaded_paths
+                    .candidates
                     .insert(id, PathBuf::from(media.path_absolute()));
                 if located.get(&id) == self.media.located.get(&id) {
                     self.media.located.remove(&id);
@@ -485,12 +563,12 @@ impl Session {
             let absolute = Path::new(media.path_absolute());
             if self
                 .media
-                .loaded_paths
+                .candidates
                 .get(&id)
                 .is_some_and(|path| path != absolute)
                 && absolute.is_file()
             {
-                self.media.loaded_paths.insert(id, absolute.to_owned());
+                self.media.candidates.insert(id, absolute.to_owned());
                 self.media.locate(absolute.to_owned(), media, &self.audio);
             } else {
                 self.media.missing.push(id);
@@ -720,6 +798,35 @@ impl UiModel for Session {
         names
     }
     fn apply(&mut self, action: ModelAction) -> ActionResult {
+        self.apply_with_rack(action, None)
+    }
+}
+
+impl Session {
+    /// Associate only this print with the recipe captured at render time.
+    pub(crate) fn import_beat(
+        &mut self,
+        path: PathBuf,
+        at_ticks: i64,
+        rack: rizz_engine::rack::Rack,
+    ) -> Result<(), String> {
+        rack.validate()?;
+        self.apply_with_rack(
+            ModelAction::ImportFiles {
+                paths: vec![path],
+                track: None,
+                at_ticks,
+            },
+            Some(rack),
+        )
+        .map(|_| ())
+    }
+
+    fn apply_with_rack(
+        &mut self,
+        action: ModelAction,
+        rack: Option<rizz_engine::rack::Rack>,
+    ) -> ActionResult {
         use ModelAction as A;
         let action = match action {
             A::Transport(TransportCmd::SetLoop(range, enabled)) => {
@@ -764,7 +871,7 @@ impl UiModel for Session {
             at_ticks,
         } = action
         {
-            self.media.import(paths, track, at_ticks, &self.audio);
+            self.media.import(paths, track, at_ticks, rack, &self.audio);
             return Ok(None);
         }
         if matches!(

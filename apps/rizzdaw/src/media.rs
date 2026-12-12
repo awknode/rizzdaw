@@ -9,7 +9,10 @@ use crate::audio::Audio;
 use crate::studio::pattern;
 use rizz_core::edit::EditCommand;
 use rizz_core::time::{ConstantTempoMap, TimeMap};
-use rizz_core::{Clip, ClipId, Document, MediaId, MediaRef, Rgb, Samples, Ticks, TrackId};
+use rizz_core::{
+    Clip, ClipId, Document, MediaId, MediaRef, Passthrough, Rgb, Samples, Ticks, TrackId,
+};
+use rizz_engine::rack::Rack;
 use rizz_media::{ImportOptions, MediaCache, PeakCache, import_blocking};
 use rizz_persist::paths::{MediaLocation, resolve_media};
 use rizz_ui::model::{DocumentController, ModelAction, PeakAtlas, PeakBin, Selection, UiModel};
@@ -72,7 +75,11 @@ fn decode(
 }
 
 enum DropAt {
-    Audio { track: Option<TrackId>, at: i64 },
+    Audio {
+        track: Option<TrackId>,
+        at: i64,
+        rack: Option<Rack>,
+    },
     Midi(pattern::Edit, std::sync::mpsc::SyncSender<pattern::Outcome>),
 }
 
@@ -95,6 +102,9 @@ pub(crate) struct Media {
     pub located: std::collections::BTreeMap<MediaId, PathBuf>,
     // Preserve relative-first resolution across Save As. The source folder
     // can change while the playing buffers and the undo snapshots stay put.
+    pub candidates: std::collections::BTreeMap<MediaId, PathBuf>,
+    // Clip follow may use only paths that have successfully decoded and passed
+    // the project's content hash check (including fresh imports and Locate).
     pub loaded_paths: std::collections::BTreeMap<MediaId, PathBuf>,
 }
 
@@ -107,6 +117,7 @@ impl Media {
             missing: Vec::new(),
             notices: Vec::new(),
             located: Default::default(),
+            candidates: Default::default(),
             loaded_paths: Default::default(),
         }
     }
@@ -123,13 +134,14 @@ impl Media {
         self.resampling.clear();
         self.missing.clear();
         self.located.clear();
+        self.candidates.clear();
         self.loaded_paths.clear();
         audio.cache = Arc::new(MediaCache::new());
         let mut jobs = Vec::new();
         for m in doc.media().values() {
             match resolve_media(m, source) {
                 MediaLocation::Relative(p) | MediaLocation::Absolute(p) => {
-                    self.loaded_paths.insert(m.id(), p.clone());
+                    self.candidates.insert(m.id(), p.clone());
                     jobs.push((p, Some(m.clone())))
                 }
                 MediaLocation::Missing => self.missing.push(m.id()),
@@ -145,11 +157,18 @@ impl Media {
         }
     }
 
-    pub fn import(&mut self, files: Vec<PathBuf>, track: Option<TrackId>, at: i64, audio: &Audio) {
+    pub fn import(
+        &mut self,
+        files: Vec<PathBuf>,
+        track: Option<TrackId>,
+        at: i64,
+        rack: Option<Rack>,
+        audio: &Audio,
+    ) {
         let track = track.filter(|_| files.len() == 1);
         self.spawn(
             files.into_iter().map(|p| (p, None)).collect(),
-            Some(DropAt::Audio { track, at }),
+            Some(DropAt::Audio { track, at, rack }),
             audio,
         );
     }
@@ -295,13 +314,15 @@ impl Media {
                         }
                     }
                 }
-                if let Some(DropAt::Audio { track, at }) = batch.drop
+                if let Some(DropAt::Audio { track, at, rack }) = batch.drop
                     && !ready.is_empty()
                 {
-                    insert(editor, track, at, &ready)?;
+                    insert(editor, track, at, &ready, rack.as_ref())?;
                 }
             }
             for d in ready {
+                self.loaded_paths
+                    .insert(d.media.id(), PathBuf::from(d.media.path_absolute()));
                 if batch.locate {
                     self.located
                         .insert(d.media.id(), PathBuf::from(d.media.path_absolute()));
@@ -391,6 +412,7 @@ fn insert(
     target: Option<TrackId>,
     at: i64,
     files: &[Decoded],
+    rack: Option<&Rack>,
 ) -> Result<(), String> {
     let mut next = editor.clone();
     next.apply(ModelAction::BeginGesture("Import Audio".into()))?;
@@ -408,8 +430,12 @@ fn insert(
             .samples_to_ticks(Samples(media.length_frames() as i64))
             .max(Ticks(1));
         let id = ClipId::new();
-        let clip =
+        let mut clip =
             Clip::new(id, media.id(), Ticks(at.max(0)), length).map_err(|e| e.to_string())?;
+        if let Some(rack) = rack {
+            let data = serde_json::json!({"org.rizzdaw.rack": rack});
+            clip = clip.with_passthrough(Passthrough::from_json(data.to_string()));
+        }
         next.edit(EditCommand::AddMedia {
             media: media.clone(),
         })
