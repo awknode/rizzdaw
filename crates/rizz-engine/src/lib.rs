@@ -19,6 +19,7 @@ pub mod adapters;
 pub mod adapters_impl;
 pub mod alloc_guard;
 mod clock;
+pub mod compose;
 mod config;
 mod engine;
 mod handle;
