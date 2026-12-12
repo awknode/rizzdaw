@@ -37,6 +37,18 @@ never allocates, and never blocks — everything else is designed around that.
   GPU-drawn waveforms, meters, and visualizer; command palette; full keyboard
   navigation; screen-reader support through AccessKit.
 
+## Screenshots
+
+These are the current UI shell rendering a synthetic 32-track demo project
+(the real arrange/mixer wiring is in progress):
+
+![Arrange view and mixer](docs/screenshots/arrange-mixer.png)
+
+![GPU waveform rendering, zoomed in](docs/screenshots/waveform-detail.png)
+
+![Design system gallery](docs/screenshots/design-system.png)
+
+
 ## Layout
 
 | Path | Purpose |
