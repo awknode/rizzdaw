@@ -53,8 +53,9 @@ fn dylib_name() -> &'static str {
 
 fn build(variant: Variant) -> PathBuf {
     let root = workspace_root();
-    let target_dir = root
-        .join("target")
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(|dir| root.join(dir))
+        .unwrap_or_else(|| root.join("target"))
         .join("rizz-test-plugin-build")
         .join(variant.name());
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
