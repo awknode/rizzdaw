@@ -1,0 +1,26 @@
+# Standalone measurement tool. Seed its private resolution from the repository
+# lockfile as described in docs/evidence/T-31.md. No change to the product graph.
+[workspace]
+resolver = "3"
+
+[package]
+name = "rizz-perf"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[features]
+ui = ["dep:eframe", "dep:rizz-ui"]
+
+[dependencies]
+anyhow = "=1.0.105"
+hound = "=3.5.1"
+rizz-core = { path = "../../crates/rizz-core" }
+rizz-engine = { path = "../../crates/rizz-engine" }
+rizz-fixtures = { path = "../../test-support/rizz-fixtures" }
+rizz-media = { path = "../../crates/rizz-media" }
+rizz-persist = { path = "../../crates/rizz-persist" }
+rizz-ui = { path = "../../crates/rizz-ui", optional = true }
+eframe = { version = "=0.38.0", default-features = false, features = ["wgpu", "accesskit", "x11"], optional = true }
