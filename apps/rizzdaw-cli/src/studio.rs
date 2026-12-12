@@ -11,25 +11,47 @@ use serde_json::{Value, json};
 
 const KEY: &str = "org.rizzdaw.pattern";
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) fn catalog() -> Vec<Value> {
-    let track = "Required track UUID or exact name";
-    let clip = "Clip UUID or exact name; optional on a single-clip track";
+    let track = json!({"type":"string","description":"Track UUID or exact unique name"});
+    let clip = json!({"type":"string","description":"Clip UUID or exact unique name; optional on a single-clip track"});
     vec![
         json!({
             "op":"compose",
             "description":"Replace a live synth clip's full pattern using the piano roll generator. Keeps timeline trims and backing WAV.",
-            "fields": {"track":track,"clip":clip,"spec":{
-                "style":"Required: chords, arp or bass", "root":"MIDI key 24..84 (60)",
-                "scale":"major (default) or minor", "bars":"1..16; defaults to and must match the existing pattern",
-                "swing":"Integer percent 0..60 (0)", "tone":"Silk (default), Prism or Hollow",
-                "progression":"Repeating scale degrees 1..7, one per bar (default [1,5,6,4])"
+            "required":["track","spec"],
+            "fields":{"track":track,"clip":clip,"spec":{
+                "type":"object","additionalProperties":false,"required":["style"],
+                "properties":{
+                    "style":{"enum":["chords","arp","bass"]},
+                    "root":{"type":"integer","minimum":24,"maximum":84,"default":60},
+                    "scale":{"enum":["major","minor"],"default":"major"},
+                    "bars":{"type":"integer","minimum":1,"maximum":16,"description":"Defaults to and must match the existing pattern"},
+                    "swing":{"type":"integer","minimum":0,"maximum":60,"default":0,"description":"Offbeat delay as a percentage of an eighth note"},
+                    "tone":{"enum":["Silk","Prism","Hollow"],"default":"Silk"},
+                    "progression":{"type":"array","minItems":1,"default":[1,5,6,4],"description":"Repeating scale degrees, one per bar",
+                        "items":{"type":"integer","minimum":1,"maximum":7}}
+                }
             }},
             "example":{"op":"compose","track":"Lead","spec":{"style":"arp","scale":"minor","root":60,"swing":15}}
         }),
         json!({
             "op":"notes",
             "description":"Replace all notes of a live synth clip, keeping its tone, grid, timeline trims and backing WAV. [] clears the pattern.",
-            "fields":{"track":track,"clip":clip,"notes":"Array of up to 4096 objects; at most 32 held at once. Required integers: start >= 0 and duration >= 1 in ticks from the full pattern origin (960/beat, 3840/bar, end within pattern), key 0..127, velocity 1..127."},
+            "required":["track","notes"],
+            "fields":{"track":track,"clip":clip,"notes":{
+                "type":"array","maxItems":4096,
+                "description":"At most 32 held at once. Times in ticks from the full pattern origin (960/beat, 3840/bar); end within pattern.",
+                "items":{"type":"object","additionalProperties":false,"required":["start","duration","key","velocity"],
+                    "properties":{
+                        "start":{"type":"integer","minimum":0},
+                        "duration":{"type":"integer","minimum":1},
+                        "key":{"type":"integer","minimum":0,"maximum":127},
+                        "velocity":{"type":"integer","minimum":1,"maximum":127}
+                    }}
+            }},
             "example":{"op":"notes","track":"Lead","notes":[{"start":0,"duration":720,"key":60,"velocity":96}]}
         }),
     ]
