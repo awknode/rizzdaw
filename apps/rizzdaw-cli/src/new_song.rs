@@ -1,0 +1,222 @@
+//! Plugin-free, self-contained starter song. Only the CLI control thread writes files.
+
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use rizz_core::time::TICKS_PER_BAR;
+use rizz_core::{
+    Clip, ClipId, ConstantTempoMap, Document, MediaId, MediaRef, Passthrough, ProjectId,
+    ProjectMeta, Rgb, TempoBpm, Ticks, TimeMap, Track, TrackId,
+};
+use rizz_engine::{
+    DspProcessorFactory, EngineConfig, MediaCacheProvider, NoPlugins, OfflineRenderer, compile,
+    compose::generate,
+};
+use rizz_persist::{Extensions, NoCodec, encode_rizz, open_project};
+use serde_json::{Value, json};
+
+use crate::{EXIT_IO_ERROR, EXIT_OK, EXIT_USAGE, wav::Wav};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const RATE: u32 = 48_000;
+const PARTS: [(&str, &str, &str, Rgb); 3] = [
+    ("Chords", "chords", "Silk", Rgb::new(96, 178, 224)),
+    ("Bass", "bass", "Hollow", Rgb::new(222, 135, 85)),
+    ("Lead", "arp", "Prism", Rgb::new(132, 201, 147)),
+];
+
+pub(crate) fn run(args: &[OsString]) -> u8 {
+    let (exit, response) = match prepare(args) {
+        Err(e) => (EXIT_USAGE, json!({"code":"usage", "message":e.to_string()})),
+        Ok((folder, draft)) => match create(&folder, draft) {
+            Err(e) => (EXIT_IO_ERROR, json!({"code":"io", "message":e.to_string()})),
+            Ok(response) => (EXIT_OK, response),
+        },
+    };
+    let message = if exit == EXIT_OK {
+        response
+    } else {
+        json!({"version":1,"ok":false,"error":response})
+    };
+    if writeln!(io::stdout().lock(), "{message}").is_err() {
+        return EXIT_IO_ERROR;
+    }
+    exit
+}
+
+fn prepare(args: &[OsString]) -> Result<(PathBuf, Document)> {
+    let (folder, flags) = args.split_first().ok_or("Expected a new folder")?;
+    let folder = folder.to_str().ok_or("Expected a UTF-8 folder")?;
+    if folder.starts_with('-')
+        || Path::new(folder).file_name().is_none()
+        || Path::new(folder)
+            .components()
+            .any(|c| c == Component::ParentDir)
+    {
+        return Err("Use a new folder without parent traversal".into());
+    }
+    let folder = std::path::absolute(folder)?;
+    folder.to_str().ok_or("Expected a UTF-8 path")?;
+    let title = folder
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("Invalid folder")?;
+    let mut spec = json!({});
+    let mut tempo = None;
+    for pair in flags.chunks(2) {
+        let [key, value] = pair else {
+            return Err("Missing option value".into());
+        };
+        let key = key
+            .to_str()
+            .and_then(|s| s.strip_prefix("--"))
+            .ok_or("Expected --option")?;
+        let value = value.to_str().ok_or("Expected UTF-8 option value")?;
+        if spec.get(key).is_some() || (key == "bpm" && tempo.is_some()) {
+            return Err(format!("Duplicate --{key}").into());
+        }
+        match key {
+            "bpm" => tempo = Some(TempoBpm::new(value.parse()?)?),
+            "bars" | "root" | "swing" => spec[key] = json!(value.parse::<u32>()?),
+            "scale" => spec[key] = json!(value),
+            _ => return Err(format!("Unknown option --{key}").into()),
+        }
+    }
+
+    let now = rizz_persist::autosave::format_utc_compact(SystemTime::now());
+    let utc = format!(
+        "{}-{}-{}:{}:{}Z",
+        &now[..4],
+        &now[4..6],
+        &now[6..11],
+        &now[11..13],
+        &now[13..15]
+    );
+    let meta = ProjectMeta::new(ProjectId::new(), title, utc, env!("CARGO_PKG_VERSION"));
+    let mut doc = Document::new(meta)
+        .with_tempo(tempo.unwrap_or_default())
+        .with_sample_rate_hint(RATE);
+    for (name, style, tone, color) in PARTS {
+        spec["style"] = json!(style);
+        spec["tone"] = json!(tone);
+        let midi = generate(&spec)?;
+        let length = Ticks(midi["bars"].as_i64().ok_or("Missing bars")? * TICKS_PER_BAR);
+        let mut data =
+            json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":midi}});
+        data.sort_all_objects();
+        let clip = Clip::new(ClipId::new(), MediaId::new(), Ticks::ZERO, length)?
+            .with_name(name)
+            .with_passthrough(Passthrough::from_json(data.to_string()));
+        let track = Track::new(TrackId::new(), name, color).with_clip(Arc::new(clip));
+        doc = doc.with_track(Arc::new(track));
+    }
+    Ok((folder, doc))
+}
+
+fn create(folder: &Path, draft: Document) -> Result<Value> {
+    for parent in folder.ancestors().skip(1) {
+        if fs::symlink_metadata(parent)?.is_symlink() {
+            return Err("Choose a folder without symlink ancestors".into());
+        }
+    }
+    let mut dir = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
+    dir.create(folder)?;
+    let mut created = Vec::new();
+    let result = write_song(folder, draft, |path| {
+        let file = File::create_new(path)?;
+        created.push(path.to_owned());
+        Ok(file)
+    });
+    if result.is_err() {
+        for file in created.iter().rev() {
+            let _ = fs::remove_file(file);
+        }
+        let _ = fs::remove_dir(folder);
+    }
+    result
+}
+
+fn write_song(
+    folder: &Path,
+    draft: Document,
+    mut new_file: impl FnMut(&Path) -> io::Result<File>,
+) -> Result<Value> {
+    let map = ConstantTempoMap::new(draft.tempo(), RATE)?;
+    let mut doc = draft.clone();
+    for track in draft.tracks() {
+        let clip = &track.clips()[0];
+        let frames = map.ticks_to_samples(clip.length()).get() as usize;
+        let name = format!("{}.wav", track.name());
+        let path = folder.join(&name);
+        let media = |hash| {
+            MediaRef::new(
+                clip.media(),
+                path.to_string_lossy(),
+                hash,
+                2,
+                RATE,
+                frames as u64,
+            )
+        };
+        // A live source needs the native rate to interpret its offset, but no
+        // decoded samples. Never publish this provisional media identity.
+        let source = media(rizz_media::to_hex(&blake3::hash(&[])))?;
+        // Hard left yields the mono synth at unity. Duplicate it before the
+        // actual song's pan law, so fallback playback applies pan exactly once.
+        let solo = draft
+            .clone()
+            .with_tracks(vec![Arc::new((**track).clone().with_pan(-1.)?)])
+            .with_media(Arc::new(source));
+        backing(&solo, frames, new_file(&path)?)?;
+        let hash = rizz_media::to_hex(&rizz_media::hash_file(&path)?);
+        doc = doc.with_media(Arc::new(media(hash)?.with_path_relative(Some(name))));
+    }
+    let project = folder.join("Song.rizz");
+    let bytes = encode_rizz(&doc, &Extensions::default(), &NoCodec)?;
+    let mut file = new_file(&project)?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    drop(file);
+    let loaded = open_project(&project, &NoCodec)?;
+    if !loaded.warnings.is_empty() || *loaded.document != doc {
+        return Err("Project verification failed".into());
+    }
+    Ok(json!({
+        "version": 1, "ok": true, "project": project,
+        "revision": blake3::hash(&bytes).to_string(),
+        "tracks": PARTS.map(|p| p.0), "bpm": doc.tempo().get(),
+        "bars": doc.tracks()[0].clips()[0].length().get() / TICKS_PER_BAR
+    }))
+}
+
+fn backing(solo: &Document, frames: usize, mut file: File) -> Result<()> {
+    const BLOCK: usize = 1024;
+    let media = MediaCacheProvider::from(rizz_media::MediaCache::new());
+    let plan = compile(
+        solo,
+        &media,
+        &DspProcessorFactory,
+        &NoPlugins,
+        EngineConfig::new(RATE, BLOCK),
+    )?;
+    if let Some(warning) = plan.report().warnings.first() {
+        return Err(warning.message.clone().into());
+    }
+    let mut renderer = OfflineRenderer::new(Arc::new(plan), BLOCK)?;
+    let mut wav = Wav::new(&mut file, RATE, false)?;
+    let (mut l, mut r) = ([0.; BLOCK], [0.; BLOCK]);
+    for start in (0..frames).step_by(BLOCK) {
+        let n = BLOCK.min(frames - start);
+        renderer.render_into(&mut l[..n], &mut r[..n]);
+        wav.write(&l[..n], &l[..n])?;
+    }
+    wav.finish()?;
+    file.sync_all()?;
+    Ok(())
+}
