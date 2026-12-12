@@ -5,6 +5,22 @@ kick is a descending sine, the hats and snare use shaped noise, and the
 keys use a short phase-modulated tone with two quieter repeats. There are
 no external plugins or downloaded samples.
 
+### Try an editable lead
+
+In the Live preview, open `Afterglow-Live.rizz.json`. The fourth track
+contains all 19 notes from `glass.mid` in a four-bar MIDI clip. It plays
+the built-in Prism synth instead of the echoed recording. Solo the track
+and change the project tempo to hear the melody follow the grid. The three
+audio stems keep their original playback rate; reset to 120 BPM before
+comparing them. Keep `glass.wav` alongside the song for compatibility with
+older versions and media collection.
+
+```sh
+cargo run --locked -p rizzdaw -- examples/afterglow/Afterglow-Live.rizz.json
+```
+
+### Play the original mix
+
 Run this from the repository root after [building the app](../../README.md#build-and-run):
 
 ```sh

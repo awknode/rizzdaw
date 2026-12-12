@@ -1,0 +1,309 @@
+{
+  "app_version": "0.1.0",
+  "project": {
+    "id": "d6d385e1-00f7-509c-8601-b4faff2e5fd5",
+    "title": "Afterglow · Live",
+    "created_utc": "2026-12-12T00:00:00Z",
+    "modified_utc": "2026-12-12T00:00:00Z",
+    "tempo_bpm": 120.0,
+    "ppq": 960,
+    "sample_rate_hint": 48000,
+    "extensions": {},
+    "loop": {
+      "start_ticks": 0,
+      "end_ticks": 15360,
+      "enabled": true
+    },
+    "master": {
+      "devices": [],
+      "volume_db": 0.0
+    },
+    "media": [
+      {
+        "abs_path": "break.wav",
+        "rel_path": "break.wav",
+        "blake3": "bcfcb88802befc394bad0903a49e5addcfffb30be0a11c1ebc2858fcbed5f29b",
+        "channels": 1,
+        "frames": 192000,
+        "id": "e7956afb-5e67-5686-b903-17ce2a001c95",
+        "rate": 48000
+      },
+      {
+        "abs_path": "sub.wav",
+        "rel_path": "sub.wav",
+        "blake3": "6611131e0e6c22b103bfb797f7c9247a5611525386be5632336d728c54cd066d",
+        "channels": 1,
+        "frames": 384000,
+        "id": "03f3336d-fe58-5d40-8682-a938b3e403c5",
+        "rate": 48000
+      },
+      {
+        "abs_path": "chords.wav",
+        "rel_path": "chords.wav",
+        "blake3": "4149d99100e2b2d1836b9ca2c76657259b084e2926401c26d9f31dd50511bd45",
+        "channels": 1,
+        "frames": 384000,
+        "id": "2375697f-233f-5304-a509-413dba720b1b",
+        "rate": 48000
+      },
+      {
+        "abs_path": "glass.wav",
+        "rel_path": "glass.wav",
+        "blake3": "9a830f0f21f30641df91e170e11df6acee504e04a08a04dfd5af7ab3f00013e1",
+        "channels": 1,
+        "frames": 384000,
+        "id": "7fc8f52c-4f4d-5e49-bdda-99c14875e435",
+        "rate": 48000
+      }
+    ],
+    "tracks": [
+      {
+        "name": "Carbon break",
+        "kind": "audio",
+        "id": "049ddd67-dc62-5aed-9973-67d5ca13d7cd",
+        "clips": [
+          {
+            "id": "4e0f05d6-9ac7-5151-927f-972f7ce524a5",
+            "name": "Carbon break",
+            "color": "#FC689E",
+            "media": "e7956afb-5e67-5686-b903-17ce2a001c95",
+            "source_offset_frames": 0,
+            "start_ticks": 0,
+            "length_ticks": 7680,
+            "gain_db": 0.0,
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear"
+          },
+          {
+            "id": "2cbf680e-2857-5d12-b7d3-8fcc7cc09715",
+            "name": "Carbon break",
+            "color": "#FC689E",
+            "media": "e7956afb-5e67-5686-b903-17ce2a001c95",
+            "source_offset_frames": 0,
+            "start_ticks": 7680,
+            "length_ticks": 7680,
+            "gain_db": 0.0,
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear"
+          }
+        ],
+        "color": "#FC689E",
+        "devices": [],
+        "mute": false,
+        "solo": false,
+        "pan": 0,
+        "volume_db": -6
+      },
+      {
+        "name": "Soft sub",
+        "kind": "audio",
+        "id": "c1ff9c15-08de-57ff-8431-ecb5a7d9539e",
+        "clips": [
+          {
+            "id": "b00c3655-2c2b-5b5a-a130-2ff6f65cc5be",
+            "name": "Soft sub",
+            "color": "#8E77FF",
+            "media": "03f3336d-fe58-5d40-8682-a938b3e403c5",
+            "source_offset_frames": 0,
+            "start_ticks": 0,
+            "length_ticks": 15360,
+            "gain_db": 0.0,
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear"
+          }
+        ],
+        "color": "#8E77FF",
+        "devices": [],
+        "mute": false,
+        "solo": false,
+        "pan": 0,
+        "volume_db": -10
+      },
+      {
+        "name": "Dusk chords",
+        "kind": "audio",
+        "id": "5e6e47c5-87fd-5c6e-9d4b-05aa9f61ca46",
+        "clips": [
+          {
+            "id": "6166f3ea-4edf-541f-be56-4bb1365cf2af",
+            "name": "Dusk chords",
+            "color": "#49D6C9",
+            "media": "2375697f-233f-5304-a509-413dba720b1b",
+            "source_offset_frames": 0,
+            "start_ticks": 0,
+            "length_ticks": 15360,
+            "gain_db": 0.0,
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear"
+          }
+        ],
+        "color": "#49D6C9",
+        "devices": [],
+        "mute": false,
+        "solo": false,
+        "pan": -0.15,
+        "volume_db": -15
+      },
+      {
+        "name": "MIDI · Glass keys",
+        "kind": "audio",
+        "id": "4b2da1c0-8863-50cb-81ba-7cac5bdad8c8",
+        "clips": [
+          {
+            "id": "93b8a4e9-0392-572f-b595-0006d9a9a24e",
+            "name": "MIDI · Glass keys",
+            "color": "#FFB75D",
+            "media": "7fc8f52c-4f4d-5e49-bdda-99c14875e435",
+            "source_offset_frames": 0,
+            "start_ticks": 0,
+            "length_ticks": 15360,
+            "gain_db": 0.0,
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 4,
+                "step": 240,
+                "root": 9,
+                "scale": "Minor",
+                "tone": "Prism",
+                "notes": [
+                  {
+                    "start": 480,
+                    "duration": 480,
+                    "key": 76,
+                    "velocity": 94
+                  },
+                  {
+                    "start": 1200,
+                    "duration": 240,
+                    "key": 72,
+                    "velocity": 87
+                  },
+                  {
+                    "start": 1440,
+                    "duration": 480,
+                    "key": 71,
+                    "velocity": 89
+                  },
+                  {
+                    "start": 2400,
+                    "duration": 720,
+                    "key": 69,
+                    "velocity": 104
+                  },
+                  {
+                    "start": 3360,
+                    "duration": 240,
+                    "key": 64,
+                    "velocity": 72
+                  },
+                  {
+                    "start": 4080,
+                    "duration": 480,
+                    "key": 69,
+                    "velocity": 90
+                  },
+                  {
+                    "start": 5040,
+                    "duration": 240,
+                    "key": 72,
+                    "velocity": 77
+                  },
+                  {
+                    "start": 5280,
+                    "duration": 720,
+                    "key": 76,
+                    "velocity": 103
+                  },
+                  {
+                    "start": 6480,
+                    "duration": 240,
+                    "key": 79,
+                    "velocity": 93
+                  },
+                  {
+                    "start": 7200,
+                    "duration": 240,
+                    "key": 76,
+                    "velocity": 87
+                  },
+                  {
+                    "start": 8160,
+                    "duration": 480,
+                    "key": 74,
+                    "velocity": 89
+                  },
+                  {
+                    "start": 8880,
+                    "duration": 480,
+                    "key": 72,
+                    "velocity": 105
+                  },
+                  {
+                    "start": 10080,
+                    "duration": 240,
+                    "key": 67,
+                    "velocity": 85
+                  },
+                  {
+                    "start": 10320,
+                    "duration": 480,
+                    "key": 71,
+                    "velocity": 73
+                  },
+                  {
+                    "start": 11040,
+                    "duration": 240,
+                    "key": 72,
+                    "velocity": 89
+                  },
+                  {
+                    "start": 11760,
+                    "duration": 720,
+                    "key": 74,
+                    "velocity": 104
+                  },
+                  {
+                    "start": 12960,
+                    "duration": 480,
+                    "key": 71,
+                    "velocity": 82
+                  },
+                  {
+                    "start": 13920,
+                    "duration": 480,
+                    "key": 69,
+                    "velocity": 94
+                  },
+                  {
+                    "start": 14880,
+                    "duration": 240,
+                    "key": 67,
+                    "velocity": 72
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "color": "#FFB75D",
+        "devices": [],
+        "mute": false,
+        "solo": false,
+        "pan": 0.15,
+        "volume_db": -3.0
+      }
+    ]
+  },
+  "rizz": "project",
+  "schema_version": 1
+}
