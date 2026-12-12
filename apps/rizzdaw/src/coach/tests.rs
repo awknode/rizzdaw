@@ -51,8 +51,8 @@ fn native_preview_save_apply_undo_and_stale_guard() {
     h.get_by_label("Save recipe…");
     // Bypass only the native filename dialog; compare the saved action with
     // the actual patch installed by Apply below.
-    let plan = preview(&before, id, "fade in").unwrap();
-    let path = save_recipe(dir.path().join("fade"), &plan).unwrap();
+    let plans = preview(&before, id, "fade in").unwrap();
+    let path = save_recipe(dir.path().join("fade"), plans.current()).unwrap();
     assert_eq!(path, dir.path().join("fade.json"));
     let recipe: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(
@@ -120,16 +120,17 @@ fn save_requires_a_new_json_destination() {
     let id = lead.id();
     let doc =
         Document::new(ProjectMeta::new(ProjectId::new(), "Song", "", "")).with_track(lead.into());
-    let plan = preview(&doc, id, "open filter").unwrap();
+    let plans = preview(&doc, id, "open filter").unwrap();
+    let plan = plans.current();
     let path = dir.path().join("idea.json");
     fs::write(&path, b"original").unwrap();
     for candidate in [path.clone(), dir.path().join("idea")] {
-        let error = save_recipe(candidate, &plan).unwrap_err();
+        let error = save_recipe(candidate, plan).unwrap_err();
         assert!(error.contains("already exists"));
         assert_eq!(fs::read(&path).unwrap(), b"original");
     }
-    assert!(save_recipe(dir.path().join("song.rizz"), &plan).is_err());
-    assert!(save_recipe(dir.path().join("missing/idea.json"), &plan).is_err());
+    assert!(save_recipe(dir.path().join("song.rizz"), plan).is_err());
+    assert!(save_recipe(dir.path().join("missing/idea.json"), plan).is_err());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 
@@ -165,7 +166,8 @@ fn phrases_preserve_settings_and_decline_ambiguous_or_unsafe_edits() {
             6.,
         ),
     ] {
-        let plan = preview(&doc, id, phrase).unwrap();
+        let plans = preview(&doc, id, phrase).unwrap();
+        let plan = plans.current();
         assert_eq!(plan.patch.position, Some([42., 24.]));
         assert_eq!(
             serde_json::from_str::<Value>(&plan.recipe).unwrap(),
@@ -175,14 +177,18 @@ fn phrases_preserve_settings_and_decline_ambiguous_or_unsafe_edits() {
         );
     }
     assert_eq!(
-        preview(&doc, id, "quieter").unwrap().patch.volume,
+        preview(&doc, id, "quieter").unwrap().current().patch.volume,
         [Point {
             tick: 0,
             value: -3.
         }]
     );
     assert_eq!(
-        preview(&doc, id, "move left to right").unwrap().patch.pan,
+        preview(&doc, id, "move left to right")
+            .unwrap()
+            .current()
+            .patch
+            .pan,
         [
             Point {
                 tick: 0,
@@ -195,7 +201,11 @@ fn phrases_preserve_settings_and_decline_ambiguous_or_unsafe_edits() {
         ]
     );
     assert_eq!(
-        preview(&doc, id, "open filter").unwrap().patch.cutoff,
+        preview(&doc, id, "open filter")
+            .unwrap()
+            .current()
+            .patch
+            .cutoff,
         [
             Point {
                 tick: 0,
