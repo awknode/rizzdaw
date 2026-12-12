@@ -13,7 +13,7 @@ use rizz_core::{ConstantTempoMap, Samples, TempoBpm, Ticks, TimeMap, time::TICKS
 use rtrb::{Consumer, RingBuffer};
 
 use super::input::{Monitor, Tap, microphone};
-use super::{Frame, Live, Preferences, Take, device};
+use super::{CANCELLED, Frame, Live, Preferences, Take, device, metronome::CountIn};
 
 #[cfg(test)]
 mod tests;
@@ -57,6 +57,7 @@ fn monitor(source: Monitor, rate: u32) -> Result<device::Playing, String> {
 
 struct Plan {
     ticks: i64,
+    count_in: CountIn,
     skip: u64,
     frames: u64,
     spec: WavSpec,
@@ -94,6 +95,7 @@ pub(super) fn record(
         monitor: send,
         first: usize::from(prefs.channel),
         stereo: prefs.stereo,
+        count_in: plan.count_in,
         skip: plan.skip,
         remaining: plan.frames,
         previous: None,
@@ -109,6 +111,7 @@ pub(super) fn record(
         Err(message) => return sink.finish(plan.ticks, Some(message), Ok(())),
     };
     let mut progress = Instant::now();
+    let mut received = 0;
     let mut fault = None;
     let mut write = Ok(());
     while !live.stop.load(Relaxed) {
@@ -121,6 +124,12 @@ pub(super) fn record(
         {
             live.monitor_muted.store(true, Relaxed);
             output = None;
+        }
+        // Pre-roll and project-zero trim consume input without filling disk.
+        let current = live.received.load(Relaxed);
+        if current != received {
+            progress = Instant::now();
+            received = current;
         }
         if !sink.disk.is_empty() {
             write = sink.drain();
@@ -135,10 +144,10 @@ pub(super) fn record(
             std::thread::sleep(Duration::from_millis(3));
         }
     }
+    live.cancel_pending();
     live.stop.store(true, Relaxed);
     drop(stream);
     drop(output);
-    live.running.store(false, Relaxed);
     let fault = completion_fault(&live, fault);
     sink.finish(plan.ticks, fault, write)
 }
@@ -150,6 +159,8 @@ fn completion_fault(live: &Live, mut fault: Option<String>) -> Option<String> {
         fault = Some("Input timestamp gap".into());
     } else if live.failed.load(Relaxed) && fault.is_none() {
         fault = Some("Input disconnected".into());
+    } else if live.phase.load(Relaxed) == CANCELLED && fault.is_none() {
+        fault = Some("Recording cancelled".into());
     } else if live.riff_limit.load(Relaxed) != 0
         && live.frames.load(Relaxed) >= live.riff_limit.load(Relaxed)
     {
@@ -254,6 +265,7 @@ impl Plan {
         }
         Ok(Self {
             ticks,
+            count_in: CountIn::new(map, prefs.click.count_bars),
             skip,
             frames,
             spec: WavSpec {

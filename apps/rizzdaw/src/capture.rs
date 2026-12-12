@@ -2,6 +2,7 @@
 
 mod device;
 mod input;
+mod metronome;
 mod panel;
 mod preview;
 mod worker;
@@ -13,7 +14,7 @@ pub use preview::Audition;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::thread::JoinHandle;
 
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,7 @@ struct Preferences {
     stereo: bool,
     offset_ms: i32,
     bars: u16, // zero = manual stop
+    click: metronome::Settings,
     #[serde(skip)]
     monitor: bool,
 }
@@ -43,6 +45,8 @@ impl Preferences {
         prefs.channel = prefs.channel.min(63);
         prefs.offset_ms = prefs.offset_ms.clamp(-1000, 1000);
         prefs.bars = prefs.bars.min(128);
+        prefs.click.count_bars = prefs.click.count_bars.min(2);
+        prefs.click.volume = prefs.click.volume.min(100);
         prefs
     }
 
@@ -61,10 +65,16 @@ impl Preferences {
     }
 }
 
+const WAITING: u8 = 0;
+const TAKING: u8 = 1;
+const CANCELLED: u8 = 2;
+
 #[derive(Default)]
 struct Live {
     armed: AtomicBool,
-    running: AtomicBool,
+    phase: AtomicU8,
+    received: AtomicU64,
+    beats_left: AtomicU8,
     first_capture_ns: AtomicU64,
     discontinuity: AtomicBool,
     riff_limit: AtomicU64,
@@ -80,6 +90,22 @@ struct Live {
 }
 
 impl Live {
+    fn begin_take(&self) -> bool {
+        !self.failed.load(Relaxed)
+            && self
+                .phase
+                .compare_exchange(WAITING, TAKING, std::sync::atomic::Ordering::Release, Relaxed)
+                .is_ok()
+    }
+
+    // The first take sample and cancellation compete for the same transition.
+    // A callback already inside a block cannot undo a successful cancellation.
+    fn cancel_pending(&self) -> bool {
+        self.phase
+            .compare_exchange(WAITING, CANCELLED, Relaxed, Relaxed)
+            .is_ok()
+    }
+
     fn riff_warning(&self) -> Option<u64> {
         let limit = self.riff_limit.load(Relaxed);
         let rate = u64::from(self.rate.load(Relaxed));
@@ -162,15 +188,16 @@ impl Recorder {
         self.worker.is_some()
     }
 
-    /// Stream running (transport follow signal, not sample-locked to playback).
+    /// Take running, excluding count-in (not sample-locked to playback).
     pub fn recording(&self) -> bool {
         self.active()
-            && self.live.running.load(std::sync::atomic::Ordering::Acquire)
+            && self.live.phase.load(std::sync::atomic::Ordering::Acquire) == TAKING
             && !self.live.failed.load(Relaxed)
             && !self.live.stop.load(Relaxed)
     }
 
     pub fn stop(&mut self) {
+        self.live.cancel_pending();
         self.live.stop.store(true, Relaxed);
     }
 

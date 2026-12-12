@@ -2,6 +2,75 @@ use super::*;
 use rizz_engine::alloc_guard::{self, assert_no_alloc};
 
 #[test]
+fn count_in_gates_host_and_wav_even_when_stop_races_boundary() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    for cancel in [true, false] {
+        let mut recorder = super::super::Recorder::default();
+        recorder.prefs.click.count_bars = 2;
+        recorder.prefs.offset_ms = -1;
+        recorder.prefs.bars = 1;
+        let plan = Plan::new(&recorder.prefs, 8000, 120., 0).unwrap();
+        assert_eq!(
+            (plan.count_in.frames, plan.skip, plan.frames),
+            (32000, 8, 16000)
+        );
+        let live = recorder.live.clone();
+        live.rate.store(8000, Relaxed);
+        live.armed.store(true, Relaxed);
+        let (disk, rx) = RingBuffer::new(16000);
+        let sink = FileSink::open(dir.path(), plan.spec, rx).unwrap();
+        let path = sink.path.clone();
+        // A worker handle exists until poll; advance the data callbacks by hand.
+        recorder.worker = Some(std::thread::spawn(|| Err(String::new())));
+        let mut tap = Tap {
+            live: live.clone(),
+            disk,
+            monitor: None,
+            first: 0,
+            stereo: false,
+            count_in: plan.count_in,
+            skip: plan.skip,
+            remaining: plan.frames,
+            previous: None,
+        };
+        let preroll = vec![0.75f32; 31999];
+        let take = vec![0.25f32; 16010];
+        assert_no_alloc(|| tap.capture(&preroll, 1, 0));
+        assert!(recorder.active() && !recorder.recording());
+        assert_eq!(live.beats_left.load(Relaxed), 1);
+        assert_eq!(live.frames.load(Relaxed), 0);
+        if cancel {
+            recorder.stop();
+            // Model callback past its initial stop check. CAS still rejects it.
+            live.stop.store(false, Relaxed);
+        }
+        assert_no_alloc(|| tap.capture(&[0.5f32; 9], 1, 3_999_875_000));
+        assert_eq!(recorder.recording(), !cancel);
+        assert_eq!(live.frames.load(Relaxed), 0);
+        if cancel {
+            let error = sink
+                .finish(0, completion_fault(&live, None), Ok(()))
+                .unwrap_err();
+            assert_eq!(error, "Recording cancelled");
+            assert!(!path.exists());
+        } else {
+            assert_no_alloc(|| tap.capture(&take, 1, 4_001_000_000));
+            assert!(!recorder.recording());
+            assert!(live.stop.load(Relaxed));
+            sink.finish(0, completion_fault(&live, None), Ok(()))
+                .unwrap();
+            let mut reader = hound::WavReader::open(path).unwrap();
+            assert_eq!(reader.duration(), 16000);
+            assert!(
+                reader
+                    .samples::<f32>()
+                    .all(|sample| sample.unwrap() == 0.25)
+            );
+        }
+    }
+}
+
+#[test]
 fn offset_and_punch() {
     let prefs = Preferences {
         offset_ms: -50,
@@ -35,15 +104,16 @@ fn manual_limit_and_time_gap_report_recoverable_files() {
             monitor: None,
             first: 0,
             stereo: false,
+            count_in: CountIn::default(),
             skip: 0,
             remaining: 3,
             previous: None,
         };
         assert_no_alloc(|| tap.capture(&[1.0f32], 1, 0));
-        assert!(!live.running.load(Relaxed));
+        assert_eq!(live.phase.load(Relaxed), super::super::WAITING);
         live.armed.store(true, Relaxed);
         assert_no_alloc(|| tap.capture(&[0.25f32; 2], 1, 100));
-        assert!(live.running.load(Relaxed));
+        assert_eq!(live.phase.load(Relaxed), super::super::TAKING);
         assert_no_alloc(|| tap.capture(&[0.5f32; 2], 1, if gap { 200_000_000 } else { 41767 }));
         assert!(live.stop.load(Relaxed));
         assert_no_alloc(|| drop(tap));
@@ -82,6 +152,7 @@ fn stereo_punch_monitor_and_overflow_preserve_prefix() {
             monitor: Some(send),
             first: 1,
             stereo: true,
+            count_in: CountIn::default(),
             skip: 1,
             remaining: if overflow { 8 } else { 2 },
             previous: None,
