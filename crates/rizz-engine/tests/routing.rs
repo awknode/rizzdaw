@@ -13,7 +13,7 @@ fn bus(role: Role) -> Track {
         role,
         ..Patch::default()
     }
-    .apply(&hard_left(track(vec![])))
+    .apply(&track(vec![]))
     .unwrap()
 }
 
@@ -27,6 +27,26 @@ fn edit(p: &mut Proj, id: TrackId, change: impl FnOnce(&mut Patch)) {
     let mut patch = Patch::read(&track).unwrap();
     change(&mut patch);
     p.replace_track(patch.apply(&track).unwrap());
+}
+
+#[test]
+fn centered_group_is_transparent_and_balance_only_attenuates_the_opposite_side() {
+    let mut p = Proj::new();
+    let media = p.add_media(vec![dc(0.5, 24000), dc(-0.25, 24000)]);
+    let id = p.add_track(track(vec![clip(media, 0, BEAT)]));
+    let direct = render(p.compile(64), 64, 128);
+    assert!(approx(direct.0[0], 0.5 * CENTRE, 1e-6));
+    assert!(approx(direct.1[0], -0.25 * CENTRE, 1e-6));
+
+    let group = p.add_track(bus(Role::Group));
+    edit(&mut p, id, |t| t.output = Some(group));
+    assert_eq!(render(p.compile(64), 64, 128), direct);
+    for (pan, left, right) in [(-0.5, 1., 0.5), (0.5, 0.5, 1.), (-1., 1., 0.), (1., 0., 1.)] {
+        p.replace_track(p.track(group).with_pan(pan).unwrap());
+        let (l, r) = render(p.compile(64), 64, 128);
+        assert_eq!(l[0], direct.0[0] * left);
+        assert_eq!(r[0], direct.1[0] * right);
+    }
 }
 
 #[test]

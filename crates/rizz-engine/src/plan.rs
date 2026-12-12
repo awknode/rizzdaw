@@ -303,6 +303,7 @@ pub(crate) struct TrackInfo {
     pub(crate) latency: u32,
     pub(crate) pdc_delay: usize,
     pub(crate) to_master: bool,
+    pub(crate) is_bus: bool,
 }
 
 /// Read a predecessor's post-fader stereo pair without consuming it. Each
@@ -792,6 +793,7 @@ impl Compiler<'_> {
                 latency,
                 pdc_delay: 0,
                 to_master: route.output.is_none() && (route.through || !route.needed),
+                is_bus: patch.role != Role::Track,
             });
         }
 
