@@ -46,6 +46,33 @@ fn errors_retire_off_rt_and_stop_capture() {
 }
 
 #[test]
+fn stalled_error_consumer_bounds_memory_and_forces_shutdown() {
+    let live = Live::default();
+    let (mut report, retired) = device::errors(live.failed.clone());
+    // Allocation guards also count deallocations. Every owned diagnostic
+    // must be reclaimed, including overflow in the CPAL error-only path.
+    let messages: Vec<_> = (0..4096)
+        .map(|_| {
+            cpal::Error::with_message(
+                cpal::ErrorKind::RealtimeDenied,
+                String::from("owned warning"),
+            )
+        })
+        .collect();
+    let (_, released) = alloc_guard::count_allocations(|| {
+        for error in messages {
+            report(error);
+        }
+    });
+    assert!(live.failed.load(Relaxed));
+    assert_eq!(retired.slots(), 1024);
+    // 3072 overflow messages and the vector backing storage.
+    assert_eq!(released, 3073);
+    assert_no_alloc(|| drop(report));
+    drop(retired);
+}
+
+#[test]
 fn monitoring_is_never_rearmed_by_preferences() {
     let prefs = Preferences {
         monitor: true,

@@ -53,7 +53,7 @@ impl device::Source for Cursor {
 }
 
 struct Playing {
-    stream: device::Stream,
+    stream: device::Playing,
     // Keep the final references on the controller until stream teardown.
     frames: Arc<Vec<Frame>>,
     counter: Arc<AtomicU64>,
@@ -83,8 +83,7 @@ impl Audition {
             index: 0,
             repeat,
         };
-        let stream = device::speaker(&output, config, cursor)?;
-        stream.play()?;
+        let stream = device::speaker(&output, config, cursor)?.play()?;
         self.0 = Some(Playing {
             stream,
             frames,

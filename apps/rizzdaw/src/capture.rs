@@ -63,15 +63,34 @@ impl Preferences {
 
 #[derive(Default)]
 struct Live {
+    armed: AtomicBool,
     running: AtomicBool,
+    first_capture_ns: AtomicU64,
+    discontinuity: AtomicBool,
+    riff_limit: AtomicU64,
     stop: AtomicBool,
     failed: Arc<AtomicBool>,
     overflow: AtomicBool,
     monitor_muted: AtomicBool,
-    monitor_gap: AtomicBool,
+    monitor_overruns: AtomicU64,
+    monitor_underruns: AtomicU64,
     peaks: [AtomicU32; 2],
     frames: AtomicU64,
     rate: AtomicU32,
+}
+
+impl Live {
+    fn riff_warning(&self) -> Option<u64> {
+        let limit = self.riff_limit.load(Relaxed);
+        let rate = u64::from(self.rate.load(Relaxed));
+        if limit == 0 || rate == 0 {
+            return None;
+        }
+        let seconds = limit
+            .saturating_sub(self.frames.load(Relaxed))
+            .div_ceil(rate);
+        (seconds <= 60).then_some(seconds)
+    }
 }
 
 /// UI-thread controller. Only the worker touches take files and input streams.
@@ -145,7 +164,10 @@ impl Recorder {
 
     /// Stream running (transport follow signal, not sample-locked to playback).
     pub fn recording(&self) -> bool {
-        self.active() && self.live.running.load(Relaxed) && !self.live.stop.load(Relaxed)
+        self.active()
+            && self.live.running.load(std::sync::atomic::Ordering::Acquire)
+            && !self.live.failed.load(Relaxed)
+            && !self.live.stop.load(Relaxed)
     }
 
     pub fn stop(&mut self) {

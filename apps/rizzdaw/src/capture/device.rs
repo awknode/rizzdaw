@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -45,9 +46,58 @@ pub(super) struct Stream {
     pub failed: Arc<AtomicBool>,
 }
 
+// A stalled disk write or a closed preview window must not keep a faulted
+// stream alive. Only the supervisor owns CPAL after a successful play.
+pub(super) struct Playing {
+    pub failed: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    supervisor: Option<JoinHandle<Option<String>>>,
+}
+
+impl Playing {
+    pub fn fault(&mut self) -> Option<String> {
+        let worker = self.supervisor.as_ref()?;
+        if !self.failed.load(Relaxed) && !worker.is_finished() {
+            return None;
+        }
+        let result = self.supervisor.take()?.join().ok().flatten();
+        Some(result.unwrap_or_else(|| "Audio stream interrupted".into()))
+    }
+}
+
+impl Drop for Playing {
+    fn drop(&mut self) {
+        if let Some(worker) = self.supervisor.take() {
+            self.stop.store(true, Relaxed);
+            worker.thread().unpark();
+            let _ = worker.join();
+        }
+    }
+}
+
 impl Stream {
-    pub fn play(&self) -> Result<(), String> {
-        self.stream.play().map_err(|e| e.to_string())
+    pub fn play(mut self) -> Result<Playing, String> {
+        self.stream.play().map_err(|e| e.to_string())?;
+        let failed = self.failed.clone();
+        let stop = Arc::new(AtomicBool::default());
+        let shutdown = stop.clone();
+        let worker = thread::Builder::new()
+            .name("audio-supervisor".into())
+            .spawn(move || {
+                while !shutdown.load(Relaxed) {
+                    if let Some(error) = self.fault() {
+                        return Some(error);
+                    }
+                    thread::park_timeout(Duration::from_millis(5));
+                }
+                None
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Playing {
+            failed,
+            stop,
+            supervisor: Some(worker),
+        })
     }
 
     pub fn fault(&mut self) -> Option<String> {
@@ -70,16 +120,17 @@ pub(super) fn errors(
     impl FnMut(cpal::Error) + Send + 'static,
     Consumer<cpal::Error>,
 ) {
-    let (mut tx, rx) = RingBuffer::new(256);
+    let (mut tx, rx) = RingBuffer::new(1024);
     let report = move |error: cpal::Error| {
         if error.kind() != ErrorKind::RealtimeDenied {
             failed.store(true, Relaxed);
         }
-        if let Err(full) = tx.push(error) {
-            // Pathological backend storm before teardown. Never free the
-            // backend's strings here, even if the retirement queue filled.
+        if tx.push(error).is_err() {
+            // CPAL's separate error callback transfers ownership. Under a
+            // pathological storm shed excess diagnostics here rather than
+            // leak, spin or block. This may free an owned error string ONLY
+            // on that exceptional error path, never in data callbacks.
             failed.store(true, Relaxed);
-            std::mem::forget(full);
         }
     };
     (report, rx)

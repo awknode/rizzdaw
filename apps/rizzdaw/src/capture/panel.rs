@@ -220,10 +220,25 @@ impl Recorder {
                     });
                     if active && self.live.monitor_muted.load(Relaxed) {
                         ui.colored_label(color::WARNING, "Monitor disconnected");
-                    } else if active && self.live.monitor_gap.load(Relaxed) {
-                        ui.colored_label(color::WARNING, "Monitor dropout");
+                    } else if active {
+                        let under = self.live.monitor_underruns.load(Relaxed);
+                        let over = self.live.monitor_overruns.load(Relaxed);
+                        if under > 0 || over > 0 {
+                            ui.colored_label(
+                                color::WARNING,
+                                format!("Monitor: {under} gaps, {over} frames skipped"),
+                            );
+                        }
                     }
                     if active {
+                        if let Some(seconds) = self.live.riff_warning() {
+                            ui.colored_label(
+                                color::WARNING,
+                                format!(
+                                    "RIFF size limit in {seconds} s · stop and start a new take"
+                                ),
+                            );
+                        }
                         ui.small(format!("{rate} Hz  /  float WAV"));
                     } else {
                         ui.small(format!("Start at tick {at_ticks}  /  {bpm:.2} BPM"));
