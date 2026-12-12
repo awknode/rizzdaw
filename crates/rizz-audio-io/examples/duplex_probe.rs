@@ -7,8 +7,8 @@
 //! Run: `cargo run -p rizz-audio-io --example duplex_probe -- <output-id-sub> <input-id-sub>`
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -20,19 +20,27 @@ fn main() {
     let out_dev = host
         .output_devices()
         .expect("outputs")
-        .find(|d| d.id().map(|i| i.to_string().contains(&out_filter)).unwrap_or(false))
+        .find(|d| {
+            d.id()
+                .map(|i| i.to_string().contains(&out_filter))
+                .unwrap_or(false)
+        })
         .expect("output device");
     let in_dev = host
         .input_devices()
         .expect("inputs")
-        .find(|d| d.id().map(|i| i.to_string().contains(&in_filter)).unwrap_or(false))
+        .find(|d| {
+            d.id()
+                .map(|i| i.to_string().contains(&in_filter))
+                .unwrap_or(false)
+        })
         .expect("input device");
     let out_cfg = out_dev.default_output_config().expect("out cfg");
     let in_cfg = in_dev.default_input_config().expect("in cfg");
     println!("out: {:?}", out_cfg);
     println!("in:  {:?}", in_cfg);
     assert_eq!(out_cfg.sample_rate(), in_cfg.sample_rate(), "rate mismatch");
-    let rate: u32 = out_cfg.sample_rate().into();
+    let rate: u32 = out_cfg.sample_rate();
     let out_ch = out_cfg.channels() as usize;
     let in_ch = in_cfg.channels() as usize;
 
@@ -89,7 +97,10 @@ fn main() {
                     let base = (info.timestamp().playback.as_nanos() / 1000) as i64;
                     let delta_frames = 48000 - start;
                     let micros_per_frame = 1_000_000f64 / f64::from(rate);
-                    oc2.store((base as f64 + delta_frames as f64 * micros_per_frame) as u64, Relaxed);
+                    oc2.store(
+                        (base as f64 + delta_frames as f64 * micros_per_frame) as u64,
+                        Relaxed,
+                    );
                 }
                 for (i, frame) in out.chunks_mut(out_ch).enumerate() {
                     let pos = start + i as u64;
@@ -98,7 +109,8 @@ fn main() {
                     for click in 1..=6u32 {
                         let dt = t - f64::from(click);
                         if (0.0..0.002).contains(&dt) {
-                            v = 0.9 * (2.0 * std::f64::consts::PI * 3000.0 * dt).sin() as f32
+                            v = 0.9
+                                * (2.0 * std::f64::consts::PI * 3000.0 * dt).sin() as f32
                                 * (1.0 - dt / 0.002) as f32;
                         }
                     }
@@ -128,15 +140,34 @@ fn main() {
         in_xruns.load(Relaxed),
         out_xruns.load(Relaxed),
     );
-    println!("click1 output playback instant: {} us", out_click_instant.load(Relaxed));
+    println!(
+        "click1 output playback instant: {} us",
+        out_click_instant.load(Relaxed)
+    );
     if let Ok(times) = in_times.lock() {
         if let Some(first) = times.first() {
-            println!("first input packet at frame {} instant {} us ({} packets)", first.0, first.1, times.len());
+            println!(
+                "first input packet at frame {} instant {} us ({} packets)",
+                first.0,
+                first.1,
+                times.len()
+            );
         }
         // write timing csv for analysis
-        let csv: String = times.iter().map(|(f, t)| format!("{f},{t}
-")).collect();
-        std::fs::write(std::env::var("TIMES_OUT").unwrap_or_else(|_| "times.csv".into()), csv).ok();
+        let csv: String = times
+            .iter()
+            .map(|(f, t)| {
+                format!(
+                    "{f},{t}
+"
+                )
+            })
+            .collect();
+        std::fs::write(
+            std::env::var("TIMES_OUT").unwrap_or_else(|_| "times.csv".into()),
+            csv,
+        )
+        .ok();
     }
     // NOTE: captured vec is mono-collapsed already (first channel per frame).
     // Write capture for external analysis.

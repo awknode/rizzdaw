@@ -70,12 +70,16 @@ fn main() {
     let (p2, d2, x2) = (pos.clone(), done.clone(), xruns.clone());
     let stream = device
         .build_output_stream(
-            config.clone().into(),
+            config.into(),
             move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
                 let start = p2.load(Relaxed) as usize;
                 for (i, frame) in out.chunks_mut(channels).enumerate() {
                     let idx = start + i;
-                    let v = if idx < samples.len() { samples[idx] } else { 0.0 };
+                    let v = if idx < samples.len() {
+                        samples[idx]
+                    } else {
+                        0.0
+                    };
                     for ch in frame.iter_mut() {
                         *ch = v;
                     }

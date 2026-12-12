@@ -20,8 +20,10 @@ fn main() {
                 .default_input_config()
                 .map(|c| format!("{:?}", c))
                 .unwrap_or_else(|_| "no config".into());
-            println!("{id}
-  {cfg}");
+            println!(
+                "{id}
+  {cfg}"
+            );
         }
         return;
     }
@@ -39,7 +41,10 @@ fn main() {
             .expect("matching input device"),
         None => host.default_input_device().expect("default input device"),
     };
-    let name = device.id().map(|id| id.to_string()).unwrap_or_else(|_| "?".into());
+    let name = device
+        .id()
+        .map(|id| id.to_string())
+        .unwrap_or_else(|_| "?".into());
     let config = device.default_input_config().expect("input config");
     println!("device: {name} | config: {:?}", config);
 
@@ -66,7 +71,7 @@ fn main() {
         }
         eprintln!("stream error at +{:?}: {err}", started.elapsed());
     };
-    let stream_config: cpal::StreamConfig = config.clone().into();
+    let stream_config: cpal::StreamConfig = config.into();
     let stream = device
         .build_input_stream(
             stream_config,
