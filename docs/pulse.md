@@ -1,29 +1,51 @@
 # From a beat to a finished mix
 
-**Side Street** is an original one-bar pattern for the four-pad drum rack.
-It has a kick, a snare, a closed hat and a quieter percussion part. Listen
-for the second, softer snare right before beat three. That's a *ghost note*.
+Make a one-bar beat feel different by changing just one snare hit. Start in
+**Drums** with the supplied **Side Street** pattern. You can finish in the
+desktop app or use the optional terminal lesson to add chords, bass and lead.
 
 ## Make the beat your own
 
-![The Studio drum rack playing four sounds on a 16-step grid](screenshots/pulse-drums.png)
+1. In an empty song, set the tempo to **107 BPM**. Open **Drums** below
+   the playback controls. Choose **Import JSON…** and open
+   `examples/afterglow/side-street.rack.json`. Import replaces the current
+   beat; **Undo beat** brings it back.
+2. Turn on **Repeat** and choose **Preview**. Count four beats. Each row
+   plays one sound; each group of four columns is one beat. Listen for the
+   softer snare just before beat three. That's a *ghost note*.
 
-Open **MIDI Studio → Drums**. Each row plays one sound. Each group of four
-steps is one beat. Two lit steps in the same column play together.
+![Drums grid with four sound rows, sixteen numbered steps and velocity controls below the selected cell](screenshots/pulse-drums.png)
 
-1. Start with **Pulse**. Turn on **Repeat** and press **Preview**.
-2. Leave the kick as an anchor. Change a few hat steps, making every other
-   hit quieter. An empty step is silent; a higher velocity gives more emphasis.
-3. Move **Swing** up gradually. Only every other step moves later. Turn it
-   down to zero for an even rhythm.
-4. Select a cell with the arrow keys. Space toggles it, +/− changes velocity
-   and 1–4 lets you hear the pads. **Undo beat** reverses your last change.
-5. To give someone the editable beat, choose **Export JSON**. To keep it
-   on your timeline, choose **Print to Arrange**. A rack containing slices needs the
-   original sample as well as the JSON.
+*This example shows the Pulse groove. In Side Street, look for 34 on the Snare row at step 8.*
+
+3. Right-click **Snare, step 8** to select it without switching it off.
+   Choose **Accent**. Press **Preview** again to hear how the stronger hit
+   changes the rhythm. Choose **Undo beat** and preview again to compare.
+4. Set **Swing** from **22%** to **0%** and restart the preview. Every
+   second step now falls exactly on the grid. Try returning to **22%**.
+
+**Keyboard tip:** With the grid focused, arrows move between cells, Space
+toggles a hit, **+** and **−** change its strength (velocity), and **1–4**
+play the pads. Use **Stop preview** before listening to the whole song.
+
+### Put the beat in the song
+
+1. Use **Return to start** in the top bar, then **Print audio** in Drums.
+   Click the new clip once. It opens Drums with that bar's saved grid.
+2. Choose **Selection** to loop the selected bar. Use the top play button
+   to hear the timeline. Later changes to the grid only affect new prints.
+3. Use **Export JSON…** to share the editable pattern under a new name,
+   or [export a WAV](studio.md#export-your-song) to share what you hear.
+
+**Try a sampled pad:** Choose **Load slice audio…**, open
+`examples/afterglow/break.wav` and change the fourth pad's sound to
+**Slice 2**. Preview before printing. Share the original WAV too: the
+pattern stores which slice to play, so reload the sound after reopening.
 
 ## Reproduce a beat from a terminal
 
+This builds a fresh four-bar mix with the original pattern. To use your
+variation, substitute your exported JSON path in the `beat` command.
 The commands below run from the repository root with the debug binaries on
 PATH. Substitute `./target/debug/rizzdaw-cli` and `./target/debug/rizzdaw`
 if needed. Choose a new folder and output filenames.
@@ -34,7 +56,8 @@ rizzdaw-cli beat examples/afterglow/side-street.rack.json Night/Beat.wav --bpm 1
 rizzdaw-cli analyze Night/Beat.wav
 ```
 
-The [rack](../examples/afterglow/side-street.rack.json) uses 16 values per
+**Checkpoint:** One bar at 107 BPM lasts about **2.24 seconds**. The
+[rack](../examples/afterglow/side-street.rack.json) uses 16 values per
 pad. `0` is a rest and `1` through `127` are velocities. Try changing the
 fourth sound to `slice:2` in a copy and supplying `--sample examples/afterglow/break.wav`.
 The sample is divided into 16 equal sections, numbered from one. Sample
@@ -42,7 +65,8 @@ paths aren't embedded in the pattern.
 
 ## Fit it to the song
 
-Use the same BPM for the song and beat. Save this as `night.recipe.json`:
+Use the same BPM for the song and beat. Save this as `night.recipe.json`
+in the repository root. `Beat.wav` is relative to the song's folder.
 
 ```json
 {
@@ -61,17 +85,28 @@ rizzdaw-cli apply Night/Song.rizz night.recipe.json Night/Mix.rizz
 rizzdaw --mix-map Night/Mix.rizz
 ```
 
-You'll see a new drum track. The dotted connection to Bass gives the drums
-room to come through on each hit. To hear the difference, select Bass and
-disconnect **Make space for**. Undo restores the connection. Keep the WAV
-beside the song; all four copies refer to the same recording.
+1. In Mix Map, start playback. Follow the dotted line from **Side Street**
+   to **Bass**. The drum hits briefly lower the bass, leaving space for the
+   kick. This is called *ducking*.
+2. Select **Bass** and choose **Disconnect** beside **Make space for**.
+   Listen for the bass under the kick. Choose **Undo** to restore the dip.
+3. Choose **Back** and click any Side Street bar. It opens Sampler because
+   this recipe adds plain audio. Keep `Beat.wav` beside the song; all four
+   bars share that recording. For clips that reopen Drums, see [Radio Walk](link.md).
 
 ## Listen before sharing
+
+These commands use the saved version. Save desktop changes first if you
+want them in the mix. Choose an unused output filename each time.
 
 ```sh
 rizzdaw-cli render Night/Mix.rizz Night/Listen.wav --pcm24
 rizzdaw-cli analyze Night/Listen.wav
 ```
+
+**Checkpoint:** The unchanged four-bar mix measured **8.97 seconds**,
+**−5.14 dBFS** sample peak and **−15.65 LUFS** on Linux. If the file lasts
+only 2.24 seconds, check that you opened `Listen.wav` rather than `Beat.wav`.
 
 - **Sample peak** tells you how close the loudest stored sample is to the
   digital ceiling. If the result reaches full scale, lower the mix and

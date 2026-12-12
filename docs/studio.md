@@ -170,8 +170,8 @@ Borrow one beat from the second bar of the break to change the first bar.
 4. Enable **Repeat**, then **Preview**. Listen to beat three. Try pad **03**
    there instead of **07** and preview again to hear the original first bar.
 5. Choose **Stop preview**, move the playhead to the start and choose
-   **Print audio**. Mute **Carbon break** and loop the new one-bar clip
-   with **Selection** to hear the variation against the bass.
+   **Print audio**. Mute **Carbon break**, click the new one-bar clip and
+   choose **Selection** to loop the variation against the bass.
 
 Each grid step is a sixteenth note. A hit cuts off the previous one, so
 leave gaps for long sounds. **Fill** spreads the pads across **one** bar.

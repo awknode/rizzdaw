@@ -4,6 +4,10 @@ Make a four-bar song with a moving lead, a bass that dips on the drums
 and an editable drum pattern. This exercise uses the built-in sounds.
 You don't need a controller, a plugin or an agent account.
 
+You'll use a terminal to make two project files, then the desktop app to
+compare them. `Song.rizz` is the starting point; `Mix.rizz` adds the drums
+and mix changes. Keep the `Radio` folder together if you share the song.
+
 ## 1. Make a song and print the drums
 
 Run from the release folder or repository root after building both apps.
@@ -17,15 +21,19 @@ rizzdaw-cli beat breaks Radio/Breaks.wav --bpm 120
 rizzdaw-cli plan Radio/Song.rizz examples/afterglow/radio-walk.recipe.json
 ```
 
-Read the plan. The [recipe](../examples/afterglow/radio-walk.recipe.json)
-stores **Breaks** as a drum draft, adds four copies of the printed WAV to
-**Kit**, lowers Kit by 5 dB, connects it as a cue for Bass, and draws four
-filter points for Lead. The first two steps have different jobs: `rack`
-sets the project's drum draft; `audio` puts sound on the timeline. The
-`rack` field **inside** `audio` identifies the pattern that made this WAV.
-That lets you click any printed bar to open its own grid, even after you
-change the project draft. The pattern is supplied by the author; it isn't
-inferred from the filename or transcribed from audio.
+**Check the plan before applying it.** The [recipe](../examples/afterglow/radio-walk.recipe.json)
+describes five actions. The plan lets you check the result without changing
+the song. Look for three different uses of the beat:
+
+| Recipe entry | What you'll get |
+|---|---|
+| `rack` action | The **Breaks** working pattern when you open **Drums**. |
+| `audio` action | Four one-bar clips on **Kit**, all playing `Breaks.wav`. |
+| `rack` field inside `audio` | A copy of the pattern on each bar, so clicking one reopens its grid even if you've since changed the draft. |
+
+The other actions turn Kit down 5 dB, use it to lower Bass on drum hits
+and draw four filter points on Lead. The app reads the saved pattern from
+each clip; it doesn't guess the steps from the WAV.
 
 ## 2. Open the proposed version
 
@@ -35,17 +43,30 @@ rizzdaw-cli inspect Radio/Mix.rizz
 rizzdaw Radio/Mix.rizz
 ```
 
-Play from the start. The lead begins muffled, opens up by bar three, then
-dips before the final rise. In **Mix Map**, follow the cue from Kit to Bass.
-The drums trigger a reduction in bass level without feeding audio into Bass.
+1. Press **Space** to play. The lead starts muffled, brightens by bar three,
+   then dips before the final rise. Stop and return to the start.
+2. Choose **Mix Map**. Select **Bass** and check **Make space for**. You
+   should see **Kit**. The drum hits briefly turn down Bass without playing
+   drum audio through it. Choose **Back**.
+3. Click the first **Kit** clip once. The **Drums** grid opens. Check that
+   **Swing** is **25%**. Choose **Clear steps**, then **Undo beat**.
 
 ![The restored Breaks grid with velocities and 25 percent swing](screenshots/link-radio.png)
 
-Click the first clip on **Kit**. In **Drums**, choose **Clear steps**, then **Undo beat**.
-The four printed clips stay as they were. Try your own pattern and use
-**Preview** to hear it. To put the change on the timeline, move the cursor
-to the beginning, print the new bar, and mute the old Kit when comparing.
-Keep the WAVs beside the project when sharing the folder.
+*Each number is a hit's strength. Editing these steps leaves the four audio clips intact.*
+
+4. Click an empty clap step and choose **Preview**. To compare it with the
+   original, choose **Stop preview** and click a different **Kit** bar.
+   Before editing that bar, choose **Return to draft**. Your extra clap
+   should reappear.
+5. To keep the new version, return to the start and choose **Print audio**.
+   Mute **Kit**, click the new bar and choose **Selection** to loop it.
+   Use **Ctrl+Shift+S**
+   to save a separate `.rizz` copy so you can still check the original mix.
+
+**Sampler opened?** Check that you opened `Radio/Mix.rizz` and clicked
+one of the four Kit clips. Importing `Breaks.wav` by itself gives you an
+ordinary audio clip without the saved steps.
 
 ## 3. Review the sound
 
@@ -59,6 +80,26 @@ The mix runs eight seconds at 120 BPM. The unchanged recipe measured
 the peak and listen for how the kick and bass interact. See the [meter guide](pulse.md#listen-before-sharing)
 for interpreting the measurements. The CLI reads the saved project: save
 desktop changes first if you want to hear them in this export.
+
+### Trade one mix change without using the terminal
+
+1. In a copy of the mix, click the **Chords** track header. Choose
+   **Ideas → Open filter** and compare the three variations. Select **F2**
+   for two bars. Check where the line reaches its highest point.
+
+![Ideas shows an upward filter curve with the two-bar variation selected between one and four bars](screenshots/link-ideas.png)
+
+*The preview shows the proposed change. You can save the idea before applying it.*
+
+2. Choose **Save recipe…** and use a new JSON filename. Close Ideas. The
+   song still sounds the same. Send the file to someone with the same project.
+3. To try it, select **Chords** in that project, choose **Ideas → Load
+   recipe…** and review the curve. Choose **Apply** to hear it in the song.
+   Use **Undo** to compare.
+
+If loading fails, reselect the original track. A matching name in another
+project isn't enough. Ideas loads one saved variation; the multi-action
+Radio Walk recipe belongs in `plan` and `apply`.
 
 ## 4. Give an agent a clear task
 
@@ -79,3 +120,15 @@ The [agent guide](agent-guide.md) covers edits to a saved song. Agent Link
 is for status and optional transport in an open window. The two are
 independent: a new file created with `apply` doesn't replace the open
 session. Open the version you intend to audition.
+
+To share just playback status, press **Ctrl+K**, search for **Agent Link…**
+and leave **Allow transport** unchecked. Choose **Start · Status only…**
+and save the pairing file privately for the [local bridge](mcp.md).
+
+![Agent Link asks for permission with Allow transport unchecked and Start · Status only available](screenshots/link-access.png)
+
+*Status only lets a local tool check playback, tempo, sample rate and track count.*
+
+Keep the pairing file out of the shared song folder. **Disconnect** ends
+access. Enabling transport also lets a trusted tool start playback and move
+the playhead without another prompt.
