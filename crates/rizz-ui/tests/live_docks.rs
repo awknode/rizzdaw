@@ -44,6 +44,41 @@ fn sized_harness(scale: f32, size: egui::Vec2, layout: LayoutState) -> Harness<'
 }
 
 #[test]
+fn take_name_fits_both_headers_and_does_not_repeat_over_pan() {
+    let name = "Take-cf392468-cc49-42f0-97af-2e639dcc1959";
+    for scale in [1., 1.5] {
+        let mut h = harness(scale);
+        let mut model = MockModel::demo(3);
+        model.doc_mut().tracks[1].name = name.into();
+        h.state_mut().model = Some(model);
+        h.run_steps(5);
+        let strip = h.get_by_label(&format!("Channel {name}")).rect();
+        let header = h.get_by_label(&format!("track {name}")).rect();
+        let mute = h.get_by_label(&format!("Mute track {name}")).rect();
+        let pan = h.get_by_label(&format!("{name} pan")).rect();
+        let mut titles = [false; 2];
+        for shape in &h.output().shapes {
+            let egui::Shape::Text(text) = &shape.shape else {
+                continue;
+            };
+            if !text.galley.text().starts_with(name) {
+                continue;
+            }
+            assert!(text.galley.elided);
+            let bounds = egui::Rect::from_min_size(text.pos, text.galley.size());
+            if header.contains_rect(bounds) {
+                assert!(bounds.right() < mute.left());
+                titles[0] = true;
+            } else {
+                assert!(strip.contains_rect(bounds) && bounds.bottom() < pan.top());
+                titles[1] = true;
+            }
+        }
+        assert_eq!(titles, [true, true]);
+    }
+}
+
+#[test]
 fn native_cpu_and_visualizer_have_separate_space_in_both_modes() {
     for scale in [1.0, 1.5] {
         for size in [vec2(1280.0, 720.0), vec2(2560.0, 1440.0)] {
