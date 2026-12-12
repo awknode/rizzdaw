@@ -1,6 +1,19 @@
 # RizzDAW — implementation status
 
-## Signal preview · 2026-12-12
+## Signal — Windows-verified on main · 2026-12-12
+
+The complete consolidated candidate (Signal UI redesign, Studio Flow,
+Timeline Takes, Clip View, Sessions, Workspace, Website, Link, Pulse,
+Create, Mix, Live, Studio) is integrated and verified on native Windows.
+Try the [illustrated workflow](signal.md) for the quick starts, file search,
+generator, Sampler, recording, Ideas and export. See the
+[Windows integration evidence](evidence/windows-signal-integration.md)
+(gate, probes, journeys, interactive verification, screenshots) and the
+[Linux verification](evidence/signal-linux.md). Interactive
+recording/overdub verification was explicitly deferred this cycle; the
+capture pipeline itself remains verified by the link probe.
+
+## Signal preview · 2026-12-12 (superseded)
 
 `preview/signal` builds on Timeline Takes `3dac88d`. Try the [illustrated
 workflow](signal.md) for the quick starts, file search, generator, Sampler,

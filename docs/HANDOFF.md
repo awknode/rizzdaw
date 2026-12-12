@@ -3,6 +3,37 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
+## Signal — Windows-verified on main · 2026-12-12
+
+**`main` now contains the complete Signal candidate** (Signal UI redesign +
+Studio Flow + Timeline Takes on the Clip View integration) and is verified on
+native Windows. Read the [Windows integration evidence](evidence/windows-signal-integration.md)
+first — it records what was verified, the one fix made (website preview-branch
+links), and the explicit deferrals.
+
+**Resume here — the deferred items, in priority order:**
+
+1. **Interactive recording verification** (deferred at the user's request
+   mid-session): overdub-onto-existing-track workflow end-to-end, click-position
+   alignment measurement through the app (the in-process duplex harness measured
+   +116.16 ms round-trip, zero drift, in the previous cycle — repeat through the
+   app's own pipeline), count-in variants (silent/audible), punch passes,
+   session-take review interactions, device-disconnect during recording.
+   The partial results already verified: recording onto the timeline lands
+   "Take 1" on a new track at the correct position; xruns=0 on real hardware.
+2. Spoken-word mic take at adequate level (mechanism proven; level was low).
+3. R-PERF-04 formal 10-minute measurement.
+4. Physical MIDI hardware, if any is ever connected.
+5. Narrator/screen-reader walkthrough, scaled-display walkthrough.
+
+The vendored cpal corrections (COM ownership + capture start-transient
+suppression) and the `realtime` feature must be preserved in any future
+rebase. All verification tooling lives in the repo: `scripts/check.ps1`,
+`scripts/check-*.py` probes, `tests/journeys/`, the three
+`crates/rizz-audio-io/examples/` diagnostic probes.
+
+## Previous preview notes (superseded, kept for history)
+
 ## Signal preview · 2026-12-12
 
 Use **`preview/signal`** for the complete candidate, including Timeline Takes `3dac88d`, Studio Flow `e43c036`, Clip View `da45e90`, Sessions `0b31b4b`, Workspace
