@@ -7,22 +7,54 @@ use std::path::Path;
 use std::sync::{Arc, atomic::Ordering, mpsc};
 use std::time::{Duration, Instant};
 
-use clack_extensions::audio_ports::{AudioPortInfoBuffer, PluginAudioPorts};
-use clack_extensions::latency::PluginLatency;
-use clack_extensions::note_ports::{NoteDialect, NotePortInfoBuffer, PluginNotePorts};
+use clack_extensions::audio_ports::{AudioPortInfoBuffer, HostAudioPorts, PluginAudioPorts};
+use clack_extensions::latency::{HostLatency, PluginLatency};
+use clack_extensions::note_ports::{
+    HostNotePorts, HostNotePortsImpl, NoteDialect, NoteDialects, NotePortInfoBuffer,
+    NotePortRescanFlags, PluginNotePorts,
+};
 use clack_extensions::tail::{PluginTail, TailLength};
 use clack_host::events::event_types::{NoteOffEvent, NoteOnEvent};
 use clack_host::events::io::InputEventBuffer;
 use clack_host::prelude::*;
 use rizz_core::time::{ConstantTempoMap, TempoBpm, Ticks, TimeMap};
 
-use crate::host::{HostFlags, HostMainThread, HostShared, RizzHost, host_info};
+use crate::host::{HostFlags, HostMainThread, HostShared, host_info};
 use crate::instance::load_entry;
 
 const BLOCK: usize = 512;
 const TIMEOUT: Duration = Duration::from_secs(30);
 const TIMEOUT_ERROR: &str = "CLAP instrument render timed out";
 const MAX_FRAMES: usize = 32_000_000;
+
+// Advertise note support only here, not on the live effects host. Conversely,
+// the offline worker has no editor window or parameter automation.
+struct PrintHost;
+
+impl HostHandlers for PrintHost {
+    type Shared<'a> = HostShared;
+    type MainThread<'a> = HostMainThread;
+    type AudioProcessor<'a> = ();
+
+    fn declare_extensions(builder: &mut HostExtensions<Self>, _: &HostShared) {
+        builder
+            .register::<HostNotePorts>()
+            .register::<HostLatency>()
+            .register::<HostAudioPorts>();
+    }
+}
+
+impl HostNotePortsImpl for HostMainThread {
+    fn supported_dialects(&self) -> NoteDialects {
+        NoteDialects::CLAP
+    }
+
+    fn rescan(&self, flags: NotePortRescanFlags) {
+        if flags.contains(NotePortRescanFlags::ALL) {
+            self.flags.restart.store(true, Ordering::Release);
+        }
+    }
+}
 
 /// Render a trusted, headless CLAP instrument at its default settings.
 /// Call from a non-RT worker: this blocks for up to 30 seconds. A timeout
@@ -168,7 +200,7 @@ impl Score {
             return Err("CLAP instrument ID not found".into());
         }
         let flags = Arc::new(HostFlags::default());
-        let mut instance = PluginInstance::<RizzHost>::new(
+        let mut instance = PluginInstance::<PrintHost>::new(
             |_| HostShared {
                 flags: flags.clone(),
             },
@@ -224,30 +256,30 @@ impl Score {
             .into();
         let latency = latency.map_or(0, |ext| ext.get(&instance.plugin_handle()));
         flags.latency_changed.store(false, Ordering::Release);
-        let result = self.process(
-            &mut instance,
-            &mut audio,
-            &flags,
-            latency as usize,
+        let config = PrintConfig {
+            latency: latency as usize,
             tail,
-            channels as usize,
+            channels: channels as usize,
             deadline,
-        );
+        };
+        let result = self.process(&mut instance, &mut audio, &flags, config);
         instance.deactivate(audio.into_stopped());
         result.map_err(str::to_owned)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn process(
         &self,
-        instance: &mut PluginInstance<RizzHost>,
-        audio: &mut PluginAudioProcessor<RizzHost>,
+        instance: &mut PluginInstance<PrintHost>,
+        audio: &mut PluginAudioProcessor<PrintHost>,
         flags: &HostFlags,
-        latency: usize,
-        tail: Option<PluginTail>,
-        channels: usize,
-        deadline: Instant,
+        config: PrintConfig,
     ) -> Result<Vec<[f32; 2]>, &'static str> {
+        let PrintConfig {
+            latency,
+            tail,
+            channels,
+            deadline,
+        } = config;
         let limit = self.rate as usize * 10;
         if latency > limit {
             return Err("Excessive CLAP instrument latency");
@@ -258,63 +290,104 @@ impl Score {
             .map_err(|_| "Instrument render too large")?;
         let mut buffers = [[0.0f32; BLOCK]; 2];
         let mut ports = AudioPorts::with_capacity(channels, 1);
-        let started = audio
-            .ensure_processing_started()
-            .map_err(|_| "CLAP start processing failed")?;
-        let mut pending = self.edges.as_slice();
-        let mut pos = 0;
-        // Even a zero-tail, zero-latency plugin must see a release exactly
-        // at the pattern end, so schedule at least that one extra frame.
-        let mut end = (self.frames + latency).max(last + 1);
-        while pos < end {
-            if Instant::now() >= deadline {
-                return Err(TIMEOUT_ERROR);
-            }
-            if HostFlags::take(&flags.callback) {
-                instance.call_on_main_thread_callback();
+        let run = || -> Result<_, &'static str> {
+            let started = audio
+                .ensure_processing_started()
+                .map_err(|_| "CLAP start processing failed")?;
+            let mut pending = self.edges.as_slice();
+            let mut pos = 0;
+            // Even a zero-tail, zero-latency plugin must see a release exactly
+            // at the pattern end, so schedule at least that one extra frame.
+            let mut end = (self.frames + latency).max(last + 1);
+            while pos < end {
+                if Instant::now() >= deadline {
+                    return Err(TIMEOUT_ERROR);
+                }
+                if HostFlags::take(&flags.callback) {
+                    instance.call_on_main_thread_callback();
+                }
+                if flags.restart.load(Ordering::Acquire)
+                    || flags.latency_changed.load(Ordering::Acquire)
+                {
+                    return Err("CLAP instrument requested reconfiguration");
+                }
+                // Keep full blocks until the last event so precomputed local
+                // timestamps remain valid. Only the tail may require more calls.
+                let n = BLOCK.min(end - pos);
+                let (current, rest) =
+                    pending.split_at(pending.partition_point(|e| e.frame < pos + n));
+                pending = rest;
+                let events = BlockEvents(current);
+                buffers.fill([0.0; BLOCK]);
+                let mut output = ports.with_output_buffers([AudioPortBuffer {
+                    latency: 0,
+                    channels: AudioPortBufferType::f32_output_only(
+                        buffers.iter_mut().take(channels).map(|b| &mut b[..n]),
+                    ),
+                }]);
+                started
+                    .process(
+                        &InputAudioBuffers::empty(),
+                        &mut output,
+                        &InputEvents::from_buffer(&events),
+                        &mut OutputEvents::void(),
+                        Some(pos as u64),
+                        None,
+                    )
+                    .map_err(|_| "CLAP instrument process failed")?;
+                if pos <= last && last < pos + n {
+                    let release = match tail.map(|ext| ext.get(&started.plugin_handle())) {
+                        Some(TailLength::Finite(samples)) => (samples as usize).min(limit),
+                        Some(TailLength::Infinite) => limit,
+                        None => self.rate as usize * 2,
+                    };
+                    end = (self.frames.max(last + release)) + latency;
+                }
+                let finite = |x: f32| if x.is_finite() { x } else { 0.0 };
+                for i in latency.saturating_sub(pos)..n.min(end - pos) {
+                    out.push([finite(buffers[0][i]), finite(buffers[channels - 1][i])]);
+                }
+                pos += n;
             }
             if flags.restart.load(Ordering::Acquire)
                 || flags.latency_changed.load(Ordering::Acquire)
             {
                 return Err("CLAP instrument requested reconfiguration");
             }
-            // Keep full blocks until the last event so precomputed local
-            // timestamps remain valid. Only the tail may require more calls.
-            let n = BLOCK.min(end - pos);
-            let (current, rest) = pending.split_at(pending.partition_point(|e| e.frame < pos + n));
-            pending = rest;
-            let events = BlockEvents(current);
-            buffers.fill([0.0; BLOCK]);
-            let mut output = ports.with_output_buffers([AudioPortBuffer {
-                latency: 0,
-                channels: AudioPortBufferType::f32_output_only(
-                    buffers.iter_mut().take(channels).map(|b| &mut b[..n]),
-                ),
-            }]);
-            started
-                .process(
-                    &InputAudioBuffers::empty(),
-                    &mut output,
-                    &InputEvents::from_buffer(&events),
-                    &mut OutputEvents::void(),
-                    Some(pos as u64),
-                    None,
-                )
-                .map_err(|_| "CLAP instrument process failed")?;
-            if pos <= last && last < pos + n {
-                let release = match tail.map(|ext| ext.get(&started.plugin_handle())) {
-                    Some(TailLength::Finite(samples)) => (samples as usize).min(limit),
-                    Some(TailLength::Infinite) => limit,
-                    None => self.rate as usize * 2,
-                };
-                end = (self.frames.max(last + release)) + latency;
-            }
-            let finite = |x: f32| if x.is_finite() { x } else { 0.0 };
-            for i in latency.saturating_sub(pos)..n.min(end - pos) {
-                out.push([finite(buffers[0][i]), finite(buffers[channels - 1][i])]);
-            }
-            pos += n;
+            Ok(())
+        };
+        #[cfg(test)]
+        common::alloc_guard::assert_no_alloc(run)?;
+        #[cfg(not(test))]
+        {
+            let mut run = run;
+            run()?;
         }
         Ok(out)
     }
+}
+
+struct PrintConfig {
+    latency: usize,
+    tail: Option<PluginTail>,
+    channels: usize,
+    deadline: Instant,
+}
+
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;
+
+#[cfg(test)]
+#[global_allocator]
+static GUARD: common::alloc_guard::CountingAlloc = common::alloc_guard::CountingAlloc;
+
+#[test]
+fn dense_note_print_under_host_allocation_guard() {
+    let path = common::plugin_path(common::Variant::Instrument);
+    let notes: Vec<_> = (0..4096).map(|tick| (tick, 1, 60, 127)).collect();
+    let audio =
+        render_instrument(&path, "org.rizzdaw.test-pulse", &notes, 4096, 500., 8_000).unwrap();
+    assert_eq!(audio.len(), 4101);
+    assert!(audio[..4096].iter().all(|pair| *pair == [1., -1.]));
 }
