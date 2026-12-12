@@ -9,10 +9,10 @@ use std::time::Duration;
 
 use common::*;
 use rizz_core::engine_api::{EngineCommandSink, TransportCmd};
-use rizz_core::{BuiltinKind, Ticks};
+use rizz_core::{BuiltinKind, FadeShape, Samples, Ticks};
 use rizz_engine::{
-    Clock, Collector, Engine, EngineConfig, NoPlugins, OfflineRenderer, RenderPlan, compile,
-    recompile,
+    Clock, Collector, CompileIssueKind, DspProcessorFactory, Engine, EngineConfig, NoPlugins,
+    OfflineRenderer, RenderPlan, compile, recompile,
 };
 
 fn run(e: &mut Engine, n: usize) -> (Vec<f32>, Vec<f32>) {
@@ -50,6 +50,105 @@ fn no_plan_outputs_silence() {
     h.submit_plan(Arc::new(Proj::new().compile(256))).unwrap();
     run(&mut e, 256);
     assert_eq!(e.position_samples(), 24_000 + 256);
+}
+
+/// T-32 RT1: both command and sample seeks can reach the exclusive timeline
+/// limit. Repeated chunks beyond it have no sources; a new seek still works.
+#[test]
+fn extreme_seek_and_frame_counts_do_not_wrap_or_fault() {
+    let mut p = Proj::new();
+    let m = p.mono(impulse(25));
+    p.add_track(hard_left(track(vec![clip(m, 0, 1)])));
+    let mut r = OfflineRenderer::new(Arc::new(p.compile(3)), 11).unwrap();
+    r.handle_mut()
+        .transport(TransportCmd::Seek(Ticks(i64::MAX)))
+        .unwrap();
+    let mut l = [1.; 11];
+    assert_no_alloc(|| r.render_into(&mut l, &mut [1.; 11]));
+    assert_eq!(l, [0.; 11]);
+    assert_eq!(
+        r.handle_mut().status().snapshot().position_samples,
+        i64::MAX
+    );
+    assert!(!r.engine_mut().is_faulted());
+
+    r.start_at(i64::MAX - 1);
+    assert_no_alloc(|| r.render_into(&mut l, &mut [1.; 11]));
+    assert_eq!(r.engine_mut().position_samples(), i64::MAX);
+    assert!(!r.engine_mut().is_faulted());
+    r.handle_mut()
+        .transport(TransportCmd::Seek(Ticks(i64::MIN)))
+        .unwrap();
+    let e = r.engine_mut();
+    assert_no_alloc(|| e.process_block(&mut [&mut l, &mut [0.; 2]], usize::MAX));
+    assert_eq!(l[0], 1.);
+    assert_eq!(e.position_samples(), 2);
+    assert_no_alloc(|| e.process_block(&mut [], usize::MAX));
+    assert_eq!(e.position_samples(), 2);
+    assert!(!e.is_faulted());
+}
+
+/// At 48 kHz / 120 BPM there are 25 samples per tick and exactly seven
+/// representable frames in the last partial tick. Split repeatedly there.
+#[test]
+fn extreme_clip_and_loop_end_split_at_the_last_representable_frame() {
+    let last = i64::MAX / 25;
+    let mut p = Proj::new();
+    let m = p.mono(impulse(25));
+    p.add_track(hard_left(track(vec![clip(m, last, 1)])));
+    p.set_loop(last, i64::MAX);
+    let mut r = OfflineRenderer::new(Arc::new(p.compile(17)), 31).unwrap();
+    r.start_at(i64::MAX - 2);
+    let mut l = [0.; 31];
+    assert_no_alloc(|| r.render_into(&mut l, &mut [0.; 31]));
+    assert_eq!(nonzero(&l), [2, 9, 16, 23, 30]);
+    assert_eq!(r.engine_mut().position_samples(), i64::MAX - 6);
+    // A loop whose endpoints both saturate is empty, not a zero-length spin.
+    r.handle_mut()
+        .transport(TransportCmd::SetLoop(
+            Some((Ticks(last + 1), Ticks(i64::MAX))),
+            true,
+        ))
+        .unwrap();
+    assert_no_alloc(|| r.render_into(&mut l, &mut [0.; 31]));
+    assert_eq!(l, [0.; 31]);
+    assert_eq!(r.engine_mut().position_samples(), i64::MAX);
+    assert!(!r.engine_mut().is_faulted());
+}
+
+#[test]
+fn overflowing_clip_tick_end_is_rejected_before_scheduling() {
+    let mut p = Proj::new();
+    let m = p.mono(impulse(25));
+    let c = clip(m, 1, i64::MAX)
+        .with_fades(Ticks(i64::MAX), Ticks::ZERO, FadeShape::Linear)
+        .unwrap();
+    p.add_track(track(vec![c]));
+    let err = compile(&p.doc, &p.media, &DspProcessorFactory, &NoPlugins, cfg(8)).unwrap_err();
+    assert!(
+        err.errors
+            .iter()
+            .any(|i| i.kind == CompileIssueKind::Validation)
+    );
+}
+
+#[test]
+fn saturated_source_ranges_clamp_to_available_media() {
+    let mut p = Proj::new();
+    let m = p.add_media_native(vec![vec![0., 0., 0.5, 0.25]], 24_000, 2);
+    let a = clip(m, 0, i64::MAX).with_source_offset(Samples(1)).unwrap();
+    let b = clip(m, 0, 1).with_source_offset(Samples(i64::MAX)).unwrap();
+    p.add_track(hard_left(track(vec![a, b])));
+    let plan = p.compile(2);
+    assert_eq!(
+        plan.report()
+            .warnings
+            .iter()
+            .filter(|w| w.kind == CompileIssueKind::SourceClamped)
+            .count(),
+        2
+    );
+    assert_eq!(render(plan, 3, 4).0, [0.5, 0.25, 0., 0.]);
 }
 
 /// R-RT-03: a NaN-emitting device → master output has no NaN and the
@@ -387,16 +486,76 @@ fn wrong_rate_plan_is_rejected() {
 #[test]
 fn invalid_config_is_a_compile_error() {
     let p = Proj::new();
-    let err = compile(
+    for config in [
+        EngineConfig::new(0, 256),
+        EngineConfig::new(1, 256),
+        EngineConfig::new(2, 256),
+        EngineConfig::new(u32::MAX, 256),
+        cfg(0),
+        cfg(usize::MAX),
+        EngineConfig {
+            command_queue_capacity: usize::MAX,
+            ..cfg(1)
+        },
+    ] {
+        assert!(!config.is_valid());
+        let err = compile(&p.doc, &p.media, &DspProcessorFactory, &NoPlugins, config).unwrap_err();
+        assert_eq!(err.errors[0].kind, CompileIssueKind::InvalidConfig);
+        assert!(Engine::create(config).is_err());
+    }
+}
+
+#[test]
+fn impossible_latency_fails_before_allocating_a_delay_or_summing() {
+    use rizz_core::params::ParamDesc;
+    use rizz_core::processor::{ParamBlock, Processor};
+    struct BadLatency;
+    impl Processor for BadLatency {
+        fn params(&self) -> &'static [ParamDesc] {
+            &[]
+        }
+        fn set_sample_rate(&mut self, _: u32, _: usize) {}
+        fn reset(&mut self) {}
+        fn latency_samples(&self) -> u32 {
+            u32::MAX
+        }
+        fn process(&mut self, _: &mut [f32], _: &mut [f32], _: usize, _: &ParamBlock) {}
+    }
+    let mut p = Proj::new();
+    let d = builtin(BuiltinKind::GainPan);
+    let f = TestFactory::default().with(d.id(), || Box::new(BadLatency));
+    p.add_track(track(vec![]).with_devices(vec![
+        Arc::new(d),
+        Arc::new(builtin(BuiltinKind::Compressor)),
+    ]));
+    let err = compile(&p.doc, &p.media, &f, &NoPlugins, cfg(4)).unwrap_err();
+    assert_eq!(err.errors[0].kind, CompileIssueKind::Validation);
+    assert_eq!(f.created.get(), 1);
+}
+
+#[test]
+fn lowest_accepted_rate_filter_and_subsample_loop_make_progress() {
+    let mut p = Proj::new();
+    let m = p.mono(impulse(3));
+    p.add_track(
+        track(vec![clip(m, 0, BEAT * 2)])
+            .with_devices(vec![Arc::new(builtin(BuiltinKind::Filter))]),
+    );
+    p.set_loop(0, 1);
+    let plan = compile(
         &p.doc,
         &p.media,
-        &TestFactory::default(),
+        &DspProcessorFactory,
         &NoPlugins,
-        EngineConfig::new(0, 256),
+        EngineConfig::new(3, 4),
     )
-    .unwrap_err();
-    assert!(!err.errors.is_empty());
-    assert!(Engine::create(EngineConfig::new(48_000, 0)).is_err());
+    .unwrap();
+    let mut r = OfflineRenderer::new(Arc::new(plan), 11).unwrap();
+    let mut l = [0.; 11];
+    assert_no_alloc(|| r.render_into(&mut l, &mut [0.; 11]));
+    assert!(l[0] > 0. && l.iter().all(|s| s.is_finite()));
+    assert_eq!(r.engine_mut().position_samples(), 11);
+    assert!(!r.engine_mut().is_faulted());
 }
 
 /// R-ENG-07: tracks are nodes without dependencies; master depends on all.

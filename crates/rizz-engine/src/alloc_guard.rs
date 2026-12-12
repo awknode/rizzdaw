@@ -3,12 +3,20 @@
 //!
 //! Reusable by any crate's **test binaries**:
 //!
-//! ```ignore
-//! #[global_allocator]
-//! static ALLOC: rizz_engine::alloc_guard::CountingAllocator =
-//!     rizz_engine::alloc_guard::CountingAllocator;
+//! ```rust,standalone_crate
+//! use rizz_engine::{Engine, EngineConfig, alloc_guard};
 //!
-//! rizz_engine::alloc_guard::assert_no_alloc(|| engine.process_block(&mut out, n));
+//! #[global_allocator]
+//! static ALLOC: alloc_guard::CountingAllocator = alloc_guard::CountingAllocator;
+//!
+//! fn main() {
+//!     assert!(alloc_guard::is_installed());
+//!     let mut parts = Engine::create(EngineConfig::default()).unwrap();
+//!     let mut mono = [1.0; 64];
+//!     let frames = mono.len();
+//!     alloc_guard::assert_no_alloc(|| parts.engine.process_block(&mut [&mut mono], frames));
+//!     assert_eq!(mono, [0.0; 64]); // No plan installed: the engine writes silence.
+//! }
 //! ```
 //!
 //! The allocator wraps [`std::alloc::System`] and counts `alloc`, `realloc`

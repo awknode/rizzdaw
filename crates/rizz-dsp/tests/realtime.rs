@@ -200,6 +200,38 @@ fn process_and_reset_do_not_allocate() {
 }
 
 #[test]
+fn bypass_suppresses_stale_wet_only_until_latency_is_filled() {
+    let mut switch = rizz_dsp::BypassState::new(3);
+    let mut l = [1., 2., 3., 4., 5., 6., 7., 8.];
+    let mut r = l.map(|x| -x);
+    let mut calls = 0;
+    for (start, end, enabled) in [(0, 3, true), (3, 4, false), (4, 6, true), (6, 8, true)] {
+        assert_no_alloc(|| {
+            switch.process(enabled, &mut l[start..end], &mut r[start..end], |x, y| {
+                calls += 1;
+                x.fill(10.);
+                y.fill(-10.);
+            })
+        });
+    }
+    assert_eq!(calls, 3);
+    assert_eq!(l, [10., 10., 10., 1., 2., 3., 4., 10.]);
+    assert_eq!(r, l.map(|x| -x));
+}
+
+#[test]
+fn filter_is_finite_even_below_the_engine_minimum_rate() {
+    let mut filter = Filter::new();
+    let params = ParamBlock::from_descs(filter.params());
+    for rate in [0, 1, 2, 3] {
+        filter.set_sample_rate(rate, 64);
+        let (mut l, mut r) = ([0.5; 64], [0.25; 64]);
+        assert_no_alloc(|| filter.process(&mut l, &mut r, 64, &params));
+        assert!(l.iter().chain(&r).all(|v| v.is_finite()));
+    }
+}
+
+#[test]
 fn meters_and_delay_do_not_allocate() {
     let mut m = StereoMeter::new(48_000);
     let mut d = BypassDelay::new(100);

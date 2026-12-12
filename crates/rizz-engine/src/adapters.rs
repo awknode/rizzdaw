@@ -43,8 +43,9 @@ pub trait MediaProvider {
 /// Creates built-in processors from a device slot (R-DSP).
 pub trait ProcessorFactory {
     /// Creates a processor for `slot` (whose kind is `DeviceKind::Builtin(kind)`).
-    /// The engine calls [`Processor::set_sample_rate`] on the result before
-    /// reading its latency.
+    /// Always return the wet processor: the engine owns bypass and may carry
+    /// the instance across enable changes. The engine calls
+    /// [`Processor::set_sample_rate`] on the result before reading its latency.
     ///
     /// # Errors
     /// A human-readable reason; the device then passes audio through and a

@@ -74,32 +74,86 @@ impl BypassDelay {
     }
 }
 
-/// Wraps a device so that disabling it keeps its latency (R-DSP-04): a
-/// bypassed device with latency L delays the signal by L samples, so
-/// toggling a device never shifts the timeline.
+/// Fixed-latency dry/wet switch shared by the engine and standalone [`Bypass`].
+/// Contains history only: the caller owns the enabled flag (R-DSP-04).
 ///
-/// - Enabled: the input is fed into the bypass delay history, then the
-///   inner device processes in place.
-/// - Disabled: the inner device is not run and the input passes through a
-///   [`BypassDelay`] of the reported latency.
-/// - [`Processor::latency_samples`] always reports the latency captured at
-///   construction or at the last `set_sample_rate`, whatever the enabled
-///   state.
-///
-/// Limitation: while bypassed, the inner device's own state (including any
-/// internal delay buffer) is frozen, so re-enabling it can replay up to L
-/// stale samples. The bypass delay history is always current, so switching
-/// *to* bypass is continuous.
+/// The dry history always advances. Disabled devices don't run. On resuming,
+/// run the wet path immediately but use delayed dry audio for the first L
+/// output frames, until the wet delay contains post-enable input. This works
+/// even for a one-frame bypass or a transition spanning multiple blocks.
+#[derive(Debug)]
+pub struct BypassState {
+    dry: BypassDelay,
+    warmup: usize,
+    prefix_l: Box<[f32]>,
+    prefix_r: Box<[f32]>,
+}
+
+impl BypassState {
+    /// Preallocates a stereo dry delay and at most L frames of transition
+    /// audio (non-RT; zero latency needs no buffers).
+    #[must_use]
+    pub fn new(latency: u32) -> Self {
+        Self {
+            dry: BypassDelay::new(latency),
+            warmup: 0,
+            prefix_l: vec![0.; latency as usize].into_boxed_slice(),
+            prefix_r: vec![0.; latency as usize].into_boxed_slice(),
+        }
+    }
+
+    /// Processes matching stereo slices in place, calling `wet` only when
+    /// enabled. No block splitting or allocation, including on transitions.
+    #[inline]
+    pub fn process(
+        &mut self,
+        enabled: bool,
+        left: &mut [f32],
+        right: &mut [f32],
+        wet: impl FnOnce(&mut [f32], &mut [f32]),
+    ) {
+        let n = left.len().min(right.len());
+        if n == 0 {
+            return;
+        }
+        if !enabled {
+            self.dry.process(left, right, n);
+            self.warmup = self.prefix_l.len();
+            return;
+        }
+        let k = self.warmup.min(n);
+        if k > 0 {
+            self.prefix_l[..k].copy_from_slice(&left[..k]);
+            self.prefix_r[..k].copy_from_slice(&right[..k]);
+            self.dry.process(&mut self.prefix_l, &mut self.prefix_r, k);
+            self.warmup -= k;
+        }
+        self.dry.write(&left[k..], &right[k..], n - k);
+        wet(&mut left[..n], &mut right[..n]);
+        if k > 0 {
+            left[..k].copy_from_slice(&self.prefix_l[..k]);
+            right[..k].copy_from_slice(&self.prefix_r[..k]);
+        }
+    }
+
+    fn reset(&mut self) {
+        self.dry.reset();
+        self.warmup = 0;
+    }
+}
+
+/// Standalone wrapper around a processor and its [`BypassState`]. The engine
+/// owns its own switch, so engine factories return unwrapped processors.
 pub struct Bypass {
     inner: Box<dyn Processor>,
-    delay: BypassDelay,
+    state: BypassState,
     enabled: bool,
 }
 
 impl std::fmt::Debug for Bypass {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Bypass")
-            .field("latency", &self.delay.latency())
+            .field("latency", &self.latency_samples())
             .field("enabled", &self.enabled)
             .finish_non_exhaustive()
     }
@@ -109,10 +163,10 @@ impl Bypass {
     /// Wraps `inner`, initially enabled (non-RT; allocates the delay).
     #[must_use]
     pub fn new(inner: Box<dyn Processor>) -> Self {
-        let delay = BypassDelay::new(inner.latency_samples());
+        let state = BypassState::new(inner.latency_samples());
         Self {
             inner,
-            delay,
+            state,
             enabled: true,
         }
     }
@@ -155,29 +209,28 @@ impl Processor for Bypass {
     fn set_sample_rate(&mut self, sample_rate: u32, max_block: usize) {
         self.inner.set_sample_rate(sample_rate, max_block);
         let latency = self.inner.latency_samples();
-        if latency == self.delay.latency() {
-            self.delay.reset();
+        if latency == self.latency_samples() {
+            self.state.reset();
         } else {
-            self.delay = BypassDelay::new(latency);
+            self.state = BypassState::new(latency);
         }
     }
 
     fn reset(&mut self) {
         self.inner.reset();
-        self.delay.reset();
+        self.state.reset();
     }
 
     fn latency_samples(&self) -> u32 {
-        self.delay.latency()
+        self.state.dry.latency()
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32], frames: usize, params: &ParamBlock) {
-        if self.enabled {
-            self.delay.write(left, right, frames);
-            self.inner.process(left, right, frames, params);
-        } else {
-            self.delay.process(left, right, frames);
-        }
+        let n = frames.min(left.len()).min(right.len());
+        self.state
+            .process(self.enabled, &mut left[..n], &mut right[..n], |l, r| {
+                self.inner.process(l, r, n, params);
+            });
     }
 }
 

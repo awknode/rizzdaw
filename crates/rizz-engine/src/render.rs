@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use rizz_core::engine_api::{MeterFrame, MeterTarget};
 
 use crate::plan::{
-    DeviceInfo, DeviceProc, DeviceRt, MIX_PAN_SLOT, MIX_VOLUME_SLOT, RenderPlan, RtState,
+    DevLoc, DeviceInfo, DeviceProc, DeviceRt, MIX_PAN_SLOT, MIX_VOLUME_SLOT, RenderPlan, RtState,
     TrackInfo, volume_to_linear,
 };
 use crate::rt::{MeterReading, pan_gains};
@@ -51,21 +51,20 @@ pub(crate) fn clear_sources(rt: &mut RtState, n: usize) {
     }
 }
 
-/// Writes clip audio for timeline samples `[pos, pos+len)` into the track
+/// Writes clip audio for a representable timeline segment into the track
 /// buffers at `offset` (R-ENG-01, R-ENG-02). Later clips in sort order
 /// overwrite earlier ones ("latest wins").
 pub(crate) fn render_clips(
     plan: &RenderPlan,
     rt: &mut RtState,
     offset: usize,
-    len: usize,
-    pos: i64,
+    segment: std::ops::Range<i64>,
 ) {
-    let seg_end = pos + len as i64;
     for (info, trt) in plan.tracks.iter().zip(&mut rt.tracks) {
         for c in &info.clips {
-            let a = pos.max(c.start);
-            let b = seg_end.min(c.start + c.len);
+            let a = segment.start.max(c.start);
+            // The compiler bounds len by both end - start and frames - src.
+            let b = segment.end.min(c.start + c.len);
             if a >= b {
                 continue;
             }
@@ -79,7 +78,7 @@ pub(crate) fn render_clips(
                 let k = t - c.start;
                 let g = c.gain_at(k);
                 let si = c.src + k as usize;
-                let o = offset + (t - pos) as usize;
+                let o = offset + (t - segment.start) as usize;
                 trt.l[o] = ch_l.get(si).copied().unwrap_or(0.0) * g;
                 trt.r[o] = ch_r.get(si).copied().unwrap_or(0.0) * g;
             }
@@ -91,26 +90,23 @@ pub(crate) fn render_clips(
 fn run_chain(infos: &[DeviceInfo], rts: &mut [DeviceRt], l: &mut [f32], r: &mut [f32]) {
     let n = l.len();
     for (info, d) in infos.iter().zip(rts.iter_mut()) {
-        if !info.enabled {
-            // Bypass keeps the reported latency (R-DSP-04).
-            d.bypass.process(l, r);
-            continue;
-        }
-        match &mut d.proc {
-            None => {}
-            Some(DeviceProc::Builtin(p)) => p.process(l, r, n, &info.params),
-            Some(DeviceProc::Plugin(p)) => {
-                d.in_l[..n].copy_from_slice(l);
-                d.in_r[..n].copy_from_slice(r);
-                let inputs: [&[f32]; 2] = [&d.in_l[..n], &d.in_r[..n]];
-                let mut outputs: [&mut [f32]; 2] = [&mut *l, &mut *r];
-                p.process(&inputs, &mut outputs, n, &[]);
+        d.bypass.process(info.enabled, l, r, |l, r| {
+            match &mut d.proc {
+                None => {}
+                Some(DeviceProc::Builtin(p)) => p.process(l, r, n, &info.params),
+                Some(DeviceProc::Plugin(p)) => {
+                    d.in_l[..n].copy_from_slice(l);
+                    d.in_r[..n].copy_from_slice(r);
+                    let inputs: [&[f32]; 2] = [&d.in_l[..n], &d.in_r[..n]];
+                    let mut outputs: [&mut [f32]; 2] = [&mut *l, &mut *r];
+                    p.process(&inputs, &mut outputs, n, &[]);
+                }
             }
-        }
-        let bad = scrub(l, r);
-        if bad > 0 {
-            info.nonfinite.fetch_add(bad, Ordering::Relaxed);
-        }
+            let bad = scrub(l, r);
+            if bad > 0 {
+                info.nonfinite.fetch_add(bad, Ordering::Relaxed);
+            }
+        });
     }
 }
 
@@ -204,8 +200,6 @@ pub(crate) fn hand_over(
     new_plan: &RenderPlan,
     new: &mut RtState,
 ) {
-    let compatible = old_plan.config.sample_rate == new_plan.config.sample_rate
-        && old_plan.config.max_block == new_plan.config.max_block;
     for (ti, info) in new_plan.tracks.iter().enumerate() {
         let Some(oi) = old_plan.find_track(info.id) else {
             continue;
@@ -219,27 +213,70 @@ pub(crate) fn hand_over(
     }
     new.master.vol.continue_from(&old.master.vol);
     new.master.meter.swap_if_compatible(&mut old.master.meter);
-    if !compatible {
+    carry_devices(old_plan, old, new_plan, new, true);
+}
+
+fn device_rt(state: &mut RtState, loc: DevLoc) -> &mut DeviceRt {
+    match loc.track {
+        Some(t) => &mut state.tracks[t].devices[loc.index],
+        None => &mut state.master.devices[loc.index],
+    }
+}
+
+fn compatible_owner(from: &RenderPlan, to: &RenderPlan, loc: DevLoc) -> Option<DevLoc> {
+    let target = to.device_info(loc);
+    if !target.has_instance || from.config.max_block != to.config.max_block {
+        return None;
+    }
+    let old_loc = from.find_device(target.id)?;
+    let source = from.device_info(old_loc);
+    (source.has_instance
+        && source.sig == target.sig
+        && source.latency == target.latency
+        && source.descs == target.descs)
+        .then_some(old_loc)
+}
+
+/// Every installed plan owns all its advertised instances. Check this before
+/// moving anything out of the active graph: after a fault (or a caller using
+/// the wrong predecessor) a pre-link may no longer have an owner.
+pub(crate) fn can_install(
+    plan: &RenderPlan,
+    rt: &mut RtState,
+    active: Option<&RenderPlan>,
+) -> bool {
+    plan.device_index.iter().all(|&(_, loc)| {
+        !plan.device_info(loc).has_instance
+            || device_rt(rt, loc).proc.is_some()
+            || active.is_some_and(|old| compatible_owner(old, plan, loc).is_some())
+    })
+}
+
+/// Skipped plans only supply pre-linked processors introduced since the last
+/// audible plan. The audible graph has priority even across remove + undo.
+/// All plans were rate-checked before claiming. No processor is dropped here.
+pub(crate) fn carry_devices(
+    old_plan: &RenderPlan,
+    old: &mut RtState,
+    new_plan: &RenderPlan,
+    new: &mut RtState,
+    audible: bool,
+) {
+    if old_plan.config.max_block != new_plan.config.max_block {
         return;
     }
-    for &(id, loc) in &new_plan.device_index {
-        let Some(oloc) = old_plan.find_device(id) else {
-            continue;
-        };
-        if old_plan.device_info(oloc).sig != new_plan.device_info(loc).sig {
+    for &(_, loc) in &new_plan.device_index {
+        let nd = device_rt(new, loc);
+        if !audible && nd.proc.is_some() {
             continue;
         }
-        let od = match oloc.track {
-            Some(t) => &mut old.tracks[t].devices[oloc.index],
-            None => &mut old.master.devices[oloc.index],
+        let Some(oloc) = compatible_owner(old_plan, new_plan, loc) else {
+            continue;
         };
-        let nd = match loc.track {
-            Some(t) => &mut new.tracks[t].devices[loc.index],
-            None => &mut new.master.devices[loc.index],
-        };
+        let od = device_rt(old, oloc);
         if od.proc.is_some() {
             std::mem::swap(&mut od.proc, &mut nd.proc);
+            std::mem::swap(&mut od.bypass, &mut nd.bypass);
         }
-        nd.bypass.swap_if_same_len(&mut od.bypass);
     }
 }
