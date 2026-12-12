@@ -62,6 +62,17 @@ fn wav(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
+#[derive(Debug)]
+struct AudioDrop(PathBuf);
+impl egui::DroppedFile for AudioDrop {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
 #[test]
 fn arrange_play_save_reopen() {
     let p = Profile::new();
@@ -76,14 +87,16 @@ fn arrange_play_save_reopen() {
             },
             None,
         );
-    let s = &mut h.state_mut().as_mut().unwrap().session;
     let path = paths[0].with_extension("rizz");
-    s.apply(A::ImportFiles {
-        paths,
-        track: None,
-        at_ticks: 0,
-    })
-    .unwrap();
+    h.run_steps(2);
+    h.hover_at(h.state().as_ref().unwrap().shell.last_central_rect.center());
+    h.step();
+    h.input_mut().dropped_files = paths
+        .into_iter()
+        .map(|path| Arc::new(AudioDrop(path)) as Arc<dyn egui::DroppedFile + Send + Sync>)
+        .collect();
+    h.step();
+    let s = &mut h.state_mut().as_mut().unwrap().session;
     wait(s);
     assert_eq!(s.doc().tracks.len(), 2);
     assert_eq!(s.undo_len(), 1);
@@ -114,11 +127,25 @@ fn arrange_play_save_reopen() {
     assert!(!s.is_dirty());
     // The GPU atlas is indexed in decode order, not part of project identity.
     let expected = rizz_persist::paths::with_relative_paths(s.document(), &path);
+    // The shell's guarded Save must resume New only after verification.
+    use egui_kittest::kittest::Queryable;
+    s.apply(A::SetTempo(129.)).unwrap();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::N);
+    h.run_steps(2);
+    h.get_by_label("Save").click();
+    h.run_steps(3);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while !h.state().as_ref().unwrap().session.doc().tracks.is_empty() {
+        assert!(Instant::now() < deadline);
+        h.step();
+    }
     drop(h);
     let mut reopened = p.session();
     reopened.open(&path).unwrap();
     wait(&mut reopened);
-    assert_eq!(reopened.document().as_ref(), &expected);
+    assert_eq!(reopened.document().tempo().get(), 129.);
+    assert_eq!(reopened.document().tracks(), expected.tracks());
+    assert_eq!(reopened.document().media(), expected.media());
     for track in &reopened.doc().tracks {
         let i = track.clips[0].media.unwrap();
         assert_eq!(reopened.peaks().media[i].name, track.name);
