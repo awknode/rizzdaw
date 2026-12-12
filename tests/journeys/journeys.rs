@@ -3,6 +3,7 @@
 mod driver;
 mod fixture;
 mod playback;
+mod plugin;
 mod recovery;
 
 #[global_allocator]
