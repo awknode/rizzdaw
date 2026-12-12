@@ -9,10 +9,10 @@ project from the app or the command line.
 
 [Build and run](#build-and-run) · [First beat](#make-a-beat) · [Studio](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [MCP setup](docs/mcp.md) · [Shortcuts](#keyboard-controls)
 
-> **Clip View preview.** `preview/clip-view` includes Sessions, Workspace, Link, Pulse, Create, Studio, Live and Mix Map. `main`
-> is the Windows-verified Wave 3 build. Use a copy of your project to try
-> the preview. Older builds won't play the new routing or automation.
-> Windows hardware sign-off is pending a [WASAPI service lifetime review](docs/evidence/T-102.md).
+> **Studio Flow preview.** `preview/flow` includes Clip View, Sessions and Workspace
+> plus the [Windows fixes from Link](docs/evidence/link-windows.md). Use a copy
+> of your project to try it. The latest native Windows verification covers Link
+> on `main`. [Try the Studio workflow](docs/flow.md).
 
 ## Start with a song
 
@@ -166,7 +166,7 @@ and [Rustup](https://rustup.rs/). The repository pins Rust 1.100.1.
 | Linux x86-64 | ALSA headers, X11/Wayland development files and a Vulkan driver. [Debian package list and device setup](docs/linux-development.md). |
 
 ```sh
-git clone --branch preview/clip-view https://github.com/mojomast/rizzdaw.git
+git clone --branch preview/flow https://github.com/mojomast/rizzdaw.git
 cd rizzdaw
 cargo build --locked -p rizzdaw -p rizzdaw-cli
 cargo run --locked -p rizzdaw

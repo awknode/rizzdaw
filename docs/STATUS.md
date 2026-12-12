@@ -1,5 +1,11 @@
 # RizzDAW — implementation status
 
+## Studio Flow preview · 2026-12-12
+
+`preview/flow` combines Clip View `da45e90` with the Windows corrections from
+`main` through `c7e1712`. Try the [Studio workflow](flow.md). The new desktop
+candidate still requires native Windows integration.
+
 ## Clip View preview · 2026-12-12
 
 `preview/clip-view` builds on Sessions `0b31b4b`. The arrangement shows notes,
@@ -27,9 +33,9 @@ and [Linux evidence](evidence/workspace-linux.md).
 | Recipe review and interrupted take history | [T-112](evidence/T-112.md), [T-113](evidence/T-113.md) |
 | Single-click editing, native trims and drum recipes | [T-115](evidence/T-115.md), [integration](evidence/workspace-linux.md) |
 
-Native Windows verification and the WASAPI investigation remain open.
+Native Windows verification of Workspace is pending.
 
-## Link preview · 2026-12-12
+## Link · Windows-verified on main · 2026-12-12
 
 `preview/link` builds on Pulse `7bb6f7e`. Follow [Radio Walk](link.md),
 read the [design references](link-design.md) or see [Linux evidence](evidence/link-linux.md).
@@ -43,8 +49,8 @@ read the [design references](link-design.md) or see [Linux evidence](evidence/li
 | Editable rack recipe and repeated beat timing | [T-101](evidence/T-101.md), [T-103](evidence/T-103.md) |
 | Windows recording and backend review | [T-102](evidence/T-102.md) |
 
-Windows release blocked pending the native gate and resolution of WASAPI
-service thread ownership in the pinned backend. Also open: real device
+Windows Link uses a vendored CPAL service ownership correction. See the
+[native checks and remaining limitations](evidence/link-windows.md). Also open: real device
 clock drift, backing synchronization, live instrument tracks and persistent
 plugin parameter lanes. The following entries describe earlier candidates.
 

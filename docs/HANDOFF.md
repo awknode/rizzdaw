@@ -3,9 +3,9 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
-## Clip View preview · 2026-12-12
+## Studio Flow preview · 2026-12-12
 
-Use **`preview/clip-view`** for the complete candidate, including Sessions `0b31b4b`, Workspace
+Use **`preview/flow`** for the complete candidate, including Clip View `da45e90`, Sessions `0b31b4b`, Workspace
 `60f3aea` and [Night Market](../examples/night-market/README.md). It includes the
 website `95c3420`, Link `ad3d509` and their predecessors. Do not merge
 individual tasks. See [Linux results](evidence/workspace-linux.md) for
@@ -16,6 +16,12 @@ Check the [Clip View tasks](clip-view-design.md) with Night Market. Compare
 notes, steps and waveforms at overview zoom and after a split, undo and
 tempo change. Check text-field undo, retracting a Shift selection and
 dropping a WAV behind a dialog with Explorer.
+Test [Studio Flow](flow.md) with the US and a localized Windows keyboard,
+including shortcut focus while editing text and dismissing context menus.
+This candidate carries the Windows code fixes and evidence from `main` via
+cherry-picks. The branches have diverged. Reconcile the current main and
+preview documentation on a Windows integration branch, keeping both the
+Link verification history and the latest workflows. Verify the combined tree.
 
 1. On native Windows 10/11 x64 MSVC, build `cargo build --locked -p rizzdaw
    -p rizzdaw-cli -p rizz-test-plugin`. Run
@@ -30,10 +36,9 @@ dropping a WAV behind a dialog with Explorer.
    with [an installed MCP client](mcp.md). Follow the [acceptance session](studio-acceptance.md).
    Verify offset sign using a wired loopback at two buffer sizes. Listen to
    a trusted instrument print using four different levels over four bars.
-4. **Hold WASAPI sign-off.** [T-102](evidence/T-102.md) documents a service
-   ownership conflict in CPAL 0.18.2. Follow the owner-thread trace and fault
-   plan there before accepting a backend change. Include performance, device
-   disconnect and physical MIDI checks. Earlier preview notes follow.
+4. Check the vendored CPAL correction against [Link Windows evidence](evidence/link-windows.md).
+   Include performance, device disconnect and physical MIDI checks. Earlier
+   preview notes follow.
 
 ## Pulse preview · 2026-12-12
 

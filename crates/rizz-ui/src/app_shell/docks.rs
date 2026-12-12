@@ -75,7 +75,7 @@ pub struct DockState {
     device_view: DeviceChainView,
     live: Option<DockInput>,
     compressor_readings: std::collections::HashMap<DeviceId, CompressorLiveData>,
-    actions: Vec<DockAction>,
+    pub(super) actions: Vec<DockAction>,
 }
 
 const FILES: &[&str] = &[
