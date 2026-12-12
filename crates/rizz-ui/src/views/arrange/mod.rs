@@ -14,6 +14,7 @@
 //! - drag the top-centre grip vertically for clip gain;
 //! - `S` splits at the playhead, Ctrl+click splits at the mouse;
 //! - in the desktop app, right-click any clip or grip for clip and selection actions;
+//! - right-click in the lanes to arm recording at that position (Alt bypasses snap);
 //! - marquee drag selects, Shift adds; click selects, Shift-click toggles;
 //! - the snap ghost previews the drop position;
 //! - ruler: click seeks, drag sets the loop region;
@@ -187,6 +188,8 @@ pub struct ArrangeView {
     /// One-frame candidate. Only the host document can distinguish synth
     /// clips from ordinary audio sharing the same backing media.
     pub(crate) clicked_clip: Option<ClipId>,
+    /// One-frame request to arm recording at a fixed position in the desktop app.
+    pub record_here: Option<crate::model::take::TakeTarget>,
     /// Snap ghost: `(start ticks, lane)` of the primary dragged clip.
     ghost: Option<(i64, usize)>,
 }
@@ -217,6 +220,7 @@ impl Default for ArrangeView {
             drag: Drag::None,
             marquee: None,
             clicked_clip: None,
+            record_here: None,
             ghost: None,
         }
     }
@@ -445,6 +449,7 @@ impl ArrangeView {
         native: bool,
     ) {
         self.clicked_clip = None;
+        self.record_here = None;
         let doc = model.doc();
         let status = model.engine();
         let rate = status.sample_rate.max(1);
@@ -920,7 +925,7 @@ impl ArrangeView {
                     .find(|r| r.secondary_clicked())
                     && ui.rect_contains_pointer(body.intersect(lanes))
                 {
-                    menu_trigger = Some((clip.id, hit.clone()));
+                    menu_trigger = Some((Some(clip.id), hit.clone()));
                 }
 
                 if let Some(p) = source {
@@ -1296,10 +1301,23 @@ impl ArrangeView {
             );
         }
 
+        if native && lanes_resp.secondary_clicked() && ui.rect_contains_pointer(lanes) {
+            menu_trigger.get_or_insert_with(|| (None, lanes_resp.clone()));
+        }
         if menu_open || menu_trigger.is_some() {
+            let trigger = menu_trigger.and_then(|(clip, hit)| {
+                let pos = hit.interact_pointer_pos().filter(|p| lanes.contains(*p))?;
+                let at = self.snap_tick(tick_at(pos.x).max(0.), mods.alt) as i64;
+                let track = doc.tracks.get(lane_at(pos.y) as usize).map(|t| t.id);
+                Some(context::Trigger {
+                    clip,
+                    hit,
+                    take: crate::model::take::TakeTarget { track, at },
+                })
+            });
             self.clip_menu(
                 ui,
-                menu_trigger,
+                trigger,
                 &lanes_resp,
                 model,
                 intents,

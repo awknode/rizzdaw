@@ -1,12 +1,20 @@
 //! A single popup for the lanes, independent of grip hit testing and scrolling.
 use super::*;
 use crate::keymap::shortcut_text;
+use crate::model::take::TakeTarget;
 use crate::model::visual::Music;
 use egui::{Popup, Response, RichText};
 
+pub(super) struct Trigger {
+    pub clip: Option<ClipId>,
+    pub hit: Response,
+    pub take: TakeTarget,
+}
+
 #[derive(Clone)]
 struct Target {
-    clip: ClipId,
+    clip: Option<ClipId>,
+    take: TakeTarget,
     selection: Selection,
 }
 
@@ -14,7 +22,7 @@ impl ArrangeView {
     pub(super) fn clip_menu(
         &mut self,
         ui: &Ui,
-        trigger: Option<(ClipId, Response)>,
+        trigger: Option<Trigger>,
         lanes: &Response,
         model: &dyn UiModel,
         intents: &mut Intents,
@@ -41,17 +49,20 @@ impl ArrangeView {
             return;
         }
         let doc = model.doc();
-        let (target, popup) = if let Some((clip, hit)) = &trigger {
-            let Some((ti, _)) = doc.find_clip(*clip) else {
-                return;
-            };
+        let (target, popup) = if let Some(Trigger { clip, hit, take }) = &trigger {
             let mut selection = model.selection();
-            if !selection.contains(*clip) {
+            if let Some(clip) = clip
+                && !selection.contains(*clip)
+            {
+                let Some((ti, _)) = doc.find_clip(*clip) else {
+                    return;
+                };
                 selection = Selection::single(*clip, doc.tracks[ti].id);
                 intents.action(ModelAction::Select(selection.clone()));
             }
             let target = Target {
                 clip: *clip,
+                take: *take,
                 selection,
             };
             ctx.data_mut(|d| d.insert_temp(id, target.clone()));
@@ -78,20 +89,37 @@ impl ArrangeView {
             let c = &doc.tracks[ti].clips[ci];
             split |= c.start < playhead && playhead < c.end();
         }
-        let Some((ti, ci)) = doc.find_clip(target.clip) else {
+        // Resolve the original stable ID, never the row now under the menu.
+        let lane = target.take.track.and_then(|id| doc.track_index(id));
+        let clip = target
+            .clip
+            .and_then(|id| doc.find_clip(id))
+            .filter(|(ti, _)| Some(*ti) == lane);
+        if (target.take.track.is_some() && lane.is_none())
+            || (target.clip.is_some() && clip.is_none())
+        {
+            Popup::close_id(ctx, id);
             return;
-        };
-        let track = &doc.tracks[ti];
-        let clip = &track.clips[ci];
-        let available = clip.media.is_some_and(|m| m < model.peaks().media.len());
-        let (open, icon) = match self.previews.get(&clip.id).map(|p| p.music.as_ref()) {
-            Some(Music::Roll { .. }) => ("Open in Piano Roll", Icon::Music),
-            Some(Music::Beat { .. }) => ("Open in Drums", Icon::Activity),
-            None => ("Open in Sampler", Icon::AudioWaveform),
-        };
+        }
         popup.id(id).show(|ui| {
             ui.set_width(238.);
             ui.spacing_mut().interact_size.y = 26.;
+            let Some((ti, ci)) = clip else {
+                self.record_items(
+                    ui,
+                    target.take,
+                    lane.map(|i| (i, doc.tracks[i].name.as_str())),
+                );
+                return;
+            };
+            let track = &doc.tracks[ti];
+            let clip = &track.clips[ci];
+            let available = clip.media.is_some_and(|m| m < model.peaks().media.len());
+            let (open, icon) = match self.previews.get(&clip.id).map(|p| p.music.as_ref()) {
+                Some(Music::Roll { .. }) => ("Open in Piano Roll", Icon::Music),
+                Some(Music::Beat { .. }) => ("Open in Drums", Icon::Activity),
+                None => ("Open in Sampler", Icon::AudioWaveform),
+            };
             let name = if clip.name.is_empty() {
                 &track.name
             } else {
@@ -116,6 +144,8 @@ impl ArrangeView {
                 self.clicked_clip = Some(clip.id);
                 ui.close();
             }
+            ui.separator();
+            self.record_items(ui, target.take, Some((ti, &track.name)));
             ui.separator();
             if count > 1 {
                 ui.label(RichText::new(format!("{count} clips selected")).color(TEXT_DIM));
@@ -150,6 +180,39 @@ impl ArrangeView {
                 }
             }
         });
+    }
+
+    fn record_items(&mut self, ui: &mut Ui, take: TakeTarget, lane: Option<(usize, &str)>) {
+        let at = take.at;
+        let position = format!("Bar {} · Beat {}", at / 3840 + 1, at / 960 % 4 + 1);
+        let offset = if at % 960 == 0 {
+            String::new()
+        } else {
+            format!(" + {} ticks", at % 960)
+        };
+        ui.label(
+            RichText::new(format!("{position}{offset}"))
+                .strong()
+                .color(ACCENT_A),
+        );
+        if let Some((i, name)) = lane {
+            let track = format!("Track {} · {name}", i + 1);
+            ui.add(egui::Label::new(RichText::new(track).color(TEXT_DIM)).truncate());
+        }
+        let mut arm = |label: &str, track| {
+            let button = egui::Button::image_and_text(Icon::Mic.image(15., theme::DANGER), label);
+            if item(ui, button, label, true, None)
+                .on_hover_text("Arm this position, then press Record to start")
+                .clicked()
+            {
+                self.record_here = Some(TakeTarget { track, at });
+                ui.close();
+            }
+        };
+        if take.track.is_some() {
+            arm("Overdub here", take.track);
+        }
+        arm("Record here on new track", None);
     }
 }
 

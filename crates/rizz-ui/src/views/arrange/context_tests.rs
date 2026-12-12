@@ -3,6 +3,7 @@ use crate::RizzUi;
 use crate::app_shell::{Workspace, transport::AppMenu};
 use crate::model::{
     DocumentController,
+    take::TakeTarget,
     visual::{ClipPreview, Music},
 };
 use egui_kittest::{
@@ -16,6 +17,7 @@ struct Host {
     shell: Option<RizzUi>,
     model: DocumentController,
     requests: Vec<AppMenu>,
+    arms: Vec<TakeTarget>,
     locked: bool,
 }
 
@@ -83,16 +85,148 @@ fn setup() -> (Harness<'static, Host>, [ClipId; 2]) {
                 if let Some(request) = shell.take_app_menu() {
                     host.requests.push(request);
                 }
+                host.arms.extend(shell.arrange.record_here);
             },
             Host {
                 shell: None,
                 model,
                 requests: vec![],
+                arms: vec![],
                 locked: false,
             },
         );
     h.run_steps(3);
     (h, ids)
+}
+
+fn right_click(h: &mut Harness<'_, Host>, pos: Pos2, modifiers: egui::Modifiers) {
+    h.event(egui::Event::ModifiersChanged(modifiers));
+    h.event(egui::Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers,
+        });
+        h.run_steps(1);
+    }
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    h.run_steps(6);
+}
+
+#[test]
+fn clip_overdub_anchors_at_right_click_even_if_view_changes() {
+    let (mut h, _) = setup();
+    let track = h.state().model.doc().tracks[0].id;
+    let pos = h.get_by_label("clip Keys").rect().left_center() + Vec2::new(66., 0.);
+    right_click(&mut h, pos, egui::Modifiers::NONE);
+    h.get_by_label("Bar 1 · Beat 2");
+    h.get_by_label("Track 1 · Parts");
+    h.get_by_label("Record here on new track");
+    assert!(h.state().arms.is_empty());
+    h.state_mut()
+        .shell
+        .as_mut()
+        .unwrap()
+        .arrange
+        .set_view(0.1, 1400.);
+    h.run_steps(3);
+    h.get_by_label("Overdub here").click();
+    h.run_steps(4);
+    assert_eq!(
+        h.state().arms,
+        [TakeTarget {
+            track: Some(track),
+            at: 960
+        }]
+    );
+    assert!(h.state().requests.is_empty());
+    assert_eq!(h.state().model.undo_len(), 0);
+}
+
+#[test]
+fn new_track_from_clip_keeps_sixteenth_position_only() {
+    let (mut h, _) = setup();
+    h.state_mut().shell.as_mut().unwrap().arrange.grid = GridStep::Sixteenth;
+    let pos = h.get_by_label("clip Keys").rect().left_center() + Vec2::new(62., 0.);
+    right_click(&mut h, pos, egui::Modifiers::NONE);
+    h.get_by_label("Bar 1 · Beat 2 + 240 ticks");
+    h.get_by_label("Record here on new track").click();
+    h.run_steps(4);
+    assert_eq!(
+        h.state().arms,
+        [TakeTarget {
+            track: None,
+            at: 1200
+        }]
+    );
+    assert_eq!(h.state().model.undo_len(), 0);
+    assert!(h.state().requests.is_empty());
+}
+
+#[test]
+fn blank_lane_alt_bypasses_grid_without_touching_selection() {
+    let (mut h, ids) = setup();
+    let track = h.state().model.doc().tracks[0].id;
+    let selection = Selection::single(ids[0], track);
+    h.state_mut()
+        .model
+        .apply(ModelAction::Select(selection.clone()))
+        .unwrap();
+    let pos = h.get_by_label("clip Keys").rect().left_center() + Vec2::new(251., 0.);
+    right_click(&mut h, pos, egui::Modifiers::ALT);
+    h.get_by_label("Bar 2 · Beat 2 + 220 ticks");
+    h.get_by_label("Record here on new track");
+    assert!(h.query_by_label("Delete").is_none());
+    h.get_by_label("Overdub here").click();
+    h.run_steps(4);
+    assert_eq!(
+        h.state().arms,
+        [TakeTarget {
+            track: Some(track),
+            at: 5020
+        }]
+    );
+    assert_eq!(h.state().model.selection(), selection);
+    assert_eq!(h.state().model.undo_len(), 0);
+}
+
+#[test]
+fn empty_space_only_arms_new_track_and_clamps_before_zero() {
+    let (mut h, _) = setup();
+    let pos = h.get_by_label("clip Keys").rect().left_center() + Vec2::new(12., 70.);
+    h.state_mut()
+        .shell
+        .as_mut()
+        .unwrap()
+        .arrange
+        .set_view(0.05, -960.);
+    h.run_steps(3);
+    right_click(&mut h, pos, egui::Modifiers::ALT);
+    h.get_by_label("Bar 1 · Beat 1");
+    assert!(h.query_by_label("Overdub here").is_none());
+    h.get_by_label("Record here on new track").click();
+    h.run_steps(4);
+    assert_eq!(h.state().arms, [TakeTarget { track: None, at: 0 }]);
+    assert_eq!(h.state().model.undo_len(), 0);
+}
+
+#[test]
+fn disappearing_lane_cancels_menu() {
+    let (mut h, _) = setup();
+    let track = h.state().model.doc().tracks[0].id;
+    let pos = h.get_by_label("clip Keys").rect().right_center() + Vec2::new(30., 0.);
+    right_click(&mut h, pos, egui::Modifiers::NONE);
+    h.get_by_label("Overdub here");
+    h.state_mut()
+        .model
+        .edit(EditCommand::RemoveTrack { track })
+        .unwrap();
+    h.run_steps(3);
+    assert!(h.query_by_label("Overdub here").is_none());
+    assert!(h.query_by_label("Record here on new track").is_none());
+    assert!(h.state().arms.is_empty());
 }
 
 #[test]
