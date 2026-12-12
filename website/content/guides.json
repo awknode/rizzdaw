@@ -157,7 +157,7 @@
       },
       {
         "title": "Draw a rising phrase",
-        "text": "Scroll over the roll until you see C4 through A4. Click C4 at 1.1 (bar 1, beat 1), E4 at 1.2 and G4 at 1.3. Leave beat 1.4 empty. Right-click a wrong note to erase it.",
+        "text": "Scroll over the roll until you see C4 through A4. Click C4 at 1.1 (bar 1, beat 1), E4 at 1.2 and G4 at 1.3. Leave beat 1.4 empty. To remove a wrong note, right-click it and choose the delete action.",
         "image": "learn-phrase-rise.png",
         "alt": "The first three notes form a staircase up from C4 through E4 to G4. Beat four is empty.",
         "caption": "Each rectangle fills one beat. The empty space gives the melody a breath."

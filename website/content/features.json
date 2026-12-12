@@ -20,11 +20,11 @@
       },
       {
         "title": "Search your samples",
-        "text": "Search a folder and its subfolders in Files. Click a name to hear up to six seconds, then drag the file onto the timeline."
+        "text": "Click a name in Files to hear up to six seconds. Drop a WAV on Sampler to edit it, drag it to a track to place it in the song, or right-click for both options."
       },
       {
         "title": "Line up clips",
-        "text": "Drag a clip to move it without switching editors. Use the left and right arrows to nudge it along the grid or Ctrl+D to duplicate it."
+        "text": "Right-click a clip for editing options. Drag to move it, use the arrow keys to nudge it along the grid or press Ctrl+D to duplicate it."
       },
       {
         "title": "Set a loop",
