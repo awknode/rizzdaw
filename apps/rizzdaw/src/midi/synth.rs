@@ -49,7 +49,10 @@ impl MidiStudio {
         }
         let gate = rate as usize / 5;
         let mut audio = vec![[0.; 2]; gate + rate as usize / 10];
-        self.pattern.tone.mix(&mut audio, gate, key, velocity, rate);
+        self.generator
+            .as_ref()
+            .map_or(self.pattern.tone, |g| g.tone)
+            .mix(&mut audio, gate, key, velocity, rate);
         audio
     }
 }

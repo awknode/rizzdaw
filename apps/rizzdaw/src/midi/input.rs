@@ -453,7 +453,9 @@ impl MidiStudio {
                             selected = Some((id.clone(), label.clone()));
                         }
                     }
-                });
+                })
+                .response
+                .on_hover_text("MIDI input device");
             if let Some((id, label)) = selected
                 && let Err(e) = self.connect(&id, label)
             {
