@@ -392,7 +392,12 @@ fn mixer_panel(ui: &mut Ui, state: &mut DockState, model: &dyn UiModel, intents:
         },
     };
 
-    for action in state.mixer_view.show(ui, &data) {
+    let actions = if state.live.is_some() {
+        state.mixer_view.show_fitted(ui, &data)
+    } else {
+        state.mixer_view.show(ui, &data)
+    };
+    for action in actions {
         match action {
             MixerAction::SelectTrack(track) => {
                 intents.action(ModelAction::Select(crate::model::Selection {

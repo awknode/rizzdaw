@@ -103,6 +103,15 @@ impl MixerView {
     /// gesture edges to the undo stack and apply every [`EditCommand`] both to
     /// the document and (for fast parameter/mix paths) to the engine adapter.
     pub fn show(&mut self, ui: &mut Ui, data: &MixerData) -> Vec<MixerAction> {
+        self.show_inner(ui, data, false)
+    }
+
+    /// Match the persisted dock height, including the 220 pt compact layout.
+    pub(crate) fn show_fitted(&mut self, ui: &mut Ui, data: &MixerData) -> Vec<MixerAction> {
+        self.show_inner(ui, data, true)
+    }
+
+    fn show_inner(&mut self, ui: &mut Ui, data: &MixerData, fit: bool) -> Vec<MixerAction> {
         let mut out = Vec::new();
         if data.tracks.is_empty() {
             crate::toasts::empty_state(
@@ -114,7 +123,16 @@ impl MixerView {
             );
             return out;
         }
-        let avail_h = (ui.available_height() - 8.0).max(180.0);
+        // 220 pt dock - 52 pt tab row - 8 pt bottom inset = 160 pt strip.
+        let avail_h = (ui.available_height() - 8.0).max(if fit { 160.0 } else { 180.0 });
+        // Full pan ends at y=98. Allow 64 pt for the fader, 22 for
+        // its value, and 34 for M/S before using the normal layout.
+        let compact = fit && avail_h < 98.0 + 64.0 + 22.0 + 34.0;
+        let strip_h = if compact {
+            avail_h
+        } else {
+            avail_h.clamp(190.0, 460.0)
+        };
         // Keep the master strip pinned at the right edge. Track strips scroll
         // horizontally; the master bus is a persistent mix control rather than
         // just another track at the end of a potentially long scrollable list.
@@ -129,14 +147,14 @@ impl MixerView {
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             for strip in &data.tracks {
-                                self.strip(ui, strip, avail_h, &mut out);
+                                self.strip(ui, strip, strip_h, compact, &mut out);
                             }
                             ui.add_space(6.0);
                         });
                     });
             });
             ui.add_space(10.0);
-            self.master_strip(ui, &data.master, avail_h, &mut out);
+            self.master_strip(ui, &data.master, strip_h, &mut out);
             ui.add_space(12.0);
         });
         out
@@ -147,11 +165,11 @@ impl MixerView {
         ui: &mut Ui,
         data: &MixerStripData,
         height: f32,
+        compact: bool,
         out: &mut Vec<MixerAction>,
     ) {
         let w = 86.0;
-        let h = height.clamp(190.0, 460.0);
-        let (rect, frame_response) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+        let (rect, frame_response) = ui.allocate_exact_size(Vec2::new(w, height), Sense::click());
         frame_response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::ListItem, true, format!("Channel {}", data.name))
         });
@@ -171,17 +189,23 @@ impl MixerView {
         if frame_response.has_focus() {
             theme::paint_focus_ring(ui.painter(), rect, RADIUS_PANEL);
         }
-        let mut y = rect.top() + 28.0;
+        let mut y = rect.top() + if compact { 24.0 } else { 28.0 };
 
         // Pan knob: double-click resets it through the shared Knob widget.
         let mut pan = data.pan;
-        let kr = Rect::from_min_size(Pos2::new(rect.center().x - 28.0, y), Vec2::new(56.0, 66.0));
+        let size = if compact {
+            Vec2::new(64.0, 28.0)
+        } else {
+            Vec2::new(56.0, 66.0)
+        };
+        let kr = Rect::from_min_size(Pos2::new(rect.center().x - size.x * 0.5, y), size);
         let pan_response = ui.put(
             kr,
             Knob::new(&mut pan, -1.0..=1.0, format!("{} pan", data.name))
                 .default_value(0.0)
                 .bipolar(true)
-                .diameter(32.0)
+                .diameter(if compact { 28.0 } else { 32.0 })
+                .inline(compact)
                 .double_click(DoubleClick::Reset)
                 .format(format_pan),
         );
@@ -193,11 +217,12 @@ impl MixerView {
         self.gestures
             .command(&mut edits, &pan_response, "Track Pan", pan_cmd);
         out.extend(edits.into_iter().map(MixerAction::from));
-        y += 70.0;
+        y = kr.bottom() + 4.0;
 
         // Fader + meter.
         let bottom_reserved = 34.0;
-        let fader_h = (rect.bottom() - bottom_reserved - y - 22.0).max(64.0);
+        let fader_h =
+            (rect.bottom() - bottom_reserved - y - 22.0).max(if compact { 48.0 } else { 64.0 });
         let mut volume = data.volume_db;
         let fr = Rect::from_min_size(
             Pos2::new(rect.left() + 2.0, y),
@@ -278,8 +303,7 @@ impl MixerView {
         out: &mut Vec<MixerAction>,
     ) {
         let w = 100.0;
-        let h = height.clamp(190.0, 460.0);
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, height), Sense::hover());
         paint_strip_frame(ui, rect, "Master", ACCENT_A, true, false);
         let mut y = rect.top() + 32.0;
         // A small caption makes the master strip visually distinct even at a glance.
@@ -293,7 +317,7 @@ impl MixerView {
         y += 22.0;
 
         let bottom_reserved = 10.0;
-        let fader_h = (rect.bottom() - bottom_reserved - y - 22.0).max(84.0);
+        let fader_h = rect.bottom() - bottom_reserved - y - 22.0;
         let mut volume = data.volume_db;
         let fr = Rect::from_min_size(
             Pos2::new(rect.left() + 8.0, y),

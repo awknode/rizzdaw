@@ -35,6 +35,7 @@ pub struct Knob<'a> {
     label: String,
     format: Box<dyn Fn(f32) -> String + 'a>,
     diameter: f32,
+    inline: bool,
     bipolar: bool,
     double_click: DoubleClick,
     enabled: bool,
@@ -51,6 +52,7 @@ impl<'a> Knob<'a> {
             label: label.into(),
             format: Box::new(|v| format!("{v:.2}")),
             diameter: 40.0,
+            inline: false,
             bipolar: false,
             double_click: DoubleClick::ExactEntry,
             enabled: true,
@@ -69,6 +71,12 @@ impl<'a> Knob<'a> {
     /// Knob diameter in points.
     pub fn diameter(mut self, d: f32) -> Self {
         self.diameter = d;
+        self
+    }
+    /// Put the value beside the knob instead of repeating the channel name.
+    /// The full label remains available on hover and to assistive technology.
+    pub(crate) fn inline(mut self, inline: bool) -> Self {
+        self.inline = inline;
         self
     }
     /// Draw the arc from the centre (pan).
@@ -94,7 +102,11 @@ const SWEEP: f32 = std::f32::consts::PI * 1.5;
 impl Widget for Knob<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let d = self.diameter;
-        let size = Vec2::new(d.max(56.0), d + 34.0);
+        let size = if self.inline {
+            Vec2::new(d + 36.0, d)
+        } else {
+            Vec2::new(d.max(56.0), d + 34.0)
+        };
         let sense = if self.enabled {
             Sense::click_and_drag()
         } else {
@@ -105,14 +117,26 @@ impl Widget for Knob<'_> {
         let (lo, hi) = (*self.range.start(), *self.range.end());
         let old = *self.value;
         let span = (hi - lo).max(f32::EPSILON);
-        let readout_rect = Rect::from_min_size(
-            Pos2::new(rect.left(), rect.bottom() - 16.0),
-            Vec2::new(rect.width(), 16.0),
-        );
+        let readout_rect = if self.inline {
+            Rect::from_center_size(
+                rect.right_center() - Vec2::new(16.0, 0.0),
+                Vec2::new(32.0, 16.0),
+            )
+        } else {
+            Rect::from_min_size(
+                Pos2::new(rect.left(), rect.bottom() - 16.0),
+                Vec2::new(rect.width(), 16.0),
+            )
+        };
 
         if exact_entry_active(ui, id) {
             let r = f64::from(lo)..=f64::from(hi);
-            if let Some(v) = exact_entry(ui, id, readout_rect.expand2(Vec2::new(0.0, 2.0)), &r) {
+            let entry = if self.inline {
+                rect
+            } else {
+                readout_rect.expand2(Vec2::new(0.0, 2.0))
+            };
+            if let Some(v) = exact_entry(ui, id, entry, &r) {
                 *self.value = v as f32;
             }
         } else if self.enabled {
@@ -169,24 +193,33 @@ impl Widget for Knob<'_> {
             i
         });
 
-        if ui.is_rect_visible(rect) {
+        if self.inline {
+            response = response.on_hover_text(&self.label);
+        }
+        if ui.is_rect_visible(rect) && !(self.inline && exact_entry_active(ui, id)) {
             let st = InteractState::new(ui, &response, self.enabled);
             let t = (value - lo) / span;
             let anim_t = theme::animate(ui.ctx(), id.with("t"), t, 0.06);
-            let center = Pos2::new(rect.center().x, rect.top() + 14.0 + d * 0.5);
+            let center = if self.inline {
+                rect.left_center() + Vec2::new(d * 0.5, 0.0)
+            } else {
+                Pos2::new(rect.center().x, rect.top() + 14.0 + d * 0.5)
+            };
             paint_knob(ui, center, d, anim_t, self.bipolar, &st);
             let p = ui.painter();
-            p.text(
-                Pos2::new(rect.center().x, rect.top()),
-                Align2::CENTER_TOP,
-                &self.label,
-                theme::medium(theme::FONT_SMALL),
-                if st.enabled {
-                    TEXT_DIM
-                } else {
-                    TEXT_DIM.gamma_multiply(0.5)
-                },
-            );
+            if !self.inline {
+                p.text(
+                    Pos2::new(rect.center().x, rect.top()),
+                    Align2::CENTER_TOP,
+                    &self.label,
+                    theme::medium(theme::FONT_SMALL),
+                    if st.enabled {
+                        TEXT_DIM
+                    } else {
+                        TEXT_DIM.gamma_multiply(0.5)
+                    },
+                );
+            }
             if !exact_entry_active(ui, id) {
                 p.text(
                     readout_rect.center(),
