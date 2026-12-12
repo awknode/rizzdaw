@@ -78,6 +78,21 @@ The instrument needs a native CLAP note input, no audio inputs and one
 mono or stereo output. Rescan after updating a plugin. The worker is a
 separate process for crash containment; use only plugins you trust.
 
+### Change an instrument control during a print
+
+![Test instrument level rising once per bar](screenshots/link-print.png)
+
+Choose **Print CLAP… → Discover parameters** for a trusted instrument, or
+**Discover saved patch parameters** for a matching trusted project patch.
+Choose a named control and 1, 2, 4, 8 or 16 equal steps. For a four-bar
+pattern choose four steps to set one value per bar. Each percentage holds
+until the next step; selecting a different control resets the values.
+
+**Print with automation** creates a new stereo track at the cursor. The
+steps apply to this print only. Your patch stays intact. Only continuous
+controls advertised as automatable are available. If none appear, use the
+ordinary print button.
+
 ![The four-bar test instrument print appears below the editable lead](screenshots/live-instrument.png)
 
 ## Three things you can loop
@@ -222,6 +237,8 @@ before overdubbing and check the first transient against the grid.
 ![Afterglow with a recorded take and a one-bar sampler print below the original tracks](screenshots/studio-prints.png)
 
 ### Check the timing of a recording
+
+![Timing check showing a recorded return 600 frames late](screenshots/link-timing.png)
 
 Use two WAVs at the same sample rate. Choose a reference with one distinct
 sound in the first two seconds, then record the same cue at **Offset 0 ms**.

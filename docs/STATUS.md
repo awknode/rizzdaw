@@ -1,5 +1,24 @@
 # RizzDAW — implementation status
 
+## Link preview · 2026-12-12
+
+`preview/link` builds on Pulse `7bb6f7e`. Follow [Radio Walk](link.md),
+read the [design references](link-design.md) or see [Linux evidence](evidence/link-linux.md).
+
+| Area | Evidence |
+|---|---|
+| Desktop pairing, MCP live status and optional transport | [T-96](evidence/T-96.md), [T-97](evidence/T-97.md), [pause fix T-105](evidence/T-105.md) |
+| Fixed recording delay comparison | [T-98](evidence/T-98.md) |
+| Trusted CLAP print parameter steps | [T-99](evidence/T-99.md), [Studio T-104](evidence/T-104.md) |
+| Three variations for each of eight Ideas | [T-100](evidence/T-100.md) |
+| Editable rack recipe and repeated beat timing | [T-101](evidence/T-101.md), [T-103](evidence/T-103.md) |
+| Windows recording and backend review | [T-102](evidence/T-102.md) |
+
+Windows release blocked pending the native gate and resolution of WASAPI
+service thread ownership in the pinned backend. Also open: real device
+clock drift, backing synchronization, live instrument tracks and persistent
+plugin parameter lanes. The following entries describe earlier candidates.
+
 ## Pulse preview · 2026-12-12
 
 `preview/pulse` builds on Create `1b81eae`. See [the walkthrough](pulse.md),

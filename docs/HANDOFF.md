@@ -3,9 +3,33 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
+## Link preview · 2026-12-12
+
+Use **`preview/link`** for the complete candidate. It includes Pulse `7bb6f7e`
+and its predecessors. Do not merge individual tasks into this branch.
+See [Linux results](evidence/link-linux.md) for tested workflows and limits.
+
+1. On native Windows 10/11 x64 MSVC, build `cargo build --locked -p rizzdaw
+   -p rizzdaw-cli -p rizz-test-plugin`. Run
+   `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1`
+   successfully **before any merge**, and again afterward. Review GPU diffs
+   on the reference machine. Run the separate persistence fault suite and
+   [16 journeys](../tests/journeys/README.md).
+2. Run `py -3 scripts/check-link.py` plus `check-mcp.py`, `check-create.py`,
+   `check-pulse.py`, `check-mix-map.py`, `check-live-midi.py` and
+   `check-afterglow.py`. Check [Radio Walk](link.md) in the release folder.
+3. Verify the native pairing picker, revocation, playback, pause and stop
+   with [an installed MCP client](mcp.md). Follow the [acceptance session](studio-acceptance.md).
+   Verify offset sign using a wired loopback at two buffer sizes. Listen to
+   a trusted instrument print using four different levels over four bars.
+4. **Hold WASAPI sign-off.** [T-102](evidence/T-102.md) documents a service
+   ownership conflict in CPAL 0.18.2. Follow the owner-thread trace and fault
+   plan there before accepting a backend change. Include performance, device
+   disconnect and physical MIDI checks. Earlier preview notes follow.
+
 ## Pulse preview · 2026-12-12
 
-Use **`preview/pulse`** as the complete candidate. It includes Create
+The prior candidate **`preview/pulse`** includes Create
 `1b81eae` and the subsequent integrated tasks. Do not layer individual
 task branches onto it. See [Pulse evidence](evidence/pulse-linux.md).
 

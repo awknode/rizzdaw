@@ -27,3 +27,40 @@ a stand-in for the Zenity picker to supply a temporary path. The saved JSON
 targeted Lead by UUID with 300 Hz at tick 0 and 16,000 Hz at tick 7,680.
 `rizzdaw-cli plan examples/afterglow/Afterglow-Mix.rizz.json "Lead idea.json"`
 accepted that file. The OS picker itself remains unverified.
+
+## Running desktop to MCP
+
+Opened Afterglow Mix with the null driver. Used Ctrl+K to start Agent Link
+and a test stand-in for the picker to select a new private JSON in the
+app's proposed directory. Sent real MCP `initialize`, `tools/call` and
+`notifications/initialized` messages over stdio with the Python bridge
+configured for the pairing. The live connection used the actual loopback
+desktop listener. This did not test installation in a third-party client.
+
+- With desktop transport disabled, the client read seven tracks, 120 BPM
+  and 48 kHz. Even with `--allow-transport`, Play returned `transport_denied`.
+  After Ctrl+Alt+D the old connection returned `link_unavailable`.
+- The first transport-enabled run caught Pause returning to the earlier seek
+  position. After [T-105](T-105.md), seek to 3,840 was observed at frame
+  96,000. Play advanced to tick 5,233. Pause observed 6,461 and the next
+  status held 6,461. Play resumed and advanced to 7,649. Stop returned to
+  6,461. Revoking the session again made subsequent status calls fail.
+
+## Recording timing and instrument automation
+
+With a virtual PulseAudio input and picker stand-ins, chose generated
+48 kHz WAVs in Record → Check timing. A delayed copy of the reference
+measured 600 frames late, or 12.50 ms, and proposed −13 ms for future
+takes. The [timing screenshot](../screenshots/link-timing.png) records the
+preview before applying it. This is a file offset check, not hardware latency.
+
+Built the gated instrument with `cargo build --locked -p rizzdaw -p
+rizz-test-plugin --features rizz-test-plugin/instrument`. Copied the test
+library as a CLAP in a temporary profile, scanned, then restored the ordinary
+fixture build. `cargo test --locked -p rizzdaw -p rizz-test-plugin --features
+rizz-test-plugin/instrument --test instrument_print` passed the isolated
+child test. Loaded the 19-note Afterglow Mix lead, chose **Discover
+parameters** and set Level to 22%, 48.5%, 74% and 100%. **Print with
+automation** produced 384,000 float stereo frames. Absolute left sample
+peaks per bar were 0.1802, 0.3933, 0.6118 and 0.8189. See the
+[step editor](../screenshots/link-print.png).

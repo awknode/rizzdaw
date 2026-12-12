@@ -44,6 +44,19 @@ repeat a beat beneath a melody, and check a finished WAV for clipping.
 In an agent recipe, `rack` sets the editable pattern; `audio` adds the
 printed WAV to the arrangement. Changing the draft leaves the mix intact.
 
+## Follow playback with an agent
+
+![Afterglow playing with the Agent Link indicator and Disconnect button](docs/screenshots/link-active.png)
+
+Open **File → Agent Link…** or find it with **Ctrl+K**. The default shares
+playback status with a paired local tool. To let an agent play, pause,
+stop or seek, enable **Allow transport** and configure the [MCP bridge](docs/mcp.md)
+with `--allow-transport`. Use **Disconnect** or **Ctrl+Alt+D** to end the
+session. A link expires after 30 minutes. Keep the pairing file private.
+
+Project edits still use a saved copy. The [agent guide](docs/agent-guide.md)
+shows how to review a proposal and open the result.
+
 ## Create a phrase
 
 ![Arpeggio preview with the third bar selected](docs/screenshots/create-generator.png)
@@ -117,7 +130,7 @@ use **Ctrl+Shift+S** and choose a new `.rizz` filename.
 | [Fit a loop](docs/studio.md#fit-a-loop-to-your-tempo) | Check the detected BPM and fit a sample to a musical duration with independent pitch control. |
 | [Chop a break](docs/studio.md#chop-the-drums) | Detect transients or set your own cuts, play 16 pads, then rearrange the hits on a one-bar sequencer. |
 | [Write a melody](docs/studio.md#make-a-melody) | Draw notes in the piano roll, overdub from MIDI or the computer keyboard, and play the synth or your own sampled sound. |
-| [Print a CLAP instrument](docs/studio.md#print-a-clap-instrument) | Print a trusted instrument and remember a patch to recall on a later print. |
+| [Print a CLAP instrument](docs/studio.md#print-a-clap-instrument) | Recall a saved patch or change one named parameter in up to 16 musical steps during a print. |
 | [Loop the song](docs/studio.md#three-things-you-can-loop) | Select clips or pick a 1/2/4/8-bar range from the Studio strip. |
 
 **Edit a timeline melody:** select the **MIDI · Glass keys** clip, open

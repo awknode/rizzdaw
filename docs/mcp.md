@@ -42,7 +42,9 @@ disconnecting. A new session always needs a new file.
    `--allow-write`, which only enables workshop writes. Use `{"action":"play"}`,
    `{"action":"pause"}`, `{"action":"stop"}` or `{"action":"seek","ticks":3840}`.
    Only seek takes `ticks`: absolute integer 0–1,000,000,000 at 960 ticks per
-   quarter note. Pause and stop retain the position; seek to zero to rewind.
+   quarter note. Pause holds the observed musical tick. Stop returns to
+   the playback start, including the latest seek or resumed position.
+   Seek to zero to rewind.
    There are no live recording or project edit commands.
 
 For transport, `accepted:true` means the desktop accepted the request. The
