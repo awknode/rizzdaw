@@ -5,7 +5,7 @@ use cpal::traits::{DeviceTrait, HostTrait};
 use egui::{Button, DragValue, Label, RichText, Ui, vec2};
 use rizz_ui::theme::tokens as color;
 
-use super::{Recorder, device};
+use super::{MAX_BARS, MAX_PASSES, Recorder, device};
 
 impl Recorder {
     fn refresh(&mut self) {
@@ -70,14 +70,28 @@ impl Recorder {
         });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label("Punch length");
+            ui.label("Punch");
             ui.add(
                 DragValue::new(&mut self.prefs.bars)
-                    .range(0..=128)
+                    .range(0..=MAX_BARS)
                     .suffix(" bars"),
             );
-            ui.weak("0 = manual stop");
+            ui.weak("0 = manual");
+            let max = MAX_BARS
+                .checked_div(self.prefs.bars)
+                .unwrap_or(1)
+                .min(MAX_PASSES);
+            let mut passes = (self.prefs.extra_passes + 1).min(max);
+            ui.label("Passes").on_hover_text(
+                "Choose 1–64 bars for multiple passes · up to 8 passes and 128 bars total",
+            );
+            ui.add_enabled(max > 1, DragValue::new(&mut passes).range(1..=max))
+                .on_disabled_hover_text("Set a punch length of 1–64 bars first");
+            self.prefs.extra_passes = passes - 1;
         });
+        if self.prefs.extra_passes > 0 {
+            ui.small(format!("{} consecutive bars · one WAV per pass. Backing does not restart or sync. Last full pass auto-imports.", (1+self.prefs.extra_passes) * self.prefs.bars));
+        }
         ui.horizontal(|ui| {
             ui.label("Offset");
             ui.add(
@@ -272,6 +286,9 @@ impl Recorder {
                         ui.small(format!("{rate} Hz  /  float WAV"));
                     } else {
                         ui.small(format!("Start at tick {at_ticks}  /  {bpm:.2} BPM"));
+                        if self.finished.is_none() && !self.active() {
+                            self.finished = self.review.ui(ui, &mut self.notice);
+                        }
                     }
                 });
         });

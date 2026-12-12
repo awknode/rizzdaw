@@ -154,12 +154,14 @@ fn stalled_error_consumer_bounds_memory_and_forces_shutdown() {
 fn monitoring_is_never_rearmed_by_preferences() {
     let prefs = Preferences {
         monitor: true,
+        extra_passes: 4,
         offset_ms: -9,
         ..Default::default()
     };
     let restored: Preferences =
         serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
     assert!(!restored.monitor);
+    assert_eq!(restored.extra_passes, 0);
     assert_eq!(restored.offset_ms, -9);
 }
 
