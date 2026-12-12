@@ -3,16 +3,26 @@ use rizz_ui::theme::{self, BG, PANEL, RAISED, STROKE, SUCCESS, TEXT, TEXT_DIM, W
 
 use super::{PADS, STEPS, Sampler, render::STEP};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Tools {
+    Cuts,
+    Sound,
+    Timing,
+    Grid,
+}
+
 impl Sampler {
     /// `playhead` is relative to preview start (960 PPQ).
     pub fn ui(&mut self, ui: &mut Ui, bpm: f64, playhead: Option<u32>) {
         self.poll();
         let before = self.patch.clone();
-        ui.scope(|ui| {
+        let compact = ui.available_height() < 390. || ui.available_width() < 890.;
+        // Don't carry focus or an active drag to a different control on resize.
+        ui.push_id(compact, |ui| {
             let spacing = ui.spacing_mut();
-            spacing.button_padding = vec2(8., 3.);
-            spacing.interact_size.y = 25.;
-            spacing.item_spacing = vec2(6., 6.);
+            spacing.button_padding = if compact { vec2(6., 2.) } else { vec2(8., 3.) };
+            spacing.interact_size.y = if compact { 24. } else { 25. };
+            spacing.item_spacing = vec2(6., if compact { 4. } else { 6. });
             self.header(ui);
             if self.audio.is_none() {
                 ui.colored_label(
@@ -20,7 +30,8 @@ impl Sampler {
                     "Sampler offline · Source required before playback or commit",
                 );
                 if let Some(path) = self.source_path() {
-                    ui.label(path.display().to_string());
+                    ui.add(egui::Label::new(path.display().to_string()).truncate())
+                        .on_hover_text(path.display().to_string());
                 }
                 if self.worker.is_none()
                     && ui.button("Retry saved source").clicked()
@@ -30,12 +41,36 @@ impl Sampler {
                 }
                 return;
             }
-            self.waveform(ui, bpm, playhead);
-            self.timing(ui, bpm);
-            self.markers(ui);
-            self.controls(ui);
-            self.pads(ui);
-            self.grid(ui, bpm, playhead);
+            let pad_height = if compact { 38. } else { 45. };
+            let step_height = if compact { 38. } else { 42. };
+            // Reserve a stable lane for the largest tool group. Switching tools
+            // mustn't move the tabs or the waveform under the pointer.
+            let gap = ui.spacing().item_spacing.y;
+            let row = ui.spacing().interact_size.y + gap;
+            let reserve = if compact {
+                pad_height + 3. * row + gap
+            } else {
+                pad_height + step_height + 6. * row + 2. * gap
+            };
+            let height = (ui.available_height() - reserve).clamp(44., 280.);
+            self.waveform(ui, bpm, playhead, height);
+            if compact {
+                self.pads(ui, pad_height);
+                self.output(ui, bpm, true);
+                ui.push_id(self.tools, |ui| match self.tools {
+                    Tools::Cuts => self.markers(ui),
+                    Tools::Sound => self.controls(ui),
+                    Tools::Timing => self.timing(ui, bpm),
+                    Tools::Grid => self.grid(ui, playhead, step_height),
+                });
+            } else {
+                self.timing(ui, bpm);
+                self.markers(ui);
+                self.controls(ui);
+                self.pads(ui, pad_height);
+                self.output(ui, bpm, false);
+                self.grid(ui, playhead, step_height);
+            }
         });
         if self.patch != before {
             self.revision = self.revision.wrapping_add(1);
@@ -98,7 +133,7 @@ impl Sampler {
     fn timing(&mut self, ui: &mut Ui, bpm: f64) {
         let pulse = self.audio.as_ref().and_then(|a| a.pulse);
         let p = &mut self.patch;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let label = ui.strong("Source BPM").id;
             if let Some(mut tempo) = p.source_bpm.or(pulse.map(|x| x.bpm)) {
                 if ui
@@ -166,51 +201,41 @@ impl Sampler {
                     })
                 };
             }
-            if !p.beat && let Some(steps) = &mut p.fit_steps {
-                if let Some(range) = range {
-                    let mut target = f64::from(*steps) / 4.;
-                    let bounds = f64::from(*range.start()) / 4.0..=f64::from(*range.end()) / 4.0;
-                    let label = ui.label("Beats").id;
-                    let drag = DragValue::new(&mut target)
-                        .speed(0.25)
-                        .range(bounds)
-                        .clamp_existing_to_range(false)
-                        .fixed_decimals(2);
-                    if ui.add(drag).labelled_by(label).changed() {
-                        *steps = (target * 4.).round() as u8;
-                    }
-                }
-                if let Some(audio) = &self.audio {
-                    match self.fit.prepare(audio, p, bpm) {
-                        Ok(false) => {
-                            ui.spinner();
-                            ui.label("Preparing…");
-                        }
-                        Ok(true) => {
-                            ui.colored_label(SUCCESS, format!("Ready · {bpm:.1} BPM"));
-                        }
-                        Err(reason) => {
-                            ui.colored_label(WARNING, reason);
-                        }
-                    }
+            if !p.beat
+                && let Some(steps) = &mut p.fit_steps
+                && let Some(range) = range
+            {
+                let mut target = f64::from(*steps) / 4.;
+                let bounds = f64::from(*range.start()) / 4.0..=f64::from(*range.end()) / 4.0;
+                let label = ui.label("Beats").id;
+                let drag = DragValue::new(&mut target)
+                    .speed(0.25)
+                    .range(bounds)
+                    .clamp_existing_to_range(false)
+                    .fixed_decimals(2);
+                if ui.add(drag).labelled_by(label).changed() {
+                    *steps = (target * 4.).round() as u8;
                 }
             }
         });
     }
 
-    fn waveform(&mut self, ui: &mut Ui, bpm: f64, playhead: Option<u32>) {
+    fn waveform(&mut self, ui: &mut Ui, bpm: f64, playhead: Option<u32>, height: f32) {
         let Some(audio) = &self.audio else {
             return;
         };
         let p = &mut self.patch;
         let (rect, r) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 112.), Sense::click_and_drag());
+            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         let inner = rect.shrink(5.);
         let n = p.source.frames() as f32;
         let x = |frame: usize| inner.left() + frame as f32 / n * inner.width();
-        if r.drag_started()
-            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+        let primary = egui::PointerButton::Primary;
+        if r.drag_started_by(primary)
+            && let Some(pos) = r.interact_pointer_pos()
+            && let Some(delta) = r.total_drag_delta()
         {
+            let origin = pos - delta;
             self.dragging = p
                 .edges
                 .iter()
@@ -222,7 +247,7 @@ impl Sampler {
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|a| a.0);
         }
-        if (r.clicked() || r.dragged() || r.drag_stopped())
+        if (r.clicked() || r.dragged_by(primary) || r.drag_stopped_by(primary))
             && let Some(pos) = r.interact_pointer_pos()
         {
             self.cursor =
@@ -239,7 +264,7 @@ impl Sampler {
                 p.selected = i;
             }
         }
-        if !r.dragged() {
+        if !r.dragged_by(primary) {
             self.dragging = None;
         }
         r.on_hover_cursor(egui::CursorIcon::Crosshair).on_hover_text("Click to select and position the cut cursor. Double-click to split. Drag a handle to trim.");
@@ -253,6 +278,7 @@ impl Sampler {
             theme::ACCENT_A.gamma_multiply(0.23),
         );
         let mid = inner.center().y;
+        let scale = inner.height() * 0.47;
         paint.hline(inner.x_range(), mid, (1., STROKE));
         let width = inner.width() / audio.peaks.len() as f32;
         for (i, &(lo, hi)) in audio.peaks.iter().enumerate() {
@@ -266,7 +292,7 @@ impl Sampler {
             };
             paint.vline(
                 px,
-                mid - 48. * hi.min(1.)..=mid - 48. * lo.max(-1.),
+                mid - scale * hi.min(1.)..=mid - scale * lo.max(-1.),
                 (width.max(1.), color),
             );
         }
@@ -316,7 +342,7 @@ impl Sampler {
 
     fn controls(&mut self, ui: &mut Ui) {
         let p = &mut self.patch;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut p.pitched, false, "Slices")
                 .on_hover_text("One key per slice, starting at root. Unmapped steps are removed.");
             ui.selectable_value(&mut p.pitched, true, "Pitch map")
@@ -343,7 +369,7 @@ impl Sampler {
             );
             ui.checkbox(&mut p.reverse, "Reverse");
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             field(
                 ui,
                 "Fade in",
@@ -374,12 +400,12 @@ impl Sampler {
         });
     }
 
-    fn pads(&mut self, ui: &mut Ui) {
+    fn pads(&mut self, ui: &mut Ui, height: f32) {
         let p = &mut self.patch;
         if !p.pitched {
             self.pad = p.selected as u8;
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let w = cell_width(ui);
             for i in 0..PADS {
                 let active = i < p.pad_count();
@@ -400,7 +426,7 @@ impl Sampler {
                             STROKE
                         },
                     ))
-                    .min_size(vec2(w, 45.));
+                    .min_size(vec2(w, height));
                 if ui
                     .add_enabled(active, button)
                     .on_hover_text(format!("Play pad {} · MIDI key {key}", i + 1))
@@ -418,9 +444,20 @@ impl Sampler {
         });
     }
 
-    fn grid(&mut self, ui: &mut Ui, bpm: f64, playhead: Option<u32>) {
+    fn output(&mut self, ui: &mut Ui, bpm: f64, compact: bool) {
         let p = &mut self.patch;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            if compact {
+                for (tools, label) in [
+                    (Tools::Cuts, "Cuts"),
+                    (Tools::Sound, "Sound"),
+                    (Tools::Timing, "Timing"),
+                    (Tools::Grid, "Grid"),
+                ] {
+                    ui.selectable_value(&mut self.tools, tools, label);
+                }
+                ui.separator();
+            }
             ui.strong("Output");
             ui.selectable_value(&mut p.beat, false, "Region")
                 .on_hover_text(
@@ -429,10 +466,30 @@ impl Sampler {
             ui.selectable_value(&mut p.beat, true, "Beat loop")
                 .on_hover_text("Render one 4/4 bar. Each hit cuts off the previous one.");
             ui.separator();
-            ui.label(format!(
-                "{bpm:.1} BPM   /   1⁄16   ·   Click a step to place pad {:02}",
-                self.pad + 1
-            ));
+            // Prepare fitted audio even when the Timing tools are hidden.
+            if !p.beat
+                && p.fit_steps.is_some()
+                && let Some(audio) = &self.audio
+            {
+                match self.fit.prepare(audio, p, bpm) {
+                    Ok(false) => {
+                        ui.spinner();
+                        ui.label("Preparing…");
+                    }
+                    Ok(true) => {
+                        ui.colored_label(SUCCESS, format!("Ready · {bpm:.1} BPM"));
+                    }
+                    Err(reason) => {
+                        ui.colored_label(WARNING, reason);
+                    }
+                }
+            } else {
+                ui.label(format!("{bpm:.1} BPM"));
+            }
+            if compact && self.tools != Tools::Grid {
+                return;
+            }
+            ui.label(format!("1⁄16 · Click to place pad {:02}", self.pad + 1));
             if ui
                 .button("Fill")
                 .on_hover_text("Play available pads in order across one bar")
@@ -449,7 +506,11 @@ impl Sampler {
                 p.steps = [None; STEPS];
             }
         });
-        ui.horizontal(|ui| {
+    }
+
+    fn grid(&mut self, ui: &mut Ui, playhead: Option<u32>, height: f32) {
+        let p = &mut self.patch;
+        ui.horizontal_wrapped(|ui| {
             let w = cell_width(ui);
             for (i, hit) in p.steps.iter_mut().enumerate() {
                 let now = p.beat && playhead.is_some_and(|t| (t / STEP) as usize == i);
@@ -471,7 +532,7 @@ impl Sampler {
                 } else {
                     (1., STROKE)
                 })
-                .min_size(vec2(w, 42.));
+                .min_size(vec2(w, height));
                 if ui
                     .add(button)
                     .on_hover_text(format!(
@@ -489,7 +550,7 @@ impl Sampler {
 
     fn markers(&mut self, ui: &mut Ui) {
         let p = &mut self.patch;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let count = p.count();
             let mut slice = p.selected + 1;
             field(ui, "Slice", DragValue::new(&mut slice).range(1..=count));
@@ -526,7 +587,7 @@ impl Sampler {
                 p.prune();
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             field(
                 ui,
                 "Sensitivity",
@@ -577,7 +638,12 @@ fn field(ui: &mut Ui, label: &str, value: DragValue<'_>) {
 fn cell_width(ui: &mut Ui) -> f32 {
     ui.spacing_mut().item_spacing.x = 4.;
     ui.spacing_mut().button_padding.x = 2.;
-    ((ui.available_width() - 60.) / 16.).floor().max(32.)
+    let columns = if ui.available_width() >= 668. {
+        16.
+    } else {
+        8.
+    };
+    ((ui.available_width() + 4.) / columns).floor().max(36.) - 4.
 }
 
 fn note_name(key: u8) -> String {

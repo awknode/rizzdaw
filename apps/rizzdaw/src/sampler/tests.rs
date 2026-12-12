@@ -191,19 +191,117 @@ fn panel_fits_project_theme_and_idle_does_not_edit() {
     let ctx = egui::Context::default();
     rizz_ui::theme::install(&ctx);
     let mut s = Sampler::default();
-    let size = egui::vec2(920., 460.);
-    let input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-        ..Default::default()
-    };
-    let mut output = ctx.run_ui(input, |ui| {
-        s.ui(ui, 120., Some(1920));
-        let used = ui.min_rect().size();
-        assert!(used.x <= size.x && used.y <= size.y, "{used:?}");
-    });
-    output.textures_delta.clear();
+    let initial = s.save();
+    use panel::Tools;
+    for (width, height) in [(960., 210.), (1280., 340.), (920., 460.), (960., 210.)] {
+        let size = egui::vec2(width, height);
+        for tools in [Tools::Cuts, Tools::Sound, Tools::Timing, Tools::Grid] {
+            s.tools = tools;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                s.ui(ui, 120., Some(1920));
+                let used = ui.min_rect().size();
+                assert!(
+                    used.x <= width && used.y <= height,
+                    "{tools:?}: {used:?} in {size:?}"
+                );
+            });
+            output.textures_delta.clear();
+        }
+    }
+    assert_eq!(s.save(), initial);
     assert_eq!(s.revision(), 0);
     assert!(s.take_triggers().is_empty());
+}
+
+#[test]
+fn dock_tools_keep_pads_visible_and_grid_editable_across_resize() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let dock = egui::vec2(960., 210.);
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(dock)
+        .build_ui_state(
+            |ui, s: &mut Sampler| s.ui(ui, 120., None),
+            Sampler::default(),
+        );
+    let pad = h.get_by_label("02\nC#4").rect();
+    for (tab, tool) in [
+        ("Sound", "Loop gate"),
+        ("Timing", "Fit region"),
+        ("Cuts", "Even cuts"),
+        ("Grid", "16\n·"),
+    ] {
+        h.get_by_label(tab).click();
+        h.run();
+        assert_eq!(h.get_by_label("02\nC#4").rect(), pad);
+        let rect = h.get_by_label(tool).rect();
+        assert!(
+            rect.bottom() <= dock.y && rect.right() <= dock.x,
+            "{tool}: {rect:?}"
+        );
+    }
+    assert_eq!(h.state().revision(), 0);
+    h.get_by_label("02\nC#4").click();
+    h.run();
+    assert_eq!(h.state_mut().take_triggers(), [(61, 127)]);
+    h.get_by_label("16\n·").click();
+    h.run();
+    assert_eq!(h.state().patch.steps[15], Some(1));
+    let edited = h.state().save();
+    let revision = h.state().revision();
+    h.set_size(egui::vec2(1100., 540.)).run();
+    h.get_by_label("Fit region");
+    h.get_by_label("16\n02");
+    h.set_size(dock).run();
+    h.get_by_label("16\n02");
+    assert_eq!(h.state().save(), edited);
+    assert_eq!(h.state().revision(), revision);
+    assert!(h.state_mut().take_triggers().is_empty());
+}
+
+#[test]
+fn covered_waveform_ignores_drag_but_exposed_handle_moves() {
+    use egui::{Area, Order, Sense, pos2, vec2};
+    use egui_kittest::Harness;
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(vec2(960., 210.))
+        .build_ui_state(
+            |ui, (s, covered): &mut (Sampler, bool)| {
+                s.ui(ui, 120., None);
+                if *covered {
+                    Area::new("cover".into())
+                        .order(Order::Foreground)
+                        .fixed_pos(pos2(400., 20.))
+                        .show(ui.ctx(), |ui| {
+                            ui.allocate_exact_size(vec2(200., 80.), Sense::click_and_drag());
+                        });
+                }
+            },
+            (Sampler::default(), true),
+        );
+    let original = h.state().0.patch.edges[4];
+    for covered in [true, false] {
+        h.state_mut().1 = covered;
+        h.run_steps(3);
+        // The midpoint of the demo is a slice boundary in either layout.
+        h.drag_at(pos2(480., 54.));
+        h.run_steps(1);
+        h.hover_at(pos2(530., 54.));
+        h.run_steps(1);
+        h.drop_at(pos2(530., 54.));
+        h.run();
+        if covered {
+            assert_eq!(h.state().0.revision(), 0);
+            assert_eq!(h.state().0.cursor, 0);
+        } else {
+            assert!(h.state().0.patch.edges[4] > original);
+        }
+    }
 }
 
 fn finish(s: &mut Sampler) {

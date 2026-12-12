@@ -164,6 +164,7 @@ pub struct Sampler {
     pad: u8,
     divisions: usize,
     sensitivity: f32,
+    tools: panel::Tools,
 }
 
 impl Default for Sampler {
@@ -189,6 +190,7 @@ impl Default for Sampler {
             pad: 0,
             divisions: 8,
             sensitivity: 60.0,
+            tools: panel::Tools::Cuts,
         }
     }
 }
