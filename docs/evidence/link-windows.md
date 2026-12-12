@@ -165,6 +165,14 @@ when the release build completes.
 - MIDI hardware devices: none connected to the test machine.
 - R-PERF-04 (10-minute continuous playback at 48 kHz/256 frames, zero
   xruns, <=40% callback load): pending measurement.
-- Upstream cpal issues #1302/#1402 are adjacent WASAPI COM threading
-  hazards; the vendored restructure avoids cross-thread interface use by
-  construction, but those upstream tickets remain open upstream.
+- Upstream cpal issues #1302/#1402 were assessed against the vendored
+  restructure. #1302 (process-wide cached IMMDeviceEnumerator whose STA
+  owner thread exits): the vendored worker creates its own fresh enumerator
+  per stream and re-acquires endpoints by ID, so stream paths never share
+  the cached instance; app-side enumeration happens on the main UI thread,
+  which lives for the process lifetime. #1402 (RPC_E_CHANGED_MODE when COM
+  thread-pool threads enter an STA via notification callbacks): the app
+  performs all stream COM work on dedicated worker threads with per-thread
+  COM initialization, never on COM pool threads. Both tickets remain open
+  upstream; the vendored fork and the app's threading pattern avoid the
+  affected sequences by construction.
