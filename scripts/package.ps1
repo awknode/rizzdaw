@@ -58,6 +58,14 @@ try {
             foreach ($name in 'rizzdaw','rizzdaw-cli') {
                 Copy-Item -LiteralPath (Join-Path $targetDir "$triple/release/$name$suffix") -Destination $tmp
             }
+            # Include the editable song and the matching action recipe. Use
+            # tracked inputs only: a developer may have local renders or edits.
+            $guideDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'docs')
+            Copy-Item -LiteralPath 'docs/agent-guide.md' -Destination $guideDir.FullName
+            $demoDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'examples/afterglow') -Force
+            foreach ($file in 'Afterglow-Mix.rizz.json','moonrise.recipe.json','break.wav','sub.wav','chords.wav','glass.wav') {
+                Copy-Item -LiteralPath (Join-Path 'examples/afterglow' $file) -Destination $demoDir.FullName
+            }
         }
         [IO.Directory]::Move($tmp, $dest)
         Write-Host "Output: $dest ($triple)"
