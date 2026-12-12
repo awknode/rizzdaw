@@ -1,4 +1,4 @@
-//! Relative track automation. While dragging, only the drawing changes; the
+//! Mix Map automation. While dragging, only the drawing changes; the
 //! caller receives one patch on release and can reject it without rollback.
 
 use egui::{Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
@@ -15,6 +15,7 @@ enum Lane {
     #[default]
     Volume,
     Pan,
+    Filter,
 }
 
 impl Lane {
@@ -22,12 +23,30 @@ impl Lane {
         match self {
             Self::Volume => (-60., 12.),
             Self::Pan => (-1., 1.),
+            Self::Filter => (20., 20_000.),
+        }
+    }
+
+    // Straight lines on the log axis match the engine's frequency ramps.
+    fn height(self, value: f32) -> f32 {
+        let (min, max) = self.range();
+        match self {
+            Self::Filter => (value / min).log10() / 3.,
+            _ => (value - min) / (max - min),
+        }
+    }
+
+    fn interpolate(self, a: f32, b: f32, t: f32) -> f32 {
+        match self {
+            Self::Filter => (a * (b / a).powf(t)).clamp(a.min(b), a.max(b)),
+            _ => egui::lerp(a..=b, t),
         }
     }
 
     fn value(self, v: f32) -> String {
         match self {
             Self::Volume => format!("{v:+.1} dB"),
+            Self::Filter => format!("{v:.0} Hz"),
             Self::Pan if v.abs() < 0.005 => "0% offset".into(),
             Self::Pan => format!(
                 "{:.0}% {}",
@@ -43,6 +62,7 @@ struct State {
     lane: Lane,
     selected: usize,
     dragging: Option<Point>,
+    hz_drag: Option<f32>,
 }
 
 fn time(tick: i64) -> String {
@@ -55,7 +75,7 @@ fn time(tick: i64) -> String {
 }
 
 // Inserting at the playhead starts on the current curve, preserving its sound.
-fn insert(points: &mut Vec<Point>, tick: i64, value: Option<f32>) -> usize {
+fn insert(lane: Lane, points: &mut Vec<Point>, tick: i64, value: Option<f32>) -> usize {
     let i = points.partition_point(|p| p.tick < tick);
     if points.get(i).is_some_and(|p| p.tick == tick) {
         if let Some(v) = value {
@@ -63,11 +83,13 @@ fn insert(points: &mut Vec<Point>, tick: i64, value: Option<f32>) -> usize {
         }
     } else if points.len() < LIMIT {
         let value = value.unwrap_or_else(|| match (points[..i].last(), points.get(i)) {
-            (Some(a), Some(b)) => egui::lerp(
-                a.value..=b.value,
+            (Some(a), Some(b)) => lane.interpolate(
+                a.value,
+                b.value,
                 (tick - a.tick) as f32 / (b.tick - a.tick) as f32,
             ),
             (Some(p), _) | (_, Some(p)) => p.value,
+            _ if lane == Lane::Filter => 1000.,
             _ => 0.,
         });
         points.insert(i, Point { tick, value });
@@ -84,10 +106,9 @@ struct Plot {
 
 impl Plot {
     fn pos(self, p: Point) -> Pos2 {
-        let (min, max) = self.lane.range();
         pos2(
             self.rect.left() + self.rect.width() * (p.tick as f64 / self.end as f64) as f32,
-            self.rect.bottom() - self.rect.height() * ((p.value - min) / (max - min)),
+            self.rect.bottom() - self.rect.height() * self.lane.height(p.value),
         )
     }
 
@@ -97,7 +118,7 @@ impl Plot {
         let y = ((self.rect.bottom() - pos.y) / self.rect.height()).clamp(0., 1.);
         Point {
             tick: (f64::from(x) * self.end as f64).round() as i64,
-            value: egui::lerp(min..=max, y),
+            value: self.lane.interpolate(min, max, y),
         }
     }
 
@@ -130,7 +151,11 @@ impl Plot {
     ) {
         let painter = ui.painter();
         let rect = self.rect;
-        let zero = self.pos(Point { tick: 0, value: 0. }).y;
+        let guides: &[(f32, &str)] = match self.lane {
+            Lane::Volume => &[(12., "+12"), (0., "0"), (-60., "−60")],
+            Lane::Pan => &[(1., "R"), (0., "0"), (-1., "L")],
+            Lane::Filter => &[(20000., "20k"), (2000., "2k"), (200., "200"), (20., "20")],
+        };
         for i in 1..4 {
             painter.vline(
                 rect.left() + rect.width() * i as f32 * 0.25,
@@ -138,23 +163,24 @@ impl Plot {
                 (1., STROKE),
             );
         }
-        painter.hline(rect.x_range(), zero, (1., TEXT_DIM));
         if playhead <= self.end {
             painter.vline(
                 self.pos(Point {
                     tick: playhead,
-                    value: 0.,
+                    value: self.lane.range().0,
                 })
                 .x,
                 rect.y_range(),
                 (1.5, WARNING),
             );
         }
-        let labels = match self.lane {
-            Lane::Volume => ["+12", "0", "−60"],
-            Lane::Pan => ["R", "0", "L"],
-        };
-        for (label, y) in labels.into_iter().zip([rect.top(), zero, rect.bottom()]) {
+        for &(value, label) in guides {
+            let y = self.pos(Point { tick: 0, value }).y;
+            if value == 0. {
+                painter.hline(rect.x_range(), y, (1., TEXT_DIM));
+            } else if self.lane == Lane::Filter {
+                painter.hline(rect.x_range(), y, (1., STROKE));
+            }
             painter.text(
                 pos2(rect.left() - 9., y),
                 Align2::RIGHT_CENTER,
@@ -189,9 +215,14 @@ pub(super) fn editor(ui: &mut Ui, patch: &mut Patch, playhead_ticks: i64, end_ti
     let id = ui.make_persistent_id("automation");
     let mut state = ui.data_mut(|d| d.get_temp::<State>(id)).unwrap_or_default();
     ui.separator();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.;
         ui.strong("Automation");
-        for (lane, label) in [(Lane::Volume, "Volume"), (Lane::Pan, "Pan")] {
+        for (lane, label) in [
+            (Lane::Volume, "Volume"),
+            (Lane::Pan, "Pan"),
+            (Lane::Filter, "Filter"),
+        ] {
             if ui.selectable_label(state.lane == lane, label).clicked() {
                 state = State {
                     lane,
@@ -214,13 +245,31 @@ pub(super) fn editor(ui: &mut Ui, patch: &mut Patch, playhead_ticks: i64, end_ti
             [("Left to right", -1., 1.), ("Right to left", 1., -1.)],
             [("5% left", -0.05), ("5% right", 0.05)],
         ),
+        Lane::Filter => (
+            &mut patch.cutoff,
+            "Low-pass · Raise the cutoff for more treble.",
+            [("Open up", 125., 16000.), ("Close down", 16000., 125.)],
+            [("−1 oct", 0.5), ("+1 oct", 2.)],
+        ),
     };
     let original = points.clone();
     let playhead = playhead_ticks.max(0);
     let end = end_ticks.max(1).max(points.last().map_or(0, |p| p.tick));
     state.selected = state.selected.min(points.len().saturating_sub(1));
     ui.small(explanation);
-    ui.small("Click to add. Drag to move. Ends hold steady.");
+    if lane == Lane::Filter {
+        let (status, color) = if points.is_empty() {
+            ("Bypassed", TEXT_DIM)
+        } else {
+            ("Active", AQUA)
+        };
+        ui.horizontal(|ui| {
+            ui.colored_label(color, status);
+            ui.small("20–20,000 Hz · Log scale");
+        });
+    } else {
+        ui.small("Click to add. Drag to move. Ends hold steady.");
+    }
     let (rect, response) = ui.allocate_exact_size(
         vec2(ui.available_width().max(60.), 112.),
         Sense::click_and_drag(),
@@ -243,10 +292,10 @@ pub(super) fn editor(ui: &mut Ui, patch: &mut Patch, playhead_ticks: i64, end_ti
     {
         state.selected = plot.nearest(points, pos).unwrap_or_else(|| {
             let p = plot.point(pos);
-            insert(points, p.tick, Some(p.value))
+            insert(lane, points, p.tick, Some(p.value))
         });
     } else if response.clicked() {
-        state.selected = insert(points, playhead, None);
+        state.selected = insert(lane, points, playhead, None);
     }
     if response.drag_started_by(PointerButton::Primary)
         && let Some(origin) = ui.input(|i| i.pointer.press_origin())
@@ -285,12 +334,12 @@ pub(super) fn editor(ui: &mut Ui, patch: &mut Patch, playhead_ticks: i64, end_ti
     response
         .on_hover_cursor(egui::CursorIcon::Crosshair)
         .on_hover_text(
-            "Right-click a point to delete it. Tab to the buttons for keyboard editing.",
+            "Click to add. Drag to move. Right-click to delete. Tab to edit with buttons.",
         );
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.small(format!("1:1:000 → {}", time(end)));
         if ui.button("Add at playhead").clicked() {
-            state.selected = insert(points, playhead, None);
+            state.selected = insert(lane, points, playhead, None);
         }
     });
     if points.len() >= LIMIT {
@@ -300,7 +349,8 @@ pub(super) fn editor(ui: &mut Ui, patch: &mut Patch, playhead_ticks: i64, end_ti
     // shortcut listener that could steal focus from another inspector field.
     if !points.is_empty() {
         let i = &mut state.selected;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
             if ui
                 .add_enabled(*i > 0, egui::Button::new("Previous"))
                 .clicked()
@@ -320,13 +370,32 @@ pub(super) fn editor(ui: &mut Ui, patch: &mut Patch, playhead_ticks: i64, end_ti
         });
         if let Some(p) = points.get(*i).copied() {
             let shown = preview.unwrap_or(p);
-            ui.label(format!(
-                "Point at {}  ·  {}",
-                time(shown.tick),
-                lane.value(shown.value)
-            ))
-            .on_hover_text("Bar : beat : tick (960 ticks per beat)");
             ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Point at {}", time(shown.tick)))
+                    .on_hover_text("Bar : beat : tick (960 ticks per beat)");
+                if lane == Lane::Filter {
+                    let mut hz = state.hz_drag.take().unwrap_or(shown.value);
+                    let field = ui
+                        .add(
+                            egui::DragValue::new(&mut hz)
+                                .speed(p.value / 100.)
+                                .range(20.0..=20000.)
+                                .suffix(" Hz")
+                                .max_decimals(1)
+                                .update_while_editing(false),
+                        )
+                        .on_hover_text("Cutoff frequency · Drag or type a value in Hz");
+                    if field.dragged() {
+                        state.hz_drag = Some(hz);
+                    } else if (field.changed() || field.drag_stopped()) && hz.is_finite() {
+                        points[*i].value = hz;
+                    }
+                } else {
+                    ui.label(lane.value(shown.value));
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.;
                 for (label, dt) in [("Earlier", -STEP), ("Later", STEP)] {
                     if ui
                         .button(label)
@@ -349,7 +418,11 @@ pub(super) fn editor(ui: &mut Ui, patch: &mut Patch, playhead_ticks: i64, end_ti
                             points,
                             *i,
                             Point {
-                                value: p.value + dv,
+                                value: if lane == Lane::Filter {
+                                    p.value * dv
+                                } else {
+                                    p.value + dv
+                                },
                                 ..p
                             },
                         );
@@ -359,6 +432,7 @@ pub(super) fn editor(ui: &mut Ui, patch: &mut Patch, playhead_ticks: i64, end_ti
         }
     }
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.;
         for (label, a, b) in presets {
             if ui
                 .button(label)
@@ -375,8 +449,13 @@ pub(super) fn editor(ui: &mut Ui, patch: &mut Patch, playhead_ticks: i64, end_ti
                 state.selected = 0;
             }
         }
+        let clear = if lane == Lane::Filter {
+            "Clear & bypass"
+        } else {
+            "Clear"
+        };
         if ui
-            .add_enabled(!points.is_empty(), egui::Button::new("Clear"))
+            .add_enabled(!points.is_empty(), egui::Button::new(clear))
             .on_hover_text("Clear this curve only")
             .clicked()
         {
@@ -396,7 +475,7 @@ mod tests {
     fn inspector() -> Harness<'static, (Patch, usize)> {
         Harness::builder()
             .with_context_setup(rizz_ui::theme::install)
-            .with_size(vec2(300., 600.))
+            .with_size(vec2(270., 600.))
             .build_ui_state(
                 |ui, (patch, edits): &mut (Patch, usize)| {
                     if editor(ui, patch, 1920, 15360) {
@@ -406,6 +485,35 @@ mod tests {
                 },
                 (Patch::default(), 0),
             )
+    }
+
+    #[test]
+    fn filter_log_scale_and_presets_work_in_a_narrow_inspector() {
+        let mut h = inspector();
+        for label in ["Fade in", "Filter", "Add at playhead"] {
+            h.get_by_label(label).click();
+            h.run_steps(3);
+        }
+        let volume = h.state().0.volume.clone();
+        assert_eq!(h.state().0.cutoff[0].value, 1000.);
+        for label in ["Open up", "Add at playhead", "+1 oct"] {
+            h.get_by_label(label).click();
+            h.run_steps(3);
+        }
+        // Seven octaves in four bars; insert at 1/8 of the range then double.
+        assert!((h.state().0.cutoff[1].value - 458.502).abs() < 0.01);
+        assert_eq!(h.state().1, 5);
+        h.get_by_label("Close down").click();
+        h.run_steps(3);
+        assert_eq!(h.state().0.cutoff[0].value, 16000.);
+        h.get_by_label("Clear & bypass").click();
+        h.run_steps(3);
+        assert!(h.state().0.cutoff.is_empty());
+        h.get_by_label("Bypassed");
+        assert_eq!(h.state().0.volume, volume);
+        h.get_by_label_contains("Automation curve").click();
+        h.run_steps(3);
+        assert!((h.state().0.cutoff[0].value - 632.456).abs() < 0.01);
     }
 
     #[test]
