@@ -28,6 +28,7 @@ pub struct Session {
     extensions: Arc<Extensions>,
     source: Option<PathBuf>,
     saved: Option<Arc<Document>>,
+    saved_locations: usize,
     read_only: bool,
     pub(crate) paths: AppPaths,
     pub(crate) settings: Settings,
@@ -67,6 +68,7 @@ impl Session {
             extensions: Arc::new(Extensions::default()),
             source: None,
             saved: Some(doc),
+            saved_locations: 0,
             read_only: false,
             paths,
             settings,
@@ -127,6 +129,7 @@ impl Session {
         self.audio.rebuild = true;
         self.extensions = Arc::new(ext);
         self.saved = (!recovered).then(|| doc.clone());
+        self.saved_locations = 0;
         self.editor = DocumentController::new(doc);
         self.source = source;
         self.read_only = read_only;
@@ -223,6 +226,7 @@ impl Session {
             doc: self.document().clone(),
             ext: self.extensions.clone(),
             source: self.source.clone(),
+            locations: self.media.located.clone(),
         };
         self.saving = Some(snapshot.spawn(kind, path, self.settings.policy())?);
         self.last_save = Instant::now();
@@ -250,6 +254,7 @@ impl Session {
             // A user can keep editing during a write. Only the exact snapshot
             // serialized is clean; later undo can still return to that Arc.
             self.saved = Some(saved.snapshot.clone());
+            self.saved_locations = saved.location_count;
             if let Some(collected) = saved.collected
                 && Arc::ptr_eq(self.document(), &saved.snapshot)
             {
@@ -257,6 +262,7 @@ impl Session {
                 self.media
                     .load(&collected, self.source.as_deref(), &mut self.audio);
                 self.saved = Some(collected);
+                self.saved_locations = 0;
             }
         }
         if saved.kind != SaveKind::Autosave {
@@ -404,6 +410,7 @@ impl UiModel for Session {
     }
     fn is_dirty(&self) -> bool {
         self.plugins.dirty()
+            || (!self.read_only && self.saved_locations != self.media.located.len())
             || self.media.importing()
             || self
                 .saved

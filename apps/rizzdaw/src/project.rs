@@ -189,12 +189,14 @@ pub enum SaveKind {
 /// No constructor here defaults the extension map. A save always has a
 /// captured document and its owning session's passthrough data.
 pub(crate) struct Snapshot {
+    pub locations: std::collections::BTreeMap<rizz_core::MediaId, PathBuf>,
     pub doc: Arc<Document>,
     pub ext: Arc<Extensions>,
     pub source: Option<PathBuf>,
 }
 
 pub(crate) struct Saved {
+    pub location_count: usize,
     pub path: PathBuf,
     pub snapshot: Arc<Document>,
     pub collected: Option<Arc<Document>>,
@@ -208,7 +210,17 @@ impl Snapshot {
         target: PathBuf,
         policy: AutosavePolicy,
     ) -> Result<Saved, String> {
-        let Self { doc, ext, source } = self;
+        let Self {
+            doc: snapshot,
+            ext,
+            source,
+            locations,
+        } = self;
+        let location_count = locations.len();
+        let mut doc = snapshot.clone();
+        for (id, path) in locations {
+            doc = Arc::new(relocate_media(&doc, id, &path, source.as_deref()));
+        }
         let mut collected = None;
         let path = match kind {
             SaveKind::Project | SaveKind::Json => {
@@ -251,7 +263,8 @@ impl Snapshot {
         };
         Ok(Saved {
             path,
-            snapshot: doc,
+            snapshot,
+            location_count,
             collected,
             kind,
         })
