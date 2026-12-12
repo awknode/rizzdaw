@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::studio::{Studio, Tab};
 use crate::windows::Windows;
 use crate::{AppOptions, AppPaths, SaveKind, Session};
 use rizz_core::edit::{DeviceTarget, EditCommand};
@@ -20,6 +21,7 @@ pub struct RizzApp {
     pub shell: RizzUi,
     pub session: Session,
     windows: Windows,
+    studio: Studio,
     after_save: Option<GuardedAction>,
     files: Arc<Vec<String>>,
 }
@@ -37,7 +39,11 @@ impl RizzApp {
             .as_deref()
             .map(browser_files)
             .unwrap_or_default();
+        let mut studio = Studio::default();
+        let mut session = session;
+        studio.poll(&mut session);
         Ok(Self {
+            studio,
             shell,
             session,
             windows: Windows::default(),
@@ -60,7 +66,9 @@ impl RizzApp {
     }
 
     pub fn command(&mut self, id: CommandId) {
-        self.shell.command(id, &mut self.session);
+        if !self.studio.visible() {
+            self.shell.command(id, &mut self.session);
+        }
     }
 
     pub fn open_wav_export(&mut self) {
@@ -73,19 +81,44 @@ impl RizzApp {
             self.windows.error = Some(e);
             self.after_save = None;
         }
-        if !self.session.is_saving()
+        self.studio.poll(&mut self.session);
+        if !self.studio.visible()
+            && !self.session.is_saving()
             && let Some(action) = self.after_save.take()
         {
             self.shell.resume_after_save(action, &mut self.session);
         }
         if ctx.input(|i| i.viewport().close_requested())
-            && (self.session.is_saving() || !self.shell.request_close(&self.session))
+            && (self.studio.visible()
+                || self.session.is_saving()
+                || !self.shell.request_close(&self.session))
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
         for message in self.session.notices.drain(..) {
             self.shell.toasts_mut().push(Kind::Info, message);
         }
+        // The shell reads raw key events globally. While Studio owns input,
+        // do not run it, the project dialogs, or their dispatch paths at all.
+        if self.studio.visible() {
+            self.studio.ui(ui, &mut self.session);
+        } else {
+            self.arrangement(ui);
+        }
+        let start = Instant::now();
+        if let Err(e) = self.session.end_frame() {
+            self.windows.error = Some(e);
+        }
+        if (self.session.busy() && !self.session.waiting_on_plugins())
+            || start.elapsed().as_millis() > 0
+        {
+            ctx.request_repaint();
+        }
+        ctx.request_repaint_after(self.session.poll_interval());
+    }
+
+    fn arrangement(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
         let guard = self.shell.pending_guard();
         self.shell
             .project_docks(dock_input(&self.session, self.files.clone()));
@@ -100,16 +133,6 @@ impl RizzApp {
         }
         self.windows.show(&ctx, &mut self.session);
         self.session.settings.layout = self.shell.layout.clone();
-        let start = Instant::now();
-        if let Err(e) = self.session.end_frame() {
-            self.windows.error = Some(e);
-        }
-        if (self.session.busy() && !self.session.waiting_on_plugins())
-            || start.elapsed().as_millis() > 0
-        {
-            ctx.request_repaint();
-        }
-        ctx.request_repaint_after(self.session.poll_interval());
     }
 
     fn actions(&mut self, guard: Option<GuardedAction>) -> Result<(), String> {
@@ -171,6 +194,9 @@ impl RizzApp {
         }
         if let Some(action) = self.shell.take_app_menu() {
             match action {
+                AppMenu::MidiStudio => self.studio.switch(Some(Tab::Midi)),
+                AppMenu::Sampler => self.studio.switch(Some(Tab::Sampler)),
+                AppMenu::Record => self.studio.switch(Some(Tab::Record)),
                 AppMenu::Settings => self.windows.settings(&self.session),
                 AppMenu::ExportWav => self.open_wav_export(),
                 AppMenu::Plugins => self.windows.plugins = true,
