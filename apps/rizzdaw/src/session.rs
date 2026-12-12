@@ -28,6 +28,7 @@ struct Saving {
     // The worker's snapshot can have fresher plugin runtime metadata; track
     // the editor Arc which produced it for clean/dirty and undo identity.
     editor: Arc<Document>,
+    located: std::collections::BTreeMap<rizz_core::MediaId, PathBuf>,
     worker: JoinHandle<Result<Saved, String>>,
 }
 
@@ -40,7 +41,6 @@ pub struct Session {
     extensions: Arc<Extensions>,
     source: Option<PathBuf>,
     saved: Option<Arc<Document>>,
-    saved_locations: usize,
     read_only: bool,
     pub(crate) paths: AppPaths,
     pub(crate) settings: Settings,
@@ -88,7 +88,6 @@ impl Session {
             extensions: Arc::new(Extensions::default()),
             source: None,
             saved: Some(doc),
-            saved_locations: 0,
             read_only: false,
             paths,
             settings,
@@ -156,7 +155,6 @@ impl Session {
         self.audio.rebuild = true;
         self.extensions = Arc::new(ext);
         self.saved = (!recovered).then(|| doc.clone());
-        self.saved_locations = 0;
         self.editor = DocumentController::new(doc);
         self.source = source;
         self.read_only = read_only;
@@ -175,7 +173,7 @@ impl Session {
             return Err("Please wait for saving to finish".into());
         }
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
-        let loaded = project::load(&path, Some(&path))?;
+        let loaded = project::load(&path)?;
         self.settings.remember(&path);
         self.reset(
             loaded.document,
@@ -297,14 +295,17 @@ impl Session {
             Request::Edit(action) => return self.apply_editor(*action),
             Request::Save(kind, path) => (kind, path),
         };
+        let mut locations = self.media.loaded_paths.clone();
+        locations.extend(self.media.located.clone());
         let snapshot = Snapshot {
             doc,
             ext: self.extensions.clone(),
             source: self.source.clone(),
-            locations: self.media.located.clone(),
+            locations,
         };
         self.saving = Some(Saving {
             editor: self.document().clone(),
+            located: self.media.located.clone(),
             worker: snapshot.spawn(
                 kind,
                 path,
@@ -349,7 +350,12 @@ impl Session {
     }
 
     fn finish_save(&mut self) -> Result<(), String> {
-        let Some(Saving { editor, worker }) = self.saving.take() else {
+        let Some(Saving {
+            editor,
+            worker,
+            located,
+        }) = self.saving.take()
+        else {
             return Ok(());
         };
         let saved = worker.join().map_err(|_| "Save worker stopped")??;
@@ -361,19 +367,17 @@ impl Session {
             self.settings.remember(&saved.path);
             self.source = Some(saved.path.clone());
             debug_assert_eq!(editor.meta().id, saved.snapshot.meta().id);
-            self.saved = Some(editor.clone());
-            self.saved_locations = saved.location_count;
-            if let Some(collected) = saved.collected
-                && Arc::ptr_eq(self.document(), &editor)
-                && !self.plugins.dirty()
-                && !self.plugins.pending()
-            {
-                self.plugins.remember_states(&collected);
-                self.editor = DocumentController::new(collected.clone());
+            self.saved = Some(editor);
+            // File locations are session metadata, keyed by stable ID. Keep
+            // the live controller, plugins, history, clipboard and any
+            // imports that started while the worker was copying files.
+            for (&id, media) in saved.snapshot.media() {
                 self.media
-                    .load(&collected, self.source.as_deref(), &mut self.audio);
-                self.saved = Some(collected);
-                self.saved_locations = 0;
+                    .loaded_paths
+                    .insert(id, PathBuf::from(media.path_absolute()));
+                if located.get(&id) == self.media.located.get(&id) {
+                    self.media.located.remove(&id);
+                }
             }
         }
         if saved.kind != SaveKind::Autosave {
@@ -390,6 +394,30 @@ impl Session {
         }
     }
 
+    // A moved project can have a different recording at the relative link
+    // and still have the correct absolute fallback. Let the regular import
+    // worker verify that candidate once before asking the user to locate it.
+    fn retry_absolute_media(&mut self, previous_missing: usize) {
+        for id in self.media.missing.split_off(previous_missing) {
+            let Some(media) = self.editor.document().media().get(&id).cloned() else {
+                continue;
+            };
+            let absolute = Path::new(media.path_absolute());
+            if self
+                .media
+                .loaded_paths
+                .get(&id)
+                .is_some_and(|path| path != absolute)
+                && absolute.is_file()
+            {
+                self.media.loaded_paths.insert(id, absolute.to_owned());
+                self.media.locate(absolute.to_owned(), media, &self.audio);
+            } else {
+                self.media.missing.push(id);
+            }
+        }
+    }
+
     pub(crate) fn begin_frame(&mut self) -> Result<(), String> {
         let now = Instant::now();
         let changed = self.audio.poll(self.editor.document())?;
@@ -401,7 +429,11 @@ impl Session {
         if self.saving.as_ref().is_some_and(|s| s.worker.is_finished()) {
             self.finish_save()?;
         }
+        let previous_missing = self.media.missing.len();
         self.media.poll(&mut self.editor, &mut self.audio)?;
+        if self.media.missing.len() > previous_missing {
+            self.retry_absolute_media(previous_missing);
+        }
         self.notices.append(&mut self.plugins.warnings);
         self.notices.append(&mut self.media.notices);
         if let Some((start, request)) = self.waiting.take() {
@@ -545,7 +577,7 @@ impl UiModel for Session {
     }
     fn is_dirty(&self) -> bool {
         self.plugins.dirty()
-            || (!self.read_only && self.saved_locations != self.media.located.len())
+            || (!self.read_only && !self.media.located.is_empty())
             || self.media.importing()
             || self
                 .saved
