@@ -165,6 +165,7 @@ pub struct ArrangeView {
     /// Follow the playhead while playing.
     pub follow: bool,
     view_width: f32,
+    lane_height: f32,
     /// Snap-to-grid enabled (Alt disables it while held).
     pub snap: bool,
     /// The snapping grid.
@@ -195,6 +196,7 @@ impl Default for ArrangeView {
             loop_drag: None,
             follow: true,
             view_width: 1000.0,
+            lane_height: 0.,
             snap: true,
             grid: GridStep::default(),
             drag: Drag::None,
@@ -510,6 +512,21 @@ impl ArrangeView {
         // Clamp scroll.
         let content_h = doc.tracks.len() as f32 * self.track_height;
         let max_y = (content_h - lanes.height() + 48.0).max(0.0);
+        // Opening or enlarging Studio can cover the very row that opened it.
+        // Reveal it once on shrink; don't fight subsequent manual scrolling.
+        if native
+            && lanes.height() < self.lane_height
+            && lanes.height() > 0.
+            && let [id] = model.selection().clips.as_slice()
+            && let Some((index, _)) = doc.find_clip(*id)
+        {
+            let top = index as f32 * self.track_height;
+            let spare = (lanes.height() - self.track_height).max(0.);
+            self.scroll_y_target = self.scroll_y_target.clamp(top - spare, top);
+            self.scroll_y = self.scroll_y_target;
+            self.fling.y = 0.;
+        }
+        self.lane_height = lanes.height();
         self.scroll_y_target = self.scroll_y_target.clamp(0.0, max_y);
         let end = (doc.end_ticks() as f64).max(16.0 * TICKS_PER_BAR) + 8.0 * TICKS_PER_BAR;
         let view_ticks = f64::from(lanes.width()) / self.target_px_per_tick();
@@ -962,7 +979,14 @@ impl ArrangeView {
                 }
 
                 // --- Clicks: select / split.
-                if body_resp.clicked() {
+                // The gain, fade and trim grips sit above the clip body. A
+                // stationary primary click there should still open the clip.
+                let grip_click = native
+                    && mods.is_none()
+                    && [&gain_r, &trim_l, &trim_r, &fade_in_r, &fade_out_r]
+                        .iter()
+                        .any(|r| r.clicked());
+                if body_resp.clicked() || grip_click {
                     if mods.ctrl {
                         // Ctrl+click splits at the mouse (R-UI-01).
                         if let Some(pos) = body_resp.interact_pointer_pos() {

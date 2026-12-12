@@ -123,6 +123,11 @@ use **Ctrl+Shift+S** and choose a new `.rizz` filename.
 
 ## Explore Studio
 
+Click a clip once to open the [matching editor](docs/workspace.md). Drag the
+divider for more room, or choose **Float** to keep the mixer in view.
+
+![Glass keys selected above the docked piano roll](docs/screenshots/workspace-midi.png)
+
 | Start here | Try this |
 |---|---|
 | [Record a take](docs/studio.md#record-a-take) | Start with an accented metronome and one or two bars of count-in. Record for a fixed number of bars or until you stop. |

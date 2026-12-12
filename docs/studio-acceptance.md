@@ -1,5 +1,21 @@
 # Studio acceptance session
 
+## Clip and workspace check
+
+1. At 1280×720, open Afterglow Live. Start playback and click the fourth
+   clip lane. Confirm that the selected row remains visible above Studio
+   and the roll shows the melody. Switch to a break and back. Confirm the
+   project still reports all changes saved.
+2. Drag a clip and Shift-click another. Neither gesture should open a new
+   editor. Click a note, then check local edit keys and arrangement undo
+   after returning focus to the timeline. Try **Return to draft** before
+   making a change. Check that the original notes reappear.
+3. Float Studio, move it over the mixer and resize it. Check that gestures
+   affect only the visible tool. Switch back to Dock. Repeat with Mix Map,
+   then test a high-DPI display and a resize during playback.
+4. Print a beat. Change the project draft. Click the print and compare the
+   grid to the original beat. An untagged WAV should open Sampler instead.
+
 Use a copy of [Afterglow](../examples/afterglow/README.md). Log the commit,
 OS build, device and driver, sample rate, buffer size, MIDI port and plugin
 versions. Keep the input take, printed mix and re-opened project together

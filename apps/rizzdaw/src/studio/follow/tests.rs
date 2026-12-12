@@ -134,6 +134,12 @@ fn returning_recovers_saved_and_unsaved_roll_and_update_keeps_stale_guard() {
     assert!(!session.is_dirty());
     click(&mut session, &mut studio, a);
     studio.midi.restore(&note(67)).unwrap();
+    click(&mut session, &mut studio, a);
+    assert_eq!(studio.midi.save(), note(67));
+    click(&mut session, &mut studio, b);
+    click(&mut session, &mut studio, a);
+    assert_eq!(studio.midi.save(), note(67));
+    assert!(studio.can_update(&session));
     click(&mut session, &mut studio, b);
     assert_eq!(session.studio_data().unwrap()["midi"], note(67));
     assert_eq!(session.studio_data().unwrap()["instrument"], "synth");

@@ -1,5 +1,20 @@
 # RizzDAW — implementation status
 
+## Workspace preview · 2026-12-12
+
+`preview/workspace` includes Link and the website. Start with the
+[clip editing walkthrough](workspace.md), [design references](workspace-design.md)
+and [Linux evidence](evidence/workspace-linux.md).
+
+| Area | Evidence |
+|---|---|
+| Drawer, floating tools, shortcuts and browser handoffs | [T-106](evidence/T-106.md), [T-107](evidence/T-107.md), [T-108](evidence/T-108.md) |
+| Adaptive piano roll and sampler, floating Mix Map | [T-109](evidence/T-109.md), [T-110](evidence/T-110.md), [T-111](evidence/T-111.md) |
+| Recipe review and interrupted take history | [T-112](evidence/T-112.md), [T-113](evidence/T-113.md) |
+| Single-click editing, native trims and drum recipes | [T-115](evidence/T-115.md), [integration](evidence/workspace-linux.md) |
+
+Native Windows verification and the WASAPI investigation remain open.
+
 ## Link preview · 2026-12-12
 
 `preview/link` builds on Pulse `7bb6f7e`. Follow [Radio Walk](link.md),

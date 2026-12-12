@@ -4,6 +4,8 @@ Open `examples/afterglow/Afterglow-Live.rizz.json`. Press **Space** to
 start the song. Click the **body** of a clip once. The matching editor
 appears below the arrangement. Click another clip to change editors.
 
+![The selected Glass keys clip with the piano roll open below the timeline](screenshots/workspace-midi.png)
+
 | Click | What opens | How to hear your change in the song |
 |---|---|---|
 | **MIDI · Glass keys** | Piano roll with the clip's full note pattern and synth tone | Move a note. Choose **Update MIDI clip** to revise the selected instance or **Add MIDI clip** to keep both. |
@@ -13,6 +15,8 @@ appears below the arrangement. Click another clip to change editors.
 The new print starts at the arrangement cursor. Mute the original track
 if you want to compare versions without doubling the sound. **Preview**
 auditions a snapshot of the editor, independently of song playback.
+
+![Selecting the second Carbon break clip opens its waveform and pads](screenshots/workspace-sampler.png)
 
 ## Keep the right tools in reach
 
@@ -30,6 +34,11 @@ auditions a snapshot of the editor, independently of song playback.
 ## What the project remembers
 
 Browsing clips adds no undo steps and doesn't change the saved song.
+**Return to draft** brings back your previous work in that editor, including
+its undo history. Use it **before** editing the clicked clip: the first
+change makes the new version that editor's project draft. To keep an
+earlier melody as well, use **Add MIDI clip** before editing another one.
+
 The association comes from data on the clip, not the track name. An old
 drum print with no saved recipe, a microphone recording and a frozen
 instrument print are all audio. A drum recipe stores the pattern, not an

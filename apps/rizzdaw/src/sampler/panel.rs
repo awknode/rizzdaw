@@ -25,6 +25,14 @@ impl Sampler {
             spacing.item_spacing = vec2(6., if compact { 4. } else { 6. });
             self.header(ui);
             if self.audio.is_none() {
+                if self.clip_offline {
+                    // The header reports this clip's decoder status. Don't
+                    // offer the last clip's saved source under its name.
+                    if self.clip_pending() {
+                        ui.spinner();
+                    }
+                    return;
+                }
                 ui.colored_label(
                     WARNING,
                     "Sampler offline · Source required before playback or commit",

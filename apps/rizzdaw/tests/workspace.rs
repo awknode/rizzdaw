@@ -53,7 +53,7 @@ impl Song {
                 None,
             );
         let session = &mut h.state_mut().as_mut().unwrap().session;
-        session.open(&self.0.join("clip.rizz.json")).unwrap();
+        session.open(self.0.join("clip.rizz.json")).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while session.busy() {
             assert!(Instant::now() < deadline);
@@ -101,13 +101,65 @@ fn one_click_routes_by_clip_not_shared_media_and_browsing_is_clean() {
     click_clip(&mut h, "Tagged beat");
     h.get_by_label("Undo beat");
     click_clip(&mut h, "Plain audio");
-    h.get_by_label("Detect transients");
+    // The decoder is asynchronous; four UI frames can finish before it.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.query_by_label("Detect transients").is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "Sampler did not load Plain audio"
+        );
+        h.step();
+    }
     click_clip(&mut h, "MIDI · Glass keys");
     h.get_by_label("Update MIDI clip");
     let s = &h.state().as_ref().unwrap().session;
     assert!(Arc::ptr_eq(&original, s.document()));
     assert!(!s.is_dirty());
     assert_eq!(s.undo_len(), 0);
+}
+
+#[test]
+fn close_reclick_and_return_from_a_floating_map_preserve_the_roll() {
+    let song = Song::new();
+    let mut h = song.open();
+    click_clip(&mut h, "MIDI · Glass keys");
+    h.get_by_label("Close Studio").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Update MIDI clip").is_none());
+    click_clip(&mut h, "MIDI · Glass keys");
+    h.get_by_label("Update MIDI clip");
+    h.get_by_label("Mix Map").click();
+    h.run_steps(5);
+    h.get_by_label("Float").click();
+    h.run_steps(5);
+    h.get_by_label("clip MIDI · Glass keys");
+    h.get_by_label("Update MIDI clip");
+    h.get_by_label("Back").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Back").is_none());
+    h.get_by_label("Update MIDI clip");
+    assert!(!h.state().as_ref().unwrap().session.is_dirty());
+}
+
+#[test]
+fn a_click_on_a_grip_opens_the_clip_and_keeps_its_lane_visible_at_720p() {
+    let song = Song::new();
+    let mut h = song.open();
+    h.set_size(vec2(1280., 720.));
+    h.run_steps(5);
+    let label = "clip Dusk chords";
+    let clip = h.get_by_label(label).rect();
+    let grip = pos2(clip.center().x, clip.top() + 6.);
+    h.hover_at(grip);
+    h.step();
+    h.drag_at(grip);
+    h.step();
+    h.drop_at(grip);
+    h.run_steps(6);
+    let app = h.state().as_ref().unwrap();
+    assert!(h.get_by_label(label).rect().bottom() <= app.shell.last_central_rect.bottom());
+    h.get_by_label("Return to draft");
+    assert!(!app.session.is_dirty());
 }
 
 #[test]

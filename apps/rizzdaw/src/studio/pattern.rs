@@ -183,7 +183,7 @@ impl Studio {
 }
 
 impl Source {
-    fn current<'a>(&self, doc: &'a Document) -> Result<(TrackId, &'a Clip), String> {
+    pub(super) fn current<'a>(&self, doc: &'a Document) -> Result<(TrackId, &'a Clip), String> {
         doc.tracks()
             .iter()
             .find_map(|t| t.clip(self.0.id()).map(|c| (t.id(), c.as_ref())))

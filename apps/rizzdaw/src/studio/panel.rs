@@ -304,7 +304,7 @@ impl Studio {
                 ui.colored_label(SUCCESS, "Playing")
                     .on_hover_text("Preview again to hear edits");
             }
-            if width >= 720. {
+            if width >= 720. && self.follow_label().is_none() {
                 ui.separator();
                 ui.monospace(format!(
                     "{:.2} BPM  /  Tick {}",
@@ -315,7 +315,10 @@ impl Studio {
                     ui.colored_label(WARNING, "Null audio · silent");
                 }
             }
-            if width >= 840. {
+            if self.follow_label().is_some() {
+                ui.separator();
+                self.follow_bar(ui);
+            } else if width >= 840. {
                 ui.separator();
                 let source = self.source_label(session);
                 ui.add(Label::new(RichText::new(&source).strong()).truncate())
@@ -357,7 +360,7 @@ impl Studio {
         {
             return;
         }
-        if ui.available_width() < 840. {
+        if ui.available_width() < 840. && self.follow_label().is_none() {
             ui.add(Label::new(self.source_label(session)).truncate());
         }
         Frame::new()
@@ -372,8 +375,13 @@ impl Studio {
                     self.audition_controls(ui, session);
                     ui.separator();
                     self.commit_controls(ui, session);
-                    if ui.available_width() > 185. {
-                        ui.colored_label(TEXT_DIM, "Draft saves with project");
+                    if ui.available_size_before_wrap().x > 172. {
+                        let hint = if self.follow_label().is_some() {
+                            "Edits replace draft"
+                        } else {
+                            "Draft saves with project"
+                        };
+                        ui.add(Label::new(RichText::new(hint).color(TEXT_DIM)).truncate());
                     }
                 });
             });

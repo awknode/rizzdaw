@@ -153,30 +153,26 @@ impl Studio {
         self.status.clear();
     }
 
-    pub(super) fn follow_bar(&mut self, ui: &mut egui::Ui, session: &mut Session) {
-        self.sync(session);
-        let label = match self.tab {
+    pub(super) fn follow_label(&self) -> Option<&str> {
+        match self.tab {
             Some(Tab::Midi) => self.follow.midi.as_ref().map(|v| &v.label),
             Some(Tab::Sampler) => self.follow.sampler.as_ref().map(|v| &v.label),
             Some(Tab::Drums) => self.follow.drums.as_ref().map(|v| &v.label),
             _ => None,
-        };
-        let Some(label) = label else { return };
-        let back = ui
-            .horizontal(|ui| {
-                let back = ui
-                    .add_enabled(!self.exclusive(), egui::Button::new("Return to draft"))
-                    .clicked();
-                ui.add(
-                    egui::Label::new(format!("Clip view · Edits replace draft · {label}"))
-                        .truncate(),
-                )
-                .on_hover_text(label);
-                back
-            })
-            .inner;
-        if back {
+        }
+        .map(String::as_str)
+    }
+
+    pub(super) fn follow_bar(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .add_enabled(!self.exclusive(), egui::Button::new("Return to draft"))
+            .on_hover_text("Restore the draft and its undo history before editing this clip")
+            .clicked()
+        {
             self.return_to_draft();
+        } else if let Some(label) = self.follow_label() {
+            ui.add(egui::Label::new(egui::RichText::new(label).strong()).truncate())
+                .on_hover_text(label);
         }
     }
 
@@ -207,7 +203,7 @@ impl Studio {
         let label = format!(
             "{} · {} · Tick {}",
             track.name(),
-            if clip.name().is_empty() {
+            if clip.name().is_empty() || clip.name() == track.name() {
                 "Clip"
             } else {
                 clip.name()
@@ -237,6 +233,24 @@ impl Studio {
             .map_err(|_| "Invalid clip metadata")?
             .unwrap_or_default();
         if fields.get(pattern::KEY).is_some() {
+            // Reopening the bound clip should keep unapplied edits and undo.
+            // A stale source (e.g. after Undo) must reload from the document.
+            if self.can_update(session) && !self.sampled {
+                self.switch(Some(Tab::Midi));
+                return Ok(());
+            }
+            // A → B → A: B was only viewed, so the working copy of A is
+            // parked behind B. Bring it back with its local undo history.
+            if let Some(view) = &self.follow.midi
+                && !view.draft.sampled
+                && let Some(source) = &view.draft.source
+                && source.0.id() == clip.id()
+                && source.current(session.document()).is_ok()
+            {
+                self.switch(Some(Tab::Midi));
+                self.return_to_draft();
+                return Ok(());
+            }
             let mut midi = MidiStudio::default();
             pattern::restore(&mut midi, &fields)?;
             self.switch(Some(Tab::Midi));
