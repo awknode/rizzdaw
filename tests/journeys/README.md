@@ -10,6 +10,21 @@ cp Cargo.lock tests/journeys/Cargo.lock
 cargo test --manifest-path tests/journeys/Cargo.toml --target-dir target
 ```
 
+With the T-22 application library present, add `--features gui` to include
+seven more tests driving the actual `RizzApp`:
+
+```sh
+cargo test --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui -- --nocapture
+cargo clippy --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui --locked --all-targets -- -D warnings
+```
+
+The GUI tests use egui_kittest's in-memory window at 1920×1080, independent
+`AppPaths::under` profiles and `AppOptions { null_audio: true, .. }`. They
+use ordinary build artifacts for the plugin scanner. No native file chooser
+is opened: paths are provided via startup options or `session.save_as`.
+Use `-- gui::` after the feature flag to select the app checks alone. Allow
+over 30 seconds for the app kill case: it waits a full autosave interval.
+
 The runner uses `target/debug` for the native CLI and test plugin. It writes
 to unique subfolders of `target/journeys` and removes them on success. Set
 `RIZZ_JOURNEYS_KEEP=1` and append `-- --nocapture` to the test command to
@@ -40,9 +55,16 @@ cargo clippy --manifest-path tests/journeys/Cargo.toml --target-dir target --loc
   A parameter codec pauses verification after temp sync and before rename.
   The parent kills each writer via `Child::kill`, verifies the staged and
   committed files, then starts a **fresh** discovery and restore process.
-  Times are controlled; the app's autosave timer and dialogs are separate.
+  Times are controlled.
+- `gui.rs` (`gui` feature): Covers the real composition root, including file
+  drops, pointer drags, mixer and device fast paths, shortcuts, unsaved guard,
+  CLAP controls and state, and null playback scope vs CLI renders.
+- `gui/crash.rs`: Ctrl+S through `RizzApp` after two completed autosaves
+  (one explicitly requested, one timer-driven). The parent observes the
+  worker's real temporary file before killing the child. A fresh app
+  restores via the recovery dialog, saves, and reopens after a clean exit.
 
-These are headless checks. See [manual script](MANUAL.md) for the Windows
+See [manual script](MANUAL.md) for the Windows
 GUI, hardware and listening passes, and [T-30 evidence](../../docs/evidence/T-30.md)
 for measured coverage and gaps. This standalone manifest is not included
 in the root `cargo test --workspace`.

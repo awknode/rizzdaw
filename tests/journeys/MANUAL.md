@@ -1,4 +1,4 @@
-# T-30 Windows walkthrough — run after T-22 is available
+# T-30 Windows walkthrough — requires T-22
 
 Use a disposable Windows test account, a low monitoring level, a removable
 stereo output and an owner-approved free stereo CLAP effect with a native
@@ -13,13 +13,13 @@ and any failure logs. Mark unobserved steps **not run**.
 cargo build --locked --target-dir target -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
 Copy-Item Cargo.lock tests/journeys/Cargo.lock
 $env:RIZZ_JOURNEYS_KEEP = '1'
-cargo test --manifest-path tests/journeys/Cargo.toml --target-dir target -- --nocapture
+cargo test --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui -- --nocapture
 Remove-Item Env:RIZZ_JOURNEYS_KEEP
 $app = (Resolve-Path target/debug/rizzdaw.exe).Path
 $cli = (Resolve-Path target/debug/rizzdaw-cli.exe).Path
 ```
 
-Use the printed **J-1** directory for `Low tone.wav` (220 Hz) and
+Use the printed **J-1** directory (without a `GUI-` prefix) for `Low tone.wav` (220 Hz) and
 `High tone.wav` (660 Hz); both are mono, 48 kHz, 1 second. Keep the
 **J-6** folder for the reference WAV and the **J-5** `plugins` folder for
 the in-tree test CLAP. Save manual projects in a new scratch folder. Use
@@ -78,7 +78,8 @@ $app` and select 48 kHz / 256 frames where supported.
    using `info`. Make a different edit. Force-close only this test instance
    (`Stop-Process -Id $p.Id -Force`) while saving. Record whether an actual
    `.tmp-*` was observed; **do not count a timing guess as mid-save proof**.
-   The deterministic child kill in `recovery.rs` covers the narrow window.
+   The deterministic child kill in `recovery.rs` and observed app worker
+   kill in `gui/crash.rs` cover the narrow window.
    Validate the project: it must be a complete previous or completed new
    save. If the autosave is newer, relaunch and verify the dialog identifies
    that exact snapshot and offers Restore/Discard/Open Folder. Restore,
