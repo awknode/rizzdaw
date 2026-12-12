@@ -30,6 +30,9 @@ const TOOLS: [(CommandId, AppMenu, Icon); 5] = [
 ];
 
 pub(super) fn tool(id: CommandId) -> Option<AppMenu> {
+    if id == CommandId::AgentLink {
+        return Some(AppMenu::AgentLink);
+    }
     TOOLS.iter().find(|t| t.0 == id).map(|t| t.1)
 }
 

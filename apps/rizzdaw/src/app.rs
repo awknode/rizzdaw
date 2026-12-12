@@ -6,6 +6,7 @@ mod library;
 
 use crate::canvas::Canvas;
 use crate::coach::Coach;
+use crate::link::Link;
 use crate::studio::{Studio, Tab};
 use crate::windows::Windows;
 use crate::{AppOptions, AppPaths, SaveKind, Session};
@@ -22,6 +23,7 @@ use rizz_ui::toasts::Kind;
 use rizz_ui::views::devices::{DeviceCardData, DeviceChainData, DevicePickerEntry};
 
 pub struct RizzApp {
+    link: Link,
     pub shell: RizzUi,
     pub session: Session,
     windows: Windows,
@@ -43,6 +45,7 @@ impl RizzApp {
         let mut studio = Studio::default();
         studio.poll(&mut session);
         Ok(Self {
+            link: Link::default(),
             studio,
             canvas: Canvas::default(),
             ideas: None,
@@ -68,7 +71,10 @@ impl RizzApp {
     }
 
     fn in_arrangement(&self) -> bool {
-        !self.studio.visible() && !self.canvas.visible() && self.ideas.is_none()
+        !self.studio.visible()
+            && !self.canvas.visible()
+            && self.ideas.is_none()
+            && !self.link.dialog_open()
     }
 
     pub fn command(&mut self, id: CommandId) {
@@ -83,6 +89,11 @@ impl RizzApp {
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.link.disconnect();
+        }
+        self.link.banner(ui, &mut self.session);
+        let was_available = self.link_available();
         if let Err(e) = self.session.begin_frame() {
             self.windows.error = Some(e);
             self.after_save = None;
@@ -108,7 +119,9 @@ impl RizzApp {
         // do not run it, the project dialogs, or their dispatch paths at all.
         let map_was_open = self.canvas.visible();
         let ideas_were_open = self.ideas.is_some();
-        if let Some(ideas) = &mut self.ideas {
+        if self.link.dialog_open() {
+            self.link.show(&ctx, &self.session);
+        } else if let Some(ideas) = &mut self.ideas {
             if ideas.show(&ctx, &mut self.session) {
                 self.ideas = None;
             }
@@ -135,6 +148,8 @@ impl RizzApp {
         if let Err(error) = self.files.poll(&ctx, self.session.audio.null, browsing) {
             self.shell.toasts_mut().push(Kind::Info, error);
         }
+        let available = was_available && self.link_available();
+        self.link.poll(&ctx, &mut self.session, available);
         let start = Instant::now();
         if let Err(e) = self.session.end_frame() {
             self.windows.error = Some(e);
@@ -145,6 +160,21 @@ impl RizzApp {
             ctx.request_repaint();
         }
         ctx.request_repaint_after(self.session.poll_interval());
+    }
+
+    fn link_available(&self) -> bool {
+        self.in_arrangement()
+            && !self.shell.palette_open()
+            && !self.shell.unsaved_dialog_open()
+            && !self.shell.show_shortcuts
+            && !self.shell.show_about
+            && !self.shell.show_gallery
+            && !self.windows.plugins
+            && self.windows.error.is_none()
+            && self.after_save.is_none()
+            && self.session.requests.is_empty()
+            && self.session.recovery_path().is_none()
+            && self.session.media.missing.is_empty()
     }
 
     fn arrangement(&mut self, ui: &mut egui::Ui) {
@@ -159,6 +189,7 @@ impl RizzApp {
             self.windows.error = Some(e);
         }
         if self.shell.take_close_confirmed() {
+            self.link.disconnect();
             self.session.discard_on_close();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -252,6 +283,7 @@ impl RizzApp {
                 AppMenu::Sampler => self.studio.switch(Some(Tab::Sampler)),
                 AppMenu::Record => self.studio.switch(Some(Tab::Record)),
                 AppMenu::Ideas => self.ideas = Some(Coach::open(&self.session)),
+                AppMenu::AgentLink => self.link.open(),
                 AppMenu::MixMap => {
                     self.files.stop();
                     self.canvas.open();

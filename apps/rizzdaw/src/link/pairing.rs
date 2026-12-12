@@ -1,7 +1,7 @@
 //! Pair only in the application's per-user local data folder, with a new
 //! filename every time. Never follow an existing file, replace it, or try
 //! to delete someone else's file at that path later.
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{DirBuilder, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
