@@ -254,6 +254,83 @@ fn pdc_uses_real_plugin_latency() {
     drop(host);
 }
 
+/// A quick undo cannot check out P0's processor a second time. Retry after
+/// the removal plan is installed and P0 has actually left retirement.
+#[test]
+fn undo_of_live_delay_retries_after_checkout_release() {
+    use rizz_core::engine_api::EngineCommandSink;
+    for pressure in [false, true] {
+        let mut host = test_host();
+        let instance = host.instantiate(PLUGIN_ID).unwrap();
+        host.set_param(instance, PARAM_GAIN, 0.5).unwrap();
+        host.set_param(instance, PARAM_LATENCY, 64.).unwrap();
+        let _ = host.poll();
+        let mut p = Proj::new();
+        let media = p.mono(impulse(24_000));
+        let clean = p.add_track(track(vec![clip(media, 0, BEAT)]).with_pan(1.).unwrap());
+        let wet = p.add_track(hard_left(track_with_devices(
+            vec![clip(media, 0, BEAT)],
+            vec![clap_slot(instance, None)],
+        )));
+        let mut c = cfg(128);
+        c.retire_queue_capacity = 1;
+        let parts = rizz_engine::Engine::create(c).unwrap();
+        let (mut e, mut h, mut retired) = (parts.engine, parts.handle, parts.retired);
+        if pressure {
+            h.submit_plan(Arc::new(Proj::new().compile(128))).unwrap();
+            assert_no_alloc(|| e.process_block(&mut [&mut [0.]], 1));
+        }
+        let first = Arc::new(compile_with_host(&p.doc, &p.media, &host, 128));
+        h.submit_plan(first.clone()).unwrap();
+        assert_no_alloc(|| e.process_block(&mut [&mut [0.]], 1));
+        let bare = without_plugin_instances(&p.doc, [instance]);
+        let removal = Arc::new(recompile_with_host(&bare, &p.media, &host, 128, &first));
+        h.submit_plan(removal.clone()).unwrap();
+        drop(first);
+        let undo = |host: &PluginHostService| {
+            recompile(
+                &p.doc,
+                &p.media,
+                &TestFactory::default(),
+                &ClapPluginProvider::new(host),
+                c,
+                &removal,
+            )
+        };
+        let err = undo(&host).expect_err("busy checkout must reject undo, not compile a dry plan");
+        assert_eq!(
+            err.errors[0].kind,
+            CompileIssueKind::ProcessorBusy(instance)
+        );
+        assert_no_alloc(|| e.process_block(&mut [&mut [0.]], 1));
+        assert_eq!(e.has_held_plan(), pressure);
+        if pressure {
+            assert_eq!(retired.drain(), 1);
+            assert!(undo(&host).is_err(), "held P0 still owns the checkout");
+            assert_no_alloc(|| e.process_block(&mut [&mut [0.]], 1));
+        }
+        assert_eq!(retired.drain(), 1);
+        assert!(
+            host.poll()
+                .contains(&PluginHostEvent::ProcessorReleased { instance })
+        );
+        let restored = undo(&host).unwrap();
+        assert!(restored.report().is_clean(), "{}", restored.report());
+        assert_eq!(restored.track_latency(wet), Some(64));
+        assert_eq!(restored.track_compensation(clean), Some(64));
+        h.submit_plan(Arc::new(restored)).unwrap();
+        e.start_without_fade();
+        let (mut l, mut r) = ([0.; 128], [0.; 128]);
+        assert_no_alloc(|| e.process_block(&mut [&mut l, &mut r], 128));
+        assert_eq!(nonzero(&l), [64]);
+        assert_eq!(nonzero(&r), [64]);
+        assert_eq!((l[64], r[64]), (0.5, 1.));
+        drop(e);
+        let _ = host.poll();
+        assert!(host.checked_out_instances().is_empty());
+    }
+}
+
 /// Plugin state is captured into the document, base64-encoded by
 /// `rizz-persist` as an opaque blob, decoded byte-for-byte, and restored into
 /// a fresh instance before activation (R-PLUG-04, R-FILE-01).

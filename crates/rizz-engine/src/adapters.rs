@@ -69,6 +69,15 @@ impl std::fmt::Debug for PluginDevice {
     }
 }
 
+/// A transient checkout conflict must not become a dry, zero-latency device.
+#[derive(Debug)]
+pub enum PluginCheckoutError {
+    /// The previous processor must be retired before compiling again.
+    Busy(String),
+    /// The plugin cannot be used; compile a pass-through with a warning.
+    Unavailable(String),
+}
+
 /// Supplies plugin processors for `DeviceKind::Clap` slots (§3.6).
 ///
 /// Implementations own the main-thread `PluginInstance`s; the engine only
@@ -89,6 +98,22 @@ pub trait PluginProvider {
         sample_rate: u32,
         max_block: usize,
     ) -> Result<PluginDevice, String>;
+
+    /// Checks out the device for plan compilation. Providers with exclusive
+    /// ownership should override this to identify retryable checkout errors.
+    ///
+    /// # Errors
+    /// [`PluginCheckoutError::Busy`] blocks compilation. By default a failure
+    /// from [`Self::processor`] is treated as unavailable.
+    fn checkout(
+        &self,
+        slot: &DeviceSlot,
+        sample_rate: u32,
+        max_block: usize,
+    ) -> Result<PluginDevice, PluginCheckoutError> {
+        self.processor(slot, sample_rate, max_block)
+            .map_err(PluginCheckoutError::Unavailable)
+    }
 }
 
 /// A [`PluginProvider`] with no plugins: every plugin slot passes audio

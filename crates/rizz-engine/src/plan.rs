@@ -22,7 +22,9 @@ use rizz_core::{
     Ticks, TrackId,
 };
 
-use crate::adapters::{MediaBuffer, MediaProvider, PluginProvider, ProcessorFactory};
+use crate::adapters::{
+    MediaBuffer, MediaProvider, PluginCheckoutError, PluginProvider, ProcessorFactory,
+};
 use crate::config::EngineConfig;
 use crate::rt::{LinearSmoother, MeterAcc, StereoDelay};
 
@@ -106,6 +108,9 @@ pub enum CompileIssueKind {
     SourceClamped,
     /// A device could not be created; it passes audio through.
     DeviceUnavailable,
+    /// A live or retiring plan owns this plugin. Retry after its release,
+    /// recompiling against the last submitted plan, not the rejected draft.
+    ProcessorBusy(PluginInstanceId),
     /// Media has more than two channels; only channels 1 and 2 play.
     ExtraChannelsIgnored,
 }
@@ -550,7 +555,7 @@ impl RenderPlan {
 ///
 /// # Errors
 /// A [`CompileReport`] with `errors` if the configuration is invalid or the
-/// document has validation errors.
+/// document has validation errors, or a required checkout is still busy.
 pub fn compile(
     doc: &Document,
     media: &dyn MediaProvider,
@@ -985,8 +990,9 @@ impl Compiler<'_> {
                 DeviceKind::Clap {
                     plugin_name,
                     plugin_id,
+                    instance,
                     ..
-                } => match self.plugins.processor(slot, cfg.sample_rate, cfg.max_block) {
+                } => match self.plugins.checkout(slot, cfg.sample_rate, cfg.max_block) {
                     Ok(pd) => (
                         Some(DeviceProc::Plugin(pd.processor)),
                         pd.latency_samples,
@@ -994,7 +1000,14 @@ impl Compiler<'_> {
                         Arc::new(ParamBlock::new(0)),
                         true,
                     ),
-                    Err(why) => {
+                    Err(PluginCheckoutError::Busy(why)) => {
+                        self.report.error(
+                            CompileIssueKind::ProcessorBusy(*instance),
+                            format!("{why}; retry after the old processor is released"),
+                        );
+                        return Err(std::mem::take(&mut self.report));
+                    }
+                    Err(PluginCheckoutError::Unavailable(why)) => {
                         self.report.warn(
                             CompileIssueKind::DeviceUnavailable,
                             format!(

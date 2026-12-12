@@ -30,8 +30,8 @@ mod render;
 mod rt;
 
 pub use adapters::{
-    MediaBuffer, MediaProvider, NoPlugins, PluginDevice, PluginProvider, ProcessorFactory,
-    VecMediaBuffer,
+    MediaBuffer, MediaProvider, NoPlugins, PluginCheckoutError, PluginDevice, PluginProvider,
+    ProcessorFactory, VecMediaBuffer,
 };
 pub use adapters_impl::{DspProcessorFactory, MediaCacheProvider};
 pub use clock::{Clock, MonotonicClock};

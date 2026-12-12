@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use rizz_core::plugin_api::PluginProcessor;
 use rizz_core::{DeviceKind, DeviceSlot, Document, PluginInstanceId};
-use rizz_plugin_clap::host_service::PluginHostService;
+use rizz_plugin_clap::host_service::{PluginHostError, PluginHostService};
 
-use crate::adapters::{PluginDevice, PluginProvider};
+use crate::adapters::{PluginCheckoutError, PluginDevice, PluginProvider};
 
 /// Engine-facing provider backed by the UI-thread [`PluginHostService`].
 ///
@@ -25,9 +25,9 @@ use crate::adapters::{PluginDevice, PluginProvider};
 ///
 /// For an unchanged device, use [`crate::recompile`]. The compiler carries the
 /// existing processor forward and does not call this provider again. Calling
-/// full [`crate::compile`] for an already-checked-out instance produces a
-/// compile warning/pass-through device instead; retry after the old processor
-/// has been retired, or preferably use `recompile` for normal document edits.
+/// full [`crate::compile`] or undoing a removal before retirement can fail
+/// with [`crate::CompileIssueKind::ProcessorBusy`]. Keep the last submitted
+/// plan and retry after the host reports `ProcessorReleased` for the instance.
 #[derive(Clone, Copy)]
 pub struct ClapPluginProvider<'a> {
     host: &'a PluginHostService,
@@ -77,6 +77,18 @@ impl PluginProvider for ClapPluginProvider<'_> {
         sample_rate: u32,
         max_block: usize,
     ) -> Result<PluginDevice, String> {
+        self.checkout(slot, sample_rate, max_block)
+            .map_err(|err| match err {
+                PluginCheckoutError::Busy(why) | PluginCheckoutError::Unavailable(why) => why,
+            })
+    }
+
+    fn checkout(
+        &self,
+        slot: &DeviceSlot,
+        sample_rate: u32,
+        max_block: usize,
+    ) -> Result<PluginDevice, PluginCheckoutError> {
         match slot.kind() {
             DeviceKind::Clap {
                 instance,
@@ -89,8 +101,16 @@ impl PluginProvider for ClapPluginProvider<'_> {
                     processor: device.processor,
                     latency_samples: device.latency_samples,
                 })
-                .map_err(|e| format!("CLAP plugin '{plugin_id}' ({instance}): {e}")),
-            other => Err(format!("unsupported plugin device kind {other:?}")),
+                .map_err(|e| {
+                    let message = format!("CLAP plugin '{plugin_id}' ({instance}): {e}");
+                    match e {
+                        PluginHostError::ProcessorBusy(_) => PluginCheckoutError::Busy(message),
+                        _ => PluginCheckoutError::Unavailable(message),
+                    }
+                }),
+            other => Err(PluginCheckoutError::Unavailable(format!(
+                "unsupported plugin device kind {other:?}"
+            ))),
         }
     }
 }
