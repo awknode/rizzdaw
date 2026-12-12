@@ -22,11 +22,14 @@ use crate::views::devices::{
 use crate::views::mixer::{MasterStripData, MixerAction, MixerData, MixerStripData, MixerView};
 use crate::widgets::tabs::segmented;
 
+mod library;
+pub use library::{LibraryView, Sample};
+
 /// Non-document information supplied by the host application each frame.
 #[derive(Debug)]
 pub struct DockInput {
     pub chain: DeviceChainData,
-    pub files: std::sync::Arc<Vec<String>>,
+    pub files: LibraryView,
     pub plugins: Vec<(String, bool)>,
     pub master_latency: u32,
 }
@@ -34,6 +37,10 @@ pub struct DockInput {
 #[derive(Debug)]
 pub enum DockAction {
     ChooseFolder,
+    RefreshFolder,
+    Preview(String),
+    StopPreview,
+    AddSample(String),
     Insert(String),
     Presets(DeviceId),
     PluginControls,
@@ -62,6 +69,7 @@ impl super::RizzUi {
 pub struct DockState {
     /// Browser search query.
     pub search: String,
+    results: library::Results,
     mixer_view: MixerView,
     device_view: DeviceChainView,
     live: Option<DockInput>,
@@ -110,22 +118,19 @@ pub fn browser(ui: &mut Ui, layout: &mut LayoutState, state: &mut DockState, mod
         search_field(ui, &mut state.search, "Search", ui.available_width() - 12.0);
     });
     ui.add_space(8.0);
-    let q = state.search.to_lowercase();
-    if layout.browser_tab == BrowserTab::Files && state.live.is_some() {
-        ui.horizontal(|ui| {
-            ui.add_space(12.0);
-            if ui.button("Choose folder…").clicked() {
-                state.actions.push(DockAction::ChooseFolder);
-            }
-        });
+    if layout.browser_tab == BrowserTab::Files
+        && let Some(input) = &state.live
+    {
+        state
+            .results
+            .show(ui, &input.files, &state.search, &mut state.actions);
+        return;
     }
+    let q = state.search.to_lowercase();
     let devices = model.insertable_devices().into_iter().take(3).collect();
     let (items, icon): (Vec<String>, Icon) = match layout.browser_tab {
         BrowserTab::Files => (
-            state.live.as_ref().map_or_else(
-                || FILES.iter().map(|s| (*s).to_owned()).collect(),
-                |input| input.files.as_ref().clone(),
-            ),
+            FILES.iter().map(|s| (*s).to_owned()).collect(),
             Icon::FileAudio,
         ),
         BrowserTab::Devices => (devices, Icon::SlidersHorizontal),
