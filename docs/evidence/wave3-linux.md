@@ -148,6 +148,17 @@ passed 4/4, including the bounded retry. The T-42 branch requires the later
 T-37 engine (`6c63773`) for `CompileIssueKind::ProcessorBusy`. Apply the
 T-42 diff **after** T-37; the excluded T-42 input `e49d6f3` predates this API.
 
+For tree `6a68bc00166dc5cec3f43795b28b8e083a25fb4e`, with T-42 `9b73ad7`
+and before T-41, rebuilding the three binaries and rerunning the locked
+journey command passed **14/14 in 32.32 seconds**. `arrange_perf` passed on
+its own (p95 32.56 ms) and in the subsequent Linux preflight. The preflight
+returned 1: seven shell snapshots failed; the eight `.new.png` files were
+identical to the earlier Linux captures. The remaining preflight steps
+(formatting, workspace Clippy, 75 fault-injection tests, dependency policy
+and clean-room check) exited 0. The integrator tested offline restoration
+of this revision into a fresh directory via Linux `pwsh` and verified both
+the preview tree ID and `cargo metadata --offline --locked --format-version 1`.
+
 ## Native export smoke test
 
 With the first run's debug binaries and the T-31 `rizz-perf generate` fixture,
