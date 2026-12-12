@@ -9,14 +9,20 @@
 //! (e.g. `20261211T100000123Z`), so names sort chronologically.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rizz_core::{Document, ProjectId};
 
-use crate::mapping::{Extensions, ParamCodec};
-use crate::project::FileFormat;
-use crate::save::{SaveError, SaveErrorKind, SaveOptions, SaveStep, save_atomic};
+use crate::mapping::{Extensions, NoCodec, ParamCodec};
+use crate::project::{FileFormat, decode_rizz, open_project};
+use crate::save::{
+    SaveError, SaveErrorKind, SaveOptions, SaveStep, cleanup_temp_files, save_atomic,
+};
+
+mod session;
+pub use session::{RecoveryOffer, RecoverySession, scan_recovery};
 
 /// Autosave policy (R-FILE-03): interval 30–600 s (default 120 s), keep the
 /// newest 5 autosaves per project.
@@ -115,6 +121,9 @@ pub fn parse_utc_compact(s: &str) -> Option<SystemTime> {
         return None;
     }
     let days = days_from_civil(y as i64, mo as u32, d as u32);
+    if civil_from_days(days) != (y as i64, mo as u32, d as u32) {
+        return None;
+    }
     let secs = u64::try_from(days).ok()? * 86_400 + h * 3600 + mi * 60 + se;
     Some(UNIX_EPOCH + Duration::from_secs(secs) + Duration::from_millis(ms))
 }
@@ -159,6 +168,90 @@ pub struct AutosaveEntry {
     pub saved_at: SystemTime,
 }
 
+impl AutosaveEntry {
+    fn sidecar(&self) -> PathBuf {
+        self.path.with_extension("origin.json")
+    }
+
+    fn legacy(&self) -> bool {
+        matches!(fs::symlink_metadata(self.sidecar()), Err(e) if e.kind() == io::ErrorKind::NotFound)
+    }
+}
+
+fn regular_dir(dir: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(dir)?.is_dir() {
+        Ok(())
+    } else {
+        Err(io::Error::other(
+            "expected a recovery directory, not a link or file",
+        ))
+    }
+}
+
+fn remove_empty(dir: &Path) -> io::Result<()> {
+    match fs::remove_dir(dir) {
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+            ) =>
+        {
+            Ok(())
+        }
+        other => other,
+    }
+}
+
+fn save_error(e: io::Error) -> SaveError {
+    SaveError {
+        step: SaveStep::WriteTemp,
+        kind: SaveErrorKind::Io(e.to_string()),
+        cleanup_error: None,
+    }
+}
+
+// Reserve a fresh generation with create_new. Never replace a previous
+// autosave (including another writer in the same millisecond), nor reuse an
+// orphaned sidecar left by an interrupted writer.
+fn reserve(dir: &Path, mut now: SystemTime) -> io::Result<(AutosaveEntry, fs::File)> {
+    fs::create_dir_all(dir)?;
+    regular_dir(dir)?;
+    now = now.max(UNIX_EPOCH);
+    loop {
+        let name = autosave_file_name(now);
+        let entry = AutosaveEntry {
+            saved_at: autosave_time(&name)
+                .ok_or_else(|| io::Error::other("invalid autosave time"))?,
+            path: dir.join(name),
+        };
+        let mut options = fs::OpenOptions::new();
+        match options
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(entry.sidecar())
+        {
+            Ok(file) => match fs::symlink_metadata(&entry.path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((entry, file)),
+                Err(e) => return Err(e),
+                Ok(_) => {
+                    drop(file);
+                    fs::remove_file(entry.sidecar())?;
+                }
+            },
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+        now = now
+            .checked_add(Duration::from_millis(1))
+            .ok_or_else(|| io::Error::other("invalid autosave time"))?;
+    }
+}
+
+fn autosave_time(name: &str) -> Option<SystemTime> {
+    parse_utc_compact(name.strip_prefix("autosave-")?.strip_suffix(".rizz")?)
+}
+
 /// Lists a project's autosaves, oldest first. A missing folder yields an
 /// empty list. Temp files and foreign files are ignored.
 ///
@@ -166,19 +259,16 @@ pub struct AutosaveEntry {
 /// I/O errors other than "not found".
 pub fn list_autosaves(root: &Path, project: ProjectId) -> std::io::Result<Vec<AutosaveEntry>> {
     let dir = recovery_dir(root, project);
-    let rd = match fs::read_dir(&dir) {
+    let rd = match regular_dir(&dir).and_then(|()| fs::read_dir(&dir)) {
         Ok(rd) => rd,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
     let mut out = Vec::new();
-    for entry in rd {
-        let entry = entry?;
+    for entry in rd.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if let Some(ts) = name
-            .strip_prefix("autosave-")
-            .and_then(|r| r.strip_suffix(".rizz"))
-            .and_then(parse_utc_compact)
+        if let Some(ts) = autosave_time(&name)
+            && entry.file_type().is_ok_and(|ty| ty.is_file())
         {
             out.push(AutosaveEntry {
                 path: entry.path(),
@@ -190,12 +280,22 @@ pub fn list_autosaves(root: &Path, project: ProjectId) -> std::io::Result<Vec<Au
     Ok(out)
 }
 
-/// Deletes all but the newest `keep` autosaves; returns how many were removed.
+fn valid_legacy(entry: &AutosaveEntry, project: ProjectId) -> bool {
+    entry.legacy()
+        && fs::read(&entry.path)
+            .ok()
+            .and_then(|bytes| decode_rizz(&bytes, &NoCodec).ok())
+            .is_some_and(|loaded| loaded.document.meta().id == project && !loaded.read_only)
+}
+
+/// Deletes all but the newest `keep` valid legacy autosaves. Never touches
+/// session-owned generations. Returns how many were removed.
 ///
 /// # Errors
 /// I/O errors listing or deleting.
 pub fn prune_autosaves(root: &Path, project: ProjectId, keep: usize) -> std::io::Result<usize> {
-    let list = list_autosaves(root, project)?;
+    let mut list = list_autosaves(root, project)?;
+    list.retain(|entry| valid_legacy(entry, project));
     let excess = list.len().saturating_sub(keep);
     for e in &list[..excess] {
         fs::remove_file(&e.path)?;
@@ -205,7 +305,8 @@ pub fn prune_autosaves(root: &Path, project: ProjectId, keep: usize) -> std::io:
 
 /// Writes an autosave atomically (same procedure as R-FILE-02) to
 /// `<root>/<project-uuid>/autosave-<utc>.rizz`, then prunes to the policy's
-/// retention. Call it on a worker with an immutable snapshot.
+/// retention. This compatibility API has no session or origin information;
+/// use [`RecoverySession::write_autosave`] for multi-window applications.
 ///
 /// # Errors
 /// [`SaveError`] from the atomic save (folder creation failures are
@@ -219,16 +320,14 @@ pub fn write_autosave(
     now: SystemTime,
 ) -> Result<PathBuf, SaveError> {
     let dir = recovery_dir(root, doc.meta().id);
-    fs::create_dir_all(&dir).map_err(|e| SaveError {
-        step: SaveStep::WriteTemp,
-        kind: SaveErrorKind::Io(e.to_string()),
-        cleanup_error: None,
-    })?;
-    let path = dir.join(autosave_file_name(now));
+    let (entry, reservation) = reserve(&dir, now).map_err(save_error)?;
     let opts = SaveOptions::with_format(FileFormat::Rizz);
-    save_atomic(&path, doc, ext, codec, &opts)?;
+    let result = save_atomic(&entry.path, doc, ext, codec, &opts);
+    drop(reservation);
+    let _ = fs::remove_file(entry.sidecar());
+    result?;
     let _ = prune_autosaves(root, doc.meta().id, policy.retention());
-    Ok(path)
+    Ok(entry.path)
 }
 
 /// An autosave that should be offered for recovery.
@@ -240,7 +339,7 @@ pub struct RecoveryCandidate {
     pub autosave: AutosaveEntry,
 }
 
-/// Recovery discovery for one project (R-FILE-03): the newest autosave if it
+/// Legacy discovery for one project (R-FILE-03): the newest valid legacy autosave if it
 /// is newer than the saved project file's modification time, or if the
 /// project was never saved (`project_file` is `None` or does not exist).
 ///
@@ -251,17 +350,24 @@ pub fn discover_recovery(
     project: ProjectId,
     project_file: Option<&Path>,
 ) -> std::io::Result<Option<RecoveryCandidate>> {
-    let Some(newest) = list_autosaves(root, project)?.pop() else {
+    let Some(newest) = list_autosaves(root, project)?
+        .into_iter()
+        .rev()
+        .find(|entry| valid_legacy(entry, project))
+    else {
         return Ok(None);
     };
-    let saved = match project_file {
-        Some(p) => match fs::metadata(p) {
-            Ok(m) => Some(m.modified()?),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
-        },
-        None => None,
-    };
+    let saved = project_file.and_then(|path| {
+        let metadata = fs::symlink_metadata(path).ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        let loaded = open_project(path, &NoCodec).ok()?;
+        if loaded.document.meta().id != project || loaded.read_only {
+            return None;
+        }
+        metadata.modified().ok()
+    });
     let offer = saved.is_none_or(|s| newest.saved_at > s);
     Ok(offer.then_some(RecoveryCandidate {
         project,
@@ -269,44 +375,61 @@ pub fn discover_recovery(
     }))
 }
 
-/// Lists every project folder under `root` that has autosaves, with its
-/// newest autosave (for launch-time recovery of never-saved projects).
+/// Lists project folders with valid legacy autosaves, newest first. For
+/// launch-time recovery including owned sessions use [`scan_recovery`].
 ///
 /// # Errors
 /// I/O errors other than a missing root.
 pub fn scan_recovery_root(root: &Path) -> std::io::Result<Vec<RecoveryCandidate>> {
-    let rd = match fs::read_dir(root) {
-        Ok(rd) => rd,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
-    };
     let mut out = Vec::new();
-    for entry in rd {
-        let entry = entry?;
-        let Ok(id) = entry.file_name().to_string_lossy().parse::<ProjectId>() else {
-            continue;
-        };
-        if let Some(newest) = list_autosaves(root, id)?.pop() {
-            out.push(RecoveryCandidate {
-                project: id,
-                autosave: newest,
-            });
+    for id in project_dirs(root)? {
+        if let Ok(Some(candidate)) = discover_recovery(root, id, None) {
+            out.push(candidate);
         }
     }
     out.sort_by_key(|c| std::cmp::Reverse(c.autosave.saved_at));
     Ok(out)
 }
 
-/// Deletes a project's recovery folder (clean exit with no unsaved changes,
-/// or "discard" in the recovery dialog).
+fn project_dirs(root: &Path) -> io::Result<Vec<ProjectId>> {
+    let rd = match fs::read_dir(root) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut out = Vec::new();
+    for entry in rd.flatten() {
+        let Ok(id) = entry.file_name().to_string_lossy().parse::<ProjectId>() else {
+            continue;
+        };
+        if entry.file_type().is_ok_and(|ty| ty.is_dir()) && entry.path() == recovery_dir(root, id) {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
+/// Explicit legacy cleanup. Leaves other sessions, unrecognized files and
+/// directories alone. Applications should instead use [`RecoverySession::clear`]
+/// on clean exit and [`RecoveryOffer::discard`] on explicit discard.
 ///
 /// # Errors
 /// I/O errors other than "not found".
 pub fn clear_recovery(root: &Path, project: ProjectId) -> std::io::Result<()> {
-    match fs::remove_dir_all(recovery_dir(root, project)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+    prune_autosaves(root, project, 0)?;
+    let dir = recovery_dir(root, project);
+    if !dir.exists() {
+        return Ok(());
     }
+    for entry in fs::read_dir(&dir)?.flatten() {
+        let name = entry.file_name();
+        if let Some((target, _)) = name.to_string_lossy().split_once(".tmp-")
+            && autosave_time(target).is_some()
+        {
+            cleanup_temp_files(&dir.join(target))?;
+        }
+    }
+    remove_empty(&dir)
 }
 
 #[cfg(test)]
