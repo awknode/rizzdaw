@@ -94,8 +94,13 @@ pub(super) fn strip(ui: &mut Ui, model: &dyn UiModel, intents: &mut Intents) {
                                     _ => theme::TRACK_COLORS[7],
                                 })
                                 .tooltip(match id {
-                                    CommandId::MixMap => "Open Mix Map for routing, effects and automation".to_owned(),
-                                    CommandId::Ideas => "Preview a mix idea for the selected track".to_owned(),
+                                    CommandId::MixMap => {
+                                        "Open Mix Map for routing, effects and automation"
+                                            .to_owned()
+                                    }
+                                    CommandId::Ideas => {
+                                        "Preview a mix idea for the selected track".to_owned()
+                                    }
                                     _ => format!("Open {title}"),
                                 }),
                         )

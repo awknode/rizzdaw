@@ -4,6 +4,7 @@ mod app;
 mod audio;
 mod canvas;
 pub mod capture;
+mod coach;
 mod export;
 pub mod instrument;
 mod media;
