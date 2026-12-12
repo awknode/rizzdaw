@@ -4,14 +4,20 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import stat
 import subprocess
 import sys
+import time
 
 PROTOCOL = '2025-06-18'
 MAX_LINE = 1 << 20
 MAX_ENTRIES = 4096
 TIMEOUT = 30
+LINK_LIMIT = 16384
+LINK_TIMEOUT = 2
+TRANSPORT = ['play', 'pause', 'stop', 'seek']
+MAX_TICKS = 1_000_000_000
 RESERVED = re.compile(r'CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]', re.I)
 SONG_OPTIONS = {
     'bars': {'type': 'integer', 'minimum': 1, 'maximum': 16},
@@ -113,7 +119,7 @@ def rack_schema():
     return {'oneOf': [{'type': 'string', 'enum': PRESETS}, rack]}
 
 
-def tools(write):
+def tools(write, live, transport):
     song = {'type': 'string', 'description': 'Project from rizz_songs, e.g. Idea/Song.rizz'}
     wav = {'type': 'string', 'description': 'Workshop WAV from rizz_wavs, e.g. Idea/Drums.wav'}
     recipe = object_schema(
@@ -125,7 +131,7 @@ def tools(write):
     def tool(name, description, optional=(), **fields):
         return {'name': name, 'description': description,
                 'inputSchema': object_schema(optional, **fields),
-                'annotations': {'readOnlyHint': name not in ('rizz_apply', 'rizz_new_song', 'rizz_beat'),
+                'annotations': {'readOnlyHint': name not in ('rizz_apply', 'rizz_new_song', 'rizz_beat', 'rizz_transport'),
                                 'openWorldHint': False, 'destructiveHint': False}}
 
     catalog = [
@@ -136,6 +142,16 @@ def tools(write):
         tool('rizz_inspect', 'Read tracks, clips, IDs and source revision.', song=song),
         tool('rizz_plan', 'Preview all edits without saving.', song=song, recipe=recipe),
     ]
+    if live:
+        catalog.append(tool('rizz_live_status', 'Read the paired desktop transport snapshot (960 ticks per quarter).'))
+    if transport:
+        control = tool('rizz_transport', 'Request desktop playback control. Check rizz_live_status for actual state.',
+                       action={'type': 'string', 'enum': TRANSPORT}, optional=('ticks',),
+                       ticks={'type': 'integer', 'minimum': 0, 'maximum': MAX_TICKS,
+                              'description': 'Absolute position at 960 PPQ. Required only for seek.'})
+        control['inputSchema'].update({'if': {'properties': {'action': {'const': 'seek'}}},
+                                       'then': {'required': ['ticks']}, 'else': {'not': {'required': ['ticks']}}})
+        catalog.append(control)
     if write:
         catalog.append(tool('rizz_beat', 'Write one bar from a preset or rack. Supply sample only for slice pads.',
                             optional=('bpm', 'sample'), rack=rack_schema(), sample=wav,
@@ -147,6 +163,113 @@ def tools(write):
                             song=song, recipe=recipe,
                             output={'type': 'string', 'description': 'New sibling .rizz or .rizz.json filename'}))
     return {item['name']: item for item in catalog}
+
+
+def link_object(raw):
+    value = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_object)
+    if not isinstance(value, dict) or type(value.get('version')) is not int or value['version'] != 1:
+        raise ValueError
+    encode(value).encode('utf-8')  # No non-finite numbers or lone surrogates, including in extras.
+    return value
+
+
+def pairing(path):
+    # Only the host selects this file. Do not follow links or read devices/pipes.
+    try:
+        if (not path.is_absolute() or str(path).startswith(('//', '\\\\')) or '..' in path.parts
+                or not all(ordinary(p, directory=True) for p in reversed(path.parents)) or not ordinary(path)):
+            return None
+        with path.open('rb') as source:
+            info = os.fstat(source.fileno())
+            if os.name == 'posix' and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
+                return None
+            raw = source.read(LINK_LIMIT + 1)
+        if len(raw) > LINK_LIMIT:
+            return None
+        value = link_object(raw)
+        if (value.keys() == {'version', 'port', 'token'} and type(value['port']) is int
+                and 1024 <= value['port'] <= 65535 and isinstance(value['token'], str)
+                and re.fullmatch('[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}', value['token'])):
+            return value
+    except (OSError, ValueError, RecursionError):
+        pass
+    return None
+
+
+def exchange(pair, action):
+    request = encode({'version': 1, 'token': pair['token'], **action}).encode('utf-8') + b'\n'
+    deadline = time.monotonic() + LINK_TIMEOUT
+
+    def remaining():
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError
+        return seconds
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as peer:
+        peer.settimeout(remaining())
+        peer.connect(('127.0.0.1', pair['port']))
+        peer.settimeout(remaining())
+        peer.sendall(request)
+        reply = bytearray()
+        while len(reply) < LINK_LIMIT:
+            peer.settimeout(remaining())
+            chunk = peer.recv(LINK_LIMIT - len(reply))
+            if not chunk:
+                break
+            reply.extend(chunk)
+            if b'\n' in chunk:
+                if chunk.index(b'\n') != len(chunk) - 1:
+                    raise ValueError
+                return link_object(reply)
+    raise ValueError
+
+
+def link_result(reply, action):
+    # Never relay peer strings: even a loopback port may have changed hands.
+    if reply.get('ok') is False:
+        problem = reply.get('error')
+        if (not isinstance(problem, dict) or not isinstance(problem.get('code'), str)
+                or not isinstance(problem.get('message'), str)):
+            raise ValueError
+        code = problem['code']
+        if code not in ('busy', 'expired', 'unauthorized', 'transport_disabled', 'forbidden', 'timeout'):
+            code = 'link_rejected'
+        return failure(code, 'Check Agent Link permissions and current transport in the desktop app.')
+    status = reply.get('status')
+    if (reply.get('ok') is not True or reply.get('action') != action or not isinstance(status, dict)
+            or type(status.get('playing')) is not bool or type(status.get('transport_allowed')) is not bool
+            or type(status.get('position_ticks')) is not int or status['position_ticks'] < 0
+            or type(status.get('track_count')) is not int or status['track_count'] < 0
+            or type(status.get('sample_rate')) is not int or status['sample_rate'] <= 0
+            or type(status.get('tempo_bpm')) not in (int, float) or status['tempo_bpm'] <= 0):
+        raise ValueError
+    snapshot = {key: status[key] for key in ('playing', 'transport_allowed', 'position_ticks',
+                                             'track_count', 'sample_rate', 'tempo_bpm')}
+    if type(status.get('null_audio')) is bool:
+        snapshot['null_audio'] = status['null_audio']
+    if type(status.get('position_samples')) is int:
+        snapshot['position_samples'] = status['position_samples']
+    return {'ok': True, 'action': action, 'status': snapshot, 'transport_accepted': action != 'status'}
+
+
+def live_call(config, args):
+    action = args['action']
+    if action == 'seek':
+        if type(args.get('ticks')) is not int or not 0 <= args['ticks'] <= MAX_TICKS:
+            return failure('invalid_ticks', 'Seek requires integer ticks from 0 to 1000000000.')
+    elif 'ticks' in args:
+        return failure('invalid_ticks', 'Only seek accepts ticks.')
+    if not config.pair or config.pair != pairing(config.live_session):
+        return failure('invalid_pairing', 'Restart the bridge with a fresh private Agent Link pairing file.')
+    try:
+        return link_result(exchange(config.pair, args), action)
+    except TimeoutError:
+        return failure('timeout', 'Agent Link timed out. Check desktop state before retrying.')
+    except OSError:
+        return failure('link_unavailable', 'Check the desktop session and Agent Link before retrying.')
+    except (ValueError, RecursionError):
+        return failure('invalid_reply', 'Unexpected Agent Link reply. Check desktop state before retrying.')
 
 
 def invoke(command, data=b''):
@@ -240,6 +363,12 @@ def new_song(config, args):
 
 
 def execute(config, name, args):
+    if name == 'rizz_live_status':
+        return live_call(config, {'action': 'status'})
+    if name == 'rizz_transport':
+        if args['action'] not in TRANSPORT:
+            return failure('invalid_action', 'Choose play, pause, stop or seek.')
+        return live_call(config, args)
     folder = config.folder
     if not ordinary(folder, directory=True):
         return failure('io', 'Workshop unavailable.')
@@ -314,7 +443,8 @@ def error(code, message, request_id=None):
 class Server:
     def __init__(self, config):
         self.config = config
-        self.catalog = tools(config.allow_write)
+        config.pair = pairing(config.live_session) if config.live_session else None
+        self.catalog = tools(config.allow_write, bool(config.live_session), config.allow_transport)
         self.phase = 'new'
 
     def handle(self, request):
@@ -384,7 +514,11 @@ if __name__ == '__main__':
     parser.add_argument('--cli', type=Path, required=True)
     parser.add_argument('--folder', type=Path, required=True)
     parser.add_argument('--allow-write', action='store_true', help='Enable new songs, beat WAVs and project copies')
+    parser.add_argument('--live-session', type=Path, help='Read desktop status via this private Agent Link pairing file')
+    parser.add_argument('--allow-transport', action='store_true', help='Enable live play, pause, stop and seek requests')
     options = parser.parse_args()
+    if options.allow_transport and not options.live_session:
+        parser.error('--allow-transport requires --live-session.')
     for path in (options.cli, options.folder):
         if not path.is_absolute() or str(path).startswith(('//', '\\\\')) or path.is_symlink():
             parser.error('Use absolute local paths without links.')
