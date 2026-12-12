@@ -172,7 +172,7 @@ fn read_float_wav(path: &Path) -> (hound::WavSpec, Vec<f32>, Vec<f32>) {
     let interleaved: Vec<f32> = reader.samples::<f32>().map(Result::unwrap).collect();
     let mut left = Vec::with_capacity(interleaved.len() / 2);
     let mut right = Vec::with_capacity(interleaved.len() / 2);
-    for frame in interleaved.chunks_exact(2) {
+    for frame in interleaved.as_chunks::<2>().0 {
         left.push(frame[0]);
         right.push(frame[1]);
     }
@@ -294,6 +294,43 @@ fn render_is_sample_accurate_block_independent_and_deterministic_with_real_dsp()
 }
 
 #[test]
+fn render_resamples_media_to_the_requested_engine_rate() {
+    let temp = TempDir::new("render-resample");
+    let native_rate = 44_100;
+    let (media, media_id, _) = write_media(
+        &temp.path,
+        "dc-44k1.wav",
+        rizz_fixtures::dc(0.5, 44_100),
+        native_rate,
+    );
+    let clip = Clip::new(ClipId::new(), media_id, Ticks(960), Ticks(1920)).unwrap();
+    let doc = project_with_clip("resample fixture", media, media_id, clip, Vec::new());
+    let project = save_project(&temp.path, "resample.rizz", &doc);
+
+    let mut rendered = Vec::new();
+    for block in [64usize, 512] {
+        let out = temp.path.join(format!("resampled-{block}.wav"));
+        let output = render(&project, &out, block, &[]);
+        assert_success(&output);
+        let (spec, left, _) = read_float_wav(&out);
+        assert_eq!(spec.sample_rate, 48_000);
+        assert!(
+            left[24_000..48_000]
+                .iter()
+                .any(|sample| sample.abs() > 0.01),
+            "resampled media did not become audible"
+        );
+        rendered.push(left);
+    }
+    for (index, (a, b)) in rendered[0].iter().zip(&rendered[1]).enumerate() {
+        assert!(
+            (a - b).abs() <= 1e-6,
+            "44.1→48 kHz render differs by block size at sample {index}: {a} vs {b}"
+        );
+    }
+}
+
+#[test]
 fn render_applies_clip_gain_and_pcm24_writes_dithered_24_bit_wav() {
     let temp = TempDir::new("gain-pcm24");
     let rate = 48_000;
@@ -310,7 +347,7 @@ fn render_applies_clip_gain_and_pcm24_writes_dithered_24_bit_wav() {
     let rendered = render(&project, &float_out, 512, &[]);
     assert_success(&rendered);
     let (_, left, _) = read_float_wav(&float_out);
-    let expected = 0.8 * Db::new(-6.0).unwrap().to_linear() * 0.707_106_8;
+    let expected = 0.8 * Db::new(-6.0).unwrap().to_linear() * std::f32::consts::FRAC_1_SQRT_2;
     assert!(
         (left[24_000] - expected).abs() < 2e-5,
         "impulse gain mismatch: got {}, expected {expected}",
