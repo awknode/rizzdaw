@@ -2,6 +2,7 @@
 //! worker polling, audio, command dispatch, docks, dialogs and plan flush.
 
 mod crash;
+mod handoff;
 
 use std::env;
 use std::path::{Path, PathBuf};
