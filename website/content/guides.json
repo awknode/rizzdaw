@@ -2,240 +2,309 @@
   {
     "slug": "open-afterglow",
     "category": "Getting started",
-    "title": "Open Afterglow and arrange an intro",
-    "intro": "Give the drums, bass and chords two bars to settle in before the lead arrives. Start with Afterglow, an original four-bar song in A minor.",
+    "title": "Give Afterglow a two-bar intro",
+    "intro": "Let the drums, bass and chords play on their own for eight beats. Then bring in the Glass keys melody halfway through the loop.",
     "minutes": 5,
     "image": "studio-afterglow.png",
-    "alt": "Afterglow’s four audio tracks above the mixer, with a loop spanning bars 1 to 4.",
-    "needs": "A desktop build of preview/link and the examples/afterglow folder from the source tree.",
+    "alt": "Four audio tracks in Afterglow. Glass keys fills the fourth lane from bar 1 to the start of bar 5.",
+    "needs": "The RizzDAW Workspace desktop app and the Afterglow project pack. Extract the whole folder so the projects can find their WAV files.",
     "steps": [
       {
-        "title": "Open the original song",
-        "text": "Press Ctrl+O and choose examples/afterglow/Afterglow.rizz.json. Keep the WAVs beside it. The same folder contains Afterglow-Live.rizz.json for editing the lead and Afterglow-Mix.rizz.json for exploring the mix."
+        "title": "Open the recorded version",
+        "text": "Press Ctrl+O and choose Afterglow.rizz.json in the extracted folder. Press Ctrl+0 to fit the four bars on screen. Look for Glass keys on the fourth track."
       },
       {
         "title": "Save a working copy",
-        "text": "Press Ctrl+Shift+S and save Intro.rizz beside the original. Press Ctrl+0 to fit the arrangement on screen."
+        "text": "Press Ctrl+Shift+S and save Intro.rizz beside the original. Both projects can use the same recordings."
       },
       {
-        "title": "Find the lead by ear",
-        "text": "Press Space to play. Click M on Glass keys to hear the backing alone. Click M again to bring the lead back, then press Space to stop."
+        "title": "Find the melody by ear",
+        "text": "Press Space to play. Click M on Glass keys to mute it. Listen for the high notes and their echoes to disappear. Click M again to bring them back, then press Space to stop."
       },
       {
-        "title": "Leave the first two bars open",
-        "text": "Grab the middle of the Glass keys clip’s left edge and drag it to bar 3. The clip now plays only the last two bars of the lead. Drag the top-left corner slightly right to soften the entrance."
+        "title": "Trim the lead to its last two bars",
+        "text": "Drag the middle of the clip’s left edge to the 3 on the ruler. The right edge should stay at 5. If both edges moved, press Ctrl+Z and try again closer to the left edge."
       },
       {
         "title": "Listen across the loop",
-        "text": "Press Enter to return to the start, then Space to play. Listen for the lead to enter at bar 3 and drop out when the loop returns to bar 1. Press Ctrl+S to keep the edit."
+        "text": "Press Enter to return to the start, then Space to play. Count four beats twice. The lead should enter in bar 3 and drop out when the song loops back to bar 1."
+      },
+      {
+        "title": "Soften the entrance",
+        "text": "Drag the clip’s top-left corner a little to the right to fade in the first notes. Listen for another lap, then stop playback and press Ctrl+S."
       }
     ],
-    "tip": "For two more original arrangements, follow docs/link.md for Radio Walk or docs/agent-guide.md for Moonrise. Each walkthrough builds a playable project from a recipe."
+    "tip": "If a waveform opens in Sampler, you clicked the clip body. Choose Close Studio (×) and try the edge again. For a version with editable notes, open Afterglow-Live.rizz.json."
+  },
+  {
+    "slug": "edit-in-workspace",
+    "category": "Workspace",
+    "title": "Browse clips without losing your draft",
+    "intro": "Try a one-note sketch, peek at the Afterglow melody and get your sketch back. Then change the first note of the song with the mixer in view.",
+    "minutes": 6,
+    "image": "workspace-midi.png",
+    "alt": "MIDI · Glass keys selected in Afterglow Live. The Studio drawer shows the piano roll, Return to draft and Update MIDI clip.",
+    "needs": "Afterglow-Live.rizz.json and its WAVs from the extracted Afterglow folder. The Live project plays the lead with the built-in synth.",
+    "steps": [
+      {
+        "title": "Make a tiny draft",
+        "text": "Press Ctrl+O and open Afterglow-Live.rizz.json. Save a copy with Ctrl+Shift+S. In the Studio strip, choose MIDI Studio. Click an empty cell in the piano roll to draw one note. Leave it in the editor."
+      },
+      {
+        "title": "Open a clip with one click",
+        "text": "Click once inside the MIDI · Glass keys clip on track four. The drawer now shows the 19-note lead. Drag the top edge of the drawer up if you need more room."
+      },
+      {
+        "title": "Bring back your sketch",
+        "text": "Before changing any notes, choose Return to draft. Your one note and its undo history come back. Click Undo in the piano roll to clear the test note. The song still has its original lead."
+      },
+      {
+        "title": "Try an audio clip",
+        "text": "Click the second Carbon break clip, starting at bar 3. Sampler opens at the part of break.wav used by that clip. Choose Return to draft to put the previous sampler settings back.",
+        "image": "workspace-sampler.png",
+        "alt": "The second Carbon break clip is outlined. Sampler shows a four-second waveform with pad 01 selected.",
+        "caption": "The drums here are a recording, so the clip opens in Sampler."
+      },
+      {
+        "title": "Float the piano roll over the mixer",
+        "text": "Click the MIDI · Glass keys clip again. In the Studio header, choose Float. Drag the window by its title bar until you can see the mixer and the first bar of notes."
+      },
+      {
+        "title": "Change the opening note",
+        "text": "Scroll over the grid until G5 is visible. Drag the first E5 up to G5. The melody becomes your new piano roll draft. Choose Preview to hear it alone, then Stop preview. The timeline still plays the old version."
+      },
+      {
+        "title": "Hear the change in the song",
+        "text": "Choose Update MIDI clip to change just the selected clip. Once it’s ready, choose Dock, then Close Studio (×). Press Enter and Space to listen from the start. Save with Ctrl+S."
+      }
+    ],
+    "tip": "Each editor holds one draft. Browsing is safe, but the first edit replaces that editor’s draft. To keep an earlier melody, use Add MIDI clip before editing another one. Click a track header to select the track without opening an editor."
   },
   {
     "slug": "make-a-beat",
     "category": "Drums",
     "title": "Make a beat on the 16-step grid",
-    "intro": "Build a one-bar groove from scratch. Keep the kick steady and slip a quiet snare hit in just before beat three.",
+    "intro": "Build a steady kick and an offbeat hi-hat, then tuck a quiet snare hit just before beat three. Turn the bar into a clip you can reopen in Drums.",
     "minutes": 5,
     "image": "pulse-drums.png",
-    "alt": "The Drums grid with four sound rows, numbered steps and a velocity control for the selected hit.",
-    "needs": "A project with an unused drum draft. The rack includes all the sounds for this beat.",
+    "alt": "Drums has four sound rows and 16 numbered columns. The velocity controls show the strength of the selected hit.",
+    "needs": "A new project (Ctrl+N). The built-in drum sounds are enough for this beat.",
     "steps": [
       {
-        "title": "Start with an empty rack",
-        "text": "Press Enter to put the arrangement cursor at the start. Open MIDI Studio → Drums and choose Empty. Each group of four steps lasts one beat."
+        "title": "Start with an empty grid",
+        "text": "Press Enter to put the arrangement cursor at the start. In the Studio strip, click Drums. Under Groove, choose Empty. Each group of four steps lasts one beat."
       },
       {
-        "title": "Lay down the pulse",
-        "text": "On the Kick row, click steps 1, 5, 9 and 13. Add Snare on 5 and 13. Hits in the same column play together."
+        "title": "Set the pulse",
+        "text": "On the Kick row, click steps 1, 5, 9 and 13. On Snare, click 5 and 13. Sounds in the same column play together, so you’ll hear the snare with every other kick."
       },
       {
         "title": "Fill the gaps",
-        "text": "Click steps 3, 7, 11 and 15 on the Hat row. Turn on Repeat and press Preview. Listen for a hat halfway between each pair of kicks, then press Stop."
+        "text": "On Hat, click steps 3, 7, 11 and 15. Turn on Repeat and click Preview. Listen for a hat halfway between each pair of kicks, then click Stop preview."
       },
       {
-        "title": "Add a ghost note",
-        "text": "Click step 8 on the Snare row and choose Soft below the grid. Set Swing to 20% and press Preview again. Listen for the quiet snare just ahead of the kick on step 9."
+        "title": "Add a quiet snare",
+        "text": "Click step 8 on Snare and choose Soft under Velocity. Set Swing to 20% and click Preview again. Swing delays the even steps, nudging that quiet hit closer to the kick on step 9."
       },
       {
-        "title": "Put the bar on the timeline",
-        "text": "Press Stop, then Print to Arrange. Choose Close Studio and select the new audio clip. Press Ctrl+D to repeat it for a second bar."
+        "title": "Put the beat in the song",
+        "text": "Click Stop preview, then Print audio. A new track appears at the cursor. The clip plays a WAV and carries a copy of the pattern you used to make it."
+      },
+      {
+        "title": "Try a different ending",
+        "text": "Click inside the printed clip to reopen its grid. Add a Snare hit on step 16 and click Preview. To keep both versions, stop the preview and print again. Mute one track with M before playing the song."
       }
     ],
-    "tip": "To try the original Side Street beat, choose Import JSON… in Drums and open examples/afterglow/side-street.rack.json. Changing the draft leaves your printed bar intact."
+    "tip": "If a drum clip opens in Sampler, it has no saved drum pattern. To try another editable beat, use Import JSON… in Drums and choose side-street.rack.json from the Afterglow folder."
   },
   {
     "slug": "write-a-melody",
     "category": "MIDI",
     "title": "Write a two-bar melody",
-    "intro": "Draw a rising phrase, answer it with a longer note and keep the melody editable on the timeline.",
+    "intro": "Draw a rising phrase, leave a beat of silence and answer with a longer note. Keep all six notes editable on the timeline.",
     "minutes": 6,
-    "image": "studio-roll.png",
-    "alt": "A two-bar piano roll with pitch names on the left and a velocity stem below each note.",
-    "needs": "An empty piano roll and the built-in synth. A mouse is enough.",
+    "image": "workspace-midi.png",
+    "alt": "The Afterglow piano roll shows two bars at a time, with pitch names on the left and a velocity stem for each note.",
+    "needs": "Start with a new project (Ctrl+N) and the built-in synth. You can draw the whole phrase with a mouse.",
     "steps": [
       {
         "title": "Set one cell per beat",
-        "text": "Press Enter in the arrangement. Open MIDI Studio → Piano roll and select Synth. Set Bars to 2 and Grid to 1/4."
+        "text": "Press Enter to return to the start. Open MIDI Studio and select Synth. In the piano roll, set Bars to 2 and Grid to 1/4. If you only see one bar, turn off 1 bar."
       },
       {
-        "title": "Draw the first phrase",
-        "text": "Click the C4 row at 1.1, E4 at 1.2 and G4 at 1.3. Leave beat 1.4 empty. Press Preview to hear the pause at the end of the bar."
+        "title": "Draw a rising phrase",
+        "text": "Scroll over the roll until you see C4 through A4. Click C4 at 1.1 (bar 1, beat 1), E4 at 1.2 and G4 at 1.3. Leave beat 1.4 empty. Right-click a wrong note to erase it."
       },
       {
-        "title": "Answer in the second bar",
-        "text": "Place A4 at 2.1, G4 at 2.2 and C4 at 2.3. Drag the right edge of the last C4 to the end of the bar so it lasts two beats."
+        "title": "Answer in bar two",
+        "text": "Place A4 at 2.1, G4 at 2.2 and C4 at 2.3. Drag the last C4’s right edge to the end of the bar. It should fill the final two beats."
       },
       {
         "title": "Soften the reply",
-        "text": "Drag the velocity stem below the G4 at 2.2 downward. Turn on Repeat and press Preview again. Listen for the quieter note leading into the long C4."
+        "text": "In the VEL lane, drag the stem for the second G4 down about halfway. This lowers the note’s velocity, or playing strength. Turn on Repeat and click Preview. Listen for a lighter note leading into the long C4."
       },
       {
         "title": "Keep the notes editable",
-        "text": "Press Stop, then Add MIDI clip. Choose Close Studio and press Space to hear the synth play the new clip with the arrangement."
+        "text": "Click Stop preview, then Add MIDI clip. When the new track appears, close Studio with × and press Space. To revise the phrase, stop playback, click the clip once, edit the notes and choose Update MIDI clip."
+      },
+      {
+        "title": "Optional: try a different starting point",
+        "text": "In MIDI Studio, choose Generate → Arpeggio. Select Drift and click a bar to hear its chord. Choose Cancel to keep your hand-drawn phrase in the roll.",
+        "image": "create-generator.png",
+        "alt": "Generate shows the Drift progression with bar 3 selected and its chord tones spread across the bar.",
+        "caption": "An arpeggio plays the notes of a chord one at a time."
       }
     ],
-    "tip": "To revise the melody, select its clip, open MIDI Studio and choose Load selected MIDI. After editing, choose Update MIDI clip to change that performance in place."
+    "tip": "Preview plays a snapshot. If you edit a note while it loops, click Preview again to hear the change. Use Update MIDI clip to hear the revision in the song."
   },
   {
     "slug": "slice-a-sample",
     "category": "Sampling",
     "title": "Slice a drum break into eight pads",
-    "intro": "Cut a two-bar recording into individual beats, then borrow a hit from the second bar to change the first.",
-    "minutes": 5,
-    "image": "studio-sampler.png",
-    "alt": "Sampler showing slice markers above a waveform, playable pads and the Beat loop grid.",
-    "needs": "A 120 BPM project and examples/afterglow/break.wav from the source tree.",
+    "intro": "Turn two bars of drums into eight playable beats. Rebuild the first bar and borrow a snare from the second to change its rhythm.",
+    "minutes": 6,
+    "image": "workspace-sampler.png",
+    "alt": "Carbon break open in Sampler. The Cuts controls show eight divisions, with Even cuts beside the number.",
+    "needs": "A fresh copy of Afterglow-Live.rizz.json with break.wav beside it. Keep the song at 120 BPM so each slice lasts one beat.",
     "steps": [
       {
-        "title": "Load the full break",
-        "text": "Press Enter in the arrangement. Open Sampler → Open sample… and choose break.wav. Click Full sample to include both bars."
+        "title": "Open the recorded break",
+        "text": "Press Ctrl+O and open Afterglow-Live.rizz.json. Press Enter to put the cursor at bar 1. Click inside either Carbon break clip and wait for the four-second waveform to appear in Sampler."
       },
       {
-        "title": "Make one pad per beat",
-        "text": "Set Divisions to 8 and choose Even cuts. Select Slices and click pads 01 through 08 in order. Each plays half a second of the original recording."
+        "title": "Make eight equal slices",
+        "text": "In the compact drawer, choose Cuts. Click Full sample to reset the range. Set Divisions to 8 and click Even cuts. You should see eight half-second sections."
+      },
+      {
+        "title": "Find the snare",
+        "text": "Choose Sound if the sampler tools are in tabs. Select Slices, then click pads 01 through 08 in order. Compare pad 03 with pad 08. Listen for the snare on 08."
       },
       {
         "title": "Rebuild the first bar",
-        "text": "Select Beat loop and click Clear grid. Click pad 01, then step 1. Place pad 02 on step 5, pad 03 on step 9 and pad 04 on step 13. Press Preview."
+        "text": "Choose Grid if needed. Set Output to Beat loop and click Clear grid. Click pad 01, then step 1. Place pad 02 on step 5, pad 03 on step 9 and pad 04 on step 13. Turn on Repeat and click Preview."
       },
       {
-        "title": "Swap the third beat",
-        "text": "Press Stop. Select pad 07 and click step 9 to replace pad 03. Turn on Repeat and press Preview again. The third beat now comes from the second bar."
+        "title": "Change the third beat",
+        "text": "Click Stop preview. Choose pad 08 and click step 9 to replace pad 03. Click Preview again. Listen for the extra snare on beat three, then stop the preview."
       },
       {
-        "title": "Print the new loop",
-        "text": "Press Stop, then Print to Arrange. Choose Close Studio to see the new one-bar audio clip. Keep break.wav if you want to edit the slices later."
+        "title": "Listen with the backing",
+        "text": "Click Print audio to create a new one-bar track. Close Studio with × and mute Carbon break with M. Press Enter, choose 1 in the Loop strip and press Space to hear the new beat against the bass and chords."
       }
     ],
-    "tip": "Each new hit cuts off the one before it. Leave steps empty to let a slice ring out, or add a hit just before the next beat to cut it short."
+    "tip": "The print is a separate recording. To revisit your cuts, open Sampler from the Studio strip. Save the project with Ctrl+Shift+S and keep break.wav with it."
   },
   {
     "slug": "buses-and-ducking",
     "category": "Mixing",
-    "title": "Mix with buses and duck the bass",
-    "intro": "Balance drums and bass with one volume control, remove the echo without muting the lead and hear how ducking makes room for the kick.",
+    "title": "Group the rhythm and duck the bass",
+    "intro": "Move the drums and bass together with one volume control. Then let the bass dip briefly on drum hits so you can hear the kick more clearly.",
     "minutes": 6,
     "image": "mix-map.png",
-    "alt": "Mix Map with Drums and Bass feeding Rhythm, Chords sending to Small room and Lead sending to Echo.",
-    "needs": "The examples/afterglow folder from the source tree, including the WAVs.",
+    "alt": "In Mix Map, Drums and Bass feed Rhythm. Chords sends a copy to Small room and Lead sends one to Echo.",
+    "needs": "Afterglow-Mix.rizz.json and its WAVs from the Afterglow folder. This project already has the groups and effects connected.",
     "steps": [
       {
-        "title": "Open the routed mix",
-        "text": "Press Ctrl+O and choose examples/afterglow/Afterglow-Mix.rizz.json. Press Space, open Mix Map and choose Fit to see all the cards."
+        "title": "Follow the sound",
+        "text": "Press Ctrl+O and open Afterglow-Mix.rizz.json. Press Space to play, open Mix Map and choose Fit. Follow the solid lines from Drums and Bass to Rhythm. That shared path is a group bus."
       },
       {
-        "title": "Follow the group bus",
-        "text": "Follow the solid lines from Drums and Bass to Rhythm. Select Rhythm and lower Volume by 3 dB. Both parts get quieter together. Press Ctrl+Z to restore the balance."
+        "title": "Turn down the group",
+        "text": "Select Rhythm and drag Volume from +2 dB to −1 dB. Both parts should get quieter while keeping the same balance. Press Ctrl+Z to undo the change."
       },
       {
-        "title": "Compare the echo return",
-        "text": "Select Lead. Look for Echo under Also send a copy, then follow the dashed line to the Echo card. Click M on Echo to remove the repeats while the lead keeps playing. Click M again to bring them back."
+        "title": "Remove only the echoes",
+        "text": "Select Lead. Find Echo under Also send a copy and follow the dashed line to the Echo card. Click M on Echo. The melody stays while its repeats disappear. Click M again to restore them."
       },
       {
         "title": "Hear the bass without ducking",
-        "text": "Select Bass, the part that dips in volume. Under Make space for, click Disconnect. Listen for how the bass and kick overlap now that the drums no longer trigger a dip."
+        "text": "Select Bass. Under Make space for, click Disconnect. Listen for the bass and kick to overlap. You’ve removed the cue that tells Bass when to dip."
       },
       {
-        "title": "Set the depth by ear",
-        "text": "Choose Drums under Make space for. Set Lower by to 3 dB, then try 6 dB. Listen to the bass recover between hits. The dotted line carries a cue, so no drum audio gets mixed into Bass."
+        "title": "Set the dip by ear",
+        "text": "With Bass still selected, choose Drums under Make space for. Set Lower by to 3 dB, then try 6 dB. Listen to the bass recover between hits. If it pulses too much, reduce the amount."
       },
       {
-        "title": "Save your mix",
-        "text": "Choose Back to return to the arrangement. Press Ctrl+Shift+S and save your version under a new .rizz filename beside the original."
+        "title": "Check the mix beside the song",
+        "text": "Choose Float to see the map over the timeline. Use Expand for the full map or Back to close it. Stop playback and press Ctrl+Shift+S to save your mix as a new .rizz project."
       }
     ],
-    "tip": "To build a bus in your own project, click + Group, choose Rename, enter a name and click Apply. Select each track in turn and choose the group under Sound goes to."
+    "tip": "To make your own bus, click + Group, choose Rename, enter a name and click Apply. Select each track and choose the group under Sound goes to. If several parts fall silent together, check M on the group."
   },
   {
     "slug": "record-a-take",
     "category": "Recording",
-    "title": "Record a take with a count-in",
-    "intro": "Sing the same line twice after a single count-in, then compare both takes at the same point in the song.",
+    "title": "Record two takes with one count-in",
+    "intro": "Sing the same line twice without stopping. Compare the performances from the same point in the song and keep your favorite in the mix.",
     "minutes": 7,
-    "image": "live-count.png",
-    "alt": "Record audio during a one-bar count-in with a live mono input meter.",
-    "needs": "A working microphone input and headphones. Use matching input and default output sample rates for monitoring.",
+    "image": "pulse-takes.png",
+    "alt": "Record audio lists two passes under Session takes, with controls to preview a pass or add it as a track.",
+    "needs": "A working microphone input, headphones and a project in 4/4. Use matching input and default output sample rates for monitoring.",
     "steps": [
       {
-        "title": "Choose where the take starts",
-        "text": "Stop playback and place the playhead where the take should begin. Press Enter for the start of the song. Open Record from the strip under the transport."
+        "title": "Choose the recording start",
+        "text": "Stop playback and press Enter to return to the start. In the Studio strip, click Record. Choose Expand if you need more room for the input settings."
       },
       {
-        "title": "Select the microphone",
-        "text": "Choose your input device, then Mono and the mic’s Channel. Click Refresh if the device is missing. Leave Monitor this take off if you already hear yourself through your interface."
+        "title": "Select your microphone",
+        "text": "Choose the input device, select Mono and set Channel to the mic input. Click Refresh if the device is missing. Leave Monitor this take off if you already hear yourself through your interface."
       },
       {
-        "title": "Set up two takes",
-        "text": "Set Punch to 2 bars, Passes to 2 and Offset to 0 ms. Leave Play arrangement on capture start off for this exercise. Backing playback won’t restart at the second pass."
+        "title": "Set up two passes",
+        "text": "Set Punch to 2 bars first, then Passes to 2 and Offset to 0 ms. Leave Play arrangement on capture start off. Backing playback won’t restart for the second pass."
       },
       {
         "title": "Count in once",
-        "text": "Set Count-in to 1 bar, raise Click volume to a comfortable level and enable During take. Press Record inside the panel. After four clicks, sing two bars and repeat immediately for another two."
+        "text": "Set Count-in to 1 bar, turn on During take and set Click volume low. Click Record inside the panel. After four clicks, sing for eight beats and repeat immediately for eight more.",
+        "image": "live-count.png",
+        "alt": "The count-in display shows four beats and a mono input meter during a one-bar count-in.",
+        "caption": "The count-in comes before the first pass only."
       },
       {
-        "title": "Compare the performances",
-        "text": "Wait for both WAVs to finish writing. The last full pass appears on the timeline. In Session takes, select the first pass and choose Add as new track."
+        "title": "Bring back the first performance",
+        "text": "Wait for both WAVs to finish writing. The last complete pass goes on the timeline. In Session takes, select Pass 1 of 2 and click Add as new track. Both clips now start at the same point."
       },
       {
-        "title": "Listen to one take at a time",
-        "text": "Choose Close Studio. Click M on one take and play from the recording start. Swap the mute buttons and replay the same section. Leave the take you prefer unmuted."
+        "title": "Compare one voice at a time",
+        "text": "Close Studio with ×. Click M on one take, then press Enter and Space to play. Stop, swap the mute buttons and replay from the start. Leave your favorite unmuted and save the project."
       }
     ],
-    "tip": "Check the first sound against the grid before overdubbing. Recording and playback can start slightly apart. Check timing compares two WAVs to suggest an offset for future takes."
+    "tip": "If recording stops unexpectedly, check Session takes for a Partial WAV before trying again. Use Preview · first 10 s to hear what survived. Add anything worth keeping to the project before closing the session."
   },
   {
     "slug": "export-wav",
     "category": "Export",
     "title": "Export a WAV and check loudness",
-    "intro": "Render a stereo mix, check for samples at the digital limit and compare the loudness of two versions.",
+    "intro": "Make a stereo file you can share, check its peaks and compare the loudness of two versions of your mix.",
     "minutes": 5,
     "image": "linux-wave3-export.png",
-    "alt": "Export WAV dialog with a destination, sample rate, block size and Float32 and PCM24 format options.",
-    "needs": "An arrangement with its audio files and a matching rizzdaw-cli build beside the desktop app.",
+    "alt": "Export WAV shows the destination, sample rate, block size and a choice of Float32 or PCM24.",
+    "needs": "A project with its audio files and a matching rizzdaw-cli build beside the desktop app. To follow the example, open Afterglow.rizz.json.",
     "steps": [
       {
         "title": "Check what will play",
-        "text": "Close Studio and listen from the start. Check mute and solo settings. Export includes current arrangement edits from the start through the last clip, even if a shorter loop is active."
+        "text": "Close Studio, press Enter and play the song. Check M (mute) and S (solo) on each track. Export includes unsaved arrangement edits from the start through the last clip, even when the loop is shorter.",
+        "image": "studio-afterglow.png",
+        "alt": "All four tracks in Afterglow have mute and solo off. The last clips end at the start of bar 5.",
+        "caption": "At 120 BPM, the original four-bar song should export as eight seconds."
       },
       {
         "title": "Choose a new file",
-        "text": "Open Project → Export WAV… and click Browse… beside Destination. Choose a new name such as Mix-01.wav. Existing files won’t be replaced."
+        "text": "Stop playback. Open Project → Export WAV… and click Browse… beside Destination. Choose a new name such as Mix-01.wav. If that file already exists, choose another name."
       },
       {
         "title": "Render the stereo mix",
-        "text": "Set Sample rate to 48000 Hz. Choose PCM24 · TPDF dither for a 24-bit file or Float32 for further editing. Click Start export and wait for Export check."
+        "text": "Set Sample rate to 48000 Hz and choose PCM24 · TPDF dither for a 24-bit WAV. Leave Block size as it is. Click Start export and wait for Export check."
       },
       {
-        "title": "Look for clipping",
-        "text": "Read Sample peak and Samples at or beyond the limit. Note the Integrated reading in LUFS. If the sample count is above zero, lower the loudest tracks or their group before the next export."
+        "title": "Check the peaks",
+        "text": "Read Sample peak and Samples at or beyond the limit. If the count is above zero, lower the loudest tracks or their group before exporting again. Note the Integrated reading in LUFS, the loudness of the whole mix."
       },
       {
-        "title": "Compare loudness",
-        "text": "Export your next revision as Mix-02.wav and compare the Integrated readings. A mix at −16 LUFS is quieter overall than one at −13 LUFS. Play both WAVs at the same listening volume to judge the balance."
+        "title": "Compare two versions",
+        "text": "Click Close, make one balance change and export Mix-02.wav. Compare the Integrated readings: −16 LUFS is quieter overall than −13 LUFS. Match the listening levels by ear before deciding which balance you prefer."
       }
     ],
-    "tip": "Sample peak measures stored samples, so it can miss peaks between them. A dash for Integrated can mean the audio is too short or quiet for a loudness reading."
+    "tip": "Sample peak measures the stored samples and can miss peaks between them. A dash for Integrated can mean the audio was too short or quiet for a loudness reading."
   }
 ]
