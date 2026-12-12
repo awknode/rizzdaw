@@ -169,6 +169,28 @@ fn parallel_paths_align_before_group_devices_and_again_at_master() {
 }
 
 #[test]
+fn seek_discards_pending_compensation_audio() {
+    let mut p = Proj::new();
+    let delay = builtin(BuiltinKind::GainPan);
+    let factory = TestFactory::default().with(delay.id(), || Box::new(LatencyProc::new(37)));
+    let sum = p.add_track(bus(Role::Group));
+    let slow = p.add_track(bus(Role::Group).with_devices(vec![Arc::new(delay)]));
+    edit(&mut p, slow, |t| t.output = Some(sum));
+    let t = source(&mut p, impulse(24000));
+    let id = p.add_track(t);
+    edit(&mut p, id, |t| t.send = Some(sum));
+    let mut r = OfflineRenderer::new(Arc::new(p.compile_with(&factory, 13)), 97).unwrap();
+    let (mut l, mut right) = ([0.; 100], [0.; 100]);
+    assert_no_alloc(|| r.render_into(&mut l[..10], &mut right));
+    r.start_at(500);
+    assert_no_alloc(|| r.render_into(&mut l, &mut right));
+    assert!(nonzero(&l).is_empty());
+    r.start_at(0);
+    assert_no_alloc(|| r.render_into(&mut l, &mut right));
+    assert_eq!(nonzero(&l), [37]);
+}
+
+#[test]
 fn automation_uses_absolute_samples_even_across_multiple_wraps() {
     let mut p = Proj::new();
     let t = source(&mut p, dc(0.5, 24000));
