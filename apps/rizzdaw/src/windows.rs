@@ -161,7 +161,10 @@ impl Windows {
         if let Some(path) = s.recovery_path().map(ToOwned::to_owned) {
             egui::Modal::new(egui::Id::unique("recovery")).show(ctx, |ui| {
                 ui.heading("Recover project?");
-                ui.label(format!("A newer autosave is available: {}", path.display()));
+                ui.label(format!("An autosave is available: {}", path.display()));
+                ui.label(
+                    "If the original project cannot be verified, Restore opens an unsaved copy.",
+                );
                 ui.horizontal(|ui| {
                     let result = if ui.button("Restore").clicked() {
                         s.restore_recovery()
