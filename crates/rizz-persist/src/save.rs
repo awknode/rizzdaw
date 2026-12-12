@@ -13,8 +13,8 @@
 //! returned [`SaveError`] names the failed step.
 
 use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
@@ -126,8 +126,8 @@ impl SaveError {
 }
 
 /// Test-only fault-injection hooks (R-FILE-02 verification). Compiled only
-/// with the `fault-injection` cargo feature, which release builds never enable.
-#[cfg(feature = "fault-injection")]
+/// with the `fault-injection` cargo feature and debug assertions.
+#[cfg(all(feature = "fault-injection", debug_assertions))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     /// Fail with [`SaveErrorKind::Injected`] right after the given step completes.
@@ -144,7 +144,7 @@ pub struct SaveOptions {
     /// ([`FileFormat::from_path`]).
     pub format: Option<FileFormat>,
     /// Test hook (feature `fault-injection` only).
-    #[cfg(feature = "fault-injection")]
+    #[cfg(all(feature = "fault-injection", debug_assertions))]
     pub fault: Option<Fault>,
 }
 
@@ -154,7 +154,7 @@ impl SaveOptions {
     pub fn with_format(format: FileFormat) -> Self {
         Self {
             format: Some(format),
-            #[cfg(feature = "fault-injection")]
+            #[cfg(all(feature = "fault-injection", debug_assertions))]
             fault: None,
         }
     }
@@ -181,12 +181,56 @@ pub fn temp_prefix(target: &Path) -> String {
     format!("{name}.tmp-")
 }
 
-fn temp_path(target: &Path) -> PathBuf {
-    let random = uuid::Uuid::new_v4().simple().to_string();
-    target.with_file_name(format!("{}{}", temp_prefix(target), &random[..16]))
+// Reopening the staged project is required by R-FILE-02, so lock a separate
+// marker rather than the data file (Windows honors locks during reads).
+// The marker gets its digest only *after* create_new and a successful sync.
+struct TempLease {
+    marker: PathBuf,
+    file: fs::File,
 }
 
-#[cfg(feature = "fault-injection")]
+impl TempLease {
+    fn create(temp: &Path, marker: PathBuf) -> std::io::Result<(Self, fs::File)> {
+        let file = fs::File::create_new(&marker)?;
+        let lease = Self { marker, file };
+        lease.file.try_lock()?;
+        Ok((lease, fs::File::create_new(temp)?))
+    }
+}
+
+impl Drop for TempLease {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.marker);
+    }
+}
+
+fn marker_path(target: &Path, token: &str) -> PathBuf {
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    target.with_file_name(format!("{name}.rizz-write-{token}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forced_name_collision_does_not_arm_temp_cleanup() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        let temp = dir.join("song.rizz.tmp-collision");
+        let marker = dir.join("song.rizz.rizz-write-collision");
+        fs::write(&temp, b"other owner's temp").unwrap();
+        assert!(
+            matches!(TempLease::create(&temp, marker.clone()), Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(fs::read(&temp).unwrap(), b"other owner's temp");
+        assert!(!marker.exists());
+        fs::remove_file(temp).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+}
+
+#[cfg(all(feature = "fault-injection", debug_assertions))]
 fn check_fault(opts: &SaveOptions, step: SaveStep) -> Result<(), SaveError> {
     if opts.fault == Some(Fault::FailAfter(step)) {
         return Err(SaveError::new(step, SaveErrorKind::Injected));
@@ -194,13 +238,13 @@ fn check_fault(opts: &SaveOptions, step: SaveStep) -> Result<(), SaveError> {
     Ok(())
 }
 
-#[cfg(not(feature = "fault-injection"))]
+#[cfg(not(all(feature = "fault-injection", debug_assertions)))]
 #[allow(clippy::unnecessary_wraps)]
 fn check_fault(_opts: &SaveOptions, _step: SaveStep) -> Result<(), SaveError> {
     Ok(())
 }
 
-#[cfg(feature = "fault-injection")]
+#[cfg(all(feature = "fault-injection", debug_assertions))]
 fn corrupt_temp(opts: &SaveOptions, temp: &Path) -> Result<(), SaveError> {
     if let Some(Fault::CorruptTemp(offset)) = opts.fault {
         let mut bytes = fs::read(temp).map_err(|e| SaveError::io(SaveStep::Sync, &e))?;
@@ -213,7 +257,7 @@ fn corrupt_temp(opts: &SaveOptions, temp: &Path) -> Result<(), SaveError> {
     Ok(())
 }
 
-#[cfg(not(feature = "fault-injection"))]
+#[cfg(not(all(feature = "fault-injection", debug_assertions)))]
 #[allow(clippy::unnecessary_wraps)]
 fn corrupt_temp(_opts: &SaveOptions, _temp: &Path) -> Result<(), SaveError> {
     Ok(())
@@ -232,6 +276,19 @@ pub fn save_atomic(
     ext: &Extensions,
     codec: &dyn ParamCodec,
     opts: &SaveOptions,
+) -> Result<SaveOutcome, SaveError> {
+    save_atomic_checked(target, doc, ext, codec, opts, |_| Ok(()))
+}
+
+/// Run a last check on the verified generation before (and never after)
+/// committing it. Used by Collect to recheck the actual delivered files.
+pub(crate) fn save_atomic_checked(
+    target: &Path,
+    doc: &Document,
+    ext: &Extensions,
+    codec: &dyn ParamCodec,
+    opts: &SaveOptions,
+    before_replace: impl FnOnce(&[u8]) -> Result<(), SaveError>,
 ) -> Result<SaveOutcome, SaveError> {
     let format = opts.format.unwrap_or_else(|| FileFormat::from_path(target));
 
@@ -260,8 +317,39 @@ pub fn save_atomic(
     check_fault(opts, SaveStep::Compress)?;
 
     // 3..7 with cleanup of the temp file on failure.
-    let temp = temp_path(target);
-    let result = write_verify_replace(target, &temp, &bytes, (doc, ext), &expected, codec, opts);
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    let temp = target.with_file_name(format!("{}{token}", temp_prefix(target)));
+    let (mut lease, mut file) = TempLease::create(&temp, marker_path(target, &token))
+        .map_err(|e| SaveError::io(SaveStep::WriteTemp, &e))?;
+    // Only a successful create_new gives us ownership and arms cleanup.
+    let result = (|| {
+        // 3. Write the temp file.
+        file.write_all(&bytes)
+            .map_err(|e| SaveError::io(SaveStep::WriteTemp, &e))?;
+        check_fault(opts, SaveStep::WriteTemp)?;
+
+        // 4. Flush and sync.
+        file.flush()
+            .map_err(|e| SaveError::io(SaveStep::Sync, &e))?;
+        file.sync_all()
+            .map_err(|e| SaveError::io(SaveStep::Sync, &e))?;
+        drop(file);
+        lease
+            .file
+            .write_all(blake3::hash(&bytes).as_bytes())
+            .map_err(|e| SaveError::io(SaveStep::Sync, &e))?;
+        check_fault(opts, SaveStep::Sync)?;
+        corrupt_temp(opts, &temp)?;
+
+        verify(&temp, doc, ext, &expected, codec)?;
+        check_fault(opts, SaveStep::Verify)?;
+        before_replace(&bytes)?;
+
+        // 6. Atomic replace (rename replaces existing files on Windows too).
+        fs::rename(&temp, target).map_err(|e| SaveError::io(SaveStep::Replace, &e))?;
+        // 7. Sync the directory (best effort; the save already succeeded).
+        Ok::<_, SaveError>(sync_dir(target))
+    })();
     match result {
         Ok(dir_synced) => Ok(SaveOutcome {
             path: target.to_path_buf(),
@@ -279,34 +367,13 @@ pub fn save_atomic(
     }
 }
 
-fn write_verify_replace(
-    target: &Path,
+fn verify(
     temp: &Path,
-    bytes: &[u8],
-    (doc, ext): (&Document, &Extensions),
+    doc: &Document,
+    ext: &Extensions,
     expected: &serde_json::Value,
     codec: &dyn ParamCodec,
-    opts: &SaveOptions,
-) -> Result<bool, SaveError> {
-    // 3. Write the temp file (create_new: never clobber anything).
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(temp)
-        .map_err(|e| SaveError::io(SaveStep::WriteTemp, &e))?;
-    file.write_all(bytes)
-        .map_err(|e| SaveError::io(SaveStep::WriteTemp, &e))?;
-    check_fault(opts, SaveStep::WriteTemp)?;
-
-    // 4. Flush and sync.
-    file.flush()
-        .map_err(|e| SaveError::io(SaveStep::Sync, &e))?;
-    file.sync_all()
-        .map_err(|e| SaveError::io(SaveStep::Sync, &e))?;
-    drop(file);
-    check_fault(opts, SaveStep::Sync)?;
-    corrupt_temp(opts, temp)?;
-
+) -> Result<(), SaveError> {
     // 5. Re-open, decode fully, compare semantically.
     let written = fs::read(temp).map_err(|e| SaveError::io(SaveStep::Verify, &e))?;
     let loaded = decode_any(&written, codec)
@@ -321,13 +388,7 @@ fn write_verify_replace(
             SaveErrorKind::VerifyMismatch,
         ));
     }
-    check_fault(opts, SaveStep::Verify)?;
-
-    // 6. Atomic replace (rename replaces existing files on Windows too).
-    fs::rename(temp, target).map_err(|e| SaveError::io(SaveStep::Replace, &e))?;
-
-    // 7. Sync the directory (best effort; the save already succeeded).
-    Ok(sync_dir(target))
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -346,8 +407,9 @@ fn sync_dir(_target: &Path) -> bool {
     false
 }
 
-/// Deletes leftover `<target>.tmp-*` files next to `target` (for example
-/// after a crash mid-save). Returns how many were removed.
+/// Deletes only completed temp writes with an abandoned lease and matching
+/// digest. Foreign, incomplete, legacy and actively written files are left
+/// alone. Returns how many staged files were removed.
 ///
 /// # Errors
 /// I/O errors listing the directory.
@@ -360,9 +422,35 @@ pub fn cleanup_temp_files(target: &Path) -> std::io::Result<usize> {
     let mut n = 0;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
-        if entry.file_name().to_string_lossy().starts_with(&prefix)
-            && fs::remove_file(entry.path()).is_ok()
+        let name = entry.file_name();
+        let Some(token) = name.to_str().and_then(|n| n.strip_prefix(&prefix)) else {
+            continue;
+        };
+        if token.len() != 32
+            || !token.bytes().all(|c| c.is_ascii_hexdigit())
+            || !entry.file_type()?.is_file()
         {
+            continue;
+        }
+        let marker = marker_path(target, token);
+        if !fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file() && m.len() == 32) {
+            continue;
+        }
+        let Ok(mut lease) = fs::File::open(&marker) else {
+            continue;
+        };
+        if lease.try_lock().is_err() {
+            continue;
+        }
+        let mut expected = [0; 32];
+        if lease.read_exact(&mut expected).is_err() {
+            continue;
+        }
+        if crate::paths::hash_file(&entry.path())
+            .is_ok_and(|digest| digest == blake3::Hash::from_bytes(expected).to_string())
+        {
+            fs::remove_file(entry.path())?;
+            fs::remove_file(marker)?;
             n += 1;
         }
     }

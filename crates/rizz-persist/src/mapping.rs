@@ -41,6 +41,41 @@ pub trait ParamCodec {
     /// Choice tokens for parameter `key` of device type `device_type`
     /// (`builtin.filter`, ...), or `None` for continuous/unknown parameters.
     fn choices(&self, device_type: &str, key: &str) -> Option<&'static [&'static str]>;
+
+    /// Whether the current model interprets this numeric parameter as f32.
+    /// Defaults to the v1 built-ins and any additional enum descriptors, so
+    /// codecs implementing only `choices` continue to read old projects.
+    fn models_number(&self, device_type: &str, key: &str) -> bool {
+        match device_type {
+            "builtin.gain_pan"
+                if matches!(
+                    key,
+                    "gain_db" | "pan" | "phase_invert_l" | "phase_invert_r" | "mono"
+                ) =>
+            {
+                true
+            }
+            "builtin.filter" if matches!(key, "mode" | "freq_hz" | "q" | "gain_db" | "slope") => {
+                true
+            }
+            "builtin.compressor"
+                if matches!(
+                    key,
+                    "threshold_db"
+                        | "ratio"
+                        | "knee_db"
+                        | "attack_ms"
+                        | "release_ms"
+                        | "makeup_db"
+                        | "mix"
+                        | "detector"
+                ) =>
+            {
+                true
+            }
+            _ => self.choices(device_type, key).is_some(),
+        }
+    }
 }
 
 /// A codec that knows no enumerated parameters (every value is a number).
@@ -62,6 +97,14 @@ pub struct DescriptorCodec {
 }
 
 impl ParamCodec for DescriptorCodec {
+    fn models_number(&self, device_type: &str, key: &str) -> bool {
+        NoCodec.models_number(device_type, key)
+            || self.tables.iter().any(|(kind, table)| {
+                Some(*kind) == BuiltinKind::from_type_str(device_type)
+                    && table.iter().any(|d| d.key == key)
+            })
+    }
+
     fn choices(&self, device_type: &str, key: &str) -> Option<&'static [&'static str]> {
         let kind = BuiltinKind::from_type_str(device_type)?;
         let (_, table) = self.tables.iter().find(|(k, _)| *k == kind)?;
@@ -541,6 +584,18 @@ pub(crate) fn params_from_dto(
 ) -> ParamValues {
     let mut out = ParamValues::new();
     for (key, v) in params {
+        // Only known keys may round an integer or higher-precision float.
+        // Everything else travels through the same opaque map as objects
+        // and unknown tokens, including values beyond the range of f32.
+        let v = match v {
+            ParamValueV1::Other(serde_json::Value::Number(ref n))
+                if codec.models_number(device_type, &key)
+                    && let Some(f) = n.as_f64() =>
+            {
+                ParamValueV1::Num(f as f32)
+            }
+            value => value,
+        };
         match v {
             ParamValueV1::Num(f) if f.is_finite() => out = out.with(key, f),
             ParamValueV1::Num(_) => warnings.push(LoadWarning::NonFiniteParam {

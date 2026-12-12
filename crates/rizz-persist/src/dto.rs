@@ -210,12 +210,33 @@ pub struct ClipV1 {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ParamValueV1 {
-    /// Plain numeric value.
-    Num(f32),
+    /// A modeled value. Do not let untagged deserialization narrow arbitrary
+    /// JSON numbers before the device type and key are available (R-FILE-04).
+    Num(#[serde(serialize_with = "write_f32", deserialize_with = "exact_f32")] f32),
     /// Enumerated choice token (via [`crate::ParamCodec`]).
     Token(String),
     /// Anything else (preserved, not interpreted).
     Other(Value),
+}
+
+// ParamValues also supports arbitrary caller-defined numeric keys. Encode
+// their exact value just as serde_json::to_value does, even with a text
+// serializer, so they can round-trip without a registered descriptor.
+fn write_f32<S: serde::Serializer>(value: &f32, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_f64(f64::from(*value))
+}
+
+fn exact_f32<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    let number = serde_json::Number::deserialize(deserializer)?;
+    if number.is_f64()
+        && let Some(value) = number.as_f64()
+        && f64::from(value as f32) == value
+    {
+        return Ok(value as f32);
+    }
+    // Includes *all* integers: keep integer representation and all bits.
+    // Untagged deserialization retries as Other(Value::Number(...)).
+    Err(serde::de::Error::custom("not a lossless f32"))
 }
 
 /// One device slot (built-in or CLAP).

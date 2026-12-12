@@ -201,29 +201,54 @@ fn j6_null_output_matches_cli() {
     let case = Case::new("GUI-J6");
     let mut h = fixture(&case);
     assert_eq!(session(&h).engine().sample_rate, 48_000);
-    h.key_press(Key::Space);
-    let mut scope = vec![];
-    until(&mut h, "one bar", |s| {
-        s.scope(&mut scope);
-        s.engine().position_samples >= 96_512
-    });
-    h.key_press(Key::Space);
-    h.run_steps(2);
-    // The null thread writes silence even while stopped. Keep the full bar
-    // from Play, removing only the arbitrary pre-Play queue prefix. All
-    // non-silent samples and the entire known lead-in must be present.
-    for block in [64, 512, 4096] {
+    let renders = [64, 512, 4096].map(|block| {
         let wav = case.render(&case.song(), &format!("{block}.wav"), block, BAR);
-        let mono: Vec<_> = wav
-            .as_chunks::<2>()
+        wav.as_chunks::<2>()
             .0
             .iter()
             .map(|[l, r]| 0.5 * (l + r))
-            .collect();
-        let onset = |pcm: &[f32]| pcm.iter().position(|&x| x.abs() > 1e-6).unwrap();
-        let offset = onset(&scope).checked_sub(onset(&mono)).unwrap();
-        assert!(scope[..offset].iter().all(|x| *x == 0.));
-        crate::playback::assert_pcm(&scope[offset..offset + BAR], &mono);
+            .collect::<Vec<_>>()
+    });
+    let onset = |pcm: &[f32]| pcm.iter().position(|&x| x.abs() > 1e-6);
+    let cli_onset = onset(&renders[0]).expect("silent CLI mix");
+    assert!(cli_onset >= 24_000, "missing first beat of silence");
+
+    // Each UI frame drains the scope once. The live cursor can advance again
+    // before we read it, so keep stepping until the aligned bar is in hand.
+    let mut scope = vec![];
+    let deadline = Instant::now() + Duration::from_secs(15);
+    h.key_press(Key::Space);
+    let offset = loop {
+        h.step();
+        let s = session(&h);
+        s.scope(&mut scope);
+        let engine = s.engine();
+        if engine.position_samples >= 96_512
+            && let Some(first) = onset(&scope)
+        {
+            let offset = first.checked_sub(cli_onset).expect("missing scope lead-in");
+            if scope.len() >= offset + BAR {
+                break offset;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "waiting for {BAR} samples: scope len={}, onset={:?}, CLI onset={cli_onset}, {engine:?}",
+            scope.len(),
+            onset(&scope)
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    h.key_press(Key::Space);
+    h.run_steps(2);
+
+    // Only stopped-thread silence may precede Play. Keep the entire lead-in
+    // and all non-silent samples in the same window for every block size.
+    assert!(scope[..offset].iter().all(|x| *x == 0.));
+    assert!(scope[offset + BAR..].iter().all(|x| *x == 0.));
+    for mono in &renders {
+        assert_eq!(onset(mono), Some(cli_onset));
+        crate::playback::assert_pcm(&scope[offset..offset + BAR], mono);
     }
 }
 
