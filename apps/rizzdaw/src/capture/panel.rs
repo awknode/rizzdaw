@@ -1,0 +1,242 @@
+use std::path::Path;
+use std::sync::atomic::Ordering::Relaxed;
+
+use cpal::traits::{DeviceTrait, HostTrait};
+use egui::{Button, DragValue, Label, RichText, Ui, vec2};
+use rizz_ui::theme::tokens as color;
+
+use super::{Recorder, device};
+
+impl Recorder {
+    fn refresh(&mut self) {
+        let inputs =
+            device::host().and_then(|host| host.input_devices().map_err(|e| e.to_string()));
+        self.devices = Some(match inputs {
+            Ok(inputs) => inputs
+                .filter_map(|device| {
+                    let id = device.id().ok()?.to_string();
+                    let name = device
+                        .description()
+                        .map(|d| d.name().to_owned())
+                        .unwrap_or_else(|_| id.clone());
+                    Some((id, name))
+                })
+                .collect(),
+            Err(message) => {
+                self.notice = message;
+                Vec::new()
+            }
+        });
+    }
+
+    fn settings(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let devices = self.devices.as_deref().unwrap_or_default();
+            let label = self
+                .prefs
+                .device
+                .as_ref()
+                .map_or("System default input", |id| {
+                    devices
+                        .iter()
+                        .find(|(key, _)| key == id)
+                        .map_or("Missing input", |(_, name)| name.as_str())
+                });
+            egui::ComboBox::from_id_salt("take-input")
+                .width(260.0)
+                .truncate()
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.prefs.device, None, "System default input");
+                    for (id, name) in devices {
+                        ui.selectable_value(&mut self.prefs.device, Some(id.clone()), name)
+                            .on_hover_text(id);
+                    }
+                });
+            if ui.button("Refresh").clicked() {
+                self.refresh();
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.prefs.stereo, false, "Mono");
+            ui.selectable_value(&mut self.prefs.stereo, true, "Stereo");
+            let mut channel = self.prefs.channel + 1;
+            ui.label("Channel");
+            ui.add(DragValue::new(&mut channel).range(1..=64));
+            self.prefs.channel = channel - 1;
+            if self.prefs.stereo {
+                ui.label(format!("+ {}", channel + 1));
+            }
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label("Punch length");
+            ui.add(
+                DragValue::new(&mut self.prefs.bars)
+                    .range(0..=128)
+                    .suffix(" bars"),
+            );
+            ui.weak("0 = manual stop");
+        });
+        ui.horizontal(|ui| {
+            ui.label("Offset");
+            ui.add(
+                DragValue::new(&mut self.prefs.offset_ms)
+                    .range(-1000..=1000)
+                    .suffix(" ms"),
+            );
+            ui.weak("Negative shifts earlier");
+        });
+        ui.small("Audio shifted before project start is trimmed.");
+        ui.add_space(6.0);
+        ui.checkbox(
+            &mut self.prefs.monitor,
+            "Monitor this take  ·  default output  /  −18 dB",
+        );
+        ui.colored_label(color::WARNING, "Use headphones to prevent feedback.");
+        if ui
+            .button("Save input preferences")
+            .on_hover_text("Monitoring always starts off")
+            .clicked()
+        {
+            self.notice = self.prefs.save().map_or_else(
+                |e| format!("Cannot save preferences: {e}"),
+                |()| "Input preferences saved".into(),
+            );
+        }
+    }
+
+    fn meters(&mut self, ui: &mut Ui) {
+        for (i, meter) in self
+            .live
+            .peaks
+            .iter()
+            .enumerate()
+            .take(if self.prefs.stereo { 2 } else { 1 })
+        {
+            let peak = f32::from_bits(meter.swap(0, Relaxed));
+            self.levels[i] = if self.recording() {
+                peak.max(self.levels[i] * 0.85)
+            } else {
+                0.0
+            };
+            let db = 20.0 * self.levels[i].log10();
+            let tint = if db >= 0.0 {
+                color::DANGER
+            } else if db > -6.0 {
+                color::WARNING
+            } else {
+                color::SUCCESS
+            };
+            ui.horizontal(|ui| {
+                ui.monospace(format!("{:02}", self.prefs.channel as usize + i + 1));
+                let (bar, _) = ui.allocate_exact_size(
+                    vec2((ui.available_width() - 88.0).max(16.0), 12.0),
+                    egui::Sense::hover(),
+                );
+                ui.painter().rect_filled(bar, 3, color::STROKE);
+                let mut fill = bar;
+                fill.set_width(bar.width() * ((db + 60.0) / 60.0).clamp(0.0, 1.0));
+                ui.painter().rect_filled(fill, 3, tint);
+                ui.monospace(if db < -60.0 {
+                    "— dB".into()
+                } else {
+                    format!("{db:.1} dB")
+                });
+            });
+        }
+    }
+
+    pub fn ui(&mut self, ui: &mut Ui, folder: &Path, bpm: f64, at_ticks: i64) {
+        if self.devices.is_none() {
+            self.refresh();
+        }
+        let active = self.active();
+        if active {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(33));
+        }
+        ui.columns(2, |cols| {
+            let ui = &mut cols[0];
+            ui.strong("INPUT  /  ROUTING");
+            ui.add_space(6.0);
+            ui.add_enabled_ui(!active, |ui| self.settings(ui));
+            let ui = &mut cols[1];
+            egui::Frame::new()
+                .fill(color::PANEL)
+                .corner_radius(8)
+                .inner_margin(14)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let status = if self.recording() {
+                        "RECORDING"
+                    } else if !active {
+                        "READY"
+                    } else if self.live.stop.load(Relaxed) {
+                        "FINALIZING"
+                    } else {
+                        "OPENING"
+                    };
+                    ui.colored_label(
+                        if self.recording() {
+                            color::DANGER
+                        } else {
+                            color::TEXT_DIM
+                        },
+                        status,
+                    );
+                    let rate = self.live.rate.load(Relaxed);
+                    let ms = self.live.frames.load(Relaxed) * 1000 / u64::from(rate.max(1));
+                    ui.label(
+                        RichText::new(format!(
+                            "{:02}:{:02}.{:03}",
+                            ms / 60000,
+                            ms / 1000 % 60,
+                            ms % 1000
+                        ))
+                        .monospace()
+                        .size(30.0),
+                    );
+                    self.meters(ui);
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                !active && self.finished.is_none(),
+                                Button::new(RichText::new("Record").strong().color(color::BG))
+                                    .fill(color::DANGER)
+                                    .min_size(vec2(110.0, 34.0)),
+                            )
+                            .clicked()
+                        {
+                            self.start(folder.to_owned(), bpm, at_ticks);
+                        }
+                        if ui
+                            .add_enabled(active, Button::new("Stop").min_size(vec2(84.0, 34.0)))
+                            .clicked()
+                        {
+                            self.stop();
+                        }
+                    });
+                    if active && self.live.monitor_muted.load(Relaxed) {
+                        ui.colored_label(color::WARNING, "Monitor disconnected");
+                    } else if active && self.live.monitor_gap.load(Relaxed) {
+                        ui.colored_label(color::WARNING, "Monitor dropout");
+                    }
+                    if active {
+                        ui.small(format!("{rate} Hz  /  float WAV"));
+                    } else {
+                        ui.small(format!("Start at tick {at_ticks}  /  {bpm:.2} BPM"));
+                    }
+                });
+        });
+        ui.separator();
+        let path = folder.display().to_string();
+        ui.add(Label::new(format!("Destination   {path}")).truncate())
+            .on_hover_text(path);
+        if !self.notice.is_empty() {
+            ui.add(Label::new(&self.notice).truncate())
+                .on_hover_text(&self.notice);
+        }
+    }
+}
