@@ -1,0 +1,292 @@
+//! Session metadata only. Evicting a row never touches the WAV or a clip.
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::thread::JoinHandle;
+
+use egui::{Button, ComboBox, Label, TextEdit, Ui};
+
+use super::{Audition, Frame, Saved, Take, device, preview};
+
+const LIMIT: usize = 64;
+const SECONDS: u32 = 10;
+
+struct Entry {
+    saved: Saved,
+    number: u64,
+    label: String,
+}
+
+impl Entry {
+    fn title(&self) -> String {
+        let s = &self.saved;
+        let status = if s.short { "Short" } else { "Saved" };
+        let duration = f64::from(s.frames) / f64::from(s.spec.sample_rate);
+        format!(
+            "#{}  {}  ·  {duration:.3} s  ·  {status}",
+            self.number, self.label
+        )
+    }
+}
+
+type Prepared = Result<(Vec<Frame>, u32), String>;
+
+#[derive(Default)]
+pub(super) struct Review {
+    entries: VecDeque<Entry>,
+    number: u64,
+    selected: usize,
+    player: Audition,
+    loading: Option<JoinHandle<Prepared>>,
+    cancelled: bool,
+    visible: bool,
+}
+
+impl Review {
+    pub fn remember(&mut self, files: Vec<Saved>, delivered: Option<&PathBuf>) {
+        for saved in files {
+            self.number += 1;
+            if self.entries.len() == LIMIT {
+                self.entries.pop_back();
+            }
+            let label = if saved.passes > 1 {
+                format!("Pass {} of {}", saved.pass, saved.passes)
+            } else {
+                "Take".into()
+            };
+            self.entries.push_front(Entry {
+                saved,
+                number: self.number,
+                label,
+            });
+        }
+        self.selected = self
+            .entries
+            .iter()
+            .position(|e| Some(&e.saved.path) == delivered)
+            .unwrap_or(0);
+    }
+
+    pub fn stop(&mut self) {
+        self.cancelled = true;
+        self.player.stop();
+    }
+
+    // Studio polls once before drawing each frame, including when hidden.
+    // Don't let a late load start a preview after leaving the Record panel.
+    pub fn poll(&mut self, notice: &mut String) {
+        if !std::mem::take(&mut self.visible) {
+            self.stop();
+        }
+        self.player.poll();
+        if self.loading.as_ref().is_some_and(JoinHandle::is_finished)
+            && let Some(job) = self.loading.take()
+        {
+            let loaded = job
+                .join()
+                .unwrap_or_else(|_| Err("Preview worker failed".into()));
+            if !self.cancelled
+                && let Err(error) =
+                    loaded.and_then(|(frames, rate)| self.player.play(frames, rate, false))
+            {
+                *notice = format!("Cannot preview take: {error}");
+            }
+        }
+    }
+
+    fn load(&mut self) -> Result<(), String> {
+        if self.loading.is_some() {
+            return Err("Already loading a take".into());
+        }
+        let saved = self.entries[self.selected].saved.clone();
+        self.cancelled = false;
+        self.loading = Some(
+            std::thread::Builder::new()
+                .name("take-preview".into())
+                .spawn(move || {
+                    let frames = read(&saved)?;
+                    let rate = device::output()?.1.sample_rate();
+                    Ok((
+                        preview::convert(frames, saved.spec.sample_rate, rate)?,
+                        rate,
+                    ))
+                })
+                .map_err(|e| e.to_string())?,
+        );
+        Ok(())
+    }
+
+    fn deliver(&mut self) -> Take {
+        self.stop();
+        let s = &self
+            .entries
+            .get(self.selected)
+            .ok_or("Select a take")?
+            .saved;
+        Ok((s.path.clone(), s.ticks))
+    }
+
+    pub fn ui(&mut self, ui: &mut Ui, notice: &mut String) -> Option<Take> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        self.visible = true;
+        ui.separator();
+        ui.strong(format!(
+            "SESSION TAKES  ·  {} / {LIMIT}",
+            self.entries.len()
+        ))
+        .on_hover_text(
+            "Last 64 takes for this project session. Labels stay here; WAVs stay on disk.",
+        );
+        let current = self.selected;
+        ComboBox::from_id_salt("session-takes")
+            .selected_text(self.entries[current].title())
+            .width(ui.available_width())
+            .truncate()
+            .show_ui(ui, |ui| {
+                for (index, entry) in self.entries.iter().enumerate() {
+                    ui.selectable_value(&mut self.selected, index, entry.title());
+                }
+            });
+        if current != self.selected {
+            self.stop();
+        }
+        let entry = &mut self.entries[self.selected];
+        ui.horizontal(|ui| {
+            ui.label("Session label");
+            ui.add(
+                TextEdit::singleline(&mut entry.label)
+                    .char_limit(40)
+                    .id_salt(entry.number)
+                    .desired_width(200.),
+            );
+        });
+        let saved = &entry.saved;
+        let layout = if saved.spec.channels == 1 {
+            "Mono"
+        } else {
+            "Stereo"
+        };
+        let details = format!(
+            "{layout}  ·  {} Hz  ·  Tick {}",
+            saved.spec.sample_rate, saved.ticks
+        );
+        ui.add(Label::new(details).truncate())
+            .on_hover_text(saved.path.display().to_string());
+        let playing = self.player.position().is_some();
+        if self.loading.is_some() || playing {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(33));
+        }
+        ui.horizontal(|ui| {
+            if playing || (self.loading.is_some() && !self.cancelled) {
+                if ui
+                    .button(if playing {
+                        "Stop preview"
+                    } else {
+                        "Cancel preview"
+                    })
+                    .clicked()
+                {
+                    self.stop();
+                }
+            } else if ui
+                .add_enabled(self.loading.is_none(), Button::new("Preview · first 10 s"))
+                .clicked()
+                && let Err(e) = self.load()
+            {
+                *notice = e;
+            }
+            ui.button("Add as new track")
+                .on_hover_text("Import again at the original recording tick")
+                .clicked()
+                .then(|| self.deliver())
+        })
+        .inner
+    }
+}
+
+fn read(saved: &Saved) -> Result<Vec<Frame>, String> {
+    let mut wav = hound::WavReader::open(&saved.path).map_err(|e| e.to_string())?;
+    if wav.spec() != saved.spec || wav.duration() != saved.frames {
+        return Err("Take format or length has changed".into());
+    }
+    let count = saved.frames.min(saved.spec.sample_rate * SECONDS);
+    let mut samples = wav.samples::<f32>();
+    let mut next = || {
+        samples
+            .next()
+            .ok_or("Truncated take")?
+            .map_err(|e| e.to_string())
+    };
+    let mut frames = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        let l = next()?;
+        let r = if saved.spec.channels == 1 { l } else { next()? };
+        frames.push([l, r]);
+    }
+    Ok(frames)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture::{Batch, Recorder};
+
+    fn saved(path: PathBuf) -> Saved {
+        Saved {
+            path,
+            ticks: 3840,
+            frames: 80001,
+            pass: 1,
+            passes: 1,
+            short: false,
+            spec: hound::WavSpec {
+                channels: 1,
+                sample_rate: 8000,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        }
+    }
+
+    #[test]
+    fn review_keeps_wavs_after_rename_delivery_and_eviction() {
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let source = saved(dir.path().join("Original.wav"));
+        let mut writer = hound::WavWriter::create(&source.path, source.spec).unwrap();
+        for _ in 0..80001 {
+            writer.write_sample(0.25_f32).unwrap();
+        }
+        writer.finalize().unwrap();
+        let original = std::fs::read(&source.path).unwrap();
+        let mut short = saved(dir.path().join("Early.wav"));
+        short.short = true;
+        let mut recorder = Recorder::default();
+        recorder.finish(Ok(Batch {
+            files: vec![source.clone(), short.clone()],
+            fault: None,
+        }));
+        assert_eq!(
+            recorder.take_finished().unwrap().unwrap(),
+            (source.path.clone(), 3840)
+        );
+        assert!(recorder.take_finished().is_none());
+        let review = &mut recorder.review;
+        assert_eq!(review.selected, 1);
+        review.entries[1].label = "Lead / chorus".into();
+        let frames = read(&review.entries[1].saved).unwrap();
+        assert_eq!(frames.len(), 80000);
+        assert!(frames.iter().all(|&f| f == [0.25; 2]));
+        review.selected = 0;
+        assert_eq!(review.deliver().unwrap(), (short.path.clone(), 3840));
+        review.selected = 1;
+        assert_eq!(review.deliver().unwrap(), (source.path.clone(), 3840));
+        for i in 0..64 {
+            review.remember(vec![saved(dir.path().join(i.to_string()))], None);
+        }
+        assert_eq!(review.entries.len(), 64);
+        drop(recorder);
+        assert_eq!(std::fs::read(&source.path).unwrap(), original);
+    }
+}

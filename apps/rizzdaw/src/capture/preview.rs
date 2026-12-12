@@ -123,7 +123,7 @@ impl Audition {
     }
 }
 
-fn convert(frames: Vec<Frame>, from: u32, to: u32) -> Result<Vec<Frame>, String> {
+pub(super) fn convert(frames: Vec<Frame>, from: u32, to: u32) -> Result<Vec<Frame>, String> {
     if from == to {
         return Ok(frames);
     }

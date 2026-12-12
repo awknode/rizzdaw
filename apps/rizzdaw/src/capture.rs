@@ -5,6 +5,7 @@ mod input;
 mod metronome;
 mod panel;
 mod preview;
+mod review;
 mod worker;
 
 #[cfg(test)]
@@ -24,7 +25,7 @@ type Take = Result<(PathBuf, i64), String>;
 const MAX_BARS: u16 = 128;
 const MAX_PASSES: u16 = 8;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Saved {
     path: PathBuf,
     ticks: i64,
@@ -168,6 +169,7 @@ pub struct Recorder {
     live: Arc<Live>,
     worker: Option<JoinHandle<Result<Batch, String>>>,
     finished: Option<Take>,
+    review: review::Review,
     notice: String,
     levels: Frame,
 }
@@ -180,6 +182,7 @@ impl Default for Recorder {
             live: Arc::default(),
             worker: None,
             finished: None,
+            review: review::Review::default(),
             notice: String::new(),
             levels: [0.0; 2],
         }
@@ -191,6 +194,7 @@ impl Recorder {
         if self.active() || self.finished.is_some() {
             return;
         }
+        self.review.stop();
         self.notice.clear();
         self.levels = [0.0; 2];
         self.live = Arc::default();
@@ -206,7 +210,12 @@ impl Recorder {
     }
 
     fn finish(&mut self, batch: Result<Batch, String>) {
-        let result = batch.and_then(|b| b.delivery());
+        let result = batch.and_then(|b| {
+            let delivery = b.delivery();
+            self.review
+                .remember(b.files, delivery.as_ref().ok().map(|(path, _)| path));
+            delivery
+        });
         self.prefs.monitor = false;
         self.notice = match &result {
             Ok((path, ticks)) => format!("Saved at tick {ticks}  ·  {}", path.display()),
@@ -217,6 +226,7 @@ impl Recorder {
 
     /// Call each UI frame, even when the recording window is hidden.
     pub fn poll(&mut self) {
+        self.review.poll(&mut self.notice);
         if self.worker.as_ref().is_some_and(JoinHandle::is_finished)
             && let Some(worker) = self.worker.take()
         {
@@ -240,6 +250,7 @@ impl Recorder {
     }
 
     pub fn stop(&mut self) {
+        self.review.stop();
         self.live.cancel_pending();
         self.live.stop.store(true, Relaxed);
     }
