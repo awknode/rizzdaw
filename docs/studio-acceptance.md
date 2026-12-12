@@ -50,6 +50,25 @@ Repeat it against a [staged build](packaging.md) with
    hiding the mixer, closing a modal, high DPI and Reduce Motion. Verify
    editing notes does not delete selected arrangement clips.
 
+## Hand a song to an agent
+
+1. Build the [Radio Walk example](link.md) and open the output. In Drums,
+   clear the steps, undo, and compare the grid against the `rack` in the
+   CLI's `inspect` response. The four Kit clips should be untouched.
+2. In Ideas, select a track without an existing filter lane. Compare the
+   choices for **Open filter**, save a recipe to a fresh name, then apply
+   and undo once. Run `rizzdaw-cli plan` against the original song with
+   the saved recipe. Check the ticks and cutoff values against the preview.
+3. Pair Agent Link with an MCP client. Start with playback stopped and
+   status only. Verify the current tempo, track count and position. Enable
+   transport in the client only; the desktop must still refuse playback.
+4. Enable transport on the desktop. Seek to tick 3,840 and verify bar two,
+   play briefly, pause, then stop. Check observed position after the command
+   instead of assuming the engine updated by the time the reply arrived.
+5. Revoke permission. Check that manual transport still works and that the
+   old session cannot start playback. Repeat after changing projects. Keep
+   the private pairing file and its contents out of screenshots and reports.
+
 ## With hardware
 
 Start with wired headphones, monitoring off and a quiet input. Test a
