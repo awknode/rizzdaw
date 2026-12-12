@@ -10,11 +10,19 @@ use rizz_core::ProjectId;
 use serde_json::Value;
 
 fn target() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap()
+        .join("target")
 }
 
 pub fn artifacts() -> PathBuf {
     target().join("debug")
+}
+
+pub fn case_root() -> PathBuf {
+    target().join("journeys")
 }
 
 pub struct Case {
@@ -23,7 +31,7 @@ pub struct Case {
 
 impl Case {
     pub fn new(name: &str) -> Self {
-        let root = target().join("journeys");
+        let root = case_root();
         fs::create_dir_all(&root).unwrap();
         let dir = root.join(format!("{name} {}", ProjectId::new()));
         fs::create_dir(&dir).unwrap();
@@ -52,7 +60,7 @@ impl Case {
         serde_json::from_str(&info).unwrap()
     }
 
-    /// Returns interleaved L/R samples, checking the entire WAV header and
+    /// Returns interleaved L/R samples, checking the audio format and
     /// frame count before allowing sample-by-sample comparisons.
     pub fn render(&self, project: &Path, name: &str, block: usize, frames: usize) -> Vec<f32> {
         let out = self.dir.join(name);

@@ -11,6 +11,7 @@ use rizz_core::{
 };
 use rizz_engine::MediaCacheProvider;
 use rizz_media::{ImportOptions, MediaCache, PeakCache, import};
+use rizz_persist::project::{decode_json_value, to_json_value};
 use rizz_persist::{Extensions, ParamCodec, SaveOptions, save_atomic};
 use serde_json::json;
 
@@ -55,8 +56,6 @@ impl Take {
             media: MediaCacheProvider::new(cache.clone()),
             ext: Extensions::default(),
         };
-        // Canary for CR-002: exercise passthrough on ordinary and recovery saves.
-        take.ext.root.insert("take_notes".into(), json!(["one", 2]));
         for (name, hz, dx, edge, delta) in [
             ("Low", 220., 960, TrimEdge::End, -480),
             ("High", 660., 1920, TrimEdge::Start, 240),
@@ -111,12 +110,18 @@ impl Take {
                 edge,
                 delta: Ticks(delta),
             });
-            take.ext
-                .clips
-                .entry(clip)
-                .or_default()
-                .insert("source_note".into(), json!({"hz": hz}));
         }
+        // Seed unknown fields via the actual loader. This works with both
+        // the Extensions map and CR-002's per-entity passthrough fields.
+        let mut seed = to_json_value(&take.doc, &take.ext, &Codec).unwrap();
+        seed["take_notes"] = json!(["one", 2]);
+        for (i, hz) in [220, 660].into_iter().enumerate() {
+            seed["project"]["tracks"][i]["clips"][0]["source_note"] = json!({"hz": hz});
+        }
+        let loaded = decode_json_value(seed.clone(), &Codec).unwrap();
+        take.doc = loaded.document;
+        take.ext = loaded.extensions;
+        assert_eq!(to_json_value(&take.doc, &take.ext, &Codec).unwrap(), seed);
         take
     }
 

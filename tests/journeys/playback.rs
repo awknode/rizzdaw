@@ -1,4 +1,4 @@
-//! J-2/J-6. Drive Play and the real callback synchronously so we can
+//! J-2/J-4/J-6. Drive Play and the real callback synchronously so we can
 //! schedule control changes at known sample positions and capture PCM.
 
 use std::fs;

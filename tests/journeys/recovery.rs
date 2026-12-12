@@ -13,13 +13,13 @@ use rizz_core::edit::{EditCommand, apply};
 use rizz_persist::autosave::{
     autosave_file_name, clear_recovery, list_autosaves, recovery_dir, scan_recovery_root,
 };
-use rizz_persist::save::temp_prefix;
+use rizz_persist::save::{cleanup_temp_files, temp_prefix};
 use rizz_persist::{
     AutosavePolicy, ParamCodec, SaveOptions, discover_recovery, open_project, save_atomic,
     write_autosave,
 };
 
-use crate::driver::{Case, run};
+use crate::driver::{Case, case_root, run};
 use crate::fixture::{BAR, Codec, Take, save};
 
 // Fixed clock so even filesystems with coarse mtime resolution can
@@ -54,7 +54,7 @@ impl ParamCodec for PauseInVerify {
 }
 
 fn writer(mode: &str) {
-    let song = Path::new("MySong.rizz");
+    let song = Path::new("./MySong.rizz");
     let root = Path::new("recovery");
     let loaded = open_project(song, &Codec).unwrap();
     let mut doc = loaded.document;
@@ -76,7 +76,7 @@ fn writer(mode: &str) {
                 song,
                 &doc,
                 ext,
-                &PauseInVerify(Path::new(".").join(song)),
+                &PauseInVerify(song.to_path_buf()),
                 &SaveOptions::default(),
             )
             .unwrap();
@@ -97,7 +97,10 @@ fn relaunch() {
         .unwrap()
         .expect("no recovery offered");
     assert_eq!(offer.autosave.saved_at, time(6));
-    assert_eq!(scan_recovery_root(root).unwrap(), [offer.clone()]);
+    assert_eq!(
+        scan_recovery_root(root).unwrap(),
+        std::slice::from_ref(&offer)
+    );
     let recovered = open_project(&offer.autosave.path, &Codec).unwrap();
     assert_eq!(recovered.extensions, original.extensions);
     assert_eq!(recovered.document.master().volume_db().get(), -6.);
@@ -111,6 +114,7 @@ fn relaunch() {
             .unwrap()
             .is_none()
     );
+    cleanup_temp_files(song).unwrap();
     clear_recovery(root, id).unwrap();
     assert!(!recovery_dir(root, id).exists());
 }
@@ -126,6 +130,10 @@ fn subprocess(dir: &Path, mode: &str) -> Command {
 #[test]
 fn j7_kill_mid_save() {
     if let Ok(role) = env::var("RIZZ_J7_CHILD") {
+        // A stray environment variable must never turn a normal invocation
+        // in some other working directory into a writer or cleanup pass.
+        let dir = env::current_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(dir.parent().unwrap(), case_root().canonicalize().unwrap());
         return match role.as_str() {
             "relaunch" => relaunch(),
             "save" | "autosave" => writer(&role),
@@ -161,6 +169,8 @@ fn j7_kill_mid_save() {
         child.kill().unwrap();
         let status = child.wait().unwrap();
         assert!(!status.success(), "expected abrupt termination");
+        #[cfg(unix)]
+        assert!(status.code().is_none(), "expected a signal: {status}");
         eprintln!("interrupted {mode}: {status}");
 
         let id = take.doc.meta().id;
@@ -187,6 +197,7 @@ fn j7_kill_mid_save() {
         }
 
         run(&mut subprocess(&case.dir, "relaunch"));
+        assert!(!temp.exists(), "orphan temp retained after clean exit");
         let restored = case.dir.join("Recovered.rizz");
         assert_eq!(case.info(&restored)["master"]["volume_db"], -6.);
         let expected = apply(
