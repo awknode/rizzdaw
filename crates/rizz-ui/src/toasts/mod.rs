@@ -338,6 +338,55 @@ pub fn empty_state(ui: &mut Ui, rect: Rect, icon: Icon, title: &str, hint: &str)
     );
 }
 
+/// Placeholder card for a device whose plugin is missing (R-UI-07). The
+/// saved state is kept; the card offers to locate the plugin. Returns `true`
+/// when "Locate…" is clicked.
+pub fn missing_plugin_card(ui: &mut Ui, plugin_name: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(240.0, 120.0), Sense::hover());
+    let label = format!("Missing plugin: {plugin_name}");
+    resp.widget_info(|| WidgetInfo::labeled(Role::Group, true, &label));
+    let p = ui.painter();
+    p.rect_filled(rect, RADIUS_PANEL, RAISED.gamma_multiply(0.6));
+    let pts = [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+        rect.left_top(),
+    ];
+    p.extend(egui::Shape::dashed_line(
+        &pts,
+        Stroke::new(1.0, WARNING.gamma_multiply(0.6)),
+        5.0,
+        4.0,
+    ));
+    let ic = Rect::from_min_size(rect.min + Vec2::new(14.0, 14.0), Vec2::splat(18.0));
+    Icon::Plug.paint(ui, ic, 16.0, WARNING);
+    p.text(
+        Pos2::new(rect.left() + 40.0, rect.top() + 23.0),
+        Align2::LEFT_CENTER,
+        plugin_name,
+        theme::semibold(theme::FONT_BODY),
+        TEXT,
+    );
+    p.text(
+        Pos2::new(rect.left() + 14.0, rect.top() + 52.0),
+        Align2::LEFT_CENTER,
+        "Plugin not found — state is kept",
+        theme::body(theme::FONT_SMALL),
+        TEXT_DIM,
+    );
+    let br = Rect::from_min_size(
+        Pos2::new(rect.left() + 14.0, rect.bottom() - 40.0),
+        Vec2::new(96.0, 26.0),
+    );
+    ui.put(
+        br,
+        crate::widgets::Button::new("Locate…").min_size(br.size()),
+    )
+    .clicked()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

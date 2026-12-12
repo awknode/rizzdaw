@@ -78,6 +78,7 @@ pub const INTERACTIVE_NAMES: &[&str] = &[
     "Could not open device",
     "Reconnect",
     "Save a copy",
+    "Locate…",
 ];
 
 /// Accessible names of the disabled controls (not reachable with Tab).
@@ -439,14 +440,17 @@ fn sec_feedback(ui: &mut Ui, _s: &mut GalleryState) {
                 toasts::activity_indicator(ui, "Saving…");
                 toasts::activity_indicator(ui, "Decoding 3 files…");
             });
-            let (r, _) = ui.allocate_exact_size(Vec2::new(360.0, 110.0), Sense::hover());
-            toasts::empty_state(
-                ui,
-                r,
-                Icon::Plug,
-                "No plugins found",
-                "Add CLAP folders in Settings → Plugins",
-            );
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::new(360.0, 120.0), Sense::hover());
+                toasts::empty_state(
+                    ui,
+                    r,
+                    Icon::Plug,
+                    "No plugins found",
+                    "Add CLAP folders in Settings → Plugins",
+                );
+                toasts::missing_plugin_card(ui, "Vintage Delay");
+            });
         },
     );
 }
