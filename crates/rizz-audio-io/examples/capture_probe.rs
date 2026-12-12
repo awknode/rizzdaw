@@ -12,12 +12,33 @@ use std::time::{Duration, Instant};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("list") {
+        let host = cpal::host_from_id(cpal::HostId::Wasapi).expect("wasapi host");
+        for d in host.input_devices().expect("input devices") {
+            let id = d.id().map(|i| i.to_string()).unwrap_or_else(|_| "?".into());
+            let cfg = d
+                .default_input_config()
+                .map(|c| format!("{:?}", c))
+                .unwrap_or_else(|_| "no config".into());
+            println!("{id}
+  {cfg}");
+        }
+        return;
+    }
     let seconds: u64 = std::env::args()
         .nth(1)
         .and_then(|s| s.parse().ok())
         .unwrap_or(10);
     let host = cpal::host_from_id(cpal::HostId::Wasapi).expect("wasapi host");
-    let device = host.default_input_device().expect("default input device");
+    let filter = std::env::args().nth(2);
+    let device = match filter {
+        Some(f) => host
+            .input_devices()
+            .expect("input devices")
+            .find(|d| d.id().map(|i| i.to_string().contains(&f)).unwrap_or(false))
+            .expect("matching input device"),
+        None => host.default_input_device().expect("default input device"),
+    };
     let name = device.id().map(|id| id.to_string()).unwrap_or_else(|_| "?".into());
     let config = device.default_input_config().expect("input config");
     println!("device: {name} | config: {:?}", config);
@@ -28,6 +49,8 @@ fn main() {
     let errors = Arc::new(AtomicU64::new(0));
     let peak_bits = Arc::new(AtomicU64::new(0));
 
+    let collected = std::sync::Arc::new(std::sync::Mutex::new(Vec::<f32>::new()));
+    let c2 = collected.clone();
     let (p2, f2, x2, e2, pk2) = (
         packets.clone(),
         frames.clone(),
@@ -50,6 +73,13 @@ fn main() {
             move |data: &[f32], _: &cpal::InputCallbackInfo| {
                 p2.fetch_add(1, Relaxed);
                 f2.fetch_add(data.len() as u64, Relaxed);
+                if let Ok(mut v) = c2.lock() {
+                    // first channel only, plenty for alignment measurement
+                    let ch = 2usize;
+                    for frame in data.chunks(ch) {
+                        v.push(frame[0]);
+                    }
+                }
                 for &s in data {
                     let bits = s.abs().to_bits();
                     let cur = pk2.load(Relaxed);
@@ -74,4 +104,27 @@ fn main() {
         xruns.load(Relaxed),
         errors.load(Relaxed),
     );
+    if let Ok(path) = std::env::var("CAPTURE_OUT") {
+        let vals = collected.lock().expect("collect").clone();
+        let mut out = Vec::with_capacity(vals.len() * 4 + 128);
+        let data_len = (vals.len() * 4) as u32;
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_len).to_le_bytes());
+        out.extend_from_slice(b"WAVE");
+        out.extend_from_slice(b"fmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+        out.extend_from_slice(&1u16.to_le_bytes()); // mono
+        out.extend_from_slice(&48000u32.to_le_bytes());
+        out.extend_from_slice(&(48000u32 * 4).to_le_bytes());
+        out.extend_from_slice(&4u16.to_le_bytes());
+        out.extend_from_slice(&32u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_len.to_le_bytes());
+        for v in vals {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        std::fs::write(&path, out).expect("write capture wav");
+        println!("capture written to {path}");
+    }
 }
