@@ -1,0 +1,458 @@
+//! Device state machine tests with the fake backend (R-IO-01..03, R-RT-04).
+
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rizz_audio_io::fake::{FakeBackend, FakeDevice};
+use rizz_audio_io::{
+    AudioEvent, AudioIo, AudioIoConfig, AudioIoError, AudioRenderer, AudioSettings, IoState,
+    LostReason, SampleFormatKind, StreamFault, StreamFormat,
+};
+use rizz_core::engine_api::EngineStatus;
+
+#[derive(Default)]
+struct Probe {
+    frames: AtomicU64,
+    rate: AtomicU32,
+    prepares: Mutex<Vec<(u32, usize)>>,
+}
+
+struct TestRenderer(Arc<Probe>);
+
+impl AudioRenderer for TestRenderer {
+    fn prepare(&mut self, sample_rate: u32, max_block: usize) {
+        self.0.rate.store(sample_rate, Ordering::Relaxed);
+        self.0
+            .prepares
+            .lock()
+            .unwrap()
+            .push((sample_rate, max_block));
+    }
+    fn process(&mut self, out: &mut [&mut [f32]], frames: usize) {
+        out[0][..frames].fill(0.25);
+        out[1][..frames].fill(-0.25);
+        self.0.frames.fetch_add(frames as u64, Ordering::Relaxed);
+    }
+}
+
+struct Rig {
+    fake: FakeBackend,
+    io: AudioIo,
+    probe: Arc<Probe>,
+    status: Arc<EngineStatus>,
+}
+
+fn rig_with(auto_reconnect: bool) -> Rig {
+    let fake = FakeBackend::new();
+    fake.add_device(FakeDevice::new("a", "Speakers A"));
+    fake.add_device(FakeDevice::new("b", "Headset B"));
+    fake.set_default(Some("a"));
+    let probe = Arc::new(Probe::default());
+    let status = Arc::new(EngineStatus::new());
+    let io = AudioIo::new(
+        Box::new(fake.clone()),
+        Box::new(TestRenderer(Arc::clone(&probe))),
+        Arc::clone(&status),
+        AudioIoConfig {
+            monitor_interval: Duration::ZERO,
+            auto_reconnect,
+            ..AudioIoConfig::default()
+        },
+    );
+    Rig {
+        fake,
+        io,
+        probe,
+        status,
+    }
+}
+
+fn rig() -> Rig {
+    rig_with(true)
+}
+
+fn events(io: &AudioIo) -> Vec<AudioEvent> {
+    std::iter::from_fn(|| io.try_event()).collect()
+}
+
+fn running_on(io: &AudioIo) -> Option<String> {
+    match io.state() {
+        IoState::Running { device_id, .. } => Some(device_id.clone()),
+        _ => None,
+    }
+}
+
+fn lost_reason(io: &AudioIo) -> Option<LostReason> {
+    match io.state() {
+        IoState::Lost { reason, .. } => Some(reason.clone()),
+        _ => None,
+    }
+}
+
+const FMT_48K_512: StreamFormat = StreamFormat {
+    sample_rate: 48_000,
+    buffer_size: 512,
+    channels: 2,
+    sample_format: SampleFormatKind::F32,
+};
+
+#[test]
+fn starts_null_and_null_driver_renders() {
+    let r = rig();
+    assert_eq!(r.io.state(), &IoState::Null);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(r.probe.frames.load(Ordering::Relaxed) > 0);
+    let snap = r.status.snapshot();
+    assert_eq!((snap.sample_rate, snap.block_size), (48_000, 512));
+}
+
+#[test]
+fn null_to_running_on_default_device() {
+    let mut r = rig();
+    let fmt = r.io.open(AudioSettings::default()).unwrap();
+    assert_eq!(fmt, FMT_48K_512);
+    assert_eq!(running_on(&r.io).as_deref(), Some("a"));
+    let (dev, _, playing) = r.fake.active_stream().unwrap();
+    assert_eq!(dev, "a");
+    assert!(playing);
+    // The device callback drives the renderer and converts planar → interleaved.
+    let out = r.fake.render(4).unwrap();
+    assert_eq!(out, [0.25, -0.25, 0.25, -0.25, 0.25, -0.25, 0.25, -0.25]);
+    assert_eq!(r.io.format(), Some(FMT_48K_512));
+    assert!(events(&r.io).is_empty());
+}
+
+#[test]
+fn requested_rate_and_buffer_are_honoured_and_clamped() {
+    let mut r = rig();
+    let s = |rate, buf| AudioSettings {
+        device_id: Some("b".into()),
+        sample_rate: Some(rate),
+        buffer_size: Some(buf),
+        ..AudioSettings::default()
+    };
+    let fmt = r.io.open(s(44_100, 128)).unwrap();
+    assert_eq!((fmt.sample_rate, fmt.buffer_size), (44_100, 128));
+    assert_eq!(
+        *r.probe.prepares.lock().unwrap().last().unwrap(),
+        (44_100, 128)
+    );
+    assert_eq!(r.status.snapshot().sample_rate, 44_100);
+    // Going 48k → 44.1k re-prepared the renderer and announced the change.
+    assert_eq!(
+        events(&r.io),
+        [AudioEvent::RateChanged {
+            old: 48_000,
+            new: 44_100
+        }]
+    );
+    assert_eq!(r.io.open(s(48_000, 16)).unwrap().buffer_size, 64);
+    assert_eq!(r.io.open(s(48_000, 4096)).unwrap().buffer_size, 2048);
+    // Unsupported rate falls back to the device rate; the actual rate is reported.
+    assert_eq!(r.io.open(s(96_000, 256)).unwrap().sample_rate, 48_000);
+}
+
+#[test]
+fn device_found_by_name_when_id_changed() {
+    let mut r = rig();
+    let settings = AudioSettings {
+        device_id: Some("old-id".into()),
+        device_name: Some("Headset B".into()),
+        ..AudioSettings::default()
+    };
+    r.io.open(settings).unwrap();
+    assert_eq!(running_on(&r.io).as_deref(), Some("b"));
+}
+
+#[test]
+fn open_missing_device_goes_lost_then_restores_when_plugged() {
+    let mut r = rig();
+    let settings = AudioSettings {
+        device_id: Some("usb".into()),
+        ..AudioSettings::default()
+    };
+    let err = r.io.open(settings).unwrap_err();
+    assert_eq!(err, AudioIoError::DeviceNotFound("usb".into()));
+    assert!(matches!(
+        lost_reason(&r.io),
+        Some(LostReason::OpenFailed(_))
+    ));
+    r.io.poll();
+    assert!(lost_reason(&r.io).is_some());
+    r.fake.add_device(FakeDevice::new("usb", "USB Headset"));
+    r.io.poll();
+    assert_eq!(running_on(&r.io).as_deref(), Some("usb"));
+    assert_eq!(
+        events(&r.io),
+        [AudioEvent::Restored {
+            device_id: "usb".into(),
+            device_name: "USB Headset".into(),
+            format: FMT_48K_512,
+        }]
+    );
+}
+
+#[test]
+fn open_failure_goes_lost() {
+    let mut r = rig();
+    r.fake
+        .set_fail_open(Some(AudioIoError::DeviceBusy("exclusive".into())));
+    let err = r.io.open(AudioSettings::default()).unwrap_err();
+    assert_eq!(err, AudioIoError::DeviceBusy("exclusive".into()));
+    assert!(matches!(
+        lost_reason(&r.io),
+        Some(LostReason::OpenFailed(_))
+    ));
+    r.fake.set_fail_open(None);
+    r.io.poll();
+    assert_eq!(running_on(&r.io).as_deref(), Some("a"));
+}
+
+#[test]
+fn unplug_with_error_goes_lost_runs_null_and_replug_restores() {
+    let mut r = rig();
+    r.io.open(AudioSettings {
+        device_id: Some("b".into()),
+        ..AudioSettings::default()
+    })
+    .unwrap();
+    r.fake.remove_device("b");
+    r.io.poll();
+    assert_eq!(lost_reason(&r.io), Some(LostReason::Disappeared));
+    assert!(
+        r.fake.active_stream().is_none(),
+        "stream closed by the controller"
+    );
+    assert_eq!(
+        events(&r.io),
+        [AudioEvent::DeviceLost {
+            device_id: "b".into(),
+            device_name: "Headset B".into(),
+            reason: LostReason::Disappeared,
+        }]
+    );
+    // The Null driver keeps the renderer running at device cadence.
+    let before = r.probe.frames.load(Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(150));
+    let rendered = r.probe.frames.load(Ordering::Relaxed) - before;
+    assert!(
+        rendered >= 2 * 512,
+        "null driver rendered {rendered} frames"
+    );
+    // Explicit device: the default device "a" is not used as a substitute.
+    r.io.poll();
+    assert!(lost_reason(&r.io).is_some());
+    r.fake.add_device(FakeDevice::new("b", "Headset B"));
+    r.io.poll();
+    assert_eq!(running_on(&r.io).as_deref(), Some("b"));
+    assert!(matches!(
+        events(&r.io).as_slice(),
+        [AudioEvent::Restored { device_id, .. }] if device_id == "b"
+    ));
+}
+
+#[test]
+fn silent_disappearance_detected_by_polling() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    r.fake.remove_device_silently("a");
+    r.io.poll();
+    assert_eq!(lost_reason(&r.io), Some(LostReason::Disappeared));
+    assert!(matches!(
+        events(&r.io).as_slice(),
+        [AudioEvent::DeviceLost {
+            reason: LostReason::Disappeared,
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn invalidated_stream_is_rebuilt_in_place() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    assert_eq!(r.fake.open_count(), 1);
+    assert!(r.fake.inject_fault(StreamFault::Invalidated));
+    r.io.poll();
+    assert_eq!(running_on(&r.io).as_deref(), Some("a"));
+    assert_eq!(r.fake.open_count(), 2);
+    assert!(events(&r.io).is_empty());
+}
+
+#[test]
+fn invalidated_stream_that_cannot_reopen_goes_lost() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    r.fake
+        .set_fail_open(Some(AudioIoError::Backend("gone".into())));
+    r.fake.inject_fault(StreamFault::Other);
+    r.io.poll();
+    assert!(matches!(lost_reason(&r.io), Some(LostReason::Failed(_))));
+    assert!(matches!(
+        events(&r.io).as_slice(),
+        [AudioEvent::DeviceLost {
+            reason: LostReason::Failed(_),
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn fault_with_enumeration_failure_goes_lost() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    r.fake.set_fail_enumeration(true);
+    r.io.poll();
+    assert!(
+        running_on(&r.io).is_some(),
+        "enumeration failure alone is ignored"
+    );
+    r.fake.inject_fault(StreamFault::Other);
+    r.io.poll();
+    assert!(matches!(lost_reason(&r.io), Some(LostReason::Failed(_))));
+}
+
+#[test]
+fn default_device_change_while_following_default() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    r.fake.set_default(Some("b"));
+    r.io.poll();
+    assert_eq!(lost_reason(&r.io), Some(LostReason::DefaultChanged));
+    assert!(r.fake.active_stream().is_none());
+    assert_eq!(
+        events(&r.io),
+        [AudioEvent::DeviceChanged {
+            from: Some("a".into()),
+            to: Some("b".into())
+        }]
+    );
+    r.io.poll();
+    assert_eq!(running_on(&r.io).as_deref(), Some("b"));
+    assert!(matches!(
+        events(&r.io).as_slice(),
+        [AudioEvent::Restored { device_id, .. }] if device_id == "b"
+    ));
+}
+
+#[test]
+fn default_device_change_ignored_for_explicit_device() {
+    let mut r = rig();
+    r.io.open(AudioSettings {
+        device_id: Some("a".into()),
+        ..AudioSettings::default()
+    })
+    .unwrap();
+    r.fake.set_default(Some("b"));
+    r.io.poll();
+    assert_eq!(running_on(&r.io).as_deref(), Some("a"));
+    assert_eq!(r.fake.open_count(), 1);
+    assert!(events(&r.io).is_empty());
+}
+
+#[test]
+fn device_rate_change_reopens_and_reports_rate_changed() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    r.fake.set_device_rate("a", 44_100);
+    r.io.poll();
+    assert_eq!(running_on(&r.io).as_deref(), Some("a"));
+    assert_eq!(r.io.format().unwrap().sample_rate, 44_100);
+    assert_eq!(r.probe.rate.load(Ordering::Relaxed), 44_100);
+    assert_eq!(r.status.snapshot().sample_rate, 44_100);
+    assert_eq!(
+        events(&r.io),
+        [AudioEvent::RateChanged {
+            old: 48_000,
+            new: 44_100
+        }]
+    );
+    // Stable afterwards: no further reopen.
+    r.io.poll();
+    assert_eq!(r.fake.open_count(), 2);
+}
+
+#[test]
+fn device_rate_change_keeps_requested_rate_when_still_supported() {
+    let mut r = rig();
+    r.io.open(AudioSettings {
+        sample_rate: Some(48_000),
+        ..AudioSettings::default()
+    })
+    .unwrap();
+    r.fake.set_device_rate("a", 44_100);
+    r.io.poll();
+    assert_eq!(r.fake.open_count(), 2, "stream rebuilt");
+    assert_eq!(r.io.format().unwrap().sample_rate, 48_000);
+    assert!(events(&r.io).is_empty());
+}
+
+#[test]
+fn xruns_are_counted_without_state_change() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    r.fake.inject_fault(StreamFault::Xrun);
+    r.fake.inject_fault(StreamFault::Xrun);
+    r.io.poll();
+    assert_eq!(r.status.snapshot().xrun_count, 2);
+    assert_eq!(running_on(&r.io).as_deref(), Some("a"));
+    assert_eq!(r.fake.open_count(), 1);
+}
+
+#[test]
+fn stale_faults_from_a_closed_stream_are_ignored() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    r.fake.inject_fault(StreamFault::DeviceNotAvailable);
+    // Reopen before the fault is processed: the fault belongs to the old stream.
+    r.io.open(AudioSettings::default()).unwrap();
+    r.io.poll();
+    assert_eq!(running_on(&r.io).as_deref(), Some("a"));
+    assert!(events(&r.io).is_empty());
+}
+
+#[test]
+fn close_goes_null_and_null_never_auto_opens() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    r.io.close();
+    assert_eq!(r.io.state(), &IoState::Null);
+    assert!(r.fake.active_stream().is_none());
+    r.io.poll();
+    assert_eq!(r.io.state(), &IoState::Null);
+    let before = r.probe.frames.load(Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(r.probe.frames.load(Ordering::Relaxed) > before);
+    // Explicit reconnect from Null works without a Restored event.
+    r.io.reconnect().unwrap();
+    assert_eq!(running_on(&r.io).as_deref(), Some("a"));
+    assert!(events(&r.io).is_empty());
+}
+
+#[test]
+fn without_auto_reconnect_lost_waits_for_explicit_reconnect() {
+    let mut r = rig_with(false);
+    r.io.open(AudioSettings::default()).unwrap();
+    r.fake.remove_device("a");
+    r.io.poll();
+    assert_eq!(lost_reason(&r.io), Some(LostReason::Disappeared));
+    r.fake.add_device(FakeDevice::new("a", "Speakers A"));
+    r.fake.set_default(Some("a"));
+    r.io.poll();
+    assert!(lost_reason(&r.io).is_some());
+    let fmt = r.io.reconnect().unwrap();
+    assert_eq!(fmt, FMT_48K_512);
+    let ev = events(&r.io);
+    assert!(matches!(ev.last(), Some(AudioEvent::Restored { .. })));
+}
+
+#[test]
+fn device_list_reports_rates_and_buffer_ranges() {
+    let r = rig();
+    let devs = r.io.output_devices().unwrap();
+    assert_eq!(devs.len(), 2);
+    assert!(devs[0].is_default);
+    assert_eq!(devs[0].sample_rates, [44_100, 48_000]);
+    assert_eq!(devs[0].buffer_range, Some((32, 4096)));
+}
