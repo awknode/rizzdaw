@@ -64,6 +64,13 @@ local; refreshed with `cargo metadata --manifest-path tests/journeys/Cargo.toml
 the upstream CPAL feature change.
 
 - `cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin` passed.
+- `bash scripts/check-linux.sh` under Xvfb: formatting, strict workspace Clippy,
+  persistence fault tests and dependency policy passed. The workspace test run
+  failed only in `rizz-ui --test shell`: seven GPU snapshots differed from
+  the Windows references (demo and gallery at both sizes, devices dock, empty
+  main window, palette/shortcuts). Review on Windows, including the intentional
+  Flow shortcut sheet redesign. No thresholds or baselines changed here.
+  `pwsh -NoProfile -File scripts/cleanroom-check.ps1` passed (917 files).
 - `cargo test --locked -p rizz-ui -p rizzdaw --lib --test workspace --no-fail-fast`
   passed: 114 UI, 163 desktop, nine workspace; four ignored.
 - `cargo test --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui --locked -- --nocapture` passed all 16.
@@ -72,6 +79,8 @@ the upstream CPAL feature change.
 - `python3 website/build.py` and `python3 /tmp/opencode/clip-web-qa.py` passed:
   71 files on local HTTP; Chromium covered ten tutorials, 33 illustrations,
   four demos, listening cues, navigation, image viewer and responsive widths.
+  `python3 /tmp/opencode/clip-web-qa.py --publish` also passed against
+  `http://daw.rizz.click/rizzdaw/` with the same 71 files and browser checks.
 - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1`
   unavailable (Linux, exit 127). Native Windows integration remains required.
 
