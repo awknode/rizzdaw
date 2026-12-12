@@ -4,8 +4,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use rizz_core::edit::{EditCommand, TrimEdge, apply};
-use rizz_core::{BuiltinKind, Clip, ClipId, Document, ProjectId, ProjectMeta, Rgb, Ticks, TrackId};
+use rizz_core::edit::{DeviceTarget, EditCommand, TrackMix, TrimEdge, apply};
+use rizz_core::{
+    BuiltinKind, Clip, ClipId, Db, DeviceId, DeviceKind, Document, FadeShape, ProjectId,
+    ProjectMeta, Rgb, Ticks, TrackId,
+};
 use rizz_engine::MediaCacheProvider;
 use rizz_media::{ImportOptions, MediaCache, PeakCache, import};
 use rizz_persist::{Extensions, ParamCodec, SaveOptions, save_atomic};
@@ -113,6 +116,44 @@ impl Take {
                 .entry(clip)
                 .or_default()
                 .insert("source_note".into(), json!({"hz": hz}));
+        }
+        take
+    }
+
+    pub fn mixed(dir: &Path) -> Self {
+        let mut take = Self::arrange(dir);
+        let track = take.doc.tracks()[0].id();
+        take.edit(EditCommand::SetFade {
+            clip: take.doc.tracks()[0].clips()[0].id(),
+            fade_in: Ticks(120),
+            fade_out: Ticks(120),
+            shape: FadeShape::EqualPower,
+        });
+        for mix in [TrackMix::Volume(Db::new(-6.).unwrap()), TrackMix::Pan(-0.5)] {
+            take.edit(EditCommand::SetTrackMix { track, mix });
+        }
+        for (index, kind, params) in [
+            (0, BuiltinKind::Filter, [("mode", 0.), ("freq_hz", 1_500.)]),
+            (
+                1,
+                BuiltinKind::Compressor,
+                [("threshold_db", -24.), ("ratio", 6.)],
+            ),
+        ] {
+            let id = DeviceId::new();
+            take.edit(EditCommand::AddDevice {
+                target: DeviceTarget::Track(track),
+                index,
+                id,
+                kind: DeviceKind::Builtin(kind),
+            });
+            for (key, value) in params {
+                take.edit(EditCommand::SetParam {
+                    device: id,
+                    key: key.into(),
+                    value,
+                });
+            }
         }
         take
     }

@@ -2,15 +2,17 @@
 
 mod driver;
 mod fixture;
+mod recovery;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rizz_core::engine_api::{EngineCommandSink, MeterTarget, TransportCmd};
 use rizz_engine::{DspProcessorFactory, Engine, EngineConfig, NoPlugins, NullAudioIo, compile};
+use rizz_persist::{SaveJob, SaveOptions, ThreadWorker, open_project, save_in_background};
 
 use driver::Case;
-use fixture::{BAR, Take, save, source};
+use fixture::{BAR, Codec, Take, save, source};
 
 #[test]
 fn j1_arrange_and_play() {
@@ -92,4 +94,43 @@ fn j1_arrange_and_play() {
     }
     null.stop().unwrap();
     assert_eq!(handle.status().snapshot().position_samples, 0);
+}
+
+#[test]
+fn j3_save_quit_reopen() {
+    let case = Case::new("J-3");
+    let expected = {
+        let take = Take::mixed(&case.dir);
+        let job = SaveJob {
+            path: case.song(),
+            document: take.doc.clone(),
+            extensions: Arc::new(take.ext.clone()),
+            codec: Arc::new(Codec),
+            options: SaveOptions::default(),
+        };
+        save_in_background(&ThreadWorker, job).wait().unwrap();
+        // No running job, engine, or media cache survives this scope.
+        (take.doc, take.ext)
+    };
+    let info = case.info(&case.song());
+    assert_eq!(info["project_id"], expected.0.meta().id.to_string());
+    assert_eq!(info["title"], "MySong");
+    assert_eq!(info["device_count"], 2);
+    let devices = &info["tracks"][0]["devices"];
+    assert_eq!(devices[0]["type"], "builtin.filter");
+    assert_eq!(devices[0]["params"]["freq_hz"], 1_500.);
+    assert_eq!(devices[1]["type"], "builtin.compressor");
+    assert_eq!(devices[1]["params"]["threshold_db"], -24.);
+
+    let reopened = open_project(&case.song(), &Codec).unwrap();
+    assert!(!reopened.read_only && reopened.warnings.is_empty());
+    assert_eq!(reopened.document, expected.0);
+    assert_eq!(reopened.extensions, expected.1);
+    let copy = case.dir.join("Copy.rizz");
+    save(&copy, &reopened.document, &reopened.extensions);
+    let round_trip = open_project(&copy, &Codec).unwrap();
+    assert_eq!(round_trip.document, expected.0);
+    assert_eq!(round_trip.extensions, expected.1);
+    assert_eq!(case.info(&copy), info);
+    case.render(&copy, "reopened.wav", 512, BAR);
 }
