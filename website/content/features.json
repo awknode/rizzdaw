@@ -2,58 +2,66 @@
   {
     "slug": "arrange",
     "title": "Arrange & edit",
-    "intro": "Lay out audio and synth clips on the same timeline. Loop a few bars to hear where the parts meet.",
-    "image": "studio-afterglow.png",
-    "alt": "Afterglow’s four audio tracks under a four-bar loop, with matching mixer channels below.",
+    "intro": "Click the body of a clip once. Studio opens the piano roll for synth MIDI clips, Drums for clips with a saved beat pattern or Sampler for other audio.",
+    "image": "workspace-midi.png",
+    "alt": "The Glass keys clip is selected in Afterglow Live. Its notes and their velocities appear in the piano roll below the four tracks.",
     "features": [
       {
+        "title": "Keep the mixer in reach",
+        "text": "Drag the top edge of the Studio drawer to resize it. Choose Float to uncover the mixer, then Dock to put Studio back below the tracks."
+      },
+      {
+        "title": "Revise one melody",
+        "text": "Edit the notes or synth tone, then choose Update MIDI clip to change just that clip. Choose Add MIDI clip to keep both versions."
+      },
+      {
+        "title": "Return to a draft",
+        "text": "Browse clips without changing the song. Before editing the new clip, choose Return to draft to bring back your previous work and its undo history."
+      },
+      {
         "title": "Search your samples",
-        "text": "Search a folder and its subfolders, audition up to six seconds, then drag a WAV, FLAC, MP3 or Ogg file onto the timeline."
+        "text": "Search a folder and its subfolders in Files. Click a name to hear up to six seconds, then drag the file onto the timeline."
       },
       {
         "title": "Line up clips",
-        "text": "Zoom into the waveform to trim a start, nudge a clip with the arrow keys or duplicate a selection with Ctrl+D."
+        "text": "Drag a clip to move it without switching editors. Use the left and right arrows to nudge it along the grid or Ctrl+D to duplicate it."
       },
       {
         "title": "Set a loop",
         "text": "Loop selected clips, drag a range on the ruler or choose 1, 2, 4 or 8 bars. Press L to toggle the loop."
-      },
-      {
-        "title": "Revisit a synth part",
-        "text": "Load a timeline MIDI clip into the piano roll, change its notes and update the clip in one undo step. Each clip keeps its own synth tone."
       }
     ]
   },
   {
     "slug": "create",
     "title": "Create beats & melodies",
-    "intro": "Start with a drum grid, a chord progression or a slice of your own recording in Studio.",
+    "intro": "Start with a drum grid, a chord progression or a slice of your own recording. Use Preview to hear the idea before adding it to the song.",
     "image": "pulse-drums.png",
     "alt": "A 16-step drum grid with kick, snare, hat and percussion rows and swing set to 18%.",
     "features": [
       {
         "title": "Program a beat",
-        "text": "Place hits on four rows of 16 steps. Give each hit its own velocity, add swing and print the bar to a new audio track."
+        "text": "Place hits on four rows of 16 steps. Soften every other hi-hat, add swing, then choose Print audio to put the bar on a new track."
       },
       {
-        "title": "Try a progression",
-        "text": "Generate chords, an arpeggio or a bass line. Audition one bar at a time and swap a chord before sending the notes to the piano roll."
+        "title": "Reopen a printed beat",
+        "text": "Each clip printed from Drums keeps its own pattern. Click it to reopen the grid and print a variation. If a pad uses a sample, load that sample again first."
       },
       {
-        "title": "Edit individual notes",
-        "text": "Draw, move and resize notes, adjust their velocity or snap their starts to the grid. The piano roll holds up to 16 bars of 4/4."
+        "title": "Shape a melody",
+        "text": "Generate chords, an arpeggio or a bass line. Swap a chord by ear, then draw, move or resize individual notes in the piano roll."
       },
       {
         "title": "Chop a break",
-        "text": "Detect drum hits or place cuts by hand on the waveform. Play the slices on pads or rearrange them in a one-bar sequence."
+        "text": "Click a recording to open its trimmed range in Sampler. Detect hits or cut by hand, then play the slices on pads or rearrange them in a one-bar loop."
       },
       {
         "title": "Fit a sample to the beat",
-        "text": "Check the estimated tempo, correct it by ear and fit a region to a chosen number of beats. Retune it without changing that duration."
+        "text": "Check the estimated tempo by ear. Use Fit region to stretch a sample or slice to four beats, then retune it without changing its length."
       },
       {
         "title": "Print a CLAP instrument",
-        "text": "Render notes through a compatible instrument and vary one control in up to 16 steps. The result is stereo audio, so print again after changing notes."
+        "text": "Print CLAP… turns notes into stereo audio using a compatible instrument. Vary one control in up to 16 steps. Print again if you change the notes."
       }
     ]
   },
@@ -69,16 +77,20 @@
         "text": "Select one channel for a mono microphone or two neighboring channels for stereo. Watch the input meter and monitor through headphones."
       },
       {
-        "title": "Count in and punch out",
+        "title": "Start on the beat",
         "text": "Start with one or two bars of clicks, with an accent on beat one. Record for a fixed number of bars or stop by hand."
       },
       {
         "title": "Compare consecutive passes",
-        "text": "Record up to eight passes as separate WAVs. Label and preview takes before adding another to the timeline. Backing playback doesn’t restart or sync between passes."
+        "text": "Set a fixed length to record up to eight separate WAVs. Label and preview takes in Session Takes. The backing track doesn’t restart or sync between passes."
+      },
+      {
+        "title": "Check an interrupted recording",
+        "text": "If the input cuts out, check Session Takes for completed passes and any WAV marked Partial. Preview a take, then choose Add as new track to keep it in the song."
       },
       {
         "title": "Check recording delay",
-        "text": "Compare a reference WAV with a recording of the same cue. Apply the suggested offset to future takes if needed. It corrects fixed delay, not clock drift."
+        "text": "Compare a reference WAV with a recording of the same cue. The suggested offset can correct a fixed delay on future takes, but not drift over time."
       },
       {
         "title": "Overdub MIDI",
@@ -89,29 +101,33 @@
   {
     "slug": "mix",
     "title": "Mix & automate",
-    "intro": "Follow a sound from its track to the final mix. Mix Map shows the main path, effect sends and ducking cues as separate lines.",
+    "intro": "Follow a sound from its track to the final mix. Mix Map uses solid lines for the main sound, dashed lines for copies and dotted lines for cues.",
     "image": "mix-map.png",
     "alt": "Mix Map highlights Chords running directly to Final mix and through Small room, with volume automation on the right.",
     "features": [
+      {
+        "title": "See the mix beside the song",
+        "text": "Choose Float in Mix Map to keep the timeline in view while you connect tracks. Choose Expand to return to the large map."
+      },
       {
         "title": "Group tracks",
         "text": "Drag a cable or pick a destination by name. Route drums and bass to a rhythm group to turn both down with one fader."
       },
       {
         "title": "Share a room or echo",
-        "text": "Send several tracks to the same effect and adjust each send level separately. Each track has one post-fader send."
+        "text": "Send several tracks to the same effect. Each track can send one copy with its own level. Lowering the track also lowers its copy."
       },
       {
         "title": "Make space for the kick",
-        "text": "Choose the drums as a cue for the bass. Set how far the bass dips on each hit without mixing drum audio into the bass track."
+        "text": "Select Bass and choose Drums under Make space for. Set how far the bass dips on each hit without mixing the drums into the bass track."
       },
       {
         "title": "Shape each track",
-        "text": "Use the seven-mode filter and soft-knee compressor or add trusted CLAP effects. Plugin delay compensation keeps tracks aligned when effects add latency."
+        "text": "Use a filter to soften bright sounds or a compressor to tame loud peaks. RizzDAW compensates for delays reported by CLAP effects."
       },
       {
         "title": "Draw automation",
-        "text": "Place points for volume, pan or low-pass filter cutoff. Try opening the filter over two bars to bring out the high notes in a lead."
+        "text": "Place points to change volume, pan or filter cutoff as the song plays. Try opening the filter over two bars to make a lead sound brighter."
       }
     ]
   },
@@ -124,44 +140,48 @@
     "features": [
       {
         "title": "Export a stereo WAV",
-        "text": "The desktop app includes unsaved arrangement edits through the last clip. Choose 32-bit float or dithered 24-bit PCM and use a new filename."
+        "text": "Export WAV includes unsaved timeline edits from the start through the last clip. Choose Float32 or PCM24 and use a new filename."
       },
       {
-        "title": "Render from the command line",
-        "text": "Save your edits first. The command-line renderer reads the saved project and lets you include extra bars so the last echo can fade out."
+        "title": "Leave room for the last echo",
+        "text": "Save your edits first. With rizzdaw-cli render, set --range to the total number of bars you want, including time for echoes to fade out."
       },
       {
-        "title": "Check the mix",
-        "text": "Analyze a WAV from the command line for clipped samples, RMS, stereo correlation and integrated loudness in LUFS. The peak reading is sample peak, not true peak."
+        "title": "Check the exported mix",
+        "text": "Read the loudness in LUFS and check for samples at or above the limit in Export WAV or with rizzdaw-cli analyze. The meter reports sample peak, not true peak."
       },
       {
         "title": "Share a MIDI part",
-        "text": "Export the piano roll as a type 0 Standard MIDI File. Keep the original if you imported a file with controller changes or a tempo map."
+        "text": "Export the piano roll as a type 0 MIDI file. Keep the original when importing music with controller changes or tempo changes, since those won’t carry over."
       },
       {
         "title": "Gather project audio",
-        "text": "Collect and Save gathers timeline media for a move. Keep the .rizz file with that media and copy any sampler sources outside the timeline separately."
+        "text": "Collect and Save gathers timeline audio, including backing WAVs for synth clips. Keep those files with the .rizz project and copy other sampler sources separately."
       }
     ]
   },
   {
     "slug": "agents",
     "title": "Work with agents",
-    "intro": "Review proposed edits to a saved song, or pair a local tool with the desktop to follow playback. Agent Link can’t edit or record in the open session.",
+    "intro": "Try Ideas on your own or ask a local tool to propose edits to a saved song. Agent Link can follow playback but can’t edit or record in the open session.",
     "image": "link-active.png",
     "alt": "Afterglow playing with the Agent Link bar showing transport permission, time remaining and a Disconnect button.",
     "features": [
       {
-        "title": "Start with a local idea",
-        "text": "Try three variations on a filter sweep or another of the eight suggestions in Ideas. Apply one in a single undo step or save the recipe for an agent."
+        "title": "Try an idea without an agent",
+        "text": "Select a track and open Ideas. Compare three variations on a filter sweep or another suggestion. Choose Save recipe… to keep a variation for later."
+      },
+      {
+        "title": "Review a saved idea",
+        "text": "Select the original track and open Ideas → Load recipe… to revisit your saved variation. Check the chart, then choose Apply for one undoable change."
       },
       {
         "title": "Inspect a saved song",
-        "text": "Use the command line or a local MCP client to read tracks, clips, notes and mix settings. The MCP bridge starts in read-only mode."
+        "text": "Read tracks, clips, notes and mix settings from the command line or connect an agent through the local MCP bridge. The bridge starts in read-only mode."
       },
       {
-        "title": "Review edits before writing",
-        "text": "Preview a recipe without saving, then apply it to a new project beside the original. Open that version to hear the changes. MCP writes require separate permission."
+        "title": "Review an agent’s edits",
+        "text": "Preview edits with rizzdaw-cli plan. Use rizzdaw-cli apply to save a new project beside the original. Writing through MCP needs separate permission."
       },
       {
         "title": "Follow playback",
