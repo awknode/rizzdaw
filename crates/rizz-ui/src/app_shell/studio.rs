@@ -85,6 +85,11 @@ pub(super) fn strip(ui: &mut Ui, model: &dyn UiModel, intents: &mut Intents) {
                         .add(
                             Button::new(title)
                                 .with_icon(icon)
+                                .icon_tint(match id {
+                                    CommandId::Record => theme::DANGER,
+                                    CommandId::Sampler => AQUA,
+                                    _ => theme::TRACK_COLORS[7],
+                                })
                                 .tooltip(format!("Open {title}")),
                         )
                         .clicked()
@@ -111,7 +116,8 @@ pub(super) fn strip(ui: &mut Ui, model: &dyn UiModel, intents: &mut Intents) {
                 }
                 let selected = !model.selection().clips.is_empty();
                 if ui
-                    .add(
+                    .add_enabled(
+                        selected,
                         Button::new("Selection")
                             .enabled(selected)
                             .full_name("Loop Selection".into())

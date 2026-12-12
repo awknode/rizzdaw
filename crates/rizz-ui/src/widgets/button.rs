@@ -41,6 +41,7 @@ pub struct Button {
     tooltip: Option<String>,
     shortcut: Option<String>,
     accent: Option<Color32>,
+    icon_tint: Option<Color32>,
 }
 
 impl Button {
@@ -57,6 +58,7 @@ impl Button {
             tooltip: None,
             shortcut: None,
             accent: None,
+            icon_tint: None,
         }
     }
 
@@ -74,12 +76,19 @@ impl Button {
             tooltip: Some(name),
             shortcut: None,
             accent: None,
+            icon_tint: None,
         }
     }
 
     /// Adds a leading icon to a text button.
     pub fn with_icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Distinguish action families without changing the label's contrast.
+    pub(crate) fn icon_tint(mut self, tint: Color32) -> Self {
+        self.icon_tint = Some(tint);
         self
     }
 
@@ -185,7 +194,7 @@ impl Widget for Button {
                     egui::pos2(x, rect.center().y - icon_size * 0.5),
                     Vec2::splat(icon_size),
                 );
-                icon.paint(ui, r, icon_size, fg);
+                icon.paint(ui, r, icon_size, self.icon_tint.unwrap_or(fg));
                 x += icon_size + 6.0;
             }
             if let Some(g) = galley {

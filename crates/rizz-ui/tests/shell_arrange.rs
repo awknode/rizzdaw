@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use egui::{Key, Modifiers, Pos2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use rizz_core::document::{Blake3Hex, MediaRef};
 use rizz_core::edit::{EditCommand, apply};
 use rizz_core::{Clip, ClipId, Document, MediaId, ProjectId, ProjectMeta, Rgb, Ticks, TrackId};
