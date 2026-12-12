@@ -1078,7 +1078,7 @@ impl PluginHostService {
                 reason: "missing plugin".into(),
             });
         };
-        instance.set_param(param, value);
+        instance.try_set_param(param, value)?;
         Ok(())
     }
 

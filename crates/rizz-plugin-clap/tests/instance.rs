@@ -97,6 +97,31 @@ fn params_are_listed_with_text() {
 }
 
 #[test]
+fn invalid_param_ids_are_safe_inactive_active_and_in_guarded_block_events() {
+    let mut inst = new_instance();
+    assert_eq!(inst.param_value(u32::MAX), None);
+    assert_eq!(inst.param_value_text(u32::MAX, 1.0), None);
+    inst.set_param(u32::MAX, 0.0);
+    inst.activate(SR, BLOCK as u32).unwrap();
+    let mut processor = inst.audio_processor().unwrap();
+    inst.set_param(u32::MAX, 0.0);
+    inst.set_param(PARAM_GAIN, 0.5);
+    let invalid = ParamEvent {
+        param_id: u32::MAX,
+        value: 0.0,
+        sample_offset: 0,
+    };
+    let (left, right) = run(&mut *processor, &[1.0], &[1.0], &[invalid]);
+    assert_eq!((left[0], right[0]), (0.5, 0.5));
+    assert_eq!(
+        inst.processor_stats()
+            .dropped_input_events
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
+}
+
+#[test]
 fn gain_half_scales_output_by_half() {
     let mut inst = new_instance();
     // Set while inactive: delivered through params.flush on the main thread.

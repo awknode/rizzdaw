@@ -140,6 +140,25 @@ fn run_gain_processor(processor: &mut dyn PluginProcessor, input: &[f32]) -> (Ve
 }
 
 #[test]
+fn invalid_host_edits_are_rejected_before_queueing() {
+    let mut service = service();
+    let id = service.instantiate(PLUGIN_ID).unwrap();
+    assert!(service.set_param(id, u32::MAX, 0.0).is_err());
+    let _checkout = service.processor_for_instance(id, 48_000, 1).unwrap();
+    for (param, value) in [
+        (u32::MAX, 0.0),
+        (9999, 0.0),
+        (rizz_test_plugin::PARAM_COUNTER, 0.0),
+        (PARAM_GAIN, f64::NAN),
+    ] {
+        assert!(service.set_param(id, param, value).is_err());
+    }
+    assert!(service.capture_state(id).is_ok());
+    drop(_checkout);
+    service.poll();
+}
+
+#[test]
 fn checkout_activation_release_and_restart_lifecycle() {
     let mut service = service();
     let instance = service.instantiate(PLUGIN_ID).expect("instantiate");
