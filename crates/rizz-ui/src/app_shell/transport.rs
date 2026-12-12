@@ -47,15 +47,19 @@ pub struct TransportBar {
     scope: Vec<f32>,
     visualizer: Visualizer,
     bpm_edit: Option<f64>,
-    native: bool,
-    request: Option<AppMenu>,
+    pub(super) native: bool,
+    pub(super) request: Option<AppMenu>,
+    pub(super) grid: crate::views::arrange::GridStep,
     xruns: u64,
     flash_until: f64,
 }
 
 /// Application-only commands outside the shared keymap.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppMenu {
+    MidiStudio,
+    Sampler,
+    Record,
     Settings,
     Collect,
     Export,
@@ -118,14 +122,18 @@ impl TransportBar {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 // Brand mark.
                 let (mark, _) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::hover());
-                theme::paint_gradient(ui.painter(), mark, 8, 1.0);
-                ui.painter().text(
-                    mark.center(),
-                    Align2::CENTER_CENTER,
-                    "r",
-                    theme::semibold(17.0),
-                    Color32::WHITE,
-                );
+                if self.native {
+                    super::about::pulse(ui.painter(), mark);
+                } else {
+                    theme::paint_gradient(ui.painter(), mark, 8, 1.0);
+                    ui.painter().text(
+                        mark.center(),
+                        Align2::CENTER_CENTER,
+                        "r",
+                        theme::semibold(17.0),
+                        Color32::WHITE,
+                    );
+                }
                 ui.add_space(4.0);
                 menu(ui, intents);
                 if self.native {
@@ -246,7 +254,15 @@ impl TransportBar {
                     self.bpm_edit = None;
                 }
                 chip(ui, "4/4", "Time signature");
-                chip(ui, "1/16", "Grid");
+                chip(
+                    ui,
+                    if self.native {
+                        self.grid.label()
+                    } else {
+                        "1/16"
+                    },
+                    "Grid",
+                );
 
                 // Right side.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

@@ -15,6 +15,14 @@ pub enum CommandId {
     PlayStop,
     ReturnToStart,
     ToggleLoop,
+    LoopSelection,
+    LoopOne,
+    LoopTwo,
+    LoopFour,
+    LoopEight,
+    MidiStudio,
+    Sampler,
+    Record,
     GoToStart,
     GoToEnd,
     // Edit
@@ -142,6 +150,26 @@ pub const COMMANDS: &[CommandSpec] = &[
         Transport,
         sc(NONE, Key::L),
         "cycle repeat"
+    ),
+    cmd!(
+        LoopSelection,
+        "Loop Selection",
+        Transport,
+        None,
+        "cycle selected clips"
+    ),
+    cmd!(LoopOne, "Loop 1 bar", Transport, None, "repeat playhead"),
+    cmd!(LoopTwo, "Loop 2 bars", Transport, None, "repeat playhead"),
+    cmd!(LoopFour, "Loop 4 bars", Transport, None, "repeat playhead"),
+    cmd!(LoopEight, "Loop 8 bars", Transport, None, "repeat playhead"),
+    cmd!(MidiStudio, "MIDI Studio", Transport, None, "studio notes"),
+    cmd!(Sampler, "Sampler", Transport, None, "studio sample"),
+    cmd!(
+        Record,
+        "Record",
+        Transport,
+        None,
+        "studio capture microphone"
     ),
     cmd!(
         GoToStart,

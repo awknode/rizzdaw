@@ -1,0 +1,162 @@
+//! Native creation tools and timeline shortcuts. Loop state lives only in
+//! the document. All range edits use the same undoable path as the ruler.
+
+use egui::{Align, Frame, Layout, RichText, Ui, vec2};
+use rizz_core::{Ticks, edit::EditCommand};
+
+use super::{
+    Intents,
+    about::AQUA,
+    transport::{AppMenu, format_bbt, samples_to_ticks},
+};
+use crate::keymap::{self, CommandId};
+use crate::model::{ModelAction, UiModel};
+use crate::theme::{self, BG, Icon, TEXT, TEXT_DIM};
+use crate::widgets::Button;
+
+const BAR: i64 = 3840;
+const PRESETS: [(CommandId, i64); 4] = [
+    (CommandId::LoopOne, 1),
+    (CommandId::LoopTwo, 2),
+    (CommandId::LoopFour, 4),
+    (CommandId::LoopEight, 8),
+];
+const TOOLS: [(CommandId, AppMenu, Icon); 3] = [
+    (CommandId::MidiStudio, AppMenu::MidiStudio, Icon::Music),
+    (CommandId::Sampler, AppMenu::Sampler, Icon::AudioWaveform),
+    (CommandId::Record, AppMenu::Record, Icon::Mic),
+];
+
+pub(super) fn tool(id: CommandId) -> Option<AppMenu> {
+    TOOLS.iter().find(|t| t.0 == id).map(|t| t.1)
+}
+
+pub(super) fn loop_edit(
+    id: CommandId,
+    model: &dyn UiModel,
+) -> Option<Result<ModelAction, &'static str>> {
+    let doc = model.doc();
+    let range = if id == CommandId::LoopSelection {
+        let selection = model.selection();
+        let span = selection
+            .clips
+            .into_iter()
+            .filter_map(|id| {
+                let (track, index) = doc.find_clip(id)?;
+                let clip = &doc.tracks[track].clips[index];
+                Some((clip.start, clip.end()))
+            })
+            .reduce(|(a, b), (s, e)| (a.min(s), b.max(e)));
+        span.ok_or("Select one or more clips to loop")
+    } else {
+        let (_, bars) = PRESETS.iter().find(|p| p.0 == id)?;
+        let status = model.engine();
+        let ticks = samples_to_ticks(status.position_samples, doc.tempo_bpm, status.sample_rate)
+            .max(0.)
+            .round() as i64;
+        let start = ticks / BAR * BAR;
+        start
+            .checked_add(BAR * bars)
+            .map(|end| (start, end))
+            .ok_or("Loop exceeds the timeline")
+    };
+    Some(range.map(|(start, end)| {
+        ModelAction::Edit(EditCommand::SetLoop {
+            range: Some((Ticks(start), Ticks(end))),
+            enabled: true,
+        })
+    }))
+}
+
+pub(super) fn strip(ui: &mut Ui, model: &dyn UiModel, intents: &mut Intents) {
+    egui::Panel::top("studio-strip")
+        .exact_size(44.)
+        .frame(Frame::NONE.fill(BG))
+        .show_separator_line(false)
+        .show(ui, |ui| {
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.;
+                ui.add_space(12.);
+                ui.label(RichText::new("STUDIO").font(theme::mono(12.)).color(AQUA));
+                ui.add_space(8.);
+                for (id, _, icon) in TOOLS {
+                    let title = keymap::spec(id).label;
+                    if ui
+                        .add(
+                            Button::new(title)
+                                .with_icon(icon)
+                                .tooltip(format!("Open {title}")),
+                        )
+                        .clicked()
+                    {
+                        intents.command(id);
+                    }
+                }
+                ui.add_space(16.);
+                ui.separator();
+                ui.add_space(16.);
+                let doc = model.doc();
+                if ui
+                    .add(
+                        Button::new("Loop")
+                            .with_icon(Icon::Repeat)
+                            .selected(doc.loop_enabled)
+                            .accent(AQUA)
+                            .tooltip("Toggle loop")
+                            .shortcut(keymap::shortcut_text(CommandId::ToggleLoop)),
+                    )
+                    .clicked()
+                {
+                    intents.command(CommandId::ToggleLoop);
+                }
+                let selected = !model.selection().clips.is_empty();
+                if ui
+                    .add(
+                        Button::new("Selection")
+                            .enabled(selected)
+                            .full_name("Loop Selection".into())
+                            .tooltip("Loop from first selected clip start to last end"),
+                    )
+                    .clicked()
+                {
+                    intents.command(CommandId::LoopSelection);
+                }
+                for (id, bars) in PRESETS {
+                    let label = keymap::spec(id).label;
+                    let active = doc.loop_enabled
+                        && doc.loop_range.is_some_and(|(a, b)| b - a == bars * BAR);
+                    if ui
+                        .add(
+                            Button::new(bars.to_string())
+                                .min_size(vec2(36., 28.))
+                                .selected(active)
+                                .full_name(label.into())
+                                .tooltip(format!("{label} from the bar containing the playhead")),
+                        )
+                        .clicked()
+                    {
+                        intents.command(id);
+                    }
+                }
+                ui.label(RichText::new("bars").color(TEXT_DIM));
+                ui.add_space(12.);
+                let caption = match doc.loop_range {
+                    Some((a, b)) => format!(
+                        "{}  →  {}",
+                        format_bbt(a as f64).trim(),
+                        format_bbt(b as f64).trim()
+                    ),
+                    None => "Drag the ruler to set a loop".into(),
+                };
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(caption)
+                            .font(theme::mono(12.))
+                            .color(if doc.loop_enabled { TEXT } else { TEXT_DIM }),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text("Drag the ruler to change the range. Hold Alt to bypass snapping.");
+            });
+        });
+}

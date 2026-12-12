@@ -10,10 +10,12 @@ use std::sync::Arc;
 
 use egui::{Key, Modifiers, Pos2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use rizz_core::document::{Blake3Hex, MediaRef};
 use rizz_core::edit::{EditCommand, apply};
 use rizz_core::{Clip, ClipId, Document, MediaId, ProjectId, ProjectMeta, Rgb, Ticks, TrackId};
+use rizz_ui::app_shell::transport::AppMenu;
+use rizz_ui::keymap::CommandId;
 use rizz_ui::model::{DocumentController, UiModel};
 use rizz_ui::views::arrange::{HEADER_WIDTH, RULER_HEIGHT};
 use rizz_ui::{LayoutState, RizzUi};
@@ -98,6 +100,89 @@ fn shell_harness(model: DocumentController) -> Harness<'static, Shell> {
 
 fn arrange(h: &Harness<'static, Shell>) -> egui::Rect {
     h.state().rizz.as_ref().unwrap().last_central_rect
+}
+
+fn live() -> Harness<'static, Shell> {
+    let mut h = shell_harness(controller_fixture());
+    h.state_mut().rizz.as_mut().unwrap().enable_app_menu();
+    h.run_steps(3);
+    h
+}
+
+#[test]
+fn native_studio_dispatches_one_host_request_per_click() {
+    let mut h = live();
+    for (label, request) in [
+        ("MIDI Studio", AppMenu::MidiStudio),
+        ("Sampler", AppMenu::Sampler),
+        ("Record", AppMenu::Record),
+    ] {
+        h.get_by_label(label).click();
+        h.run_steps(3);
+        let shell = h.state_mut().rizz.as_mut().unwrap();
+        assert_eq!(shell.take_app_menu(), Some(request));
+        assert_eq!(shell.take_app_menu(), None);
+    }
+    assert!(!h.state().model.is_dirty());
+}
+
+#[test]
+fn native_loops_edit_the_document_and_preserve_disabled_range_across_undo() {
+    let mut h = live();
+    let mut status = h.state().model.engine();
+    status.sample_rate = RATE;
+    status.position_samples = 120_000; // bar 2 beat 2 at 120 BPM
+    h.state_mut().model.set_engine_status(status);
+    for (label, end) in [
+        ("Loop 1 bar", 7680),
+        ("Loop 2 bars", 11520),
+        ("Loop 4 bars", 19200),
+        ("Loop 8 bars", 34560),
+    ] {
+        h.get_by_label(label).click();
+        h.run_steps(3);
+        let doc = h.state().model.document();
+        assert!(doc.loop_enabled());
+        assert_eq!(doc.loop_range(), Some((Ticks(3840), Ticks(end))));
+    }
+    let Shell { model, rizz } = h.state_mut();
+    rizz.as_mut().unwrap().command(CommandId::SelectAll, model);
+    h.run_steps(2);
+    h.get_by_label("Loop Selection").click();
+    h.run_steps(3);
+    assert_eq!(h.state().model.doc().loop_range, Some((7680, 23040)));
+    key(&mut h, Key::L);
+    assert!(!h.state().model.doc().loop_enabled);
+    assert_eq!(h.state().model.doc().loop_range, Some((7680, 23040)));
+    ctrl_z(&mut h);
+    assert!(h.state().model.doc().loop_enabled);
+    ctrl_z(&mut h);
+    assert_eq!(h.state().model.doc().loop_range, Some((3840, 34560)));
+    assert!(h.state().model.is_dirty());
+}
+
+#[test]
+fn about_is_modal_and_closes_via_escape_or_button() {
+    let mut h = live();
+    for escape in [true, false] {
+        let Shell { model, rizz } = h.state_mut();
+        rizz.as_mut().unwrap().command(CommandId::About, model);
+        h.run_steps(4);
+        h.get_by_label(concat!("About RizzDAW v", env!("CARGO_PKG_VERSION")));
+        h.get_by_label("Repository");
+        h.get_by_label("Report an issue");
+        key(&mut h, Key::L);
+        key_cmd(&mut h, Modifiers::CTRL, Key::K);
+        assert!(!h.state().model.is_dirty());
+        assert!(!h.state().rizz.as_ref().unwrap().palette_open());
+        if escape {
+            key(&mut h, Key::Escape);
+        } else {
+            h.get_by_label("Close About").click();
+            h.run_steps(3);
+        }
+        assert!(!h.state().rizz.as_ref().unwrap().show_about);
+    }
 }
 
 /// x of a tick inside the arrange lanes.
