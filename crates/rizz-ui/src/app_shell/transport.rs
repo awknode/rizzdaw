@@ -59,6 +59,7 @@ pub enum AppMenu {
     MidiStudio,
     MixMap,
     Ideas,
+    AgentLink,
     Sampler,
     Record,
     Settings,

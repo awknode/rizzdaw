@@ -207,6 +207,7 @@ impl RizzUi {
 
         // ---- Layout -----------------------------------------------------------
         let dev_tools = self.dev_tools;
+        let native = self.transport.native;
         egui::Panel::top("rizz-transport")
             .exact_size(transport::HEIGHT)
             .frame(Frame::NONE)
@@ -214,7 +215,7 @@ impl RizzUi {
             .show(ui, |ui| {
                 self.transport
                     .show_with_menu(ui, model, &mut intents, |ui, intents| {
-                        menus(ui, intents, dev_tools, model);
+                        ui.scope(|ui| menus(ui, intents, dev_tools, native, model));
                     });
             });
         if self.transport.native {
@@ -596,11 +597,7 @@ impl RizzUi {
 
 /// The File / Edit / View / Help menus, generated from the command table.
 /// Undo/redo rows show the document labels ("Undo Move Clip", R-DOC-02).
-fn menus(ui: &mut Ui, intents: &mut Intents, dev_tools: bool, model: &dyn UiModel) {
-    ui.scope(|ui| menus_inner(ui, intents, dev_tools, model));
-}
-
-fn menus_inner(ui: &mut Ui, intents: &mut Intents, dev_tools: bool, model: &dyn UiModel) {
+fn menus(ui: &mut Ui, intents: &mut Intents, dev_tools: bool, native: bool, model: &dyn UiModel) {
     // Quiet chrome: menu titles have no frame until hovered.
     let w = &mut ui.style_mut().visuals.widgets;
     w.inactive.weak_bg_fill = Color32::TRANSPARENT;
@@ -613,6 +610,9 @@ fn menus_inner(ui: &mut Ui, intents: &mut Intents, dev_tools: bool, model: &dyn 
             |ui| {
                 ui.set_min_width(240.0);
                 for c in COMMANDS.iter().filter(|c| c.group == g) {
+                    if !native && c.id == CommandId::AgentLink {
+                        continue;
+                    }
                     if !dev_tools
                         && matches!(c.id, CommandId::StyleGallery | CommandId::ToggleDevOverlay)
                     {

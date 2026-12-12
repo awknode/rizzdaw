@@ -7,6 +7,7 @@ pub mod capture;
 mod coach;
 mod export;
 pub mod instrument;
+mod link;
 mod media;
 pub mod midi;
 mod plugins;

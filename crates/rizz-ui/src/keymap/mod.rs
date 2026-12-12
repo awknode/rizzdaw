@@ -23,6 +23,7 @@ pub enum CommandId {
     MidiStudio,
     MixMap,
     Ideas,
+    AgentLink,
     Sampler,
     Record,
     GoToStart,
@@ -290,6 +291,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         File,
         None,
         "add files wav sample"
+    ),
+    cmd!(
+        AgentLink,
+        "Agent Link…",
+        File,
+        None,
+        "pair connect disconnect local live transport status mcp"
     ),
     cmd!(
         CommandPalette,
