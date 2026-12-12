@@ -127,6 +127,18 @@ impl MidiStudio {
 
     /// Pass a pattern-relative preview tick. The host owns transport and audio output.
     pub fn ui(&mut self, ui: &mut Ui, bpm: f64, playhead: Option<u32>) {
+        self.ui_with_song(ui, bpm, playhead, None);
+    }
+
+    /// The arrangement is a visual fallback only. Overdub still starts at the
+    /// preview position (or beat one), even when a song cursor is visible.
+    pub(crate) fn ui_with_song(
+        &mut self,
+        ui: &mut Ui,
+        bpm: f64,
+        playhead: Option<u32>,
+        song: Option<u32>,
+    ) {
         egui::ScrollArea::both()
             .id_salt(("piano_roll", self.generator.is_some()))
             .min_scrolled_height(0.)
@@ -185,7 +197,7 @@ impl MidiStudio {
                     ui.horizontal(|ui| self.navigation(ui, false));
                 }
                 let status = ui.available_height() >= 208. || !self.message.is_empty();
-                self.canvas(ui, playhead, status);
+                self.canvas(ui, playhead.or(song), status);
                 self.keyboard(
                     ui,
                     self.view.low.div_ceil(12).min(9) * 12,
@@ -797,5 +809,46 @@ impl MidiStudio {
                 self.trigger(n.key, n.velocity);
             }
         }
+    }
+}
+
+#[test]
+fn song_head_paints_only_without_preview() {
+    let ctx = egui::Context::default();
+    rizz_ui::theme::install(&ctx);
+    let mut roll = MidiStudio::default();
+    let mut cursor = |preview, song| {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960., 460.))),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| roll.ui_with_song(ui, 120., preview, song));
+        output.textures_delta.clear();
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Circle(c) if c.fill == MINT && c.radius == 4. => Some(c.center.x),
+            _ => None,
+        })
+    };
+    assert_eq!(cursor(None, None), None);
+    let preview = cursor(Some(960), None).unwrap();
+    assert!(cursor(None, Some(BAR)).unwrap() > preview);
+    assert_eq!(cursor(Some(960), Some(BAR)), Some(preview));
+}
+
+#[test]
+fn song_head_does_not_seed_overdub() {
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    for size in [vec2(840., 320.), vec2(960., 460.)] {
+        let mut h = Harness::builder()
+            .with_context_setup(rizz_ui::theme::install)
+            .with_size(size)
+            .build_ui_state(
+                |ui, roll: &mut MidiStudio| roll.ui_with_song(ui, 20., None, Some(BAR)),
+                MidiStudio::default(),
+            );
+        h.get_by_label("Overdub").click();
+        h.run_steps(3);
+        assert!(h.state().record_head().is_some_and(|tick| tick < BAR));
     }
 }
