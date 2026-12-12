@@ -65,6 +65,18 @@ normally ignored documentation example in `rizz-engine/src/alloc_guard.rs`.
 The example referenced undeclared `engine`, `out` and `n` variables. This
 run predates T-38 and T-39.
 
+At `a2a0a07` the T-37 follow-up replaced that ignored snippet with a real
+64-frame callback under the counting allocator. The integrator restored
+`crates/rizz-engine/src/alloc_guard.rs` and `docs/evidence/T-37.md` from that
+revision and repeated the four-package command above: **151 passed**, including
+the executable example. The combined clean-room guard passed (388 files).
+Before the documentation fix, the following also exited 0:
+
+```bash
+cargo clippy --locked --workspace --all-targets -- -D warnings
+xvfb-run -a cargo test --locked -q -p rizz-plugin -p rizz-plugin-clap -p rizz-test-plugin -p rizz-audio-io -- --include-ignored
+```
+
 ## Native export smoke test
 
 With the first run's debug binaries and the T-31 `rizz-perf generate` fixture,
