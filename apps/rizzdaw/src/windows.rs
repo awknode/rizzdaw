@@ -147,14 +147,17 @@ impl Windows {
                     }
                 }
             });
+        let mut drag = None;
         egui::Window::new("Plugin controls")
             .open(&mut self.plugins)
             .vscroll(true)
             .show(ctx, |ui| {
-                if let Err(e) = plugin_controls(ui, s) {
+                if let Err(e) = plugin_controls(ui, s, &mut drag) {
                     self.error = Some(e);
                 }
             });
+        // Closing or collapsing the window also ends a drag.
+        s.plugins.slider_drag(drag);
         if let Some(path) = s.recovery_path().map(ToOwned::to_owned) {
             egui::Modal::new(egui::Id::unique("recovery")).show(ctx, |ui| {
                 ui.heading("Recover project?");
@@ -220,7 +223,11 @@ fn open_folder(dir: &std::path::Path) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-fn plugin_controls(ui: &mut egui::Ui, s: &mut Session) -> Result<(), String> {
+fn plugin_controls(
+    ui: &mut egui::Ui,
+    s: &mut Session,
+    drag: &mut Option<rizz_core::PluginInstanceId>,
+) -> Result<(), String> {
     let doc = s.document().clone();
     let mut any = false;
     for (owner, chain) in doc
@@ -268,14 +275,21 @@ fn plugin_controls(ui: &mut egui::Ui, s: &mut Session) -> Result<(), String> {
                 .generic_params(instance)
                 .map_err(|e| e.to_string())?
             {
-                let mut value = p.value.unwrap_or_default();
-                if ui
-                    .add_enabled(
-                        p.is_editable() && !s.read_only(),
-                        egui::Slider::new(&mut value, p.info.min..=p.info.max).text(&p.info.name),
-                    )
-                    .changed()
-                {
+                let mut value = if slot.enabled() {
+                    p.value
+                } else {
+                    // Bypassed processors don't receive events until retirement.
+                    s.plugins.requested_value(instance, p.info.id).or(p.value)
+                }
+                .unwrap_or_default();
+                let slider = ui.add_enabled(
+                    p.is_editable() && !s.read_only(),
+                    egui::Slider::new(&mut value, p.info.min..=p.info.max).text(&p.info.name),
+                );
+                if slider.dragged() {
+                    *drag = Some(instance);
+                }
+                if slider.changed() {
                     s.set_plugin_param(instance, p.info.id, value)?;
                 }
                 if let Some(text) = p.value_text {
