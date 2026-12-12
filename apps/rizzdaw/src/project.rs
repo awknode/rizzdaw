@@ -305,3 +305,64 @@ impl Snapshot {
             .map_err(|e| e.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_core::document::Blake3Hex;
+    use rizz_core::{MediaId, MediaRef};
+    use rizz_persist::project::{decode_json_value, to_json_value};
+    use rizzdaw_cli::Staging;
+
+    #[test]
+    fn export_rebases_relative_and_located_media_and_keeps_extension_data() {
+        let source = Staging::new(&std::env::temp_dir()).unwrap();
+        let scratch = Staging::new(source.path()).unwrap();
+        let song = source.path().join("song.rizz");
+        let preferred = source.path().join("preferred.wav");
+        let fallback = source.path().join("old.wav");
+        let located = source.path().join("located.wav");
+        for path in [&preferred, &fallback, &located] {
+            fs::write(path, b"source").unwrap();
+        }
+        let relative_id = MediaId::new();
+        let located_id = MediaId::new();
+        let mut doc = untitled().as_ref().clone();
+        for id in [relative_id, located_id] {
+            let media = MediaRef::new(
+                id,
+                fallback.to_string_lossy().into_owned(),
+                Blake3Hex::new("ab".repeat(32)).unwrap(),
+                1,
+                48000,
+                1,
+            )
+            .unwrap()
+            .with_path_relative(Some("preferred.wav".into()));
+            doc = doc.with_media(Arc::new(media));
+        }
+        let mut seed = to_json_value(&doc, &Extensions::default(), &DspCodec).unwrap();
+        seed["future_export_metadata"] = serde_json::json!([true, 42]);
+        let loaded = decode_json_value(seed, &DspCodec).unwrap();
+        let target = scratch.path().join("snapshot.rizz");
+        Snapshot {
+            doc: loaded.document.clone(),
+            ext: Arc::new(loaded.extensions.clone()),
+            locations: [(located_id, located.clone())].into(),
+            source: Some(song),
+        }
+        .write_export(&target)
+        .unwrap();
+        let snapshot = open_project(&target, &DspCodec).unwrap();
+        assert_eq!(snapshot.extensions, loaded.extensions);
+        for (id, expected) in [(relative_id, preferred), (located_id, located)] {
+            let media = &snapshot.document.media()[&id];
+            assert_eq!(media.path_relative(), None);
+            assert_eq!(Path::new(media.path_absolute()), expected);
+            assert_eq!(
+                Path::new(loaded.document.media()[&id].path_absolute()),
+                fallback
+            );
+        }
+    }
+}

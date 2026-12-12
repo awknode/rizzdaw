@@ -596,6 +596,38 @@ fn scanned_clap_gain_after_compressor_matches_half_the_dry_mix() {
         assert_success(&render(&wet, &repeat, block, &flags));
         assert!(std::fs::read(repeat).unwrap() == std::fs::read(out).unwrap());
     }
+    // Exercise the ordinary scan-cache lookup as well as the explicit cache
+    // path used by GUI jobs. Dither must continue across block boundaries.
+    let mut pcm_reference = None;
+    for block in ["64", "512", "4096"] {
+        let out = dir.join(format!("pcm-{block}.wav"));
+        let result = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+            .arg("render")
+            .arg(&wet)
+            .arg(&out)
+            .args(["--pcm24", "--block", block, "--range", "1"])
+            .env("LOCALAPPDATA", dir)
+            .output()
+            .unwrap();
+        assert_success(&result);
+        let mut reader = hound::WavReader::open(&out).unwrap();
+        assert_eq!(reader.spec().bits_per_sample, 24);
+        assert_eq!(reader.duration(), 96000);
+        for (i, sample) in reader.samples::<i32>().enumerate() {
+            let dry = if i % 2 == 0 {
+                left[i / 2]
+            } else {
+                right[i / 2]
+            };
+            assert!((sample.unwrap() as f32 / 8_388_608. - 0.5 * dry).abs() <= 1e-6);
+        }
+        let bytes = std::fs::read(out).unwrap();
+        assert!(
+            pcm_reference
+                .replace(bytes.clone())
+                .is_none_or(|prior| prior == bytes)
+        );
+    }
     let bad_state = save_project(dir, "bad.rizz", &with_plugin(PLUGIN_ID, vec![1]));
     let path_id = save_project(
         dir,

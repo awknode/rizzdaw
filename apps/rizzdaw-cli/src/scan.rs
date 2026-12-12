@@ -14,9 +14,20 @@ fn print_scan_usage() {
     eprintln!("usage: rizzdaw-cli scan-plugins [--one <plugin.clap> --out <report.json>]");
 }
 
+/// Match the GUI profile on systems without LOCALAPPDATA. Do not search the
+/// current directory or a project folder for a cache.
+pub fn default_cache() -> Option<std::path::PathBuf> {
+    ScanCache::default_path("clap-cache.json").or_else(|| {
+        directories::BaseDirs::new().map(|dirs| {
+            dirs.data_local_dir()
+                .join("RizzDAW/plugins/clap-cache.json")
+        })
+    })
+}
+
 fn full_scan() -> u8 {
-    let Some(cache_path) = ScanCache::default_path("clap-cache.json") else {
-        eprintln!("scan error: LOCALAPPDATA is not set; cannot locate the scan cache");
+    let Some(cache_path) = default_cache() else {
+        eprintln!("scan error: cannot locate the user scan cache");
         return EXIT_IO_ERROR;
     };
     let mut cache = match ScanCache::load(&cache_path) {
@@ -27,7 +38,13 @@ fn full_scan() -> u8 {
         }
     };
 
-    let roots = SearchPaths::from_env().build();
+    // Persist absolute binary paths even for a relative CLAP_PATH. A later
+    // render may have an entirely different working directory.
+    let roots: Vec<_> = SearchPaths::from_env()
+        .build()
+        .into_iter()
+        .filter_map(|p| std::path::absolute(p).ok())
+        .collect();
     let files = find_plugin_files(&roots, rizz_plugin_clap::CLAP_EXTENSION);
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
