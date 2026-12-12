@@ -69,6 +69,19 @@ The values are **relative** to the regular volume control: 0 dB means
 leave it alone. On the pan line, zero means no extra change, negative goes
 left and positive goes right.
 
+### Bring in the high notes gradually
+
+Select a track and choose **Automation → Filter → Open up**. Play from the
+start. The track starts muffled and gets brighter. The numbers in Hz set
+the *cutoff*: frequencies above it become quieter. **Close down** does the
+opposite. **Clear** removes the filter entirely.
+
+To brighten a chorus, add a point just before it and another at the start
+of the chorus. Select each point and enter its tick and frequency, or drag
+the second one higher. The vertical scale follows octaves: 200 to 400 Hz
+takes the same distance as 2,000 to 4,000 Hz. The same points are editable
+as the `cutoff` lane in an [action recipe](agent-guide.md).
+
 ## If something sounds wrong
 
 - **A whole set of sounds disappeared:** check the mute and volume of the

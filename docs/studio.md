@@ -11,6 +11,27 @@ your edits. **Print to Arrange** writes a new stereo WAV and places it on a
 new track at the arrangement cursor. With the synth selected you can also
 keep the notes editable. Close Studio to mix or export the song.
 
+### Start with an idea
+
+Open **MIDI Studio → Piano roll → Generate**. Choose **Chords** for notes
+played together, **Arpeggio** to hear them one by one, or **Bass** for a
+lower rhythmic line. The preview shows which notes will play and when.
+
+![Piano roll generator showing four bars and editable chords](screenshots/create-generator.png)
+
+1. Try **Minor** and **Drift**. Select a numbered bar to audition its chord.
+   Choose a different chord below to change just that bar.
+2. For Arpeggio or Bass, try **Swing** near 33%. It delays offbeats by about
+   a third of an eighth note. Whole-bar chords have no offbeats to shift.
+3. Choose **Create pattern** or **Replace** to put the proposal into the
+   piano roll. **Cancel** keeps your current pattern. **Undo** restores it
+   after a replacement.
+4. Press **Preview** to hear the applied pattern. Change individual notes
+   in the roll and choose **Add MIDI clip** to put it in the song.
+
+The [agent workflow](agent-guide.md) uses this same generator. You can open
+the resulting clips here and keep editing.
+
 ### Edit a clip on the timeline
 
 Use **Piano roll → Synth → Add MIDI clip** to put the current pattern at
