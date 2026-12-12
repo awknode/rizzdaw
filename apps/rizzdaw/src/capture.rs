@@ -6,6 +6,9 @@ mod panel;
 mod preview;
 mod worker;
 
+#[cfg(test)]
+mod tests;
+
 pub use preview::Audition;
 
 use std::path::PathBuf;

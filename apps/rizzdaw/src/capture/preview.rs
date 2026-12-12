@@ -11,6 +11,30 @@ struct Cursor {
     counter: Arc<AtomicU64>,
 }
 
+#[cfg(test)]
+#[test]
+fn wraps_and_silences_without_allocator_calls() {
+    use rizz_engine::alloc_guard::{assert_no_alloc, is_installed};
+    assert!(is_installed());
+    let mut source = Cursor {
+        frames: Arc::new(vec![[2.0, -2.0], [f32::NAN, 0.5]]),
+        index: 0,
+        repeat: true,
+        counter: Arc::default(),
+    };
+    let mut output = [42.0f32; 7];
+    assert_no_alloc(|| device::render(&mut source, &mut output, 2));
+    assert_eq!(output, [1.0, -1.0, 0.0, 0.5, 1.0, -1.0, 0.0]);
+    assert_eq!(source.counter.load(Relaxed), 1);
+    source.repeat = false;
+    assert_no_alloc(|| device::render(&mut source, &mut output, 1));
+    assert_eq!(output, [0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        convert(vec![[0.0; 2]; 441], 44100, 48000).unwrap().len(),
+        480
+    );
+}
+
 impl device::Source for Cursor {
     fn next(&mut self) -> Frame {
         let Some(&frame) = self.frames.get(self.index) else {

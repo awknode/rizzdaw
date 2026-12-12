@@ -15,6 +15,9 @@ use rtrb::{Consumer, RingBuffer};
 use super::input::{Monitor, Tap, microphone};
 use super::{Frame, Live, Preferences, Take, device};
 
+#[cfg(test)]
+mod tests;
+
 fn input(prefs: &Preferences) -> Result<(cpal::Device, cpal::SupportedStreamConfig), String> {
     let host = device::host()?;
     let device = match &prefs.device {

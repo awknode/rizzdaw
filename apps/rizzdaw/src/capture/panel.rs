@@ -31,6 +31,9 @@ impl Recorder {
 
     fn settings(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
+            if ui.button("Refresh").clicked() {
+                self.refresh();
+            }
             let devices = self.devices.as_deref().unwrap_or_default();
             let label = self
                 .prefs
@@ -53,9 +56,6 @@ impl Recorder {
                             .on_hover_text(id);
                     }
                 });
-            if ui.button("Refresh").clicked() {
-                self.refresh();
-            }
         });
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.prefs.stereo, false, "Mono");
