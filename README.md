@@ -11,8 +11,11 @@ RizzDAW pairs a real-time-safe audio engine with a GPU-rendered interface
 never allocates, and never blocks — everything else is designed around that.
 
 > **Status: early prototype, under active construction.**
-> The engine, DSP, persistence, media import, CLAP hosting, and UI shell are
-> implemented and tested. The application shell is being wired together now.
+> The engine, DSP, persistence, media import, CLAP hosting, arrange view,
+> mixer, and device UI are implemented and tested; the headless CLI renders
+> real projects end to end. The final application wiring (making `rizzdaw.exe`
+> the app you open and play) is the current task — see
+> [`docs/STATUS.md`](docs/STATUS.md).
 
 ## Highlights
 
@@ -43,10 +46,15 @@ never allocates, and never blocks — everything else is designed around that.
 
 ## Screenshots
 
-These are the current UI shell rendering a synthetic 32-track demo project
-(the real arrange/mixer wiring is in progress):
+The UI shell rendering a synthetic 32-track demo project (2560×1440, live
+device chains, mixer, and arrange interactions wired):
 
 ![Arrange view and mixer](docs/screenshots/arrange-mixer.png)
+
+Device chain cards with a live filter response curve and compressor transfer
+curve, driven by the real DSP code they control:
+
+![Device chain](docs/screenshots/device-chain.png)
 
 ![GPU waveform rendering, zoomed in](docs/screenshots/waveform-detail.png)
 

@@ -38,8 +38,8 @@ see `AGENTS.md`.
 | T-15 | `rizz-ui` design system + shell | merged, 63 tests |
 | T-16 | `rizz-plugin-clap` CLAP spike | merged, 31 tests |
 | T-17 | edit commands + undo | merged, 83 tests |
-| T-20 | arrange view interactions + stable-ID UI model | merged (Wave 2a) |
-| T-21 | mixer/device/visualizer views | merged (Wave 2a) |
+| T-20 | arrange view interactions + stable-ID UI model | merged, 91 rizz-ui tests, frame p95 1.43 ms |
+| T-21 | mixer/device/visualizer views | merged, device curves verified against real DSP |
 | T-23 | CLAP host service + engine glue | merged, engine integration 7/7 |
 | T-24 | engine adapters + `rizzdaw-cli` | merged, CLI integration 7/7 |
 | **T-22** | **wire everything into `rizzdaw.exe`** | **next — the big integration task** |
@@ -77,6 +77,12 @@ see `AGENTS.md`.
   compile/decoder-presence tested only.
 - `ProcessRequested` CLAP events are surfaced but idle processing is not
   wired; T-22 may log/ignore.
+- Temporary Wave-1 adapter shims in `app_shell/docks.rs` and
+  `app_shell/transport.rs` (positional fake track IDs, dropped mixer gesture
+  edges, fake per-track chains) must be replaced by T-22 with the stable-ID
+  projections — exact locations listed in `docs/evidence/T-21.md`.
+- egui menus don't open inside egui_kittest (harness limitation, documented);
+  Edit-menu undo-label coverage verifies the data path instead.
 - Pre-existing warning noise: several workspace dependencies are intentionally
   declared but not yet consumed (they are for T-22).
 - MPL-2.0 (symphonia) is currently in the dependency tree — accepted during
