@@ -152,6 +152,11 @@ impl MixerView {
         let w = 86.0;
         let h = height.clamp(190.0, 460.0);
         let (rect, frame_response) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
+        frame_response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::ListItem, true, format!("Channel {}", data.name))
+        });
+        ui.ctx()
+            .accesskit_node_builder(frame_response.id, |n| n.set_selected(data.selected));
         if frame_response.clicked() {
             out.push(MixerAction::SelectTrack(data.track_id));
         }
@@ -163,6 +168,9 @@ impl MixerView {
             false,
             data.selected,
         );
+        if frame_response.has_focus() {
+            theme::paint_focus_ring(ui.painter(), rect, RADIUS_PANEL);
+        }
         let mut y = rect.top() + 28.0;
 
         // Pan knob: double-click resets it through the shared Knob widget.
@@ -238,17 +246,8 @@ impl MixerView {
                 .min_size(bm.size())
                 .selected(data.mute)
                 .accent(WARNING)
-                .tooltip(format!("Mute {}", data.name)),
+                .full_name(format!("Mute {}", data.name)),
         );
-        let mute_name = format!("Mute {}", data.name);
-        let mute_selected = data.mute;
-        mute_response.widget_info(|| {
-            if mute_selected {
-                egui::WidgetInfo::selected(egui::Role::Button, true, true, &mute_name)
-            } else {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, &mute_name)
-            }
-        });
         if mute_response.clicked() {
             out.push(MixerAction::Command(EditCommand::SetTrackMix {
                 track: data.track_id,
@@ -261,17 +260,8 @@ impl MixerView {
                 .min_size(bs.size())
                 .selected(data.solo)
                 .accent(theme::SUCCESS)
-                .tooltip(format!("Solo {}", data.name)),
+                .full_name(format!("Solo {}", data.name)),
         );
-        let solo_name = format!("Solo {}", data.name);
-        let solo_selected = data.solo;
-        solo_response.widget_info(|| {
-            if solo_selected {
-                egui::WidgetInfo::selected(egui::Role::Button, true, true, &solo_name)
-            } else {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, &solo_name)
-            }
-        });
         if solo_response.clicked() {
             out.push(MixerAction::Command(EditCommand::SetTrackMix {
                 track: data.track_id,

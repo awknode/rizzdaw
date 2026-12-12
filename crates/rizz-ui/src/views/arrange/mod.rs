@@ -801,13 +801,16 @@ impl ArrangeView {
                 // clip is registration order, so specific zones come last).
                 let clip_key = |zone: &str| id.with(("clip", clip.id.as_uuid(), zone));
                 let body_resp = ui.interact(body, clip_key("body"), Sense::click_and_drag());
+                let selected = sel.contains(clip.id);
                 body_resp.widget_info(|| {
                     egui::WidgetInfo::labeled(
                         egui::Role::Canvas,
-                        sel.contains(clip.id),
+                        true,
                         format!("clip {}", clip.name),
                     )
                 });
+                ui.ctx()
+                    .accesskit_node_builder(body_resp.id, |n| n.set_selected(selected));
                 let trim_l_rect = Rect::from_min_max(
                     body.min,
                     Pos2::new((body.left() + TRIM_W).min(body.right()), body.bottom()),
@@ -971,7 +974,6 @@ impl ArrangeView {
 
                 // --- Painting.
                 let fill = lerp_color(BG, color, 0.16).gamma_multiply(alpha);
-                let selected = sel.contains(clip.id);
                 let stroke = if selected {
                     Stroke::new(1.5, lerp_color(color, Color32::WHITE, 0.55))
                 } else {
@@ -1122,6 +1124,9 @@ impl ArrangeView {
                         2,
                         Color32::from_white_alpha(if gain_r.hovered() { 160 } else { 70 }),
                     )));
+                }
+                if body_resp.has_focus() {
+                    theme::paint_focus_ring(&lp, body, 4);
                 }
             }
         }
@@ -1579,21 +1584,23 @@ impl ArrangeView {
             );
             // Row click selects the track (device chain panel target).
             let row_resp = ui.interact(row, id.with(("row", t.id.as_uuid())), Sense::click());
+            let selected = model.selection().track == Some(t.id);
             row_resp.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::Role::ListItem,
-                    model.selection().track == Some(t.id),
-                    format!("track {}", t.name),
-                )
+                egui::WidgetInfo::labeled(egui::Role::ListItem, true, format!("track {}", t.name))
             });
+            ui.ctx()
+                .accesskit_node_builder(row_resp.id, |n| n.set_selected(selected));
             if row_resp.clicked() {
                 intents.action(ModelAction::Select(Selection {
                     clips: Vec::new(),
                     track: Some(t.id),
                 }));
             }
-            if model.selection().track == Some(t.id) {
+            if selected {
                 p.rect_filled(row, 0, Color32::from_white_alpha(5));
+            }
+            if row_resp.has_focus() {
+                theme::paint_focus_ring(&p, row.shrink(3.0), theme::RADIUS_CONTROL);
             }
             // Bottom edge resizes the track height (R-UI-01).
             let edge = Rect::from_min_max(
@@ -1655,7 +1662,7 @@ impl ArrangeView {
                         .min_size(btn)
                         .selected(t.mute)
                         .accent(theme::WARNING)
-                        .tooltip(format!("Mute {}", t.name)),
+                        .full_name(format!("Mute track {}", t.name)),
                 )
                 .clicked()
             {
@@ -1668,7 +1675,7 @@ impl ArrangeView {
                         .min_size(btn)
                         .selected(t.solo)
                         .accent(theme::SUCCESS)
-                        .tooltip(format!("Solo {}", t.name)),
+                        .full_name(format!("Solo track {}", t.name)),
                 )
                 .clicked()
             {
