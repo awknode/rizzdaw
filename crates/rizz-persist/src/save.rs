@@ -21,7 +21,7 @@ use std::sync::{Arc, mpsc};
 use rizz_core::Document;
 
 use crate::error::PersistError;
-use crate::mapping::{Extensions, ParamCodec};
+use crate::mapping::{Extensions, ParamCodec, matches_snapshot};
 use crate::project::{FileFormat, decode_any, to_json_value};
 use crate::{container, project};
 
@@ -261,7 +261,7 @@ pub fn save_atomic(
 
     // 3..7 with cleanup of the temp file on failure.
     let temp = temp_path(target);
-    let result = write_verify_replace(target, &temp, &bytes, doc, &expected, codec, opts);
+    let result = write_verify_replace(target, &temp, &bytes, (doc, ext), &expected, codec, opts);
     match result {
         Ok(dir_synced) => Ok(SaveOutcome {
             path: target.to_path_buf(),
@@ -283,7 +283,7 @@ fn write_verify_replace(
     target: &Path,
     temp: &Path,
     bytes: &[u8],
-    doc: &Document,
+    (doc, ext): (&Document, &Extensions),
     expected: &serde_json::Value,
     codec: &dyn ParamCodec,
     opts: &SaveOptions,
@@ -311,9 +311,11 @@ fn write_verify_replace(
     let written = fs::read(temp).map_err(|e| SaveError::io(SaveStep::Verify, &e))?;
     let loaded = decode_any(&written, codec)
         .map_err(|e| SaveError::new(SaveStep::Verify, SaveErrorKind::VerifyDecode(e)))?;
-    let reencoded = project::to_json_value(&loaded.document, &loaded.extensions, codec)
+    let reencoded = project::to_json_value(&loaded.document, &Extensions::default(), codec)
         .map_err(|e| SaveError::new(SaveStep::Verify, SaveErrorKind::VerifyDecode(e)))?;
-    if *loaded.document != *doc || reencoded != *expected {
+    let matches = matches_snapshot(doc, ext, &loaded.document)
+        .map_err(|e| SaveError::new(SaveStep::Verify, SaveErrorKind::VerifyDecode(e)))?;
+    if !matches || reencoded != *expected {
         return Err(SaveError::new(
             SaveStep::Verify,
             SaveErrorKind::VerifyMismatch,
@@ -403,7 +405,7 @@ pub struct SaveJob {
     pub path: PathBuf,
     /// The snapshot to save (also used for the app's saved-pointer dirty flag).
     pub document: Arc<Document>,
-    /// Passthrough state from load.
+    /// Compatibility data from load, or `Extensions::default()` (CR-002).
     pub extensions: Arc<Extensions>,
     /// Parameter codec.
     pub codec: Arc<dyn ParamCodec + Send + Sync>,

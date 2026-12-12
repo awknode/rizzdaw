@@ -5,8 +5,8 @@
 //! in-memory model evolves. [`crate::mapping`] converts in both directions.
 //!
 //! Every object carries a `#[serde(flatten)] extra` map that captures fields
-//! this build does not know; they are moved into [`crate::Extensions`] on load
-//! and written back on save (R-FILE-04 unknown-field passthrough).
+//! this build does not know; they are attached to the corresponding document
+//! nodes on load and written back on save (R-FILE-04 unknown-field passthrough).
 //!
 //! Refinements beyond the §5.2 example (documented in
 //! `docs/schema/rizz-project-v1.schema.json`):
@@ -47,7 +47,7 @@ fn default_true() -> bool {
 pub struct ProjectFileV1 {
     /// Always `"project"`.
     pub rizz: String,
-    /// Always 1 for this DTO.
+    /// Written as 1; newer files are read best-effort, read-only.
     pub schema_version: u32,
     /// Version of RizzDAW that wrote the file.
     pub app_version: String,

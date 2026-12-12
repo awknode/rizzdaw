@@ -355,9 +355,28 @@ fn unknown_fields_are_preserved() {
     v["project"]["tracks"][0]["devices"][1]["future_device"] = json!("d");
     v["project"]["tracks"][0]["devices"][0]["params"]["future_mode"] = json!("warp");
     v["project"]["tracks"][0]["devices"][0]["params"]["future_obj"] = json!({"k": 1});
+    v["project"]["master"]["devices"][0]["future_device"] = json!([false, null]);
+    v["project"]["master"]["devices"][0]["params"]["future_obj"] = json!({"k": [1, 2]});
 
     let loaded = decode_json(&serde_json::to_vec(&v).unwrap(), &TestCodec).unwrap();
-    assert_eq!(*loaded.document, sample_document());
+    assert_ne!(*loaded.document, sample_document());
+    assert!(!loaded.document.passthrough().is_empty());
+    assert!(!loaded.document.master().passthrough().is_empty());
+    assert!(
+        !loaded
+            .document
+            .media()
+            .values()
+            .next()
+            .unwrap()
+            .passthrough()
+            .is_empty()
+    );
+    let track = &loaded.document.tracks()[0];
+    assert!(!track.passthrough().is_empty());
+    assert!(!track.clips()[0].passthrough().is_empty());
+    assert!(!track.devices()[0].passthrough().is_empty());
+    assert!(!track.devices()[1].passthrough().is_empty());
     assert!(!loaded.extensions.is_empty());
     assert_eq!(
         loaded
@@ -365,12 +384,18 @@ fn unknown_fields_are_preserved() {
             .iter()
             .filter(|w| matches!(w, LoadWarning::UninterpretedParam { .. }))
             .count(),
-        2
+        3
     );
 
     // Re-save via an edited document: the unknown fields are still there.
     let edited: Document = (*loaded.document).clone().with_sample_rate_hint(96_000);
     let bytes = encode_rizz(&edited, &loaded.extensions, &TestCodec).unwrap();
+    drop(loaded);
+    assert_eq!(
+        bytes,
+        encode_rizz(&edited, &Extensions::default(), &TestCodec).unwrap()
+    );
+    assert_eq!(*decode_rizz(&bytes, &TestCodec).unwrap().document, edited);
     let out: Value = serde_json::from_slice(&container::decode(&bytes).unwrap()).unwrap();
     let mut expected = v.clone();
     expected["project"]["sample_rate_hint"] = json!(96_000);
@@ -404,7 +429,8 @@ fn newer_schema_opens_read_only() {
     let loaded = decode_rizz(&bytes, &TestCodec).unwrap();
     assert!(loaded.read_only);
     assert_eq!(loaded.source_schema_version, 2);
-    assert_eq!(*loaded.document, sample_document());
+    assert_eq!(loaded.extensions.newer_schema, Some(2));
+    assert_eq!(loaded.document.tracks(), sample_document().tracks());
     assert_eq!(
         READ_ONLY_BANNER,
         "Created with a newer RizzDAW; saving is disabled."
@@ -413,17 +439,27 @@ fn newer_schema_opens_read_only() {
         encode_rizz(&loaded.document, &loaded.extensions, &TestCodec).unwrap_err(),
         PersistError::ReadOnly
     );
+    assert_eq!(
+        encode_rizz(&sample_document(), &loaded.extensions, &TestCodec).unwrap_err(),
+        PersistError::ReadOnly
+    );
+    let edited = (*loaded.document).clone().with_sample_rate_hint(96_000);
+    drop(loaded);
     let target = dir.join("newer.rizz");
     std::fs::write(&target, &bytes).unwrap();
     let err = save_atomic(
         &target,
-        &loaded.document,
-        &loaded.extensions,
+        &edited,
+        &Extensions::default(),
         &TestCodec,
         &SaveOptions::default(),
     )
     .unwrap_err();
     assert_eq!(err.step, rizz_persist::SaveStep::Serialize);
+    assert_eq!(
+        err.kind,
+        rizz_persist::SaveErrorKind::Encode(PersistError::ReadOnly)
+    );
     assert_eq!(std::fs::read(&target).unwrap(), bytes);
     assert_eq!(common::dir_entries(dir.path()), vec!["newer.rizz"]);
 
