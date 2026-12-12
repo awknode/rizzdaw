@@ -5,7 +5,7 @@ use cpal::traits::DeviceTrait;
 use cpal::{Device, FromSample, SizedSample};
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use super::{Frame, Live, device};
+use super::{Frame, Live, device, metronome::CountIn};
 
 pub(super) struct Tap {
     pub live: Arc<Live>,
@@ -13,6 +13,7 @@ pub(super) struct Tap {
     pub monitor: Option<Producer<Frame>>,
     pub first: usize,
     pub stereo: bool,
+    pub count_in: CountIn,
     pub skip: u64,
     pub remaining: u64,
     pub previous: Option<(u64, usize)>,
@@ -45,17 +46,23 @@ impl Tap {
             }
         } else {
             live.first_capture_ns.store(capture_ns, Relaxed);
-            live.running
-                .store(true, std::sync::atomic::Ordering::Release);
         }
         self.previous = Some((capture_ns, frames));
+        let base = live.received.fetch_add(frames as u64, Relaxed);
+        if base <= self.count_in.frames {
+            live.beats_left.store(
+                self.count_in
+                    .beats_left(base.saturating_add(frames.saturating_sub(1) as u64)),
+                Relaxed,
+            );
+        }
         let mut peaks = [0.0f32; 2];
         let mut count = 0u64;
         let mut monitor = self
             .monitor
             .as_mut()
             .filter(|_| !live.monitor_muted.load(Relaxed));
-        for frame in data.chunks_exact(channels) {
+        for (index, frame) in data.chunks_exact(channels).enumerate() {
             let read = |index| {
                 frame
                     .get(index)
@@ -74,6 +81,14 @@ impl Tap {
                 && tx.push([l, r]).is_err()
             {
                 live.monitor_overruns.fetch_add(1, Relaxed);
+            }
+            let position = base.saturating_add(index as u64);
+            if position < self.count_in.frames {
+                continue;
+            }
+            if position == self.count_in.frames && !live.begin_take() {
+                live.stop.store(true, Relaxed);
+                break;
             }
             if self.skip != 0 {
                 self.skip = self.skip.saturating_sub(1);
