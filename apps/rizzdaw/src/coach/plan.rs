@@ -89,12 +89,18 @@ fn curve(
 }
 
 pub(super) fn preview(doc: &Document, selected: TrackId, request: &str) -> Result<Plan, String> {
-    let track = doc.track(selected).ok_or("Select a track first.")?;
+    let index = doc
+        .tracks()
+        .iter()
+        .position(|t| t.id() == selected)
+        .ok_or("Select a track first.")?;
+    let track = &doc.tracks()[index];
     let mut patch = Patch::read(track)?;
     let phrase = request.trim().to_ascii_lowercase();
     let (summary, mut action) = match phrase.as_str() {
         "fade in" => (
-            "Fade up over bar 1, from −60 dB to the current fader level.".into(),
+            "Fade up over bar 1, starting 60 dB below the current fader level and ending at it."
+                .into(),
             curve("volume", &mut patch.volume, -60., Some(0.))?,
         ),
         "move left to right" => (
@@ -148,11 +154,7 @@ pub(super) fn preview(doc: &Document, selected: TrackId, request: &str) -> Resul
     };
     // Catch cycles and invalid destinations before offering Copy or Apply.
     let mut tracks = doc.tracks().to_vec();
-    let slot = tracks
-        .iter_mut()
-        .find(|t| t.id() == selected)
-        .ok_or("Select a track first.")?;
-    *slot = patch.apply(track)?.into();
+    tracks[index] = patch.apply(track)?.into();
     validate_graph(&doc.clone().with_tracks(tracks))?;
     action["track"] = selector(doc, track)?.into();
     let recipe = json!({"version":1, "actions":[action]}).to_string();

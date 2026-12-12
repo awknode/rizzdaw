@@ -10,6 +10,8 @@ use rizz_ui::widgets::{Button, ButtonKind};
 use crate::Session;
 
 mod plan;
+#[cfg(test)]
+mod tests;
 
 pub(crate) struct Coach {
     snapshot: Arc<Document>,
