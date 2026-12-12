@@ -15,6 +15,33 @@ use super::{
 
 type Frame = [f32; 2];
 
+/// Only offer durations within both the processing budget and stretch range.
+/// A new pitch or selection must never silently rewrite an existing duration.
+pub(super) fn available_steps(p: &Patch, bpm: f64) -> Option<std::ops::RangeInclusive<u8>> {
+    let rate = p.source.rate();
+    let map = clock(bpm, rate).ok()?;
+    let pitched = pitched_len(p.edges[p.selected + 1] - p.edges[p.selected], p.pitch);
+    let valid = target_limits(rate, pitched)?;
+    let mut allowed = (1u8..=64).filter(|&steps| {
+        let ticks = Ticks(i64::from(STEP) * i64::from(steps));
+        valid.contains(&(map.ticks_to_samples(ticks).get() as usize))
+    });
+    let first = allowed.next()?;
+    Some(first..=allowed.next_back().unwrap_or(first))
+}
+
+fn pitched_len(span: usize, pitch: f32) -> usize {
+    (span as f64 * 2f64.powf(-f64::from(pitch) / 12.)).round() as usize
+}
+
+fn target_limits(rate: u32, pitched: usize) -> Option<std::ops::RangeInclusive<usize>> {
+    let min = rate as usize * 80 / 1000;
+    let max = rate as usize * 24;
+    (min..=max)
+        .contains(&pitched)
+        .then(|| min.max(pitched.div_ceil(4))..=max.min(pitched * 4))
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct Recipe {
     generation: u64,
@@ -39,24 +66,17 @@ impl Recipe {
             end: p.edges[p.selected + 1],
             target: map.ticks_to_samples(ticks).get() as usize,
         };
-        let pitched = recipe.pitched_len();
-        let valid = (rate as usize * 80 / 1000)..=(rate as usize * 24);
-        if !valid.contains(&pitched) || !valid.contains(&recipe.target) {
-            return Err("Use 80 ms–24 s".into());
-        }
-        if !(0.25..=4.).contains(&(recipe.target as f64 / pitched as f64)) {
-            return Err("Use ¼–4× stretch".into());
+        let pitched = pitched_len(recipe.end - recipe.start, p.pitch);
+        let limits = target_limits(rate, pitched).ok_or("Use 80 ms–24 s")?;
+        if !limits.contains(&recipe.target) {
+            return Err("Adjust beats or pitch".into());
         }
         Ok(recipe)
     }
 
-    fn pitched_len(self) -> usize {
-        ((self.end - self.start) as f64 * 2f64.powf(-f64::from(self.pitch) / 12.)).round() as usize
-    }
-
     fn process(self, frames: &[Frame]) -> Vec<Frame> {
         let input = &frames[self.start..self.end];
-        let len = self.pitched_len();
+        let len = pitched_len(input.len(), self.pitch);
         let ratio = input.len() as f64 / len as f64;
         let tuned: Vec<_> = (0..len)
             .map(|i| {
