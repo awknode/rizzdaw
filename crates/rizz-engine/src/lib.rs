@@ -28,6 +28,7 @@ mod null_io;
 mod offline;
 mod plan;
 pub mod plugin_node;
+pub mod rack;
 mod render;
 mod rt;
 mod synth;
