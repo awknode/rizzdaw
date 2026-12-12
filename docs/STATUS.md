@@ -55,7 +55,7 @@ see `AGENTS.md`.
 | T-37 | engine remediation | `f8b6583`: callback input bounds, bypass and plan continuity; independent recheck pending |
 | T-38 | persistence remediation | in progress: recovery ownership, media identity and unknown-field precision |
 | T-39 | application plugin state | in progress: save and removal while a plugin edit is pending |
-| T-40 | J-6 capture | in progress: keep full-bar comparison when scope delivery lags transport |
+| T-40 | J-6 capture | `4d5efff`: full-bar capture fixed; [14 of 14 journeys passed](evidence/wave3-linux.md) with T-37 |
 | L-PRE | Linux checks and plugin portability | `task/L-PRE`: native path fixture, editor teardown and developer preflight |
 
 See [Wave 3](WAVE3.md) for the exact input revisions, task ownership and
