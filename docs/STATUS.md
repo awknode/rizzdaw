@@ -53,9 +53,12 @@ see `AGENTS.md`.
 | T-35 | offline audio export | `e748a3e`: GUI and CLI WAV export with CLAP, cancellation and no-overwrite output |
 | T-36 | Linux portability | `b14d507`: native discovery, X11, ALSA and host-side state safeguards; app follow-up T-39 |
 | T-37 | engine remediation | `a2a0a07`: callback input bounds, bypass, plan continuity and executable allocator example; independent recheck pending |
-| T-38 | persistence remediation | in progress: recovery ownership, media identity and unknown-field precision |
-| T-39 | application plugin state | in progress: save and removal while a plugin edit is pending |
+| T-38 | persistence remediation | `b9275ae`: recovery ownership, media identity and unknown-field precision; app integration T-41 |
+| T-39 | application plugin state | `62acff6`: pending edit capture, preserving failed restores and removal checkpoints; J-5 follow-up T-43 |
 | T-40 | J-6 capture | `4d5efff`: full-bar capture fixed; [14 of 14 journeys passed](evidence/wave3-linux.md) with T-37 |
+| T-41 | recovery in the application | in progress: connect session-scoped autosave and media checks to the app |
+| T-42 | audio fault recovery | in progress: release stale processor references and compile a fresh graph |
+| T-43 | J-5 state comparison | queued: distinguish the saved snapshot from the undo checkpoint |
 | L-PRE | Linux checks and plugin portability | `task/L-PRE`: native path fixture, editor teardown and developer preflight |
 
 See [Wave 3](WAVE3.md) for the exact input revisions, task ownership and
