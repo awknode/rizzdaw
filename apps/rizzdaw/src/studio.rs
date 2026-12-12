@@ -98,6 +98,10 @@ impl Studio {
         self.tab.is_some()
     }
 
+    pub fn active_tab(&self) -> Option<Tab> {
+        self.tab
+    }
+
     pub fn record_panel_open(&self) -> bool {
         self.tab == Some(Tab::Record)
     }

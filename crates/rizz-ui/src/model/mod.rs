@@ -18,6 +18,7 @@
 mod controller;
 mod mock;
 pub mod peaks;
+pub mod visual;
 
 use std::path::PathBuf;
 use std::sync::Arc;

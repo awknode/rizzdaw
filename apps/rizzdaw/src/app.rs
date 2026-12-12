@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 mod library;
+mod previews;
 mod workspace;
 
 use crate::canvas::Canvas;
@@ -29,6 +30,7 @@ pub struct RizzApp {
     pub shell: RizzUi,
     pub session: Session,
     windows: Windows,
+    previews: previews::Cache,
     studio: Studio,
     host: workspace::Host,
     canvas: Canvas,
@@ -49,6 +51,7 @@ impl RizzApp {
         studio.poll(&mut session);
         Ok(Self {
             link: Link::default(),
+            previews: previews::Cache::default(),
             studio,
             host: workspace::Host::default(),
             canvas: Canvas::default(),
@@ -193,6 +196,13 @@ impl RizzApp {
     fn arrangement(&mut self, ui: &mut egui::Ui, workspace: Workspace) {
         let ctx = ui.ctx().clone();
         let guard = self.shell.pending_guard();
+        self.shell.arrange.previews = self.previews.get(self.session.document());
+        self.shell.active_studio = self.studio.active_tab().map(|tab| match tab {
+            Tab::Midi => CommandId::MidiStudio,
+            Tab::Drums => CommandId::Drums,
+            Tab::Sampler => CommandId::Sampler,
+            Tab::Record => CommandId::Record,
+        });
         self.files.view.null_audio = self.session.audio.null;
         self.shell
             .project_docks(dock_input(&self.session, self.files.view.clone()));
