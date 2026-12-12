@@ -42,9 +42,32 @@ index 97024 from 96768 captured samples. The test stopped before comparing
 the full bar. This run established neither a waveform mismatch nor agreement.
 T-40 must retain all samples and all comparison tolerances.
 
+## Rerun with T-37 and T-40
+
+From that first combined checkout, apply only the engine/DSP changes and the
+journey follow-up. T-40 starts after both export and host changes in `21e6632`.
+
+```bash
+git diff --name-only -z a728ee8 f8b6583 | git restore --worktree --source=f8b6583 --pathspec-from-file=- --pathspec-file-nul
+git diff --name-only -z 21e6632 4d5efff | git restore --worktree --source=4d5efff --pathspec-from-file=- --pathspec-file-nul
+cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
+xvfb-run -a cargo test --locked --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui -- --nocapture
+xvfb-run -a cargo test --locked -q -p rizzdaw -p rizzdaw-cli -p rizz-engine -p rizz-dsp -- --include-ignored
+```
+
+**14 journeys passed, 0 failed, 0 ignored in 33.57 s.** Both audio equivalence
+journeys and both crash/recovery journeys passed. J-6 now waits for the
+transport cursor and a complete onset-aligned capture before comparing the
+96,000 real samples at all three block sizes with the original tolerance.
+
+The four-package run passed its 150 ordinary tests but exited 101 on a
+normally ignored documentation example in `rizz-engine/src/alloc_guard.rs`.
+The example referenced undeclared `engine`, `out` and `n` variables. This
+run predates T-38 and T-39.
+
 ## Native export smoke test
 
-With the same debug binaries and the T-31 `rizz-perf generate` fixture,
+With the first run's debug binaries and the T-31 `rizz-perf generate` fixture,
 open the generated 32-track `perf.rizz` with `rizzdaw --null-audio` on a
 1280×720 Xvfb display using Vulkan. Choose **Project → Export WAV… → Start
 export** with the default Float32, 48 kHz, 512-frame settings. In the
