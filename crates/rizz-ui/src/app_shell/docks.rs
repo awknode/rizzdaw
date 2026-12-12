@@ -84,6 +84,11 @@ const FILES: &[&str] = &[
 /// Draws the browser panel.
 pub fn browser(ui: &mut Ui, layout: &mut LayoutState, state: &mut DockState, model: &dyn UiModel) {
     let rect = ui.max_rect();
+    if state.live.is_some() {
+        // An empty folder on startup must not shrink the restored browser.
+        ui.take_available_width();
+        ui.visuals_mut().weak_text_color = Some(TEXT_DIM);
+    }
     ui.painter().rect_filled(rect, 0, PANEL);
     ui.add_space(12.0);
     ui.horizontal(|ui| {
@@ -106,11 +111,13 @@ pub fn browser(ui: &mut Ui, layout: &mut LayoutState, state: &mut DockState, mod
     });
     ui.add_space(8.0);
     let q = state.search.to_lowercase();
-    if layout.browser_tab == BrowserTab::Files
-        && state.live.is_some()
-        && ui.button("Choose folder…").clicked()
-    {
-        state.actions.push(DockAction::ChooseFolder);
+    if layout.browser_tab == BrowserTab::Files && state.live.is_some() {
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            if ui.button("Choose folder…").clicked() {
+                state.actions.push(DockAction::ChooseFolder);
+            }
+        });
     }
     let devices = model.insertable_devices().into_iter().take(3).collect();
     let (items, icon): (Vec<String>, Icon) = match layout.browser_tab {
@@ -136,16 +143,18 @@ pub fn browser(ui: &mut Ui, layout: &mut LayoutState, state: &mut DockState, mod
         .filter(|s| q.is_empty() || s.to_lowercase().contains(&q))
         .collect();
     if items.is_empty() {
-        let r = Rect::from_min_max(
-            ui.cursor().min,
-            Pos2::new(rect.right(), rect.bottom() - 40.0),
-        );
-        let (title, hint) = if layout.browser_tab == BrowserTab::Plugins && q.is_empty() {
-            ("No plugins found", "Add CLAP folders in Settings → Plugins")
-        } else {
-            ("No results", "Try a different search")
+        let r = ui.available_rect_before_wrap();
+        let (title, hint) = match (layout.browser_tab, q.is_empty()) {
+            (BrowserTab::Plugins, true) => ("No plugins found", "Add CLAP folders in Settings"),
+            (BrowserTab::Files, true) => ("No audio files", "Choose a folder with audio"),
+            _ => ("No results", "Try a different search"),
         };
-        toasts::empty_state(ui, r, icon, title, hint);
+        // A tall device chain can leave too little space for the icon tile.
+        if r.height() >= 96.0 {
+            toasts::empty_state(ui, r, icon, title, hint);
+        } else if r.height() >= 24.0 {
+            ui.centered_and_justified(|ui| ui.label(hint));
+        }
         return;
     }
     egui::ScrollArea::vertical()
@@ -171,7 +180,14 @@ fn browser_row(ui: &mut Ui, icon: Icon, path: &str, enabled: bool) -> bool {
         path
     };
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click_and_drag());
+    let sense = if !enabled {
+        Sense::hover()
+    } else if icon == Icon::FileAudio {
+        Sense::click_and_drag()
+    } else {
+        Sense::click()
+    };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), sense);
     let n = name.to_owned();
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, enabled, &n));
     // Files can be dragged onto the arrange timeline (R-UI-02); the arrange
@@ -182,7 +198,7 @@ fn browser_row(ui: &mut Ui, icon: Icon, path: &str, enabled: bool) -> bool {
         });
     }
     let r = rect.shrink2(Vec2::new(8.0, 1.0));
-    let hover = theme::animate_bool(ui.ctx(), resp.id.with("h"), resp.hovered());
+    let hover = theme::animate_bool(ui.ctx(), resp.id.with("h"), enabled && resp.hovered());
     if hover > 0.0 {
         ui.painter().rect_filled(
             r,
@@ -245,6 +261,8 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> e
             .min_size(inner.size())
             .align(egui::Align2::LEFT_CENTER),
     );
+    ui.ctx()
+        .accesskit_node_builder(r.id, |n| n.set_label("Search browser"));
     if r.has_focus() {
         theme::paint_focus_ring(ui.painter(), rect, RADIUS_CONTROL);
     }
@@ -260,6 +278,11 @@ pub fn bottom_dock(
     intents: &mut Intents,
 ) {
     let rect = ui.max_rect();
+    if state.live.is_some() {
+        // Keep the user's dock height through empty → populated projections.
+        // Shrinking to content leaves the fader readout underneath M/S.
+        ui.take_available_height();
+    }
     ui.painter().rect_filled(rect, 0, PANEL);
     ui.painter().hline(
         rect.x_range(),
@@ -311,7 +334,7 @@ pub fn bottom_dock(
             );
         }
         if let Some(input) = &state.live {
-            ui.weak(format!(
+            ui.label(format!(
                 "Master latency: {} samples  ·  Clips: {}",
                 input.master_latency,
                 model.engine().master_clip_count
