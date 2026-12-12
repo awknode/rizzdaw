@@ -41,3 +41,7 @@ if __name__ == "__main__":
                 "values": (74, dy + 579, 250, dy + 597),
                 "latency": (73, dy + 605, 167, dy + 620),
             })
+    for percent in (100, 150):
+        report(f"after-devices-{percent}.png", percent / 100, {
+            "latency": (73, 605, 167, 620),
+        })
