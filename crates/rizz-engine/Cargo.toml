@@ -13,7 +13,12 @@ workspace = true
 
 [dependencies]
 rizz-core = { workspace = true }
-# T-24 concrete adapter dependencies (kept grouped for the parallel T-23 merge).
 rizz-dsp = { workspace = true }
 rizz-media = { workspace = true }
+rizz-plugin-clap = { workspace = true }
 rtrb = { workspace = true }
+
+[dev-dependencies]
+rizz-persist = { workspace = true }
+rizz-plugin = { workspace = true }
+rizz-test-plugin = { path = "../../test-support/rizz-test-plugin" }

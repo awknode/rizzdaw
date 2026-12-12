@@ -19,9 +19,11 @@ pub mod cache;
 pub mod paths;
 pub mod registry;
 pub mod scan;
+pub mod scan_service;
 
 pub use cache::{CacheEntry, CacheError, EntryStatus, FileKey, ScanCache};
 pub use paths::{MAX_SCAN_DEPTH, SearchPaths, find_plugin_files};
 pub use registry::PluginRegistry;
 pub use rizz_core::plugin_api::*;
 pub use scan::{ChildScanner, ProbeOutcome, ScanOneReport, ScanSummary, scan_with_cache};
+pub use scan_service::{ScanProgress, ScanService, ScanServiceError, ScanServiceEvent};

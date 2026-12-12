@@ -3030,6 +3030,10 @@ dependencies = [
  "rizz-core",
  "rizz-dsp",
  "rizz-media",
+ "rizz-persist",
+ "rizz-plugin",
+ "rizz-plugin-clap",
+ "rizz-test-plugin",
  "rtrb",
 ]
 
@@ -3088,6 +3092,7 @@ dependencies = [
  "rizz-plugin",
  "rizz-test-plugin",
  "rtrb",
+ "thiserror 2.0.21",
  "windows-sys 0.61.2",
 ]
 

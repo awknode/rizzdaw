@@ -25,6 +25,7 @@ mod handle;
 mod null_io;
 mod offline;
 mod plan;
+pub mod plugin_node;
 mod render;
 mod rt;
 

@@ -27,7 +27,9 @@ use rizz_core::plugin_api::{
 
 pub mod editor;
 mod host;
+pub mod host_service;
 mod instance;
+pub mod param_ui;
 mod processor;
 
 pub use instance::{CHANGE_QUEUE_CAPACITY, ClapInstance, PARAM_QUEUE_CAPACITY};
