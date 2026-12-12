@@ -33,6 +33,7 @@ pub(crate) struct Studio {
     protected: Option<String>,
     midi: MidiStudio,
     source: Option<pattern::Source>,
+    replace_draft: Option<pattern::Replacement>,
     pending_midi: Option<pattern::Pending>,
     sampler: Sampler,
     sampled: bool,

@@ -31,6 +31,11 @@ fn restore(midi: &mut MidiStudio, data: &Value) -> Result<(), String> {
 #[derive(Clone)]
 pub(crate) struct Source(pub Arc<Clip>);
 
+pub(super) struct Replacement {
+    clip: Arc<Clip>,
+    revision: u64,
+}
+
 pub(crate) type Outcome = Result<Source, String>;
 pub(crate) type Pending = std::sync::mpsc::Receiver<Outcome>;
 
@@ -71,8 +76,39 @@ impl Studio {
     pub(super) fn load_midi(&mut self, session: &Session) -> Result<(), String> {
         self.check_roll(session)?;
         let clip = selected(session).ok_or("Select one MIDI clip in Arrange")?;
-        // MidiStudio validates before touching the current draft.
-        restore(&mut self.midi, &fields(clip)?)?;
+        let data = fields(clip)?;
+        let mut candidate = MidiStudio::default();
+        restore(&mut candidate, &data)?;
+        let draft = self.midi.save();
+        if draft != data[KEY]["midi"] {
+            if draft["notes"].as_array().is_some_and(|n| !n.is_empty()) {
+                self.replace_draft = Some(Replacement {
+                    clip: clip.clone(),
+                    revision: self.midi.revision(),
+                });
+                return Ok(());
+            }
+            restore(&mut self.midi, &data)?;
+        }
+        // Binding an identical roll must not reset its local Undo/Redo history.
+        self.bind_midi(clip);
+        Ok(())
+    }
+
+    pub(super) fn confirm_load(&mut self, session: &Session) -> Result<(), String> {
+        let pending = self.replace_draft.take().ok_or(STALE)?;
+        self.check_roll(session)?;
+        if self.midi.revision() != pending.revision
+            || !selected(session).is_some_and(|clip| Arc::ptr_eq(clip, &pending.clip))
+        {
+            return Err("Draft or selection changed. Load the selected MIDI clip again.".into());
+        }
+        restore(&mut self.midi, &fields(&pending.clip)?)?;
+        self.bind_midi(&pending.clip);
+        Ok(())
+    }
+
+    fn bind_midi(&mut self, clip: &Arc<Clip>) {
         self.stop();
         self.sampled = false;
         self.source = Some(Source(clip.clone()));
@@ -80,7 +116,6 @@ impl Studio {
             "Loaded {} · Edit the full pattern, then Update MIDI clip",
             clip.name()
         );
-        Ok(())
     }
 
     pub(super) fn submit_midi(
