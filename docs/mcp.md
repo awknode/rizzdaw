@@ -2,7 +2,8 @@
 
 Use any [MCP stdio client](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
 that supports protocol `2025-06-18`. You'll need Python 3.10+ (standard library
-only) and a build of `rizzdaw-cli` with `actions`, `new-song`, `beat` and `analyze`. Configure the client
+only) and a build of `rizzdaw-cli` with `actions`, `new-song`, `beat`, `analyze`
+and `align`. Configure the client
 to launch this command, replacing the example paths with absolute local paths:
 
 ```sh
@@ -59,6 +60,19 @@ Call `rizz_wavs` with `{}` to list workshop WAV filenames. Pass one to
 The report includes duration, sample peak (not true peak), clipped sample
 count, RMS, stereo correlation and integrated LUFS. Some values can be `null`,
 for example correlation on mono audio or loudness on silence.
+
+To check timing, call `rizz_align` with two files from `rizz_wavs`:
+
+```json
+{"reference":"Cue.wav","recorded":"Takes/Loopback.wav"}
+```
+
+Use the same sample rate and time origin, with one distinctive cue near the
+start. Positive `lag_frames` and `lag_ms` mean the recording is late. For
+example, 480 frames at 48 kHz is 10 ms late; `correction_ms` is then −10 ms
+assuming zero prior offset. `confidence` measures match strength, not a
+probability. If the signal is too quiet or ambiguous, try a clearer cue.
+This read-only comparison doesn't change a file or the desktop record offset.
 
 To make a new WAV, add `--allow-write` to the launch arguments and call
 `rizz_beat`:
@@ -166,8 +180,8 @@ the copy's returned path is `New idea/New take.rizz`.
   directory. Project copies and beat WAVs require a filesystem with hard links.
   Where `rizz_actions` offers `audio`, its `file` must be a bare WAV filename
   beside the source project, even for `rizz_plan`.
-- The bridge only calls `actions`, `inspect`, `plan`, `apply`, `new-song`, `beat`
-  and `analyze`. It passes recipes and rack objects on stdin. There is no network
+- The CLI commands are `actions`, `inspect`, `plan`, `apply`, `new-song`, `beat`,
+  `analyze` and `align`. The bridge passes recipes and rack objects on stdin. There is no network
   listener, plugin execution or project render tool.
 - The client sends `initialize`, then `notifications/initialized`, then
   `tools/list` or `tools/call`. `ping` is supported. Send one UTF-8 JSON object
