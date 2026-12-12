@@ -14,5 +14,7 @@ pub mod app_shell;
 pub mod dev;
 pub mod keymap;
 pub mod model;
+pub mod palette;
 pub mod theme;
+pub mod toasts;
 pub mod widgets;
