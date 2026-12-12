@@ -1,4 +1,4 @@
-//! Isolated default-patch prints. Only the GUI's explicit print action creates
+//! Isolated instrument prints. Only the GUI's explicit print action creates
 //! a job. The child independently resolves the selection in the user cache.
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use rizz_core::plugin_api::{PluginDescriptor, PluginFormatId};
 use rizz_core::{ConstantTempoMap, TempoBpm, Ticks, TimeMap};
 use rizz_plugin::{EntryStatus, FileKey, ScanCache};
+use rizz_plugin_clap::{InstrumentPrint, MAX_INSTRUMENT_STATE_BYTES};
 use rizzdaw_cli::Staging;
 use serde::{Deserialize, Serialize};
 
@@ -46,15 +47,57 @@ pub(crate) fn candidates(cache: &ScanCache) -> impl Iterator<Item = (&FileKey, &
     })
 }
 
+/// A trusted selection and score for an explicit GUI print. The child checks
+/// the selection against the local scan cache before loading native code.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Job {
+pub struct Job {
     pub key: FileKey,
     pub id: String,
     pub notes: Vec<(u32, u32, u8, u8)>,
     pub ticks: u32,
     pub bpm: f64,
     pub rate: u32,
+}
+
+// Keep state bytes out of the JSON request. Only the explicit restore mode
+// reads state.in; neither a project nor the job may specify a state path.
+#[derive(Default, Serialize, Deserialize)]
+enum Mode {
+    #[default]
+    Default,
+    Capture,
+    Restore(usize),
+}
+
+#[derive(Deserialize)]
+struct Request(Job, PathBuf, #[serde(default)] Mode);
+
+fn read_state(path: &Path) -> Result<Vec<u8>, String> {
+    let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > MAX_INSTRUMENT_STATE_BYTES as u64 {
+        return Err("Invalid instrument state file".into());
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    File::open(path)
+        .map_err(|e| e.to_string())?
+        .take(meta.len() + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 != meta.len() {
+        return Err("Instrument state file changed".into());
+    }
+    Ok(bytes)
+}
+
+fn write_state(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() > MAX_INSTRUMENT_STATE_BYTES {
+        return Err("Instrument state exceeds 8 MiB".into());
+    }
+    let mut out = create(dir, name)?;
+    out.write_all(bytes)
+        .and_then(|_| out.flush())
+        .map_err(|e| e.to_string())
 }
 
 fn read_text(path: &Path, limit: u64) -> Result<String, String> {
@@ -95,9 +138,40 @@ impl Job {
     // stalled plugin cannot fill a pipe and prevent timeout/reaping.
     pub(crate) fn render(&self, folder: &Path) -> Result<Vec<[f32; 2]>, String> {
         let stage = Staging::new(folder).map_err(|e| e.to_string())?;
+        self.run(stage.path(), Mode::Default)
+    }
+
+    /// Blocking GUI worker API. `folder` is the app's local Prints folder.
+    /// Supply only trusted state for this exact selection, or `None` to
+    /// capture defaults. Never restore state implicitly from a project.
+    ///
+    /// # Errors
+    /// Returns an error if verification, isolated printing or state transfer fails.
+    pub fn render_with_state(
+        &self,
+        folder: &Path,
+        state: Option<&[u8]>,
+    ) -> Result<InstrumentPrint, String> {
+        let stage = Staging::new(folder).map_err(|e| e.to_string())?;
         let dir = stage.path();
+        let mode = if let Some(bytes) = state {
+            write_state(dir, "state.in", bytes)?;
+            Mode::Restore(bytes.len())
+        } else {
+            Mode::Capture
+        };
+        let frames = self.run(dir, mode)?;
+        let state = read_state(&dir.join("state.out"))?;
+        Ok(InstrumentPrint { frames, state })
+    }
+
+    fn run(&self, dir: &Path, mode: Mode) -> Result<Vec<[f32; 2]>, String> {
         let canonical = self.key.path.canonicalize().map_err(|_| STALE)?;
-        let data = serde_json::to_vec(&(self, canonical)).map_err(|e| e.to_string())?;
+        let data = match mode {
+            Mode::Default => serde_json::to_vec(&(self, canonical)),
+            _ => serde_json::to_vec(&(self, canonical, mode)),
+        }
+        .map_err(|e| e.to_string())?;
         if data.len() as u64 > MAX_JOB {
             return Err("Instrument request too large".into());
         }
@@ -195,7 +269,7 @@ pub fn run_child(dir: &Path) -> Result<(), String> {
 }
 
 fn render_child(dir: &Path, cache_path: &Path) -> Result<(), String> {
-    let (job, snapshot): (Job, PathBuf) =
+    let Request(job, snapshot, mode) =
         serde_json::from_str(&read_text(&dir.join("job.json"), MAX_JOB)?)
             .map_err(|e| e.to_string())?;
     let cache = ScanCache::from_json(&read_text(cache_path, 16 * 1024 * 1024)?, cache_path)
@@ -204,9 +278,33 @@ fn render_child(dir: &Path, cache_path: &Path) -> Result<(), String> {
     if path != snapshot {
         return Err(STALE.into());
     }
-    let frames = rizz_plugin_clap::render_instrument(
-        &path, &job.id, &job.notes, job.ticks, job.bpm, job.rate,
-    )?;
+    let frames = match mode {
+        Mode::Default => rizz_plugin_clap::render_instrument(
+            &path, &job.id, &job.notes, job.ticks, job.bpm, job.rate,
+        )?,
+        Mode::Capture | Mode::Restore(_) => {
+            let state = if let Mode::Restore(len) = mode {
+                let bytes = read_state(&dir.join("state.in"))?;
+                if bytes.len() != len {
+                    return Err("Instrument state length mismatch".into());
+                }
+                Some(bytes)
+            } else {
+                None
+            };
+            let print = rizz_plugin_clap::render_instrument_with_state(
+                &path,
+                &job.id,
+                &job.notes,
+                job.ticks,
+                job.bpm,
+                job.rate,
+                state.as_deref(),
+            )?;
+            write_state(dir, "state.out", &print.state)?;
+            print.frames
+        }
+    };
     let mut out = create(dir, "audio.f32")?;
     for sample in frames.iter().flatten() {
         out.write_all(&sample.to_le_bytes())
