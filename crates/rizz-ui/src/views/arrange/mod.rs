@@ -1674,8 +1674,10 @@ impl ArrangeView {
                 Pos2::new(row.left() + 14.0, name_y - 9.0),
                 Pos2::new(row.right() - 64.0, name_y + 9.0),
             );
-            cp.with_clip_rect(name_rect.intersect(headers)).text(
-                Pos2::new(name_rect.left(), name_y),
+            super::track_title(
+                &child,
+                &row_resp,
+                name_rect,
                 Align2::LEFT_CENTER,
                 &t.name,
                 theme::medium(theme::FONT_BODY),

@@ -16,6 +16,31 @@ use std::collections::HashMap;
 use egui::{Id, Response, Role, Sense, Ui, Vec2, WidgetInfo};
 use rizz_core::edit::EditCommand;
 
+/// Keep the row's existing selection target and accessible name, but fit its
+/// visible title to the space left by adjacent controls.
+fn track_title(
+    ui: &Ui,
+    row: &Response,
+    rect: egui::Rect,
+    align: egui::Align2,
+    name: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+) {
+    let painter = ui.painter_at(rect);
+    let mut job = egui::text::LayoutJob::simple_singleline(name.into(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
+    let galley = painter.layout_job(job);
+    if galley.elided && ui.rect_contains_pointer(rect) {
+        row.clone().on_hover_text(name);
+    }
+    painter.galley(
+        align.align_size_within_rect(galley.size(), rect).min,
+        galley,
+        color,
+    );
+}
+
 use crate::widgets::meter::{
     HOLD_FALL_DB_PER_S, HOLD_SECONDS, MeterBallistics, Orientation, lin_to_db, paint_meter,
 };
