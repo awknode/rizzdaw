@@ -32,6 +32,7 @@ mod context;
 #[cfg(test)]
 mod context_tests;
 mod music;
+mod take;
 
 use egui::{
     Align2, Color32, CornerRadius, CursorIcon, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
@@ -161,6 +162,9 @@ pub struct ArrangeView {
     pub previews: std::sync::Arc<crate::model::visual::ClipPreviews>,
     /// Prefer the audio waveform even for editable musical clips.
     pub waveform_only: bool,
+    /// Native recorder feedback; never creates a document track or clip.
+    pub take: Option<crate::model::take::TakeView>,
+    last_take: Option<take::Focus>,
     zoom_log: f64,
     zoom_target: f64,
     scroll_x: f64,
@@ -200,6 +204,8 @@ impl Default for ArrangeView {
         Self {
             previews: Default::default(),
             waveform_only: false,
+            take: None,
+            last_take: None,
             zoom_log: z,
             zoom_target: z,
             scroll_x: 0.0,
@@ -465,6 +471,8 @@ impl ArrangeView {
             Pos2::new(rect.left(), lanes.top()),
             Pos2::new(lanes.left(), rect.bottom()),
         );
+        let take = take::Focus::resolve(self.take.as_ref().filter(|_| native), doc);
+        let shrunk = lanes.width() < self.view_width || lanes.height() < self.lane_height;
         self.view_width = lanes.width();
         if !self.fitted && lanes.width() > 50.0 {
             self.zoom_to_fit(doc.end_ticks() as f64, lanes.width());
@@ -490,7 +498,7 @@ impl ArrangeView {
                 i.pointer.hover_pos(),
             )
         });
-        if hovered {
+        if hovered && ui.is_enabled() {
             let ax = pointer.map_or(lanes.width() * 0.5, |p| (p.x - lanes.left()).max(0.0));
             if (zoom - 1.0).abs() > 1e-4 {
                 self.zoom_by(f64::from(zoom.ln()) * 2.0, ax);
@@ -524,7 +532,7 @@ impl ArrangeView {
 
         // Follow playhead.
         let play_ticks = samples_to_ticks(status.position_samples, doc.tempo_bpm, rate);
-        if status.playing && self.follow && self.anchor.is_none() {
+        if status.playing && self.follow && self.anchor.is_none() && !take.is_some_and(|t| t.live) {
             let view_ticks = f64::from(lanes.width()) / self.target_px_per_tick();
             if play_ticks > self.scroll_x_target + view_ticks * 0.92
                 || play_ticks < self.scroll_x_target
@@ -534,11 +542,13 @@ impl ArrangeView {
         }
 
         // Clamp scroll.
-        let content_h = doc.tracks.len() as f32 * self.track_height;
+        let extra_row = take.is_some_and(|t| t.target.track.is_none());
+        let content_h = (doc.tracks.len() + usize::from(extra_row)) as f32 * self.track_height;
         let max_y = (content_h - lanes.height() + 48.0).max(0.0);
         // Opening or enlarging Studio can cover the very row that opened it.
         // Reveal it once on shrink; don't fight subsequent manual scrolling.
         if native
+            && take.is_none()
             && lanes.height() < self.lane_height
             && lanes.height() > 0.
             && let [id] = model.selection().clips.as_slice()
@@ -552,13 +562,17 @@ impl ArrangeView {
         }
         self.lane_height = lanes.height();
         self.scroll_y_target = self.scroll_y_target.clamp(0.0, max_y);
-        let end = (doc.end_ticks() as f64).max(16.0 * TICKS_PER_BAR) + 8.0 * TICKS_PER_BAR;
+        let end = (doc.end_ticks() as f64)
+            .max(take.map_or(0., |t| t.tail))
+            .max(16.0 * TICKS_PER_BAR)
+            + 8.0 * TICKS_PER_BAR;
         let view_ticks = f64::from(lanes.width()) / self.target_px_per_tick();
         self.scroll_x_target = self
             .scroll_x_target
             .clamp(-TICKS_PER_BAR * 0.25, (end - view_ticks * 0.5).max(0.0));
 
         self.step(dt, theme::Theme::reduce_motion(ui.ctx()), limits);
+        self.reveal_take(take, lanes, shrunk);
         if self.is_animating() {
             ui.ctx().request_repaint();
         }
@@ -1401,6 +1415,7 @@ impl ArrangeView {
             && lanes_resp.clicked()
             && self.marquee.is_none()
             && let Some(pos) = lanes_resp.interact_pointer_pos()
+            && !(extra_row && lane_at(pos.y) == doc.tracks.len() as f64)
         {
             let lane_i = lane_at(pos.y);
             let track = if lane_i >= 0.0 {
@@ -1487,7 +1502,21 @@ impl ArrangeView {
 
         // ---- Track headers ----------------------------------------------------
         self.track_headers(ui, headers, model, intents, track_range, &lane_y);
-        if native && doc.tracks.is_empty() {
+        if let (Some(focus), Some(take)) = (take, &self.take) {
+            let row = Rect::from_min_max(
+                Pos2::new(lanes.left(), lane_y(focus.index)),
+                Pos2::new(lanes.right(), lane_y(focus.index + 1)),
+            );
+            take::paint(
+                ui,
+                take,
+                headers,
+                lanes,
+                row,
+                x_of(focus.target.at as f64),
+                x_of(focus.tail),
+            );
+        } else if native && doc.tracks.is_empty() {
             welcome(ui, lanes, intents);
         }
     }
