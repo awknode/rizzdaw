@@ -13,6 +13,14 @@ use rizz_ui::dev::gallery::{DISABLED_NAMES, GalleryState, INTERACTIVE_NAMES, gal
 use rizz_ui::model::{MockModel, ModelAction, TransportCmd, UiModel};
 use rizz_ui::{LayoutState, RizzUi};
 
+/// wgpu device creation and teardown are serialized: running several
+/// software-adapter devices concurrently crashed intermittently on Windows.
+fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
+    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GPU.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 struct Shell {
     rizz: Option<RizzUi>,
     model: MockModel,
@@ -75,6 +83,7 @@ fn gallery_harness(w: f32, h: f32, wgpu: bool) -> Harness<'static, GalleryState>
 
 #[test]
 fn snapshot_gallery_1280x720() {
+    let _gpu = gpu_lock();
     let mut h = gallery_harness(1280.0, 720.0, true);
     h.run_steps(3);
     h.snapshot("t15_gallery_1280x720");
@@ -82,6 +91,7 @@ fn snapshot_gallery_1280x720() {
 
 #[test]
 fn snapshot_gallery_2560x1440() {
+    let _gpu = gpu_lock();
     let mut h = gallery_harness(2560.0, 1440.0, true);
     h.run_steps(3);
     h.snapshot("t15_gallery_2560x1440");
@@ -89,6 +99,7 @@ fn snapshot_gallery_2560x1440() {
 
 #[test]
 fn snapshot_empty_main_window_1280x720() {
+    let _gpu = gpu_lock();
     let mut h = shell_harness(1280.0, 720.0, MockModel::empty(), true);
     h.run_steps(3);
     h.snapshot("t15_empty_main_1280x720");
@@ -96,6 +107,7 @@ fn snapshot_empty_main_window_1280x720() {
 
 #[test]
 fn snapshot_empty_main_window_2560x1440() {
+    let _gpu = gpu_lock();
     let mut h = shell_harness(2560.0, 1440.0, MockModel::empty(), true);
     h.run_steps(3);
     h.snapshot("t15_empty_main_2560x1440");
@@ -103,6 +115,7 @@ fn snapshot_empty_main_window_2560x1440() {
 
 #[test]
 fn snapshot_demo_main_window_1280x720() {
+    let _gpu = gpu_lock();
     let mut h = shell_harness(1280.0, 720.0, MockModel::demo(32), true);
     h.run_steps(3);
     h.snapshot("t15_demo_main_1280x720");
@@ -110,6 +123,7 @@ fn snapshot_demo_main_window_1280x720() {
 
 #[test]
 fn snapshot_demo_main_window_2560x1440() {
+    let _gpu = gpu_lock();
     let mut h = shell_harness(2560.0, 1440.0, MockModel::demo(32), true);
     h.run_steps(3);
     h.snapshot("t15_demo_main_2560x1440");
@@ -117,6 +131,7 @@ fn snapshot_demo_main_window_2560x1440() {
 
 #[test]
 fn snapshot_palette_and_shortcuts() {
+    let _gpu = gpu_lock();
     let mut h = shell_harness(1280.0, 720.0, MockModel::demo(32), true);
     h.run_steps(2);
     h.key_press_modifiers(Modifiers::COMMAND, Key::K);
@@ -133,6 +148,7 @@ fn snapshot_palette_and_shortcuts() {
 
 #[test]
 fn snapshot_unsaved_dialog() {
+    let _gpu = gpu_lock();
     let mut model = MockModel::demo(32);
     model.set_dirty(true);
     let mut h = shell_harness(1280.0, 720.0, model, true);

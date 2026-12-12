@@ -6,6 +6,14 @@ use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_set
 use rizz_ui::app_shell::spike::SpikeShell;
 use rizz_ui::model::{MockModel, ModelAction, TransportCmd, UiModel};
 
+/// wgpu device creation and teardown are serialized: running several
+/// software-adapter devices concurrently crashed intermittently on Windows.
+fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
+    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GPU.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 struct State {
     shell: SpikeShell,
     model: MockModel,
@@ -39,6 +47,7 @@ fn demo_state() -> State {
 
 #[test]
 fn spike_zoomed_out_2560x1440() {
+    let _gpu = gpu_lock();
     let mut h = harness(2560.0, 1440.0, demo_state());
     h.run_steps(4);
     h.snapshot("t15a_spike_zoomed_out_2560x1440");
@@ -46,6 +55,7 @@ fn spike_zoomed_out_2560x1440() {
 
 #[test]
 fn spike_zoomed_in_2560x1440() {
+    let _gpu = gpu_lock();
     let mut s = demo_state();
     // ~1 px per 16 samples around bar 5.
     s.shell.arrange.set_view(25.0 / 16.0, 4.0 * 3840.0 - 200.0);
@@ -57,6 +67,7 @@ fn spike_zoomed_in_2560x1440() {
 
 #[test]
 fn spike_mid_zoom_1280x720() {
+    let _gpu = gpu_lock();
     let mut s = demo_state();
     s.shell.arrange.set_view(0.05, 0.0);
     let mut h = harness(1280.0, 720.0, s);
