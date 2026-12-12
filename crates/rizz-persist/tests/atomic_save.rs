@@ -95,14 +95,29 @@ fn cleanup_removes_stale_temps_only() {
     let (target, _) = write_old(&dir);
     std::fs::write(dir.join("song.rizz.tmp-deadbeef"), b"x").unwrap();
     std::fs::write(dir.join("other.rizz.tmp-1"), b"x").unwrap();
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    let orphan = dir.join(format!("song.rizz.tmp-{token}"));
+    let marker = dir.join(format!("song.rizz.rizz-write-{token}"));
+    std::fs::write(&orphan, b"staged").unwrap();
+    // Even a plausible UUID is not evidence of ownership.
+    assert_eq!(cleanup_temp_files(&target).unwrap(), 0);
+    std::fs::write(&marker, blake3::hash(b"staged").as_bytes()).unwrap();
+    let active = std::fs::File::open(&marker).unwrap();
+    active.try_lock().unwrap();
+    assert_eq!(cleanup_temp_files(&target).unwrap(), 0);
+    assert_eq!(std::fs::read(&orphan).unwrap(), b"staged");
+    drop(active);
+    std::fs::write(&orphan, b"not the owned file").unwrap();
+    assert_eq!(cleanup_temp_files(&target).unwrap(), 0);
+    std::fs::write(&orphan, b"staged").unwrap();
     assert_eq!(cleanup_temp_files(&target).unwrap(), 1);
     assert_eq!(
         dir_entries(dir.path()),
-        vec!["other.rizz.tmp-1", "song.rizz"]
+        vec!["other.rizz.tmp-1", "song.rizz", "song.rizz.tmp-deadbeef"]
     );
 }
 
-#[cfg(feature = "fault-injection")]
+#[cfg(all(feature = "fault-injection", debug_assertions))]
 mod faults {
     use super::*;
     use rizz_persist::{Fault, SaveErrorKind};

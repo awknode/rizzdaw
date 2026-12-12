@@ -320,7 +320,14 @@ pub fn write_autosave(
     now: SystemTime,
 ) -> Result<PathBuf, SaveError> {
     let dir = recovery_dir(root, doc.meta().id);
-    let (entry, reservation) = reserve(&dir, now).map_err(save_error)?;
+    let (entry, mut reservation) = reserve(&dir, now).map_err(save_error)?;
+    // Legacy writes do not keep a sidecar. Mark their transient reservation
+    // so a confirmed abandoned temp can also release it after a crash.
+    use std::io::Write;
+    reservation.try_lock().map_err(|e| save_error(e.into()))?;
+    reservation
+        .write_all(LEGACY_RESERVATION)
+        .map_err(save_error)?;
     let opts = SaveOptions::with_format(FileFormat::Rizz);
     let result = save_atomic(&entry.path, doc, ext, codec, &opts);
     drop(reservation);
@@ -409,6 +416,8 @@ fn project_dirs(root: &Path) -> io::Result<Vec<ProjectId>> {
     Ok(out)
 }
 
+const LEGACY_RESERVATION: &[u8] = b"rizz-legacy-reservation-v1";
+
 /// Explicit legacy cleanup. Leaves other sessions, unrecognized files and
 /// directories alone. Applications should instead use [`RecoverySession::clear`]
 /// on clean exit and [`RecoveryOffer::discard`] on explicit discard.
@@ -426,7 +435,21 @@ pub fn clear_recovery(root: &Path, project: ProjectId) -> std::io::Result<()> {
         if let Some((target, _)) = name.to_string_lossy().split_once(".tmp-")
             && autosave_time(target).is_some()
         {
-            cleanup_temp_files(&dir.join(target))?;
+            let target = dir.join(target);
+            let marker = target.with_extension("origin.json");
+            if cleanup_temp_files(&target)? > 0
+                && !target.exists()
+                && fs::symlink_metadata(&marker)
+                    .is_ok_and(|m| m.is_file() && m.len() == LEGACY_RESERVATION.len() as u64)
+                && let Ok(mut file) = fs::File::open(&marker)
+                && file.try_lock().is_ok()
+            {
+                use std::io::Read;
+                let mut bytes = [0; LEGACY_RESERVATION.len()];
+                if file.read_exact(&mut bytes).is_ok() && bytes == LEGACY_RESERVATION {
+                    fs::remove_file(marker)?;
+                }
+            }
         }
     }
     remove_empty(&dir)
