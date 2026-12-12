@@ -153,7 +153,7 @@ fn read_input<'a>(
 }
 
 /// Processes `n` frames of every track and the master bus. `tgain` holds the
-/// per-sample transport fade gain applied to the clip sources. The master
+/// per-sample transport fade gain applied to the final mix. The master
 /// output is left in `rt.master.l/r[..n]`.
 pub(crate) fn process_graph(
     plan: &RenderPlan,
@@ -169,10 +169,6 @@ pub(crate) fn process_graph(
         let t = &mut rest[0];
         let (l, r) = (&mut t.l[..n], &mut t.r[..n]);
         if !info.clips.is_empty() {
-            for ((sl, sr), g) in l.iter_mut().zip(r.iter_mut()).zip(tgain) {
-                *sl *= g;
-                *sr *= g;
-            }
             t.clip_delay.process(l, r);
         }
         for input in &mut t.inputs {
@@ -192,13 +188,6 @@ pub(crate) fn process_graph(
                 .map(|input| read_input(input, done, master, n));
             t.signal_delay.process(l, r);
             channel.process(l, r, side, &rt.positions[..n]);
-            // A stop fade can end partway through a block. Never emit an
-            // effect tail on the stopped suffix; loop wraps stay continuous.
-            if rt.positions[n - 1] < 0 {
-                let active = rt.positions[..n].partition_point(|&at| at >= 0);
-                l[active..].fill(0.);
-                r[active..].fill(0.);
-            }
         }
         mix_track(info, t, n, meters);
     }
@@ -223,8 +212,10 @@ pub(crate) fn process_graph(
     master
         .vol
         .set_target(volume_to_linear(plan.master.mix.get(MIX_VOLUME_SLOT)));
-    for (sl, sr) in l.iter_mut().zip(r.iter_mut()) {
-        let v = master.vol.next_value();
+    // One ramp after all storage (including master devices) covers both
+    // dry and wet audio and silences the stopped suffix of a partial block.
+    for ((sl, sr), gain) in l.iter_mut().zip(r.iter_mut()).zip(tgain) {
+        let v = master.vol.next_value() * gain;
         *sl *= v;
         *sr *= v;
         if let Some(m) = master.meter.push(*sl, *sr) {
