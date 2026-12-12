@@ -1,24 +1,8 @@
 //! Small hand-rolled command-line parser (T-24; no additional parser crate).
 
+pub use rizzdaw_cli::RenderArgs;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
-
-/// Arguments of `rizzdaw-cli render`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RenderArgs {
-    /// Project file.
-    pub project: PathBuf,
-    /// Output WAV file.
-    pub output: PathBuf,
-    /// Offline-processing block size.
-    pub block: usize,
-    /// Optional sample-rate override.
-    pub rate: Option<u32>,
-    /// Optional render length in bars.
-    pub range_bars: Option<f64>,
-    /// Write 24-bit PCM with TPDF dither instead of 32-bit float.
-    pub pcm24: bool,
-}
 
 /// Parsed command line.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +13,8 @@ pub enum CommandLine {
     Version,
     /// `render`.
     Render(RenderArgs),
+    /// Private render subprocess. Its destination is a staging file.
+    Worker(RenderArgs),
     /// `validate <project>`.
     Validate { project: PathBuf },
     /// `info <project>`.
@@ -84,6 +70,7 @@ fn parse_render(args: &[OsString]) -> Result<RenderArgs, String> {
     let mut rate = None;
     let mut range_bars = None;
     let mut pcm24 = false;
+    let mut plugin_cache = None;
     let mut i = 0;
     let mut options = true;
     while i < args.len() {
@@ -101,6 +88,8 @@ fn parse_render(args: &[OsString]) -> Result<RenderArgs, String> {
             range_bars = Some(parse_positive_f64(&value, "--range")?);
         } else if options && is_flag(arg, "--pcm24") {
             pcm24 = true;
+        } else if options && is_flag(arg, "--plugin-cache") {
+            plugin_cache = Some(take_value(args, &mut i, "--plugin-cache")?.into());
         } else if options && arg.to_string_lossy().starts_with('-') {
             return Err(format!("unknown render option {:?}", arg.to_string_lossy()));
         } else {
@@ -121,6 +110,7 @@ fn parse_render(args: &[OsString]) -> Result<RenderArgs, String> {
         rate,
         range_bars,
         pcm24,
+        plugin_cache,
     })
 }
 
@@ -152,6 +142,7 @@ pub fn parse(args: &[OsString]) -> Result<CommandLine, String> {
     let command = args[0].to_string_lossy();
     match command.as_ref() {
         "render" => parse_render(&args[1..]).map(CommandLine::Render),
+        "render-worker" => parse_render(&args[1..]).map(CommandLine::Worker),
         "validate" => parse_one_project(&args[1..], "validate")
             .map(|project| CommandLine::Validate { project }),
         "info" => {
@@ -197,6 +188,7 @@ mod tests {
                 rate: Some(44_100),
                 range_bars: Some(2.5),
                 pcm24: true,
+                plugin_cache: None,
             })
         );
         assert!(

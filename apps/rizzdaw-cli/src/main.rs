@@ -6,6 +6,7 @@
 
 mod args;
 mod project;
+mod render;
 mod scan;
 mod wav;
 
@@ -28,7 +29,7 @@ pub(crate) const EXIT_USAGE: u8 = 64;
 const HELP: &str = r##"RizzDAW headless tools
 
 USAGE:
-    rizzdaw-cli render <project.rizz> <out.wav> [--block N] [--rate R] [--range BARS] [--pcm24]
+    rizzdaw-cli render <project.rizz> <out.wav> [--block N] [--rate R] [--range BARS] [--pcm24] [--plugin-cache FILE]
     rizzdaw-cli validate <project.rizz>
     rizzdaw-cli info <project.rizz>
     rizzdaw-cli scan-plugins [--one <plugin.clap> --out <report.json>]
@@ -48,8 +49,12 @@ RENDER:
     --pcm24     Write 24-bit PCM with deterministic TPDF dither instead of
                 32-bit float WAV
 
-    CLAP devices currently pass audio through; the CLI prints:
-    "plugins not rendered in CLI yet".
+    --plugin-cache FILE
+                Use this trusted scan cache instead of the default one.
+                CLAP effects run native code. Only use a cache you trust.
+    Run scan-plugins first for CLAP projects. Missing, changed or faulty
+    plugins stop the export. Use a new filename: existing files are never
+    overwritten. The destination filesystem must support hard links.
 
 VALIDATE:
     Prints validation/load issues to stderr. Prints "valid" to stdout when no
@@ -89,7 +94,30 @@ fn run() -> u8 {
             println!("rizzdaw-cli {}", env!("CARGO_PKG_VERSION"));
             EXIT_OK
         }
-        Ok(CommandLine::Render(render)) => project::render_command(&render),
+        Ok(CommandLine::Render(render)) => {
+            let result = std::env::current_exe()
+                .map_err(rizzdaw_cli::Failure::from)
+                .and_then(|cli| render.render(&cli, &Default::default()));
+            match result {
+                Ok(done) => {
+                    if !done.warnings.is_empty() {
+                        eprintln!("{}", done.warnings);
+                    }
+                    println!(
+                        "rendered {} frames at {} Hz to {}",
+                        done.frames,
+                        done.rate,
+                        render.output.display()
+                    );
+                    EXIT_OK
+                }
+                Err(e) => {
+                    eprintln!("Cannot render {}: {}", render.output.display(), e.message);
+                    e.code
+                }
+            }
+        }
+        Ok(CommandLine::Worker(render)) => project::render_command(&render),
         Ok(CommandLine::Validate { project }) => project::validate_command(&project),
         Ok(CommandLine::Info { project }) => project::info_command(&project),
         Ok(CommandLine::ScanPlugins { args }) => scan::scan_plugins_command(&args),
