@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 mod tests;
+mod wav;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -326,6 +327,7 @@ pub fn load_sample(path: &Path, rate: u32) -> Result<Vec<[f32; 2]>, String> {
     if !meta.is_file() || meta.len() > 16 * 1024 * 1024 {
         return Err("Choose an audio file up to 16 MiB".into());
     }
+    let expected = wav::declared_frames(path, meta.len()).map_err(|e| e.to_string())?;
     // The decoder offers packet progress, not decoded frame counts.
     let mut packets = 0;
     let audio = rizz_media::decode_file_with_progress(path, &mut |_| {
@@ -339,6 +341,9 @@ pub fn load_sample(path: &Path, rate: u32) -> Result<Vec<[f32; 2]>, String> {
             e.to_string()
         }
     })?;
+    if expected.is_some_and(|frames| frames != audio.buffer.frames() as u64) {
+        return Err("WAV: decoded length differs from the declared frame count".into());
+    }
     check_rate(audio.native_rate())?;
     check_length(audio.buffer.frames())?;
     let frames =

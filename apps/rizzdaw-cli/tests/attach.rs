@@ -187,6 +187,34 @@ fn audio(file: &str) -> Value {
 }
 
 #[test]
+fn attached_clip_moves_and_resizes_obey_the_same_end_limit() {
+    let w = Workshop::new();
+    // At the default 120 BPM, this bar occupies 3,840 ticks.
+    wave(&w.0.join("song/bar.wav"), 96_000, 1, 48_000);
+    let mut attach = audio("bar.wav");
+    attach["start_ticks"] = json!(999_996_160);
+    let plan = ["plan", "song/in.rizz", "recipe.json"];
+    let apply = ["apply", "song/in.rizz", "recipe.json", "song/out.rizz"];
+    for (field, value) in [("start_ticks", 999_996_161), ("length_ticks", 3841)] {
+        let mut edit = json!({"op":"clip","track":"Track","clip":"Track"});
+        edit[field] = json!(value);
+        w.recipe(json!([attach, edit]));
+        for args in [&plan[..], &apply[..]] {
+            let error = &w.call(args, false)["error"];
+            assert_eq!(error["code"], "invalid_action");
+            assert_eq!(error["index"], 1);
+            assert!(error["message"].as_str().unwrap().contains("1000000000"));
+        }
+        assert!(!w.0.join("song/out.rizz").exists());
+    }
+    w.recipe(json!([audio("bar.wav"),
+        {"op":"clip","track":"Track","clip":"Track","start_ticks":999_996_160},
+        {"op":"clip","track":"Track","clip":"Track","length_ticks":3840}]));
+    w.call(&plan, true);
+    w.call(&apply, true);
+}
+
+#[test]
 fn rejects_non_sibling_names_and_links_before_import() {
     let w = Workshop::new();
     let outside = w.0.join("outside.wav");

@@ -221,10 +221,15 @@ fn clip(track: &Track, a: &Value) -> Result<Track, String> {
     };
     let start = ticks("start_ticks", old.start());
     let length = ticks("length_ticks", old.length());
-    start
+    let end = start
         .get()
         .checked_add(length.get())
         .ok_or("clip end overflow")?;
+    if end > catalog::LAST_TICK
+        && (a.get("start_ticks").is_some() || a.get("length_ticks").is_some())
+    {
+        return Err(format!("clip: end exceeds tick {}", catalog::LAST_TICK));
+    }
     // Validate the requested fades against the *new* length, not an intermediate edit.
     let mut clip = (**old)
         .clone()
