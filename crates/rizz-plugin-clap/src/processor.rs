@@ -1,0 +1,295 @@
+//! The RT-side half of a CLAP plugin (R-PLUG-02, R-PLUG-03, R-RT-01).
+//!
+//! All buffers are allocated in [`ClapProcessor::new`] on the main thread:
+//! audio channel buffers sized for `max_block`, the clack port descriptors
+//! with full capacity, and a bounded input event list. `process` then only
+//! copies samples, fills the preallocated event list, and calls the plugin.
+//! Plugin output events go to the main thread through a wait-free `rtrb`
+//! queue; if it is full they are dropped and counted.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use clack_host::events::UnknownEvent;
+use clack_host::events::event_types::ParamValueEvent;
+use clack_host::events::io::{OutputEventBuffer, TryPushError};
+use clack_host::events::spaces::CoreEventSpace;
+use clack_host::prelude::*;
+use rizz_core::plugin_api::{ParamEvent, PluginParamChange, PluginProcessor};
+
+use crate::host::RizzHost;
+
+/// Maximum number of parameter events delivered per block (host queue plus
+/// the block's events). Extra events in one block are dropped and counted.
+pub const MAX_EVENTS_PER_BLOCK: usize = 512;
+
+/// Counters shared between the processor and its instance (RT-safe atomics).
+#[derive(Debug, Default)]
+pub struct ProcessorStats {
+    /// Blocks processed.
+    pub blocks: AtomicU64,
+    /// Blocks where the plugin reported an error (output was silenced).
+    pub errors: AtomicU64,
+    /// Input events dropped because a block had too many.
+    pub dropped_input_events: AtomicU64,
+    /// Plugin output events dropped because the main-thread queue was full.
+    pub dropped_output_events: AtomicU64,
+}
+
+/// Forwards plugin output events into the main-thread queue without
+/// allocating (implements clack's output event list).
+struct RtOutputEvents<'a> {
+    to_host: &'a mut rtrb::Producer<PluginParamChange>,
+    stats: &'a ProcessorStats,
+}
+
+impl OutputEventBuffer for RtOutputEvents<'_> {
+    fn try_push(&mut self, event: &UnknownEvent) -> Result<(), TryPushError> {
+        if let Some(change) = event_to_change(event)
+            && self.to_host.push(change).is_err()
+        {
+            self.stats
+                .dropped_output_events
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        // Always accept: refusing would only make the plugin retry.
+        Ok(())
+    }
+}
+
+/// Maps a plugin output event to a parameter change (RT-safe). Other events
+/// (notes, MIDI) are not routed in Phase 1.
+pub(crate) fn event_to_change(event: &UnknownEvent) -> Option<PluginParamChange> {
+    match event.as_core_event()? {
+        CoreEventSpace::ParamValue(e) => e
+            .param_id()
+            .map(|id| PluginParamChange::Value(id.get(), e.value())),
+        CoreEventSpace::ParamGestureBegin(e) => e
+            .param_id()
+            .map(|id| PluginParamChange::GestureBegin(id.get())),
+        CoreEventSpace::ParamGestureEnd(e) => e
+            .param_id()
+            .map(|id| PluginParamChange::GestureEnd(id.get())),
+        _ => None,
+    }
+}
+
+/// Audio buffers for one side (inputs or outputs): `ports[port][channel]`.
+struct PortBuffers {
+    ports: Vec<Vec<Vec<f32>>>,
+    descriptors: AudioPorts,
+}
+
+impl PortBuffers {
+    fn new(layout: &[u32], max_block: usize) -> Self {
+        let ports: Vec<Vec<Vec<f32>>> = layout
+            .iter()
+            .map(|&ch| (0..ch).map(|_| vec![0.0; max_block]).collect())
+            .collect();
+        let total: usize = ports.iter().map(Vec::len).sum();
+        Self {
+            descriptors: AudioPorts::with_capacity(total, ports.len()),
+            ports,
+        }
+    }
+}
+
+/// RT-side CLAP processor (implements [`PluginProcessor`]).
+pub struct ClapProcessor {
+    audio: PluginAudioProcessor<RizzHost>,
+    inputs: PortBuffers,
+    outputs: PortBuffers,
+    events: Vec<ParamValueEvent>,
+    from_host: rtrb::Consumer<ParamEvent>,
+    to_host: rtrb::Producer<PluginParamChange>,
+    stats: Arc<ProcessorStats>,
+    max_block: usize,
+    steady_time: u64,
+}
+
+impl ClapProcessor {
+    /// Builds the processor and all its buffers (main thread).
+    pub(crate) fn new(
+        audio: StoppedPluginAudioProcessor<RizzHost>,
+        input_layout: &[u32],
+        output_layout: &[u32],
+        max_block: usize,
+        from_host: rtrb::Consumer<ParamEvent>,
+        to_host: rtrb::Producer<PluginParamChange>,
+        stats: Arc<ProcessorStats>,
+    ) -> Self {
+        Self {
+            audio: audio.into(),
+            inputs: PortBuffers::new(input_layout, max_block),
+            outputs: PortBuffers::new(output_layout, max_block),
+            events: Vec::with_capacity(MAX_EVENTS_PER_BLOCK),
+            from_host,
+            to_host,
+            stats,
+            max_block,
+            steady_time: 0,
+        }
+    }
+
+    /// Processes at most `max_block` frames starting at `offset` within the
+    /// caller's buffers. `events` are the block events with offsets in
+    /// `offset..offset + n`.
+    fn process_chunk(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        offset: usize,
+        n: usize,
+        events: &[ParamEvent],
+        first_chunk: bool,
+    ) {
+        // 1. Events: queued host changes (offset 0, first chunk only), then the
+        //    block's events for this chunk. Capacity is preallocated.
+        self.events.clear();
+        if first_chunk {
+            while let Ok(e) = self.from_host.pop() {
+                push_event(&mut self.events, &self.stats, 0, e);
+            }
+        }
+        for e in events {
+            let at = e.sample_offset as usize;
+            if at >= offset && at < offset + n {
+                // `at - offset < n <= max_block`, so this fits in u32.
+                let local = u32::try_from(at - offset).unwrap_or(0);
+                push_event(&mut self.events, &self.stats, local, *e);
+            }
+        }
+
+        // 2. Input audio: copy the caller's channels into the main input port.
+        let main_channels = self.inputs.ports.first().map_or(0, Vec::len);
+        for (ch, buf) in self.inputs.ports.iter_mut().flatten().enumerate() {
+            match inputs.get(ch) {
+                Some(src) if ch < main_channels => {
+                    buf[..n].copy_from_slice(&src[offset..offset + n]);
+                }
+                _ => buf[..n].fill(0.0),
+            }
+        }
+
+        let Self {
+            audio,
+            inputs: in_bufs,
+            outputs: out_bufs,
+            events: ev_list,
+            to_host,
+            stats,
+            steady_time,
+            ..
+        } = self;
+
+        let ok = match audio.ensure_processing_started() {
+            Ok(started) => {
+                let input_audio =
+                    in_bufs
+                        .descriptors
+                        .with_input_buffers(in_bufs.ports.iter_mut().map(|port| AudioPortBuffer {
+                            latency: 0,
+                            channels: AudioPortBufferType::f32_input_only(
+                                port.iter_mut().map(|b| InputChannel::variable(&mut b[..n])),
+                            ),
+                        }));
+                let mut output_audio =
+                    out_bufs
+                        .descriptors
+                        .with_output_buffers(out_bufs.ports.iter_mut().map(|port| {
+                            AudioPortBuffer {
+                                latency: 0,
+                                channels: AudioPortBufferType::f32_output_only(
+                                    port.iter_mut().map(|b| &mut b[..n]),
+                                ),
+                            }
+                        }));
+                let list: &[ParamValueEvent] = ev_list.as_slice();
+                let input_events = InputEvents::from_buffer(&list);
+                let mut rt_out = RtOutputEvents {
+                    to_host,
+                    stats: stats.as_ref(),
+                };
+                let mut output_events = OutputEvents::from_buffer(&mut rt_out);
+                started
+                    .process(
+                        &input_audio,
+                        &mut output_audio,
+                        &input_events,
+                        &mut output_events,
+                        Some(*steady_time),
+                        None,
+                    )
+                    .is_ok()
+            }
+            Err(_) => false,
+        };
+        *steady_time = steady_time.wrapping_add(n as u64);
+
+        // 3. Output audio: main output port channels to the caller.
+        let main_out = self.outputs.ports.first();
+        for (ch, dst) in outputs.iter_mut().enumerate() {
+            let dst = &mut dst[offset..offset + n];
+            match main_out.and_then(|p| p.get(ch)) {
+                Some(src) if ok => dst.copy_from_slice(&src[..n]),
+                _ => dst.fill(0.0),
+            }
+        }
+        if !ok {
+            self.stats.errors.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+fn push_event(list: &mut Vec<ParamValueEvent>, stats: &ProcessorStats, at: u32, e: ParamEvent) {
+    if list.len() < list.capacity() {
+        list.push(ParamValueEvent::new(
+            at,
+            ClapId::new(e.param_id),
+            Pckn::match_all(),
+            e.value,
+        ));
+    } else {
+        stats.dropped_input_events.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+impl PluginProcessor for ClapProcessor {
+    /// RT-safe on the host side (R-RT-01): no allocation, locks, or I/O.
+    /// Blocks longer than the activation's `max_block` are split into chunks.
+    fn process(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        events: &[ParamEvent],
+    ) {
+        let frames = inputs
+            .iter()
+            .map(|b| b.len())
+            .chain(outputs.iter().map(|b| b.len()))
+            .fold(frames, usize::min);
+        let mut offset = 0;
+        let mut first = true;
+        while offset < frames || first {
+            let n = (frames - offset).min(self.max_block);
+            if n == 0 {
+                break;
+            }
+            self.process_chunk(inputs, outputs, offset, n, events, first);
+            offset += n;
+            first = false;
+        }
+        self.stats.blocks.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+impl Drop for ClapProcessor {
+    /// Stops processing (CLAP `stop_processing`) on the thread that drops the
+    /// processor (the collector thread, never the audio thread, R-RT-02).
+    fn drop(&mut self) {
+        if self.audio.is_started() {
+            let _ = self.audio.stop_processing();
+        }
+    }
+}

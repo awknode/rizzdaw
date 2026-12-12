@@ -1,0 +1,715 @@
+//! Main-thread side of a hosted CLAP plugin (SPEC §3.6, R-PLUG-02..06).
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::ffi::CString;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use clack_extensions::audio_ports::{AudioPortFlags, AudioPortInfoBuffer, PluginAudioPorts};
+use clack_extensions::gui::{GuiApiType, GuiConfiguration, GuiSize, PluginGui};
+use clack_extensions::latency::PluginLatency;
+use clack_extensions::params::{ParamInfoBuffer, ParamInfoFlags, PluginParams};
+use clack_extensions::state::PluginState;
+use clack_host::events::UnknownEvent;
+use clack_host::events::event_types::ParamValueEvent;
+use clack_host::events::io::{OutputEventBuffer, TryPushError};
+use clack_host::plugin::PluginInstance as ClackInstance;
+use clack_host::prelude::*;
+use rizz_core::plugin_api::{
+    AudioPortLayout, EditorParent, HostRequests, ParamEvent, PluginError, PluginInstance,
+    PluginParamChange, PluginParamId, PluginParamInfo, PluginProcessor, RawEditorParent,
+};
+
+use crate::editor::HostWindow;
+use crate::host::{HostFlags, HostMainThread, HostShared, RizzHost, host_info};
+use crate::processor::{ClapProcessor, ProcessorStats, event_to_change};
+
+/// Capacity of the host → processor parameter queue.
+pub const PARAM_QUEUE_CAPACITY: usize = 1024;
+/// Capacity of the processor → host change queue.
+pub const CHANGE_QUEUE_CAPACITY: usize = 1024;
+
+/// Loads a CLAP entry (the plugin binary).
+///
+/// # Errors
+/// [`PluginError::LoadFailed`].
+pub(crate) fn load_entry(path: &Path) -> Result<PluginEntry, PluginError> {
+    // SAFETY: loading a CLAP binary runs arbitrary native code (its entry
+    // `init`). There is no way to make this safe in-process; scanning is
+    // crash-isolated in a child process (R-PLUG-01) and runtime sandboxing is
+    // Phase 2 (R-P2-01). clack keeps the library loaded while any instance
+    // or entry handle exists.
+    unsafe { PluginEntry::load(path) }
+        .map_err(|e| PluginError::LoadFailed(format!("{}: {e}", path.display())))
+}
+
+/// Plugin extensions queried once after instantiation.
+#[derive(Clone, Copy)]
+struct Extensions {
+    params: Option<PluginParams>,
+    state: Option<PluginState>,
+    latency: Option<PluginLatency>,
+    gui: Option<PluginGui>,
+    audio_ports: Option<PluginAudioPorts>,
+}
+
+/// Collects output events of a main-thread `params.flush` (non-RT).
+struct ChangeCollector<'a>(&'a mut Vec<PluginParamChange>);
+
+impl OutputEventBuffer for ChangeCollector<'_> {
+    fn try_push(&mut self, event: &UnknownEvent) -> Result<(), TryPushError> {
+        if let Some(c) = event_to_change(event) {
+            self.0.push(c);
+        }
+        Ok(())
+    }
+}
+
+/// The part of an activation that moves to the audio thread.
+struct ProcessorParts {
+    audio: StoppedPluginAudioProcessor<RizzHost>,
+    from_host: rtrb::Consumer<ParamEvent>,
+    to_host: rtrb::Producer<PluginParamChange>,
+}
+
+/// State of an active instance.
+struct Active {
+    to_proc: RefCell<rtrb::Producer<ParamEvent>>,
+    from_proc: rtrb::Consumer<PluginParamChange>,
+    parts: Option<ProcessorParts>,
+    max_block: usize,
+}
+
+/// An open editor.
+struct Editor {
+    gui: PluginGui,
+    /// Host-created top-level window, when we created one.
+    window: Option<HostWindow>,
+    resizable: bool,
+}
+
+/// A hosted CLAP plugin instance (implements [`PluginInstance`]).
+///
+/// Main-thread object (not `Send`, CR-draft-T-16). Lifecycle:
+/// `load` → optional `load_state` → `activate` → `audio_processor` (moved to
+/// the audio thread) → … → processor dropped (off the audio thread) →
+/// `deactivate` → drop. Call [`PluginInstance::poll_main_thread`] every UI
+/// frame.
+///
+/// If the instance is dropped while its processor is still alive, clack
+/// leaks the plugin instance rather than destroying it on the wrong thread.
+pub struct ClapInstance {
+    // Field order matters for drop: the editor goes before the instance.
+    editor: Option<Editor>,
+    active: Option<Active>,
+    instance: RefCell<ClackInstance<RizzHost>>,
+    exts: Extensions,
+    flags: Arc<HostFlags>,
+    plugin_id: String,
+    path: PathBuf,
+    layout: AudioPortLayout,
+    latency: Cell<u32>,
+    deactivate_pending: bool,
+    changes: RefCell<Vec<PluginParamChange>>,
+    overflow: RefCell<VecDeque<ParamEvent>>,
+    stats: Arc<ProcessorStats>,
+}
+
+impl std::fmt::Debug for ClapInstance {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClapInstance")
+            .field("plugin_id", &self.plugin_id)
+            .field("path", &self.path)
+            .field("active", &self.active.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ClapInstance {
+    /// Loads `path` and creates an inactive instance of `plugin_id`.
+    ///
+    /// # Errors
+    /// [`PluginError::LoadFailed`], [`PluginError::NotFound`], or
+    /// [`PluginError::InstantiateFailed`].
+    pub fn load(path: &Path, plugin_id: &str) -> Result<Self, PluginError> {
+        let entry = load_entry(path)?;
+        Self::from_entry(&entry, path, plugin_id)
+    }
+
+    /// Creates an inactive instance from an already loaded entry.
+    pub(crate) fn from_entry(
+        entry: &PluginEntry,
+        path: &Path,
+        plugin_id: &str,
+    ) -> Result<Self, PluginError> {
+        let id = CString::new(plugin_id)
+            .map_err(|_| PluginError::NotFound(format!("invalid plugin id {plugin_id:?}")))?;
+        let info = host_info().map_err(|e| PluginError::Other(e.to_string()))?;
+        let flags = Arc::new(HostFlags::default());
+        let (f1, f2) = (flags.clone(), flags.clone());
+        let mut instance = ClackInstance::<RizzHost>::new(
+            move |_| HostShared { flags: f1 },
+            move |_| HostMainThread { flags: f2 },
+            entry,
+            &id,
+            &info,
+        )
+        .map_err(|e| match e {
+            PluginInstanceError::PluginNotFound => PluginError::NotFound(plugin_id.to_string()),
+            other => PluginError::InstantiateFailed(format!("{plugin_id}: {other}")),
+        })?;
+        let exts = {
+            let h = instance.plugin_handle();
+            Extensions {
+                params: h.get_extension(),
+                state: h.get_extension(),
+                latency: h.get_extension(),
+                gui: h.get_extension(),
+                audio_ports: h.get_extension(),
+            }
+        };
+        let layout = probe_layout(&mut instance, exts.audio_ports);
+        Ok(Self {
+            editor: None,
+            active: None,
+            instance: RefCell::new(instance),
+            exts,
+            flags,
+            plugin_id: plugin_id.to_string(),
+            path: path.to_path_buf(),
+            layout,
+            latency: Cell::new(0),
+            deactivate_pending: false,
+            changes: RefCell::new(Vec::new()),
+            overflow: RefCell::new(VecDeque::new()),
+            stats: Arc::new(ProcessorStats::default()),
+        })
+    }
+
+    /// The CLAP plugin id.
+    #[must_use]
+    pub fn plugin_id(&self) -> &str {
+        &self.plugin_id
+    }
+
+    /// The binary this instance was loaded from.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Audio port layout (channel counts, main port first), read while
+    /// inactive (R-PLUG-02).
+    #[must_use]
+    pub fn audio_port_layout(&self) -> &AudioPortLayout {
+        &self.layout
+    }
+
+    /// Whether the instance is active.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.active.is_some()
+    }
+
+    /// RT counters of the current/last activation (errors, dropped events).
+    #[must_use]
+    pub fn processor_stats(&self) -> &ProcessorStats {
+        &self.stats
+    }
+
+    /// Native handle of the host-created editor window, if one is open
+    /// (diagnostics and leak tests, R-PLUG-05).
+    #[must_use]
+    pub fn editor_window_handle(&self) -> Option<isize> {
+        self.editor
+            .as_ref()
+            .and_then(|e| e.window.as_ref())
+            .map(HostWindow::hwnd)
+    }
+
+    /// Whether an editor is open.
+    #[must_use]
+    pub fn is_editor_open(&self) -> bool {
+        self.editor.is_some()
+    }
+
+    fn queue_to_processor(&self, ev: ParamEvent) {
+        let mut overflow = self.overflow.borrow_mut();
+        if let Some(active) = &self.active
+            && overflow.is_empty()
+            && active.to_proc.borrow_mut().push(ev).is_ok()
+        {
+            return;
+        }
+        overflow.push_back(ev);
+    }
+
+    /// Moves queued overflow events into the processor queue.
+    fn drain_overflow(&self) {
+        let Some(active) = &self.active else { return };
+        let mut overflow = self.overflow.borrow_mut();
+        let mut q = active.to_proc.borrow_mut();
+        while let Some(ev) = overflow.front().copied() {
+            if q.push(ev).is_err() {
+                break;
+            }
+            overflow.pop_front();
+        }
+    }
+
+    /// Delivers parameter events to an inactive plugin (`params.flush` on the
+    /// main thread) and collects its output events.
+    fn flush_inactive(&self, events: &[ParamEvent]) {
+        let Some(params) = self.exts.params else {
+            return;
+        };
+        let list: Vec<ParamValueEvent> = events
+            .iter()
+            .map(|e| ParamValueEvent::new(0, ClapId::new(e.param_id), Pckn::match_all(), e.value))
+            .collect();
+        let slice: &[ParamValueEvent] = &list;
+        let input = InputEvents::from_buffer(&slice);
+        let mut changes = self.changes.borrow_mut();
+        let mut collector = ChangeCollector(&mut changes);
+        let mut output = OutputEvents::from_buffer(&mut collector);
+        let mut inst = self.instance.borrow_mut();
+        if let Some(mut handle) = inst.inactive_plugin_handle() {
+            params.flush(&mut handle, &input, &mut output);
+        }
+    }
+
+    fn query_latency(&self) -> u32 {
+        let Some(ext) = self.exts.latency else {
+            return 0;
+        };
+        let mut inst = self.instance.borrow_mut();
+        let value = ext.get(&inst.plugin_handle());
+        self.latency.set(value);
+        value
+    }
+
+    fn finish_deactivate(&mut self) {
+        if let Some(active) = &mut self.active {
+            while let Ok(c) = active.from_proc.pop() {
+                self.changes.get_mut().push(c);
+            }
+        }
+        self.active = None;
+        self.deactivate_pending = false;
+        // Events that never reached the processor are applied directly.
+        let pending: Vec<ParamEvent> = self.overflow.get_mut().drain(..).collect();
+        if !pending.is_empty() {
+            self.flush_inactive(&pending);
+        }
+    }
+
+    fn service_editor(&mut self) {
+        let Some(editor) = &self.editor else { return };
+        let close_window = editor
+            .window
+            .as_ref()
+            .is_some_and(HostWindow::close_requested);
+        let plugin_closed = HostFlags::take(&self.flags.gui_closed);
+        if close_window || plugin_closed {
+            self.close_editor();
+            return;
+        }
+        if HostFlags::take(&self.flags.gui_resize) {
+            let packed = self
+                .flags
+                .gui_size
+                .load(std::sync::atomic::Ordering::Acquire);
+            let size = GuiSize {
+                width: (packed >> 32) as u32,
+                height: (packed & 0xFFFF_FFFF) as u32,
+            };
+            if let Some(w) = &editor.window {
+                w.set_client_size(size.width, size.height, editor.resizable);
+                let mut inst = self.instance.borrow_mut();
+                let _ = editor.gui.set_size(&inst.plugin_handle(), size);
+            }
+        }
+    }
+
+    fn embed(&self, gui: PluginGui, hwnd: isize) -> Result<(), PluginError> {
+        let mut inst = self.instance.borrow_mut();
+        let handle = inst.plugin_handle();
+        // SAFETY: `hwnd` is a live window owned by the host (either the
+        // caller's or our own `HostWindow`) that outlives the plugin GUI: the
+        // GUI is destroyed in `close_editor` before the window.
+        let window = unsafe {
+            clack_extensions::gui::Window::from_win32_hwnd(hwnd as *mut std::ffi::c_void)
+        };
+        // SAFETY: see above.
+        unsafe { gui.set_parent(&handle, window) }
+            .map_err(|e| PluginError::Editor(format!("set_parent failed: {e}")))?;
+        // Some plugins show nothing until `show`; others return an error.
+        let _ = gui.show(&handle);
+        Ok(())
+    }
+}
+
+/// Reads the audio port layout (main port first).
+fn probe_layout(
+    instance: &mut ClackInstance<RizzHost>,
+    ext: Option<PluginAudioPorts>,
+) -> AudioPortLayout {
+    let Some(ext) = ext else {
+        return AudioPortLayout::default();
+    };
+    let handle = instance.plugin_handle();
+    let mut buf = AudioPortInfoBuffer::new();
+    let mut side = |is_input: bool| {
+        let mut ports = Vec::new();
+        for i in 0..ext.count(&handle, is_input) {
+            if let Some(info) = ext.get(&handle, i, is_input, &mut buf) {
+                let main = info.flags.contains(AudioPortFlags::IS_MAIN);
+                ports.push((main, info.channel_count));
+            }
+        }
+        // Stable sort: the main port first, others in plugin order.
+        ports.sort_by_key(|(main, _)| !*main);
+        ports.into_iter().map(|(_, ch)| ch).collect::<Vec<u32>>()
+    };
+    let inputs = side(true);
+    let outputs = side(false);
+    AudioPortLayout { inputs, outputs }
+}
+
+fn bytes_to_string(bytes: &[u8]) -> String {
+    let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
+}
+
+impl PluginInstance for ClapInstance {
+    fn activate(&mut self, sample_rate: u32, max_block: u32) -> Result<(), PluginError> {
+        if self.active.is_some() {
+            return Err(PluginError::AlreadyActivated);
+        }
+        if sample_rate == 0 || max_block == 0 {
+            return Err(PluginError::ActivateFailed(
+                "sample rate and block size must be non-zero".into(),
+            ));
+        }
+        // Ports may only be read while inactive; refresh them now.
+        self.layout = probe_layout(self.instance.get_mut(), self.exts.audio_ports);
+        let config = PluginAudioConfiguration {
+            sample_rate: f64::from(sample_rate),
+            min_frames_count: 1,
+            max_frames_count: max_block,
+        };
+        let audio = self
+            .instance
+            .get_mut()
+            .activate(|_, _| (), config)
+            .map_err(|e| PluginError::ActivateFailed(e.to_string()))?;
+        let (to_proc, from_host) = rtrb::RingBuffer::new(PARAM_QUEUE_CAPACITY);
+        let (to_host, from_proc) = rtrb::RingBuffer::new(CHANGE_QUEUE_CAPACITY);
+        self.stats = Arc::new(ProcessorStats::default());
+        self.active = Some(Active {
+            to_proc: RefCell::new(to_proc),
+            from_proc,
+            parts: Some(ProcessorParts {
+                audio,
+                from_host,
+                to_host,
+            }),
+            max_block: max_block as usize,
+        });
+        self.drain_overflow();
+        self.query_latency();
+        Ok(())
+    }
+
+    fn deactivate(&mut self) {
+        let Some(active) = &mut self.active else {
+            return;
+        };
+        if let Some(parts) = active.parts.take() {
+            self.instance.get_mut().deactivate(parts.audio);
+            self.finish_deactivate();
+        } else if self.instance.get_mut().try_deactivate().is_ok() {
+            self.finish_deactivate();
+        } else {
+            // The processor is still alive somewhere (not yet retired by the
+            // engine). Retry from `poll_main_thread`.
+            self.deactivate_pending = true;
+        }
+    }
+
+    fn audio_processor(&mut self) -> Result<Box<dyn PluginProcessor>, PluginError> {
+        let active = self.active.as_mut().ok_or(PluginError::NotActivated)?;
+        let parts = active.parts.take().ok_or(PluginError::ProcessorTaken)?;
+        Ok(Box::new(ClapProcessor::new(
+            parts.audio,
+            &self.layout.inputs,
+            &self.layout.outputs,
+            active.max_block,
+            parts.from_host,
+            parts.to_host,
+            self.stats.clone(),
+        )))
+    }
+
+    fn params(&self) -> Vec<PluginParamInfo> {
+        let Some(ext) = self.exts.params else {
+            return Vec::new();
+        };
+        let mut inst = self.instance.borrow_mut();
+        let handle = inst.plugin_handle();
+        let mut buf = ParamInfoBuffer::new();
+        (0..ext.count(&handle))
+            .filter_map(|i| {
+                let info = ext.get_info(&handle, i, &mut buf)?;
+                Some(PluginParamInfo {
+                    id: info.id.get(),
+                    name: bytes_to_string(info.name),
+                    module: bytes_to_string(info.module),
+                    min: info.min_value,
+                    max: info.max_value,
+                    default: info.default_value,
+                    is_stepped: info.flags.contains(ParamInfoFlags::IS_STEPPED),
+                    is_hidden: info.flags.contains(ParamInfoFlags::IS_HIDDEN),
+                    is_read_only: info.flags.contains(ParamInfoFlags::IS_READONLY),
+                })
+            })
+            .collect()
+    }
+
+    fn param_value(&self, id: PluginParamId) -> Option<f64> {
+        let ext = self.exts.params?;
+        let mut inst = self.instance.borrow_mut();
+        ext.get_value(&inst.plugin_handle(), ClapId::new(id))
+    }
+
+    fn param_value_text(&self, id: PluginParamId, value: f64) -> Option<String> {
+        let ext = self.exts.params?;
+        let mut inst = self.instance.borrow_mut();
+        let mut buf = [0u8; 256];
+        let text = ext
+            .value_to_text(&inst.plugin_handle(), ClapId::new(id), value, &mut buf)
+            .ok()?;
+        Some(bytes_to_string(text))
+    }
+
+    fn set_param(&self, id: PluginParamId, value: f64) {
+        let ev = ParamEvent {
+            sample_offset: 0,
+            param_id: id,
+            value,
+        };
+        if self.active.is_some() {
+            self.queue_to_processor(ev);
+        } else {
+            self.flush_inactive(&[ev]);
+        }
+    }
+
+    fn latency_samples(&self) -> u32 {
+        // CLAP: `latency.get` is only valid while (being) activated; report
+        // the value from the last activation otherwise.
+        if self.active.is_some() {
+            self.query_latency()
+        } else {
+            self.latency.get()
+        }
+    }
+
+    fn save_state(&mut self) -> Result<Vec<u8>, PluginError> {
+        let ext = self
+            .exts
+            .state
+            .ok_or_else(|| PluginError::State("plugin has no state extension".into()))?;
+        let mut out = Vec::new();
+        ext.save(&self.instance.get_mut().plugin_handle(), &mut out)
+            .map_err(|e| PluginError::State(e.to_string()))?;
+        Ok(out)
+    }
+
+    fn load_state(&mut self, state: &[u8]) -> Result<(), PluginError> {
+        let ext = self
+            .exts
+            .state
+            .ok_or_else(|| PluginError::State("plugin has no state extension".into()))?;
+        let mut reader = std::io::Cursor::new(state);
+        ext.load(&self.instance.get_mut().plugin_handle(), &mut reader)
+            .map_err(|e| PluginError::State(e.to_string()))
+    }
+
+    fn poll_main_thread(&mut self) -> HostRequests {
+        let f = self.flags.clone();
+        if HostFlags::take(&f.callback) {
+            self.instance.get_mut().call_on_main_thread_callback();
+        }
+        if let Some(active) = &mut self.active {
+            let changes = self.changes.get_mut();
+            while let Ok(c) = active.from_proc.pop() {
+                changes.push(c);
+            }
+        }
+        if HostFlags::take(&f.flush) && self.active.is_none() {
+            self.flush_inactive(&[]);
+        }
+        self.drain_overflow();
+        if self.deactivate_pending {
+            self.deactivate();
+        }
+        self.service_editor();
+        let requests = HostRequests {
+            restart: HostFlags::take(&f.restart),
+            process: HostFlags::take(&f.process),
+            latency_changed: HostFlags::take(&f.latency_changed),
+            params_rescan: HostFlags::take(&f.params_rescan),
+            state_dirty: HostFlags::take(&f.state_dirty),
+        };
+        if requests.latency_changed && self.active.is_some() {
+            self.query_latency();
+        }
+        requests
+    }
+
+    fn take_param_changes(&mut self) -> Vec<PluginParamChange> {
+        std::mem::take(self.changes.get_mut())
+    }
+
+    fn has_editor(&self) -> bool {
+        let Some(gui) = self.exts.gui else {
+            return false;
+        };
+        let Some(api_type) = GuiApiType::default_for_current_platform() else {
+            return false;
+        };
+        let mut inst = self.instance.borrow_mut();
+        let handle = inst.plugin_handle();
+        [false, true].into_iter().any(|is_floating| {
+            gui.is_api_supported(
+                &handle,
+                GuiConfiguration {
+                    api_type,
+                    is_floating,
+                },
+            )
+        })
+    }
+
+    fn open_editor(&mut self, parent: EditorParent) -> Result<(), PluginError> {
+        if self.editor.is_some() {
+            return Ok(());
+        }
+        let gui = self
+            .exts
+            .gui
+            .ok_or_else(|| PluginError::Unsupported("plugin has no editor".into()))?;
+        let embedded = GuiConfiguration {
+            api_type: GuiApiType::WIN32,
+            is_floating: false,
+        };
+        let floating = GuiConfiguration {
+            api_type: GuiApiType::WIN32,
+            is_floating: true,
+        };
+        let title = CString::new(parent.title().replace('\0', " ")).unwrap_or_default();
+        let (supports_embedded, supports_floating) = {
+            let mut inst = self.instance.borrow_mut();
+            let h = inst.plugin_handle();
+            (
+                gui.is_api_supported(&h, embedded),
+                gui.is_api_supported(&h, floating),
+            )
+        };
+        HostFlags::take(&self.flags.gui_closed);
+        HostFlags::take(&self.flags.gui_resize);
+
+        match parent.raw() {
+            RawEditorParent::Win32 { hwnd } if supports_embedded => {
+                {
+                    let mut inst = self.instance.borrow_mut();
+                    gui.create(&inst.plugin_handle(), embedded)
+                        .map_err(|e| PluginError::Editor(format!("create failed: {e}")))?;
+                }
+                if let Err(e) = self.embed(gui, hwnd.get()) {
+                    gui.destroy(&self.instance.get_mut().plugin_handle());
+                    return Err(e);
+                }
+                self.editor = Some(Editor {
+                    gui,
+                    window: None,
+                    resizable: false,
+                });
+                Ok(())
+            }
+            RawEditorParent::Win32 { .. } | RawEditorParent::Floating if supports_embedded => {
+                // Host-created top-level window with the plugin embedded.
+                let (size, resizable) = {
+                    let mut inst = self.instance.borrow_mut();
+                    let h = inst.plugin_handle();
+                    gui.create(&h, embedded)
+                        .map_err(|e| PluginError::Editor(format!("create failed: {e}")))?;
+                    (
+                        gui.get_size(&h).unwrap_or(GuiSize {
+                            width: 640,
+                            height: 480,
+                        }),
+                        gui.can_resize(&h),
+                    )
+                };
+                let window = HostWindow::create(parent.title(), size.width, size.height, resizable);
+                let Some(window) = window else {
+                    gui.destroy(&self.instance.get_mut().plugin_handle());
+                    return Err(PluginError::Editor("could not create editor window".into()));
+                };
+                if let Err(e) = self.embed(gui, window.hwnd()) {
+                    gui.destroy(&self.instance.get_mut().plugin_handle());
+                    return Err(e);
+                }
+                window.show();
+                self.editor = Some(Editor {
+                    gui,
+                    window: Some(window),
+                    resizable,
+                });
+                Ok(())
+            }
+            RawEditorParent::Win32 { .. } | RawEditorParent::Floating if supports_floating => {
+                // The plugin's own floating window (its only mode).
+                let mut inst = self.instance.borrow_mut();
+                let h = inst.plugin_handle();
+                gui.create(&h, floating)
+                    .map_err(|e| PluginError::Editor(format!("create failed: {e}")))?;
+                gui.suggest_title(&h, &title);
+                if let Err(e) = gui.show(&h) {
+                    gui.destroy(&h);
+                    return Err(PluginError::Editor(format!("show failed: {e}")));
+                }
+                drop(inst);
+                self.editor = Some(Editor {
+                    gui,
+                    window: None,
+                    resizable: false,
+                });
+                Ok(())
+            }
+            _ => Err(PluginError::Unsupported(
+                "the plugin's editor does not support this window system".into(),
+            )),
+        }
+    }
+
+    fn close_editor(&mut self) {
+        if let Some(editor) = self.editor.take() {
+            editor.gui.destroy(&self.instance.get_mut().plugin_handle());
+            // The host window (if any) is destroyed after the plugin GUI.
+            drop(editor.window);
+        }
+    }
+}
+
+impl Drop for ClapInstance {
+    fn drop(&mut self) {
+        self.close_editor();
+        if self.active.is_some() {
+            PluginInstance::deactivate(self);
+        }
+    }
+}

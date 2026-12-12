@@ -11,5 +11,20 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = []
+# Abort the process inside the CLAP entry's `init` (while building the plugin
+# factory), to prove scan crash isolation (R-PLUG-01).
+crash_on_scan = []
+
+[dependencies]
+clack-plugin = { workspace = true }
+clack-extensions = { workspace = true, features = ["clack-plugin", "audio-ports", "params", "state", "latency", "gui"] }
+
+[target.'cfg(windows)'.dependencies]
+# Approved by the integrator for T-16 (MIT OR Apache-2.0); used for the tiny
+# embedded editor window (R-PLUG-05 smoke test).
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi"] }
+
 [lints]
 workspace = true

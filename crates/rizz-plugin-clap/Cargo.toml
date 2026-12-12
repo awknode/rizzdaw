@@ -8,5 +8,26 @@ license = "MIT OR Apache-2.0"
 authors.workspace = true
 publish.workspace = true
 
+[dependencies]
+rizz-core = { workspace = true }
+rizz-plugin = { workspace = true }
+clack-host = { workspace = true }
+clack-extensions = { workspace = true, features = ["clack-host", "audio-ports", "params", "state", "latency", "gui"] }
+rtrb = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# Approved by the integrator for T-16 (MIT OR Apache-2.0): host-created
+# floating editor window (R-PLUG-05).
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi"] }
+
+[dev-dependencies]
+rizz-test-plugin = { path = "../../test-support/rizz-test-plugin" }
+
+[[bin]]
+name = "rizz-scan-helper"
+path = "src/bin/rizz-scan-helper.rs"
+test = false
+doc = false
+
 [lints]
 workspace = true
