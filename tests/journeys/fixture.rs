@@ -1,0 +1,128 @@
+//! A one-bar take at 120 BPM. All IDs are fresh; musical positions and
+//! signals are fixed. The two source files are also the manual drop fixture.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use rizz_core::edit::{EditCommand, TrimEdge, apply};
+use rizz_core::{BuiltinKind, Clip, ClipId, Document, ProjectId, ProjectMeta, Rgb, Ticks, TrackId};
+use rizz_engine::MediaCacheProvider;
+use rizz_media::{ImportOptions, MediaCache, PeakCache, import};
+use rizz_persist::{Extensions, ParamCodec, SaveOptions, save_atomic};
+use serde_json::json;
+
+pub const BAR: usize = 96_000;
+
+pub struct Codec;
+
+impl ParamCodec for Codec {
+    fn choices(&self, ty: &str, key: &str) -> Option<&'static [&'static str]> {
+        rizz_dsp::builtin_params(BuiltinKind::from_type_str(ty)?)
+            .iter()
+            .find(|desc| desc.key == key && desc.is_discrete())
+            .map(|desc| desc.choices)
+    }
+}
+
+pub fn save(path: &Path, doc: &Document, ext: &Extensions) {
+    save_atomic(path, doc, ext, &Codec, &SaveOptions::default()).unwrap();
+}
+
+pub struct Take {
+    pub doc: Arc<Document>,
+    pub media: MediaCacheProvider,
+    pub ext: Extensions,
+}
+
+impl Take {
+    pub fn edit(&mut self, cmd: EditCommand) {
+        self.doc = apply(&self.doc, &cmd).unwrap();
+    }
+
+    pub fn arrange(dir: &Path) -> Self {
+        let cache = Arc::new(MediaCache::new());
+        let peaks = Arc::new(PeakCache::new(dir.join("peaks")));
+        let mut take = Self {
+            doc: Arc::new(Document::new(ProjectMeta::new(
+                ProjectId::new(),
+                "MySong",
+                "2026-01-01T00:00:00Z",
+                "0.1.0",
+            ))),
+            media: MediaCacheProvider::new(cache.clone()),
+            ext: Extensions::default(),
+        };
+        // Canary for CR-002: exercise passthrough on ordinary and recovery saves.
+        take.ext.root.insert("take_notes".into(), json!(["one", 2]));
+        for (name, hz, dx, edge, delta) in [
+            ("Low", 220., 960, TrimEdge::End, -480),
+            ("High", 660., 1920, TrimEdge::Start, 240),
+        ] {
+            let file = format!("{name} tone.wav");
+            let path = dir.join(&file);
+            rizz_fixtures::write_wav(
+                &path,
+                &[source(hz)],
+                48_000,
+                rizz_fixtures::WavFormat::Float32,
+            )
+            .unwrap();
+            let imported = import(
+                path,
+                ImportOptions {
+                    cache: Some(cache.clone()),
+                    peaks: Some(peaks.clone()),
+                    engine_rate: Some(48_000),
+                    media_id: None,
+                },
+            )
+            .wait()
+            .unwrap();
+            assert!(imported.warnings.is_empty() && imported.peaks.is_some());
+            assert_eq!(imported.length_frames(), 48_000);
+
+            let track = TrackId::new();
+            let clip = ClipId::new();
+            take.edit(EditCommand::AddMedia {
+                media: imported.media_ref().unwrap().with_path_relative(Some(file)),
+            });
+            take.edit(EditCommand::AddTrack {
+                id: track,
+                name: name.into(),
+                color: Rgb::new(84, 92, 200),
+                index: None,
+            });
+            take.edit(EditCommand::AddClip {
+                track,
+                clip: Clip::new(clip, imported.media_id, Ticks(0), Ticks(1920))
+                    .unwrap()
+                    .with_name(name),
+            });
+            take.edit(EditCommand::MoveClip {
+                clip,
+                dx: Ticks(dx),
+                to_track: None,
+            });
+            take.edit(EditCommand::TrimClip {
+                clip,
+                edge,
+                delta: Ticks(delta),
+            });
+            take.ext
+                .clips
+                .entry(clip)
+                .or_default()
+                .insert("source_note".into(), json!({"hz": hz}));
+        }
+        take
+    }
+}
+
+pub fn source(hz: f64) -> Vec<f32> {
+    let mut signal = rizz_fixtures::sine(hz, 0.4, 48_000, 48_000);
+    // Different, non-zero onsets let the test detect a missing source trim
+    // even though the steady component is periodic.
+    signal[0] = 0.3;
+    signal[6_000] = -0.2;
+    signal
+}
