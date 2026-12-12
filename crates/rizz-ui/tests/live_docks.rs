@@ -4,10 +4,10 @@ use egui::{Key, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use rizz_core::edit::DeviceTarget;
-use rizz_ui::RizzUi;
 use rizz_ui::app_shell::docks::DockInput;
 use rizz_ui::model::MockModel;
 use rizz_ui::views::devices::FakeDeviceData;
+use rizz_ui::{LayoutState, RizzUi, theme};
 
 #[derive(Default)]
 struct App {
@@ -16,13 +16,21 @@ struct App {
 }
 
 fn harness(scale: f32) -> Harness<'static, App> {
+    sized_harness(scale, vec2(1280.0, 720.0), LayoutState::default())
+}
+
+fn sized_harness(scale: f32, size: egui::Vec2, layout: LayoutState) -> Harness<'static, App> {
     Harness::builder()
-        .with_size(vec2(1280.0, 720.0))
+        .with_size(size)
         .with_pixels_per_point(scale)
         .with_context_setup(rizz_ui::theme::install)
         .build_ui_state(
-            |ui, app: &mut App| {
-                let shell = app.ui.get_or_insert_with(|| RizzUi::new(ui.ctx()));
+            move |ui, app: &mut App| {
+                let shell = app.ui.get_or_insert_with(|| {
+                    let mut shell = RizzUi::with_layout(ui.ctx(), layout.clone());
+                    shell.enable_app_menu();
+                    shell
+                });
                 shell.project_docks(DockInput {
                     chain: FakeDeviceData::chain(DeviceTarget::Master, 42),
                     files: Default::default(),
@@ -33,6 +41,53 @@ fn harness(scale: f32) -> Harness<'static, App> {
             },
             App::default(),
         )
+}
+
+#[test]
+fn native_cpu_and_visualizer_have_separate_space_in_both_modes() {
+    for scale in [1.0, 1.5] {
+        for size in [vec2(1280.0, 720.0), vec2(2560.0, 1440.0)] {
+            let mut h = sized_harness(scale, size, LayoutState::default());
+            h.run_steps(3);
+            for mode in ["Oscilloscope", "Spectrum visualizer"] {
+                let load = h.get_by_label("Audio engine load").rect();
+                let scope = h.get_by_label(mode).rect();
+                assert!(
+                    load.right() < scope.left(),
+                    "{size:?} {scale} {load:?} {scope:?}"
+                );
+                assert!(h.get_by_label("Grid: 1/16").rect().right() < load.left());
+                if mode == "Oscilloscope" {
+                    h.get_by_label("OSC").click();
+                    h.run_steps(3);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn projected_latency_caption_meets_text_contrast_on_raised_cards() {
+    let layout = LayoutState {
+        dock_tab: rizz_ui::app_shell::layout::DockTab::Devices,
+        ..Default::default()
+    };
+    let mut h = sized_harness(1.5, vec2(1280.0, 720.0), layout);
+    h.run_steps(5);
+    let mut count = 0;
+    for shape in &h.output().shapes {
+        if let egui::Shape::Text(text) = &shape.shape
+            && text.galley.text().starts_with("latency:")
+        {
+            let color = text
+                .override_text_color
+                .unwrap_or(text.galley.job.sections[0].format.color);
+            assert_eq!(color.a(), 255);
+            assert!(theme::contrast_ratio(color, theme::RAISED) >= 4.5);
+            count += 1;
+        }
+    }
+    assert_eq!(count, 3);
 }
 
 #[test]
