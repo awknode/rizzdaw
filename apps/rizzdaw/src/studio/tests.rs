@@ -116,14 +116,56 @@ fn modal_dispatch_isolated_from_shell_and_null_audio() {
     h.run_steps(3);
     h.get_by_label("Input disabled under null audio. Restart with an audio device to record.");
     h.get_by_label("Piano roll").click();
-    h.run_steps(2);
+    h.run_steps(3);
     h.get_by_label("Use sampler");
+    // AccessKit labels can still be present behind a clip. Check the painted
+    // lane and pitch header, including the actual viewport clipping rectangle.
+    let painted_y = |label: &str| {
+        h.output()
+            .shapes
+            .iter()
+            .find_map(|item| {
+                if let egui::Shape::Text(text) = &item.shape
+                    && text.galley.text() == label
+                    && item.clip_rect.contains_rect(text.visual_bounding_rect())
+                {
+                    Some(text.pos.y)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| panic!("hidden roll label: {label}"))
+    };
+    assert!(painted_y("VEL") - painted_y("PITCH") > 270.);
     h.get_by_label("Close Studio").click();
     h.run_steps(3);
     let app = h.state().as_ref().unwrap();
     assert!(!app.session.is_dirty());
     assert_eq!(app.session.undo_len(), 0);
     assert!(app.session.studio_data().is_none());
+}
+
+#[test]
+#[ignore = "starts the platform audio backend and enumerates input devices"]
+fn input_preferences_are_visible_at_720p() {
+    let case = Case::new();
+    let mut options = case.options();
+    options.null_audio = false;
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 720.))
+        .build_ui_state(
+            move |ui, app: &mut Option<RizzApp>| {
+                app.get_or_insert_with(|| RizzApp::new(ui.ctx(), options.clone()).unwrap())
+                    .ui(ui);
+            },
+            None,
+        );
+    h.state_mut().as_mut().unwrap().command(CommandId::Record);
+    h.run_steps(5);
+    assert!(h.output().shapes.iter().any(|item| {
+        matches!(&item.shape,egui::Shape::Text(text)
+            if text.galley.text()=="Save input preferences" && item.clip_rect.contains_rect(text.visual_bounding_rect()))
+    }));
 }
 
 #[test]
