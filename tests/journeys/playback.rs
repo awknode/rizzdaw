@@ -133,6 +133,123 @@ fn j2_mix_while_playing() {
     assert_eq!(low["devices"][1]["params"]["threshold_db"], -36.);
 }
 
+#[test]
+fn j4_ten_edits_undo_redo() {
+    use rizz_core::edit::{apply, copy};
+    use rizz_core::undo::UndoStack;
+    use rizz_core::{ClipId, Document, Ticks};
+    use rizz_engine::recompile;
+
+    let case = Case::new("J-4");
+    let take = Take::mixed(&case.dir);
+    let (mut parts, mut plan) = start(&take);
+    capture(&mut parts.engine, 32_000);
+    let mut install = |doc: &Document| {
+        plan = Arc::new(
+            recompile(
+                doc,
+                &take.media,
+                &DspProcessorFactory,
+                &NoPlugins,
+                plan.config(),
+                &plan,
+            )
+            .unwrap(),
+        );
+        assert!(plan.report().is_clean(), "{}", plan.report());
+        parts.handle.submit_plan(plan.clone()).unwrap();
+        capture(&mut parts.engine, 256);
+        assert_eq!(parts.retired.drain(), 1);
+    };
+
+    let low = &take.doc.tracks()[0];
+    let high = &take.doc.tracks()[1];
+    let originals = [low.clips()[0].id(), high.clips()[0].id()];
+    let copies = [ClipId::new(), ClipId::new()];
+    let mut history = UndoStack::new(take.doc.clone());
+    let mut states = vec![take.doc.clone()];
+    // A drag is one of the ten edits, not one per intermediate value.
+    history.begin_gesture("Track Pan");
+    for pan in [-0.25, 0., 0.25] {
+        let cmd = EditCommand::SetTrackMix {
+            track: low.id(),
+            mix: TrackMix::Pan(pan),
+        };
+        history.push(cmd.label(), apply(history.current(), &cmd).unwrap());
+    }
+    history.end_gesture();
+    states.push(history.current().clone());
+    install(history.current());
+    for cmd in [
+        EditCommand::SetMasterVolume {
+            volume_db: Db::new(-2.).unwrap(),
+        },
+        EditCommand::SetParam {
+            device: low.devices()[0].id(),
+            key: "freq_hz".into(),
+            value: 800.,
+        },
+        EditCommand::SetLoop {
+            range: Some((Ticks(0), Ticks(3840))),
+            enabled: false,
+        },
+        EditCommand::PasteClips {
+            track: high.id(),
+            at: Ticks(3840),
+            contents: copy(&take.doc, &originals).unwrap(),
+            new_ids: copies.to_vec(),
+        },
+        EditCommand::DeleteClips {
+            clips: originals.to_vec(),
+        },
+        EditCommand::duplicate(copies.to_vec()),
+        EditCommand::split(copies[0], Ticks(4320)),
+        EditCommand::SetClipGain {
+            clip: copies[1],
+            gain_db: Db::new(-3.).unwrap(),
+        },
+        EditCommand::MoveClip {
+            clip: copies[1],
+            dx: Ticks(120),
+            to_track: Some(low.id()),
+        },
+    ] {
+        history.push(cmd.label(), apply(history.current(), &cmd).unwrap());
+        states.push(history.current().clone());
+        install(history.current());
+    }
+    assert_eq!(history.undo_len(), 10);
+    assert_eq!(history.undo_label(), Some("Move Clip"));
+    for expected in states[..10].iter().rev() {
+        let restored = history.undo().unwrap();
+        assert!(Arc::ptr_eq(&restored, expected));
+        install(&restored);
+    }
+    assert!(!history.can_undo() && !history.is_dirty());
+    for expected in &states[1..=5] {
+        let restored = history.redo().unwrap();
+        assert!(Arc::ptr_eq(&restored, expected));
+        install(&restored);
+    }
+    assert_eq!(history.redo_len(), 5);
+    assert!(history.is_dirty());
+    save(&case.song(), history.current(), &take.ext);
+    let info = case.info(&case.song());
+    assert_eq!(info["clip_count"], 4);
+    assert_eq!(info["tracks"][0]["pan"], 0.25);
+    let placed = &info["tracks"][1]["clips"];
+    assert_eq!(placed[1]["start_ticks"], 3840);
+    assert_eq!(placed[2]["start_ticks"], 5040);
+    case.render(&case.song(), "redo-five.wav", 512, 168_000);
+
+    let cmd = EditCommand::SetTrackMix {
+        track: high.id(),
+        mix: TrackMix::Mute(true),
+    };
+    history.push(cmd.label(), apply(history.current(), &cmd).unwrap());
+    assert!(history.redo().is_none());
+}
+
 pub fn assert_pcm(actual: &[f32], expected: &[f32]) {
     assert_eq!(actual.len(), expected.len());
     for (i, (&got, &want)) in actual.iter().zip(expected).enumerate() {
