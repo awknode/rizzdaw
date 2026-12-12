@@ -142,7 +142,10 @@ impl MidiStudio {
                 }
             }
         }
-        let now = Instant::now();
+        self.advance(Instant::now(), bpm);
+    }
+
+    fn advance(&mut self, now: Instant, bpm: f64) {
         if self
             .input
             .last_ui
@@ -420,6 +423,23 @@ impl MidiStudio {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tempo_change_keeps_elapsed_ticks() {
+        let t = Instant::now();
+        let mut studio = MidiStudio::default();
+        studio.start(t, 120., 960);
+        studio.event(Event {
+            time: t,
+            key: 64,
+            velocity: 90,
+            reset: false,
+            channel: 7,
+        });
+        studio.advance(t + Duration::from_millis(500), 60.);
+        studio.stop(t + Duration::from_secs(1));
+        assert_eq!(studio.notes(), [(960, 1440, 64, 90)]);
+    }
 
     #[test]
     fn timestamped_capture_wraps_and_undoes_as_one_take() {
