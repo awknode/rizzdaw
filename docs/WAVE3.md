@@ -24,6 +24,21 @@ Record severity, requirement, expected and observed behavior, file and line,
 responsible task and a way to verify each finding. Assign fixes to the
 original builders. Review changes since the input snapshot separately.
 
+**Review outcome:** [T-32 evidence](evidence/T-32.md), source revision
+`14f9096`, reports 6 critical, 7 high and 4 medium findings. G-3 is on hold.
+Track the fixes below against the actual integrated revision. A passing
+original journey suite does not cover these counterexamples.
+
+| Finding | Remediation route | Required evidence |
+|---|---|---|
+| RT1, RT2, RT3 | T-37 engine and DSP; T-36 host input; T-22 app fault recovery | Extreme seek, low rate and invalid ID under allocation guard; queued handover, bypass and reset with wet audio |
+| PL1, PL2 | T-36 host and T-22 app | Immediate save after an edit; bypassed and restarting processors; failed restore retains original bytes |
+| F1, F2 | Persistence and app builders | Concurrent sessions, interrupted origin updates and changed media on Collect and Save |
+| F4, F5 | T-35 export | Project/source path aliases rejected, original hashes intact, rendered CLAP state verified |
+| L1 | Integrator | Notices generated for the final graph and bundled assets, verified in release package |
+
+PL3, PL4, F3, F6, F7 and roadmap findings H1/H2 also remain open in the report.
+
 ### T-33 — visual review and focused polish (SPEC §6.5, G-4)
 
 Owns the UI crate's presentation code and tests except the transport menu,
