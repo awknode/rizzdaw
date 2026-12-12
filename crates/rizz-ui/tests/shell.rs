@@ -32,6 +32,7 @@ fn renderer() -> WgpuTestRenderer {
         egui_wgpu::RendererOptions::PREDICTABLE,
     );
     rizz_ui::widgets::waveform::install(&rs);
+    rizz_ui::views::visualizer::install(&rs);
     WgpuTestRenderer::from_render_state(rs)
 }
 

@@ -11,12 +11,12 @@ use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use rizz_core::edit::{EditCommand, TrackMix};
 use rizz_core::ids::TrackId;
 
-use super::{EditEvent, GestureTracker, StereoMeterData, core_db};
+use super::{EditEvent, GestureTracker, StereoMeterData, core_db, stereo_meter};
 use crate::theme::{
     self, ACCENT_A, RADIUS_PANEL, RAISED, STROKE, TEXT, TEXT_DIM, WARNING, lerp_color,
 };
 use crate::widgets::meter::Orientation;
-use crate::widgets::{Button, DoubleClick, Fader, Knob, StereoMeter};
+use crate::widgets::{Button, DoubleClick, Fader, Knob};
 
 /// One track strip as the mixer sees it.
 #[derive(Debug, Clone, PartialEq)]
@@ -205,16 +205,15 @@ impl MixerView {
             Pos2::new(rect.right() - 27.0, y + 4.0),
             Vec2::new(14.0, fader_h - 6.0),
         );
-        ui.put(
-            mr,
-            StereoMeter::new(
-                ("mixer-strip-meter", data.track_id.as_uuid()),
-                data.meter.into(),
-                format!("{} level", data.name),
-            )
-            .size(mr.size())
-            .orientation(Orientation::Vertical)
-            .enabled(!data.mute),
+        let mut meter_ui = ui.new_child(egui::UiBuilder::new().max_rect(mr));
+        stereo_meter(
+            &mut meter_ui,
+            ("mixer-strip-meter", data.track_id.as_uuid()),
+            data.meter,
+            format!("{} level", data.name),
+            mr.size(),
+            Orientation::Vertical,
+            !data.mute,
         );
 
         // M/S buttons.
@@ -300,11 +299,15 @@ impl MixerView {
             Pos2::new(rect.right() - 31.0, y + 4.0),
             Vec2::new(16.0, fader_h - 6.0),
         );
-        ui.put(
-            mr,
-            StereoMeter::new("mixer-master-meter", data.meter.into(), "Master level")
-                .size(mr.size())
-                .orientation(Orientation::Vertical),
+        let mut meter_ui = ui.new_child(egui::UiBuilder::new().max_rect(mr));
+        stereo_meter(
+            &mut meter_ui,
+            "mixer-master-meter",
+            data.meter,
+            "Master level",
+            mr.size(),
+            Orientation::Vertical,
+            true,
         );
     }
 }

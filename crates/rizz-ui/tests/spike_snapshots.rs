@@ -25,6 +25,7 @@ fn harness(w: f32, h: f32, state: State) -> Harness<'static, State> {
         egui_wgpu::RendererOptions::PREDICTABLE,
     );
     rizz_ui::widgets::waveform::install(&rs);
+    rizz_ui::views::visualizer::install(&rs);
     Harness::builder()
         .with_size(egui::vec2(w, h))
         .with_theme(egui::Theme::Dark)

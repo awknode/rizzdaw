@@ -9,6 +9,7 @@ use crate::theme::{
     self, ACCENT_A, ACCENT_B, BG, DANGER, Icon, RADIUS_CONTROL, RAISED, STROKE, SUCCESS, TEXT,
     TEXT_DIM, WARNING, lerp_color,
 };
+use crate::views::visualizer::{Visualizer, VisualizerInput};
 use crate::widgets::{Button, ButtonKind, ValueField};
 
 /// Height of the transport bar in points.
@@ -39,12 +40,12 @@ pub fn format_time(seconds: f64) -> String {
     format!("{m}:{rem:06.3}")
 }
 
-/// Transport bar UI state (the visualizer's last frame).
+/// Transport bar UI state.
 #[derive(Debug, Clone, Default)]
 pub struct TransportBar {
+    /// Reusable sample-pull buffer; the visualizer owns all display state.
     scope: Vec<f32>,
-    frozen: Vec<f32>,
-    fade: f32,
+    visualizer: Visualizer,
     bpm_edit: Option<f64>,
 }
 
@@ -211,53 +212,26 @@ impl TransportBar {
     }
 
     fn visualizer(&mut self, ui: &mut Ui, model: &dyn UiModel) {
-        let playing = model.engine().playing;
+        let status = model.engine();
         let w = if ui.ctx().content_rect().width() < 1500.0 {
             150.0
         } else {
             220.0
         };
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::hover());
-        resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Oscilloscope"));
-        let p = ui.painter();
-        p.rect(
-            rect,
-            RADIUS_CONTROL,
-            BG,
-            Stroke::new(1.0, STROKE),
-            StrokeKind::Inside,
-        );
-        p.hline(
-            rect.shrink(6.0).x_range(),
-            theme::snap(p, rect.center().y),
-            Stroke::new(1.0, STROKE),
-        );
         self.scope.clear();
         model.scope(&mut self.scope);
-        if playing {
-            self.frozen.clone_from(&self.scope);
-            self.fade = 1.0;
-        } else {
-            // Freeze the last frame and fade it out (R-UI-06).
-            self.fade = theme::animate(ui.ctx(), resp.id.with("fade"), 0.0, 0.6);
-        }
-        let alpha = if playing { 1.0 } else { self.fade };
-        if alpha <= 0.01 || self.frozen.is_empty() {
-            return;
-        }
-        let inner = rect.shrink2(Vec2::new(8.0, 5.0));
-        let n = self.frozen.len().min(256);
-        let step = self.frozen.len() as f32 / n as f32;
-        let pts: Vec<Pos2> = (0..n)
-            .map(|i| {
-                let v = self.frozen[(i as f32 * step) as usize].clamp(-1.0, 1.0);
-                Pos2::new(
-                    inner.left() + inner.width() * i as f32 / (n - 1) as f32,
-                    inner.center().y - v * inner.height() * 0.5,
-                )
-            })
-            .collect();
-        theme::paint_gradient_polyline(p, &pts, 1.5, alpha);
+        // Mode changes are intentionally view-local in Wave 1. The returned
+        // action stream is available for T-22 if visualizer mode becomes a
+        // persisted layout preference.
+        let _actions = self.visualizer.show(
+            ui,
+            Vec2::new(w, 36.0),
+            VisualizerInput {
+                samples: &self.scope,
+                playing: status.playing,
+                sample_rate: status.sample_rate,
+            },
+        );
     }
 }
 

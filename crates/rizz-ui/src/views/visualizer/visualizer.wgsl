@@ -8,7 +8,7 @@ struct Uniforms {
     // Framebuffer width, height, pixels-per-point, mode (0=scope, 1=spectrum).
     screen: vec4<f32>,
     // Value count, opacity, two reserved lanes.
-    meta: vec4<f32>,
+    control: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -45,7 +45,7 @@ fn rizz_gradient(t: f32) -> vec3<f32> {
 }
 
 fn value_at(t: f32) -> f32 {
-    let count = max(u32(u.meta.x), 2u);
+    let count = max(u32(u.control.x), 2u);
     let f = clamp(t, 0.0, 1.0) * f32(count - 1u);
     let i0 = min(u32(floor(f)), count - 1u);
     let i1 = min(i0 + 1u, count - 1u);
@@ -84,7 +84,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     let base = rizz_gradient(uvx);
     let brighten = mix(base, vec3<f32>(1.0), 0.28 * core);
-    let alpha = coverage * clamp(u.meta.y, 0.0, 1.0);
+    let alpha = coverage * clamp(u.control.y, 0.0, 1.0);
     // Premultiplied alpha, matching egui-wgpu blending.
     return vec4<f32>(brighten * alpha, alpha);
 }

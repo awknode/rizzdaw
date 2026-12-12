@@ -22,8 +22,8 @@ pub use data::{
 pub use param_knob::{ParamKnob, format_param_value};
 pub use visuals::{
     FILTER_MAX_HZ, FILTER_MIN_HZ, compressor_static_output_db, compressor_transfer_samples,
-    filter_curve_db, filter_curve_samples, filter_handle_norm, filter_settings, freq_to_norm,
-    norm_to_freq, paint_compressor_visual, paint_filter_curve,
+    filter_curve_db, filter_curve_samples, filter_db_to_y, filter_handle_norm, filter_settings,
+    filter_y_to_db, freq_to_norm, norm_to_freq, paint_compressor_visual, paint_filter_curve,
 };
 
 use super::{EditEvent, GestureTracker};
@@ -123,34 +123,39 @@ impl DeviceChainView {
         out: &mut Vec<DeviceChainAction>,
     ) {
         ui.push_id(("device-add", index), |ui| {
-            ui.with_layout(
-                egui::Layout::centered_and_justified(egui::Direction::TopDown),
-                |ui| {
-                    ui.set_min_height(ui.available_height().min(170.0));
-                    let r = ui.add(
-                        Button::icon(
-                            Icon::Plus,
-                            format!("Insert device at position {}", index + 1),
-                        )
-                        .kind(ButtonKind::Secondary)
-                        .min_size(Vec2::new(34.0, 34.0)),
-                    );
-                    egui::Popup::menu(&r).show(|ui| {
-                        ui.set_min_width(170.0);
-                        for entry in &data.available_devices {
-                            if ui.button(&entry.name).clicked() {
-                                out.push(DeviceChainAction::Command(
-                                    entry.add_command(data.target, index),
-                                ));
-                                ui.close();
+            // Insertion slots are fixed-width columns. Centring directly in
+            // the horizontal scroll layout would otherwise consume the whole
+            // scroll width and push cards far off-screen.
+            let slot = Vec2::new(42.0, ui.available_height().min(170.0));
+            ui.allocate_ui(slot, |ui| {
+                ui.with_layout(
+                    egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                    |ui| {
+                        let r = ui.add(
+                            Button::icon(
+                                Icon::Plus,
+                                format!("Insert device at position {}", index + 1),
+                            )
+                            .kind(ButtonKind::Secondary)
+                            .min_size(Vec2::new(34.0, 34.0)),
+                        );
+                        egui::Popup::menu(&r).show(|ui| {
+                            ui.set_min_width(170.0);
+                            for entry in &data.available_devices {
+                                if ui.button(&entry.name).clicked() {
+                                    out.push(DeviceChainAction::Command(
+                                        entry.add_command(data.target, index),
+                                    ));
+                                    ui.close();
+                                }
                             }
-                        }
-                        if data.available_devices.is_empty() {
-                            ui.label("No devices available");
-                        }
-                    });
-                },
-            );
+                            if data.available_devices.is_empty() {
+                                ui.label("No devices available");
+                            }
+                        });
+                    },
+                );
+            });
         });
     }
 

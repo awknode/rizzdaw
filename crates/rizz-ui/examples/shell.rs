@@ -122,6 +122,7 @@ fn main() -> eframe::Result<()> {
             rizz.dev_tools |= dev;
             if let Some(rs) = &cc.wgpu_render_state {
                 rizz_ui::widgets::waveform::install(rs);
+                rizz_ui::views::visualizer::install(rs);
             }
             let mut model = if empty {
                 MockModel::empty()

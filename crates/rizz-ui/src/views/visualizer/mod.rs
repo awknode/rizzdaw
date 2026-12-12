@@ -77,6 +77,7 @@ pub struct VisualizerFrame {
 /// This type is public and UI-thread-only so tests (and later performance
 /// instrumentation) can validate the exact numeric behaviour independently of
 /// egui. It allocates its work buffers once at construction.
+#[derive(Clone)]
 pub struct SpectrumAnalyzer {
     fft: Arc<dyn Fft<f32>>,
     window: Vec<f32>,
@@ -191,6 +192,7 @@ pub fn spectrum_display_values(db: &[f32], sample_rate: u32, points: usize) -> V
 
 /// Stateful transport visualizer. State contains only sample history,
 /// smoothing and freeze/fade UI state; audio ownership remains with the engine.
+#[derive(Clone)]
 pub struct Visualizer {
     mode: VisualizerMode,
     ring: Vec<f32>,

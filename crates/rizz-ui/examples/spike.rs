@@ -176,6 +176,7 @@ fn main() -> eframe::Result<()> {
             rizz_ui::theme::install(&cc.egui_ctx);
             if let Some(rs) = &cc.wgpu_render_state {
                 rizz_ui::widgets::waveform::install(rs);
+                rizz_ui::views::visualizer::install(rs);
             }
             let mut shell = SpikeShell::default();
             shell.dev.open = true;
