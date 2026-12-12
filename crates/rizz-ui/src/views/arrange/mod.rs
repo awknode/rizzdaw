@@ -413,6 +413,17 @@ impl ArrangeView {
 
     /// Draws the arrange area into `rect`.
     pub fn show(&mut self, ui: &mut Ui, rect: Rect, model: &dyn UiModel, intents: &mut Intents) {
+        self.show_workspace(ui, rect, model, intents, false);
+    }
+
+    pub(crate) fn show_workspace(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        model: &dyn UiModel,
+        intents: &mut Intents,
+        native: bool,
+    ) {
         let doc = model.doc();
         let status = model.engine();
         let rate = status.sample_rate.max(1);
@@ -706,7 +717,7 @@ impl ArrangeView {
         // ---- Lanes background and grid ------------------------------------
         let lp = ui.painter_at(lanes);
         lp.rect_filled(lanes, 0, BG);
-        if doc.tracks.is_empty() {
+        if !native && doc.tracks.is_empty() {
             self.empty_state(ui, lanes);
         }
         let first_track = (self.scroll_y / self.track_height).floor().max(0.0) as usize;
@@ -1007,7 +1018,8 @@ impl ArrangeView {
                             sw: 0,
                             se: 0,
                         },
-                        lerp_color(BG, color, 0.38).gamma_multiply(alpha),
+                        lerp_color(BG, color, if native { 0.24 } else { 0.38 })
+                            .gamma_multiply(alpha),
                     )));
                     if body.width() > 36.0 {
                         text_jobs.push((head, clip.name.clone(), alpha, clip.media.is_none()));
@@ -1140,6 +1152,20 @@ impl ArrangeView {
                 name
             };
             // Sticky name: stays visible when the clip starts off-screen.
+            if native {
+                if let Some(slot) = title_slot(head, lanes) {
+                    let mut job =
+                        egui::text::LayoutJob::simple_singleline(label, theme::medium(11.), TEXT);
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(slot.width());
+                    let galley = tp.layout_job(job);
+                    tp.with_clip_rect(slot).galley(
+                        Pos2::new(slot.left(), head.center().y - galley.size().y * 0.5),
+                        galley,
+                        TEXT,
+                    );
+                }
+                continue;
+            }
             let x = head.left().max(lanes.left()) + 6.0;
             tp.text(
                 Pos2::new(x, head.center().y),
@@ -1309,6 +1335,9 @@ impl ArrangeView {
 
         // ---- Track headers ----------------------------------------------------
         self.track_headers(ui, headers, model, intents, track_range, &lane_y);
+        if native && doc.tracks.is_empty() {
+            welcome(ui, lanes, intents);
+        }
     }
 
     /// Per-frame update of an active clip drag; emits incremental edit
@@ -1745,9 +1774,113 @@ impl ArrangeView {
     }
 }
 
+/// Keep names clear of the fade corners and the entire gain *hit box*.
+/// When scrolling past the clip start, switch to the space after the grip.
+fn title_slot(head: Rect, lanes: Rect) -> Option<Rect> {
+    let mut slot = head.shrink2(Vec2::new(FADE_W + 2., 0.)).intersect(lanes);
+    if head.width() > 60. {
+        let x = head.center().x;
+        if x - slot.left() >= slot.right() - x {
+            slot.set_right(slot.right().min(x - 14.));
+        } else {
+            slot.set_left(slot.left().max(x + 14.));
+        }
+    }
+    (slot.width() >= 26. && slot.height() > 0.).then_some(slot)
+}
+
+fn welcome(ui: &mut Ui, lanes: Rect, intents: &mut Intents) {
+    if lanes.width() < 420. || lanes.height() < 108. {
+        return;
+    }
+    let p = ui.painter_at(lanes);
+    let center = lanes.center();
+    let tall = lanes.height() > 180.;
+    let h = if tall { 156. } else { 100. };
+    let card = Rect::from_center_size(center, Vec2::new(416., h));
+    p.rect(
+        card,
+        10,
+        PANEL,
+        Stroke::new(1., lerp_color(STROKE, ACCENT_A, 0.47)),
+        StrokeKind::Inside,
+    );
+    let x = center.x;
+    let y = card.bottom();
+    if tall {
+        Icon::AudioWaveform.paint(
+            ui,
+            Rect::from_center_size(Pos2::new(x, y - 125.), Vec2::splat(32.)),
+            28.,
+            ACCENT_B,
+        );
+    }
+    p.text(
+        Pos2::new(x, y - 83.),
+        Align2::CENTER_CENTER,
+        "Drop audio files here",
+        theme::semibold(18.),
+        TEXT,
+    );
+    p.text(
+        Pos2::new(x, y - 61.),
+        Align2::CENTER_CENTER,
+        "WAV, FLAC, MP3 or OGG  ·  One track per file",
+        theme::body(12.),
+        TEXT_DIM,
+    );
+    for (dx, icon, label, id) in [
+        (
+            -80.,
+            Icon::FileAudio,
+            "Import Audio…",
+            CommandId::ImportAudio,
+        ),
+        (
+            80.,
+            Icon::FolderOpen,
+            "Open Project…",
+            CommandId::OpenProject,
+        ),
+    ] {
+        let r = Rect::from_center_size(Pos2::new(x + dx, y - 28.), Vec2::new(152., 30.));
+        if ui
+            .place(
+                r,
+                Button::new(label)
+                    .with_icon(icon)
+                    .min_size(r.size())
+                    .shortcut(crate::keymap::shortcut_text(id)),
+            )
+            .clicked()
+        {
+            intents.command(id);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_titles_clear_fade_and_gain_targets_even_when_scrolled() {
+        for w in [48., 60., 64., 120., 296., 1024.] {
+            let head = Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 16.));
+            for scroll in [0., 8., 64., 208., 512.] {
+                let lanes = Rect::from_min_size(Pos2::new(scroll, 0.), Vec2::new(640., 240.));
+                if let Some(slot) = title_slot(head, lanes) {
+                    assert!(lanes.contains_rect(slot));
+                    assert!(slot.left() >= 12. && slot.right() <= w - 12.);
+                    assert!(
+                        w <= 60. || slot.right() < w * 0.5 - 11. || slot.left() > w * 0.5 + 11.
+                    );
+                } else {
+                    assert!(w < 120. || scroll > w - 60.);
+                }
+            }
+        }
+    }
 
     #[test]
     fn zoom_limits_match_r_ui_01() {

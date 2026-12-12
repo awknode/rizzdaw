@@ -19,6 +19,7 @@ pub mod dialogs;
 pub mod docks;
 pub mod layout;
 pub mod spike;
+mod studio;
 pub mod transport;
 
 use std::time::Instant;
@@ -206,6 +207,7 @@ impl RizzUi {
 
         // ---- Layout -----------------------------------------------------------
         let dev_tools = self.dev_tools;
+        self.transport.grid = self.arrange.grid;
         egui::Panel::top("rizz-transport")
             .exact_size(transport::HEIGHT)
             .frame(Frame::NONE)
@@ -216,6 +218,9 @@ impl RizzUi {
                         menus(ui, intents, dev_tools, model);
                     });
             });
+        if self.transport.native {
+            studio::strip(ui, model, &mut intents);
+        }
         let banners = model.banners();
         if !banners.is_empty() {
             egui::Panel::top("rizz-banners")
@@ -282,7 +287,8 @@ impl RizzUi {
         let mut central = Rect::NOTHING;
         egui::CentralPanel::no_frame().show(ui, |ui| {
             central = ui.max_rect();
-            self.arrange.show(ui, central, model, &mut intents);
+            self.arrange
+                .show_workspace(ui, central, model, &mut intents, self.transport.native);
         });
         self.layout.track_height = self.arrange.track_height;
         self.last_central_rect = central;
@@ -290,6 +296,11 @@ impl RizzUi {
         // ---- Overlays -----------------------------------------------------------
         if self.palette.open {
             let mut entries = palette::entries(&model.recent_files(), &model.insertable_devices());
+            if !self.transport.native {
+                entries.retain(
+                    |e| !matches!(e.item, PaletteItem::Command(id) if studio::tool(id).is_some()),
+                );
+            }
             if !self.dev_tools {
                 entries.retain(|e| {
                     !matches!(
@@ -402,6 +413,16 @@ impl RizzUi {
 
     /// Executes a command (also used by the palette and menus).
     pub fn command(&mut self, c: CommandId, model: &mut dyn UiModel) {
+        if let Some(tool) = studio::tool(c) {
+            if self.transport.native {
+                self.transport.request = Some(tool);
+            }
+            return;
+        }
+        if let Some(edit) = studio::loop_edit(c, model) {
+            self.report(edit.map_err(str::to_owned).and_then(|a| model.apply(a)));
+            return;
+        }
         let end = model.doc().end_ticks() as f64;
         if self.arrange.command(c, end) {
             return;
