@@ -3429,6 +3429,7 @@ dependencies = [
  "rizz-plugin-clap",
  "rizz-test-plugin",
  "rtrb",
+ "serde_json",
 ]
 
 [[package]]
