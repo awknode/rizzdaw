@@ -39,3 +39,24 @@ song to the other and continue working in the same project.
    the same notes? Does it stay identical across render block sizes?
 5. Can the recipient reopen the copy, inspect the curve, load the pattern
    in Studio and make their next edit without a running agent?
+
+## Boundaries for further automation
+
+**Plugin parameters and instruments.** [CLAP parameters](https://github.com/free-audio/clap/blob/main/include/clap/ext/params.h)
+carry individual capabilities and stable IDs. A numeric value alone does
+not tell us that a parameter can safely change during playback. Query
+`CLAP_PARAM_IS_AUTOMATABLE`, respect stepped values and range, and address
+events with the plugin's parameter ID rather than its current index. Persist
+the device state using the [state extension](https://github.com/free-audio/clap/blob/main/include/clap/ext/state.h)
+on the main thread. A change to [reported latency](https://github.com/free-audio/clap/blob/main/include/clap/ext/latency.h)
+can require a restart. Test a save, reinstantiate and render with known
+changes before enabling direct plugin automation in project recipes.
+
+**Recording alignment.** CPAL distinguishes the instant the input was
+[captured](https://docs.rs/cpal/0.18.2/cpal/struct.InputStreamTimestamp.html)
+from the predicted [playback instant](https://docs.rs/cpal/0.18.2/cpal/struct.OutputStreamTimestamp.html).
+Callback arrival time alone is not the delay between those two instants.
+Verify the clocks share a time base, compare a loopback measurement with
+the prediction and check drift across several minutes. A saved edit to a
+recorded clip must not assume hardware timing from the machine that later
+opens the file.
