@@ -18,6 +18,8 @@ default = []
 crash_on_scan = []
 # Stereo effect without clap.state, for testing admission and preservation.
 no_state = []
+# Separate single-descriptor test binary for CLAP note rendering.
+instrument = ["clack-extensions/note-ports", "clack-extensions/tail"]
 
 [dependencies]
 clack-plugin = { workspace = true }

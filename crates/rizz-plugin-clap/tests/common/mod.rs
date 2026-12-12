@@ -23,6 +23,7 @@ pub enum Variant {
     /// `--features crash_on_scan`.
     CrashOnScan,
     NoState,
+    Instrument,
 }
 
 impl Variant {
@@ -31,6 +32,7 @@ impl Variant {
             Self::Normal => "normal",
             Self::CrashOnScan => "crash_on_scan",
             Self::NoState => "no_state",
+            Self::Instrument => "instrument",
         }
     }
 }
@@ -95,6 +97,7 @@ fn build(variant: Variant) -> PathBuf {
         Variant::Normal => "rizz-test-plugin.clap",
         Variant::CrashOnScan => "rizz-test-plugin-crash.clap",
         Variant::NoState => "rizz-test-plugin-no-state.clap",
+        Variant::Instrument => "rizz-test-instrument.clap",
     };
     let clap = out_dir.join(file);
     std::fs::copy(&dll, &clap).expect("copy plugin dll to .clap");
@@ -107,10 +110,12 @@ pub fn plugin_path(variant: Variant) -> PathBuf {
     static NORMAL: OnceLock<PathBuf> = OnceLock::new();
     static CRASH: OnceLock<PathBuf> = OnceLock::new();
     static NO_STATE: OnceLock<PathBuf> = OnceLock::new();
+    static INSTRUMENT: OnceLock<PathBuf> = OnceLock::new();
     let cell = match variant {
         Variant::Normal => &NORMAL,
         Variant::CrashOnScan => &CRASH,
         Variant::NoState => &NO_STATE,
+        Variant::Instrument => &INSTRUMENT,
     };
     cell.get_or_init(|| build(variant)).clone()
 }

@@ -626,7 +626,13 @@ pub fn decode_state(blob: &[u8]) -> Option<TestState> {
     })
 }
 
+#[cfg(not(feature = "instrument"))]
 clack_export_entry!(SinglePluginEntry<TestPlugin>);
+
+#[cfg(feature = "instrument")]
+mod instrument;
+#[cfg(feature = "instrument")]
+clack_export_entry!(SinglePluginEntry<instrument::Pulse>);
 
 #[cfg(test)]
 mod tests {
