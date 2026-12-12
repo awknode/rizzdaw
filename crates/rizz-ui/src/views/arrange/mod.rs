@@ -13,6 +13,7 @@
 //! - drag the top corners to fade in/out;
 //! - drag the top-centre grip vertically for clip gain;
 //! - `S` splits at the playhead, Ctrl+click splits at the mouse;
+//! - in the desktop app, right-click any clip or grip for clip and selection actions;
 //! - marquee drag selects, Shift adds; click selects, Shift-click toggles;
 //! - the snap ghost previews the drop position;
 //! - ruler: click seeks, drag sets the loop region;
@@ -26,6 +27,9 @@
 //! [`ModelAction::ImportFiles`]. The view cannot decode audio; the action is
 //! the documented seam that `apps/rizzdaw` (T-22) wires.
 
+mod context;
+#[cfg(test)]
+mod context_tests;
 mod music;
 
 use egui::{
@@ -466,6 +470,11 @@ impl ArrangeView {
 
         // ---- Input -------------------------------------------------------
         let lanes_resp = ui.interact(lanes, id.with("lanes"), Sense::click_and_drag());
+        let menu_id = lanes_resp.id.with("clip_menu");
+        let menu_open = egui::Popup::is_id_open(ui.ctx(), menu_id);
+        let mut menu_trigger = None;
+        let primary_drag =
+            |r: &egui::Response| !menu_open && r.drag_started_by(egui::PointerButton::Primary);
         let hovered = ui.rect_contains_pointer(lanes) || ui.rect_contains_pointer(headers);
         let (zoom, scroll, mods, dt, pointer) = ui.input(|i| {
             (
@@ -893,7 +902,26 @@ impl ArrangeView {
                     Pos2::new(body.center().x, body.top() + 6.0),
                     Vec2::new(22.0, 10.0),
                 );
-                let gain_r = ui.interact(grip_rect, clip_key("gain"), Sense::click_and_drag());
+                let gain_r = ui.interact(
+                    grip_rect.intersect(body),
+                    clip_key("gain"),
+                    Sense::click_and_drag(),
+                );
+                if native
+                    && let Some(hit) = [
+                        &body_resp,
+                        &gain_r,
+                        &trim_l,
+                        &trim_r,
+                        &fade_in_r,
+                        &fade_out_r,
+                    ]
+                    .into_iter()
+                    .find(|r| r.secondary_clicked())
+                    && ui.rect_contains_pointer(body.intersect(lanes))
+                {
+                    menu_trigger = Some((clip.id, hit.clone()));
+                }
 
                 if let Some(p) = source {
                     music::hover(
@@ -923,7 +951,7 @@ impl ArrangeView {
                 }
 
                 // --- Drag starts.
-                if body_resp.drag_started()
+                if primary_drag(&body_resp)
                     && let Some(pos) = ui
                         .input(|inp| inp.pointer.press_origin())
                         .or_else(|| body_resp.interact_pointer_pos())
@@ -966,7 +994,7 @@ impl ArrangeView {
                     intents.action(ModelAction::BeginGesture("Move Clip".to_owned()));
                     drag_started = true;
                 }
-                if (trim_l.drag_started() || trim_r.drag_started())
+                if (primary_drag(&trim_l) || primary_drag(&trim_r))
                     && let Some(pos) = ui.input(|inp| inp.pointer.interact_pos())
                 {
                     let _ = pos;
@@ -990,7 +1018,7 @@ impl ArrangeView {
                     intents.action(ModelAction::BeginGesture("Trim Clip".to_owned()));
                     drag_started = true;
                 }
-                if (fade_in_r.drag_started() || fade_out_r.drag_started()) && !drag_started {
+                if (primary_drag(&fade_in_r) || primary_drag(&fade_out_r)) && !drag_started {
                     self.drag = Drag::Fade(FadeDrag {
                         clip: clip.id,
                         fade_in_edge: fade_in_r.drag_started(),
@@ -998,7 +1026,7 @@ impl ArrangeView {
                     intents.action(ModelAction::BeginGesture("Clip Fade".to_owned()));
                     drag_started = true;
                 }
-                if gain_r.drag_started()
+                if primary_drag(&gain_r)
                     && !drag_started
                     && let Some(pos) = ui
                         .input(|inp| inp.pointer.press_origin())
@@ -1021,7 +1049,7 @@ impl ArrangeView {
                     && [&gain_r, &trim_l, &trim_r, &fade_in_r, &fade_out_r]
                         .iter()
                         .any(|r| r.clicked());
-                if body_resp.clicked() || grip_click {
+                if !menu_open && (body_resp.clicked() || grip_click) {
                     if mods.ctrl {
                         // Ctrl+click splits at the mouse (R-UI-01).
                         if let Some(pos) = body_resp.interact_pointer_pos() {
@@ -1268,13 +1296,24 @@ impl ArrangeView {
             );
         }
 
+        if menu_open || menu_trigger.is_some() {
+            self.clip_menu(
+                ui,
+                menu_trigger,
+                &lanes_resp,
+                model,
+                intents,
+                play_ticks.round() as i64,
+            );
+        }
+
         // ---- Active clip drags ---------------------------------------------
         self.update_drag(
             ui, model, intents, &lanes, &tick_at, &lane_at, &x_of, mods.alt,
         );
 
         // ---- Marquee ---------------------------------------------------------
-        if lanes_resp.drag_started_by(egui::PointerButton::Primary)
+        if primary_drag(&lanes_resp)
             && !drag_started
             && matches!(self.drag, Drag::None)
             && let Some(pos) = ui
@@ -1340,7 +1379,8 @@ impl ArrangeView {
             }
         }
         // Click on empty space clears the clip selection (and selects the track).
-        if lanes_resp.clicked()
+        if !menu_open
+            && lanes_resp.clicked()
             && self.marquee.is_none()
             && let Some(pos) = lanes_resp.interact_pointer_pos()
         {
@@ -1640,6 +1680,7 @@ impl ArrangeView {
         // for both feedback and release, not Response::hovered (false during
         // drags) or the existence of a previous file-hover event.
         if self.shell_modal_open
+            || ui.ctx().any_popup_open()
             || !lanes_resp.enabled()
             || ui.memory(|m| m.top_modal_layer().is_some())
             || !ui.rect_contains_pointer(*lanes)
