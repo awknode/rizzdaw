@@ -1,7 +1,11 @@
 use egui::{Align2, Button, DragValue, FontId, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use rizz_ui::theme::signal::{self, AQUA, LILAC};
 use rizz_ui::theme::{self, BG, PANEL, RAISED, STROKE, SUCCESS, TEXT, TEXT_DIM, WARNING};
 
 use super::{PADS, STEPS, Sampler, render::STEP};
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Tools {
@@ -25,28 +29,7 @@ impl Sampler {
             spacing.item_spacing = vec2(6., if compact { 4. } else { 6. });
             self.header(ui);
             if self.audio.is_none() {
-                if self.clip_offline {
-                    // The header reports this clip's decoder status. Don't
-                    // offer the last clip's saved source under its name.
-                    if self.clip_pending() {
-                        ui.spinner();
-                    }
-                    return;
-                }
-                ui.colored_label(
-                    WARNING,
-                    "Sampler offline · Source required before playback or commit",
-                );
-                if let Some(path) = self.source_path() {
-                    ui.add(egui::Label::new(path.display().to_string()).truncate())
-                        .on_hover_text(path.display().to_string());
-                }
-                if self.worker.is_none()
-                    && ui.button("Retry saved source").clicked()
-                    && let Some(path) = self.source_path()
-                {
-                    self.load(path.to_owned());
-                }
+                self.offline(ui);
                 return;
             }
             let pad_height = if compact { 38. } else { 45. };
@@ -86,8 +69,11 @@ impl Sampler {
     }
 
     fn header(&mut self, ui: &mut Ui) {
+        let mut stacked = false;
         ui.horizontal(|ui| {
-            if ui.button("Open sample…").clicked()
+            if ui
+                .add(Button::new(signal::field("Open sample…").color(AQUA)))
+                .clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .add_filter("Audio", &["wav", "flac", "mp3", "ogg"])
                     .pick_file()
@@ -104,45 +90,119 @@ impl Sampler {
                 self.discard = self.worker.is_some();
                 self.install(demo.patch, demo.audio);
             }
-            ui.separator();
+            if self.audio.is_none() {
+                return;
+            }
             if self.worker.is_some() {
                 ui.spinner();
-                ui.label("Decoding…");
+                ui.label(signal::hint("Decoding…"));
             }
+            signal::section(ui, "SOURCE", AQUA);
             let source = &self.patch.source;
             let name = source
                 .path()
                 .and_then(|p| p.file_name()?.to_str())
                 .unwrap_or("Glass & Gravity");
-            let info = format!(
-                "{name}   /   {:.2} s   /   {} Hz",
-                source.frames() as f64 / source.rate() as f64,
-                source.rate()
+            // Reserve the readouts before truncating a long filename. Small
+            // floating panels use a second line instead of hiding the values.
+            let width = ui.available_width().max(0.);
+            stacked = width < 500.;
+            let title_width = if stacked { width } else { width - 370. };
+            ui.allocate_ui_with_layout(
+                vec2(title_width, ui.spacing().interact_size.y),
+                *ui.layout(),
+                |ui| {
+                    ui.set_min_width(title_width);
+                    ui.add(egui::Label::new(signal::title(name)).truncate())
+                        .on_hover_text(source.path().map_or_else(
+                            || "Synthesized percussion".into(),
+                            |p| p.display().to_string(),
+                        ));
+                },
             );
-            if !self.message.is_empty() {
-                ui.add(egui::Label::new(RichText::new(&self.message).color(WARNING)).truncate())
-                    .on_hover_text(&self.message);
-            } else {
-                if let Some(audio) = &self.audio
-                    && !audio.warning.is_empty()
-                {
-                    ui.colored_label(WARNING, "Media warning")
-                        .on_hover_text(&audio.warning);
-                }
-                ui.add(egui::Label::new(info).truncate())
-                    .on_hover_text(source.path().map_or_else(
-                        || "Synthesized percussion".into(),
-                        |p| p.display().to_string(),
-                    ));
+            if !stacked {
+                self.source_facts(ui);
             }
         });
+        if stacked {
+            ui.horizontal_wrapped(|ui| self.source_facts(ui));
+        }
+        if let Some(audio) = &self.audio {
+            if !self.message.is_empty() {
+                ui.colored_label(WARNING, &self.message);
+            }
+            if !audio.warning.is_empty() {
+                ui.colored_label(WARNING, &audio.warning);
+            }
+        }
+    }
+
+    fn source_facts(&self, ui: &mut Ui) {
+        let p = &self.patch;
+        let rate = p.source.rate();
+        let seconds = p.source.frames() as f64 / f64::from(rate);
+        let span = p.edges[p.selected + 1] - p.edges[p.selected];
+        let ms = span as f64 * 1000. / f64::from(rate);
+        ui.label(signal::value(format!("{seconds:.2} s · {rate} Hz")));
+        ui.separator();
+        ui.label(signal::hint("Selection"));
+        ui.label(
+            signal::value(format!(
+                "{:02}/{:02} · {ms:.1} ms",
+                p.selected + 1,
+                p.count()
+            ))
+            .color(AQUA),
+        )
+        .on_hover_text("Selected slice at source speed, before pitch or fit");
+    }
+
+    fn offline(&mut self, ui: &mut Ui) {
+        if self.clip_pending() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                signal::summary(ui, &self.message);
+            });
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            if self.loading() {
+                ui.spinner();
+                ui.label(signal::title("Decoding sample"));
+            } else {
+                signal::tag(ui, "OFFLINE", WARNING);
+                ui.label(signal::title("Source required before playback or commit"));
+            }
+        });
+        if !self.message.is_empty() {
+            ui.colored_label(WARNING, &self.message);
+        }
+        // Never identify the previous patch as the clip being decoded.
+        if let Some(path) = self.source_path() {
+            ui.horizontal(|ui| {
+                ui.label(signal::field("Saved source"));
+                signal::summary(ui, &path.display().to_string());
+            });
+            if !self.loading()
+                && ui
+                    .add(signal::primary("Retry saved source", AQUA))
+                    .clicked()
+            {
+                self.load(path.to_owned());
+            }
+        }
+        if !self.loading() {
+            ui.label(signal::hint(
+                "Open a sample to replace this source, or load the demo loop.",
+            ));
+        }
     }
 
     fn timing(&mut self, ui: &mut Ui, bpm: f64) {
         let pulse = self.audio.as_ref().and_then(|a| a.pulse);
         let p = &mut self.patch;
         ui.horizontal_wrapped(|ui| {
-            let label = ui.strong("Source BPM").id;
+            let label = signal::section(ui, "SOURCE BPM", AQUA).id;
             if let Some(mut tempo) = p.source_bpm.or(pulse.map(|x| x.bpm)) {
                 if ui
                     .add(
@@ -177,16 +237,17 @@ impl Sampler {
                     p.source_bpm = None;
                 }
             } else if let Some(x) = pulse {
-                ui.colored_label(SUCCESS, format!("{:.0}%", x.confidence * 100.))
+                ui.label(signal::hint("Confidence"));
+                ui.label(signal::value(format!("{:.0}%", x.confidence * 100.)).color(SUCCESS))
                     .on_hover_text("Pulse confidence · Check half or double time by ear");
             } else {
-                ui.colored_label(TEXT_DIM, "No steady pulse");
+                ui.label(signal::hint("No steady pulse"));
             }
             let tempo = p.source_bpm.or(pulse.map(|x| x.bpm));
             let span = p.edges[p.selected + 1] - p.edges[p.selected];
             let beats = span as f64 * tempo.unwrap_or(bpm) / (60. * p.source.rate() as f64);
             if tempo.is_some() {
-                ui.label(format!("{beats:.2} beats"));
+                ui.label(signal::value(format!("{beats:.2} beats")));
             }
             ui.separator();
             let active = !p.beat && p.fit_steps.is_some();
@@ -215,7 +276,7 @@ impl Sampler {
             {
                 let mut target = f64::from(*steps) / 4.;
                 let bounds = f64::from(*range.start()) / 4.0..=f64::from(*range.end()) / 4.0;
-                let label = ui.label("Beats").id;
+                let label = ui.label(signal::field("Beats")).id;
                 let drag = DragValue::new(&mut target)
                     .speed(0.25)
                     .range(bounds)
@@ -351,12 +412,14 @@ impl Sampler {
     fn controls(&mut self, ui: &mut Ui) {
         let p = &mut self.patch;
         ui.horizontal_wrapped(|ui| {
+            signal::section(ui, "MAPPING", AQUA);
             ui.selectable_value(&mut p.pitched, false, "Slices")
                 .on_hover_text("One key per slice, starting at root. Unmapped steps are removed.");
             ui.selectable_value(&mut p.pitched, true, "Pitch map")
                 .on_hover_text("Transpose the selected slice chromatically across the keyboard");
             p.prune();
             field(ui, "Root key", DragValue::new(&mut p.root).range(0..=112));
+            ui.separator();
             field(
                 ui,
                 "Pitch",
@@ -378,6 +441,7 @@ impl Sampler {
             ui.checkbox(&mut p.reverse, "Reverse");
         });
         ui.horizontal_wrapped(|ui| {
+            signal::section(ui, "ENVELOPE", AQUA);
             field(
                 ui,
                 "Fade in",
@@ -400,11 +464,11 @@ impl Sampler {
                 "Repeat until the next hit or MIDI note end. Region and pad auditions play once.",
             );
             ui.separator();
-            ui.label(if p.pitched {
+            ui.label(signal::hint(if p.pitched {
                 "Pads transpose the selected slice"
             } else {
                 "Pads select and play slices"
-            });
+            }));
         });
     }
 
@@ -466,7 +530,7 @@ impl Sampler {
                 }
                 ui.separator();
             }
-            ui.strong("Output");
+            signal::section(ui, "OUTPUT", LILAC);
             ui.selectable_value(&mut p.beat, false, "Region")
                 .on_hover_text(
                     "Render the selection at its natural tuned length or use Fit region",
@@ -482,22 +546,25 @@ impl Sampler {
                 match self.fit.prepare(audio, p, bpm) {
                     Ok(false) => {
                         ui.spinner();
-                        ui.label("Preparing…");
+                        ui.label(signal::hint("Preparing…"));
                     }
                     Ok(true) => {
-                        ui.colored_label(SUCCESS, format!("Ready · {bpm:.1} BPM"));
+                        signal::tag(ui, "READY", SUCCESS);
+                        ui.label(signal::value(format!("{bpm:.1} BPM")));
                     }
                     Err(reason) => {
                         ui.colored_label(WARNING, reason);
                     }
                 }
             } else {
-                ui.label(format!("{bpm:.1} BPM"));
+                ui.label(signal::value(format!("{bpm:.1} BPM")));
             }
             if compact && self.tools != Tools::Grid {
                 return;
             }
-            ui.label(format!("1⁄16 · Click to place pad {:02}", self.pad + 1));
+            ui.separator();
+            ui.label(signal::hint("1/16 · Click to place"));
+            ui.label(signal::value(format!("Pad {:02}", self.pad + 1)).color(AQUA));
             if ui
                 .button("Fill")
                 .on_hover_text("Play available pads in order across one bar")
@@ -559,6 +626,7 @@ impl Sampler {
     fn markers(&mut self, ui: &mut Ui) {
         let p = &mut self.patch;
         ui.horizontal_wrapped(|ui| {
+            signal::section(ui, "FRAMES", AQUA);
             let count = p.count();
             let mut slice = p.selected + 1;
             field(ui, "Slice", DragValue::new(&mut slice).range(1..=count));
@@ -581,7 +649,29 @@ impl Sampler {
                 && self.cursor > p.edges[0]
                 && self.cursor < p.edges[count]
                 && !p.edges.contains(&self.cursor);
-            if ui.add_enabled(can_split, Button::new("Add cut")).clicked() {
+            if ui
+                .add_enabled(can_split, Button::new("Add cut"))
+                .on_hover_text("Split at the cursor")
+                .on_disabled_hover_text(if count == PADS {
+                    "All 16 slices are in use"
+                } else {
+                    "Place the cursor inside a slice"
+                })
+                .clicked()
+            {
+                p.split(self.cursor);
+            }
+            let start = p.edges[p.selected];
+            let span = p.edges[p.selected + 1] - start;
+            if ui
+                .add_enabled(p.count() < PADS && span > 1, Button::new("Halve slice"))
+                .on_hover_text(
+                    "Split the selected slice at its midpoint and select the second half",
+                )
+                .on_disabled_hover_text("Requires a free pad and at least two frames")
+                .clicked()
+            {
+                self.cursor = start + span / 2;
                 p.split(self.cursor);
             }
             if ui
@@ -596,6 +686,7 @@ impl Sampler {
             }
         });
         ui.horizontal_wrapped(|ui| {
+            signal::section(ui, "AUTO CUT", AQUA);
             field(
                 ui,
                 "Sensitivity",
@@ -625,6 +716,7 @@ impl Sampler {
             if ui.button("Even cuts").clicked() {
                 p.divide(self.divisions);
             }
+            ui.separator();
             if ui
                 .button("Full sample")
                 .on_hover_text("Remove all cuts and reset trim")
@@ -633,13 +725,13 @@ impl Sampler {
                 p.edges = vec![0, p.source.frames()];
                 p.prune();
             }
-            ui.label("Drag edges · Double-click to cut");
+            ui.label(signal::hint("Drag edges · Double-click to cut"));
         });
     }
 }
 
 fn field(ui: &mut Ui, label: &str, value: DragValue<'_>) {
-    let id = ui.label(label).id;
+    let id = ui.label(signal::field(label)).id;
     ui.add(value).labelled_by(id);
 }
 
