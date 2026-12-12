@@ -97,3 +97,12 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [profile.release]
 debug = "line-tables-only"
+
+# WASAPI COM thread-ownership correction: the pinned upstream release obtains the
+# capture/render/clock services on the stream builder thread but releases them on the
+# audio worker thread, which Microsoft's IAudioClient::GetService contract forbids.
+# The vendored copy is byte-identical to the published cpal 0.18.2 except for the
+# reviewed correction in src/host/wasapi/ (see docs/evidence/link-windows.md); it keeps
+# the same version so the workspace pin continues to apply.
+[patch.crates-io]
+cpal = { path = "vendor/cpal" }
