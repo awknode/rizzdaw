@@ -91,6 +91,39 @@ fn projected_latency_caption_meets_text_contrast_on_raised_cards() {
 }
 
 #[test]
+fn compact_mixer_preserves_requested_height_and_separates_control_targets() {
+    for scale in [1.0, 1.5] {
+        for height in [220.0, 250.0, 276.0, 280.0] {
+            let layout = LayoutState {
+                dock_height: height,
+                ..Default::default()
+            };
+            let mut h = sized_harness(scale, vec2(1280.0, 720.0), layout);
+            h.state_mut().model = Some(MockModel::demo(1));
+            h.run_steps(6);
+            let shell = h.state().ui.as_ref().unwrap();
+            let dock_bottom = shell.last_central_rect.bottom() + height;
+            let channel = h.get_by_label("Channel Kick").rect();
+            let pan = h.get_by_label("Kick pan").rect();
+            let volume = h.get_by_label("Kick volume").rect();
+            let mute = h.get_by_label("Mute Kick").rect();
+            let master = h.get_by_label("Master volume").rect();
+            assert!(pan.bottom() <= volume.top());
+            assert!(
+                volume.bottom() < mute.top(),
+                "{scale} {height} {volume:?} {mute:?}"
+            );
+            assert!(channel.bottom() <= dock_bottom && master.bottom() <= dock_bottom);
+            // A layout that merely forces the mixer taller would steal timeline space.
+            assert!(
+                (dock_bottom - (720.0 - 8.0 - 26.0)).abs() < 1.0,
+                "{height} {dock_bottom}"
+            );
+        }
+    }
+}
+
+#[test]
 fn populating_an_empty_dock_keeps_the_fader_readout_clear_of_mute() {
     for scale in [1.0, 1.5] {
         let mut h = harness(scale);
