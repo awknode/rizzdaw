@@ -6,7 +6,10 @@ use serde_json::Value;
 
 use super::catalog;
 
+mod audio;
 mod device;
+
+pub(super) use audio::AudioInputs;
 
 fn message(error: impl ToString) -> String {
     error.to_string()
@@ -278,13 +281,18 @@ fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String>
     Ok(doc.clone().with_tracks(tracks))
 }
 
-pub(super) fn apply(doc: &Document, a: &Value) -> Result<Document, String> {
+pub(super) fn apply(
+    doc: &Document,
+    a: &Value,
+    audio: &mut AudioInputs,
+) -> Result<Document, String> {
     let op = text(a, "op")?;
     if matches!(op, "compose" | "notes") {
         return crate::studio::edit(doc, a);
     }
     catalog::check(op, a)?;
     match op {
+        "audio" => audio.attach(doc, a),
         "device" | "insert" => device::edit(doc, a, op),
         "bus" => bus(doc, a),
         "master" => {

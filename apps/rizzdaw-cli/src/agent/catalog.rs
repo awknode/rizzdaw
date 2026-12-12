@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use super::{ACTION_LIMIT, PROJECT_LIMIT, RECIPE_LIMIT};
 
 pub(super) const LAST_TICK: i64 = 1_000_000_000;
+pub(super) const WAV_LIMIT: u64 = 16 << 20;
+pub(super) const AUDIO_LIMIT: u64 = 64 << 20;
 static DEFINITIONS: LazyLock<Vec<Value>> = LazyLock::new(definitions);
 
 const BUILTINS: [BuiltinKind; 3] = [
@@ -90,6 +92,14 @@ fn definitions() -> Vec<Value> {
             json!({"op":"loop","enabled":true,"start_ticks":0,"end_ticks":3840}),
         ),
         action(
+            "Reference a sibling WAV on a new uniquely named track. Repeat the whole file at its nearest tick length (set tempo first). Keep the file beside the project.",
+            &["file", "name"],
+            json!({"file":{"type":"string","description":"Bare .wav filename only; no paths or links. Mono/stereo PCM or float32, 8000–192000 Hz, max 16 MiB per file and 64 MiB per recipe."},
+                "name":name,"start_ticks":{"type":"integer","minimum":0,"maximum":LAST_TICK,"default":0},
+                "repeat":{"type":"integer","minimum":1,"maximum":16,"default":1}}),
+            json!({"op":"audio","file":"beat.wav","name":"Beat","start_ticks":0,"repeat":4}),
+        ),
+        action(
             "Move, resize, rename or adjust a clip. Fades together must fit the length. Overlaps allowed.",
             &["track", "clip"],
             json!({"track":track,"clip":{"type":"string","description":"Clip UUID or exact unique name within track"},
@@ -125,7 +135,8 @@ pub(super) fn describe() -> Value {
         "recipe":{"version":1,"actions":[{"op":"master","volume_db":-3}]},
         "revision":"Optional recipe field: BLAKE3 of original project bytes from inspect",
         "selectors":"Track and clip UUIDs must match an ID and cannot also name another item. Use non-UUID names.",
-        "limits":{"project_bytes":PROJECT_LIMIT,"recipe_bytes":RECIPE_LIMIT,"actions":ACTION_LIMIT},
+        "limits":{"project_bytes":PROJECT_LIMIT,"recipe_bytes":RECIPE_LIMIT,"actions":ACTION_LIMIT,
+            "wav_bytes":WAV_LIMIT,"recipe_audio_bytes":AUDIO_LIMIT},
         "usage":"plan <project> <recipe|-> previews; apply <project> <recipe|-> <new-project> writes a sibling. New IDs in plans are provisional.",
         "semantics":"Actions run in order, all or nothing. Include op and required fields. Omit unchanged fields. Unknown keys rejected. Errors on stderr with zero-based error.index."
     })

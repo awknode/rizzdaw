@@ -56,11 +56,15 @@ fn recipe(path: &Path) -> Result<Recipe> {
     Ok(recipe)
 }
 
-fn step(doc: &Document, action: &action::Action) -> std::result::Result<Document, String> {
+fn step(
+    doc: &Document,
+    action: &action::Action,
+    audio: &mut edit::AudioInputs,
+) -> std::result::Result<Document, String> {
     if let Some(key) = &action.duplicate {
         return Err(format!("duplicate field {key:?}"));
     }
-    let next = edit::apply(doc, &action.value)?;
+    let next = edit::apply(doc, &action.value, audio)?;
     if let Some(issue) = validate(&next)
         .iter()
         .find(|i| i.severity == Severity::Error)
@@ -101,9 +105,10 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         exit: EXIT_USAGE,
     };
     let mut doc = (*loaded.document).clone();
+    let mut audio = edit::AudioInputs::new(source);
     let mut timing_change = None;
     for (index, action) in recipe.actions.iter().enumerate() {
-        doc = step(&doc, action).map_err(|message| invalid_action(index, message))?;
+        doc = step(&doc, action, &mut audio).map_err(|message| invalid_action(index, message))?;
         // MIDI edits already validate the whole arrangement. Later moves,
         // trims and tempo changes can change overlapping voice reservations.
         match action.value["op"].as_str() {
