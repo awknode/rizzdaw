@@ -100,6 +100,33 @@ fn checkout_activation_release_and_restart_lifecycle() {
 }
 
 #[test]
+fn removal_waits_for_processor_retirement() {
+    let mut service = service();
+    let instance = service.instantiate(PLUGIN_ID).unwrap();
+    let device = service
+        .processor_for_instance(instance, 48_000, 256)
+        .unwrap();
+    assert_eq!(
+        service.remove_instance(instance),
+        RemoveInstanceResult::PendingRetirement
+    );
+    drop(device.processor);
+    let events = service.poll();
+    assert!(
+        events.contains(&PluginHostEvent::ProcessorReleased { instance }),
+        "{events:?}"
+    );
+    assert!(
+        events.contains(&PluginHostEvent::InstanceRemoved { instance }),
+        "{events:?}"
+    );
+    assert_eq!(
+        service.remove_instance(instance),
+        RemoveInstanceResult::NotFound
+    );
+}
+
+#[test]
 fn generic_normalized_parameters_and_missing_placeholders() {
     let mut service = service();
     let instance = service.instantiate(PLUGIN_ID).unwrap();
@@ -211,6 +238,10 @@ fn scan_service_scans_in_worker_and_isolates_crashes() {
 
     // Failed files are remembered but can be marked for a later retry.
     assert!(service.retry_failed(&bad));
+    assert!(matches!(
+        &service.cache().entry_for_path(&bad).unwrap().status,
+        EntryStatus::Failed { retry: true, .. }
+    ));
     assert_eq!(service.registry().failed().len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }

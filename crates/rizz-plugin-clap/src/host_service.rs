@@ -24,11 +24,18 @@
 //! plan without the device, wait for `ProcessorReleased`, then compile the
 //! full document again.
 //!
-//! # Main-thread servicing
+//! # Main-thread servicing and shutdown
 //!
 //! Call [`PluginHostService::poll`] once per UI frame. It services every
 //! instance's CLAP main-thread callbacks, scan worker events, parameter
 //! changes, state-dirty notifications, and processor-retirement messages.
+//!
+//! At application shutdown, stop the engine and retire every render plan
+//! first, drain the engine collector, then call `poll` until
+//! [`PluginHostService::checked_out_instances`] is empty. Only then drop the
+//! service. If it is dropped too early, instances whose processors are still
+//! alive are intentionally leaked rather than destroyed before their
+//! processors, which would violate the CLAP lifetime ordering.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -1304,9 +1311,9 @@ impl Drop for PluginHostService {
         if !instances.is_empty() {
             // A processor is still alive in a plan. Dropping the main-thread
             // instance first would violate the CLAP lifetime ordering. Leak
-            // the remaining small host-side records instead; shutdown wiring
-            // should retire all plans and poll once before dropping the
-            // service (documented in the public API summary).
+            // the remaining instances instead; correct shutdown retires all
+            // plans and polls once before dropping the service (see the
+            // module documentation).
             std::mem::forget(std::mem::take(&mut *instances));
         }
     }
