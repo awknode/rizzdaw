@@ -62,7 +62,7 @@ struct State {
     lane: Lane,
     selected: usize,
     dragging: Option<Point>,
-    hz_drag: Option<f32>,
+    adjusting: Option<Point>,
 }
 
 fn time(tick: i64) -> String {
@@ -132,9 +132,14 @@ impl Plot {
             .map(|(i, _)| i)
     }
 
-    fn bounded(self, points: &[Point], i: usize, mut p: Point) -> Point {
+    fn tick_range(self, points: &[Point], i: usize) -> std::ops::RangeInclusive<i64> {
         let a = points[..i].last().map_or(0, |p| p.tick + 1);
         let b = points.get(i + 1).map_or(self.end, |p| p.tick - 1);
+        a..=b
+    }
+
+    fn bounded(self, points: &[Point], i: usize, mut p: Point) -> Point {
+        let (a, b) = self.tick_range(points, i).into_inner();
         p.tick = p.tick.clamp(a, b);
         let (min, max) = self.lane.range();
         p.value = p.value.clamp(min, max);
@@ -208,6 +213,47 @@ impl Plot {
         if let Some(p) = last {
             painter.line_segment([p, pos2(rect.right(), p.y)], (2., AQUA));
         }
+    }
+}
+
+// Match the exact tick/Hz point representation used by project automation.
+// A numeric scrub previews on the plot and commits once, like a point drag.
+fn filter_fields(
+    ui: &mut Ui,
+    plot: Plot,
+    points: &mut [Point],
+    i: usize,
+    shown: Point,
+    adjusting: &mut Option<Point>,
+) {
+    let mut draft = shown;
+    ui.spacing_mut().item_spacing.x = 4.;
+    ui.small(time(draft.tick))
+        .on_hover_text("Bar : beat : tick (960 ticks per beat)");
+    let tick = ui
+        .add(
+            egui::DragValue::new(&mut draft.tick)
+                .range(plot.tick_range(points, i))
+                .prefix("Tick ")
+                .update_while_editing(false),
+        )
+        .on_hover_text("Absolute tick · Drag or type a position");
+    let hz = ui
+        .add(
+            egui::DragValue::new(&mut draft.value)
+                .speed(points[i].value / 100.)
+                .range(20.0..=20000.)
+                .suffix(" Hz")
+                .max_decimals(1)
+                .update_while_editing(false),
+        )
+        .on_hover_text("Cutoff frequency · Drag or type a value in Hz");
+    if tick.dragged() || hz.dragged() {
+        *adjusting = Some(draft);
+    } else if (tick.changed() || tick.drag_stopped() || hz.changed() || hz.drag_stopped())
+        && draft.value.is_finite()
+    {
+        points[i] = plot.bounded(points, i, draft);
     }
 }
 
@@ -304,7 +350,7 @@ pub(super) fn editor(ui: &mut Ui, patch: &mut Patch, playhead_ticks: i64, end_ti
         state.selected = index;
         state.dragging = Some(points[index]);
     }
-    let mut preview = None;
+    let mut preview = state.adjusting.take();
     if let Some(initial) = state.dragging
         && points.get(state.selected) == Some(&initial)
         && let Some(pos) = response.interact_pointer_pos()
@@ -371,26 +417,13 @@ pub(super) fn editor(ui: &mut Ui, patch: &mut Patch, playhead_ticks: i64, end_ti
         if let Some(p) = points.get(*i).copied() {
             let shown = preview.unwrap_or(p);
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("Point at {}", time(shown.tick)))
-                    .on_hover_text("Bar : beat : tick (960 ticks per beat)");
                 if lane == Lane::Filter {
-                    let mut hz = state.hz_drag.take().unwrap_or(shown.value);
-                    let field = ui
-                        .add(
-                            egui::DragValue::new(&mut hz)
-                                .speed(p.value / 100.)
-                                .range(20.0..=20000.)
-                                .suffix(" Hz")
-                                .max_decimals(1)
-                                .update_while_editing(false),
-                        )
-                        .on_hover_text("Cutoff frequency · Drag or type a value in Hz");
-                    if field.dragged() {
-                        state.hz_drag = Some(hz);
-                    } else if (field.changed() || field.drag_stopped()) && hz.is_finite() {
-                        points[*i].value = hz;
-                    }
+                    ui.push_id((*i, p.tick, p.value.to_bits()), |ui| {
+                        filter_fields(ui, plot, points, *i, shown, &mut state.adjusting);
+                    });
                 } else {
+                    ui.label(format!("Point at {}", time(shown.tick)))
+                        .on_hover_text("Bar : beat : tick (960 ticks per beat)");
                     ui.label(lane.value(shown.value));
                 }
             });
@@ -514,6 +547,37 @@ mod tests {
         h.get_by_label_contains("Automation curve").click();
         h.run_steps(3);
         assert!((h.state().0.cutoff[0].value - 632.456).abs() < 0.01);
+    }
+
+    #[test]
+    fn exact_filter_point_from_keyboard() {
+        let mut h = inspector();
+        for label in ["Filter", "Add at playhead"] {
+            h.get_by_label(label).focus();
+            h.run_steps(2);
+            h.key_press(egui::Key::Enter);
+            h.run_steps(3);
+        }
+        for (tabs, text) in [(1, "1234"), (2, "4321")] {
+            h.get_by_label("Delete").focus();
+            h.run_steps(2);
+            for _ in 0..tabs {
+                h.key_press(egui::Key::Tab);
+                h.run_steps(2);
+            }
+            h.event(Event::Text(text.into()));
+            h.run_steps(2);
+            h.key_press(egui::Key::Enter);
+            h.run_steps(3);
+        }
+        assert_eq!(
+            h.state().0.cutoff,
+            [Point {
+                tick: 1234,
+                value: 4321.
+            }]
+        );
+        assert_eq!(h.state().1, 3);
     }
 
     #[test]
