@@ -1,26 +1,27 @@
 //! Arrangement clicks borrow a pane. Keep its entire draft (including local
 //! history) off to one side until the user returns or edits the borrowed copy.
 use super::{MidiStudio, Sampler, Session, Studio, Tab, drums::Drums, pattern};
-use rizz_core::{Clip, ConstantTempoMap, TimeMap};
+use rizz_core::{Clip, ConstantTempoMap, MediaRef, TimeMap};
+use rizz_engine::rack::Rack;
 use rizz_ui::model::UiModel;
 use serde_json::{Value, json};
-use std::{mem, path::PathBuf};
+use std::{mem, path::PathBuf, sync::Arc};
 
 #[cfg(test)]
 mod tests;
 
-struct View<T> {
-    label: String,
+struct View<T, S> {
+    source: S,
     draft: T,
 }
 
-impl<T> View<T> {
-    fn show(slot: &mut Option<Box<Self>>, label: &str, stash: impl FnOnce() -> T) {
+impl<T, S> View<T, S> {
+    fn show(slot: &mut Option<Box<Self>>, source: S, stash: impl FnOnce() -> T) {
         if let Some(view) = slot {
-            label.clone_into(&mut view.label);
+            view.source = source;
         } else {
             *slot = Some(Box::new(Self {
-                label: label.into(),
+                source,
                 draft: stash(),
             }));
         }
@@ -33,24 +34,137 @@ struct Roll {
     sampled: bool,
 }
 
+struct Beat {
+    source: pattern::Source,
+    stored: Rack,
+}
+
+struct Sample {
+    source: pattern::Source,
+    path: PathBuf,
+    media: Arc<MediaRef>,
+    frames: usize,
+    changed: bool,
+}
+
+impl Sample {
+    fn matches(&self, session: &Session, clip: &Clip) -> bool {
+        let original = &self.source.0;
+        original.id() == clip.id()
+            && original.media() == clip.media()
+            && original.passthrough() == clip.passthrough()
+            && original.source_offset() == clip.source_offset()
+            && original.length() == clip.length()
+            && session
+                .document()
+                .media()
+                .get(&clip.media())
+                .is_some_and(|m| {
+                    m.content_hash() == self.media.content_hash()
+                        && m.native_rate() == self.media.native_rate()
+                })
+            && audio_range(session, clip)
+                .is_ok_and(|(path, _, frames)| path == &self.path && frames == self.frames)
+    }
+}
+
+// Compare content, not just revision: Undo can bring the roll back to the
+// stored pattern. Never reparse a clip on unchanged frames or on every drag.
+struct Comparison {
+    clip: Arc<Clip>,
+    stored: Value,
+    revision: Option<u64>,
+    changed: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Follow {
-    midi: Option<Box<View<Roll>>>,
-    drums: Option<Box<View<Drums>>>,
-    sampler: Option<Box<View<Sampler>>>,
+    midi: Option<Box<Roll>>,
+    comparison: Option<Comparison>,
+    drums: Option<Box<View<Drums, Beat>>>,
+    sampler: Option<Box<View<Sampler, Sample>>>,
+    // Source of the one project draft, whether visible or parked. Like the
+    // editor itself, these bindings are discarded on a Studio epoch change.
+    beat: Option<Beat>,
+    sample: Option<Sample>,
     installing: bool,
 }
 
 impl Follow {
     pub(super) fn poll(&mut self, bpm: f64) {
         if let Some(view) = &mut self.midi {
-            view.draft.midi.poll(bpm);
-            view.draft.midi.take_triggers();
+            view.midi.poll(bpm);
+            view.midi.take_triggers();
         }
+    }
+
+    fn roll_changed(&mut self, source: &pattern::Source, roll: &MidiStudio) -> bool {
+        if self
+            .comparison
+            .as_ref()
+            .is_none_or(|c| !Arc::ptr_eq(&c.clip, &source.0))
+        {
+            let mut data: Value = source
+                .0
+                .passthrough()
+                .as_json()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default();
+            self.comparison = Some(Comparison {
+                clip: source.0.clone(),
+                stored: data[pattern::KEY]["midi"].take(),
+                revision: None,
+                changed: false,
+            });
+        }
+        let Some(c) = &mut self.comparison else {
+            return false;
+        };
+        if c.revision != Some(roll.revision()) {
+            c.revision = Some(roll.revision());
+            c.changed = roll.save() != c.stored;
+        }
+        c.changed
     }
 }
 
-fn audio_range(session: &Session, clip: &Clip) -> Result<(PathBuf, usize, usize), String> {
+fn title(track: &str, clip: &Clip) -> String {
+    let name = if clip.name().is_empty() {
+        "Clip"
+    } else {
+        clip.name()
+    };
+    format!("{name} · {track} · Tick {}", clip.start().get())
+}
+
+pub(super) fn selected_title(session: &Session) -> String {
+    let selection = session.selection();
+    let [id] = selection.clips.as_slice() else {
+        return if selection.clips.is_empty() {
+            "No clip".into()
+        } else {
+            format!("{} clips", selection.clips.len())
+        };
+    };
+    session
+        .document()
+        .tracks()
+        .iter()
+        .find_map(|t| t.clip(*id).map(|c| title(t.name(), c)))
+        .unwrap_or_else(|| "No clip".into())
+}
+
+pub(super) struct Feedback {
+    pub state: &'static str,
+    pub title: String,
+    pub hint: &'static str,
+    pub attention: bool,
+}
+
+fn audio_range<'a>(
+    session: &'a Session,
+    clip: &Clip,
+) -> Result<(&'a PathBuf, usize, usize), String> {
     let id = clip.media();
     let doc = session.document();
     let media = doc.media().get(&id).ok_or("Missing audio reference")?;
@@ -73,7 +187,7 @@ fn audio_range(session: &Session, clip: &Clip) -> Result<(PathBuf, usize, usize)
     if length == 0 || start as u64 >= media.length_frames() {
         return Err("Clip is outside the audio source".into());
     }
-    Ok((path.clone(), start, length))
+    Ok((path, start, length))
 }
 
 impl Studio {
@@ -82,8 +196,13 @@ impl Studio {
     pub(super) fn sync_follow(&mut self) {
         if self.follow.installing && !self.sampler.clip_pending() {
             self.follow.installing = false;
-            if self.revisions.1 != self.sampler.revision() {
+            if self.revisions.1 != self.sampler.revision()
+                && let Some(view) = &mut self.follow.sampler
+                && self.sampler.source_path() == Some(&view.source.path)
+            {
                 self.revisions.1 = self.revisions.1.wrapping_add(1);
+                view.source.changed = self.sampler.save()["source"]["File"]["hash"]
+                    != view.source.media.content_hash().as_str();
             }
         }
         // On a real edit the working copy becomes the project draft. A later
@@ -92,10 +211,23 @@ impl Studio {
             self.follow.midi = None;
         }
         if self.revisions.1 != self.sampler.revision() {
-            self.follow.sampler = None;
+            if let Some(view) = self.follow.sampler.take() {
+                self.follow.sample = Some(view.source);
+            }
+            // Demo, Open sample and external handoffs can replace the patch
+            // independently of the arrangement selection.
+            if let Some(sample) = &self.follow.sample
+                && (self.sampler.source_path() != Some(&sample.path)
+                    || self.sampler.save()["source"]["File"]["hash"]
+                        != sample.media.content_hash().as_str())
+            {
+                self.follow.sample = None;
+            }
         }
-        if self.rack_revision != self.drums.revision {
-            self.follow.drums = None;
+        if self.rack_revision != self.drums.revision
+            && let Some(view) = self.follow.drums.take()
+        {
+            self.follow.beat = Some(view.source);
         }
     }
 
@@ -107,9 +239,7 @@ impl Studio {
                 .follow
                 .midi
                 .as_ref()
-                .map_or((&self.midi, self.sampled), |v| {
-                    (&v.draft.midi, v.draft.sampled)
-                });
+                .map_or((&self.midi, self.sampled), |v| (&v.midi, v.sampled));
             data["midi"] = roll.save();
             data["instrument"] = json!(if sampled { "sampler" } else { "synth" });
         }
@@ -123,14 +253,16 @@ impl Studio {
         }
     }
 
-    fn return_to_draft(&mut self) {
+    pub(super) fn return_to_draft(&mut self) {
         self.stop();
         match self.tab {
             Some(Tab::Midi) => {
                 if let Some(view) = self.follow.midi.take() {
-                    self.midi = view.draft.midi;
-                    self.source = view.draft.source;
-                    self.sampled = view.draft.sampled;
+                    // Revisions are local to each roll, not globally unique.
+                    self.follow.comparison = None;
+                    self.midi = view.midi;
+                    self.source = view.source;
+                    self.sampled = view.sampled;
                     self.revisions.0 = self.midi.revision();
                     self.revisions.2 = self.sampled;
                 }
@@ -153,27 +285,95 @@ impl Studio {
         self.status.clear();
     }
 
-    pub(super) fn follow_label(&self) -> Option<&str> {
+    pub(super) fn borrowed(&self) -> bool {
         match self.tab {
-            Some(Tab::Midi) => self.follow.midi.as_ref().map(|v| &v.label),
-            Some(Tab::Sampler) => self.follow.sampler.as_ref().map(|v| &v.label),
-            Some(Tab::Drums) => self.follow.drums.as_ref().map(|v| &v.label),
-            _ => None,
+            Some(Tab::Midi) => self.follow.midi.is_some(),
+            Some(Tab::Sampler) => self.follow.sampler.is_some(),
+            Some(Tab::Drums) => self.follow.drums.is_some(),
+            _ => false,
         }
-        .map(String::as_str)
     }
 
-    pub(super) fn follow_bar(&mut self, ui: &mut egui::Ui) {
-        if ui
-            .add_enabled(!self.exclusive(), egui::Button::new("Return to draft"))
-            .on_hover_text("Restore the draft and its undo history before editing this clip")
-            .clicked()
-        {
-            self.return_to_draft();
-        } else if let Some(label) = self.follow_label() {
-            ui.add(egui::Label::new(egui::RichText::new(label).strong()).truncate())
-                .on_hover_text(label);
+    pub(super) fn feedback(&mut self, session: &Session) -> Option<Feedback> {
+        let roll_edited = if self.tab == Some(Tab::Midi) {
+            self.sampled || self.follow.roll_changed(self.source.as_ref()?, &self.midi)
+        } else {
+            false
+        };
+        let sample = self
+            .follow
+            .sampler
+            .as_ref()
+            .map(|v| &v.source)
+            .or(self.follow.sample.as_ref());
+        let (source, stored, edited) = match self.tab? {
+            Tab::Midi => {
+                let source = self.source.as_ref()?;
+                (source, "Stored MIDI", roll_edited)
+            }
+            Tab::Drums => {
+                let beat = self
+                    .follow
+                    .drums
+                    .as_ref()
+                    .map(|v| &v.source)
+                    .or(self.follow.beat.as_ref())?;
+                (&beat.source, "Stored beat", beat.stored != self.drums.rack)
+            }
+            Tab::Sampler => (&sample?.source, "Clip range", !self.borrowed()),
+            Tab::Record => return None,
+        };
+        let current = source.current(session.document()).ok().filter(|(_, clip)| {
+            self.tab != Some(Tab::Sampler)
+                || sample.is_some_and(|s| !s.changed && s.matches(session, clip))
+        });
+        let selected = session.selection().clips == [source.0.id()];
+        let mut label = match current {
+            Some((track, clip)) => title(session.document().track(track)?.name(), clip),
+            None => title("Previous source", &source.0),
+        };
+        if !selected || current.is_none() {
+            label = format!("{label}  /  Selected: {}", selected_title(session));
         }
+        let mut feedback = Feedback {
+            state: if edited { "Edited draft" } else { stored },
+            title: label,
+            attention: edited,
+            hint: match self.tab? {
+                Tab::Midi if !self.sampled && !selected => {
+                    "Select the loaded clip to update it, or add a new MIDI clip."
+                }
+                Tab::Midi if !self.sampled => {
+                    "Update MIDI clip applies the full pattern in place. Add MIDI clip creates a new track."
+                }
+                Tab::Drums => {
+                    "The grid shows the full beat. Print audio creates a new track and leaves this beat unchanged."
+                }
+                _ => {
+                    "Print audio creates a new track at the cursor and leaves the selected clip unchanged."
+                }
+            },
+        };
+        if current.is_none() {
+            feedback.state = "Source changed";
+            feedback.attention = true;
+            feedback.hint = "This editor shows a previous version. Open the clip again to see its current contents.";
+        } else if self.tab == Some(Tab::Sampler) && self.sampler.source_path().is_none() {
+            feedback.state = if self.sampler.clip_pending() {
+                "Loading clip…"
+            } else {
+                "Clip offline"
+            };
+            feedback.attention = true;
+        } else if !selected {
+            feedback.state = if edited {
+                "Draft · not selected"
+            } else {
+                "Not selected"
+            };
+            feedback.attention = true;
+        }
+        Some(feedback)
     }
 
     /// Host calls this for a completed single primary click, after selection.
@@ -200,17 +400,8 @@ impl Studio {
         else {
             return;
         };
-        let label = format!(
-            "{} · {} · Tick {}",
-            track.name(),
-            if clip.name().is_empty() || clip.name() == track.name() {
-                "Clip"
-            } else {
-                clip.name()
-            },
-            clip.start().get(),
-        );
-        if let Err(reason) = self.show_clip(session, clip, &label) {
+        if let Err(reason) = self.show_clip(session, clip) {
+            let label = title(track.name(), clip);
             // Retire a previous borrowed editor (including any in-flight
             // decode) rather than displaying it beneath a new selection.
             self.return_to_draft();
@@ -219,12 +410,7 @@ impl Studio {
         }
     }
 
-    fn show_clip(
-        &mut self,
-        session: &Session,
-        clip: &std::sync::Arc<Clip>,
-        label: &str,
-    ) -> Result<(), String> {
+    fn show_clip(&mut self, session: &Session, clip: &Arc<Clip>) -> Result<(), String> {
         let fields: Value = clip
             .passthrough()
             .as_json()
@@ -242,8 +428,8 @@ impl Studio {
             // A → B → A: B was only viewed, so the working copy of A is
             // parked behind B. Bring it back with its local undo history.
             if let Some(view) = &self.follow.midi
-                && !view.draft.sampled
-                && let Some(source) = &view.draft.source
+                && !view.sampled
+                && let Some(source) = &view.source
                 && source.0.id() == clip.id()
                 && source.current(session.document()).is_ok()
             {
@@ -254,17 +440,28 @@ impl Studio {
             let mut midi = MidiStudio::default();
             pattern::restore(&mut midi, &fields)?;
             self.switch(Some(Tab::Midi));
+            self.follow.comparison = None;
             let old = Roll {
                 midi: mem::replace(&mut self.midi, midi),
                 sampled: mem::take(&mut self.sampled),
                 source: self.source.replace(pattern::Source(clip.clone())),
             };
-            View::show(&mut self.follow.midi, label, || old);
+            self.follow.midi.get_or_insert_with(|| Box::new(old));
             self.revisions.0 = self.midi.revision();
             self.revisions.2 = false;
         } else if let Some(recipe) = fields.get("org.rizzdaw.rack") {
             if self.drums.protected.is_some() {
                 return Err("Project drum draft protected".into());
+            }
+            // A rack describes the entire pattern, even when Arrange plays
+            // only a trimmed section of it. Keep the draft on timeline edits.
+            if let Some(beat) = &self.follow.beat
+                && beat.source.0.id() == clip.id()
+                && beat.source.current(session.document()).is_ok()
+            {
+                self.switch(Some(Tab::Drums));
+                self.return_to_draft();
+                return Ok(());
             }
             // Never carry the previous pane's slice audio into a new recipe.
             let mut drums = Drums::default();
@@ -274,16 +471,36 @@ impl Studio {
             }
             self.switch(Some(Tab::Drums));
             let old = mem::replace(&mut self.drums, drums);
-            View::show(&mut self.follow.drums, label, || old);
+            let source = Beat {
+                source: pattern::Source(clip.clone()),
+                stored: self.drums.rack.clone(),
+            };
+            View::show(&mut self.follow.drums, source, || old);
             self.rack_revision = self.drums.revision;
         } else {
             let (path, start, length) = audio_range(session, clip)?;
             self.switch(Some(Tab::Sampler));
+            if self
+                .follow
+                .sample
+                .as_ref()
+                .is_some_and(|sample| sample.matches(session, clip))
+            {
+                self.return_to_draft();
+                return Ok(());
+            }
+            let source = Sample {
+                source: pattern::Source(clip.clone()),
+                path: path.clone(),
+                media: session.document().media()[&clip.media()].clone(),
+                frames: length,
+                changed: false,
+            };
             // Reuse the decoder queue when clicking through a run of clips.
-            View::show(&mut self.follow.sampler, label, || {
+            View::show(&mut self.follow.sampler, source, || {
                 mem::take(&mut self.sampler)
             });
-            self.sampler.load_clip(path, start, length);
+            self.sampler.load_clip(path.clone(), start, length);
             self.revisions.1 = self.sampler.revision();
             self.follow.installing = self.sampler.clip_pending();
         }

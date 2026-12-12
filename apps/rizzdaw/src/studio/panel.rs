@@ -1,10 +1,17 @@
-use super::{Studio, Tab, cursor, print, selected_source};
+use super::{Studio, Tab, cursor, follow, print, selected_source};
 use crate::Session;
 use egui::{Button, Frame, Label, RichText, Ui, vec2};
 use rizz_ui::{
     model::UiModel,
     theme::{self, RAISED, SUCCESS, TEXT_DIM, WARNING},
 };
+
+fn tip(response: egui::Response, text: &str) -> egui::Response {
+    response
+        .ctx
+        .accesskit_node_builder(response.id, |n| n.set_description(text));
+    response.on_hover_text(text)
+}
 
 #[test]
 fn recording_controls_clear_the_take_footer() {
@@ -279,7 +286,7 @@ impl Studio {
             });
     }
 
-    fn tabs(&mut self, ui: &mut Ui, session: &Session) {
+    pub(super) fn tabs(&mut self, ui: &mut Ui, session: &Session) {
         let width = ui.available_width();
         ui.horizontal_wrapped(|ui| {
             ui.add_enabled_ui(!self.exclusive(), |ui| {
@@ -304,7 +311,26 @@ impl Studio {
                 ui.colored_label(SUCCESS, "Playing")
                     .on_hover_text("Preview again to hear edits");
             }
-            if width >= 720. && self.follow_label().is_none() {
+            if let Some(info) = self.feedback(session) {
+                if ui.available_size_before_wrap().x < 350. {
+                    ui.end_row();
+                } else {
+                    ui.separator();
+                }
+                let color = if info.attention { WARNING } else { SUCCESS };
+                tip(ui.label(RichText::new(info.state).strong().color(color)), info.hint);
+                if self.borrowed() && tip(
+                    ui.add_enabled(!self.exclusive(), Button::new("Return to draft")),
+                    "Restore your previous draft and its undo history. The first edit here replaces that draft.",
+                ).clicked() {
+                    self.return_to_draft();
+                    return;
+                }
+                let details = format!("{}\n{}", info.title, info.hint);
+                tip(ui.add(Label::new(RichText::new(info.title).strong()).truncate()), &details);
+                return;
+            }
+            if width >= 720. {
                 ui.separator();
                 ui.monospace(format!(
                     "{:.2} BPM  /  Tick {}",
@@ -315,10 +341,7 @@ impl Studio {
                     ui.colored_label(WARNING, "Null audio · silent");
                 }
             }
-            if self.follow_label().is_some() {
-                ui.separator();
-                self.follow_bar(ui);
-            } else if width >= 840. {
+            if width >= 840. {
                 ui.separator();
                 let source = self.source_label(session);
                 ui.add(Label::new(RichText::new(&source).strong()).truncate())
@@ -328,22 +351,16 @@ impl Studio {
     }
 
     fn source_label(&self, session: &Session) -> String {
-        let selected = super::pattern::selected(session).map_or("—", |c| c.name());
+        let selected = follow::selected_title(session);
         match self.tab {
-            Some(Tab::Midi) if self.can_update(session) => {
-                format!("Loaded & selected · {selected}")
-            }
-            Some(Tab::Midi) => {
-                let source = self.source.as_ref().map_or("Draft", |src| src.0.name());
-                format!("Selected: {selected}  /  Roll: {source}")
-            }
-            Some(Tab::Sampler) => format!("Selected: {selected}  /  Load uses the whole file"),
-            Some(Tab::Drums) => "Build a beat · 4 beats / 16 steps".into(),
+            Some(Tab::Midi) => format!("Piano roll draft  /  Selected: {selected}"),
+            Some(Tab::Sampler) => format!("Sampler draft  /  Selected: {selected}"),
+            Some(Tab::Drums) => format!("Drum draft  /  Selected: {selected}"),
             _ => "Record to a new track at the cursor".into(),
         }
     }
 
-    fn tools(&mut self, ui: &mut Ui, session: &mut Session) {
+    pub(super) fn tools(&mut self, ui: &mut Ui, session: &mut Session) {
         if !self.status.is_empty() {
             ui.horizontal(|ui| {
                 if ui.small_button("Dismiss notice").clicked() {
@@ -360,8 +377,9 @@ impl Studio {
         {
             return;
         }
-        if ui.available_width() < 840. && self.follow_label().is_none() {
-            ui.add(Label::new(self.source_label(session)).truncate());
+        if ui.available_width() < 840. && self.feedback(session).is_none() {
+            let label = self.source_label(session);
+            ui.add(Label::new(&label).truncate()).on_hover_text(label);
         }
         Frame::new()
             .fill(RAISED)
@@ -376,10 +394,13 @@ impl Studio {
                     ui.separator();
                     self.commit_controls(ui, session);
                     if ui.available_size_before_wrap().x > 172. {
-                        let hint = if self.follow_label().is_some() {
-                            "Edits replace draft"
-                        } else {
-                            "Draft saves with project"
+                        let hint = match self.tab {
+                            _ if self.borrowed() => "Edits replace draft",
+                            Some(Tab::Midi) if !self.sampled && self.can_update(session) => {
+                                "Update edits in place"
+                            }
+                            Some(Tab::Midi) if !self.sampled => "Add to a new track",
+                            _ => "Print to a new track",
                         };
                         ui.add(Label::new(RichText::new(hint).color(TEXT_DIM)).truncate());
                     }
@@ -416,11 +437,10 @@ impl Studio {
             }
             Some(Tab::Sampler) => {
                 let source = selected_source(session);
-                if ui
-                    .add_enabled(
+                if tip(ui.add_enabled(
                         available && source.is_some(),
                         Button::new("Load selected clip"),
-                    )
+                    ), "Load the whole source file. Open the clip from Arrange to use its trimmed range instead.")
                     .on_disabled_hover_text("Select an audio clip in Arrange first")
                     .clicked()
                     && let Some(path) = source
@@ -461,28 +481,34 @@ impl Studio {
         let synth = self.tab == Some(Tab::Midi) && !self.sampled;
         if synth {
             let update = available && self.can_update(session);
-            if ui
-                .add_enabled(available, Button::new("Add MIDI clip").selected(!update))
-                .on_hover_text("Add an editable synth pattern on a new track at the cursor")
+            if tip(ui.add_enabled(available, Button::new("Add MIDI clip").selected(!update)),
+                "Add an editable synth pattern on a new track at the cursor. The original clip stays unchanged.")
                 .clicked()
                 && let Err(e) = self.submit_midi(session, false)
             {
                 self.status = e;
             }
-            if ui
-                .add_enabled(update, Button::new("Update MIDI clip").selected(update))
-                .on_hover_text("Apply this draft to the loaded clip in place")
-                .on_disabled_hover_text("Select the loaded MIDI clip, or load a different one")
-                .clicked()
+            let update_tip = if update {
+                "Apply this draft to the selected MIDI clip in place. Keep the same bar count for a trimmed clip."
+            } else {
+                "Select the loaded MIDI clip, or open a different one from Arrange."
+            };
+            if tip(
+                ui.add_enabled(update, Button::new("Update MIDI clip").selected(update)),
+                update_tip,
+            )
+            .on_disabled_hover_text(update_tip)
+            .clicked()
                 && let Err(e) = self.submit_midi(session, true)
             {
                 self.status = e;
             }
         }
-        if ui
-            .add_enabled(available, Button::new("Print audio").selected(!synth))
-            .on_hover_text("Print a fixed audio track at the cursor")
-            .clicked()
+        if tip(
+            ui.add_enabled(available, Button::new("Print audio").selected(!synth)),
+            "Print audio to a new track at the cursor. The selected clip stays unchanged.",
+        )
+        .clicked()
             && let Err(e) = self.print(session)
         {
             self.status = e;
