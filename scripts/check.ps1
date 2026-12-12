@@ -24,6 +24,7 @@ $steps = @(
     @{ Name = 'fmt';        Cmd = { cargo fmt --all -- --check } },
     @{ Name = 'clippy';     Cmd = { cargo clippy --workspace --all-targets -- -D warnings } },
     @{ Name = 'test';       Cmd = { cargo test --workspace } },
+    @{ Name = 'test-fault'; Cmd = { cargo test -p rizz-persist --features fault-injection } },
     @{ Name = 'deny';       Cmd = { cargo deny check licenses bans advisories } },
     @{ Name = 'cleanroom';  Cmd = { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'cleanroom-check.ps1') } }
 )

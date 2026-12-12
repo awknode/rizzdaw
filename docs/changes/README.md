@@ -34,4 +34,5 @@ Each `CR-nnn.md` must contain these sections:
 
 | CR | Title | Status |
 |---|---|---|
-| — | none yet | — |
+| CR-001 | Plugin host contract refinements (T-16) | accepted, implemented |
+| CR-002 | Unknown-field passthrough on `Document` (T-12) | accepted, implementation deferred to T-34 |

@@ -1,0 +1,90 @@
+# RizzDAW — implementation status
+
+Last updated: end of Wave 2a (see git log for exact state).
+For requirements and task definitions see `docs/SPEC.md`; for how to work here
+see `AGENTS.md`.
+
+## What works today
+
+- **Headless DAW.** `rizzdaw-cli` can validate a `.rizz` project, print its
+  structure as JSON, and render it offline to WAV — with real decoding,
+  resampling, gain/pan, filter, compressor, plugin-delay compensation, and
+  bit-identical determinism across block sizes.
+- **CLAP plugins end to end** (in-process): crash-isolated scanning with a
+  persistent cache, instantiation, parameter metadata + generic control
+  model, state capture/restore into `.rizz` state blobs, editors (Win32),
+  latency reporting with the restart workflow, missing-plugin placeholders
+  that preserve state.
+- **Persistence**: atomic verified `.rizz` saves (temp file → verify by
+  re-reading → replace), autosave/recovery, schema migrations, presets,
+  content-defined unknown-field preservation (via `Extensions`, see CR-002).
+- **UI kit**: full design system (theme, Inter/JetBrains Mono fonts, icons),
+  widget kit, command palette, keymap, toasts, dockable app shell, GPU
+  waveform rendering — frame p95 ≈ 2.3 ms at 2560×1440 in the 32-track
+  stress harness, idle CPU ≈ 0%.
+- **Editing**: `EditCommand` set, structural-sharing undo/redo with gestures
+  and coalescing, clipboard copy/paste/duplicate.
+
+## Wave / task state
+
+| Task | Scope | State |
+|---|---|---|
+| T-01/T-02 | workspace + frozen contracts (`contracts-v1`) | merged |
+| T-10 | `rizz-dsp` built-in processors | merged, 49 tests |
+| T-11 | `rizz-media` decode/resample/peaks | merged, 36 tests |
+| T-12 | `rizz-persist` `.rizz` format | merged, 61 tests |
+| T-13 | `rizz-engine` render core | merged, 54 tests |
+| T-14 | `rizz-audio-io` device layer | merged, 43 tests |
+| T-15 | `rizz-ui` design system + shell | merged, 63 tests |
+| T-16 | `rizz-plugin-clap` CLAP spike | merged, 31 tests |
+| T-17 | edit commands + undo | merged, 83 tests |
+| T-20 | arrange view interactions + stable-ID UI model | merged (Wave 2a) |
+| T-21 | mixer/device/visualizer views | merged (Wave 2a) |
+| T-23 | CLAP host service + engine glue | merged, engine integration 7/7 |
+| T-24 | engine adapters + `rizzdaw-cli` | merged, CLI integration 7/7 |
+| **T-22** | **wire everything into `rizzdaw.exe`** | **next — the big integration task** |
+| T-30 | end-to-end journeys | not started |
+| T-31 | performance baseline/profiling | not started |
+| T-32 | independent review | not started |
+| T-33 | visual/UI quality review | not started |
+| T-34 | implement CR-002 passthrough fields | not started (see below) |
+
+## Contract changes
+
+- **CR-001** (accepted, implemented): `PluginInstance` is not `Send`;
+  `PluginDescriptor` gained `audio_ports`; plugin parameter-change events
+  exist. See `docs/changes/CR-001.md`.
+- **CR-002** (accepted, implementation deferred to T-34): unknown JSON fields
+  should move from the `rizz_persist::Extensions` side structure into opaque
+  passthrough fields on core entities. **Until T-34 lands, every save path
+  MUST thread `Extensions` through** or data silently drops. See
+  `docs/changes/CR-002.md`.
+
+## Known caveats and open work (carried from handoffs)
+
+- Physical audio device unplug/replug and audible-output confirmation were
+  never verified on real hardware (T-14 could not physically test).
+- No manual end-to-end test with a third-party commercial CLAP plugin yet —
+  only the in-tree test plugin. Editor embedding (DPI/resize) is incomplete.
+- `rizz-engine` uses unsafe `RtCell`; needs independent review (T-32).
+- T-20 redesigned the UI model around stable IDs; T-22 must adopt it as the
+  single app-state projection.
+- The `rizz_dsp::Bypass` wrapper and the engine both track enablement; the
+  engine is the owner — see T-24's handoff note before touching bypass logic.
+- Extreme filter settings can exceed the simple stability bound (documented
+  in `rizz-dsp`); filter mode/slope changes are not crossfaded.
+- MP3/OGG decode paths have no real-file fixture tests (encoder licensing);
+  compile/decoder-presence tested only.
+- `ProcessRequested` CLAP events are surfaced but idle processing is not
+  wired; T-22 may log/ignore.
+- Pre-existing warning noise: several workspace dependencies are intentionally
+  declared but not yet consumed (they are for T-22).
+- MPL-2.0 (symphonia) is currently in the dependency tree — accepted during
+  build; re-confirm before any distribution decision.
+
+## Verification gate
+
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1` runs
+fmt, clippy `-D warnings`, workspace tests, `rizz-persist` fault-injection
+tests, cargo-deny (licenses/bans/advisories), and the repository hygiene
+guard. `main` is green whenever this file says a task is merged.

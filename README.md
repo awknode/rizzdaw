@@ -1,5 +1,9 @@
 # RizzDAW
 
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
+[![Rust](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](rust-toolchain.toml)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-informational.svg)](#building)
+
 **A fast, modern, open-source digital audio workstation written in Rust.**
 
 RizzDAW pairs a real-time-safe audio engine with a GPU-rendered interface
@@ -48,6 +52,36 @@ These are the current UI shell rendering a synthetic 32-track demo project
 
 ![Design system gallery](docs/screenshots/design-system.png)
 
+
+## Try it
+
+The GUI application is mid-integration; the **headless CLI already renders
+real projects end to end**:
+
+```powershell
+cargo run -p rizzdaw-cli -- render mysong.rizz out.wav --pcm24
+cargo run -p rizzdaw-cli -- validate mysong.rizz
+cargo run -p rizzdaw-cli -- info mysong.rizz
+cargo run -p rizzdaw-cli -- scan-plugins
+```
+
+- `render` decodes and resamples all media, runs the full device chain with
+  plugin-delay compensation, and writes a WAV (32-bit float, or 24-bit with
+  TPDF dither). Renders are bit-identical across block sizes — `--block 64`
+  and `--block 4096` produce the same file.
+- `validate` reports structural problems with exit code 2 on failure.
+- `scan-plugins` scans your CLAP folders in a crash-isolated child process
+  and caches the results.
+
+## Documentation
+
+| Document | What it is |
+|---|---|
+| [`docs/SPEC.md`](docs/SPEC.md) | The authoritative specification: numbered requirements, worked numeric examples, task definitions |
+| [`docs/STATUS.md`](docs/STATUS.md) | What is implemented, what is next, known caveats |
+| [`docs/HANDOFF.md`](docs/HANDOFF.md) | How to resume development — integration recipes and next-wave plan |
+| [`AGENTS.md`](AGENTS.md) | Working rules for agents and contributors |
+| [`docs/changes/`](docs/changes/) | Contract change records for the frozen core API |
 
 ## Layout
 
