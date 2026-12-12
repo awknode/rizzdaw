@@ -261,7 +261,14 @@ impl TransportBar {
                     {
                         intents.command(CommandId::CommandPalette);
                     }
-                    self.visualizer(ui, model);
+                    if self.native {
+                        // Keep the OSC/FFT overlay's `put` from resetting the
+                        // native toolbar cursor inside the trace. Advance by
+                        // the bounds of the whole visualizer before the CPU.
+                        ui.scope(|ui| self.visualizer(ui, model));
+                    } else {
+                        self.visualizer(ui, model);
+                    }
                     let time = ui.input(|i| i.time);
                     if self.xruns < status.xrun_count {
                         self.flash_until = time + 0.3;

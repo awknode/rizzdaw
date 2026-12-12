@@ -32,6 +32,14 @@ use crate::theme::{
 };
 use crate::widgets::{Button, ButtonKind, Card, Toggle};
 
+fn caption_color(ui: &Ui) -> egui::Color32 {
+    // An explicit secondary text colour (e.g. in the live dock) already
+    // accounts for contrast against raised cards. Don't dim it twice.
+    ui.visuals()
+        .weak_text_color
+        .unwrap_or_else(|| TEXT_DIM.gamma_multiply(0.75))
+}
+
 /// User intent emitted by [`DeviceChainView`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum DeviceChainAction {
@@ -97,7 +105,7 @@ impl DeviceChainView {
                             ui.label(
                                 egui::RichText::new("Use + to insert a device")
                                     .font(theme::body(theme::FONT_SMALL))
-                                    .color(TEXT_DIM.gamma_multiply(0.75)),
+                                    .color(caption_color(ui)),
                             );
                         });
                     }
@@ -255,7 +263,7 @@ impl DeviceChainView {
                 ui.label(
                     egui::RichText::new(format!("latency: {} spl", device.latency_samples))
                         .font(theme::mono(9.5))
-                        .color(TEXT_DIM.gamma_multiply(0.75)),
+                        .color(caption_color(ui)),
                 );
             },
         );

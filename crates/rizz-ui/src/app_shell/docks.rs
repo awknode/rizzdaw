@@ -282,6 +282,7 @@ pub fn bottom_dock(
         // Keep the user's dock height through empty → populated projections.
         // Shrinking to content leaves the fader readout underneath M/S.
         ui.take_available_height();
+        ui.visuals_mut().weak_text_color = Some(TEXT_DIM);
     }
     ui.painter().rect_filled(rect, 0, PANEL);
     ui.painter().hline(
@@ -303,7 +304,7 @@ pub fn bottom_dock(
             && let Some(input) = &state.live
         {
             let selected = model.selection();
-            egui::ComboBox::from_id_salt("chain-owner")
+            let owner = egui::ComboBox::from_id_salt("chain-owner")
                 .selected_text(input.chain.owner_name.as_deref().unwrap_or("Master"))
                 .show_ui(ui, |ui| {
                     for (id, name) in model
@@ -321,6 +322,8 @@ pub fn bottom_dock(
                         }
                     }
                 });
+            ui.ctx()
+                .accesskit_node_builder(owner.response.id, |n| n.set_label("Device chain target"));
             if ui.button("Plugin controls").clicked() {
                 state.actions.push(DockAction::PluginControls);
             }
