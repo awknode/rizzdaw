@@ -33,7 +33,9 @@ use **Ctrl+Shift+S** and choose a new `.rizz` filename.
 
 | Start here | Try this |
 |---|---|
-| [Record a take](docs/studio.md#record-a-take) | Choose a mono input or stereo pair, monitor through headphones and record for a fixed number of bars or until you stop. |
+| [Record a take](docs/studio.md#record-a-take) | Start with an accented metronome and one or two bars of count-in. Record for a fixed number of bars or until you stop. |
+| [Find a sample](docs/studio.md#find-a-sample) | Search across subfolders, audition a hit and add it at the playhead. |
+| [Fit a loop](docs/studio.md#fit-a-loop-to-your-tempo) | Check the detected BPM and fit a sample to a musical duration with independent pitch control. |
 | [Chop a break](docs/studio.md#chop-the-drums) | Detect transients or set your own cuts, play 16 pads, then rearrange the hits on a one-bar sequencer. |
 | [Write a melody](docs/studio.md#make-a-melody) | Draw notes in the piano roll, overdub from MIDI or the computer keyboard, and play the synth or your own sampled sound. |
 | [Loop the song](docs/studio.md#three-things-you-can-loop) | Select clips or pick a 1/2/4/8-bar range from the Studio strip. |

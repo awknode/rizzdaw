@@ -38,6 +38,19 @@ For a custom song loop, drag across the ruler. Hold **Alt** to bypass
 snap. **Selection** includes the gaps between the first and last selected
 clips. Looping does not stretch audio or change the length of a WAV export.
 
+## Find a sample
+
+Open **Files → Choose folder**. RizzDAW searches the folder and its
+subfolders. Type several words in any order to narrow the list by path:
+`break afterglow` finds `Afterglow/break.wav`. Click the name to audition
+it, then click again to stop. Drag to the timeline, or press **+** to
+add it at the playhead. **Refresh** picks up files added since the last scan.
+
+Preview plays up to six seconds and is disabled in null-audio mode. Import
+the full file if the preview is too large to decode. The index skips links
+and stops at 10,000 audio files, 50,000 entries or 12 directory levels.
+Choose a smaller subfolder if you get a partial index.
+
 ## Chop the drums
 
 ![A recorded take with 16 detected regions and a filled beat grid](screenshots/studio-sampler.png)
@@ -65,6 +78,21 @@ the third beat of the first bar with the third beat of the second bar.
 To start from an existing clip, select it on the timeline, open Sampler
 and choose **Load selected clip · whole source**. This loads the underlying
 audio file, including material outside the current timeline trim.
+
+### Fit a loop to your tempo
+
+Select **Full sample** or a single slice. Check **Source BPM** against the
+pulse you hear. The percentage describes how well the attacks agree. A
+quiet recording or irregular beat may have no estimate. Choose **½** or
+**×2** to correct the beat unit, drag the value for a manual estimate, or
+choose **Auto** to clear it.
+
+Choose **Fit region**, set the destination length in beats and wait for
+**Ready**. Pitch now changes the tuning while the selected duration stays
+fixed. For example, four beats at 120 BPM last two seconds. Use **Preview**
+to check the attacks, then **Print to Arrange**. Fit applies to the region;
+it does not change every slice in an existing sequence. Fits support ¼–16
+beats within 80 ms–24 seconds and stretch ratios from ¼ to 4×.
 
 ## Make a melody
 
@@ -111,15 +139,20 @@ to the audio device clock.
    of bars. Two bars at 120 BPM last four seconds. Start with **Offset** at
    zero. If a wired loopback test shows a late recording, apply a negative
    offset. Moving the take before project zero trims its beginning.
-3. Use headphones for **Monitor this take**. The default output and input
+3. Choose **Count-in → 1 bar** or **2 bars** for a lead-in. Beat one has a
+   higher click. Set **Click volume** to zero for a visual count, or enable
+   **During take** to keep the click going. **Cancel** during the countdown
+   abandons the take. The click is routed to the monitor; use headphones
+   to keep it from bleeding into a microphone.
+4. Use headphones for **Monitor this take**. The default output and input
    must run at the same rate. If you already hear the input through an
    interface's direct monitor, leave software monitoring off. **Save input
    preferences** remembers the input settings; monitoring resets to off.
-4. Enable **Play arrangement on capture start** if you want backing audio.
+5. Enable **Play arrangement on capture start** if you want backing audio.
    Choose **Record** inside the panel. Watch the meter, then **Stop** or
    let the punch finish. Wait for the WAV to finish writing. On an input
    or disk error, check the reported path for a partial take before retrying.
-5. The take appears on a new audio track. Choose **Send take to sampler**
+6. The take appears on a new audio track. Choose **Send take to sampler**
    or use **Load last take** in Sampler to cut it into playable pads.
 
 Placement uses the chosen timeline tick and a manual offset. Starting the
