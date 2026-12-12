@@ -190,13 +190,13 @@ impl RizzUi {
         }
 
         let mut intents = Intents::default();
-        let modal_open = self.palette.open || self.unsaved.is_open() || self.show_shortcuts;
-        if self.show_about {
-            // About owns keyboard focus, including Escape and palette shortcuts.
-        } else if modal_open {
+        let modal_open =
+            self.palette.open || self.unsaved.is_open() || self.show_shortcuts || self.show_about;
+        if modal_open {
             let sc = keymap::spec(CommandId::CommandPalette).shortcut;
             if let Some(sc) = sc
                 && !self.unsaved.is_open()
+                && !self.show_about
                 && ctx.input_mut(|i| i.consume_shortcut(&sc))
             {
                 intents.command(CommandId::CommandPalette);

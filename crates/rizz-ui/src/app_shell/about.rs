@@ -36,7 +36,7 @@ pub(super) fn pulse(p: &Painter, r: Rect) {
 
 // Three fans of phase-shifted harmonics pass through the same envelope.
 // Keep the upper left in negative space for the logotype.
-pub(super) fn ribbons(p: &Painter, rect: Rect, strands: usize) {
+fn ribbons(p: &Painter, rect: Rect, strands: usize) {
     let p = p.with_clip_rect(p.clip_rect().intersect(rect));
     let samples = (rect.width() / 3.).ceil() as usize;
     for (band, tint) in [VIOLET, PINK, AQUA].into_iter().enumerate() {
@@ -45,9 +45,9 @@ pub(super) fn ribbons(p: &Painter, rect: Rect, strands: usize) {
             let points: Vec<_> = (0..=samples)
                 .map(|j| {
                     let x = j as f32 / samples as f32;
-                    let amp = 0.045 + 0.32 * (-((x - 0.745) * 4.7).powi(2)).exp();
+                    let amp = 0.045 + 0.295 * (-((x - 0.745) * 4.7).powi(2)).exp();
                     let phase = x * 15. - z * 2.3 + band as f32 * 1.9;
-                    let y = 0.74 - 0.22 * x * x
+                    let y = 0.74 - 0.33 * x * x
                         + amp * (phase.sin() + 0.25 * (phase * 2. + 3. * z).cos())
                         + (z - 0.5) * 0.11;
                     pos2(
@@ -122,7 +122,7 @@ fn poster(ui: &mut Ui, r: Rect) {
         theme::mono(16.),
         TEXT,
     );
-    ui.interact(title, ui.id().with("wordmark"), egui::Sense::hover())
+    ui.interact(title, ui.scope_id().with("wordmark"), egui::Sense::hover())
         .widget_info(|| {
             egui::WidgetInfo::labeled(
                 egui::Role::Heading,
@@ -178,7 +178,7 @@ pub(super) fn show(ctx: &Context) -> bool {
                 (50., sub, theme::body(13.), TEXT_DIM),
             ] {
                 let area = p.text(origin + vec2(x, y), Align2::LEFT_TOP, label, font, color);
-                ui.interact(area, ui.id().with(label), egui::Sense::hover())
+                ui.interact(area, ui.scope_id().with(label), egui::Sense::hover())
                     .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
             }
         }
@@ -215,4 +215,26 @@ pub(super) fn show(ctx: &Context) -> bool {
         dismiss
     });
     !resp.inner && !resp.should_close()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn studio_and_credits_meet_body_text_contrast() {
+        for (fg, bg) in [
+            (AQUA, BG),
+            (AQUA, PANEL),
+            (TEXT, PANEL),
+            (TEXT_DIM, PANEL),
+            (TEXT_DIM, BG),
+            (TEXT_DIM, theme::RAISED),
+            (TEXT, lerp_color(theme::RAISED, AQUA, 0.28)),
+        ] {
+            assert!(theme::contrast_ratio(fg, bg) >= 4.5, "{fg:?} on {bg:?}");
+        }
+        // Even a custom white clip cannot wash out the name.
+        assert!(theme::contrast_ratio(TEXT, lerp_color(BG, Color32::WHITE, 0.24)) >= 4.5);
+    }
 }
