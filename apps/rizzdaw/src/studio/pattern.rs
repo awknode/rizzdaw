@@ -7,7 +7,7 @@ use rizz_ui::model::UiModel;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 
-const KEY: &str = "org.rizzdaw.pattern";
+pub(super) const KEY: &str = "org.rizzdaw.pattern";
 const STALE: &str = "MIDI clip changed or removed. Load the selected clip again.";
 
 fn fields(clip: &Clip) -> Result<Value, String> {
@@ -15,7 +15,7 @@ fn fields(clip: &Clip) -> Result<Value, String> {
     serde_json::from_str(text).map_err(|e| e.to_string())
 }
 
-fn restore(midi: &mut MidiStudio, data: &Value) -> Result<(), String> {
+pub(super) fn restore(midi: &mut MidiStudio, data: &Value) -> Result<(), String> {
     let recipe = &data[KEY];
     if recipe["version"].as_u64() != Some(1)
         || recipe["instrument"] != "synth"

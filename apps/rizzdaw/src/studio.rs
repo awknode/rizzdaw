@@ -1,6 +1,7 @@
 //! Project-scoped creation tools. Nothing in this module runs on the audio thread.
 mod automation;
 mod drums;
+mod follow;
 mod panel;
 pub(crate) mod pattern;
 mod print;
@@ -35,6 +36,7 @@ pub(crate) struct Studio {
     editor_focus: bool,
     epoch: Option<u64>,
     protected: Option<String>,
+    follow: follow::Follow,
     midi: MidiStudio,
     source: Option<pattern::Source>,
     replace_draft: Option<pattern::Replacement>,
@@ -142,6 +144,7 @@ impl Studio {
     }
 
     fn sync(&mut self, session: &mut Session) {
+        self.sync_follow();
         if self.epoch != Some(session.studio_epoch())
             || (self.revisions == self.revision() && self.rack_revision == self.drums.revision)
             || self.protected.is_some()
@@ -166,11 +169,7 @@ impl Studio {
             .studio_data()
             .cloned()
             .unwrap_or_else(|| json!({"version":1}));
-        if session.studio_data().is_none() || self.revisions != self.revision() {
-            data["midi"] = self.midi.save();
-            data["sampler"] = self.sampler.save();
-            data["instrument"] = json!(if self.sampled { "sampler" } else { "synth" });
-        }
+        self.draft_editors(&mut data, session.studio_data().is_none());
         if self.rack_revision != self.drums.revision && self.drums.protected.is_none() {
             data["rack"] = json!(self.drums.rack);
         }
@@ -526,6 +525,7 @@ impl Studio {
             self.timeline = None;
         }
         self.midi.poll(session.doc().tempo_bpm);
+        self.follow.poll(session.doc().tempo_bpm);
         self.poll_parameters(session);
         self.sampler.poll();
         self.drums.poll();
