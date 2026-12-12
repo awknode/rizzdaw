@@ -1,5 +1,6 @@
 //! R-PERF-01..05 measurements. See docs/evidence/T-31.md for the protocol.
 
+mod engine;
 mod fixture;
 mod render;
 
@@ -12,6 +13,10 @@ fn main() -> Result<()> {
     match args.as_slice() {
         [cmd, dir] if cmd == "generate" => fixture::generate(Path::new(dir)),
         [cmd, dir, cli] if cmd == "render" => render::run(Path::new(dir), Path::new(cli)),
-        _ => bail!("usage: rizz-perf generate NEW_DIR | render DIR CLI"),
+        [cmd, dir] if cmd == "engine" => engine::run(Path::new(dir), 600),
+        [cmd, dir, seconds] if cmd == "engine" => {
+            engine::run(Path::new(dir), seconds.to_string_lossy().parse()?)
+        }
+        _ => bail!("usage: rizz-perf generate NEW_DIR | render DIR CLI | engine DIR [SECONDS]"),
     }
 }
