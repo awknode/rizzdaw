@@ -277,7 +277,11 @@ pub fn button_fg(kind: ButtonKind, st: &InteractState, selected: bool) -> Color3
         ButtonKind::Primary => Color32::WHITE,
         ButtonKind::Danger => theme::DANGER,
         _ if selected => TEXT,
-        _ => lerp_color(TEXT_DIM, TEXT, st.hover.max(if st.pressed { 1.0 } else { 0.0 })),
+        _ => lerp_color(
+            TEXT_DIM,
+            TEXT,
+            st.hover.max(if st.pressed { 1.0 } else { 0.0 }),
+        ),
     };
     if st.enabled { c } else { c.gamma_multiply(0.4) }
 }

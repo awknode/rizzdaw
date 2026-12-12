@@ -1,8 +1,8 @@
 //! Vertical volume fader on a dB scale (R-UI-03).
 
 use egui::{
-    Align2, Color32, CursorIcon, Key, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
-    Vec2, Widget, WidgetInfo,
+    Align2, Color32, CursorIcon, Key, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
+    Widget, WidgetInfo,
 };
 
 use super::InteractState;
@@ -106,7 +106,8 @@ impl Widget for Fader<'_> {
         let mut pos = db_to_pos(*self.db);
 
         if exact_entry_active(ui, id) {
-            if let Some(v) = exact_entry(ui, id, readout, &(f64::from(MIN_DB)..=f64::from(MAX_DB))) {
+            if let Some(v) = exact_entry(ui, id, readout, &(f64::from(MIN_DB)..=f64::from(MAX_DB)))
+            {
                 *self.db = v as f32;
                 pos = db_to_pos(*self.db);
             }
@@ -129,7 +130,11 @@ impl Widget for Fader<'_> {
             }
             if response.has_focus() {
                 ui.input(|i| {
-                    let base = if self.db.is_finite() { *self.db } else { MIN_DB };
+                    let base = if self.db.is_finite() {
+                        *self.db
+                    } else {
+                        MIN_DB
+                    };
                     if i.key_pressed(Key::ArrowUp) {
                         *self.db = (base + 0.5).min(MAX_DB);
                     }
@@ -187,12 +192,14 @@ impl Widget for Fader<'_> {
                 theme::paint_gradient(p, fill, 3, if st.enabled { 0.9 } else { 0.3 });
             }
             // Thumb.
-            let thumb = Rect::from_center_size(
-                Pos2::new(rect.center().x, fill_top),
-                Vec2::new(28.0, 14.0),
-            );
+            let thumb =
+                Rect::from_center_size(Pos2::new(rect.center().x, fill_top), Vec2::new(28.0, 14.0));
             theme::paint_shadow(p, thumb, RADIUS_CONTROL, theme::Elevation::Card);
-            let tf = lerp_color(RAISED, TEXT, 0.12 + 0.1 * st.hover + if st.pressed { 0.1 } else { 0.0 });
+            let tf = lerp_color(
+                RAISED,
+                TEXT,
+                0.12 + 0.1 * st.hover + if st.pressed { 0.1 } else { 0.0 },
+            );
             p.rect(
                 thumb,
                 4,
@@ -203,7 +210,10 @@ impl Widget for Fader<'_> {
             p.hline(
                 (thumb.left() + 6.0)..=(thumb.right() - 6.0),
                 theme::snap(p, thumb.center().y),
-                Stroke::new(1.0, Color32::from_white_alpha(if st.enabled { 160 } else { 50 })),
+                Stroke::new(
+                    1.0,
+                    Color32::from_white_alpha(if st.enabled { 160 } else { 50 }),
+                ),
             );
             if !exact_entry_active(ui, id) {
                 p.text(
@@ -211,7 +221,11 @@ impl Widget for Fader<'_> {
                     Align2::CENTER_CENTER,
                     &text,
                     theme::mono(10.5),
-                    if st.enabled { TEXT } else { TEXT_DIM.gamma_multiply(0.5) },
+                    if st.enabled {
+                        TEXT
+                    } else {
+                        TEXT_DIM.gamma_multiply(0.5)
+                    },
                 );
             }
             if st.focused {

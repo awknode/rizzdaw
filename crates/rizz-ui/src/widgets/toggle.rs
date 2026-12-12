@@ -1,8 +1,8 @@
 //! Switch toggle with an animated thumb and a gradient track when on.
 
 use egui::{
-    Color32, CursorIcon, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Vec2,
-    Widget, WidgetInfo,
+    Color32, CursorIcon, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Vec2, Widget,
+    WidgetInfo,
 };
 
 use super::InteractState;
@@ -70,7 +70,11 @@ impl Widget for Toggle<'_> {
             );
             paint_switch(ui, tr, t, &st);
             if let Some(g) = galley {
-                let col = if st.enabled { TEXT } else { TEXT_DIM.gamma_multiply(0.6) };
+                let col = if st.enabled {
+                    TEXT
+                } else {
+                    TEXT_DIM.gamma_multiply(0.6)
+                };
                 ui.painter().galley(
                     Pos2::new(tr.right() + 8.0, rect.center().y - g.size().y * 0.5),
                     g,
@@ -103,7 +107,11 @@ pub fn paint_switch(ui: &Ui, tr: Rect, t: f32, st: &InteractState) {
     let knob_r = tr.height() * 0.5 - 3.0;
     let x = egui::lerp((tr.left() + 3.0 + knob_r)..=(tr.right() - 3.0 - knob_r), t);
     let c = Pos2::new(x, tr.center().y);
-    p.circle_filled(c + Vec2::new(0.0, 1.0), knob_r, Color32::from_black_alpha(80));
+    p.circle_filled(
+        c + Vec2::new(0.0, 1.0),
+        knob_r,
+        Color32::from_black_alpha(80),
+    );
     p.circle_filled(
         c,
         knob_r + if st.pressed { 1.0 } else { 0.0 },

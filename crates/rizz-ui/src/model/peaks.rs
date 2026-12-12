@@ -269,7 +269,9 @@ mod tests {
 
     #[test]
     fn query_matches_bins() {
-        let l0: Vec<PeakBin> = (0..64).map(|i| [-0.1, i as f32 / 64.0, 0.05, 0.0]).collect();
+        let l0: Vec<PeakBin> = (0..64)
+            .map(|i| [-0.1, i as f32 / 64.0, 0.05, 0.0])
+            .collect();
         let mut a = PeakAtlas::new();
         let m = a.push_media("x", 48_000, 64 * 16, &l0);
         // 16 samples per pixel: exactly one level-0 bin.
@@ -294,7 +296,10 @@ mod tests {
             let b = synth_level0(kind, 7, 1.0, 48_000, 120.0);
             assert_eq!(a, b);
             assert_eq!(a.len(), 3000);
-            assert!(a.iter().all(|p| p[0] <= 0.0 && p[1] >= 0.0 && p[1] <= 1.0 && p[0] >= -1.0));
+            assert!(
+                a.iter()
+                    .all(|p| p[0] <= 0.0 && p[1] >= 0.0 && p[1] <= 1.0 && p[0] >= -1.0)
+            );
         }
     }
 }

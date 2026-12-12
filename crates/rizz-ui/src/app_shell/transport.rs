@@ -1,9 +1,6 @@
 //! The transport bar (SPEC §6.3 top row, R-UI-06 visualizer).
 
-use egui::{
-    Align2, Color32, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Ui, Vec2,
-    WidgetInfo,
-};
+use egui::{Align2, Color32, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo};
 
 use super::Intents;
 use crate::keymap::{CommandId, shortcut_text};
@@ -261,11 +258,7 @@ fn chip(ui: &mut Ui, text: &str, name: &str) {
         Stroke::new(1.0, STROKE),
         StrokeKind::Inside,
     );
-    ui.painter().galley(
-        rect.center() - g.size() * 0.5,
-        g,
-        TEXT,
-    );
+    ui.painter().galley(rect.center() - g.size() * 0.5, g, TEXT);
 }
 
 fn cpu_meter(ui: &mut Ui, status: &crate::model::EngineStatusSnapshot) {

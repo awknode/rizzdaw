@@ -237,11 +237,19 @@ pub fn paint_value_field(ui: &Ui, rect: Rect, text: &str, st: &InteractState) {
     p.rect(
         rect,
         RADIUS_CONTROL,
-        if st.enabled { BG } else { BG.gamma_multiply(0.6) },
+        if st.enabled {
+            BG
+        } else {
+            BG.gamma_multiply(0.6)
+        },
         Stroke::new(1.0, stroke),
         StrokeKind::Inside,
     );
-    let col = if st.enabled { TEXT } else { TEXT_DIM.gamma_multiply(0.6) };
+    let col = if st.enabled {
+        TEXT
+    } else {
+        TEXT_DIM.gamma_multiply(0.6)
+    };
     p.text(
         rect.center(),
         Align2::CENTER_CENTER,

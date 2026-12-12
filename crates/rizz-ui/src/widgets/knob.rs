@@ -3,8 +3,7 @@
 use std::ops::RangeInclusive;
 
 use egui::{
-    Align2, CursorIcon, Key, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, Widget,
-    WidgetInfo,
+    Align2, CursorIcon, Key, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, Widget, WidgetInfo,
 };
 
 use super::InteractState;
@@ -181,7 +180,11 @@ impl Widget for Knob<'_> {
                 Align2::CENTER_TOP,
                 &self.label,
                 theme::medium(theme::FONT_SMALL),
-                if st.enabled { TEXT_DIM } else { TEXT_DIM.gamma_multiply(0.5) },
+                if st.enabled {
+                    TEXT_DIM
+                } else {
+                    TEXT_DIM.gamma_multiply(0.5)
+                },
             );
             if !exact_entry_active(ui, id) {
                 p.text(
@@ -189,11 +192,19 @@ impl Widget for Knob<'_> {
                     Align2::CENTER_CENTER,
                     &text,
                     theme::mono(theme::FONT_SMALL),
-                    if st.enabled { TEXT } else { TEXT_DIM.gamma_multiply(0.5) },
+                    if st.enabled {
+                        TEXT
+                    } else {
+                        TEXT_DIM.gamma_multiply(0.5)
+                    },
                 );
             }
             if st.focused {
-                theme::paint_focus_ring(p, Rect::from_center_size(center, Vec2::splat(d)), (d * 0.5) as u8);
+                theme::paint_focus_ring(
+                    p,
+                    Rect::from_center_size(center, Vec2::splat(d)),
+                    (d * 0.5) as u8,
+                );
             }
         }
         response
@@ -232,8 +243,16 @@ pub fn paint_knob(ui: &Ui, center: Pos2, d: f32, t: f32, bipolar: bool, st: &Int
     }
     // Body.
     let body_r = r_arc - 7.0;
-    p.circle_filled(center + Vec2::new(0.0, 1.5), body_r, egui::Color32::from_black_alpha(90));
-    let fill = lerp_color(RAISED, TEXT, 0.04 + 0.05 * st.hover + if st.pressed { 0.05 } else { 0.0 });
+    p.circle_filled(
+        center + Vec2::new(0.0, 1.5),
+        body_r,
+        egui::Color32::from_black_alpha(90),
+    );
+    let fill = lerp_color(
+        RAISED,
+        TEXT,
+        0.04 + 0.05 * st.hover + if st.pressed { 0.05 } else { 0.0 },
+    );
     p.circle(
         center,
         body_r,
@@ -242,7 +261,11 @@ pub fn paint_knob(ui: &Ui, center: Pos2, d: f32, t: f32, bipolar: bool, st: &Int
     );
     // Indicator.
     let a = START + SWEEP * t;
-    let col = if st.enabled { TEXT } else { TEXT_DIM.gamma_multiply(0.5) };
+    let col = if st.enabled {
+        TEXT
+    } else {
+        TEXT_DIM.gamma_multiply(0.5)
+    };
     p.line_segment(
         [
             center + Vec2::angled(a) * (body_r * 0.35),

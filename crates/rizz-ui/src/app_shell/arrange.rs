@@ -22,9 +22,7 @@ use super::Intents;
 use super::transport::samples_to_ticks;
 use crate::keymap::CommandId;
 use crate::model::{ModelAction, TransportCmd, UiModel};
-use crate::theme::{
-    self, ACCENT_A, ACCENT_B, BG, Icon, PANEL, STROKE, TEXT, TEXT_DIM, lerp_color,
-};
+use crate::theme::{self, ACCENT_A, ACCENT_B, BG, Icon, PANEL, STROKE, TEXT, TEXT_DIM, lerp_color};
 use crate::widgets::meter::Orientation;
 use crate::widgets::waveform::{WaveformBatch, WaveformClip};
 use crate::widgets::{Button, StereoMeter};
@@ -134,6 +132,16 @@ impl ArrangeView {
     pub fn set_zoom_target(&mut self, px_per_tick: f64, anchor_x: f32) {
         let amount = px_per_tick.max(1e-9).ln() - self.zoom_target;
         self.zoom_by(amount, anchor_x);
+    }
+
+    /// Jumps to a zoom (pixels per tick) and left-edge tick without animation.
+    pub fn set_view(&mut self, px_per_tick: f64, scroll_ticks: f64) {
+        self.fitted = true;
+        self.anchor = None;
+        self.zoom_log = px_per_tick.max(1e-9).ln();
+        self.zoom_target = self.zoom_log;
+        self.scroll_x = scroll_ticks;
+        self.scroll_x_target = scroll_ticks;
     }
 
     /// Fits `0..end_ticks` into `width` points (animated).
@@ -296,9 +304,9 @@ impl ArrangeView {
             && let Some(p) = ruler_resp.interact_pointer_pos()
         {
             let t = snap_ticks(tick_at(p.x).max(0.0), ppt);
-            intents.action(ModelAction::Transport(TransportCmd::Seek(rizz_core::Ticks(
-                t as i64,
-            ))));
+            intents.action(ModelAction::Transport(TransportCmd::Seek(
+                rizz_core::Ticks(t as i64),
+            )));
         }
         if ruler_resp.drag_started()
             && let Some(p) = ruler_resp.interact_pointer_pos()
@@ -321,7 +329,11 @@ impl ArrangeView {
             self.loop_drag = None;
         }
         ruler_resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Slider, true, "Timeline ruler: click to seek, drag to set loop")
+            egui::WidgetInfo::labeled(
+                egui::Role::Slider,
+                true,
+                "Timeline ruler: click to seek, drag to set loop",
+            )
         });
 
         let p = ui.painter();
@@ -352,7 +364,10 @@ impl ArrangeView {
         // Loop region on the ruler.
         if let Some((a, b)) = doc.loop_range {
             let (xa, xb) = (x_of(a as f64), x_of(b as f64));
-            let r = Rect::from_min_max(Pos2::new(xa, ruler.top() + 4.0), Pos2::new(xb, ruler.top() + 10.0));
+            let r = Rect::from_min_max(
+                Pos2::new(xa, ruler.top() + 4.0),
+                Pos2::new(xb, ruler.top() + 10.0),
+            );
             theme::paint_gradient(&rp, r, 3, if doc.loop_enabled { 0.9 } else { 0.25 });
         }
         let mut bar = first_bar - first_bar % line_every;
@@ -362,7 +377,14 @@ impl ArrangeView {
             rp.vline(
                 x,
                 (ruler.bottom() - if major { 10.0 } else { 5.0 })..=ruler.bottom(),
-                Stroke::new(1.0, if major { TEXT_DIM.gamma_multiply(0.6) } else { STROKE }),
+                Stroke::new(
+                    1.0,
+                    if major {
+                        TEXT_DIM.gamma_multiply(0.6)
+                    } else {
+                        STROKE
+                    },
+                ),
             );
             if major {
                 rp.text(
@@ -374,6 +396,32 @@ impl ArrangeView {
                 );
             }
             bar += line_every;
+        }
+        // Beat ticks and labels when zoomed in.
+        let beat_px_r = bar_px / 4.0;
+        if beat_px_r >= 14.0 {
+            let fb = (self.scroll_x / 960.0).floor().max(0.0) as i64;
+            let lb = (tick_at(ruler.right()) / 960.0).ceil() as i64;
+            for b in fb..=lb {
+                if b % 4 == 0 {
+                    continue;
+                }
+                let x = theme::snap(&rp, x_of(b as f64 * 960.0));
+                rp.vline(
+                    x,
+                    (ruler.bottom() - 4.0)..=ruler.bottom(),
+                    Stroke::new(1.0, STROKE),
+                );
+                if beat_px_r >= 64.0 {
+                    rp.text(
+                        Pos2::new(x + 4.0, ruler.bottom() - 4.0),
+                        Align2::LEFT_BOTTOM,
+                        format!("{}.{}", b / 4 + 1, b % 4 + 1),
+                        theme::mono(9.5),
+                        TEXT_DIM.gamma_multiply(0.8),
+                    );
+                }
+            }
         }
         p.hline(
             ruler.x_range(),
@@ -416,18 +464,30 @@ impl ArrangeView {
                     continue;
                 }
                 let x = theme::snap(&lp, x_of(b as f64 * 960.0));
-                shapes.push(Shape::vline(x, lanes.y_range(), Stroke::new(1.0, Color32::from_white_alpha(6))));
+                shapes.push(Shape::vline(
+                    x,
+                    lanes.y_range(),
+                    Stroke::new(1.0, Color32::from_white_alpha(6)),
+                ));
             }
         }
         let mut bar = first_bar - first_bar % line_every;
         while bar <= last_bar {
             let x = theme::snap(&lp, x_of(bar as f64 * TICKS_PER_BAR));
-            shapes.push(Shape::vline(x, lanes.y_range(), Stroke::new(1.0, Color32::from_white_alpha(12))));
+            shapes.push(Shape::vline(
+                x,
+                lanes.y_range(),
+                Stroke::new(1.0, Color32::from_white_alpha(12)),
+            ));
             bar += line_every;
         }
         for i in track_range.clone() {
             let y = theme::snap(&lp, lane_y(i + 1) - 0.5);
-            shapes.push(Shape::hline(lanes.x_range(), y, Stroke::new(1.0, Color32::from_white_alpha(10))));
+            shapes.push(Shape::hline(
+                lanes.x_range(),
+                y,
+                Stroke::new(1.0, Color32::from_white_alpha(10)),
+            ));
         }
         lp.extend(shapes);
 
@@ -471,10 +531,18 @@ impl ArrangeView {
                 )));
                 let show_header = body.height() >= 36.0;
                 let wave_top = if show_header {
-                    let head = Rect::from_min_max(body.min, Pos2::new(body.right(), body.top() + CLIP_HEADER));
+                    let head = Rect::from_min_max(
+                        body.min,
+                        Pos2::new(body.right(), body.top() + CLIP_HEADER),
+                    );
                     clip_shapes.push(Shape::Rect(RectShape::filled(
                         head,
-                        CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 },
+                        CornerRadius {
+                            nw: 4,
+                            ne: 4,
+                            sw: 0,
+                            se: 0,
+                        },
                         lerp_color(BG, color, 0.38).gamma_multiply(alpha),
                     )));
                     if body.width() > 36.0 {
@@ -527,8 +595,10 @@ impl ArrangeView {
             } else {
                 name
             };
+            // Sticky name: stays visible when the clip starts off-screen.
+            let x = head.left().max(lanes.left()) + 6.0;
             tp.text(
-                Pos2::new(head.left() + 6.0, head.center().y),
+                Pos2::new(x, head.center().y),
                 Align2::LEFT_CENTER,
                 label,
                 theme::medium(10.5),
@@ -541,18 +611,29 @@ impl ArrangeView {
         if px >= lanes.left() - 1.0 && px <= lanes.right() + 1.0 {
             let x = theme::snap(&lp, px);
             lp.rect_filled(
-                Rect::from_min_max(Pos2::new(x - 3.0, lanes.top()), Pos2::new(x + 3.0, lanes.bottom())),
+                Rect::from_min_max(
+                    Pos2::new(x - 3.0, lanes.top()),
+                    Pos2::new(x + 3.0, lanes.bottom()),
+                ),
                 0,
                 ACCENT_B.gamma_multiply(0.07),
             );
-            lp.vline(x, lanes.y_range(), Stroke::new(1.0, Color32::from_rgb(0xFF, 0xF1, 0xF6)));
+            lp.vline(
+                x,
+                lanes.y_range(),
+                Stroke::new(1.0, Color32::from_rgb(0xFF, 0xF1, 0xF6)),
+            );
             let tri = vec![
                 Pos2::new(x - 6.0, ruler.bottom() - 10.0),
                 Pos2::new(x + 6.0, ruler.bottom() - 10.0),
                 Pos2::new(x, ruler.bottom()),
             ];
             rp.add(Shape::convex_polygon(tri, ACCENT_B, Stroke::NONE));
-            rp.vline(x, (ruler.bottom() - 2.0)..=ruler.bottom(), Stroke::new(1.0, TEXT));
+            rp.vline(
+                x,
+                (ruler.bottom() - 2.0)..=ruler.bottom(),
+                Stroke::new(1.0, TEXT),
+            );
         }
 
         // ---- Track headers ----------------------------------------------------
@@ -581,8 +662,16 @@ impl ArrangeView {
             );
             let cp = child.painter();
             cp.rect_filled(
-                Rect::from_min_max(row.min + Vec2::new(0.0, 2.0), Pos2::new(row.left() + 3.0, row.bottom() - 3.0)),
-                CornerRadius { nw: 0, ne: 2, sw: 0, se: 2 },
+                Rect::from_min_max(
+                    row.min + Vec2::new(0.0, 2.0),
+                    Pos2::new(row.left() + 3.0, row.bottom() - 3.0),
+                ),
+                CornerRadius {
+                    nw: 0,
+                    ne: 2,
+                    sw: 0,
+                    se: 2,
+                },
                 t.color,
             );
             cp.hline(
@@ -591,7 +680,11 @@ impl ArrangeView {
                 Stroke::new(1.0, Color32::from_white_alpha(10)),
             );
             let compact = row.height() < 44.0;
-            let name_y = if compact { row.center().y } else { row.top() + 18.0 };
+            let name_y = if compact {
+                row.center().y
+            } else {
+                row.top() + 18.0
+            };
             let name_rect = Rect::from_min_max(
                 Pos2::new(row.left() + 14.0, name_y - 9.0),
                 Pos2::new(row.right() - 64.0, name_y + 9.0),
@@ -640,10 +733,14 @@ impl ArrangeView {
                 if mr.bottom() < row.bottom() - 2.0 {
                     child.put(
                         mr,
-                        StereoMeter::new(("track-meter", i), model.track_meter(i), format!("{} level", t.name))
-                            .orientation(Orientation::Horizontal)
-                            .size(mr.size())
-                            .enabled(!t.mute),
+                        StereoMeter::new(
+                            ("track-meter", i),
+                            model.track_meter(i),
+                            format!("{} level", t.name),
+                        )
+                        .orientation(Orientation::Horizontal)
+                        .size(mr.size())
+                        .enabled(!t.mute),
                     );
                 }
             }
@@ -669,7 +766,10 @@ impl ArrangeView {
             card.left_top(),
         ];
         p.extend(Shape::dashed_line(&pts, dash, 6.0, 5.0));
-        let ic = Rect::from_center_size(Pos2::new(card.center().x, card.top() + 40.0), Vec2::splat(36.0));
+        let ic = Rect::from_center_size(
+            Pos2::new(card.center().x, card.top() + 40.0),
+            Vec2::splat(36.0),
+        );
         theme::paint_gradient(&p, ic, 10, 0.9);
         Icon::AudioWaveform.paint(ui, ic, 20.0, Color32::WHITE);
         p.text(
@@ -726,7 +826,10 @@ mod tests {
         for _ in 0..200 {
             v.step(1.0 / 144.0, false, zoom_limits(120.0, 48_000));
             let at = v.scroll_x + f64::from(ax) / v.px_per_tick();
-            assert!((at - before).abs() < 1e-6, "anchor drifted: {at} vs {before}");
+            assert!(
+                (at - before).abs() < 1e-6,
+                "anchor drifted: {at} vs {before}"
+            );
         }
         assert!((v.zoom_log - v.zoom_target).abs() < 1e-9);
         assert!(!v.is_animating());

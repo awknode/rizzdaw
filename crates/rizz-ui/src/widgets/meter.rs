@@ -8,8 +8,8 @@
 //!   clicked (or activated with Space/Enter).
 
 use egui::{
-    Color32, Mesh, Pos2, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
-    Widget, WidgetInfo,
+    Color32, Mesh, Pos2, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, Widget,
+    WidgetInfo,
 };
 
 use super::InteractState;
@@ -123,7 +123,11 @@ pub struct StereoMeter {
 
 impl StereoMeter {
     /// A meter for `reading`. `id_salt` keeps its ballistics across frames.
-    pub fn new(id_salt: impl egui::AsIdSalt, reading: MeterReading, label: impl Into<String>) -> Self {
+    pub fn new(
+        id_salt: impl egui::AsIdSalt,
+        reading: MeterReading,
+        label: impl Into<String>,
+    ) -> Self {
         Self {
             reading,
             size: Vec2::new(14.0, 160.0),
@@ -185,7 +189,10 @@ impl Widget for StereoMeter {
             let st = InteractState::new(ui, &response, self.enabled);
             paint_meter(ui, rect, &b, self.orientation, &st);
         }
-        response.on_hover_text(format!("{} — click to reset the clip indicator", self.label))
+        response.on_hover_text(format!(
+            "{} — click to reset the clip indicator",
+            self.label
+        ))
     }
 }
 
@@ -260,7 +267,10 @@ pub fn paint_meter(ui: &Ui, rect: Rect, b: &MeterBallistics, o: Orientation, st:
                 Orientation::Vertical => {
                     let y = r.bottom() - r.height() * th;
                     p.rect_filled(
-                        Rect::from_min_max(Pos2::new(r.left(), y - 1.0), Pos2::new(r.right(), y + 1.0)),
+                        Rect::from_min_max(
+                            Pos2::new(r.left(), y - 1.0),
+                            Pos2::new(r.right(), y + 1.0),
+                        ),
                         0,
                         c,
                     );
@@ -268,7 +278,10 @@ pub fn paint_meter(ui: &Ui, rect: Rect, b: &MeterBallistics, o: Orientation, st:
                 Orientation::Horizontal => {
                     let x = r.left() + r.width() * th;
                     p.rect_filled(
-                        Rect::from_min_max(Pos2::new(x - 1.0, r.top()), Pos2::new(x + 1.0, r.bottom())),
+                        Rect::from_min_max(
+                            Pos2::new(x - 1.0, r.top()),
+                            Pos2::new(x + 1.0, r.bottom()),
+                        ),
                         0,
                         c,
                     );

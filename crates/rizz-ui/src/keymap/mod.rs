@@ -121,41 +121,197 @@ macro_rules! cmd {
 
 /// The one shortcut table (R-UI-08).
 pub const COMMANDS: &[CommandSpec] = &[
-    cmd!(PlayStop, "Play / Stop", Transport, sc(NONE, Key::Space), "start pause transport"),
-    cmd!(ReturnToStart, "Return to Start", Transport, sc(NONE, Key::Enter), "rewind home"),
-    cmd!(ToggleLoop, "Toggle Loop", Transport, sc(NONE, Key::L), "cycle repeat"),
-    cmd!(GoToStart, "Go to Project Start", Transport, sc(NONE, Key::Home), "beginning"),
-    cmd!(GoToEnd, "Go to Project End", Transport, sc(NONE, Key::End), "finish"),
+    cmd!(
+        PlayStop,
+        "Play / Stop",
+        Transport,
+        sc(NONE, Key::Space),
+        "start pause transport"
+    ),
+    cmd!(
+        ReturnToStart,
+        "Return to Start",
+        Transport,
+        sc(NONE, Key::Enter),
+        "rewind home"
+    ),
+    cmd!(
+        ToggleLoop,
+        "Toggle Loop",
+        Transport,
+        sc(NONE, Key::L),
+        "cycle repeat"
+    ),
+    cmd!(
+        GoToStart,
+        "Go to Project Start",
+        Transport,
+        sc(NONE, Key::Home),
+        "beginning"
+    ),
+    cmd!(
+        GoToEnd,
+        "Go to Project End",
+        Transport,
+        sc(NONE, Key::End),
+        "finish"
+    ),
     cmd!(Undo, "Undo", Edit, sc(CTRL, Key::Z), "revert back"),
     cmd!(Redo, "Redo", Edit, sc(CTRL, Key::Y), "again forward"),
     cmd!(Copy, "Copy", Edit, sc(CTRL, Key::C), "clipboard"),
     cmd!(Cut, "Cut", Edit, sc(CTRL, Key::X), "clipboard"),
     cmd!(Paste, "Paste", Edit, sc(CTRL, Key::V), "clipboard insert"),
-    cmd!(Duplicate, "Duplicate", Edit, sc(CTRL, Key::D), "clone repeat"),
-    cmd!(Delete, "Delete", Edit, sc(NONE, Key::Delete), "remove erase"),
-    cmd!(Split, "Split at Playhead", Edit, sc(NONE, Key::S), "cut razor scissors"),
-    cmd!(NudgeLeft, "Nudge Left", Edit, sc(NONE, Key::ArrowLeft), "move earlier grid"),
-    cmd!(NudgeRight, "Nudge Right", Edit, sc(NONE, Key::ArrowRight), "move later grid"),
-    cmd!(NudgeUp, "Move to Track Above", Edit, sc(NONE, Key::ArrowUp), "move"),
-    cmd!(NudgeDown, "Move to Track Below", Edit, sc(NONE, Key::ArrowDown), "move"),
-    cmd!(SelectAll, "Select All", Edit, sc(CTRL, Key::A), "everything"),
-    cmd!(NewProject, "New Project", File, sc(CTRL, Key::N), "create blank"),
-    cmd!(OpenProject, "Open Project…", File, sc(CTRL, Key::O), "load file"),
+    cmd!(
+        Duplicate,
+        "Duplicate",
+        Edit,
+        sc(CTRL, Key::D),
+        "clone repeat"
+    ),
+    cmd!(
+        Delete,
+        "Delete",
+        Edit,
+        sc(NONE, Key::Delete),
+        "remove erase"
+    ),
+    cmd!(
+        Split,
+        "Split at Playhead",
+        Edit,
+        sc(NONE, Key::S),
+        "cut razor scissors"
+    ),
+    cmd!(
+        NudgeLeft,
+        "Nudge Left",
+        Edit,
+        sc(NONE, Key::ArrowLeft),
+        "move earlier grid"
+    ),
+    cmd!(
+        NudgeRight,
+        "Nudge Right",
+        Edit,
+        sc(NONE, Key::ArrowRight),
+        "move later grid"
+    ),
+    cmd!(
+        NudgeUp,
+        "Move to Track Above",
+        Edit,
+        sc(NONE, Key::ArrowUp),
+        "move"
+    ),
+    cmd!(
+        NudgeDown,
+        "Move to Track Below",
+        Edit,
+        sc(NONE, Key::ArrowDown),
+        "move"
+    ),
+    cmd!(
+        SelectAll,
+        "Select All",
+        Edit,
+        sc(CTRL, Key::A),
+        "everything"
+    ),
+    cmd!(
+        NewProject,
+        "New Project",
+        File,
+        sc(CTRL, Key::N),
+        "create blank"
+    ),
+    cmd!(
+        OpenProject,
+        "Open Project…",
+        File,
+        sc(CTRL, Key::O),
+        "load file"
+    ),
     cmd!(Save, "Save", File, sc(CTRL, Key::S), "write store"),
-    cmd!(SaveAs, "Save As…", File, sc(CTRL_SHIFT, Key::S), "write copy"),
-    cmd!(ImportAudio, "Import Audio…", File, None, "add files wav sample"),
-    cmd!(CommandPalette, "Command Palette", View, sc(CTRL, Key::K), "search actions"),
-    cmd!(ToggleBottomDock, "Toggle Bottom Dock", View, sc(NONE, Key::Tab), "mixer devices panel"),
-    cmd!(ToggleBrowser, "Toggle Browser", View, None, "files sidebar panel"),
+    cmd!(
+        SaveAs,
+        "Save As…",
+        File,
+        sc(CTRL_SHIFT, Key::S),
+        "write copy"
+    ),
+    cmd!(
+        ImportAudio,
+        "Import Audio…",
+        File,
+        None,
+        "add files wav sample"
+    ),
+    cmd!(
+        CommandPalette,
+        "Command Palette",
+        View,
+        sc(CTRL, Key::K),
+        "search actions"
+    ),
+    cmd!(
+        ToggleBottomDock,
+        "Toggle Bottom Dock",
+        View,
+        sc(NONE, Key::Tab),
+        "mixer devices panel"
+    ),
+    cmd!(
+        ToggleBrowser,
+        "Toggle Browser",
+        View,
+        None,
+        "files sidebar panel"
+    ),
     cmd!(ShowMixer, "Show Mixer", View, None, "channels faders"),
     cmd!(ShowDevices, "Show Devices", View, None, "chain effects"),
-    cmd!(ZoomIn, "Zoom In", View, sc(CTRL, Key::Equals), "magnify timeline"),
+    cmd!(
+        ZoomIn,
+        "Zoom In",
+        View,
+        sc(CTRL, Key::Equals),
+        "magnify timeline"
+    ),
     cmd!(ZoomOut, "Zoom Out", View, sc(CTRL, Key::Minus), "timeline"),
-    cmd!(ZoomReset, "Zoom to Fit", View, sc(CTRL, Key::Num0), "reset timeline"),
-    cmd!(ToggleReduceMotion, "Toggle Reduce Motion", View, None, "animation accessibility"),
-    cmd!(ShowShortcuts, "Keyboard Shortcuts", Help, None, "keys bindings keymap help"),
-    cmd!(ToggleDevOverlay, "Developer Overlay", Help, sc(NONE, Key::F12), "frame time debug fps"),
-    cmd!(StyleGallery, "Style Gallery", Help, None, "widgets design debug"),
+    cmd!(
+        ZoomReset,
+        "Zoom to Fit",
+        View,
+        sc(CTRL, Key::Num0),
+        "reset timeline"
+    ),
+    cmd!(
+        ToggleReduceMotion,
+        "Toggle Reduce Motion",
+        View,
+        None,
+        "animation accessibility"
+    ),
+    cmd!(
+        ShowShortcuts,
+        "Keyboard Shortcuts",
+        Help,
+        None,
+        "keys bindings keymap help"
+    ),
+    cmd!(
+        ToggleDevOverlay,
+        "Developer Overlay",
+        Help,
+        sc(NONE, Key::F12),
+        "frame time debug fps"
+    ),
+    cmd!(
+        StyleGallery,
+        "Style Gallery",
+        Help,
+        None,
+        "widgets design debug"
+    ),
 ];
 
 /// Looks up a command spec.
@@ -214,7 +370,8 @@ pub fn pressed_commands(ctx: &Context) -> Vec<CommandId> {
     let mut out = Vec::new();
     ctx.input_mut(|i| {
         // Longest modifier sets first, so Ctrl+Shift+S wins over Ctrl+S.
-        let mut rows: Vec<&CommandSpec> = COMMANDS.iter().filter(|c| c.shortcut.is_some()).collect();
+        let mut rows: Vec<&CommandSpec> =
+            COMMANDS.iter().filter(|c| c.shortcut.is_some()).collect();
         rows.sort_by_key(|c| {
             let m = c.shortcut.map(|s| s.modifiers).unwrap_or_default();
             std::cmp::Reverse(u8::from(m.shift) + u8::from(m.command) + u8::from(m.alt))

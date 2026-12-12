@@ -206,7 +206,11 @@ impl DevOverlay {
                 );
                 p.rect_filled(g, 4, Color32::from_black_alpha(80));
                 let budget_y = g.bottom() - g.height() * (7.0 / 16.0);
-                p.hline(g.x_range(), budget_y, Stroke::new(1.0, WARNING.gamma_multiply(0.6)));
+                p.hline(
+                    g.x_range(),
+                    budget_y,
+                    Stroke::new(1.0, WARNING.gamma_multiply(0.6)),
+                );
                 let n = 240usize;
                 let vals: Vec<f32> = f.samples().collect();
                 let start = vals.len().saturating_sub(n);
@@ -223,7 +227,10 @@ impl DevOverlay {
                         DANGER
                     };
                     shapes.push(Shape::rect_filled(
-                        Rect::from_min_max(Pos2::new(x, g.bottom() - h), Pos2::new(x + bw.max(1.0), g.bottom())),
+                        Rect::from_min_max(
+                            Pos2::new(x, g.bottom() - h),
+                            Pos2::new(x + bw.max(1.0), g.bottom()),
+                        ),
                         0,
                         c.gamma_multiply(0.85),
                     ));

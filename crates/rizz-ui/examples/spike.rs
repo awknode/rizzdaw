@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo run -p rizz-ui --example spike --release
-//! cargo run -p rizz-ui --example spike --release -- --bench 20 --out frametimes.txt
+//! cargo run -p rizz-ui --example spike --release -- --bench 20 --px 2560 1440 --out frametimes.txt
 //! ```
 //!
 //! Interactive controls:
@@ -31,12 +31,14 @@ struct Bench {
     build: FrameStats,
     warmup: u32,
     size_px: [f32; 2],
+    done: bool,
 }
 
 struct App {
     shell: SpikeShell,
     model: MockModel,
     bench: Option<Bench>,
+    want_px: Option<[f32; 2]>,
 }
 
 impl eframe::App for App {
@@ -45,6 +47,14 @@ impl eframe::App for App {
             self.shell.dev.frame.record(cpu * 1000.0);
         }
         let ctx = ui.ctx().clone();
+        if let Some([w, h]) = self.want_px.take() {
+            // Request an exact physical size (e.g. 2560×1440 for R-PERF-02).
+            let ppp = ctx.pixels_per_point();
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                w / ppp,
+                h / ppp,
+            )));
+        }
         if let Some(b) = &mut self.bench {
             b.warmup = b.warmup.saturating_sub(1);
             if b.warmup == 0 && b.start.is_none() {
@@ -67,10 +77,21 @@ impl eframe::App for App {
                 let w = ctx.content_rect().width() - 208.0;
                 self.shell.arrange.set_zoom_target(ppt, w * 0.5);
                 let r = ctx.content_rect();
-                b.size_px = [r.width() * ctx.pixels_per_point(), r.height() * ctx.pixels_per_point()];
-                if t >= b.seconds {
+                b.size_px = [
+                    r.width() * ctx.pixels_per_point(),
+                    r.height() * ctx.pixels_per_point(),
+                ];
+                if t >= b.seconds && !b.done {
+                    b.done = true;
+                    let adapter = frame
+                        .wgpu_render_state()
+                        .map(|rs| {
+                            let i = rs.adapter.get_info();
+                            format!("{} ({:?})", i.name, i.backend)
+                        })
+                        .unwrap_or_default();
                     let report = format!(
-                        "frames {}\nwindow_px {}x{}\ncpu_frame_ms p50 {:.3} p95 {:.3} p99 {:.3} max {:.3} mean {:.3}\nui_build_ms p50 {:.3} p95 {:.3} p99 {:.3} max {:.3}\n",
+                        "adapter {adapter}\nframes {}\nwindow_px {}x{}\ncpu_frame_ms p50 {:.3} p95 {:.3} p99 {:.3} max {:.3} mean {:.3}\nui_build_ms p50 {:.3} p95 {:.3} p99 {:.3} max {:.3}\n",
                         b.frames.len(),
                         b.size_px[0],
                         b.size_px[1],
@@ -101,11 +122,25 @@ fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let mut bench = None;
     let mut out = None;
+    let mut want_px = None;
+    let mut track_h = None;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--bench" => {
                 bench = args.get(i + 1).and_then(|s| s.parse::<f64>().ok());
+                i += 1;
+            }
+            "--px" => {
+                let w = args.get(i + 1).and_then(|s| s.parse::<f32>().ok());
+                let h = args.get(i + 2).and_then(|s| s.parse::<f32>().ok());
+                if let (Some(w), Some(h)) = (w, h) {
+                    want_px = Some([w, h]);
+                }
+                i += 2;
+            }
+            "--track-height" => {
+                track_h = args.get(i + 1).and_then(|s| s.parse::<f32>().ok());
                 i += 1;
             }
             "--out" => {
@@ -144,9 +179,13 @@ fn main() -> eframe::Result<()> {
             }
             let mut shell = SpikeShell::default();
             shell.dev.open = true;
+            if let Some(h) = track_h {
+                shell.arrange.track_height = h;
+            }
             Ok(Box::new(App {
                 shell,
                 model: MockModel::demo(32),
+                want_px,
                 bench: bench.map(|seconds| Bench {
                     seconds,
                     out,
@@ -155,6 +194,7 @@ fn main() -> eframe::Result<()> {
                     build: FrameStats::new(1 << 20),
                     warmup: 60,
                     size_px: [0.0; 2],
+                    done: false,
                 }),
             }))
         }),

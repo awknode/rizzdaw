@@ -1,0 +1,5 @@
+adapter NVIDIA GeForce RTX 4070 Laptop GPU (Vulkan)
+frames 16125
+window_px 2560x1440
+cpu_frame_ms p50 1.149 p95 2.288 p99 2.989 max 6.829 mean 1.263
+ui_build_ms p50 0.355 p95 0.675 p99 0.831 max 3.575

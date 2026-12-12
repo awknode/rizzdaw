@@ -194,11 +194,7 @@ pub fn install_with(render_state: &egui_wgpu::RenderState, msaa_samples: u32) {
         render_state.target_format,
         msaa_samples.max(1),
     );
-    render_state
-        .renderer
-        .write()
-        .callback_resources
-        .insert(gpu);
+    render_state.renderer.write().callback_resources.insert(gpu);
 }
 
 impl WaveGpu {
@@ -330,10 +326,7 @@ impl CallbackTrait for WaveformBatch {
 
         let bytes = to_bytes(&self.instances);
         let need = (bytes.len() as u64).max(64);
-        let recreate = gpu
-            .batches
-            .get(&self.key)
-            .is_none_or(|b| b.capacity < need);
+        let recreate = gpu.batches.get(&self.key).is_none_or(|b| b.capacity < need);
         if recreate {
             let capacity = need.next_power_of_two();
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {

@@ -320,12 +320,10 @@ pub fn animate_bool(ctx: &Context, id: Id, on: bool) -> f32 {
 pub fn paint_gradient(painter: &Painter, rect: Rect, radius: impl Into<CornerRadius>, alpha: f32) {
     let theme = Theme::get(painter.ctx());
     let tint = Color32::WHITE.gamma_multiply(alpha.clamp(0.0, 1.0));
-    painter.add(
-        RectShape::filled(rect, radius, tint).with_texture(
-            theme.gradient.id(),
-            Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-        ),
-    );
+    painter.add(RectShape::filled(rect, radius, tint).with_texture(
+        theme.gradient.id(),
+        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+    ));
 }
 
 /// Elevation level for [`paint_shadow`].

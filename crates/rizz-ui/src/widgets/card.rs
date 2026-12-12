@@ -51,7 +51,10 @@ impl Card {
         let top = ui.cursor().min;
         let inner_rect = Rect::from_min_size(
             top + Vec2::splat(pad),
-            Vec2::new(width - 2.0 * pad, ui.available_height().max(0.0) - 2.0 * pad),
+            Vec2::new(
+                width - 2.0 * pad,
+                ui.available_height().max(0.0) - 2.0 * pad,
+            ),
         );
         let mut child = ui.new_child(
             UiBuilder::new()
@@ -65,15 +68,15 @@ impl Card {
                     .font(theme::semibold(theme::FONT_BODY))
                     .color(TEXT),
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), header_right);
+            ui.with_layout(
+                egui::Layout::right_to_left(egui::Align::Center),
+                header_right,
+            );
         });
         child.add_space(4.0);
         let r = body(&mut child);
         let used = child.min_rect();
-        let rect = Rect::from_min_max(
-            top,
-            Pos2::new(top.x + width, used.bottom() + pad),
-        );
+        let rect = Rect::from_min_max(top, Pos2::new(top.x + width, used.bottom() + pad));
         let resp = ui.allocate_rect(rect, Sense::hover());
         let p = ui.painter();
         let mut shadows = Vec::new();
@@ -106,7 +109,10 @@ impl Card {
             ),
         );
         if let Some(c) = self.accent {
-            let bar = Rect::from_min_size(rect.min + Vec2::new(12.0, 0.0), Vec2::new(rect.width() - 24.0, 2.0));
+            let bar = Rect::from_min_size(
+                rect.min + Vec2::new(12.0, 0.0),
+                Vec2::new(rect.width() - 24.0, 2.0),
+            );
             p.rect_filled(bar, 1, c);
         }
         let _ = Elevation::Card;
@@ -117,7 +123,8 @@ impl Card {
 /// Paints a panel header: an optional icon plus a small uppercase title, with
 /// a hairline below. Returns the rect where right-aligned actions can go.
 pub fn panel_header(ui: &mut Ui, icon: Option<Icon>, title: &str) -> Rect {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), Sense::hover());
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, true, title));
     let p = ui.painter();
     let mut x = rect.left() + 12.0;
