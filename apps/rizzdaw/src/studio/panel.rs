@@ -7,6 +7,7 @@ use rizz_ui::{
 };
 
 mod controls;
+mod destination;
 #[cfg(test)]
 mod tests;
 use controls::{AQUA, LILAC, LOCKED, action, badge, choice};
@@ -47,11 +48,7 @@ fn recording_controls_clear_the_take_footer() {
         let send = h.get_by_label("Send last take to sampler").rect();
         let folder = h.get_by_label("Takes folder").rect();
         let saved = h.get_by_label("Saved at tick 0").rect();
-        let backing = h
-            .get_by_label(
-                "Play arrangement on capture start · approximate timing, no latency compensation",
-            )
-            .rect();
+        let backing = h.get_by_label("Play along").rect();
         assert!(backing.right() < send.left());
         assert!(send.bottom() < h.get_by_label("Record").rect().top());
         assert!(folder.top() > h.get_by_label("Add as new track").rect().bottom());
@@ -360,6 +357,9 @@ impl Studio {
                     if ui.add_enabled(!self.exclusive(), choice(name, (width >= 520.).then_some(icon), active))
                         .on_disabled_hover_text(LOCKED).clicked() && !active
                     {
+                        if tab == Tab::Record {
+                            self.reset_take();
+                        }
                         self.switch(Some(tab));
                     }
                 }
@@ -370,6 +370,10 @@ impl Studio {
             } else if self.timeline.is_some() {
                 badge(ui, "Playing", AQUA)
                     .on_hover_text("Preview again to hear edits");
+            }
+            if self.tab == Some(Tab::Record) {
+                self.destination_summary(ui, session);
+                return;
             }
             if let Some(info) = self.feedback(session) {
                 if ui.available_size_before_wrap().x < 350. {
@@ -654,30 +658,57 @@ impl Studio {
         }
     }
 
-    fn capture(&mut self, ui: &mut Ui, session: &Session) {
+    fn capture(&mut self, ui: &mut Ui, session: &mut Session) {
         let folder = session.paths.local.join("Takes");
+        let active = self.recorder.active();
+        let mut send = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.add_enabled_ui(!self.busy(), |ui| {
+                self.destination_picker(ui, session);
+                if !session.audio.null {
+                    let hint = "Play arrangement on capture start · approximate timing, no latency compensation";
+                    let backing = ui.checkbox(&mut self.backing, "Play along");
+                    tip(backing, hint);
+                }
+            });
+            if let Some(path) = &self.last_take {
+                send = ui.add_enabled(!self.busy(), Button::new("Send last take to sampler"))
+                    .on_hover_text(path.display().to_string()).clicked();
+            }
+        });
+        if send && let Some(path) = self.last_take.clone() {
+            self.open_sample(path, session);
+            return;
+        }
         if session.audio.null {
             ui.colored_label(
                 WARNING,
                 "Input disabled under null audio. Restart with an audio device to record.",
             );
         } else {
-            ui.horizontal_wrapped(|ui| {
-                ui.add_enabled_ui(!self.recorder.active(), |ui| {
-                    ui.checkbox(&mut self.backing, "Play arrangement on capture start · approximate timing, no latency compensation");
-                });
-                if let Some(path) = &self.last_take
-                    && ui.add_enabled(!self.busy(), Button::new("Send last take to sampler"))
-                        .on_hover_text(path.display().to_string())
-                        .clicked()
-                {
-                    self.open_sample(path.clone(), session);
-                }
-            });
-            ui.add_enabled_ui(self.importing.is_none(), |ui| {
+            let target = self.take_target(session);
+            let valid = target
+                .track
+                .is_none_or(|id| session.document().track(id).is_some());
+            if !valid {
+                ui.colored_label(WARNING, "That track was removed. Choose a new destination.");
+            }
+            if active
+                && ui.is_enabled()
+                && ui.input(|i| i.focused)
+                && !ui.ctx().text_edit_focused()
+                && !egui::Popup::is_any_open(ui.ctx())
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space))
+            {
+                self.recorder.stop();
+            }
+            ui.add_enabled_ui(active || (valid && !self.busy() && !session.busy()), |ui| {
                 self.recorder
-                    .ui(ui, &folder, session.doc().tempo_bpm, cursor(session));
+                    .ui(ui, &folder, session.doc().tempo_bpm, target.at);
             });
+            if !active && self.recorder.active() {
+                self.latch_take(session, target);
+            }
         }
     }
 }

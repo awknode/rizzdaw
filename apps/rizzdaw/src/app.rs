@@ -198,6 +198,7 @@ impl RizzApp {
         let ctx = ui.ctx().clone();
         let guard = self.shell.pending_guard();
         self.shell.arrange.previews = self.previews.get(self.session.document());
+        self.shell.arrange.take = self.studio.take_view(&self.session);
         self.shell.active_studio = self.studio.active_tab().map(|tab| match tab {
             Tab::Midi => CommandId::MidiStudio,
             Tab::Drums => CommandId::Drums,
@@ -213,7 +214,14 @@ impl RizzApp {
         self.shell.ui_in_workspace(ui, &mut self.session, workspace);
         self.session.settings.layout = self.shell.layout.clone();
         if workspace.locked {
+            self.shell.arrange.record_here = None;
             return;
+        }
+        if let Some(target) = self.shell.arrange.record_here.take() {
+            self.files.stop();
+            self.studio.arm_take(&mut self.session, Some(target));
+            self.host.focus();
+            ctx.request_repaint();
         }
         if let Err(e) = self.actions(guard) {
             self.windows.error = Some(e);
@@ -318,7 +326,10 @@ impl RizzApp {
                     }
                 }
                 AppMenu::Sampler => self.studio.switch(Some(Tab::Sampler)),
-                AppMenu::Record => self.studio.switch(Some(Tab::Record)),
+                AppMenu::Record => {
+                    self.files.stop();
+                    self.studio.arm_take(&mut self.session, None);
+                }
                 AppMenu::Ideas => self.ideas = Some(Coach::open(&self.session)),
                 AppMenu::AgentLink => self.link.open(),
                 AppMenu::MixMap => {
