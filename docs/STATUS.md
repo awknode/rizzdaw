@@ -11,7 +11,8 @@
 | Discover, inspect, plan and apply project edits | [T-74](evidence/T-74.md), [T-77](evidence/T-77.md) |
 | Sample-timed low-pass sweeps in Mix Map | [T-75](evidence/T-75.md) |
 | Shared chord, bass and arpeggio generation with swing | [T-76](evidence/T-76.md) |
-| Local MCP tools and portable starter songs | [T-78](evidence/T-78.md), [T-79](evidence/T-79.md) |
+| Local MCP tools and portable starter songs | [T-78](evidence/T-78.md), [T-79](evidence/T-79.md), [T-82](evidence/T-82.md) |
+| Independent CLI review and fixes for MIDI selectors and synth limits | [T-80](evidence/T-80.md), [T-81](evidence/T-81.md) |
 
 The command interface operates on saved projects. Hardware recording,
 sampler editing, plugin editors and live transport remain desktop workflows.
