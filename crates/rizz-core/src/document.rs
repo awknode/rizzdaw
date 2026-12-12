@@ -287,6 +287,54 @@ impl fmt::Debug for Blob {
     }
 }
 
+/// Opaque persisted data this build does not interpret (R-FILE-04, CR-002).
+///
+/// Empty by default. Clones share the text, so edits, clipboard copies and
+/// undo snapshots carry the data with the entity even when its ID changes.
+/// `rizz-persist` owns the JSON representation and validation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Passthrough(Option<Arc<str>>);
+
+impl Passthrough {
+    /// Wraps canonical JSON object text without parsing it. An empty object
+    /// is equivalent to the default value.
+    #[must_use]
+    pub fn from_json(json: impl Into<Arc<str>>) -> Self {
+        let json = json.into();
+        Self((json.as_ref() != "{}").then_some(json))
+    }
+
+    /// The stored text, if any.
+    #[must_use]
+    pub fn as_json(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
+
+    /// Whether this node has no passthrough data.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+}
+
+macro_rules! passthrough_accessors {
+    () => {
+        /// Opaque persisted data attached to this node (R-FILE-04).
+        #[must_use]
+        pub fn passthrough(&self) -> &Passthrough {
+            &self.passthrough
+        }
+
+        /// Returns a copy with this node's opaque persisted data replaced.
+        #[must_use]
+        pub fn with_passthrough(mut self, passthrough: Passthrough) -> Self {
+            self.passthrough = passthrough;
+            self
+        }
+    };
+}
+
 /// Fade curve (§3.2, R-ENG-02).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -421,9 +469,13 @@ pub struct DeviceSlot {
     pub(crate) enabled: bool,
     pub(crate) kind: DeviceKind,
     pub(crate) params: ParamValues,
+    #[serde(default, skip_serializing_if = "Passthrough::is_empty")]
+    passthrough: Passthrough,
 }
 
 impl DeviceSlot {
+    passthrough_accessors!();
+
     /// Creates an enabled slot with no stored parameter values (defaults apply).
     #[must_use]
     pub fn new(id: DeviceId, kind: DeviceKind) -> Self {
@@ -432,6 +484,7 @@ impl DeviceSlot {
             enabled: true,
             kind,
             params: ParamValues::new(),
+            passthrough: Passthrough::default(),
         }
     }
 
@@ -490,9 +543,13 @@ pub struct MediaRef {
     pub(crate) channels: u16,
     pub(crate) native_rate: u32,
     pub(crate) length_frames: u64,
+    #[serde(default, skip_serializing_if = "Passthrough::is_empty")]
+    passthrough: Passthrough,
 }
 
 impl MediaRef {
+    passthrough_accessors!();
+
     /// Creates a media reference.
     ///
     /// # Errors
@@ -516,6 +573,7 @@ impl MediaRef {
             channels,
             native_rate,
             length_frames,
+            passthrough: Passthrough::default(),
         })
     }
 
@@ -588,9 +646,13 @@ pub struct Clip {
     pub(crate) fade_shape: FadeShape,
     pub(crate) name: String,
     pub(crate) color: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Passthrough::is_empty")]
+    passthrough: Passthrough,
 }
 
 impl Clip {
+    passthrough_accessors!();
+
     /// Creates a clip with zero source offset, 0 dB gain, no fades,
     /// equal-power fade shape, empty name and no colour override.
     ///
@@ -616,6 +678,7 @@ impl Clip {
             fade_shape: FadeShape::default(),
             name: String::new(),
             color: None,
+            passthrough: Passthrough::default(),
         })
     }
 
@@ -816,9 +879,13 @@ pub struct Track {
     pub(crate) pan: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
+    #[serde(default, skip_serializing_if = "Passthrough::is_empty")]
+    passthrough: Passthrough,
 }
 
 impl Track {
+    passthrough_accessors!();
+
     /// Creates an empty audio track at 0 dB, centre pan, not muted or soloed.
     #[must_use]
     pub fn new(id: TrackId, name: impl Into<String>, color: Rgb) -> Self {
@@ -833,6 +900,7 @@ impl Track {
             pan: 0.0,
             mute: false,
             solo: false,
+            passthrough: Passthrough::default(),
         }
     }
 
@@ -963,9 +1031,13 @@ impl Track {
 pub struct MasterBus {
     pub(crate) devices: Vec<Arc<DeviceSlot>>,
     pub(crate) volume_db: Db,
+    #[serde(default, skip_serializing_if = "Passthrough::is_empty")]
+    passthrough: Passthrough,
 }
 
 impl MasterBus {
+    passthrough_accessors!();
+
     /// Master at 0 dB with no devices.
     #[must_use]
     pub fn new() -> Self {
@@ -1052,9 +1124,13 @@ pub struct Document {
     pub(crate) tracks: Vec<Arc<Track>>,
     pub(crate) master: Arc<MasterBus>,
     pub(crate) media: BTreeMap<MediaId, Arc<MediaRef>>,
+    #[serde(default, skip_serializing_if = "Passthrough::is_empty")]
+    passthrough: Passthrough,
 }
 
 impl Document {
+    passthrough_accessors!();
+
     /// An empty project: 120 BPM, 48 kHz hint, no loop, no tracks, empty master.
     #[must_use]
     pub fn new(meta: ProjectMeta) -> Self {
@@ -1067,6 +1143,7 @@ impl Document {
             tracks: Vec::new(),
             master: Arc::new(MasterBus::new()),
             media: BTreeMap::new(),
+            passthrough: Passthrough::default(),
         }
     }
 
@@ -1190,6 +1267,25 @@ mod tests {
 
     fn hash() -> Blake3Hex {
         Blake3Hex::new("ab".repeat(32)).unwrap()
+    }
+
+    #[test]
+    fn passthrough_is_optional_in_core_serde_and_part_of_equality() {
+        let doc = Document::new(ProjectMeta::new(ProjectId::new(), "x", "t", "0.1.0"));
+        let old = serde_json::to_value(&doc).unwrap();
+        assert!(old.get("passthrough").is_none());
+        assert_eq!(serde_json::from_value::<Document>(old).unwrap(), doc);
+        assert_eq!(doc.passthrough(), &Passthrough::from_json("{}"));
+
+        let data = Passthrough::from_json(r#"{"root":{"unknown":true}}"#);
+        let changed = doc.clone().with_passthrough(data.clone());
+        assert_ne!(changed, doc);
+        assert!(std::ptr::eq(
+            changed.passthrough().as_json().unwrap(),
+            data.as_json().unwrap()
+        ));
+        let json = serde_json::to_string(&changed).unwrap();
+        assert_eq!(serde_json::from_str::<Document>(&json).unwrap(), changed);
     }
 
     #[test]
