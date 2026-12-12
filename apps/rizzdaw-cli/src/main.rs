@@ -6,6 +6,7 @@
 
 mod agent;
 mod args;
+mod new_song;
 mod project;
 mod render;
 mod scan;
@@ -31,6 +32,7 @@ pub(crate) const EXIT_USAGE: u8 = 64;
 const HELP: &str = r##"RizzDAW headless tools
 
 USAGE:
+    rizzdaw-cli new-song <new-folder> [--bars N] [--bpm N] [--root N] [--scale major|minor] [--swing N]
     rizzdaw-cli render <project.rizz> <out.wav> [--block N] [--rate R] [--range BARS] [--pcm24] [--plugin-cache FILE]
     rizzdaw-cli validate <project.rizz>
     rizzdaw-cli info <project.rizz>
@@ -41,6 +43,10 @@ USAGE:
     rizzdaw-cli scan-plugins [--one <plugin.clap> --out <report.json>]
     rizzdaw-cli --help
     rizzdaw-cli --version
+
+NEW SONG:
+    Creates Song.rizz with editable Chords, Bass and Lead plus their WAVs.
+    Choose a new folder, 1-16 bars, MIDI root 24-84 and swing 0-60 percent.
 
 RENDER:
     Opens the project with rizz-persist, blocking-imports all referenced
@@ -101,6 +107,9 @@ fn print_usage_error(message: &str) {
 
 fn run() -> u8 {
     let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if argv.first().is_some_and(|s| s == "new-song") {
+        return new_song::run(&argv[1..]);
+    }
     if let Some(code) = agent::run(&argv) {
         return code;
     }
