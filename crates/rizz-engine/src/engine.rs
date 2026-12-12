@@ -13,7 +13,9 @@ use crate::clock::{Clock, MonotonicClock};
 use crate::config::EngineConfig;
 use crate::handle::{EngineHandle, RetireQueue};
 use crate::plan::RenderPlan;
-use crate::render::{clear_sources, hand_over, process_graph, render_clips};
+use crate::render::{
+    can_install, carry_devices, clear_sources, hand_over, process_graph, render_clips,
+};
 use crate::rt::LoadMeter;
 
 /// Length of the transport start/stop fade (R-ENG-04).
@@ -221,6 +223,9 @@ pub struct Engine {
     status: Arc<EngineStatus>,
     clock: Box<dyn Clock>,
     active: Option<Arc<RenderPlan>>,
+    /// Newest claimed candidate. Retained across retirement backpressure;
+    /// never rendered until its pre-links are complete.
+    staged: Option<Arc<RenderPlan>>,
     /// Retired plan that did not fit into the retire queue (R-RT-02).
     holding: Option<Arc<RenderPlan>>,
     transport: Transport,
@@ -234,6 +239,7 @@ impl std::fmt::Debug for Engine {
         f.debug_struct("Engine")
             .field("cfg", &self.cfg)
             .field("active", &self.active.as_ref().map(|p| p.generation()))
+            .field("staged", &self.staged.as_ref().map(|p| p.generation()))
             .field("holding", &self.holding.as_ref().map(|p| p.generation()))
             .field("transport", &self.transport)
             .field("faulted", &self.faulted)
@@ -278,6 +284,7 @@ impl Engine {
             status: Arc::clone(&status),
             clock,
             active: None,
+            staged: None,
             holding: None,
             transport: Transport::new(cfg.sample_rate),
             load: LoadMeter::new(),
@@ -360,9 +367,10 @@ impl Engine {
     /// others silent; a single channel receives the mono sum). Capped to the
     /// shortest channel, or zero frames when no output channel is supplied.
     ///
-    /// Never allocates, locks, blocks, logs, or drops a plan. Without an
-    /// installed plan it writes silence and advances nothing (R-RT-03). A
-    /// panic in host code switches the engine to silence-and-reset (§8).
+    /// No allocation, locks, blocking, logging, or plan drops on the RT path.
+    /// Without an installed plan it writes silence and advances nothing
+    /// (R-RT-03). A host panic switches to silence-and-reset (§8); that last
+    /// resort cannot make the panic machinery or its hook RT-safe.
     pub fn process_block(&mut self, out: &mut [&mut [f32]], frames: usize) {
         let t0 = self.clock.now();
         let frames = frames.min(out.iter().map(|c| c.len()).min().unwrap_or(0));
@@ -410,22 +418,69 @@ impl Engine {
         }
     }
 
-    fn install(&mut self, p: Arc<RenderPlan>) {
-        if p.config.sample_rate != self.cfg.sample_rate || !p.claim() {
-            self.retire_plan(p);
+    /// Fold a bounded snapshot, leaving the audible graph untouched. The
+    /// previous *submitted* plan may own processors needed by the next one.
+    fn swap_plans(&mut self, count: usize) {
+        if let Some(p) = self.holding.take()
+            && let Err(PushError::Full(p)) = self.retire.push(p)
+        {
+            self.holding = Some(p);
             return;
         }
-        if let Some(old) = self.active.take() {
-            // SAFETY: both plans were claimed by this engine (the old one when
-            // it was installed); `old` is still exclusively ours until it is
-            // pushed to the retire queue below; the two cells are distinct.
-            unsafe {
-                hand_over(&old, old.rt_mut(), &p, p.rt_mut());
+        // A fault with an occupied holding slot left the failed graph here.
+        // Never carry its state into a recovery plan.
+        if self.faulted
+            && let Some(failed) = self.active.take()
+        {
+            self.retire_plan(failed);
+        }
+        for _ in 0..count {
+            if self.holding.is_some() {
+                return;
             }
-            self.active = Some(p);
+            let Ok(next) = self.plans.peek() else { break };
+            let claimed = next.config.sample_rate == self.cfg.sample_rate && next.claim();
+            if claimed && let Some(prev) = self.staged.as_deref() {
+                // SAFETY: both one-shot claims succeeded here, hence distinct
+                // cells. Keep the queue and staging slot owning their Arcs for
+                // the entire borrow. Only this consumer can remove the head.
+                unsafe { carry_devices(prev, prev.rt_mut(), next, next.rt_mut(), false) };
+            }
+            let Ok(next) = self.plans.pop() else { break };
+            if !claimed {
+                self.retire_plan(next);
+            } else if let Some(skipped) = self.staged.replace(next) {
+                self.retire_plan(skipped);
+            }
+        }
+        if self.holding.is_none() {
+            self.install_staged();
+        }
+    }
+
+    fn install_staged(&mut self) {
+        let Some(next) = self.staged.as_deref() else {
+            return;
+        };
+        // SAFETY: staged and active were claimed exclusively in swap_plans.
+        // Their Arcs remain in separate engine slots until all borrows end.
+        let rt = unsafe { next.rt_mut() };
+        if !can_install(next, rt, self.active.as_deref()) {
+            if let Some(incomplete) = self.staged.take() {
+                self.retire_plan(incomplete);
+                if self.holding.is_none() {
+                    self.status.add_missed_plan();
+                }
+            }
+            return;
+        }
+        if let Some(old) = self.active.as_deref() {
+            // SAFETY: distinct claimed plans, as above. No other RT borrows.
+            unsafe { hand_over(old, old.rt_mut(), next, rt) };
+        }
+        std::mem::swap(&mut self.active, &mut self.staged);
+        if let Some(old) = self.staged.take() {
             self.retire_plan(old);
-        } else {
-            self.active = Some(p);
         }
         self.faulted = false;
         self.transport.loop_override = None;
@@ -439,22 +494,15 @@ impl Engine {
     }
 
     fn process_inner(&mut self, out: &mut [&mut [f32]], frames: usize) {
-        // 1. Plan swap at the block boundary (R-RT-02).
-        if let Some(p) = self.holding.take() {
-            // Retry; a plan already counted as missed is not counted again.
-            if let Err(PushError::Full(p)) = self.retire.push(p) {
-                self.holding = Some(p);
-            }
-        }
-        while self.holding.is_none() {
-            match self.plans.pop() {
-                Ok(p) => self.install(p),
-                Err(_) => break,
-            }
-        }
+        // 1. Bound both drains even under concurrent refills. Snapshot
+        // commands first so plans submitted before them are visible too.
+        let commands = self.cmds.slots();
+        self.swap_plans(self.plans.slots());
         // 2. Transport commands.
-        while let Ok(cmd) = self.cmds.pop() {
-            self.transport.apply(cmd, self.active.as_deref());
+        for _ in 0..commands {
+            let Ok(cmd) = self.cmds.pop() else { break };
+            self.transport
+                .apply(cmd, self.active.as_deref().filter(|_| !self.faulted));
         }
         // 3. Never-stall fallback (R-RT-03).
         if self.faulted || self.active.is_none() {
@@ -473,7 +521,7 @@ impl Engine {
         let Some(plan) = active.as_deref() else {
             return;
         };
-        // SAFETY: the active plan was claimed by this engine in `install` and
+        // SAFETY: the active plan was claimed by this engine in `swap_plans` and
         // no other reference into its state exists during this call.
         let rt = unsafe { plan.rt_mut() };
         let chunk = plan.config.max_block.min(tgain.len()).max(1);

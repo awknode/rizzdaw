@@ -577,7 +577,10 @@ pub fn compile(
 /// non-finite counters are shared with `previous` (and updated from the
 /// document), so UI handles stay valid.
 ///
-/// `previous` must be the most recently *submitted* plan of the engine.
+/// `previous` must be the most recently *submitted* plan of the engine. The
+/// engine can source a carried instance from a skipped predecessor, but will
+/// reject a plan with unresolved pre-links. After a fault, drain the retired
+/// processors and use [`compile`] for the first replacement graph.
 ///
 /// # Errors
 /// As [`compile`].

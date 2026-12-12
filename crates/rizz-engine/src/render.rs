@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use rizz_core::engine_api::{MeterFrame, MeterTarget};
 
 use crate::plan::{
-    DeviceInfo, DeviceProc, DeviceRt, MIX_PAN_SLOT, MIX_VOLUME_SLOT, RenderPlan, RtState,
+    DevLoc, DeviceInfo, DeviceProc, DeviceRt, MIX_PAN_SLOT, MIX_VOLUME_SLOT, RenderPlan, RtState,
     TrackInfo, volume_to_linear,
 };
 use crate::rt::{MeterReading, pan_gains};
@@ -200,8 +200,6 @@ pub(crate) fn hand_over(
     new_plan: &RenderPlan,
     new: &mut RtState,
 ) {
-    let compatible = old_plan.config.sample_rate == new_plan.config.sample_rate
-        && old_plan.config.max_block == new_plan.config.max_block;
     for (ti, info) in new_plan.tracks.iter().enumerate() {
         let Some(oi) = old_plan.find_track(info.id) else {
             continue;
@@ -215,25 +213,67 @@ pub(crate) fn hand_over(
     }
     new.master.vol.continue_from(&old.master.vol);
     new.master.meter.swap_if_compatible(&mut old.master.meter);
-    if !compatible {
+    carry_devices(old_plan, old, new_plan, new, true);
+}
+
+fn device_rt(state: &mut RtState, loc: DevLoc) -> &mut DeviceRt {
+    match loc.track {
+        Some(t) => &mut state.tracks[t].devices[loc.index],
+        None => &mut state.master.devices[loc.index],
+    }
+}
+
+fn compatible_owner(from: &RenderPlan, to: &RenderPlan, loc: DevLoc) -> Option<DevLoc> {
+    let target = to.device_info(loc);
+    if !target.has_instance || from.config.max_block != to.config.max_block {
+        return None;
+    }
+    let old_loc = from.find_device(target.id)?;
+    let source = from.device_info(old_loc);
+    (source.has_instance
+        && source.sig == target.sig
+        && source.latency == target.latency
+        && source.descs == target.descs)
+        .then_some(old_loc)
+}
+
+/// Every installed plan owns all its advertised instances. Check this before
+/// moving anything out of the active graph: after a fault (or a caller using
+/// the wrong predecessor) a pre-link may no longer have an owner.
+pub(crate) fn can_install(
+    plan: &RenderPlan,
+    rt: &mut RtState,
+    active: Option<&RenderPlan>,
+) -> bool {
+    plan.device_index.iter().all(|&(_, loc)| {
+        !plan.device_info(loc).has_instance
+            || device_rt(rt, loc).proc.is_some()
+            || active.is_some_and(|old| compatible_owner(old, plan, loc).is_some())
+    })
+}
+
+/// Skipped plans only supply pre-linked processors introduced since the last
+/// audible plan. The audible graph has priority even across remove + undo.
+/// All plans were rate-checked before claiming. No processor is dropped here.
+pub(crate) fn carry_devices(
+    old_plan: &RenderPlan,
+    old: &mut RtState,
+    new_plan: &RenderPlan,
+    new: &mut RtState,
+    audible: bool,
+) {
+    if old_plan.config.max_block != new_plan.config.max_block {
         return;
     }
-    for &(id, loc) in &new_plan.device_index {
-        let Some(oloc) = old_plan.find_device(id) else {
-            continue;
-        };
-        let (from, to) = (old_plan.device_info(oloc), new_plan.device_info(loc));
-        if from.sig != to.sig || from.latency != to.latency || !to.has_instance {
+    for &(_, loc) in &new_plan.device_index {
+        let nd = device_rt(new, loc);
+        if !audible && nd.proc.is_some() {
             continue;
         }
-        let od = match oloc.track {
-            Some(t) => &mut old.tracks[t].devices[oloc.index],
-            None => &mut old.master.devices[oloc.index],
+        let Some(oloc) = compatible_owner(old_plan, new_plan, loc) else {
+            continue;
         };
-        let nd = match loc.track {
-            Some(t) => &mut new.tracks[t].devices[loc.index],
-            None => &mut new.master.devices[loc.index],
-        };
+        let od = device_rt(old, oloc);
         if od.proc.is_some() {
             std::mem::swap(&mut od.proc, &mut nd.proc);
             std::mem::swap(&mut od.bypass, &mut nd.bypass);
