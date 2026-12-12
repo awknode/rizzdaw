@@ -20,10 +20,14 @@ fn wide_drawer_paints_settings_and_history_above_footer() {
         for label in [
             "Record",
             "Start  ·  Bar 2 · Beat 2 + 480/960",
+            "Last full pass imports · Backing does not restart or sync",
             "Save input preferences",
             "During take",
             "Check timing",
             "Add as new track",
+            "00:02.000",
+            "Bar 1 · Beat 1  ·  Mono  ·  48000 Hz",
+            "Saved",
             "Use headphones to avoid feedback and click bleed.",
         ] {
             assert!(
@@ -39,6 +43,27 @@ fn wide_drawer_paints_settings_and_history_above_footer() {
         h.run_steps(3);
         assert_eq!(h.state().prefs.click.count_bars, 2);
     }
+}
+
+#[test]
+fn narrow_multi_pass_keeps_backing_warning_above_settings() {
+    let mut recorder = Recorder::default();
+    recorder.simulate_passes(Path::new("Take.wav"));
+    recorder.take_finished().unwrap().unwrap();
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(vec2(540., 320.))
+        .build_ui_state(
+            |ui, r: &mut Recorder| r.ui(ui, Path::new("."), 120., 5280),
+            recorder,
+        );
+    h.run_steps(3);
+    let input = h.get_by_label("Save input preferences").rect();
+    assert!(h.output().shapes.iter().any(|item| {
+        matches!(&item.shape, egui::Shape::Text(text) if text.galley.text()=="Last full pass imports · Backing does not restart or sync"
+            && !text.galley.elided && item.clip_rect.contains_rect(text.visual_bounding_rect())
+            && text.visual_bounding_rect().bottom() < input.top())
+    }));
 }
 
 #[test]

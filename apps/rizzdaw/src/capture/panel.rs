@@ -2,14 +2,25 @@ use std::path::Path;
 use std::sync::atomic::Ordering::Relaxed;
 
 use cpal::traits::{DeviceTrait, HostTrait};
-use egui::{Button, DragValue, Frame, Label, RichText, Ui, vec2};
+use egui::{Button, DragValue, Frame, Label, Ui, vec2};
 use rizz_core::time::{PPQ, TICKS_PER_BAR};
-use rizz_ui::theme::tokens as color;
+use rizz_ui::theme::{signal, tokens as color};
 
 use super::{MAX_BARS, MAX_OFFSET_MS, MAX_PASSES, Recorder, device};
 
 #[cfg(test)]
 mod tests;
+
+const SAVE_SCOPE: &str =
+    "Save input and timing settings. Monitoring and extra passes reset on launch.";
+
+pub(super) fn clock(ms: u64) -> String {
+    format!("{:02}:{:02}.{:03}", ms / 60000, ms / 1000 % 60, ms % 1000)
+}
+
+fn bar_suffix(bars: u16) -> &'static str {
+    if bars == 1 { " bar" } else { " bars" }
+}
 
 pub(crate) fn position(ticks: i64) -> String {
     let ticks = ticks.max(0);
@@ -71,20 +82,24 @@ impl Recorder {
     }
 
     fn input_settings(&mut self, ui: &mut Ui) {
-        let input_label = ui.horizontal(|ui| {
-            let title = ui.strong("INPUT");
-            if ui
-                .button("Save input preferences")
-                .on_hover_text("Save input and timing settings. Monitoring and extra passes reset on launch.")
-                .clicked()
-            {
-                self.notice = self.prefs.save().map_or_else(
-                    |e| format!("Cannot save preferences: {e}"),
-                    |()| "Input preferences saved".into(),
-                );
-            }
-            title.id
-        }).inner;
+        let input_label = ui
+            .horizontal(|ui| {
+                let title = signal::section(ui, "INPUT", signal::AQUA);
+                let save = ui.button(signal::field("Save input preferences").color(signal::LILAC));
+                ui.ctx()
+                    .accesskit_node_builder(save.id, |n| n.set_description(SAVE_SCOPE));
+                if save.on_hover_text(SAVE_SCOPE).clicked() {
+                    self.notice = self.prefs.save().map_or_else(
+                        |e| format!("Cannot save preferences: {e}"),
+                        |()| {
+                            "Input and timing saved · Monitoring and extra passes reset on launch."
+                                .into()
+                        },
+                    );
+                }
+                title.id
+            })
+            .inner;
         ui.horizontal(|ui| {
             if ui
                 .button("Refresh")
@@ -94,16 +109,13 @@ impl Recorder {
                 self.refresh();
             }
             let devices = self.devices.as_deref().unwrap_or_default();
-            let label = self
-                .prefs
-                .device
-                .as_ref()
-                .map_or("System default input", |id| {
-                    devices
-                        .iter()
-                        .find(|(key, _)| key == id)
-                        .map_or("Missing input", |(_, name)| name.as_str())
-                });
+            let label = match &self.prefs.device {
+                None => signal::field("System default input"),
+                Some(id) => devices.iter().find(|(key, _)| key == id).map_or_else(
+                    || signal::field("Missing input").color(color::WARNING),
+                    |(_, name)| signal::field(name),
+                ),
+            };
             egui::ComboBox::from_id_salt("take-input")
                 .width(ui.available_width())
                 .truncate()
@@ -122,36 +134,38 @@ impl Recorder {
             ui.selectable_value(&mut self.prefs.stereo, false, "Mono");
             ui.selectable_value(&mut self.prefs.stereo, true, "Stereo");
             let mut channel = self.prefs.channel + 1;
-            let label = ui.label("Channel");
+            let label = ui.label(signal::field("Channel"));
             ui.add(DragValue::new(&mut channel).range(1..=64))
                 .labelled_by(label.id);
             self.prefs.channel = channel - 1;
             if self.prefs.stereo {
-                ui.label(format!("+ {}", channel + 1));
+                ui.label(signal::value(format!("+ {}", channel + 1)));
             }
         });
-        ui.checkbox(
-            &mut self.prefs.monitor,
-            "Monitor this take  ·  default output  /  −18 dB",
-        );
+        ui.horizontal_wrapped(|ui| {
+            let monitor = ui.checkbox(&mut self.prefs.monitor, signal::field("Monitor this take"));
+            ui.ctx().accesskit_node_builder(monitor.id, |n| {
+                n.set_description("Default output at −18 dB")
+            });
+            ui.label(signal::hint("Default output"));
+            ui.label(signal::value("−18 dB"));
+        });
         ui.label(
-            RichText::new("Use headphones to avoid feedback and click bleed.")
-                .small()
-                .color(color::WARNING),
+            signal::hint("Use headphones to avoid feedback and click bleed.").color(color::WARNING),
         );
     }
 
     fn timing_settings(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.strong("TIMING");
+        ui.horizontal_wrapped(|ui| {
+            signal::section(ui, "TIMING", signal::AQUA);
             if ui
-                .button("Check timing")
+                .button(signal::field("Check timing").color(signal::AQUA))
                 .on_hover_text("Compare two WAVs to estimate an offset for future takes")
                 .clicked()
             {
                 self.timing.open = true;
             }
-            let label = ui.label("Offset");
+            let label = ui.label(signal::field("Offset"));
             ui.add(
                 DragValue::new(&mut self.prefs.offset_ms)
                     .range(-MAX_OFFSET_MS..=MAX_OFFSET_MS)
@@ -160,21 +174,22 @@ impl Recorder {
             .labelled_by(label.id)
             .on_hover_text("Negative shifts earlier. Audio before project start is trimmed.");
         });
-        ui.horizontal(|ui| {
-            let punch = ui.label("Punch");
+        ui.horizontal_wrapped(|ui| {
+            let punch = ui.label(signal::field("Punch"));
+            let unit = bar_suffix(self.prefs.bars);
             ui.add(
                 DragValue::new(&mut self.prefs.bars)
                     .range(0..=MAX_BARS)
-                    .suffix(" bars"),
+                    .suffix(unit),
             )
             .labelled_by(punch.id);
-            ui.weak("0 = manual");
+            ui.label(signal::hint("0 = manual"));
             let max = MAX_BARS
                 .checked_div(self.prefs.bars)
                 .unwrap_or(1)
                 .min(MAX_PASSES);
             let mut passes = (self.prefs.extra_passes + 1).min(max);
-            let label = ui.label("Passes").on_hover_text(
+            let label = ui.label(signal::field("Passes")).on_hover_text(
                 "Choose 1–64 bars for multiple passes · up to 8 passes and 128 bars total",
             );
             ui.add_enabled(max > 1, DragValue::new(&mut passes).range(1..=max))
@@ -184,13 +199,13 @@ impl Recorder {
         });
         let click = &mut self.prefs.click;
         ui.horizontal(|ui| {
-            ui.label("Count-in");
+            ui.label(signal::field("Count-in"));
             ui.selectable_value(&mut click.count_bars, 0, "Off");
             ui.selectable_value(&mut click.count_bars, 1, "1 bar");
             ui.selectable_value(&mut click.count_bars, 2, "2 bars");
         });
-        ui.horizontal(|ui| {
-            let label = ui.label("Click volume");
+        ui.horizontal_wrapped(|ui| {
+            let label = ui.label(signal::field("Click volume"));
             ui.spacing_mut().slider_width = (ui.available_width() - 164.).clamp(48., 180.);
             ui.add(egui::Slider::new(&mut click.volume, 0..=100).suffix("%"))
                 .labelled_by(label.id)
@@ -198,7 +213,9 @@ impl Recorder {
             ui.checkbox(&mut click.through_take, "During take")
                 .on_hover_text("Also works without a count-in. Click is not mixed into the WAV.");
         });
-        ui.small("Negative shifts earlier · Audio before bar 1 is trimmed.");
+        ui.label(signal::hint(
+            "Negative offsets shift earlier. Audio before bar 1 is trimmed.",
+        ));
     }
 
     fn meters(&mut self, ui: &mut Ui) {
@@ -224,7 +241,10 @@ impl Recorder {
                 color::SUCCESS
             };
             ui.horizontal(|ui| {
-                ui.monospace(format!("IN {:02}", self.prefs.channel as usize + i + 1));
+                ui.label(signal::value(format!(
+                    "IN {:02}",
+                    self.prefs.channel as usize + i + 1
+                )));
                 let (bar, _) = ui.allocate_exact_size(
                     vec2((ui.available_width() - 110.0).max(16.0), 16.0),
                     egui::Sense::hover(),
@@ -246,7 +266,7 @@ impl Recorder {
                 } else {
                     format!("{db:.1} dB")
                 };
-                ui.label(RichText::new(level).monospace().color(tint));
+                ui.label(signal::value(level).color(tint));
             });
         }
     }
@@ -265,7 +285,7 @@ impl Recorder {
                     ready,
                     Button::image_and_text(
                         rizz_ui::theme::Icon::Mic.image(16., color::BG),
-                        RichText::new("Record").strong().color(color::BG),
+                        signal::field("Record").color(color::BG),
                     )
                     .fill(color::DANGER)
                     .min_size(vec2(108., 32.)),
@@ -279,7 +299,7 @@ impl Recorder {
             if ui
                 .add_enabled(
                     active && !stopping,
-                    Button::new(RichText::new(action).strong().color(color::BG))
+                    Button::new(signal::field(action).color(color::BG))
                         .fill(color::TEXT)
                         .min_size(vec2(84., 32.)),
                 )
@@ -308,7 +328,7 @@ impl Recorder {
             } else {
                 ("OPENING", color::TEXT_DIM)
             };
-            ui.label(RichText::new(status).strong().color(tint));
+            signal::tag(ui, status, tint);
             let ms = if active {
                 self.live.frames.load(Relaxed) * 1000 / u64::from(rate.max(1))
             } else {
@@ -317,49 +337,48 @@ impl Recorder {
             let readout = if counting {
                 format!("{beats} {}", if beats == 1 { "beat" } else { "beats" })
             } else {
-                format!("{:02}:{:02}.{:03}", ms / 60000, ms / 1000 % 60, ms % 1000)
+                clock(ms)
             };
-            ui.label(RichText::new(readout).monospace().size(color::FONT_DISPLAY));
+            ui.label(signal::value(readout).size(color::FONT_DISPLAY));
             ui.separator();
             if !active {
-                ui.label(format!("Start  ·  {}", position(at_ticks)));
-                ui.weak(format!("{bpm:.2} BPM"));
+                ui.label(signal::value(format!("Start  ·  {}", position(at_ticks))));
+                ui.label(signal::value(format!("{bpm:.2} BPM")).color(signal::AQUA));
             } else if rate > 0 {
-                ui.label(format!("{rate} Hz  /  float WAV"));
+                ui.label(signal::value(format!("{rate} Hz")));
+                ui.label(signal::hint("Float WAV"));
             }
+            let bars = self.prefs.bars;
+            let unit = bar_suffix(bars);
             if self.prefs.extra_passes > 0 {
                 let passes = 1 + self.prefs.extra_passes;
-                let bars = self.prefs.bars;
-                let details = format!(
-                    "{passes} × {bars} bars · Last full pass imports · Backing does not restart or sync"
+                ui.label(signal::value(format!("{passes} × {bars}{unit}")))
+                    .on_hover_text("Consecutive passes · one WAV per pass");
+                ui.label(
+                    signal::hint("Last full pass imports · Backing does not restart or sync")
+                        .color(color::WARNING),
                 );
-                ui.add(Label::new(RichText::new(&details).color(color::WARNING)).truncate())
-                    .on_hover_text(format!("{details}\nConsecutive passes · one WAV per pass"));
-            } else if self.prefs.bars > 0 {
-                ui.label(format!("Punch  ·  {} bars", self.prefs.bars));
+            } else if bars > 0 {
+                ui.label(signal::value(format!("Punch  ·  {bars}{unit}")));
             } else {
-                ui.label("Manual stop");
+                ui.label(signal::hint("Manual stop"));
             }
         };
-        if ui.available_width() < 760. {
-            ui.horizontal_wrapped(controls);
-        } else {
-            ui.horizontal(controls);
-        }
+        ui.horizontal_wrapped(controls);
     }
 
     fn live_status(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.strong("INPUT PEAKS");
-            ui.weak("−60 to 0 dBFS  ·  6 dB per division");
+        ui.horizontal_wrapped(|ui| {
+            signal::section(ui, "INPUT PEAKS", signal::AQUA);
+            ui.label(signal::hint("−60 to 0 dBFS  ·  6 dB per division"));
             let name = self
                 .prefs
                 .device
                 .as_ref()
                 .and_then(|id| self.devices.as_ref()?.iter().find(|(key, _)| key == id));
-            ui.add(
-                Label::new(name.map_or("System default input", |(_, name)| name.as_str()))
-                    .truncate(),
+            signal::summary(
+                ui,
+                name.map_or("System default input", |(_, name)| name.as_str()),
             );
         });
         self.meters(ui);
@@ -458,7 +477,7 @@ impl Recorder {
             });
         }
         ui.horizontal(|ui| {
-            ui.weak("Takes folder")
+            ui.label(signal::hint("Takes folder"))
                 .on_hover_text(folder.display().to_string());
             if !self.notice.is_empty() {
                 ui.separator();
@@ -466,8 +485,11 @@ impl Recorder {
                     Some((text, _)) if text.starts_with("Saved at Bar ") => text,
                     _ => &self.notice,
                 };
-                ui.add(Label::new(summary).truncate())
+                ui.add(Label::new(signal::field(summary)).truncate())
                     .on_hover_text(&self.notice);
+            } else if !self.active() {
+                ui.separator();
+                signal::summary(ui, &folder.display().to_string());
             }
         });
     }

@@ -3,7 +3,8 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::thread::JoinHandle;
 
-use egui::{Button, ComboBox, Label, TextEdit, Ui};
+use egui::{Button, ComboBox, TextEdit, Ui};
+use rizz_ui::theme::{self, signal};
 
 use super::{Audition, Frame, Saved, Take, TakeStatus, device, preview};
 
@@ -17,17 +18,26 @@ struct Entry {
 }
 
 impl Entry {
-    fn title(&self) -> String {
-        let s = &self.saved;
-        let status = match s.status {
+    fn status(&self) -> &'static str {
+        match self.saved.status {
             TakeStatus::Saved => "Saved",
             TakeStatus::Short => "Short",
             TakeStatus::Partial => "Partial",
-        };
-        let duration = f64::from(s.frames) / f64::from(s.spec.sample_rate);
+        }
+    }
+
+    fn duration(&self) -> String {
+        let rate = u64::from(self.saved.spec.sample_rate);
+        super::panel::clock((u64::from(self.saved.frames) * 1000 + rate / 2) / rate)
+    }
+
+    fn title(&self) -> String {
         format!(
-            "#{}  {status}  ·  {duration:.3} s  ·  {}",
-            self.number, self.label
+            "#{}  {}  ·  {}  ·  {}",
+            self.number,
+            self.status(),
+            self.duration(),
+            self.label
         )
     }
 }
@@ -130,25 +140,43 @@ impl Review {
     }
 
     pub fn ui(&mut self, ui: &mut Ui, notice: &mut String) -> Option<Take> {
-        if self.entries.is_empty() {
-            ui.strong("SESSION TAKES");
-            ui.weak("Record a take to preview it here. If recording is interrupted, check here for a partial WAV before recording again.");
-            return None;
-        }
-        self.visible = true;
         let current = self.selected;
-        let takes = ui.horizontal(|ui| {
-            let title = ui.strong(format!("SESSION TAKES  ·  {} / {LIMIT}", self.entries.len()))
-                .on_hover_text("Last 64 takes for this project session. Labels stay here; WAVs stay on disk.");
-            let saved = &self.entries[current].saved;
-            let layout = if saved.spec.channels == 1 { "Mono" } else { "Stereo" };
-            let details = format!("{layout}  ·  {} Hz  ·  {}", saved.spec.sample_rate, super::position(saved.ticks));
-            ui.add(Label::new(details).truncate())
-                .on_hover_text(saved.path.display().to_string());
-            title
-        }).inner;
+        let takes = ui
+            .horizontal_wrapped(|ui| {
+                let title = signal::section(ui, "SESSION TAKES", signal::LILAC).on_hover_text(
+                    "Last 64 takes for this project session. Labels stay here; WAVs stay on disk.",
+                );
+                ui.label(
+                    signal::value(format!("{} / {LIMIT}", self.entries.len()))
+                        .color(theme::TEXT_DIM),
+                );
+                if let Some(entry) = self.entries.get(current) {
+                    ui.label(signal::value(entry.duration()));
+                    let color = match entry.saved.status {
+                        TakeStatus::Saved => theme::SUCCESS,
+                        TakeStatus::Short | TakeStatus::Partial => theme::WARNING,
+                    };
+                    signal::tag(ui, entry.status(), color);
+                }
+                title
+            })
+            .inner;
+        let Some(selected) = self.entries.get(current) else {
+            ui.label(signal::title("No takes yet"));
+            ui.label(signal::hint(
+                "Record a take to label it and preview the first 10 seconds.",
+            ));
+            ui.label(signal::hint(
+                "If recording is interrupted, check here for a partial WAV before recording again.",
+            ));
+            return None;
+        };
+        self.visible = true;
         ComboBox::from_id_salt("session-takes")
-            .selected_text(self.entries[current].title())
+            .selected_text(signal::field(format!(
+                "#{}  ·  {}",
+                selected.number, selected.label
+            )))
             .width(ui.available_width())
             .truncate()
             .show_ui(ui, |ui| {
@@ -163,12 +191,12 @@ impl Review {
         }
         let entry = &mut self.entries[self.selected];
         ui.horizontal(|ui| {
-            let label = ui.label("Session label");
+            let label = ui.label(signal::field("Session label"));
             ui.add(
                 TextEdit::singleline(&mut entry.label)
                     .char_limit(40)
                     .id_salt(entry.number)
-                    .desired_width(200.),
+                    .desired_width(ui.available_width() - 12.),
             )
             .labelled_by(label.id);
         });
@@ -177,31 +205,52 @@ impl Review {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(33));
         }
-        ui.horizontal(|ui| {
-            if playing || (self.loading.is_some() && !self.cancelled) {
-                if ui
-                    .button(if playing {
-                        "Stop preview"
-                    } else {
-                        "Cancel preview"
-                    })
+        let delivery = ui
+            .horizontal_wrapped(|ui| {
+                if playing || (self.loading.is_some() && !self.cancelled) {
+                    if ui
+                        .button(if playing {
+                            "Stop preview"
+                        } else {
+                            "Cancel preview"
+                        })
+                        .clicked()
+                    {
+                        self.stop();
+                    }
+                } else if ui
+                    .add_enabled(
+                        self.loading.is_none(),
+                        Button::new(signal::field("Preview · first 10 s").color(signal::AQUA)),
+                    )
                     .clicked()
+                    && let Err(e) = self.load()
                 {
-                    self.stop();
+                    *notice = e;
                 }
-            } else if ui
-                .add_enabled(self.loading.is_none(), Button::new("Preview · first 10 s"))
-                .clicked()
-                && let Err(e) = self.load()
-            {
-                *notice = e;
-            }
-            ui.button("Add as new track")
-                .on_hover_text("Import at the original recording tick")
-                .clicked()
-                .then(|| self.deliver())
-        })
-        .inner
+                ui.add(signal::primary("Add as new track", signal::LILAC))
+                    .on_hover_text("Import at the original recording tick")
+                    .clicked()
+                    .then(|| self.deliver())
+            })
+            .inner;
+        // Keep the actions above the scroll fold in a shallow drawer.
+        let saved = &self.entries[self.selected].saved;
+        let layout = if saved.spec.channels == 1 {
+            "Mono"
+        } else {
+            "Stereo"
+        };
+        ui.label(
+            signal::value(format!(
+                "{}  ·  {layout}  ·  {} Hz",
+                super::position(saved.ticks),
+                saved.spec.sample_rate
+            ))
+            .color(theme::TEXT_DIM),
+        )
+        .on_hover_text(saved.path.display().to_string());
+        delivery
     }
 }
 
