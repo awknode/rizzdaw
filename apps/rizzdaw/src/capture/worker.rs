@@ -14,7 +14,7 @@ use rtrb::{Consumer, RingBuffer};
 
 use super::input::{Monitor, Tap, microphone};
 use super::{
-    CANCELLED, Frame, Live, Preferences, Take, device,
+    Batch, CANCELLED, Frame, Live, MAX_BARS, MAX_PASSES, Preferences, Saved, device,
     metronome::{Click, CountIn},
 };
 
@@ -53,6 +53,8 @@ struct Plan {
     count_in: CountIn,
     skip: u64,
     frames: u64,
+    lengths: Vec<u32>,
+    bars: u16,
     spec: WavSpec,
 }
 
@@ -62,7 +64,7 @@ pub(super) fn record(
     live: Arc<Live>,
     bpm: f64,
     at: i64,
-) -> Take {
+) -> Result<Batch, String> {
     let (device, config) = input(&prefs)?;
     let rate = config.sample_rate();
     let plan = Plan::new(&prefs, rate, bpm, at)?;
@@ -92,7 +94,7 @@ pub(super) fn record(
             let map = TempoBpm::new(bpm)
                 .and_then(|tempo| ConstantTempoMap::new(tempo, format.sample_rate()))
                 .map_err(|e| e.to_string())?;
-            Some(Click::new(&prefs.click, map, prefs.bars))
+            Some(Click::new(&prefs.click, map, plan.bars))
         } else {
             None
         };
@@ -102,6 +104,9 @@ pub(super) fn record(
     } else {
         (None, None)
     };
+    // Open before handing the producer to CPAL. The consumer then outlives
+    // the input stream on every exit, including a failed play or spawn.
+    let mut sink = FileSink::open(&folder, &plan, consumer)?;
     let tap = Tap {
         live: live.clone(),
         disk,
@@ -113,15 +118,12 @@ pub(super) fn record(
         remaining: plan.frames,
         previous: None,
     };
-    // Open before handing the producer to CPAL. The consumer then outlives
-    // the input stream on every exit, including a failed play or spawn.
-    let mut sink = FileSink::open(&folder, plan.spec, consumer)?;
     let mut stream = match device::build!(&device, config, microphone, tap).and_then(|stream| {
         live.armed.store(true, Relaxed);
         stream.play()
     }) {
         Ok(stream) => stream,
-        Err(message) => return sink.finish(plan.ticks, Some(message), Ok(())),
+        Err(message) => return sink.finish(Some(message), Ok(())),
     };
     let mut progress = Instant::now();
     let mut received = 0;
@@ -166,7 +168,7 @@ pub(super) fn record(
     drop(stream);
     drop(output);
     let fault = completion_fault(&live, fault);
-    sink.finish(plan.ticks, fault, write)
+    sink.finish(fault, write)
 }
 
 fn completion_fault(live: &Live, mut fault: Option<String>) -> Option<String> {
@@ -188,40 +190,108 @@ fn completion_fault(live: &Live, mut fault: Option<String>) -> Option<String> {
 
 struct FileSink {
     path: PathBuf,
-    writer: WavWriter<BufWriter<File>>,
+    writer: Option<WavWriter<BufWriter<File>>>,
     disk: Consumer<Frame>,
     checkpoint: Instant,
+    ticks: i64,
+    lengths: Vec<u32>,
+    files: Vec<Saved>,
 }
 
 impl FileSink {
-    fn open(folder: &Path, spec: WavSpec, disk: Consumer<Frame>) -> Result<Self, String> {
+    fn open(folder: &Path, plan: &Plan, disk: Consumer<Frame>) -> Result<Self, String> {
         fs::create_dir_all(folder)
             .map_err(|e| format!("Cannot create {}: {e}", folder.display()))?;
-        let path = folder.join(format!("Take-{}.wav", uuid::Uuid::new_v4()));
-        let file = File::create_new(&path)
-            .map_err(|e| format!("Cannot create {}: {e}", path.display()))?;
-        let writer = WavWriter::new(BufWriter::with_capacity(65536, file), spec)
-            .map_err(|e| format!("Cannot start {}: {e}", path.display()))?;
-        Ok(Self {
-            path,
-            writer,
+        let mut sink = Self {
+            path: folder.to_owned(),
+            writer: None,
             disk,
             checkpoint: Instant::now(),
-        })
+            ticks: plan.ticks,
+            lengths: plan.lengths.clone(),
+            files: Vec::with_capacity(plan.lengths.len()),
+        };
+        sink.begin(folder, plan.spec)?;
+        Ok(sink)
     }
 
-    fn drain(&mut self) -> Result<(), hound::Error> {
+    fn begin(&mut self, folder: &Path, spec: WavSpec) -> Result<(), String> {
+        self.path = folder.join(format!("Take-{}.wav", uuid::Uuid::new_v4()));
+        let file = File::create_new(&self.path)
+            .map_err(|e| format!("Cannot create {}: {e}", self.path.display()))?;
+        self.writer = Some(
+            WavWriter::new(BufWriter::with_capacity(65536, file), spec)
+                .map_err(|e| format!("Cannot start {}: {e}", self.path.display()))?,
+        );
+        Ok(())
+    }
+
+    fn close(&mut self) -> Result<(), String> {
+        let Some(writer) = self.writer.take() else {
+            return Ok(());
+        };
+        let spec = writer.spec();
+        let frames = writer.duration();
+        writer
+            .finalize()
+            .map_err(|e| format!("Cannot finalize {}: {e}", self.path.display()))?;
+        if frames == 0 {
+            let _ = fs::remove_file(&self.path);
+        } else {
+            self.files.push(Saved {
+                path: self.path.clone(),
+                ticks: self.ticks,
+                frames,
+                spec,
+                pass: self.files.len() + 1,
+                passes: self.lengths.len().max(1),
+                short: self
+                    .lengths
+                    .get(self.files.len())
+                    .is_some_and(|&end| frames < end),
+            });
+        }
+        Ok(())
+    }
+
+    fn drain(&mut self) -> Result<(), String> {
+        self.write()
+            .map_err(|e| format!("Write failed: {e}. Inspect WAV: {}", self.path.display()))
+    }
+
+    fn write(&mut self) -> Result<(), String> {
         // Bounded snapshot, so a fast producer cannot prevent fault checks.
+        let mut writer = self.writer.as_mut().ok_or("No take writer")?;
+        let mut end = self.lengths.get(self.files.len()).copied();
         for _ in 0..self.disk.slots() {
             if let Ok([left, right]) = self.disk.pop() {
-                self.writer.write_sample(left)?;
-                if self.writer.spec().channels == 2 {
-                    self.writer.write_sample(right)?;
+                // Rotate only when the first sample of the next pass arrives.
+                // A stop exactly on a boundary creates no empty trailing WAV.
+                if end == Some(writer.duration()) {
+                    let spec = writer.spec();
+                    self.close()?;
+                    end = Some(
+                        *self
+                            .lengths
+                            .get(self.files.len())
+                            .ok_or("Pass limit reached")?,
+                    );
+                    let folder = self
+                        .path
+                        .parent()
+                        .ok_or("Missing take directory")?
+                        .to_owned();
+                    self.begin(&folder, spec)?;
+                    writer = self.writer.as_mut().ok_or("No take writer")?;
+                }
+                writer.write_sample(left).map_err(|e| e.to_string())?;
+                if writer.spec().channels == 2 {
+                    writer.write_sample(right).map_err(|e| e.to_string())?;
                 }
             }
         }
         if self.checkpoint.elapsed() >= Duration::from_secs(1) {
-            self.writer.flush()?;
+            writer.flush().map_err(|e| e.to_string())?;
             self.checkpoint = Instant::now();
         }
         Ok(())
@@ -229,30 +299,29 @@ impl FileSink {
 
     fn finish(
         mut self,
-        ticks: i64,
-        fault: Option<String>,
-        write: Result<(), hound::Error>,
-    ) -> Take {
-        let write = write.and_then(|()| self.drain());
-        let frames = self.writer.duration();
-        let finalized = self.writer.finalize();
-        write.and(finalized).map_err(|e| {
-            format!(
-                "Write failed: {e}. Inspect partial WAV: {}",
-                self.path.display()
-            )
-        })?;
-        if frames == 0 {
-            let _ = fs::remove_file(&self.path);
+        mut fault: Option<String>,
+        write: Result<(), String>,
+    ) -> Result<Batch, String> {
+        if let Err(error) = write.and_then(|()| self.drain()) {
+            // Never offer a possibly corrupt write for import.
+            if let Some(writer) = self.writer.take() {
+                let _ = writer.finalize();
+            }
+            fault = Some(error);
+        } else if let Err(error) = self.close() {
+            fault = Some(error);
+        } else if let Some(reason) = &mut fault
+            && let Some(last) = self.files.pop()
+        {
+            *reason = format!("{reason}. Partial WAV saved: {}", last.path.display());
+        }
+        if self.files.is_empty() {
             return Err(fault.unwrap_or_else(|| "No frames recorded".into()));
         }
-        if let Some(reason) = fault {
-            return Err(format!(
-                "{reason}. Partial WAV saved: {}",
-                self.path.display()
-            ));
-        }
-        Ok((self.path, ticks))
+        Ok(Batch {
+            files: self.files,
+            fault,
+        })
     }
 }
 
@@ -271,20 +340,39 @@ impl Plan {
         let skip = start.min(0).unsigned_abs();
         let channels = if prefs.stereo { 2 } else { 1 };
         let limit = (u64::from(u32::MAX) - 128) / (4 * u64::from(channels));
-        let frames = if prefs.bars == 0 {
+        if prefs.extra_passes >= MAX_PASSES || (prefs.bars == 0 && prefs.extra_passes != 0) {
+            return Err("Choose 1–8 passes and a fixed length for multiple passes".into());
+        }
+        let passes = prefs.extra_passes + 1;
+        if prefs.bars > MAX_BARS / passes {
+            return Err("Reduce passes or punch length to 128 bars total".into());
+        }
+        let bars = prefs.bars * passes;
+        let mut lengths = Vec::new();
+        let frames = if bars == 0 {
             limit
         } else {
-            map.ticks_to_samples(Ticks(i64::from(prefs.bars) * TICKS_PER_BAR))
-                .0 as u64
+            let mut previous = 0;
+            for pass in 1..=passes {
+                // Absolute endpoints match the click grid even at fractional BPM.
+                let end = map
+                    .ticks_to_samples(Ticks(i64::from(prefs.bars * pass) * TICKS_PER_BAR))
+                    .0 as u64;
+                if end > limit {
+                    return Err("Punch too long for WAV; reduce bars".into());
+                }
+                lengths.push((end - previous) as u32);
+                previous = end;
+            }
+            previous
         };
-        if frames > limit {
-            return Err("Punch too long for WAV; reduce bars".into());
-        }
         Ok(Self {
             ticks,
             count_in: CountIn::new(map, prefs.click.count_bars),
             skip,
             frames,
+            lengths,
+            bars,
             spec: WavSpec {
                 channels,
                 sample_rate: rate,
