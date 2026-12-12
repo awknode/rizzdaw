@@ -1977,14 +1977,19 @@ fn title_slot(head: Rect, lanes: Rect) -> Option<Rect> {
 }
 
 fn welcome(ui: &mut Ui, lanes: Rect, intents: &mut Intents) {
-    if lanes.width() < 420. || lanes.height() < 108. {
+    use theme::signal::{AQUA, LILAC};
+    if lanes.width() < 370. || lanes.height() < 108. {
         return;
     }
     let p = ui.painter_at(lanes);
     let center = lanes.center();
-    let tall = lanes.height() > 180.;
-    let h = if tall { 156. } else { 100. };
-    let card = Rect::from_center_size(center, Vec2::new(416., h));
+    let tall = lanes.height() >= 208. && lanes.width() >= 470.;
+    let size = if tall {
+        Vec2::new(456., 192.)
+    } else {
+        Vec2::new(354., 100.)
+    };
+    let card = Rect::from_center_size(center, size);
     p.rect(
         card,
         10,
@@ -1993,17 +1998,59 @@ fn welcome(ui: &mut Ui, lanes: Rect, intents: &mut Intents) {
         StrokeKind::Inside,
     );
     let x = center.x;
-    let y = card.bottom();
+    let y = card.top() + if tall { 114. } else { 100. };
     if tall {
+        // Keep the drop target available even when starting a new song from scratch.
+        let left = card.left() + 20.;
+        let right = card.right() - 20.;
+        p.text(
+            Pos2::new(left, y + 11.),
+            Align2::LEFT_CENTER,
+            "OR START WITH",
+            theme::semibold(11.),
+            LILAC,
+        );
+        p.hline(left + 104. ..=right, y + 11., Stroke::new(1., STROKE));
+        for (i, (icon, label, id, color)) in [
+            (
+                Icon::Activity,
+                "Make a beat",
+                CommandId::Drums,
+                theme::SUCCESS,
+            ),
+            (Icon::Music, "Write notes", CommandId::MidiStudio, LILAC),
+            (Icon::Mic, "Set up a take", CommandId::Record, theme::DANGER),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = Rect::from_min_size(
+                Pos2::new(left + i as f32 * 141., y + 29.),
+                Vec2::new(134., 32.),
+            );
+            if ui
+                .place(
+                    r,
+                    Button::new(label)
+                        .with_icon(icon)
+                        .icon_tint(color)
+                        .min_size(r.size())
+                        .shortcut(crate::keymap::shortcut_text(id)),
+                )
+                .clicked()
+            {
+                intents.command(id);
+            }
+        }
         Icon::AudioWaveform.paint(
             ui,
-            Rect::from_center_size(Pos2::new(x, y - 125.), Vec2::splat(32.)),
-            28.,
-            ACCENT_B,
+            Rect::from_center_size(Pos2::new(x - 118., y - 83.), Vec2::splat(24.)),
+            22.,
+            AQUA,
         );
     }
     p.text(
-        Pos2::new(x, y - 83.),
+        Pos2::new(x + if tall { 14. } else { 0. }, y - 83.),
         Align2::CENTER_CENTER,
         "Drop audio files here",
         theme::semibold(18.),
@@ -2036,6 +2083,7 @@ fn welcome(ui: &mut Ui, lanes: Rect, intents: &mut Intents) {
                 r,
                 Button::new(label)
                     .with_icon(icon)
+                    .icon_tint(AQUA)
                     .min_size(r.size())
                     .shortcut(crate::keymap::shortcut_text(id)),
             )
@@ -2048,6 +2096,28 @@ fn welcome(ui: &mut Ui, lanes: Rect, intents: &mut Intents) {
 
 #[cfg(test)]
 mod file_drop_tests;
+
+#[test]
+fn welcome_actions_use_normal_host_dispatch() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    for (name, command) in [
+        ("Set up a take", CommandId::Record),
+        ("Write notes", CommandId::MidiStudio),
+        ("Make a beat", CommandId::Drums),
+    ] {
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(540., 260.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, intents| welcome(ui, ui.max_rect(), intents),
+                Intents::default(),
+            );
+        h.run_steps(2);
+        h.get_by_label(name).click();
+        h.run_steps(3);
+        assert_eq!(h.state().commands, [command]);
+    }
+}
 
 #[cfg(test)]
 mod selection_tests;

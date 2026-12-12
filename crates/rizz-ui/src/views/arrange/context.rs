@@ -125,7 +125,8 @@ impl ArrangeView {
             } else {
                 &clip.name
             };
-            ui.add(egui::Label::new(RichText::new(name).strong().color(ACCENT_A)).truncate());
+            ui.add(egui::Label::new(theme::signal::title(name)).truncate())
+                .on_hover_text(name);
             let count = target.selection.clips.len();
             let editor = egui::Button::image_and_text(icon.image(15., ACCENT_A), open);
             if item(
@@ -229,14 +230,10 @@ impl ArrangeView {
         } else {
             format!(" + {} ticks", at % 960)
         };
-        ui.label(
-            RichText::new(format!("{position}{offset}"))
-                .strong()
-                .color(ACCENT_A),
-        );
+        ui.label(theme::signal::value(format!("{position}{offset}")).color(theme::signal::AQUA));
         if let Some((i, name)) = lane {
             let track = format!("Track {} · {name}", i + 1);
-            ui.add(egui::Label::new(RichText::new(track).color(TEXT_DIM)).truncate());
+            theme::signal::summary(ui, &track);
         }
         let mut arm = |label: &str, track| {
             let button = egui::Button::image_and_text(Icon::Mic.image(15., theme::DANGER), label);

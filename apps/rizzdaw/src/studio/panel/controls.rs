@@ -1,8 +1,7 @@
-use egui::{Button, Color32, Frame, Response, RichText, Ui, vec2};
+use egui::{Button, Color32, Response, RichText, Ui, vec2};
 use rizz_ui::theme::{self, Icon};
 
-pub(super) const AQUA: Color32 = Color32::from_rgb(101, 222, 227);
-pub(super) const LILAC: Color32 = Color32::from_rgb(195, 175, 255);
+pub(super) use theme::signal::{AQUA, LILAC};
 pub(super) const LOCKED: &str = "Finish the current recording or Studio task first";
 
 pub(super) fn style(ui: &mut Ui, compact: bool) {
@@ -55,12 +54,5 @@ pub(super) fn action(label: &str, icon: Option<Icon>, primary: Option<Color32>) 
 }
 
 pub(super) fn badge(ui: &mut Ui, label: &str, color: Color32) -> Response {
-    Frame::new()
-        .fill(theme::lerp_color(theme::PANEL, color, 0.1))
-        .corner_radius(5)
-        .inner_margin(egui::Margin::symmetric(6, 3))
-        .show(ui, |ui| {
-            ui.label(RichText::new(label).strong().color(color))
-        })
-        .inner
+    theme::signal::tag(ui, label, color)
 }

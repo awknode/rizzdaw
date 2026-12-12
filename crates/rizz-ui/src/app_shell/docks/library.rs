@@ -1,4 +1,5 @@
 //! Files tab. Keep the host's immutable snapshot and filter only on change.
+use crate::theme::signal;
 use crate::widgets::{Button, ButtonKind};
 use egui::{Color32, Label, RichText, vec2};
 use std::sync::{Arc, Weak};
@@ -120,15 +121,20 @@ impl Results {
             }
         });
         let Some(folder) = &view.folder else {
-            let rect = ui.available_rect_before_wrap();
-            if rect.height() >= 96. {
-                super::toasts::empty_state(
-                    ui,
-                    rect,
-                    Icon::FileAudio,
-                    "No audio files",
-                    "Choose a folder with audio",
-                );
+            if ui.available_height() >= 126. {
+                egui::Frame::NONE.inner_margin(12).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.;
+                    ui.horizontal(|ui| { signal::section(ui, "SAMPLE LIBRARY", AQUA); });
+                    ui.label(signal::field("Choose a folder to browse its sounds."));
+                    ui.label(signal::hint("WAV, FLAC, MP3 and OGG"));
+                    if ui.available_height() >= 110. {
+                        ui.add_space(6.);
+                        ui.separator();
+                        ui.add_space(6.);
+                        ui.label(signal::kicker("QUICK TIP", signal::LILAC));
+                        ui.label(signal::hint("Drag a file to the timeline to add a clip, or to Sampler to slice it first."));
+                    }
+                });
             }
             return;
         };
@@ -140,7 +146,17 @@ impl Results {
         };
         ui.horizontal(|ui| {
             ui.add_space(8.);
-            ui.add(Label::new(RichText::new(&status).small().color(TEXT_DIM)).truncate())
+            if view.status.is_empty() && ui.available_width() >= 186. {
+                let name = folder
+                    .trim_end_matches(['/', '\\'])
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or(folder);
+                let width = (ui.available_width() - 115.).max(36.);
+                ui.add_sized([width, 20.], Label::new(signal::field(name)).truncate())
+                    .on_hover_text(folder.as_ref());
+            }
+            ui.add(Label::new(signal::hint(&status)).truncate())
                 .on_hover_text(format!(
                     "{folder}\n{status}\nSearch by filename or folder. Spaces combine terms."
                 ));
@@ -181,7 +197,7 @@ impl Results {
                 return;
             };
             egui::Frame::NONE.inner_margin(8).show(ui, |ui| {
-                ui.label(guidance);
+                ui.label(signal::hint(guidance));
             });
             return;
         }

@@ -327,22 +327,16 @@ fn loop_caption(ui: &mut Ui, model: &dyn UiModel) {
     let doc = model.doc();
     ui.add_space(12.);
     let caption = match doc.loop_range {
-        Some((a, b)) => format!(
-            "{}  →  {}",
+        Some((a, b)) => theme::signal::value(format!(
+            "{} → {}",
             format_bbt(a as f64).trim(),
             format_bbt(b as f64).trim()
-        ),
-        None => "Drag the ruler to set a loop".into(),
+        ))
+        .color(if doc.loop_enabled { TEXT } else { TEXT_DIM }),
+        None => theme::signal::hint("Drag ruler to loop"),
     };
-    ui.add(
-        egui::Label::new(
-            RichText::new(caption)
-                .font(theme::mono(12.))
-                .color(if doc.loop_enabled { TEXT } else { TEXT_DIM }),
-        )
-        .truncate(),
-    )
-    .on_hover_text("Drag the ruler to change the range. Hold Alt to bypass snapping.");
+    ui.add(egui::Label::new(caption).truncate())
+        .on_hover_text("Drag the ruler to change the range. Hold Alt to bypass snapping.");
 }
 
 #[cfg(test)]

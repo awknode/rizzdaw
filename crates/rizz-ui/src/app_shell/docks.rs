@@ -254,9 +254,13 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> e
         14.0,
         TEXT_DIM,
     );
+    let can_clear = !text.is_empty() && rect.width() >= 112.;
     let inner = Rect::from_min_max(
         Pos2::new(rect.left() + 28.0, rect.top() + 2.0),
-        Pos2::new(rect.right() - 6.0, rect.bottom() - 2.0),
+        Pos2::new(
+            rect.right() - if can_clear { 30. } else { 6. },
+            rect.bottom() - 2.0,
+        ),
     );
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
     let r = child.add(
@@ -269,6 +273,20 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> e
     );
     ui.ctx()
         .accesskit_node_builder(r.id, |n| n.set_label("Search browser"));
+    if can_clear {
+        let clear = ui
+            .place(
+                Rect::from_center_size(rect.right_center() - Vec2::new(15., 0.), Vec2::splat(24.)),
+                egui::Button::image(Icon::X.image(14., TEXT)).frame(false),
+            )
+            .on_hover_text("Clear search");
+        ui.ctx()
+            .accesskit_node_builder(clear.id, |n| n.set_label("Clear search"));
+        if clear.clicked() {
+            text.clear();
+            r.request_focus();
+        }
+    }
     if r.has_focus() {
         theme::paint_focus_ring(ui.painter(), rect, RADIUS_CONTROL);
     }
@@ -343,11 +361,36 @@ pub fn bottom_dock(
             );
         }
         if let Some(input) = &state.live {
-            ui.label(format!(
-                "Master latency: {} samples  ·  Clips: {}",
-                input.master_latency,
-                model.engine().master_clip_count
-            ));
+            use theme::signal;
+            let count = model.engine().master_clip_count;
+            ui.spacing_mut().item_spacing.x = 6.;
+            if ui.available_width() > 310. {
+                ui.separator();
+                ui.label(signal::hint("Master latency"));
+                ui.label(signal::value(format!("{} samples", input.master_latency)));
+            }
+            let tint = if count == 0 {
+                theme::SUCCESS
+            } else {
+                theme::DANGER
+            };
+            if ui.available_width() >= 120. {
+                signal::tag(ui, &format!("CLIPPING  {count}"), tint)
+                    .on_hover_text("Master output clipping count");
+            }
+            if layout.dock_tab == DockTab::Mixer
+                && ui.available_width() > 280.
+                && let Some(index) = model
+                    .selection()
+                    .track
+                    .and_then(|id| model.doc().track_index(id))
+            {
+                ui.separator();
+                signal::section(ui, "SELECTED", signal::AQUA);
+                let name = &model.doc().tracks[index].name;
+                ui.add(egui::Label::new(signal::field(name)).truncate())
+                    .on_hover_text(name);
+            }
         }
     });
     ui.add_space(8.0);
@@ -355,6 +398,27 @@ pub fn bottom_dock(
         DockTab::Mixer => mixer_panel(ui, state, model, intents),
         DockTab::Devices => device_chain_panel(ui, state, model, intents),
     }
+}
+
+#[test]
+fn clearing_a_browser_filter_keeps_typing_in_search() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut h = Harness::builder()
+        .with_size(Vec2::new(200., 60.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, query| {
+                search_field(ui, query, "Search", 160.);
+            },
+            String::from("kick"),
+        );
+    h.run_steps(3);
+    h.get_by_label("Clear search").click();
+    h.run_steps(3);
+    assert!(h.state().is_empty());
+    h.event(egui::Event::Text("snare".into()));
+    h.run_steps(3);
+    assert_eq!(h.state(), "snare");
 }
 
 fn meter_data(m: MeterReading) -> StereoMeterData {

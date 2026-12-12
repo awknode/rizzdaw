@@ -3,7 +3,7 @@ use crate::Session;
 use egui::{Button, Frame, Label, RichText, Ui, vec2};
 use rizz_ui::{
     model::UiModel,
-    theme::{self, Icon, SUCCESS, TEXT_DIM, WARNING},
+    theme::{self, Icon, SUCCESS, TEXT_DIM, WARNING, signal},
 };
 
 mod controls;
@@ -388,25 +388,26 @@ impl Studio {
                     return;
                 }
                 let details = format!("{}\n{}", info.title, info.hint);
-                tip(ui.add(Label::new(RichText::new(info.title).strong()).truncate()), &details);
+                tip(ui.add(Label::new(signal::field(info.title)).truncate()), &details);
                 return;
             }
             if width >= 880. {
                 ui.separator();
-                ui.monospace(format!(
-                    "{:.2} BPM  /  {}",
-                    session.doc().tempo_bpm,
-                    crate::capture::position(cursor(session))
-                ));
+                ui.label(signal::value(format!("{:.2} BPM",session.doc().tempo_bpm)));
+                ui.separator();
+                ui.label(signal::field(crate::capture::position(cursor(session))));
                 if session.audio.null {
-                    ui.colored_label(WARNING, "Null audio · silent");
+                    badge(ui, "Null audio · silent", WARNING);
                 }
             }
             if width >= 840. {
                 ui.separator();
-                let source = self.source_label(session);
-                ui.add(Label::new(RichText::new(&source).strong().color(AQUA)).truncate())
-                    .on_hover_text(source);
+                badge(ui, "Draft", AQUA);
+                if !session.selection().clips.is_empty() {
+                    ui.label(signal::hint("Selected"));
+                    let source = follow::selected_title(session);
+                    ui.add(Label::new(signal::field(&source)).truncate()).on_hover_text(source);
+                }
             }
         });
     }
@@ -427,8 +428,25 @@ impl Studio {
                 if ui.small_button("Dismiss notice").clicked() {
                     self.status.clear();
                 }
-                ui.add(Label::new(&self.status).truncate())
-                    .on_hover_text(&self.status);
+                // Keep a long output path out of the controls without losing the original.
+                if let Some((verb, path)) = self.status.split_once(" · ")
+                    && matches!(verb, "Added new track" | "Added overdub")
+                {
+                    badge(ui, verb, SUCCESS);
+                    let file = std::path::Path::new(path)
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(path);
+                    let available = (ui.available_width() - 96.).clamp(40., 330.);
+                    ui.add_sized([available, 20.], Label::new(signal::hint(file)).truncate())
+                        .on_hover_text(path);
+                    if ui.button("Copy path").on_hover_text(path).clicked() {
+                        ui.ctx().copy_text(path.to_owned());
+                    }
+                } else {
+                    ui.add(Label::new(signal::field(&self.status)).truncate())
+                        .on_hover_text(&self.status);
+                }
             });
         }
         if session.read_only()
@@ -454,7 +472,7 @@ impl Studio {
                     let spacious = width >= if synth { 1190. } else { 970. };
                     controls::style(ui, width < 1100.);
                     if spacious {
-                        ui.label(RichText::new("SOURCE").small().color(TEXT_DIM));
+                        signal::section(ui, "SOURCE", TEXT_DIM);
                     }
                     self.sources(ui, session);
                     if ui.available_size_before_wrap().x < 226. {
@@ -463,7 +481,7 @@ impl Studio {
                         ui.separator();
                     }
                     if spacious {
-                        ui.label(RichText::new("AUDITION").small().color(AQUA));
+                        signal::section(ui, "AUDITION", AQUA);
                     }
                     self.audition_controls(ui, session, spacious);
                     if ui.available_size_before_wrap().x < if synth { 416. } else { 198. } {
@@ -472,7 +490,7 @@ impl Studio {
                         ui.separator();
                     }
                     if spacious {
-                        ui.label(RichText::new("OUTPUT").small().color(LILAC));
+                        signal::section(ui, "OUTPUT", LILAC);
                     }
                     self.commit_controls(ui, session, spacious);
                     if ui.available_size_before_wrap().x > 172. {
