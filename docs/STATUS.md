@@ -48,7 +48,7 @@ see `AGENTS.md`.
 | T-30 | end-to-end journeys | `task/T-30`: 7 headless + 7 real-app checks passed on the combined Linux checkout; manual checks pending |
 | T-31 | performance baseline/profiling | `task/T-31`: Linux diagnostics and reference runbook; reference measurements pending |
 | T-32 | independent review | [preview review](evidence/T-32.md) complete; G-3 held for six critical findings |
-| T-33 | visual/UI quality review | Linux review and captures on `task/T-33`; compact layout, contrast and G-4 approval pending |
+| T-33 | visual/UI quality review | `2838e14`: compact mixer, device contrast and CPU/scope clearance fixed; clip handles and G-4 pending |
 | T-34 | implement CR-002 passthrough fields | `task/T-34`: implemented, first in integration order |
 | T-35 | offline audio export | `e748a3e`: GUI and CLI WAV export with CLAP, cancellation and no-overwrite output |
 | T-36 | Linux portability | `b14d507`: native discovery, X11, ALSA and host-side state safeguards; app follow-up T-39 |
@@ -57,8 +57,8 @@ see `AGENTS.md`.
 | T-39 | application plugin state | `62acff6`: pending edit capture, preserving failed restores and removal checkpoints; J-5 follow-up T-43 |
 | T-40 | J-6 capture | `4d5efff`: full-bar capture fixed; [14 of 14 journeys passed](evidence/wave3-linux.md) with T-37 |
 | T-41 | recovery in the application | in progress: connect session-scoped autosave and media checks to the app |
-| T-42 | audio fault recovery | in progress: release stale processor references and compile a fresh graph |
-| T-43 | J-5 state comparison | in progress: distinguish the saved snapshot from the undo checkpoint |
+| T-42 | audio fault recovery | `9b73ad7`: fresh graph after faults, bounded busy-processor retry and explicit Play retry |
+| T-43 | J-5 state comparison | `2d9c31f`: exact saved/reopened equality plus counter validation; all 14 journeys passed with T-39 |
 | L-PRE | Linux checks and plugin portability | `task/L-PRE`: native path fixture, editor teardown and developer preflight |
 
 See [Wave 3](WAVE3.md) for the exact input revisions, task ownership and

@@ -57,8 +57,11 @@ existing goldens for review. The owner decides G-4.
 Linux results on `task/T-33` at `e3a227b`: [rubric and screenshots](https://github.com/mojomast/rizzdaw/blob/e3a227b/docs/evidence/T-33.md)
 and [35.75-second native recording](https://github.com/mojomast/rizzdaw/blob/e3a227b/docs/evidence/T-33/j1-j2.mp4).
 The search hint and master status measured 6.30:1 and 5.92:1 after correction.
-Device latency remained at 3.67:1. Review the short mixer strips, CPU/scope
-overlap and keyboard accessibility of clip handles on the integrated build.
+The [follow-up](https://github.com/mojomast/rizzdaw/blob/2838e14/docs/evidence/T-33.md)
+raised device latency from 3.67:1 to 5.41:1 at both scales. It also corrected
+the 220-point mixer layout and CPU/scope overlap. The integrator reran the
+six live-dock tests with T-35's export menu present. Clip handles and title
+clearance still need review.
 
 ### T-35 — WAV export (R-ENG-06, R-PLUG-02/04/06)
 

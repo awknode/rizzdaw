@@ -49,7 +49,26 @@ be reviewed again if its contents change.
 5. `task/L-PRE`: check the Linux preflight and verify native Win32 plugin
    teardown. Reconcile these docs with the actual merged revisions last.
 
-## Linux integration checks without merging
+## Build a Wave 3 preview without merging
+
+Start from `docs/linux-handoff` in a full clone with the task history fetched,
+or use the `docs` worktree from the offline transfer. Run this from that
+checkout with Git and Python 3. The destination must be new:
+
+```sh
+python3 scripts/wave3-preview.py ../preview-test
+cd ../preview-test
+cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
+cargo run --locked -p rizzdaw -- --null-audio
+```
+
+On Windows use `py -3` in place of `python3`. The helper applies pinned task
+patches in a temporary index and verifies the expected Git tree before it
+creates the detached worktree. The differences from its base are intentional.
+Use the original worktrees to make changes. Use the full Windows gate on
+each actual branch candidate, after rebasing on the green prerequisites.
+
+## Earlier Linux integration checks without merging
 
 The pinned toolchain supports a native Linux host. See `docs/linux-development.md`
 on `task/L-PRE` for prerequisites. Use a fresh scratch worktree after fetching
