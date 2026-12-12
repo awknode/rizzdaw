@@ -205,11 +205,12 @@ pub(crate) fn process_graph(
     master.l[..n].fill(0.0);
     master.r[..n].fill(0.0);
     for (info, t) in plan.tracks.iter().zip(&mut rt.tracks) {
+        // Advance even a solo-hidden dry path: a later plan can reuse its delay.
+        let (l, r) = (&mut t.l[..n], &mut t.r[..n]);
+        t.pdc.process(l, r);
         if !info.to_master {
             continue;
         }
-        let (l, r) = (&mut t.l[..n], &mut t.r[..n]);
-        t.pdc.process(l, r);
         for (m, s) in master.l[..n].iter_mut().zip(l.iter()) {
             *m += s;
         }
