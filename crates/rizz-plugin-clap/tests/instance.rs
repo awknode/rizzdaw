@@ -89,7 +89,11 @@ fn params_are_listed_with_text() {
         Some("0.500 x")
     );
     assert_eq!(inst.param_value(9999), None);
-    assert!(inst.has_editor() == cfg!(windows));
+    // The test plugin offers Win32 and X11 (no Wayland). Headless Linux
+    // keeps the same parameter list and falls back to generic controls.
+    let x11 =
+        cfg!(target_os = "linux") && std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
+    assert_eq!(inst.has_editor(), cfg!(windows) || x11);
 }
 
 #[test]
