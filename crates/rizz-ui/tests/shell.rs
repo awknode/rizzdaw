@@ -52,6 +52,7 @@ fn shell_harness(w: f32, h: f32, model: MockModel, wgpu: bool) -> Harness<'stati
                 r.dev_tools = true;
                 r
             });
+            rizz.project_compressor_readings(s.model.compressor_readings());
             rizz.ui(ui, &mut s.model);
         },
         Shell { rizz: None, model },

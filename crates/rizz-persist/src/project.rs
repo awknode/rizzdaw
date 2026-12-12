@@ -44,7 +44,7 @@ impl FileFormat {
 pub struct LoadedProject {
     /// The document snapshot.
     pub document: Arc<Document>,
-    /// Passthrough state; hand it back to the save functions.
+    /// Compatibility view; the snapshot itself carries the passthrough data.
     pub extensions: Extensions,
     /// The schema version found in the file (before migration).
     pub source_schema_version: u32,
@@ -145,7 +145,7 @@ pub fn decode_json_value(
     } else {
         (root, version > SCHEMA_VERSION)
     };
-    let mut dto: ProjectFileV1 = match serde_json::from_value(root) {
+    let dto: ProjectFileV1 = match serde_json::from_value(root) {
         Ok(d) => d,
         Err(_) if read_only => {
             return Err(PersistError::UnsupportedNewerSchema {
@@ -155,8 +155,7 @@ pub fn decode_json_value(
         }
         Err(e) => return Err(PersistError::Schema(e.to_string())),
     };
-    // The DTO models v1; a newer file is read best-effort as v1.
-    dto.schema_version = SCHEMA_VERSION;
+    // Preserve the actual schema version so the snapshot itself stays read-only.
     let decoded = match from_dto(dto, codec) {
         Ok(d) => d,
         Err(_) if read_only => {
@@ -167,13 +166,9 @@ pub fn decode_json_value(
         }
         Err(e) => return Err(e),
     };
-    let mut extensions = decoded.extensions;
-    if read_only {
-        extensions.newer_schema = Some(version);
-    }
     Ok(LoadedProject {
         document: Arc::new(decoded.document),
-        extensions,
+        extensions: decoded.extensions,
         source_schema_version: version,
         read_only,
         warnings: decoded.warnings,

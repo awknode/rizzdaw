@@ -1,0 +1,22 @@
+//! RizzDAW's native and headless UI composition root (T-22).
+
+mod app;
+mod audio;
+mod media;
+mod plugins;
+mod project;
+mod session;
+mod windows;
+
+pub use app::RizzApp;
+pub use project::{AppPaths, SaveKind};
+pub use session::Session;
+
+#[derive(Default, Debug, Clone)]
+pub struct AppOptions {
+    pub null_audio: bool,
+    pub dev_gallery: bool,
+    pub project: Option<std::path::PathBuf>,
+    pub paths: Option<AppPaths>,
+    pub scanner: Option<std::path::PathBuf>,
+}

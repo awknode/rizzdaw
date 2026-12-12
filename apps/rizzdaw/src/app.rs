@@ -1,0 +1,334 @@
+//! Shared native and egui_kittest entry point.
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use crate::windows::Windows;
+use crate::{AppOptions, AppPaths, SaveKind, Session};
+use rizz_core::edit::{DeviceTarget, EditCommand};
+use rizz_core::{BuiltinKind, DeviceKind, Rgb, TrackId};
+use rizz_ui::RizzUi;
+use rizz_ui::app_shell::dialogs::GuardedAction;
+use rizz_ui::app_shell::docks::{DockAction, DockInput};
+use rizz_ui::app_shell::transport::AppMenu;
+use rizz_ui::keymap::CommandId;
+use rizz_ui::model::{ModelAction, Selection, UiModel};
+use rizz_ui::toasts::Kind;
+use rizz_ui::views::devices::{DeviceCardData, DeviceChainData, DevicePickerEntry};
+
+pub struct RizzApp {
+    pub shell: RizzUi,
+    pub session: Session,
+    windows: Windows,
+    after_save: Option<GuardedAction>,
+    files: Arc<Vec<String>>,
+}
+
+impl RizzApp {
+    pub fn new(ctx: &egui::Context, options: AppOptions) -> Result<Self, String> {
+        let session = Session::new(&options)?;
+        let mut shell = RizzUi::with_layout(ctx, session.settings.layout.clone());
+        shell.dev_tools |= options.dev_gallery;
+        shell.show_gallery = options.dev_gallery;
+        shell.enable_app_menu();
+        let files = session
+            .settings
+            .browser_dir
+            .as_deref()
+            .map(browser_files)
+            .unwrap_or_default();
+        Ok(Self {
+            shell,
+            session,
+            windows: Windows::default(),
+            after_save: None,
+            files,
+        })
+    }
+
+    /// Harness constructor: the same engine, null driver and real UI, using
+    /// an isolated profile. Call `ui` with egui's root Ui on every frame.
+    pub fn null_audio(ctx: &egui::Context, profile: impl AsRef<Path>) -> Result<Self, String> {
+        Self::new(
+            ctx,
+            AppOptions {
+                null_audio: true,
+                paths: Some(AppPaths::under(profile)),
+                ..Default::default()
+            },
+        )
+    }
+
+    pub fn command(&mut self, id: CommandId) {
+        self.shell.command(id, &mut self.session);
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if let Err(e) = self.session.begin_frame() {
+            self.windows.error = Some(e);
+            self.after_save = None;
+        }
+        if !self.session.is_saving()
+            && let Some(action) = self.after_save.take()
+        {
+            self.shell.resume_after_save(action, &mut self.session);
+        }
+        if ctx.input(|i| i.viewport().close_requested())
+            && (self.session.is_saving() || !self.shell.request_close(&self.session))
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        for message in self.session.notices.drain(..) {
+            self.shell.toasts_mut().push(Kind::Info, message);
+        }
+        let guard = self.shell.pending_guard();
+        self.shell
+            .project_docks(dock_input(&self.session, self.files.clone()));
+        self.windows.audio_banner(ui, &mut self.session);
+        self.shell.ui(ui, &mut self.session);
+        if let Err(e) = self.actions(guard) {
+            self.windows.error = Some(e);
+        }
+        if self.shell.take_close_confirmed() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        self.windows.show(&ctx, &mut self.session);
+        self.session.settings.layout = self.shell.layout.clone();
+        let start = Instant::now();
+        if let Err(e) = self.session.end_frame() {
+            self.windows.error = Some(e);
+        }
+        if self.session.busy() || start.elapsed().as_millis() > 0 {
+            ctx.request_repaint();
+        }
+        ctx.request_repaint_after(self.session.poll_interval());
+    }
+
+    fn actions(&mut self, guard: Option<GuardedAction>) -> Result<(), String> {
+        for action in std::mem::take(&mut self.session.requests) {
+            match action {
+                ModelAction::Command(CommandId::NewProject) => self.session.new_confirmed()?,
+                ModelAction::Command(CommandId::OpenProject) => {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Project", &["rizz", "json"])
+                        .pick_file()
+                    {
+                        self.session.open_confirmed(&path)?;
+                    }
+                }
+                ModelAction::OpenRecent(path) => self.session.open_confirmed(Path::new(&path))?,
+                ModelAction::Command(CommandId::Save | CommandId::SaveAs) => {
+                    let path = if matches!(action, ModelAction::Command(CommandId::Save)) {
+                        self.session.save_target().map(Path::to_owned)
+                    } else {
+                        None
+                    };
+                    if let Some(path) = path.or_else(|| save_dialog(false)) {
+                        self.session.save_as(path)?;
+                        self.after_save = guard.clone();
+                    }
+                }
+                ModelAction::Command(CommandId::ImportAudio) => {
+                    if let Some(paths) = rfd::FileDialog::new()
+                        .add_filter("Audio", &["wav", "flac", "ogg", "mp3"])
+                        .pick_files()
+                    {
+                        self.session.apply(ModelAction::ImportFiles {
+                            paths,
+                            track: self.session.selection().track,
+                            at_ticks: 0,
+                        })?;
+                    }
+                }
+                _ => (),
+            }
+        }
+        for action in self.shell.take_dock_actions() {
+            match action {
+                DockAction::Insert(name) => {
+                    self.session.apply(ModelAction::InsertDevice(name))?;
+                }
+                DockAction::ChooseFolder => {
+                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                        self.files = browser_files(&dir);
+                        self.session.settings.browser_dir = Some(dir);
+                    }
+                }
+                DockAction::PluginControls => self.windows.plugins = true,
+                DockAction::Presets(_) => self
+                    .shell
+                    .toasts_mut()
+                    .push(Kind::Info, "Device presets are not available yet"),
+            }
+        }
+        if let Some(action) = self.shell.take_app_menu() {
+            match action {
+                AppMenu::Settings => self.windows.settings(&self.session),
+                AppMenu::Plugins => self.windows.plugins = true,
+                AppMenu::AddTrack => {
+                    let n = self.session.doc().tracks.len();
+                    let id = TrackId::new();
+                    let [r, g, b, _] = rizz_ui::theme::track_color(n).to_array();
+                    self.session
+                        .apply(ModelAction::Edit(EditCommand::AddTrack {
+                            id,
+                            index: None,
+                            name: format!("Audio {}", n + 1),
+                            color: Rgb { r, g, b },
+                        }))?;
+                    self.session.apply(ModelAction::Select(Selection {
+                        track: Some(id),
+                        clips: vec![],
+                    }))?;
+                }
+                AppMenu::Collect | AppMenu::Export => {
+                    let json = matches!(action, AppMenu::Export);
+                    if let Some(path) = save_dialog(json) {
+                        self.session.save(
+                            if json {
+                                SaveKind::Json
+                            } else {
+                                SaveKind::Collect
+                            },
+                            path,
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl eframe::App for RizzApp {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if let Some(t) = frame.info().cpu_usage {
+            self.shell.record_frame_time(t);
+        }
+        self.ui(ui);
+    }
+}
+
+fn save_dialog(json: bool) -> Option<PathBuf> {
+    let ext = if json { "rizz.json" } else { "rizz" };
+    rfd::FileDialog::new()
+        .set_title(if json { "Export JSON" } else { "Save project" })
+        .set_file_name(format!("Untitled.{ext}"))
+        .add_filter("RizzDAW", &[ext])
+        .save_file()
+        .map(|p| {
+            if p.extension().is_some() {
+                p
+            } else {
+                p.with_extension(ext)
+            }
+        })
+}
+
+fn browser_files(path: &Path) -> Arc<Vec<String>> {
+    let mut files: Vec<_> = std::fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|f| f.path())
+        .filter(|p| {
+            p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                matches!(
+                    e.to_ascii_lowercase().as_str(),
+                    "wav" | "flac" | "ogg" | "mp3"
+                )
+            })
+        })
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    Arc::new(files)
+}
+
+fn dock_input(model: &Session, files: Arc<Vec<String>>) -> DockInput {
+    let doc = model.document();
+    let selected = model.selection().track;
+    let (target, owner, slots) =
+        if let Some(track) = doc.tracks().iter().find(|t| Some(t.id()) == selected) {
+            (
+                DeviceTarget::Track(track.id()),
+                track.name(),
+                track.devices(),
+            )
+        } else {
+            (DeviceTarget::Master, "Master", doc.master().devices())
+        };
+    let plan = model.audio.plan.as_deref();
+    let mut available_devices = vec![
+        DevicePickerEntry::builtin(BuiltinKind::GainPan),
+        DevicePickerEntry::builtin(BuiltinKind::Filter),
+        DevicePickerEntry::builtin(BuiltinKind::Compressor),
+    ];
+    let mut plugins = Vec::new();
+    for p in model.host().registry().plugins() {
+        plugins.push((p.name.clone(), p.is_supported_phase1()));
+        if p.is_supported_phase1() {
+            available_devices.push(DevicePickerEntry::clap(&p.id, &p.name));
+        }
+    }
+    let devices = slots
+        .iter()
+        .map(|slot| {
+            let id = slot.id();
+            let mut card = match slot.kind() {
+                DeviceKind::Builtin(kind) => {
+                    let values: Vec<_> = slot
+                        .params()
+                        .iter()
+                        .map(|(k, v)| (k.to_owned(), v))
+                        .collect();
+                    let mut card = DeviceCardData::builtin(id, *kind, &values);
+                    if let Some(block) = plan.and_then(|p| p.device_params(id)) {
+                        for (i, param) in card.params.iter_mut().enumerate() {
+                            param.value = block.get(i);
+                        }
+                    }
+                    card
+                }
+                DeviceKind::Clap {
+                    plugin_name,
+                    instance,
+                    ..
+                } => DeviceCardData {
+                    id,
+                    type_id: "clap".into(),
+                    title: if model.host().is_missing(*instance) {
+                        format!("Missing plugin: {plugin_name}")
+                    } else {
+                        plugin_name.clone()
+                    },
+                    enabled: slot.enabled(),
+                    params: vec![],
+                    latency_samples: 0,
+                    compressor: None,
+                },
+            };
+            card.enabled = slot.enabled();
+            card.latency_samples = plan.and_then(|p| p.device_latency(id)).unwrap_or_default();
+            if let Some(n) = plan.and_then(|p| p.device_nonfinite_count(id))
+                && n != 0
+            {
+                card.title.push_str(&format!(" · {n} invalid samples"));
+            }
+            card
+        })
+        .collect();
+    DockInput {
+        chain: DeviceChainData {
+            target,
+            owner_name: Some(owner.into()),
+            sample_rate: model.engine().sample_rate,
+            devices,
+            available_devices,
+        },
+        files,
+        plugins,
+        master_latency: plan.map_or(0, |p| p.master_latency()),
+    }
+}

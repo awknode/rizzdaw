@@ -1,6 +1,8 @@
 # RizzDAW — implementation status
 
-Last updated: end of Wave 2a (see git log for exact state).
+Last updated: 2026-12-12. Wave 2a is merged at `4d6f776`; the work below
+is on separate branches. No Windows verification or merge is recorded for
+these new branches. See [HANDOFF.md](HANDOFF.md) for reproduction steps.
 For requirements and task definitions see `docs/SPEC.md`; for how to work here
 see `AGENTS.md`.
 
@@ -42,23 +44,24 @@ see `AGENTS.md`.
 | T-21 | mixer/device/visualizer views | merged, device curves verified against real DSP |
 | T-23 | CLAP host service + engine glue | merged, engine integration 7/7 |
 | T-24 | engine adapters + `rizzdaw-cli` | merged, CLI integration 7/7 |
-| **T-22** | **wire everything into `rizzdaw.exe`** | **next — the big integration task** |
-| T-30 | end-to-end journeys | not started |
-| T-31 | performance baseline/profiling | not started |
+| **T-22** | **native GUI application** | `task/T-22`: wired, null-audio tests; needs T-34 rebase and Windows verification |
+| T-30 | end-to-end journeys | `task/T-30`: 7 headless + 7 real-app checks passed on the combined Linux checkout; manual checks pending |
+| T-31 | performance baseline/profiling | `task/T-31`: Linux diagnostics and reference runbook; reference measurements pending |
 | T-32 | independent review | not started |
 | T-33 | visual/UI quality review | not started |
-| T-34 | implement CR-002 passthrough fields | not started (see below) |
+| T-34 | implement CR-002 passthrough fields | `task/T-34`: implemented, first in integration order |
+| L-PRE | Linux checks and plugin portability | `task/L-PRE`: native path fixture, editor teardown and developer preflight |
 
 ## Contract changes
 
 - **CR-001** (accepted, implemented): `PluginInstance` is not `Send`;
   `PluginDescriptor` gained `audio_ports`; plugin parameter-change events
   exist. See `docs/changes/CR-001.md`.
-- **CR-002** (accepted, implementation deferred to T-34): unknown JSON fields
-  should move from the `rizz_persist::Extensions` side structure into opaque
-  passthrough fields on core entities. **Until T-34 lands, every save path
-  MUST thread `Extensions` through** or data silently drops. See
-  `docs/changes/CR-002.md`.
+- **CR-002** (accepted; implemented on T-34): the six persisted entity types
+  carry opaque data. The save API still accepts `rizz_persist::Extensions`;
+  the snapshot wins over stale side data and either read-only marker blocks
+  saving. Keep `Extensions` on **every** app save path. See the record and
+  tests on `task/T-34`.
 
 ## Known caveats and open work (carried from handoffs)
 
@@ -67,8 +70,11 @@ see `AGENTS.md`.
 - No manual end-to-end test with a third-party commercial CLAP plugin yet —
   only the in-tree test plugin. Editor embedding (DPI/resize) is incomplete.
 - `rizz-engine` uses unsafe `RtCell`; needs independent review (T-32).
-- T-20 redesigned the UI model around stable IDs; T-22 must adopt it as the
-  single app-state projection.
+- T-22 uses stable IDs. `046dbaa` restored the T-21 demo device chain; its
+  Linux dock image matches the baseline byte-for-byte. Live compressor
+  detector/gain-reduction values need an engine
+  accessor. Collect and Save currently replaces the controller on adoption;
+  check undo continuity before acceptance.
 - The `rizz_dsp::Bypass` wrapper and the engine both track enablement; the
   engine is the owner — see T-24's handoff note before touching bypass logic.
 - Extreme filter settings can exceed the simple stability bound (documented
@@ -77,10 +83,9 @@ see `AGENTS.md`.
   compile/decoder-presence tested only.
 - `ProcessRequested` CLAP events are surfaced but idle processing is not
   wired; T-22 may log/ignore.
-- Temporary Wave-1 adapter shims in `app_shell/docks.rs` and
-  `app_shell/transport.rs` (positional fake track IDs, dropped mixer gesture
-  edges, fake per-track chains) must be replaced by T-22 with the stable-ID
-  projections — exact locations listed in `docs/evidence/T-21.md`.
+- The T-21 production adapter shims were replaced on T-22. The CLI still
+  uses `NoPlugins`: T-30 checks wet CLAP output through the host and engine
+  separately from the plugin-free CLI reference.
 - egui menus don't open inside egui_kittest (harness limitation, documented);
   Edit-menu undo-label coverage verifies the data path instead.
 - Pre-existing warning noise: several workspace dependencies are intentionally
@@ -89,6 +94,9 @@ see `AGENTS.md`.
   build; re-confirm before any distribution decision.
 
 ## Verification gate
+
+See [Linux integration evidence](evidence/linux-integration.md) for exact
+branch inputs, results and the outstanding snapshot differences.
 
 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1` runs
 fmt, clippy `-D warnings`, workspace tests, `rizz-persist` fault-injection

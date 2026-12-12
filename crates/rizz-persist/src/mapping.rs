@@ -1,7 +1,7 @@
 //! Explicit mapping between `rizz-core` documents and the v1 DTOs
 //! (SPEC §5.2, R-FILE-01, R-FILE-04, R-PLUG-04).
 //!
-//! - [`to_dto`] converts a [`Document`] plus its [`Extensions`] to the file DTO.
+//! - [`to_dto`] converts a [`Document`] (including CR-002 passthrough) to the file DTO.
 //! - [`from_dto`] converts back, building the document only through
 //!   `rizz-core`'s validating constructors, then running
 //!   [`rizz_core::validate`]; documents with invariant errors are refused.
@@ -24,6 +24,8 @@ use crate::dto::{
     ProjectV1, ROOT_TAG, TrackV1,
 };
 use crate::error::{LoadWarning, PersistError};
+
+mod passthrough;
 
 /// The JSON `schema_version` this build writes (R-FILE-04).
 pub const SCHEMA_VERSION: u32 = 1;
@@ -68,12 +70,13 @@ impl ParamCodec for DescriptorCodec {
     }
 }
 
-/// Persist-side passthrough state that travels with a document between load
-/// and save (R-FILE-04): unknown JSON fields at every level, keyed by entity
-/// ID, so files written by newer apps survive a re-save by this one.
+/// Compatibility view of unknown JSON fields and the read-only marker
+/// (R-FILE-04, CR-002). Both also live on the document, so it is safe to
+/// pass `Extensions::default()` on save, even after edits or undo.
 ///
-/// Entries for entities no longer in the document are ignored on save.
-/// See `docs/changes/CR-draft-T-12.md` for the proposed core field.
+/// Legacy maps can supplement missing fields. Embedded values take precedence
+/// over these maps; modeled parameters supersede raw values. Entries for
+/// deleted entities are ignored. Either read-only marker prevents saving.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Extensions {
     /// Unknown fields of the JSON root.
@@ -118,16 +121,15 @@ impl Extensions {
 /// Converts a document to the v1 DTO.
 ///
 /// # Errors
-/// [`PersistError::ReadOnly`] if `ext.newer_schema` is set;
+/// [`PersistError::ReadOnly`] for newer-schema documents or extensions;
+/// [`PersistError::InvalidValue`] for invalid or conflicting passthrough;
 /// [`PersistError::NonFiniteParam`] for NaN/infinite parameter values.
 pub fn to_dto(
     doc: &Document,
     ext: &Extensions,
     codec: &dyn ParamCodec,
 ) -> Result<ProjectFileV1, PersistError> {
-    if ext.newer_schema.is_some() {
-        return Err(PersistError::ReadOnly);
-    }
+    let mut ext = passthrough::for_save(doc, ext)?;
     let meta = doc.meta();
     let (start_ticks, end_ticks) = match doc.loop_range() {
         Some((s, e)) => (Some(s.get()), Some(e.get())),
@@ -144,7 +146,7 @@ pub fn to_dto(
             channels: m.channels(),
             rate: m.native_rate(),
             frames: m.length_frames(),
-            extra: ext.media.get(&m.id()).cloned().unwrap_or_default(),
+            extra: ext.media.remove(&m.id()).unwrap_or_default(),
         })
         .collect();
     let mut tracks = Vec::with_capacity(doc.tracks().len());
@@ -164,7 +166,7 @@ pub fn to_dto(
                 fade_in_ticks: c.fade_in().get(),
                 fade_out_ticks: c.fade_out().get(),
                 fade_shape: fade_shape_str(c.fade_shape()).to_owned(),
-                extra: ext.clips.get(&c.id()).cloned().unwrap_or_default(),
+                extra: ext.clips.remove(&c.id()).unwrap_or_default(),
             })
             .collect();
         tracks.push(TrackV1 {
@@ -177,8 +179,8 @@ pub fn to_dto(
             mute: t.mute(),
             solo: t.solo(),
             clips,
-            devices: devices_to_dto(t.devices(), ext, codec)?,
-            extra: ext.tracks.get(&t.id()).cloned().unwrap_or_default(),
+            devices: devices_to_dto(t.devices(), &mut ext, codec)?,
+            extra: ext.tracks.remove(&t.id()).unwrap_or_default(),
         });
     }
     Ok(ProjectFileV1 {
@@ -197,25 +199,40 @@ pub fn to_dto(
                 enabled: doc.loop_enabled(),
                 start_ticks,
                 end_ticks,
-                extra: ext.loop_.clone(),
+                extra: std::mem::take(&mut ext.loop_),
             },
             media,
             tracks,
             master: MasterV1 {
                 volume_db: doc.master().volume_db(),
-                devices: devices_to_dto(doc.master().devices(), ext, codec)?,
-                extra: ext.master.clone(),
+                devices: devices_to_dto(doc.master().devices(), &mut ext, codec)?,
+                extra: ext.master,
             },
-            extensions: ext.extensions.clone(),
-            extra: ext.project.clone(),
+            extensions: ext.extensions,
+            extra: ext.project,
         },
-        extra: ext.root.clone(),
+        extra: ext.root,
     })
+}
+
+/// Verify against the actual snapshot, including its opaque data. Only when
+/// legacy supplements or shadowed raw parameters change the effective data
+/// do we need a second comparison, normalizing just the opaque fields.
+pub(crate) fn matches_snapshot(
+    doc: &Document,
+    ext: &Extensions,
+    loaded: &Document,
+) -> Result<bool, PersistError> {
+    if doc == loaded {
+        return Ok(true);
+    }
+    let expected = passthrough::for_save(doc, ext)?;
+    Ok(passthrough::attach(doc.clone(), &expected)? == *loaded)
 }
 
 fn devices_to_dto(
     devices: &[Arc<DeviceSlot>],
-    ext: &Extensions,
+    ext: &mut Extensions,
     codec: &dyn ParamCodec,
 ) -> Result<Vec<DeviceV1>, PersistError> {
     devices
@@ -265,16 +282,14 @@ pub(crate) fn params_to_dto(
 
 fn device_to_dto(
     d: &DeviceSlot,
-    ext: &Extensions,
+    ext: &mut Extensions,
     codec: &dyn ParamCodec,
 ) -> Result<DeviceV1, PersistError> {
     let device_type = device_type_str(d.kind());
     let mut params = params_to_dto(&d.id().to_string(), device_type, d.params(), codec)?;
-    if let Some(raw) = ext.params.get(&d.id()) {
+    if let Some(raw) = ext.params.remove(&d.id()) {
         for (k, v) in raw {
-            params
-                .entry(k.clone())
-                .or_insert_with(|| ParamValueV1::Other(v.clone()));
+            params.entry(k).or_insert(ParamValueV1::Other(v));
         }
     }
     let (plugin_id, plugin_name, instance, state_b64) = match d.kind() {
@@ -300,7 +315,7 @@ fn device_to_dto(
         instance,
         state_b64,
         params,
-        extra: ext.devices.get(&d.id()).cloned().unwrap_or_default(),
+        extra: ext.devices.remove(&d.id()).unwrap_or_default(),
     })
 }
 
@@ -328,7 +343,7 @@ fn track_kind_str(k: TrackKind) -> &'static str {
 pub struct Decoded {
     /// The document.
     pub document: Document,
-    /// Passthrough state for re-save.
+    /// Compatibility view of the document's passthrough state.
     pub extensions: Extensions,
     /// Non-fatal findings.
     pub warnings: Vec<LoadWarning>,
@@ -361,6 +376,7 @@ pub fn from_dto(dto: ProjectFileV1, codec: &dyn ParamCodec) -> Result<Decoded, P
         extensions: p.extensions,
         loop_: p.loop_.extra,
         master: p.master.extra,
+        newer_schema: (dto.schema_version > SCHEMA_VERSION).then_some(dto.schema_version),
         ..Extensions::default()
     };
     let mut warnings = Vec::new();
@@ -454,6 +470,11 @@ pub fn from_dto(dto: ProjectFileV1, codec: &dyn ParamCodec) -> Result<Decoded, P
         return Err(PersistError::Invalid(errors));
     }
     warnings.extend(warns.into_iter().map(LoadWarning::Validation));
+    let doc = if ext.is_empty() {
+        doc
+    } else {
+        passthrough::attach(doc, &ext)?
+    };
     Ok(Decoded {
         document: doc,
         extensions: ext,

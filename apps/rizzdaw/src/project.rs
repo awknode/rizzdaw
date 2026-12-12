@@ -1,0 +1,284 @@
+//! R-FILE-01..05. Keep the original extensions beside the immutable snapshot,
+//! including on recovery, Save As, debug export and Collect and Save.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, SystemTime};
+
+use rizz_audio_io::AudioSettings;
+use rizz_core::{BuiltinKind, Document, ProjectId, ProjectMeta};
+use rizz_persist::autosave::{format_utc_compact, recovery_dir, scan_recovery_root};
+use rizz_persist::paths::{MediaLocation, relocate_media, resolve_media, with_relative_paths};
+use rizz_persist::{
+    AutosavePolicy, Extensions, FileFormat, LoadedProject, ParamCodec, RecoveryCandidate,
+    SaveOptions, collect_and_save, discover_recovery, open_project, save_atomic, write_autosave,
+};
+use rizz_ui::LayoutState;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug)]
+pub struct AppPaths {
+    pub settings: PathBuf,
+    pub local: PathBuf,
+}
+
+impl AppPaths {
+    pub fn system() -> Result<Self, String> {
+        let dirs = directories::BaseDirs::new().ok_or("Cannot find your user data folder")?;
+        Ok(Self {
+            settings: dirs.config_dir().join("RizzDAW/settings.json"),
+            local: dirs.data_local_dir().join("RizzDAW"),
+        })
+    }
+
+    /// A portable profile, including recovery and caches, for automated journeys.
+    pub fn under(root: impl AsRef<Path>) -> Self {
+        Self {
+            settings: root.as_ref().join("settings.json"),
+            local: root.as_ref().to_owned(),
+        }
+    }
+
+    pub fn recovery(&self) -> PathBuf {
+        self.local.join("recovery")
+    }
+
+    pub(crate) fn scan(&self) -> Result<Vec<Recovery>, String> {
+        let root = self.recovery();
+        let mut out = Vec::new();
+        for candidate in scan_recovery_root(&root).map_err(|e| e.to_string())? {
+            let origin = recovery_dir(&root, candidate.project).join("origin.json");
+            let source: Option<PathBuf> = fs::read(origin)
+                .ok()
+                .and_then(|data| serde_json::from_slice(&data).ok());
+            if let Some(candidate) = discover_recovery(&root, candidate.project, source.as_deref())
+                .map_err(|e| e.to_string())?
+            {
+                out.push(Recovery { candidate, source });
+            }
+        }
+        out.sort_by_key(|r| r.candidate.autosave.saved_at);
+        Ok(out)
+    }
+}
+
+pub(crate) struct Recovery {
+    pub candidate: RecoveryCandidate,
+    pub source: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Settings {
+    pub layout: LayoutState,
+    pub audio: AudioSettings,
+    pub autosave_seconds: u64,
+    pub plugin_folders: Vec<PathBuf>,
+    pub recent: Vec<PathBuf>,
+    pub browser_dir: Option<PathBuf>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            layout: LayoutState::default(),
+            audio: AudioSettings::default(),
+            autosave_seconds: 120,
+            plugin_folders: Vec::new(),
+            recent: Vec::new(),
+            browser_dir: None,
+        }
+    }
+}
+
+impl Settings {
+    pub fn policy(&self) -> AutosavePolicy {
+        AutosavePolicy::with_interval(Duration::from_secs(self.autosave_seconds))
+    }
+
+    pub fn remember(&mut self, path: &Path) {
+        self.recent.retain(|p| p != path);
+        self.recent.insert(0, path.to_owned());
+        self.recent.truncate(12);
+    }
+
+    pub fn load(paths: &AppPaths) -> Self {
+        let mut settings: Self = fs::read(&paths.settings)
+            .ok()
+            .and_then(|data| serde_json::from_slice(&data).ok())
+            .unwrap_or_default();
+        settings.layout.sanitize();
+        settings.autosave_seconds = settings.policy().interval().as_secs();
+        settings
+    }
+
+    pub fn write(&self, paths: &AppPaths) -> std::io::Result<()> {
+        if let Some(parent) = paths.settings.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        write_json(&paths.settings, self)
+    }
+}
+
+fn write_json(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
+    let temp = path.with_extension(format!("tmp-{}", ProjectId::new()));
+    fs::write(&temp, serde_json::to_vec_pretty(value)?)?;
+    fs::rename(temp, path)
+}
+
+struct DspCodec;
+impl ParamCodec for DspCodec {
+    fn choices(&self, ty: &str, key: &str) -> Option<&'static [&'static str]> {
+        let desc = rizz_dsp::builtin_params(BuiltinKind::from_type_str(ty)?)
+            .iter()
+            .find(|p| p.key == key)?;
+        desc.is_discrete().then_some(desc.choices)
+    }
+}
+
+pub(crate) fn untitled() -> Arc<Document> {
+    let now = format_utc_compact(SystemTime::now());
+    let date = format!(
+        "{}-{}-{}T{}:{}:{}.{}Z",
+        &now[..4],
+        &now[4..6],
+        &now[6..8],
+        &now[9..11],
+        &now[11..13],
+        &now[13..15],
+        &now[15..18]
+    );
+    Arc::new(Document::new(ProjectMeta::new(
+        ProjectId::new(),
+        "Untitled",
+        date,
+        env!("CARGO_PKG_VERSION"),
+    )))
+}
+
+pub(crate) fn load(path: &Path, source: Option<&Path>) -> Result<LoadedProject, String> {
+    let mut project = open_project(path, &DspCodec)
+        .map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+    for warning in &project.warnings {
+        tracing::warn!(?warning);
+    }
+    // A project and its relative media may have moved together. Refresh the
+    // absolute fallback before a subsequent Save As changes the base folder.
+    let doc = project.document.clone();
+    for media in doc.media().values() {
+        if let MediaLocation::Relative(file) = resolve_media(media, source)
+            && !Path::new(media.path_absolute()).is_file()
+        {
+            project.document =
+                Arc::new(relocate_media(&project.document, media.id(), &file, source));
+        }
+    }
+    Ok(project)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveKind {
+    Project,
+    Collect,
+    Json,
+    Autosave,
+}
+
+/// No constructor here defaults the extension map. A save always has a
+/// captured document and its owning session's passthrough data.
+pub(crate) struct Snapshot {
+    pub locations: std::collections::BTreeMap<rizz_core::MediaId, PathBuf>,
+    pub doc: Arc<Document>,
+    pub ext: Arc<Extensions>,
+    pub source: Option<PathBuf>,
+}
+
+pub(crate) struct Saved {
+    pub location_count: usize,
+    pub path: PathBuf,
+    pub snapshot: Arc<Document>,
+    pub collected: Option<Arc<Document>>,
+    pub kind: SaveKind,
+}
+
+impl Snapshot {
+    fn write(
+        self,
+        kind: SaveKind,
+        target: PathBuf,
+        policy: AutosavePolicy,
+    ) -> Result<Saved, String> {
+        let Self {
+            doc: snapshot,
+            ext,
+            source,
+            locations,
+        } = self;
+        let location_count = locations.len();
+        let mut doc = snapshot.clone();
+        for (id, path) in locations {
+            doc = Arc::new(relocate_media(&doc, id, &path, source.as_deref()));
+        }
+        let mut collected = None;
+        let path = match kind {
+            SaveKind::Project | SaveKind::Json => {
+                let format = if kind == SaveKind::Json {
+                    FileFormat::Json
+                } else {
+                    FileFormat::Rizz
+                };
+                let relative = with_relative_paths(&doc, &target);
+                save_atomic(
+                    &target,
+                    &relative,
+                    &ext,
+                    &DspCodec,
+                    &SaveOptions::with_format(format),
+                )
+                .map_err(|e| e.to_string())?
+                .path
+            }
+            SaveKind::Collect => {
+                let (updated, report) = collect_and_save(
+                    &doc,
+                    &ext,
+                    &DspCodec,
+                    &target,
+                    source.as_deref(),
+                    &SaveOptions::with_format(FileFormat::Rizz),
+                )
+                .map_err(|e| e.to_string())?;
+                collected = Some(updated);
+                report.saved.path
+            }
+            SaveKind::Autosave => {
+                let dir = recovery_dir(&target, doc.meta().id);
+                fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                write_json(&dir.join("origin.json"), &source).map_err(|e| e.to_string())?;
+                write_autosave(&target, &doc, &ext, &DspCodec, &policy, SystemTime::now())
+                    .map_err(|e| e.to_string())?
+            }
+        };
+        Ok(Saved {
+            path,
+            snapshot,
+            location_count,
+            collected,
+            kind,
+        })
+    }
+
+    pub fn spawn(
+        self,
+        kind: SaveKind,
+        target: PathBuf,
+        policy: AutosavePolicy,
+    ) -> Result<JoinHandle<Result<Saved, String>>, String> {
+        thread::Builder::new()
+            .name("rizz-save".into())
+            .spawn(move || self.write(kind, target, policy))
+            .map_err(|e| e.to_string())
+    }
+}

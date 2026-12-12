@@ -1,0 +1,303 @@
+//! Asynchronous project decode and ordered, transactional timeline drops.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+
+use crate::audio::Audio;
+use rizz_core::edit::EditCommand;
+use rizz_core::time::{ConstantTempoMap, TimeMap};
+use rizz_core::{Clip, ClipId, Document, MediaId, MediaRef, Rgb, Samples, Ticks, TrackId};
+use rizz_media::{ImportOptions, MediaCache, PeakCache, import_blocking};
+use rizz_persist::paths::{MediaLocation, resolve_media};
+use rizz_ui::model::{DocumentController, ModelAction, PeakAtlas, PeakBin, Selection, UiModel};
+
+struct Decoded {
+    media: MediaRef,
+    bins: Vec<PeakBin>,
+    name: String,
+    warnings: Vec<String>,
+}
+
+fn decode(
+    path: &Path,
+    existing: Option<&MediaRef>,
+    options: ImportOptions,
+    cache: &MediaCache,
+) -> Result<Decoded, String> {
+    let output = import_blocking(path, &options).map_err(|e| e.to_string())?;
+    if existing.is_some_and(|m| m.content_hash() != &output.content_hash) {
+        return Err("Content hash changed. Locate the original file.".into());
+    }
+    let media = output.media_ref().map_err(|e| e.to_string())?;
+    let name = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    // rizz-media's persisted pyramid starts at 64 frames. The GPU atlas
+    // needs 16-frame bins *and* RMS, so refine from the native decoded audio.
+    let native = &output.native;
+    let size = PeakAtlas::BASE_SPP as usize;
+    let mut bins = Vec::with_capacity(native.frames().div_ceil(size));
+    for start in (0..native.frames()).step_by(size) {
+        let end = (start + size).min(native.frames());
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        let mut sum = 0.;
+        for channel in native.channels() {
+            for &s in &channel[start..end] {
+                min = min.min(s);
+                max = max.max(s);
+                sum += s * s;
+            }
+        }
+        bins.push([
+            min,
+            max,
+            (sum / ((end - start) * native.num_channels()) as f32).sqrt(),
+            0.,
+        ]);
+    }
+    cache.insert_native(media.id(), output.native.clone());
+    cache.insert(media.id(), output.resampled.unwrap_or(output.native));
+    Ok(Decoded {
+        media,
+        name,
+        bins,
+        warnings: output.warnings.iter().map(ToString::to_string).collect(),
+    })
+}
+
+#[derive(Clone, Copy)]
+struct DropAt {
+    track: Option<TrackId>,
+    at: i64,
+}
+
+type Jobs = Vec<(PathBuf, Option<Arc<MediaRef>>)>;
+type DecodeResult = Result<Decoded, (Option<MediaId>, String)>;
+
+struct Batch {
+    drop: Option<DropAt>,
+    locate: bool,
+    count: usize,
+    worker: JoinHandle<Vec<DecodeResult>>,
+}
+
+pub(crate) struct Media {
+    peaks: Arc<PeakCache>,
+    loading: VecDeque<Batch>,
+    resampling: Vec<JoinHandle<Result<(), String>>>,
+    pub missing: Vec<MediaId>,
+    pub notices: Vec<String>,
+    pub located: std::collections::BTreeMap<MediaId, PathBuf>,
+}
+
+impl Media {
+    pub fn new(path: PathBuf) -> Self {
+        Self {
+            peaks: Arc::new(PeakCache::new(path)),
+            loading: VecDeque::new(),
+            resampling: Vec::new(),
+            missing: Vec::new(),
+            notices: Vec::new(),
+            located: Default::default(),
+        }
+    }
+
+    pub fn pending(&self) -> u32 {
+        (self.resampling.len() + self.loading.iter().map(|b| b.count).sum::<usize>()) as u32
+    }
+    pub fn importing(&self) -> bool {
+        self.loading.iter().any(|b| b.drop.is_some())
+    }
+
+    pub fn load(&mut self, doc: &Document, source: Option<&Path>, audio: &mut Audio) {
+        self.loading.clear();
+        self.resampling.clear();
+        self.missing.clear();
+        self.located.clear();
+        audio.cache = Arc::new(MediaCache::new());
+        let mut jobs = Vec::new();
+        for m in doc.media().values() {
+            match resolve_media(m, source) {
+                MediaLocation::Relative(p) | MediaLocation::Absolute(p) => {
+                    jobs.push((p, Some(m.clone())))
+                }
+                MediaLocation::Missing => self.missing.push(m.id()),
+            }
+        }
+        self.spawn(jobs, None, audio);
+    }
+
+    pub fn locate(&mut self, file: PathBuf, media: Arc<MediaRef>, audio: &Audio) {
+        self.spawn(vec![(file, Some(media))], None, audio);
+        if let Some(batch) = self.loading.back_mut() {
+            batch.locate = true;
+        }
+    }
+
+    pub fn import(&mut self, files: Vec<PathBuf>, track: Option<TrackId>, at: i64, audio: &Audio) {
+        let track = track.filter(|_| files.len() == 1);
+        self.spawn(
+            files.into_iter().map(|p| (p, None)).collect(),
+            Some(DropAt { track, at }),
+            audio,
+        );
+    }
+
+    fn spawn(&mut self, jobs: Jobs, drop: Option<DropAt>, audio: &Audio) {
+        let count = jobs.len();
+        if count == 0 {
+            return;
+        }
+        let rate = audio.rate();
+        let peaks = self.peaks.clone();
+        let cache = audio.cache.clone();
+        let worker = thread::spawn(move || {
+            jobs.into_iter()
+                .map(|(path, media)| {
+                    let id = media.as_ref().map(|m| m.id());
+                    let path = std::path::absolute(&path).unwrap_or(path);
+                    // Publish buffers only after identity verification. In particular
+                    // a changed file must not be picked up by an unrelated edit.
+                    let options = ImportOptions {
+                        media_id: id,
+                        engine_rate: Some(rate),
+                        peaks: Some(peaks.clone()),
+                        cache: None,
+                    };
+                    decode(&path, media.as_deref(), options, &cache)
+                        .map_err(|e| (id, format!("{}: {e}", path.display())))
+                })
+                .collect()
+        });
+        self.loading.push_back(Batch {
+            drop,
+            locate: false,
+            count,
+            worker,
+        });
+    }
+
+    pub fn resample(&mut self, doc: &Document, audio: &Audio) {
+        let cache = audio.cache.clone();
+        let rate = audio.rate();
+        let ids: Vec<_> = doc
+            .media()
+            .keys()
+            .copied()
+            .filter(|&id| !cache.contains(id, rate) && cache.native(id).is_some())
+            .collect();
+        if !ids.is_empty() {
+            self.resampling.push(thread::spawn(move || {
+                for id in ids {
+                    cache.get_or_resample(id, rate).map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            }));
+        }
+    }
+
+    pub fn poll(
+        &mut self,
+        editor: &mut DocumentController,
+        audio: &mut Audio,
+    ) -> Result<(), String> {
+        while let Some(i) = self.resampling.iter().position(JoinHandle::is_finished) {
+            self.resampling
+                .swap_remove(i)
+                .join()
+                .map_err(|_| "Resampling worker stopped")??;
+            audio.rebuild = true;
+        }
+        if editor.undo_stack().in_gesture() {
+            return Ok(());
+        }
+        while self.loading.front().is_some_and(|b| b.worker.is_finished()) {
+            let Some(batch) = self.loading.pop_front() else {
+                break;
+            };
+            let mut ready = vec![];
+            for result in batch.worker.join().map_err(|_| "Decode worker stopped")? {
+                match result {
+                    Ok(mut d) => {
+                        self.notices.append(&mut d.warnings);
+                        ready.push(d);
+                    }
+                    Err((id, message)) => {
+                        self.notices.push(message);
+                        self.missing.extend(id);
+                    }
+                }
+            }
+            if let Some(drop) = batch.drop
+                && !ready.is_empty()
+            {
+                insert(editor, drop, &ready)?;
+            }
+            for d in ready {
+                if batch.locate {
+                    self.located
+                        .insert(d.media.id(), PathBuf::from(d.media.path_absolute()));
+                }
+                editor.add_peaks(
+                    d.media.id(),
+                    d.name,
+                    d.media.native_rate(),
+                    d.media.length_frames(),
+                    &d.bins,
+                );
+                audio.rebuild = true;
+            }
+            self.resample(editor.document(), audio);
+        }
+        Ok(())
+    }
+}
+
+fn insert(editor: &mut DocumentController, drop: DropAt, files: &[Decoded]) -> Result<(), String> {
+    let mut next = editor.clone();
+    next.apply(ModelAction::BeginGesture("Import Audio".into()))?;
+    let mut selection = Selection::default();
+    for file in files {
+        let media = &file.media;
+        let track = if let Some(id) = drop.track {
+            id
+        } else {
+            let id = TrackId::new();
+            let [r, g, b, _] =
+                rizz_ui::theme::track_color(next.document().tracks().len()).to_array();
+            next.edit(EditCommand::AddTrack {
+                id,
+                name: file.name.clone(),
+                color: Rgb { r, g, b },
+                index: None,
+            })
+            .map_err(|e| e.to_string())?;
+            id
+        };
+        let map = ConstantTempoMap::new(next.document().tempo(), media.native_rate())
+            .map_err(|e| e.to_string())?;
+        let length = map
+            .samples_to_ticks(Samples(media.length_frames() as i64))
+            .max(Ticks(1));
+        let id = ClipId::new();
+        let clip =
+            Clip::new(id, media.id(), Ticks(drop.at.max(0)), length).map_err(|e| e.to_string())?;
+        next.edit(EditCommand::AddMedia {
+            media: media.clone(),
+        })
+        .map_err(|e| e.to_string())?;
+        next.edit(EditCommand::AddClip { track, clip })
+            .map_err(|e| e.to_string())?;
+        selection.track.get_or_insert(track);
+        selection.clips.push(id);
+    }
+    next.apply(ModelAction::EndGesture)?;
+    next.apply(ModelAction::Select(selection))?;
+    *editor = next;
+    Ok(())
+}

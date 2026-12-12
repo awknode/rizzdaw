@@ -1,0 +1,536 @@
+//! Real stable-ID UI projection and document lifecycle.
+
+use crate::audio::Audio;
+use crate::media::Media;
+use crate::plugins::Plugins;
+use crate::project::{self, Recovery, Saved, Settings, Snapshot};
+use crate::{AppOptions, AppPaths, SaveKind};
+use rizz_core::edit::{DeviceTarget, EditCommand};
+use rizz_core::{BuiltinKind, DeviceId, DeviceKind, Document, PluginInstanceId};
+use rizz_persist::autosave::clear_recovery;
+use rizz_persist::{Extensions, FileFormat};
+use rizz_ui::keymap::CommandId;
+use rizz_ui::model::{
+    ActionResult, Activity, Banner, DocView, DocumentController, EngineStatusSnapshot,
+    MeterReading, ModelAction, PeakAtlas, Selection, TransportCmd, UiModel,
+};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// The real application model. Audio must be dropped before Plugins.
+pub struct Session {
+    pub(crate) audio: Audio,
+    pub(crate) plugins: Plugins,
+    pub(crate) media: Media,
+    editor: DocumentController,
+    extensions: Arc<Extensions>,
+    source: Option<PathBuf>,
+    saved: Option<Arc<Document>>,
+    saved_locations: usize,
+    read_only: bool,
+    pub(crate) paths: AppPaths,
+    pub(crate) settings: Settings,
+    saving: Option<JoinHandle<Result<Saved, String>>>,
+    last_save: Instant,
+    pub(crate) recovery: Vec<Recovery>,
+    pub(crate) notices: Vec<String>,
+    pub(crate) requests: Vec<ModelAction>,
+}
+
+impl Session {
+    pub fn new(options: &AppOptions) -> Result<Self, String> {
+        let paths = match &options.paths {
+            Some(paths) => paths.clone(),
+            None => AppPaths::system()?,
+        };
+        let settings = Settings::load(&paths);
+        let scanner = options.scanner.clone().unwrap_or_else(|| {
+            std::env::current_exe()
+                .unwrap_or_default()
+                .with_file_name(format!("rizzdaw-cli{}", std::env::consts::EXE_SUFFIX))
+        });
+        let plugins = Plugins::new(
+            paths.local.join("plugins/clap-cache.json"),
+            scanner,
+            &settings.plugin_folders,
+        );
+        let audio = Audio::new(options.null_audio, &settings.audio)?;
+        let media = Media::new(paths.local.join("cache/peaks"));
+        let doc = project::untitled();
+        let recovery = paths.scan()?;
+        let mut s = Self {
+            audio,
+            plugins,
+            media,
+            editor: DocumentController::new(doc.clone()),
+            extensions: Arc::new(Extensions::default()),
+            source: None,
+            saved: Some(doc),
+            saved_locations: 0,
+            read_only: false,
+            paths,
+            settings,
+            saving: None,
+            last_save: Instant::now(),
+            recovery,
+            notices: vec![],
+            requests: vec![],
+        };
+        if s.recovery.is_empty()
+            && let Some(path) = &options.project
+        {
+            s.open(path)?;
+        }
+        Ok(s)
+    }
+
+    pub fn document(&self) -> &Arc<Document> {
+        self.editor.document()
+    }
+    pub fn undo_len(&self) -> usize {
+        self.editor.undo_len()
+    }
+    pub fn project_path(&self) -> Option<&Path> {
+        self.source.as_deref()
+    }
+    pub fn plan_submissions(&self) -> u64 {
+        self.audio.submissions
+    }
+    pub fn device_latency(&self, device: DeviceId) -> Option<u32> {
+        self.audio.plan.as_ref()?.device_latency(device)
+    }
+    pub fn read_only(&self) -> bool {
+        self.read_only
+    }
+    pub fn recovery_path(&self) -> Option<&Path> {
+        self.recovery
+            .last()
+            .map(|r| r.candidate.autosave.path.as_path())
+    }
+    pub fn host(&self) -> &rizz_plugin_clap::host_service::PluginHostService {
+        &self.plugins.host
+    }
+
+    fn reset(
+        &mut self,
+        doc: Arc<Document>,
+        ext: Extensions,
+        source: Option<PathBuf>,
+        recovered: bool,
+        read_only: bool,
+    ) {
+        self.audio.transport(TransportCmd::Stop);
+        self.audio
+            .transport(TransportCmd::Seek(rizz_core::Ticks::ZERO));
+        self.plugins.load(&doc);
+        self.media.load(&doc, source.as_deref(), &mut self.audio);
+        self.audio.rebuild = true;
+        self.extensions = Arc::new(ext);
+        self.saved = (!recovered).then(|| doc.clone());
+        self.saved_locations = 0;
+        self.editor = DocumentController::new(doc);
+        self.source = source;
+        self.read_only = read_only;
+        self.last_save = Instant::now();
+    }
+
+    pub fn open(&mut self, path: impl AsRef<Path>) -> Result<(), String> {
+        if self.is_dirty() {
+            return Err("Save or discard edits before opening another project".into());
+        }
+        self.open_confirmed(path.as_ref())
+    }
+
+    pub(crate) fn open_confirmed(&mut self, path: &Path) -> Result<(), String> {
+        if self.saving.is_some() {
+            return Err("Please wait for saving to finish".into());
+        }
+        let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+        let loaded = project::load(&path, Some(&path))?;
+        self.settings.remember(&path);
+        self.reset(
+            loaded.document,
+            loaded.extensions,
+            Some(path),
+            false,
+            loaded.read_only,
+        );
+        Ok(())
+    }
+
+    pub(crate) fn new_confirmed(&mut self) -> Result<(), String> {
+        if self.saving.is_some() {
+            return Err("Please wait for saving to finish".into());
+        }
+        self.reset(
+            project::untitled(),
+            Extensions::default(),
+            None,
+            false,
+            false,
+        );
+        Ok(())
+    }
+
+    pub fn restore_recovery(&mut self) -> Result<(), String> {
+        if self.is_dirty() || self.saving.is_some() {
+            return Err("Save the current project first".into());
+        }
+        let r = self.recovery.last().ok_or("Nothing to recover")?;
+        let loaded = project::load(&r.candidate.autosave.path, r.source.as_deref())?;
+        self.reset(
+            loaded.document,
+            loaded.extensions,
+            r.source.clone(),
+            true,
+            loaded.read_only,
+        );
+        self.recovery.clear(); // other candidates remain on disk for next launch
+        Ok(())
+    }
+
+    pub fn discard_recovery(&mut self) -> Result<(), String> {
+        if let Some(r) = self.recovery.last() {
+            clear_recovery(&self.paths.recovery(), r.candidate.project)
+                .map_err(|e| e.to_string())?;
+            self.recovery.pop();
+        }
+        Ok(())
+    }
+
+    pub fn save_as(&mut self, path: impl AsRef<Path>) -> Result<(), String> {
+        self.save(SaveKind::Project, path)
+    }
+
+    pub fn autosave(&mut self) -> Result<(), String> {
+        self.save(SaveKind::Autosave, self.paths.recovery())
+    }
+
+    pub fn save(&mut self, kind: SaveKind, path: impl AsRef<Path>) -> Result<(), String> {
+        if self.read_only {
+            return Err(rizz_persist::project::READ_ONLY_BANNER.into());
+        }
+        if self.saving.is_some() || self.media.importing() {
+            return Err("Finish saving or importing first".into());
+        }
+        let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+        if kind == SaveKind::Json && self.source.as_ref() == Some(&path) {
+            return Err("Export to a different file".into());
+        }
+        self.plugins.reconcile(self.editor.document());
+        self.plugins
+            .capture(&mut self.editor, Instant::now(), true)?;
+        let snapshot = Snapshot {
+            doc: self.document().clone(),
+            ext: self.extensions.clone(),
+            source: self.source.clone(),
+            locations: self.media.located.clone(),
+        };
+        self.saving = Some(snapshot.spawn(kind, path, self.settings.policy())?);
+        self.last_save = Instant::now();
+        Ok(())
+    }
+
+    pub fn is_saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
+    pub fn save_target(&self) -> Option<&Path> {
+        self.source
+            .as_deref()
+            .filter(|p| FileFormat::from_path(p) == FileFormat::Rizz)
+    }
+
+    fn finish_save(&mut self) -> Result<(), String> {
+        let Some(worker) = self.saving.take() else {
+            return Ok(());
+        };
+        let saved = worker.join().map_err(|_| "Save worker stopped")??;
+        if matches!(saved.kind, SaveKind::Project | SaveKind::Collect) {
+            self.settings.remember(&saved.path);
+            self.source = Some(saved.path.clone());
+            // A user can keep editing during a write. Only the exact snapshot
+            // serialized is clean; later undo can still return to that Arc.
+            self.saved = Some(saved.snapshot.clone());
+            self.saved_locations = saved.location_count;
+            if let Some(collected) = saved.collected
+                && Arc::ptr_eq(self.document(), &saved.snapshot)
+            {
+                self.editor = DocumentController::new(collected.clone());
+                self.media
+                    .load(&collected, self.source.as_deref(), &mut self.audio);
+                self.saved = Some(collected);
+                self.saved_locations = 0;
+            }
+        }
+        if saved.kind != SaveKind::Autosave {
+            self.notices.push(format!("Saved {}", saved.path.display()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn begin_frame(&mut self) -> Result<(), String> {
+        let now = Instant::now();
+        let changed = self.audio.poll(self.editor.document())?;
+        if changed {
+            self.media.resample(self.editor.document(), &self.audio);
+        }
+        self.audio.rebuild |= self.plugins.poll(now);
+        self.editor.set_engine_status(self.audio.status());
+        if self.saving.as_ref().is_some_and(JoinHandle::is_finished) {
+            self.finish_save()?;
+        }
+        self.media.poll(&mut self.editor, &mut self.audio)?;
+        self.notices.append(&mut self.plugins.warnings);
+        self.notices.append(&mut self.media.notices);
+        if !self.read_only && !self.plugins.pending() {
+            self.plugins.capture(&mut self.editor, now, false)?;
+        }
+        if !self.read_only
+            && !self.is_saving()
+            && !self.media.importing()
+            && !self.plugins.pending()
+            && self
+                .settings
+                .policy()
+                .is_due(self.is_dirty(), self.last_save.elapsed())
+        {
+            self.last_save = now;
+            self.autosave()?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn end_frame(&mut self) -> Result<(), String> {
+        let doc = self.editor.document();
+        if self.audio.rebuild {
+            self.plugins.reconcile(doc);
+        }
+        let transition = self.plugins.transition(doc);
+        self.audio
+            .flush(transition.as_ref().unwrap_or(doc), &self.plugins.host)
+    }
+
+    pub fn tick(&mut self) -> Result<(), String> {
+        self.begin_frame()?;
+        self.end_frame()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.audio.pending()
+            || self.plugins.pending()
+            || self.media.pending() > 0
+            || self.is_saving()
+    }
+
+    pub(crate) fn poll_interval(&self) -> Duration {
+        if self.busy() || self.plugins.active() {
+            Duration::from_millis(16)
+        } else {
+            Duration::from_millis(500)
+        }
+    }
+
+    pub fn set_plugin_param(
+        &mut self,
+        id: PluginInstanceId,
+        param: u32,
+        value: f64,
+    ) -> Result<(), String> {
+        if self.read_only {
+            return Err("Read-only project".into());
+        }
+        self.plugins.set_param(id, param, value)
+    }
+
+    fn insert(&self, name: &str) -> Result<EditCommand, String> {
+        let kind = match name {
+            "Filter" => DeviceKind::Builtin(BuiltinKind::Filter),
+            "Compressor" => DeviceKind::Builtin(BuiltinKind::Compressor),
+            "Gain/Pan" => DeviceKind::Builtin(BuiltinKind::GainPan),
+            _ => {
+                let plugin = self
+                    .host()
+                    .registry()
+                    .plugins()
+                    .iter()
+                    .find(|p| p.name == name && p.is_supported_phase1())
+                    .ok_or("Plugin unavailable")?;
+                DeviceKind::Clap {
+                    plugin_id: plugin.id.clone(),
+                    plugin_name: plugin.name.clone(),
+                    instance: PluginInstanceId::new(),
+                    state: None,
+                }
+            }
+        };
+        let (target, index) = match self
+            .doc()
+            .tracks
+            .iter()
+            .find(|t| Some(t.id) == self.selection().track)
+        {
+            Some(t) => (DeviceTarget::Track(t.id), t.devices.len()),
+            None => (DeviceTarget::Master, self.doc().master_devices.len()),
+        };
+        Ok(EditCommand::AddDevice {
+            target,
+            index,
+            id: DeviceId::new(),
+            kind,
+        })
+    }
+}
+
+impl UiModel for Session {
+    fn doc(&self) -> &DocView {
+        self.editor.doc()
+    }
+    fn engine(&self) -> EngineStatusSnapshot {
+        self.audio.status()
+    }
+    fn track_meter(&self, index: usize) -> MeterReading {
+        self.doc()
+            .tracks
+            .get(index)
+            .and_then(|t| self.audio.meters.get(&t.id))
+            .copied()
+            .unwrap_or_default()
+    }
+    fn master_meter(&self) -> MeterReading {
+        self.audio.master
+    }
+    fn scope(&self, out: &mut Vec<f32>) {
+        out.extend_from_slice(&self.audio.scope);
+    }
+    fn peaks(&self) -> Arc<PeakAtlas> {
+        self.editor.peaks()
+    }
+    fn is_dirty(&self) -> bool {
+        self.plugins.dirty()
+            || (!self.read_only && self.saved_locations != self.media.located.len())
+            || self.media.importing()
+            || self
+                .saved
+                .as_ref()
+                .is_none_or(|saved| !Arc::ptr_eq(saved, self.document()))
+    }
+    fn selection(&self) -> Selection {
+        self.editor.selection()
+    }
+    fn can_undo(&self) -> bool {
+        self.editor.can_undo()
+    }
+    fn can_redo(&self) -> bool {
+        self.editor.can_redo()
+    }
+    fn undo_label(&self) -> Option<String> {
+        self.editor.undo_label()
+    }
+    fn redo_label(&self) -> Option<String> {
+        self.editor.redo_label()
+    }
+    fn has_clipboard(&self) -> bool {
+        self.editor.has_clipboard()
+    }
+    fn banners(&self) -> Vec<Banner> {
+        let mut banners: Vec<_> = self.audio.banner().into_iter().collect();
+        if self.read_only {
+            banners.push(Banner::ReadOnlyNewerVersion);
+        }
+        banners
+    }
+    fn activity(&self) -> Activity {
+        Activity {
+            saving: self.is_saving(),
+            decoding: self.media.pending(),
+        }
+    }
+    fn recent_files(&self) -> Vec<String> {
+        self.settings
+            .recent
+            .iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect()
+    }
+    fn insertable_devices(&self) -> Vec<String> {
+        let mut names = self.editor.insertable_devices();
+        names.extend(
+            self.host()
+                .registry()
+                .plugins()
+                .iter()
+                .filter(|p| p.is_supported_phase1())
+                .map(|p| p.name.clone()),
+        );
+        names
+    }
+    fn apply(&mut self, action: ModelAction) -> ActionResult {
+        use ModelAction as A;
+        let action = match action {
+            A::Transport(TransportCmd::SetLoop(range, enabled)) => {
+                A::Edit(EditCommand::SetLoop { range, enabled })
+            }
+            A::Transport(cmd) => {
+                self.audio.transport(cmd);
+                return Ok(None);
+            }
+            A::InsertDevice(name) => A::Edit(self.insert(&name)?),
+            A::OpenRecent(_)
+            | A::Command(
+                CommandId::NewProject
+                | CommandId::OpenProject
+                | CommandId::Save
+                | CommandId::SaveAs
+                | CommandId::ImportAudio,
+            ) => {
+                self.requests.push(action);
+                return Ok(None);
+            }
+            other => other,
+        };
+        if self.read_only
+            && !matches!(
+                action,
+                A::Select(_)
+                    | A::CopySelection
+                    | A::Command(CommandId::SelectAll | CommandId::Copy)
+            )
+        {
+            return Err(rizz_persist::project::READ_ONLY_BANNER.into());
+        }
+        if let A::ImportFiles {
+            paths,
+            track,
+            at_ticks,
+        } = action
+        {
+            self.media.import(paths, track, at_ticks, &self.audio);
+            return Ok(None);
+        }
+        let old = self.document().clone();
+        let result = self.editor.apply(action.clone())?;
+        if !Arc::ptr_eq(&old, self.document())
+            && !matches!(action,A::Edit(ref cmd) if self.audio.fast_edit(cmd))
+        {
+            self.audio.rebuild = true;
+        }
+        Ok(result)
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Err(e) = self.finish_save() {
+            tracing::error!("{e}");
+        }
+        if !self.is_dirty() && !self.read_only {
+            let _ = clear_recovery(&self.paths.recovery(), self.document().meta().id);
+        }
+        if let Err(e) = self.settings.write(&self.paths) {
+            tracing::error!("Cannot save settings: {e}");
+        }
+    }
+}

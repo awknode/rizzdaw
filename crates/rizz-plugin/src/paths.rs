@@ -201,28 +201,36 @@ pub(crate) mod tests {
 
     #[test]
     fn search_paths_order_and_dedup() {
-        let sep = if cfg!(windows) { ";" } else { ":" };
-        let clap_path = format!("D:\\a{sep}D:\\b{sep}{sep}C:\\CPF\\CLAP");
+        let [common, local, plugins, mine] = if cfg!(windows) {
+            [r"C:\CPF", r"C:\Users\u\AppData\Local", r"D:\", r"E:\mine"]
+        } else {
+            ["/cpf", "/local", "/plugins", "/mine"]
+        }
+        .map(Path::new);
+        let clap_path = std::env::join_paths([
+            plugins.join("a"),
+            plugins.join("b"),
+            PathBuf::new(),
+            common.join("CLAP"),
+        ])
+        .unwrap();
         let paths = SearchPaths::new()
-            .common_program_files("C:\\CPF")
-            .local_app_data("C:\\Users\\u\\AppData\\Local")
+            .common_program_files(common)
+            .local_app_data(local)
             .clap_path(clap_path)
-            .user_folder("E:\\mine")
-            .user_folder("D:\\A")
+            .user_folder(mine)
+            .user_folder(plugins.join("A"))
             .build();
         let mut expected = vec![
-            PathBuf::from("C:\\CPF").join("CLAP"),
-            PathBuf::from("C:\\Users\\u\\AppData\\Local")
-                .join("Programs")
-                .join("Common")
-                .join("CLAP"),
-            PathBuf::from("D:\\a"),
-            PathBuf::from("D:\\b"),
-            PathBuf::from("E:\\mine"),
+            common.join("CLAP"),
+            local.join("Programs").join("Common").join("CLAP"),
+            plugins.join("a"),
+            plugins.join("b"),
+            mine.to_path_buf(),
         ];
         if !cfg!(windows) {
-            // Case-sensitive elsewhere: "D:\A" is a distinct folder.
-            expected.push(PathBuf::from("D:\\A"));
+            // Case-sensitive elsewhere: "A" is distinct from "a".
+            expected.push(plugins.join("A"));
         }
         assert_eq!(paths, expected);
     }

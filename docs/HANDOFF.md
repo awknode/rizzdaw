@@ -3,18 +3,75 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
-## Where we are
+## Where we are (2026-12-12)
 
-Waves 1 and 2a are complete and merged: every crate exists, all subsystem
-tests pass, the CLI renders real projects offline, and the full verification
-gate is green. **The one thing that does not exist yet is the actual
-application** — there is no `rizzdaw.exe` you can open, drop audio into, and
-press play on. That is task **T-22**, and it is strictly an integration task:
-all the pieces are built and tested.
+`main` at `4d6f776` is Wave 2a. The native app, contract work, journeys,
+benchmarks and Linux preflight are on separate task branches. **Resume the
+existing worktrees.** Use `git worktree list` first. In a fresh clone, fetch
+the branches and use `git worktree add ../rizzdaw-wt/T-34 -b task/T-34
+origin/task/T-34` for each missing task, substituting its ID. Check the
+current branch against [STATUS.md](STATUS.md) and the branch-specific
+evidence before resuming. The instructions below describe the development
+branches; a checkout of this documentation alone does not include their code.
 
-## The next wave (recommended parallel plan)
+## Windows integration queue
 
-These four tasks are designed to run **in parallel** in separate worktrees:
+Use Windows 10/11 x64, MSVC, Rust 1.100.1, Windows PowerShell and cargo-deny
+0.22.3. Keep `UPDATE_SNAPSHOTS` unset. Run the gate on the base, on each
+reviewed candidate **before merge**, and on `main` after each merge:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
+if ($LASTEXITCODE -ne 0) { throw 'Stop integration and review the failing check' }
+```
+
+Record the commit, output and any unverified hardware steps. Rebase each
+dependent task on green `main` before its candidate gate. Regenerate the lock
+with Cargo after each merge; do not hand-resolve it. A green candidate must
+be reviewed again if its contents change.
+
+1. `task/T-34`: review CR-002, run `cargo test -p rizz-core` and
+   `cargo test -p rizz-persist --features fault-injection`. Merge first.
+2. `task/T-22`: rebase after T-34. Build the CLI and test plugin first, then
+   `cargo test -p rizzdaw -- --include-ignored`. Verify null and physical
+   output, device reconnect, and shutdown with a CLAP instance checked out.
+3. `task/T-30`: rebase on the integrated app. Follow `tests/journeys/README.md`
+   and `MANUAL.md`. Record results for J-1..7 in `docs/evidence/T-30.md`.
+4. `task/T-31`: run `docs/evidence/T-31.md` on the reference laptop with
+   background builds stopped. The standalone journey and performance packages
+   are outside `cargo test --workspace`.
+5. `task/L-PRE`: check the Linux preflight and verify native Win32 plugin
+   teardown. Reconcile these docs with the actual merged revisions last.
+
+## Linux integration checks without merging
+
+The pinned toolchain supports a native Linux host. See `docs/linux-development.md`
+on `task/L-PRE` for prerequisites. Use a fresh scratch worktree after fetching
+the task branches; these commands overlay files without rewriting task history.
+Run from the repository root. These pins include the corrected dock demo and
+the real-app journey suite.
+
+```bash
+git worktree add --detach ../rizzdaw-wt/check-copy 913019f
+cd ../rizzdaw-wt/check-copy
+git restore --worktree --source=046dbaa -- Cargo.lock apps/rizzdaw crates/rizz-ui/src/app_shell/{docks,transport}.rs crates/rizz-ui/src/model/mock.rs crates/rizz-ui/tests/shell.rs
+git restore --worktree --source=b76df34 -- crates/rizz-plugin-clap/src/instance.rs crates/rizz-plugin/src/paths.rs scripts/check-linux.sh docs/linux-development.md
+git restore --worktree --source=a7d7d3b -- tests/journeys docs/evidence/T-30.md
+git restore --worktree --source=4292d40 -- benches/perf docs/evidence/T-31.md
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
+cargo test --locked -p rizzdaw -- --include-ignored
+cp Cargo.lock tests/journeys/Cargo.lock
+cargo test --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui -- --nocapture
+xvfb-run -a bash scripts/check-linux.sh
+```
+
+For interactive use, run `cargo run --locked -p rizzdaw -- --null-audio`
+on a desktop with Vulkan support. `--dev-gallery` enables development UI.
+Null audio cannot confirm physical playback. Treat the Linux preflight as
+diagnostic evidence; it cannot authorize a merge.
+
+## Review checklist for the existing implementation
 
 1. **T-22 — application wiring** (the critical path; do this FIRST and alone
    if you only run one agent). Owns `apps/rizzdaw/`. Wire, per SPEC §11:
@@ -33,14 +90,12 @@ These four tasks are designed to run **in parallel** in separate worktrees:
    - undo wiring: `EditCommand`s from views, gesture coalescing, plugin-state
      500 ms quiet-period debounce from `StateDirty` events;
    - autosave timer, crash-recovery prompt, collect-and-save dialog.
-2. **T-30 — end-to-end journeys** (owns `tests/journeys/`). Depends on T-22's
-   app existing; can start against the CLI immediately and extend.
-3. **T-34 — CR-002 passthrough fields** (owns `rizz-core` passthrough +
-   `rizz-persist` mapping). Mechanical but touches contracts — must merge
-   BEFORE T-22 finalizes save wiring, or T-22 must use the `Extensions` API.
-   Decide ordering explicitly.
-4. **T-33 — visual review prep** or **T-31 perf baseline harness** can also
-   start in parallel since both only need the CLI + UI harnesses.
+2. **T-30** — verify the real `RizzApp` harness as well as the CLI checks.
+   Killing a persistence writer alone does not exercise the recovery prompt.
+3. **T-34** — ensure split, duplicate, paste and undo preserve unknown fields;
+   verify the newer-schema write guard even with the side data discarded.
+4. **T-31** — distinguish null-timer resynchronizations from engine overruns
+   and software-renderer timings from physical GPU measurements.
 
 T-32 (independent review) should run after T-22 merges.
 
