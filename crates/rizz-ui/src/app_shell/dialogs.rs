@@ -9,6 +9,13 @@ use crate::theme::{
 };
 use crate::widgets::{Button, ButtonKind};
 
+mod native;
+
+/// Native workspace help. Returns false on dismissal.
+pub(super) fn shortcuts_window_native(ctx: &Context) -> bool {
+    native::show(ctx)
+}
+
 /// The action waiting behind the unsaved-changes guard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GuardedAction {
@@ -189,7 +196,7 @@ pub fn shortcuts_window(ctx: &Context) -> bool {
         for g in groups {
             let rows: Vec<_> = COMMANDS
                 .iter()
-                .filter(|c| c.group == g && c.shortcut.is_some())
+                .filter(|c| c.group == g && c.shortcut.is_some() && !native::TOOLS.contains(&c.id))
                 .collect();
             if rows.is_empty() {
                 continue;
