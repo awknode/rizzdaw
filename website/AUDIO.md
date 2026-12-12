@@ -1,7 +1,15 @@
 # Player audio and project download
 
-Each preview plays one complete **four-bar loop in A minor, 120 BPM, 4/4**.
-All three decode to **8.000 s** (384,000 stereo frames at 48 kHz).
+The player opens with [Night Market](../examples/night-market/README.md).
+To render the session again, run `python3 website/encode_session.py --cli
+target/debug/rizzdaw-cli` from the repository root with FFmpeg on `PATH`.
+This uses the complete native stereo PCM24 export, creates a 224 kb/s MP3
+and measures 304 waveform peaks from the decoded file. Match `seconds` in
+`content/night-market.json` to the decoded duration. The chapter buttons
+seek within that same performance.
+
+The three earlier previews each play one **four-bar loop in A minor, 120 BPM, 4/4**.
+These decode to **8.000 s** (384,000 stereo frames at 48 kHz).
 `ffprobe` reports **8.040 s** including MP3 encoder delay and padding.
 
 | Track | File in `media/audio/` | RizzDAW source |
@@ -15,7 +23,7 @@ To play the download, extract **all** of `afterglow.zip`, open
 Keep the WAVs beside the projects. The [example guide](../examples/afterglow/README.md)
 also covers the original mix and the editable Live version.
 
-## Rebuild from the repository root
+## Rebuild the shorter loops from the repository root
 
 Use a clean checkout (sources: `ad3d509`), Bash, Python 3 and FFmpeg with
 libmp3lame (7.1.6 here). Build with `cargo build --locked -p rizzdaw-cli`
@@ -82,32 +90,14 @@ for name in ('afterglow', 'radio-walk', 'moonrise'):
 PY
 ```
 
-Package only the original example files and both licenses. Adapt the
-README links for use outside a checkout. The example commands in that
-guide are for running from a source checkout.
+## Package the two editable sessions
+
+`build.py` generates both archives from the example directories and adds
+both licenses. Keep each folder intact when extracting. The example commands
+in the guides are intended for a source checkout.
 
 ```bash
-python3 - "$out" <<'PY'
-import sys, zipfile
-from pathlib import Path
-
-src = Path('examples/afterglow')
-files = '''Afterglow.rizz.json Afterglow-Live.rizz.json Afterglow-Mix.rizz.json
-break.wav sub.wav chords.wav glass.wav glass.mid moonrise.recipe.json
-radio-walk.recipe.json side-street.rack.json README.md'''.split()
-base = 'https://github.com/mojomast/rizzdaw/blob/ad3d50952920bf43d9cf83cb679e5102daaeda80/'
-intro = ('Extract the whole folder. Open `Afterglow-Mix.rizz.json` in RizzDAW '
-         'and press **Space**. Keep the WAVs beside the projects. The shell '
-         'commands below are for a RizzDAW source checkout.\n\n')
-with zipfile.ZipFile(Path(sys.argv[1], 'afterglow.zip'), 'w') as z:
-    for path in [src / f for f in files] + [Path('LICENSE-MIT'), Path('LICENSE-APACHE')]:
-        data = path.read_bytes()
-        if path.name == 'README.md':
-            text = path.read_text(encoding='utf-8').replace('](../../', '](' + base)
-            data = text.replace('\n\n', '\n\n' + intro, 1).encode()
-        entry = zipfile.ZipInfo('afterglow/' + path.name)
-        entry.external_attr = 0o100644 << 16
-        z.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
-PY
-unzip -t "$out/afterglow.zip"
+python3 website/build.py
+unzip -t website/dist/media/audio/night-market.zip
+unzip -t website/dist/media/audio/afterglow.zip
 ```

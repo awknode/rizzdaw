@@ -14,7 +14,7 @@ desktop app or use the optional terminal lesson to add chords, bass and lead.
    plays one sound; each group of four columns is one beat. Listen for the
    softer snare just before beat three. That's a *ghost note*.
 
-![Drums grid with four sound rows, sixteen numbered steps and velocity controls below the selected cell](screenshots/pulse-drums.png)
+![Drums grid with four sound rows, sixteen numbered steps and velocity controls below the selected cell](screenshots/learn-drums.png)
 
 *This example shows the Pulse groove. In Side Street, look for 34 on the Snare row at step 8.*
 

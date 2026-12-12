@@ -5,7 +5,7 @@
     "title": "Give Afterglow a two-bar intro",
     "intro": "Let the drums, bass and chords play on their own for eight beats. Then bring in the Glass keys melody halfway through the loop.",
     "minutes": 5,
-    "image": "studio-afterglow.png",
+    "image": "learn-sessionfit.png",
     "alt": "Four audio tracks in Afterglow. Glass keys fills the fourth lane from bar 1 to the start of bar 5.",
     "needs": "The RizzDAW Workspace desktop app and the Afterglow project pack. Extract the whole folder so the projects can find their WAV files.",
     "steps": [
@@ -19,11 +19,17 @@
       },
       {
         "title": "Find the melody by ear",
-        "text": "Press Space to play. Click M on Glass keys to mute it. Listen for the high notes and their echoes to disappear. Click M again to bring them back, then press Space to stop."
+        "text": "Press Space to play. Click M on Glass keys to mute it. Listen for the high notes and their echoes to disappear. Click M again to bring them back, then press Space to stop.",
+        "image": "learn-intro-mute.png",
+        "alt": "The M button on Glass keys is highlighted and the last waveform is dimmed.",
+        "caption": "A dim clip is still in the project. Here the entire fourth track is muted."
       },
       {
         "title": "Trim the lead to its last two bars",
-        "text": "Drag the middle of the clip’s left edge to the 3 on the ruler. The right edge should stay at 5. If both edges moved, press Ctrl+Z and try again closer to the left edge."
+        "text": "Drag the middle of the clip’s left edge to the 3 on the ruler. The right edge should stay at 5. If both edges moved, press Ctrl+Z and try again closer to the left edge.",
+        "image": "learn-intro-trim.png",
+        "alt": "The first two bars of the fourth track are empty. Glass keys now starts at bar 3 and ends at 5.",
+        "caption": "The new start lines up with the second Carbon break clip above."
       },
       {
         "title": "Listen across the loop",
@@ -31,7 +37,10 @@
       },
       {
         "title": "Soften the entrance",
-        "text": "Drag the clip’s top-left corner a little to the right to fade in the first notes. Listen for another lap, then stop playback and press Ctrl+S."
+        "text": "Drag the clip’s top-left corner a little to the right to fade in the first notes. Listen for another lap, then stop playback and press Ctrl+S.",
+        "image": "learn-intro-fade.png",
+        "alt": "An upward diagonal line at the start of Glass keys shows the fade-in.",
+        "caption": "Check for a slope inside the clip. Its start should still be at bar 3."
       }
     ],
     "tip": "If a waveform opens in Sampler, you clicked the clip body. Choose Close Studio (×) and try the edge again. For a version with editable notes, open Afterglow-Live.rizz.json."
@@ -66,16 +75,22 @@
         "caption": "The drums here are a recording, so the clip opens in Sampler."
       },
       {
-        "title": "Float the piano roll over the mixer",
-        "text": "Click the MIDI · Glass keys clip again. In the Studio header, choose Float. Drag the window by its title bar until you can see the mixer and the first bar of notes."
+        "title": "Float Studio over the mixer",
+        "text": "In the Studio header, choose Float. Drag the window by its title bar to uncover the mixer. Keep the fourth track visible and click MIDI · Glass keys again. The same window switches from Sampler to the piano roll.",
+        "image": "learn-float.png",
+        "alt": "A floating Studio window with sliced audio sits above the mixer. Dock appears at its top right.",
+        "caption": "Here Sampler is floating. Move Studio by the top bar, then click a melody clip to change editors."
       },
       {
         "title": "Change the opening note",
-        "text": "Scroll over the grid until G5 is visible. Drag the first E5 up to G5. The melody becomes your new piano roll draft. Choose Preview to hear it alone, then Stop preview. The timeline still plays the old version."
+        "text": "Choose Dock to put the roll under the tracks. Drag the first E5 down to D5 without moving it left or right. The melody becomes your new piano roll draft. Choose Preview to hear it alone, then Stop preview. The timeline still plays the old version.",
+        "image": "learn-note.png",
+        "alt": "The opening D5 note is highlighted in green in the piano roll. Its velocity appears directly below it.",
+        "caption": "Follow the highlighted note left to the D5 row. The note starts halfway through beat one."
       },
       {
         "title": "Hear the change in the song",
-        "text": "Choose Update MIDI clip to change just the selected clip. Once it’s ready, choose Dock, then Close Studio (×). Press Enter and Space to listen from the start. Save with Ctrl+S."
+        "text": "Choose Update MIDI clip to change just the selected clip. Once it’s ready, choose Close Studio (×). Press Enter and Space to listen from the start. Save with Ctrl+S."
       }
     ],
     "tip": "Each editor holds one draft. Browsing is safe, but the first edit replaces that editor’s draft. To keep an earlier melody, use Add MIDI clip before editing another one. Click a track header to select the track without opening an editor."
@@ -86,7 +101,7 @@
     "title": "Make a beat on the 16-step grid",
     "intro": "Build a steady kick and an offbeat hi-hat, then tuck a quiet snare hit just before beat three. Turn the bar into a clip you can reopen in Drums.",
     "minutes": 5,
-    "image": "pulse-drums.png",
+    "image": "learn-drums.png",
     "alt": "Drums has four sound rows and 16 numbered columns. The velocity controls show the strength of the selected hit.",
     "needs": "A new project (Ctrl+N). The built-in drum sounds are enough for this beat.",
     "steps": [
@@ -96,7 +111,10 @@
       },
       {
         "title": "Set the pulse",
-        "text": "On the Kick row, click steps 1, 5, 9 and 13. On Snare, click 5 and 13. Sounds in the same column play together, so you’ll hear the snare with every other kick."
+        "text": "On the Kick row, click steps 1, 5, 9 and 13. On Snare, click 5 and 13. Sounds in the same column play together, so you’ll hear the snare with every other kick.",
+        "image": "learn-kick.png",
+        "alt": "Four red kick steps and two yellow snare steps fill the top two rows. The lower rows are empty.",
+        "caption": "Check your six hits before adding the hats. The colored numbers show how hard each hit plays."
       },
       {
         "title": "Fill the gaps",
@@ -104,11 +122,17 @@
       },
       {
         "title": "Add a quiet snare",
-        "text": "Click step 8 on Snare and choose Soft under Velocity. Set Swing to 20% and click Preview again. Swing delays the even steps, nudging that quiet hit closer to the kick on step 9."
+        "text": "Click step 8 on Snare and choose Soft under Velocity. Set Swing to 20% and click Preview again. Swing delays the even steps, nudging that quiet hit closer to the kick on step 9.",
+        "image": "learn-ghost.png",
+        "alt": "Step 8 of the Snare row is selected, with velocity 48 instead of 100.",
+        "caption": "The quiet snare before adding swing. Choose Soft beneath the grid."
       },
       {
         "title": "Put the beat in the song",
-        "text": "Click Stop preview, then Print audio. A new track appears at the cursor. The clip plays a WAV and carries a copy of the pattern you used to make it."
+        "text": "Click Stop preview, then Print audio. A new track appears at the cursor. The clip plays a WAV and carries a copy of the pattern you used to make it.",
+        "image": "learn-printed.png",
+        "alt": "A new Drums track above Studio contains one bar of audio.",
+        "caption": "The print ends at bar 2. Click its body to recall the steps that made it."
       },
       {
         "title": "Try a different ending",
@@ -123,8 +147,8 @@
     "title": "Write a two-bar melody",
     "intro": "Draw a rising phrase, leave a beat of silence and answer with a longer note. Keep all six notes editable on the timeline.",
     "minutes": 6,
-    "image": "workspace-midi.png",
-    "alt": "The Afterglow piano roll shows two bars at a time, with pitch names on the left and a velocity stem for each note.",
+    "image": "learn-phrase-full.png",
+    "alt": "Six notes across two bars in the piano roll. The first three rise, then the second group falls to a long C4.",
     "needs": "Start with a new project (Ctrl+N) and the built-in synth. You can draw the whole phrase with a mouse.",
     "steps": [
       {
@@ -133,7 +157,10 @@
       },
       {
         "title": "Draw a rising phrase",
-        "text": "Scroll over the roll until you see C4 through A4. Click C4 at 1.1 (bar 1, beat 1), E4 at 1.2 and G4 at 1.3. Leave beat 1.4 empty. Right-click a wrong note to erase it."
+        "text": "Scroll over the roll until you see C4 through A4. Click C4 at 1.1 (bar 1, beat 1), E4 at 1.2 and G4 at 1.3. Leave beat 1.4 empty. Right-click a wrong note to erase it.",
+        "image": "learn-phrase-rise.png",
+        "alt": "The first three notes form a staircase up from C4 through E4 to G4. Beat four is empty.",
+        "caption": "Each rectangle fills one beat. The empty space gives the melody a breath."
       },
       {
         "title": "Answer in bar two",
@@ -149,10 +176,10 @@
       },
       {
         "title": "Optional: try a different starting point",
-        "text": "In MIDI Studio, choose Generate → Arpeggio. Select Drift and click a bar to hear its chord. Choose Cancel to keep your hand-drawn phrase in the roll.",
-        "image": "create-generator.png",
-        "alt": "Generate shows the Drift progression with bar 3 selected and its chord tones spread across the bar.",
-        "caption": "An arpeggio plays the notes of a chord one at a time."
+        "text": "Open MIDI Studio. Choose Generate → Chords and try Lift in A minor for four bars. Click a bar to hear its chord. Choose Cancel to keep your hand-drawn phrase in the roll.",
+        "image": "learn-generate.png",
+        "alt": "The Lift progression previews four chords: Am, Em, F and Dm. Cancel sits to the left of Replace.",
+        "caption": "The preview shows one chord in each bar. The number on Replace depends on the notes already in your roll."
       }
     ],
     "tip": "Preview plays a snapshot. If you edit a note while it loops, click Preview again to hear the change. Use Update MIDI clip to hear the revision in the song."
@@ -173,7 +200,10 @@
       },
       {
         "title": "Make eight equal slices",
-        "text": "In the compact drawer, choose Cuts. Click Full sample to reset the range. Set Divisions to 8 and click Even cuts. You should see eight half-second sections."
+        "text": "In the compact drawer, choose Cuts. Click Full sample to reset the range. Set Divisions to 8 and click Even cuts. You should see eight half-second sections.",
+        "image": "learn-slices.png",
+        "alt": "The expanded Sampler shows eight colored slices across the waveform and eight matching pads below it.",
+        "caption": "Click pad 07 to highlight its half-second slice. Choose Expand if you want all the tools visible at once."
       },
       {
         "title": "Find the snare",
@@ -185,7 +215,10 @@
       },
       {
         "title": "Change the third beat",
-        "text": "Click Stop preview. Choose pad 08 and click step 9 to replace pad 03. Click Preview again. Listen for the extra snare on beat three, then stop the preview."
+        "text": "Click Stop preview. Choose pad 07 and click step 9 to replace pad 03. Click Preview to compare. Stop, try pad 08 in the same spot and listen for an extra snare on beat three. Stop the preview when you’ve chosen a version.",
+        "image": "learn-grid.png",
+        "alt": "The Beat loop grid contains pads 01, 02, 07 and 04 at steps 1, 5, 9 and 13.",
+        "caption": "Read the bottom row from left to right. The first number is the step; the second is the pad it triggers."
       },
       {
         "title": "Listen with the backing",
@@ -226,10 +259,45 @@
       },
       {
         "title": "Check the mix beside the song",
-        "text": "Choose Float to see the map over the timeline. Use Expand for the full map or Back to close it. Stop playback and press Ctrl+Shift+S to save your mix as a new .rizz project."
+        "text": "Choose Float to see the map over the timeline. Click Lead to follow the route to Echo. Use Expand for the full map or Back to close it. Stop playback and press Ctrl+Shift+S to save your mix as a new .rizz project.",
+        "image": "learn-mix-map.png",
+        "alt": "The floating Mix Map highlights Lead and both paths to Final mix, one through Echo.",
+        "caption": "The dashed line carries a copy. The lead still reaches Final mix directly."
       }
     ],
     "tip": "To make your own bus, click + Group, choose Rename, enter a name and click Apply. Select each track and choose the group under Sound goes to. If several parts fall silent together, check M on the group."
+  },
+  {
+    "slug": "share-an-idea",
+    "category": "Ideas",
+    "title": "Save and replay a filter sweep",
+    "intro": "Make a bass line brighten over two bars. Save the move as a small recipe, then load it again and decide whether to keep it.",
+    "minutes": 4,
+    "image": "learn-ideas.png",
+    "alt": "Ideas previews the two-bar Open filter curve for Bass, with Save recipe and Apply below the graph.",
+    "needs": "Open Afterglow-Mix.rizz.json from the Afterglow folder and save a copy with Ctrl+Shift+S. Ideas runs locally. You don’t need an account or an agent.",
+    "steps": [
+      {
+        "title": "Hear the original bass",
+        "text": "Press Enter, then Space. Listen for the low notes under the lead. Stop playback, return to the start and click the Bass track name on the left. Clicking the audio clip instead opens Sampler.",
+        "image": "learn-loop.png",
+        "alt": "Bass is the second track in Afterglow Mix, between Drums and Chords.",
+        "caption": "Select the name beside the second waveform. Check that Ideas asks about Bass."
+      },
+      {
+        "title": "Choose how quickly the sound opens",
+        "text": "Open Ideas and choose Open filter. Switch between F1, F2 and F3. The graph shows when the filter starts letting more high frequencies through. Choose F2 for two bars. The song hasn’t changed yet."
+      },
+      {
+        "title": "Save the move separately",
+        "text": "Choose Save recipe… and give the file a new name such as Bass-rise.json. Press Esc to close Ideas. Play from the start to check that the original bass is still there."
+      },
+      {
+        "title": "Load and compare",
+        "text": "Stop, select Bass again and choose Ideas → Load recipe…. Open Bass-rise.json, check the rising curve and choose Apply. Listen from bar 1. Press Ctrl+Z in the arrangement to compare with the original."
+      }
+    ],
+    "tip": "Share the recipe with a collaborator who has a copy of the same project. A track named Bass in a different song has a different ID. Ideas checks the ID before it offers to apply the move."
   },
   {
     "slug": "record-a-take",
@@ -277,8 +345,8 @@
     "title": "Export a WAV and check loudness",
     "intro": "Make a stereo file you can share, check its peaks and compare the loudness of two versions of your mix.",
     "minutes": 5,
-    "image": "linux-wave3-export.png",
-    "alt": "Export WAV shows the destination, sample rate, block size and a choice of Float32 or PCM24.",
+    "image": "learn-loop.png",
+    "alt": "Afterglow Mix playing through the mixer. The master meter at the far right shows both output channels.",
     "needs": "A project with its audio files and a matching rizzdaw-cli build beside the desktop app. To follow the example, open Afterglow.rizz.json.",
     "steps": [
       {
@@ -298,7 +366,10 @@
       },
       {
         "title": "Check the peaks",
-        "text": "Read Sample peak and Samples at or beyond the limit. If the count is above zero, lower the loudest tracks or their group before exporting again. Note the Integrated reading in LUFS, the loudness of the whole mix."
+        "text": "Read Sample peak and Samples at or beyond the limit. If the count is above zero, lower the loudest tracks or their group before exporting again. Note the Integrated reading in LUFS, the loudness of the whole mix.",
+        "image": "learn-export.png",
+        "alt": "Export check reports eight seconds of stereo audio at 48 kHz and zero samples at or beyond the limit.",
+        "caption": "This Afterglow Mix export measures −15.6 LUFS. Your reading will vary with your project and mix."
       },
       {
         "title": "Compare two versions",

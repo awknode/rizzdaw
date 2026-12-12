@@ -27,13 +27,62 @@ for (const dialog of all('dialog')) {
     if (event.target === dialog && !dialog.matches(':hover')) dialog.close();
   };
 }
-for (const button of all('[data-expand]')) {
-  button.onclick = () => {
-    const img = button.querySelector('img');
-    $('#zoom img').src = img.src;
-    $('#zoom img').alt = img.alt;
-    $('#zoom').showModal();
-  };
+const viewer = $('#zoom'), shots = all('[data-expand]');
+let shotIndex = 0;
+function sizeImage(full) {
+  viewer.classList.toggle('actual', full);
+  $('#size').setAttribute('aria-pressed', full);
+  $('#size').textContent = full ? 'Fit to screen' : 'Actual size';
+  const frame = $('.viewport');
+  frame.scrollTo(full ? (frame.scrollWidth-frame.clientWidth)/2 : 0, 0);
+}
+function showShot(index) {
+  shotIndex = (index + shots.length) % shots.length;
+  const button = shots[shotIndex], image = button.querySelector('img');
+  const preview = $('#zoom img');
+  preview.src = image.src;
+  preview.alt = image.alt;
+  preview.width = Number(image.getAttribute('width'));
+  preview.height = Number(image.getAttribute('height'));
+  $('#image-count').textContent = `${shotIndex + 1} / ${shots.length}`;
+  $('#image-caption').textContent = button.nextElementSibling?.matches('figcaption')
+    ? button.nextElementSibling.textContent : image.alt;
+  sizeImage(false);
+  if (!viewer.open) viewer.showModal();
+}
+shots.forEach((button,i) => button.onclick = () => showShot(i));
+$('#earlier').onclick = () => showShot(shotIndex - 1);
+$('#later').onclick = () => showShot(shotIndex + 1);
+$('#size').onclick = () => sizeImage(!viewer.classList.contains('actual'));
+viewer.onkeydown = event => {
+  if (viewer.classList.contains('actual')) return;
+  if (event.key === 'ArrowRight') showShot(shotIndex + 1);
+  if (event.key === 'ArrowLeft') showShot(shotIndex - 1);
+};
+
+const example = $('#example');
+if (example) {
+  let active;
+  const cues = all('[data-cue]');
+  function markCue() {
+    for (const cue of cues) {
+      const playing = cue === active && !example.paused;
+      cue.setAttribute('aria-pressed', playing);
+      cue.querySelector('span').textContent = playing ? 'Pause' : cue.dataset.label;
+    }
+  }
+  example.onpause = example.onplay = markCue;
+  for (const cue of cues) {
+    cue.dataset.label = cue.querySelector('span').textContent;
+    cue.onclick = async () => {
+      if (active === cue && !example.paused) return example.pause();
+      active = cue;
+      $('#cue-status').textContent = '';
+      example.currentTime = Number(cue.dataset.cue);
+      try { await example.play(); markCue(); }
+      catch (e) { if (e.name !== 'AbortError') $('#cue-status').textContent = 'Audio unavailable. Try the downloaded project.'; }
+    };
+  }
 }
 
 if ($('#overview')) {
@@ -76,7 +125,7 @@ function setupPlayer() {
   const audio = $('audio'), canvas = $('canvas'), ctx = canvas.getContext('2d');
   const tracks = all('[data-track]'), seek = $('#seek'), volume = $('#level');
   let index = 0, peaks, raf, pending;
-  const time = seconds => `0:0${Math.floor(Math.min(8, seconds))}`;
+  const time = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2,'0')}`;
   function draw() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     const density = window.devicePixelRatio || 1;
@@ -88,7 +137,7 @@ function setupPlayer() {
     ctx.clearRect(0,0,w,h);
     const count = Math.min(peaks.length,Math.max(1,Math.floor(w/4)));
     const stride = w/count;
-    const progress = (pending ?? audio.currentTime)/8;
+    const progress = (pending ?? audio.currentTime)/Number(seek.max);
     for (let i=0; i<count; i++) {
       const v = peaks[Math.floor(i/count * peaks.length)];
       const size = 3 + Math.pow(v,1.3)*(h-4);
@@ -99,10 +148,10 @@ function setupPlayer() {
     }
   }
   function update() {
-    const current = pending ?? audio.currentTime;
+    const current = Math.min(Number(seek.max), pending ?? audio.currentTime);
     seek.value = current;
     $('#time').textContent = time(current);
-    seek.setAttribute('aria-valuetext',`${time(current)} of 0:08`);
+    seek.setAttribute('aria-valuetext',`${time(current)} of ${time(Number(seek.max))}`);
     draw();
     if (!audio.paused) raf=requestAnimationFrame(update);
   }
@@ -122,6 +171,14 @@ function setupPlayer() {
     index = (i+tracks.length)%tracks.length;
     const option = tracks[index];
     pending = null;
+    seek.max = option.dataset.duration;
+    $('#duration').textContent = time(Number(seek.max));
+    $('.metadata').textContent = option.dataset.meta;
+    const featured = option.dataset.track === 'night-market';
+    $('#pack').href = `media/audio/${featured ? 'night-market' : 'afterglow'}.zip`;
+    $('#pack').firstChild.textContent = featured ? 'Download project ' : 'Afterglow project pack ';
+    $('#walkthrough').href = featured ? 'night-market.html' : 'open-afterglow.html';
+    $('#walkthrough').firstChild.textContent = featured ? 'Explore Night Market ' : 'Explore Afterglow ';
     peaks = JSON.parse(option.dataset.peaks);
     tracks.forEach(t => t.setAttribute('aria-current', t === option));
     $('#cover').src=`media/${option.dataset.track}.webp`;

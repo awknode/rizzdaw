@@ -4,6 +4,8 @@ Open **Night Market.rizz.json** in RizzDAW and press **Space**. Keep all
 38 WAVs beside the project, including the dry prints of the live synths.
 No plugins, sample packs or Python installation needed for playback.
 
+![Night Market playing on a nine-track timeline](../../docs/screenshots/night-market.png)
+
 ## Follow the call
 
 Listen for three notes climbing up the first track: E, F♯, C♯. The first
@@ -39,6 +41,10 @@ Save a copy first. Click once inside a clip, away from its edges.
 
 The loop range is set to bars 5–12 and starts disabled. For more on the
 editors, see [Workspace](../../docs/workspace.md).
+
+![Lantern call open in the piano roll, showing its opening three notes](../../docs/screenshots/night-roll.png)
+
+*Watch the first three note rectangles climb. The third is the C♯5 you can lower to A4.*
 
 ## Reproduce the session
 

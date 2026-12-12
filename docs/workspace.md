@@ -18,9 +18,14 @@ can do both with the mouse. Keep the example folder and its WAVs together.
 
 *The roll holds all 19 notes. The waveform above it is the same part on the timeline.*
 
-4. Drag the middle of a note up two rows. Choose **Preview** to hear the
+4. Drag the middle of the opening E5 down two rows to D5. Choose **Preview** to hear the
    melody alone. Try the roll's **Undo** and preview again to compare.
    Preview plays a snapshot, so restart it after each edit.
+
+![The first note is highlighted green on D5 and its velocity is below it](screenshots/learn-note.png)
+
+*Follow the selected note left to check its pitch. Its start time stays the same.*
+
 5. With your preferred edit in the roll, choose **Stop preview**, then
    **Update MIDI clip**. Use **Return to start** in the top bar and play
    the song. The new pitch now plays with the band. Press **Ctrl+S**.
@@ -63,6 +68,10 @@ preview or print it.
 * Check the header for **Studio keys** or **Arrangement keys**. If Space
   toggles a drum step, use the top play button to hear the song. Close
   Studio with **×** to leave the editor while keeping the draft.
+
+![Sampler floating above the mixer with the Dock button in its top right corner](screenshots/learn-float.png)
+
+*Move the window by its header to reach channel controls behind it.*
 
 ## What the project remembers
 

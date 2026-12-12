@@ -1,0 +1,57 @@
+{
+  "slug": "night-market",
+  "category": "Guided session",
+  "title": "Take apart Night Market",
+  "bpm": 120,
+  "key": "F♯ minor",
+  "seconds": 56,
+  "minutes": 8,
+  "intro": "A three-note call travels through a 28-bar song. Hear it in context, open the notes behind it and change its answer. No plugins or controller needed.",
+  "image": "night-market.png",
+  "alt": "Night Market playing in RizzDAW. Seven colored tracks feed the mix and two effects returns below them.",
+  "needs": "Extract the whole Night Market folder. Open Night Market.rizz.json in the Workspace or Sessions preview, then press Ctrl+Shift+S to save a copy beside the originals. The Listen buttons on this page play the original mix, independently of the app.",
+  "steps": [
+    {
+      "title": "First light · find the glass",
+      "cue": 0,
+      "text": "Play the first four bars. Listen for bright taps above the soft, wide chords. Stop playback and click the first Glass tide clip on the third track, Glass canopy. Sampler opens the original recording. Press pad 01 to hear it alone.",
+      "image": "night-glass.png",
+      "alt": "Glass tide is selected on Glass canopy. The Sampler drawer shows the matching waveform.",
+      "caption": "The sharp peaks are the glass strikes. The quieter sound between them is part of the same recording."
+    },
+    {
+      "title": "Lantern call · follow the beat",
+      "cue": 8,
+      "text": "At bar 5 the bass and drums lock together. Click the small Night bus clip directly under the start of Lantern call. Check for Arcade in the drawer. Choose Preview, then Stop preview. Click the next bar, Side step, and compare the kick row.",
+      "image": "night-arcade.png",
+      "alt": "Arcade in Drums with kick hits at steps 1, 7, 9 and 12 beneath the Night bus track.",
+      "caption": "Each short drum clip stores its own grid. Click near the middle to avoid dragging a trim handle."
+    },
+    {
+      "title": "Quiet crossing · notice what disappears",
+      "cue": 24,
+      "text": "Look at the gap in Night bus at bar 13. The kick drops out, but the glass and chords keep moving. Listen for the short roll and the breath just before the beat comes back. Try counting four groups of four beats from the start of this section."
+    },
+    {
+      "title": "Two voices · change the call",
+      "cue": 32,
+      "text": "The hook returns at bar 17 with a second voice. Leave that version alone. Click the earlier Lantern call on the top track at bar 5. Its first three notes climb from E4 to F♯4 to C♯5. Drag the third note down four rows to A4. Keep its left edge at the same time.",
+      "image": "night-roll.png",
+      "alt": "The first Lantern call clip opens in the piano roll. A short rising group of three notes begins the phrase.",
+      "caption": "Start with the earlier clip so the later one stays available for comparison. The row labels on the left show pitch."
+    },
+    {
+      "title": "Hear your edit against the original",
+      "text": "Choose Preview, then Stop preview. To keep the smaller jump, choose Update MIDI clip. Click the ruler at bar 5 and press the top Play button. Compare with bar 17. Open Mix Map and select Lanterns to trace the echo you hear after each short note.",
+      "image": "night-map.png",
+      "alt": "Mix Map highlights the direct route from Lanterns to Final mix and a copy sent through Afterimage.",
+      "caption": "The dotted pink path feeds the echo. The solid line carries the original notes. Choose Back to return to the timeline."
+    },
+    {
+      "title": "Lights out · let the last sound fade",
+      "cue": 48,
+      "text": "The busy percussion falls away and the bass settles on F♯. Turn Loop off, save your copy and choose Project → Export WAV…. Use a new filename. If you kept the original clip lengths, the finished mix lasts 56 seconds."
+    }
+  ],
+  "tip": "For a second variation, try removing kick step 7 from Arcade. Preview the change first. Print audio adds a separate track, so mute the old beat when comparing the two."
+}

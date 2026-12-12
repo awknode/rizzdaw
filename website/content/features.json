@@ -36,8 +36,8 @@
     "slug": "create",
     "title": "Create beats & melodies",
     "intro": "Start with a drum grid, a chord progression or a slice of your own recording. Use Preview to hear the idea before adding it to the song.",
-    "image": "pulse-drums.png",
-    "alt": "A 16-step drum grid with kick, snare, hat and percussion rows and swing set to 18%.",
+    "image": "learn-drums.png",
+    "alt": "A 16-step grid in the Drums drawer. A quiet percussion hit on step 2 has velocity 48.",
     "features": [
       {
         "title": "Program a beat",
@@ -102,8 +102,8 @@
     "slug": "mix",
     "title": "Mix & automate",
     "intro": "Follow a sound from its track to the final mix. Mix Map uses solid lines for the main sound, dashed lines for copies and dotted lines for cues.",
-    "image": "mix-map.png",
-    "alt": "Mix Map highlights Chords running directly to Final mix and through Small room, with volume automation on the right.",
+    "image": "learn-mix-map.png",
+    "alt": "The floating Mix Map shows the Lead track going to Final mix and sending a copy to Echo.",
     "features": [
       {
         "title": "See the mix beside the song",
@@ -135,8 +135,8 @@
     "slug": "export",
     "title": "Export & share",
     "intro": "Send someone a stereo mix to hear, a MIDI part to play or a project they can keep editing.",
-    "image": "linux-wave3-export.png",
-    "alt": "Export WAV reports a completed 48 kHz stereo export with Float32 selected and a dithered PCM24 option.",
+    "image": "learn-export.png",
+    "alt": "Export WAV shows the completed 48 kHz PCM24 file with a peak check and integrated loudness.",
     "features": [
       {
         "title": "Export a stereo WAV",

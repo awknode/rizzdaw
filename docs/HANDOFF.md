@@ -5,7 +5,8 @@ then this file, then `docs/STATUS.md`.
 
 ## Workspace preview · 2026-12-12
 
-Use **`preview/workspace`** for the complete candidate. It includes the
+Use **`preview/sessions`** for the complete candidate, including Workspace
+`60f3aea` and [Night Market](../examples/night-market/README.md). It includes the
 website `95c3420`, Link `ad3d509` and their predecessors. Do not merge
 individual tasks. See [Linux results](evidence/workspace-linux.md) for
 tested workflows and limits. Walk through [Workspace](workspace.md) at

@@ -160,12 +160,21 @@ Borrow one beat from the second bar of the break to change the first bar.
 2. In **Cuts**, choose **Full sample**, set **Divisions** to **8**, then
    choose **Even cuts**. With **Slices** selected under **Sound**, play
    pads **01–08**. Each should play one beat.
+
+![Eight equal sections of the Carbon break recording, with pad 07 selected](screenshots/learn-slices.png)
+
+*Choose Expand to see the waveform and the entire set of controls together.*
+
 3. Open **Grid**, choose **Beat loop**, then **Clear grid**. Click pad
    **01** and then the first step. Place the remaining hits the same way:
 
    | Step (counting from the left) | 1 | 5 | 9 | 13 |
    |---|---|---|---|---|
    | Pad | 01 | 02 | **07** | 04 |
+
+![The Beat loop grid plays pads 01, 02, 07 and 04 on the four beats](screenshots/learn-grid.png)
+
+*Step 9 plays pad 07. That's the only change from the original first bar.*
 
 4. Enable **Repeat**, then **Preview**. Listen to beat three. Try pad **03**
    there instead of **07** and preview again to hear the original first bar.
@@ -346,6 +355,10 @@ keeping. If nothing appears, check the reported path and **Takes folder**.
    **Start export** and wait for **Export check**. The original four bars
    should last eight seconds. [Read the meters](pulse.md#listen-before-sharing)
    and listen to the WAV from start to finish.
+
+![A finished PCM24 export of Afterglow Mix, eight seconds long with zero samples at the limit](screenshots/learn-export.png)
+
+*Start with the duration and peak count. Your loudness reading depends on your mix.*
 
 The desktop exports the stereo mix from the start through the last clip,
 including unsaved timeline changes. A loop selection won't shorten it.

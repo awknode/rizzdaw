@@ -9,12 +9,20 @@ project from the app or the command line.
 
 [Build and run](#build-and-run) · [First beat](#make-a-beat) · [Studio](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [MCP setup](docs/mcp.md) · [Shortcuts](#keyboard-controls)
 
-> **Workspace preview.** `preview/workspace` includes Link, Pulse, Create, Studio, Live and Mix Map. `main`
+> **Sessions preview.** `preview/sessions` includes Workspace, Link, Pulse, Create, Studio, Live and Mix Map. `main`
 > is the Windows-verified Wave 3 build. Use a copy of your project to try
 > the preview. Older builds won't play the new routing or automation.
 > Windows hardware sign-off is pending a [WASAPI service lifetime review](docs/evidence/T-102.md).
 
 ## Start with a song
+
+**[Night Market](examples/night-market/README.md)** · 56 seconds, 120 BPM, F♯ minor.
+Open `examples/night-market/Night Market.rizz.json`, press **Space** and listen
+for the three-note call at bar 5. Click **Lantern call** to edit the melody,
+**Arcade** to open its beat or **Glass tide** to try a sample. All sounds are
+included. No plugins required.
+
+![Night Market playing through seven source tracks and two returns](docs/screenshots/night-market.png)
 
 | If you want to… | First step |
 |---|---|
@@ -30,7 +38,7 @@ project from the app or the command line.
 
 Open **Drums**, choose a groove and press **Preview**.
 Each square is one sixteenth note. Click to play a hit, tap it again to
-remove it, or turn a quiet note into an accent. **Print to Arrange** adds
+remove it, or turn a quiet note into an accent. **Print audio** adds
 the bar to the song. Export the grid as JSON to hand it to an agent.
 
 To print and measure the same groove from a terminal after building:
@@ -158,7 +166,7 @@ and [Rustup](https://rustup.rs/). The repository pins Rust 1.100.1.
 | Linux x86-64 | ALSA headers, X11/Wayland development files and a Vulkan driver. [Debian package list and device setup](docs/linux-development.md). |
 
 ```sh
-git clone --branch preview/workspace https://github.com/mojomast/rizzdaw.git
+git clone --branch preview/sessions https://github.com/mojomast/rizzdaw.git
 cd rizzdaw
 cargo build --locked -p rizzdaw -p rizzdaw-cli
 cargo run --locked -p rizzdaw

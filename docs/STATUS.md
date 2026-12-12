@@ -1,5 +1,12 @@
 # RizzDAW — implementation status
 
+## Sessions preview · 2026-12-12
+
+`preview/sessions` builds on Workspace `60f3aea`. Open [Night Market](../examples/night-market/README.md)
+for a 56-second arrangement with editable synth phrases, drum grids and
+original sample layers. The [website](../website/README.md) includes ten
+illustrated lessons and two downloadable project packs. See [verification](evidence/sessions-linux.md).
+
 ## Workspace preview · 2026-12-12
 
 `preview/workspace` includes Link and the website. Start with the
