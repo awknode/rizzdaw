@@ -22,11 +22,16 @@ use crate::driver::{Case, artifacts, run};
 use crate::fixture::{BAR, Codec, Take, save};
 use crate::playback::assert_pcm;
 
-fn scan(case: &Case) -> ScanCache {
+pub fn install_fixture(case: &Case) -> std::path::PathBuf {
     let folder = case.dir.join("plugins");
     fs::create_dir(&folder).unwrap();
     let library = artifacts().join(format!("{DLL_PREFIX}rizz_test_plugin{DLL_SUFFIX}"));
     fs::copy(library, folder.join("rizz-test-plugin.clap")).expect("build rizz-test-plugin first");
+    folder
+}
+
+fn scan(case: &Case) -> ScanCache {
+    install_fixture(case);
     let first = run(case.cli().arg("scan-plugins"));
     assert!(
         first.contains("files=1 probed=1 cached=0 failed=0 plugins=1"),
