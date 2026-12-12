@@ -26,6 +26,25 @@ audio. Keep those files with your project. A future or unsupported pattern
 can still play its backing track. **Print to Arrange** deliberately renders
 a fixed performance; use it for sampler hits or to freeze the sound.
 
+Loading a different clip over a nonempty draft asks for confirmation.
+Cancel keeps the current notes and their undo history. WAV export requires
+the current backing file, but not unreferenced older revisions.
+
+### Print a CLAP instrument
+
+Scan your trusted plugin folders first. Open a pattern, choose **Piano roll
+→ Print CLAP…**, and select an instrument. The worker plays the notes
+through its default patch and adds a new stereo audio track at the cursor.
+Mute the original part to hear the new sound alone. Preview still uses the
+built-in synth or sampler. To change the notes, edit the pattern and print
+again. The print contains audio, not a persistent plugin instance.
+
+The instrument needs a native CLAP note input, no audio inputs and one
+mono or stereo output. Rescan after updating a plugin. The worker is a
+separate process for crash containment; use only plugins you trust.
+
+![The four-bar test instrument print appears below the editable lead](screenshots/live-instrument.png)
+
 ## Three things you can loop
 
 | I want to repeat… | Use |
@@ -50,6 +69,8 @@ Preview plays up to six seconds and is disabled in null-audio mode. Import
 the full file if the preview is too large to decode. The index skips links
 and stops at 10,000 audio files, 50,000 entries or 12 directory levels.
 Choose a smaller subfolder if you get a partial index.
+
+![Searching a nested library and auditioning the matching drum break](screenshots/live-library.png)
 
 ## Chop the drums
 
@@ -94,6 +115,8 @@ to check the attacks, then **Print to Arrange**. Fit applies to the region;
 it does not change every slice in an existing sequence. Fits support ¼–16
 beats within 80 ms–24 seconds and stretch ratios from ¼ to 4×.
 
+![Fit region ready to render half a beat at 120 BPM](screenshots/live-fit.png)
+
 ## Make a melody
 
 ![Two-bar, twelve-note pattern with a velocity lane](screenshots/studio-roll.png)
@@ -130,6 +153,8 @@ without preview begins at zero. A long live performance may drift relative
 to the audio device clock.
 
 ## Record a take
+
+![One-bar count-in with the input meter active](screenshots/live-count.png)
 
 1. Set the song tempo and move the playhead to the take's starting point.
    Open **Record**. Choose a device, or **Refresh** to pick up a new input.

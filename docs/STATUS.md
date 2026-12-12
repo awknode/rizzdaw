@@ -1,5 +1,24 @@
 # RizzDAW — implementation status
 
+## Live preview · 2026-12-12
+
+`preview/live` builds on Studio `4482953`. See [Linux results](evidence/live-linux.md),
+[user guide](studio.md) and [engineering decisions](live-design.md).
+
+| Area | Evidence |
+|---|---|
+| Editable timeline synth and backing WAV | [T-53](evidence/T-53.md), [T-56](evidence/T-56.md) |
+| CLAP instrument rendering and isolated Print CLAP | [T-54](evidence/T-54.md), [T-59](evidence/T-59.md) |
+| Record metronome and input-frame count-in | [T-55](evidence/T-55.md) |
+| BPM estimation and stereo region fitting | [T-57](evidence/T-57.md) |
+| Recursive library, search, audition and import | [T-58](evidence/T-58.md) |
+| Independent review and follow-up | [T-60](evidence/T-60.md), [T-61](evidence/T-61.md), [T-62](evidence/T-62.md), [T-63](evidence/T-63.md) |
+
+Live playback currently covers built-in synth clips. CLAP instruments print
+to audio. Persistent live plugin instruments, automation, buses, sidechains,
+tempo maps and device-clock calibration remain open. The entries below
+describe earlier baselines.
+
 ## Studio preview · 2026-12-12
 
 The [Studio guide](studio.md) covers the Linux development candidate.

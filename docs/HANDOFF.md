@@ -3,6 +3,16 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
+## Live preview · 2026-12-12
+
+Use `preview/live` as the complete development candidate. It already includes
+Studio and T-53 through T-63. Start with [Afterglow Live](../examples/afterglow/README.md)
+and [Linux evidence](evidence/live-linux.md). Run the native Windows gate on
+the candidate before integration. Test the [Studio acceptance session](studio-acceptance.md)
+and the new CLI probe `py -3 scripts/check-live-midi.py`. Recheck physical
+input timing, the Windows audio issues in T-52 and trusted third-party CLAP
+instruments. The following section is historical.
+
 ## Studio preview · 2026-12-12
 
 `preview/studio` builds on `main` at `6ea0dac`. Use **one** candidate
