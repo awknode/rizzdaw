@@ -233,7 +233,7 @@ pub(crate) fn process_graph(
     }
 }
 
-/// Volume → audible (mute/solo) → constant-power pan, smoothed per sample,
+/// Volume → audible (mute/solo) → pan or bus balance, smoothed per sample,
 /// then the post-fader meter (R-ENG-03, R-DSP-05, R-DSP-06).
 fn mix_track(
     info: &TrackInfo,
@@ -245,11 +245,19 @@ fn mix_track(
         .set_target(volume_to_linear(info.mix.get(MIX_VOLUME_SLOT)));
     t.pan.set_target(info.mix.get(MIX_PAN_SLOT));
     t.audible.set_target(if info.audible { 1.0 } else { 0.0 });
-    let mut cached = pan_gains(t.pan.value());
+    let gains = |pan: f32| {
+        if info.is_bus {
+            // Bus inputs are already panned. A centered bus must pass both sides at unity.
+            (1.0 - pan.max(0.0), 1.0 + pan.min(0.0))
+        } else {
+            pan_gains(pan)
+        }
+    };
+    let mut cached = gains(t.pan.value());
     for i in 0..n {
         let g = t.vol.next_value() * t.audible.next_value();
         let (gl, gr) = if t.pan.is_ramping() {
-            cached = pan_gains(t.pan.next_value());
+            cached = gains(t.pan.next_value());
             cached
         } else {
             cached
