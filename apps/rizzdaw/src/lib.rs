@@ -1,11 +1,14 @@
 //! RizzDAW's native and headless UI composition root (T-22).
 
+mod app;
 mod audio;
 mod media;
 mod plugins;
 mod project;
 mod session;
+mod windows;
 
+pub use app::RizzApp;
 pub use project::{AppPaths, SaveKind};
 pub use session::Session;
 
