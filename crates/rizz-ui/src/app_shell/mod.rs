@@ -223,7 +223,8 @@ impl RizzUi {
             {
                 intents.command(CommandId::CommandPalette);
             }
-        } else if !workspace.editor_focus && !workspace.locked {
+        } else if !workspace.editor_focus && !workspace.locked && !ctx.text_edit_focused() {
+            // Search is drawn below. Leave its editing chords in the input queue.
             intents.commands.extend(keymap::pressed_commands(&ctx));
         }
 

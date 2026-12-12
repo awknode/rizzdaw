@@ -4,6 +4,8 @@ use egui::{Context, Event, Frame, Key, LayerId, Rect, Ui, UiBuilder, Vec2, vec2}
 use rizz_ui::{keymap, theme, widgets::Button};
 
 #[cfg(test)]
+mod shortcuts;
+#[cfg(test)]
 mod tests;
 
 #[derive(Default)]
@@ -197,16 +199,21 @@ impl RizzApp {
 }
 
 fn global_shortcut(ctx: &Context) -> Option<CommandId> {
-    [CommandId::SaveAs, CommandId::Save, CommandId::PlayStop]
-        .into_iter()
-        .find(|&id| {
-            if id == CommandId::PlayStop && ctx.egui_wants_keyboard_input() {
-                return false;
-            }
-            keymap::spec(id)
-                .shortcut
-                .is_some_and(|sc| ctx.input_mut(|i| i.consume_shortcut(&sc)))
-        })
+    [
+        CommandId::SaveAs,
+        CommandId::Save,
+        CommandId::CommandPalette,
+        CommandId::PlayStop,
+    ]
+    .into_iter()
+    .find(|&id| {
+        if id == CommandId::PlayStop && ctx.egui_wants_keyboard_input() {
+            return false;
+        }
+        keymap::spec(id)
+            .shortcut
+            .is_some_and(|sc| ctx.input_mut(|i| i.consume_shortcut(&sc)))
+    })
 }
 
 // Even widgets outside the command map can read raw keys. Leave releases
