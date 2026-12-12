@@ -67,12 +67,15 @@ fn stale_worker_and_invalid_fits_cannot_play() {
     s.patch.move_edge(0, 100);
     assert!(s.render(120., 48000).is_err());
     s.patch.move_edge(0, 11999);
+    assert!(fit::available_steps(&s.patch, 120.).is_none());
     assert!(
         s.fit
             .prepare(s.audio.as_ref().unwrap(), &s.patch, 120.)
             .is_err()
     );
     s.patch.move_edge(0, 0);
+    // The demo slice is 250 ms; at 120 BPM, 8 sixteenths is the 4× ceiling.
+    assert_eq!(fit::available_steps(&s.patch, 120.), Some(1..=8));
     s.patch.fit_steps = Some(64);
     assert!(
         s.fit

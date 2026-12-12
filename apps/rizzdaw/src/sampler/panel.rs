@@ -147,21 +147,51 @@ impl Sampler {
             }
             ui.separator();
             let active = !p.beat && p.fit_steps.is_some();
-            if ui.selectable_label(active,"Fit region")
-                .on_hover_text("Switch to Region output. Fit the selection to project beats, independently of Pitch. Pads and grid keep their natural tuning.")
-                .clicked() {
+            let range = super::fit::available_steps(p, bpm);
+            let fit = ui.add_enabled(
+                active || range.is_some(),
+                Button::selectable(active, "Fit region"),
+            );
+            if fit
+                .on_disabled_hover_text("Use 80 ms–24 s of tuned audio and ¼–4× stretch")
+                .on_hover_text("Fit to project beats, independently of Pitch. Pads and grid keep their natural tuning.")
+                .clicked()
+            {
                 p.beat = false;
-                p.fit_steps = if active { None } else { Some((beats * 4.).round().clamp(1.,64.) as u8) };
+                p.fit_steps = if active {
+                    None
+                } else {
+                    range.as_ref().map(|r| {
+                        ((beats * 4.).round() as u8).clamp(*r.start(), *r.end())
+                    })
+                };
             }
             if !p.beat && let Some(steps) = &mut p.fit_steps {
-                let mut target = f64::from(*steps) / 4.;
-                field(ui,"Beats",DragValue::new(&mut target).speed(0.25).range(0.25..=16.).fixed_decimals(2));
-                *steps = (target*4.).round() as u8;
+                if let Some(range) = range {
+                    let mut target = f64::from(*steps) / 4.;
+                    let bounds = f64::from(*range.start()) / 4.0..=f64::from(*range.end()) / 4.0;
+                    let label = ui.label("Beats").id;
+                    let drag = DragValue::new(&mut target)
+                        .speed(0.25)
+                        .range(bounds)
+                        .clamp_existing_to_range(false)
+                        .fixed_decimals(2);
+                    if ui.add(drag).labelled_by(label).changed() {
+                        *steps = (target * 4.).round() as u8;
+                    }
+                }
                 if let Some(audio) = &self.audio {
-                    match self.fit.prepare(audio,p,bpm) {
-                        Ok(false) => {ui.spinner(); ui.label("Preparing…");}
-                        Ok(true) => {ui.colored_label(SUCCESS, format!("Ready · {bpm:.1} BPM"));}
-                        Err(reason) => {ui.colored_label(WARNING,reason);}
+                    match self.fit.prepare(audio, p, bpm) {
+                        Ok(false) => {
+                            ui.spinner();
+                            ui.label("Preparing…");
+                        }
+                        Ok(true) => {
+                            ui.colored_label(SUCCESS, format!("Ready · {bpm:.1} BPM"));
+                        }
+                        Err(reason) => {
+                            ui.colored_label(WARNING, reason);
+                        }
                     }
                 }
             }
