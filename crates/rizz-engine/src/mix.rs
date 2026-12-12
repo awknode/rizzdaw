@@ -2,7 +2,7 @@
 pub(crate) mod dsp;
 mod graph;
 
-pub(crate) use graph::Graph;
+pub(crate) use graph::{Graph, Route};
 use rizz_core::{Document, Passthrough, Track, TrackId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

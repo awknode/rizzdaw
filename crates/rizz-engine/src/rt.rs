@@ -136,6 +136,10 @@ pub(crate) struct StereoDelay {
 }
 
 impl StereoDelay {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.l.buf.is_empty()
+    }
+
     pub(crate) fn new(len: usize) -> Self {
         Self {
             l: DelayLine::new(len),

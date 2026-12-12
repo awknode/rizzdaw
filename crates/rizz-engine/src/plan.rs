@@ -26,6 +26,7 @@ use crate::adapters::{
     MediaBuffer, MediaProvider, PluginCheckoutError, PluginProvider, ProcessorFactory,
 };
 use crate::config::EngineConfig;
+use crate::mix::{Graph, Role, dsp::Channel};
 use crate::rt::{LinearSmoother, MeterAcc, StereoDelay};
 
 // ---------------------------------------------------------------------------
@@ -301,6 +302,15 @@ pub(crate) struct TrackInfo {
     pub(crate) audible: bool,
     pub(crate) latency: u32,
     pub(crate) pdc_delay: usize,
+    pub(crate) to_master: bool,
+}
+
+/// Read a predecessor's post-fader stereo pair without consuming it. Each
+/// consumer has its own compensation history (direct, send or detector).
+pub(crate) struct Input {
+    pub(crate) source: usize,
+    pub(crate) gain: f32,
+    pub(crate) delay: StereoDelay,
 }
 
 /// Mutable per-track state.
@@ -312,6 +322,11 @@ pub(crate) struct TrackRt {
     pub(crate) pan: LinearSmoother,
     pub(crate) audible: LinearSmoother,
     pub(crate) pdc: StereoDelay,
+    pub(crate) inputs: Vec<Input>,
+    pub(crate) clip_delay: StereoDelay,
+    pub(crate) signal_delay: StereoDelay,
+    pub(crate) side: Option<Input>,
+    pub(crate) channel: Option<Box<Channel>>,
     pub(crate) meter: MeterAcc,
 }
 
@@ -335,6 +350,7 @@ pub(crate) struct MasterRt {
 pub(crate) struct RtState {
     pub(crate) tracks: Vec<TrackRt>,
     pub(crate) master: MasterRt,
+    pub(crate) positions: Box<[i64]>,
 }
 
 /// Where a device lives in the plan.
@@ -519,7 +535,7 @@ impl RenderPlan {
         self.find_track(id).map(|i| self.tracks[i].latency)
     }
 
-    /// Compensation delay applied to the track (`max - own`, R-ENG-05).
+    /// Compensation delay on the track's direct output (group or master).
     #[must_use]
     pub fn track_compensation(&self, id: TrackId) -> Option<usize> {
         self.find_track(id).map(|i| self.tracks[i].pdc_delay)
@@ -700,10 +716,20 @@ impl Compiler<'_> {
             return Err(self.report);
         };
 
-        let any_solo = doc.tracks().iter().any(|t| t.solo());
+        let graph = match Graph::build(doc) {
+            Ok(graph) => graph,
+            Err(message) => {
+                self.report.error(CompileIssueKind::Validation, message);
+                return Err(self.report);
+            }
+        };
+        for warning in graph.warnings {
+            self.report.warn(CompileIssueKind::Validation, warning);
+        }
         let mut tracks = Vec::with_capacity(doc.tracks().len());
         let mut track_rts = Vec::with_capacity(doc.tracks().len());
-        for t in doc.tracks() {
+        for route in &graph.routes {
+            let t = &doc.tracks()[route.document_index];
             let mut clips = Vec::with_capacity(t.clips().len());
             for c in t.clips() {
                 if let Some(s) = self.schedule_clip(doc, &time_map, c) {
@@ -716,7 +742,12 @@ impl Compiler<'_> {
             mix.set(MIX_VOLUME_SLOT, volume_param(t.volume_db().get()));
             mix.set(MIX_PAN_SLOT, PAN_DESC.clamp(t.pan()));
             let mix = draft_params(self.previous.and_then(|p| p.track_mix_params(t.id())), mix);
-            let audible = !t.mute() && (!any_solo || t.solo());
+            let audible = !t.mute() && (route.through || route.needed);
+            let patch = &route.patch;
+            let process = matches!(patch.role, Role::Echo | Role::Room)
+                || !patch.pan.is_empty()
+                || !patch.volume.is_empty()
+                || route.side.is_some();
             let sr = cfg.sample_rate;
             track_rts.push(TrackRt {
                 devices: device_rts,
@@ -735,6 +766,11 @@ impl Compiler<'_> {
                     LinearSmoother::ramp_samples(AUDIBLE_RAMP_MS, sr),
                 ),
                 pdc: StereoDelay::new(0),
+                inputs: Vec::new(),
+                clip_delay: StereoDelay::new(0),
+                signal_delay: StereoDelay::new(0),
+                side: None,
+                channel: process.then(|| Box::new(Channel::new(patch, &time_map))),
                 meter: MeterAcc::new(sr),
             });
             tracks.push(TrackInfo {
@@ -745,17 +781,16 @@ impl Compiler<'_> {
                 audible,
                 latency,
                 pdc_delay: 0,
+                to_master: route.output.is_none() && (route.through || !route.needed),
             });
         }
 
-        // Delay compensation (R-ENG-05).
-        let max_latency = tracks.iter().map(|t| t.latency).max().unwrap_or(0);
-        for (info, rt) in tracks.iter_mut().zip(&mut track_rts) {
-            let delay = max_latency - info.latency;
-            self.reserve_delay(u64::from(delay))?;
-            info.pdc_delay = delay as usize;
-            rt.pdc = StereoDelay::new(info.pdc_delay);
-        }
+        let nodes = self.connect(&graph.routes, &mut tracks, &mut track_rts)?;
+        let position_count = if track_rts.iter().any(|rt| rt.channel.is_some()) {
+            cfg.max_block
+        } else {
+            0
+        };
 
         let (mdevices, mdevice_rts) = self.devices(doc.master().devices())?;
         let mmix = ParamBlock::from_descs(MASTER_MIX_PARAMS);
@@ -806,18 +841,6 @@ impl Compiler<'_> {
             tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
         track_index.sort_by_key(|a| a.0);
 
-        let mut nodes: Vec<PlanNode> = tracks
-            .iter()
-            .map(|t| PlanNode {
-                kind: NodeKind::Track(t.id),
-                deps: Vec::new(),
-            })
-            .collect();
-        nodes.push(PlanNode {
-            kind: NodeKind::Master,
-            deps: (0..tracks.len()).collect(),
-        });
-
         let loop_samples = doc.loop_range().map(|(s, e)| {
             (
                 time_map.ticks_to_samples(s).get(),
@@ -841,8 +864,88 @@ impl Compiler<'_> {
             rt: RtCell::new(RtState {
                 tracks: track_rts,
                 master: master_rt,
+                positions: vec![-1; position_count].into_boxed_slice(),
             }),
         })
+    }
+
+    fn delay(&mut self, frames: u32) -> Result<StereoDelay, CompileReport> {
+        self.reserve_delay(u64::from(frames))?;
+        Ok(StereoDelay::new(frames as usize))
+    }
+
+    /// Longest path to each summing junction. Device sums across the entire
+    /// DAG fit in the delay budget. Musical echo/reverb are not device latency.
+    fn connect(
+        &mut self,
+        routes: &[crate::mix::Route],
+        tracks: &mut [TrackInfo],
+        states: &mut [TrackRt],
+    ) -> Result<Vec<PlanNode>, CompileReport> {
+        let n = routes.len();
+        let mut nodes: Vec<_> = tracks
+            .iter()
+            .map(|t| PlanNode {
+                kind: NodeKind::Track(t.id),
+                deps: Vec::new(),
+            })
+            .collect();
+        nodes.push(PlanNode {
+            kind: NodeKind::Master,
+            deps: Vec::new(),
+        });
+        let mut arrivals = vec![0; n + 1];
+        let mut departures = vec![0; n];
+        for (i, route) in routes.iter().enumerate() {
+            let signal = arrivals[i] + tracks[i].latency;
+            let key = route.side.map_or(0, |j| departures[j]);
+            departures[i] = signal.max(key);
+            if !tracks[i].clips.is_empty() {
+                states[i].clip_delay = self.delay(arrivals[i])?;
+            }
+            if let Some(j) = route.side {
+                nodes[i].deps.push(j);
+                states[i].signal_delay = self.delay(departures[i] - signal)?;
+                states[i].side = Some(Input {
+                    source: j,
+                    gain: 1.,
+                    delay: self.delay(departures[i] - key)?,
+                });
+            }
+            for j in [Some(route.output.unwrap_or(n)), route.send]
+                .into_iter()
+                .flatten()
+            {
+                nodes[j].deps.push(i);
+                arrivals[j] = arrivals[j].max(departures[i]);
+            }
+        }
+        for (i, route) in routes.iter().enumerate() {
+            let direct = route.output.unwrap_or(n);
+            tracks[i].pdc_delay = (arrivals[direct] - departures[i]) as usize;
+            if direct == n {
+                states[i].pdc = self.delay(arrivals[n] - departures[i])?;
+            }
+            for j in route.destinations() {
+                // A soloed return needs the upstream copy, not the dry mix.
+                if route.through || routes[j].needed {
+                    states[j].inputs.push(Input {
+                        source: i,
+                        gain: if j == direct {
+                            1.
+                        } else {
+                            volume_to_linear(route.patch.send_db)
+                        },
+                        delay: self.delay(arrivals[j] - departures[i])?,
+                    });
+                }
+            }
+        }
+        for node in &mut nodes {
+            node.deps.sort_unstable();
+            node.deps.dedup();
+        }
+        Ok(nodes)
     }
 
     fn schedule_clip(
