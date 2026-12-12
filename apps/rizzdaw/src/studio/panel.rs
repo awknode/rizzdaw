@@ -57,6 +57,10 @@ impl Studio {
             return;
         }
         let ctx = root.ctx().clone();
+        if self.automation.is_some() {
+            self.parameter_editor(&ctx, session);
+            return;
+        }
         if self.replace_draft.is_some() {
             let prompt = egui::Modal::new(egui::Id::unique("replace_midi_draft")).show(&ctx, |ui| {
                 ui.heading("Replace piano roll draft?");
@@ -187,7 +191,7 @@ impl Studio {
 
     fn clap_menu(&mut self, ui: &mut Ui, session: &mut Session) {
         ui.set_max_width(340.);
-        ui.label("Print these notes to a stereo track at the cursor. Preview stays unchanged. Choose only instruments and projects you trust.");
+        ui.label("Print these notes to a stereo track at the cursor. Preview stays unchanged. Discovery and printing run native code in a separate process. Choose only instruments and projects you trust.");
         ui.separator();
         let scanning = session.host().scan_running();
         let remember = match print::Patch::saved(session.studio_data()) {
@@ -217,6 +221,19 @@ impl Studio {
                                 .recall(key, &plugin.id)
                                 .and_then(|mode| self.print_clap(session, key, &plugin.id, mode))
                             {
+                                self.status = e;
+                            }
+                            return;
+                        }
+                        if ui
+                            .button("Discover saved patch parameters…")
+                            .on_hover_text(
+                                "Load this saved patch and list its automatable controls",
+                            )
+                            .clicked()
+                        {
+                            ui.close();
+                            if let Err(e) = self.discover(session, key, plugin, Some(&patch)) {
                                 self.status = e;
                             }
                             return;
@@ -268,6 +285,18 @@ impl Studio {
                             .clicked()
                     {
                         print::Mode::Remember
+                    } else if ui
+                        .button(format!("Discover parameters · {}…", plugin.name))
+                        .on_hover_text(format!(
+                            "Open the step editor for this default patch\n{details}"
+                        ))
+                        .clicked()
+                    {
+                        ui.close();
+                        if let Err(e) = self.discover(session, key, plugin, None) {
+                            self.status = e;
+                        }
+                        break;
                     } else {
                         ui.separator();
                         continue;
@@ -312,7 +341,7 @@ impl Studio {
                         if before != self.sampled {
                             self.stop();
                         }
-                        ui.add_enabled_ui(!self.busy(), |ui| {
+                        ui.add_enabled_ui(!self.busy() && self.discovery.is_none(), |ui| {
                             ui.menu_button("Print CLAP…", |ui| self.clap_menu(ui, session));
                         });
                         if ui
