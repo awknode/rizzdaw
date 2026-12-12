@@ -176,6 +176,7 @@ impl Widget for ValueField<'_> {
                 *self.value += f64::from(d.x - d.y) * self.speed * fine;
             }
             if response.has_focus() {
+                super::lock_arrows(ui, id);
                 let step = self.speed * 10.0;
                 ui.input(|i| {
                     if i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::ArrowRight) {

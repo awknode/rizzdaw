@@ -149,6 +149,10 @@ pub enum ModelAction {
     SetMasterVolume(f32),
     /// Set the tempo.
     SetTempo(f64),
+    /// Open a recent project file (after the unsaved-changes guard).
+    OpenRecent(String),
+    /// Insert a device or plugin on the selected track (from the palette).
+    InsertDevice(String),
     /// A document-level command from the keymap or palette (save, undo, ...).
     Command(CommandId),
 }

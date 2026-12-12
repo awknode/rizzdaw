@@ -129,6 +129,7 @@ impl Widget for Fader<'_> {
                 *self.db = pos_to_db(pos);
             }
             if response.has_focus() {
+                super::lock_arrows(ui, id);
                 ui.input(|i| {
                     let base = if self.db.is_finite() {
                         *self.db

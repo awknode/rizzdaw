@@ -1,0 +1,94 @@
+//! The full mock RizzDAW shell on the mock model.
+//!
+//! ```text
+//! cargo run -p rizz-ui --example shell --release
+//! cargo run -p rizz-ui --example shell --release -- --empty --dev-gallery
+//! ```
+//!
+//! Flags:
+//! - `--empty`: start with an empty project (onboarding state);
+//! - `--dev-gallery`: enable the F12 overlay and the style gallery in release builds;
+//! - `--banners`: show the device-lost and read-only banners;
+//! - `--layout FILE`: load and save the layout JSON at FILE.
+
+use eframe::egui;
+use rizz_ui::model::{Banner, MockModel, UiModel};
+use rizz_ui::{LayoutState, RizzUi};
+
+struct App {
+    rizz: RizzUi,
+    model: MockModel,
+    layout_file: Option<String>,
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if let Some(cpu) = frame.info().cpu_usage {
+            self.rizz.record_frame_time(cpu);
+        }
+        let ctx = ui.ctx().clone();
+        // R-UI-09: guard the window close button.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.rizz.request_close(&self.model) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        if self.rizz.take_close_confirmed() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        self.rizz.ui(ui, &mut self.model);
+    }
+
+    fn on_exit(&mut self) {
+        if let Some(path) = &self.layout_file {
+            let _ = std::fs::write(path, self.rizz.layout.to_json());
+        }
+    }
+}
+
+fn main() -> eframe::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let has = |f: &str| args.iter().any(|a| a == f);
+    let layout_file = args
+        .iter()
+        .position(|a| a == "--layout")
+        .and_then(|i| args.get(i + 1).cloned());
+    let empty = has("--empty");
+    let dev = has("--dev-gallery");
+    let banners = has("--banners");
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("RizzDAW")
+            .with_inner_size([1440.0, 860.0])
+            .with_min_inner_size([960.0, 540.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "rizz-shell",
+        options,
+        Box::new(move |cc| {
+            let layout = layout_file
+                .as_ref()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .map(|s| LayoutState::from_json(&s))
+                .unwrap_or_default();
+            let mut rizz = RizzUi::with_layout(&cc.egui_ctx, layout);
+            rizz.dev_tools |= dev;
+            if let Some(rs) = &cc.wgpu_render_state {
+                rizz_ui::widgets::waveform::install(rs);
+            }
+            let mut model = if empty {
+                MockModel::empty()
+            } else {
+                MockModel::demo(32)
+            };
+            if banners {
+                model.banners = vec![Banner::DeviceLost, Banner::ReadOnlyNewerVersion];
+            }
+            let _ = model.is_dirty();
+            Ok(Box::new(App {
+                rizz,
+                model,
+                layout_file,
+            }))
+        }),
+    )
+}

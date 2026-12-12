@@ -260,6 +260,7 @@ impl CommandPalette {
                     .align(egui::Align2::LEFT_CENTER)
                     .min_size(te_rect.size()),
             );
+            ui.ctx().accesskit_node_builder(te.id, |n| n.set_label("Command palette search"));
             if self.just_opened {
                 te.request_focus();
                 self.just_opened = false;

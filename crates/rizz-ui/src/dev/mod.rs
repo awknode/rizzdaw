@@ -4,6 +4,8 @@
 //! of the last pass (which verifies the reactive repaint policy, R-PERF-03),
 //! and the engine load and queue figures that the model reports.
 
+pub mod gallery;
+
 use std::collections::VecDeque;
 
 use egui::{Align2, Color32, Context, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};

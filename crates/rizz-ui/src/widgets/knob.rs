@@ -136,6 +136,7 @@ impl Widget for Knob<'_> {
                 *self.value -= response.drag_delta().y / 200.0 * span * fine;
             }
             if response.has_focus() {
+                super::lock_arrows(ui, id);
                 ui.input(|i| {
                     let step = span / 50.0;
                     if i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::ArrowRight) {

@@ -294,6 +294,13 @@ impl UiModel for MockModel {
                 self.doc.tempo_bpm = bpm.clamp(20.0, 999.0);
                 self.dirty = true;
             }
+            ModelAction::OpenRecent(name) => {
+                *self = Self::demo(32);
+                return Ok(Some(format!("Opened “{name}”")));
+            }
+            ModelAction::InsertDevice(name) => {
+                return Ok(Some(format!("Inserted {name} on the selected track")));
+            }
             ModelAction::Command(id) => {
                 return match id {
                     CommandId::Save => {

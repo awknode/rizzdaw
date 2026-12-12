@@ -89,6 +89,15 @@ pub fn zoom_limits(bpm: f64, rate: u32) -> (f64, f64) {
 }
 
 impl ArrangeView {
+    /// A fresh view with the given track height.
+    #[must_use]
+    pub fn with_track_height(h: f32) -> Self {
+        Self {
+            track_height: h.clamp(TRACK_HEIGHT_RANGE.0, TRACK_HEIGHT_RANGE.1),
+            ..Self::default()
+        }
+    }
+
     /// Pixels per tick right now.
     #[must_use]
     pub fn px_per_tick(&self) -> f64 {

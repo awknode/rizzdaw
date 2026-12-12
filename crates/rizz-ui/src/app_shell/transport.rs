@@ -51,6 +51,17 @@ pub struct TransportBar {
 impl TransportBar {
     /// Draws the bar into `ui` (which should be exactly the bar's rect).
     pub fn show(&mut self, ui: &mut Ui, model: &dyn UiModel, intents: &mut Intents) {
+        self.show_with_menu(ui, model, intents, |_, _| {});
+    }
+
+    /// Like [`Self::show`], with `menu` drawn right after the brand mark.
+    pub fn show_with_menu(
+        &mut self,
+        ui: &mut Ui,
+        model: &dyn UiModel,
+        intents: &mut Intents,
+        menu: impl FnOnce(&mut Ui, &mut Intents),
+    ) {
         let status = model.engine();
         let doc = model.doc();
         let rect = ui.max_rect();
@@ -78,7 +89,9 @@ impl TransportBar {
                     theme::semibold(17.0),
                     Color32::WHITE,
                 );
-                ui.add_space(12.0);
+                ui.add_space(4.0);
+                menu(ui, intents);
+                ui.add_space(8.0);
 
                 if ui
                     .add(
@@ -199,7 +212,8 @@ impl TransportBar {
 
     fn visualizer(&mut self, ui: &mut Ui, model: &dyn UiModel) {
         let playing = model.engine().playing;
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(220.0, 36.0), Sense::hover());
+        let w = if ui.ctx().content_rect().width() < 1500.0 { 150.0 } else { 220.0 };
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::hover());
         resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Oscilloscope"));
         let p = ui.painter();
         p.rect(

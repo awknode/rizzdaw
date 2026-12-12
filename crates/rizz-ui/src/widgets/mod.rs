@@ -11,6 +11,7 @@ pub mod card;
 pub mod fader;
 pub mod knob;
 pub mod meter;
+pub mod tabs;
 pub mod toggle;
 pub mod value_field;
 pub mod waveform;
@@ -70,4 +71,20 @@ impl InteractState {
 #[must_use]
 pub fn a11y_label(explicit: Option<&str>, label: Option<&str>) -> String {
     explicit.or(label).unwrap_or_default().to_owned()
+}
+
+/// Keeps arrow keys on a focused value widget (knob, fader, field) instead of
+/// letting egui move focus with them.
+pub fn lock_arrows(ui: &Ui, id: egui::Id) {
+    ui.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            id,
+            egui::EventFilter {
+                tab: false,
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape: false,
+            },
+        );
+    });
 }
