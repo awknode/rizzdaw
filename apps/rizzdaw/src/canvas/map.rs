@@ -19,16 +19,21 @@ impl Canvas {
             "Final mix is what you hear and export".into()
         } else {
             format!(
-                "{} goes to {}",
+                "From {} to {}",
                 n.name,
                 g.nodes[g.find(n.patch.output).unwrap_or(g.nodes.len() - 1)].name
             )
         };
-        let mut summary = section(
-            ui,
-            top.shrink2(vec2(20., 6.)),
-            Layout::left_to_right(Align::Center),
-        );
+        let mut title = top.shrink2(vec2(20., 6.));
+        if area.width() > 780. && self.cable.is_none() {
+            let mut help = section(ui, title, Layout::right_to_left(Align::Center));
+            let hint = help.colored_label(
+                DIM,
+                "Drag a dot to connect  ·  Drag background to pan  ·  Scroll to zoom",
+            );
+            title.max.x = hint.rect.left() - 16.;
+        }
+        let mut summary = section(ui, title, Layout::left_to_right(Align::Center));
         summary.add(Icon::Activity.image(18., n.color));
         summary
             .add(
@@ -36,16 +41,6 @@ impl Canvas {
                     .truncate(),
             )
             .on_hover_text(text);
-        if area.width() > 780. && self.cable.is_none() {
-            summary.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new("Drag a dot to connect  ·  Scroll to zoom").color(DIM),
-                    )
-                    .truncate(),
-                );
-            });
-        }
         if window != self.view.window || self.view.zoom == 0. {
             self.view.window = window;
             self.view.fit(g, false);
@@ -53,9 +48,7 @@ impl Canvas {
         }
         if self.reveal {
             self.reveal = false;
-            if !window.contains_rect(self.view.screen(n.rect)) {
-                self.view.center = n.rect.center();
-            }
+            self.view.reveal(n.rect);
         }
         let mut surface = section(ui, window, Layout::top_down(Align::Min));
         self.background(&mut surface);
@@ -206,12 +199,13 @@ impl Canvas {
                         vec2(37. * z, 0.),
                     );
                     points.push(end);
+                    // Keep the return bend and glow inside the left Fit gutter.
                     curve_between(
                         &mut points,
                         end,
                         dest,
-                        vec2(-21. * z, 0.),
-                        vec2(-28. * z, 0.),
+                        vec2(-12. * z, 0.),
+                        vec2(-18. * z, 0.),
                     );
                 } else if dest.x - start.x > 350. * z
                     && g.nodes.iter().any(|n| n.patch.role != Role::Track)

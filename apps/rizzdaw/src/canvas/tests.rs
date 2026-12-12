@@ -2,12 +2,10 @@ use super::*;
 use crate::{AppOptions, AppPaths};
 use egui_kittest::{Harness, kittest::Queryable};
 
-#[test]
-fn native_view_drag_keyboard_copy_disconnect_undo_and_layout() {
-    let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+fn harness(home: &std::path::Path) -> Harness<'static, Option<(Canvas, Session)>> {
     let options = AppOptions {
         null_audio: true,
-        paths: Some(AppPaths::under(&home)),
+        paths: Some(AppPaths::under(home)),
         ..Default::default()
     };
     let mut h = Harness::builder()
@@ -27,18 +25,70 @@ fn native_view_drag_keyboard_copy_disconnect_undo_and_layout() {
             None,
         );
     h.run_steps(4);
+    h
+}
+
+fn add_track(s: &mut Session, name: &str) {
+    let [r, g, b, _] = theme::track_color(s.doc().tracks.len()).to_array();
+    s.apply(Action::Edit(EditCommand::AddTrack {
+        id: TrackId::new(),
+        name: name.to_string(),
+        color: rizz_core::Rgb::new(r, g, b),
+        index: None,
+    }))
+    .unwrap();
+}
+
+#[test]
+fn tall_map_starts_at_first_row_reveals_last_row_and_fits_all() {
+    let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let mut h = harness(&home);
+    let (map, s) = h.state_mut().as_mut().unwrap();
+    add_track(s, "Drums");
+    for i in 2..=35 {
+        add_track(
+            s,
+            &format!("A long name for an instrument in the ensemble {i}"),
+        );
+    }
+    let g = Graph::read(s).unwrap();
+    map.open();
+    h.run_steps(4);
+    h.get_by_label("From Drums to Final mix");
+    let (map, _) = h.state_mut().as_mut().unwrap();
+    let window = map.view.window;
+    let first = map.view.screen(g.nodes[0].rect);
+    assert_eq!(first.min, window.min + vec2(30., 22.));
+    assert!(window.contains_rect(map.view.screen(g.nodes[3].rect)));
+
+    map.select(g.nodes[34].id);
+    map.reveal = true;
+    h.run_steps(3);
+    let view = &h.state().as_ref().unwrap().0.view;
+    let last = view.screen(g.nodes[34].rect);
+    assert_eq!(last.left(), first.left());
+    assert_eq!(last.bottom(), window.bottom() - 22.);
+    assert!(window.contains_rect(view.screen(g.nodes[31].rect)));
+
+    h.get_by_label("Fit").click();
+    h.run_steps(3);
+    let view = &h.state().as_ref().unwrap().0.view;
+    for node in &g.nodes {
+        assert!(window.shrink(20.).contains_rect(view.screen(node.rect)));
+    }
+    drop(h);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn native_view_drag_keyboard_copy_disconnect_undo_and_layout() {
+    let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let mut h = harness(&home);
     h.get_by_label("Start with a sound");
     let (map, s) = h.state_mut().as_mut().unwrap();
     assert!(!s.is_dirty());
-    for (index, name) in ["Vocal", "Bass", "Keys", "Drums"].iter().enumerate() {
-        let [r, g, b, _] = theme::track_color(index).to_array();
-        s.apply(Action::Edit(EditCommand::AddTrack {
-            id: TrackId::new(),
-            name: name.to_string(),
-            color: rizz_core::Rgb::new(r, g, b),
-            index: None,
-        }))
-        .unwrap();
+    for name in ["Vocal", "Bass", "Keys", "Drums"] {
+        add_track(s, name);
     }
     let original = s.document().clone();
     map.open();
