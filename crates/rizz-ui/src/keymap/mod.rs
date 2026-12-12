@@ -22,6 +22,7 @@ pub enum CommandId {
     LoopEight,
     MidiStudio,
     MixMap,
+    Ideas,
     Sampler,
     Record,
     GoToStart,
@@ -170,6 +171,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         None,
         "studio routing groups buses sends echo room duck automation volume pan"
+    ),
+    cmd!(
+        Ideas,
+        "Ideas",
+        View,
+        None,
+        "studio local assistant track fade pan filter quieter send duck recipe"
     ),
     cmd!(Sampler, "Sampler", Transport, None, "studio sample"),
     cmd!(

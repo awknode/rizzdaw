@@ -58,6 +58,7 @@ pub struct TransportBar {
 pub enum AppMenu {
     MidiStudio,
     MixMap,
+    Ideas,
     Sampler,
     Record,
     Settings,
