@@ -21,11 +21,12 @@ const PRESETS: [(CommandId, i64); 4] = [
     (CommandId::LoopFour, 4),
     (CommandId::LoopEight, 8),
 ];
-const TOOLS: [(CommandId, AppMenu, Icon); 4] = [
+const TOOLS: [(CommandId, AppMenu, Icon); 5] = [
     (CommandId::MidiStudio, AppMenu::MidiStudio, Icon::Music),
     (CommandId::Sampler, AppMenu::Sampler, Icon::AudioWaveform),
     (CommandId::Record, AppMenu::Record, Icon::Mic),
     (CommandId::MixMap, AppMenu::MixMap, Icon::SlidersHorizontal),
+    (CommandId::Ideas, AppMenu::Ideas, Icon::Sparkles),
 ];
 
 pub(super) fn tool(id: CommandId) -> Option<AppMenu> {
@@ -88,13 +89,14 @@ pub(super) fn strip(ui: &mut Ui, model: &dyn UiModel, intents: &mut Intents) {
                                 .with_icon(icon)
                                 .icon_tint(match id {
                                     CommandId::Record => theme::DANGER,
+                                    CommandId::Ideas => theme::WARNING,
                                     CommandId::Sampler | CommandId::MixMap => AQUA,
                                     _ => theme::TRACK_COLORS[7],
                                 })
-                                .tooltip(if id == CommandId::MixMap {
-                                    "Open Mix Map for routing, effects and automation".to_owned()
-                                } else {
-                                    format!("Open {title}")
+                                .tooltip(match id {
+                                    CommandId::MixMap => "Open Mix Map for routing, effects and automation".to_owned(),
+                                    CommandId::Ideas => "Preview a mix idea for the selected track".to_owned(),
+                                    _ => format!("Open {title}"),
                                 }),
                         )
                         .clicked()
