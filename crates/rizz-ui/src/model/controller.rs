@@ -53,6 +53,10 @@ pub struct DocumentController {
     pub activity: Activity,
     /// Log of unhandled actions (tests inspect this).
     pub unhandled: Vec<ModelAction>,
+    /// Every [`ModelAction::ImportFiles`] the controller received, as
+    /// `(paths, track, at_ticks)`. The controller cannot decode media; the
+    /// log is the observable half of the documented T-22 seam.
+    pub import_requests: Vec<(Vec<std::path::PathBuf>, Option<TrackId>, i64)>,
 }
 
 impl DocumentController {
@@ -75,6 +79,7 @@ impl DocumentController {
             banners: Vec::new(),
             activity: Activity::default(),
             unhandled: Vec::new(),
+            import_requests: Vec::new(),
         };
         c.reproject();
         c
@@ -473,11 +478,18 @@ impl UiModel for DocumentController {
             ModelAction::CopySelection => self.copy_selection().map(|()| None),
             ModelAction::CutSelection => self.cut_selection().map(|()| None),
             ModelAction::Paste { at_ticks } => self.paste(at_ticks).map(|()| None),
-            ModelAction::ImportFiles { .. } => Err(
-                "Media import is wired in the application (T-22); the document controller \
-                 cannot decode audio itself"
-                    .to_owned(),
-            ),
+            ModelAction::ImportFiles {
+                paths,
+                track,
+                at_ticks,
+            } => {
+                self.import_requests.push((paths, track, at_ticks));
+                Err(
+                    "Media import is wired in the application (T-22); the document controller \\
+                     cannot decode audio itself"
+                        .to_owned(),
+                )
+            }
             ModelAction::Transport(cmd) => {
                 match cmd {
                     TransportCmd::Play => self.status.playing = true,
