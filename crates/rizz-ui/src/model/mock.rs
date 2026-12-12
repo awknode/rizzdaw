@@ -11,6 +11,7 @@ use super::{
 };
 use crate::keymap::CommandId;
 use crate::theme::track_color;
+use crate::views::devices::CompressorLiveData;
 
 const RATE: u32 = 48_000;
 const PPQ: i64 = 960;
@@ -147,20 +148,32 @@ impl MockModel {
                 devices: vec![
                     DeviceView {
                         id: DeviceId::new(),
+                        kind_label: "Gain/Pan".to_owned(),
+                        enabled: true,
+                        params: vec![("gain_db".to_owned(), -1.5), ("pan".to_owned(), 0.15)],
+                    },
+                    DeviceView {
+                        id: DeviceId::new(),
                         kind_label: "Filter".to_owned(),
                         enabled: true,
                         params: vec![
-                            ("cutoff_hz".to_owned(), 1200.0),
-                            ("resonance".to_owned(), 0.7),
+                            ("freq_hz".to_owned(), 1250.0),
+                            ("gain_db".to_owned(), 5.0),
+                            ("mode".to_owned(), 4.0), // Peak
+                            ("q".to_owned(), 1.2),
                         ],
                     },
                     DeviceView {
                         id: DeviceId::new(),
                         kind_label: "Compressor".to_owned(),
-                        enabled: t % 3 != 0,
+                        enabled: true,
                         params: vec![
-                            ("threshold_db".to_owned(), -18.0),
+                            ("attack_ms".to_owned(), 10.0),
+                            ("knee_db".to_owned(), 6.0),
+                            ("makeup_db".to_owned(), 2.0),
                             ("ratio".to_owned(), 4.0),
+                            ("release_ms".to_owned(), 120.0),
+                            ("threshold_db".to_owned(), -20.0),
                         ],
                     },
                 ],
@@ -176,6 +189,25 @@ impl MockModel {
         m.meters = vec![MeterReading::default(); tracks];
         m.update_meters();
         m
+    }
+
+    /// T-21's demo operating point is a meter reading, not a stored parameter.
+    /// Key it by the same device IDs used for editing the demo's chains.
+    pub fn compressor_readings(&self) -> impl Iterator<Item = (DeviceId, CompressorLiveData)> + '_ {
+        self.doc
+            .tracks
+            .iter()
+            .flat_map(|t| &t.devices)
+            .filter(|device| device.kind_label == "Compressor")
+            .map(|device| {
+                (
+                    device.id,
+                    CompressorLiveData {
+                        detector_input_db: -14.0,
+                        gain_reduction_db: 3.2,
+                    },
+                )
+            })
     }
 
     /// Mutable access to the document (tests).
