@@ -1037,7 +1037,15 @@ impl Compiler<'_> {
         // Both terms are non-negative and can independently saturate to
         // i64::MAX. Compare against the remainder instead of adding them.
         let len = full_len.min((frames - src).max(0));
-        if len < full_len {
+        // Rounded absolute endpoints can span one more frame than the
+        // duration checked by core (§3.2). Only discount that frame when
+        // the decoded source agrees with the declared native media.
+        let boundary_rounding = full_len - len == 1
+            && matches!(source, ClipSource::Media(_))
+            && sr == mref.native_rate()
+            && frames as u64 == mref.length_frames()
+            && len == ticks(c.length());
+        if len < full_len && !boundary_rounding {
             self.report.warn(
                 CompileIssueKind::SourceClamped,
                 format!(

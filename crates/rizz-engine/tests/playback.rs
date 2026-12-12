@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use rizz_core::{Db, FadeShape, Samples, Ticks};
+use rizz_core::{Db, FadeShape, Samples, TempoBpm, Ticks};
 use rizz_engine::CompileIssueKind;
 
 /// R-ENG-01 example: 120 BPM / 48 kHz, clip at tick 960 starts at sample
@@ -117,6 +117,49 @@ fn source_range_clamped_to_media_with_warning() {
     let (l, _) = render(plan, 512, 2000);
     assert_eq!(l[999], 0.5);
     assert_eq!(l[1000], 0.0);
+}
+
+#[test]
+fn repeated_bars_round_at_absolute_boundaries_without_source_warnings() {
+    // 48 kHz × 240 / 124 = 92,903.226 frames. Bar three spans
+    // [185,806, 278,710), one frame longer than the printed bar.
+    let mut p = Proj::new();
+    p.doc = p.doc.with_tempo(TempoBpm::new(124.0).unwrap());
+    let m = p.mono(dc(0.5, 92_903));
+    let bars = (0..4).map(|i| clip(m, i * BAR, BAR)).collect();
+    p.add_track(hard_left(track(bars)));
+    let plan = p.compile(512);
+    assert!(plan.report().is_clean(), "{}", plan.report());
+    let (l, _) = render(plan, 512, 278_711);
+    assert_eq!(&l[278_708..], &[0.5, 0.0, 0.5]);
+
+    // At 123 BPM bar two spans [93,659, 187,317), one frame shorter.
+    let mut p = Proj::new();
+    p.doc = p.doc.with_tempo(TempoBpm::new(123.0).unwrap());
+    let m = p.mono(dc(0.5, 93_659));
+    p.add_track(hard_left(track(vec![clip(m, BAR, BAR)])));
+    let plan = p.compile(512);
+    assert!(plan.report().is_clean(), "{}", plan.report());
+    let (l, _) = render(plan, 512, 187_318);
+    assert_eq!(&l[187_316..], &[0.5, 0.0]);
+}
+
+#[test]
+fn repeated_bars_still_warn_for_real_source_shortages() {
+    let mut p = Proj::new();
+    p.doc = p.doc.with_tempo(TempoBpm::new(124.0).unwrap());
+    let short = p.mono(dc(0.5, 92_902));
+    let truncated = p.add_media_native(vec![dc(0.5, 92_903)], SR, 92_904);
+    p.add_track(track(vec![
+        clip(short, 0, BAR),       // One frame short, no rounding difference.
+        clip(short, 2 * BAR, BAR), // Two frames short, only one due to rounding.
+    ]));
+    p.add_track(track(vec![clip(truncated, 2 * BAR, BAR)]));
+    let plan = p.compile(512);
+    let warnings = &plan.report().warnings;
+    let count = |kind| warnings.iter().filter(|w| w.kind == kind).count();
+    assert_eq!(count(CompileIssueKind::Validation), 2);
+    assert_eq!(count(CompileIssueKind::SourceClamped), 3);
 }
 
 #[test]
