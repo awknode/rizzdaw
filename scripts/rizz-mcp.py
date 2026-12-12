@@ -9,6 +9,10 @@ import stat
 import subprocess
 import sys
 import time
+# Windows consoles commonly use a legacy code page; never let a non-ASCII
+# status glyph crash the report.
+sys.stdout.reconfigure(errors="replace")
+sys.stderr.reconfigure(errors="replace")
 
 PROTOCOL = '2025-06-18'
 MAX_LINE = 1 << 20
