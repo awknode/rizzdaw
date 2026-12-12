@@ -3,6 +3,10 @@ use crate::{AppOptions, AppPaths};
 use egui_kittest::{Harness, kittest::Queryable};
 
 fn harness(home: &std::path::Path) -> Harness<'static, Option<(Canvas, Session)>> {
+    workspace(home, false)
+}
+
+fn workspace(home: &std::path::Path, banner: bool) -> Harness<'static, Option<(Canvas, Session)>> {
     let options = AppOptions {
         null_audio: true,
         paths: Some(AppPaths::under(home)),
@@ -18,14 +22,115 @@ fn harness(home: &std::path::Path) -> Harness<'static, Option<(Canvas, Session)>
                     c.open();
                     (c, Session::new(&options).unwrap())
                 });
+                if banner {
+                    egui::Panel::top("banner").exact_size(40.).show(ui, |ui| {
+                        ui.label("Agent Link");
+                    });
+                }
+                let floating = map.floating();
                 if map.visible() {
                     map.ui(ui, s);
+                }
+                if floating {
+                    let _ = ui.button("Arrangement");
                 }
             },
             None,
         );
     h.run_steps(4);
     h
+}
+
+fn drag(h: &mut Harness<'static, Option<(Canvas, Session)>>, start: Pos2, end: Pos2) {
+    h.hover_at(start);
+    h.run_steps(2);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    h.drop_at(end);
+    h.run_steps(4);
+}
+
+#[test]
+fn float_move_resize_and_expand_keep_selection_and_clear_the_banner() {
+    let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let mut h = workspace(&home, true);
+    let (map, s) = h.state_mut().as_mut().unwrap();
+    add_track(s, "Voice");
+    add_track(s, "Bass");
+    map.open();
+    let original = s.document().clone();
+    h.run_steps(4);
+    let banner = h.get_by_label("Agent Link").rect();
+    assert!(h.get_by_label("Back").rect().top() > banner.bottom());
+    h.get_by_label("Select Bass").click();
+    h.run_steps(3);
+    h.get_by_label("Float").click();
+    h.run_steps(8);
+    let window = |ctx: &egui::Context| ctx.memory(|m| m.area_rect(Canvas::layer().id).unwrap());
+    let first = window(&h.ctx);
+    assert!(first.top() > banner.bottom());
+    h.get_by_label("From Bass to Final mix");
+    h.get_by_label("+").click();
+    h.run_steps(3);
+    let zoom = h.state().as_ref().unwrap().0.view.zoom;
+    let title = first.center_top() + vec2(0., 12.);
+    drag(&mut h, title, title + vec2(55., 24.));
+    let moved = window(&h.ctx);
+    assert!(moved.left() > first.left() + 30.);
+    assert_eq!(h.state().as_ref().unwrap().0.view.zoom, zoom);
+    let corner = moved.right_bottom() - vec2(2., 2.);
+    drag(&mut h, corner, corner - vec2(410., 130.));
+    let smaller = window(&h.ctx);
+    assert!(smaller.width() < 600. && smaller.height() < moved.height());
+    h.get_by_label("Details").click();
+    h.run_steps(3);
+    h.get_by_label("Rename");
+    h.get_by_label("Expand").click();
+    h.run_steps(4);
+    h.get_by_label("From Bass to Final mix");
+    assert!(h.get_by_label("Back").rect().top() > banner.bottom());
+    let (map, s) = h.state().as_ref().unwrap();
+    assert!(map.visible() && !map.floating());
+    assert!(std::sync::Arc::ptr_eq(&original, s.document()));
+    drop(h);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn outside_click_returns_shortcuts_and_outside_drop_does_not_move_card() {
+    let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let mut h = workspace(&home, true);
+    let (map, s) = h.state_mut().as_mut().unwrap();
+    add_track(s, "Voice");
+    map.open();
+    h.run_steps(4);
+    h.get_by_label("Float").click();
+    h.run_steps(8);
+    assert!(h.state().as_ref().unwrap().0.owns_keyboard(&h.ctx));
+    let outside = h.get_by_label("Arrangement").rect().center();
+    let card = h.get_by_label("Select Voice").rect().center();
+    drag(&mut h, card, outside);
+    assert_eq!(h.state().as_ref().unwrap().1.undo_len(), 1);
+    h.get_by_label("Arrangement").click();
+    h.run_steps(3);
+    assert!(!h.state().as_ref().unwrap().0.owns_keyboard(&h.ctx));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    let (map, s) = h.state().as_ref().unwrap();
+    assert!(map.floating());
+    assert_eq!(s.undo_len(), 1);
+    h.get_by_label("Fit").click();
+    h.run_steps(3);
+    assert!(h.state().as_ref().unwrap().0.owns_keyboard(&h.ctx));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    let (map, _) = h.state().as_ref().unwrap();
+    assert!(!map.visible() && !map.floating() && !map.owns_keyboard(&h.ctx));
+    drop(h);
+    let _ = std::fs::remove_dir_all(home);
 }
 
 fn add_track(s: &mut Session, name: &str) {
