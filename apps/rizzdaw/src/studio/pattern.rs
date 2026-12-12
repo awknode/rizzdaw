@@ -39,7 +39,7 @@ pub(super) struct Replacement {
 pub(crate) type Outcome = Result<Source, String>;
 pub(crate) type Pending = std::sync::mpsc::Receiver<Outcome>;
 
-fn selected(session: &Session) -> Option<&Arc<Clip>> {
+pub(super) fn selected(session: &Session) -> Option<&Arc<Clip>> {
     let selection = session.selection();
     let [id] = selection.clips.as_slice() else {
         return None;
@@ -48,6 +48,16 @@ fn selected(session: &Session) -> Option<&Arc<Clip>> {
 }
 
 impl Studio {
+    pub fn open_selected_midi(&mut self, session: &Session) {
+        if self.exclusive() || self.epoch != Some(session.studio_epoch()) {
+            return;
+        }
+        self.switch(Some(Tab::Midi));
+        if let Err(e) = self.load_midi(session) {
+            self.status = e;
+        }
+    }
+
     pub(super) fn can_load(&self, session: &Session) -> bool {
         selected(session)
             .and_then(|c| c.passthrough().as_json())
@@ -65,8 +75,7 @@ impl Studio {
             || self.epoch != Some(session.studio_epoch())
             || session.read_only()
             || self.protected.is_some()
-            || self.busy()
-            || self.midi.recording()
+            || self.exclusive()
         {
             return Err("MIDI clip editing unavailable".into());
         }

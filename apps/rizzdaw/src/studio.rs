@@ -21,7 +21,7 @@ use rizz_core::{ConstantTempoMap, Samples, TimeMap};
 use rizz_ui::model::{ModelAction, TransportCmd, UiModel};
 use serde_json::{Value, json};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Tab {
     Midi,
     Sampler,
@@ -32,11 +32,13 @@ pub(crate) enum Tab {
 #[derive(Default)]
 pub(crate) struct Studio {
     tab: Option<Tab>,
+    editor_focus: bool,
     epoch: Option<u64>,
     protected: Option<String>,
     midi: MidiStudio,
     source: Option<pattern::Source>,
     replace_draft: Option<pattern::Replacement>,
+    replace_sample: Option<(PathBuf, u64)>,
     pending_midi: Option<pattern::Pending>,
     sampler: Sampler,
     drums: drums::Drums,
@@ -74,8 +76,11 @@ fn cursor(session: &Session) -> i64 {
 }
 
 fn selected_source(session: &Session) -> Option<PathBuf> {
-    let id = *session.selection().clips.first()?;
-    let (track, clip) = session.doc().find_clip(id)?;
+    let selection = session.selection();
+    let [id] = selection.clips.as_slice() else {
+        return None;
+    };
+    let (track, clip) = session.doc().find_clip(*id)?;
     let media = session.doc().tracks[track].clips[clip].media_id;
     session.media.loaded_paths.get(&media).cloned().or_else(|| {
         session
@@ -89,6 +94,20 @@ fn selected_source(session: &Session) -> Option<PathBuf> {
 impl Studio {
     pub fn visible(&self) -> bool {
         self.tab.is_some()
+    }
+
+    pub fn dialog_open(&self) -> bool {
+        self.replace_draft.is_some() || self.replace_sample.is_some() || self.automation.is_some()
+    }
+
+    pub fn exclusive(&self) -> bool {
+        self.busy() || self.midi.recording() || self.dialog_open()
+    }
+
+    pub fn set_editor_focus(&mut self, focused: bool) {
+        self.editor_focus = focused;
+        self.midi
+            .set_editor_focus(focused && self.tab == Some(Tab::Midi) && !self.dialog_open());
     }
 
     fn busy(&self) -> bool {
@@ -184,13 +203,47 @@ impl Studio {
     }
 
     pub fn switch(&mut self, tab: Option<Tab>) {
-        if self.busy() || self.midi.recording() {
-            self.status = "Finish the take or pending print before leaving Studio".into();
+        if self.exclusive() {
             return;
         }
         self.stop();
-        self.automation = None;
         self.tab = tab;
+        self.set_editor_focus(tab.is_some());
+    }
+
+    /// Browser, arrangement and take handoffs share the same replacement guard.
+    pub fn open_sample(&mut self, path: PathBuf, session: &Session) {
+        if self.exclusive() || self.epoch != Some(session.studio_epoch()) {
+            return;
+        }
+        self.switch(Some(Tab::Sampler));
+        if session.read_only() || self.protected.is_some() {
+            return;
+        }
+        // Even a saved or offline patch can have slices and timing worth keeping.
+        if self.sampler.revision() != 0 {
+            self.replace_sample = Some((path, self.sampler.revision()));
+        } else {
+            self.sampler.load(path);
+        }
+    }
+
+    fn confirm_sample(&mut self, session: &Session) {
+        let Some((path, revision)) = self.replace_sample.take() else {
+            return;
+        };
+        if self.tab != Some(Tab::Sampler)
+            || self.epoch != Some(session.studio_epoch())
+            || self.sampler.revision() != revision
+            || session.read_only()
+            || self.protected.is_some()
+            || self.exclusive()
+        {
+            self.status = "Sampler or project changed · Load the sample again".into();
+            return;
+        }
+        self.stop();
+        self.sampler.load(path);
     }
 
     fn render(&self, bpm: f64, rate: u32) -> Result<Vec<[f32; 2]>, String> {
