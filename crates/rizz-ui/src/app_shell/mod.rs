@@ -227,6 +227,7 @@ impl RizzUi {
             && !workspace.locked
             && !ctx.text_edit_focused()
             && !ctx.any_popup_open()
+            && !egui::Popup::is_any_open(&ctx)
         {
             // Let text inputs and menus handle their own keys before the timeline.
             intents.commands.extend(keymap::pressed_commands(&ctx));
