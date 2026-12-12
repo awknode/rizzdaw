@@ -93,6 +93,9 @@ pub(crate) struct Media {
     pub missing: Vec<MediaId>,
     pub notices: Vec<String>,
     pub located: std::collections::BTreeMap<MediaId, PathBuf>,
+    // Preserve relative-first resolution across Save As. The source folder
+    // can change while the playing buffers and the undo snapshots stay put.
+    pub loaded_paths: std::collections::BTreeMap<MediaId, PathBuf>,
 }
 
 impl Media {
@@ -104,6 +107,7 @@ impl Media {
             missing: Vec::new(),
             notices: Vec::new(),
             located: Default::default(),
+            loaded_paths: Default::default(),
         }
     }
 
@@ -119,11 +123,13 @@ impl Media {
         self.resampling.clear();
         self.missing.clear();
         self.located.clear();
+        self.loaded_paths.clear();
         audio.cache = Arc::new(MediaCache::new());
         let mut jobs = Vec::new();
         for m in doc.media().values() {
             match resolve_media(m, source) {
                 MediaLocation::Relative(p) | MediaLocation::Absolute(p) => {
+                    self.loaded_paths.insert(m.id(), p.clone());
                     jobs.push((p, Some(m.clone())))
                 }
                 MediaLocation::Missing => self.missing.push(m.id()),

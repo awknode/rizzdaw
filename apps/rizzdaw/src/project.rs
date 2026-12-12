@@ -204,6 +204,29 @@ pub(crate) struct Saved {
 }
 
 impl Snapshot {
+    /// Rebase the *copy* for an isolated render. Unlike Save As, the base is
+    /// private scratch space; never resolve a relative path inside it.
+    pub(crate) fn write_export(self, target: &Path) -> Result<(), String> {
+        let mut doc = self.doc.as_ref().clone();
+        for media in self.doc.media().values() {
+            let path = if let Some(path) = self.locations.get(&media.id()) {
+                path.clone()
+            } else {
+                match resolve_media(media, self.source.as_deref()) {
+                    MediaLocation::Relative(p) | MediaLocation::Absolute(p) => p,
+                    MediaLocation::Missing => {
+                        return Err(format!("Missing media: {}", media.path_absolute()));
+                    }
+                }
+            };
+            let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+            doc = relocate_media(&doc, media.id(), &path, None);
+        }
+        save_atomic(target, &doc, &self.ext, &DspCodec, &SaveOptions::default())
+            .map(|_| ())
+            .map_err(|e| format!("Cannot prepare export snapshot: {e}"))
+    }
+
     fn write(
         self,
         kind: SaveKind,

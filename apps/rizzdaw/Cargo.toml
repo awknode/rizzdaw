@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+rizzdaw-cli = { path = "../rizzdaw-cli" }
 rizz-core.workspace = true
 rizz-engine.workspace = true
 rizz-dsp.workspace = true

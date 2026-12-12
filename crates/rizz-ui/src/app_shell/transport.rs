@@ -59,6 +59,7 @@ pub enum AppMenu {
     Settings,
     Collect,
     Export,
+    ExportWav,
     AddTrack,
     Plugins,
 }
@@ -132,6 +133,7 @@ impl TransportBar {
                         for (title, command) in [
                             ("Add audio track", AppMenu::AddTrack),
                             ("Collect and Save…", AppMenu::Collect),
+                            ("Export WAV…", AppMenu::ExportWav),
                             ("Export JSON (debug)…", AppMenu::Export),
                             ("Plugin controls", AppMenu::Plugins),
                             ("Settings…", AppMenu::Settings),
