@@ -46,6 +46,9 @@ pub struct Patch {
     /// Relative dB and pan offsets at absolute project ticks.
     pub volume: Vec<Point>,
     pub pan: Vec<Point>,
+    /// Optional low-pass cutoff in Hz. No points means a true bypass.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cutoff: Vec<Point>,
     pub position: Option<[f32; 2]>,
 }
 
@@ -61,6 +64,7 @@ impl Default for Patch {
             duck_db: 9.,
             volume: vec![],
             pan: vec![],
+            cutoff: vec![],
             position: None,
         }
     }
@@ -77,7 +81,11 @@ impl Patch {
         {
             return Err("Unsupported routing settings".into());
         }
-        for (lane, min, max) in [(&self.volume, -60., 12.), (&self.pan, -1., 1.)] {
+        for (lane, min, max) in [
+            (&self.volume, -60., 12.),
+            (&self.pan, -1., 1.),
+            (&self.cutoff, 20., 20000.),
+        ] {
             if lane.len() > 1024
                 || lane
                     .iter()

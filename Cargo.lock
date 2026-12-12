@@ -3553,6 +3553,7 @@ dependencies = [
 name = "rizzdaw-cli"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "directories",
  "hound",
  "rizz-core",
@@ -3564,6 +3565,7 @@ dependencies = [
  "rizz-plugin",
  "rizz-plugin-clap",
  "rizz-test-plugin",
+ "serde",
  "serde_json",
 ]
 
