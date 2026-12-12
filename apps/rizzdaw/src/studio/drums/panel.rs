@@ -133,6 +133,7 @@ impl Drums {
             ui.separator();
             ui.label("Swing");
             ui.add(Slider::new(&mut self.rack.swing, 0..=60).suffix("%"))
+                .accessible_name("Swing (%)")
                 .on_hover_text("Delay every second step for a looser feel");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 undo = ui
@@ -175,20 +176,23 @@ impl Drums {
                 vec2(246., row),
                 Layout::left_to_right(Align::Center),
                 |ui| {
-                    let label = RichText::new(format!("▶ {}", index + 1)).strong().color(BG);
+                    let number = index + 1;
+                    let sound = sound_name(&pad.sound);
+                    let label = RichText::new(format!("▶ {number}")).strong().color(BG);
                     if ui
                         .add_sized(
                             [46., (row - 4.).min(36.)],
                             Button::new(label).fill(COLORS[index]),
                         )
-                        .on_hover_text(format!("Audition pad {}", index + 1))
+                        .accessible_name(format!("Audition pad {number}: {sound}"))
+                        .on_hover_text(format!("Audition pad {number}"))
                         .clicked()
                     {
                         hit = Some(index);
                     }
                     ComboBox::from_id_salt(("drum_voice", index))
                         .width(98.)
-                        .selected_text(sound_name(&pad.sound))
+                        .selected_text(sound)
                         .show_ui(ui, |ui| {
                             for sound in ["kick", "snare", "hat", "clap", "perc"] {
                                 ui.selectable_value(
@@ -205,7 +209,9 @@ impl Drums {
                                     format!("Slice {slice}"),
                                 );
                             }
-                        });
+                        })
+                        .response
+                        .accessible_name(format!("Pad {number} sound"));
                     ui.add_sized(
                         [74., 28.],
                         DragValue::new(&mut pad.gain_db)
@@ -213,6 +219,7 @@ impl Drums {
                             .range(-60.0..=6.0)
                             .suffix(" dB"),
                     )
+                    .accessible_name(format!("Pad {number} level (dB)"))
                     .on_hover_text("Drag to set pad level or click to type");
                 },
             );
@@ -241,7 +248,12 @@ impl Drums {
                     ui.separator();
                     ui.label("Velocity");
                     let velocity = &mut pad.steps[self.step];
-                    ui.add(Slider::new(velocity, 0..=127));
+                    ui.add(Slider::new(velocity, 0..=127))
+                        .accessible_name(format!(
+                            "Velocity for pad {} step {}",
+                            self.row + 1,
+                            self.step + 1
+                        ));
                     for (label, value) in
                         [("Off", 0), ("Soft", 48), ("Regular", 100), ("Accent", 127)]
                     {
@@ -289,4 +301,69 @@ fn sound_name(sound: &str) -> String {
         first.make_ascii_uppercase();
     }
     label
+}
+
+#[test]
+fn drum_pane_exposes_pad_and_step_controls_in_both_layouts() {
+    use crate::studio::Tab;
+    use egui::Role;
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    for size in [vec2(960., 300.), vec2(1280., 720.)] {
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let mut session = Session::new(&crate::AppOptions {
+            paths: Some(crate::AppPaths::under(dir.path())),
+            null_audio: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let mut studio = Studio::default();
+        studio.poll(&mut session);
+        studio.switch(Some(Tab::Drums));
+        let mut h = Harness::builder()
+            .with_context_setup(rizz_ui::theme::install)
+            .with_size(size)
+            .build_ui_state(
+                |ui, studio: &mut Studio| studio.ui(ui, &mut session),
+                studio,
+            );
+        h.run_steps(3);
+        h.get_by_label("Print audio");
+        assert_eq!(h.query_by_label("Build a beat").is_some(), size.y > 300.);
+        for (number, sound) in [(1, "Kick"), (2, "Snare"), (3, "Hat"), (4, "Perc")] {
+            let name = format!("Pad {number} sound");
+            let combo = h.get_by_role_and_label(Role::ComboBox, &name);
+            assert_eq!(combo.value().as_deref(), Some(sound));
+            h.get_by_role_and_label(Role::SpinButton, &format!("Pad {number} level (dB)"));
+        }
+        for role in [Role::Slider, Role::SpinButton] {
+            h.get_by_role_and_label(role, "Swing (%)");
+            h.get_by_role_and_label(role, "Velocity for pad 1 step 1");
+        }
+        h.get_by_role_and_label(Role::ComboBox, "Pad 2 sound")
+            .click_accesskit();
+        h.run_steps(3);
+        h.get_by_label("Clap").click_accesskit();
+        h.run_steps(3);
+        h.get_by_label("Audition pad 2: Clap");
+        h.get_by_label("Pad 1 step 1 velocity 121").focus();
+        h.run_steps(2);
+        h.key_press(Key::ArrowDown);
+        h.key_press(Key::ArrowRight);
+        h.run_steps(2);
+        h.get_by_role_and_label(Role::Slider, "Velocity for pad 2 step 2");
+        h.get_by_role_and_label(Role::Slider, "Swing (%)")
+            .set_value_accesskit(32.);
+        h.get_by_role_and_label(Role::SpinButton, "Pad 2 level (dB)")
+            .set_value_accesskit(-6.);
+        h.get_by_role_and_label(Role::SpinButton, "Velocity for pad 2 step 2")
+            .set_value_accesskit(72.);
+        h.run_steps(3);
+        let rack = &h.state().drums.rack;
+        assert_eq!(rack.swing, 32);
+        assert_eq!(rack.pads[1].gain_db, -6.);
+        assert_eq!(rack.pads[1].steps[1], 72);
+        assert_eq!(rack.pads[0].steps[0], 121);
+        h.get_by_label("Pad 2 step 2 velocity 72");
+    }
 }
