@@ -28,7 +28,7 @@ fn time(n: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(1_735_689_600 + n * 120)
 }
 
-fn temp_for(target: &Path) -> Option<PathBuf> {
+pub fn temp_for(target: &Path) -> Option<PathBuf> {
     let prefix = temp_prefix(target);
     fs::read_dir(target.parent().unwrap())
         .unwrap()

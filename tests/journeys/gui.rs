@@ -1,6 +1,8 @@
 //! Additional T-22 journeys: drive the native app's UI frame, including its
 //! worker polling, audio, command dispatch, docks, dialogs and plan flush.
 
+mod crash;
+
 use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -212,7 +214,12 @@ fn j6_null_output_matches_cli() {
     // non-silent samples and the entire known lead-in must be present.
     for block in [64, 512, 4096] {
         let wav = case.render(&case.song(), &format!("{block}.wav"), block, BAR);
-        let mono: Vec<_> = wav.chunks_exact(2).map(|p| 0.5 * (p[0] + p[1])).collect();
+        let mono: Vec<_> = wav
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[l, r]| 0.5 * (l + r))
+            .collect();
         let onset = |pcm: &[f32]| pcm.iter().position(|&x| x.abs() > 1e-6).unwrap();
         let offset = onset(&scope).checked_sub(onset(&mono)).unwrap();
         assert!(scope[..offset].iter().all(|x| *x == 0.));
@@ -463,4 +470,27 @@ fn j4_undo_redo_shortcuts() {
     ctrl(&mut h, Key::D);
     assert!(!session(&h).can_redo());
     assert_eq!(session(&h).doc().tracks[1].clips[1].start, 4320);
+    ctrl(&mut h, Key::Z);
+    ctrl(&mut h, Key::A);
+    ctrl(&mut h, Key::C);
+    assert!(session(&h).has_clipboard());
+    let target = session(&h).selection().track.unwrap();
+    let mut ruler = lane(&h, 0, 3840);
+    ruler.y = h.state().as_ref().unwrap().shell.last_central_rect.top() + RULER_HEIGHT / 2.;
+    drag(&mut h, ruler, ruler);
+    until(&mut h, "seek to bar two", |s| {
+        s.engine().position_samples == 96_000
+    });
+    ctrl(&mut h, Key::V);
+    let pasted = session(&h).document().track(target).unwrap().clips();
+    assert_eq!(pasted.len(), 3);
+    assert_eq!(
+        (pasted[1].start().get(), pasted[2].start().get()),
+        (3840, 4320)
+    );
+    ctrl(&mut h, Key::X);
+    assert_eq!(
+        session(&h).document().track(target).unwrap().clips().len(),
+        1
+    );
 }
