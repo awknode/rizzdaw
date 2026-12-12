@@ -2,7 +2,7 @@
 
 use crate::audio::Audio;
 use crate::media::Media;
-use crate::plugins::Plugins;
+use crate::plugins::{Capture, Plugins};
 use crate::project::{self, Recovery, Saved, Settings, Snapshot};
 use crate::{AppOptions, AppPaths, SaveKind};
 use rizz_core::edit::{DeviceTarget, EditCommand};
@@ -19,6 +19,18 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+enum Request {
+    Save(SaveKind, PathBuf),
+    Edit(Box<ModelAction>),
+}
+
+struct Saving {
+    // The worker's snapshot can have fresher plugin runtime metadata; track
+    // the editor Arc which produced it for clean/dirty and undo identity.
+    editor: Arc<Document>,
+    worker: JoinHandle<Result<Saved, String>>,
+}
+
 /// The real application model. Audio must be dropped before Plugins.
 pub struct Session {
     pub(crate) audio: Audio,
@@ -32,7 +44,8 @@ pub struct Session {
     read_only: bool,
     pub(crate) paths: AppPaths,
     pub(crate) settings: Settings,
-    saving: Option<JoinHandle<Result<Saved, String>>>,
+    saving: Option<Saving>,
+    waiting: Option<(Instant, Request)>,
     last_save: Instant,
     pub(crate) recovery: Vec<Recovery>,
     pub(crate) notices: Vec<String>,
@@ -73,6 +86,7 @@ impl Session {
             paths,
             settings,
             saving: None,
+            waiting: None,
             last_save: Instant::now(),
             recovery,
             notices: vec![],
@@ -121,6 +135,7 @@ impl Session {
         recovered: bool,
         read_only: bool,
     ) {
+        self.waiting = None;
         self.audio.transport(TransportCmd::Stop);
         self.audio
             .transport(TransportCmd::Seek(rizz_core::Ticks::ZERO));
@@ -144,7 +159,7 @@ impl Session {
     }
 
     pub(crate) fn open_confirmed(&mut self, path: &Path) -> Result<(), String> {
-        if self.saving.is_some() {
+        if self.is_saving() {
             return Err("Please wait for saving to finish".into());
         }
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
@@ -161,7 +176,7 @@ impl Session {
     }
 
     pub(crate) fn new_confirmed(&mut self) -> Result<(), String> {
-        if self.saving.is_some() {
+        if self.is_saving() {
             return Err("Please wait for saving to finish".into());
         }
         self.reset(
@@ -175,7 +190,7 @@ impl Session {
     }
 
     pub fn restore_recovery(&mut self) -> Result<(), String> {
-        if self.is_dirty() || self.saving.is_some() {
+        if self.is_dirty() || self.is_saving() {
             return Err("Save the current project first".into());
         }
         let r = self.recovery.last().ok_or("Nothing to recover")?;
@@ -212,29 +227,63 @@ impl Session {
         if self.read_only {
             return Err(rizz_persist::project::READ_ONLY_BANNER.into());
         }
-        if self.saving.is_some() || self.media.importing() {
+        if self.is_saving() || self.media.importing() {
             return Err("Finish saving or importing first".into());
         }
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
         if kind == SaveKind::Json && self.source.as_ref() == Some(&path) {
             return Err("Export to a different file".into());
         }
+        self.request(Request::Save(kind, path)).map(|_| ())
+    }
+
+    fn request(&mut self, request: Request) -> ActionResult {
+        if self.waiting.is_some() {
+            return Err("Wait for pending plugin edits to finish".into());
+        }
+        let now = Instant::now();
+        // Collect editor notifications even for a command issued between frames.
+        self.poll_plugins(now);
         self.plugins.reconcile(self.editor.document());
-        self.plugins
-            .capture(&mut self.editor, Instant::now(), true)?;
+        self.try_request(request, now, now)
+    }
+
+    fn try_request(&mut self, request: Request, start: Instant, now: Instant) -> ActionResult {
+        if now.saturating_duration_since(start) >= Duration::from_secs(10) {
+            return Err(
+                "Plugin changes still pending. Operation cancelled; check audio and retry.".into(),
+            );
+        }
+        let mode = match request {
+            Request::Save(..) => Capture::Save,
+            Request::Edit(_) => Capture::Checkpoint,
+        };
+        let Some(doc) = self.plugins.capture(&mut self.editor, now, mode)? else {
+            // Retry only from subsequent UI polls. Do not wait on an audio
+            // callback, serialize a partial result, or execute the edit yet.
+            self.waiting = Some((start, request));
+            return Ok(None);
+        };
+        let (kind, path) = match request {
+            Request::Edit(action) => return self.apply_editor(*action),
+            Request::Save(kind, path) => (kind, path),
+        };
         let snapshot = Snapshot {
-            doc: self.document().clone(),
+            doc,
             ext: self.extensions.clone(),
             source: self.source.clone(),
             locations: self.media.located.clone(),
         };
-        self.saving = Some(snapshot.spawn(kind, path, self.settings.policy())?);
-        self.last_save = Instant::now();
-        Ok(())
+        self.saving = Some(Saving {
+            editor: self.document().clone(),
+            worker: snapshot.spawn(kind, path, self.settings.policy())?,
+        });
+        self.last_save = now;
+        Ok(None)
     }
 
     pub fn is_saving(&self) -> bool {
-        self.saving.is_some()
+        self.saving.is_some() || matches!(self.waiting, Some((_, Request::Save(..))))
     }
 
     /// Main-thread capture without committing an undo edit, marking anything
@@ -243,7 +292,11 @@ impl Session {
         if self.read_only {
             return Err(rizz_persist::project::READ_ONLY_BANNER.into());
         }
-        if self.media.pending() > 0 || self.is_saving() || self.editor.undo_stack().in_gesture() {
+        if self.media.pending() > 0
+            || self.is_saving()
+            || self.waiting.is_some()
+            || self.editor.undo_stack().in_gesture()
+        {
             return Err("Finish editing, saving or importing before exporting.".into());
         }
         let mut locations = self.media.loaded_paths.clone();
@@ -263,20 +316,22 @@ impl Session {
     }
 
     fn finish_save(&mut self) -> Result<(), String> {
-        let Some(worker) = self.saving.take() else {
+        let Some(Saving { editor, worker }) = self.saving.take() else {
             return Ok(());
         };
         let saved = worker.join().map_err(|_| "Save worker stopped")??;
         if matches!(saved.kind, SaveKind::Project | SaveKind::Collect) {
             self.settings.remember(&saved.path);
             self.source = Some(saved.path.clone());
-            // A user can keep editing during a write. Only the exact snapshot
-            // serialized is clean; later undo can still return to that Arc.
-            self.saved = Some(saved.snapshot.clone());
+            debug_assert_eq!(editor.meta().id, saved.snapshot.meta().id);
+            self.saved = Some(editor.clone());
             self.saved_locations = saved.location_count;
             if let Some(collected) = saved.collected
-                && Arc::ptr_eq(self.document(), &saved.snapshot)
+                && Arc::ptr_eq(self.document(), &editor)
+                && !self.plugins.dirty()
+                && !self.plugins.pending()
             {
+                self.plugins.adopt_collected(&collected);
                 self.editor = DocumentController::new(collected.clone());
                 self.media
                     .load(&collected, self.source.as_deref(), &mut self.audio);
@@ -290,24 +345,36 @@ impl Session {
         Ok(())
     }
 
+    fn poll_plugins(&mut self, now: Instant) {
+        self.plugins.poll(now);
+        if self.plugins.take_rebuild() {
+            self.audio.rebuild = true;
+            self.plugins.reconcile(self.editor.document());
+        }
+    }
+
     pub(crate) fn begin_frame(&mut self) -> Result<(), String> {
         let now = Instant::now();
         let changed = self.audio.poll(self.editor.document())?;
         if changed {
             self.media.resample(self.editor.document(), &self.audio);
         }
-        self.audio.rebuild |= self.plugins.poll(now);
+        self.poll_plugins(now);
         self.editor.set_engine_status(self.audio.status());
-        if self.saving.as_ref().is_some_and(JoinHandle::is_finished) {
+        if self.saving.as_ref().is_some_and(|s| s.worker.is_finished()) {
             self.finish_save()?;
         }
         self.media.poll(&mut self.editor, &mut self.audio)?;
         self.notices.append(&mut self.plugins.warnings);
         self.notices.append(&mut self.media.notices);
-        if !self.read_only && !self.plugins.pending() {
-            self.plugins.capture(&mut self.editor, now, false)?;
+        if let Some((start, request)) = self.waiting.take() {
+            self.try_request(request, start, now)?;
+        } else if !self.read_only && !self.plugins.pending() {
+            self.plugins
+                .capture(&mut self.editor, now, Capture::Quiet)?;
         }
         if !self.read_only
+            && self.waiting.is_none()
             && !self.is_saving()
             && !self.media.importing()
             && !self.plugins.pending()
@@ -323,6 +390,7 @@ impl Session {
     }
 
     pub(crate) fn end_frame(&mut self) -> Result<(), String> {
+        self.audio.rebuild |= self.plugins.take_rebuild();
         let doc = self.editor.document();
         if self.audio.rebuild {
             self.plugins.reconcile(doc);
@@ -339,6 +407,7 @@ impl Session {
 
     pub fn busy(&self) -> bool {
         self.audio.pending()
+            || self.waiting.is_some()
             || self.plugins.pending()
             || self.media.pending() > 0
             || self.is_saving()
@@ -350,6 +419,10 @@ impl Session {
         } else {
             Duration::from_millis(500)
         }
+    }
+
+    pub(crate) fn waiting_on_plugins(&self) -> bool {
+        self.waiting.is_some() || self.plugins.pending()
     }
 
     pub fn set_plugin_param(
@@ -446,16 +519,20 @@ impl UiModel for Session {
         self.editor.selection()
     }
     fn can_undo(&self) -> bool {
-        self.editor.can_undo()
+        self.plugins.dirty() || self.editor.can_undo()
     }
     fn can_redo(&self) -> bool {
-        self.editor.can_redo()
+        !self.plugins.dirty() && self.editor.can_redo()
     }
     fn undo_label(&self) -> Option<String> {
-        self.editor.undo_label()
+        if self.plugins.dirty() {
+            Some("Plugin Change".into())
+        } else {
+            self.editor.undo_label()
+        }
     }
     fn redo_label(&self) -> Option<String> {
-        self.editor.redo_label()
+        self.can_redo().then(|| self.editor.redo_label()).flatten()
     }
     fn has_clipboard(&self) -> bool {
         self.editor.has_clipboard()
@@ -526,6 +603,11 @@ impl UiModel for Session {
         {
             return Err(rizz_persist::project::READ_ONLY_BANNER.into());
         }
+        if self.waiting.is_some()
+            && !matches!(action, A::Select(_) | A::CopySelection | A::EndGesture)
+        {
+            return Err("Wait for pending plugin edits to finish".into());
+        }
         if let A::ImportFiles {
             paths,
             track,
@@ -535,6 +617,26 @@ impl UiModel for Session {
             self.media.import(paths, track, at_ticks, &self.audio);
             return Ok(None);
         }
+        if matches!(
+            action,
+            A::Undo
+                | A::Redo
+                | A::Command(CommandId::Undo | CommandId::Redo)
+                | A::Edit(
+                    EditCommand::RemoveDevice { .. }
+                        | EditCommand::RemoveTrack { .. }
+                        | EditCommand::SetPluginState { .. }
+                )
+        ) {
+            return self.request(Request::Edit(Box::new(action)));
+        }
+        self.apply_editor(action)
+    }
+}
+
+impl Session {
+    fn apply_editor(&mut self, action: ModelAction) -> ActionResult {
+        use ModelAction as A;
         let old = self.document().clone();
         if let A::Edit(EditCommand::AddDevice { kind, .. }) = &action {
             self.plugins.prepare_insert(kind)?;
@@ -547,6 +649,9 @@ impl UiModel for Session {
             && !matches!(action,A::Edit(ref cmd) if self.audio.fast_edit(cmd))
         {
             self.audio.rebuild = true;
+            // Stop accepting edits for removed/replaced instances even if
+            // another command arrives before this frame's plan submission.
+            self.plugins.reconcile(self.editor.document());
         }
         Ok(result)
     }
