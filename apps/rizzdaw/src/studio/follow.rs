@@ -6,6 +6,9 @@ use rizz_ui::model::UiModel;
 use serde_json::{Value, json};
 use std::{mem, path::PathBuf};
 
+#[cfg(test)]
+mod tests;
+
 struct View<T> {
     label: String,
     draft: T,
