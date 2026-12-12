@@ -147,7 +147,7 @@ impl MixerView {
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             for strip in &data.tracks {
-                                self.strip(ui, strip, strip_h, compact, &mut out);
+                                self.strip(ui, strip, strip_h, compact, fit, &mut out);
                             }
                             ui.add_space(6.0);
                         });
@@ -166,6 +166,7 @@ impl MixerView {
         data: &MixerStripData,
         height: f32,
         compact: bool,
+        fit: bool,
         out: &mut Vec<MixerAction>,
     ) {
         let w = 86.0;
@@ -185,6 +186,7 @@ impl MixerView {
             data.color,
             false,
             data.selected,
+            fit.then_some(&frame_response),
         );
         if frame_response.has_focus() {
             theme::paint_focus_ring(ui.painter(), rect, RADIUS_PANEL);
@@ -199,10 +201,11 @@ impl MixerView {
             Vec2::new(56.0, 66.0)
         };
         let kr = Rect::from_min_size(Pos2::new(rect.center().x - size.x * 0.5, y), size);
+        let knob = Knob::new(&mut pan, -1.0..=1.0, format!("{} pan", data.name));
+        let knob = if fit { knob.caption("Pan") } else { knob };
         let pan_response = ui.put(
             kr,
-            Knob::new(&mut pan, -1.0..=1.0, format!("{} pan", data.name))
-                .default_value(0.0)
+            knob.default_value(0.0)
                 .bipolar(true)
                 .diameter(if compact { 28.0 } else { 32.0 })
                 .inline(compact)
@@ -304,7 +307,7 @@ impl MixerView {
     ) {
         let w = 100.0;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, height), Sense::hover());
-        paint_strip_frame(ui, rect, "Master", ACCENT_A, true, false);
+        paint_strip_frame(ui, rect, "Master", ACCENT_A, true, false, None);
         let mut y = rect.top() + 32.0;
         // A small caption makes the master strip visually distinct even at a glance.
         ui.painter().text(
@@ -369,6 +372,7 @@ fn paint_strip_frame(
     color: Color32,
     master: bool,
     selected: bool,
+    live_row: Option<&egui::Response>,
 ) {
     let p = ui.painter();
     let stroke = if selected {
@@ -400,17 +404,20 @@ fn paint_strip_frame(
     } else {
         p.rect_filled(bar, 1, color);
     }
-    p.with_clip_rect(rect.shrink(4.0)).text(
-        Pos2::new(rect.center().x, rect.top() + 14.0),
-        Align2::CENTER_CENTER,
-        name,
-        theme::medium(theme::FONT_SMALL + 1.0),
-        if master {
-            TEXT
-        } else {
-            lerp_color(TEXT, color, 0.08)
-        },
-    );
+    let center = Pos2::new(rect.center().x, rect.top() + 14.0);
+    let font = theme::medium(theme::FONT_SMALL + 1.0);
+    let ink = if master {
+        TEXT
+    } else {
+        lerp_color(TEXT, color, 0.08)
+    };
+    if let Some(row) = live_row {
+        let slot = Rect::from_center_size(center, Vec2::new(rect.width() - 16.0, 18.0));
+        super::track_title(ui, row, slot, Align2::CENTER_CENTER, name, font, ink);
+    } else {
+        p.with_clip_rect(rect.shrink(4.0))
+            .text(center, Align2::CENTER_CENTER, name, font, ink);
+    }
 }
 
 #[cfg(test)]

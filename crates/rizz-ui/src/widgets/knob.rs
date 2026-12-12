@@ -33,6 +33,7 @@ pub struct Knob<'a> {
     range: RangeInclusive<f32>,
     default: f32,
     label: String,
+    caption: Option<&'a str>,
     format: Box<dyn Fn(f32) -> String + 'a>,
     diameter: f32,
     inline: bool,
@@ -50,6 +51,7 @@ impl<'a> Knob<'a> {
             range,
             default,
             label: label.into(),
+            caption: None,
             format: Box::new(|v| format!("{v:.2}")),
             diameter: 40.0,
             inline: false,
@@ -57,6 +59,11 @@ impl<'a> Knob<'a> {
             double_click: DoubleClick::ExactEntry,
             enabled: true,
         }
+    }
+    /// Short visual caption; keep the full label for hover and AccessKit.
+    pub(crate) fn caption(mut self, caption: &'a str) -> Self {
+        self.caption = Some(caption);
+        self
     }
     /// Default value (reset target).
     pub fn default_value(mut self, d: f32) -> Self {
@@ -193,7 +200,7 @@ impl Widget for Knob<'_> {
             i
         });
 
-        if self.inline {
+        if self.inline || self.caption.is_some() {
             response = response.on_hover_text(&self.label);
         }
         if ui.is_rect_visible(rect) && !(self.inline && exact_entry_active(ui, id)) {
@@ -211,7 +218,7 @@ impl Widget for Knob<'_> {
                 p.text(
                     Pos2::new(rect.center().x, rect.top()),
                     Align2::CENTER_TOP,
-                    &self.label,
+                    self.caption.unwrap_or(&self.label),
                     theme::medium(theme::FONT_SMALL),
                     if st.enabled {
                         TEXT_DIM
