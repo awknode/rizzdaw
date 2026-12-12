@@ -154,6 +154,84 @@ fn requested_rate_and_buffer_are_honoured_and_clamped() {
 }
 
 #[test]
+fn actual_period_follows_device_callbacks_without_rewriting_settings() {
+    let mut r = rig();
+    let mut usb = FakeDevice::new("usb", "USB");
+    usb.buffer_range = (256, 1024);
+    r.fake.add_device(usb);
+    let settings = AudioSettings {
+        device_id: Some("usb".into()),
+        sample_rate: Some(96_000),
+        buffer_size: Some(64),
+        ..Default::default()
+    };
+    let fmt = r.io.open(settings.clone()).unwrap();
+    assert_eq!((fmt.sample_rate, fmt.buffer_size), (48_000, 256));
+    // Larger than the prepared bridge: report one device callback, not the
+    // final sub-block or the requested size.
+    r.fake.render(640).unwrap();
+    r.io.poll();
+    assert_eq!(r.io.format().unwrap().buffer_size, 640);
+    assert_eq!(r.status.snapshot().block_size, 640);
+    assert_eq!(r.io.settings(), &settings);
+    assert!(events(&r.io).is_empty());
+    assert_eq!(r.fake.open_count(), 1);
+}
+
+#[test]
+fn failed_start_rolls_back_the_null_clock_and_reconnect_applies_request() {
+    let mut r = rig_with(false);
+    r.io.open(AudioSettings::default()).unwrap();
+    let settings = AudioSettings {
+        sample_rate: Some(44_100),
+        buffer_size: Some(128),
+        ..Default::default()
+    };
+    r.fake.set_fail_play(true);
+    assert!(r.io.open(settings.clone()).is_err());
+    assert!(matches!(
+        lost_reason(&r.io),
+        Some(LostReason::OpenFailed(_))
+    ));
+    assert!(r.fake.active_stream().is_none());
+    assert_eq!(r.io.settings(), &settings);
+    assert_eq!(r.probe.rate.load(Ordering::Relaxed), 48_000);
+    let s = r.status.snapshot();
+    assert_eq!((s.sample_rate, s.block_size), (48_000, 512));
+    assert!(events(&r.io).is_empty());
+    assert!(r.io.reconnect().is_err());
+    assert!(events(&r.io).is_empty());
+    r.fake.set_fail_play(false);
+    let fmt = r.io.reconnect().unwrap();
+    assert_eq!((fmt.sample_rate, fmt.buffer_size), (44_100, 128));
+    assert!(
+        matches!(events(&r.io).as_slice(), [AudioEvent::RateChanged { old: 48_000, new: 44_100 }, AudioEvent::Restored {format, ..}] if *format == fmt)
+    );
+}
+
+#[test]
+fn unplug_dominates_fault_bursts_and_retired_stream_cannot_poison_reconnect() {
+    let mut r = rig_with(false);
+    r.io.open(AudioSettings::default()).unwrap();
+    let old = r.fake.callbacks().unwrap();
+    for _ in 0..128 {
+        old.report(StreamFault::Invalidated);
+    }
+    old.report(StreamFault::DeviceNotAvailable);
+    old.report(StreamFault::Other);
+    r.io.poll();
+    assert_eq!(lost_reason(&r.io), Some(LostReason::Disappeared));
+    r.io.reconnect().unwrap();
+    old.report(StreamFault::DeviceNotAvailable);
+    r.io.poll();
+    assert_eq!(running_on(&r.io).as_deref(), Some("a"));
+    assert!(matches!(
+        events(&r.io).as_slice(),
+        [AudioEvent::DeviceLost { .. }, AudioEvent::Restored { .. }]
+    ));
+}
+
+#[test]
 fn device_found_by_name_when_id_changed() {
     let mut r = rig();
     let settings = AudioSettings {

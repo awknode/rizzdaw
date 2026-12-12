@@ -56,7 +56,8 @@ impl AudioSettings {
 pub struct StreamFormat {
     /// Actual sample rate in Hz.
     pub sample_rate: u32,
-    /// Actual frames per callback as reported by the device.
+    /// Negotiated frames at open, updated to the last observed callback
+    /// size by `AudioIo::poll` for variable-period devices.
     pub buffer_size: u32,
     /// Device channel count.
     pub channels: u16,
