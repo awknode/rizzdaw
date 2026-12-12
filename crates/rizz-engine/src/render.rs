@@ -51,21 +51,20 @@ pub(crate) fn clear_sources(rt: &mut RtState, n: usize) {
     }
 }
 
-/// Writes clip audio for timeline samples `[pos, pos+len)` into the track
+/// Writes clip audio for a representable timeline segment into the track
 /// buffers at `offset` (R-ENG-01, R-ENG-02). Later clips in sort order
 /// overwrite earlier ones ("latest wins").
 pub(crate) fn render_clips(
     plan: &RenderPlan,
     rt: &mut RtState,
     offset: usize,
-    len: usize,
-    pos: i64,
+    segment: std::ops::Range<i64>,
 ) {
-    let seg_end = pos + len as i64;
     for (info, trt) in plan.tracks.iter().zip(&mut rt.tracks) {
         for c in &info.clips {
-            let a = pos.max(c.start);
-            let b = seg_end.min(c.start + c.len);
+            let a = segment.start.max(c.start);
+            // The compiler bounds len by both end - start and frames - src.
+            let b = segment.end.min(c.start + c.len);
             if a >= b {
                 continue;
             }
@@ -79,7 +78,7 @@ pub(crate) fn render_clips(
                 let k = t - c.start;
                 let g = c.gain_at(k);
                 let si = c.src + k as usize;
-                let o = offset + (t - pos) as usize;
+                let o = offset + (t - segment.start) as usize;
                 trt.l[o] = ch_l.get(si).copied().unwrap_or(0.0) * g;
                 trt.r[o] = ch_r.get(si).copied().unwrap_or(0.0) * g;
             }
