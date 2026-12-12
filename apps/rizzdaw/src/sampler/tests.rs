@@ -1,6 +1,56 @@
 use super::*;
 
 #[test]
+fn bpm_from_stereo_attacks_not_silence_or_sparse_hits() {
+    for bpm in [90., 120., 140.] {
+        let mut frames = vec![[0.; 2]; 44100 * 6];
+        for beat in 0..9 {
+            let i = (44100. * 60. * beat as f64 / bpm).round() as usize;
+            frames[i] = [0.8, -0.8];
+        }
+        let pulse = Audio::new(frames, 44100).pulse.unwrap();
+        assert!((pulse.bpm - bpm).abs() < 0.5, "{pulse:?}");
+        assert!(pulse.confidence > 0.9);
+    }
+    let mut frames = vec![[0.; 2]; 96000];
+    assert!(Audio::new(frames.clone(), 48000).pulse.is_none());
+    for i in [0, 24000, 48000] {
+        frames[i] = [1., 1.];
+    }
+    assert!(Audio::new(frames, 48000).pulse.is_none());
+}
+
+#[test]
+fn tempo_corrections_round_trip_without_editing_project_tempo() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(egui::vec2(920., 480.))
+        .build_ui_state(
+            |ui, s: &mut Sampler| s.ui(ui, 97., None),
+            Sampler::default(),
+        );
+    let old = h.state().save();
+    assert!(old.get("source_bpm").is_none());
+    h.get_by_label("½").click();
+    h.run();
+    assert!((h.state().patch.source_bpm.unwrap() - 60.).abs() < 1.);
+    h.get_by_label("×2").click();
+    h.run();
+    assert!((h.state().patch.source_bpm.unwrap() - 120.).abs() < 1.);
+    let mut manual = h.state().save();
+    manual["source_bpm"] = serde_json::json!(91.25);
+    let mut restored = Sampler::default();
+    restored.restore(&manual).unwrap();
+    assert_eq!(restored.patch.source_bpm, Some(91.25));
+    restored.restore(&old).unwrap();
+    assert_eq!(restored.save(), old);
+    h.get_by_label("Auto").click();
+    h.run();
+    assert_eq!(h.state().save(), old);
+}
+
+#[test]
 fn pad_trigger_and_grid_edit_round_trip() {
     use egui_kittest::{Harness, kittest::Queryable};
     let mut h = Harness::builder()
