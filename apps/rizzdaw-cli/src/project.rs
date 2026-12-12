@@ -43,7 +43,7 @@ fn load_project(project: &Path) -> Result<LoadedProject, u8> {
     }
 }
 
-fn describe_load_warning(warning: &LoadWarning) -> String {
+pub(crate) fn describe_load_warning(warning: &LoadWarning) -> String {
     match warning {
         LoadWarning::NonFiniteParam { device, key } => {
             format!("non-finite parameter {key:?} on device {device} was ignored")
@@ -125,7 +125,15 @@ pub fn info_command(project: &Path) -> u8 {
         Err(code) => return code,
     };
     print_load_warnings(&loaded);
-    let doc = &*loaded.document;
+    let summary = summary(&loaded.document);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&summary).expect("a JSON object literal always serializes")
+    );
+    EXIT_OK
+}
+
+pub(crate) fn summary(doc: &Document) -> serde_json::Value {
     let tracks: Vec<_> = doc
         .tracks()
         .iter()
@@ -173,7 +181,7 @@ pub fn info_command(project: &Path) -> u8 {
         .map(|t| t.devices().len())
         .sum::<usize>()
         + doc.master().devices().len();
-    let summary = json!({
+    json!({
         "title": doc.meta().title,
         "project_id": doc.meta().id.to_string(),
         "tempo_bpm": doc.tempo().get(),
@@ -188,12 +196,7 @@ pub fn info_command(project: &Path) -> u8 {
             "devices": doc.master().devices().iter().map(|slot| device_json(slot)).collect::<Vec<_>>(),
         },
         "media": media,
-    });
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&summary).expect("a JSON object literal always serializes")
-    );
-    EXIT_OK
+    })
 }
 
 fn arrangement_end_ticks(doc: &Document) -> i64 {

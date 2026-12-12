@@ -1,0 +1,163 @@
+//! Versioned JSON interface. Only document data crosses this boundary; no
+//! media resolution, plugin loading or render-plan compilation.
+
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::path::Path;
+
+use rizz_core::{Document, PPQ};
+use rizz_engine::mix::{Patch, validate_graph};
+use rizz_persist::{LoadedProject, container};
+use serde_json::{Value, json};
+
+use crate::project::{BuiltinParamCodec, describe_load_warning, summary};
+use crate::{EXIT_INVALID_PROJECT, EXIT_IO_ERROR, EXIT_OK, EXIT_USAGE};
+
+const PROJECT_LIMIT: u64 = 32 << 20;
+
+struct Failure {
+    code: &'static str,
+    message: String,
+    index: Option<usize>,
+    exit: u8,
+}
+
+impl Failure {
+    fn new(code: &'static str, message: impl ToString, exit: u8) -> Self {
+        Self {
+            code,
+            message: message.to_string(),
+            index: None,
+            exit,
+        }
+    }
+
+    fn project(message: impl ToString) -> Self {
+        Self::new("invalid_project", message, EXIT_INVALID_PROJECT)
+    }
+
+    fn io(message: impl ToString) -> Self {
+        Self::new("io", message, EXIT_IO_ERROR)
+    }
+}
+
+type Result<T> = std::result::Result<T, Failure>;
+
+fn bounded(input: impl Read, limit: u64) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    input
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(Failure::io)?;
+    if bytes.len() as u64 > limit {
+        return Err(Failure::new(
+            "too_large",
+            format!("input exceeds {limit} bytes"),
+            EXIT_USAGE,
+        ));
+    }
+    Ok(bytes)
+}
+
+fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let file = File::open(path).map_err(|e| Failure::io(format!("{}: {e}", path.display())))?;
+    bounded(file, limit)
+}
+
+fn load(path: &Path) -> Result<(String, LoadedProject)> {
+    let bytes = read_file(path, PROJECT_LIMIT)?;
+    if container::has_magic(&bytes)
+        && container::read_header(&bytes)
+            .map_err(Failure::project)?
+            .uncompressed_len
+            > PROJECT_LIMIT
+    {
+        return Err(Failure::project("expanded project exceeds 32 MiB"));
+    }
+    let loaded = rizz_persist::decode_any(&bytes, &BuiltinParamCodec).map_err(Failure::project)?;
+    validate_graph(&loaded.document).map_err(Failure::project)?;
+    Ok((blake3::hash(&bytes).to_string(), loaded))
+}
+
+fn state(doc: &Document) -> Result<Value> {
+    let mut view = summary(doc);
+    view["ppq"] = json!(PPQ);
+    let range = doc.loop_range();
+    view["loop"] = json!({
+        "enabled":doc.loop_enabled(), "start_ticks":range.map(|r|r.0.get()),
+        "end_ticks":range.map(|r|r.1.get())
+    });
+    for (i, track) in doc.tracks().iter().enumerate() {
+        let row = &mut view["tracks"][i];
+        let patch = Patch::read(track).map_err(Failure::project)?;
+        row["mix"] = json!(patch);
+        // Bypass is an explicit empty curve even on projects predating cutoff.
+        row["mix"]["cutoff"] = json!(patch.cutoff);
+        for (j, clip) in track.clips().iter().enumerate() {
+            let item = &mut row["clips"][j];
+            item["name"] = json!(clip.name());
+            item["color"] = json!(clip.color());
+            item["fade_in_ticks"] = json!(clip.fade_in().get());
+            item["fade_out_ticks"] = json!(clip.fade_out().get());
+            item["fade_shape"] = json!(clip.fade_shape());
+            if let Some(raw) = clip.passthrough().as_json() {
+                let mut extra: Value = serde_json::from_str(raw).map_err(Failure::project)?;
+                if let Some(pattern) = extra
+                    .get_mut("org.rizzdaw.pattern")
+                    .and_then(Value::as_object_mut)
+                {
+                    item["instrument"] = pattern.remove("instrument").unwrap_or_default();
+                    item["midi"] = pattern.remove("midi").unwrap_or_default();
+                }
+            }
+        }
+    }
+    Ok(view)
+}
+
+fn inspect(path: &Path) -> Result<Value> {
+    let (revision, loaded) = load(path)?;
+    let mut view = state(&loaded.document)?;
+    view["revision"] = json!(revision);
+    view["read_only"] = json!(loaded.read_only);
+    view["warnings"] = json!(
+        loaded
+            .warnings
+            .iter()
+            .map(describe_load_warning)
+            .collect::<Vec<_>>()
+    );
+    Ok(view)
+}
+
+pub(super) fn run(args: &[OsString]) -> Option<u8> {
+    let (command, rest) = args.split_first()?;
+    let response = match (command.to_str()?, rest) {
+        ("inspect", [source]) => inspect(Path::new(source)),
+        ("inspect", _) => Err(Failure::new(
+            "usage",
+            "expected inspect <project>",
+            EXIT_USAGE,
+        )),
+        _ => return None,
+    };
+    Some(match response {
+        Ok(mut value) => {
+            value["ok"] = json!(true);
+            value["version"] = json!(1);
+            if writeln!(io::stdout().lock(), "{value}").is_ok() {
+                EXIT_OK
+            } else {
+                EXIT_IO_ERROR
+            }
+        }
+        Err(e) => {
+            let error = json!({"version":1,"ok":false,"error":{
+                "code":e.code,"message":e.message,"index":e.index
+            }});
+            let _ = writeln!(io::stderr().lock(), "{error}");
+            e.exit
+        }
+    })
+}

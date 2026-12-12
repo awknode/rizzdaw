@@ -1,9 +1,10 @@
 //! RizzDAW headless command-line tools (T-24).
 //!
-//! Commands: `render`, `validate`, `info`, and `scan-plugins`. The command
+//! Rendering, validation, plugin scanning and recipe commands. The command
 //! line parser is intentionally hand-rolled so this small surface does not
 //! need a new argument-parsing dependency.
 
+mod agent;
 mod args;
 mod project;
 mod render;
@@ -32,6 +33,7 @@ USAGE:
     rizzdaw-cli render <project.rizz> <out.wav> [--block N] [--rate R] [--range BARS] [--pcm24] [--plugin-cache FILE]
     rizzdaw-cli validate <project.rizz>
     rizzdaw-cli info <project.rizz>
+    rizzdaw-cli inspect <project.rizz>
     rizzdaw-cli scan-plugins [--one <plugin.clap> --out <report.json>]
     rizzdaw-cli --help
     rizzdaw-cli --version
@@ -65,6 +67,10 @@ INFO:
     Prints a JSON summary containing title, tempo, tracks, clips, devices,
     and media to stdout.
 
+INSPECT:
+    JSON snapshot with revision, IDs, routing, automation and MIDI. Does
+    not open media or plugins. Errors are JSON on stderr.
+
 SCAN-PLUGINS:
     Without arguments, scans the standard CLAP search paths using the scan
     cache and prints a summary. The --one/--out form is the crash-isolated
@@ -86,6 +92,9 @@ fn print_usage_error(message: &str) {
 
 fn run() -> u8 {
     let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some(code) = agent::run(&argv) {
+        return code;
+    }
     match args::parse(&argv) {
         Ok(CommandLine::Help) => {
             print!("{HELP}");
