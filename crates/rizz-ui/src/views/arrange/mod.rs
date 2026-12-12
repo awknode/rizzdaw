@@ -142,11 +142,11 @@ struct GainDrag {
 }
 
 /// Marquee (rubber-band) selection state.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Marquee {
     start: Pos2,
-    additive: bool,
-    base_is_empty: bool,
+    /// Selection to restore when the rectangle retracts to empty space.
+    base: Selection,
 }
 
 /// Arrange view state: zoom, scroll, editing interaction state.
@@ -311,73 +311,72 @@ impl ArrangeView {
     /// `None` if the command is not arrange-specific (the caller then
     /// forwards it to the model as-is). Nudging moves the selection by one
     /// grid step (R-UI-08); vertical nudges move clips to the adjacent track.
-    /// Every multi-edit command is wrapped in one undo gesture.
+    /// Every multi-edit command is wrapped in one undo gesture. A blocked
+    /// nudge is handled but produces no actions.
     #[must_use]
     pub fn command_actions(&self, id: CommandId, model: &dyn UiModel) -> Option<Vec<ModelAction>> {
+        self.checked_command_actions(id, model)
+            .unwrap_or_else(|_| Some(Vec::new()))
+    }
+
+    /// Like `command_actions`, with a user-facing reason for rejected nudges.
+    pub(crate) fn checked_command_actions(
+        &self,
+        id: CommandId,
+        model: &dyn UiModel,
+    ) -> Result<Option<Vec<ModelAction>>, &'static str> {
+        let (dx, dy, label) = match id {
+            CommandId::NudgeLeft => (-self.grid.ticks(), 0, "Nudge Clip"),
+            CommandId::NudgeRight => (self.grid.ticks(), 0, "Nudge Clip"),
+            CommandId::NudgeUp => (0, -1, "Move Clip"),
+            CommandId::NudgeDown => (0, 1, "Move Clip"),
+            _ => return Ok(None),
+        };
         let sel = model.selection();
         if sel.is_empty() {
-            return None;
+            return Err("Select clips before nudging.");
         }
         let doc = model.doc();
-        let step = self.grid.ticks();
-        let gesture = |label: &str, edits: Vec<EditCommand>| {
-            if edits.is_empty() {
-                return None;
-            }
-            let mut v = Vec::with_capacity(edits.len() + 2);
-            v.push(ModelAction::BeginGesture(label.to_owned()));
-            v.extend(edits.into_iter().map(ModelAction::Edit));
-            v.push(ModelAction::EndGesture);
-            Some(v)
-        };
-        match id {
-            CommandId::NudgeLeft | CommandId::NudgeRight => {
-                let dx = if id == CommandId::NudgeLeft {
-                    -step
-                } else {
-                    step
+        // Build the complete gesture before dispatch: a blocked clip must
+        // never leave the rest of the group moving on its own.
+        let mut actions = Vec::with_capacity(sel.clips.len() + 2);
+        actions.push(ModelAction::BeginGesture(label.to_owned()));
+        for clip in sel.clips {
+            let (ti, ci) = doc
+                .find_clip(clip)
+                .ok_or("Selection changed. Reselect clips.")?;
+            let to_track = if dy == 0 {
+                let c = &doc.tracks[ti].clips[ci];
+                if c.start < -dx {
+                    return Err("Nudge would cross the project start.");
+                }
+                if c.start
+                    .checked_add(dx)
+                    .and_then(|s| s.checked_add(c.length))
+                    .is_none()
+                {
+                    return Err("Nudge would exceed the timeline.");
+                }
+                None
+            } else {
+                let dest = ti.checked_add_signed(dy).and_then(|i| doc.tracks.get(i));
+                let Some(track) = dest else {
+                    return Err(if dy < 0 {
+                        "Selection reaches the first track."
+                    } else {
+                        "Selection reaches the last track."
+                    });
                 };
-                let edits = sel
-                    .clips
-                    .iter()
-                    .filter_map(|c| {
-                        let (ti, ci) = doc.find_clip(*c)?;
-                        let start = doc.tracks[ti].clips[ci].start;
-                        if start + dx >= 0 {
-                            Some(EditCommand::MoveClip {
-                                clip: *c,
-                                dx: Ticks(dx),
-                                to_track: None,
-                            })
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                gesture("Nudge Clip", edits)
-            }
-            CommandId::NudgeUp | CommandId::NudgeDown => {
-                let dir: i64 = if id == CommandId::NudgeUp { -1 } else { 1 };
-                let edits = sel
-                    .clips
-                    .iter()
-                    .filter_map(|c| {
-                        let (ti, _) = doc.find_clip(*c)?;
-                        let dest = ti as i64 + dir;
-                        if dest < 0 || dest >= doc.tracks.len() as i64 {
-                            return None;
-                        }
-                        Some(EditCommand::MoveClip {
-                            clip: *c,
-                            dx: Ticks(0),
-                            to_track: Some(doc.tracks[dest as usize].id),
-                        })
-                    })
-                    .collect();
-                gesture("Move Clip", edits)
-            }
-            _ => None,
+                Some(track.id)
+            };
+            actions.push(ModelAction::Edit(EditCommand::MoveClip {
+                clip,
+                dx: Ticks(dx),
+                to_track,
+            }));
         }
+        actions.push(ModelAction::EndGesture);
+        Ok(Some(actions))
     }
 
     fn step(&mut self, dt: f64, reduce_motion: bool, limits: (f64, f64)) {
@@ -1279,23 +1278,28 @@ impl ArrangeView {
                 .input(|inp| inp.pointer.press_origin())
                 .or_else(|| lanes_resp.interact_pointer_pos())
         {
+            let track = sel.track.or_else(|| {
+                let lane_i = lane_at(pos.y);
+                doc.tracks.get(lane_i.max(0.0) as usize).map(|t| t.id)
+            });
+            let clips = if mods.shift {
+                sel.clips.clone()
+            } else {
+                Vec::new()
+            };
             self.marquee = Some(Marquee {
                 start: pos,
-                additive: mods.shift,
-                base_is_empty: sel.is_empty(),
+                base: Selection { clips, track },
             });
         }
-        if let Some(mq) = self.marquee {
-            if lanes_resp.dragged_by(egui::PointerButton::Primary)
+        if let Some(mq) = &self.marquee {
+            let released = lanes_resp.drag_stopped_by(egui::PointerButton::Primary);
+            if (released || lanes_resp.dragged_by(egui::PointerButton::Primary))
                 && let Some(pos) = lanes_resp.interact_pointer_pos()
             {
                 let rect = Rect::from_two_pos(mq.start, pos);
+                let mut clips = mq.base.clips.clone();
                 if rect.width() > 2.0 || rect.height() > 2.0 {
-                    // Live selection: clips intersecting the marquee rect.
-                    let mut clips = Vec::new();
-                    if mq.additive {
-                        clips = sel.clips.clone();
-                    }
                     for (ti, t) in doc.tracks.iter().enumerate() {
                         let lane = Rect::from_min_max(
                             Pos2::new(lanes.left(), lane_y(ti)),
@@ -1309,18 +1313,15 @@ impl ArrangeView {
                                 Pos2::new(x_of(c.start as f64), lane_y(ti)),
                                 Pos2::new(x_of(c.end() as f64), lane_y(ti + 1)),
                             );
-                            if cr.intersects(rect) && !clips.contains(&c.id) {
+                            if cr.intersects(rect) && !mq.base.contains(c.id) {
                                 clips.push(c.id);
                             }
                         }
                     }
-                    let track = sel.track.or_else(|| {
-                        let lane_i = lane_at(mq.start.y);
-                        doc.tracks.get(lane_i.max(0.0) as usize).map(|t| t.id)
-                    });
-                    if clips != sel.clips || mq.base_is_empty {
-                        intents.action(ModelAction::Select(Selection { clips, track }));
-                    }
+                }
+                let track = mq.base.track;
+                if clips != sel.clips || track != sel.track {
+                    intents.action(ModelAction::Select(Selection { clips, track }));
                 }
                 let mp = ui.painter();
                 mp.rect(
@@ -1331,7 +1332,7 @@ impl ArrangeView {
                     StrokeKind::Inside,
                 );
             }
-            if lanes_resp.drag_stopped_by(egui::PointerButton::Primary) {
+            if released {
                 self.marquee = None;
             }
         }
@@ -1950,6 +1951,9 @@ fn welcome(ui: &mut Ui, lanes: Rect, intents: &mut Intents) {
         }
     }
 }
+
+#[cfg(test)]
+mod selection_tests;
 
 #[cfg(test)]
 mod tests {
