@@ -1,4 +1,4 @@
-//! The real backend on cpal (WASAPI host on Windows) (R-IO-01).
+//! The real backend on cpal (ALSA on Linux, WASAPI on Windows) (R-IO-01).
 
 use std::str::FromStr;
 use std::time::Duration;
@@ -26,14 +26,16 @@ pub struct CpalBackend {
 }
 
 impl CpalBackend {
-    /// Opens the platform host (WASAPI on Windows).
+    /// Opens the platform host fallibly (including ALSA initialization).
     ///
     /// # Errors
     /// [`AudioIoError::Backend`] if the host is unavailable.
     pub fn new() -> Result<Self, AudioIoError> {
         #[cfg(windows)]
         let host = cpal::host_from_id(cpal::HostId::Wasapi).map_err(map_err)?;
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        let host = cpal::host_from_id(cpal::HostId::Alsa).map_err(map_err)?;
+        #[cfg(not(any(windows, target_os = "linux")))]
         let host = cpal::default_host();
         Ok(Self { host })
     }
@@ -45,6 +47,12 @@ impl CpalBackend {
     }
 
     fn find_device(&self, id: &str) -> Option<cpal::Device> {
+        #[cfg(target_os = "linux")]
+        if let Some(dev) = self.host.default_output_device()
+            && dev.id().is_ok_and(|i| i.to_string() == id)
+        {
+            return Some(dev);
+        }
         if let Ok(dev_id) = cpal::DeviceId::from_str(id)
             && let Some(d) = self.host.device_by_id(&dev_id)
         {
@@ -61,6 +69,24 @@ impl CpalBackend {
             .default_output_device()
             .and_then(|d| d.id().ok())
             .map(|i| i.to_string())
+    }
+
+    fn outputs(&self) -> Result<Vec<cpal::Device>, AudioIoError> {
+        let mut devices = self
+            .host
+            .output_devices()
+            .map_err(map_err)?
+            .collect::<Vec<_>>();
+        // The virtual ALSA default can be usable without a PCM name hint.
+        // cpal's device_by_id also searches only the enumerated devices.
+        if cfg!(target_os = "linux")
+            && let Some(default) = self.host.default_output_device()
+            && let Ok(id) = default.id()
+            && !devices.iter().any(|d| d.id().is_ok_and(|i| i == id))
+        {
+            devices.insert(0, default);
+        }
+        Ok(devices)
     }
 }
 
@@ -120,7 +146,7 @@ impl AudioBackend for CpalBackend {
     fn output_devices(&self) -> Result<Vec<DeviceInfo>, AudioIoError> {
         let default_id = self.default_id();
         let mut out = Vec::new();
-        for dev in self.host.output_devices().map_err(map_err)? {
+        for dev in self.outputs()? {
             let Ok(id) = dev.id().map(|i| i.to_string()) else {
                 continue;
             };
@@ -154,14 +180,21 @@ impl AudioBackend for CpalBackend {
     fn device_states(&self) -> Result<Vec<DeviceState>, AudioIoError> {
         let default_id = self.default_id();
         let mut out = Vec::new();
-        for dev in self.host.output_devices().map_err(map_err)? {
+        for dev in self.outputs()? {
             let Ok(id) = dev.id().map(|i| i.to_string()) else {
                 continue;
             };
             out.push(DeviceState {
                 is_default: default_id.as_deref() == Some(id.as_str()),
                 name: device_name(&dev),
-                current_rate: dev.default_output_config().ok().map(|c| c.sample_rate()),
+                // ALSA's default config is a capability heuristic, not a live
+                // rate. Polling it would try to reopen every PCM (including
+                // the busy one) twice a second. Re-negotiate on stream faults.
+                current_rate: if cfg!(target_os = "linux") {
+                    None
+                } else {
+                    dev.default_output_config().ok().map(|c| c.sample_rate())
+                },
                 id,
             });
         }
