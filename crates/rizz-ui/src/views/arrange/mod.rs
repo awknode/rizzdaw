@@ -411,20 +411,6 @@ impl ArrangeView {
         }
     }
 
-    /// Debug helper for tests: whether a marquee is active.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn marquee_state_dbg(&self) -> bool {
-        self.marquee.is_some()
-    }
-
-    /// Debug helper for tests: the loop drag anchor.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn loop_drag_dbg(&self) -> Option<f64> {
-        self.loop_drag
-    }
-
     /// Draws the arrange area into `rect`.
     pub fn show(&mut self, ui: &mut Ui, rect: Rect, model: &dyn UiModel, intents: &mut Intents) {
         let doc = model.doc();
