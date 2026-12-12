@@ -6,6 +6,49 @@ use rizz_ui::{
     theme::{self, PANEL, RAISED, SUCCESS, TEXT_DIM, WARNING},
 };
 
+#[test]
+fn recording_controls_clear_the_take_footer() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    for size in [vec2(1280., 720.), vec2(1440., 900.)] {
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let mut session = Session::new(&crate::AppOptions {
+            paths: Some(crate::AppPaths::under(dir.path())),
+            null_audio: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let mut studio = Studio::default();
+        studio.poll(&mut session);
+        studio.switch(Some(Tab::Record));
+        session.audio.null = false; // Draw the hardware panel without opening any streams.
+        studio
+            .recorder
+            .simulate_passes(&dir.path().join("long".repeat(100)).join("Take.wav"));
+        let (path, _) = studio.recorder.take_finished().unwrap().unwrap();
+        studio.status = format!("Added new track · {}", path.display());
+        studio.last_take = Some(path);
+        let mut h = Harness::builder()
+            .with_context_setup(rizz_ui::theme::install)
+            .with_size(size)
+            .with_accessibility_check(false) // Existing unnamed capture controls; test geometry only.
+            .build_ui(|ui| studio.ui(ui, &mut session));
+        h.run_steps(4);
+        let send = h.get_by_label("Send last take to sampler").rect();
+        let folder = h.get_by_label("Takes folder").rect();
+        let saved = h.get_by_label("Saved at tick 0").rect();
+        let backing = h
+            .get_by_label(
+                "Play arrangement on capture start · approximate timing, no latency compensation",
+            )
+            .rect();
+        assert!(backing.right() < send.left());
+        assert!(send.bottom() < h.get_by_label("Record").rect().top());
+        assert!(folder.top() > h.get_by_label("Add as new track").rect().bottom());
+        assert!(folder.top() > h.get_by_label("Save input preferences").rect().bottom());
+        assert!(folder.right() < saved.left() && saved.bottom() < size.y);
+    }
+}
+
 impl Studio {
     pub fn ui(&mut self, root: &mut Ui, session: &mut Session) {
         if self.epoch != Some(session.studio_epoch()) {
@@ -112,10 +155,11 @@ impl Studio {
                         } else {
                             let bpm = session.doc().tempo_bpm;
                             let head = self.head();
-                            // Keep pitch rows, velocity lane and input settings
-                            // at full size even when the viewport must scroll.
+                            // Keep editors at full size; let recording grow with its take list.
                             ui.scope(|ui| {
-                                ui.set_height(480.);
+                                if self.tab != Some(Tab::Record) {
+                                    ui.set_height(480.);
+                                }
                                 match self.tab {
                                     Some(Tab::Midi) => self.midi.ui(ui, bpm, head),
                                     Some(Tab::Sampler) => self.sampler.ui(ui, bpm, head),
@@ -327,24 +371,24 @@ impl Studio {
                 "Input disabled under null audio. Restart with an audio device to record.",
             );
         } else {
-            ui.add_enabled_ui(!self.recorder.active(),|ui|{
-                ui.checkbox(&mut self.backing,"Play arrangement on capture start · approximate timing, no latency compensation");
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!self.recorder.active(), |ui| {
+                    ui.checkbox(&mut self.backing, "Play arrangement on capture start · approximate timing, no latency compensation");
+                });
+                if let Some(path) = &self.last_take
+                    && ui.add_enabled(!self.busy(), Button::new("Send last take to sampler"))
+                        .on_hover_text(path.display().to_string())
+                        .clicked()
+                {
+                    let path = path.clone();
+                    self.switch(Some(Tab::Sampler));
+                    self.sampler.load(path);
+                }
             });
             ui.add_enabled_ui(self.importing.is_none(), |ui| {
                 self.recorder
                     .ui(ui, &folder, session.doc().tempo_bpm, cursor(session));
             });
-        }
-        ui.label(format!("Takes · {}", folder.display()));
-        if let Some(path) = self.last_take.clone() {
-            if ui
-                .add_enabled(!self.busy(), Button::new("Send take to sampler"))
-                .clicked()
-            {
-                self.switch(Some(Tab::Sampler));
-                self.sampler.load(path.clone());
-            }
-            ui.label(path.display().to_string());
         }
     }
 }

@@ -8,6 +8,33 @@ use rizz_ui::theme::tokens as color;
 use super::{MAX_BARS, MAX_PASSES, Recorder, device};
 
 impl Recorder {
+    #[cfg(test)]
+    pub(crate) fn simulate_passes(&mut self, path: &Path) {
+        self.devices = Some(Vec::new());
+        self.prefs = super::Preferences {
+            bars: 1,
+            extra_passes: 1,
+            ..Default::default()
+        };
+        let files = (1..=2)
+            .map(|pass| super::Saved {
+                path: path.with_file_name(format!("Take-{pass}.wav")),
+                ticks: 0,
+                frames: 96000,
+                pass,
+                passes: 2,
+                short: false,
+                spec: hound::WavSpec {
+                    channels: 1,
+                    sample_rate: 48000,
+                    bits_per_sample: 32,
+                    sample_format: hound::SampleFormat::Float,
+                },
+            })
+            .collect();
+        self.finish(Ok(super::Batch { files, fault: None }));
+    }
+
     fn refresh(&mut self) {
         let inputs =
             device::host().and_then(|host| host.input_devices().map_err(|e| e.to_string()));
@@ -293,12 +320,18 @@ impl Recorder {
                 });
         });
         ui.separator();
-        let path = folder.display().to_string();
-        ui.add(Label::new(format!("Destination   {path}")).truncate())
-            .on_hover_text(path);
-        if !self.notice.is_empty() {
-            ui.add(Label::new(&self.notice).truncate())
-                .on_hover_text(&self.notice);
-        }
+        ui.horizontal(|ui| {
+            ui.weak("Takes folder")
+                .on_hover_text(folder.display().to_string());
+            if !self.notice.is_empty() {
+                ui.separator();
+                let summary = match self.notice.split_once("  ·  ") {
+                    Some((text, _)) if text.starts_with("Saved at tick ") => text,
+                    _ => &self.notice,
+                };
+                ui.add(Label::new(summary).truncate())
+                    .on_hover_text(&self.notice);
+            }
+        });
     }
 }
