@@ -49,7 +49,11 @@ wgpu = "=30.0.2" # matches egui-wgpu 0.38 requirement (^30.0)
 raw-window-handle = "=0.6.2"
 
 # Audio I/O (D-4)
-cpal = "=0.18.2"
+# realtime enables cpal's MMCSS priority boost on the WASAPI stream worker
+# threads (with a THREAD_PRIORITY_TIME_CRITICAL fallback); without it audio
+# threads compete at normal priority and capture discontinuities abort takes
+# under moderate background CPU load (see docs/evidence/windows-clip-view-integration.md).
+cpal = { version = "=0.18.2", features = ["realtime"] }
 midir = "=0.11.2"
 midly = { version = "=0.5.3", default-features = false, features = ["std"] }
 

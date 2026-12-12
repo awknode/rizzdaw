@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     mem,
     ops::ControlFlow,
     ptr, slice,
@@ -332,6 +333,20 @@ pub struct StreamInner {
     pub event: Foundation::HANDLE,
     // True if the stream is currently playing. False if paused.
     pub playing: bool,
+    // Capture frames delivered since the most recent `IAudioClient::Start`.
+    // WASAPI sets AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY not only on real
+    // client overruns but also during the audio-engine startup transient,
+    // which empirically spans the first few dozen milliseconds of a freshly
+    // started shared-mode capture stream (observed ~27 ms on Realtek
+    // hardware, deterministically, at any system load). The existing
+    // `device_position != 0` guard only covers the very first GetBuffer
+    // call, so the transient still surfaces as a spurious xrun on every
+    // stream start. Because a discontinuity is only meaningful relative to
+    // data the client has already captured, xrun reporting is suppressed
+    // until the first 100 ms of audio (sample_rate / 10 frames) has been
+    // delivered after each (re)start; genuine mid-stream overruns after
+    // that point are still reported. Worker-thread confined, hence Cell.
+    pub capture_frames_since_start: Cell<u64>,
     // Number of frames of audio data in the underlying buffer allocated by WASAPI.
     pub max_frames_in_buffer: FrameCount,
     // Callback size in frames.
@@ -723,6 +738,7 @@ fn process_commands(run_context: &mut RunContext) -> Result<bool, Error> {
                         .audio_client
                         .Start()
                         .context("Failed to start audio client")?;
+                    run_context.stream.capture_frames_since_start.set(0);
                     run_context.stream.playing = true;
                 }
             },
@@ -995,12 +1011,20 @@ fn process_input(
 
             let flags = flags.assume_init();
             // The discontinuity flag is undefined on the first GetBuffer after Start,
-            // where device_position is still 0.
+            // where device_position is still 0. It is likewise meaningless during
+            // the engine startup transient that follows every (re)start; see the
+            // capture_frames_since_start field documentation.
+            let startup_suppression_frames = u64::from(stream.config.sample_rate) / 10;
+            let since_start = stream.capture_frames_since_start.get();
             if device_position != 0
+                && since_start >= startup_suppression_frames
                 && flags & Audio::AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0
             {
                 let _ = try_emit_error(error_callback, ErrorKind::Xrun.into());
             }
+            stream
+                .capture_frames_since_start
+                .set(since_start.saturating_add(u64::from(frames_available)));
 
             debug_assert!(!buffer.is_null());
 
