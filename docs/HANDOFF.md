@@ -3,11 +3,12 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
-## Link preview · 2026-12-12
+## Link — merged and Windows-verified · 2026-12-12
 
-Use **`preview/link`** for the complete candidate. It includes Pulse `7bb6f7e`
-and its predecessors. Do not merge individual tasks into this branch.
-See [Linux results](evidence/link-linux.md) for tested workflows and limits.
+The complete consolidation is on **`main`**, verified natively on Windows
+(see [Windows evidence](evidence/link-windows.md)) and previously on Linux
+(see [Linux results](evidence/link-linux.md)). Do not merge individual task
+branches; their content is integrated. New feature work branches from main.
 
 1. On native Windows 10/11 x64 MSVC, build `cargo build --locked -p rizzdaw
    -p rizzdaw-cli -p rizz-test-plugin`. Run
@@ -22,10 +23,12 @@ See [Linux results](evidence/link-linux.md) for tested workflows and limits.
    with [an installed MCP client](mcp.md). Follow the [acceptance session](studio-acceptance.md).
    Verify offset sign using a wired loopback at two buffer sizes. Listen to
    a trusted instrument print using four different levels over four bars.
-4. **Hold WASAPI sign-off.** [T-102](evidence/T-102.md) documents a service
-   ownership conflict in CPAL 0.18.2. Follow the owner-thread trace and fault
-   plan there before accepting a backend change. Include performance, device
-   disconnect and physical MIDI checks. Earlier preview notes follow.
+4. **WASAPI sign-off resolved on Windows** by the vendored cpal ownership
+   correction (`vendor/cpal`, see the Windows evidence). Upstream cpal
+   tickets #1302/#1402 remain open upstream; revisit when upstream ships a
+   maintained fix. Open hardware items: physical MIDI devices, wired-loopback
+   offset at two buffer sizes, spoken-word mic take. Earlier preview notes
+   follow.
 
 ## Pulse preview · 2026-12-12
 

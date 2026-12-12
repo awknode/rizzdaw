@@ -1,9 +1,12 @@
 # RizzDAW — implementation status
 
-## Link preview · 2026-12-12
+## Link · Windows-verified on main · 2026-12-12
 
-`preview/link` builds on Pulse `7bb6f7e`. Follow [Radio Walk](link.md),
-read the [design references](link-design.md) or see [Linux evidence](evidence/link-linux.md).
+`main` now carries the complete Link consolidation (Link over Pulse, Create,
+Studio, Live and Mix Map), verified natively on Windows 11 x64 MSVC. Follow
+[Radio Walk](link.md), read the [design references](link-design.md) or see
+the [Windows evidence](evidence/link-windows.md) and
+[Linux evidence](evidence/link-linux.md).
 
 | Area | Evidence |
 |---|---|
@@ -14,8 +17,10 @@ read the [design references](link-design.md) or see [Linux evidence](evidence/li
 | Editable rack recipe and repeated beat timing | [T-101](evidence/T-101.md), [T-103](evidence/T-103.md) |
 | Windows recording and backend review | [T-102](evidence/T-102.md) |
 
-Windows release blocked pending the native gate and resolution of WASAPI
-service thread ownership in the pinned backend. Also open: real device
+The Windows gate passes with a reviewed vendored cpal correction for the
+WASAPI service thread ownership conflict; see
+[the Windows evidence](evidence/link-windows.md) for the resolution,
+verification detail and residual upstream tickets. Still open: real device
 clock drift, backing synchronization, live instrument tracks and persistent
 plugin parameter lanes. The following entries describe earlier candidates.
 
