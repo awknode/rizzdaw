@@ -7,7 +7,7 @@ use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 use super::Intents;
 use super::layout::{BrowserTab, DockTab, LayoutState};
-use crate::model::{ModelAction, UiModel};
+use crate::model::{FileDragPayload, ModelAction, UiModel};
 use crate::theme::{
     self, ACCENT_A, BG, Icon, PANEL, RADIUS_CONTROL, RADIUS_PANEL, RAISED, STROKE, TEXT, TEXT_DIM,
     lerp_color,
@@ -140,6 +140,11 @@ fn browser_row(ui: &mut Ui, icon: Icon, name: &str) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click_and_drag());
     let n = name.to_owned();
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &n));
+    // Files can be dragged onto the arrange timeline (R-UI-02); the arrange
+    // view accepts the drop and emits `ModelAction::ImportFiles`.
+    if icon == Icon::FileAudio {
+        resp.dnd_set_drag_payload(FileDragPayload { path: n.clone() });
+    }
     let r = rect.shrink2(Vec2::new(8.0, 1.0));
     let hover = theme::animate_bool(ui.ctx(), resp.id.with("h"), resp.hovered());
     if hover > 0.0 {

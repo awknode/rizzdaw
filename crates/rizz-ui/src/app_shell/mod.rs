@@ -80,6 +80,10 @@ pub struct RizzUi {
     pub dev: DevOverlay,
     /// Arrange view state.
     pub arrange: ArrangeView,
+    /// The arrange rect of the last frame; tests use it to compute
+    /// deterministic hit positions inside a full-shell harness.
+    #[doc(hidden)]
+    pub last_central_rect: egui::Rect,
     transport: TransportBar,
     docks: DockState,
     palette: CommandPalette,
@@ -111,6 +115,7 @@ impl RizzUi {
         Self {
             layout,
             dev_tools: cfg!(debug_assertions),
+            last_central_rect: egui::Rect::NOTHING,
             dev: DevOverlay::default(),
             arrange,
             transport: TransportBar::default(),
@@ -202,7 +207,7 @@ impl RizzUi {
             .show(ui, |ui| {
                 self.transport
                     .show_with_menu(ui, model, &mut intents, |ui, intents| {
-                        menus(ui, intents, dev_tools)
+                        menus(ui, intents, dev_tools, model);
                     });
             });
         let banners = model.banners();
@@ -274,6 +279,7 @@ impl RizzUi {
             self.arrange.show(ui, central, model, &mut intents);
         });
         self.layout.track_height = self.arrange.track_height;
+        self.last_central_rect = central;
 
         // ---- Overlays -----------------------------------------------------------
         if self.palette.open {
@@ -458,8 +464,15 @@ impl RizzUi {
                 self.report(r);
             }
             other => {
-                let r = model.apply(ModelAction::Command(other));
-                self.report(r);
+                if let Some(actions) = self.arrange.command_actions(other, model) {
+                    for a in actions {
+                        let r = model.apply(a);
+                        self.report(r);
+                    }
+                } else {
+                    let r = model.apply(ModelAction::Command(other));
+                    self.report(r);
+                }
             }
         }
     }
@@ -552,11 +565,12 @@ impl RizzUi {
 }
 
 /// The File / Edit / View / Help menus, generated from the command table.
-fn menus(ui: &mut Ui, intents: &mut Intents, dev_tools: bool) {
-    ui.scope(|ui| menus_inner(ui, intents, dev_tools));
+/// Undo/redo rows show the document labels ("Undo Move Clip", R-DOC-02).
+fn menus(ui: &mut Ui, intents: &mut Intents, dev_tools: bool, model: &dyn UiModel) {
+    ui.scope(|ui| menus_inner(ui, intents, dev_tools, model));
 }
 
-fn menus_inner(ui: &mut Ui, intents: &mut Intents, dev_tools: bool) {
+fn menus_inner(ui: &mut Ui, intents: &mut Intents, dev_tools: bool, model: &dyn UiModel) {
     // Quiet chrome: menu titles have no frame until hovered.
     let w = &mut ui.style_mut().visuals.widgets;
     w.inactive.weak_bg_fill = Color32::TRANSPARENT;
@@ -579,9 +593,25 @@ fn menus_inner(ui: &mut Ui, intents: &mut Intents, dev_tools: bool) {
                         .as_ref()
                         .map(keymap::format_shortcut)
                         .unwrap_or_default();
+                    let (label, enabled) = match c.id {
+                        CommandId::Undo => (
+                            model
+                                .undo_label()
+                                .map_or_else(|| "Undo".to_owned(), |l| format!("Undo {l}")),
+                            model.can_undo(),
+                        ),
+                        CommandId::Redo => (
+                            model
+                                .redo_label()
+                                .map_or_else(|| "Redo".to_owned(), |l| format!("Redo {l}")),
+                            model.can_redo(),
+                        ),
+                        _ => (c.label.to_owned(), true),
+                    };
                     if ui
-                        .add(
-                            egui::Button::new(c.label)
+                        .add_enabled(
+                            enabled,
+                            egui::Button::new(label)
                                 .shortcut_text(egui::RichText::new(sc).font(theme::mono(10.5))),
                         )
                         .clicked()
