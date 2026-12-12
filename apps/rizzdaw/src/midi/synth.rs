@@ -68,7 +68,7 @@ impl Tone {
         let attack = rate as f32 * 0.006;
         // Shorten the release at the loop seam, fading inside the gate if needed.
         let last = out.len().saturating_sub(1);
-        let release_at = gate.min(last.saturating_sub(rate as usize / 200));
+        let release_at = gate.min(last - (rate as usize / 200).min(last / 2));
         let release = (last - release_at).max(1) as f32;
         if step >= std::f64::consts::PI {
             return;

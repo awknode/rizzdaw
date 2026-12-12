@@ -104,6 +104,32 @@ fn frame(ctx: &egui::Context, studio: &mut MidiStudio, events: Vec<Event>) {
 }
 
 #[test]
+fn computer_chord_triggers_once_and_releases() {
+    let ctx = egui::Context::default();
+    let mut studio = MidiStudio::default();
+    studio.input.keyboard = true;
+    let chord = |pressed| {
+        [egui::Key::A, egui::Key::D, egui::Key::G]
+            .into_iter()
+            .map(|key| Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .collect()
+    };
+    frame(&ctx, &mut studio, chord(true));
+    assert_eq!(studio.take_triggers(), [(60, 100), (64, 100), (67, 100)]);
+    frame(&ctx, &mut studio, vec![]);
+    frame(&ctx, &mut studio, chord(false));
+    assert!(studio.take_triggers().is_empty());
+    frame(&ctx, &mut studio, chord(true));
+    assert_eq!(studio.take_triggers().len(), 3);
+}
+
+#[test]
 fn native_920_panel_draw_move_resize_velocity_and_erase() {
     let ctx = egui::Context::default();
     rizz_ui::theme::install(&ctx);
