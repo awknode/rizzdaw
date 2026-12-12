@@ -33,7 +33,7 @@ fn restore(args: &RenderArgs, doc: &Document) -> Result<PluginHostService> {
         let path = args
             .plugin_cache
             .clone()
-            .or_else(|| ScanCache::default_path("clap-cache.json"))
+            .or_else(crate::scan::default_cache)
             .ok_or("Cannot locate CLAP scan cache. Run scan-plugins and specify --plugin-cache.")?;
         if !path.is_absolute() {
             return Err("Use an absolute path for the trusted CLAP cache".into());
@@ -101,6 +101,34 @@ impl Output {
                 return Err(warning.message.clone().into());
             }
             eprintln!("compile warning: {}", warning.message);
+        }
+        // CLAP allows latency notifications during activation. If the plan
+        // already queried that exact latency, restarting would loop forever.
+        for event in host.poll() {
+            let instance = match event {
+                PluginHostEvent::RestartRequested { instance } => instance,
+                PluginHostEvent::LatencyChanged {
+                    instance,
+                    latency_samples,
+                } => {
+                    let slot = doc
+                        .tracks()
+                        .iter()
+                        .flat_map(|t| t.devices())
+                        .chain(doc.master().devices())
+                        .find(|s| {
+                            matches!(s.kind(),
+                            DeviceKind::Clap { instance: id, .. } if *id == instance)
+                        });
+                    if slot.and_then(|s| plan.device_latency(s.id())) == Some(latency_samples) {
+                        continue;
+                    }
+                    instance
+                }
+                _ => continue,
+            };
+            host.restart_instance(instance)?;
+            return Ok(true);
         }
         let block = config.max_block;
         let mut renderer = OfflineRenderer::new(Arc::new(plan), block)?;

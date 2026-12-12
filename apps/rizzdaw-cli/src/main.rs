@@ -50,7 +50,7 @@ RENDER:
                 32-bit float WAV
 
     --plugin-cache FILE
-                Use this trusted scan cache instead of the default one.
+                Use this trusted scan cache (absolute path) instead of the default one.
                 CLAP effects run native code. Only use a cache you trust.
     Run scan-plugins first for CLAP projects. Missing, changed or faulty
     plugins stop the export. Use a new filename: existing files are never
