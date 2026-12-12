@@ -259,6 +259,10 @@ impl ClapInstance {
         self.active.is_some()
     }
 
+    pub(crate) fn supports_state(&self) -> bool {
+        self.exts.state.is_some()
+    }
+
     /// RT counters of the current/last activation (errors, dropped events).
     #[must_use]
     pub fn processor_stats(&self) -> &ProcessorStats {

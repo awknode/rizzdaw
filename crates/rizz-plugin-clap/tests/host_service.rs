@@ -140,6 +140,52 @@ fn run_gain_processor(processor: &mut dyn PluginProcessor, input: &[f32]) -> (Ve
 }
 
 #[test]
+fn rejected_state_is_quarantined_until_explicit_replacement() {
+    let mut service = service();
+    let id = rizz_core::PluginInstanceId::new();
+    let original = b"incompatible\0\xff";
+    let result = service.restore_instance(PLUGIN_ID, "Original", id, Some(original));
+    assert!(matches!(result, RestoreOutcome::StateError(_)));
+    assert!(service.is_missing(id));
+    assert!(matches!(
+        service.processor_for_instance(id, 48_000, 256),
+        Err(PluginHostError::MissingPlugin { .. })
+    ));
+    assert!(service.set_param(id, PARAM_GAIN, 0.25).is_err());
+    assert_eq!(
+        service.capture_state(id).unwrap().as_deref(),
+        Some(original.as_slice())
+    );
+    assert_eq!(service.remove_instance(id), RemoveInstanceResult::Removed);
+    assert_eq!(
+        service.restore_instance(PLUGIN_ID, "Original", id, None),
+        RestoreOutcome::Restored
+    );
+    assert!(!service.is_missing(id));
+}
+
+#[test]
+fn no_state_plugin_cannot_be_inserted_and_existing_slots_are_preserved() {
+    let cache = cache_with_path(&plugin_path(Variant::NoState));
+    let mut host = PluginHostService::new_with_clap(cache);
+    assert!(matches!(
+        host.instantiate(PLUGIN_ID),
+        Err(PluginHostError::Plugin(
+            rizz_core::plugin_api::PluginError::Unsupported(_)
+        ))
+    ));
+    for original in [None, Some(b"old version".as_slice())] {
+        let id = rizz_core::PluginInstanceId::new();
+        assert!(matches!(
+            host.restore_instance(PLUGIN_ID, "Old", id, original),
+            RestoreOutcome::Missing(_)
+        ));
+        assert!(host.is_missing(id));
+        assert_eq!(host.capture_state(id).unwrap().as_deref(), original);
+    }
+}
+
+#[test]
 fn invalid_host_edits_are_rejected_before_queueing() {
     let mut service = service();
     let id = service.instantiate(PLUGIN_ID).unwrap();
