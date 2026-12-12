@@ -1,6 +1,6 @@
 //! MIDI driver callback -> bounded SPSC -> application update. Only the UI owns a take.
 use super::{MAX_NOTES, MidiStudio, Note, Pattern};
-use midir::{MidiInput, MidiInputConnection};
+use midir::{Ignore, MidiInput, MidiInputConnection};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
     collections::BTreeMap,
@@ -20,24 +20,52 @@ struct Event {
     channel: u8,
     key: u8,
     velocity: u8,
-    reset: bool,
+}
+
+enum Packet {
+    Key(Event),
+    Release(u8, Instant),
+    Reset(Instant),
+    Overflow(Instant),
 }
 
 struct Writer {
-    tx: Producer<Event>,
+    tx: Producer<Packet>,
     overflow: Arc<AtomicBool>,
     anchor: Option<(u64, Instant)>,
+    last: Option<Instant>,
 }
 
 impl Writer {
     fn receive(&mut self, micros: u64, data: &[u8], now: Instant) {
-        let (channel, key, velocity, reset) = match data {
-            [status @ 0x80..=0x9f, k @ 0..=127, v @ 0..=127] => {
-                (status & 15, *k, if *status < 0x90 { 0 } else { *v }, false)
+        if self.overflow.load(Ordering::Acquire) {
+            return;
+        }
+        let packet = match data {
+            [status @ 0x80..=0x9f, k @ 0..=127, v @ 0..=127] => Packet::Key(Event {
+                time: self.timestamp(micros, now),
+                channel: status & 15,
+                key: *k,
+                velocity: if *status < 0x90 { 0 } else { *v },
+            }),
+            [status @ 0xb0..=0xbf, 120 | 123, 0..=127] => {
+                Packet::Release(status & 15, self.timestamp(micros, now))
             }
-            [0xb0..=0xbf, 120 | 123, _] | [0xff] => (0, 0, 0, true),
+            [0xff] => Packet::Reset(self.timestamp(micros, now)),
             _ => return,
         };
+        // The sole producer reserves the last slot for the first loss. Suspend
+        // publishing until the consumer acknowledges that ordered marker.
+        let packet = if self.tx.slots() == 1 {
+            self.overflow.store(true, Ordering::Release);
+            Packet::Overflow(self.last.unwrap_or(now))
+        } else {
+            packet
+        };
+        let _ = self.tx.push(packet);
+    }
+
+    fn timestamp(&mut self, micros: u64, now: Instant) -> Instant {
         // Anchor device-relative microseconds to the monotonic UI clock. Recover from
         // timestamp rollover and driver clock changes without extrapolating far ahead.
         let time = match self
@@ -46,46 +74,43 @@ impl Writer {
         {
             Some(t)
                 if now.saturating_duration_since(t) < Duration::from_millis(250)
-                    && t.saturating_duration_since(now) < Duration::from_millis(25) =>
+                    && t.saturating_duration_since(now) < Duration::from_millis(25)
+                    && self.last.is_none_or(|last| t >= last) =>
             {
-                t
+                t.min(now)
             }
             _ => {
                 self.anchor = Some((micros, now));
                 now
             }
         };
-        if self
-            .tx
-            .push(Event {
-                time,
-                channel,
-                key,
-                velocity,
-                reset,
-            })
-            .is_err()
-        {
-            self.overflow.store(true, Ordering::Release);
-        }
+        self.last = Some(time);
+        time
     }
 }
 
-fn queue() -> (Writer, Consumer<Event>) {
-    let (tx, rx) = RingBuffer::new(CAPACITY);
+fn queue(label: String) -> (Writer, Device) {
+    let (tx, rx) = RingBuffer::new(CAPACITY + 1);
+    let overflow = Arc::<AtomicBool>::default();
     (
         Writer {
             tx,
-            overflow: Arc::default(),
+            overflow: overflow.clone(),
             anchor: None,
+            last: None,
         },
-        rx,
+        Device {
+            connection: None,
+            rx,
+            overflow,
+            label,
+        },
     )
 }
 
 struct Device {
-    _connection: MidiInputConnection<Writer>,
-    rx: Consumer<Event>,
+    connection: Option<MidiInputConnection<Writer>>,
+    rx: Consumer<Packet>,
     overflow: Arc<AtomicBool>,
     label: String,
 }
@@ -121,28 +146,57 @@ impl MidiStudio {
 
     /// Drain at most one queue capacity per update, including when the roll isn't visible.
     pub fn poll(&mut self, bpm: f64) {
-        if let Some(dev) = &mut self.input.device {
-            let overflow = dev.overflow.swap(false, Ordering::AcqRel);
-            let mut events = Vec::with_capacity(dev.rx.slots());
-            for _ in 0..events.capacity().min(CAPACITY) {
-                let Ok(e) = dev.rx.pop() else {
-                    break;
-                };
-                events.push(e);
-            }
-            if overflow || dev.overflow.swap(false, Ordering::AcqRel) {
-                self.panic_input("MIDI overflow: take stopped");
-            } else {
-                for e in events {
-                    if e.reset {
-                        self.panic_input("MIDI reset");
-                        break;
-                    }
-                    self.event(e);
+        self.drain_cut();
+        self.advance(Instant::now(), bpm);
+    }
+
+    // slots() acquires the producer tail once. Process that exact prefix under
+    // the old transport state; later arrivals belong to the next interval.
+    fn drain_cut(&mut self) -> bool {
+        let Some(mut device) = self.input.device.take() else {
+            return true;
+        };
+        let mut ok = true;
+        for _ in 0..device.rx.slots() {
+            let Ok(packet) = device.rx.pop() else {
+                break;
+            };
+            match packet {
+                Packet::Overflow(t) => {
+                    let why = if self.recording() {
+                        "MIDI overflow: incomplete take stopped"
+                    } else {
+                        "MIDI overflow: input lost"
+                    };
+                    self.reset(t, why);
+                    device.overflow.store(false, Ordering::Release);
+                    ok = false;
                 }
+                _ if !ok => (),
+                Packet::Reset(t) => {
+                    self.reset(t, "MIDI system reset");
+                    ok = false;
+                }
+                Packet::Release(channel, time) => self.release_channel(channel, time),
+                Packet::Key(event) => self.event(event),
             }
         }
-        self.advance(Instant::now(), bpm);
+        self.input.device = Some(device);
+        ok
+    }
+
+    fn release_channel(&mut self, channel: u8, time: Instant) {
+        let Some(take) = &mut self.input.take else {
+            return;
+        };
+        let off = take.position(time).round() as u64;
+        let released: Vec<_> = take
+            .held
+            .extract_if((channel, 0)..=(channel, 127), |_, _| true)
+            .collect();
+        for ((_, key), (on, velocity)) in released {
+            self.gate(key, velocity, on, off);
+        }
     }
 
     fn advance(&mut self, now: Instant, bpm: f64) {
@@ -164,6 +218,9 @@ impl MidiStudio {
     }
 
     fn start(&mut self, now: Instant, bpm: f64, tick: u32) {
+        if self.recording() || !self.drain_cut() {
+            return;
+        }
         if !(20.0..=999.0).contains(&bpm) {
             self.message = "Invalid tempo".into();
             return;
@@ -203,7 +260,7 @@ impl MidiStudio {
         let duration = off.saturating_sub(on).clamp(1, len as u64) as u32;
         let first = duration.min(len - start);
         if self.pattern.notes.len() + 1 + usize::from(duration > first) > MAX_NOTES {
-            self.message = "Pattern full: 4096 notes".into();
+            self.message = "Incomplete take: pattern full (4096 notes)".into();
             return;
         }
         self.pattern.notes.push(Note {
@@ -224,6 +281,11 @@ impl MidiStudio {
     }
 
     fn stop(&mut self, now: Instant) {
+        self.drain_cut();
+        self.finish(now);
+    }
+
+    fn finish(&mut self, now: Instant) {
         if let Some(take) = self.input.take.take() {
             let off = take.position(now).round() as u64;
             for ((_, key), (on, velocity)) in take.held {
@@ -234,16 +296,15 @@ impl MidiStudio {
     }
 
     fn panic_input(&mut self, why: &str) {
-        self.stop(Instant::now());
+        if self.drain_cut() {
+            self.reset(Instant::now(), why);
+        }
+    }
+
+    fn reset(&mut self, time: Instant, why: &str) {
+        self.finish(time);
         self.triggers.clear();
         self.input.computer_keys.fill(None);
-        if let Some(dev) = &mut self.input.device {
-            for _ in 0..CAPACITY {
-                if dev.rx.pop().is_err() {
-                    break;
-                }
-            }
-        }
         self.message = why.into();
     }
 
@@ -257,7 +318,6 @@ impl MidiStudio {
                 key,
                 time,
                 velocity: 0,
-                reset: false,
             });
         }
         self.input.last_ui = None;
@@ -286,7 +346,6 @@ impl MidiStudio {
                     key,
                     velocity,
                     time: now,
-                    reset: false,
                 });
             }
             if !ui.input(|s| s.key_down(button))
@@ -297,7 +356,6 @@ impl MidiStudio {
                     key,
                     velocity: 0,
                     time: now,
-                    reset: false,
                 });
             }
         }
@@ -316,12 +374,13 @@ impl MidiStudio {
     }
 
     fn connect(&mut self, id: &str, label: String) -> Result<(), String> {
-        let midi = MidiInput::new("RizzDAW input").map_err(|e| e.to_string())?;
+        let mut midi = MidiInput::new("RizzDAW input").map_err(|e| e.to_string())?;
+        // Ignore SysEx, timing and active sensing before application dispatch.
+        midi.ignore(Ignore::All);
         let port = midi
             .find_port_by_id(id)
             .ok_or("MIDI device unavailable; scan again")?;
-        let (writer, rx) = queue();
-        let overflow = writer.overflow.clone();
+        let (writer, mut device) = queue(label);
         let connection = midi
             .connect(
                 &port,
@@ -330,12 +389,8 @@ impl MidiStudio {
                 writer,
             )
             .map_err(|e| e.to_string())?;
-        self.input.device = Some(Device {
-            _connection: connection,
-            rx,
-            overflow,
-            label,
-        });
+        device.connection = Some(connection);
+        self.input.device = Some(device);
         self.message.clear();
         Ok(())
     }
@@ -424,6 +479,13 @@ impl MidiStudio {
 mod tests {
     use super::*;
 
+    fn connected() -> (MidiStudio, Writer) {
+        let (writer, device) = queue("test".into());
+        let mut studio = MidiStudio::default();
+        studio.input.device = Some(device);
+        (studio, writer)
+    }
+
     #[test]
     fn tempo_change_keeps_elapsed_ticks() {
         let t = Instant::now();
@@ -433,7 +495,6 @@ mod tests {
             time: t,
             key: 64,
             velocity: 90,
-            reset: false,
             channel: 7,
         });
         studio.advance(t + Duration::from_millis(500), 60.);
@@ -443,14 +504,12 @@ mod tests {
 
     #[test]
     fn timestamped_capture_wraps_and_undoes_as_one_take() {
-        let mut studio = MidiStudio::default();
+        let (mut studio, mut writer) = connected();
         let origin = Instant::now();
-        let (mut writer, mut rx) = queue();
         studio.start(origin, 120., 7440);
         writer.receive(40_000, &[0x92, 60, 87], origin);
         writer.receive(290_000, &[0x92, 60, 0], origin + Duration::from_millis(280));
-        studio.event(rx.pop().unwrap());
-        studio.event(rx.pop().unwrap());
+        studio.poll(120.);
         studio.stop(origin + Duration::from_millis(500));
         assert_eq!(studio.notes(), [(0, 240, 60, 87), (7440, 240, 60, 87)]);
         assert_eq!(studio.take_triggers(), [(60, 87)]);
@@ -471,7 +530,6 @@ mod tests {
                 channel: COMPUTER,
                 key,
                 velocity: 104,
-                reset: false,
             });
         }
         studio.stop(time + Duration::from_millis(500));
@@ -485,21 +543,120 @@ mod tests {
     }
 
     #[test]
-    fn queue_handles_malformed_input_note_off_reset_and_saturation() {
-        let (mut writer, mut rx) = queue();
+    fn queue_handles_malformed_input_note_off_and_reset() {
+        let (mut writer, mut device) = queue(String::new());
+        let rx = &mut device.rx;
         let now = Instant::now();
         for data in [&[][..], &[0x90, 60], &[0x90, 255, 127], &[0xf8]] {
             writer.receive(0, data, now);
         }
         assert!(rx.pop().is_err());
         writer.receive(0, &[0x80, 60, 64], now);
-        assert_eq!(rx.pop().unwrap().velocity, 0);
-        writer.receive(0, &[0xb3, 123, 0], now);
-        assert!(rx.pop().unwrap().reset);
-        for _ in 0..513 {
-            writer.receive(0, &[0x90, 60, 127], now);
+        assert!(matches!(
+            rx.pop(),
+            Ok(Packet::Key(Event { velocity: 0, .. }))
+        ));
+        writer.receive(0, &[0xff], now);
+        assert!(matches!(rx.pop(), Ok(Packet::Reset(_))));
+    }
+
+    #[test]
+    fn transitions_drain_notes_published_after_poll_under_old_state() {
+        let (mut studio, mut w) = connected();
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        studio.poll(120.);
+        w.receive(0, &[0x90, 60, 90], t);
+        studio.start(ms(125), 120., 960);
+        studio.poll(120.);
+        w.receive(250_000, &[0x90, 60, 0], ms(250));
+        w.receive(250_000, &[0x90, 64, 96], ms(250));
+        w.receive(375_000, &[0x80, 64, 0], ms(375));
+        w.receive(375_000, &[0x90, 67, 100], ms(375));
+        studio.stop(ms(625));
+        w.receive(750_000, &[0x90, 72, 50], ms(750));
+        studio.poll(120.);
+        assert_eq!(studio.notes(), [(1200, 240, 64, 96), (1440, 480, 67, 100)]);
+        assert_eq!(
+            studio.take_triggers(),
+            [(60, 90), (64, 96), (67, 100), (72, 50)]
+        );
+        studio.history(false);
+        assert!(studio.notes().is_empty());
+    }
+
+    #[test]
+    fn channel_mode_messages_preserve_other_channels_and_computer_in_one_batch() {
+        for cc in [120, 123] {
+            let (mut studio, mut w) = connected();
+            let t = Instant::now();
+            let ms = |n| t + Duration::from_millis(n);
+            studio.start(t, 120., 0);
+            studio.event(Event {
+                channel: COMPUTER,
+                key: 62,
+                velocity: 70,
+                time: t,
+            });
+            w.receive(0, &[0x90, 60, 80], t);
+            w.receive(0, &[0x91, 60, 90], t);
+            w.receive(125_000, &[0xb1, cc, 0], ms(125));
+            w.receive(250_000, &[0x80, 60, 0], ms(250));
+            w.receive(250_000, &[0x91, 64, 100], ms(250));
+            studio.poll(120.);
+            assert!(studio.recording());
+            assert_eq!(studio.notes(), [(0, 240, 60, 90), (0, 480, 60, 80)]);
+            studio.stop(ms(500));
+            assert_eq!(
+                studio.notes(),
+                [
+                    (0, 240, 60, 90),
+                    (0, 480, 60, 80),
+                    (0, 960, 62, 70),
+                    (480, 480, 64, 100)
+                ]
+            );
         }
-        assert_eq!(rx.slots(), 512);
-        assert!(writer.overflow.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn stop_at_overflow_preserves_prefix_and_closes_at_first_loss() {
+        let (mut studio, mut w) = connected();
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        studio.start(t, 120., 0);
+        w.receive(0, &[0x90, 60, 96], t);
+        studio.poll(120.);
+        w.receive(125_000, &[0x90, 64, 91], ms(125));
+        w.receive(250_000, &[0x80, 64, 0], ms(250));
+        for _ in 2..512 {
+            w.receive(250_000, &[0x80, 66, 0], ms(250));
+        }
+        w.receive(375_000, &[0x80, 60, 0], ms(375));
+        w.receive(500_000, &[0x90, 72, 90], ms(500));
+        studio.stop(ms(1000));
+        assert_eq!(studio.notes(), [(0, 720, 60, 96), (240, 240, 64, 91)]);
+        assert!(studio.message.contains("incomplete"));
+        assert!(!studio.recording());
+        assert!(studio.take_triggers().is_empty());
+        studio.history(false);
+        assert!(studio.notes().is_empty());
+        studio.start(ms(1000), 120., 0);
+        w.receive(1_000_000, &[0x90, 70, 64], ms(1000));
+        studio.stop(ms(1250));
+        assert_eq!(studio.notes(), [(0, 480, 70, 64)]);
+    }
+
+    #[test]
+    fn timestamps_reanchor_on_regression_and_counter_wrap() {
+        let (mut w, _device) = queue(String::new());
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        assert_eq!(w.timestamp(0, t), t);
+        assert_eq!(w.timestamp(100_000, ms(100)), ms(100));
+        assert_eq!(w.timestamp(90_000, ms(101)), ms(101));
+        assert_eq!(w.timestamp(u64::MAX - 10, ms(150)), ms(150));
+        assert_eq!(w.timestamp(1, ms(151)), ms(151));
+        assert_eq!(w.timestamp(50_001, ms(205)), ms(201));
     }
 }
