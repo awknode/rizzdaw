@@ -79,8 +79,8 @@ pub fn align_wavs(reference: &Path, recorded: &Path) -> Result<Alignment, Error>
     measure(rate, a, b)
 }
 
-// A deliberately narrow RIFF reader: no full-file decode, metadata allocations,
-// codec probing or dropping damaged packets (which would change the lag).
+// A deliberately narrow RIFF reader: cap all header chunks at 64 KiB total,
+// avoid full-file decoding and never drop damaged packets (changes the lag).
 fn read_wav(path: &Path) -> Result<(u32, Vec<f64>), Error> {
     use Error::InvalidWav;
     let metadata = path.metadata().map_err(|_| Error::Unreadable)?;
@@ -345,6 +345,16 @@ mod tests {
             }
             assert!((score - dot / (xx * yy).sqrt()).abs() < 1e-10);
         }
+    }
+
+    #[test]
+    fn max_window_preserves_single_frame_resolution() {
+        let a = noise(375, 384000);
+        let mut b = vec![0.; 384000];
+        b[1921..].copy_from_slice(&a[..382079]);
+        let result = measure(192000, a, b).unwrap();
+        assert_eq!(result.lag_frames, 1921);
+        assert!((0.999999..=1.).contains(&result.confidence));
     }
 
     #[test]
