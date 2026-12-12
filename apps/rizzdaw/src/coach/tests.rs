@@ -125,7 +125,7 @@ fn native_preview_save_apply_undo_and_stale_guard() {
 }
 
 #[test]
-fn reloaded_nondefault_recipe_matches_the_single_applied_edit() {
+fn phrase_tab_order_and_reloaded_nondefault_recipe_matches_the_single_applied_edit() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let mut h = Harness::builder()
         .with_size(egui::vec2(1024., 640.))
@@ -143,6 +143,12 @@ fn reloaded_nondefault_recipe_matches_the_single_applied_edit() {
         );
     h.run_steps(4);
     h.get_by_label("Load recipe…");
+    h.key_press(Key::Tab);
+    h.run_steps(3);
+    assert!(h.get_by_label("Fade in").is_focused());
+    h.key_press(Key::Tab);
+    h.run_steps(3);
+    assert!(h.get_by_label("Move left to right").is_focused());
     h.get_by_label("Close filter").click();
     h.run_steps(4);
     h.get_by_label("F3  ·  4 bars").click();

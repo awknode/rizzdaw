@@ -1,7 +1,7 @@
 //! Draw the authored offsets, not a simulated waveform or meter reading.
 use egui::{Align2, Rect, Sense, Ui, pos2, vec2};
 use rizz_core::time::TICKS_PER_BAR;
-use rizz_ui::theme;
+use rizz_ui::theme::{self, signal::AQUA};
 
 use super::plan::{Plan, Shape};
 
@@ -16,12 +16,17 @@ pub(super) fn draw(ui: &mut Ui, plan: &Plan) {
         Shape::Send => return level(ui, patch.send_db),
     };
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 96.), Sense::hover());
-    let plot = Rect::from_min_max(rect.min + vec2(56., 10.), rect.max - vec2(8., 24.));
+    let plot = Rect::from_min_max(rect.min + vec2(56., 10.), rect.max - vec2(8., 26.));
     let painter = ui.painter();
-    let accent = theme::WARNING;
     // Keep four bars visible at every duration so speed and hold compare
     // directly. The engine interpolates in dB, pan offset or octaves.
     let x = |bars| plot.left() + plot.width() * bars / 4.;
+    // Tint the sweep span, leaving the held portion on the plain grid.
+    if let [_, end] = points.as_slice() {
+        let mut sweep = plot;
+        sweep.max.x = x(end.tick as f32 / TICKS_PER_BAR as f32);
+        painter.rect_filled(sweep, 0., theme::lerp_color(theme::BG, AQUA, 0.09));
+    }
     for bar in 0..4 {
         let start = x(bar as f32);
         painter.vline(start, plot.y_range(), (1., theme::STROKE));
@@ -29,7 +34,7 @@ pub(super) fn draw(ui: &mut Ui, plan: &Plan) {
             pos2(x(bar as f32 + 0.5), rect.bottom()),
             Align2::CENTER_BOTTOM,
             format!("Bar {}", bar + 1),
-            theme::mono(11.),
+            theme::mono(theme::FONT_MONO),
             theme::TEXT_DIM,
         );
     }
@@ -41,7 +46,7 @@ pub(super) fn draw(ui: &mut Ui, plan: &Plan) {
             pos2(plot.left() - 10., y),
             Align2::RIGHT_CENTER,
             value,
-            theme::mono(11.),
+            theme::mono(theme::FONT_MONO),
             theme::TEXT_DIM,
         );
     }
@@ -58,13 +63,13 @@ pub(super) fn draw(ui: &mut Ui, plan: &Plan) {
         let bars = point.tick as f32 / TICKS_PER_BAR as f32;
         let at = pos2(x(bars), plot.bottom() - height * plot.height());
         if let Some(from) = last {
-            painter.line_segment([from, at], (2.5, accent));
+            painter.line_segment([from, at], (2.5, AQUA));
         }
-        painter.circle_filled(at, 4., accent);
+        painter.circle_filled(at, 4., AQUA);
         last = Some(at);
     }
     if let Some(at) = last {
-        painter.hline(at.x..=plot.right(), at.y, (2., accent));
+        painter.hline(at.x..=plot.right(), at.y, (2., AQUA));
     }
 }
 
@@ -72,7 +77,7 @@ pub(super) fn draw(ui: &mut Ui, plan: &Plan) {
 // reduction on a fixed dB scale instead of inventing a duck envelope.
 fn level(ui: &mut Ui, db: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.), Sense::hover());
-    let ruler = rect.shrink2(vec2(22., 0.));
+    let ruler = rect.shrink2(vec2(24., 0.));
     let painter = ui.painter();
     let y = ruler.top() + 8.;
     let x = |v: f32| ruler.right() + v / 24. * ruler.width();
@@ -84,10 +89,10 @@ fn level(ui: &mut Ui, db: f32) {
             pos2(tick, rect.bottom()),
             Align2::CENTER_BOTTOM,
             format!("{value} dB"),
-            theme::mono(11.),
+            theme::mono(theme::FONT_MONO),
             theme::TEXT_DIM,
         );
     }
-    painter.hline(x(db)..=ruler.right(), y, (3., theme::WARNING));
-    painter.circle_filled(pos2(x(db), y), 5., theme::WARNING);
+    painter.hline(x(db)..=ruler.right(), y, (3., AQUA));
+    painter.circle_filled(pos2(x(db), y), 5., AQUA);
 }

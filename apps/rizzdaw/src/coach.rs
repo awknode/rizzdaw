@@ -4,11 +4,11 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use egui::{Align, Context, Frame, Id, Key, Layout, Modal, RichText, TextEdit, Ui, vec2};
+use egui::{Align, Context, Frame, Id, Key, Layout, Modal, TextEdit, Ui, vec2};
 use rizz_core::{Document, TrackId};
 use rizz_ui::model::UiModel;
-use rizz_ui::theme::{self, Icon};
-use rizz_ui::widgets::{Button, ButtonKind};
+use rizz_ui::theme::{self, Icon, signal};
+use rizz_ui::widgets::Button;
 use rizzdaw_cli::Staging;
 
 use crate::Session;
@@ -62,24 +62,19 @@ impl Coach {
             .frame(frame)
             .show(ctx, |ui| {
                 ui.set_width((ctx.content_rect().width() - 64.).clamp(280., 520.));
-                ui.spacing_mut().item_spacing = vec2(8., 10.);
+                ui.spacing_mut().item_spacing = vec2(8., 8.);
                 let mut close = false;
                 ui.horizontal(|ui| {
-                    ui.add(Icon::Sparkles.image(20., theme::WARNING));
-                    ui.label(RichText::new("Ideas").font(theme::semibold(21.)));
+                    ui.add(Icon::Sparkles.image(20., signal::AQUA));
+                    ui.label(signal::title("Ideas").size(21.));
+                    ui.label(signal::hint("Local mix assistant"));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         close = ui
                             .add(
                                 Button::icon(Icon::X, "Close Ideas")
-                                    .kind(ButtonKind::Ghost)
                                     .tooltip("Close  ·  Esc"),
                             )
                             .clicked();
-                        ui.label(
-                            RichText::new("LOCAL  /  MIX ASSISTANT")
-                                .font(theme::mono(11.))
-                                .color(theme::TEXT_DIM),
-                        );
                     });
                 });
                 ui.separator();
@@ -90,10 +85,12 @@ impl Coach {
                     .selected
                     .filter(|id| self.snapshot.track(*id).is_some())
                 else {
-                    ui.label(
-                        "Select a track in the arrangement, then open Ideas to shape its mix.",
-                    );
-                    return ui.add(Button::new("Back to arrangement")).clicked();
+                    ui.horizontal(|ui| {
+                        signal::section(ui, "TRACK", signal::AQUA);
+                        ui.label(signal::title("No track selected"));
+                    });
+                    ui.label("Select a track in the arrangement, then reopen Ideas to preview a fade, pan move or filter sweep.");
+                    return ui.add(signal::primary("Back to arrangement", signal::AQUA)).clicked();
                 };
                 if !Arc::ptr_eq(&self.snapshot, session.document())
                     || Some(id) != session.selection().track
@@ -131,55 +128,48 @@ impl Coach {
     }
 
     fn editor(&mut self, ui: &mut Ui, session: &mut Session, id: TrackId) -> bool {
-        let mut loaded = false;
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
+            signal::section(ui, "TRACK", signal::AQUA);
             let name = self.snapshot.track(id).map_or("", |t| t.name());
-            ui.label(
-                RichText::new(format!("What would you like to try on “{name}”?"))
-                    .font(theme::semibold(theme::FONT_HEADING)),
-            );
-            let load = Button::new("Load recipe…")
-                .tooltip("Preview a JSON recipe saved by Ideas for this track");
-            if ui.add(load).clicked()
-                && let Some(path) = rfd::FileDialog::new()
-                    .set_title("Preview an Ideas recipe")
-                    .add_filter("JSON recipe", &["json"])
-                    .pick_file()
-            {
-                self.load_recipe(&path, id);
-                loaded = true;
-            }
+            ui.add(egui::Label::new(signal::title(name)).wrap());
         });
-        let input = ui.add(
-            TextEdit::singleline(&mut self.request)
-                .char_limit(160)
-                .hint_text("Type a phrase or choose one below")
-                .desired_width(f32::INFINITY)
-                .margin(10),
-        );
+        let mut loaded = false;
+        let phrase = ui
+            .horizontal(|ui| {
+                let label = signal::section(ui, "PHRASE", signal::AQUA);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let load = Button::new("Load recipe…")
+                        .tooltip("Preview a JSON recipe saved by Ideas for this track");
+                    if ui.add(load).clicked()
+                        && let Some(path) = rfd::FileDialog::new()
+                            .set_title("Preview an Ideas recipe")
+                            .add_filter("JSON recipe", &["json"])
+                            .pick_file()
+                    {
+                        self.load_recipe(&path, id);
+                        loaded = true;
+                    }
+                });
+                label.id
+            })
+            .inner;
+        let input = ui
+            .add(
+                TextEdit::singleline(&mut self.request)
+                    .char_limit(160)
+                    .hint_text(signal::hint("Type a phrase or choose one below"))
+                    .desired_width(f32::INFINITY)
+                    .margin(10),
+            )
+            .labelled_by(phrase);
         if std::mem::take(&mut self.focus) {
             input.request_focus();
         }
         let mut changed = input.changed();
-        ui.horizontal_wrapped(|ui| {
-            for chip in &self.chips {
-                if ui
-                    .add(
-                        Button::new(chip)
-                            .selected(chip.eq_ignore_ascii_case(self.request.trim()))
-                            .accent(theme::WARNING),
-                    )
-                    .clicked()
-                {
-                    self.request.clone_from(chip);
-                    changed = true;
-                }
-            }
-        });
-        ui.colored_label(
-            theme::TEXT_DIM,
-            "Use these phrases, “make space for [track]” or “send to [bus]”.",
-        );
+        changed |= suggestions(ui, &self.chips, &mut self.request);
+        ui.label(signal::hint(
+            "For routing, type “make space for [track]” or “send to [bus]”.",
+        ));
         if changed {
             self.feedback = None;
             self.preview = (!self.request.trim().is_empty())
@@ -188,40 +178,45 @@ impl Coach {
         Frame::NONE
             .fill(theme::BG)
             .corner_radius(theme::RADIUS_PANEL)
-            .inner_margin(14)
+            .inner_margin(12)
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.set_min_height(62.);
-                let heading = match &self.preview {
-                    Some(Ok(p)) => match p.current().shape {
-                        plan::Shape::Fade => "VOLUME  /  FADE LENGTH",
-                        plan::Shape::Pan => "PAN  /  SWEEP LENGTH",
-                        plan::Shape::Filter => "LOW-PASS  /  SWEEP LENGTH",
-                        plan::Shape::Quieter => "VOLUME  /  OFFSET",
-                        plan::Shape::Duck => "DUCKING  /  MAXIMUM DIP",
-                        plan::Shape::Send => "SEND  /  COPY LEVEL",
-                    },
-                    _ => "CHANGE PREVIEW",
-                };
-                ui.label(
-                    RichText::new(heading)
-                        .font(theme::mono(12.))
-                        .color(theme::WARNING),
-                );
                 match &mut self.preview {
                     None => {
-                        ui.label("Choose a phrase, then compare three variations. Nothing changes until you apply.");
+                        ui.horizontal(|ui| {
+                            signal::section(ui, "PREVIEW", signal::AQUA);
+                            ui.label(signal::value("F1 / F2 / F3"));
+                        });
+                        ui.label(signal::field(
+                            "Choose a phrase to compare three variations.",
+                        ));
+                        ui.label(signal::hint("Nothing changes until you apply."));
                     }
                     Some(Ok(proposals)) => {
+                        let heading = match proposals.current().shape {
+                            plan::Shape::Fade => "Volume fade",
+                            plan::Shape::Pan => "Pan offset",
+                            plan::Shape::Filter => "Low-pass sweep",
+                            plan::Shape::Quieter => "Volume offset",
+                            plan::Shape::Duck => "Maximum dip",
+                            plan::Shape::Send => "Send level",
+                        };
+                        ui.horizontal(|ui| {
+                            signal::section(ui, "PREVIEW", signal::AQUA);
+                            ui.label(signal::title(heading));
+                        });
                         if variations(ui, proposals) {
                             changed = true;
                             self.feedback = None;
                         }
                         let plan = proposals.current();
                         chart::draw(ui, plan);
-                        ui.label(&plan.summary);
+                        ui.label(signal::field(&plan.summary));
                     }
                     Some(Err(why)) => {
+                        ui.horizontal(|ui| {
+                            signal::section(ui, "NO PREVIEW", theme::WARNING);
+                        });
                         ui.colored_label(theme::WARNING, why.as_str());
                     }
                 }
@@ -240,7 +235,7 @@ impl Coach {
         let mut done = false;
         ui.horizontal_wrapped(|ui| {
             let save = Button::new("Save recipe…")
-                .tooltip("Save this agent action to a new JSON file without applying it")
+                .tooltip("Save this variation to a new JSON file without applying it")
                 .enabled(ready);
             if ui.add_enabled(ready, save).clicked()
                 && let Some(plan) = plan
@@ -255,11 +250,11 @@ impl Coach {
                     });
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let apply = Button::new("Apply")
-                    .with_icon(Icon::Check)
-                    .kind(ButtonKind::Primary)
-                    .enabled(ready);
-                if ui.add_enabled(ready, apply).clicked()
+                let apply = signal::primary("Apply", signal::LILAC).min_size(vec2(96., 32.));
+                if ui
+                    .add_enabled(ready, apply)
+                    .on_hover_text("Apply this variation · Ctrl+Z to undo")
+                    .clicked()
                     && let Some(plan) = plan
                 {
                     match session.set_mix_patch(id, plan.patch.clone()) {
@@ -274,7 +269,7 @@ impl Coach {
                     }
                 }
                 if ui.available_width() > 110. {
-                    ui.colored_label(theme::TEXT_DIM, "One undo step");
+                    ui.label(signal::hint("One undo step"));
                 }
             });
         });
@@ -291,6 +286,33 @@ impl Coach {
     }
 }
 
+fn suggestions(ui: &mut Ui, chips: &[String], request: &mut String) -> bool {
+    // Pair the two rows by parameter: volume, pan and filter. Routing
+    // phrases include user-supplied names and can use the whole line.
+    let mut changed = false;
+    for row in chips.chunks(3) {
+        ui.columns(row.len(), |columns| {
+            for (ui, chip) in columns.iter_mut().zip(row) {
+                let selected = chip.eq_ignore_ascii_case(request.trim());
+                let mut button = egui::Button::new(signal::field(chip))
+                    .min_size(vec2(ui.available_width(), 28.))
+                    .wrap()
+                    .selected(selected);
+                if selected {
+                    button = button
+                        .fill(theme::lerp_color(theme::RAISED, signal::AQUA, 0.22))
+                        .stroke((1., signal::AQUA));
+                }
+                if ui.add(button).clicked() {
+                    request.clone_from(chip);
+                    changed = true;
+                }
+            }
+        });
+    }
+    changed
+}
+
 fn variations(ui: &mut Ui, proposals: &mut plan::Proposals) -> bool {
     let previous = proposals.active;
     let width = (ui.available_width() - 2. * ui.spacing().item_spacing.x) / 3.;
@@ -300,7 +322,7 @@ fn variations(ui: &mut Ui, proposals: &mut plan::Proposals) -> bool {
             let button = Button::new(format!("F{}  ·  {}", i + 1, choice.label))
                 .min_size(vec2(width, 32.))
                 .selected(i == previous)
-                .accent(theme::WARNING)
+                .accent(signal::AQUA)
                 .tooltip(&choice.summary);
             if ui.add(button).clicked()
                 || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key))
