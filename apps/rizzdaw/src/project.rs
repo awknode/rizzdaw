@@ -29,9 +29,17 @@ pub struct AppPaths {
 impl AppPaths {
     pub fn system() -> Result<Self, String> {
         let dirs = directories::BaseDirs::new().ok_or("Cannot find your user data folder")?;
+        // The scan cache already respects an explicit absolute %LOCALAPPDATA% for
+        // portable profiles (rizz-plugin cache.rs); the known-folder API used by the
+        // directories crate cannot be redirected, so apply the same override here.
+        // In a normal session the variable matches the known folder exactly.
+        let local = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| dirs.data_local_dir().to_owned());
         Ok(Self {
             settings: dirs.config_dir().join("RizzDAW/settings.json"),
-            local: dirs.data_local_dir().join("RizzDAW"),
+            local: local.join("RizzDAW"),
         })
     }
 
