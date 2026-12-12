@@ -77,11 +77,12 @@ struct DropAt {
 }
 
 type Jobs = Vec<(PathBuf, Option<Arc<MediaRef>>)>;
+type DecodeResult = Result<Decoded, (Option<MediaId>, String)>;
 
 struct Batch {
     drop: Option<DropAt>,
     count: usize,
-    worker: JoinHandle<Vec<Result<Decoded, (Option<MediaId>, String)>>>,
+    worker: JoinHandle<Vec<DecodeResult>>,
 }
 
 pub(crate) struct Media {
