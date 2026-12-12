@@ -372,9 +372,12 @@ impl MidiStudio {
                     .min(128 - ROWS);
             }
         }
+        let primary = egui::PointerButton::Primary;
+        let owns_press = response.is_pointer_button_down_on() || response.clicked_by(primary);
         if let Some(p) = response.interact_pointer_pos() {
             if response.secondary_clicked()
                 && !self.recording()
+                && self.view.drag.is_none()
                 && rect.contains(p)
                 && let Some(i) = grid.hit(p, &self.pattern.notes)
             {
@@ -382,17 +385,20 @@ impl MidiStudio {
                 self.pattern.notes.remove(i);
                 self.view.selected = None;
                 self.checkpoint(before);
-            } else if ui.input(|i| i.pointer.primary_pressed()) && area.contains(p) {
+            } else if owns_press
+                && self.view.drag.is_none()
+                && response.contains_pointer()
+                && response.interact_rect.contains(p)
+                && ui.input(|i| i.pointer.primary_pressed())
+            {
                 self.begin(&grid, p);
             }
-            if self.view.drag.is_some() {
+            if owns_press || response.drag_stopped_by(primary) {
                 self.update_drag(&grid, p);
             }
         }
-        if !ui.input(|i| i.pointer.primary_down())
-            && let Some(d) = self.view.drag.take()
-        {
-            self.checkpoint(d.before);
+        if !owns_press || !ui.input(|i| i.focused && i.pointer.primary_down()) {
+            self.finish_drag();
         }
         self.paint(
             &ui.painter_at(area),
@@ -400,6 +406,12 @@ impl MidiStudio {
             &grid,
             self.record_head().or(head),
         );
+    }
+
+    pub(super) fn finish_drag(&mut self) {
+        if let Some(d) = self.view.drag.take() {
+            self.checkpoint(d.before);
+        }
     }
 
     fn paint(&self, p: &Painter, area: Rect, g: &Grid, head: Option<u32>) {

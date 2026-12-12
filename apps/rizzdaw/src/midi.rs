@@ -163,6 +163,7 @@ pub struct MidiStudio {
     input: input::Input,
     generator: Option<generate::Generator>,
     view: roll::View,
+    editor_inactive: bool,
     message: String,
 }
 
@@ -208,6 +209,7 @@ impl MidiStudio {
     pub fn restore(&mut self, data: &Value) -> Result<(), String> {
         *self = Self {
             pattern: Pattern::decode(data)?,
+            editor_inactive: self.editor_inactive,
             revision: self.revision.wrapping_add(1),
             ..Self::default()
         };

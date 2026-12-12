@@ -140,6 +140,15 @@ pub(super) struct Input {
 }
 
 impl MidiStudio {
+    /// Relinquish typing and finish an in-flight edit without ending a hardware take.
+    pub fn set_editor_focus(&mut self, focused: bool) {
+        self.editor_inactive = !focused;
+        if !focused {
+            self.release_computer(Instant::now());
+            self.finish_drag();
+        }
+    }
+
     pub fn recording(&self) -> bool {
         self.input.take.is_some()
     }
@@ -326,9 +335,13 @@ impl MidiStudio {
     pub(super) fn keyboard(&mut self, ui: &egui::Ui, base: u8, velocity: u8) {
         use egui::Key::*;
         let now = Instant::now();
-        if !self.input.keyboard
+        if self.editor_inactive
+            || !self.input.keyboard
+            || !ui.is_enabled()
+            || self.generator.is_some()
             || ui.ctx().egui_wants_keyboard_input()
-            || !ui.input(|i| i.focused && !i.modifiers.command && !i.modifiers.alt)
+            || egui::Popup::is_any_open(ui.ctx())
+            || !ui.input(|i| i.focused && i.modifiers.is_none())
         {
             self.release_computer(now);
             return;
@@ -338,7 +351,16 @@ impl MidiStudio {
             .into_iter()
             .enumerate()
         {
-            if ui.input(|s| s.key_pressed(button)) && self.input.computer_keys[i].is_none() {
+            // A held arrangement key may auto-repeat after focus returns to Studio.
+            let pressed = ui.input(|s| {
+                s.events.iter().any(|event| {
+                    matches!(event,
+                        egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. }
+                            if *key == button && modifiers.is_none()
+                    )
+                })
+            });
+            if pressed && self.input.computer_keys[i].is_none() {
                 let key = base + i as u8;
                 self.input.computer_keys[i] = Some(key);
                 self.event(Event {
@@ -480,6 +502,54 @@ impl MidiStudio {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_focus_closes_only_computer_gates_and_ignores_key_repeat() {
+        let mut studio = MidiStudio::default();
+        let ctx = egui::Context::default();
+        let press = |s: &mut MidiStudio, key| {
+            super::super::tests::frame(
+                &ctx,
+                s,
+                vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        };
+        studio.input.keyboard = true;
+        studio.start(Instant::now(), 120., 0);
+        studio.event(Event {
+            time: Instant::now(),
+            channel: 0,
+            key: 60,
+            velocity: 85,
+        });
+        press(&mut studio, egui::Key::A);
+        assert_eq!(studio.take_triggers(), [(60, 85), (60, 100)]);
+        studio.set_editor_focus(false);
+        assert_eq!(studio.pattern.notes.len(), 1);
+        assert!(
+            studio
+                .input
+                .take
+                .as_ref()
+                .unwrap()
+                .held
+                .contains_key(&(0, 60))
+        );
+        press(&mut studio, egui::Key::G);
+        studio.set_editor_focus(true);
+        press(&mut studio, egui::Key::G);
+        assert!(studio.take_triggers().is_empty());
+        press(&mut studio, egui::Key::D);
+        assert_eq!(studio.take_triggers(), [(64, 100)]);
+        studio.stop(Instant::now());
+        assert_eq!(studio.pattern.notes.len(), 3);
+    }
 
     fn connected() -> (MidiStudio, Writer) {
         let (writer, device) = queue("test".into());

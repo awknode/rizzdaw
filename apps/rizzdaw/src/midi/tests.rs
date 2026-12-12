@@ -85,7 +85,7 @@ fn restore_is_validated_transactionally_and_edits_are_bounded() {
     assert_eq!(loaded.save(), saved);
 }
 
-fn frame(ctx: &egui::Context, studio: &mut MidiStudio, events: Vec<Event>) {
+pub(super) fn frame(ctx: &egui::Context, studio: &mut MidiStudio, events: Vec<Event>) {
     let screen = Rect::from_min_max(Pos2::ZERO, pos2(920., 460.));
     let raw = RawInput {
         screen_rect: Some(screen),
