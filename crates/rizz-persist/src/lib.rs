@@ -49,7 +49,7 @@ pub use project::{
     FileFormat, LoadedProject, OpenError, READ_ONLY_BANNER, decode_any, decode_json, decode_rizz,
     encode, encode_rizz, open_project, to_json_bytes,
 };
-#[cfg(feature = "fault-injection")]
+#[cfg(all(feature = "fault-injection", debug_assertions))]
 pub use save::Fault;
 pub use save::{
     SaveError, SaveErrorKind, SaveHandle, SaveJob, SaveOptions, SaveOutcome, SaveStep,
