@@ -4,7 +4,8 @@
 
 The [Studio guide](studio.md) covers the Linux development candidate.
 Its starting point is `6ea0dac`. Windows verification below applies to that
-baseline only. See [Studio acceptance](studio-acceptance.md) for the pending
+baseline only. See [Linux results and native screenshots](evidence/studio-linux.md)
+and [Studio acceptance](studio-acceptance.md) for the pending
 Windows, hardware and listening checks.
 
 | Area | Implementation and evidence |

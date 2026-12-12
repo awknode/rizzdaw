@@ -24,6 +24,8 @@ clips. Looping does not stretch audio or change the length of a WAV export.
 
 ## Chop the drums
 
+![A recorded take with 16 detected regions and a filled beat grid](screenshots/studio-sampler.png)
+
 1. Open **Sampler → Open sample…** and choose `examples/afterglow/break.wav`.
    This break contains two bars at 120 BPM. Select **Full sample** to start
    over if you're already editing a region.
@@ -49,6 +51,8 @@ and choose **Load selected clip · whole source**. This loads the underlying
 audio file, including material outside the current timeline trim.
 
 ## Make a melody
+
+![Two-bar, twelve-note pattern with a velocity lane](screenshots/studio-roll.png)
 
 1. In **MIDI Studio**, use **Import** on `examples/afterglow/glass.mid`.
    This replaces the current roll. The lead has 19 notes. Mute **Glass keys**
@@ -105,6 +109,8 @@ to the audio device clock.
 Placement uses the chosen timeline tick and a manual offset. Starting the
 input stream and starting playback aren't sample-locked. Test your interface
 before overdubbing and check the first transient against the grid.
+
+![Afterglow with a recorded take and a one-bar sampler print below the original tracks](screenshots/studio-prints.png)
 
 ## What travels with the song?
 

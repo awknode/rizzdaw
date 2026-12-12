@@ -12,6 +12,7 @@ project from the app or the command line.
 > **Which checkout?** `main` contains the Windows-verified Wave 3 app. The
 > `preview/studio` branch adds the recording, MIDI and sampling workspace.
 > Studio is under development. Use a copy of your project to try it.
+> [Linux test results and native screenshots](docs/evidence/studio-linux.md).
 
 ## Play Afterglow
 
