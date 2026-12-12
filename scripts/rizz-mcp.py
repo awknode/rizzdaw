@@ -240,7 +240,7 @@ def link_result(reply, action):
                 or not isinstance(problem.get('message'), str)):
             raise ValueError
         code = problem['code']
-        if code not in ('busy', 'expired', 'unauthorized', 'transport_denied', 'invalid_request', 'timeout'):
+        if code not in ('busy', 'expired', 'unauthorized', 'transport_denied', 'invalid_request', 'timeout', 'rejected'):
             code = 'link_rejected'
         return failure(code, 'Check Agent Link permissions and current transport in the desktop app.')
     status = reply.get('status')
