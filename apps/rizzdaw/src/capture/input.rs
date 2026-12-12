@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use cpal::traits::DeviceTrait;
 use cpal::{Device, FromSample, SizedSample};
-use rtrb::{Consumer, Producer};
+use rtrb::{Consumer, Producer, RingBuffer};
 
 use super::{Frame, Live, device};
 
@@ -15,20 +15,47 @@ pub(super) struct Tap {
     pub stereo: bool,
     pub skip: u64,
     pub remaining: u64,
+    pub previous: Option<(u64, usize)>,
 }
 
 impl Tap {
-    pub fn capture<T: SizedSample>(&mut self, data: &[T], channels: usize)
+    pub fn capture<T: SizedSample>(&mut self, data: &[T], channels: usize, capture_ns: u64)
     where
         f32: FromSample<T>,
     {
         let live = &self.live;
-        if live.stop.load(Relaxed) || live.failed.load(Relaxed) || !live.running.load(Relaxed) {
+        if live.stop.load(Relaxed) || live.failed.load(Relaxed) || !live.armed.load(Relaxed) {
             return;
         }
+        let channels = channels.max(1);
+        let frames = data.len() / channels;
+        if frames == 0 {
+            return;
+        }
+        let rate = u64::from(live.rate.load(Relaxed)).max(1);
+        if let Some((previous, n)) = self.previous {
+            // WASAPI timestamps come from the packet QPC. ALSA can derive
+            // capture from wall clock and delay; allow scheduling jitter.
+            let tolerance = if cfg!(windows) { 5_000_000 } else { 50_000_000 };
+            let expected = (n as u64).saturating_mul(1_000_000_000) / rate;
+            if capture_ns > previous.saturating_add(expected).saturating_add(tolerance) {
+                live.discontinuity.store(true, Relaxed);
+                live.stop.store(true, Relaxed);
+                return;
+            }
+        } else {
+            live.first_capture_ns.store(capture_ns, Relaxed);
+            live.running
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+        self.previous = Some((capture_ns, frames));
         let mut peaks = [0.0f32; 2];
         let mut count = 0u64;
-        for frame in data.chunks_exact(channels.max(1)) {
+        let mut monitor = self
+            .monitor
+            .as_mut()
+            .filter(|_| !live.monitor_muted.load(Relaxed));
+        for frame in data.chunks_exact(channels) {
             let read = |index| {
                 frame
                     .get(index)
@@ -43,10 +70,10 @@ impl Tap {
             };
             peaks[0] = peaks[0].max(l.abs());
             peaks[1] = peaks[1].max(r.abs());
-            if let Some(tx) = &mut self.monitor
+            if let Some(tx) = &mut monitor
                 && tx.push([l, r]).is_err()
             {
-                live.monitor_gap.store(true, Relaxed);
+                live.monitor_overruns.fetch_add(1, Relaxed);
             }
             if self.skip != 0 {
                 self.skip = self.skip.saturating_sub(1);
@@ -86,7 +113,9 @@ where
     let stream = device
         .build_input_stream(
             config,
-            move |data: &[T], _| tap.capture(data, channels),
+            move |data: &[T], info| {
+                tap.capture(data, channels, info.timestamp().capture.as_nanos() as u64)
+            },
             report,
             device::TIMEOUT,
         )
@@ -99,8 +128,41 @@ where
 }
 
 pub(super) struct Monitor {
-    pub queue: Consumer<Frame>,
-    pub live: Arc<Live>,
+    queue: Option<Consumer<Frame>>,
+    retire: Producer<Consumer<Frame>>,
+    live: Arc<Live>,
+    target: usize,
+    primed: bool,
+}
+
+impl Monitor {
+    pub fn new(
+        queue: Consumer<Frame>,
+        live: Arc<Live>,
+        target: usize,
+    ) -> (Self, Consumer<Consumer<Frame>>) {
+        let (retire, retired) = RingBuffer::new(1);
+        (
+            Self {
+                queue: Some(queue),
+                retire,
+                live,
+                target,
+                primed: false,
+            },
+            retired,
+        )
+    }
+}
+
+impl Drop for Monitor {
+    fn drop(&mut self) {
+        // Exactly one sender, one reserved slot, one send on destruction.
+        // Worker retains the receiver until BOTH streams have joined.
+        if let Some(queue) = self.queue.take() {
+            let _ = self.retire.push(queue);
+        }
+    }
 }
 
 impl device::Source for Monitor {
@@ -108,9 +170,27 @@ impl device::Source for Monitor {
         if self.live.stop.load(Relaxed) || self.live.monitor_muted.load(Relaxed) {
             return [0.0; 2];
         }
-        self.queue
-            .pop()
-            .unwrap_or_default()
-            .map(|x| x.clamp(-1.0, 1.0) * 0.125)
+        let Some(queue) = self.queue.as_mut() else {
+            return [0.0; 2];
+        };
+        let depth = queue.slots();
+        if !self.primed && depth < self.target {
+            return [0.0; 2];
+        }
+        self.primed = true;
+        if depth > self.target.saturating_mul(4) {
+            // Bound catch-up at one discarded monitor frame per output
+            // frame; never skip recorded frames or drain in a loop.
+            let _ = queue.pop();
+            self.live.monitor_overruns.fetch_add(1, Relaxed);
+        }
+        match queue.pop() {
+            Ok(frame) => frame.map(|x| x.clamp(-1.0, 1.0) * 0.125),
+            Err(_) => {
+                self.primed = false;
+                self.live.monitor_underruns.fetch_add(1, Relaxed);
+                [0.0; 2]
+            }
+        }
     }
 }

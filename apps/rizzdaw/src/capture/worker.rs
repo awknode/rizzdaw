@@ -45,16 +45,14 @@ fn input(prefs: &Preferences) -> Result<(cpal::Device, cpal::SupportedStreamConf
     Ok((device, config))
 }
 
-fn monitor(queue: Consumer<Frame>, live: Arc<Live>, rate: u32) -> Result<device::Stream, String> {
+fn monitor(source: Monitor, rate: u32) -> Result<device::Playing, String> {
     let (device, config) = device::output()?;
     if config.sample_rate() != rate {
         return Err(
             "Monitor needs matching input/output rates. Match them or disable monitoring.".into(),
         );
     }
-    let stream = device::speaker(&device, config, Monitor { queue, live })?;
-    stream.play()?;
-    Ok(stream)
+    device::speaker(&device, config, source)?.play()
 }
 
 struct Plan {
@@ -75,10 +73,18 @@ pub(super) fn record(
     let rate = config.sample_rate();
     let plan = Plan::new(&prefs, rate, bpm, at)?;
     live.rate.store(rate, Relaxed);
+    if prefs.bars == 0 {
+        live.riff_limit.store(plan.frames, Relaxed);
+    }
     let (disk, consumer) = RingBuffer::new(rate as usize * 2);
+    // Declared before both stream handles: retained through both joins, even
+    // if setup fails or a supervisor closes its own stream first.
+    let _monitor_retired;
     let (send, mut output) = if prefs.monitor {
         let (tx, rx) = RingBuffer::new(rate as usize / 10);
-        (Some(tx), Some(monitor(rx, live.clone(), rate)?))
+        let (source, retired) = Monitor::new(rx, live.clone(), rate as usize / 100);
+        _monitor_retired = retired;
+        (Some(tx), Some(monitor(source, rate)?))
     } else {
         (None, None)
     };
@@ -90,13 +96,18 @@ pub(super) fn record(
         stereo: prefs.stereo,
         skip: plan.skip,
         remaining: plan.frames,
+        previous: None,
     };
-    let mut stream = device::build!(&device, config, microphone, tap)?;
+    // Open before handing the producer to CPAL. The consumer then outlives
+    // the input stream on every exit, including a failed play or spawn.
     let mut sink = FileSink::open(&folder, plan.spec, consumer)?;
-    if let Err(message) = stream.play() {
-        return sink.finish(plan.ticks, Some(message), Ok(()));
-    }
-    live.running.store(true, Relaxed);
+    let mut stream = match device::build!(&device, config, microphone, tap).and_then(|stream| {
+        live.armed.store(true, Relaxed);
+        stream.play()
+    }) {
+        Ok(stream) => stream,
+        Err(message) => return sink.finish(plan.ticks, Some(message), Ok(())),
+    };
     let mut progress = Instant::now();
     let mut fault = None;
     let mut write = Ok(());
@@ -124,16 +135,27 @@ pub(super) fn record(
             std::thread::sleep(Duration::from_millis(3));
         }
     }
-    live.running.store(false, Relaxed);
     live.stop.store(true, Relaxed);
     drop(stream);
     drop(output);
+    live.running.store(false, Relaxed);
+    let fault = completion_fault(&live, fault);
+    sink.finish(plan.ticks, fault, write)
+}
+
+fn completion_fault(live: &Live, mut fault: Option<String>) -> Option<String> {
     if live.overflow.load(Relaxed) {
         fault = Some("Recording buffer overflow".into());
+    } else if live.discontinuity.load(Relaxed) {
+        fault = Some("Input timestamp gap".into());
     } else if live.failed.load(Relaxed) && fault.is_none() {
         fault = Some("Input disconnected".into());
+    } else if live.riff_limit.load(Relaxed) != 0
+        && live.frames.load(Relaxed) >= live.riff_limit.load(Relaxed)
+    {
+        fault = Some("Recording stopped at the RIFF size limit".into());
     }
-    sink.finish(plan.ticks, fault, write)
+    fault
 }
 
 struct FileSink {
