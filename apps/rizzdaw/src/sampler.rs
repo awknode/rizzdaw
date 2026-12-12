@@ -1,6 +1,7 @@
 //! Non-real-time sampler editor. All renders (including auditions) allocate;
 //! send only prepared PCM to the audio side. Poll from the host UI update.
 
+mod fit;
 mod panel;
 mod render;
 mod source;
@@ -30,6 +31,9 @@ struct Patch {
     pitch: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_bpm: Option<f64>,
+    /// Sixteenth notes for the fitted region. Absent means natural playback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fit_steps: Option<u8>,
     reverse: bool,
     gain_db: f32,
     attack_ms: f32,
@@ -50,6 +54,7 @@ impl Patch {
             root: 60,
             pitch: 0.0,
             source_bpm: None,
+            fit_steps: None,
             reverse: false,
             gain_db: 0.0,
             attack_ms: 0.0,
@@ -71,6 +76,7 @@ impl Patch {
             && self.selected < self.count()
             && self.root <= 112
             && (-24.0..=24.0).contains(&self.pitch)
+            && self.fit_steps.is_none_or(|steps| (1..=64).contains(&steps))
             && self
                 .source_bpm
                 .is_none_or(|bpm| (20.0..=999.0).contains(&bpm))
@@ -146,6 +152,7 @@ type Decoded = Result<(Source, Audio), String>;
 pub struct Sampler {
     patch: Patch,
     audio: Option<Audio>,
+    fit: fit::Cache,
     worker: Option<Receiver<Decoded>>,
     discard: bool,
     pending: Option<Request>,
@@ -170,6 +177,7 @@ impl Default for Sampler {
         Self {
             patch,
             audio: Some(Audio::demo()),
+            fit: fit::Cache::default(),
             worker: None,
             discard: false,
             pending: None,
@@ -211,6 +219,7 @@ impl Sampler {
         };
         self.patch = patch;
         self.audio = audio;
+        self.fit.invalidate();
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -264,6 +273,7 @@ impl Sampler {
     }
 
     pub fn poll(&mut self) {
+        self.fit.poll();
         let Some(rx) = &self.worker else {
             return;
         };

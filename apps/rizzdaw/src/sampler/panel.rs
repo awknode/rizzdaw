@@ -139,10 +139,31 @@ impl Sampler {
             } else {
                 ui.colored_label(TEXT_DIM, "No steady pulse");
             }
-            if let Some(tempo) = p.source_bpm.or(pulse.map(|x| x.bpm)) {
-                let span = p.edges[p.selected + 1] - p.edges[p.selected];
-                let beats = span as f64 * tempo / (60. * p.source.rate() as f64);
+            let tempo = p.source_bpm.or(pulse.map(|x| x.bpm));
+            let span = p.edges[p.selected + 1] - p.edges[p.selected];
+            let beats = span as f64 * tempo.unwrap_or(bpm) / (60. * p.source.rate() as f64);
+            if tempo.is_some() {
                 ui.label(format!("{beats:.2} beats"));
+            }
+            ui.separator();
+            let active = !p.beat && p.fit_steps.is_some();
+            if ui.selectable_label(active,"Fit region")
+                .on_hover_text("Switch to Region output. Fit the selection to project beats, independently of Pitch. Pads and grid keep their natural tuning.")
+                .clicked() {
+                p.beat = false;
+                p.fit_steps = if active { None } else { Some((beats * 4.).round().clamp(1.,64.) as u8) };
+            }
+            if !p.beat && let Some(steps) = &mut p.fit_steps {
+                let mut target = f64::from(*steps) / 4.;
+                field(ui,"Beats",DragValue::new(&mut target).speed(0.25).range(0.25..=16.).fixed_decimals(2));
+                *steps = (target*4.).round() as u8;
+                if let Some(audio) = &self.audio {
+                    match self.fit.prepare(audio,p,bpm) {
+                        Ok(false) => {ui.spinner(); ui.label("Preparing…");}
+                        Ok(true) => {ui.colored_label(SUCCESS, format!("Ready · {bpm:.1} BPM"));}
+                        Err(reason) => {ui.colored_label(WARNING,reason);}
+                    }
+                }
             }
         });
     }
@@ -247,8 +268,11 @@ impl Sampler {
             && let Some(t) = playhead
         {
             let ratio = 2f64.powf(p.pitch as f64 / 12.);
-            let offset = t as f64 * 60. * p.source.rate() as f64 * ratio / (960. * bpm);
             let span = p.edges[p.selected + 1] - p.edges[p.selected];
+            let offset = match p.fit_steps {
+                Some(steps) => f64::from(t) * span as f64 / f64::from(u32::from(steps) * STEP),
+                None => t as f64 * 60. * p.source.rate() as f64 * ratio / (960. * bpm),
+            };
             if offset >= 0. && offset < span as f64 {
                 let dx = (right - left) * offset as f32 / span as f32;
                 paint.vline(
@@ -369,7 +393,9 @@ impl Sampler {
         ui.horizontal(|ui| {
             ui.strong("Output");
             ui.selectable_value(&mut p.beat, false, "Region")
-                .on_hover_text("Render the selected slice at its natural tuned length");
+                .on_hover_text(
+                    "Render the selection at its natural tuned length or use Fit region",
+                );
             ui.selectable_value(&mut p.beat, true, "Beat loop")
                 .on_hover_text("Render one 4/4 bar. Each hit cuts off the previous one.");
             ui.separator();
