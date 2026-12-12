@@ -94,7 +94,12 @@ impl Live {
         !self.failed.load(Relaxed)
             && self
                 .phase
-                .compare_exchange(WAITING, TAKING, std::sync::atomic::Ordering::Release, Relaxed)
+                .compare_exchange(
+                    WAITING,
+                    TAKING,
+                    std::sync::atomic::Ordering::Release,
+                    Relaxed,
+                )
                 .is_ok()
     }
 

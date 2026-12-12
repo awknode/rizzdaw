@@ -5,7 +5,10 @@ use cpal::traits::DeviceTrait;
 use cpal::{Device, FromSample, SizedSample};
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use super::{Frame, Live, device, metronome::CountIn};
+use super::{
+    Frame, Live, device,
+    metronome::{Click, CountIn},
+};
 
 pub(super) struct Tap {
     pub live: Arc<Live>,
@@ -143,6 +146,7 @@ where
 }
 
 pub(super) struct Monitor {
+    click: Option<Click>,
     queue: Option<Consumer<Frame>>,
     retire: Producer<Consumer<Frame>>,
     live: Arc<Live>,
@@ -152,14 +156,16 @@ pub(super) struct Monitor {
 
 impl Monitor {
     pub fn new(
-        queue: Consumer<Frame>,
+        queue: Option<Consumer<Frame>>,
+        click: Option<Click>,
         live: Arc<Live>,
         target: usize,
     ) -> (Self, Consumer<Consumer<Frame>>) {
         let (retire, retired) = RingBuffer::new(1);
         (
             Self {
-                queue: Some(queue),
+                queue,
+                click,
                 retire,
                 live,
                 target,
@@ -182,9 +188,21 @@ impl Drop for Monitor {
 
 impl device::Source for Monitor {
     fn next(&mut self) -> Frame {
-        if self.live.stop.load(Relaxed) || self.live.monitor_muted.load(Relaxed) {
+        if self.live.stop.load(Relaxed)
+            || self.live.failed.load(Relaxed)
+            || self.live.monitor_muted.load(Relaxed)
+            || self.live.received.load(Relaxed) == 0
+        {
             return [0.0; 2];
         }
+        // Neither monitor priming nor queue catch-up changes the click clock.
+        let click = self.click.as_mut().map_or(0., Click::next);
+        self.input().map(|sample| sample + click)
+    }
+}
+
+impl Monitor {
+    fn input(&mut self) -> Frame {
         let Some(queue) = self.queue.as_mut() else {
             return [0.0; 2];
         };

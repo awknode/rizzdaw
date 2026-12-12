@@ -157,7 +157,11 @@ fn stereo_punch_monitor_and_overflow_preserve_prefix() {
             remaining: if overflow { 8 } else { 2 },
             previous: None,
         };
-        let (mut monitor, retired) = Monitor::new(queue, live.clone(), 1);
+        let map = ConstantTempoMap::new(TempoBpm::new(120.).unwrap(), 48000).unwrap();
+        let mut settings = prefs.click.clone();
+        settings.through_take = true;
+        let click = Click::new(&settings, map, 0);
+        let (mut monitor, retired) = Monitor::new(Some(queue), Some(click), live.clone(), 1);
         let mut output = [1.0f32; 4];
         let sink = FileSink::open(&dir, plan.spec, rx).unwrap();
         let path = sink.path.clone();
@@ -183,7 +187,11 @@ fn stereo_punch_monitor_and_overflow_preserve_prefix() {
         assert_eq!(retired.slots(), 1);
         assert_eq!(live.monitor_underruns.load(Relaxed), 1);
         assert_eq!(live.first_capture_ns.load(Relaxed), 100);
-        assert_eq!(output, [0.125, -0.125, 0.0, 0.0]);
+        // First strike adds 0.125 to both sides; the oscillator continues
+        // even on input underrun. The raw WAV bytes below must be unaffected.
+        assert_eq!(output[..2], [0.25, 0.0]);
+        assert_eq!(output[2], output[3]);
+        assert!(output[2] > 0.1);
         assert_eq!(live.frames.load(Relaxed), 2);
         assert_eq!(live.overflow.load(Relaxed), overflow);
         assert!(live.stop.load(Relaxed));
