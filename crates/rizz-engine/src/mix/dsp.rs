@@ -4,10 +4,13 @@ use super::{Patch, Point, Role};
 use rizz_core::{ConstantTempoMap, Ticks, TimeMap, TrackId};
 use rizz_dsp::db_to_lin;
 
+mod wet;
+
 /// One plan's processing state for a single track or bus.
 pub struct Channel {
     role: Role,
     rate: u32,
+    effect: wet::Effect,
     duck: Option<Duck>,
     volume: Lane,
     pan: Lane,
@@ -20,6 +23,7 @@ impl Channel {
         Self {
             role: patch.role,
             rate,
+            effect: wet::Effect::new(patch.role, map),
             duck: patch
                 .duck_from
                 .map(|source| Duck::new(source, patch.duck_db, rate)),
@@ -38,6 +42,7 @@ impl Channel {
         positions: &[i64],
     ) {
         for (i, ((l, r), &at)) in left.iter_mut().zip(right).zip(positions).enumerate() {
+            let (a, b) = self.effect.step(finite(*l), finite(*r));
             let reduction = self.duck.as_mut().map_or(0., |duck| {
                 let key = side.and_then(|(a, b)| Some((*a.get(i)?, *b.get(i)?)));
                 duck.step(key.unwrap_or_default())
@@ -46,12 +51,13 @@ impl Channel {
             let gain = if db == 0. { 1. } else { db_to_lin(db) };
             // Relative stereo balance: leave the favoured side (and centre) alone.
             let pan = self.pan.at(at);
-            *l = finite(*l * gain * (1. - pan.max(0.)));
-            *r = finite(*r * gain * (1. + pan.min(0.)));
+            *l = finite(a * gain * (1. - pan.max(0.)));
+            *r = finite(b * gain * (1. + pan.min(0.)));
         }
     }
 
     pub fn reset(&mut self) {
+        self.effect.reset();
         if let Some(duck) = &mut self.duck {
             duck.envelope = 0.;
         }
@@ -62,6 +68,7 @@ impl Channel {
         if self.rate != previous.rate || self.role != previous.role {
             return;
         }
+        self.effect.carry(&mut previous.effect);
         if let (Some(new), Some(old)) = (&mut self.duck, &previous.duck)
             && new.source == old.source
         {
