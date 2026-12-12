@@ -9,10 +9,9 @@ project from the app or the command line.
 
 [Start with a song](#play-afterglow) · [Build and run](#build-and-run) · [Studio guide](docs/studio.md) · [Keyboard controls](#keyboard-controls) · [Contribute](#contribute)
 
-> **Which checkout?** `main` contains the Windows-verified Wave 3 app. The
-> `preview/studio` branch adds the recording, MIDI and sampling workspace.
-> Studio is under development. Use a copy of your project to try it.
-> [Linux test results and native screenshots](docs/evidence/studio-linux.md).
+> **Live preview.** `preview/live` adds editable, tempo-aware synth clips to
+> the Studio workspace. `main` is the Windows-verified Wave 3 build. Try
+> these development features with a copy of your project.
 
 ## Play Afterglow
 
@@ -23,7 +22,7 @@ and the lead's MIDI file. No plugins or controller required.
 After building, run this from the Studio checkout:
 
 ```sh
-cargo run --locked -p rizzdaw -- examples/afterglow/Afterglow.rizz.json
+cargo run --locked -p rizzdaw -- examples/afterglow/Afterglow-Live.rizz.json
 ```
 
 Press **Space**. Solo the break, bring the bass back in and listen to where
@@ -39,10 +38,13 @@ use **Ctrl+Shift+S** and choose a new `.rizz` filename.
 | [Write a melody](docs/studio.md#make-a-melody) | Draw notes in the piano roll, overdub from MIDI or the computer keyboard, and play the synth or your own sampled sound. |
 | [Loop the song](docs/studio.md#three-things-you-can-loop) | Select clips or pick a 1/2/4/8-bar range from the Studio strip. |
 
-Studio keeps an editable instrument draft per project. Print it to audio
-to hear it on the timeline, run it through effects and include it in the
-export. The timeline still uses audio tracks. Live MIDI tracks and CLAP
-instruments are future work.
+**Edit a timeline melody:** select the **MIDI · Glass keys** clip, open
+**MIDI Studio → Load selected MIDI**, and move a note. Choose **Update MIDI
+clip** to hear the change in the arrangement. For a second part, use **Add
+MIDI clip**. Each clip keeps its own notes and synth tone. [How playback
+works](docs/live-design.md).
+
+![The live Afterglow lead open for editing in the piano roll](docs/screenshots/live-roll.png)
 
 ## Build and run
 
@@ -55,7 +57,7 @@ and [Rustup](https://rustup.rs/). The repository pins Rust 1.100.1.
 | Linux x86-64 | ALSA headers, X11/Wayland development files and a Vulkan driver. [Debian package list and device setup](docs/linux-development.md). |
 
 ```sh
-git clone --branch preview/studio https://github.com/mojomast/rizzdaw.git
+git clone --branch preview/live https://github.com/mojomast/rizzdaw.git
 cd rizzdaw
 cargo build --locked -p rizzdaw -p rizzdaw-cli
 cargo run --locked -p rizzdaw

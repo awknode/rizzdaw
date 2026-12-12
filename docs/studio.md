@@ -8,7 +8,23 @@ the sampler also has a built-in **Demo** you can try in an empty session.
 **Preview** plays a snapshot of the current pattern. Choose **Repeat**
 before starting it for continuous playback. Stop and start again to hear
 your edits. **Print to Arrange** writes a new stereo WAV and places it on a
-new track at the arrangement cursor. Close Studio to mix or export the song.
+new track at the arrangement cursor. With the synth selected you can also
+keep the notes editable. Close Studio to mix or export the song.
+
+### Edit a clip on the timeline
+
+Use **Piano roll → Synth → Add MIDI clip** to put the current pattern at
+the arrangement cursor. Select the resulting clip or one of its duplicates
+and click **Load selected MIDI** to bring its notes back into the roll.
+**Update MIDI clip** commits your changes in one arrangement undo step.
+Keep the same bar count when editing an already trimmed clip. Use **Add MIDI
+clip** to make a different length variation on another track.
+
+The synth follows tempo changes during timeline playback and WAV export.
+Each revision also produces a backing WAV for readers that only understand
+audio. Keep those files with your project. A future or unsupported pattern
+can still play its backing track. **Print to Arrange** deliberately renders
+a fixed performance; use it for sampler hits or to freeze the sound.
 
 ## Three things you can loop
 
@@ -123,7 +139,7 @@ before overdubbing and check the first transient against the grid.
   restore the identical file at the recorded location and use **Retry saved
   source**. The source limit is 32 MiB and six million decoded frames at
   8–192 kHz. For long recordings, export a shorter excerpt first.
-- **The timeline** plays audio. Print a pattern to make it part of the mix.
+- **The timeline** plays synth clips and audio. Print a pattern to freeze it.
   Changes in the roll or sampler don't rewrite clips already printed. Use
   **Project → Collect and Save…** to gather timeline media. Keep a separate
   copy of any sampler source that isn't on the timeline.
