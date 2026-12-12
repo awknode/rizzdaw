@@ -123,6 +123,19 @@ impl Studio {
         {
             return;
         }
+        let data = self.draft(session);
+        // A verified background source can become ready without a recipe change.
+        if Some(&data) != session.studio_data()
+            && let Err(e) = session.set_studio_data(data)
+        {
+            self.status = format!("Draft not saved: {e}");
+            return;
+        }
+        self.revisions = self.revision();
+        self.rack_revision = self.drums.revision;
+    }
+
+    fn draft(&self, session: &Session) -> Value {
         let mut data = session
             .studio_data()
             .cloned()
@@ -135,15 +148,28 @@ impl Studio {
         if self.rack_revision != self.drums.revision && self.drums.protected.is_none() {
             data["rack"] = json!(self.drums.rack);
         }
-        // A verified background source can become ready without a recipe change.
-        if Some(&data) != session.studio_data()
-            && let Err(e) = session.set_studio_data(data)
+        data
+    }
+
+    fn update_patch(&self, session: &mut Session, patch: Option<Value>) -> Result<(), String> {
+        if self.epoch != Some(session.studio_epoch())
+            || self.protected.is_some()
+            || session.read_only()
         {
-            self.status = format!("Draft not saved: {e}");
-            return;
+            return Err("Project unavailable for patch changes".into());
         }
-        self.revisions = self.revision();
-        self.rack_revision = self.drums.revision;
+        let saved = print::Patch::saved(session.studio_data())?;
+        let mut data = self.draft(session);
+        match (saved, patch) {
+            (None, Some(value)) => data[print::PATCH] = value,
+            (Some(_), None) if !self.busy() && !self.midi.recording() => {
+                data.as_object_mut()
+                    .ok_or("Invalid Studio data")?
+                    .remove(print::PATCH);
+            }
+            _ => return Err("CLAP patch slot changed or busy".into()),
+        }
+        session.set_studio_data(data)
     }
 
     fn stop(&mut self) {
@@ -272,8 +298,10 @@ impl Studio {
         session: &Session,
         key: &rizz_plugin::FileKey,
         id: &str,
+        mode: print::Mode,
     ) -> Result<(), String> {
         if self.tab != Some(Tab::Midi)
+            || self.epoch != Some(session.studio_epoch())
             || session.read_only()
             || self.protected.is_some()
             || self.busy()
@@ -297,7 +325,7 @@ impl Studio {
         self.printing = Some(print::spawn(
             session.paths.local.join("Prints"),
             "Instrument",
-            print::Source::Instrument(job),
+            print::Source::Instrument(job, mode),
             rate,
             cursor(session),
         )?);
@@ -305,9 +333,14 @@ impl Studio {
         Ok(())
     }
 
-    fn finished(&mut self, session: &mut Session, out: print::Output, take: bool) {
-        let (path, at_ticks) = match out {
-            Ok(ok) => ok,
+    fn finished(
+        &mut self,
+        session: &mut Session,
+        out: Result<impl Into<print::Printed>, String>,
+        take: bool,
+    ) {
+        let print::Printed(path, at_ticks, patch) = match out {
+            Ok(ok) => ok.into(),
             Err(e) => {
                 self.status = e;
                 return;
@@ -322,6 +355,13 @@ impl Studio {
                 path.display()
             ));
             return;
+        }
+        if let Some(patch) = patch {
+            let notice = match self.update_patch(session, Some(patch)) {
+                Ok(()) => "CLAP patch remembered · Save the project to keep it".into(),
+                Err(e) => format!("Patch not remembered: {e}"),
+            };
+            session.notices.push(notice);
         }
         match session.apply(ModelAction::ImportFiles {
             paths: vec![path.clone()],
@@ -367,12 +407,10 @@ impl Studio {
         if self.printing.as_ref().is_some_and(JoinHandle::is_finished)
             && let Some(job) = self.printing.take()
         {
-            self.finished(
-                session,
-                job.join()
-                    .unwrap_or_else(|_| Err("Print worker failed".into())),
-                false,
-            );
+            let result = job
+                .join()
+                .unwrap_or_else(|_| Err("Print worker failed".into()));
+            self.finished(session, result, false);
         }
         if !session.media.importing()
             && let Some(path) = self.importing.take()

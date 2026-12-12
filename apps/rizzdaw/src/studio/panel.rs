@@ -1,4 +1,4 @@
-use super::{Studio, Tab, cursor, selected_source};
+use super::{Studio, Tab, cursor, print, selected_source};
 use crate::Session;
 use egui::{Button, Frame, Label, RichText, Ui, vec2};
 use rizz_ui::{
@@ -185,6 +185,102 @@ impl Studio {
         }
     }
 
+    fn clap_menu(&mut self, ui: &mut Ui, session: &mut Session) {
+        ui.set_max_width(340.);
+        ui.label("Print these notes to a stereo track at the cursor. Preview stays unchanged. Choose only instruments and projects you trust.");
+        ui.separator();
+        let scanning = session.host().scan_running();
+        let remember = match print::Patch::saved(session.studio_data()) {
+            Ok(None) => {
+                ui.label("Remember one default patch with this project (up to 256 KiB).");
+                true
+            }
+            Err(reason) => {
+                ui.colored_label(WARNING, reason);
+                false
+            }
+            Ok(Some(patch)) => {
+                ui.strong("Saved patch");
+                if !scanning {
+                    if let Some((key, plugin)) =
+                        crate::instrument::candidates(session.host().cache())
+                            .find(|(key, p)| patch.matches(key, &p.id))
+                    {
+                        ui.label(format!("{} · {}", plugin.name, plugin.vendor));
+                        if ui
+                            .button("Print using saved patch")
+                            .on_hover_text(format!("{}\n{}", plugin.id, key.path.display()))
+                            .clicked()
+                        {
+                            ui.close();
+                            if let Err(e) = patch
+                                .recall(key, &plugin.id)
+                                .and_then(|mode| self.print_clap(session, key, &plugin.id, mode))
+                            {
+                                self.status = e;
+                            }
+                            return;
+                        }
+                    } else {
+                        ui.colored_label(
+                            WARNING,
+                            "No matching instrument · Check your plugin scan",
+                        );
+                        ui.add(Label::new(patch.id).truncate());
+                    }
+                }
+                if ui.button("Clear saved patch").on_hover_text("Free this slot to remember another patch. Printed audio stays in the arrangement.").clicked() {
+                    self.status = self.update_patch(session, None)
+                        .map_or_else(|e| e, |()| "Saved CLAP patch cleared".into());
+                    ui.close();
+                    return;
+                }
+                false
+            }
+        };
+        ui.separator();
+        if scanning {
+            ui.label("Scanning plugins…");
+            return;
+        }
+        ui.strong("Default patches");
+        let mut instruments = crate::instrument::candidates(session.host().cache()).peekable();
+        if instruments.peek().is_none() {
+            ui.label(
+                "No scanned CLAP instruments with zero audio inputs and mono or stereo output.",
+            );
+        }
+        egui::ScrollArea::vertical()
+            .max_height(220.)
+            .show(ui, |ui| {
+                for (key, plugin) in instruments {
+                    let details = format!("{}\n{}", plugin.id, key.path.display());
+                    let mode = if ui
+                        .button(format!("Print {} · {}", plugin.name, plugin.vendor))
+                        .on_hover_text(&details)
+                        .clicked()
+                    {
+                        print::Mode::Default
+                    } else if remember
+                        && ui
+                            .button("Print and remember patch")
+                            .on_hover_text(&details)
+                            .clicked()
+                    {
+                        print::Mode::Remember
+                    } else {
+                        ui.separator();
+                        continue;
+                    };
+                    ui.close();
+                    if let Err(e) = self.print_clap(session, key, &plugin.id, mode) {
+                        self.status = e;
+                    }
+                    break;
+                }
+            });
+    }
+
     fn tools(&mut self, ui: &mut Ui, session: &mut Session) {
         let editable = !session.read_only() && self.protected.is_none();
         ui.horizontal(|ui| {
@@ -217,30 +313,7 @@ impl Studio {
                             self.stop();
                         }
                         ui.add_enabled_ui(!self.busy(), |ui| {
-                            ui.menu_button("Print CLAP…", |ui| {
-                                ui.set_max_width(320.);
-                                ui.label("Choose a trusted instrument to print these notes with its default patch. Adds a stereo audio track at the cursor. Preview stays unchanged.");
-                                ui.separator();
-                                if session.host().scan_running() {
-                                    ui.label("Scanning plugins…");
-                                    return;
-                                }
-                                let mut instruments = crate::instrument::candidates(session.host().cache()).peekable();
-                                if instruments.peek().is_none() {
-                                    ui.label("No scanned CLAP instruments with zero audio inputs and mono or stereo output.");
-                                }
-                                egui::ScrollArea::vertical().max_height(220.).show(ui, |ui| {
-                                    for (key, plugin) in instruments {
-                                        if ui.button(format!("Print {} · {}", plugin.name, plugin.vendor))
-                                            .on_hover_text(format!("{}\n{}", plugin.id, key.path.display())).clicked() {
-                                            ui.close();
-                                            if let Err(e) = self.print_clap(session, key, &plugin.id) {
-                                                self.status = e;
-                                            }
-                                        }
-                                    }
-                                });
-                            });
+                            ui.menu_button("Print CLAP…", |ui| self.clap_menu(ui, session));
                         });
                         if ui
                             .add_enabled(!self.busy() && self.can_load(session), Button::new("Load selected MIDI"))
