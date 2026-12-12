@@ -165,7 +165,12 @@ pub(super) fn run(args: &[OsString]) -> Option<u8> {
                 EXIT_IO_ERROR
             }
         }
-        Err(e) => {
+        Err(mut e) => {
+            // A selector, parameter key or decoder error can include user data.
+            if e.message.len() > 1024 {
+                e.message.truncate(e.message.floor_char_boundary(1024));
+                e.message.push('…');
+            }
             let error = json!({"version":1,"ok":false,"error":{
                 "code":e.code,"message":e.message,"index":e.index
             }});
