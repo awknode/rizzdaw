@@ -31,6 +31,7 @@ impl Sampler {
                 return;
             }
             self.waveform(ui, bpm, playhead);
+            self.timing(ui, bpm);
             self.markers(ui);
             self.controls(ui);
             self.pads(ui);
@@ -69,7 +70,7 @@ impl Sampler {
             let name = source
                 .path()
                 .and_then(|p| p.file_name()?.to_str())
-                .unwrap_or("Glass & Gravity · 120 BPM");
+                .unwrap_or("Glass & Gravity");
             let info = format!(
                 "{name}   /   {:.2} s   /   {} Hz",
                 source.frames() as f64 / source.rate() as f64,
@@ -90,6 +91,58 @@ impl Sampler {
                         || "Synthesized percussion".into(),
                         |p| p.display().to_string(),
                     ));
+            }
+        });
+    }
+
+    fn timing(&mut self, ui: &mut Ui, bpm: f64) {
+        let pulse = self.audio.as_ref().and_then(|a| a.pulse);
+        let p = &mut self.patch;
+        ui.horizontal(|ui| {
+            let label = ui.strong("Source BPM").id;
+            if let Some(mut tempo) = p.source_bpm.or(pulse.map(|x| x.bpm)) {
+                if ui
+                    .add(
+                        DragValue::new(&mut tempo)
+                            .speed(0.1)
+                            .fixed_decimals(1)
+                            .range(20.0..=999.0),
+                    )
+                    .labelled_by(label)
+                    .changed()
+                {
+                    p.source_bpm = Some(tempo);
+                }
+                for (label, factor) in [("½", 0.5), ("×2", 2.)] {
+                    let corrected = tempo * factor;
+                    if ui
+                        .add_enabled((20.0..=999.0).contains(&corrected), Button::new(label))
+                        .clicked()
+                    {
+                        p.source_bpm = Some(corrected);
+                    }
+                }
+            } else if ui.button("Set BPM").clicked() {
+                p.source_bpm = Some(bpm);
+            }
+            if p.source_bpm.is_some() {
+                if ui
+                    .button("Auto")
+                    .on_hover_text("Clear manual correction")
+                    .clicked()
+                {
+                    p.source_bpm = None;
+                }
+            } else if let Some(x) = pulse {
+                ui.colored_label(SUCCESS, format!("{:.0}%", x.confidence * 100.))
+                    .on_hover_text("Pulse confidence · Check half or double time by ear");
+            } else {
+                ui.colored_label(TEXT_DIM, "No steady pulse");
+            }
+            if let Some(tempo) = p.source_bpm.or(pulse.map(|x| x.bpm)) {
+                let span = p.edges[p.selected + 1] - p.edges[p.selected];
+                let beats = span as f64 * tempo / (60. * p.source.rate() as f64);
+                ui.label(format!("{beats:.2} beats"));
             }
         });
     }

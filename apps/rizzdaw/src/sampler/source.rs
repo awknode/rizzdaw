@@ -129,6 +129,7 @@ pub(super) struct Audio {
     pub frames: Vec<[f32; 2]>,
     pub peaks: Vec<(f32, f32)>,
     pub warning: String,
+    pub pulse: Option<Pulse>,
     // (native frame, salience), strongest first
     onsets: Vec<(usize, f32)>,
 }
@@ -148,6 +149,7 @@ impl Audio {
         Self {
             frames,
             peaks,
+            pulse: estimate(&onsets, rate),
             onsets,
             warning: String::new(),
         }
@@ -206,6 +208,64 @@ impl Audio {
         cuts.sort_unstable();
         cuts
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Pulse {
+    pub bpm: f64,
+    pub confidence: f64,
+}
+
+/// Cluster successive inter-onset intervals from the strongest attacks. Fold
+/// subdivisions into the 60–200 BPM range; an octave choice is only a hint.
+/// Confidence measures agreeing intervals, not certainty of the beat unit.
+fn estimate(onsets: &[(usize, f32)], rate: u32) -> Option<Pulse> {
+    let floor = onsets.first()?.1 * 0.12;
+    let mut attacks: Vec<_> = onsets
+        .iter()
+        .take(1024)
+        .take_while(|(_, s)| *s >= floor)
+        .map(|(i, _)| *i)
+        .collect();
+    attacks.sort_unstable();
+    attacks.dedup_by(|a, b| a.abs_diff(*b) < rate as usize / 15);
+    let intervals: Vec<_> = attacks
+        .windows(2)
+        .map(|w| {
+            let mut dt = (w[1] - w[0]) as f64 / f64::from(rate);
+            if dt > 2.0 {
+                return 0.;
+            }
+            while dt < 0.30 {
+                dt *= 2.;
+            }
+            if dt > 1.0 {
+                dt *= 0.5;
+            }
+            dt
+        })
+        .collect();
+    let mut best = (0, 0.);
+    for &candidate in intervals.iter().take(128).filter(|&&dt| dt > 0.) {
+        let mut count = 0;
+        let mut sum = 0.;
+        for &dt in &intervals {
+            if (candidate - dt).abs() <= candidate * 0.055 {
+                count += 1;
+                sum += dt;
+            }
+        }
+        if count > best.0 {
+            best = (count, sum);
+        }
+    }
+    if best.0 < 3 || best.0 * 5 < intervals.len() * 3 {
+        return None;
+    }
+    Some(Pulse {
+        bpm: 60. * best.0 as f64 / best.1,
+        confidence: (best.0 as f64 / intervals.len() as f64) * (best.0 as f64 / 6.).min(1.),
+    })
 }
 
 /// Positive flux of short-time RMS and first-difference RMS (bright attacks).

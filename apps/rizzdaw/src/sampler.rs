@@ -28,6 +28,8 @@ struct Patch {
     pitched: bool,
     root: u8,
     pitch: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_bpm: Option<f64>,
     reverse: bool,
     gain_db: f32,
     attack_ms: f32,
@@ -47,6 +49,7 @@ impl Patch {
             pitched: false,
             root: 60,
             pitch: 0.0,
+            source_bpm: None,
             reverse: false,
             gain_db: 0.0,
             attack_ms: 0.0,
@@ -68,6 +71,9 @@ impl Patch {
             && self.selected < self.count()
             && self.root <= 112
             && (-24.0..=24.0).contains(&self.pitch)
+            && self
+                .source_bpm
+                .is_none_or(|bpm| (20.0..=999.0).contains(&bpm))
             && (-60.0..=12.0).contains(&self.gain_db)
             && (0.0..=500.0).contains(&self.attack_ms)
             && (0.0..=500.0).contains(&self.release_ms)
