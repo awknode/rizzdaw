@@ -36,8 +36,7 @@ impl GenericParam {
 /// Linear plain → normalized mapping, clamped to `[0, 1]`.
 #[must_use]
 pub fn normalize_param(info: &PluginParamInfo, value: f64) -> Option<f64> {
-    if !(info.min.is_finite() && info.max.is_finite() && info.max > info.min && value.is_finite())
-    {
+    if !(info.min.is_finite() && info.max.is_finite() && info.max > info.min && value.is_finite()) {
         return None;
     }
     Some(((value - info.min) / (info.max - info.min)).clamp(0.0, 1.0))

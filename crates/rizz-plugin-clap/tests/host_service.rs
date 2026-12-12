@@ -6,9 +6,7 @@ use std::time::{Duration, Instant};
 
 use common::{Variant, plugin_path, temp_dir};
 use rizz_core::plugin_api::PluginProcessor;
-use rizz_plugin::{
-    CacheEntry, ChildScanner, EntryStatus, FileKey, ScanCache, ScanProgress,
-};
+use rizz_plugin::{CacheEntry, ChildScanner, EntryStatus, FileKey, ScanCache, ScanProgress};
 use rizz_plugin_clap::host_service::{
     PluginHostError, PluginHostEvent, PluginHostService, RemoveInstanceResult,
     RestartRequestResult, RestoreOutcome,
@@ -31,10 +29,7 @@ fn service() -> PluginHostService {
     PluginHostService::new_with_clap(cache_with_test_plugin())
 }
 
-fn run_gain_processor(
-    processor: &mut dyn PluginProcessor,
-    input: &[f32],
-) -> (Vec<f32>, Vec<f32>) {
+fn run_gain_processor(processor: &mut dyn PluginProcessor, input: &[f32]) -> (Vec<f32>, Vec<f32>) {
     let mut left = vec![0.0; input.len()];
     let mut right = vec![0.0; input.len()];
     let inputs: [&[f32]; 2] = [input, input];
@@ -93,6 +88,10 @@ fn checkout_activation_release_and_restart_lifecycle() {
     assert!(service.is_active(instance));
     drop(device.processor);
     let _ = service.poll();
+    assert!(
+        !service.is_active(instance),
+        "retirement alone deactivates the instance before re-checkout"
+    );
     assert_eq!(
         service.restart_instance(instance).unwrap(),
         RestartRequestResult::Ready
@@ -127,7 +126,10 @@ fn generic_normalized_parameters_and_missing_placeholders() {
     );
     assert!(matches!(outcome, RestoreOutcome::Missing(_)), "{outcome:?}");
     assert!(service.is_missing(missing_id));
-    assert_eq!(service.instance_name(missing_id).as_deref(), Some("Not Installed"));
+    assert_eq!(
+        service.instance_name(missing_id).as_deref(),
+        Some("Not Installed")
+    );
     assert_eq!(
         service.capture_state(missing_id).unwrap(),
         Some(b"opaque-state".to_vec())
@@ -159,11 +161,7 @@ fn scan_service_scans_in_worker_and_isolates_crashes() {
     let dir = temp_dir("host-scan");
     let cache_file = dir.join("clap-cache.json");
     let mut service = PluginHostService::new_with_clap(ScanCache::new());
-    service.configure_scanning(
-        helper(),
-        rizz_plugin::SearchPaths::default(),
-        &cache_file,
-    );
+    service.configure_scanning(helper(), rizz_plugin::SearchPaths::default(), &cache_file);
     service
         .start_scan_in_roots(std::slice::from_ref(&folder))
         .expect("start scan");
@@ -198,8 +196,16 @@ fn scan_service_scans_in_worker_and_isolates_crashes() {
     assert_eq!(summary.failed, 1, "{summary:?}");
     assert!(cache_file.exists(), "worker saved the cache");
 
-    assert!(service.registry().find(rizz_core::plugin_api::PluginFormatId::Clap, PLUGIN_ID).is_some());
-    let bad_entry = service.cache().entry_for_path(&bad).expect("bad cache entry");
+    assert!(
+        service
+            .registry()
+            .find(rizz_core::plugin_api::PluginFormatId::Clap, PLUGIN_ID)
+            .is_some()
+    );
+    let bad_entry = service
+        .cache()
+        .entry_for_path(&bad)
+        .expect("bad cache entry");
     assert!(bad_entry.is_failed());
     assert_eq!(service.registry().failed().len(), 1);
 

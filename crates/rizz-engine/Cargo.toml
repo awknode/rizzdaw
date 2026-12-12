@@ -15,3 +15,8 @@ workspace = true
 rizz-core = { workspace = true }
 rizz-plugin-clap = { workspace = true }
 rtrb = { workspace = true }
+
+[dev-dependencies]
+rizz-persist = { workspace = true }
+rizz-plugin = { workspace = true }
+rizz-test-plugin = { path = "../../test-support/rizz-test-plugin" }

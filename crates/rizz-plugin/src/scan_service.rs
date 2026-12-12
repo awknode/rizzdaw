@@ -305,9 +305,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rizz-scan-service-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut service = ScanService::new(ChildScanner::new("missing-scan-helper"), "clap");
-        service.start(&[dir.clone()], ScanCache::new()).unwrap();
+        service.start(std::slice::from_ref(&dir), ScanCache::new()).unwrap();
         assert_eq!(
-            service.start(&[dir.clone()], ScanCache::new()),
+            service.start(std::slice::from_ref(&dir), ScanCache::new()),
             Err(ScanServiceError::AlreadyRunning)
         );
         // The worker quickly discovers that there are no candidates.

@@ -7,7 +7,6 @@
 //! preserves plugin instances across recompiles instead of tearing them down.
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use rizz_core::plugin_api::PluginProcessor;
@@ -18,38 +17,39 @@ use crate::adapters::{PluginDevice, PluginProvider};
 
 /// Engine-facing provider backed by the UI-thread [`PluginHostService`].
 ///
-/// Construct it with `Rc::clone` of the app's service and pass it as
-/// `&provider` in [`crate::CompileConfig`]. Plan compilation must run on the
-/// UI thread: CLAP instances are `!Send` and activation is a main-thread
-/// operation.
+/// Construct it as a short-lived borrow of the app's service and pass it as
+/// `&provider` to [`crate::compile`] or [`crate::recompile`]. Plan compilation
+/// must run on the UI thread: CLAP instances are `!Send` and activation is a
+/// main-thread operation. The borrow ends when compilation returns, so the app
+/// can keep owning and mutating the service normally.
 ///
 /// For an unchanged device, use [`crate::recompile`]. The compiler carries the
 /// existing processor forward and does not call this provider again. Calling
 /// full [`crate::compile`] for an already-checked-out instance produces a
 /// compile warning/pass-through device instead; retry after the old processor
 /// has been retired, or preferably use `recompile` for normal document edits.
-#[derive(Clone)]
-pub struct ClapPluginProvider {
-    host: Rc<PluginHostService>,
+#[derive(Clone, Copy)]
+pub struct ClapPluginProvider<'a> {
+    host: &'a PluginHostService,
 }
 
-impl std::fmt::Debug for ClapPluginProvider {
+impl std::fmt::Debug for ClapPluginProvider<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ClapPluginProvider").finish_non_exhaustive()
     }
 }
 
-impl ClapPluginProvider {
-    /// Creates a provider for `host`.
+impl<'a> ClapPluginProvider<'a> {
+    /// Creates a provider borrowing `host` for one compilation.
     #[must_use]
-    pub fn new(host: Rc<PluginHostService>) -> Self {
+    pub fn new(host: &'a PluginHostService) -> Self {
         Self { host }
     }
 
     /// The backing host service.
     #[must_use]
-    pub fn host(&self) -> &Rc<PluginHostService> {
-        &self.host
+    pub fn host(&self) -> &'a PluginHostService {
+        self.host
     }
 
     /// Activates if needed and checks out the processor for `instance`.
@@ -62,17 +62,15 @@ impl ClapPluginProvider {
         instance: PluginInstanceId,
         sample_rate: u32,
         max_block: usize,
-    ) -> Result<
-        (Box<dyn PluginProcessor>, u32),
-        rizz_plugin_clap::host_service::PluginHostError,
-    > {
+    ) -> Result<(Box<dyn PluginProcessor>, u32), rizz_plugin_clap::host_service::PluginHostError>
+    {
         self.host
             .processor_for_instance(instance, sample_rate, max_block)
             .map(|device| device.into_parts())
     }
 }
 
-impl PluginProvider for ClapPluginProvider {
+impl PluginProvider for ClapPluginProvider<'_> {
     fn processor(
         &self,
         slot: &DeviceSlot,
@@ -148,4 +146,3 @@ pub fn without_plugin_instances(
     }
     out
 }
-

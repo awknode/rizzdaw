@@ -334,7 +334,7 @@ impl Drop for ManagedProcessor {
 }
 
 enum HostedState {
-    Real(ClapInstance),
+    Real(Box<ClapInstance>),
     Missing {
         reason: String,
         state: Option<Vec<u8>>,
@@ -457,7 +457,8 @@ impl PluginHostService {
         search_paths: SearchPaths,
         cache_path: impl Into<PathBuf>,
     ) {
-        self.scan_service = Some(ScanService::new(scanner, CLAP_EXTENSION).with_cache_path(cache_path));
+        self.scan_service =
+            Some(ScanService::new(scanner, CLAP_EXTENSION).with_cache_path(cache_path));
         self.search_paths = search_paths;
     }
 
@@ -495,7 +496,9 @@ impl PluginHostService {
     /// Whether a scan is active.
     #[must_use]
     pub fn scan_running(&self) -> bool {
-        self.scan_service.as_ref().is_some_and(ScanService::is_running)
+        self.scan_service
+            .as_ref()
+            .is_some_and(ScanService::is_running)
     }
 
     /// Most recent scan progress.
@@ -554,7 +557,7 @@ impl PluginHostService {
             HostedInstance {
                 plugin_id: plugin_id.to_owned(),
                 plugin_name: name,
-                state: HostedState::Real(instance),
+                state: HostedState::Real(Box::new(instance)),
                 checkout: None,
                 active_config: None,
                 remove_when_free: false,
@@ -603,9 +606,7 @@ impl PluginHostService {
         state: Option<&[u8]>,
     ) -> RestoreOutcome {
         if self.instances.borrow().contains_key(&instance_id) {
-            return RestoreOutcome::Missing(format!(
-                "duplicate plugin instance id {instance_id}"
-            ));
+            return RestoreOutcome::Missing(format!("duplicate plugin instance id {instance_id}"));
         }
         let created = self.create_instance(plugin_id, instance_id);
         match created {
@@ -627,7 +628,7 @@ impl PluginHostService {
                     HostedInstance {
                         plugin_id: plugin_id.to_owned(),
                         plugin_name: name,
-                        state: HostedState::Real(instance),
+                        state: HostedState::Real(Box::new(instance)),
                         checkout: None,
                         active_config: None,
                         remove_when_free: false,
@@ -723,9 +724,10 @@ impl PluginHostService {
     /// Whether `instance` is a missing-plugin placeholder.
     #[must_use]
     pub fn is_missing(&self, instance: PluginInstanceId) -> bool {
-        self.instances.borrow().get(&instance).is_some_and(|h| {
-            matches!(h.state, HostedState::Missing { .. })
-        })
+        self.instances
+            .borrow()
+            .get(&instance)
+            .is_some_and(|h| matches!(h.state, HostedState::Missing { .. }))
     }
 
     /// Whether the real plugin instance is currently activated.
@@ -952,7 +954,10 @@ impl PluginHostService {
                                 *captured += 1;
                             }
                             let mut kind = slot.kind().clone();
-                            if let DeviceKind::Clap { state: slot_state, .. } = &mut kind {
+                            if let DeviceKind::Clap {
+                                state: slot_state, ..
+                            } = &mut kind
+                            {
                                 *slot_state = state.map(Blob::new);
                             }
                             changed = true;
@@ -974,8 +979,12 @@ impl PluginHostService {
 
         let mut tracks = Vec::with_capacity(doc.tracks().len());
         for track in doc.tracks() {
-            let (devices, changed) =
-                capture_chain(track.devices(), &mut captured, &mut missing_preserved, &mut failures);
+            let (devices, changed) = capture_chain(
+                track.devices(),
+                &mut captured,
+                &mut missing_preserved,
+                &mut failures,
+            );
             if changed {
                 tracks.push(Arc::new(track.as_ref().clone().with_devices(devices)));
             } else {
@@ -1153,12 +1162,16 @@ impl PluginHostService {
                         instances.remove(&release.instance);
                         removed = true;
                     } else {
-                        if hosted.restart_when_free || hosted.deactivate_when_free {
-                            if let Some(instance) = hosted.real_mut() {
-                                instance.deactivate();
-                            }
-                            hosted.active_config = None;
+                        // CLAP activation owns exactly one audio processor.
+                        // Once that processor has been retired there is no
+                        // processor object left to check out, so the instance
+                        // must be deactivated before any future compile can
+                        // activate it again. This is also what makes a plain
+                        // remove/reinsert or a restart retry safe.
+                        if let Some(instance) = hosted.real_mut() {
+                            instance.deactivate();
                         }
+                        hosted.active_config = None;
                         restart_ready = hosted.restart_when_free;
                         hosted.restart_when_free = false;
                         hosted.deactivate_when_free = false;
@@ -1245,12 +1258,10 @@ impl PluginHostService {
             }
             for change in changes {
                 let event = match change {
-                    PluginParamChange::GestureBegin(param) => {
-                        PluginHostEvent::ParamGestureBegin {
-                            instance: *id,
-                            param,
-                        }
-                    }
+                    PluginParamChange::GestureBegin(param) => PluginHostEvent::ParamGestureBegin {
+                        instance: *id,
+                        param,
+                    },
                     PluginParamChange::Value(param, value) => PluginHostEvent::ParamValueChanged {
                         instance: *id,
                         param,
@@ -1293,4 +1304,3 @@ impl Drop for PluginHostService {
         }
     }
 }
-
