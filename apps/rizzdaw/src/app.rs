@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 mod library;
+mod workspace;
 
 use crate::canvas::Canvas;
 use crate::coach::Coach;
@@ -13,6 +14,7 @@ use crate::{AppOptions, AppPaths, SaveKind, Session};
 use rizz_core::edit::{DeviceTarget, EditCommand};
 use rizz_core::{BuiltinKind, ConstantTempoMap, DeviceKind, Rgb, Samples, TimeMap, TrackId};
 use rizz_ui::RizzUi;
+use rizz_ui::app_shell::Workspace;
 use rizz_ui::app_shell::dialogs::GuardedAction;
 use rizz_ui::app_shell::docks::{DockAction, DockInput, LibraryView};
 use rizz_ui::app_shell::layout::BrowserTab;
@@ -28,6 +30,7 @@ pub struct RizzApp {
     pub session: Session,
     windows: Windows,
     studio: Studio,
+    host: workspace::Host,
     canvas: Canvas,
     ideas: Option<Coach>,
     after_save: Option<GuardedAction>,
@@ -47,6 +50,7 @@ impl RizzApp {
         Ok(Self {
             link: Link::default(),
             studio,
+            host: workspace::Host::default(),
             canvas: Canvas::default(),
             ideas: None,
             shell,
@@ -71,7 +75,7 @@ impl RizzApp {
     }
 
     fn in_arrangement(&self) -> bool {
-        !self.studio.visible()
+        !self.studio.exclusive()
             && !self.canvas.visible()
             && self.ideas.is_none()
             && !self.link.dialog_open()
@@ -115,10 +119,10 @@ impl RizzApp {
         for message in self.session.notices.drain(..) {
             self.shell.toasts_mut().push(Kind::Info, message);
         }
-        // The shell reads raw key events globally. While a tool owns input,
-        // do not run it, the project dialogs, or their dispatch paths at all.
         let map_was_open = self.canvas.visible();
         let ideas_were_open = self.ideas.is_some();
+        let link_was_open = self.link.dialog_open();
+        let studio_was_open = self.studio.visible();
         if self.link.dialog_open() {
             self.link.show(&ctx, &self.session);
         } else if let Some(ideas) = &mut self.ideas {
@@ -127,12 +131,15 @@ impl RizzApp {
             }
         } else if map_was_open {
             self.canvas.ui(ui, &mut self.session);
-        } else if self.studio.visible() {
-            self.studio.ui(ui, &mut self.session);
         } else {
-            self.arrangement(ui);
+            self.workspace(ui);
         }
-        if map_was_open != self.canvas.visible() || ideas_were_open != self.ideas.is_some() {
+        if map_was_open != self.canvas.visible()
+            || ideas_were_open != self.ideas.is_some()
+            || link_was_open != self.link.dialog_open()
+            || studio_was_open != self.studio.visible()
+        {
+            self.studio.set_editor_focus(false);
             // A text field in the outgoing view must not swallow the next
             // key, even when a palette command opened the tool.
             ctx.memory_mut(|m| {
@@ -177,14 +184,20 @@ impl RizzApp {
             && self.session.media.missing.is_empty()
     }
 
-    fn arrangement(&mut self, ui: &mut egui::Ui) {
+    fn arrangement(&mut self, ui: &mut egui::Ui, workspace: Workspace) {
         let ctx = ui.ctx().clone();
         let guard = self.shell.pending_guard();
         self.files.view.null_audio = self.session.audio.null;
         self.shell
             .project_docks(dock_input(&self.session, self.files.view.clone()));
-        self.windows.audio_banner(ui, &mut self.session);
-        self.shell.ui(ui, &mut self.session);
+        if !workspace.locked {
+            self.windows.audio_banner(ui, &mut self.session);
+        }
+        self.shell.ui_in_workspace(ui, &mut self.session, workspace);
+        self.session.settings.layout = self.shell.layout.clone();
+        if workspace.locked {
+            return;
+        }
         if let Err(e) = self.actions(guard) {
             self.windows.error = Some(e);
         }
@@ -194,7 +207,6 @@ impl RizzApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.windows.show(&ctx, &mut self.session);
-        self.session.settings.layout = self.shell.layout.clone();
     }
 
     fn actions(&mut self, guard: Option<GuardedAction>) -> Result<(), String> {
@@ -320,6 +332,12 @@ impl RizzApp {
                         )?;
                     }
                 }
+            }
+            if matches!(
+                action,
+                AppMenu::MidiStudio | AppMenu::Sampler | AppMenu::Record
+            ) {
+                self.host.focus();
             }
         }
         Ok(())
