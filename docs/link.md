@@ -35,6 +35,8 @@ Play from the start. The lead begins muffled, opens up by bar three, then
 dips before the final rise. In **Mix Map**, follow the cue from Kit to Bass.
 The drums trigger a reduction in bass level without feeding audio into Bass.
 
+![The restored Breaks grid with velocities and 25 percent swing](screenshots/link-radio.png)
+
 Open **MIDI Studio → Drums**. Choose **Clear steps**, then **Undo beat**.
 The four printed clips stay as they were. Try your own pattern and use
 **Preview** to hear it. To put the change on the timeline, move the cursor
@@ -48,8 +50,9 @@ rizzdaw-cli render Radio/Mix.rizz Radio/Listen.wav --pcm24
 rizzdaw-cli analyze Radio/Listen.wav
 ```
 
-The mix runs eight seconds at 120 BPM. Check the peak and listen for how
-the kick and bass interact. See the [meter guide](pulse.md#listen-before-sharing)
+The mix runs eight seconds at 120 BPM. The unchanged recipe measured
+−2.52 dBFS sample peak and −14.45 LUFS on the Linux preview build. Check
+the peak and listen for how the kick and bass interact. See the [meter guide](pulse.md#listen-before-sharing)
 for interpreting the measurements. The CLI reads the saved project: save
 desktop changes first if you want to hear them in this export.
 
