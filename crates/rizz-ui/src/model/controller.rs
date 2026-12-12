@@ -628,7 +628,7 @@ mod tests {
 
     /// Builds a document with one track, one media and one clip of 4 bars at bar 1.
     pub(crate) fn one_clip_doc() -> (Arc<Document>, TrackId, ClipId, MediaId) {
-        let mut doc = Document::new(ProjectMeta::new(ProjectId::new(), "t", "x", "0"));
+        let doc = Document::new(ProjectMeta::new(ProjectId::new(), "t", "x", "0"));
         let track = Tid::new();
         let media_id = MediaId::new();
         let clip_id = ClipId::new();
@@ -707,7 +707,7 @@ mod tests {
         c.apply(ModelAction::Select(Selection::single(clip, track))).unwrap();
         c.apply(ModelAction::CutSelection).unwrap();
         assert!(!c.doc().tracks[0].clips.iter().any(|cl| cl.id == clip));
-        assert_eq!(c.undo_len(), 3, "paste + cut so far (copy is not undoable)");
+        assert_eq!(c.undo_len(), 2, "paste + cut so far (copy is not undoable)");
     }
 
     #[test]

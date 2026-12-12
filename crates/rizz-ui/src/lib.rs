@@ -16,6 +16,7 @@ pub mod keymap;
 pub mod model;
 pub mod palette;
 pub mod theme;
+pub mod views;
 pub mod toasts;
 pub mod widgets;
 

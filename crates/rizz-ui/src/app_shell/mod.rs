@@ -458,8 +458,15 @@ impl RizzUi {
                 self.report(r);
             }
             other => {
-                let r = model.apply(ModelAction::Command(other));
-                self.report(r);
+                if let Some(actions) = self.arrange.command_actions(other, model) {
+                    for a in actions {
+                        let r = model.apply(a);
+                        self.report(r);
+                    }
+                } else {
+                    let r = model.apply(ModelAction::Command(other));
+                    self.report(r);
+                }
             }
         }
     }
