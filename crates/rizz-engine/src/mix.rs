@@ -98,9 +98,9 @@ impl Patch {
         self.validate()?;
         Self::read(track)?;
         let mut map = Self::data(track)?;
-        if *self == Self::default() {
-            map.remove(KEY);
-        } else {
+        // The compatibility Extensions map on a reopened project still holds
+        // the old route. Keep an explicit default to supersede it on save.
+        if *self != Self::default() || map.contains_key(KEY) {
             map.insert(
                 KEY.into(),
                 serde_json::to_value(self).map_err(|e| e.to_string())?,
