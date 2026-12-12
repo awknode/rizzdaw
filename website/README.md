@@ -1,6 +1,6 @@
 # RizzDAW website
 
-The site is a static build of the Timeline Takes preview feature catalog, ten tutorials,
+The site is a static build of the Signal preview feature catalog, ten tutorials,
 native screenshots, an original audio player and two downloadable project packs.
 Everything is served locally. No analytics, external scripts or runtime service.
 

@@ -3,12 +3,14 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
-## Timeline Takes preview · 2026-12-12
+## Signal preview · 2026-12-12
 
-Use **`preview/takes`** for the complete candidate, including Studio Flow `e43c036`, Clip View `da45e90`, Sessions `0b31b4b`, Workspace
+Use **`preview/signal`** for the complete candidate, including Timeline Takes `3dac88d`, Studio Flow `e43c036`, Clip View `da45e90`, Sessions `0b31b4b`, Workspace
 `60f3aea` and [Night Market](../examples/night-market/README.md). It includes the
 website `95c3420`, Link `ad3d509` and their predecessors. Do not merge
-individual tasks. See [Linux results](evidence/takes-linux.md) for
+individual tasks. Test [Signal](signal.md) at 1024, 1280 and 1440 points wide,
+including keyboard navigation, clearing search, generator copy, slice halving,
+export rate matching and Agent Link consent. See [Linux results](evidence/signal-linux.md) for
 tested workflows and limits. Walk through [Workspace](workspace.md) at
 1280×720 and on a scaled high-DPI monitor. Check clip switching, editing,
 dock/float transitions, file dialogs, focus and close during recording.

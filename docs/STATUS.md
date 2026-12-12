@@ -1,5 +1,12 @@
 # RizzDAW — implementation status
 
+## Signal preview · 2026-12-12
+
+`preview/signal` builds on Timeline Takes `3dac88d`. Try the [illustrated
+workflow](signal.md) for the quick starts, file search, generator, Sampler,
+recording, Ideas and export. See [Linux verification](evidence/signal-linux.md).
+Native Windows verification of this preview is pending.
+
 ## Timeline Takes preview · 2026-12-12
 
 `preview/takes` builds on Windows-verified `main` at `231d716` and includes

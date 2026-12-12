@@ -9,7 +9,7 @@ project from the app or the command line.
 
 [Build and run](#build-and-run) · [First beat](#make-a-beat) · [Studio](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [MCP setup](docs/mcp.md) · [Shortcuts](#keyboard-controls)
 
-> **Timeline Takes preview.** `preview/takes` includes Studio Flow, Clip View, Sessions and Workspace
+> **[Signal preview](docs/signal.md).** `preview/signal` includes Timeline Takes, Studio Flow, Clip View, Sessions and Workspace
 > plus the [Windows fixes from Link](docs/evidence/link-windows.md). Use a copy
 > of your project to try it. The latest native Windows verification covers
 > [Clip View on main](docs/evidence/windows-clip-view-integration.md). [Try the Studio workflow](docs/flow.md).
@@ -167,7 +167,7 @@ and [Rustup](https://rustup.rs/). The repository pins Rust 1.100.1.
 | Linux x86-64 | ALSA headers, X11/Wayland development files and a Vulkan driver. [Debian package list and device setup](docs/linux-development.md). |
 
 ```sh
-git clone --branch preview/takes https://github.com/mojomast/rizzdaw.git
+git clone --branch preview/signal https://github.com/mojomast/rizzdaw.git
 cd rizzdaw
 cargo build --locked -p rizzdaw -p rizzdaw-cli
 cargo run --locked -p rizzdaw

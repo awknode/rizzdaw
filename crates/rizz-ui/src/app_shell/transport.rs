@@ -296,10 +296,11 @@ impl TransportBar {
                         intents.command(CommandId::CommandPalette);
                     }
                     if self.native {
-                        // Keep the OSC/FFT overlay's `put` from resetting the
-                        // native toolbar cursor inside the trace. Advance by
-                        // the bounds of the whole visualizer before the CPU.
-                        ui.scope(|ui| self.visualizer(ui, model));
+                        // Reserve the CPU meter and gap before sizing the trace.
+                        // A fixed trace used to paint the meter over tempo at 1024 px.
+                        if ui.available_width() >= 190. {
+                            ui.scope(|ui| self.visualizer(ui, model));
+                        }
                     } else {
                         self.visualizer(ui, model);
                     }
@@ -312,7 +313,9 @@ impl TransportBar {
                     if flash {
                         ui.ctx().request_repaint();
                     }
-                    cpu_meter(ui, &status, flash);
+                    if !self.native || ui.available_width() >= 86. {
+                        cpu_meter(ui, &status, flash);
+                    }
                 });
             },
         );
@@ -324,6 +327,11 @@ impl TransportBar {
             150.0
         } else {
             220.0
+        };
+        let w = if self.native {
+            (ui.available_width() - 94.).clamp(96., w)
+        } else {
+            w
         };
         self.scope.clear();
         model.scope(&mut self.scope);

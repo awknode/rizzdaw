@@ -107,7 +107,10 @@
     "steps": [
       {
         "title": "Start with an empty grid",
-        "text": "Press Enter to put the arrangement cursor at the start. In the Studio strip, click Drums. Under Groove, choose Empty. Count each group as 1 e & a, then 2 e & a. The four beat numbers mark steps 1, 5, 9 and 13."
+        "text": "Press Enter to put the arrangement cursor at the start. Click Make a beat in the empty timeline, or open Drums in the Studio strip. Under Groove, choose Empty. Count each group as 1 e & a, then 2 e & a. The four beat numbers mark steps 1, 5, 9 and 13.",
+        "image": "signal-start.png",
+        "alt": "The empty timeline offers Make a beat, Write notes and Set up a take beneath Import Audio and Open Project.",
+        "caption": "Make a beat opens Drums. Nothing is added to the song until you print."
       },
       {
         "title": "Set the pulse",
@@ -176,9 +179,9 @@
       },
       {
         "title": "Optional: try a different starting point",
-        "text": "Open MIDI Studio. Choose Generate → Chords and try Lift in A minor for four bars. Click a bar to hear its chord. Choose Cancel to keep your hand-drawn phrase in the roll.",
+        "text": "Open MIDI Studio. Choose Generate → Chords and try Lift for four bars. Click a bar to hear its chord. Use Copy to next bar to hold that harmony longer. Choose Cancel to keep your hand-drawn phrase in the roll.",
         "image": "learn-generate.png",
-        "alt": "The Lift progression previews four chords: Am, Em, F and Dm. Cancel sits to the left of Replace.",
+        "alt": "The generator shows Lift in C major, four chord tiles, Copy to next bar and a note preview.",
         "caption": "The preview shows one chord in each bar. The number on Replace depends on the notes already in your roll."
       }
     ],
@@ -203,7 +206,7 @@
         "text": "In the compact drawer, choose Cuts. Click Full sample to reset the range. Set Divisions to 8 and click Even cuts. You should see eight half-second sections.",
         "image": "learn-slices.png",
         "alt": "The expanded Sampler shows eight colored slices across the waveform and eight matching pads below it.",
-        "caption": "Click pad 07 to highlight its half-second slice. Choose Expand if you want all the tools visible at once."
+        "caption": "Click pad 07 to highlight its half-second slice. Expand shows all the tools. Keep eight pads for this lesson. Later, try Halve slice to split one pad in two."
       },
       {
         "title": "Find the snare",
@@ -282,7 +285,7 @@
         "text": "Press Enter, then Space. Listen for the low notes under the lead. Stop playback, return to the start and click the Bass track name on the left. Clicking the audio clip instead opens Sampler.",
         "image": "learn-loop.png",
         "alt": "Bass is the second track in Afterglow Mix, between Drums and Chords.",
-        "caption": "Select the name beside the second waveform. Check that Ideas asks about Bass."
+        "caption": "Select the name beside the second waveform. Check that the Track heading in Ideas says Bass."
       },
       {
         "title": "Choose how quickly the sound opens",
@@ -369,7 +372,7 @@
       },
       {
         "title": "Render the stereo mix",
-        "text": "Set Sample rate to 48000 Hz and choose PCM24 · TPDF dither for a 24-bit WAV. Leave Block size as it is. Click Start export and wait for Export check."
+        "text": "Set Sample rate to 48000 Hz. If Match engine shows 48000 Hz, press it to select that rate. Choose PCM24 · TPDF dither for a 24-bit WAV. Leave Block size as it is. Click Start export and wait for the level report."
       },
       {
         "title": "Check the peaks",

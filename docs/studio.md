@@ -165,6 +165,10 @@ Borrow one beat from the second bar of the break to change the first bar.
 
 ![Eight equal sections of the Carbon break recording, with pad 07 selected](screenshots/learn-slices.png)
 
+For a shorter hit, select a pad and choose **Halve slice**. This inserts a
+cut at its midpoint. The source WAV stays intact. You need a free pad and
+at least two frames in the selected slice.
+
 *Choose Expand to see the waveform and the entire set of controls together.*
 
 3. Open **Grid**, choose **Beat loop**, then **Clear grid**. Click pad
@@ -378,8 +382,9 @@ keeping. If nothing appears, check the reported path and **Takes folder**.
    doubled parts. Apply your MIDI edits or print your beat before exporting.
 2. Choose **Project → Export WAV…**. Use **Browse…** to give the file a new
    name, for example `Afterglow-variation.wav`. Existing files aren't replaced.
-3. For this example choose **48000 Hz** and **PCM24 · TPDF dither**. Choose
-   **Start export** and wait for **Export check**. The original four bars
+3. For this example choose **48000 Hz** and **PCM24 · TPDF dither**. Use
+   **Match engine** to copy the current audio rate when that is the rate
+   you want. Choose **Start export** and wait for the level report. The original four bars
    should last eight seconds. [Read the meters](pulse.md#listen-before-sharing)
    and listen to the WAV from start to finish.
 
