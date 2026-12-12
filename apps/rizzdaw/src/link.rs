@@ -7,9 +7,9 @@ mod tests;
 
 use std::time::Duration;
 
-use egui::{Context, Key, Modifiers, RichText, Ui};
+use egui::{Context, Key, Modifiers, Ui};
 use rizz_ui::UiModel;
-use rizz_ui::theme::{DANGER, PANEL, SUCCESS, WARNING};
+use rizz_ui::theme::{DANGER, SUCCESS, WARNING, signal};
 
 use crate::Session;
 use server::Server;
@@ -25,6 +25,67 @@ struct Dialog {
     allow: bool,
     focus: bool,
     error: Option<&'static str>,
+}
+
+fn permission(ui: &mut Ui, allow: bool) {
+    if allow {
+        signal::tag(ui, "Transport allowed", WARNING);
+    } else {
+        signal::tag(ui, "Status only", SUCCESS);
+    }
+}
+
+fn expiry(ui: &mut Ui, server: &Server) {
+    ui.label(signal::value(format!("{} min left", server.minutes_left())));
+}
+
+impl Dialog {
+    fn initial_focus(&mut self, response: &egui::Response) {
+        if std::mem::take(&mut self.focus) {
+            response.request_focus();
+        }
+    }
+
+    fn permissions(&mut self, ui: &mut Ui, server: Option<&Server>) {
+        ui.horizontal_wrapped(|ui| {
+            signal::section(ui, "PERMISSIONS", signal::AQUA);
+            if let Some(server) = server {
+                permission(ui, server.allow);
+            }
+        });
+        ui.label("A trusted tool on this computer can read playback status, tempo, sample rate and track count. It can’t edit or record.");
+        if server.is_some_and(|server| !server.allow) {
+            return;
+        }
+        signal::inset().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if server.is_none() {
+                let check = ui.checkbox(&mut self.allow, signal::field("Allow transport"));
+                self.initial_focus(&check);
+            }
+            ui.label("Transport lets the tool play, pause, stop and move the playhead.");
+            ui.colored_label(WARNING, "Playback can start without another prompt.");
+        });
+    }
+
+    fn pairing_file(ui: &mut Ui, server: Option<&Server>) {
+        ui.horizontal_wrapped(|ui| {
+            signal::section(ui, "PRIVATE PAIRING FILE", signal::LILAC);
+            if let Some(server) = server {
+                expiry(ui, server);
+            } else {
+                ui.label(signal::value("Expires in 30 min"));
+            }
+        });
+        if server.is_none() {
+            ui.label("Save a new file in the suggested folder, then select it in your tool.");
+        }
+        ui.colored_label(
+            WARNING,
+            "Keep the file private. Anyone with it on this computer can use the link.",
+        );
+        ui.label(signal::hint("Switching projects or disconnecting ends access early. You can delete the file once access ends."));
+    }
 }
 
 impl Link {
@@ -60,21 +121,17 @@ impl Link {
             .resizable(false)
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(
-                        if server.allow { WARNING } else { SUCCESS },
-                        RichText::new("Agent Link").strong(),
-                    );
-                    ui.label(if server.allow {
-                        "Transport allowed"
-                    } else {
-                        "Status only"
-                    });
+                    ui.style_mut().interaction.selectable_labels = false;
+                    ui.label(signal::field("Agent Link"));
+                    permission(ui, server.allow);
+                    expiry(ui, server);
+                    disconnect |= ui.button(signal::field("Disconnect")).clicked();
+                    ui.label(signal::value("Ctrl+Alt+D"));
+                    // Local input pauses requests. Keep the action in place
+                    // between pressing and releasing the pointer.
                     if self.paused {
-                        ui.colored_label(WARNING, "Requests paused");
+                        ui.label(signal::field("Requests paused").color(WARNING));
                     }
-                    ui.label(format!("{} min left", server.minutes_left()));
-                    disconnect |= ui.button("Disconnect").clicked();
-                    ui.weak("Ctrl+Alt+D");
                 });
             });
         if disconnect {
@@ -92,34 +149,47 @@ impl Link {
         let mut disconnect = false;
         let mut start = false;
         let result = egui::Modal::new(egui::Id::unique("agent-link")).show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 48.).clamp(160., 420.));
-            ui.spacing_mut().item_spacing.y = 10.;
-            ui.heading("Agent Link");
-            if let Some(server) = &self.server {
-                ui.label(if server.allow { "Transport allowed" } else { "Status only" });
+            let screen = ctx.content_rect();
+            ui.set_width((screen.width() - 48.).clamp(160., 440.));
+            ui.style_mut().interaction.selectable_labels = false;
+            ui.spacing_mut().item_spacing.y = 6.;
+            ui.horizontal_wrapped(|ui| {
+                ui.heading(signal::title("Agent Link"));
+                if self.server.is_some() {
+                    ui.label(signal::field("Active").color(SUCCESS));
+                }
+            });
+            egui::ScrollArea::vertical()
+                .max_height((screen.height() - 180.).max(100.))
+                .show(ui, |ui| {
+                    dialog.permissions(ui, self.server.as_ref());
+                    ui.add_space(6.);
+                    Dialog::pairing_file(ui, self.server.as_ref());
+                });
+            ui.separator();
+            if self.server.is_some() {
                 ui.label("Disconnect to revoke access. Start again to change permissions.");
-                ui.horizontal(|ui| {
-                    let button = ui.button("Disconnect");
-                    if std::mem::take(&mut dialog.focus) { button.request_focus(); }
+                ui.horizontal_wrapped(|ui| {
+                    let button = ui.add(signal::primary("Disconnect", signal::LILAC));
+                    dialog.initial_focus(&button);
                     disconnect = button.clicked();
+                    ui.label(signal::value("Ctrl+Alt+D"));
                     close = ui.button("Close").clicked();
                 });
-                return;
+            } else {
+                if let Some(error) = dialog.error {
+                    ui.colored_label(DANGER, error);
+                }
+                ui.horizontal_wrapped(|ui| {
+                    let label = if dialog.allow {
+                        "Start with transport…"
+                    } else {
+                        "Start · Status only…"
+                    };
+                    start = ui.add(signal::primary(label, signal::LILAC)).clicked();
+                    close = ui.button("Cancel").clicked();
+                });
             }
-            ui.label("Let a trusted tool on this computer check playback, tempo, sample rate and track count. It can’t edit or record.");
-            egui::Frame::new().fill(PANEL).corner_radius(8).inner_margin(12).show(ui, |ui| {
-                let check = ui.checkbox(&mut dialog.allow, "Allow transport");
-                if std::mem::take(&mut dialog.focus) { check.request_focus(); }
-                ui.label("Also let the tool play, pause, stop and move the playhead. Playback can start without another prompt.");
-            });
-            ui.label("Save a new file in the suggested folder and select it in your tool. Anyone with the file on this computer can use the link. Keep it private.");
-            ui.label("Access ends in 30 minutes, when you switch projects or when you disconnect. You can then delete the file.");
-            if let Some(error) = dialog.error { ui.colored_label(DANGER, error); }
-            ui.horizontal_wrapped(|ui| {
-                let label = if dialog.allow { "Start with transport…" } else { "Start · Status only…" };
-                start = ui.button(RichText::new(label).strong()).clicked();
-                close = ui.button("Cancel").clicked();
-            });
         });
         if disconnect {
             self.disconnect();

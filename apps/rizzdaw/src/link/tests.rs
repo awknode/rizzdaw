@@ -79,11 +79,13 @@ fn palette_consent_is_keyboard_accessible_and_never_remembered() {
     h.run_steps(3);
     h.key_press(Key::Enter);
     h.run_steps(4);
-    h.get_by_label("Allow transport");
+    assert!(h.get_by_label("Allow transport").is_focused());
     h.get_by_label("Start · Status only…");
     h.key_press(Key::Space);
     h.run_steps(3);
-    h.get_by_label("Start with transport…");
+    h.key_press(Key::Tab);
+    h.run_steps(3);
+    assert!(h.get_by_label("Start with transport…").is_focused());
     h.key_press(Key::Escape);
     h.run_steps(3);
     let app = h.state_mut().as_mut().unwrap();
@@ -104,6 +106,33 @@ fn palette_consent_is_keyboard_accessible_and_never_remembered() {
     assert_eq!(busy["error"]["code"], "busy");
     h.key_press_modifiers(Modifiers::CTRL | Modifiers::ALT, Key::D);
     h.run_steps(3);
+    assert!(h.state().as_ref().unwrap().link.server.is_none());
+}
+
+#[test]
+fn disconnect_stays_in_place_when_local_input_pauses_requests() {
+    let dir = stage();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 720.))
+        .build_ui_state(
+            |ui, app: &mut Option<RizzApp>| {
+                app.get_or_insert_with(|| RizzApp::null_audio(ui.ctx(), dir.path()).unwrap())
+                    .ui(ui);
+            },
+            None,
+        );
+    h.run_steps(4);
+    pair_app(h.state_mut().as_mut().unwrap(), false);
+    h.run_steps(4);
+    h.get_by_label("Status only");
+    let target = h.get_by_label("Disconnect").rect();
+    h.state_mut().as_mut().unwrap().command(CommandId::Record);
+    h.run_steps(4);
+    h.get_by_label("Requests paused");
+    let button = h.get_by_label("Disconnect");
+    assert_eq!(button.rect(), target);
+    button.click();
+    h.run_steps(4);
     assert!(h.state().as_ref().unwrap().link.server.is_none());
 }
 
