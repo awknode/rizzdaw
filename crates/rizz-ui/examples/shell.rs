@@ -9,16 +9,19 @@
 //! - `--empty`: start with an empty project (onboarding state);
 //! - `--dev-gallery`: enable the F12 overlay and the style gallery in release builds;
 //! - `--banners`: show the device-lost and read-only banners;
+//! - `--play`: start playing (for comparing CPU load with the idle state);
+//! - `--bench N`: after N seconds print CPU frame-time percentiles and exit;
 //! - `--layout FILE`: load and save the layout JSON at FILE.
 
 use eframe::egui;
-use rizz_ui::model::{Banner, MockModel, UiModel};
+use rizz_ui::model::{Banner, MockModel};
 use rizz_ui::{LayoutState, RizzUi};
 
 struct App {
     rizz: RizzUi,
     model: MockModel,
     layout_file: Option<String>,
+    bench: Option<(f64, std::time::Instant)>,
 }
 
 impl eframe::App for App {
@@ -35,6 +38,21 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.rizz.ui(ui, &mut self.model);
+        if let Some((secs, start)) = self.bench
+            && start.elapsed().as_secs_f64() >= secs
+        {
+            let f = &self.rizz.dev.frame;
+            println!(
+                "frames {} cpu_frame_ms p50 {:.3} p95 {:.3} p99 {:.3} max {:.3}",
+                f.len(),
+                f.percentile(50.0),
+                f.percentile(95.0),
+                f.percentile(99.0),
+                f.max()
+            );
+            self.bench = None;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 
     fn on_exit(&mut self) {
@@ -54,6 +72,12 @@ fn main() -> eframe::Result<()> {
     let empty = has("--empty");
     let dev = has("--dev-gallery");
     let banners = has("--banners");
+    let play = has("--play");
+    let bench = args
+        .iter()
+        .position(|a| a == "--bench")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| s.parse::<f64>().ok());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("RizzDAW")
@@ -83,11 +107,12 @@ fn main() -> eframe::Result<()> {
             if banners {
                 model.banners = vec![Banner::DeviceLost, Banner::ReadOnlyNewerVersion];
             }
-            let _ = model.is_dirty();
+            model.set_playing(play);
             Ok(Box::new(App {
                 rizz,
                 model,
                 layout_file,
+                bench: bench.map(|s| (s, std::time::Instant::now())),
             }))
         }),
     )
