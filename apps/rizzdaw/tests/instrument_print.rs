@@ -1,5 +1,6 @@
-//! Real GUI executable + isolated profile (XDG_DATA_HOME) + native fixture.
-#![cfg(target_os = "linux")]
+//! Real GUI executable + isolated profile (XDG_DATA_HOME on Linux, LOCALAPPDATA
+//! on Windows) + native fixture.
+#![cfg(any(target_os = "linux", windows))]
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -31,7 +32,12 @@ fn build_pulse(path: &Path) {
         .status()
         .unwrap();
     assert!(status.success());
-    fs::copy(target.join("debug/librizz_test_plugin.so"), path).unwrap();
+    let library = format!(
+        "{}rizz_test_plugin{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    fs::copy(target.join("debug").join(library), path).unwrap();
 }
 
 #[test]
@@ -56,8 +62,12 @@ fn child_prints_verified_notes_and_refuses_stale_or_mismatched_jobs() {
         let mut job = json!([{"key": key,"id": selected,"notes":[[1,3,60,127]],"ticks":4,"bpm":120.0,"rate":48000},canonical]);
         job.as_array_mut().unwrap().extend_from_slice(extra);
         fs::write(dir.join("job.json"), serde_json::to_vec(&job).unwrap()).unwrap();
-        Command::new(env!("CARGO_BIN_EXE_rizzdaw"))
-            .env("XDG_DATA_HOME", profile.path())
+        let mut child = Command::new(env!("CARGO_BIN_EXE_rizzdaw"));
+        #[cfg(target_os = "linux")]
+        child.env("XDG_DATA_HOME", profile.path());
+        #[cfg(windows)]
+        child.env("LOCALAPPDATA", profile.path());
+        child
             .arg(rizzdaw::instrument::CHILD)
             .arg(dir)
             .stderr(Stdio::null())
@@ -66,8 +76,13 @@ fn child_prints_verified_notes_and_refuses_stale_or_mismatched_jobs() {
             .success()
     };
     let run = |dir: &Path, selected: &str, canonical: &Path| request(dir, selected, canonical, &[]);
+    // The child compares the snapshot against its own canonicalized path.
+    // On Windows canonicalize always produces a \\?\ verbatim path, so the
+    // snapshot must be canonicalized too (on Linux the strings often match
+    // either way, which is why the un-canonicalized form passed there).
+    let plugin_canonical = plugin.canonicalize().unwrap();
     let stage = Staging::new(&prints).unwrap();
-    assert!(run(stage.path(), &id, &plugin));
+    assert!(run(stage.path(), &id, &plugin_canonical));
     let path = stage.path().join("audio.f32");
     let mut audio = [0u8; 105 * 8];
     assert_eq!(fs::metadata(&path).unwrap().len(), audio.len() as u64);
@@ -83,9 +98,9 @@ fn child_prints_verified_notes_and_refuses_stale_or_mismatched_jobs() {
     }
     // Even a repeat using the same staging location must not replace data.
     fs::write(&path, b"keep").unwrap();
-    assert!(!run(stage.path(), &id, &plugin));
+    assert!(!run(stage.path(), &id, &plugin_canonical));
     assert_eq!(fs::metadata(path).unwrap().len(), 4);
-    for (selected, snapshot) in [("wrong", &plugin), (id.as_str(), &root)] {
+    for (selected, snapshot) in [("wrong", &plugin_canonical), (id.as_str(), &root)] {
         let stage = Staging::new(&prints).unwrap();
         assert!(!run(stage.path(), selected, snapshot));
         assert!(!stage.path().join("audio.f32").exists());
@@ -94,7 +109,7 @@ fn child_prints_verified_notes_and_refuses_stale_or_mismatched_jobs() {
     let restore = |dir: &Path| fs::write(dir.join("state.in"), b"RZP1\x40").unwrap();
     let lookup = Staging::new(&prints).unwrap();
     restore(lookup.path());
-    assert!(request(lookup.path(), &id, &plugin, &query));
+    assert!(request(lookup.path(), &id, &plugin_canonical, &query));
     let params: Vec<rizzdaw::instrument::Parameter> =
         serde_json::from_slice(&fs::read(lookup.path().join("parameters.json")).unwrap()).unwrap();
     assert_eq!(
@@ -115,7 +130,7 @@ fn child_prints_verified_notes_and_refuses_stale_or_mismatched_jobs() {
     assert!(request(
         automated.path(),
         &id,
-        &plugin,
+        &plugin_canonical,
         &[json!({"Restore":5}), json!([[3, 73, 0.25], [2, 73, 0.75]]),]
     ));
     assert_eq!(
@@ -144,7 +159,7 @@ fn child_prints_verified_notes_and_refuses_stale_or_mismatched_jobs() {
         assert!(!request(
             failed.path(),
             &id,
-            &plugin,
+            &plugin_canonical,
             &[json!("Capture"), bad]
         ));
         assert!(!failed.path().join("audio.f32").exists());
@@ -157,10 +172,15 @@ fn child_prints_verified_notes_and_refuses_stale_or_mismatched_jobs() {
         .write_all(b"changed")
         .unwrap();
     let stale = Staging::new(&prints).unwrap();
-    assert!(!run(stale.path(), &id, &plugin));
+    assert!(!run(stale.path(), &id, &plugin_canonical));
     assert!(!stale.path().join("audio.f32").exists());
     let stale_lookup = Staging::new(&prints).unwrap();
     restore(stale_lookup.path());
-    assert!(!request(stale_lookup.path(), &id, &plugin, &query));
+    assert!(!request(
+        stale_lookup.path(),
+        &id,
+        &plugin_canonical,
+        &query
+    ));
     assert!(!stale_lookup.path().join("parameters.json").exists());
 }

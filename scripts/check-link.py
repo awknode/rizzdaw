@@ -8,6 +8,10 @@ import subprocess
 import sys
 import tempfile
 import wave
+# Windows consoles commonly use a legacy code page; never let a non-ASCII
+# status glyph crash the report.
+sys.stdout.reconfigure(errors="replace")
+sys.stderr.reconfigure(errors="replace")
 
 ROOT = Path(__file__).resolve().parents[1]
 RECIPE = ROOT / 'examples' / 'afterglow' / 'radio-walk.recipe.json'

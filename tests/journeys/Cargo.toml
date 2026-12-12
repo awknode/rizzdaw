@@ -34,3 +34,8 @@ rizz-fixtures = { path = "../../test-support/rizz-fixtures" }
 rizz-test-plugin = { path = "../../test-support/rizz-test-plugin" }
 hound = "=3.5.1"
 serde_json = "=1.0.157"
+
+# Match the workspace vendored-cpal correction so the app under test uses the
+# same WASAPI ownership fix as the shipped binaries.
+[patch.crates-io]
+cpal = { path = "../../vendor/cpal" }
