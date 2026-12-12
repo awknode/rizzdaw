@@ -5,6 +5,28 @@ kick is a descending sine, the hats and snare use shaped noise, and the
 keys use a short phase-modulated tone with two quieter repeats. There are
 no external plugins or downloaded samples.
 
+### Try mixing by ear
+
+```sh
+cargo run --locked -p rizzdaw -- examples/afterglow/Afterglow-Mix.rizz.json
+```
+
+Open **Mix Map** and play the song. Listen for one change at a time:
+
+1. **Turn down the rhythm.** Follow Drums and Bass to Rhythm. Lower just
+   Rhythm. Both parts get quieter, but you keep the balance between them.
+2. **Hear the room.** Mute Small room. The chords keep playing. The track
+   sends a copy into the room, so muting the room only removes its reflections.
+3. **Make space for the drums.** Select Bass. Drums is its cue to dip in
+   volume. Remove that cue and compare. The kick should feel less separated
+   from the bass, even though the drum track itself hasn't changed.
+4. **Listen to movement.** Chords fades up over the first bar. Lead travels
+   a little to the right, then back. The two curves repeat when the song loops.
+
+Use Undo after each experiment to return to the starting mix. If you like a
+change, use **Save As** to keep your own version. The original mix below
+uses the same source recordings, so don't replace the WAVs.
+
 ### Try an editable lead
 
 In the Live preview, open `Afterglow-Live.rizz.json`. The fourth track
