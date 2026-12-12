@@ -42,7 +42,7 @@ pub use filter::{
 pub use gain_pan::{GainPan, gain_pan_params, pan_gains};
 #[cfg(any(test, feature = "test-devices"))]
 pub use latency::LatencyTestDevice;
-pub use latency::{Bypass, BypassDelay};
+pub use latency::{Bypass, BypassDelay, BypassState};
 pub use smoother::{LogSmoother, Smoother};
 pub use util::{db_to_lin, lin_to_db};
 

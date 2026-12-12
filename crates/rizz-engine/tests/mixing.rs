@@ -6,9 +6,11 @@ mod common;
 use std::sync::Arc;
 
 use common::*;
-use rizz_core::engine_api::MeterTarget;
+use rizz_core::engine_api::{EngineCommandSink, MeterTarget};
 use rizz_core::{BuiltinKind, Db, MasterBus, ParamValues};
-use rizz_engine::{MIX_VOLUME_SLOT, OfflineRenderer, pan_gains};
+use rizz_engine::{
+    DspProcessorFactory, MIX_VOLUME_SLOT, NoPlugins, OfflineRenderer, compile, pan_gains, recompile,
+};
 
 fn dc_track(p: &mut Proj, v: f32) -> rizz_core::Track {
     let m = p.mono(dc(v, 200_000));
@@ -248,6 +250,94 @@ fn bypassed_device_keeps_latency() {
         p.add_track(t);
         let (l, _) = render(p.compile_with(&f, 512), 512, 1000);
         assert_eq!(nonzero(&l), vec![32], "enabled={enabled}");
+    }
+}
+
+/// T-32 RT3: the original processor was constructed with the slot disabled.
+/// Re-enabling a carried instance must produce the real Gain/Pan centre gain.
+#[test]
+fn disabled_at_load_builtin_can_be_enabled_by_recompile() {
+    let mut p = Proj::new();
+    let t = hard_left(dc_track(&mut p, 1.));
+    let d = builtin(BuiltinKind::GainPan);
+    let track_with = |enabled| {
+        t.clone()
+            .with_devices(vec![Arc::new(d.clone().with_enabled(enabled))])
+    };
+    p.add_track(track_with(false));
+    let mut plan =
+        Arc::new(compile(&p.doc, &p.media, &DspProcessorFactory, &NoPlugins, cfg(7)).unwrap());
+    let mut r = OfflineRenderer::new(plan.clone(), 11).unwrap();
+    let mut l = [0.; 11];
+    assert_no_alloc(|| r.render_into(&mut l, &mut [0.; 11]));
+    assert_eq!(l, [1.; 11]);
+    for enabled in [true, false, true] {
+        p.replace_track(track_with(enabled));
+        plan = Arc::new(
+            recompile(
+                &p.doc,
+                &p.media,
+                &DspProcessorFactory,
+                &NoPlugins,
+                cfg(7),
+                &plan,
+            )
+            .unwrap(),
+        );
+        r.handle_mut().submit_plan(plan.clone()).unwrap();
+        assert_no_alloc(|| r.render_into(&mut l, &mut [0.; 11]));
+        let gain = if enabled { CENTRE } else { 1. };
+        assert!(l.iter().all(|&x| approx(x, gain, 1e-6)));
+        assert!(!r.engine_mut().is_faulted());
+    }
+}
+
+/// Number each input frame so a cold dry delay or replay of wet history
+/// cannot pass. Toggle during warmup and recompile while it is in progress.
+#[test]
+fn live_bypass_keeps_every_frame_across_short_and_long_toggles() {
+    for d in [
+        builtin(BuiltinKind::Compressor),
+        plugin_slot("test.latency64"),
+    ] {
+        let mut p = Proj::new();
+        let numbered: Vec<_> = (1..=512).map(|n| n as f32 / 512.).collect();
+        let m = p.mono(numbered.clone());
+        let t = hard_left(track(vec![clip(m, 0, BEAT)]));
+        let track_with = |enabled| {
+            t.clone()
+                .with_devices(vec![Arc::new(d.clone().with_enabled(enabled))])
+        };
+        p.add_track(track_with(true));
+        let f = TestFactory::default();
+        let plugins = TestPlugins::default();
+        let mut plan = Arc::new(compile(&p.doc, &p.media, &f, &plugins, cfg(17)).unwrap());
+        let mut r = OfflineRenderer::new(plan.clone(), 29).unwrap();
+        let mut out = [0.; 512];
+        let mut pos = 0;
+        for (end, enabled) in [
+            (107, true),
+            (108, false),
+            (138, true),
+            (153, false),
+            (170, true),
+            (270, true),
+            (360, false),
+            (512, true),
+        ] {
+            if pos > 0 {
+                p.replace_track(track_with(enabled));
+                plan = Arc::new(recompile(&p.doc, &p.media, &f, &plugins, cfg(17), &plan).unwrap());
+                r.handle_mut().submit_plan(plan.clone()).unwrap();
+            }
+            assert_eq!(plan.device_latency(d.id()), Some(64));
+            assert_no_alloc(|| r.render_into(&mut out[pos..end], &mut [0.; 512]));
+            assert!(!r.engine_mut().is_faulted());
+            pos = end;
+        }
+        assert_eq!(f.created.get() + plugins.created.get(), 1);
+        assert_eq!(&out[..64], &[0.; 64]);
+        assert_eq!(&out[64..], &numbered[..448]);
     }
 }
 

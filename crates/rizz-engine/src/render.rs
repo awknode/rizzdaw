@@ -90,26 +90,23 @@ pub(crate) fn render_clips(
 fn run_chain(infos: &[DeviceInfo], rts: &mut [DeviceRt], l: &mut [f32], r: &mut [f32]) {
     let n = l.len();
     for (info, d) in infos.iter().zip(rts.iter_mut()) {
-        if !info.enabled {
-            // Bypass keeps the reported latency (R-DSP-04).
-            d.bypass.process(l, r);
-            continue;
-        }
-        match &mut d.proc {
-            None => {}
-            Some(DeviceProc::Builtin(p)) => p.process(l, r, n, &info.params),
-            Some(DeviceProc::Plugin(p)) => {
-                d.in_l[..n].copy_from_slice(l);
-                d.in_r[..n].copy_from_slice(r);
-                let inputs: [&[f32]; 2] = [&d.in_l[..n], &d.in_r[..n]];
-                let mut outputs: [&mut [f32]; 2] = [&mut *l, &mut *r];
-                p.process(&inputs, &mut outputs, n, &[]);
+        d.bypass.process(info.enabled, l, r, |l, r| {
+            match &mut d.proc {
+                None => {}
+                Some(DeviceProc::Builtin(p)) => p.process(l, r, n, &info.params),
+                Some(DeviceProc::Plugin(p)) => {
+                    d.in_l[..n].copy_from_slice(l);
+                    d.in_r[..n].copy_from_slice(r);
+                    let inputs: [&[f32]; 2] = [&d.in_l[..n], &d.in_r[..n]];
+                    let mut outputs: [&mut [f32]; 2] = [&mut *l, &mut *r];
+                    p.process(&inputs, &mut outputs, n, &[]);
+                }
             }
-        }
-        let bad = scrub(l, r);
-        if bad > 0 {
-            info.nonfinite.fetch_add(bad, Ordering::Relaxed);
-        }
+            let bad = scrub(l, r);
+            if bad > 0 {
+                info.nonfinite.fetch_add(bad, Ordering::Relaxed);
+            }
+        });
     }
 }
 
@@ -225,7 +222,8 @@ pub(crate) fn hand_over(
         let Some(oloc) = old_plan.find_device(id) else {
             continue;
         };
-        if old_plan.device_info(oloc).sig != new_plan.device_info(loc).sig {
+        let (from, to) = (old_plan.device_info(oloc), new_plan.device_info(loc));
+        if from.sig != to.sig || from.latency != to.latency || !to.has_instance {
             continue;
         }
         let od = match oloc.track {
@@ -238,7 +236,7 @@ pub(crate) fn hand_over(
         };
         if od.proc.is_some() {
             std::mem::swap(&mut od.proc, &mut nd.proc);
+            std::mem::swap(&mut od.bypass, &mut nd.bypass);
         }
-        nd.bypass.swap_if_same_len(&mut od.bypass);
     }
 }

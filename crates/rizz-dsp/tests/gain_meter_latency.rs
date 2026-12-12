@@ -207,7 +207,7 @@ fn bypass_keeps_latency_r_dsp_04() {
 }
 
 #[test]
-fn switching_to_bypass_mid_stream_is_seamless() {
+fn switching_bypass_both_ways_mid_stream_is_seamless() {
     let mut dev = Bypass::new(Box::new(LatencyTestDevice::new(32)));
     dev.set_sample_rate(SR, 4096);
     let b = ParamBlock::from_descs(dev.params());
@@ -215,7 +215,10 @@ fn switching_to_bypass_mid_stream_is_seamless() {
     let (mut l, mut r) = (input.clone(), input.clone());
     dev.process(&mut l[..500], &mut r[..500], 500, &b);
     dev.set_enabled(false);
-    dev.process(&mut l[500..], &mut r[500..], 524, &b);
+    dev.process(&mut l[500..], &mut r[500..], 1, &b);
+    dev.set_enabled(true);
+    dev.process(&mut l[501..], &mut r[501..], 12, &b);
+    dev.process(&mut l[513..], &mut r[513..], 511, &b);
     assert_eq!(dev.latency_samples(), 32);
     assert!(l[..32].iter().all(|&v| v == 0.0));
     assert_eq!(
