@@ -33,9 +33,9 @@ original journey suite does not cover these counterexamples.
 |---|---|---|
 | RT1, RT2, RT3 | T-37 engine and DSP; T-36 host input; T-22 app fault recovery | Extreme seek, low rate and invalid ID under allocation guard; queued handover, bypass and reset with wet audio |
 | PL1, PL2 | T-36 host and T-22 app | Immediate save after an edit; bypassed and restarting processors; failed restore retains original bytes |
-| F1, F2 | Persistence and app builders | Concurrent sessions, interrupted origin updates and changed media on Collect and Save |
+| F1, F2 | T-38 persistence and T-22 app | Concurrent sessions, interrupted origin updates and changed media on Collect and Save |
 | F4, F5 | T-35 export | Project/source path aliases rejected, original hashes intact, rendered CLAP state verified |
-| L1 | Integrator | Notices generated for the final graph and bundled assets, verified in release package |
+| L1 | `tooling/notices` | Notices generated for the final graph and bundled assets, verified in release package |
 
 PL3, PL4, F3, F6, F7 and roadmap findings H1/H2 also remain open in the report.
 
@@ -48,6 +48,12 @@ Capture 100% and 150% scale, the minimum and large window sizes, and J-1/J-2
 interaction evidence. Keep software rendering results separate from the
 144 Hz reference assessment. Record intentional changes and preserve the
 existing goldens for review. The owner decides G-4.
+
+Linux results on `task/T-33` at `e3a227b`: [rubric and screenshots](https://github.com/mojomast/rizzdaw/blob/e3a227b/docs/evidence/T-33.md)
+and [35.75-second native recording](https://github.com/mojomast/rizzdaw/blob/e3a227b/docs/evidence/T-33/j1-j2.mp4).
+The search hint and master status measured 6.30:1 and 5.92:1 after correction.
+Device latency remained at 3.67:1. Review the short mixer strips, CPU/scope
+overlap and keyboard accessibility of clip handles on the integrated build.
 
 ### T-35 — WAV export (R-ENG-06, R-PLUG-02/04/06)
 
@@ -73,6 +79,13 @@ and WASAPI behavior on Windows. Hardware observations must be identified
 separately from simulated device tests.
 
 ## Integration checks
+
+The preview packaging recipe at `tooling/notices` (`378a989`) uses cargo-about
+0.9.3 and the bundled font and icon license texts. Its Linux `-Offline
+-NoticesOnly` output included all 298 external normal dependencies reported
+by `cargo tree` for the two applications and all three asset notices. Rebuild
+against the final lock, inspect the packaged binaries and notices on each
+target, and check source obligations before closing L1.
 
 1. Review each SPEC §10.5 handoff and its own diff. Keep frozen contract
    changes subject to the CR procedure. Prioritize any data-loss or real-time
