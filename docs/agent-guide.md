@@ -134,15 +134,24 @@ build to play the edits; an older audio-only reader can play the old take.
 
 ## From a suggestion to a recipe
 
-Select a track in the arrangement and open **Ideas**. Choose a suggestion
-or type `fade in`, `move left to right`, `open filter`, `quieter`,
-`make space for Drums` or `send to Echo`. Use your actual track and bus
-names in the last two. Ideas recognizes these phrases locally. The preview
-describes one change; choose **Apply** to commit it, or **Save recipe** to
-give the proposed action to an agent. Existing automation and connections
-are protected. Ctrl+Z undoes the change.
+Select a track in the arrangement and open **Ideas**. Click a suggestion
+or type a supported phrase. Compare three choices by clicking or pressing
+**F1**, **F2** or **F3**. The graph is a visual preview. Sweeps start at
+the beginning of the song and hold their final value.
 
-![Opening the filter on Lead with a guided local suggestion](screenshots/pulse-ideas.png)
+| Phrase | F1 | F2 | F3 |
+|---|---|---|---|
+| `fade in`, `move left to right`, `move right to left`, `open filter`, `close filter` | 1 bar | 2 bars | 4 bars |
+| `quieter` | −1 dB | −3 dB | −6 dB |
+| `make space for Drums` | 3 dB dip | 6 dB dip | 12 dB dip |
+| `send to Echo` | −18 dB | −12 dB | −6 dB |
+
+Use actual track and bus names for the last two. **Apply** commits the
+displayed option. **Save recipe…** gives the same proposal to an agent
+without editing the project. Existing automation and connections are
+protected. Ctrl+Z undoes an applied change.
+
+![Opening the filter on Lead over two bars](screenshots/link-ideas.png)
 
 The saved recipe uses IDs from this particular song. Inspect its current
 revision and set `revision` before applying the recipe to the saved file.

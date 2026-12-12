@@ -12,6 +12,7 @@ project from the app or the command line.
 > **Link preview.** `preview/link` includes Pulse, Create, Studio, Live and Mix Map. `main`
 > is the Windows-verified Wave 3 build. Use a copy of your project to try
 > the preview. Older builds won't play the new routing or automation.
+> Windows hardware sign-off is pending a [WASAPI service lifetime review](docs/evidence/T-102.md).
 
 ## Start with a song
 
@@ -65,11 +66,13 @@ recipe previews from an agent client, see [MCP setup](docs/mcp.md).
 
 ## Follow a sound
 
-For a first mix change, select a track and choose **Ideas**. Try **Open
-filter** to brighten the sound through the first bar. Read the proposed
-change, then apply it or save its recipe. These six guided suggestions
-run locally. The [agent guide](docs/agent-guide.md#from-a-suggestion-to-a-recipe)
-shows how to reuse them.
+For a first mix change, select a track and choose **Ideas → Open filter**.
+Press **F1**, **F2** or **F3** to compare a one-, two- or four-bar sweep.
+Apply your choice in one undo step or save the recipe for an agent.
+The [agent guide](docs/agent-guide.md#from-a-suggestion-to-a-recipe)
+lists all eight local suggestions.
+
+![Comparing a two-bar filter sweep on Lead](docs/screenshots/link-ideas.png)
 
 ![Mix Map showing Afterglow's drum and bass group, shared effects and final output](docs/screenshots/mix-map.png)
 

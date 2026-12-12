@@ -20,3 +20,10 @@ new native journey clears the restored grid and clicks **Undo beat**, then
 checks the stored rack and all four printed clips. The catalog regression
 applied all 14 operations and rendered at 124 BPM without the earlier
 one-frame warning (see [T-103](T-103.md)).
+
+Opened Afterglow Mix, selected Lead, typed `open filter` into Ideas and
+pressed F2. The graph rose over two bars. Clicked **Save recipe…** using
+a stand-in for the Zenity picker to supply a temporary path. The saved JSON
+targeted Lead by UUID with 300 Hz at tick 0 and 16,000 Hz at tick 7,680.
+`rizzdaw-cli plan examples/afterglow/Afterglow-Mix.rizz.json "Lead idea.json"`
+accepted that file. The OS picker itself remains unverified.
