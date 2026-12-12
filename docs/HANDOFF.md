@@ -3,11 +3,32 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
+## Pulse preview · 2026-12-12
+
+Use **`preview/pulse`** as the complete candidate. It includes Create
+`1b81eae` and the subsequent integrated tasks. Do not layer individual
+task branches onto it. See [Pulse evidence](evidence/pulse-linux.md).
+
+1. On local Windows MSVC, build `cargo build --locked -p rizzdaw -p
+   rizzdaw-cli -p rizz-test-plugin`. Before any merge run
+   `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1`
+   successfully. Repeat after integration. Keep GPU reference thresholds.
+2. Run `py -3 scripts/check-pulse.py`, `py -3 scripts/check-mcp.py` and
+   the Create checks below. Test the [Side Street recipe](pulse.md) from
+   a clean release folder, including directories with spaces.
+3. Review Studio Drums, Ideas and take picker at both reference sizes.
+   Pick Lead in Afterglow Mix, choose **Ideas → Open filter → Save recipe…**
+   and run `rizzdaw-cli plan examples/afterglow/Afterglow-Mix.rizz.json recipe.json`
+   on the saved file. Check cancellation and protection of existing files.
+   Print and recall a patch using a trusted instrument with state support.
+   Test multi-pass recording on hardware, WASAPI ownership, device removal
+   and the ten-minute playback benchmark. Backing synchronization and
+   automatic latency calibration remain open.
+
 ## Create preview · 2026-12-12
 
-The combined candidate is **`preview/create`**, based on Mix `f0c33b6`.
-Use this one branch for Windows integration; individual task branches may
-depend on one another. Start with the [agent guide](agent-guide.md),
+The previous candidate was **`preview/create`**, based on Mix `f0c33b6`.
+For its regression checks, see the [agent guide](agent-guide.md),
 [MCP setup](mcp.md) and [integration evidence](evidence/create-linux.md).
 
 1. Build the GUI, CLI and ordinary test plugin together with `cargo build

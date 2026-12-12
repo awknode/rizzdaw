@@ -101,19 +101,21 @@ def verify(cli, folder):
     examples = {a['op']: deepcopy(a['example']) for a in catalog['actions']}
     examples['clip']['clip'] = 'Lead'
     examples['notes']['track'] = 'Bass'
+    call('beat', 'pulse', starter / examples['audio']['file'], '--bpm', str(examples['tempo']['bpm']))
     order = ('mix', 'bus', 'route', 'automate', 'tempo', 'master', 'loop', 'clip',
-             'insert', 'device', 'compose', 'notes')
+             'insert', 'device', 'compose', 'notes', 'audio')
+    check(set(order) == set(examples), 'Exercise every published recipe action')
     batch = {'version': 1, 'revision': current['revision'], 'actions': [examples[k] for k in order]}
     variation = starter / 'Variation.rizz'
     call('plan', song, '-', recipe=batch)
     call('apply', song, '-', variation, recipe=batch)
     result = call('inspect', variation)
-    check(result['track_count'] == 4 and result['device_count'] == 1,
-          'Expected the new room and built-in filter')
+    check(result['track_count'] == 5 and result['device_count'] == 1,
+          'Expected the new room, beat track and built-in filter')
     check(result['tempo_bpm'] == examples['tempo']['bpm'], 'Expected the requested tempo')
     check(call('inspect', song)['revision'] == created['revision'], 'Starter song was modified')
     render(variation, 'variation', 512)
-    print('Starter: 12 catalog operations planned, applied, reopened and rendered')
+    print(f'Starter: {len(order)} catalog operations planned, applied, reopened and rendered')
 
 
 if __name__ == '__main__':

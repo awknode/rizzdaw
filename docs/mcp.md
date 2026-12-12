@@ -75,6 +75,25 @@ Pass the returned `song` to `rizz_inspect`: `{"song":"New idea/Song.rizz"}`.
 Use this song and its revision in the workflow below. With `"output":"New take.rizz"`,
 the copy's returned path is `New idea/New take.rizz`.
 
+### Add four bars of drums
+
+1. Call `rizz_beat` with `{"rack":"pulse","bpm":144,"output":"New idea/Kit.wav"}`.
+   Use the song's tempo. Check the bar with `rizz_analyze` and
+   `{"wav":"New idea/Kit.wav"}`.
+2. Call `rizz_plan` with the following arguments, replacing the revision:
+
+   ```json
+   {
+     "song":"New idea/Song.rizz",
+     "recipe":{"version":1,"revision":"REPLACE_WITH_INSPECT_REVISION",
+               "actions":[{"op":"audio","file":"Kit.wav","name":"Drums","repeat":4}]}
+   }
+   ```
+
+3. Review the four clips. Pass those same arguments and `"output":"Full.rizz"`
+   to `rizz_apply`. Open `New idea/Full.rizz` in the app. Keep `Kit.wav`
+   beside the project. The revision guards the project, not changes to the WAV.
+
 ## Try a mix change
 
 1. Call `rizz_songs` and `rizz_actions` with `{}` to discover files and the

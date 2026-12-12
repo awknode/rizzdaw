@@ -1,5 +1,24 @@
 # RizzDAW — implementation status
 
+## Pulse preview · 2026-12-12
+
+`preview/pulse` builds on Create `1b81eae`. See [the walkthrough](pulse.md),
+[research](pulse-design.md), [agent guide](agent-guide.md) and
+[Linux integration evidence](evidence/pulse-linux.md).
+
+| Area | Evidence |
+|---|---|
+| Shared drum engine, CLI and Studio grid | [T-83](evidence/T-83.md), [T-84](evidence/T-84.md) |
+| WAV export measurements and MCP tools | [T-85](evidence/T-85.md), [T-87](evidence/T-87.md) |
+| Consecutive passes and take picker | [T-86](evidence/T-86.md), [T-91](evidence/T-91.md) |
+| Local Ideas assistant and shareable recipes | [T-88](evidence/T-88.md), [T-95](evidence/T-95.md) |
+| CLAP instrument patch recall for printing | [T-89](evidence/T-89.md), [T-92](evidence/T-92.md) |
+| Attaching audio, review and corrections | [T-90](evidence/T-90.md), [T-93](evidence/T-93.md), [T-94](evidence/T-94.md) |
+
+Remaining: live CLAP tracks and parameter lanes, calibrated device latency,
+synchronized backing loops, agent control of transport and native Windows
+acceptance. Earlier preview sections describe their respective builds.
+
 ## Create preview · 2026-12-12
 
 `preview/create` builds on `preview/mix` (`f0c33b6`). See the
