@@ -407,6 +407,20 @@ impl ArrangeView {
         }
     }
 
+    /// Debug helper for tests: whether a marquee is active.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn marquee_state_dbg(&self) -> bool {
+        self.marquee.is_some()
+    }
+
+    /// Debug helper for tests: the loop drag anchor.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn loop_drag_dbg(&self) -> Option<f64> {
+        self.loop_drag
+    }
+
     /// Draws the arrange area into `rect`.
     pub fn show(&mut self, ui: &mut Ui, rect: Rect, model: &dyn UiModel, intents: &mut Intents) {
         let doc = model.doc();
@@ -521,7 +535,9 @@ impl ArrangeView {
             )));
         }
         if ruler_resp.drag_started()
-            && let Some(p) = ruler_resp.interact_pointer_pos()
+            && let Some(p) = ui
+                .input(|inp| inp.pointer.press_origin())
+                .or_else(|| ruler_resp.interact_pointer_pos())
         {
             self.loop_drag = Some(self.snap_tick(tick_at(p.x).max(0.0), mods.alt));
             intents.action(ModelAction::BeginGesture("Set Loop".to_owned()));
@@ -853,7 +869,9 @@ impl ArrangeView {
 
                 // --- Drag starts.
                 if body_resp.drag_started()
-                    && let Some(pos) = body_resp.interact_pointer_pos()
+                    && let Some(pos) = ui
+                        .input(|inp| inp.pointer.press_origin())
+                        .or_else(|| body_resp.interact_pointer_pos())
                 {
                     let cur = model.selection();
                     let in_sel = cur.contains(clip.id);
@@ -923,7 +941,9 @@ impl ArrangeView {
                 }
                 if gain_r.drag_started()
                     && !drag_started
-                    && let Some(pos) = gain_r.interact_pointer_pos()
+                    && let Some(pos) = ui
+                        .input(|inp| inp.pointer.press_origin())
+                        .or_else(|| gain_r.interact_pointer_pos())
                 {
                     self.drag = Drag::Gain(GainDrag {
                         clip: clip.id,
@@ -1144,7 +1164,9 @@ impl ArrangeView {
         if lanes_resp.drag_started_by(egui::PointerButton::Primary)
             && !drag_started
             && matches!(self.drag, Drag::None)
-            && let Some(pos) = lanes_resp.interact_pointer_pos()
+            && let Some(pos) = ui
+                .input(|inp| inp.pointer.press_origin())
+                .or_else(|| lanes_resp.interact_pointer_pos())
         {
             self.marquee = Some(Marquee {
                 start: pos,
