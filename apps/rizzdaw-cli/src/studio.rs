@@ -81,6 +81,17 @@ fn compile(doc: &Document, config: EngineConfig) -> Result<RenderPlan, String> {
     Ok(plan)
 }
 
+fn project_rate(doc: &Document) -> u32 {
+    match doc.sample_rate_hint() {
+        0 => 48_000,
+        rate => rate,
+    }
+}
+
+pub(crate) fn validate_budget(doc: &Document) -> Result<(), String> {
+    compile(doc, EngineConfig::new(project_rate(doc), 64)).map(|_| ())
+}
+
 // Ask the actual synth parser, including its strict version, field and size
 // checks. Isolate the target so even an ordinary clip sharing its backing
 // media cannot mask which clip requested fallback decoding.
@@ -177,10 +188,7 @@ pub(crate) fn edit(doc: &Document, action: &Value) -> Result<Document, String> {
         }
     };
     let clip = &track.clips()[ci];
-    let rate = match doc.sample_rate_hint() {
-        0 => 48_000,
-        rate => rate,
-    };
+    let rate = project_rate(doc);
     let config = EngineConfig::new(rate, 64);
     require_live(doc, track, clip, config)?;
     let mut data: Value = serde_json::from_str(clip.passthrough().as_json().ok_or("missing MIDI")?)
@@ -214,6 +222,6 @@ pub(crate) fn edit(doc: &Document, action: &Value) -> Result<Document, String> {
     tracks[ti] = Arc::new((**track).clone().with_clips(clips));
     let result = doc.clone().with_tracks(tracks);
     // Check shared synth lane and note budgets across the whole arrangement.
-    compile(&result, config)?;
+    validate_budget(&result)?;
     Ok(result)
 }
