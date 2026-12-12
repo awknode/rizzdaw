@@ -184,7 +184,16 @@ impl ScanService {
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    events.push(ScanServiceEvent::WorkerLost);
+                    // The worker drops its sender immediately after sending
+                    // `Finished`; after draining that queued report the next
+                    // read is disconnected too. That is normal completion, not
+                    // a lost worker.
+                    if !events
+                        .iter()
+                        .any(|e| matches!(e, ScanServiceEvent::Finished { .. }))
+                    {
+                        events.push(ScanServiceEvent::WorkerLost);
+                    }
                     finished = true;
                     break;
                 }

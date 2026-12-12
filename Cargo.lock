@@ -3028,6 +3028,7 @@ name = "rizz-engine"
 version = "0.1.0"
 dependencies = [
  "rizz-core",
+ "rizz-plugin-clap",
  "rtrb",
 ]
 
@@ -3086,6 +3087,7 @@ dependencies = [
  "rizz-plugin",
  "rizz-test-plugin",
  "rtrb",
+ "thiserror 2.0.21",
  "windows-sys 0.61.2",
 ]
 
