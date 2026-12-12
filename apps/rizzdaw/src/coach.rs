@@ -1,4 +1,7 @@
 //! Ideas is a local phrase picker. Only the Apply button can edit the session.
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use egui::{Align, Context, Frame, Id, Key, Layout, Modal, RichText, TextEdit, Ui, vec2};
@@ -6,6 +9,7 @@ use rizz_core::{Document, TrackId};
 use rizz_ui::model::UiModel;
 use rizz_ui::theme::{self, Icon};
 use rizz_ui::widgets::{Button, ButtonKind};
+use rizzdaw_cli::Staging;
 
 use crate::Session;
 
@@ -20,8 +24,7 @@ pub(crate) struct Coach {
     request: String,
     focus: bool,
     preview: Option<Result<plan::Plan, String>>,
-    copied: bool,
-    error: Option<String>,
+    feedback: Option<Result<PathBuf, String>>,
 }
 
 impl Coach {
@@ -37,8 +40,7 @@ impl Coach {
             request: String::new(),
             focus: true,
             preview: None,
-            copied: false,
-            error: None,
+            feedback: None,
         }
     }
 
@@ -142,8 +144,7 @@ impl Coach {
             "Use these phrases, “make space for [track]” or “send to [bus]”.",
         );
         if changed {
-            self.copied = false;
-            self.error = None;
+            self.feedback = None;
             self.preview = (!self.request.trim().is_empty())
                 .then(|| plan::preview(&self.snapshot, id, &self.request));
         }
@@ -167,25 +168,22 @@ impl Coach {
                     Some(Err(why)) => ui.colored_label(theme::WARNING, why),
                 };
             });
-        if let Some(error) = &self.error {
-            ui.colored_label(theme::WARNING, error);
-        }
         // A changed input must get a frame of review before it is actionable.
         let ready = !changed && matches!(self.preview, Some(Ok(_)));
         let mut done = false;
         ui.horizontal_wrapped(|ui| {
-            let copy = Button::new(if self.copied {
-                "Recipe copied"
-            } else {
-                "Copy recipe"
-            })
-            .tooltip("Copy one agent action as JSON for this project")
-            .enabled(ready);
-            if ui.add_enabled(ready, copy).clicked()
+            let save = Button::new("Save recipe…")
+                .tooltip("Save this agent action to a new JSON file without applying it")
+                .enabled(ready);
+            if ui.add_enabled(ready, save).clicked()
                 && let Some(Ok(plan)) = &self.preview
             {
-                ui.ctx().copy_text(plan.recipe.clone());
-                self.copied = true;
+                self.feedback = rfd::FileDialog::new()
+                    .set_title("Save recipe to a new file")
+                    .add_filter("JSON recipe", &["json"])
+                    .set_file_name("recipe.json")
+                    .save_file()
+                    .map(|path| save_recipe(path, plan));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let apply = Button::new("Apply")
@@ -202,12 +200,55 @@ impl Coach {
                                 .push(format!("Idea applied to {name}  ·  Ctrl+Z to undo"));
                             done = true;
                         }
-                        Err(error) => self.error = Some(error),
+                        Err(error) => self.feedback = Some(Err(error)),
                     }
                 }
                 ui.colored_label(theme::TEXT_DIM, "One undo step");
             });
         });
+        match &self.feedback {
+            Some(Ok(path)) => {
+                ui.colored_label(theme::SUCCESS, format!("Recipe saved · {}", path.display()));
+            }
+            Some(Err(error)) => {
+                ui.colored_label(theme::WARNING, error);
+            }
+            None => {}
+        }
         done
     }
+}
+
+fn save_recipe(mut path: PathBuf, plan: &plan::Plan) -> Result<PathBuf, String> {
+    if path.extension().is_none() {
+        path.set_extension("json");
+    }
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+    {
+        return Err("Choose a new file with a .json extension.".into());
+    }
+    match publish(&path, plan.recipe.as_bytes()) {
+        Ok(()) => Ok(path),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            Err("That file already exists. Choose a new recipe name.".into())
+        }
+        Err(e) => Err(format!("Could not save recipe · {e}")),
+    }
+}
+
+// As in WAV export, link only the complete file. Even if the picker confirms
+// replacement or another writer races us, the destination is never overwritten.
+fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let stage = Staging::new(
+        path.parent()
+            .ok_or_else(|| io::Error::other("Invalid filename"))?,
+    )?;
+    let temp = stage.path().join("recipe.json");
+    let mut file = File::create_new(&temp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::hard_link(temp, path)
 }

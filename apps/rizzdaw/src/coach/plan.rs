@@ -152,7 +152,7 @@ pub(super) fn preview(doc: &Document, selected: TrackId, request: &str) -> Resul
             return Err("Choose one of the phrases above, or use a full track or bus name.".into());
         }
     };
-    // Catch cycles and invalid destinations before offering Copy or Apply.
+    // Catch cycles and invalid destinations before offering Save or Apply.
     let mut tracks = doc.tracks().to_vec();
     tracks[index] = patch.apply(track)?.into();
     validate_graph(&doc.clone().with_tracks(tracks))?;
