@@ -9,6 +9,7 @@ mod args;
 mod project;
 mod render;
 mod scan;
+mod studio;
 mod wav;
 
 use std::process::ExitCode;
@@ -34,6 +35,9 @@ USAGE:
     rizzdaw-cli validate <project.rizz>
     rizzdaw-cli info <project.rizz>
     rizzdaw-cli inspect <project.rizz>
+    rizzdaw-cli actions
+    rizzdaw-cli plan <project.rizz> <recipe.json|->
+    rizzdaw-cli apply <project.rizz> <recipe.json|-> <new-project.rizz>
     rizzdaw-cli scan-plugins [--one <plugin.clap> --out <report.json>]
     rizzdaw-cli --help
     rizzdaw-cli --version
@@ -67,9 +71,14 @@ INFO:
     Prints a JSON summary containing title, tempo, tracks, clips, devices,
     and media to stdout.
 
-INSPECT:
-    JSON snapshot with revision, IDs, routing, automation and MIDI. Does
-    not open media or plugins. Errors are JSON on stderr.
+RECIPES (v1 JSON on stdout, errors on stderr; no media or plugin access):
+    actions   List operations, fields, limits and examples.
+    inspect   Show revision, IDs, routing, automation, clips and MIDI.
+    plan      Preview a batch without writing. Use - to read stdin.
+    apply     Write a new .rizz or .rizz.json beside the source (requires
+              hard links). Never replaces an existing file.
+    Recipe: {"version":1,"actions":[{"op":"master","volume_db":-3}]}
+    Add "revision" from inspect to guard against a changed source.
 
 SCAN-PLUGINS:
     Without arguments, scans the standard CLAP search paths using the scan

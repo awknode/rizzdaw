@@ -1,6 +1,10 @@
 //! Versioned JSON interface. Only document data crosses this boundary; no
 //! media resolution, plugin loading or render-plan compilation.
 
+mod batch;
+mod catalog;
+mod edit;
+
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -15,6 +19,8 @@ use crate::project::{BuiltinParamCodec, describe_load_warning, summary};
 use crate::{EXIT_INVALID_PROJECT, EXIT_IO_ERROR, EXIT_OK, EXIT_USAGE};
 
 const PROJECT_LIMIT: u64 = 32 << 20;
+const RECIPE_LIMIT: u64 = 1 << 20;
+const ACTION_LIMIT: usize = 128;
 
 struct Failure {
     code: &'static str,
@@ -135,9 +141,16 @@ pub(super) fn run(args: &[OsString]) -> Option<u8> {
     let (command, rest) = args.split_first()?;
     let response = match (command.to_str()?, rest) {
         ("inspect", [source]) => inspect(Path::new(source)),
-        ("inspect", _) => Err(Failure::new(
+        ("actions", []) => Ok(catalog::describe()),
+        ("plan", [source, recipe]) => batch::execute(Path::new(source), Path::new(recipe), None),
+        ("apply", [source, recipe, target]) => batch::execute(
+            Path::new(source),
+            Path::new(recipe),
+            Some(Path::new(target)),
+        ),
+        ("actions" | "inspect" | "plan" | "apply", _) => Err(Failure::new(
             "usage",
-            "expected inspect <project>",
+            "expected actions | inspect <project> | plan <project> <recipe|-> | apply <project> <recipe|-> <new-project>",
             EXIT_USAGE,
         )),
         _ => return None,
