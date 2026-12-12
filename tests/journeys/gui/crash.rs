@@ -75,8 +75,16 @@ fn writer(dir: &Path) {
 
 #[test]
 fn j7_kill_and_restore() {
-    if env::var_os(CHILD).is_some() {
-        return writer(&env::current_dir().unwrap());
+    if let Some(dir) = env::var_os(CHILD) {
+        // Validate identity, but keep the parent's spelling for relative media
+        // paths: current_dir can resolve symlinks and canonicalize can add a
+        // Windows verbatim prefix.
+        let dir = Path::new(&dir);
+        assert_eq!(
+            dir.canonicalize().unwrap(),
+            env::current_dir().unwrap().canonicalize().unwrap()
+        );
+        return writer(dir);
     }
     let case = Case::new("GUI-J7");
     let take = Take::mixed(&case.dir);
@@ -87,7 +95,7 @@ fn j7_kill_and_restore() {
     let mut child = Command::new(env::current_exe().unwrap())
         .current_dir(&case.dir)
         .args(["--exact", "gui::crash::j7_kill_and_restore", "--nocapture"])
-        .env(CHILD, "1")
+        .env(CHILD, &case.dir)
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(75);
