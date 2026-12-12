@@ -1,4 +1,4 @@
-"""Black-box test of the stdio bridge with a recipe-capable RizzDAW CLI."""
+"""Black-box test of the stdio bridge with a Pulse-capable RizzDAW CLI."""
 import argparse
 import json
 import os
@@ -28,6 +28,74 @@ def data(reply, error=None):
     if error:
         assert value['error']['code'] == error, value
     return value
+
+
+def verify_wavs(session, folder, song, recipe):
+    root, sliced = 'Bar 1.WAV', 'Takes/Écho.wav'
+    create = tool('beat', rack='pulse', output=root)
+    denied, empty = session(create, tool('wavs'))
+    assert denied['error']['code'] == -32602 and data(empty)['wavs'] == []
+    missing, extra, created, duplicate = session(
+        tool('beat', rack='pulse'), tool('beat', rack='pulse', output=root, cli='other'),
+        create, create, write=True)
+    assert missing['error']['code'] == extra['error']['code'] == -32602
+    first = data(created)
+    data(duplicate, 'output_exists')
+    assert first['output'] == root and first['bpm'] == 120 and first['frames'] == 96000
+    original = (folder / root).read_bytes()
+    rack = first['rack']
+    for pad in rack['pads']:
+        pad['steps'] = [0] * 16
+    rack['pads'][0].update(sound='slice:1', steps=[120] + [0] * 15)
+    (folder / 'Takes/Deep').mkdir(parents=True)
+    shutil.copyfile(folder / root, folder / 'Takes/Deep/Hidden.wav')
+    (folder / 'Invalid.wav').write_bytes(b'not audio')
+    (folder / 'Directory.wav').mkdir()
+    inaccessible = ['Takes/Deep/Hidden.wav', 'Directory.wav']
+    if os.name != 'nt':
+        outside = Path(shutil.copyfile(folder / root, folder.parent / 'outside.wav'))
+        (folder / 'Link.wav').symlink_to(outside)
+        (folder / 'Hard.wav').hardlink_to(outside)
+        (folder / 'Takes/Dead.wav').symlink_to(folder.parent / 'absent.wav')
+        (folder / 'Linked').symlink_to(folder.parent)
+        inaccessible += ['Link.wav', 'Hard.wav', 'Takes/Dead.wav', 'Linked/outside.wav']
+        data(session(tool('beat', rack='house', output='Takes/Dead.wav'), write=True)[0], 'output_exists')
+
+    made, = session(tool('beat', rack=rack, sample=root, output=sliced, bpm=150), write=True)
+    assert data(made)['output'] == sliced and data(made)['rack'] == rack
+    listed, bar, hit, invalid = session(tool('wavs'), tool('analyze', wav=root),
+                                        tool('analyze', wav=sliced), tool('analyze', wav='Invalid.wav'))
+    assert data(listed)['wavs'] == sorted([root, sliced, 'Invalid.wav'])
+    assert data(bar)['sample_rate'] == 48000 and data(bar)['duration_seconds'] == 2
+    assert data(hit)['frames'] == 76800 and data(hit)['sample_peak'] > 0
+    data(invalid, 'invalid_wav')
+    assert str(folder) not in str([first, made, bar, hit, invalid])
+
+    unsafe = ['../outside.wav', str(folder.parent / 'outside.wav'), r'Takes\hit.wav', 'Takes//hit.wav',
+              'Takes/Deep/hit.wav', 'Missing/hit.wav', 'NUL.wav', 'a:track.wav', 'other.rizz', None]
+    if os.name != 'nt':
+        unsafe.append('Linked/escape.wav')
+    for reply in session(*(tool('beat', rack='breaks', output=n) for n in unsafe), write=True):
+        data(reply, 'invalid_output')
+    dest = 'Bad.wav'
+    blocked = []
+    for n in unsafe + inaccessible:
+        action = {'op': 'audio', 'file': n, 'name': 'Drums'}
+        blocked.extend([tool('analyze', wav=n), tool('beat', rack=rack, sample=n, output=dest),
+                        tool('plan', song=song, recipe=dict(recipe, actions=[action]))])
+    replies = iter(session(*blocked, write=True))
+    for read, sample, plan in zip(replies, replies, replies, strict=True):
+        data(read, 'invalid_wav')
+        data(sample, 'invalid_sample')
+        assert data(plan, 'invalid_action')['error']['index'] == 0
+    for args, error in [({'rack': str(folder.parent / 'rack.json')}, 'invalid_rack'),
+                        ({'rack': rack}, 'invalid_sample'), ({'rack': 'pulse', 'sample': root}, 'invalid_sample'),
+                        ({'rack': rack, 'sample': 'Invalid.wav'}, 'io'),
+                        ({'rack': 'pulse', 'bpm': True}, 'invalid_option'),
+                        ({'rack': dict(rack, swing=61), 'sample': root}, 'usage')]:
+        data(session(tool('beat', output=dest, **args), write=True)[0], error)
+    assert not (folder / dest).exists() and not (folder.parent / 'escape.wav').exists()
+    assert (folder / root).read_bytes() == original
 
 
 def verify(cli, folder):
@@ -72,7 +140,7 @@ def verify(cli, folder):
 
     listing, songs, catalog, inspect = session(request('tools/list'), tool('songs'),
                                                tool('actions'), tool('inspect', song=song))
-    readonly = {'rizz_actions', 'rizz_songs', 'rizz_inspect', 'rizz_plan'}
+    readonly = {'rizz_actions', 'rizz_songs', 'rizz_inspect', 'rizz_plan', 'rizz_analyze', 'rizz_wavs'}
     assert {t['name'] for t in listing['result']['tools']} == readonly
     assert data(songs)['songs'] == [song]
     assert any(a['op'] == 'mix' for a in data(catalog)['actions'])
@@ -106,7 +174,10 @@ def verify(cli, folder):
     assert set(folder.iterdir()) == before and not (folder.parent / 'escape.rizz').exists()
 
     listing, saved, reopened = session(request('tools/list'), apply(), tool('inspect', song=output), write=True)
-    assert {t['name'] for t in listing['result']['tools']} == readonly | {'rizz_apply', 'rizz_new_song'}
+    catalog = {t['name']: t for t in listing['result']['tools']}
+    assert catalog.keys() == readonly | {'rizz_apply', 'rizz_new_song', 'rizz_beat'}
+    assert {k for k, v in catalog.items() if v['annotations']['readOnlyHint']} == readonly
+    assert set(catalog['rizz_beat']['inputSchema']['required']) == {'rack', 'output'}
     after = data(reopened)
     assert revision != after['revision'] == data(saved)['revision']
     assert next(t for t in after['tracks'] if t['name'] == 'Lead')['pan'] == -0.375
@@ -114,6 +185,7 @@ def verify(cli, folder):
     for reply in session(apply(), apply(song), write=True):
         data(reply, 'output_exists')
     assert source.read_bytes() == original and (folder / output).read_bytes() == copy
+    verify_wavs(session, folder, song, recipe)
     settings = dict(folder='New idea', bars=1, bpm=144, root=57, scale='minor', swing=25)
     create = tool('new_song', **settings)
     assert session(create)[0]['error']['code'] == -32602
@@ -153,7 +225,7 @@ def verify(cli, folder):
     original, edited = session(tool('inspect', song=path), tool('inspect', song=data(take)['output']))
     assert data(original)['revision'] == idea['revision'] != data(edited)['revision']
     assert next(t for t in data(edited)['tracks'] if t['name'] == 'Lead')['pan'] == -0.375
-    print('MCP: discovery, guards, new song, root and one-level plan/apply/reopen passed')
+    print('MCP: discovery, guards, preset and slice beats, analysis, new song and plan/apply/reopen passed')
 
 
 if __name__ == '__main__':
