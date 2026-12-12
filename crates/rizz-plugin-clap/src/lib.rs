@@ -34,7 +34,9 @@ pub mod param_ui;
 mod processor;
 
 pub use instance::{CHANGE_QUEUE_CAPACITY, ClapInstance, PARAM_QUEUE_CAPACITY};
-pub use instrument::render_instrument;
+pub use instrument::{
+    InstrumentPrint, MAX_INSTRUMENT_STATE_BYTES, render_instrument, render_instrument_with_state,
+};
 pub use processor::{ClapProcessor, MAX_EVENTS_PER_BLOCK, ProcessorStats};
 
 /// File extension of CLAP plugins.

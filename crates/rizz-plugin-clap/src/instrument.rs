@@ -3,6 +3,7 @@
 //! start/process/stop (CLAP ext/thread-check.h). No live engine or editor.
 
 use std::ffi::CString;
+use std::io::{self, Write};
 use std::path::Path;
 use std::sync::{Arc, atomic::Ordering, mpsc};
 use std::time::{Duration, Instant};
@@ -13,6 +14,7 @@ use clack_extensions::note_ports::{
     HostNotePorts, HostNotePortsImpl, NoteDialect, NoteDialects, NotePortInfoBuffer,
     NotePortRescanFlags, PluginNotePorts,
 };
+use clack_extensions::state::{HostState, PluginState};
 use clack_extensions::tail::{PluginTail, TailLength};
 use clack_host::events::event_types::{NoteOffEvent, NoteOnEvent};
 use clack_host::events::io::InputEventBuffer;
@@ -27,6 +29,47 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const TIMEOUT_ERROR: &str = "CLAP instrument render timed out";
 const MAX_FRAMES: usize = 32_000_000;
 
+/// Maximum opaque CLAP state size in either direction for a single print.
+pub const MAX_INSTRUMENT_STATE_BYTES: usize = 8 * 1024 * 1024;
+const STATE_LIMIT: &str = "CLAP instrument state exceeds 8 MiB";
+
+/// Audio and the post-render patch from one successful stateful print.
+#[derive(Debug)]
+pub struct InstrumentPrint {
+    /// Latency-compensated stereo samples, as in [`render_instrument`].
+    pub frames: Vec<[f32; 2]>,
+    /// Opaque bytes for the same trusted instrument only.
+    pub state: Vec<u8>,
+}
+
+enum Patch {
+    Default,
+    Capture,
+    Restore(Vec<u8>),
+}
+
+// Fail closed even if a plugin ignores an error returned by clap_ostream.
+#[derive(Default)]
+struct StateWriter {
+    bytes: Vec<u8>,
+    overflow: bool,
+}
+
+impl Write for StateWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.overflow || buf.len() > MAX_INSTRUMENT_STATE_BYTES - self.bytes.len() {
+            self.overflow = true;
+            return Err(io::Error::other(STATE_LIMIT));
+        }
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 // Advertise note support only here, not on the live effects host. Conversely,
 // the offline worker has no editor window or parameter automation.
 struct PrintHost;
@@ -40,6 +83,7 @@ impl HostHandlers for PrintHost {
         builder
             .register::<HostNotePorts>()
             .register::<HostLatency>()
+            .register::<HostState>()
             .register::<HostAudioPorts>();
     }
 }
@@ -78,6 +122,53 @@ pub fn render_instrument(
     bpm: f64,
     rate: u32,
 ) -> Result<Vec<[f32; 2]>, String> {
+    print(
+        path,
+        plugin_id,
+        notes,
+        length_ticks,
+        bpm,
+        rate,
+        Patch::Default,
+    )
+    .map(|p| p.frames)
+}
+
+/// Like [`render_instrument`], but require CLAP state support. `None` starts
+/// from defaults; `Some` restores the supplied bytes before activation. Both
+/// capture state after deactivation on the instance's CLAP main thread.
+/// Only pass trusted bytes for the explicitly selected plugin, never arbitrary
+/// project data. Native code runs in this process; prefer an isolated child.
+///
+/// # Errors
+/// As for [`render_instrument`], plus missing state support, failed restore or
+/// capture, or state exceeding [`MAX_INSTRUMENT_STATE_BYTES`] in either direction.
+pub fn render_instrument_with_state(
+    path: &Path,
+    plugin_id: &str,
+    notes: &[(u32, u32, u8, u8)],
+    length_ticks: u32,
+    bpm: f64,
+    rate: u32,
+    state: Option<&[u8]>,
+) -> Result<InstrumentPrint, String> {
+    let patch = match state {
+        Some(bytes) if bytes.len() > MAX_INSTRUMENT_STATE_BYTES => return Err(STATE_LIMIT.into()),
+        Some(bytes) => Patch::Restore(bytes.to_vec()),
+        None => Patch::Capture,
+    };
+    print(path, plugin_id, notes, length_ticks, bpm, rate, patch)
+}
+
+fn print(
+    path: &Path,
+    plugin_id: &str,
+    notes: &[(u32, u32, u8, u8)],
+    length_ticks: u32,
+    bpm: f64,
+    rate: u32,
+    patch: Patch,
+) -> Result<InstrumentPrint, String> {
     if !path.is_absolute() || plugin_id.trim().is_empty() || plugin_id.len() > 4096 {
         return Err("Expected a trusted absolute CLAP path and plugin ID".into());
     }
@@ -89,7 +180,7 @@ pub fn render_instrument(
     std::thread::Builder::new()
         .name("clap-print".into())
         .spawn(move || {
-            let result = std::panic::catch_unwind(|| score.render(&path, &id, deadline))
+            let result = std::panic::catch_unwind(|| score.render(&path, &id, deadline, patch))
                 .unwrap_or_else(|_| Err("CLAP instrument render panicked".into()));
             let _ = tx.send(result);
         })
@@ -190,7 +281,8 @@ impl Score {
         path: &Path,
         id: &CString,
         deadline: Instant,
-    ) -> Result<Vec<[f32; 2]>, String> {
+        patch: Patch,
+    ) -> Result<InstrumentPrint, String> {
         let entry = load_entry(path).map_err(|e| e.to_string())?;
         let factory = entry.get_plugin_factory().ok_or("No CLAP plugin factory")?;
         if !factory
@@ -213,6 +305,21 @@ impl Score {
         )
         .map_err(|e| format!("CLAP instrument creation failed: {e}"))?;
         let handle = instance.plugin_handle();
+        // State can affect ports, latency and tail. Inspect the restored
+        // instance, never an assumed default configuration.
+        let state_ext = match patch {
+            Patch::Default => None,
+            _ => {
+                let ext = handle
+                    .get_extension::<PluginState>()
+                    .ok_or("CLAP instrument has no state extension")?;
+                if let Patch::Restore(bytes) = patch {
+                    ext.load(&handle, &mut bytes.as_slice())
+                        .map_err(|_| "CLAP instrument rejected state")?;
+                }
+                Some(ext)
+            }
+        };
         let ports = handle
             .get_extension::<PluginAudioPorts>()
             .ok_or("Missing CLAP audio ports")?;
@@ -264,7 +371,19 @@ impl Score {
         };
         let result = self.process(&mut instance, &mut audio, &flags, config);
         instance.deactivate(audio.into_stopped());
-        result.map_err(str::to_owned)
+        let frames = result?;
+        let mut state = StateWriter::default();
+        if let Some(ext) = state_ext {
+            let saved = ext.save(&instance.plugin_handle(), &mut state);
+            if state.overflow {
+                return Err(STATE_LIMIT.into());
+            }
+            saved.map_err(|_| "CLAP instrument state capture failed")?;
+        }
+        Ok(InstrumentPrint {
+            frames,
+            state: state.bytes,
+        })
     }
 
     fn process(
@@ -390,4 +509,51 @@ fn dense_note_print_under_host_allocation_guard() {
         render_instrument(&path, "org.rizzdaw.test-pulse", &notes, 4096, 500., 8_000).unwrap();
     assert_eq!(audio.len(), 4101);
     assert!(audio[..4096].iter().all(|pair| *pair == [1., -1.]));
+}
+
+#[test]
+fn pulse_recall_across_fresh_instances() {
+    let path = common::plugin_path(common::Variant::Instrument);
+    let id = "org.rizzdaw.test-pulse";
+    let notes = [(1, 3, 60, 127)];
+    let render = |state: Option<&[u8]>| {
+        render_instrument_with_state(&path, id, &notes, 4, 120., 48_000, state)
+    };
+    let defaults = render(None).unwrap();
+    assert_eq!(defaults.state, b"RZP1\x80");
+    let half = render(Some(b"RZP1\x40")).unwrap();
+    assert_eq!(half.state, b"RZP1\x40");
+    assert_eq!(half.frames.len(), 105);
+    assert_eq!(half.frames[..25], [[0., 0.]; 25]);
+    assert_eq!(half.frames[25..100], [[0.5, -0.5]; 75]);
+    assert_eq!(half.frames[100..], [[0.0625, -0.0625]; 5]);
+    assert_eq!(render(Some(&half.state)).unwrap().frames, half.frames);
+    assert_eq!(
+        render(Some(b"wrong")).unwrap_err(),
+        "CLAP instrument rejected state"
+    );
+    let plain = render_instrument(&path, id, &notes, 4, 120., 48_000).unwrap();
+    assert_eq!(plain[25], [1., -1.]);
+    assert_eq!(plain, defaults.frames);
+}
+
+#[test]
+fn state_bounds_in_both_directions() {
+    let bytes = vec![0; 8 * 1024 * 1024 + 1];
+    let err = render_instrument_with_state(
+        Path::new("no-plugin"),
+        "unused",
+        &[],
+        0,
+        0.,
+        0,
+        Some(&bytes),
+    )
+    .unwrap_err();
+    assert_eq!(err, STATE_LIMIT);
+    let mut out = StateWriter::default();
+    out.write_all(&bytes[1..]).unwrap();
+    assert!(out.write_all(&[0]).is_err());
+    assert!(out.overflow);
+    assert_eq!(out.bytes.len(), 8 * 1024 * 1024);
 }
