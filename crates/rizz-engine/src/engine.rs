@@ -598,6 +598,7 @@ impl Engine {
         while off < frames {
             let n = chunk.min(frames - off);
             if std::mem::take(&mut transport.reset_mix) {
+                rt.history.reset();
                 for t in &mut rt.tracks {
                     t.pdc.reset();
                     t.clip_delay.reset();

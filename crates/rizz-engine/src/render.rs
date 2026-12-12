@@ -187,9 +187,13 @@ pub(crate) fn process_graph(
                 .as_mut()
                 .map(|input| read_input(input, done, master, n));
             t.signal_delay.process(l, r);
-            channel.process(l, r, side, &rt.positions[..n]);
+            let positions = rt.history.delayed(info.departure, &rt.positions[..n]);
+            channel.process(l, r, side, positions);
         }
         mix_track(info, t, n, meters);
+    }
+    if !rt.positions.is_empty() {
+        rt.history.record(&rt.positions[..n]);
     }
     master.l[..n].fill(0.0);
     master.r[..n].fill(0.0);
@@ -265,6 +269,7 @@ pub(crate) fn hand_over(
     new_plan: &RenderPlan,
     new: &mut RtState,
 ) {
+    new.history.swap_if_same_len(&mut old.history);
     for (ti, info) in new_plan.tracks.iter().enumerate() {
         let Some(oi) = old_plan.find_track(info.id) else {
             continue;

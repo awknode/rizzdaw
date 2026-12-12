@@ -27,7 +27,7 @@ use crate::adapters::{
 };
 use crate::config::EngineConfig;
 use crate::mix::{Graph, Role, dsp::Channel};
-use crate::rt::{LinearSmoother, MeterAcc, StereoDelay};
+use crate::rt::{LinearSmoother, MeterAcc, PositionHistory, StereoDelay};
 
 // ---------------------------------------------------------------------------
 // Mixer parameters (fast parameter path, §2.1)
@@ -301,6 +301,7 @@ pub(crate) struct TrackInfo {
     pub(crate) mix: Arc<ParamBlock>,
     pub(crate) audible: bool,
     pub(crate) latency: u32,
+    pub(crate) departure: usize,
     pub(crate) pdc_delay: usize,
     pub(crate) to_master: bool,
 }
@@ -351,6 +352,7 @@ pub(crate) struct RtState {
     pub(crate) tracks: Vec<TrackRt>,
     pub(crate) master: MasterRt,
     pub(crate) positions: Box<[i64]>,
+    pub(crate) history: PositionHistory,
 }
 
 /// Where a device lives in the plan.
@@ -790,13 +792,18 @@ impl Compiler<'_> {
                 mix,
                 audible,
                 latency,
+                departure: 0,
                 pdc_delay: 0,
                 to_master: route.output.is_none() && (route.through || !route.needed),
             });
         }
 
         let nodes = self.connect(&graph.routes, &mut tracks, &mut track_rts)?;
-        let position_count = if track_rts.iter().any(|rt| rt.channel.is_some()) {
+        // One i64 costs a stereo frame. Keep history even before a lane is
+        // added so an edit can automate audio still in the device chains.
+        let history_len = tracks.iter().map(|t| t.departure).max().unwrap_or(0);
+        self.reserve_delay(history_len as u64)?;
+        let position_count = if history_len > 0 || track_rts.iter().any(|rt| rt.channel.is_some()) {
             cfg.max_block
         } else {
             0
@@ -875,6 +882,7 @@ impl Compiler<'_> {
                 tracks: track_rts,
                 master: master_rt,
                 positions: vec![-1; position_count].into_boxed_slice(),
+                history: PositionHistory::new(history_len),
             }),
         })
     }
@@ -910,6 +918,7 @@ impl Compiler<'_> {
             let signal = arrivals[i] + tracks[i].latency;
             let key = route.side.map_or(0, |j| departures[j]);
             departures[i] = signal.max(key);
+            tracks[i].departure = departures[i] as usize;
             if !tracks[i].clips.is_empty() {
                 states[i].clip_delay = self.delay(arrivals[i])?;
             }

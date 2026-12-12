@@ -84,13 +84,59 @@ fn group_lane_follows_actual_wraps_in_flight_across_swap_and_seek() {
 }
 
 #[test]
+fn detector_alignment_delays_pan_but_final_master_compensation_does_not() {
+    let mut p = Proj::new();
+    let a = builtin(BuiltinKind::GainPan);
+    let b = builtin(BuiltinKind::GainPan);
+    let factory = TestFactory::default()
+        .with(a.id(), || Box::new(LatencyProc::new(37)))
+        .with(b.id(), || Box::new(LatencyProc::new(11)));
+    let key = p.add_track(track(vec![]).with_devices(vec![Arc::new(a)]));
+    let lane = Patch {
+        duck_from: Some(key),
+        pan: vec![Point { tick: 0, value: 0. }, Point { tick: 1, value: 1. }],
+        ..Patch::default()
+    };
+    let input = source(&mut p, dc(0.5, 24000));
+    p.add_track(lane.apply(&input).unwrap());
+    // Another route has its own 11-frame tap, then 26 frames to master.
+    let input = source(&mut p, dc(0.25, 24000)).with_devices(vec![Arc::new(b)]);
+    let direct = Patch {
+        duck_from: None,
+        ..lane
+    };
+    p.add_track(direct.apply(&input).unwrap());
+    let (l, _) = render(p.compile_with(&factory, 7), 97, 120);
+    assert_eq!(nonzero(&l), (37..62).collect::<Vec<_>>());
+    for (i, &value) in l[37..62].iter().enumerate() {
+        assert!(approx(value, 0.75 * (1. - i as f32 / 25.), 1e-6));
+    }
+}
+
+#[test]
 fn stop_fades_stored_echo_once_at_the_output() {
     let mut p = Proj::new();
     let wet = Patch {
         role: Role::Echo,
+        // The musical repeat at frame 12000 must use the return's current
+        // gain, not the level at the original attack.
+        volume: vec![
+            Point {
+                tick: 0,
+                value: -20.,
+            },
+            Point {
+                tick: 480,
+                value: 0.,
+            },
+        ],
         ..Patch::default()
     };
-    let echo = p.add_track(wet.apply(&hard_left(track(vec![]))).unwrap().with_solo(true));
+    let echo = p.add_track(
+        wet.apply(&hard_left(track(vec![])))
+            .unwrap()
+            .with_solo(true),
+    );
     let input = source(&mut p, dc(0.5, 24000));
     let send = Patch {
         send: Some(echo),
