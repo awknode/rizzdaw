@@ -5,6 +5,7 @@ mod follow;
 mod panel;
 pub(crate) mod pattern;
 mod print;
+mod song_head;
 #[cfg(test)]
 mod tests;
 

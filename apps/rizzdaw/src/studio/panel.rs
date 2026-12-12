@@ -145,13 +145,14 @@ impl Studio {
                     } else if !self.dialog_open() {
                         let bpm = session.doc().tempo_bpm;
                         let head = self.head();
+                        let song = self.song_head(session);
                         match self.tab {
                             Some(Tab::Midi) => {
                                 self.midi.set_editor_focus(self.editor_focus);
-                                self.midi.ui(ui, bpm, head);
+                                self.midi.ui_with_song(ui, bpm, head, song);
                             }
-                            Some(Tab::Sampler) => self.sampler.ui(ui, bpm, head),
-                            Some(Tab::Drums) => self.drum_editor(ui, session, head),
+                            Some(Tab::Sampler) => self.sampler.ui(ui, bpm, head.or(song)),
+                            Some(Tab::Drums) => self.drum_editor(ui, session, head.or(song)),
                             Some(Tab::Record) => self.capture(ui, session),
                             None => {}
                         }

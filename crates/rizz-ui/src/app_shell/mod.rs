@@ -551,7 +551,11 @@ impl RizzUi {
                 self.report(r);
             }
             other => {
-                if let Some(actions) = self.arrange.command_actions(other, model) {
+                let actions = match self.arrange.checked_command_actions(other, model) {
+                    Ok(actions) => actions,
+                    Err(hint) => return self.toasts.push(Kind::Info, hint),
+                };
+                if let Some(actions) = actions {
                     for a in actions {
                         let r = model.apply(a);
                         self.report(r);

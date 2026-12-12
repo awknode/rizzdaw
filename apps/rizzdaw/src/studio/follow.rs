@@ -294,6 +294,25 @@ impl Studio {
         }
     }
 
+    pub(super) fn clean_follow_matches(&self, session: &Session, clip: &Clip) -> bool {
+        match self.tab {
+            Some(Tab::Drums) => self.follow.drums.as_ref().is_some_and(|v| {
+                v.source.source.0.id() == clip.id()
+                    && v.source.source.current(session.document()).is_ok()
+                    && v.source.stored == self.drums.rack
+                    && self.rack_revision == self.drums.revision
+            }),
+            Some(Tab::Sampler) => self.follow.sampler.as_ref().is_some_and(|v| {
+                !self.follow.installing
+                    && !v.source.changed
+                    && self.revisions.1 == self.sampler.revision()
+                    && self.sampler.source_path() == Some(v.source.path.as_path())
+                    && v.source.matches(session, clip)
+            }),
+            _ => false,
+        }
+    }
+
     pub(super) fn feedback(&mut self, session: &Session) -> Option<Feedback> {
         let roll_edited = if self.tab == Some(Tab::Midi) {
             self.sampled || self.follow.roll_changed(self.source.as_ref()?, &self.midi)

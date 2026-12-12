@@ -103,7 +103,7 @@ fn waveform_mode_preserves_editor_routing_and_song() {
         .click_modifiers(Modifiers::SHIFT);
     h.run_steps(4);
     assert!(h.query_by_label("Undo beat").is_none());
-    h.key_press_modifiers(Modifiers::CTRL, egui::Key::E);
+    h.key_press_modifiers(Modifiers::COMMAND, egui::Key::E);
     h.run_steps(5);
     h.get_by_label("Undo beat");
     assert_eq!(
