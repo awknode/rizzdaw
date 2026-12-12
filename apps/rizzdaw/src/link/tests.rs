@@ -209,6 +209,50 @@ fn pairing_and_status_are_private_fresh_and_read_only() {
 }
 
 #[test]
+fn pause_holds_the_observed_tick_and_stop_returns_to_the_resume_point() {
+    let dir = stage();
+    let mut app = RizzApp::null_audio(&Context::default(), dir.path()).unwrap();
+    let pair = pair_app(&mut app, true);
+    let s = &mut app.session;
+    let server = app.link.server.as_mut().unwrap();
+    s.tick().unwrap();
+    server.poll(s, true);
+    let mut send = |request| {
+        let reply = roundtrip(&pair, request, || {
+            server.poll(s, true);
+            s.tick().unwrap();
+        });
+        assert_eq!(reply["ok"], true);
+        reply["status"].clone()
+    };
+    fn wait(send: &mut impl FnMut(Value) -> Value, playing: bool, min_tick: i64) -> Value {
+        let start = Instant::now();
+        loop {
+            let status = send(json!({"action":"status"}));
+            if status["playing"] == playing
+                && status["position_ticks"].as_i64().unwrap() >= min_tick
+            {
+                break status;
+            }
+            assert!(start.elapsed() < Duration::from_secs(3), "{status}");
+        }
+    }
+    send(json!({"action":"seek", "ticks":3840}));
+    wait(&mut send, false, 3840);
+    send(json!({"action":"play"}));
+    wait(&mut send, true, 4800);
+    let paused = send(json!({"action":"pause"}));
+    let held = paused["position_ticks"].as_i64().unwrap();
+    assert!(held >= 4800);
+    assert_eq!(wait(&mut send, false, 0)["position_ticks"], held);
+    assert_eq!(send(json!({"action":"status"}))["position_ticks"], held);
+    send(json!({"action":"play"}));
+    wait(&mut send, true, held + 960);
+    send(json!({"action":"stop"}));
+    assert_eq!(wait(&mut send, false, 0)["position_ticks"], held);
+}
+
+#[test]
 fn null_transport_is_observed_and_stale_requests_never_play() {
     let dir = stage();
     let mut app = RizzApp::null_audio(&Context::default(), dir.path()).unwrap();
