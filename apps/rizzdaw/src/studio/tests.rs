@@ -363,6 +363,7 @@ fn midi_clip_buttons_commit_to_arrange() {
         .command(CommandId::MidiStudio);
     h.run_steps(5);
     h.get_by_label("Print to Arrange");
+    h.get_by_label("Print CLAP…");
     h.get_by_label("Add MIDI clip").click();
     h.run_steps(3);
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -472,7 +473,7 @@ fn take_placement_import_failure_and_epoch_guard() {
     let take = print::spawn(
         folder.clone(),
         "Test take",
-        vec![[0.1, -0.1]; 4800],
+        print::Source::Frames(vec![[0.1, -0.1]; 4800]),
         48000,
         1920,
     )
