@@ -1,5 +1,112 @@
 use super::*;
 
+fn prepare(s: &mut Sampler, bpm: f64) {
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !s
+        .fit
+        .prepare(s.audio.as_ref().unwrap(), &s.patch, bpm)
+        .unwrap()
+    {
+        assert!(std::time::Instant::now() < limit);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        s.poll();
+    }
+}
+
+#[test]
+fn fit_region_preserves_pitch_stereo_and_exact_output_duration() {
+    let mut s = Sampler::default();
+    let frames = (0..96000)
+        .map(|i| {
+            let y = (std::f64::consts::TAU * i as f64 * 220. / 48000.).sin() as f32;
+            [y, -0.5 * y]
+        })
+        .collect();
+    s.audio = Some(Audio::new(frames, 48000));
+    s.patch.edges = vec![0, 48000, 96000];
+    s.patch.beat = false;
+    s.patch.fit_steps = Some(12);
+    s.patch.steps.fill(None);
+    assert_eq!(s.length_ticks(), 2880);
+    for (pitch, hz) in [(0., 220.), (12., 440.), (-12., 110.)] {
+        s.patch.pitch = pitch;
+        prepare(&mut s, 120.);
+        let out = s.render(120., 44100).unwrap();
+        assert_eq!(out.len(), 66150);
+        assert!(out.iter().all(|[l, r]| (r + 0.5 * l).abs() < 1e-6));
+        let cycles = out
+            .windows(2)
+            .filter(|pair| pair[0][0] <= 0. && pair[1][0] > 0.)
+            .count();
+        assert!(
+            (cycles as f64 / 1.5 - hz).abs() < 1.5,
+            "{pitch} st: {cycles} cycles"
+        );
+    }
+    assert!(s.render(93., 44100).is_err());
+    prepare(&mut s, 93.);
+    assert_eq!(s.render(93., 44100).unwrap().len(), 85355);
+}
+
+#[test]
+fn stale_worker_and_invalid_fits_cannot_play() {
+    let mut s = Sampler::default();
+    s.patch.beat = false;
+    s.patch.fit_steps = Some(4);
+    assert!(
+        !s.fit
+            .prepare(s.audio.as_ref().unwrap(), &s.patch, 120.)
+            .unwrap()
+    );
+    let saved = s.save();
+    s.restore(&saved).unwrap();
+    assert_eq!(s.save(), saved);
+    s.audio = Some(Audio::new(vec![[0.; 2]; 96000], 48000));
+    prepare(&mut s, 120.);
+    assert!(s.render(120., 48000).unwrap().iter().all(|f| *f == [0.; 2]));
+    s.patch.move_edge(0, 100);
+    assert!(s.render(120., 48000).is_err());
+    s.patch.move_edge(0, 11999);
+    assert!(
+        s.fit
+            .prepare(s.audio.as_ref().unwrap(), &s.patch, 120.)
+            .is_err()
+    );
+    s.patch.move_edge(0, 0);
+    s.patch.fit_steps = Some(64);
+    assert!(
+        s.fit
+            .prepare(s.audio.as_ref().unwrap(), &s.patch, 120.)
+            .is_err()
+    );
+    for invalid in [0, 65] {
+        let mut data = saved.clone();
+        data["fit_steps"] = serde_json::json!(invalid);
+        assert!(s.restore(&data).is_err());
+    }
+}
+
+#[test]
+fn fit_panel_with_project_theme_fits_920_by_480() {
+    let ctx = egui::Context::default();
+    rizz_ui::theme::install(&ctx);
+    let mut s = Sampler::default();
+    s.patch.beat = false;
+    s.patch.fit_steps = Some(4);
+    prepare(&mut s, 120.);
+    let size = egui::vec2(920., 480.);
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| {
+        s.ui(ui, 120., Some(240));
+        let used = ui.min_rect().size();
+        assert!(used.x <= size.x && used.y <= size.y, "{used:?}");
+    });
+    output.textures_delta.clear();
+}
+
 #[test]
 fn bpm_from_stereo_attacks_not_silence_or_sparse_hits() {
     for bpm in [90., 120., 140.] {
@@ -199,11 +306,7 @@ fn ramp() -> Sampler {
     s.patch.edges = vec![10, 18, 22];
     s.patch.steps = [None; 16];
     s.patch.release_ms = 0.;
-    for (i, f) in s
-        .audio
-        .as_mut()
-        .unwrap()
-        .frames
+    for (i, f) in std::sync::Arc::make_mut(&mut s.audio.as_mut().unwrap().frames)
         .iter_mut()
         .enumerate()
         .take(22)

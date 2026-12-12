@@ -5,7 +5,7 @@ const MAX_OUTPUT: usize = 12_000_000;
 const BAR: u32 = Ticks::BAR.get() as u32;
 pub(super) const STEP: u32 = BAR / STEPS as u32;
 
-fn clock(bpm: f64, rate: u32) -> Result<ConstantTempoMap, String> {
+pub(super) fn clock(bpm: f64, rate: u32) -> Result<ConstantTempoMap, String> {
     if !(8_000..=192_000).contains(&rate) {
         return Err("Expected 8–192 kHz output".into());
     }
@@ -80,7 +80,11 @@ impl Sampler {
     /// One bar for grid renders. Zero means natural-length PCM: derive the
     /// arrangement duration from the returned frame count at the project tempo.
     pub fn length_ticks(&self) -> u32 {
-        if self.patch.beat { BAR } else { 0 }
+        if self.patch.beat {
+            BAR
+        } else {
+            u32::from(self.patch.fit_steps.unwrap_or(0)) * STEP
+        }
     }
 
     fn ready(&self) -> Result<&[[f32; 2]], String> {
@@ -136,6 +140,23 @@ impl Sampler {
         let map = clock(bpm, rate)?;
         let p = &self.patch;
         if !p.beat {
+            if p.fit_steps.is_some() {
+                let frames = self.fit.ready(p, bpm)?;
+                let length = map
+                    .ticks_to_samples(Ticks(self.length_ticks().into()))
+                    .get() as usize;
+                let mut out = buffer(length)?;
+                // WSOLA already includes pitch. Adapt the cached native PCM to
+                // the exact project frame count, then apply normal region controls.
+                Voice {
+                    frames,
+                    patch: p,
+                    speed: frames.len() as f64 / length as f64,
+                    rate,
+                }
+                .mix(&mut out, 127, false);
+                return Ok(out);
+            }
             let key = p.root + if p.pitched { 0 } else { p.selected as u8 };
             let voice = self.voice(key, rate).ok_or("No slice selected")?;
             let mut out = buffer(voice.length())?;

@@ -126,7 +126,7 @@ pub(super) fn decode(path: &Path, expected: Option<&Source>) -> Decoded {
 }
 
 pub(super) struct Audio {
-    pub frames: Vec<[f32; 2]>,
+    pub frames: std::sync::Arc<Vec<[f32; 2]>>,
     pub peaks: Vec<(f32, f32)>,
     pub warning: String,
     pub pulse: Option<Pulse>,
@@ -147,7 +147,7 @@ impl Audio {
             .collect();
         let onsets = onsets(&frames, rate);
         Self {
-            frames,
+            frames: std::sync::Arc::new(frames),
             peaks,
             pulse: estimate(&onsets, rate),
             onsets,
