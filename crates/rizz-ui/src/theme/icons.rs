@@ -110,7 +110,6 @@ impl Icon {
     }
 
     /// An [`Image`] of this icon at `size` points, tinted with `tint`.
-    #[must_use]
     pub fn image(self, size: f32, tint: Color32) -> Image<'static> {
         Image::new(self.source())
             .fit_to_exact_size(Vec2::splat(size))

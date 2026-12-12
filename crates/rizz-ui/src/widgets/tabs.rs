@@ -1,6 +1,6 @@
 //! Segmented tab control with an animated selection pill.
 
-use egui::{Align2, Id, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo};
+use egui::{Align2, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo};
 
 use crate::theme::{
     self, ACCENT_A, BG, RADIUS_CONTROL, RAISED, STROKE, TEXT, TEXT_DIM, lerp_color,
@@ -84,6 +84,5 @@ pub fn segmented<T: PartialEq + Copy>(
             theme::paint_focus_ring(&p, *r, RADIUS_CONTROL - 2);
         }
     }
-    let _ = Id::NULL;
     changed
 }

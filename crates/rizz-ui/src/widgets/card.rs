@@ -2,7 +2,7 @@
 
 use egui::{Align2, Color32, InnerResponse, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 
-use crate::theme::{self, Elevation, Icon, RAISED, STROKE, TEXT, TEXT_DIM};
+use crate::theme::{self, Icon, RAISED, STROKE, TEXT, TEXT_DIM};
 
 /// A raised card with a title row (device cards, settings groups).
 pub struct Card {
@@ -115,7 +115,6 @@ impl Card {
             );
             p.rect_filled(bar, 1, c);
         }
-        let _ = Elevation::Card;
         InnerResponse::new(r, resp)
     }
 }

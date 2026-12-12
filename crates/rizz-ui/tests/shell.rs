@@ -32,7 +32,7 @@ fn shell_harness(w: f32, h: f32, model: MockModel, wgpu: bool) -> Harness<'stati
         .with_size(egui::vec2(w, h))
         .with_theme(egui::Theme::Dark)
         .with_max_steps(64)
-        .with_context_setup(|ctx| rizz_ui::theme::install(ctx));
+        .with_context_setup(rizz_ui::theme::install);
     if wgpu {
         b = b.renderer(renderer());
     }
@@ -53,7 +53,7 @@ fn gallery_harness(w: f32, h: f32, wgpu: bool) -> Harness<'static, GalleryState>
     let mut b = Harness::builder()
         .with_size(egui::vec2(w, h))
         .with_theme(egui::Theme::Dark)
-        .with_context_setup(|ctx| rizz_ui::theme::install(ctx));
+        .with_context_setup(rizz_ui::theme::install);
     if wgpu {
         b = b.renderer(renderer());
     }

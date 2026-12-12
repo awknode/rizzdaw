@@ -150,8 +150,7 @@ pub fn gallery_ui(ui: &mut Ui, s: &mut GalleryState) {
     }
 }
 
-fn sec_tokens(ui: &mut Ui, s: &mut GalleryState) {
-    let _ = &s;
+fn sec_tokens(ui: &mut Ui, _s: &mut GalleryState) {
     section(ui, "Colour tokens", |ui| {
         ui.horizontal_wrapped(|ui| {
             for (name, c) in [
@@ -188,8 +187,7 @@ fn sec_tokens(ui: &mut Ui, s: &mut GalleryState) {
     });
 }
 
-fn sec_typography(ui: &mut Ui, s: &mut GalleryState) {
-    let _ = &s;
+fn sec_typography(ui: &mut Ui, _s: &mut GalleryState) {
     section(ui, "Typography", |ui| {
         ui.label(
             egui::RichText::new("Inter SemiBold 15 — Panel heading")
@@ -215,7 +213,6 @@ fn sec_typography(ui: &mut Ui, s: &mut GalleryState) {
 }
 
 fn sec_buttons(ui: &mut Ui, s: &mut GalleryState) {
-    let _ = &s;
     section(ui, "Buttons", |ui| {
         ui.horizontal(|ui| {
             ui.add(Button::new("Primary").kind(ButtonKind::Primary));
@@ -251,7 +248,6 @@ fn sec_buttons(ui: &mut Ui, s: &mut GalleryState) {
 }
 
 fn sec_toggles(ui: &mut Ui, s: &mut GalleryState) {
-    let _ = &s;
     section(ui, "Toggles", |ui| {
         ui.horizontal(|ui| {
             ui.add(Toggle::new(&mut s.toggle_a, "Monitoring"));
@@ -269,7 +265,6 @@ fn sec_toggles(ui: &mut Ui, s: &mut GalleryState) {
 }
 
 fn sec_knobs(ui: &mut Ui, s: &mut GalleryState) {
-    let _ = &s;
     section(ui, "Knobs", |ui| {
         ui.horizontal(|ui| {
             ui.add(
@@ -295,7 +290,6 @@ fn sec_knobs(ui: &mut Ui, s: &mut GalleryState) {
 }
 
 fn sec_faders(ui: &mut Ui, s: &mut GalleryState) {
-    let _ = &s;
     section(ui, "Faders and meters", |ui| {
         ui.horizontal(|ui| {
             ui.add(Fader::new(&mut s.fader, "Volume").height(140.0));
@@ -359,7 +353,6 @@ fn sec_faders(ui: &mut Ui, s: &mut GalleryState) {
 }
 
 fn sec_fields(ui: &mut Ui, s: &mut GalleryState) {
-    let _ = &s;
     section(ui, "Value fields and tabs", |ui| {
         ui.horizontal(|ui| {
             ui.add(
@@ -392,8 +385,7 @@ fn sec_fields(ui: &mut Ui, s: &mut GalleryState) {
     });
 }
 
-fn sec_cards(ui: &mut Ui, s: &mut GalleryState) {
-    let _ = &s;
+fn sec_cards(ui: &mut Ui, _s: &mut GalleryState) {
     section(ui, "Cards and panel headers", |ui| {
         ui.horizontal_top(|ui| {
             ui.allocate_ui(Vec2::new(260.0, 120.0), |ui| {
@@ -424,8 +416,7 @@ fn sec_cards(ui: &mut Ui, s: &mut GalleryState) {
     });
 }
 
-fn sec_feedback(ui: &mut Ui, s: &mut GalleryState) {
-    let _ = &s;
+fn sec_feedback(ui: &mut Ui, _s: &mut GalleryState) {
     section(
         ui,
         "Feedback (toasts, banners, activity, empty state)",
@@ -460,8 +451,7 @@ fn sec_feedback(ui: &mut Ui, s: &mut GalleryState) {
     );
 }
 
-fn sec_icons(ui: &mut Ui, s: &mut GalleryState) {
-    let _ = &s;
+fn sec_icons(ui: &mut Ui, _s: &mut GalleryState) {
     section(ui, "Icons (Lucide)", |ui| {
         ui.horizontal_wrapped(|ui| {
             for icon in Icon::ALL {

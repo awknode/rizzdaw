@@ -3,7 +3,7 @@
 //! These are mock-data placeholders that show the design system in context.
 //! The real behaviour belongs to T-20, T-21 and T-22.
 
-use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2};
+use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 use super::Intents;
 use super::layout::{BrowserTab, DockTab, LayoutState};
@@ -13,27 +13,17 @@ use crate::theme::{
     lerp_color,
 };
 use crate::toasts;
-use crate::widgets::fader::format_db;
 use crate::widgets::meter::Orientation;
 use crate::widgets::tabs::segmented;
 use crate::widgets::{Button, Card, DoubleClick, Fader, Knob, StereoMeter, Toggle};
 
 /// Local state of the mock docks.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct DockState {
     /// Browser search query.
     pub search: String,
     /// Mock device-chain values.
     pub devices: MockDevices,
-}
-
-impl Default for DockState {
-    fn default() -> Self {
-        Self {
-            search: String::new(),
-            devices: MockDevices::default(),
-        }
-    }
 }
 
 /// Values of the three mock device cards.
@@ -448,7 +438,6 @@ fn strip(
             )
             .clicked();
     }
-    let _ = format_db;
     out
 }
 
@@ -584,12 +573,11 @@ fn device_chain(ui: &mut Ui, d: &mut MockDevices, model: &dyn UiModel) {
                         },
                     );
                 });
-                let add = ui.add(
+                ui.add(
                     Button::icon(Icon::Plus, "Add device")
                         .kind(crate::widgets::ButtonKind::Secondary)
                         .min_size(Vec2::new(40.0, 40.0)),
                 );
-                let _ = add;
             });
         });
 }
@@ -648,10 +636,6 @@ fn paint_filter_curve(ui: &Ui, r: Rect, freq: f32, q: f32, gain: f32, on: bool) 
             )
         })
         .collect();
-    let mut fill = pts.clone();
-    fill.push(Pos2::new(r.right(), r.center().y));
-    fill.push(Pos2::new(r.left(), r.center().y));
-    let _ = Shape::Noop;
     theme::paint_gradient_polyline(p, &pts, 2.0, if on { 1.0 } else { 0.3 });
     let hx = r.left() + r.width() * ((freq / 20.0).log10() / 3.0);
     let hy = r.center().y - gain / 18.0 * (r.height() * 0.45);

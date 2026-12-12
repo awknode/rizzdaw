@@ -20,7 +20,7 @@ fn harness(w: f32, h: f32, state: State) -> Harness<'static, State> {
     Harness::builder()
         .with_size(egui::vec2(w, h))
         .with_theme(egui::Theme::Dark)
-        .with_context_setup(|ctx| rizz_ui::theme::install(ctx))
+        .with_context_setup(rizz_ui::theme::install)
         .renderer(WgpuTestRenderer::from_render_state(rs))
         .build_ui_state(|ui, s: &mut State| s.shell.ui(ui, &mut s.model), state)
 }

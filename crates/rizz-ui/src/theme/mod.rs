@@ -39,19 +39,11 @@ static MONO_REGULAR: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Re
 static MONO_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Medium.ttf");
 
 /// User-facing appearance settings (persisted with the layout).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiSettings {
     /// Disable non-essential animation (§6.1 principle 4).
     pub reduce_motion: bool,
-}
-
-impl Default for UiSettings {
-    fn default() -> Self {
-        Self {
-            reduce_motion: false,
-        }
-    }
 }
 
 /// Theme resources stored in the egui context (see [`Theme::get`]).
@@ -182,23 +174,25 @@ pub fn body(size: f32) -> FontId {
 /// Builds the egui [`egui::Style`] from the tokens.
 #[must_use]
 pub fn style(settings: UiSettings) -> egui::Style {
-    let mut style = egui::Style::default();
-    style.text_styles = [
-        (TextStyle::Small, FontId::proportional(FONT_SMALL)),
-        (TextStyle::Body, FontId::proportional(FONT_BODY)),
-        (TextStyle::Button, medium(FONT_BODY)),
-        (TextStyle::Heading, semibold(FONT_HEADING)),
-        (TextStyle::Monospace, FontId::monospace(FONT_MONO)),
-        (TextStyle::Name(STYLE_DISPLAY.into()), mono(FONT_DISPLAY)),
-        (TextStyle::Name(STYLE_READOUT.into()), mono(FONT_MONO)),
-    ]
-    .into();
-    style.animation_time = if settings.reduce_motion {
-        0.0
-    } else {
-        ANIM_FAST
+    let mut style = egui::Style {
+        text_styles: [
+            (TextStyle::Small, FontId::proportional(FONT_SMALL)),
+            (TextStyle::Body, FontId::proportional(FONT_BODY)),
+            (TextStyle::Button, medium(FONT_BODY)),
+            (TextStyle::Heading, semibold(FONT_HEADING)),
+            (TextStyle::Monospace, FontId::monospace(FONT_MONO)),
+            (TextStyle::Name(STYLE_DISPLAY.into()), mono(FONT_DISPLAY)),
+            (TextStyle::Name(STYLE_READOUT.into()), mono(FONT_MONO)),
+        ]
+        .into(),
+        animation_time: if settings.reduce_motion {
+            0.0
+        } else {
+            ANIM_FAST
+        },
+        explanation_tooltips: false,
+        ..Default::default()
     };
-    style.explanation_tooltips = false;
 
     let s = &mut style.spacing;
     s.item_spacing = Vec2::new(GRID * 2.0, GRID * 2.0);

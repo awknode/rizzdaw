@@ -14,8 +14,8 @@
 //! - middle-drag pans, with fling inertia.
 
 use egui::{
-    Align2, Color32, CornerRadius, CursorIcon, Id, Pos2, Rect, Sense, Shape, Stroke, StrokeKind,
-    Ui, Vec2, epaint::RectShape,
+    Align2, Color32, CornerRadius, CursorIcon, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
+    Vec2, epaint::RectShape,
 };
 
 use super::Intents;
@@ -795,7 +795,6 @@ impl ArrangeView {
             theme::body(theme::FONT_SMALL),
             TEXT_DIM,
         );
-        let _ = Id::NULL;
     }
 }
 
@@ -827,8 +826,7 @@ mod tests {
     #[test]
     fn zoom_is_anchored_at_cursor() {
         let mut v = ArrangeView::default();
-        v.scroll_x = 3840.0;
-        v.scroll_x_target = 3840.0;
+        v.set_view(0.05, 3840.0);
         let ax = 300.0f32;
         let before = v.scroll_x + f64::from(ax) / v.px_per_tick();
         v.zoom_by(1.0, ax);

@@ -496,8 +496,7 @@ impl RizzUi {
         } else {
             "All changes saved"
         };
-        let (sr, resp) = ui.allocate_exact_size(Vec2::ZERO, Sense::hover());
-        let _ = sr;
+        let (_, resp) = ui.allocate_exact_size(Vec2::ZERO, Sense::hover());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, state));
         p.text(
             Pos2::new(x, cy),
