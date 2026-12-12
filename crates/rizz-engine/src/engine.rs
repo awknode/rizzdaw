@@ -71,6 +71,8 @@ struct Transport {
     /// Resolved loop in samples, if enabled and valid.
     loop_samples: Option<(i64, i64)>,
     pending_seek: Option<Ticks>,
+    pending_play: bool,
+    pending_loop: Option<(Option<(Ticks, Ticks)>, bool)>,
 }
 
 impl Transport {
@@ -85,6 +87,8 @@ impl Transport {
             loop_override: None,
             loop_samples: None,
             pending_seek: None,
+            pending_play: false,
+            pending_loop: None,
         }
     }
 
@@ -114,8 +118,23 @@ impl Transport {
         }
     }
 
+    fn resume_pending(&mut self, plan: &RenderPlan) {
+        if let Some((range, enabled)) = self.pending_loop.take() {
+            self.apply(TransportCmd::SetLoop(range, enabled), Some(plan));
+        }
+        if let Some(t) = self.pending_seek.take() {
+            self.apply(TransportCmd::Seek(t), Some(plan));
+        }
+        if std::mem::take(&mut self.pending_play) {
+            self.apply(TransportCmd::Play, Some(plan));
+        }
+    }
+
+    /// Commands for a blocked plan stay in musical time. Do not leave them
+    /// in the queue: Stop must still reach the audible graph under pressure.
     fn apply(&mut self, cmd: TransportCmd, plan: Option<&RenderPlan>) {
         match cmd {
+            TransportCmd::Play if plan.is_none() => self.pending_play = true,
             TransportCmd::Play => {
                 if !self.playing {
                     self.playing = true;
@@ -127,6 +146,7 @@ impl Transport {
                 }
             }
             TransportCmd::Stop => {
+                self.pending_play = false;
                 if self.playing && !self.stopping {
                     if self.fade_len == 0 || self.fade_pos == 0 {
                         self.halt();
@@ -139,6 +159,9 @@ impl Transport {
                 Some(p) => self.seek_samples(p.time_map().ticks_to_samples(t).get()),
                 None => self.pending_seek = Some(t),
             },
+            TransportCmd::SetLoop(range, enabled) if plan.is_none() => {
+                self.pending_loop = Some((range, enabled));
+            }
             TransportCmd::SetLoop(range, enabled) => {
                 self.loop_override = Some((range, enabled));
                 self.resolve_loop(plan);
@@ -403,6 +426,7 @@ impl Engine {
         self.faulted = true;
         self.status.set_fault_reset(true);
         self.transport.halt();
+        self.transport.pending_play = false;
         if self.holding.is_none()
             && let Some(p) = self.active.take()
         {
@@ -420,12 +444,14 @@ impl Engine {
 
     /// Fold a bounded snapshot, leaving the audible graph untouched. The
     /// previous *submitted* plan may own processors needed by the next one.
-    fn swap_plans(&mut self, count: usize) {
+    /// Returns whether the entire snapshot has been resolved. A held old
+    /// graph alone does not prevent commands for an already installed plan.
+    fn swap_plans(&mut self, count: usize) -> bool {
         if let Some(p) = self.holding.take()
             && let Err(PushError::Full(p)) = self.retire.push(p)
         {
             self.holding = Some(p);
-            return;
+            return count == 0 && self.staged.is_none();
         }
         // A fault with an occupied holding slot left the failed graph here.
         // Never carry its state into a recovery plan.
@@ -436,7 +462,7 @@ impl Engine {
         }
         for _ in 0..count {
             if self.holding.is_some() {
-                return;
+                return false;
             }
             let Ok(next) = self.plans.peek() else { break };
             let claimed = next.config.sample_rate == self.cfg.sample_rate && next.claim();
@@ -456,6 +482,7 @@ impl Engine {
         if self.holding.is_none() {
             self.install_staged();
         }
+        self.staged.is_none()
     }
 
     fn install_staged(&mut self) {
@@ -485,24 +512,21 @@ impl Engine {
         self.faulted = false;
         self.transport.loop_override = None;
         self.transport.resolve_loop(self.active.as_deref());
-        if let Some(t) = self.transport.pending_seek.take()
-            && let Some(plan) = self.active.as_deref()
-        {
-            self.transport
-                .seek_samples(plan.time_map().ticks_to_samples(t).get());
-        }
     }
 
     fn process_inner(&mut self, out: &mut [&mut [f32]], frames: usize) {
         // 1. Bound both drains even under concurrent refills. Snapshot
         // commands first so plans submitted before them are visible too.
         let commands = self.cmds.slots();
-        self.swap_plans(self.plans.slots());
+        let ready = self.swap_plans(self.plans.slots());
         // 2. Transport commands.
+        let plan = self.active.as_deref().filter(|_| ready && !self.faulted);
+        if let Some(plan) = plan {
+            self.transport.resume_pending(plan);
+        }
         for _ in 0..commands {
             let Ok(cmd) = self.cmds.pop() else { break };
-            self.transport
-                .apply(cmd, self.active.as_deref().filter(|_| !self.faulted));
+            self.transport.apply(cmd, plan);
         }
         // 3. Never-stall fallback (R-RT-03).
         if self.faulted || self.active.is_none() {

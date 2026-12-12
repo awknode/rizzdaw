@@ -116,6 +116,50 @@ fn pending_seek_uses_only_the_winning_tempo_and_duplicate_claims_retire() {
 }
 
 #[test]
+fn seek_and_play_wait_for_staged_tempo_under_pressure() {
+    for (play, cancel) in [(false, false), (true, false), (true, true)] {
+        let mut c = cfg(1);
+        c.retire_queue_capacity = 1;
+        let parts = Engine::create(c).unwrap();
+        let (mut e, mut h, mut retired) = (parts.engine, parts.handle, parts.retired);
+        let mut p = Proj::new();
+        let m = p.mono(impulse(48_000));
+        p.add_track(hard_left(track(vec![clip(m, BEAT, BEAT)])));
+        h.submit_plan(Arc::new(p.compile(1))).unwrap(); // active at 120 BPM
+        frame(&mut e);
+        for bpm in [90., 80., 60.] {
+            p.doc = p.doc.with_tempo(TempoBpm::new(bpm).unwrap());
+            h.submit_plan(Arc::new(p.compile(1))).unwrap();
+        }
+        h.transport(TransportCmd::Seek(Ticks::BEAT)).unwrap();
+        if play {
+            h.transport(TransportCmd::Play).unwrap();
+        }
+        let held = frame(&mut e);
+        assert!(e.has_held_plan());
+        if cancel {
+            h.transport(TransportCmd::Stop).unwrap();
+            assert_eq!(frame(&mut e), 0.);
+        }
+        assert_eq!(retired.drain(), 1);
+        let released = frame(&mut e);
+        if !play || cancel {
+            assert!(!e.is_playing());
+            assert_eq!(e.position_samples(), 48_000, "stopped seek at 60 BPM");
+            h.transport(TransportCmd::Play).unwrap();
+        }
+        assert_eq!(held, 0., "no playback under the old tempo");
+        let first = if play && !cancel {
+            released
+        } else {
+            frame(&mut e)
+        };
+        assert_eq!(first, 1. / 240., "first sample of the play fade");
+        assert_eq!(e.position_samples(), 48_001);
+    }
+}
+
+#[test]
 fn fault_discards_failed_owners_and_requires_a_complete_replacement() {
     for pressure in [false, true] {
         let mut c = cfg(1);
