@@ -30,7 +30,12 @@ directories.workspace = true
 rfd.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+cpal.workspace = true
+rtrb.workspace = true
+midir.workspace = true
+midly.workspace = true
+hound.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 egui_kittest.workspace = true
-hound.workspace = true
