@@ -1,0 +1,67 @@
+<#
+.SYNOPSIS
+  Build a native desktop release with its license notices (SPEC R-LIC-02).
+  Requires cargo-about 0.9.3. Use -Offline only with a populated Cargo cache.
+#>
+[CmdletBinding()]
+param(
+    [string]$Destination = 'target/package-rizzdaw',
+    [switch]$Offline,
+    [switch]$NoticesOnly
+)
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+Push-Location $root
+try {
+    $hostLine = rustc -vV | Where-Object { $_ -like 'host: *' }
+    if ($LASTEXITCODE -ne 0 -or !$hostLine) { throw 'Cannot determine Rust host' }
+    $triple = $hostLine.Substring(6)
+    if ($triple -notin 'x86_64-pc-windows-msvc','x86_64-unknown-linux-gnu') {
+        throw "No verified packaging recipe for $triple"
+    }
+    if (Test-Path -LiteralPath $Destination) { throw "Choose a new destination: $Destination" }
+    $dest = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
+    $targetDir = Join-Path $root 'target'
+    $tmp = Join-Path $targetDir ([guid]::NewGuid().ToString())
+    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+    try {
+        $flags = @('--locked','--target',$triple)
+        if ($Offline) { $flags += '--offline' }
+        $notice = Join-Path $tmp 'THIRD_PARTY_LICENSES.md'
+        & cargo about generate @flags --fail --workspace --output-file $notice scripts/notices.hbs
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to generate third-party notices' }
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+        $text = [IO.File]::ReadAllText($notice, $utf8)
+        if ($text -notmatch 'egui [0-9]' -or $text -notmatch 'symphonia [0-9]') {
+            throw 'Expected UI and audio dependencies in notices'
+        }
+        $text += "`n## Bundled assets`n"
+        $assets = [ordered]@{
+            'Inter 4.1 (OFL-1.1)' = 'fonts/Inter-LICENSE.txt'
+            'JetBrains Mono 2.304 (OFL-1.1)' = 'fonts/JetBrainsMono-OFL.txt'
+            'Lucide 0.468.0 (ISC)' = 'icons/LICENSE-lucide.txt'
+        }
+        foreach ($name in $assets.Keys) {
+            $path = Join-Path 'crates/rizz-ui/assets' $assets[$name]
+            $license = [IO.File]::ReadAllText((Resolve-Path $path).Path, $utf8)
+            if ([string]::IsNullOrWhiteSpace($license)) { throw "Missing notice: $name" }
+            $text += "`n### $name`n`n~~~~`n$license`n~~~~`n"
+        }
+        [IO.File]::WriteAllText($notice, $text, $utf8)
+        Copy-Item LICENSE-MIT,LICENSE-APACHE -Destination $tmp
+        if (!$NoticesOnly) {
+            & cargo build @flags --target-dir $targetDir --release -p rizzdaw -p rizzdaw-cli
+            if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
+            $suffix = if ($triple -like '*windows*') { '.exe' } else { '' }
+            foreach ($name in 'rizzdaw','rizzdaw-cli') {
+                Copy-Item -LiteralPath (Join-Path $targetDir "$triple/release/$name$suffix") -Destination $tmp
+            }
+        }
+        [IO.Directory]::Move($tmp, $dest)
+        Write-Host "Output: $dest ($triple)"
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+    }
+} finally {
+    Pop-Location
+}
