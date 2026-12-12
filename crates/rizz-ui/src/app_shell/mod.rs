@@ -223,8 +223,12 @@ impl RizzUi {
             {
                 intents.command(CommandId::CommandPalette);
             }
-        } else if !workspace.editor_focus && !workspace.locked && !ctx.text_edit_focused() {
-            // Search is drawn below. Leave its editing chords in the input queue.
+        } else if !workspace.editor_focus
+            && !workspace.locked
+            && !ctx.text_edit_focused()
+            && !ctx.any_popup_open()
+        {
+            // Let text inputs and menus handle their own keys before the timeline.
             intents.commands.extend(keymap::pressed_commands(&ctx));
         }
 
@@ -245,7 +249,7 @@ impl RizzUi {
                     });
             });
         if native {
-            studio::strip(
+            let sample = studio::strip(
                 ui,
                 model,
                 &mut intents,
@@ -255,6 +259,20 @@ impl RizzUi {
             // A View popup can outlive the frame that opened it.
             if !workspace.locked && !modal_open {
                 self.layout.waveform_only = waveform_only;
+                if let Some(path) = sample
+                    && !ctx.any_popup_open()
+                {
+                    if let Ok(name) = path.into_os_string().into_string() {
+                        self.docks
+                            .actions
+                            .push(docks::DockAction::LoadSampler(name));
+                    } else {
+                        self.toasts.push(
+                            Kind::Info,
+                            "Rename this WAV with a Unicode file name to load it in Sampler",
+                        );
+                    }
+                }
             }
         }
         let banners = model.banners();
@@ -361,8 +379,12 @@ impl RizzUi {
                 None => {}
             }
         }
-        if self.show_shortcuts && !dialogs::shortcuts_window(&ctx) {
-            self.show_shortcuts = false;
+        if self.show_shortcuts {
+            self.show_shortcuts = if native {
+                dialogs::shortcuts_window_native(&ctx)
+            } else {
+                dialogs::shortcuts_window(&ctx)
+            };
         }
         if self.show_about {
             self.show_about = !self.unsaved.is_open() && about::show(&ctx);

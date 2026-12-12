@@ -3,9 +3,9 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
-## Clip View preview · 2026-12-12
+## Studio Flow preview · 2026-12-12
 
-Use **`preview/clip-view`** for the complete candidate, including Sessions `0b31b4b`, Workspace
+Use **`preview/flow`** for the complete candidate, including Clip View `da45e90`, Sessions `0b31b4b`, Workspace
 `60f3aea` and [Night Market](../examples/night-market/README.md). It includes the
 website `95c3420`, Link `ad3d509` and their predecessors. Do not merge
 individual tasks. See [Linux results](evidence/workspace-linux.md) for
@@ -16,6 +16,12 @@ Check the [Clip View tasks](clip-view-design.md) with Night Market. Compare
 notes, steps and waveforms at overview zoom and after a split, undo and
 tempo change. Check text-field undo, retracting a Shift selection and
 dropping a WAV behind a dialog with Explorer.
+Test [Studio Flow](flow.md) with the US and a localized Windows keyboard,
+including shortcut focus while editing text and dismissing context menus.
+This candidate carries the Windows code fixes and evidence from `main` via
+cherry-picks. The branches have diverged. Reconcile the current main and
+preview documentation on a Windows integration branch, keeping both the
+Link verification history and the latest workflows. Verify the combined tree.
 
 The Link wave portion was already Windows-verified on `main` (see [Windows evidence](evidence/link-windows.md)); the Workspace, Sessions and Clip View additions are now Windows-verified as well — see the [Windows integration evidence](evidence/windows-clip-view-integration.md) for gate results, the capture start-transient correction, recording alignment measurements and remaining hardware acceptance items (spoken-word mic take at adequate level, wired loopback at two buffer sizes, physical MIDI hardware, R-PERF-04 formal run).
 
@@ -32,12 +38,9 @@ The Link wave portion was already Windows-verified on `main` (see [Windows evide
    with [an installed MCP client](mcp.md). Follow the [acceptance session](studio-acceptance.md).
    Verify offset sign using a wired loopback at two buffer sizes. Listen to
    a trusted instrument print using four different levels over four bars.
-4. **WASAPI sign-off resolved on Windows** by the vendored cpal ownership
-   correction (`vendor/cpal`, see the Windows evidence). Upstream cpal
-   tickets #1302/#1402 remain open upstream; revisit when upstream ships a
-   maintained fix. Open hardware items: physical MIDI devices, wired-loopback
-   offset at two buffer sizes, spoken-word mic take. Earlier preview notes
-   follow.
+4. Check the vendored CPAL correction against [Link Windows evidence](evidence/link-windows.md).
+   Include performance, device disconnect and physical MIDI checks. Earlier
+   preview notes follow.
 
 ## Pulse preview · 2026-12-12
 

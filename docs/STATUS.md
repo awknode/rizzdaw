@@ -1,6 +1,12 @@
 # RizzDAW — implementation status
 
-## Clip View — Windows-verified on main · 2026-12-12
+## Studio Flow preview · 2026-12-12
+
+`preview/flow` combines Clip View `da45e90` with the Windows corrections from
+`main` through `c7e1712`. Try the [Studio workflow](flow.md). The new desktop
+candidate still requires native Windows integration.
+
+## Clip View preview · 2026-12-12
 
 The complete consolidated candidate (Studio, Live, Mix, Create, Pulse, Link,
 Website, Workspace, Sessions, Clip View) is integrated and verified on native
@@ -30,9 +36,9 @@ and [Linux evidence](evidence/workspace-linux.md).
 | Recipe review and interrupted take history | [T-112](evidence/T-112.md), [T-113](evidence/T-113.md) |
 | Single-click editing, native trims and drum recipes | [T-115](evidence/T-115.md), [integration](evidence/workspace-linux.md) |
 
-The WASAPI service-lifetime correction is integrated (vendored cpal, see [Windows Link evidence](evidence/link-windows.md)). Windows verification additionally found and fixed the capture start transient that aborted recordings on every take (see the [Windows integration evidence](evidence/windows-clip-view-integration.md)); recording, loopback alignment, Clip View interaction, journeys, probes and the full gate are verified on native Windows.
+Native Windows verification of Workspace is pending.
 
-## Link preview · 2026-12-12
+## Link · Windows-verified on main · 2026-12-12
 
 `main` now carries the complete Link consolidation (Link over Pulse, Create,
 Studio, Live and Mix Map), verified natively on Windows 11 x64 MSVC. Follow
@@ -49,10 +55,8 @@ the [Windows evidence](evidence/link-windows.md) and
 | Editable rack recipe and repeated beat timing | [T-101](evidence/T-101.md), [T-103](evidence/T-103.md) |
 | Windows recording and backend review | [T-102](evidence/T-102.md) |
 
-The Windows gate passes with a reviewed vendored cpal correction for the
-WASAPI service thread ownership conflict; see
-[the Windows evidence](evidence/link-windows.md) for the resolution,
-verification detail and residual upstream tickets. Still open: real device
+Windows Link uses a vendored CPAL service ownership correction. See the
+[native checks and remaining limitations](evidence/link-windows.md). Also open: real device
 clock drift, backing synchronization, live instrument tracks and persistent
 plugin parameter lanes. The following entries describe earlier candidates.
 

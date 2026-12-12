@@ -92,6 +92,69 @@ fn click_clip(h: &mut Harness<'_, Option<RizzApp>>, label: &str) {
 }
 
 #[test]
+fn files_drag_to_sampler_launcher_loads_one_wav_without_importing_a_track() {
+    let song = Song::new();
+    let folder = song.0.join("library");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::copy(song.0.join("break.wav"), folder.join("break λ.wav")).unwrap();
+    std::fs::write(
+        song.0.join("settings.json"),
+        json!({"browser_dir": folder}).to_string(),
+    )
+    .unwrap();
+    let mut h = song.open();
+    let count = h.state().as_ref().unwrap().session.doc().tracks.len();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.query_by_label("break λ.wav").is_none() {
+        assert!(Instant::now() < deadline, "Files did not index sample");
+        h.step();
+    }
+    let from = h.get_by_label("break λ.wav").rect().center();
+    let to = h.get_by_label("Sampler").rect().center();
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    h.hover_at(from + vec2(12., 0.));
+    h.step();
+    h.hover_at(to);
+    h.run_steps(3);
+    h.drop_at(to);
+    h.run_steps(5);
+    while h.query_by_label("Detect transients").is_none() {
+        assert!(Instant::now() < deadline, "Drop did not load a sample");
+        h.step();
+    }
+    let app = h.state().as_ref().unwrap();
+    assert_eq!(
+        app.shell.active_studio,
+        Some(rizz_ui::keymap::CommandId::Sampler)
+    );
+    assert_eq!(app.session.doc().tracks.len(), count);
+    assert!(!app.session.busy());
+}
+
+#[test]
+fn dismissing_a_clip_menu_keeps_the_editor_and_song_intact() {
+    let song = Song::new();
+    let mut h = song.open();
+    click_clip(&mut h, "MIDI · Glass keys");
+    let before = h.state().as_ref().unwrap().session.document().clone();
+    h.get_by_label("clip Tagged beat").click_secondary();
+    h.run_steps(4);
+    assert!(h.ctx.any_popup_open());
+    h.key_press(egui::Key::Delete);
+    h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(!h.ctx.any_popup_open());
+    h.get_by_label("Update MIDI clip");
+    let app = h.state().as_ref().unwrap();
+    assert!(Arc::ptr_eq(&before, app.session.document()));
+    assert_eq!(app.session.undo_len(), 0);
+}
+
+#[test]
 fn waveform_mode_preserves_editor_routing_and_song() {
     let song = Song::new();
     let mut h = song.open();
