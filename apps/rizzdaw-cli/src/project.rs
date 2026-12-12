@@ -8,16 +8,13 @@ use rizz_core::document::DeviceSlot;
 use rizz_core::time::{ConstantTempoMap, TICKS_PER_BAR, TimeMap};
 use rizz_core::validate::{Severity, validate};
 use rizz_core::{BuiltinKind, DeviceKind, Document};
-use rizz_engine::{
-    DspProcessorFactory, EngineConfig, MediaCacheProvider, NoPlugins, OfflineRenderer, compile,
-};
+use rizz_engine::{EngineConfig, MediaCacheProvider};
 use rizz_media::{ImportOptions, MediaCache, import_blocking};
 use rizz_persist::paths::{MediaLocation, resolve_media};
 use rizz_persist::{LoadWarning, LoadedProject, ParamCodec, open_project};
 use serde_json::json;
 
 use crate::args::RenderArgs;
-use crate::wav::write_wav;
 use crate::{EXIT_INVALID_PROJECT, EXIT_IO_ERROR, EXIT_MISSING_MEDIA, EXIT_OK};
 
 /// Parameter codec backed by the real `rizz-dsp` descriptor tables. This is
@@ -199,14 +196,6 @@ pub fn info_command(project: &Path) -> u8 {
     EXIT_OK
 }
 
-fn has_clap_devices(doc: &Document) -> bool {
-    doc.tracks()
-        .iter()
-        .flat_map(|track| track.devices().iter())
-        .chain(doc.master().devices().iter())
-        .any(|slot| matches!(slot.kind(), DeviceKind::Clap { .. }))
-}
-
 fn arrangement_end_ticks(doc: &Document) -> i64 {
     doc.tracks()
         .iter()
@@ -273,10 +262,13 @@ fn import_all_media(
                     eprintln!("warning: {}: {warning}", path.display());
                 }
                 if output.content_hash != *media.content_hash() {
-                    eprintln!(
-                        "warning: media {} content hash differs from the project reference",
-                        media.id()
-                    );
+                    failures.push(ImportFailure {
+                        message: format!(
+                            "{} content hash differs from the project. Locate the original file.",
+                            path.display()
+                        ),
+                        missing: false,
+                    });
                 }
             }
             Err(error) => failures.push(ImportFailure {
@@ -296,15 +288,6 @@ fn import_all_media(
     }
 }
 
-fn print_compile_report(report: &rizz_engine::CompileReport) {
-    for error in &report.errors {
-        eprintln!("compile error: {}", error.message);
-    }
-    for warning in &report.warnings {
-        eprintln!("compile warning: {}", warning.message);
-    }
-}
-
 /// Implements `render <project> <out.wav>` through the same engine
 /// `process_block` path as live playback (R-ENG-06).
 pub fn render_command(args: &RenderArgs) -> u8 {
@@ -318,6 +301,25 @@ pub fn render_command(args: &RenderArgs) -> u8 {
         .rate
         .or_else(|| (doc.sample_rate_hint() > 0).then_some(doc.sample_rate_hint()))
         .unwrap_or(48_000);
+
+    // Bound per-track scratch space and RIFF's 32-bit byte counts before
+    // resampling, allocating buffers or activating third-party processors.
+    if rate > 384_000 || args.block > 65_536 {
+        eprintln!("render error: maximum rate is 384000 Hz and maximum block is 65536");
+        return EXIT_IO_ERROR;
+    }
+    let frames = match render_frames(&doc, rate, args.range_bars) {
+        Ok(frames) => frames,
+        Err(message) => {
+            eprintln!("render error: {message}");
+            return EXIT_IO_ERROR;
+        }
+    };
+    let frame_bytes = if args.pcm24 { 6 } else { 8 };
+    if frames == 0 || frames > (u32::MAX as usize - 68) / frame_bytes {
+        eprintln!("render error: empty arrangement or render too long for WAV");
+        return EXIT_IO_ERROR;
+    }
 
     let cache = Arc::new(MediaCache::new());
     if let Err(failures) = import_all_media(&doc, &args.project, rate, &cache) {
@@ -333,52 +335,13 @@ pub fn render_command(args: &RenderArgs) -> u8 {
         };
     }
 
-    if has_clap_devices(&doc) {
-        eprintln!("warning: plugins not rendered in CLI yet");
-    }
-    let provider = MediaCacheProvider::new(Arc::clone(&cache));
+    let provider = MediaCacheProvider::new(cache);
     let config = EngineConfig::new(rate, args.block);
-    let plan = match compile(
-        &doc,
-        &provider,
-        &DspProcessorFactory::new(),
-        &NoPlugins,
-        config,
-    ) {
-        Ok(plan) => {
-            print_compile_report(plan.report());
-            plan
+    match crate::render::run(args, &doc, &provider, config, frames) {
+        Ok(()) => EXIT_OK,
+        Err(e) => {
+            eprintln!("render error: {e}");
+            EXIT_IO_ERROR
         }
-        Err(report) => {
-            print_compile_report(&report);
-            return EXIT_INVALID_PROJECT;
-        }
-    };
-
-    let frames = match render_frames(&doc, rate, args.range_bars) {
-        Ok(frames) => frames,
-        Err(message) => {
-            eprintln!("render error: {message}");
-            return EXIT_IO_ERROR;
-        }
-    };
-    let mut renderer = match OfflineRenderer::new(Arc::new(plan), args.block) {
-        Ok(renderer) => renderer,
-        Err(error) => {
-            eprintln!("render error: {error}");
-            return EXIT_IO_ERROR;
-        }
-    };
-    let (left, right) = renderer.render(frames);
-    if let Err(message) = write_wav(&args.output, &left, &right, rate, args.pcm24) {
-        eprintln!("could not write {}: {message}", args.output.display());
-        return EXIT_IO_ERROR;
     }
-    println!(
-        "rendered {} frames at {} Hz to {}",
-        frames,
-        rate,
-        args.output.display()
-    );
-    EXIT_OK
 }

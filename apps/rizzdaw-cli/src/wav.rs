@@ -1,6 +1,7 @@
 //! WAV output for offline renders (R-ENG-06).
 
-use std::path::Path;
+use std::fs::File;
+use std::io::{BufWriter, Seek};
 
 /// Deterministic TPDF dither source. Dither must not depend on system randomness:
 /// two identical CLI renders are required to be bit-identical (R-ENG-06).
@@ -47,51 +48,50 @@ fn quantize_24_with_tpdf(sample: f32, dither: &mut TpdfDither) -> i32 {
     (x * SCALE + dither.next_lsb()).round().clamp(MIN, MAX) as i32
 }
 
-/// Writes stereo audio as 32-bit float WAV (default) or 24-bit PCM WAV with
-/// TPDF dither (`pcm24`) using `hound`.
-pub fn write_wav(
-    path: &Path,
-    left: &[f32],
-    right: &[f32],
-    sample_rate: u32,
-    pcm24: bool,
-) -> Result<(), String> {
-    if left.len() != right.len() {
-        return Err(format!(
-            "channel lengths differ ({} left, {} right)",
-            left.len(),
-            right.len()
-        ));
-    }
-    let spec = hound::WavSpec {
-        channels: 2,
-        sample_rate,
-        bits_per_sample: if pcm24 { 24 } else { 32 },
-        sample_format: if pcm24 {
-            hound::SampleFormat::Int
-        } else {
-            hound::SampleFormat::Float
-        },
-    };
-    let mut writer = hound::WavWriter::create(path, spec)
-        .map_err(|error| format!("could not create the WAV file: {error}"))?;
-    let mut dither = TpdfDither::new();
-    for index in 0..left.len() {
-        for sample in [left[index], right[index]] {
-            if pcm24 {
-                writer
-                    .write_sample(quantize_24_with_tpdf(sample, &mut dither))
-                    .map_err(|error| format!("could not write PCM samples: {error}"))?;
+/// A single dither stream across all blocks. Only the non-RT driver writes.
+pub struct Wav<'a> {
+    writer: hound::WavWriter<BufWriter<&'a mut File>>,
+    dither: Option<TpdfDither>,
+}
+
+impl<'a> Wav<'a> {
+    pub fn new(file: &'a mut File, rate: u32, pcm24: bool) -> hound::Result<Self> {
+        // A CLAP restart re-renders from frame zero into the same private file.
+        file.rewind()?;
+        file.set_len(0)?;
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: rate,
+            bits_per_sample: if pcm24 { 24 } else { 32 },
+            sample_format: if pcm24 {
+                hound::SampleFormat::Int
             } else {
-                writer
-                    .write_sample(sample)
-                    .map_err(|error| format!("could not write float samples: {error}"))?;
+                hound::SampleFormat::Float
+            },
+        };
+        Ok(Self {
+            writer: hound::WavWriter::new(BufWriter::new(file), spec)?,
+            dither: pcm24.then(TpdfDither::new),
+        })
+    }
+
+    pub fn write(&mut self, left: &[f32], right: &[f32]) -> hound::Result<()> {
+        for (&l, &r) in left.iter().zip(right) {
+            for sample in [l, r] {
+                if let Some(dither) = &mut self.dither {
+                    self.writer
+                        .write_sample(quantize_24_with_tpdf(sample, dither))?;
+                } else {
+                    self.writer.write_sample(sample)?;
+                }
             }
         }
+        Ok(())
     }
-    writer
-        .finalize()
-        .map_err(|error| format!("could not finalize the WAV file: {error}"))
+
+    pub fn finish(self) -> hound::Result<()> {
+        self.writer.finalize()
+    }
 }
 
 #[cfg(test)]
