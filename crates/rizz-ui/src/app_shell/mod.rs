@@ -22,7 +22,7 @@ pub mod transport;
 
 use std::time::Instant;
 
-use egui::{Align2, Context, Frame, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use egui::{Align2, Color32, Context, Frame, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 use crate::dev::DevOverlay;
 use crate::dev::gallery::{GalleryState, gallery_ui};
@@ -201,7 +201,9 @@ impl RizzUi {
             .show_separator_line(false)
             .show(ui, |ui| {
                 self.transport
-                    .show_with_menu(ui, model, &mut intents, |ui, intents| menus(ui, intents, dev_tools));
+                    .show_with_menu(ui, model, &mut intents, |ui, intents| {
+                        menus(ui, intents, dev_tools)
+                    });
             });
         let banners = model.banners();
         if !banners.is_empty() {
@@ -214,7 +216,8 @@ impl RizzUi {
                     for b in &banners {
                         if toasts::banner(ui, b) {
                             let (_, text, _) = toasts::banner_content(b);
-                            self.toasts.push(Kind::Info, format!("{text} (handled by the app)"));
+                            self.toasts
+                                .push(Kind::Info, format!("{text} (handled by the app)"));
                         }
                     }
                 });
@@ -345,7 +348,12 @@ impl RizzUi {
         }
     }
 
-    fn resolve_guard(&mut self, choice: UnsavedChoice, action: GuardedAction, model: &mut dyn UiModel) {
+    fn resolve_guard(
+        &mut self,
+        choice: UnsavedChoice,
+        action: GuardedAction,
+        model: &mut dyn UiModel,
+    ) {
         match choice {
             UnsavedChoice::Cancel => {}
             UnsavedChoice::Save => {
@@ -400,7 +408,11 @@ impl RizzUi {
                 self.layout.settings.reduce_motion = !self.layout.settings.reduce_motion;
                 self.gallery.reduce_motion = self.layout.settings.reduce_motion;
                 Theme::set_settings(&self.ctx, self.layout.settings);
-                let on = if self.layout.settings.reduce_motion { "on" } else { "off" };
+                let on = if self.layout.settings.reduce_motion {
+                    "on"
+                } else {
+                    "off"
+                };
                 self.toasts.push(Kind::Info, format!("Reduce motion {on}"));
             }
             CommandId::ShowShortcuts => self.show_shortcuts = true,
@@ -437,9 +449,7 @@ impl RizzUi {
             }
             CommandId::ToggleLoop => {
                 let d = model.doc();
-                let range = d
-                    .loop_range
-                    .unwrap_or((0, 4 * 3840));
+                let range = d.loop_range.unwrap_or((0, 4 * 3840));
                 let cmd = TransportCmd::SetLoop(
                     Some((rizz_core::Ticks(range.0), rizz_core::Ticks(range.1))),
                     !d.loop_enabled,
@@ -458,27 +468,52 @@ impl RizzUi {
         let rect = ui.max_rect();
         let p = ui.painter().clone();
         p.rect_filled(rect, 0, PANEL);
-        p.hline(rect.x_range(), theme::snap(&p, rect.top() + 0.5), Stroke::new(1.0, STROKE));
+        p.hline(
+            rect.x_range(),
+            theme::snap(&p, rect.top() + 0.5),
+            Stroke::new(1.0, STROKE),
+        );
         let doc = model.doc();
         let dirty = model.is_dirty();
         let mut x = rect.left() + 14.0;
         let cy = rect.center().y;
-        p.circle_filled(Pos2::new(x + 3.0, cy), 3.5, if dirty { WARNING } else { SUCCESS });
+        p.circle_filled(
+            Pos2::new(x + 3.0, cy),
+            3.5,
+            if dirty { WARNING } else { SUCCESS },
+        );
         x += 14.0;
-        let g = p.layout_no_wrap(doc.title.clone(), theme::medium(theme::FONT_SMALL + 1.0), TEXT);
+        let g = p.layout_no_wrap(
+            doc.title.clone(),
+            theme::medium(theme::FONT_SMALL + 1.0),
+            TEXT,
+        );
         let w = g.size().x;
         p.galley(Pos2::new(x, cy - g.size().y * 0.5), g, TEXT);
         x += w + 10.0;
-        let state = if dirty { "Unsaved changes" } else { "All changes saved" };
+        let state = if dirty {
+            "Unsaved changes"
+        } else {
+            "All changes saved"
+        };
         let (sr, resp) = ui.allocate_exact_size(Vec2::ZERO, Sense::hover());
         let _ = sr;
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, state));
-        p.text(Pos2::new(x, cy), Align2::LEFT_CENTER, state, theme::body(theme::FONT_SMALL), TEXT_DIM);
+        p.text(
+            Pos2::new(x, cy),
+            Align2::LEFT_CENTER,
+            state,
+            theme::body(theme::FONT_SMALL),
+            TEXT_DIM,
+        );
         x += 130.0;
         let act = model.activity();
         let mut child = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(Rect::from_min_max(Pos2::new(x, rect.top()), Pos2::new(rect.center().x + 200.0, rect.bottom())))
+                .max_rect(Rect::from_min_max(
+                    Pos2::new(x, rect.top()),
+                    Pos2::new(rect.center().x + 200.0, rect.bottom()),
+                ))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         if act.saving {
@@ -500,7 +535,8 @@ impl RizzUi {
         if ui
             .put(
                 kb,
-                crate::widgets::Button::icon(Icon::Keyboard, "Keyboard shortcuts").min_size(kb.size()),
+                crate::widgets::Button::icon(Icon::Keyboard, "Keyboard shortcuts")
+                    .min_size(kb.size()),
             )
             .clicked()
         {
@@ -518,22 +554,44 @@ impl RizzUi {
 
 /// The File / Edit / View / Help menus, generated from the command table.
 fn menus(ui: &mut Ui, intents: &mut Intents, dev_tools: bool) {
+    ui.scope(|ui| menus_inner(ui, intents, dev_tools));
+}
+
+fn menus_inner(ui: &mut Ui, intents: &mut Intents, dev_tools: bool) {
+    // Quiet chrome: menu titles have no frame until hovered.
+    let w = &mut ui.style_mut().visuals.widgets;
+    w.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    w.inactive.bg_stroke = Stroke::NONE;
     for g in [Group::File, Group::Edit, Group::View, Group::Help] {
-        ui.menu_button(egui::RichText::new(g.label()).font(theme::medium(theme::FONT_BODY)).color(TEXT_DIM), |ui| {
-            ui.set_min_width(240.0);
-            for c in COMMANDS.iter().filter(|c| c.group == g) {
-                if !dev_tools && matches!(c.id, CommandId::StyleGallery | CommandId::ToggleDevOverlay) {
-                    continue;
+        ui.menu_button(
+            egui::RichText::new(g.label())
+                .font(theme::medium(theme::FONT_BODY))
+                .color(TEXT_DIM),
+            |ui| {
+                ui.set_min_width(240.0);
+                for c in COMMANDS.iter().filter(|c| c.group == g) {
+                    if !dev_tools
+                        && matches!(c.id, CommandId::StyleGallery | CommandId::ToggleDevOverlay)
+                    {
+                        continue;
+                    }
+                    let sc = c
+                        .shortcut
+                        .as_ref()
+                        .map(keymap::format_shortcut)
+                        .unwrap_or_default();
+                    if ui
+                        .add(
+                            egui::Button::new(c.label)
+                                .shortcut_text(egui::RichText::new(sc).font(theme::mono(10.5))),
+                        )
+                        .clicked()
+                    {
+                        intents.command(c.id);
+                        ui.close();
+                    }
                 }
-                let sc = c.shortcut.as_ref().map(keymap::format_shortcut).unwrap_or_default();
-                if ui
-                    .add(egui::Button::new(c.label).shortcut_text(egui::RichText::new(sc).font(theme::mono(10.5))))
-                    .clicked()
-                {
-                    intents.command(c.id);
-                    ui.close();
-                }
-            }
-        });
+            },
+        );
     }
 }

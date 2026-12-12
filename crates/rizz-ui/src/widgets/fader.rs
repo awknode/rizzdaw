@@ -86,7 +86,7 @@ impl<'a> Fader<'a> {
 
 impl Widget for Fader<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
-        let size = Vec2::new(36.0, self.height + 22.0);
+        let size = Vec2::new(52.0, self.height + 22.0);
         let sense = if self.enabled {
             Sense::click_and_drag()
         } else {
@@ -99,8 +99,8 @@ impl Widget for Fader<'_> {
             Pos2::new(rect.center().x + 3.0, rect.top() + self.height - 10.0),
         );
         let readout = Rect::from_min_size(
-            Pos2::new(rect.left() - 10.0, rect.bottom() - 18.0),
-            Vec2::new(rect.width() + 20.0, 18.0),
+            Pos2::new(rect.left() - 4.0, rect.bottom() - 18.0),
+            Vec2::new(rect.width() + 8.0, 18.0),
         );
         let old = *self.db;
         let mut pos = db_to_pos(*self.db);

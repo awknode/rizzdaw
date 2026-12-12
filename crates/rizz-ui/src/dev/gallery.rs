@@ -109,7 +109,10 @@ pub fn gallery_ui(ui: &mut Ui, s: &mut GalleryState) {
                 .color(TEXT),
         );
         ui.add_space(16.0);
-        if ui.add(Toggle::new(&mut s.reduce_motion, "Reduce motion")).changed() {
+        if ui
+            .add(Toggle::new(&mut s.reduce_motion, "Reduce motion"))
+            .changed()
+        {
             theme::Theme::set_settings(
                 ui.ctx(),
                 UiSettings {
@@ -119,6 +122,36 @@ pub fn gallery_ui(ui: &mut Ui, s: &mut GalleryState) {
         }
     });
 
+    type Section = fn(&mut Ui, &mut GalleryState);
+    let left: [Section; 5] = [
+        sec_tokens,
+        sec_typography,
+        sec_buttons,
+        sec_toggles,
+        sec_knobs,
+    ];
+    let right: [Section; 5] = [sec_faders, sec_fields, sec_cards, sec_feedback, sec_icons];
+    if ui.available_width() >= 1500.0 {
+        // Two columns on wide windows; Tab order is left column, then right.
+        ui.columns(2, |cols| {
+            cols[0].spacing_mut().item_spacing = Vec2::new(12.0, 12.0);
+            cols[1].spacing_mut().item_spacing = Vec2::new(12.0, 12.0);
+            for f in left {
+                f(&mut cols[0], s);
+            }
+            for f in right {
+                f(&mut cols[1], s);
+            }
+        });
+    } else {
+        for f in left.into_iter().chain(right) {
+            f(ui, s);
+        }
+    }
+}
+
+fn sec_tokens(ui: &mut Ui, s: &mut GalleryState) {
+    let _ = &s;
     section(ui, "Colour tokens", |ui| {
         ui.horizontal_wrapped(|ui| {
             for (name, c) in [
@@ -140,41 +173,85 @@ pub fn gallery_ui(ui: &mut Ui, s: &mut GalleryState) {
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::new(240.0, 28.0), Sense::hover());
             theme::paint_gradient(ui.painter(), r, theme::RADIUS_CONTROL, 1.0);
-            ui.painter()
-                .text(r.center(), Align2::CENTER_CENTER, "rizz gradient", theme::semibold(12.0), Color32::WHITE);
+            ui.painter().text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                "rizz gradient",
+                theme::semibold(12.0),
+                Color32::WHITE,
+            );
             for c in theme::TRACK_COLORS {
                 let (r, _) = ui.allocate_exact_size(Vec2::new(20.0, 28.0), Sense::hover());
                 ui.painter().rect_filled(r, 4, c);
             }
         });
     });
+}
 
+fn sec_typography(ui: &mut Ui, s: &mut GalleryState) {
+    let _ = &s;
     section(ui, "Typography", |ui| {
-        ui.label(egui::RichText::new("Inter SemiBold 15 — Panel heading").font(theme::semibold(15.0)).color(TEXT));
-        ui.label(egui::RichText::new("Inter Medium 13 — Buttons and labels").font(theme::medium(13.0)).color(TEXT));
-        ui.label(egui::RichText::new("Inter Regular 13 — Body text, secondary copy").font(theme::body(13.0)).color(TEXT_DIM));
-        ui.label(egui::RichText::new("JetBrains Mono 20 — 12.3.480  128.0 BPM  −6.0 dB").font(theme::mono(20.0)).color(TEXT));
+        ui.label(
+            egui::RichText::new("Inter SemiBold 15 — Panel heading")
+                .font(theme::semibold(15.0))
+                .color(TEXT),
+        );
+        ui.label(
+            egui::RichText::new("Inter Medium 13 — Buttons and labels")
+                .font(theme::medium(13.0))
+                .color(TEXT),
+        );
+        ui.label(
+            egui::RichText::new("Inter Regular 13 — Body text, secondary copy")
+                .font(theme::body(13.0))
+                .color(TEXT_DIM),
+        );
+        ui.label(
+            egui::RichText::new("JetBrains Mono 20 — 12.3.480  128.0 BPM  −6.0 dB")
+                .font(theme::mono(20.0))
+                .color(TEXT),
+        );
     });
+}
 
+fn sec_buttons(ui: &mut Ui, s: &mut GalleryState) {
+    let _ = &s;
     section(ui, "Buttons", |ui| {
         ui.horizontal(|ui| {
             ui.add(Button::new("Primary").kind(ButtonKind::Primary));
             ui.add(Button::new("Secondary"));
             ui.add(Button::new("Ghost").kind(ButtonKind::Ghost));
-            ui.add(Button::new("Delete").kind(ButtonKind::Danger).with_icon(Icon::X));
+            ui.add(
+                Button::new("Delete")
+                    .kind(ButtonKind::Danger)
+                    .with_icon(Icon::X),
+            );
             ui.add(Button::icon(Icon::Play, "Play").kind(ButtonKind::Primary));
             ui.add(Button::icon(Icon::Repeat, "Loop").selected(s.latched));
             ui.add(Button::new("Disabled button").enabled(false));
         });
         states_row(ui, |ui, st| {
-            for kind in [ButtonKind::Primary, ButtonKind::Secondary, ButtonKind::Ghost] {
+            for kind in [
+                ButtonKind::Primary,
+                ButtonKind::Secondary,
+                ButtonKind::Ghost,
+            ] {
                 let (r, _) = ui.allocate_exact_size(Vec2::new(64.0, 28.0), Sense::hover());
                 paint_button_surface(ui, r, kind, st, false, theme::ACCENT_A);
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, "Button", theme::medium(12.0), button_fg(kind, st, false));
+                ui.painter().text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    "Button",
+                    theme::medium(12.0),
+                    button_fg(kind, st, false),
+                );
             }
         });
     });
+}
 
+fn sec_toggles(ui: &mut Ui, s: &mut GalleryState) {
+    let _ = &s;
     section(ui, "Toggles", |ui| {
         ui.horizontal(|ui| {
             ui.add(Toggle::new(&mut s.toggle_a, "Monitoring"));
@@ -189,10 +266,17 @@ pub fn gallery_ui(ui: &mut Ui, s: &mut GalleryState) {
             }
         });
     });
+}
 
+fn sec_knobs(ui: &mut Ui, s: &mut GalleryState) {
+    let _ = &s;
     section(ui, "Knobs", |ui| {
         ui.horizontal(|ui| {
-            ui.add(Knob::new(&mut s.knob, 0.0..=1.0, "Cutoff").default_value(0.5).format(|v| format!("{:.0}%", v * 100.0)));
+            ui.add(
+                Knob::new(&mut s.knob, 0.0..=1.0, "Cutoff")
+                    .default_value(0.5)
+                    .format(|v| format!("{:.0}%", v * 100.0)),
+            );
             ui.add(
                 Knob::new(&mut s.pan, -1.0..=1.0, "Pan")
                     .default_value(0.0)
@@ -208,12 +292,19 @@ pub fn gallery_ui(ui: &mut Ui, s: &mut GalleryState) {
             paint_knob(ui, r.center(), 40.0, 0.62, false, st);
         });
     });
+}
 
+fn sec_faders(ui: &mut Ui, s: &mut GalleryState) {
+    let _ = &s;
     section(ui, "Faders and meters", |ui| {
         ui.horizontal(|ui| {
             ui.add(Fader::new(&mut s.fader, "Volume").height(140.0));
             let mut v = -12.0;
-            ui.add(Fader::new(&mut v, "Disabled fader").height(140.0).enabled(false));
+            ui.add(
+                Fader::new(&mut v, "Disabled fader")
+                    .height(140.0)
+                    .enabled(false),
+            );
             ui.add_space(16.0);
             for (label, level) in [("−18 dBFS", 0.125f32), ("−3 dBFS", 0.71), ("Clip", 1.05)] {
                 ui.vertical(|ui| {
@@ -228,8 +319,18 @@ pub fn gallery_ui(ui: &mut Ui, s: &mut GalleryState) {
                         0.0,
                     );
                     let (r, _) = ui.allocate_exact_size(Vec2::new(14.0, 140.0), Sense::hover());
-                    paint_meter(ui, r, &b, Orientation::Vertical, &InteractState::fixed(false, false, false, true));
-                    ui.label(egui::RichText::new(label).font(theme::body(10.0)).color(TEXT_DIM));
+                    paint_meter(
+                        ui,
+                        r,
+                        &b,
+                        Orientation::Vertical,
+                        &InteractState::fixed(false, false, false, true),
+                    );
+                    ui.label(
+                        egui::RichText::new(label)
+                            .font(theme::body(10.0))
+                            .color(TEXT_DIM),
+                    );
                 });
             }
             ui.vertical(|ui| {
@@ -247,66 +348,120 @@ pub fn gallery_ui(ui: &mut Ui, s: &mut GalleryState) {
                     .size(Vec2::new(160.0, 10.0))
                     .orientation(Orientation::Horizontal),
                 );
-                ui.label(egui::RichText::new("Horizontal (track header)").font(theme::body(10.0)).color(TEXT_DIM));
+                ui.label(
+                    egui::RichText::new("Horizontal (track header)")
+                        .font(theme::body(10.0))
+                        .color(TEXT_DIM),
+                );
             });
         });
     });
+}
 
+fn sec_fields(ui: &mut Ui, s: &mut GalleryState) {
+    let _ = &s;
     section(ui, "Value fields and tabs", |ui| {
         ui.horizontal(|ui| {
-            ui.add(ValueField::new(&mut s.value, 20.0..=999.0).label("Tempo").suffix(" BPM").decimals(1).speed(0.1).width(110.0));
+            ui.add(
+                ValueField::new(&mut s.value, 20.0..=999.0)
+                    .label("Tempo")
+                    .suffix(" BPM")
+                    .decimals(1)
+                    .speed(0.1)
+                    .width(110.0),
+            );
             let mut v = 4.0;
-            ui.add(ValueField::new(&mut v, 1.0..=16.0).label("Disabled field").decimals(0).enabled(false));
+            ui.add(
+                ValueField::new(&mut v, 1.0..=16.0)
+                    .label("Disabled field")
+                    .decimals(0)
+                    .enabled(false),
+            );
             ui.add_space(16.0);
-            segmented(ui, "gallery-tabs", &mut s.tab, &[(0, "Arrange"), (1, "Mix"), (2, "Edit")]);
+            segmented(
+                ui,
+                "gallery-tabs",
+                &mut s.tab,
+                &[(0, "Arrange"), (1, "Mix"), (2, "Edit")],
+            );
         });
         states_row(ui, |ui, st| {
             let (r, _) = ui.allocate_exact_size(Vec2::new(80.0, 28.0), Sense::hover());
             paint_value_field(ui, r, "120.0", st);
         });
     });
+}
 
+fn sec_cards(ui: &mut Ui, s: &mut GalleryState) {
+    let _ = &s;
     section(ui, "Cards and panel headers", |ui| {
         ui.horizontal_top(|ui| {
             ui.allocate_ui(Vec2::new(260.0, 120.0), |ui| {
                 panel_header(ui, Some(Icon::Folder), "Browser");
-                ui.label(egui::RichText::new("Panel header with icon").font(theme::body(12.0)).color(TEXT_DIM));
-            });
-            ui.allocate_ui(Vec2::new(260.0, 140.0), |ui| {
-                Card::new("Device card").accent(theme::ACCENT_B).width(260.0).show(
-                    ui,
-                    |_| {},
-                    |ui| {
-                        ui.label(egui::RichText::new("Cards group device controls.").font(theme::body(12.0)).color(TEXT_DIM));
-                    },
+                ui.label(
+                    egui::RichText::new("Panel header with icon")
+                        .font(theme::body(12.0))
+                        .color(TEXT_DIM),
                 );
             });
+            ui.allocate_ui(Vec2::new(260.0, 140.0), |ui| {
+                Card::new("Device card")
+                    .accent(theme::ACCENT_B)
+                    .width(260.0)
+                    .show(
+                        ui,
+                        |_| {},
+                        |ui| {
+                            ui.label(
+                                egui::RichText::new("Cards group device controls.")
+                                    .font(theme::body(12.0))
+                                    .color(TEXT_DIM),
+                            );
+                        },
+                    );
+            });
         });
     });
+}
 
-    section(ui, "Feedback (toasts, banners, activity, empty state)", |ui| {
-        ui.horizontal_wrapped(|ui| {
-            for (kind, text) in [
-                (Kind::Success, "Saved “Neon Nights”"),
-                (Kind::Info, "Null audio device selected"),
-                (Kind::Warning, "2 files are missing"),
-                (Kind::Error, "Could not open device"),
-            ] {
-                let (r, _) = ui.allocate_exact_size(Vec2::new(340.0, 48.0), Sense::hover());
-                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
-                toasts::paint_toast(&mut child, r, kind, text, 1.0);
-            }
-        });
-        toasts::banner(ui, &Banner::DeviceLost);
-        toasts::banner(ui, &Banner::ReadOnlyNewerVersion);
-        ui.horizontal(|ui| {
-            toasts::activity_indicator(ui, "Saving…");
-            toasts::activity_indicator(ui, "Decoding 3 files…");
-        });
-        let (r, _) = ui.allocate_exact_size(Vec2::new(360.0, 110.0), Sense::hover());
-        toasts::empty_state(ui, r, Icon::Plug, "No plugins found", "Add CLAP folders in Settings → Plugins");
-    });
+fn sec_feedback(ui: &mut Ui, s: &mut GalleryState) {
+    let _ = &s;
+    section(
+        ui,
+        "Feedback (toasts, banners, activity, empty state)",
+        |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (kind, text) in [
+                    (Kind::Success, "Saved “Neon Nights”"),
+                    (Kind::Info, "Null audio device selected"),
+                    (Kind::Warning, "2 files are missing"),
+                    (Kind::Error, "Could not open device"),
+                ] {
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(340.0, 48.0), Sense::hover());
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                    toasts::paint_toast(&mut child, r, kind, text, 1.0);
+                }
+            });
+            toasts::banner(ui, &Banner::DeviceLost);
+            toasts::banner(ui, &Banner::ReadOnlyNewerVersion);
+            ui.horizontal(|ui| {
+                toasts::activity_indicator(ui, "Saving…");
+                toasts::activity_indicator(ui, "Decoding 3 files…");
+            });
+            let (r, _) = ui.allocate_exact_size(Vec2::new(360.0, 110.0), Sense::hover());
+            toasts::empty_state(
+                ui,
+                r,
+                Icon::Plug,
+                "No plugins found",
+                "Add CLAP folders in Settings → Plugins",
+            );
+        },
+    );
+}
 
+fn sec_icons(ui: &mut Ui, s: &mut GalleryState) {
+    let _ = &s;
     section(ui, "Icons (Lucide)", |ui| {
         ui.horizontal_wrapped(|ui| {
             for icon in Icon::ALL {
@@ -324,9 +479,16 @@ fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     let top = ui.cursor().min;
     let inner = ui
         .scope_builder(
-            egui::UiBuilder::new().max_rect(Rect::from_min_size(top + Vec2::new(16.0, 12.0), Vec2::new(w - 32.0, f32::INFINITY))),
+            egui::UiBuilder::new().max_rect(Rect::from_min_size(
+                top + Vec2::new(16.0, 12.0),
+                Vec2::new(w - 32.0, f32::INFINITY),
+            )),
             |ui| {
-                ui.label(egui::RichText::new(title.to_uppercase()).font(theme::semibold(theme::FONT_SMALL)).color(TEXT_DIM));
+                ui.label(
+                    egui::RichText::new(title.to_uppercase())
+                        .font(theme::semibold(theme::FONT_SMALL))
+                        .color(TEXT_DIM),
+                );
                 body(ui);
             },
         )
@@ -335,7 +497,13 @@ fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     let rect = Rect::from_min_max(top, Pos2::new(top.x + w, inner.bottom() + 14.0));
     ui.painter().set(
         where_bg,
-        egui::epaint::RectShape::new(rect, RADIUS_PANEL, theme::PANEL, Stroke::new(1.0, STROKE), StrokeKind::Inside),
+        egui::epaint::RectShape::new(
+            rect,
+            RADIUS_PANEL,
+            theme::PANEL,
+            Stroke::new(1.0, STROKE),
+            StrokeKind::Inside,
+        ),
     );
     ui.allocate_rect(Rect::from_min_max(rect.min, rect.max), Sense::hover());
 }
@@ -345,7 +513,11 @@ fn states_row(ui: &mut Ui, mut paint: impl FnMut(&mut Ui, &InteractState)) {
         for (label, st) in states() {
             ui.vertical(|ui| {
                 ui.horizontal(|ui| paint(ui, &st));
-                ui.label(egui::RichText::new(label).font(theme::body(10.0)).color(TEXT_DIM));
+                ui.label(
+                    egui::RichText::new(label)
+                        .font(theme::body(10.0))
+                        .color(TEXT_DIM),
+                );
             });
             ui.add_space(8.0);
         }
@@ -355,8 +527,13 @@ fn states_row(ui: &mut Ui, mut paint: impl FnMut(&mut Ui, &InteractState)) {
 fn swatch(ui: &mut Ui, name: &str, c: Color32) {
     ui.vertical(|ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::new(72.0, 36.0), Sense::hover());
-        ui.painter().rect(r, 6, c, Stroke::new(1.0, STROKE), StrokeKind::Inside);
-        ui.label(egui::RichText::new(name).font(theme::medium(11.0)).color(TEXT));
+        ui.painter()
+            .rect(r, 6, c, Stroke::new(1.0, STROKE), StrokeKind::Inside);
+        ui.label(
+            egui::RichText::new(name)
+                .font(theme::medium(11.0))
+                .color(TEXT),
+        );
         ui.label(
             egui::RichText::new(format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b()))
                 .font(theme::mono(10.0))

@@ -58,7 +58,7 @@ impl Default for LayoutState {
             browser_width: 240.0,
             browser_tab: BrowserTab::Files,
             dock_open: true,
-            dock_height: 300.0,
+            dock_height: 280.0,
             dock_tab: DockTab::Mixer,
             track_height: 64.0,
             settings: UiSettings::default(),

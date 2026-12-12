@@ -132,7 +132,11 @@ impl Toasts {
         for t in self.items.iter_mut().rev() {
             let age = now - t.created;
             let remaining = t.duration - age;
-            let a_in = if reduce { 1.0 } else { (age / FADE).clamp(0.0, 1.0) };
+            let a_in = if reduce {
+                1.0
+            } else {
+                (age / FADE).clamp(0.0, 1.0)
+            };
             let a_out = if reduce {
                 if remaining > 0.0 { 1.0 } else { 0.0 }
             } else {
@@ -186,9 +190,15 @@ pub fn paint_toast(ui: &mut Ui, rect: Rect, kind: Kind, text: &str, alpha: f32) 
         Stroke::new(1.0, STROKE),
         StrokeKind::Inside,
     );
-    let bar = Rect::from_min_size(rect.min + Vec2::new(0.0, 10.0), Vec2::new(3.0, rect.height() - 20.0));
+    let bar = Rect::from_min_size(
+        rect.min + Vec2::new(0.0, 10.0),
+        Vec2::new(3.0, rect.height() - 20.0),
+    );
     p.rect_filled(bar, 2, kind.color());
-    let ic = Rect::from_center_size(Pos2::new(rect.left() + 26.0, rect.center().y), Vec2::splat(18.0));
+    let ic = Rect::from_center_size(
+        Pos2::new(rect.left() + 26.0, rect.center().y),
+        Vec2::splat(18.0),
+    );
     kind.icon()
         .image(18.0, kind.color().gamma_multiply(alpha))
         .paint_at(ui, ic);
@@ -201,7 +211,13 @@ pub fn paint_toast(ui: &mut Ui, rect: Rect, kind: Kind, text: &str, alpha: f32) 
     );
     Icon::X
         .image(14.0, TEXT_DIM.gamma_multiply(alpha))
-        .paint_at(ui, Rect::from_center_size(Pos2::new(rect.right() - 18.0, rect.center().y), Vec2::splat(14.0)));
+        .paint_at(
+            ui,
+            Rect::from_center_size(
+                Pos2::new(rect.right() - 18.0, rect.center().y),
+                Vec2::splat(14.0),
+            ),
+        );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -230,7 +246,8 @@ pub fn banner_content(b: &Banner) -> (Kind, &'static str, Option<&'static str>) 
 /// Paints a full-width banner. Returns `true` if its action was clicked.
 pub fn banner(ui: &mut Ui, b: &Banner) -> bool {
     let (kind, text, action) = banner_content(b);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::hover());
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::hover());
     resp.widget_info(|| WidgetInfo::labeled(Role::Alert, true, text));
     let p = ui.painter();
     p.rect_filled(rect, 0, kind.color().gamma_multiply(0.14));
@@ -239,7 +256,10 @@ pub fn banner(ui: &mut Ui, b: &Banner) -> bool {
         theme::snap(p, rect.bottom() - 0.5),
         Stroke::new(1.0, kind.color().gamma_multiply(0.5)),
     );
-    let ic = Rect::from_center_size(Pos2::new(rect.left() + 22.0, rect.center().y), Vec2::splat(16.0));
+    let ic = Rect::from_center_size(
+        Pos2::new(rect.left() + 22.0, rect.center().y),
+        Vec2::splat(16.0),
+    );
     kind.icon().paint(ui, ic, 16.0, kind.color());
     p.text(
         Pos2::new(rect.left() + 40.0, rect.center().y),
@@ -250,9 +270,15 @@ pub fn banner(ui: &mut Ui, b: &Banner) -> bool {
     );
     let mut clicked = false;
     if let Some(label) = action {
-        let br = Rect::from_center_size(Pos2::new(rect.right() - 70.0, rect.center().y), Vec2::new(116.0, 24.0));
+        let br = Rect::from_center_size(
+            Pos2::new(rect.right() - 70.0, rect.center().y),
+            Vec2::new(116.0, 24.0),
+        );
         clicked = ui
-            .put(br, crate::widgets::Button::new(label).min_size(Vec2::new(116.0, 24.0)))
+            .put(
+                br,
+                crate::widgets::Button::new(label).min_size(Vec2::new(116.0, 24.0)),
+            )
             .clicked();
     }
     clicked
@@ -277,9 +303,14 @@ pub fn activity_indicator(ui: &mut Ui, label: &str) -> Response {
         })
         .collect();
     theme::paint_gradient_polyline(ui.painter(), &pts, 1.6, 1.0);
-    ui.painter().galley(Pos2::new(rect.left() + 18.0, rect.center().y - g.size().y * 0.5), g, TEXT_DIM);
+    ui.painter().galley(
+        Pos2::new(rect.left() + 18.0, rect.center().y - g.size().y * 0.5),
+        g,
+        TEXT_DIM,
+    );
     if !reduce {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(33));
     }
     resp
 }
@@ -289,13 +320,7 @@ pub fn empty_state(ui: &mut Ui, rect: Rect, icon: Icon, title: &str, hint: &str)
     let p = ui.painter_at(rect);
     let c = rect.center();
     let ic = Rect::from_center_size(Pos2::new(c.x, c.y - 30.0), Vec2::splat(36.0));
-    p.rect(
-        ic,
-        10,
-        RAISED,
-        Stroke::new(1.0, STROKE),
-        StrokeKind::Inside,
-    );
+    p.rect(ic, 10, RAISED, Stroke::new(1.0, STROKE), StrokeKind::Inside);
     icon.paint(ui, ic, 18.0, TEXT_DIM);
     p.text(
         Pos2::new(c.x, c.y + 8.0),
@@ -325,7 +350,10 @@ mod tests {
             t.push(Kind::Info, format!("t{i}"));
         }
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            t.show(ui.ctx(), Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)));
+            t.show(
+                ui.ctx(),
+                Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)),
+            );
         });
         out.textures_delta.clear();
         assert_eq!(t.items().len(), 4);
@@ -335,7 +363,10 @@ mod tests {
             ..Default::default()
         };
         let mut out = ctx.run_ui(raw, |ui| {
-            t.show(ui.ctx(), Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)));
+            t.show(
+                ui.ctx(),
+                Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)),
+            );
         });
         out.textures_delta.clear();
         assert!(t.items().is_empty());
@@ -344,6 +375,10 @@ mod tests {
     #[test]
     fn banner_texts() {
         assert_eq!(banner_content(&Banner::DeviceLost).0, Kind::Error);
-        assert!(banner_content(&Banner::ReadOnlyNewerVersion).1.contains("read-only"));
+        assert!(
+            banner_content(&Banner::ReadOnlyNewerVersion)
+                .1
+                .contains("read-only")
+        );
     }
 }

@@ -2,8 +2,8 @@
 //! (with shortcut hints), recent files, and insertable devices and plugins.
 
 use egui::{
-    Align2, Color32, Context, Id, Key, Pos2, Rect, Role, Sense, Stroke, StrokeKind, TextEdit,
-    Vec2, WidgetInfo, text::LayoutJob,
+    Align2, Color32, Context, Id, Key, Pos2, Rect, Role, Sense, Stroke, StrokeKind, TextEdit, Vec2,
+    WidgetInfo, text::LayoutJob,
 };
 
 use crate::keymap::{self, COMMANDS, CommandId};
@@ -46,7 +46,11 @@ pub fn entries(recent: &[String], devices: &[String]) -> Vec<PaletteEntry> {
         .map(|c| PaletteEntry {
             item: PaletteItem::Command(c.id),
             label: c.label.to_owned(),
-            hint: c.shortcut.as_ref().map(keymap::format_shortcut).unwrap_or_default(),
+            hint: c
+                .shortcut
+                .as_ref()
+                .map(keymap::format_shortcut)
+                .unwrap_or_default(),
             keywords: format!("{} {}", c.group.label(), c.keywords),
             icon: Icon::Command,
         })
@@ -77,12 +81,19 @@ pub fn entries(recent: &[String], devices: &[String]) -> Vec<PaletteEntry> {
 #[must_use]
 pub fn fuzzy_score(query: &str, text: &str, positions: &mut Vec<usize>) -> Option<i32> {
     positions.clear();
-    let q: Vec<char> = query.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect();
+    let q: Vec<char> = query
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect();
     if q.is_empty() {
         return Some(0);
     }
     let t: Vec<char> = text.chars().collect();
-    let tl: Vec<char> = t.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
+    let tl: Vec<char> = t
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
     let mut qi = 0;
     let mut score = 0i32;
     let mut prev: Option<usize> = None;
@@ -204,7 +215,10 @@ impl CommandPalette {
         let row_h = 40.0;
         let h = 64.0 + row_h * n.max(1) as f32 + 12.0;
         let rect = Rect::from_min_size(
-            Pos2::new(screen.center().x - w * 0.5, screen.top() + screen.height() * 0.14),
+            Pos2::new(
+                screen.center().x - w * 0.5,
+                screen.top() + screen.height() * 0.14,
+            ),
             Vec2::new(w, h),
         );
         let t = theme::animate_bool(ctx, Id::unique("rizz-palette-anim"), true);
@@ -231,7 +245,10 @@ impl CommandPalette {
                 StrokeKind::Inside,
             );
             // Search field.
-            let field = Rect::from_min_size(rect.min + Vec2::new(12.0, 12.0), Vec2::new(rect.width() - 24.0, 40.0));
+            let field = Rect::from_min_size(
+                rect.min + Vec2::new(12.0, 12.0),
+                Vec2::new(rect.width() - 24.0, 40.0),
+            );
             p.rect(
                 field,
                 RADIUS_CONTROL + 2,
@@ -241,7 +258,10 @@ impl CommandPalette {
             );
             Icon::Search.paint(
                 ui,
-                Rect::from_center_size(Pos2::new(field.left() + 20.0, field.center().y), Vec2::splat(16.0)),
+                Rect::from_center_size(
+                    Pos2::new(field.left() + 20.0, field.center().y),
+                    Vec2::splat(16.0),
+                ),
                 16.0,
                 TEXT_DIM,
             );
@@ -260,7 +280,8 @@ impl CommandPalette {
                     .align(egui::Align2::LEFT_CENTER)
                     .min_size(te_rect.size()),
             );
-            ui.ctx().accesskit_node_builder(te.id, |n| n.set_label("Command palette search"));
+            ui.ctx()
+                .accesskit_node_builder(te.id, |n| n.set_label("Command palette search"));
             if self.just_opened {
                 te.request_focus();
                 self.just_opened = false;
@@ -288,11 +309,16 @@ impl CommandPalette {
             }
             for (row, (idx, positions)) in ranked.iter().take(n).enumerate() {
                 let e = &entries[*idx];
-                let r = Rect::from_min_size(Pos2::new(rect.left() + 8.0, y), Vec2::new(rect.width() - 16.0, row_h - 2.0));
+                let r = Rect::from_min_size(
+                    Pos2::new(rect.left() + 8.0, y),
+                    Vec2::new(rect.width() - 16.0, row_h - 2.0),
+                );
                 y += row_h;
                 let resp = ui.interact(r, Id::unique(("rizz-palette-row", row)), Sense::click());
                 let label = e.label.clone();
-                resp.widget_info(|| WidgetInfo::selected(Role::ListBoxOption, true, row == self.selected, &label));
+                resp.widget_info(|| {
+                    WidgetInfo::selected(Role::ListBoxOption, true, row == self.selected, &label)
+                });
                 if resp.hovered() && ui.input(|i| i.pointer.delta() != Vec2::ZERO) {
                     self.selected = row;
                 }
@@ -302,18 +328,28 @@ impl CommandPalette {
                 let sel = row == self.selected;
                 if sel {
                     p.rect_filled(r, RADIUS_CONTROL, ACCENT_A.gamma_multiply(0.16));
-                    let bar = Rect::from_min_size(r.min + Vec2::new(0.0, 8.0), Vec2::new(3.0, r.height() - 16.0));
+                    let bar = Rect::from_min_size(
+                        r.min + Vec2::new(0.0, 8.0),
+                        Vec2::new(3.0, r.height() - 16.0),
+                    );
                     theme::paint_gradient(&p, bar, 2, t);
                 }
                 e.icon.paint(
                     ui,
-                    Rect::from_center_size(Pos2::new(r.left() + 22.0, r.center().y), Vec2::splat(16.0)),
+                    Rect::from_center_size(
+                        Pos2::new(r.left() + 22.0, r.center().y),
+                        Vec2::splat(16.0),
+                    ),
                     16.0,
                     if sel { TEXT } else { TEXT_DIM },
                 );
                 let job = highlight_job(&e.label, positions);
                 let galley = ui.fonts_mut(|f| f.layout_job(job));
-                p.galley(Pos2::new(r.left() + 42.0, r.center().y - galley.size().y * 0.5), galley, TEXT);
+                p.galley(
+                    Pos2::new(r.left() + 42.0, r.center().y - galley.size().y * 0.5),
+                    galley,
+                    TEXT,
+                );
                 if !e.hint.is_empty() {
                     let g = p.layout_no_wrap(e.hint.clone(), theme::mono(10.5), TEXT_DIM);
                     let kr = Rect::from_min_size(
@@ -348,7 +384,11 @@ fn highlight_job(label: &str, positions: &[usize]) -> LayoutJob {
         ..Default::default()
     };
     for (i, c) in label.chars().enumerate() {
-        let f = if positions.contains(&i) { hl.clone() } else { normal.clone() };
+        let f = if positions.contains(&i) {
+            hl.clone()
+        } else {
+            normal.clone()
+        };
         job.append(&c.to_string(), 0.0, f);
     }
     job
@@ -373,7 +413,10 @@ mod tests {
         let r = rank("save", &e);
         assert_eq!(e[r[0].0].item, PaletteItem::Command(CommandId::Save));
         let r = rank("tbd", &e);
-        assert_eq!(e[r[0].0].item, PaletteItem::Command(CommandId::ToggleBottomDock));
+        assert_eq!(
+            e[r[0].0].item,
+            PaletteItem::Command(CommandId::ToggleBottomDock)
+        );
         let r = rank("zoom in", &e);
         assert_eq!(e[r[0].0].item, PaletteItem::Command(CommandId::ZoomIn));
     }
@@ -382,14 +425,20 @@ mod tests {
     fn keywords_match_with_penalty() {
         let e = entries(&[], &[]);
         let r = rank("rewind", &e);
-        assert_eq!(e[r[0].0].item, PaletteItem::Command(CommandId::ReturnToStart));
+        assert_eq!(
+            e[r[0].0].item,
+            PaletteItem::Command(CommandId::ReturnToStart)
+        );
     }
 
     #[test]
     fn recent_files_and_devices_are_searchable() {
         let e = entries(&["Neon Nights.rizz".to_owned()], &["Compressor".to_owned()]);
         let r = rank("neon", &e);
-        assert_eq!(e[r[0].0].item, PaletteItem::RecentFile("Neon Nights.rizz".to_owned()));
+        assert_eq!(
+            e[r[0].0].item,
+            PaletteItem::RecentFile("Neon Nights.rizz".to_owned())
+        );
         let r = rank("comp", &e);
         assert_eq!(e[r[0].0].item, PaletteItem::Device("Compressor".to_owned()));
     }
@@ -397,7 +446,10 @@ mod tests {
     #[test]
     fn hints_show_shortcuts() {
         let e = entries(&[], &[]);
-        let save = e.iter().find(|x| x.item == PaletteItem::Command(CommandId::Save)).expect("save");
+        let save = e
+            .iter()
+            .find(|x| x.item == PaletteItem::Command(CommandId::Save))
+            .expect("save");
         assert_eq!(save.hint, "Ctrl+S");
     }
 }

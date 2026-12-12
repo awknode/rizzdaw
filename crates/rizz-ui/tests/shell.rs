@@ -19,7 +19,10 @@ struct Shell {
 }
 
 fn renderer() -> WgpuTestRenderer {
-    let rs = create_render_state(default_wgpu_setup(), egui_wgpu::RendererOptions::PREDICTABLE);
+    let rs = create_render_state(
+        default_wgpu_setup(),
+        egui_wgpu::RendererOptions::PREDICTABLE,
+    );
     rizz_ui::widgets::waveform::install(&rs);
     WgpuTestRenderer::from_render_state(rs)
 }
@@ -166,7 +169,10 @@ fn tab_reaches_every_gallery_control_in_visual_order() {
     for d in DISABLED_NAMES {
         assert!(!order.contains(d), "disabled control {d} received focus");
     }
-    assert_eq!(order, INTERACTIVE_NAMES, "Tab order must follow the visual order");
+    assert_eq!(
+        order, INTERACTIVE_NAMES,
+        "Tab order must follow the visual order"
+    );
 }
 
 #[test]
@@ -190,7 +196,10 @@ fn keyboard_adjusts_focused_knob() {
     h.key_press(Key::ArrowUp);
     h.run_steps(1);
     assert!((h.state().knob - 0.67).abs() < 1e-4, "{}", h.state().knob);
-    assert!(h.get_by_label("Cutoff").is_focused(), "focus kept after ArrowUp");
+    assert!(
+        h.get_by_label("Cutoff").is_focused(),
+        "focus kept after ArrowUp"
+    );
     for _ in 0..2 {
         h.key_press(Key::ArrowDown);
         h.run_steps(1);
@@ -203,7 +212,9 @@ fn keyboard_adjusts_focused_knob() {
 #[test]
 fn idle_shell_stops_repainting() {
     let mut h = shell_harness(1280.0, 720.0, MockModel::demo(32), false);
-    let steps = h.try_run().expect("an idle shell must settle (no continuous repaint)");
+    let steps = h
+        .try_run()
+        .expect("an idle shell must settle (no continuous repaint)");
     assert!(steps < 64, "settled after {steps} steps");
 }
 
@@ -224,7 +235,8 @@ fn palette_runs_a_command() {
     h.key_press_modifiers(Modifiers::COMMAND, Key::K);
     h.run_steps(2);
     assert!(h.state().rizz.as_ref().expect("ui").palette_open());
-    h.get_by_label("Command palette search").type_text("toggle bottom");
+    h.get_by_label("Command palette search")
+        .type_text("toggle bottom");
     h.run_steps(1);
     h.key_press(Key::Enter);
     h.run_steps(2);
@@ -259,12 +271,19 @@ fn unsaved_guard_cancel_keeps_project_and_dont_save_proceeds() {
     assert!(h.state().rizz.as_ref().expect("ui").unsaved_dialog_open());
     h.get_by_label("Cancel").click();
     h.run_steps(2);
-    assert_eq!(h.state().model.doc().tracks.len(), 8, "cancel keeps the project");
+    assert_eq!(
+        h.state().model.doc().tracks.len(),
+        8,
+        "cancel keeps the project"
+    );
     h.key_press_modifiers(Modifiers::COMMAND, Key::N);
     h.run_steps(2);
     h.get_by_label("Don’t Save").click();
     h.run_steps(2);
-    assert!(h.state().model.doc().tracks.is_empty(), "new project created");
+    assert!(
+        h.state().model.doc().tracks.is_empty(),
+        "new project created"
+    );
 }
 
 #[test]

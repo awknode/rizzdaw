@@ -65,12 +65,8 @@ impl UnsavedDialog {
     pub fn show(&mut self, ctx: &Context) -> Option<(UnsavedChoice, GuardedAction)> {
         let action = self.pending.clone()?;
         let mut choice = None;
-        let (enter, esc) = ctx.input_mut(|i| {
-            (
-                false,
-                i.consume_key(egui::Modifiers::NONE, Key::Escape),
-            )
-        });
+        let (enter, esc) =
+            ctx.input_mut(|i| (false, i.consume_key(egui::Modifiers::NONE, Key::Escape)));
         let _ = enter;
         if esc {
             choice = Some(UnsavedChoice::Cancel);
@@ -148,13 +144,22 @@ pub fn shortcuts_window(ctx: &Context) -> bool {
         .frame(egui::Frame::NONE);
     let resp = modal.show(ctx, |ui| {
         let screen = ui.ctx().content_rect();
-        let size = Vec2::new(760.0f32.min(screen.width() - 40.0), 520.0f32.min(screen.height() - 40.0));
+        let size = Vec2::new(
+            760.0f32.min(screen.width() - 40.0),
+            520.0f32.min(screen.height() - 40.0),
+        );
         ui.set_min_size(size);
         ui.set_max_size(size);
         let rect = ui.max_rect();
         let p = ui.painter().clone();
         theme::paint_shadow(&p, rect, RADIUS_PANEL + 4, Elevation::Overlay);
-        p.rect(rect, RADIUS_PANEL + 4, RAISED, Stroke::new(1.0, STROKE), StrokeKind::Inside);
+        p.rect(
+            rect,
+            RADIUS_PANEL + 4,
+            RAISED,
+            Stroke::new(1.0, STROKE),
+            StrokeKind::Inside,
+        );
         p.text(
             rect.min + Vec2::new(24.0, 22.0),
             Align2::LEFT_TOP,
@@ -162,11 +167,23 @@ pub fn shortcuts_window(ctx: &Context) -> bool {
             theme::semibold(18.0),
             TEXT,
         );
-        let close = Rect::from_min_size(Pos2::new(rect.right() - 44.0, rect.top() + 16.0), Vec2::splat(28.0));
-        if ui.put(close, Button::icon(Icon::X, "Close shortcuts")).clicked() {
+        let close = Rect::from_min_size(
+            Pos2::new(rect.right() - 44.0, rect.top() + 16.0),
+            Vec2::splat(28.0),
+        );
+        if ui
+            .put(close, Button::icon(Icon::X, "Close shortcuts"))
+            .clicked()
+        {
             keep = false;
         }
-        let groups = [Group::Transport, Group::Edit, Group::File, Group::View, Group::Help];
+        let groups = [
+            Group::Transport,
+            Group::Edit,
+            Group::File,
+            Group::View,
+            Group::Help,
+        ];
         let col_w = (rect.width() - 48.0 - 24.0) / 2.0;
         let mut cols = [rect.top() + 64.0; 2];
         for g in groups {
@@ -197,7 +214,12 @@ pub fn shortcuts_window(ctx: &Context) -> bool {
                     TEXT,
                 );
                 if let Some(sc) = c.shortcut {
-                    key_caps(ui, &p, Pos2::new(x + col_w, y + 11.0), &format_shortcut(&sc));
+                    key_caps(
+                        ui,
+                        &p,
+                        Pos2::new(x + col_w, y + 11.0),
+                        &format_shortcut(&sc),
+                    );
                 }
                 y += 26.0;
             }
@@ -223,7 +245,11 @@ fn key_caps(_ui: &Ui, p: &egui::Painter, right_center: Pos2, text: &str) {
         let w = g.size().x + 12.0;
         let r = Rect::from_min_size(Pos2::new(x - w, right_center.y - 10.0), Vec2::new(w, 20.0));
         p.rect(r, 4, BG, Stroke::new(1.0, STROKE), StrokeKind::Inside);
-        p.hline(r.shrink(2.0).x_range(), r.bottom() - 1.0, Stroke::new(1.0, STROKE));
+        p.hline(
+            r.shrink(2.0).x_range(),
+            r.bottom() - 1.0,
+            Stroke::new(1.0, STROKE),
+        );
         p.galley(r.center() - g.size() * 0.5, g, TEXT);
         x -= w + 4.0;
     }

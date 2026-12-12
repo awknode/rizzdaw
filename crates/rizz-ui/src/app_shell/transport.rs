@@ -212,7 +212,11 @@ impl TransportBar {
 
     fn visualizer(&mut self, ui: &mut Ui, model: &dyn UiModel) {
         let playing = model.engine().playing;
-        let w = if ui.ctx().content_rect().width() < 1500.0 { 150.0 } else { 220.0 };
+        let w = if ui.ctx().content_rect().width() < 1500.0 {
+            150.0
+        } else {
+            220.0
+        };
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::hover());
         resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Oscilloscope"));
         let p = ui.painter();

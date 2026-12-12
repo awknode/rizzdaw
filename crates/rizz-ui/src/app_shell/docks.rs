@@ -112,7 +112,10 @@ pub fn browser(ui: &mut Ui, layout: &mut LayoutState, state: &mut DockState, mod
     let q = state.search.to_lowercase();
     let devices = model.insertable_devices();
     let (items, icon): (Vec<String>, Icon) = match layout.browser_tab {
-        BrowserTab::Files => (FILES.iter().map(|s| (*s).to_owned()).collect(), Icon::FileAudio),
+        BrowserTab::Files => (
+            FILES.iter().map(|s| (*s).to_owned()).collect(),
+            Icon::FileAudio,
+        ),
         BrowserTab::Devices => (devices, Icon::SlidersHorizontal),
         BrowserTab::Plugins => (Vec::new(), Icon::Plug),
     };
@@ -121,7 +124,10 @@ pub fn browser(ui: &mut Ui, layout: &mut LayoutState, state: &mut DockState, mod
         .filter(|s| q.is_empty() || s.to_lowercase().contains(&q))
         .collect();
     if items.is_empty() {
-        let r = Rect::from_min_max(ui.cursor().min, Pos2::new(rect.right(), rect.bottom() - 40.0));
+        let r = Rect::from_min_max(
+            ui.cursor().min,
+            Pos2::new(rect.right(), rect.bottom() - 40.0),
+        );
         let (title, hint) = if layout.browser_tab == BrowserTab::Plugins && q.is_empty() {
             ("No plugins found", "Add CLAP folders in Settings → Plugins")
         } else {
@@ -147,8 +153,11 @@ fn browser_row(ui: &mut Ui, icon: Icon, name: &str) {
     let r = rect.shrink2(Vec2::new(8.0, 1.0));
     let hover = theme::animate_bool(ui.ctx(), resp.id.with("h"), resp.hovered());
     if hover > 0.0 {
-        ui.painter()
-            .rect_filled(r, RADIUS_CONTROL, Color32::from_white_alpha((hover * 10.0) as u8));
+        ui.painter().rect_filled(
+            r,
+            RADIUS_CONTROL,
+            Color32::from_white_alpha((hover * 10.0) as u8),
+        );
     }
     if resp.has_focus() {
         theme::paint_focus_ring(ui.painter(), r, RADIUS_CONTROL);
@@ -180,7 +189,10 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> e
     );
     Icon::Search.paint(
         ui,
-        Rect::from_center_size(Pos2::new(rect.left() + 15.0, rect.center().y), Vec2::splat(14.0)),
+        Rect::from_center_size(
+            Pos2::new(rect.left() + 15.0, rect.center().y),
+            Vec2::splat(14.0),
+        ),
         14.0,
         TEXT_DIM,
     );
@@ -249,7 +261,13 @@ fn mixer(ui: &mut Ui, model: &dyn UiModel, intents: &mut Intents) {
     let doc = model.doc();
     if doc.tracks.is_empty() {
         let r = ui.available_rect_before_wrap();
-        toasts::empty_state(ui, r, Icon::SlidersHorizontal, "No tracks yet", "Import audio to create a channel strip");
+        toasts::empty_state(
+            ui,
+            r,
+            Icon::SlidersHorizontal,
+            "No tracks yet",
+            "Import audio to create a channel strip",
+        );
         return;
     }
     let avail_h = ui.available_height() - 8.0;
@@ -330,9 +348,20 @@ fn strip(
     let h = height.clamp(180.0, 420.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
     let p = ui.painter();
-    p.rect(rect, RADIUS_PANEL, RAISED, Stroke::new(1.0, STROKE), StrokeKind::Inside);
+    p.rect(
+        rect,
+        RADIUS_PANEL,
+        RAISED,
+        Stroke::new(1.0, STROKE),
+        StrokeKind::Inside,
+    );
     if master {
-        theme::paint_gradient(p, Rect::from_min_size(rect.min + Vec2::new(10.0, 0.0), Vec2::new(w - 20.0, 2.0)), 1, 1.0);
+        theme::paint_gradient(
+            p,
+            Rect::from_min_size(rect.min + Vec2::new(10.0, 0.0), Vec2::new(w - 20.0, 2.0)),
+            1,
+            1.0,
+        );
     } else {
         p.rect_filled(
             Rect::from_min_size(rect.min + Vec2::new(10.0, 0.0), Vec2::new(w - 20.0, 2.0)),
@@ -374,9 +403,18 @@ fn strip(
     }
     let bottom_reserved = if ms.is_some() { 34.0 } else { 8.0 };
     let fader_h = (rect.bottom() - bottom_reserved - y - 22.0).max(60.0);
-    let fr = Rect::from_min_size(Pos2::new(rect.left() + 8.0, y), Vec2::new(36.0, fader_h + 22.0));
-    ui.put(fr, Fader::new(vol, format!("{name} volume")).height(fader_h));
-    let mr = Rect::from_min_size(Pos2::new(rect.right() - 26.0, y + 4.0), Vec2::new(14.0, fader_h - 6.0));
+    let fr = Rect::from_min_size(
+        Pos2::new(rect.left() + 2.0, y),
+        Vec2::new(52.0, fader_h + 22.0),
+    );
+    ui.put(
+        fr,
+        Fader::new(vol, format!("{name} volume")).height(fader_h),
+    );
+    let mr = Rect::from_min_size(
+        Pos2::new(rect.right() - 26.0, y + 4.0),
+        Vec2::new(14.0, fader_h - 6.0),
+    );
     ui.put(
         mr,
         StereoMeter::new(("strip-meter", index), meter, format!("{name} level"))
@@ -385,13 +423,29 @@ fn strip(
     );
     if let Some((mute, solo)) = ms {
         let by = rect.bottom() - 18.0;
-        let bm = Rect::from_center_size(Pos2::new(rect.center().x - 15.0, by), Vec2::new(26.0, 20.0));
-        let bs = Rect::from_center_size(Pos2::new(rect.center().x + 15.0, by), Vec2::new(26.0, 20.0));
+        let bm =
+            Rect::from_center_size(Pos2::new(rect.center().x - 15.0, by), Vec2::new(26.0, 20.0));
+        let bs =
+            Rect::from_center_size(Pos2::new(rect.center().x + 15.0, by), Vec2::new(26.0, 20.0));
         out.mute_clicked = ui
-            .put(bm, Button::new("M").min_size(bm.size()).selected(mute).accent(theme::WARNING).tooltip(format!("Mute {name}")))
+            .put(
+                bm,
+                Button::new("M")
+                    .min_size(bm.size())
+                    .selected(mute)
+                    .accent(theme::WARNING)
+                    .tooltip(format!("Mute {name}")),
+            )
             .clicked();
         out.solo_clicked = ui
-            .put(bs, Button::new("S").min_size(bs.size()).selected(solo).accent(theme::SUCCESS).tooltip(format!("Solo {name}")))
+            .put(
+                bs,
+                Button::new("S")
+                    .min_size(bs.size())
+                    .selected(solo)
+                    .accent(theme::SUCCESS)
+                    .tooltip(format!("Solo {name}")),
+            )
             .clicked();
     }
     let _ = format_db;
@@ -402,7 +456,13 @@ fn device_chain(ui: &mut Ui, d: &mut MockDevices, model: &dyn UiModel) {
     let (gain_on, filter_on, comp_on) = (d.gain_on, d.filter_on, d.comp_on);
     if model.doc().tracks.is_empty() {
         let r = ui.available_rect_before_wrap();
-        toasts::empty_state(ui, r, Icon::Plug, "No track selected", "Select a track to see its devices");
+        toasts::empty_state(
+            ui,
+            r,
+            Icon::Plug,
+            "No track selected",
+            "Select a track to see its devices",
+        );
         return;
     }
     egui::ScrollArea::horizontal()
@@ -446,13 +506,20 @@ fn device_chain(ui: &mut Ui, d: &mut MockDevices, model: &dyn UiModel) {
                             ui.add(Toggle::new(&mut d.filter_on, "Filter enabled").hide_label());
                         },
                         |ui| {
-                            let (r, _) = ui.allocate_exact_size(Vec2::new(316.0, 72.0), Sense::hover());
+                            let (r, _) =
+                                ui.allocate_exact_size(Vec2::new(316.0, 72.0), Sense::hover());
                             paint_filter_curve(ui, r, d.freq, d.q, d.filter_gain, filter_on);
                             ui.horizontal(|ui| {
                                 ui.add(
                                     Knob::new(&mut d.freq, 20.0..=20_000.0, "Freq")
                                         .default_value(1000.0)
-                                        .format(|v| if v >= 1000.0 { format!("{:.2} kHz", v / 1000.0) } else { format!("{v:.0} Hz") })
+                                        .format(|v| {
+                                            if v >= 1000.0 {
+                                                format!("{:.2} kHz", v / 1000.0)
+                                            } else {
+                                                format!("{v:.0} Hz")
+                                            }
+                                        })
                                         .enabled(filter_on),
                                 );
                                 ui.add(
@@ -480,16 +547,37 @@ fn device_chain(ui: &mut Ui, d: &mut MockDevices, model: &dyn UiModel) {
                         },
                         |ui| {
                             ui.horizontal(|ui| {
-                                let (r, _) = ui.allocate_exact_size(Vec2::new(84.0, 84.0), Sense::hover());
+                                let (r, _) =
+                                    ui.allocate_exact_size(Vec2::new(84.0, 84.0), Sense::hover());
                                 paint_transfer_curve(ui, r, d.threshold, d.ratio);
                                 ui.vertical(|ui| {
                                     ui.horizontal(|ui| {
-                                        ui.add(Knob::new(&mut d.threshold, -60.0..=0.0, "Threshold").default_value(-18.0).format(format_db_short).enabled(comp_on));
-                                        ui.add(Knob::new(&mut d.ratio, 1.0..=20.0, "Ratio").default_value(4.0).format(|v| format!("{v:.1}:1")).enabled(comp_on));
+                                        ui.add(
+                                            Knob::new(&mut d.threshold, -60.0..=0.0, "Threshold")
+                                                .default_value(-18.0)
+                                                .format(format_db_short)
+                                                .enabled(comp_on),
+                                        );
+                                        ui.add(
+                                            Knob::new(&mut d.ratio, 1.0..=20.0, "Ratio")
+                                                .default_value(4.0)
+                                                .format(|v| format!("{v:.1}:1"))
+                                                .enabled(comp_on),
+                                        );
                                     });
                                     ui.horizontal(|ui| {
-                                        ui.add(Knob::new(&mut d.attack, 0.1..=100.0, "Attack").default_value(10.0).format(|v| format!("{v:.1} ms")).enabled(comp_on));
-                                        ui.add(Knob::new(&mut d.release, 5.0..=1000.0, "Release").default_value(120.0).format(|v| format!("{v:.0} ms")).enabled(comp_on));
+                                        ui.add(
+                                            Knob::new(&mut d.attack, 0.1..=100.0, "Attack")
+                                                .default_value(10.0)
+                                                .format(|v| format!("{v:.1} ms"))
+                                                .enabled(comp_on),
+                                        );
+                                        ui.add(
+                                            Knob::new(&mut d.release, 5.0..=1000.0, "Release")
+                                                .default_value(120.0)
+                                                .format(|v| format!("{v:.0} ms"))
+                                                .enabled(comp_on),
+                                        );
                                     });
                                 });
                             });
@@ -526,12 +614,26 @@ fn format_db_short(v: f32) -> String {
 /// Mock peaking-filter magnitude curve (T-21 computes it from coefficients).
 fn paint_filter_curve(ui: &Ui, r: Rect, freq: f32, q: f32, gain: f32, on: bool) {
     let p = ui.painter();
-    p.rect(r, RADIUS_CONTROL, BG, Stroke::new(1.0, STROKE), StrokeKind::Inside);
+    p.rect(
+        r,
+        RADIUS_CONTROL,
+        BG,
+        Stroke::new(1.0, STROKE),
+        StrokeKind::Inside,
+    );
     for f in [100.0f32, 1000.0, 10_000.0] {
         let x = r.left() + r.width() * ((f / 20.0).log10() / 3.0);
-        p.vline(theme::snap(p, x), r.y_range(), Stroke::new(1.0, Color32::from_white_alpha(8)));
+        p.vline(
+            theme::snap(p, x),
+            r.y_range(),
+            Stroke::new(1.0, Color32::from_white_alpha(8)),
+        );
     }
-    p.hline(r.x_range(), theme::snap(p, r.center().y), Stroke::new(1.0, Color32::from_white_alpha(10)));
+    p.hline(
+        r.x_range(),
+        theme::snap(p, r.center().y),
+        Stroke::new(1.0, Color32::from_white_alpha(10)),
+    );
     let n = 96;
     let pts: Vec<Pos2> = (0..=n)
         .map(|i| {
@@ -540,7 +642,10 @@ fn paint_filter_curve(ui: &Ui, r: Rect, freq: f32, q: f32, gain: f32, on: bool) 
             let x = (f / freq).log2();
             let bw = 1.0 / q.max(0.1);
             let db = gain * (-(x * x) / (2.0 * bw * bw * 0.25)).exp();
-            Pos2::new(r.left() + r.width() * t, r.center().y - db / 18.0 * (r.height() * 0.45))
+            Pos2::new(
+                r.left() + r.width() * t,
+                r.center().y - db / 18.0 * (r.height() * 0.45),
+            )
         })
         .collect();
     let mut fill = pts.clone();
@@ -556,23 +661,40 @@ fn paint_filter_curve(ui: &Ui, r: Rect, freq: f32, q: f32, gain: f32, on: bool) 
 /// Static compressor transfer curve with the operating point.
 fn paint_transfer_curve(ui: &Ui, r: Rect, threshold: f32, ratio: f32) {
     let p = ui.painter();
-    p.rect(r, RADIUS_CONTROL, BG, Stroke::new(1.0, STROKE), StrokeKind::Inside);
+    p.rect(
+        r,
+        RADIUS_CONTROL,
+        BG,
+        Stroke::new(1.0, STROKE),
+        StrokeKind::Inside,
+    );
     let map = |db_in: f32, db_out: f32| {
         Pos2::new(
             r.left() + r.width() * (db_in + 60.0) / 60.0,
             r.bottom() - r.height() * (db_out + 60.0) / 60.0,
         )
     };
-    p.line_segment([map(-60.0, -60.0), map(0.0, 0.0)], Stroke::new(1.0, Color32::from_white_alpha(14)));
+    p.line_segment(
+        [map(-60.0, -60.0), map(0.0, 0.0)],
+        Stroke::new(1.0, Color32::from_white_alpha(14)),
+    );
     let pts: Vec<Pos2> = (0..=60)
         .map(|i| {
             let x = -60.0 + i as f32;
-            let y = if x <= threshold { x } else { threshold + (x - threshold) / ratio.max(1.0) };
+            let y = if x <= threshold {
+                x
+            } else {
+                threshold + (x - threshold) / ratio.max(1.0)
+            };
             map(x, y)
         })
         .collect();
     theme::paint_gradient_polyline(p, &pts, 2.0, 1.0);
     let x = -12.0f32;
-    let y = if x <= threshold { x } else { threshold + (x - threshold) / ratio.max(1.0) };
+    let y = if x <= threshold {
+        x
+    } else {
+        threshold + (x - threshold) / ratio.max(1.0)
+    };
     p.circle_filled(map(x, y), 3.5, TEXT);
 }
