@@ -1,0 +1,340 @@
+//! Project-scoped creation tools. Nothing in this module runs on the audio thread.
+mod print;
+
+use std::path::PathBuf;
+use std::thread::JoinHandle;
+use std::time::Instant;
+
+use crate::{
+    Session,
+    capture::{Audition, Recorder},
+    midi::MidiStudio,
+    sampler::Sampler,
+};
+use rizz_core::{ConstantTempoMap, Samples, TimeMap};
+use rizz_ui::model::{ModelAction, TransportCmd, UiModel};
+use serde_json::{Value, json};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tab {
+    Midi,
+    Sampler,
+    Record,
+}
+
+#[derive(Default)]
+pub(crate) struct Studio {
+    tab: Option<Tab>,
+    epoch: Option<u64>,
+    protected: Option<String>,
+    midi: MidiStudio,
+    sampler: Sampler,
+    sampled: bool,
+    revisions: (u64, u64, bool),
+    preview: Audition,
+    repeating: bool,
+    timeline: Option<Preview>,
+    recorder: Recorder,
+    backing: bool,
+    started_backing: bool,
+    last_take: Option<PathBuf>,
+    printing: Option<JoinHandle<print::Output>>,
+    importing: Option<PathBuf>,
+    status: String,
+}
+
+struct Preview {
+    map: ConstantTempoMap,
+    // With the null driver, show a muted preview clock without opening hardware.
+    silent: Option<(Instant, usize, bool)>,
+}
+
+fn cursor(session: &Session) -> i64 {
+    let engine = session.engine();
+    ConstantTempoMap::new(session.document().tempo(), engine.sample_rate).map_or(0, |map| {
+        map.samples_to_ticks(Samples(engine.position_samples))
+            .get()
+            .max(0)
+    })
+}
+
+fn selected_source(session: &Session) -> Option<PathBuf> {
+    let id = *session.selection().clips.first()?;
+    let (track, clip) = session.doc().find_clip(id)?;
+    let media = session.doc().tracks[track].clips[clip].media_id;
+    session.media.loaded_paths.get(&media).cloned().or_else(|| {
+        session
+            .document()
+            .media()
+            .get(&media)
+            .map(|m| PathBuf::from(m.path_absolute()))
+    })
+}
+
+impl Studio {
+    pub fn visible(&self) -> bool {
+        self.tab.is_some()
+    }
+
+    fn busy(&self) -> bool {
+        self.recorder.active() || self.printing.is_some() || self.importing.is_some()
+    }
+
+    fn restore(&mut self, data: &Value) -> Result<(), String> {
+        if data["version"].as_u64() != Some(1) {
+            return Err("Unsupported Studio version".into());
+        }
+        self.sampled = match data["instrument"].as_str() {
+            Some("synth") => false,
+            Some("sampler") => true,
+            _ => return Err("Unknown Studio instrument".into()),
+        };
+        self.midi.restore(&data["midi"])?;
+        self.sampler.restore(&data["sampler"])
+    }
+
+    fn revision(&self) -> (u64, u64, bool) {
+        (self.midi.revision(), self.sampler.revision(), self.sampled)
+    }
+
+    fn sync(&mut self, session: &mut Session) {
+        if self.revisions == self.revision() || self.protected.is_some() || session.read_only() {
+            return;
+        }
+        let mut data = session
+            .studio_data()
+            .cloned()
+            .unwrap_or_else(|| json!({"version":1}));
+        data["midi"] = self.midi.save();
+        data["sampler"] = self.sampler.save();
+        data["instrument"] = json!(if self.sampled { "sampler" } else { "synth" });
+        // A verified background source can become ready without a recipe change.
+        if Some(&data) != session.studio_data()
+            && let Err(e) = session.set_studio_data(data)
+        {
+            self.status = format!("Draft not saved: {e}");
+            return;
+        }
+        self.revisions = self.revision();
+    }
+
+    fn stop(&mut self) {
+        self.timeline = None;
+        self.preview.stop();
+        self.sampler.take_triggers();
+        self.midi.take_triggers();
+    }
+
+    pub fn switch(&mut self, tab: Option<Tab>) {
+        if self.busy() || self.midi.recording() {
+            self.status = "Finish the take or pending print before leaving Studio".into();
+            return;
+        }
+        self.stop();
+        self.tab = tab;
+    }
+
+    fn render(&self, bpm: f64, rate: u32) -> Result<Vec<[f32; 2]>, String> {
+        match self.tab {
+            Some(Tab::Midi) if self.sampled => {
+                self.sampler
+                    .render_notes(&self.midi.notes(), self.midi.length_ticks(), bpm, rate)
+            }
+            Some(Tab::Midi) => self.midi.render(bpm, rate),
+            Some(Tab::Sampler) => self.sampler.render(bpm, rate),
+            _ => Err("Choose a pattern to render".into()),
+        }
+    }
+
+    fn preview(&mut self, session: &Session) -> Result<(), String> {
+        self.stop();
+        let rate = session.engine().sample_rate;
+        let frames = self.render(session.doc().tempo_bpm, rate)?;
+        if frames.is_empty() {
+            return Err("Nothing to preview".into());
+        }
+        let map =
+            ConstantTempoMap::new(session.document().tempo(), rate).map_err(|e| e.to_string())?;
+        let silent = if session.audio.null {
+            Some((Instant::now(), frames.len(), self.repeating))
+        } else {
+            self.preview.play(frames, rate, self.repeating)?;
+            None
+        };
+        self.timeline = Some(Preview { map, silent });
+        Ok(())
+    }
+
+    fn head(&self) -> Option<u32> {
+        let p = self.timeline.as_ref()?;
+        let frame = if let Some((start, len, repeat)) = p.silent {
+            let frame = (start.elapsed().as_secs_f64() * p.map.sample_rate() as f64) as usize;
+            if !repeat && frame >= len {
+                return None;
+            }
+            (frame % len) as i64
+        } else {
+            self.preview.position()? as i64
+        };
+        Some(p.map.samples_to_ticks(Samples(frame)).get() as u32)
+    }
+
+    fn triggers(&mut self, session: &Session) {
+        let midi = self.midi.take_triggers();
+        let pads = self.sampler.take_triggers();
+        if session.audio.null || self.protected.is_some() || session.read_only() {
+            return;
+        }
+        let (hits, sampled) = match self.tab {
+            Some(Tab::Midi) => (midi, self.sampled),
+            Some(Tab::Sampler) => (pads, true),
+            _ => return,
+        };
+        if hits.is_empty() {
+            return;
+        }
+        let rate = session.engine().sample_rate;
+        // Mix simultaneous keys before opening a single one-shot stream.
+        let mut frames = Vec::new();
+        for (key, velocity) in hits.into_iter().take(8) {
+            let voice = if sampled {
+                self.sampler.audition(key, velocity, rate)
+            } else {
+                self.midi.audition(key, velocity, rate)
+            };
+            frames.resize(frames.len().max(voice.len()), [0.; 2]);
+            for (dst, src) in frames.iter_mut().zip(voice) {
+                dst[0] += src[0];
+                dst[1] += src[1];
+            }
+        }
+        if !frames.is_empty()
+            && let Err(e) = self.preview.play(frames, rate, false)
+        {
+            self.status = e;
+        }
+    }
+
+    fn print(&mut self, session: &Session) -> Result<(), String> {
+        if session.read_only() || self.protected.is_some() || self.busy() || self.midi.recording() {
+            return Err("Printing unavailable".into());
+        }
+        let rate = session.engine().sample_rate;
+        let frames = self.render(session.doc().tempo_bpm, rate)?;
+        let name = if self.tab == Some(Tab::Sampler) {
+            "Slice"
+        } else {
+            "Pattern"
+        };
+        self.printing = Some(print::spawn(
+            session.paths.local.join("Prints"),
+            name,
+            frames,
+            rate,
+            cursor(session),
+        )?);
+        self.status = "Writing WAV…".into();
+        Ok(())
+    }
+
+    fn finished(&mut self, session: &mut Session, out: print::Output, take: bool) {
+        let (path, at_ticks) = match out {
+            Ok(ok) => ok,
+            Err(e) => {
+                self.status = e;
+                return;
+            }
+        };
+        if take {
+            self.last_take = Some(path.clone());
+        }
+        if self.epoch != Some(session.studio_epoch()) {
+            session.notices.push(format!(
+                "Project changed. Audio retained at {}",
+                path.display()
+            ));
+            return;
+        }
+        match session.apply(ModelAction::ImportFiles {
+            paths: vec![path.clone()],
+            track: None,
+            at_ticks,
+        }) {
+            Ok(_) => {
+                self.status = format!("Importing {}", path.display());
+                self.importing = Some(path);
+            }
+            Err(e) => self.status = format!("Import failed: {e} · File kept at {}", path.display()),
+        }
+    }
+
+    pub fn poll(&mut self, session: &mut Session) {
+        self.recorder.poll();
+        if self.recorder.recording()
+            && self.backing
+            && !self.started_backing
+            && !session.engine().playing
+        {
+            session.audio.transport(TransportCmd::Play);
+            self.started_backing = true;
+        }
+        if let Some(result) = self.recorder.take_finished() {
+            if self.started_backing {
+                session.audio.transport(TransportCmd::Stop);
+                self.started_backing = false;
+            }
+            self.finished(session, result, true);
+        }
+        if self.printing.as_ref().is_some_and(JoinHandle::is_finished)
+            && let Some(job) = self.printing.take()
+        {
+            self.finished(
+                session,
+                job.join()
+                    .unwrap_or_else(|_| Err("Print worker failed".into())),
+                false,
+            );
+        }
+        if !session.media.importing()
+            && let Some(path) = self.importing.take()
+        {
+            self.status = if session
+                .document()
+                .media()
+                .values()
+                .any(|m| std::path::Path::new(m.path_absolute()) == path)
+            {
+                format!("Added new track · {}", path.display())
+            } else {
+                format!("Import failed · File kept at {}", path.display())
+            };
+        }
+        if self.epoch != Some(session.studio_epoch()) {
+            self.stop();
+            if self.recorder.active() {
+                self.recorder.stop();
+                return;
+            }
+            if self.printing.is_some() {
+                return;
+            }
+            *self = Self {
+                epoch: Some(session.studio_epoch()),
+                ..Self::default()
+            };
+            if let Some(data) = session.studio_data()
+                && let Err(e) = self.restore(data)
+            {
+                self.protected = Some(e);
+            }
+            self.revisions = self.revision();
+        }
+        self.preview.poll();
+        if self.head().is_none() {
+            self.timeline = None;
+        }
+        self.midi.poll(session.doc().tempo_bpm);
+        self.sampler.poll();
+        self.sync(session);
+    }
+}

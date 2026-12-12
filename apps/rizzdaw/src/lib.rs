@@ -2,11 +2,15 @@
 
 mod app;
 mod audio;
+pub mod capture;
 mod export;
 mod media;
+pub mod midi;
 mod plugins;
 mod project;
+pub mod sampler;
 mod session;
+mod studio;
 mod windows;
 
 pub use app::RizzApp;
