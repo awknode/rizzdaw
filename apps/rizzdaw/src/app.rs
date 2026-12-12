@@ -5,6 +5,7 @@ use std::time::Instant;
 mod library;
 
 use crate::canvas::Canvas;
+use crate::coach::Coach;
 use crate::studio::{Studio, Tab};
 use crate::windows::Windows;
 use crate::{AppOptions, AppPaths, SaveKind, Session};
@@ -26,6 +27,7 @@ pub struct RizzApp {
     windows: Windows,
     studio: Studio,
     canvas: Canvas,
+    ideas: Option<Coach>,
     after_save: Option<GuardedAction>,
     files: library::Library,
 }
@@ -43,6 +45,7 @@ impl RizzApp {
         Ok(Self {
             studio,
             canvas: Canvas::default(),
+            ideas: None,
             shell,
             session,
             windows: Windows::default(),
@@ -65,7 +68,7 @@ impl RizzApp {
     }
 
     fn in_arrangement(&self) -> bool {
-        !self.studio.visible() && !self.canvas.visible()
+        !self.studio.visible() && !self.canvas.visible() && self.ideas.is_none()
     }
 
     pub fn command(&mut self, id: CommandId) {
@@ -104,16 +107,21 @@ impl RizzApp {
         // The shell reads raw key events globally. While a tool owns input,
         // do not run it, the project dialogs, or their dispatch paths at all.
         let map_was_open = self.canvas.visible();
-        if map_was_open {
+        let ideas_were_open = self.ideas.is_some();
+        if let Some(ideas) = &mut self.ideas {
+            if ideas.show(&ctx, &mut self.session) {
+                self.ideas = None;
+            }
+        } else if map_was_open {
             self.canvas.ui(ui, &mut self.session);
         } else if self.studio.visible() {
             self.studio.ui(ui, &mut self.session);
         } else {
             self.arrangement(ui);
         }
-        if map_was_open != self.canvas.visible() {
+        if map_was_open != self.canvas.visible() || ideas_were_open != self.ideas.is_some() {
             // A text field in the outgoing view must not swallow the next
-            // key, even when a palette command opened the map.
+            // key, even when a palette command opened the tool.
             ctx.memory_mut(|m| {
                 if let Some(id) = m.focused() {
                     m.surrender_focus(id);
@@ -243,6 +251,7 @@ impl RizzApp {
                 AppMenu::MidiStudio => self.studio.switch(Some(Tab::Midi)),
                 AppMenu::Sampler => self.studio.switch(Some(Tab::Sampler)),
                 AppMenu::Record => self.studio.switch(Some(Tab::Record)),
+                AppMenu::Ideas => self.ideas = Some(Coach::open(&self.session)),
                 AppMenu::MixMap => {
                     self.files.stop();
                     self.canvas.open();
