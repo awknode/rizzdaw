@@ -5,6 +5,10 @@ use egui::{
 };
 use rizz_ui::theme::tokens::*;
 
+mod note_menu;
+#[cfg(test)]
+mod tests;
+
 pub(super) const NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
@@ -38,6 +42,8 @@ pub(super) struct View {
     velocity: u8,
     selected: Option<usize>,
     drag: Option<Drag>,
+    menu: Option<note_menu::Target>,
+    erase: Option<note_menu::Target>,
 }
 
 impl Default for View {
@@ -50,6 +56,8 @@ impl Default for View {
             velocity: 100,
             selected: None,
             drag: None,
+            menu: None,
+            erase: None,
         }
     }
 }
@@ -156,6 +164,7 @@ impl MidiStudio {
                     self.generator_panel(ui);
                     return;
                 }
+                let popup_open = egui::Popup::is_any_open(ui.ctx());
                 let compact = ui.available_height() < 380. || ui.available_width() < 920.;
                 if compact {
                     ui.spacing_mut().button_padding = vec2(4., 2.);
@@ -178,6 +187,8 @@ impl MidiStudio {
                         ui.add_enabled_ui(!self.recording(), |ui| self.tools(ui, true));
                         if width < 940. {
                             ui.end_row();
+                        } else {
+                            ui.separator();
                         }
                         self.navigation(ui, true);
                     });
@@ -197,7 +208,7 @@ impl MidiStudio {
                     ui.horizontal(|ui| self.navigation(ui, false));
                 }
                 let status = ui.available_height() >= 208. || !self.message.is_empty();
-                self.canvas(ui, playhead.or(song), status);
+                self.canvas(ui, playhead.or(song), status, popup_open);
                 self.keyboard(
                     ui,
                     self.view.low.div_ceil(12).min(9) * 12,
@@ -290,19 +301,24 @@ impl MidiStudio {
         } else if self.recording() {
             ui.colored_label(ACCENT_B, "Recording   /   Loop overdub");
         } else {
-            ui.add(egui::Label::new("Draw or move   /   Drag end to resize   /   Right-click erases   /   Drag below for velocity").truncate());
+            ui.add(egui::Label::new("Right-click note for actions   /   Alt+click to erase   /   Drag end to resize   /   Drag below for velocity").truncate());
         }
     }
 
     fn tools(&mut self, ui: &mut Ui, compact: bool) {
+        if !compact {
+            ui.colored_label(MINT, "Edit");
+        }
         if ui
             .add_enabled(!self.undo.is_empty(), Button::new("Undo"))
+            .on_hover_text("Undo the last piano roll edit")
             .clicked()
         {
             self.history(false);
         }
         if ui
             .add_enabled(!self.redo.is_empty(), Button::new("Redo"))
+            .on_hover_text("Redo a piano roll edit")
             .clicked()
         {
             self.history(true);
@@ -310,7 +326,7 @@ impl MidiStudio {
         ui.separator();
         let before = self.pattern.clone();
         let p = &mut self.pattern;
-        let grid = ui.colored_label(TEXT_DIM, "Grid");
+        let grid = ui.colored_label(MINT, "Grid");
         let step = STEPS.iter().find(|s| s.0 == p.step).map_or("", |s| s.1);
         ComboBox::from_id_salt("grid")
             .width(76.)
@@ -321,7 +337,8 @@ impl MidiStudio {
                 }
             })
             .response
-            .labelled_by(grid.id);
+            .labelled_by(grid.id)
+            .on_hover_text("Snap drawing, moving, resizing and quantizing to this division");
         self.checkpoint(before);
         if compact {
             ui.menu_button("Edit", |ui| {
@@ -339,7 +356,10 @@ impl MidiStudio {
         let before = self.pattern.clone();
         let p = &mut self.pattern;
         if ui
-            .button("Quantize")
+            .add_enabled(
+                !p.notes.is_empty(),
+                Button::new(egui::RichText::new("Quantize").color(LILAC)),
+            )
             .on_hover_text("Align all starts to the nearest grid division")
             .clicked()
         {
@@ -373,8 +393,12 @@ impl MidiStudio {
             .response
             .on_hover_text("Scale");
         if ui
-            .add_enabled(p.scale != Scale::Chromatic, Button::new("Fit"))
+            .add_enabled(
+                !p.notes.is_empty() && p.scale != Scale::Chromatic,
+                Button::new("Fit"),
+            )
             .on_hover_text("Move every pitch to the nearest highlighted scale degree")
+            .on_disabled_hover_text("Choose a non-chromatic scale with notes in the roll")
             .clicked()
         {
             p.conform();
@@ -384,6 +408,7 @@ impl MidiStudio {
             ui.label("Transpose");
         } else {
             ui.separator();
+            ui.colored_label(MINT, "Transpose");
         }
         for semitones in [-12, -1, 1, 12] {
             if ui
@@ -402,8 +427,10 @@ impl MidiStudio {
                 }
             }
         }
+        ui.separator();
         if ui
             .add_enabled(!p.notes.is_empty(), Button::new("Clear"))
+            .on_hover_text("Remove all notes from the piano roll")
             .clicked()
         {
             p.notes.clear();
@@ -413,7 +440,7 @@ impl MidiStudio {
     }
 
     fn navigation(&mut self, ui: &mut Ui, compact: bool) {
-        ui.colored_label(TEXT_DIM, "Bars");
+        ui.colored_label(MINT, "Bars");
         let min = self
             .pattern
             .notes
@@ -436,25 +463,58 @@ impl MidiStudio {
         });
         self.checkpoint(before);
         let v = &mut self.view;
-        ui.toggle_value(&mut v.zoom, "1 bar")
-            .on_hover_text("Zoom to one bar instead of two");
+        ui.separator();
+        if !compact {
+            ui.colored_label(MINT, "Zoom");
+        }
+        let zoom = if v.zoom {
+            Button::new(egui::RichText::new("1 bar").strong().color(BG))
+                .selected(true)
+                .fill(MINT)
+        } else {
+            Button::new("1 bar")
+        };
+        if ui
+            .add(zoom)
+            .on_hover_text("Zoom to one bar instead of two")
+            .clicked()
+        {
+            v.zoom = !v.zoom;
+        }
         let visible = self.pattern.bars.min(if v.zoom { 1 } else { 2 });
         let end = self.pattern.bars - visible;
         v.bar = v.bar.min(end);
-        if ui.add_enabled(v.bar > 0, Button::new("<")).clicked() {
+        if ui
+            .add_enabled(v.bar > 0, Button::new("<"))
+            .on_hover_text("Previous bar")
+            .clicked()
+        {
             v.bar -= 1;
         }
-        ui.monospace(format!("{:02}–{:02}", v.bar + 1, v.bar + visible));
-        if ui.add_enabled(v.bar < end, Button::new(">")).clicked() {
+        ui.monospace(format!("{:02}–{:02}", v.bar + 1, v.bar + visible))
+            .on_hover_text("Visible bars");
+        if ui
+            .add_enabled(v.bar < end, Button::new(">"))
+            .on_hover_text("Next bar")
+            .clicked()
+        {
             v.bar += 1;
         }
         ui.separator();
         let step = v.rows.min(12);
         let unit = if step == 12 { "Oct" } else { "Page" };
-        if ui.button(format!("{unit} -")).clicked() {
+        if ui
+            .add_enabled(v.low > 0, Button::new(format!("{unit} -")))
+            .on_hover_text("Show lower pitches")
+            .clicked()
+        {
             v.low = v.low.saturating_sub(step);
         }
-        if ui.button(format!("{unit} +")).clicked() {
+        if ui
+            .add_enabled(v.low < 128 - v.rows, Button::new(format!("{unit} +")))
+            .on_hover_text("Show higher pitches")
+            .clicked()
+        {
             v.low = (v.low + step).min(128 - v.rows);
         }
         ui.separator();
@@ -474,7 +534,7 @@ impl MidiStudio {
         ui.colored_label(LILAC, "960 PPQ");
     }
 
-    fn canvas(&mut self, ui: &mut Ui, head: Option<u32>, status: bool) {
+    fn canvas(&mut self, ui: &mut Ui, head: Option<u32>, status: bool, popup_open: bool) {
         let footer = if status { 32. } else { 0. };
         let size = vec2(
             ui.available_width().max(200.),
@@ -506,13 +566,25 @@ impl MidiStudio {
             low: self.view.low,
             rows,
         };
-        if let Some(p) = response.hover_pos() {
+        let blocked = popup_open
+            || egui::Popup::is_any_open(ui.ctx())
+            || ui.ctx().text_edit_focused()
+            || !ui.is_enabled()
+            || !ui.memory(|m| m.allows_interaction(ui.layer_id()));
+        if !blocked && let Some(p) = response.hover_pos() {
             let cursor = if p.x < rect.left() {
                 CursorIcon::PointingHand
             } else if grid.lane.contains(p) {
                 CursorIcon::ResizeVertical
             } else if let Some(i) = grid.hit(p, &self.pattern.notes) {
-                if grid.resize(p, self.pattern.notes[i]) {
+                if !status && !self.recording() && self.view.drag.is_none() {
+                    response
+                        .clone()
+                        .on_hover_text("Right-click for note actions · Alt+click to erase");
+                }
+                if ui.input(|i| i.modifiers == egui::Modifiers::ALT) {
+                    CursorIcon::PointingHand
+                } else if grid.resize(p, self.pattern.notes[i]) {
                     CursorIcon::ResizeHorizontal
                 } else {
                     CursorIcon::Grab
@@ -534,22 +606,14 @@ impl MidiStudio {
         }
         let primary = egui::PointerButton::Primary;
         let owns_press = response.is_pointer_button_down_on() || response.clicked_by(primary);
+        self.note_menu(ui, &response, &grid, blocked);
         if let Some(p) = response.interact_pointer_pos() {
-            if response.secondary_clicked()
-                && !self.recording()
-                && self.view.drag.is_none()
-                && rect.contains(p)
-                && let Some(i) = grid.hit(p, &self.pattern.notes)
-            {
-                let before = self.pattern.clone();
-                self.pattern.notes.remove(i);
-                self.view.selected = None;
-                self.checkpoint(before);
-            } else if owns_press
+            if !blocked
+                && owns_press
                 && self.view.drag.is_none()
                 && response.contains_pointer()
                 && response.interact_rect.contains(p)
-                && ui.input(|i| i.pointer.primary_pressed())
+                && ui.input(|i| i.pointer.primary_pressed() && !i.modifiers.alt)
             {
                 self.begin(&grid, p);
             }
