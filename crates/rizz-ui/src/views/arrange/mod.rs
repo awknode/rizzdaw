@@ -26,6 +26,8 @@
 //! [`ModelAction::ImportFiles`]. The view cannot decode audio; the action is
 //! the documented seam that `apps/rizzdaw` (T-22) wires.
 
+mod music;
+
 use egui::{
     Align2, Color32, CornerRadius, CursorIcon, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
     Vec2, epaint::RectShape,
@@ -150,6 +152,10 @@ struct Marquee {
 /// Arrange view state: zoom, scroll, editing interaction state.
 #[derive(Debug, Clone)]
 pub struct ArrangeView {
+    /// Editable sources projected by the native host, keyed by stable clip ID.
+    pub previews: std::sync::Arc<crate::model::visual::ClipPreviews>,
+    /// Prefer the audio waveform even for editable musical clips.
+    pub waveform_only: bool,
     zoom_log: f64,
     zoom_target: f64,
     scroll_x: f64,
@@ -183,6 +189,8 @@ impl Default for ArrangeView {
     fn default() -> Self {
         let z = (0.05f64).ln();
         Self {
+            previews: Default::default(),
+            waveform_only: false,
             zoom_log: z,
             zoom_target: z,
             scroll_x: 0.0,
@@ -829,6 +837,12 @@ impl ArrangeView {
                 }
                 let color = clip.color.unwrap_or(track.color);
                 let body = Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1.max(x0 + 1.0), y1));
+                let source = if native && clip.media.is_some_and(|m| m < atlas.media.len()) {
+                    self.previews.get(&clip.id)
+                } else {
+                    None
+                };
+                let preview = source.filter(|_| !self.waveform_only);
 
                 // --- Interaction zones (before painting; z-order within the
                 // clip is registration order, so specific zones come last).
@@ -842,8 +856,12 @@ impl ArrangeView {
                         format!("clip {}", clip.name),
                     )
                 });
-                ui.ctx()
-                    .accesskit_node_builder(body_resp.id, |n| n.set_selected(selected));
+                ui.ctx().accesskit_node_builder(body_resp.id, |n| {
+                    n.set_selected(selected);
+                    if let Some(p) = source {
+                        n.set_description(music::description(&p.music));
+                    }
+                });
                 let trim_l_rect = Rect::from_min_max(
                     body.min,
                     Pos2::new((body.left() + TRIM_W).min(body.right()), body.bottom()),
@@ -874,6 +892,21 @@ impl ArrangeView {
                     Vec2::new(22.0, 10.0),
                 );
                 let gain_r = ui.interact(grip_rect, clip_key("gain"), Sense::click_and_drag());
+
+                if let Some(p) = source {
+                    music::hover(
+                        &clip.name,
+                        &p.music,
+                        [
+                            (&body_resp, "move"),
+                            (&gain_r, "adjust gain"),
+                            (&trim_l, "trim start"),
+                            (&trim_r, "trim end"),
+                            (&fade_in_r, "fade in"),
+                            (&fade_out_r, "fade out"),
+                        ],
+                    );
+                }
 
                 for (r, cursor) in [
                     (&trim_l, CursorIcon::ResizeHorizontal),
@@ -1053,8 +1086,14 @@ impl ArrangeView {
                         lerp_color(BG, color, if native { 0.24 } else { 0.38 })
                             .gamma_multiply(alpha),
                     )));
-                    if body.width() > 36.0 {
-                        text_jobs.push((head, clip.name.clone(), alpha, clip.media.is_none()));
+                    if body.width() > 36.0 || preview.is_some() {
+                        text_jobs.push((
+                            head,
+                            clip.name.clone(),
+                            alpha,
+                            clip.media.is_none(),
+                            preview,
+                        ));
                     }
                     head.bottom() + 1.0
                 } else {
@@ -1065,6 +1104,21 @@ impl ArrangeView {
                     Pos2::new(body.right() - 1.0, body.bottom() - 2.0),
                 );
                 match clip.media {
+                    Some(_) if let Some(p) = preview => {
+                        music::paint(
+                            &mut clip_shapes,
+                            p,
+                            music::Canvas {
+                                wave,
+                                viewport: lanes,
+                                start: x0,
+                                length: clip.length,
+                                ppt,
+                                color,
+                                alpha,
+                            },
+                        );
+                    }
                     Some(m) if m < atlas.media.len() && wave.height() > 2.0 => {
                         let rate_m = f64::from(atlas.media[m].native_rate);
                         let samples_per_point = secs_per_tick * rate_m / ppt;
@@ -1176,7 +1230,7 @@ impl ArrangeView {
         }
         lp.extend(clip_shapes);
         batch.paint(&lp);
-        for (head, name, alpha, missing) in text_jobs {
+        for (head, name, alpha, missing, preview) in text_jobs {
             let tp = lp.with_clip_rect(head.shrink2(Vec2::new(6.0, 0.0)).intersect(lanes));
             let label = if missing {
                 format!("{name} — media missing")
@@ -1185,7 +1239,11 @@ impl ArrangeView {
             };
             // Sticky name: stays visible when the clip starts off-screen.
             if native {
-                if let Some(slot) = title_slot(head, lanes) {
+                let mut title = title_slot(head, lanes);
+                if let Some(p) = preview {
+                    music::badge(&tp, &p.music, head, lanes, &mut title, alpha);
+                }
+                if let Some(slot) = title {
                     let mut job =
                         egui::text::LayoutJob::simple_singleline(label, theme::medium(11.), TEXT);
                     job.wrap = egui::text::TextWrapping::truncate_at_width(slot.width());
