@@ -326,6 +326,7 @@ impl RizzUi {
         egui::CentralPanel::no_frame().show(ui, |ui| {
             central = ui.max_rect();
             self.arrange.waveform_only = self.layout.waveform_only;
+            self.arrange.shell_modal_open = modal_open;
             self.arrange
                 .show_workspace(ui, central, model, &mut intents, self.transport.native);
         });

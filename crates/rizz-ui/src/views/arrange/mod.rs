@@ -172,6 +172,8 @@ pub struct ArrangeView {
     pub follow: bool,
     view_width: f32,
     lane_height: f32,
+    /// The shell draws its modals after the lanes; egui only reports last frame's.
+    pub(crate) shell_modal_open: bool,
     /// Snap-to-grid enabled (Alt disables it while held).
     pub snap: bool,
     /// The snapping grid.
@@ -205,6 +207,7 @@ impl Default for ArrangeView {
             follow: true,
             view_width: 1000.0,
             lane_height: 0.,
+            shell_modal_open: false,
             snap: true,
             grid: GridStep::default(),
             drag: Drag::None,
@@ -1623,24 +1626,30 @@ impl ArrangeView {
         lanes_resp: &egui::Response,
         alt: bool,
     ) {
-        let doc = model.doc();
-        // Browser files dragged via egui drag-and-drop.
-        let hover_payload = lanes_resp.dnd_hover_payload::<FileDragPayload>();
-        let dropped_payload = lanes_resp.dnd_release_payload::<FileDragPayload>();
-        // External OS files.
-        let (hovering_ext, dropped) = ui.input(|i| {
+        let browser = lanes_resp.dnd_hover_payload::<FileDragPayload>().is_some();
+        let (hovering, dropping) = ui.input(|i| {
             (
                 !i.raw.hovered_files.is_empty(),
-                i.raw
-                    .dropped_files
-                    .iter()
-                    .map(|f| f.path().to_path_buf())
-                    .collect::<Vec<_>>(),
+                !i.raw.dropped_files.is_empty(),
             )
         });
-        let hovering =
-            (hover_payload.is_some() || hovering_ext) && ui.rect_contains_pointer(*lanes);
-        if hovering {
+        if !(browser || hovering || dropping) {
+            return;
+        }
+        // Raw OS drops bypass egui widget hit-testing. Check the clipped layer
+        // for both feedback and release, not Response::hovered (false during
+        // drags) or the existence of a previous file-hover event.
+        if self.shell_modal_open
+            || !lanes_resp.enabled()
+            || ui.memory(|m| m.top_modal_layer().is_some())
+            || !ui.rect_contains_pointer(*lanes)
+        {
+            return;
+        }
+        let Some(pos) = ui.input(|i| i.pointer.hover_pos()) else {
+            return;
+        };
+        if browser || hovering {
             let lp = ui.painter_at(*lanes);
             lp.rect(
                 *lanes,
@@ -1650,34 +1659,31 @@ impl ArrangeView {
                 StrokeKind::Inside,
             );
         }
-        let drop_pos = ui.input(|i| i.pointer.hover_pos());
-        let emit = |paths: Vec<std::path::PathBuf>, intents: &mut Intents| {
-            if paths.is_empty() {
-                return;
-            }
-            if let Some(pos) = drop_pos
-                && lanes.contains(pos)
-            {
-                let at = self.snap_tick(tick_at(pos.x).max(0.0), alt) as i64;
-                let lane_i = lane_at(pos.y);
-                let track = if lane_i >= 0.0 && (lane_i as usize) < doc.tracks.len() {
-                    Some(doc.tracks[lane_i as usize].id)
-                } else {
-                    // Dropped on empty space: new tracks are created (R-UI-02).
-                    None
-                };
-                intents.action(ModelAction::ImportFiles {
-                    paths,
-                    track,
-                    at_ticks: at,
-                });
-            }
+        let mut emit = |paths| {
+            let lane = lane_at(pos.y);
+            // Empty space requests new tracks (R-UI-02).
+            let track = if lane >= 0.0 {
+                model.doc().tracks.get(lane as usize).map(|t| t.id)
+            } else {
+                None
+            };
+            intents.action(ModelAction::ImportFiles {
+                paths,
+                track,
+                at_ticks: self.snap_tick(tick_at(pos.x).max(0.0), alt) as i64,
+            });
         };
-        if let Some(payload) = dropped_payload {
-            emit(vec![std::path::PathBuf::from(&payload.path)], intents);
+        if let Some(payload) = lanes_resp.dnd_release_payload::<FileDragPayload>() {
+            emit(vec![std::path::PathBuf::from(&payload.path)]);
         }
-        if !dropped.is_empty() {
-            emit(dropped, intents);
+        if dropping {
+            emit(ui.input(|i| {
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .map(|f| f.path().to_path_buf())
+                    .collect()
+            }));
         }
     }
 
@@ -1951,6 +1957,9 @@ fn welcome(ui: &mut Ui, lanes: Rect, intents: &mut Intents) {
         }
     }
 }
+
+#[cfg(test)]
+mod file_drop_tests;
 
 #[cfg(test)]
 mod selection_tests;
