@@ -142,7 +142,7 @@ impl Review {
                 .on_hover_text("Last 64 takes for this project session. Labels stay here; WAVs stay on disk.");
             let saved = &self.entries[current].saved;
             let layout = if saved.spec.channels == 1 { "Mono" } else { "Stereo" };
-            let details = format!("{layout}  ·  {} Hz  ·  Tick {}", saved.spec.sample_rate, saved.ticks);
+            let details = format!("{layout}  ·  {} Hz  ·  {}", saved.spec.sample_rate, super::position(saved.ticks));
             ui.add(Label::new(details).truncate())
                 .on_hover_text(saved.path.display().to_string());
             title
@@ -231,6 +231,20 @@ fn read(saved: &Saved) -> Result<Vec<Frame>, String> {
 mod tests {
     use super::*;
     use crate::capture::{Batch, Recorder};
+
+    #[test]
+    fn stopping_before_first_pass_requires_explicit_review() {
+        let mut take = saved(PathBuf::from("early.wav"));
+        take.status = TakeStatus::Short;
+        take.passes = 2;
+        let mut batch = super::super::Batch {
+            files: vec![take],
+            fault: None,
+        };
+        assert!(batch.delivery().unwrap_err().contains("Session takes"));
+        batch.files[0].passes = 1;
+        assert!(batch.delivery().is_ok());
+    }
 
     fn saved(path: PathBuf) -> Saved {
         Saved {

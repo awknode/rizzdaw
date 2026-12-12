@@ -22,6 +22,10 @@ struct Host {
 }
 
 fn setup() -> (Harness<'static, Host>, [ClipId; 2]) {
+    fixture(7680)
+}
+
+fn fixture(fill_start: i64) -> (Harness<'static, Host>, [ClipId; 2]) {
     let mut doc = DocumentController::empty();
     let media_id = MediaId::new();
     let media = MediaRef::new(
@@ -42,7 +46,7 @@ fn setup() -> (Harness<'static, Host>, [ClipId; 2]) {
         index: None,
     })
     .unwrap();
-    let ids = [(0, 3840, "Keys"), (7680, 120, "Fill")].map(|(start, length, name)| {
+    let ids = [(0, 3840, "Keys"), (fill_start, 120, "Fill")].map(|(start, length, name)| {
         let id = ClipId::new();
         let clip = Clip::new(id, media_id, Ticks(start), Ticks(length))
             .unwrap()
@@ -113,6 +117,21 @@ fn right_click(h: &mut Harness<'_, Host>, pos: Pos2, modifiers: egui::Modifiers)
     }
     h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
     h.run_steps(6);
+}
+
+#[test]
+fn open_covered_clip_without_moving_its_overdub() {
+    let (mut h, ids) = fixture(960);
+    h.get_by_label("clip Fill").click_secondary();
+    h.run_steps(5);
+    h.get_by_label("Open layer…").click();
+    h.run_steps(5);
+    h.get_by_label("1 · Keys · 1.1.000").click();
+    h.run_steps(5);
+    assert_eq!(h.state().model.selection().clips, [ids[0]]);
+    assert_eq!(h.state().requests, [AppMenu::FollowClip(ids[0])]);
+    assert_eq!(h.state().model.undo_len(), 0);
+    assert!(h.query_by_label("Overdub here").is_none());
 }
 
 #[test]

@@ -74,11 +74,18 @@ fn decode(
     })
 }
 
+/// UI-side import intent, never inferred from a file name or persisted as a recipe.
+pub(crate) enum ImportSource {
+    File,
+    Beat(Box<Rack>),
+    Take,
+}
+
 enum DropAt {
     Audio {
         track: Option<TrackId>,
         at: i64,
-        rack: Option<Rack>,
+        source: ImportSource,
     },
     Midi(pattern::Edit, std::sync::mpsc::SyncSender<pattern::Outcome>),
 }
@@ -162,13 +169,13 @@ impl Media {
         files: Vec<PathBuf>,
         track: Option<TrackId>,
         at: i64,
-        rack: Option<Rack>,
+        source: ImportSource,
         audio: &Audio,
     ) {
         let track = track.filter(|_| files.len() == 1);
         self.spawn(
             files.into_iter().map(|p| (p, None)).collect(),
-            Some(DropAt::Audio { track, at, rack }),
+            Some(DropAt::Audio { track, at, source }),
             audio,
         );
     }
@@ -314,10 +321,10 @@ impl Media {
                         }
                     }
                 }
-                if let Some(DropAt::Audio { track, at, rack }) = batch.drop
+                if let Some(DropAt::Audio { track, at, source }) = batch.drop
                     && !ready.is_empty()
                 {
-                    insert(editor, track, at, &ready, rack.as_ref())?;
+                    insert(editor, track, at, &ready, &source)?;
                 }
             }
             for d in ready {
@@ -407,22 +414,49 @@ fn insert_midi(
     Ok(pattern::Source(committed))
 }
 
+// Keep UUIDs on disk for safe recovery, and short, distinct names on the timeline.
+fn take_name(editor: &DocumentController, target: Option<TrackId>) -> String {
+    let prefix = if target.is_some() {
+        "Overdub "
+    } else {
+        "Take "
+    };
+    let tracks = &editor.doc().tracks;
+    let last = tracks
+        .iter()
+        .filter(|t| target.is_none_or(|id| t.id == id))
+        .flat_map(|t| std::iter::once(&t.name).chain(t.clips.iter().map(|c| &c.name)))
+        .filter_map(|s| s.strip_prefix(prefix)?.parse::<u32>().ok())
+        .max()
+        .unwrap_or_default();
+    format!("{prefix}{}", u64::from(last) + 1)
+}
+
 fn insert(
     editor: &mut DocumentController,
     target: Option<TrackId>,
     at: i64,
     files: &[Decoded],
-    rack: Option<&Rack>,
+    source: &ImportSource,
 ) -> Result<(), String> {
     let mut next = editor.clone();
-    next.apply(ModelAction::BeginGesture("Import Audio".into()))?;
+    let action = match source {
+        ImportSource::Take if target.is_some() => "Overdub",
+        ImportSource::Take => "Record take",
+        _ => "Import Audio",
+    };
+    next.apply(ModelAction::BeginGesture(action.into()))?;
     let mut selection = Selection::default();
     for file in files {
         let media = &file.media;
+        let label = matches!(source, ImportSource::Take).then(|| take_name(&next, target));
         let track = if let Some(id) = target {
             id
         } else {
-            add_track(&mut next, file.name.clone())?
+            add_track(
+                &mut next,
+                label.clone().unwrap_or_else(|| file.name.clone()),
+            )?
         };
         let map = ConstantTempoMap::new(next.document().tempo(), media.native_rate())
             .map_err(|e| e.to_string())?;
@@ -432,7 +466,10 @@ fn insert(
         let id = ClipId::new();
         let mut clip =
             Clip::new(id, media.id(), Ticks(at.max(0)), length).map_err(|e| e.to_string())?;
-        if let Some(rack) = rack {
+        if let Some(label) = label {
+            clip = clip.with_name(label);
+        }
+        if let ImportSource::Beat(rack) = source {
             let data = serde_json::json!({"org.rizzdaw.rack": rack});
             clip = clip.with_passthrough(Passthrough::from_json(data.to_string()));
         }

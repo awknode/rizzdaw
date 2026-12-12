@@ -13,6 +13,7 @@ mod worker;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use panel::position;
 pub use preview::Audition;
 
 use std::path::PathBuf;
@@ -62,8 +63,18 @@ impl Batch {
             .files
             .iter()
             .rfind(|s| s.status == TakeStatus::Saved)
-            .or(self.files.first())
-            .ok_or("No frames recorded")?;
+            .or_else(|| {
+                self.files
+                    .first()
+                    .filter(|s| s.passes == 1 && s.status == TakeStatus::Short)
+            })
+            .ok_or_else(|| {
+                if self.files.is_empty() {
+                    "No frames recorded".to_owned()
+                } else {
+                    "No complete pass · Check Session takes to preview the recording".to_owned()
+                }
+            })?;
         Ok((saved.path.clone(), saved.ticks))
     }
 }
@@ -234,7 +245,7 @@ impl Recorder {
         });
         self.prefs.monitor = false;
         self.notice = match &result {
-            Ok((path, ticks)) => format!("Saved at tick {ticks}  ·  {}", path.display()),
+            Ok((path, ticks)) => format!("Saved at {}  ·  {}", position(*ticks), path.display()),
             Err(message) => message.clone(),
         };
         self.finished = Some(result);

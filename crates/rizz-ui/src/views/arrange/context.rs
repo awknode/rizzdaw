@@ -144,6 +144,45 @@ impl ArrangeView {
                 self.clicked_clip = Some(clip.id);
                 ui.close();
             }
+            // A take may completely cover the phrase it was layered over.
+            // Let the user address either clip without moving the top one.
+            let overlaps = |other: &&crate::model::ClipView| {
+                other.start < clip.end() && clip.start < other.end()
+            };
+            if track.clips.iter().filter(overlaps).nth(1).is_some() {
+                ui.menu_button("Open layer…", |ui| {
+                    ui.set_width(260.);
+                    ui.weak("Overlapping clips on this track");
+                    egui::ScrollArea::vertical()
+                        .max_height(240.)
+                        .show(ui, |ui| {
+                            for (n, layer) in track.clips.iter().filter(overlaps).enumerate() {
+                                let name = if layer.name.is_empty() {
+                                    &track.name
+                                } else {
+                                    &layer.name
+                                };
+                                let pos =
+                                    crate::app_shell::transport::format_bbt(layer.start as f64);
+                                let caption = format!("{} · {name} · {}", n + 1, pos.trim());
+                                let button = egui::Button::new(&caption)
+                                    .truncate()
+                                    .selected(layer.id == clip.id);
+                                if ui
+                                    .add_enabled(layer.media.is_some(), button)
+                                    .on_hover_text(caption)
+                                    .clicked()
+                                {
+                                    intents.action(ModelAction::Select(Selection::single(
+                                        layer.id, track.id,
+                                    )));
+                                    self.clicked_clip = Some(layer.id);
+                                    ui.close_kind(egui::UiKind::Menu);
+                                }
+                            }
+                        });
+                });
+            }
             ui.separator();
             self.record_items(ui, target.take, Some((ti, &track.name)));
             ui.separator();

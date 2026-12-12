@@ -798,7 +798,7 @@ impl UiModel for Session {
         names
     }
     fn apply(&mut self, action: ModelAction) -> ActionResult {
-        self.apply_with_rack(action, None)
+        self.apply_with_source(action, crate::media::ImportSource::File)
     }
 }
 
@@ -811,21 +811,38 @@ impl Session {
         rack: rizz_engine::rack::Rack,
     ) -> Result<(), String> {
         rack.validate()?;
-        self.apply_with_rack(
+        self.apply_with_source(
             ModelAction::ImportFiles {
                 paths: vec![path],
                 track: None,
                 at_ticks,
             },
-            Some(rack),
+            crate::media::ImportSource::Beat(Box::new(rack)),
         )
         .map(|_| ())
     }
 
-    fn apply_with_rack(
+    pub(crate) fn import_take(
+        &mut self,
+        path: PathBuf,
+        track: Option<rizz_core::TrackId>,
+        at_ticks: i64,
+    ) -> Result<(), String> {
+        self.apply_with_source(
+            ModelAction::ImportFiles {
+                paths: vec![path],
+                track,
+                at_ticks,
+            },
+            crate::media::ImportSource::Take,
+        )
+        .map(|_| ())
+    }
+
+    fn apply_with_source(
         &mut self,
         action: ModelAction,
-        rack: Option<rizz_engine::rack::Rack>,
+        source: crate::media::ImportSource,
     ) -> ActionResult {
         use ModelAction as A;
         let action = match action {
@@ -871,7 +888,8 @@ impl Session {
             at_ticks,
         } = action
         {
-            self.media.import(paths, track, at_ticks, rack, &self.audio);
+            self.media
+                .import(paths, track, at_ticks, source, &self.audio);
             return Ok(None);
         }
         if matches!(

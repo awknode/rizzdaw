@@ -462,6 +462,8 @@ impl Studio {
         }
         let import = if let Some(rack) = beat {
             session.import_beat(path.clone(), at_ticks, rack)
+        } else if take {
+            session.import_take(path.clone(), track, at_ticks)
         } else {
             session
                 .apply(ModelAction::ImportFiles {

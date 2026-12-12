@@ -70,6 +70,8 @@ fn cursor_take_then_overdub_keeps_original_and_undo_restores_both_snapshots() {
     settle(&mut s, &mut studio);
     assert_eq!(s.doc().tracks.len(), tracks + 1);
     let original = s.doc().tracks[tracks].clips[0].id;
+    assert_eq!(s.doc().tracks[tracks].name, "Take 1");
+    assert_eq!(s.doc().tracks[tracks].clips[0].name, "Take 1");
     let target = TakeTarget {
         track: Some(s.doc().tracks[tracks].id),
         at: 480,
@@ -93,6 +95,7 @@ fn cursor_take_then_overdub_keeps_original_and_undo_restores_both_snapshots() {
     assert_eq!(clips.len(), 2);
     assert_eq!(clips[0].id, original);
     assert_eq!(clips[1].start, 420);
+    assert_eq!(clips[1].name, "Overdub 1");
     assert_eq!(s.undo_len(), history + 2);
     s.apply(ModelAction::Undo).unwrap();
     settle(&mut s, &mut studio);

@@ -47,7 +47,7 @@ fn recording_controls_clear_the_take_footer() {
         h.run_steps(4);
         let send = h.get_by_label("Send last take to sampler").rect();
         let folder = h.get_by_label("Takes folder").rect();
-        let saved = h.get_by_label("Saved at tick 0").rect();
+        let saved = h.get_by_label("Saved at Bar 1 · Beat 1").rect();
         let backing = h.get_by_label("Play along").rect();
         assert!(backing.right() < send.left());
         assert!(send.bottom() < h.get_by_label("Record").rect().top());
@@ -357,9 +357,6 @@ impl Studio {
                     if ui.add_enabled(!self.exclusive(), choice(name, (width >= 520.).then_some(icon), active))
                         .on_disabled_hover_text(LOCKED).clicked() && !active
                     {
-                        if tab == Tab::Record {
-                            self.reset_take();
-                        }
                         self.switch(Some(tab));
                     }
                 }
@@ -397,9 +394,9 @@ impl Studio {
             if width >= 880. {
                 ui.separator();
                 ui.monospace(format!(
-                    "{:.2} BPM  /  Tick {}",
+                    "{:.2} BPM  /  {}",
                     session.doc().tempo_bpm,
-                    cursor(session)
+                    crate::capture::position(cursor(session))
                 ));
                 if session.audio.null {
                     ui.colored_label(WARNING, "Null audio · silent");

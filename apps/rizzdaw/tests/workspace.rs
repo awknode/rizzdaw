@@ -155,6 +155,56 @@ fn dismissing_a_clip_menu_keeps_the_editor_and_song_intact() {
 }
 
 #[test]
+fn right_click_arms_a_location_and_record_resets_without_editing_the_song() {
+    let song = Song::new();
+    let mut h = song.open();
+    h.set_size(vec2(1280., 720.));
+    h.run_steps(4);
+    let session = &h.state().as_ref().unwrap().session;
+    let original = session.document().clone();
+    let track = session.doc().tracks[0].id;
+    let clip = h.get_by_label("clip Tagged beat");
+    // Right-click halfway through a two-bar clip. Moving to the menu item
+    // must not change the position, even after opening the docked editor.
+    clip.click_secondary();
+    h.run_steps(4);
+    h.get_by_label("Overdub here").click();
+    h.run_steps(6);
+    let take = h
+        .state()
+        .as_ref()
+        .unwrap()
+        .shell
+        .arrange
+        .take
+        .as_ref()
+        .unwrap();
+    assert_eq!(take.target.track, Some(track));
+    assert_eq!(take.target.at, 3840);
+    assert_eq!(take.length, 0);
+    h.get_by_label("OVERDUB");
+    h.key_press_modifiers(Modifiers::ALT, egui::Key::Num4);
+    h.run_steps(5);
+    let app = h.state().as_ref().unwrap();
+    assert!(
+        app.shell
+            .arrange
+            .take
+            .as_ref()
+            .unwrap()
+            .target
+            .track
+            .is_none()
+    );
+    assert_eq!(app.session.undo_len(), 0);
+    assert!(Arc::ptr_eq(&original, app.session.document()));
+    h.get_by_label("NEW TRACK");
+    h.get_by_label("Close Studio").click();
+    h.run_steps(5);
+    assert!(h.state().as_ref().unwrap().shell.arrange.take.is_none());
+}
+
+#[test]
 fn waveform_mode_preserves_editor_routing_and_song() {
     let song = Song::new();
     let mut h = song.open();

@@ -11,7 +11,7 @@ use super::{MAX_BARS, MAX_OFFSET_MS, MAX_PASSES, Recorder, device};
 #[cfg(test)]
 mod tests;
 
-fn position(ticks: i64) -> String {
+pub(crate) fn position(ticks: i64) -> String {
     let ticks = ticks.max(0);
     let bar = ticks / TICKS_PER_BAR + 1;
     let beat = ticks % TICKS_PER_BAR / PPQ + 1;
@@ -463,7 +463,7 @@ impl Recorder {
             if !self.notice.is_empty() {
                 ui.separator();
                 let summary = match self.notice.split_once("  ·  ") {
-                    Some((text, _)) if text.starts_with("Saved at tick ") => text,
+                    Some((text, _)) if text.starts_with("Saved at Bar ") => text,
                     _ => &self.notice,
                 };
                 ui.add(Label::new(summary).truncate())

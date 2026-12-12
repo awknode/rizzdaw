@@ -16,18 +16,7 @@ fn destination(session: &Session, target: TakeTarget) -> String {
 impl Studio {
     pub(super) fn destination_summary(&self, ui: &mut Ui, session: &Session) {
         let target = self.take_target(session);
-        let at = target.at.max(0);
-        let tick = at % rizz_core::PPQ;
-        let fraction = if tick == 0 {
-            String::new()
-        } else {
-            format!(" + {tick} ticks")
-        };
-        let position = format!(
-            "Bar {} · Beat {}{fraction}",
-            at / 3840 + 1,
-            at / 960 % 4 + 1
-        );
+        let position = crate::capture::position(target.at);
         if ui.available_size_before_wrap().x < 320. {
             ui.end_row();
         }
