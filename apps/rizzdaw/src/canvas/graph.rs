@@ -261,12 +261,30 @@ impl Default for View {
 }
 
 impl View {
+    const MARGIN: Vec2 = vec2(30., 22.);
+
     pub fn fit(&mut self, g: &Graph, all: bool) {
         let bounds = g.nodes.iter().fold(Rect::NOTHING, |r, n| r.union(n.rect));
-        let fit = (self.window.shrink2(vec2(30., 22.)).size() / bounds.size()).min_elem();
-        self.zoom = fit.clamp(if all { 0.0001 } else { 0.75 }, 1.35);
-        self.center = bounds.center();
+        let available = self.window.shrink2(Self::MARGIN).size();
+        let fit = available / bounds.size();
+        if !all && fit.min_elem() < 0.75 {
+            // Open tall maps at a readable column width, starting at the first row.
+            self.zoom = fit.x.clamp(0.75, 1.);
+            self.center = bounds.min + available * 0.5 / self.zoom;
+        } else {
+            self.zoom = fit.min_elem().clamp(0.0001, 1.35);
+            self.center = bounds.center();
+        }
     }
+
+    /// Pan only the overflowing axes. Center a card if it cannot fit on an axis.
+    pub fn reveal(&mut self, card: Rect) {
+        let room = (self.window.size() - card.size() * self.zoom) * 0.5 - Self::MARGIN;
+        let limit = room.max(Vec2::ZERO) / self.zoom;
+        let offset = card.center() - self.center;
+        self.center += offset - offset.clamp(-limit, limit);
+    }
+
     pub fn zoom_at(&mut self, point: Pos2, factor: f32) {
         let old = self.zoom;
         self.zoom = (old * factor).clamp(old.min(0.25), 2.25);
