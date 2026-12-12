@@ -538,7 +538,15 @@ impl Score {
         if latency > limit {
             return Err("Excessive CLAP instrument latency");
         }
-        let last = self.edges.last().ok_or("No notes")?.frame;
+        // Later automation in the silent part of the pattern still reaches
+        // the plugin, but must not extend the note release or print length.
+        let last = self
+            .edges
+            .iter()
+            .rev()
+            .find(|e| matches!(e.message, Message::Off(_)))
+            .ok_or("No notes")?
+            .frame;
         let mut out = Vec::new();
         out.try_reserve_exact(self.frames + limit)
             .map_err(|_| "Instrument render too large")?;
