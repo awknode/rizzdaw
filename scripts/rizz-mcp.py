@@ -10,8 +10,16 @@ import sys
 
 PROTOCOL = '2025-06-18'
 MAX_LINE = 1 << 20
+MAX_ENTRIES = 4096
 TIMEOUT = 30
 RESERVED = re.compile(r'CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]', re.I)
+SONG_OPTIONS = {
+    'bars': {'type': 'integer', 'minimum': 1, 'maximum': 16},
+    'bpm': {'type': 'number', 'minimum': 20, 'maximum': 999},
+    'root': {'type': 'integer', 'minimum': 24, 'maximum': 84, 'description': 'MIDI note'},
+    'scale': {'type': 'string', 'enum': ['major', 'minor']},
+    'swing': {'type': 'integer', 'minimum': 0, 'maximum': 60, 'description': 'Percent'},
+}
 
 
 def encode(value):
@@ -30,23 +38,60 @@ def failure(code, message):
 
 
 def plain_name(name):
-    return (isinstance(name, str) and name.isprintable() and len(name) <= 255
-            and name.lower().endswith(('.rizz', '.rizz.json')) and name[0] not in ' .-'
+    return (isinstance(name, str) and 0 < len(name) <= 255 and name.isprintable()
+            and name[0] not in ' .-' and name[-1] not in ' .'
             and '..' not in name and not re.search(r'[<>:"/\\|?*]', name)
             and not RESERVED.fullmatch(name.partition('.')[0].rstrip()))
 
 
-def regular(path):
+def project_name(name):
+    return plain_name(name) and name.lower().endswith(('.rizz', '.rizz.json'))
+
+
+def ordinary(path, directory=False):
     try:
         info = path.lstat()
     except FileNotFoundError:
         return False
-    return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
-            and not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    if getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return False
+    if directory:
+        return stat.S_ISDIR(info.st_mode)
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+
+
+def project_path(folder, name):
+    if not isinstance(name, str):
+        return None
+    # Validate raw components before Path can normalize away separators or dots.
+    parent, slash, filename = name.partition('/')
+    if not slash:
+        return folder / name if project_name(name) else None
+    if plain_name(parent) and project_name(filename) and ordinary(folder / parent, directory=True):
+        return folder / parent / filename
+    return None
+
+
+def list_songs(folder):
+    songs, pending = [], [folder]
+    remaining = MAX_ENTRIES
+    while pending:
+        current = pending.pop()
+        with os.scandir(current) as entries:
+            for entry in entries:
+                remaining -= 1
+                if remaining < 0:
+                    return failure('too_large', f'Choose a smaller workshop (limit {MAX_ENTRIES} entries).')
+                path = current / entry.name
+                if project_name(entry.name) and ordinary(path):
+                    songs.append(path.relative_to(folder).as_posix())
+                elif current == folder and plain_name(entry.name) and ordinary(path, directory=True):
+                    pending.append(path)
+    return {'ok': True, 'songs': sorted(songs)}
 
 
 def tools(write):
-    song = {'type': 'string', 'description': 'Plain filename ending in .rizz or .rizz.json'}
+    song = {'type': 'string', 'description': 'Project from rizz_songs, e.g. Idea/Song.rizz'}
     recipe = {
         'type': 'object', 'required': ['version', 'revision', 'actions'],
         'additionalProperties': False,
@@ -62,34 +107,73 @@ def tools(write):
         return {'name': name, 'description': description,
                 'inputSchema': {'type': 'object', 'properties': fields,
                                 'required': list(fields), 'additionalProperties': False},
-                'annotations': {'readOnlyHint': name != 'rizz_apply', 'openWorldHint': False,
+                'annotations': {'readOnlyHint': name not in ('rizz_apply', 'rizz_new_song'), 'openWorldHint': False,
                                 'destructiveHint': False}}
 
     catalog = [
         tool('rizz_actions', 'Discover supported recipe actions, limits and examples.'),
-        tool('rizz_songs', 'List project filenames in the configured folder.'),
+        tool('rizz_songs', 'List projects here and one folder deep.'),
         tool('rizz_inspect', 'Read tracks, clips, IDs and source revision.', song=song),
         tool('rizz_plan', 'Preview all edits without saving.', song=song, recipe=recipe),
     ]
     if write:
+        catalog.append(tool('rizz_new_song', 'Create Chords, Bass and Lead in a new folder. Inspect the returned song.',
+                            folder={'type': 'string', 'description': 'One unused plain folder name'}, **SONG_OPTIONS))
         catalog.append(tool('rizz_apply', 'Save approved edits to a new sibling project.',
-                            song=song, recipe=recipe, output=song))
+                            song=song, recipe=recipe,
+                            output={'type': 'string', 'description': 'New sibling .rizz or .rizz.json filename'}))
     return {item['name']: item for item in catalog}
+
+
+def invoke(command, data=b''):
+    proc = subprocess.run(command, input=data, capture_output=True, timeout=TIMEOUT)
+    # new-song reports failures on stdout, recipe commands on stderr.
+    result = json.loads((proc.stdout or proc.stderr).decode('utf-8'))
+    if not isinstance(result, dict) or result.get('ok') is not (proc.returncode == 0):
+        raise ValueError('unexpected CLI response')
+    return result
+
+
+def new_song(config, args):
+    folder = args['folder']
+    if not plain_name(folder):
+        return failure('invalid_folder', 'Supply one plain folder name.')
+    target = config.folder / folder
+    if os.path.lexists(target):
+        return failure('output_exists', 'Choose an unused folder name.')
+    command = [config.cli, 'new-song', target]
+    for key, spec in SONG_OPTIONS.items():
+        value = args[key]
+        if 'enum' in spec:
+            valid = value in spec['enum']
+        else:
+            types = (int, float) if spec['type'] == 'number' else (int,)
+            valid = type(value) in types and spec['minimum'] <= value <= spec['maximum']
+        if not valid:
+            return failure('invalid_option', f'Check {key} against the rizz_new_song schema.')
+        command.extend(['--' + key, str(value)])
+    result = invoke(command)
+    if result['ok']:
+        result['song'] = result['project'] = f'{folder}/Song.rizz'
+    return result
 
 
 def execute(config, name, args):
     folder = config.folder
+    if not ordinary(folder, directory=True):
+        return failure('io', 'Workshop unavailable.')
     if name == 'rizz_songs':
-        songs = sorted(p.name for p in folder.iterdir() if plain_name(p.name) and regular(p))
-        return {'ok': True, 'songs': songs}
+        return list_songs(folder)
+    if name == 'rizz_new_song':
+        return new_song(config, args)
 
     command = [config.cli, name.removeprefix('rizz_')]
     data = b''
     if 'song' in args:
-        song = args['song']
-        if not plain_name(song) or not regular(folder / song):
+        song = project_path(folder, args['song'])
+        if song is None or not ordinary(song):
             return failure('invalid_song', 'Choose a regular project from rizz_songs.')
-        command.append(folder / song)
+        command.append(song)
     if 'recipe' in args:
         recipe = args['recipe']
         revision = recipe.get('revision') if isinstance(recipe, dict) else None
@@ -98,20 +182,18 @@ def execute(config, name, args):
         data = encode(recipe).encode('utf-8')
         command.append('-')
     if 'output' in args:
-        output = args['output']
-        if not plain_name(output):
-            return failure('invalid_output', 'Supply a plain .rizz or .rizz.json filename.')
+        dest = args['output']
+        output = song.parent / dest if project_name(dest) else project_path(folder, dest)
+        if output is None or output.parent != song.parent:
+            return failure('invalid_output', 'Supply a sibling .rizz or .rizz.json filename.')
         # Includes dangling links. The CLI also publishes atomically without replacement.
-        if os.path.lexists(folder / output):
+        if os.path.lexists(output):
             return failure('output_exists', 'Choose an unused project name.')
-        command.append(folder / output)
+        command.append(output)
 
-    proc = subprocess.run(command, input=data, capture_output=True, timeout=TIMEOUT)
-    result = json.loads((proc.stderr if proc.returncode else proc.stdout).decode('utf-8'))
-    if not isinstance(result, dict) or result.get('ok') is not (proc.returncode == 0):
-        raise ValueError('unexpected CLI response')
-    if 'output' in result:
-        result['output'] = args.get('output')
+    result = invoke(command, data)
+    if 'output' in args and result['ok']:
+        result['output'] = output.relative_to(folder).as_posix()
     return result
 
 
@@ -203,12 +285,15 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--cli', type=Path, required=True)
     parser.add_argument('--folder', type=Path, required=True)
-    parser.add_argument('--allow-write', action='store_true', help='Enable new project copies')
+    parser.add_argument('--allow-write', action='store_true', help='Enable new songs and project copies')
     options = parser.parse_args()
     for path in (options.cli, options.folder):
         if not path.is_absolute() or str(path).startswith(('//', '\\\\')) or path.is_symlink():
             parser.error('Use absolute local paths without links.')
-    if not options.folder.is_dir() or not options.cli.is_file() or not os.access(options.cli, os.X_OK):
+    if '..' in options.folder.parts or not all(ordinary(p, directory=True) for p in
+                                               [*reversed(options.folder.parents), options.folder]):
+        parser.error('Expected a local workshop without symlink ancestors or traversal.')
+    if not options.cli.is_file() or not os.access(options.cli, os.X_OK):
         parser.error('Expected an existing folder and executable CLI.')
     if os.name == 'nt' and options.cli.suffix.lower() != '.exe':
         parser.error('Expected a CLI executable (.exe).')
