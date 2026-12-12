@@ -1,0 +1,305 @@
+//! Black-box tests: use the same machine-readable interface a caller sees.
+
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use rizz_core::document::{Blake3Hex, Blob};
+use rizz_core::{
+    Clip, ClipId, DeviceId, DeviceKind, DeviceSlot, Document, MediaId, MediaRef, PluginInstanceId,
+    ProjectId, ProjectMeta, Rgb, Ticks, Track, TrackId,
+};
+use rizz_persist::{Extensions, NoCodec};
+use serde_json::{Value, json};
+
+struct Session(PathBuf);
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Session {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("rizz-recipe-test-{}", ProjectId::new()));
+        fs::create_dir(&dir).unwrap();
+        let id = MediaId::new();
+        let media = MediaRef::new(
+            id,
+            "not-loaded.wav",
+            Blake3Hex::new("00".repeat(32)).unwrap(),
+            2,
+            48000,
+            192000,
+        )
+        .unwrap()
+        .with_path_relative(Some("samples/lead.wav".into()));
+        let clip = Clip::new(ClipId::new(), id, Ticks(0), Ticks(3840))
+            .unwrap()
+            .with_name("Hook");
+        let plugin = DeviceSlot::new(
+            DeviceId::new(),
+            DeviceKind::Clap {
+                plugin_id: "org.rizzdaw.unavailable".into(),
+                plugin_name: "Unavailable".into(),
+                instance: PluginInstanceId::new(),
+                state: Some(Blob::new(vec![1, 2, 3])),
+            },
+        );
+        let mut doc = Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            "Exercise",
+            "2026-12-12T00:00:00Z",
+            "0.1.0",
+        ))
+        .with_media(media.into())
+        .with_track(
+            Track::new(TrackId::new(), "Lead", Rgb::new(10, 20, 30))
+                .with_clip(clip.into())
+                .with_devices(vec![plugin.into()])
+                .into(),
+        );
+        for track in ["Kit", "Kit"] {
+            doc = doc.with_track(Track::new(TrackId::new(), track, Rgb::new(12, 13, 14)).into());
+        }
+        let mut data =
+            rizz_persist::project::to_json_value(&doc, &Extensions::default(), &NoCodec).unwrap();
+        data["future"] = json!({"root":42});
+        data["project"]["extensions"]["future"] = json!([1, 2, 3]);
+        let lead = &mut data["project"]["tracks"][0];
+        lead["future"] = json!({"key":55});
+        lead["devices"][0]["future"] = json!(false);
+        lead["clips"][0]["future"] = json!("retained");
+        lead["clips"][0]["org.rizzdaw.pattern"] = json!({"version":1,"instrument":"synth","midi":{
+            "version":1,"bars":1,"step":240,"root":0,"scale":"Major","tone":"Silk",
+            "notes":[{"key":60,"start":0,"duration":240,"velocity":90}]}});
+        fs::write(dir.join("in.rizz.json"), data.to_string()).unwrap();
+        Self(dir)
+    }
+
+    fn call(&self, args: &[&str], stdin: &str, ok: bool) -> Value {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+            .args(args)
+            .current_dir(&self.0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stdin.as_bytes())
+            .unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert_eq!(result.status.success(), ok, "{args:?}: {result:?}");
+        let (content, other) = if ok {
+            (result.stdout, result.stderr)
+        } else {
+            (result.stderr, result.stdout)
+        };
+        assert!(other.is_empty());
+        let value: Value = serde_json::from_slice(&content).unwrap();
+        assert_eq!(value["version"], 1);
+        assert_eq!(value["ok"], ok);
+        value
+    }
+
+    fn apply(&self, actions: Value, ok: bool) -> Value {
+        self.call(
+            &["apply", "in.rizz.json", "-", "out.rizz"],
+            &json!({"version":1,"actions":actions}).to_string(),
+            ok,
+        )
+    }
+
+    fn data(&self, file: &str) -> Value {
+        serde_json::from_slice(&fs::read(self.0.join(file)).unwrap()).unwrap()
+    }
+}
+
+#[test]
+fn discovery_and_examples_form_a_real_plan() {
+    let s = Session::new();
+    let catalog = s.call(&["actions"], "", true);
+    let actions = catalog["actions"].as_array().unwrap();
+    assert_eq!(
+        catalog["builtins"]["builtin.filter"]["freq_hz"]["maximum"],
+        20000.
+    );
+    let mut examples = vec![];
+    for op in [
+        "mix", "bus", "route", "automate", "tempo", "master", "loop", "clip", "insert", "device",
+    ] {
+        let spec = actions.iter().find(|a| a["op"] == op).unwrap();
+        assert!(spec["description"].is_string() && spec["fields"].is_object());
+        examples.push(&spec["example"]);
+    }
+    let plan = s.call(
+        &["plan", "in.rizz.json", "-"],
+        &json!({"version":1,"actions":examples}).to_string(),
+        true,
+    );
+    assert_eq!(plan["dry_run"], true);
+    assert_eq!(
+        plan["state"]["tracks"][0]["mix"]["cutoff"][1]["value"],
+        8000.
+    );
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
+}
+
+#[test]
+fn guarded_batch_preserves_unknowns_and_reopens() {
+    let s = Session::new();
+    let before = s.data("in.rizz.json");
+    let view = s.call(&["inspect", "in.rizz.json"], "", true);
+    let digest = blake3::hash(&fs::read(s.0.join("in.rizz.json")).unwrap()).to_string();
+    assert_eq!(view["revision"], digest);
+    let lead = &view["tracks"][0];
+    assert_eq!(lead["clips"][0]["midi"]["notes"][0]["key"], 60);
+    assert_eq!(lead["mix"]["cutoff"], json!([]));
+    let recipe = json!({"version":1,"revision":digest,"actions":[
+        {"op":"mix","track":lead["id"],"name":"Voice","volume_db":-6,"mute":false,"solo":true,"pan":0.5},
+        {"op":"bus","name":"All","role":"group"},{"op":"bus","name":"Delay","role":"echo"},
+        {"op":"route","track":"Voice","output":"All","send":"Delay","duck_from":view["tracks"][1]["id"],"duck_db":6,"send_db":-20},
+        {"op":"automate","track":"Voice","lane":"volume","points":[{"tick":42,"value":-60}]},
+        {"op":"automate","track":"Voice","lane":"pan","points":[{"tick":0,"value":1}]},
+        {"op":"automate","track":"Voice","lane":"cutoff","points":[{"tick":0,"value":20},{"tick":3840,"value":20000}]},
+        {"op":"clip","track":"Voice","clip":lead["clips"][0]["id"],"start_ticks":960,"length_ticks":1920,"fade_in_ticks":240,"fade_out_ticks":120,"fade_shape":"linear","gain_db":3},
+        {"op":"tempo","bpm":130},{"op":"master","volume_db":-4},{"op":"loop","enabled":true,"start_ticks":0,"end_ticks":7680},
+        {"op":"insert","track":null,"type":"builtin.filter","params":{"mode":"notch"}},
+        {"op":"device","track":null,"device":"builtin.filter","params":{"freq_hz":450},"enabled":false},
+        {"op":"device","track":"Voice","device":lead["devices"][0]["id"],"enabled":false}
+    ]});
+    fs::write(s.0.join("recipe.json"), recipe.to_string()).unwrap();
+    let result = s.call(
+        &["apply", "in.rizz.json", "recipe.json", "copy.rizz.json"],
+        "",
+        true,
+    );
+    let after = s.call(&["inspect", "copy.rizz.json"], "", true);
+    assert_eq!(after["revision"], result["revision"]);
+    assert_eq!(after["tracks"], result["state"]["tracks"]);
+    assert_eq!(after["master"]["devices"][0]["params"]["freq_hz"], 450.);
+    assert_eq!(after["loop"]["end_ticks"], 7680);
+    let voice = &after["tracks"][0];
+    assert_eq!(voice["id"], lead["id"]);
+    assert_eq!(voice["mix"]["output"], after["tracks"][3]["id"]);
+    assert_eq!(voice["mix"]["send"], after["tracks"][4]["id"]);
+    assert_eq!(voice["mix"]["cutoff"][1]["value"], 20000.);
+    assert_eq!(voice["clips"][0]["fade_in_ticks"], 240);
+    assert_eq!(voice["clips"][0]["midi"], lead["clips"][0]["midi"]);
+    let copy = s.data("copy.rizz.json");
+    for key in [
+        "/future",
+        "/project/extensions",
+        "/project/media",
+        "/project/tracks/0/future",
+        "/project/tracks/0/clips/0/future",
+        "/project/tracks/0/devices/0/future",
+        "/project/tracks/0/devices/0/state_b64",
+    ] {
+        assert_eq!(copy.pointer(key).unwrap(), before.pointer(key).unwrap());
+    }
+    assert_eq!(s.data("in.rizz.json"), before);
+    let clear = json!({"version":1,"actions":[{"op":"route","track":"Voice","output":null,"send":null,"duck_from":null},{"op":"automate","track":"Voice","lane":"cutoff","points":[]}]});
+    let dry = s.call(&["plan", "copy.rizz.json", "-"], &clear.to_string(), true);
+    let written = s.call(
+        &["apply", "copy.rizz.json", "-", "out.rizz"],
+        &clear.to_string(),
+        true,
+    );
+    assert_eq!(dry["state"], written["state"]);
+    let reopened = s.call(&["inspect", "out.rizz"], "", true);
+    assert_eq!(reopened["tracks"][0]["mix"]["cutoff"], json!([]));
+    assert!(reopened["tracks"][0]["mix"]["output"].is_null());
+}
+
+#[test]
+fn indexed_rejections_are_atomic() {
+    let s = Session::new();
+    let original = fs::read(s.0.join("in.rizz.json")).unwrap();
+    for bad in [
+        json!({"op":"mix","track":"Kit","pan":0}),
+        json!({"op":"mix","track":"Lead","mute":null}),
+        json!({"op":"mix","track":"Lead","pan":1.01}),
+        json!({"op":"mix","track":"Lead","muted":true}),
+        json!({"op":"route","track":"Lead","output":"Lead"}),
+        json!({"op":"route","track":"Lead","duck_from":"Lead"}),
+        json!({"op":"automate","track":"Lead","lane":"cutoff","points":[{"tick":0,"value":19}]}),
+        json!({"op":"automate","track":"Lead","lane":"pan","points":[{"tick":1,"value":1},{"tick":1,"value":0}]}),
+        json!({"op":"automate","track":"Lead","lane":"pan","points":[{"tick":1,"value":0,"extra":1}]}),
+        json!({"op":"loop","enabled":true}),
+        json!({"op":"tempo","bpm":1000}),
+        json!({"op":"clip","track":"Lead","clip":"Hook","fade_in_ticks":3000,"fade_out_ticks":2000}),
+        json!({"op":"insert","track":null,"type":"builtin.filter","params":{"mode":1.5}}),
+        json!({"op":"insert","track":"Lead","type":"builtin.filter","params":{"unknown":1}}),
+        json!({"op":"device","track":null,"device":"missing","enabled":true}),
+        json!({"op":"other"}),
+        json!(42),
+    ] {
+        let response = s.apply(json!([{"op":"master","volume_db":-5},bad]), false);
+        assert_eq!(response["error"]["index"], 1, "{response}");
+        assert_eq!(response["error"]["code"], "invalid_action");
+    }
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
+    assert_eq!(fs::read(s.0.join("in.rizz.json")).unwrap(), original);
+}
+
+#[test]
+fn stale_bounded_and_malformed_requests_fail_closed() {
+    let s = Session::new();
+    let action = json!({"op":"master","volume_db":0});
+    for body in [
+        "[1]".into(),
+        "{".into(),
+        json!({"version":1,"unknown":true,"actions":[action]}).to_string(),
+        json!({"version":2,"actions":[action]}).to_string(),
+        json!({"version":1,"actions":[]}).to_string(),
+        json!({"version":1,"actions":vec![&action;129]}).to_string(),
+    ] {
+        let e = s.call(&["plan", "in.rizz.json", "-"], &body, false);
+        assert_eq!(e["error"]["code"], "invalid_recipe");
+    }
+    let oversized = s.call(
+        &["plan", "in.rizz.json", "-"],
+        &"x".repeat(1_048_577),
+        false,
+    );
+    assert_eq!(oversized["error"]["code"], "too_large");
+    let stale = s.call(
+        &["apply", "in.rizz.json", "-", "out.rizz"],
+        &json!({"version":1,"revision":"00".repeat(32),"actions":[action]}).to_string(),
+        false,
+    );
+    assert_eq!(stale["error"]["code"], "stale_revision");
+    let mut data = s.data("in.rizz.json");
+    data["schema_version"] = json!(999);
+    fs::write(s.0.join("in.rizz.json"), data.to_string()).unwrap();
+    assert_eq!(
+        s.call(&["inspect", "in.rizz.json"], "", true)["read_only"],
+        true
+    );
+    s.apply(json!([action]), false);
+    assert!(!s.0.join("out.rizz").exists());
+}
+
+#[test]
+fn never_replaces_a_file_or_relocates_media() {
+    let s = Session::new();
+    fs::write(s.0.join("out.rizz"), b"mine").unwrap();
+    let actions = json!([{"op":"master","volume_db":-1}]);
+    let error = s.apply(actions.clone(), false);
+    assert_eq!(error["error"]["code"], "output_exists");
+    assert_eq!(fs::read(s.0.join("out.rizz")).unwrap(), b"mine");
+    fs::create_dir(s.0.join("nested")).unwrap();
+    let recipe = json!({"version":1,"actions":actions}).to_string();
+    for path in ["in.rizz.json", "nested/copy.rizz", "other.wav"] {
+        s.call(&["apply", "in.rizz.json", "-", path], &recipe, false);
+    }
+    assert_eq!(fs::read_dir(&s.0).unwrap().count(), 3);
+    assert_eq!(fs::read_dir(s.0.join("nested")).unwrap().count(), 0);
+}
