@@ -1,7 +1,10 @@
 //! Non-real-time sampler editor. All renders (including auditions) allocate;
 //! send only prepared PCM to the audio side. Poll from the host UI update.
 
+mod render;
 mod source;
+#[cfg(test)]
+mod tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};

@@ -1,0 +1,141 @@
+use super::*;
+
+#[test]
+fn native_half_open_cuts_never_round_accumulate_or_cross() {
+    let mut p = Patch::new(Source::Demo);
+    p.move_edge(0, 51);
+    p.move_edge(1, 62);
+    p.divide(4);
+    assert_eq!(p.edges, [51, 53, 56, 59, 62]);
+    p.move_edge(2, 999);
+    p.split(60);
+    p.split(60);
+    p.split(1);
+    assert_eq!(p.edges, [51, 53, 58, 59, 60, 62]);
+    p.divide(16);
+    assert_eq!(p.count(), 11);
+    assert!(p.valid());
+}
+
+#[test]
+fn stereo_flux_backtracks_and_keeps_strongest_close_attack() {
+    let mut frames = vec![[0.; 2]; 48000];
+    for start in [4800, 24000, 24960] {
+        for (i, frame) in frames[start..start + 720].iter_mut().enumerate() {
+            let level = if start == 24960 { 0.2 } else { 1. };
+            let v = if i < 240 { 0.1 } else { level };
+            *frame = [v, -v];
+        }
+    }
+    let audio = Audio::new(frames, 48000);
+    assert_eq!(audio.detect(0, 48000, 48000, 75.), [4800, 24000]);
+    assert_eq!(audio.detect(10000, 48000, 48000, 75.), [24000]);
+    assert!(
+        Audio::new(vec![[0.; 2]; 48000], 48000)
+            .detect(0, 48000, 48000, 100.)
+            .is_empty()
+    );
+}
+
+fn ramp() -> Sampler {
+    let mut s = Sampler::default();
+    s.patch.beat = false;
+    s.patch.edges = vec![10, 18, 22];
+    s.patch.steps = [None; 16];
+    s.patch.release_ms = 0.;
+    for (i, f) in s
+        .audio
+        .as_mut()
+        .unwrap()
+        .frames
+        .iter_mut()
+        .enumerate()
+        .take(22)
+    {
+        *f = [i as f32, -(i as f32)];
+    }
+    s
+}
+
+#[test]
+fn audition_and_region_share_tuning_velocity_and_direction() {
+    let mut s = ramp();
+    assert_eq!(s.length_ticks(), 0);
+    let region = s.render(120., 48000).unwrap();
+    assert_eq!(region, s.audition(60, 127, 48000));
+    assert_eq!(region.len(), 8);
+    assert_eq!(region[7], [17., -17.]);
+    assert_eq!(s.audition(61, 127, 48000)[0], [18., -18.]);
+    assert!(s.audition(62, 127, 48000).is_empty());
+    s.patch.pitched = true;
+    s.patch.reverse = true;
+    assert_eq!(
+        s.audition(72, 127, 48000),
+        [[17., -17.], [15., -15.], [13., -13.], [11., -11.]]
+    );
+    s.patch.pitch = -12.;
+    s.patch.gain_db = -6.;
+    let lower = s.audition(60, 64, 48000);
+    assert_eq!(lower.len(), 16);
+    assert!((lower[1][0] - 16.5 * 0.5011872 * 64. / 127.).abs() < 1e-5);
+}
+
+#[test]
+fn beat_absolute_rounding_and_gate_to_next_step() {
+    let mut s = ramp();
+    s.patch.beat = true;
+    s.patch.sustain = true;
+    s.patch.steps[4] = Some(0);
+    s.patch.steps[15] = Some(1);
+    assert_eq!(s.length_ticks(), 3840);
+    let out = s.render(120., 48000).unwrap();
+    assert_eq!(out.len(), 96000);
+    assert_eq!(out[23999], [0.; 2]);
+    assert_eq!(out[24000], [10., -10.]);
+    assert_eq!(out[89999], [17., -17.]);
+    assert_eq!(out[90000], [18., -18.]);
+    let odd = s.render(137., 44100).unwrap();
+    assert_eq!(odd.len(), 77255);
+    assert_eq!(odd[19314], [10., -10.]);
+}
+
+#[test]
+fn midi_loops_overlap_fade_and_stop_on_the_gate() {
+    let mut s = ramp();
+    s.patch.sustain = true;
+    s.patch.attack_ms = 1.;
+    s.patch.release_ms = 1.;
+    let out = s
+        .render_notes(&[(0, 960, 60, 127), (480, 480, 61, 127)], 1920, 120., 48000)
+        .unwrap();
+    assert_eq!(out.len(), 48000);
+    assert_eq!(out[0], [0.; 2]);
+    assert_eq!(out[24], [5., -5.]);
+    assert_eq!(out[12048], [28., -28.]);
+    assert_eq!(out[23999], [0.; 2]);
+    assert!(out[24000..].iter().all(|x| *x == [0.; 2]));
+}
+
+#[test]
+fn invalid_data_and_outsize_renders_are_rejected() {
+    let mut s = Sampler::default();
+    let saved = s.save();
+    for (key, value) in [
+        ("version", 99),
+        ("root", 127),
+        ("selected", 100),
+        ("pitch", 9000),
+    ] {
+        let mut bad = saved.clone();
+        bad[key] = value.into();
+        assert!(s.restore(&bad).is_err());
+        assert_eq!(s.save(), saved);
+    }
+    assert!(s.render(f64::NAN, 48000).is_err());
+    assert!(s.render(120., 0).is_err());
+    assert!(s.render_notes(&[], u32::MAX, 20., 192000).is_err());
+    assert!(
+        s.render_notes(&[(0, 480, 250, 127)], 960, 120., 48000)
+            .is_err()
+    );
+}
