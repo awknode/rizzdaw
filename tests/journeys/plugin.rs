@@ -1,6 +1,6 @@
 //! J-5 plus the CLAP part of J-3/J-6. Feed the real CLI scan cache into
-//! the host, never a hand-built descriptor. CLI render currently uses
-//! NoPlugins, so a plugin-free CLI render supplies the dry reference only.
+//! the host, never a hand-built descriptor. Compare the host's wet output
+//! with half a plugin-free CLI render; the CLI suite also tests wet export.
 
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::fs;
