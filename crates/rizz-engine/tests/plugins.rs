@@ -12,10 +12,14 @@ use common::*;
 use rizz_core::document::Blob;
 use rizz_core::{Db, DeviceId, DeviceKind, DeviceSlot, Document, PluginInstanceId, Track};
 use rizz_engine::plugin_node::{ClapPluginProvider, without_plugin_instances};
-use rizz_engine::{CompileIssueKind, EngineConfig, RenderPlan, compile, recompile};
+use rizz_engine::{
+    CompileIssueKind, EngineConfig, OfflineRenderer, RenderPlan, compile, recompile,
+};
 use rizz_persist::{Extensions, NoCodec, decode_json, to_json_bytes};
 use rizz_plugin::{CacheEntry, EntryStatus, FileKey, ScanCache};
-use rizz_plugin_clap::host_service::{PluginHostEvent, PluginHostService, RestoreOutcome};
+use rizz_plugin_clap::host_service::{
+    PluginHostEvent, PluginHostService, RestartRequestResult, RestoreOutcome,
+};
 use rizz_plugin_clap::scan_one;
 use rizz_test_plugin::{
     Action, PARAM_ACTION, PARAM_COUNTER, PARAM_GAIN, PARAM_LATENCY, PLUGIN_ID, PLUGIN_NAME,
@@ -360,6 +364,70 @@ fn missing_plugin_preserves_blob_and_passes_audio() {
         find_clap_state(&capture.document, instance),
         Some(original.as_bytes().to_vec())
     );
+}
+
+/// Active latency changes use the documented restart workflow: transitional
+/// compile without the device, retire the old processor, then compile the full
+/// document again. The final activation reports and applies the new latency.
+#[test]
+fn latency_restart_workflow_reactivates_with_new_latency() {
+    let mut host = test_host();
+    let instance = host.instantiate(PLUGIN_ID).unwrap();
+    host.set_param(instance, PARAM_LATENCY, 64.0).unwrap();
+    let _ = host.poll();
+
+    let mut p = Proj::new();
+    let media = p.mono(impulse(96_000));
+    p.add_track(hard_left(track_with_devices(
+        vec![clip(media, 0, 2 * BEAT)],
+        vec![clap_slot(instance, None)],
+    )));
+    let plan = Arc::new(compile_with_host(&p.doc, &p.media, &host, 256));
+    assert_eq!(plan.track_latency(p.doc.tracks()[0].id()), Some(64));
+    let mut offline = OfflineRenderer::new(Arc::clone(&plan), 256).unwrap();
+    let (mut l, mut r) = (vec![0.0; 256], vec![0.0; 256]);
+    offline.render_into(&mut l, &mut r);
+
+    // The parameter event is consumed by the plugin on its next process call;
+    // the resulting host callback is serviced by the next UI-thread poll.
+    host.set_param(instance, PARAM_LATENCY, 128.0).unwrap();
+    offline.render_into(&mut l, &mut r);
+    let events = host.poll();
+    assert!(
+        events.iter().any(
+            |e| matches!(e, PluginHostEvent::RestartRequested { instance: id } if *id == instance)
+        ),
+        "{events:?}"
+    );
+    assert_eq!(
+        host.restart_instance(instance).unwrap(),
+        RestartRequestResult::PendingRetirement
+    );
+
+    // Install the transitional plan first (simulated here by building it and
+    // then dropping the old offline renderer/plan), wait for retirement, then
+    // compile the full document again.
+    let transitional_doc = without_plugin_instances(&p.doc, [instance]);
+    let transitional = recompile_with_host(&transitional_doc, &p.media, &host, 256, &plan);
+    drop(offline);
+    drop(plan);
+    let events = host.poll();
+    assert!(
+        events.contains(&PluginHostEvent::ProcessorReleased { instance }),
+        "{events:?}"
+    );
+    assert!(
+        events.contains(&PluginHostEvent::RestartReady { instance }),
+        "{events:?}"
+    );
+    assert!(!host.is_active(instance));
+
+    let restored = recompile_with_host(&p.doc, &p.media, &host, 256, &transitional);
+    assert!(restored.report().is_clean(), "{}", restored.report());
+    assert_eq!(restored.track_latency(p.doc.tracks()[0].id()), Some(128));
+    let (left, _) = render(restored, 256, 512);
+    assert_eq!(nonzero(&left), vec![128]);
+    let _ = host.poll();
 }
 
 /// The host's latency-changed request is surfaced as an explicit recompile

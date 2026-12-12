@@ -305,21 +305,27 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rizz-scan-service-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut service = ScanService::new(ChildScanner::new("missing-scan-helper"), "clap");
-        service.start(std::slice::from_ref(&dir), ScanCache::new()).unwrap();
+        service
+            .start(std::slice::from_ref(&dir), ScanCache::new())
+            .unwrap();
         assert_eq!(
             service.start(std::slice::from_ref(&dir), ScanCache::new()),
             Err(ScanServiceError::AlreadyRunning)
         );
         // The worker quickly discovers that there are no candidates.
         let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
+        let mut saw_finish = false;
+        while !saw_finish {
             let events = service.poll();
-            if events
+            assert!(
+                !events
+                    .iter()
+                    .any(|e| matches!(e, ScanServiceEvent::WorkerLost)),
+                "normal completion must not be reported as a lost worker"
+            );
+            saw_finish = events
                 .iter()
-                .any(|e| matches!(e, ScanServiceEvent::Finished { .. }))
-            {
-                break;
-            }
+                .any(|e| matches!(e, ScanServiceEvent::Finished { .. }));
             assert!(Instant::now() < deadline, "scan did not finish");
             std::thread::sleep(Duration::from_millis(5));
         }

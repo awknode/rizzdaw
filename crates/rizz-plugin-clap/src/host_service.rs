@@ -32,7 +32,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
 use rizz_core::document::Blob;
@@ -381,6 +383,10 @@ pub struct PluginHostService {
     release_rx: mpsc::Receiver<ProcessorRelease>,
     next_checkout: Cell<u64>,
     pending_events: RefCell<Vec<PluginHostEvent>>,
+    // Even if a future backend type happens to be `Send`, this service is a
+    // UI-thread object by contract: plugin instances and editors must be
+    // created, serviced, and dropped there.
+    _not_send: PhantomData<Rc<()>>,
 }
 
 impl std::fmt::Debug for PluginHostService {
@@ -411,6 +417,7 @@ impl PluginHostService {
             release_rx,
             next_checkout: Cell::new(1),
             pending_events: RefCell::new(Vec::new()),
+            _not_send: PhantomData,
         }
     }
 
