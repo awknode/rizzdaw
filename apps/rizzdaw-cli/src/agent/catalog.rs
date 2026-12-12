@@ -35,6 +35,30 @@ fn action(description: &str, required: &[&str], fields: Value, example: Value) -
     json!({"op":example["op"],"description":description,"required":required,"fields":fields,"example":example})
 }
 
+fn rack_field() -> Value {
+    let mut sounds = vec!["kick", "snare", "hat", "clap", "perc"]
+        .into_iter()
+        .map(String::from)
+        .collect::<Vec<_>>();
+    sounds.extend((1..=16).map(|n| format!("slice:{n}")));
+    let pad = json!({"type":"object","additionalProperties":false,
+    "required":["sound","gain_db","steps"],"properties":{
+        "sound":{"enum":sounds,"description":"Slices require a sample chosen manually in Studio."},
+        "gain_db":number(-60.,6.),
+        "steps":{"type":"array","minItems":16,"maxItems":16,
+            "items":{"type":"integer","minimum":0,"maximum":127},
+            "description":"Sixteenth-note velocities; 0 is a rest."}
+    }});
+    json!({"type":["string","object"],"oneOf":[
+        {"type":"string","enum":["pulse","breaks","house","empty"]},
+        {"type":"object","additionalProperties":false,"required":["version","swing","pads"],
+            "properties":{"version":{"type":"integer","const":1},
+                "swing":{"type":"integer","minimum":0,"maximum":60,
+                    "description":"Delay odd zero-based steps by this percentage of a sixteenth."},
+                "pads":{"type":"array","minItems":4,"maxItems":4,"items":pad}}}
+    ]})
+}
+
 fn definitions() -> Vec<Value> {
     let track = json!({"type":"string","description":"Track UUID or exact unique name"});
     let route = json!({"type":["string","null"],"description":"Track UUID or exact unique name; null disconnects"});
@@ -90,6 +114,12 @@ fn definitions() -> Vec<Value> {
             &["enabled"],
             json!({"enabled":boolean,"start_ticks":tick,"end_ticks":tick}),
             json!({"op":"loop","enabled":true,"start_ticks":0,"end_ticks":3840}),
+        ),
+        action(
+            "Replace the saved project's editable Studio drum draft. Inspect returns rack (null if absent). No audio or track is added; use audio to attach a printed WAV.",
+            &["rack"],
+            json!({"rack":rack_field()}),
+            json!({"op":"rack","rack":"breaks"}),
         ),
         action(
             "Reference a sibling WAV on a new uniquely named track. Repeat the whole file at its nearest tick length (set tempo first). Keep the file beside the project.",
@@ -180,7 +210,14 @@ pub(super) fn check(op: &str, value: &Value) -> Result<(), String> {
             Some("string") => value.is_string(),
             Some("array") => value.is_array(),
             Some("object") => value.is_object(),
-            None => value.is_string() || value.is_null(),
+            None => desc["type"].as_array().is_some_and(|types| {
+                types.iter().any(|kind| match kind.as_str() {
+                    Some("string") => value.is_string(),
+                    Some("null") => value.is_null(),
+                    Some("object") => value.is_object(),
+                    _ => false,
+                })
+            }),
             _ => false,
         };
         if !valid {

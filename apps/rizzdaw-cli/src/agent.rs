@@ -4,6 +4,7 @@
 mod batch;
 mod catalog;
 mod edit;
+mod rack;
 
 pub(crate) use edit::{clip_index, track_index};
 
@@ -14,7 +15,7 @@ use std::path::Path;
 
 use rizz_core::{Document, PPQ};
 use rizz_engine::mix::{Patch, validate_graph};
-use rizz_persist::{LoadedProject, container};
+use rizz_persist::{Extensions, LoadedProject, container};
 use serde_json::{Value, json};
 
 use crate::project::{BuiltinParamCodec, describe_load_warning, summary};
@@ -88,8 +89,9 @@ fn load(path: &Path) -> Result<(String, LoadedProject)> {
     Ok((blake3::hash(&bytes).to_string(), loaded))
 }
 
-fn state(doc: &Document) -> Result<Value> {
+fn state(doc: &Document, extensions: &Extensions) -> Result<Value> {
     let mut view = summary(doc);
+    rack::inspect(extensions, &mut view);
     view["ppq"] = json!(PPQ);
     let range = doc.loop_range();
     view["loop"] = json!({
@@ -126,7 +128,7 @@ fn state(doc: &Document) -> Result<Value> {
 
 fn inspect(path: &Path) -> Result<Value> {
     let (revision, loaded) = load(path)?;
-    let mut view = state(&loaded.document)?;
+    let mut view = state(&loaded.document, &loaded.extensions)?;
     view["revision"] = json!(revision);
     view["read_only"] = json!(loaded.read_only);
     view["warnings"] = json!(
