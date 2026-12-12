@@ -2,7 +2,11 @@
 
 mod engine;
 mod fixture;
+#[cfg(feature = "ui")]
+mod playback;
 mod render;
+#[cfg(feature = "ui")]
+mod ui;
 
 use std::path::Path;
 
@@ -11,12 +15,18 @@ use anyhow::{Result, bail};
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.as_slice() {
+        #[cfg(feature = "ui")]
+        [cmd, dir] if cmd == "ui" => ui::run(Some(Path::new(dir))),
+        #[cfg(feature = "ui")]
+        [cmd] if cmd == "shell" => ui::run(None),
         [cmd, dir] if cmd == "generate" => fixture::generate(Path::new(dir)),
         [cmd, dir, cli] if cmd == "render" => render::run(Path::new(dir), Path::new(cli)),
         [cmd, dir] if cmd == "engine" => engine::run(Path::new(dir), 600),
         [cmd, dir, seconds] if cmd == "engine" => {
             engine::run(Path::new(dir), seconds.to_string_lossy().parse()?)
         }
-        _ => bail!("usage: rizz-perf generate NEW_DIR | render DIR CLI | engine DIR [SECONDS]"),
+        _ => bail!(
+            "usage: rizz-perf generate NEW_DIR | render DIR CLI | engine DIR [SECONDS]\nwith --features ui: ui DIR | shell"
+        ),
     }
 }
