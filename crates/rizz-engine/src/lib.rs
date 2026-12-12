@@ -22,6 +22,7 @@ mod clock;
 mod config;
 mod engine;
 mod handle;
+pub mod mix;
 mod null_io;
 mod offline;
 mod plan;

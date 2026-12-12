@@ -18,6 +18,7 @@ rizz-media = { workspace = true }
 rizz-plugin-clap = { workspace = true }
 rtrb = { workspace = true }
 serde_json.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
 rizz-persist = { workspace = true }
