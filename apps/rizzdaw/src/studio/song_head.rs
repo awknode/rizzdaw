@@ -4,20 +4,22 @@ use rizz_core::{Clip, ConstantTempoMap, MediaRef, Samples, Ticks, TimeMap, time:
 use rizz_ui::model::{EngineStatusSnapshot, UiModel};
 
 impl Studio {
-    pub(super) fn song_head(&self, session: &Session) -> Option<u32> {
+    pub(super) fn song_head(&mut self, session: &Session) -> Option<u32> {
         self.song_head_at(session, session.engine())
     }
 
-    fn song_head_at(&self, session: &Session, engine: EngineStatusSnapshot) -> Option<u32> {
+    fn song_head_at(&mut self, session: &Session, engine: EngineStatusSnapshot) -> Option<u32> {
         if !engine.playing || self.epoch != Some(session.studio_epoch()) {
             return None;
         }
         let doc = session.document();
         let tab = self.tab?;
         let clip = match tab {
-            Tab::Midi if !self.sampled && !self.midi.recording() => {
+            Tab::Midi if !self.sampled && !self.midi.recording() && self.timeline.is_none() => {
                 let source = self.source.as_ref()?;
-                if session.selection().clips != [source.0.id()] {
+                if session.selection().clips != [source.0.id()]
+                    || self.follow.roll_changed(source, &self.midi)
+                {
                     return None;
                 }
                 // Use the latest move/trim, but reject a replaced recipe or backing.
@@ -198,6 +200,17 @@ mod tests {
         assert_eq!(studio.song_head_at(&session, playing), None);
         studio.follow_clip(&mut session);
         assert_eq!(studio.song_head(&session), None);
+        assert_eq!(studio.song_head_at(&session, playing), Some(960));
+        studio.preview(&session).unwrap();
+        assert_eq!(studio.song_head_at(&session, playing), None);
+        studio.stop();
+        assert_eq!(studio.song_head_at(&session, playing), Some(960));
+        let stored = studio.midi.save();
+        let mut edited = stored.clone();
+        edited["notes"] = serde_json::json!([{"start":960,"duration":240,"key":60,"velocity":100}]);
+        studio.midi.restore(&edited).unwrap();
+        assert_eq!(studio.song_head_at(&session, playing), None);
+        studio.midi.restore(&stored).unwrap();
         assert_eq!(studio.song_head_at(&session, playing), Some(960));
         studio.sampled = true;
         assert_eq!(studio.song_head_at(&session, playing), None);

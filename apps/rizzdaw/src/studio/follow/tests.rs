@@ -89,6 +89,37 @@ fn duplicate(session: &mut Session, id: ClipId) -> ClipId {
 }
 
 #[test]
+fn title_keeps_distinct_track_names_and_exact_musical_positions() {
+    let clip = Clip::new(
+        ClipId::new(),
+        rizz_core::MediaId::new(),
+        Ticks(0),
+        Ticks(480),
+    )
+    .unwrap()
+    .with_name("MIDI · Glass keys");
+    assert_eq!(
+        title(clip.name(), &clip),
+        "MIDI · Glass keys · Bar 1 · Beat 1"
+    );
+    let clip = clip.with_name("Arcade").with_start(Ticks(15_360)).unwrap();
+    assert_eq!(
+        title("Night bus", &clip),
+        "Arcade · Night bus · Bar 5 · Beat 1"
+    );
+    let clip = clip.with_start(Ticks(3_520)).unwrap();
+    assert_eq!(
+        title("Night bus", &clip),
+        "Arcade · Night bus · Bar 1 · Beat 4 + 2/3"
+    );
+    let clip = clip.with_start(Ticks(3_839)).unwrap();
+    assert_eq!(
+        title("Night bus", &clip),
+        "Arcade · Night bus · Bar 1 · Beat 4 + 959/960"
+    );
+}
+
+#[test]
 fn compact_header_distinguishes_a_borrowed_beat_from_pending_edits() {
     use egui_kittest::{Harness, kittest::Queryable};
     let (_dir, mut session, mut studio, [_, _, beat, _]) = fixture();
@@ -149,7 +180,7 @@ fn beat_draft_follows_its_clip_but_not_a_duplicate_or_new_project() {
             .feedback(&session)
             .unwrap()
             .title
-            .contains("Tick 960")
+            .ends_with("Bar 1 · Beat 2")
     );
     session.new_confirmed().unwrap();
     settle(&mut session, &mut studio);

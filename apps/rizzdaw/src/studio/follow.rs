@@ -1,11 +1,14 @@
 //! Arrangement clicks borrow a pane. Keep its entire draft (including local
 //! history) off to one side until the user returns or edits the borrowed copy.
 use super::{MidiStudio, Sampler, Session, Studio, Tab, drums::Drums, pattern};
-use rizz_core::{Clip, ConstantTempoMap, MediaRef, TimeMap};
+use rizz_core::{
+    Clip, ConstantTempoMap, MediaRef, TimeMap,
+    time::{PPQ, TICKS_PER_BAR},
+};
 use rizz_engine::rack::Rack;
 use rizz_ui::model::UiModel;
 use serde_json::{Value, json};
-use std::{mem, path::PathBuf, sync::Arc};
+use std::{fmt::Write, mem, path::PathBuf, sync::Arc};
 
 #[cfg(test)]
 mod tests;
@@ -98,7 +101,7 @@ impl Follow {
         }
     }
 
-    fn roll_changed(&mut self, source: &pattern::Source, roll: &MidiStudio) -> bool {
+    pub(super) fn roll_changed(&mut self, source: &pattern::Source, roll: &MidiStudio) -> bool {
         if self
             .comparison
             .as_ref()
@@ -134,7 +137,24 @@ fn title(track: &str, clip: &Clip) -> String {
     } else {
         clip.name()
     };
-    format!("{name} · {track} · Tick {}", clip.start().get())
+    let tick = clip.start().get();
+    let bar = tick / TICKS_PER_BAR + 1;
+    let beat = tick % TICKS_PER_BAR / PPQ + 1;
+    let mut label = if track.is_empty() || track == name {
+        format!("{name} · Bar {bar} · Beat {beat}")
+    } else {
+        format!("{name} · {track} · Bar {bar} · Beat {beat}")
+    };
+    let part = tick % PPQ;
+    if part != 0 {
+        // Reduce the exact beat fraction, including triplets and unsnapped trims.
+        let (mut gcd, mut rest) = (PPQ, part);
+        while rest != 0 {
+            (gcd, rest) = (rest, gcd % rest);
+        }
+        let _ = write!(label, " + {}/{}", part / gcd, PPQ / gcd);
+    }
+    label
 }
 
 pub(super) fn selected_title(session: &Session) -> String {
