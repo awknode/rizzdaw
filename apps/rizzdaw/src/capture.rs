@@ -1,8 +1,164 @@
 //! Independent CPAL streams for audio takes and rendered previews.
 
 mod device;
+mod input;
+mod panel;
 mod preview;
+mod worker;
 
 pub use preview::Audition;
 
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::thread::JoinHandle;
+
+use serde::{Deserialize, Serialize};
+
 type Frame = [f32; 2];
+type Take = Result<(PathBuf, i64), String>;
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Preferences {
+    device: Option<String>,
+    channel: u16, // zero-based first input
+    stereo: bool,
+    offset_ms: i32,
+    bars: u16, // zero = manual stop
+    #[serde(skip)]
+    monitor: bool,
+}
+
+impl Preferences {
+    fn load() -> Self {
+        let mut prefs: Self = Self::path()
+            .ok()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        prefs.channel = prefs.channel.min(63);
+        prefs.offset_ms = prefs.offset_ms.clamp(-1000, 1000);
+        prefs.bars = prefs.bars.min(128);
+        prefs
+    }
+
+    fn path() -> Result<PathBuf, String> {
+        Ok(crate::AppPaths::system()?
+            .settings
+            .with_file_name("recording.json"))
+    }
+
+    fn save(&self) -> Result<(), String> {
+        let path = Self::path()?;
+        let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(path.parent().ok_or("Missing settings directory")?)
+            .and_then(|()| std::fs::write(path, bytes))
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Default)]
+struct Live {
+    running: AtomicBool,
+    stop: AtomicBool,
+    failed: Arc<AtomicBool>,
+    overflow: AtomicBool,
+    monitor_muted: AtomicBool,
+    monitor_gap: AtomicBool,
+    peaks: [AtomicU32; 2],
+    frames: AtomicU64,
+    rate: AtomicU32,
+}
+
+/// UI-thread controller. Only the worker touches take files and input streams.
+pub struct Recorder {
+    prefs: Preferences,
+    devices: Option<Vec<(String, String)>>,
+    live: Arc<Live>,
+    worker: Option<JoinHandle<Take>>,
+    finished: Option<Take>,
+    notice: String,
+    levels: Frame,
+}
+
+impl Default for Recorder {
+    fn default() -> Self {
+        Self {
+            prefs: Preferences::load(),
+            devices: None,
+            live: Arc::default(),
+            worker: None,
+            finished: None,
+            notice: String::new(),
+            levels: [0.0; 2],
+        }
+    }
+}
+
+impl Recorder {
+    fn start(&mut self, folder: PathBuf, bpm: f64, at_ticks: i64) {
+        if self.active() || self.finished.is_some() {
+            return;
+        }
+        self.notice.clear();
+        self.levels = [0.0; 2];
+        self.live = Arc::default();
+        let live = self.live.clone();
+        let prefs = self.prefs.clone();
+        match std::thread::Builder::new()
+            .name("take-writer".into())
+            .spawn(move || worker::record(folder, prefs, live, bpm, at_ticks))
+        {
+            Ok(handle) => self.worker = Some(handle),
+            Err(e) => self.finish(Err(format!("Could not start recording: {e}"))),
+        }
+    }
+
+    fn finish(&mut self, result: Take) {
+        self.prefs.monitor = false;
+        self.notice = match &result {
+            Ok((path, ticks)) => format!("Saved at tick {ticks}  ·  {}", path.display()),
+            Err(message) => message.clone(),
+        };
+        self.finished = Some(result);
+    }
+
+    /// Call each UI frame, even when the recording window is hidden.
+    pub fn poll(&mut self) {
+        if self.worker.as_ref().is_some_and(JoinHandle::is_finished)
+            && let Some(worker) = self.worker.take()
+        {
+            self.finish(worker.join().unwrap_or_else(|_| {
+                Err("Recording worker failed; inspect the take folder".into())
+            }));
+        }
+    }
+
+    /// Includes opening, draining and finalizing. Guard project close while true.
+    pub fn active(&self) -> bool {
+        self.worker.is_some()
+    }
+
+    /// Stream running (transport follow signal, not sample-locked to playback).
+    pub fn recording(&self) -> bool {
+        self.active() && self.live.running.load(Relaxed) && !self.live.stop.load(Relaxed)
+    }
+
+    pub fn stop(&mut self) {
+        self.live.stop.store(true, Relaxed);
+    }
+
+    pub fn take_finished(&mut self) -> Option<Result<(PathBuf, i64), String>> {
+        self.finished.take()
+    }
+}
+
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
