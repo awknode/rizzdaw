@@ -151,10 +151,54 @@ bridge (`scripts/rizz-mcp.py`):
   mechanism is proven; a spoken-word take remains a one-minute manual check
   for a release machine.
 
-## Packaging
+## Packaging — PASS
 
-See `docs/packaging.md`; results recorded in the final integration report
-when the release build completes.
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1`
+completed a clean release build (~2 min 23 s) and staged
+`target/package-rizzdaw` (~36 MB): `rizzdaw.exe`, `rizzdaw-cli.exe`,
+`THIRD_PARTY_LICENSES.md` (includes vendored cpal 0.18.2 notice), both
+licenses, docs, `scripts/rizz-mcp.py`, and the `examples/afterglow` project
+with media/recipes/rack.
+
+Verified from a copied path containing spaces
+(`...\clean folder with spaces`):
+
+- Packaged GUI launches and runs (it was the R-PERF test instance).
+- Packaged CLI validates `Afterglow-Mix` and runs the beat/analysis
+  workflow successfully.
+- `check-afterglow.py --cli target/package-rizzdaw/rizzdaw-cli.exe`
+  renders byte-identical output to the workspace build:
+  sha256 `90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af`.
+
+## R-PERF-04 — partial measurement, full run deferred
+
+Partial data was collected with the release build playing the R-PERF-01
+project (32 tracks, 256 clips, 97 devices) on the real output device:
+
+- One uninterrupted playback run of 14+ minutes (14:38:45–14:52+) and a
+  second of 10+ minutes were completed with continuous position advancement
+  confirmed throughout; no device-loss events, no faults, audio clean to
+  the listener.
+- Dev overlay (`--dev-gallery`, release build): engine load avg 11.5%,
+  max 21.5% — far below the 40% target. cpu frame p50 4.57 ms,
+  ui build p50 1.64 ms.
+- **Buffer-size caveat**: the test could not be run at 256 frames. The
+  Realtek WASAPI shared-mode device rejects a fixed 256-frame buffer, so
+  cpal falls back to the device default of 480 frames (10 ms at 48 kHz).
+  This is a hardware/driver constraint, not an application defect; the
+  engine ran well within budget at either size.
+- **xrun investigation**: the counter was observed climbing ~3–4/minute
+  while the machine was under active interactive use (browser, window
+  manipulation, screen captures). In a controlled window with the machine
+  idle the count stayed flat (zero accumulation over 4+ minutes of
+  continuous playback). No glitches were audible at any time. In cpal's
+  WASAPI backend the only xrun emission is capture-side data discontinuity;
+  the engine-side counter fires when a callback exceeds 100% of its budget,
+  which under interactive system load can happen without audible artifacts
+  because the 10 ms shared-mode buffer absorbs a late callback. A rigorous
+  10-minute zero-xrun measurement on a quiet machine remains to be done;
+  the user deferred it as non-blocking given the clean load figures and
+  glitch-free audible result.
 
 ## Not verified / limitations
 
@@ -163,8 +207,9 @@ when the release build completes.
   live waiting; the revocation mechanism itself was proven live.
 - Spoken-word microphone content (environmental, see above).
 - MIDI hardware devices: none connected to the test machine.
-- R-PERF-04 (10-minute continuous playback at 48 kHz/256 frames, zero
-  xruns, <=40% callback load): pending measurement.
+- R-PERF-04 formal 10-minute zero-xrun measurement at 256 frames:
+  deferred (see the R-PERF-04 section for partial data and the 480-frame
+  hardware constraint).
 - Upstream cpal issues #1302/#1402 were assessed against the vendored
   restructure. #1302 (process-wide cached IMMDeviceEnumerator whose STA
   owner thread exits): the vendored worker creates its own fresh enumerator
