@@ -79,6 +79,17 @@ def check(cli, tmp):
     require(max(map(abs, quiet)) < 1.e-6, 'Muted group or post-fader send still audible')
     require(render('layout only', lambda t: t['Lead'][KEY].update(position=[55, 77])).read_bytes()
             == ref.read_bytes(), 'Card position changed the sound')
+    # Connecting one track to a new group should not change its level.
+    def dry(t, grouped):
+        for name, track in t.items():
+            track['mute'] = name not in ('Rhythm', 'Drums')
+        t['Rhythm']['volume_db'] = 0.
+        if not grouped:
+            t['Drums'][KEY]['output'] = None
+
+    grouped = render('through group', lambda t: dry(t, True))
+    direct = render('direct path', lambda t: dry(t, False))
+    require(grouped.read_bytes() == direct.read_bytes(), 'Centered group changed the level')
     print('Mix Map: all paths, mute isolation, layout neutrality and block invariance passed')
 
 
