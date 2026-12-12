@@ -115,20 +115,30 @@ impl MixerView {
             return out;
         }
         let avail_h = (ui.available_height() - 8.0).max(180.0);
-        egui::ScrollArea::horizontal()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.horizontal_top(|ui| {
-                    ui.add_space(12.0);
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    for strip in &data.tracks {
-                        self.strip(ui, strip, avail_h, &mut out);
-                    }
-                    ui.add_space(10.0);
-                    self.master_strip(ui, &data.master, avail_h, &mut out);
-                    ui.add_space(12.0);
-                });
+        // Keep the master strip pinned at the right edge. Track strips scroll
+        // horizontally; the master bus is a persistent mix control rather than
+        // just another track at the end of a potentially long scrollable list.
+        const MASTER_SLOT_W: f32 = 112.0;
+        let scroll_w = (ui.available_width() - MASTER_SLOT_W - 34.0).max(140.0);
+        ui.horizontal_top(|ui| {
+            ui.add_space(12.0);
+            ui.allocate_ui(Vec2::new(scroll_w, avail_h), |ui| {
+                egui::ScrollArea::horizontal()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            for strip in &data.tracks {
+                                self.strip(ui, strip, avail_h, &mut out);
+                            }
+                            ui.add_space(6.0);
+                        });
+                    });
             });
+            ui.add_space(10.0);
+            self.master_strip(ui, &data.master, avail_h, &mut out);
+            ui.add_space(12.0);
+        });
         out
     }
 
@@ -222,33 +232,47 @@ impl MixerView {
             Rect::from_center_size(Pos2::new(rect.center().x - 15.0, by), Vec2::new(26.0, 20.0));
         let bs =
             Rect::from_center_size(Pos2::new(rect.center().x + 15.0, by), Vec2::new(26.0, 20.0));
-        if ui
-            .put(
-                bm,
-                Button::new("M")
-                    .min_size(bm.size())
-                    .selected(data.mute)
-                    .accent(WARNING)
-                    .tooltip(format!("Mute {}", data.name)),
-            )
-            .clicked()
-        {
+        let mute_response = ui.put(
+            bm,
+            Button::new("M")
+                .min_size(bm.size())
+                .selected(data.mute)
+                .accent(WARNING)
+                .tooltip(format!("Mute {}", data.name)),
+        );
+        let mute_name = format!("Mute {}", data.name);
+        let mute_selected = data.mute;
+        mute_response.widget_info(|| {
+            if mute_selected {
+                egui::WidgetInfo::selected(egui::Role::Button, true, true, &mute_name)
+            } else {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, &mute_name)
+            }
+        });
+        if mute_response.clicked() {
             out.push(MixerAction::Command(EditCommand::SetTrackMix {
                 track: data.track_id,
                 mix: TrackMix::Mute(!data.mute),
             }));
         }
-        if ui
-            .put(
-                bs,
-                Button::new("S")
-                    .min_size(bs.size())
-                    .selected(data.solo)
-                    .accent(theme::SUCCESS)
-                    .tooltip(format!("Solo {}", data.name)),
-            )
-            .clicked()
-        {
+        let solo_response = ui.put(
+            bs,
+            Button::new("S")
+                .min_size(bs.size())
+                .selected(data.solo)
+                .accent(theme::SUCCESS)
+                .tooltip(format!("Solo {}", data.name)),
+        );
+        let solo_name = format!("Solo {}", data.name);
+        let solo_selected = data.solo;
+        solo_response.widget_info(|| {
+            if solo_selected {
+                egui::WidgetInfo::selected(egui::Role::Button, true, true, &solo_name)
+            } else {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, &solo_name)
+            }
+        });
+        if solo_response.clicked() {
             out.push(MixerAction::Command(EditCommand::SetTrackMix {
                 track: data.track_id,
                 mix: TrackMix::Solo(!data.solo),

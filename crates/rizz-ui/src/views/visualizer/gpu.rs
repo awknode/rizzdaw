@@ -103,7 +103,7 @@ struct VisualizerGpu {
 fn f32_bytes(values: &[f32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(values.len() * 4);
     for v in values {
-        out.extend_from_slice(&v.to_ne_bytes());
+        out.extend_from_slice(&v.to_le_bytes());
     }
     out
 }
@@ -204,7 +204,7 @@ impl CallbackTrait for VisualizerPaint {
         let Some(gpu) = resources.get_mut::<VisualizerGpu>() else {
             return Vec::new();
         };
-        let count = self.values.len().min(DISPLAY_POINTS).max(2);
+        let count = self.values.len().clamp(2, DISPLAY_POINTS);
         let mut values = self.values.clone();
         values.resize(count, 0.0);
         let rect = self.rect;

@@ -2,6 +2,7 @@
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
 use rizz_core::document::BuiltinKind;
 use rizz_core::edit::{DeviceTarget, EditCommand, TrackMix};
 use rizz_core::ids::TrackId;
@@ -11,6 +12,7 @@ use rizz_ui::views::devices::{
     norm_to_freq,
 };
 use rizz_ui::views::mixer::{MasterStripData, MixerAction, MixerData, MixerStripData, MixerView};
+use rizz_ui::views::visualizer::{Visualizer, VisualizerAction, VisualizerInput, VisualizerMode};
 use rizz_ui::views::{StereoMeterData, devices};
 
 struct DeviceState {
@@ -144,6 +146,67 @@ fn one_param_knob_drag_is_one_gesture() {
 }
 
 #[test]
+fn bypass_drag_reorder_and_remove_emit_device_commands() {
+    let mut h = device_harness();
+    h.run_steps(2);
+    let filter_id = h
+        .state()
+        .chain
+        .devices
+        .iter()
+        .find(|d| d.type_id == BuiltinKind::Filter.type_str())
+        .expect("filter card")
+        .id;
+
+    h.get_by_label("Filter enabled").click();
+    h.run_steps(2);
+
+    let handle = h.get_by_label("Drag Filter to reorder");
+    let start = handle.rect().center();
+    let end = egui::pos2(start.x - 230.0, start.y);
+    h.drag_at(start);
+    h.run_steps(1);
+    h.hover_at(egui::pos2(start.x - 120.0, start.y));
+    h.run_steps(1);
+    h.hover_at(end);
+    h.run_steps(1);
+    h.drop_at(end);
+    h.run_steps(2);
+
+    h.get_by_label("Filter menu").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::Role::Button, "Remove")
+        .click();
+    h.run_steps(2);
+
+    let actions = &h.state().actions;
+    assert!(
+        actions.iter().any(|a| matches!(
+            a,
+            DeviceChainAction::Command(EditCommand::SetDeviceEnabled { device, enabled: false })
+                if *device == filter_id
+        )),
+        "missing bypass command"
+    );
+    assert!(
+        actions.iter().any(|a| matches!(
+            a,
+            DeviceChainAction::Command(EditCommand::MoveDevice { device, index: 0, .. })
+                if *device == filter_id
+        )),
+        "missing drag reorder command"
+    );
+    assert!(
+        actions.iter().any(|a| matches!(
+            a,
+            DeviceChainAction::Command(EditCommand::RemoveDevice { device })
+                if *device == filter_id
+        )),
+        "missing remove command"
+    );
+}
+
+#[test]
 fn picker_insertion_emits_add_device() {
     let mut h = device_harness();
     h.run_steps(2);
@@ -213,9 +276,9 @@ fn mixer_harness() -> Harness<'static, MixerState> {
 fn mute_and_solo_clicks_emit_track_mix_commands() {
     let mut h = mixer_harness();
     h.run_steps(2);
-    h.get_by_label("M").click();
+    h.get_by_label("Mute Kick").click();
     h.run_steps(1);
-    h.get_by_label("S").click();
+    h.get_by_label("Solo Kick").click();
     h.run_steps(1);
 
     let mut saw_mute = false;
@@ -229,4 +292,64 @@ fn mute_and_solo_clicks_emit_track_mix_commands() {
     }
     assert!(saw_mute, "missing mute command");
     assert!(saw_solo, "missing solo command");
+}
+
+struct VizState {
+    visualizer: Visualizer,
+    actions: Vec<VisualizerAction>,
+}
+
+#[test]
+fn visualizer_toggles_to_spectrum_and_paints_through_wgpu() {
+    let rs = create_render_state(
+        default_wgpu_setup(),
+        egui_wgpu::RendererOptions::PREDICTABLE,
+    );
+    rizz_ui::views::visualizer::install(&rs);
+    let renderer = WgpuTestRenderer::from_render_state(rs);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(360.0, 120.0))
+        .with_theme(egui::Theme::Dark)
+        .with_context_setup(theme::install)
+        .with_render_every_step(true)
+        .renderer(renderer)
+        .build_ui_state(
+            |ui, s: &mut VizState| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        // A bin-centred sine gives the spectrum renderer a strong,
+                        // deterministic peak. `show` must exercise the wgpu callback.
+                        let samples: Vec<f32> =
+                            (0..512).map(|i| (i as f32 * 0.19).sin() * 0.8).collect();
+                        s.actions.extend(s.visualizer.show(
+                            ui,
+                            egui::vec2(220.0, 36.0),
+                            VisualizerInput {
+                                samples: &samples,
+                                playing: true,
+                                sample_rate: 48_000,
+                            },
+                        ));
+                    });
+            },
+            VizState {
+                visualizer: Visualizer::new(),
+                actions: Vec::new(),
+            },
+        );
+    h.run_steps(2);
+    h.render().expect("wgpu oscilloscope frame");
+    assert_eq!(h.state().visualizer.mode(), VisualizerMode::Oscilloscope);
+
+    h.get_by_label("OSC").click();
+    h.run_steps(2);
+    h.render().expect("wgpu spectrum frame");
+    assert_eq!(h.state().visualizer.mode(), VisualizerMode::Spectrum);
+    assert!(
+        h.state()
+            .actions
+            .contains(&VisualizerAction::SetMode(VisualizerMode::Spectrum)),
+        "missing spectrum mode action"
+    );
 }

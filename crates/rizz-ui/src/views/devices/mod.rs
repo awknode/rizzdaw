@@ -290,9 +290,10 @@ impl DeviceChainView {
         // reorder; dragging is the direct-manipulation path required by R-UI-04.
         let (rect, response) =
             ui.allocate_exact_size(Vec2::new(20.0, 24.0), Sense::click_and_drag());
-        response.clone().widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, "Drag to reorder device")
-        });
+        let drag_name = format!("Drag {} to reorder", device.title);
+        response
+            .clone()
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &drag_name));
         let hover = theme::animate_bool(
             ui.ctx(),
             response.id.with("h"),
@@ -443,7 +444,10 @@ fn device_menu(
 ) {
     let device = &chain.devices[index];
     ui.push_id(("device-menu", device.id), |ui| {
-        let r = ui.add(Button::icon(Icon::Ellipsis, "Device menu").min_size(Vec2::splat(24.0)));
+        let r = ui.add(
+            Button::icon(Icon::Ellipsis, format!("{} menu", device.title))
+                .min_size(Vec2::splat(24.0)),
+        );
         egui::Popup::menu(&r).show(|ui| {
             if ui.button("Presets…").clicked() {
                 out.push(DeviceChainAction::ShowPresets(device.id));

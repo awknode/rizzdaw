@@ -155,6 +155,13 @@ impl SpectrumAnalyzer {
         &self.smoothed_db
     }
 
+    /// Clears the smoothing history so the next frame starts at its exact FFT
+    /// magnitude rather than blending in stale audio from an earlier mode.
+    pub fn reset(&mut self) {
+        self.smoothed_db.fill(SPECTRUM_FLOOR_DB);
+        self.initialized = false;
+    }
+
     /// Smoothed one-sided spectrum in dBFS from the most recent analysis.
     #[must_use]
     pub fn spectrum_db(&self) -> &[f32] {
@@ -200,6 +207,7 @@ pub struct Visualizer {
     ordered: Vec<f32>,
     analyzer: SpectrumAnalyzer,
     last_frame: Vec<f32>,
+    computed_mode: VisualizerMode,
     fade: f32,
 }
 
@@ -229,6 +237,7 @@ impl Visualizer {
             ordered: vec![0.0; FFT_SIZE],
             analyzer: SpectrumAnalyzer::new(),
             last_frame: vec![0.5; DISPLAY_POINTS],
+            computed_mode: VisualizerMode::Oscilloscope,
             fade: 0.0,
         }
     }
@@ -241,6 +250,12 @@ impl Visualizer {
 
     /// Sets the mode without emitting an action (used by tests/adapters).
     pub fn set_mode(&mut self, mode: VisualizerMode) {
+        if mode != self.mode && mode == VisualizerMode::Spectrum {
+            // Scope mode does not keep the FFT warm; entering spectrum mode
+            // therefore starts a fresh measurement instead of decaying from
+            // unrelated old audio.
+            self.analyzer.reset();
+        }
         self.mode = mode;
     }
 
@@ -264,33 +279,50 @@ impl Visualizer {
         newest.copy_from_slice(&self.ring[..self.write]);
     }
 
+    fn compute_values(&mut self, sample_rate: u32) -> Vec<f32> {
+        self.copy_ordered();
+        match self.mode {
+            VisualizerMode::Oscilloscope => {
+                let start = FFT_SIZE - DISPLAY_POINTS;
+                self.ordered[start..]
+                    .iter()
+                    .map(|s| (s * 0.5 + 0.5).clamp(0.0, 1.0))
+                    .collect()
+            }
+            VisualizerMode::Spectrum => {
+                // Move the ordered buffer out only for the duration of the FFT;
+                // this avoids a 4096-sample clone every frame without putting a
+                // reference into the analyser.
+                let ordered = std::mem::take(&mut self.ordered);
+                let values = {
+                    let db = self.analyzer.analyze(&ordered);
+                    spectrum_display_values(db, sample_rate, DISPLAY_POINTS)
+                };
+                self.ordered = ordered;
+                values
+            }
+        }
+    }
+
     /// Advances sample history/analysis and returns the frame to draw.
     ///
-    /// While playing, the frame is regenerated every call. When stopped, the
-    /// most recent frame is frozen and fades linearly over
-    /// [`FREEZE_FADE_SECONDS`].
+    /// While playing, the frame is regenerated every call. When stopped, input
+    /// is ignored and the most recent frame freezes, then fades linearly over
+    /// [`FREEZE_FADE_SECONDS`]. Switching OSC/FFT while frozen re-analyzes the
+    /// same preserved 4096-sample history rather than misinterpreting the old
+    /// frame in the new coordinate system.
     pub fn update(&mut self, input: VisualizerInput<'_>, dt: f32) -> VisualizerFrame {
-        self.push_samples(input.samples);
         if input.playing {
-            self.copy_ordered();
-            let values = match self.mode {
-                VisualizerMode::Oscilloscope => {
-                    let start = FFT_SIZE - DISPLAY_POINTS;
-                    self.ordered[start..]
-                        .iter()
-                        .map(|s| (s * 0.5 + 0.5).clamp(0.0, 1.0))
-                        .collect()
-                }
-                VisualizerMode::Spectrum => {
-                    let ordered = self.ordered.clone();
-                    let db = self.analyzer.analyze(&ordered).to_vec();
-                    spectrum_display_values(&db, input.sample_rate, DISPLAY_POINTS)
-                }
-            };
-            self.last_frame = values;
+            self.push_samples(input.samples);
+            self.last_frame = self.compute_values(input.sample_rate);
+            self.computed_mode = self.mode;
             self.fade = 1.0;
         } else {
             self.fade = (self.fade - dt.max(0.0) / FREEZE_FADE_SECONDS).max(0.0);
+            if self.computed_mode != self.mode {
+                self.last_frame = self.compute_values(input.sample_rate);
+                self.computed_mode = self.mode;
+            }
         }
         VisualizerFrame {
             values: self.last_frame.clone(),
@@ -461,6 +493,48 @@ mod tests {
             (after_one_silence - expected).abs() < 0.02,
             "{after_one_silence} vs {expected:.3}"
         );
+    }
+
+    #[test]
+    fn stopped_mode_switch_reanalyzes_frozen_history() {
+        let mut v = Visualizer::new();
+        let x = sine(16, 0.9);
+        let scope = v
+            .update(
+                VisualizerInput {
+                    samples: &x,
+                    playing: true,
+                    sample_rate: 48_000,
+                },
+                1.0 / 60.0,
+            )
+            .values;
+        v.set_mode(VisualizerMode::Spectrum);
+        let spectrum = v.update(
+            VisualizerInput {
+                samples: &[],
+                playing: false,
+                sample_rate: 48_000,
+            },
+            0.0,
+        );
+        assert_eq!(spectrum.mode, VisualizerMode::Spectrum);
+        assert_ne!(spectrum.values, scope, "spectrum is not scope data");
+        assert!(
+            spectrum.values.iter().any(|v| *v > 0.8),
+            "bin-centred sine has a strong spectrum peak"
+        );
+
+        v.set_mode(VisualizerMode::Oscilloscope);
+        let refrozen = v.update(
+            VisualizerInput {
+                samples: &[],
+                playing: false,
+                sample_rate: 48_000,
+            },
+            0.0,
+        );
+        assert_eq!(refrozen.values, scope);
     }
 
     #[test]
