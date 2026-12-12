@@ -16,6 +16,42 @@ paths with spaces. The process waits for JSON-RPC on stdin. It starts **read-onl
 For a demo, copy `examples/afterglow` into a private workshop and point `--folder`
 at the directory containing `Afterglow-Mix.rizz.json`.
 
+## Pair with a running desktop (optional)
+
+1. In RizzDAW open **Agent Link**, leave **Allow transport** off and start
+   a link. Save the fresh pairing file in the suggested private folder. Keep
+   it outside the workshop and out of chat, logs and version control.
+2. Add `--live-session /absolute/private/Link/pairing.json` to the launch
+   command above, using the actual file's absolute local path. Only the host
+   supplies the file. On Unix it must belong to you with no group or other
+   access. The bridge checks it at startup and again before each request;
+   links, malformed data or changed credentials give `invalid_pairing`.
+3. Call `rizz_live_status` with `{}`. Read `status.playing`, `position_ticks`,
+   `sample_rate`, `tempo_bpm`, `track_count` and `transport_allowed` for the
+   paired desktop session. This can differ from any saved workshop file.
+4. To control playback, start a link with **Allow transport** enabled and
+   restart the bridge with **both** `--live-session /absolute/path/to/new.json`
+   and `--allow-transport`. This exposes `rizz_transport` independently of
+   `--allow-write`, which only enables workshop writes. Use `{"action":"play"}`,
+   `{"action":"pause"}`, `{"action":"stop"}` or `{"action":"seek","ticks":3840}`.
+   Only seek takes `ticks`: absolute integer 0–1,000,000,000 at 960 ticks per
+   quarter note. Pause and stop retain the position; seek to zero to rewind.
+   There are no live recording or project edit commands.
+
+For transport, `accepted:true` means the desktop accepted the request. The
+returned `status` is an observed snapshot and can still show the prior state.
+Check `rizz_live_status` again to confirm. On `busy`, close dialogs and return
+to the arrangement; `transport_denied` means the desktop link is status only.
+After a timeout or connection error, check the desktop before sending another
+command. The bridge never retries automatically.
+
+Disconnect in the desktop when finished. Stop the bridge and discard the old
+pairing file. After disconnect, expiry or project change, pair afresh and
+restart the bridge. Use a trusted machine: the bridge sends the pairing token
+to `127.0.0.1` on the paired port, without authenticating the listener. Each
+live tool call opens one connection with a two-second I/O deadline and one
+UTF-8 JSON line each way (16,384 bytes including the newline).
+
 ## Measure or make a beat
 
 Call `rizz_wavs` with `{}` to list workshop WAV filenames. Pass one to

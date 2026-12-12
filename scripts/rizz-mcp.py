@@ -233,11 +233,13 @@ def link_result(reply, action):
                 or not isinstance(problem.get('message'), str)):
             raise ValueError
         code = problem['code']
-        if code not in ('busy', 'expired', 'unauthorized', 'transport_disabled', 'forbidden', 'timeout'):
+        if code not in ('busy', 'expired', 'unauthorized', 'transport_denied', 'invalid_request', 'timeout'):
             code = 'link_rejected'
         return failure(code, 'Check Agent Link permissions and current transport in the desktop app.')
     status = reply.get('status')
+    accepted = action != 'status'
     if (reply.get('ok') is not True or reply.get('action') != action or not isinstance(status, dict)
+            or reply.get('accepted', accepted) is not accepted
             or type(status.get('playing')) is not bool or type(status.get('transport_allowed')) is not bool
             or type(status.get('position_ticks')) is not int or status['position_ticks'] < 0
             or type(status.get('track_count')) is not int or status['track_count'] < 0
@@ -250,7 +252,7 @@ def link_result(reply, action):
         snapshot['null_audio'] = status['null_audio']
     if type(status.get('position_samples')) is int:
         snapshot['position_samples'] = status['position_samples']
-    return {'ok': True, 'action': action, 'status': snapshot, 'transport_accepted': action != 'status'}
+    return {'ok': True, 'action': action, 'status': snapshot, 'accepted': accepted}
 
 
 def live_call(config, args):

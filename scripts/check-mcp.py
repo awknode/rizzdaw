@@ -47,7 +47,8 @@ def verify_live(session, folder):
                     tempo_bpm=121.5, transport_allowed=True, null_audio=True)
 
     def success(action):
-        return dict(version=1, ok=True, action=action, status=dict(snapshot, extra=token), path=str(path))
+        return dict(version=1, ok=True, action=action, accepted=action != 'status',
+                    status=dict(snapshot, extra=token), path=str(path))
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server, ThreadPoolExecutor(1) as pool:
         server.bind(('127.0.0.1', 0))
@@ -85,7 +86,10 @@ def verify_live(session, folder):
                         time.sleep(1.2)
                         connection.sendall(b' ')
                         time.sleep(1.2)
-                        assert connection.recv(1) == b''
+                        try:
+                            assert connection.recv(1) == b''
+                        except ConnectionResetError:
+                            pass
                     else:
                         if result == 'replace':
                             path.write_text(json.dumps(dict(pair, token=uuid.uuid4().hex)))
@@ -105,7 +109,8 @@ def verify_live(session, folder):
                                           play, transport=False, write=True)
         names = {item['name'] for item in listing['result']['tools']}
         assert 'rizz_live_status' in names and 'rizz_transport' not in names
-        assert data(observed)['status'] == snapshot and disabled['error']['code'] == -32602
+        assert data(observed)['status'] == snapshot and data(observed)['accepted'] is False
+        assert disabled['error']['code'] == -32602
         bad = [tool('transport', action='record'), tool('transport', action='status'),
                tool('transport', action='play', ticks=0), tool('transport', action='seek')]
         bad += [tool('transport', action='seek', ticks=v) for v in (True, 0.5, -1, 1_000_000_001)]
@@ -123,10 +128,14 @@ def verify_live(session, folder):
         for i, reply in enumerate(rest[:len(bad)]):
             data(reply, 'invalid_action' if i < 2 else 'invalid_ticks')
         for reply in rest[len(bad):]:
-            assert data(reply)['transport_accepted'] and data(reply)['status'] == snapshot
+            assert data(reply)['accepted'] and data(reply)['status'] == snapshot
+
+        veto = dict(version=1, ok=False, error=dict(code='transport_denied', message=token))
+        data(run([(dict(action='play'), veto)], play)[0], 'transport_denied')
 
         rejected = dict(version=1, ok=False, error=dict(code='busy', message=token + str(path)))
-        malformed = [success('play'), dict(success('status'), status=dict(snapshot, playing=token)),
+        malformed = [success('play'), dict(success('status'), accepted=True),
+                     dict(success('status'), status=dict(snapshot, playing=token)),
                      b'{"version":1,"version":1}\n', b'\xff\n', b' ' * 16384 + b'\n',
                      json.dumps(success('status')).encode()]
         cases = [rejected, *malformed, 'slow', 'replace']
