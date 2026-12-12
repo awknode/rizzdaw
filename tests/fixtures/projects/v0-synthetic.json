@@ -1,0 +1,119 @@
+{
+  "format": "rizzdaw-project",
+  "song": {
+    "bpm": 128.0,
+    "created": "2025-01-02T03:04:05Z",
+    "lanes": [
+      {
+        "balance": 0.25,
+        "fader_db": -3.0,
+        "fx": [
+          {
+            "kind": "filter",
+            "on": true,
+            "settings": {
+              "freq_hz": 250.0,
+              "mode": 1
+            },
+            "uuid": "00000000-0000-4000-8000-0000000000e1"
+          },
+          {
+            "kind": "gainpan",
+            "on": false,
+            "settings": {},
+            "uuid": "00000000-0000-4000-8000-0000000000e2"
+          }
+        ],
+        "muted": false,
+        "regions": [
+          {
+            "at_beats": 4.0,
+            "beats": 8.0,
+            "fades": {
+              "curve": "lin",
+              "in": 0.5,
+              "out": 1.0
+            },
+            "gain": -1.5,
+            "offset": 100,
+            "source": "00000000-0000-4000-8000-0000000000b1",
+            "uuid": "00000000-0000-4000-8000-0000000000d1"
+          }
+        ],
+        "rgb": [
+          255,
+          77,
+          141
+        ],
+        "soloed": true,
+        "title": "Beat",
+        "uuid": "00000000-0000-4000-8000-0000000000c1"
+      },
+      {
+        "fader_db": null,
+        "regions": [
+          {
+            "at_beats": 0.0,
+            "beats": 16.0,
+            "fades": {
+              "curve": "eqp",
+              "in": 0.0,
+              "out": 0.25
+            },
+            "gain": 0.0,
+            "offset": 0,
+            "source": "00000000-0000-4000-8000-0000000000b2",
+            "uuid": "00000000-0000-4000-8000-0000000000d2"
+          }
+        ],
+        "rgb": [
+          0,
+          128,
+          255
+        ],
+        "title": "Pad",
+        "uuid": "00000000-0000-4000-8000-0000000000c2"
+      }
+    ],
+    "loop_beats": [
+      4.0,
+      20.0
+    ],
+    "looping": true,
+    "main_out": {
+      "fader_db": 1.5,
+      "fx": [
+        {
+          "kind": "comp",
+          "settings": {
+            "ratio": 4.0
+          },
+          "uuid": "00000000-0000-4000-8000-0000000000e3"
+        }
+      ]
+    },
+    "modified": "2025-06-07T08:09:10Z",
+    "name": "Old Song",
+    "pool": {
+      "00000000-0000-4000-8000-0000000000b1": {
+        "ch": 2,
+        "digest": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "file": "C:\\old\\kick.wav",
+        "hz": 44100,
+        "length": 88200,
+        "relative": "kick.wav"
+      },
+      "00000000-0000-4000-8000-0000000000b2": {
+        "ch": 1,
+        "digest": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+        "file": "C:\\old\\pad.wav",
+        "hz": 48000,
+        "length": 480000,
+        "relative": null
+      }
+    },
+    "uuid": "00000000-0000-4000-8000-0000000000a0"
+  },
+  "version": 0,
+  "writer": "0.0.1"
+}

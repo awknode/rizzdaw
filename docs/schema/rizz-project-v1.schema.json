@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizzdaw.invalid/schema/rizz-project-v1.schema.json",
+  "title": "RizzDAW project, schema_version 1",
+  "description": "JSON payload of a .rizz container (SPEC 5.2) and of a .rizz.json debug export. Owned by T-12 (crates/rizz-persist/src/dto.rs). Unknown properties are allowed everywhere: readers preserve them on re-save (R-FILE-04). Refinements beyond the SPEC 5.2 example: project.sample_rate_hint, optional loop start/end, clip name/color, CLAP device instance, params on any device.",
+  "type": "object",
+  "required": ["rizz", "schema_version", "app_version", "project"],
+  "properties": {
+    "rizz": { "const": "project" },
+    "schema_version": { "const": 1, "description": "Readers open files with a higher value read-only." },
+    "app_version": { "type": "string", "description": "Version of RizzDAW that wrote the file." },
+    "project": { "$ref": "#/$defs/project" }
+  },
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+    "ticks": { "type": "integer", "description": "Musical time at 960 PPQ." },
+    "db": {
+      "description": "Decibels; the string \"-inf\" means silence (JSON has no infinity).",
+      "oneOf": [ { "type": "number" }, { "const": "-inf" } ]
+    },
+    "project": {
+      "type": "object",
+      "required": ["id", "title", "created_utc", "modified_utc", "tempo_bpm"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "title": { "type": "string" },
+        "created_utc": { "type": "string", "description": "RFC 3339 UTC." },
+        "modified_utc": { "type": "string", "description": "RFC 3339 UTC." },
+        "tempo_bpm": { "type": "number", "minimum": 20, "maximum": 999 },
+        "ppq": { "const": 960, "default": 960 },
+        "sample_rate_hint": {
+          "type": "integer", "minimum": 0, "maximum": 4294967295, "default": 48000,
+          "description": "Last engine sample rate in Hz; informational only (refinement of SPEC 5.2)."
+        },
+        "loop": { "$ref": "#/$defs/loop" },
+        "media": { "type": "array", "items": { "$ref": "#/$defs/media" }, "default": [] },
+        "tracks": { "type": "array", "items": { "$ref": "#/$defs/track" }, "default": [] },
+        "master": { "$ref": "#/$defs/master" },
+        "extensions": {
+          "type": "object", "default": {},
+          "description": "Free-form extension data, preserved verbatim by every reader."
+        }
+      }
+    },
+    "loop": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "start_ticks": { "$ref": "#/$defs/ticks", "minimum": 0 },
+        "end_ticks": { "$ref": "#/$defs/ticks", "description": "Exclusive; must be greater than start_ticks." }
+      },
+      "dependentRequired": { "start_ticks": ["end_ticks"], "end_ticks": ["start_ticks"] },
+      "description": "start_ticks/end_ticks are both omitted when no loop range is set."
+    },
+    "media": {
+      "type": "object",
+      "required": ["id", "abs_path", "blake3", "channels", "rate", "frames"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "rel_path": { "type": "string", "description": "Relative to the project file's folder, '/'-separated. Omitted when unknown." },
+        "abs_path": { "type": "string" },
+        "blake3": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+        "channels": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "rate": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+        "frames": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "track": {
+      "type": "object",
+      "required": ["id", "name", "color", "kind", "volume_db", "pan"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "name": { "type": "string" },
+        "color": { "$ref": "#/$defs/color" },
+        "kind": { "const": "audio" },
+        "volume_db": { "$ref": "#/$defs/db", "maximum": 6 },
+        "pan": { "type": "number", "minimum": -1, "maximum": 1 },
+        "mute": { "type": "boolean", "default": false },
+        "solo": { "type": "boolean", "default": false },
+        "clips": { "type": "array", "items": { "$ref": "#/$defs/clip" }, "default": [] },
+        "devices": { "type": "array", "items": { "$ref": "#/$defs/device" }, "default": [] }
+      }
+    },
+    "clip": {
+      "type": "object",
+      "required": ["id", "media", "start_ticks", "length_ticks", "fade_shape"],
+      "description": "Invariants: length_ticks > 0, fade_in_ticks + fade_out_ticks <= length_ticks, media refers to project.media.",
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "media": { "$ref": "#/$defs/uuid" },
+        "name": { "type": "string", "description": "Omitted when empty." },
+        "color": { "$ref": "#/$defs/color", "description": "Colour override; omitted when the track colour applies." },
+        "start_ticks": { "$ref": "#/$defs/ticks", "minimum": 0 },
+        "length_ticks": { "$ref": "#/$defs/ticks", "minimum": 1 },
+        "source_offset_frames": { "type": "integer", "minimum": 0, "default": 0, "description": "Frames at the media's native rate." },
+        "gain_db": { "$ref": "#/$defs/db", "maximum": 24, "default": 0.0 },
+        "fade_in_ticks": { "$ref": "#/$defs/ticks", "minimum": 0, "default": 0 },
+        "fade_out_ticks": { "$ref": "#/$defs/ticks", "minimum": 0, "default": 0 },
+        "fade_shape": { "enum": ["linear", "equal_power"] }
+      }
+    },
+    "params": {
+      "type": "object",
+      "description": "Stable parameter key (SPEC 3.3) -> finite number, or the snake_case choice token of an enumerated parameter. Non-finite values are never written.",
+      "additionalProperties": { "oneOf": [ { "type": "number" }, { "type": "string" } ] }
+    },
+    "device": {
+      "type": "object",
+      "required": ["id", "type"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "enabled": { "type": "boolean", "default": true },
+        "type": { "enum": ["builtin.gain_pan", "builtin.filter", "builtin.compressor", "clap"] },
+        "params": { "$ref": "#/$defs/params" },
+        "plugin_id": { "type": "string", "description": "CLAP plugin id (clap only)." },
+        "plugin_name": { "type": "string", "description": "Display name, shown for a missing plugin (clap only)." },
+        "instance": { "$ref": "#/$defs/uuid", "description": "Plugin instance id (clap only; refinement of SPEC 5.2). Readers assign a fresh id when absent." },
+        "state_b64": { "type": "string", "description": "Plugin state blob, standard base64 with padding (clap only, R-PLUG-04). Preserved untouched when the plugin is missing." }
+      },
+      "if": { "properties": { "type": { "const": "clap" } } },
+      "then": { "required": ["plugin_id"] },
+      "else": {
+        "not": {
+          "anyOf": [
+            { "required": ["plugin_id"] }, { "required": ["plugin_name"] },
+            { "required": ["instance"] }, { "required": ["state_b64"] }
+          ]
+        }
+      }
+    },
+    "master": {
+      "type": "object",
+      "properties": {
+        "volume_db": { "$ref": "#/$defs/db", "maximum": 6, "default": 0.0 },
+        "devices": { "type": "array", "items": { "$ref": "#/$defs/device" }, "default": [] }
+      }
+    }
+  }
+}

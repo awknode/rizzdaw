@@ -10,3 +10,24 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+default = []
+# Test-only fault-injection hooks for the atomic save (R-FILE-02). Never enable
+# in release builds; only `cargo test --features fault-injection` uses it.
+fault-injection = []
+
+[dependencies]
+rizz-core = { workspace = true }
+serde = { workspace = true }
+# float_roundtrip: exact f64 parsing, required for the verified save (R-FILE-02).
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+zstd = { workspace = true }
+blake3 = { workspace = true }
+uuid = { workspace = true }
+thiserror = { workspace = true }
+# DEPENDENCIES REQUESTED (integrator-approved, T-12): base64 for `state_b64`.
+base64 = "=0.22.1"
+
+[dev-dependencies]
+proptest = { workspace = true }

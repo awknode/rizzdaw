@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 780b077be9a2e39e0d60a3cf1efb6723ae11c91a3c3f983dcf7c36c8301b58a0 # shrinks to plan = DocPlan { title: "", created: "0000-00-00T00:00:00Z", tempo: 243.30471981538278, rate_hint: 0, loop_range: None, loop_enabled: false, media: [MediaPlan { abs: "ண", rel: None, hash: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], channels: 1, rate: 1, frames: 0 }], tracks: [], master_volume: None, master_devices: [] }
+cc 643fa943408a146e0097816184b5ddf4cec7c066c8cbd399d7466bcb7c57981c # shrinks to plan = DocPlan { title: "", created: "0000-00-00T00:00:00Z", tempo: 124.31373787509563, rate_hint: 0, loop_range: None, loop_enabled: false, media: [MediaPlan { abs: "®", rel: None, hash: [0, 0, 0, 0, 0, 0, 10, 225, 32, 228, 198, 238, 45, 122, 213, 239, 69, 153, 229, 37, 238, 175, 241, 154, 142, 85, 215, 231, 102, 166, 152, 196], channels: 17, rate: 304110, frames: 16873771387816908042 }], tracks: [], master_volume: Some(-146.0265), master_devices: [DevicePlan { enabled: true, kind: Clap { id: "wysjgbg.b", name: "$¥ꦌ^Sj2", state: None }, params: [("y", 3.0), ("mode", 0.0), ("freq_hz", 3.0), ("z_x7r_1_2__", 2.0)] }, DevicePlan { enabled: false, kind: Clap { id: "fttphner.qzpyo", name: "Ѩ𞹉", state: Some([99, 10, 200, 244, 92, 147, 217, 77, 239, 230, 162, 237, 207, 101, 171, 65, 152, 89, 208, 186, 153, 47, 219, 82, 172, 0, 234, 89, 177, 44, 39, 149, 228, 193, 68, 201, 160, 149]) }, params: [("freq_hz", 3.0)] }] }
