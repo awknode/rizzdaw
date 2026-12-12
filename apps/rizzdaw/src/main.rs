@@ -3,6 +3,19 @@
 use rizzdaw::{AppOptions, AppPaths, RizzApp};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Standalone builds may lack the sibling CLI. Still use an isolated
+    // subprocess with the exact same one-candidate protocol in that case.
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(rizz_plugin::scan::SCAN_SUBCOMMAND))
+    {
+        let (plugin, out) = rizz_plugin::scan::parse_child_args(std::env::args_os().skip(2))
+            .ok_or("Expected --one <plugin.clap> --out <report.json>")?;
+        std::process::exit(rizz_plugin::scan::run_child(
+            &plugin,
+            &out,
+            rizz_plugin_clap::scan_one,
+        ));
+    }
     let mut options = AppOptions::default();
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {
@@ -20,6 +33,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let paths = AppPaths::system()?;
     let dir = paths.local.join("logs");
     if std::fs::create_dir_all(&dir).is_ok() {
+        let mut logs: Vec<_> = std::fs::read_dir(&dir)?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|s| s.to_str())
+                    .and_then(|s| s.strip_prefix("rizzdaw-"))
+                    .and_then(|s| s.strip_suffix(".log"))
+                    .is_some_and(|s| s.len() == 8 && s.bytes().all(|b| b.is_ascii_digit()))
+            })
+            .collect();
+        logs.sort();
+        for path in logs.into_iter().rev().skip(6) {
+            let _ = std::fs::remove_file(path);
+        }
         let _ = tracing_subscriber::fmt()
             .with_ansi(false)
             .with_writer(move || {
@@ -37,6 +65,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .try_init();
     }
     options.paths = Some(paths);
+    let exe = std::env::current_exe()?;
+    if !exe
+        .with_file_name(format!("rizzdaw-cli{}", std::env::consts::EXE_SUFFIX))
+        .is_file()
+    {
+        options.scanner = Some(exe);
+    }
     let native = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()

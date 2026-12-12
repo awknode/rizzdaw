@@ -81,6 +81,7 @@ type DecodeResult = Result<Decoded, (Option<MediaId>, String)>;
 
 struct Batch {
     drop: Option<DropAt>,
+    locate: bool,
     count: usize,
     worker: JoinHandle<Vec<DecodeResult>>,
 }
@@ -91,6 +92,7 @@ pub(crate) struct Media {
     resampling: Vec<JoinHandle<Result<(), String>>>,
     pub missing: Vec<MediaId>,
     pub notices: Vec<String>,
+    pub located: std::collections::BTreeMap<MediaId, PathBuf>,
 }
 
 impl Media {
@@ -101,6 +103,7 @@ impl Media {
             resampling: Vec::new(),
             missing: Vec::new(),
             notices: Vec::new(),
+            located: Default::default(),
         }
     }
 
@@ -115,6 +118,7 @@ impl Media {
         self.loading.clear();
         self.resampling.clear();
         self.missing.clear();
+        self.located.clear();
         audio.cache = Arc::new(MediaCache::new());
         let mut jobs = Vec::new();
         for m in doc.media().values() {
@@ -130,6 +134,9 @@ impl Media {
 
     pub fn locate(&mut self, file: PathBuf, media: Arc<MediaRef>, audio: &Audio) {
         self.spawn(vec![(file, Some(media))], None, audio);
+        if let Some(batch) = self.loading.back_mut() {
+            batch.locate = true;
+        }
     }
 
     pub fn import(&mut self, files: Vec<PathBuf>, track: Option<TrackId>, at: i64, audio: &Audio) {
@@ -169,6 +176,7 @@ impl Media {
         });
         self.loading.push_back(Batch {
             drop,
+            locate: false,
             count,
             worker,
         });
@@ -231,6 +239,10 @@ impl Media {
                 insert(editor, drop, &ready)?;
             }
             for d in ready {
+                if batch.locate {
+                    self.located
+                        .insert(d.media.id(), PathBuf::from(d.media.path_absolute()));
+                }
                 editor.add_peaks(
                     d.media.id(),
                     d.name,

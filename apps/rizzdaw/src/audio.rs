@@ -176,8 +176,8 @@ impl Audio {
 
     pub fn banner(&self) -> Option<Banner> {
         match self.io.state() {
-            IoState::Running { .. } => None,
-            IoState::Lost { .. } => Some(Banner::DeviceLost),
+            // The native loss banner has actual Reconnect / Choose actions.
+            IoState::Running { .. } | IoState::Lost { .. } => None,
             IoState::Null => Some(Banner::NullAudio),
         }
     }
@@ -323,5 +323,57 @@ impl Audio {
             _ => return false,
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_audio_io::fake::FakeDevice;
+    use rizz_core::Ticks;
+
+    #[test]
+    fn device_rate_changes_keep_ticks_and_loss_stops_transport() {
+        let backend = FakeBackend::new();
+        backend.add_device(FakeDevice::new("test", "Test"));
+        backend.set_default(Some("test"));
+        let mut audio =
+            Audio::with_backend(Box::new(backend.clone()), false, &AudioSettings::default())
+                .unwrap();
+        let plugins = PluginHostService::new_with_clap(rizz_plugin::ScanCache::new());
+        let doc = crate::project::untitled();
+        audio.poll(&doc).unwrap();
+        audio.transport(TransportCmd::Seek(Ticks(960)));
+        audio.flush(&doc, &plugins).unwrap();
+        backend.render(256).unwrap();
+        assert_eq!(audio.status().position_samples, 24_000);
+        audio
+            .io
+            .open(AudioSettings {
+                sample_rate: Some(44_100),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(audio.poll(&doc).unwrap());
+        audio.flush(&doc, &plugins).unwrap();
+        backend.render(256).unwrap();
+        assert_eq!(audio.status().position_samples, 22_050);
+        audio.transport(TransportCmd::Play);
+        audio.flush(&doc, &plugins).unwrap();
+        backend.render(256).unwrap();
+        assert!(audio.status().playing);
+        backend.remove_device("test");
+        audio.poll(&doc).unwrap();
+        audio.flush(&doc, &plugins).unwrap();
+        assert!(matches!(audio.io.state(), IoState::Lost { .. }));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while audio.status().playing {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        backend.add_device(FakeDevice::new("test", "Test"));
+        backend.set_default(Some("test"));
+        audio.io.reconnect().unwrap();
+        assert!(matches!(audio.io.state(), IoState::Running { .. }));
     }
 }
