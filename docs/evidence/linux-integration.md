@@ -8,8 +8,8 @@ to reconstruct the scratch checkout and the required Windows gate.
 |---|---|---|
 | `main` | `4d6f776` | Unmodified Wave 2a baseline |
 | `task/T-34` | `913019f` | CR-002 snapshot-owned unknown fields and compatibility API |
-| `task/T-22` | `c4ee239` | Native app, stable-ID adapters and Cargo-generated lock |
-| `task/T-30` | `5e04ddb` | Seven headless journeys |
+| `task/T-22` | `c4ee239` → `046dbaa` | Native app, stable-ID adapters, Cargo-generated lock and corrected demo |
+| `task/T-30` | `5e04ddb` → `a7d7d3b` | Seven headless and seven real-app journeys |
 | `task/T-31` | `4292d40` | Performance fixture and diagnostic tools |
 | `task/L-PRE` | `b76df34` | Native plugin-path test, editor teardown, Linux preflight |
 
@@ -53,7 +53,7 @@ required and zero available. Use Vulkan on this host.
 
 ## App-inclusive preflight
 
-With all five branches at the commits above, the same preflight exited 1.
+With T-22 at `c4ee239` and T-30 at `5e04ddb`, the same preflight exited 1.
 Formatting, workspace Clippy, 65 fault-injection tests, cached dependency
 audit and the clean-room scan (350 files) exited 0. Workspace tests exited
 101: 497 passed, 7 failed, 2 ignored. The seven failing test names were
@@ -67,6 +67,35 @@ stable-ID compressor readings. The targeted test returned to `Diff: 1`.
 The original and corrected Linux dock captures have the same SHA-256:
 `faa95848f5169cc06d6bc6034dc73b24bb55b0d98a681e80e3aa4298248ea8d5`.
 No goldens or comparison thresholds were changed.
+
+At `046dbaa`, `xvfb-run -a bash scripts/check-linux.sh` again exited 1:
+497 passed, 7 failed, 2 ignored. Now **all eight** generated PNGs matched
+the Linux baseline byte-for-byte. All five other steps exited 0. The separate
+`cargo test --locked -p rizzdaw -- --include-ignored` rerun passed all six tests.
+
+## Real-app journeys
+
+The first GUI rerun with T-30 `c74ed31` passed 13 of 14. In J-7 a symlinked
+target directory caused the parent and writer subprocess to use different
+spellings for the same media directory. Relaunch preserved the audio but
+changed the relative paths. `a7d7d3b` validates directory identity and passes
+the original fixture path to the writer. The document equality check remains.
+This fixes the harness; project paths opened through different aliases remain
+a case to review separately.
+
+With T-22 `046dbaa` and T-30 `a7d7d3b`, the integrator reran:
+
+```sh
+cargo test --locked --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui -- --nocapture
+cargo clippy --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui --locked --all-targets -q -- -D warnings
+```
+
+Both exited 0: **14 passed, 0 failed, 0 ignored in 32.46 s**. The save,
+autosave and `RizzApp` save writers each reported `signal: 9 (SIGKILL)`.
+The app test exercised the actual timer, recovery dialog, restored save and
+subsequent clean launch. `pwsh -NoProfile -File scripts/cleanroom-check.ps1`
+exited 0 with 352 files scanned. The real-app journey harness uses in-memory
+egui windows and null audio. The native Xvfb smoke run above is separate.
 
 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1` exited
 127 on Linux (`powershell: command not found`). Windows verification, physical
