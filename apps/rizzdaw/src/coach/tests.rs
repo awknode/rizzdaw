@@ -1,4 +1,6 @@
-use egui::{Event, Key, Modifiers, OutputCommand};
+use std::fs;
+
+use egui::{Event, Key, Modifiers};
 use egui_kittest::{Harness, kittest::Queryable};
 use rizz_core::{Document, ProjectId, ProjectMeta, Rgb, Track, TrackId};
 use rizz_engine::mix::{Patch, Point, Role};
@@ -9,11 +11,11 @@ use rizz_ui::{
 use rizzdaw_cli::Staging;
 use serde_json::{Value, json};
 
-use super::plan::preview;
+use super::{plan::preview, save_recipe};
 use crate::RizzApp;
 
 #[test]
-fn native_preview_copy_apply_undo_and_stale_guard() {
+fn native_preview_save_apply_undo_and_stale_guard() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let mut h = Harness::builder()
         .with_size(egui::vec2(1280., 720.))
@@ -46,18 +48,13 @@ fn native_preview_copy_apply_undo_and_stale_guard() {
     h.get_by_label_contains("Fade up over bar 1");
     h.key_press(Key::Enter);
     h.run_steps(3);
-    h.get_by_label("Copy recipe").click();
-    h.step();
-    let recipe = h
-        .output()
-        .platform_output
-        .commands
-        .iter()
-        .find_map(|cmd| match cmd {
-            OutputCommand::CopyText(text) => Some(serde_json::from_str::<Value>(text).unwrap()),
-            _ => None,
-        })
-        .unwrap();
+    h.get_by_label("Save recipe…");
+    // Bypass only the native filename dialog; compare the saved action with
+    // the actual patch installed by Apply below.
+    let plan = preview(&before, id, "fade in").unwrap();
+    let path = save_recipe(dir.path().join("fade"), &plan).unwrap();
+    assert_eq!(path, dir.path().join("fade.json"));
+    let recipe: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(
         recipe,
         json!({"version":1,"actions":[{"op":"automate","track":id.to_string(),
@@ -103,7 +100,7 @@ fn native_preview_copy_apply_undo_and_stale_guard() {
     h.run_steps(3);
     h.get_by_label_contains("Reopen Ideas");
     assert!(h.query_by_label("Apply").is_none());
-    assert!(h.query_by_label("Copy recipe").is_none());
+    assert!(h.query_by_label("Save recipe…").is_none());
     h.key_press(Key::Escape);
     h.run_steps(4);
     h.get_by_label("Mix Map");
@@ -114,6 +111,26 @@ fn track(name: &str, patch: Patch) -> Track {
     patch
         .apply(&Track::new(TrackId::new(), name, Rgb::new(11, 12, 13)))
         .unwrap()
+}
+
+#[test]
+fn save_requires_a_new_json_destination() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let lead = track("Lead", Patch::default());
+    let id = lead.id();
+    let doc =
+        Document::new(ProjectMeta::new(ProjectId::new(), "Song", "", "")).with_track(lead.into());
+    let plan = preview(&doc, id, "open filter").unwrap();
+    let path = dir.path().join("idea.json");
+    fs::write(&path, b"original").unwrap();
+    for candidate in [path.clone(), dir.path().join("idea")] {
+        let error = save_recipe(candidate, &plan).unwrap_err();
+        assert!(error.contains("already exists"));
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+    }
+    assert!(save_recipe(dir.path().join("song.rizz"), &plan).is_err());
+    assert!(save_recipe(dir.path().join("missing/idea.json"), &plan).is_err());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 
 #[test]
