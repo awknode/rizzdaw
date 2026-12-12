@@ -61,6 +61,9 @@ impl AppPaths {
 pub(crate) struct Recovery {
     pub owner: RecoverySession,
     pub restored: Option<RecoveryOffer>,
+    // Bind to the version this editor opened/saved. A second editor may
+    // have written another project with the same UUID before our autosave.
+    pub origin_hash: Option<String>,
 }
 
 impl Recovery {
@@ -68,6 +71,7 @@ impl Recovery {
         Self {
             owner: RecoverySession::new(&paths.recovery(), project),
             restored: None,
+            origin_hash: None,
         }
     }
 
@@ -80,6 +84,20 @@ impl Recovery {
         {
             tracing::warn!("Cannot retire restored autosave: {e}");
         }
+    }
+
+    fn origin_matches(&self, source: &Path) -> bool {
+        if let Some(offer) = &self.restored {
+            return offer
+                .restore(&DspCodec)
+                .ok()
+                .and_then(|(_, path)| path)
+                .as_deref()
+                == Some(source);
+        }
+        self.origin_hash.as_ref().is_some_and(|hash| {
+            rizz_persist::paths::hash_file(source).is_ok_and(|actual| actual == *hash)
+        })
     }
 }
 
@@ -202,6 +220,7 @@ pub(crate) struct Snapshot {
 
 pub(crate) struct Saved {
     pub path: PathBuf,
+    pub origin_hash: Option<String>,
     pub snapshot: Arc<Document>,
     pub kind: SaveKind,
 }
@@ -284,15 +303,9 @@ impl Snapshot {
         }
         if matches!(kind, SaveKind::Project | SaveKind::Collect)
             && source.as_ref() == Some(&target)
-            && let Some(offer) = &recovery.restored
-            && offer
-                .restore(&DspCodec)
-                .ok()
-                .and_then(|(_, path)| path)
-                .as_ref()
-                != Some(&target)
+            && !recovery.origin_matches(&target)
         {
-            return Err("The original project changed after recovery. Use Save As.".into());
+            return Err("The original project changed or is unavailable. Use Save As.".into());
         }
         let path = match kind {
             SaveKind::Project | SaveKind::Json => {
@@ -338,16 +351,20 @@ impl Snapshot {
                         &DspCodec,
                         &policy,
                         SystemTime::now(),
-                        source.as_deref(),
+                        source.as_deref().filter(|p| recovery.origin_matches(p)),
                     )
                     .map_err(|e| e.to_string())?
             }
         };
-        if matches!(kind, SaveKind::Project | SaveKind::Collect) {
+        let origin_hash = if matches!(kind, SaveKind::Project | SaveKind::Collect) {
             recovery.clear();
-        }
+            rizz_persist::paths::hash_file(&path).ok()
+        } else {
+            None
+        };
         Ok(Saved {
             path,
+            origin_hash,
             snapshot: doc,
             kind,
         })
