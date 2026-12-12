@@ -134,8 +134,12 @@ impl Graph {
             for i in (0..n).rev() {
                 let feeds_solo = routes[i].destinations().any(|j| routes[j].needed);
                 routes[i].needed |= feeds_solo;
+                // A key already on a solo path must tap that isolated mix.
+                // Requesting its full inputs would also unmute them at master.
+                // Only off-path keys need their upstream audio opened here.
                 if (routes[i].through || routes[i].needed)
                     && let Some(j) = routes[i].side
+                    && !routes[j].through
                 {
                     routes[j].needed = true;
                 }

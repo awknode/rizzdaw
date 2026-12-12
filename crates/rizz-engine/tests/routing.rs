@@ -139,6 +139,63 @@ fn solo_keeps_the_detector_live_without_leaking_its_audio() {
 }
 
 #[test]
+fn solo_detector_cannot_open_other_inputs_of_an_audible_group() {
+    let mut p = Proj::new();
+    let group = p.add_track(bus(Role::Group));
+    let target = p.add_track(bus(Role::Group).with_solo(true));
+    for (level, solo) in [(0.1, true), (0.3, false)] {
+        let t = source(&mut p, dc(level, 24000));
+        let id = p.add_track(t.with_solo(solo));
+        edit(&mut p, id, |t| t.output = Some(group));
+    }
+    let baseline = render(p.compile(64), 64, 64);
+    assert_eq!(baseline.0, [0.1; 64]);
+    edit(&mut p, target, |t| t.duck_from = Some(group));
+    assert_eq!(render(p.compile(64), 64, 64), baseline);
+
+    // The same isolation must hold one hop upstream of a shared key bus.
+    let key = p.add_track(bus(Role::Group));
+    edit(&mut p, group, |t| t.output = Some(key));
+    edit(&mut p, target, |t| t.duck_from = Some(key));
+    assert_eq!(render(p.compile(64), 64, 64), baseline);
+
+    // Explicitly soloing the group still requests both inputs.
+    p.replace_track(p.track(group).with_solo(true));
+    assert_eq!(render(p.compile(64), 64, 64).0, [0.4; 64]);
+}
+
+#[test]
+fn clearing_return_solo_does_not_replay_a_pending_dry_impulse() {
+    let mut p = Proj::new();
+    let delay = builtin(BuiltinKind::GainPan);
+    let factory = TestFactory::default().with(delay.id(), || Box::new(LatencyProc::new(37)));
+    let group = p.add_track(bus(Role::Group).with_devices(vec![Arc::new(delay)]));
+    let t = source(&mut p, impulse(24000));
+    let id = p.add_track(t);
+    edit(&mut p, id, |t| {
+        t.send = Some(group);
+        t.send_db = -12.;
+    });
+    let mut r = OfflineRenderer::new(Arc::new(p.compile_with(&factory, 64)), 64).unwrap();
+    let (mut l, mut right) = ([0.; 512], [0.; 512]);
+    assert_no_alloc(|| r.render_into(&mut l[..10], &mut right));
+    for solo in [true, false] {
+        p.replace_track(p.track(group).with_solo(solo));
+        r.handle_mut()
+            .submit_plan(Arc::new(p.compile_with(&factory, 64)))
+            .unwrap();
+        assert_no_alloc(|| r.render_into(&mut l, &mut right));
+        if solo {
+            assert_eq!(nonzero(&l), [27]);
+            assert!(approx(l[27], 10f32.powf(-12. / 20.), 1e-6));
+        } else {
+            assert!(nonzero(&l).is_empty());
+        }
+        assert!(nonzero(&right).is_empty());
+    }
+}
+
+#[test]
 fn parallel_paths_align_before_group_devices_and_again_at_master() {
     let mut p = Proj::new();
     let a = builtin(BuiltinKind::GainPan);
