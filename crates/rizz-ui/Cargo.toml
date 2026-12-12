@@ -14,7 +14,7 @@ workspace = true
 [dependencies]
 rizz-core = { workspace = true }
 egui = { workspace = true }
-eframe = { workspace = true, features = ["wgpu", "accesskit", "default_fonts"] }
+eframe = { workspace = true, features = ["wgpu", "accesskit"] }
 egui-wgpu = { workspace = true }
 wgpu = { workspace = true }
 egui_extras = { workspace = true, features = ["svg"] }

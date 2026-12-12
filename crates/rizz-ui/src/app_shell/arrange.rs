@@ -600,7 +600,7 @@ impl ArrangeView {
         for (head, name, alpha, missing) in text_jobs {
             let tp = lp.with_clip_rect(head.shrink2(Vec2::new(6.0, 0.0)).intersect(lanes));
             let label = if missing {
-                format!("⚠ {name} — media missing")
+                format!("{name} — media missing")
             } else {
                 name
             };

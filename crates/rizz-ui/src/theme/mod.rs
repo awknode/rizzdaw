@@ -108,7 +108,9 @@ pub fn font_definitions() -> FontDefinitions {
     add("JetBrainsMono-Regular", MONO_REGULAR);
     add("JetBrainsMono-Medium", MONO_MEDIUM);
 
-    // Keep egui's default fonts as fallbacks (symbols/emoji).
+    // egui's own default fonts are not linked (their Ubuntu-font-1.0 licence is
+    // outside the D-7 allowlist). The bundled fonts cover every glyph the UI
+    // uses; kittest's missing-glyph panic policy verifies this in the tests.
     let fallback_prop = fonts
         .families
         .get(&FontFamily::Proportional)
