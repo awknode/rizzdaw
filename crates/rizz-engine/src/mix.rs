@@ -1,9 +1,19 @@
 //! Control-side patch model shared by the compiler and the native canvas.
-use rizz_core::{Passthrough, Track, TrackId};
+pub(crate) mod dsp;
+mod graph;
+
+pub(crate) use graph::Graph;
+use rizz_core::{Document, Passthrough, Track, TrackId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const KEY: &str = "org.rizzdaw.mix";
+
+/// Check a proposed edit before installing it. A deleted track is recoverable:
+/// compile reports a warning and keeps the remaining routes editable.
+pub fn validate_graph(doc: &Document) -> Result<(), String> {
+    Graph::build(doc).map(|_| ())
+}
 
 #[derive(Debug, Copy, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Role {
