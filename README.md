@@ -54,6 +54,12 @@ recipe previews from an agent client, see [MCP setup](docs/mcp.md).
 
 ## Follow a sound
 
+For a first mix change, select a track and choose **Ideas**. Try **Open
+filter** to brighten the sound through the first bar. Read the proposed
+change, then apply it or copy its recipe. These six guided suggestions
+run locally. The [agent guide](docs/agent-guide.md#from-a-suggestion-to-a-recipe)
+shows how to reuse them.
+
 ![Mix Map showing Afterglow's drum and bass group, shared effects and final output](docs/screenshots/mix-map.png)
 
 Open **Mix Map** or start with this playable example:

@@ -66,6 +66,7 @@ try {
             Copy-Item -LiteralPath 'scripts/rizz-mcp.py' -Destination $tools.FullName
             $shots = New-Item -ItemType Directory -Path (Join-Path $guideDir.FullName 'screenshots')
             Copy-Item -LiteralPath 'docs/screenshots/create-filter.png','docs/screenshots/create-roll.png' -Destination $shots.FullName
+            Copy-Item -LiteralPath 'docs/screenshots/pulse-drums.png','docs/screenshots/pulse-ideas.png' -Destination $shots.FullName
             $demoDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'examples/afterglow') -Force
             foreach ($file in 'Afterglow-Mix.rizz.json','moonrise.recipe.json','side-street.rack.json','break.wav','sub.wav','chords.wav','glass.wav') {
                 Copy-Item -LiteralPath (Join-Path 'examples/afterglow' $file) -Destination $demoDir.FullName

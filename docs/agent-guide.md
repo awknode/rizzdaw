@@ -98,6 +98,7 @@ For example, send the following request to an agent with CLI access:
 |---|---|---|
 | Write or replace a phrase | MIDI Studio → Generate, piano roll | `compose`, `notes` |
 | Change the arrangement | Timeline, transport | `clip`, `tempo`, `loop` |
+| Bring in a WAV beside the song | Import audio | `audio` |
 | Balance the song | Mixer, Final mix | `mix`, `master` |
 | Connect sounds | Mix Map groups, copies and cues | `bus`, `route` |
 | Move a control over time | Mix Map → Automation | `automate` |
@@ -120,6 +121,23 @@ project input limit. Use the live `actions` catalog for field constraints.
 trims. Preserve notes you want to keep. Editing a synth clip by recipe
 changes its live notes and retains its existing backing WAV. Use a current
 build to play the edits; an older audio-only reader can play the old take.
+
+## From a suggestion to a recipe
+
+Select a track in the arrangement and open **Ideas**. Choose a suggestion
+or type `fade in`, `move left to right`, `open filter`, `quieter`,
+`make space for Drums` or `send to Echo`. Use your actual track and bus
+names in the last two. Ideas recognizes these phrases locally. The preview
+describes one change; choose **Apply** to commit it, or **Copy recipe** to
+give the proposed action to an agent. Existing automation and connections
+are protected. Ctrl+Z undoes the change.
+
+![Opening the filter on Lead with a guided local suggestion](screenshots/pulse-ideas.png)
+
+The copied recipe uses IDs from this particular song. Inspect its current
+revision and set `revision` before applying the recipe to the saved file.
+For the beat generator, audio attachment and loudness analysis, see
+[From a beat to a finished mix](pulse.md).
 
 The installed catalog is the source of truth for programmatic edits. Physical
 recording, MIDI device selection and plugin editor gestures still require the
