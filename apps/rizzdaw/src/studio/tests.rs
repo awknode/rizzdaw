@@ -354,6 +354,60 @@ fn failed_midi_render_keeps_the_draft_and_allows_retry() {
 }
 
 #[test]
+fn sampler_handoff_guards_drafts_and_leaves_arrangement_intact() {
+    let case = Case::new();
+    let mut s = Session::new(&case.options()).unwrap();
+    let mut studio = Studio::default();
+    settle(&mut s, &mut studio);
+    let before = s.document().clone();
+    let path = case.0.join("source.wav");
+    std::fs::create_dir_all(&case.0).unwrap();
+    print::write(&path, &[[0.1; 2]; 4800], 48000).unwrap();
+    let mut patch = studio.sampler.save();
+    patch["reverse"] = json!(true);
+    studio.sampler.restore(&patch).unwrap();
+    studio.open_sample(path.clone(), &s);
+    assert!(studio.dialog_open() && studio.exclusive());
+    studio.switch(None);
+    studio.open_selected_midi(&s);
+    assert_eq!(studio.tab, Some(Tab::Sampler));
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(egui::vec2(960., 320.))
+        .build_ui_state(
+            |ui, (studio, s): &mut (Studio, Session)| {
+                studio.poll(s);
+                studio.ui(ui, s);
+            },
+            (studio, s),
+        );
+    h.run_steps(4);
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+    let (studio, s) = h.state_mut();
+    assert!(!studio.exclusive());
+    assert_eq!(studio.sampler.save(), patch);
+    studio.open_sample(path.clone(), s);
+    studio.sampler.restore(&patch).unwrap();
+    studio.confirm_sample(s);
+    assert!(studio.status.contains("changed"));
+    studio.open_sample(path.clone(), s);
+    h.run_steps(4);
+    h.get_by_label("Replace sample").click();
+    h.run_steps(4);
+    let (studio, s) = h.state_mut();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while studio.sampler.source_path() != Some(path.as_path()) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+        studio.poll(s);
+    }
+    assert!(Arc::ptr_eq(&before, s.document()));
+    assert_eq!(s.undo_len(), 0);
+    assert!(!studio.exclusive());
+}
+
+#[test]
 fn midi_load_cancel_preserves_draft_binding_and_roll_history() {
     let case = Case::new();
     let mut s = Session::new(&case.options()).unwrap();
@@ -382,7 +436,10 @@ fn midi_load_cancel_preserves_draft_binding_and_roll_history() {
     h.run_steps(3);
     let edited = h.state().0.midi.save();
     assert_eq!(edited["notes"][0]["key"], 61);
-    h.get_by_label("Load selected MIDI").click();
+    let (studio, s) = h.state_mut();
+    studio.switch(None);
+    studio.open_selected_midi(s);
+    assert!(studio.dialog_open() && studio.exclusive());
     h.run_steps(4);
     h.get_by_label("Cancel").click();
     h.run_steps(4);
@@ -414,7 +471,7 @@ fn midi_load_cancel_preserves_draft_binding_and_roll_history() {
     h.get_by_label("Load selected MIDI").click();
     h.run_steps(3);
     assert_eq!(h.state().0.midi.save(), original);
-    h.get_by_label("Close Studio").click();
+    h.state_mut().0.switch(None);
     h.run_steps(3);
 }
 
@@ -436,7 +493,7 @@ fn midi_clip_buttons_commit_to_arrange() {
         .unwrap()
         .command(CommandId::MidiStudio);
     h.run_steps(5);
-    h.get_by_label("Print to Arrange");
+    h.get_by_label("Print audio");
     h.get_by_label("Print CLAP…");
     h.get_by_label("Add MIDI clip").click();
     h.run_steps(3);
@@ -462,7 +519,7 @@ fn midi_clip_buttons_commit_to_arrange() {
 }
 
 #[test]
-fn modal_dispatch_isolated_from_shell_and_null_audio() {
+fn inline_dispatch_isolated_from_shell_and_null_audio() {
     let case = Case::new();
     let options = case.options();
     let mut h = Harness::builder()
@@ -504,7 +561,7 @@ fn modal_dispatch_isolated_from_shell_and_null_audio() {
             })
             .unwrap_or_else(|| panic!("hidden roll label: {label}"))
     };
-    assert!(painted_y("VEL") - painted_y("PITCH") > 270.);
+    assert!(painted_y("VEL") > painted_y("PITCH"));
     h.get_by_label("Close Studio").click();
     h.run_steps(3);
     let app = h.state().as_ref().unwrap();
@@ -676,7 +733,8 @@ fn drums_grid_pointer_then_keyboard_at_720p() {
     }
     h.get_by_label("Clear steps").click();
     h.run_steps(3);
-    let pos = egui::pos2(454., 332.);
+    let grid = h.get_by_label("Pad 1 step 1 velocity 0").rect();
+    let pos = grid.min + egui::vec2(grid.width() * 2.5 / 16., grid.height() * 1.5 / 4.);
     h.hover_at(pos);
     h.drag_at(pos);
     h.event(egui::Event::PointerButton {
@@ -691,10 +749,46 @@ fn drums_grid_pointer_then_keyboard_at_720p() {
         h.run_steps(3);
     }
     assert_eq!(&h.state().0.drums.rack.pads[1].steps[2..4], &[100, 92]);
+    h.state_mut().0.set_editor_focus(false);
+    h.key_press(egui::Key::Space);
+    h.key_press(egui::Key::Minus);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(3);
+    assert_eq!(h.state().0.drums.rack.pads[1].steps[3], 92);
+    h.state_mut().0.set_editor_focus(true);
     h.get_by_label("Undo beat").click();
     h.run_steps(3);
     assert_eq!(
         h.state().1.studio_data().unwrap()["rack"]["pads"][1]["steps"][3],
         100
+    );
+}
+
+#[test]
+fn compact_studio_keeps_tabs_and_grid_controls_in_view() {
+    let case = Case::new();
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(egui::vec2(960., 300.))
+        .build_ui_state(
+            |ui, (studio, s): &mut (Studio, Session)| {
+                studio.poll(s);
+                studio.ui(ui, s);
+            },
+            (Studio::default(), Session::new(&case.options()).unwrap()),
+        );
+    h.state_mut().0.switch(Some(Tab::Drums));
+    h.run_steps(4);
+    for label in ["Drums", "Print audio", "Clear steps", "Velocity", "Accent"] {
+        assert!(h.output().shapes.iter().any(|item| matches!(&item.shape, egui::Shape::Text(text) if text.galley.text() == label && item.clip_rect.contains_rect(text.visual_bounding_rect()))), "hidden: {label}");
+    }
+    h.get_by_label("Piano roll").click();
+    h.run_steps(3);
+    let end = h.get_by_label("Print CLAP…").rect();
+    let start = h.get_by_label("Synth").rect();
+    assert!(
+        end.right() <= 960.
+            && end.intersects(egui::Rect::from_x_y_ranges(0.0..=960., start.y_range())),
+        "{start:?} to {end:?}"
     );
 }

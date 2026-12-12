@@ -1,6 +1,6 @@
 use super::{
     Drums, Rack,
-    grid::{COLORS, HEADER, ROW},
+    grid::{COLORS, HEADER},
     import,
 };
 use crate::{Session, studio::Studio};
@@ -29,20 +29,25 @@ impl Studio {
         }
         let rate = session.engine().sample_rate;
         let before = drums.rack.clone();
-        let undo = drums.toolbar(ui, &mut self.status);
+        ui.set_min_width(820.);
+        let compact = ui.available_height() < 420.;
+        let undo = drums.toolbar(ui, &mut self.status, compact, self.editor_focus);
+        let row = ((ui.available_height() - HEADER - 45.) / 4.)
+            .floor()
+            .clamp(30., 52.);
         let mut hit = None;
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
-                vec2(246., HEADER + 4. * ROW),
+                vec2(246., HEADER + 4. * row),
                 Layout::top_down(Align::Min),
                 |ui| {
-                    hit = drums.voices(ui);
+                    hit = drums.voices(ui, row);
                 },
             );
             let step = head.map(|tick| tick as usize / (rizz_core::PPQ as usize / 4));
-            ui.vertical(|ui| hit = drums.grid(ui, step).or(hit));
+            ui.vertical(|ui| hit = drums.grid(ui, step, 4. * row, self.editor_focus).or(hit));
         });
-        drums.velocity(ui);
+        drums.velocity(ui, compact);
         drums.slices(ui, rate);
         drums.edited(before, ui.input(|i| i.pointer.primary_down()), undo);
         if let Some(row) = hit {
@@ -97,18 +102,20 @@ impl Drums {
         }
     }
 
-    fn toolbar(&mut self, ui: &mut Ui, status: &mut String) -> bool {
+    fn toolbar(&mut self, ui: &mut Ui, status: &mut String, compact: bool, focused: bool) -> bool {
         let mut undo = false;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Build a beat").size(21.).strong());
-            ui.colored_label(
-                TEXT_DIM,
-                "Choose a groove or tap the grid, then preview your bar.",
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.monospace("4 BEATS   /   16 STEPS");
+        if !compact {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Build a beat").size(21.).strong());
+                ui.colored_label(
+                    TEXT_DIM,
+                    "Choose a groove or tap the grid, then preview your bar.",
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.monospace("4 BEATS   /   16 STEPS");
+                });
             });
-        });
+        }
         ui.horizontal(|ui| {
             ui.label("Groove");
             for name in ["Pulse", "Breaks", "House", "Empty"] {
@@ -143,11 +150,12 @@ impl Drums {
                 }
             });
         });
-        undo || (!ui.ctx().text_edit_focused()
+        undo || (focused
+            && !ui.ctx().text_edit_focused()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Z)))
     }
 
-    fn voices(&mut self, ui: &mut Ui) -> Option<usize> {
+    fn voices(&mut self, ui: &mut Ui, row: f32) -> Option<usize> {
         let mut hit = None;
         ui.spacing_mut().item_spacing.y = 0.;
         ui.allocate_ui_with_layout(
@@ -164,12 +172,15 @@ impl Drums {
         );
         for (index, pad) in self.rack.pads.iter_mut().enumerate() {
             ui.allocate_ui_with_layout(
-                vec2(246., ROW),
+                vec2(246., row),
                 Layout::left_to_right(Align::Center),
                 |ui| {
                     let label = RichText::new(format!("▶ {}", index + 1)).strong().color(BG);
                     if ui
-                        .add_sized([46., 36.], Button::new(label).fill(COLORS[index]))
+                        .add_sized(
+                            [46., (row - 4.).min(36.)],
+                            Button::new(label).fill(COLORS[index]),
+                        )
                         .on_hover_text(format!("Audition pad {}", index + 1))
                         .clicked()
                     {
@@ -209,12 +220,12 @@ impl Drums {
         hit
     }
 
-    fn velocity(&mut self, ui: &mut Ui) {
+    fn velocity(&mut self, ui: &mut Ui, compact: bool) {
         let pad = &mut self.rack.pads[self.row];
         Frame::new()
             .fill(RAISED)
             .corner_radius(8)
-            .inner_margin(9)
+            .inner_margin(if compact { 3 } else { 9 })
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.set_width(ui.available_width());
@@ -236,9 +247,11 @@ impl Drums {
                     {
                         ui.selectable_value(velocity, value, label);
                     }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.colored_label(TEXT_DIM, "Right-click to select without editing");
-                    });
+                    if ui.available_width() > 260. {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.colored_label(TEXT_DIM, "Right-click to select without editing");
+                        });
+                    }
                 });
             });
         ui.colored_label(TEXT_DIM, "On the grid: click or Space to toggle   ·   Arrow keys to move   ·   + / − for velocity   ·   1–4 to play pads");

@@ -3,7 +3,7 @@ use crate::Session;
 use egui::{Button, Frame, Label, RichText, Ui, vec2};
 use rizz_ui::{
     model::UiModel,
-    theme::{self, PANEL, RAISED, SUCCESS, TEXT_DIM, WARNING},
+    theme::{self, RAISED, SUCCESS, TEXT_DIM, WARNING},
 };
 
 #[test]
@@ -57,8 +57,33 @@ impl Studio {
             return;
         }
         let ctx = root.ctx().clone();
+        if self.dialog_open() {
+            self.midi.set_editor_focus(false);
+        }
         if self.automation.is_some() {
             self.parameter_editor(&ctx, session);
+            return;
+        }
+        if let Some((path, _)) = &self.replace_sample {
+            let prompt = egui::Modal::new(egui::Id::unique("replace_sample")).show(&ctx, |ui| {
+                ui.set_width((ctx.content_rect().width() - 50.).clamp(240., 420.));
+                ui.heading("Replace sampler draft?");
+                ui.label("Loading a new source resets the slices, sound and beat. The original file and arrangement stay unchanged.");
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                ui.add(Label::new(RichText::new(name).strong()).truncate())
+                    .on_hover_text(path.display().to_string());
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        ui.close();
+                    }
+                    ui.button("Replace sample").clicked()
+                }).inner
+            });
+            if prompt.inner {
+                self.confirm_sample(session);
+            } else if prompt.should_close() {
+                self.replace_sample = None;
+            }
             return;
         }
         if self.replace_draft.is_some() {
@@ -82,109 +107,53 @@ impl Studio {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
             return;
         }
-        let available = ctx.content_rect().size();
-        let w = (available.x - 60.).clamp(200., 1060.);
-        let h = (available.y - 60.).clamp(120., 660.);
-        let frame = Frame::new()
-            .fill(PANEL)
-            .inner_margin(16)
-            .corner_radius(12)
-            .stroke((1., theme::STROKE));
-        let mut close = false;
-        let response = egui::Modal::new(egui::Id::unique("studio"))
-            .frame(frame)
-            .show(&ctx, |ui| {
-                // An Area starts with egui's default height. A scroll area's
-                // max_height alone never expands that first 400 pt viewport.
-                ui.set_width(w);
-                ui.set_height(h);
-                ui.spacing_mut().item_spacing = vec2(8., 7.);
-                ui.spacing_mut().button_padding = vec2(9., 4.);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("STUDIO").strong().size(17.).color(SUCCESS));
-                    if w > 500. {
-                        ui.separator();
-                        ui.monospace(format!(
-                            "{:.2} BPM   /   Tick {}",
-                            session.doc().tempo_bpm,
-                            cursor(session)
-                        ));
-                        if session.audio.null {
-                            ui.colored_label(WARNING, "Null audio · silent");
+        root.push_id("studio", |ui| {
+            ui.shrink_clip_rect(ui.available_rect_before_wrap());
+            ui.spacing_mut().item_spacing = vec2(6., 3.);
+            ui.spacing_mut().button_padding = vec2(6., 2.);
+            ui.spacing_mut().interact_size.y = 24.;
+            self.tabs(ui, session);
+            let pin_tools = ui.available_width() >= 900. && ui.available_height() >= 180.;
+            if pin_tools {
+                self.tools(ui, session);
+            }
+            egui::ScrollArea::both()
+                .id_salt(("editor", self.tab))
+                .min_scrolled_height(0.)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if !pin_tools {
+                        self.tools(ui, session);
+                    }
+                    if let Some(reason) = &self.protected {
+                        ui.colored_label(
+                            WARNING,
+                            format!("Studio draft protected · {reason} · Original data retained"),
+                        );
+                    } else if session.read_only() {
+                        ui.colored_label(
+                            WARNING,
+                            "Read-only project · Editing, printing and recording disabled",
+                        );
+                    } else if !self.dialog_open() {
+                        let bpm = session.doc().tempo_bpm;
+                        let head = self.head();
+                        match self.tab {
+                            Some(Tab::Midi) => {
+                                self.midi.set_editor_focus(self.editor_focus);
+                                self.midi.ui(ui, bpm, head);
+                            }
+                            Some(Tab::Sampler) => self.sampler.ui(ui, bpm, head),
+                            Some(Tab::Drums) => self.drum_editor(ui, session, head),
+                            Some(Tab::Record) => self.capture(ui, session),
+                            None => {}
                         }
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close = ui
-                            .add_enabled(
-                                !self.busy() && !self.midi.recording(),
-                                Button::new("Close Studio"),
-                            )
-                            .clicked();
-                        if self.recorder.active() || self.midi.recording() {
-                            ui.colored_label(theme::ACCENT_B, "TAKE ACTIVE");
-                        } else if self.busy() {
-                            ui.spinner();
-                        }
-                    });
                 });
-                egui::ScrollArea::both()
-                    .max_height(h - 38.)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_width((w - 10.).max(952.));
-                        self.tools(ui, session);
-                        if !self.status.is_empty() {
-                            ui.horizontal(|ui| {
-                                if ui.small_button("Dismiss notice").clicked() {
-                                    self.status.clear();
-                                }
-                                ui.add(Label::new(&self.status).truncate())
-                                    .on_hover_text(&self.status);
-                            });
-                        }
-                        ui.separator();
-                        if let Some(reason) = &self.protected {
-                            ui.colored_label(
-                                WARNING,
-                                format!(
-                                    "Studio draft protected · {reason} · Original data retained"
-                                ),
-                            );
-                        } else if session.read_only() {
-                            ui.colored_label(
-                                WARNING,
-                                "Read-only project · Editing, printing and recording disabled",
-                            );
-                        } else {
-                            let bpm = session.doc().tempo_bpm;
-                            let head = self.head();
-                            // Keep editors at full size; let recording grow with its take list.
-                            ui.scope(|ui| {
-                                if self.tab != Some(Tab::Record) {
-                                    ui.set_height(480.);
-                                }
-                                match self.tab {
-                                    Some(Tab::Midi) => self.midi.ui(ui, bpm, head),
-                                    Some(Tab::Sampler) => self.sampler.ui(ui, bpm, head),
-                                    Some(Tab::Drums) => self.drum_editor(ui, session, head),
-                                    Some(Tab::Record) => self.capture(ui, session),
-                                    None => {}
-                                }
-                            });
-                        }
-                    });
-            });
+        });
         self.triggers(session);
         self.sync(session);
-        if close
-            || (response.is_top_modal
-                && !response.any_popup_open
-                && ctx.input(|i| i.key_pressed(egui::Key::Escape)))
-        {
-            self.switch(None);
-            ctx.request_repaint();
-        }
-        if self.busy() || self.timeline.is_some() || self.tab == Some(Tab::Midi) {
+        if self.exclusive() || self.timeline.is_some() || self.tab == Some(Tab::Midi) {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
     }
@@ -310,158 +279,211 @@ impl Studio {
             });
     }
 
-    fn tools(&mut self, ui: &mut Ui, session: &mut Session) {
-        let editable = !session.read_only() && self.protected.is_none();
-        ui.horizontal(|ui| {
-            ui.add_enabled_ui(!self.busy() && !self.midi.recording(), |ui| {
+    fn tabs(&mut self, ui: &mut Ui, session: &Session) {
+        let width = ui.available_width();
+        ui.horizontal_wrapped(|ui| {
+            ui.add_enabled_ui(!self.exclusive(), |ui| {
                 for (tab, name) in [
                     (Tab::Midi, "Piano roll"),
                     (Tab::Sampler, "Sampler"),
                     (Tab::Drums, "Drums"),
                     (Tab::Record, "Record audio"),
                 ] {
-                    if ui.selectable_label(self.tab == Some(tab), name).clicked() {
+                    if ui.selectable_label(self.tab == Some(tab), name).clicked()
+                        && self.tab != Some(tab)
+                    {
                         self.switch(Some(tab));
                     }
                 }
             });
-            ui.separator();
-            match self.tab {
-                Some(Tab::Drums) => {
-                    ui.add_enabled_ui(editable && self.drums.protected.is_none(), |ui| {
-                        self.drums.files(ui, &mut self.status);
-                    });
-                }
-                Some(Tab::Midi) => {
-                    ui.label("Instrument");
-                    ui.add_enabled_ui(editable && !self.midi.recording(), |ui| {
-                        let before = self.sampled;
-                        ui.selectable_value(&mut self.sampled, false, "Synth");
-                        ui.selectable_value(&mut self.sampled, true, "Use sampler");
-                        if before != self.sampled {
-                            self.stop();
-                        }
-                        ui.add_enabled_ui(!self.busy() && self.discovery.is_none(), |ui| {
-                            ui.menu_button("Print CLAP…", |ui| self.clap_menu(ui, session));
-                        });
-                        if ui
-                            .add_enabled(!self.busy() && self.can_load(session), Button::new("Load selected MIDI"))
-                            .on_hover_text("Replace the piano roll draft with the selected clip's full pattern")
-                            .on_disabled_hover_text("Select one MIDI clip in Arrange first")
-                            .clicked()
-                            && let Err(e) = self.load_midi(session)
-                        {
-                            self.status = e;
-                        }
-                    });
-                }
-                Some(Tab::Sampler) => {
-                    let source = selected_source(session);
-                    if ui
-                        .add_enabled(
-                            editable && source.is_some(),
-                            Button::new("Load selected clip · whole source"),
-                        )
-                        .on_disabled_hover_text("Select an audio clip in Arrange first")
-                        .clicked()
-                        && let Some(path) = source
-                    {
-                        self.stop();
-                        self.sampler.load(path);
-                    }
-                    if let Some(path) = self.last_take.clone()
-                        && ui
-                            .add_enabled(editable, Button::new("Load last take"))
-                            .clicked()
-                    {
-                        self.stop();
-                        self.sampler.load(path);
-                    }
-                }
-                _ => {
-                    ui.label("Record to a new track at the arrangement cursor");
+            if self.recorder.active() || self.midi.recording() {
+                ui.colored_label(theme::ACCENT_B, "TAKE ACTIVE");
+            } else if self.busy() {
+                ui.spinner();
+            } else if self.timeline.is_some() {
+                ui.colored_label(SUCCESS, "Playing")
+                    .on_hover_text("Preview again to hear edits");
+            }
+            if width >= 720. {
+                ui.separator();
+                ui.monospace(format!(
+                    "{:.2} BPM  /  Tick {}",
+                    session.doc().tempo_bpm,
+                    cursor(session)
+                ));
+                if session.audio.null {
+                    ui.colored_label(WARNING, "Null audio · silent");
                 }
             }
+            if width >= 840. {
+                ui.separator();
+                let source = self.source_label(session);
+                ui.add(Label::new(RichText::new(&source).strong()).truncate())
+                    .on_hover_text(source);
+            }
         });
-        if !editable
+    }
+
+    fn source_label(&self, session: &Session) -> String {
+        let selected = super::pattern::selected(session).map_or("—", |c| c.name());
+        match self.tab {
+            Some(Tab::Midi) if self.can_update(session) => {
+                format!("Loaded & selected · {selected}")
+            }
+            Some(Tab::Midi) => {
+                let source = self.source.as_ref().map_or("Draft", |src| src.0.name());
+                format!("Selected: {selected}  /  Roll: {source}")
+            }
+            Some(Tab::Sampler) => format!("Selected: {selected}  /  Load uses the whole file"),
+            Some(Tab::Drums) => "Build a beat · 4 beats / 16 steps".into(),
+            _ => "Record to a new track at the cursor".into(),
+        }
+    }
+
+    fn tools(&mut self, ui: &mut Ui, session: &mut Session) {
+        if !self.status.is_empty() {
+            ui.horizontal(|ui| {
+                if ui.small_button("Dismiss notice").clicked() {
+                    self.status.clear();
+                }
+                ui.add(Label::new(&self.status).truncate())
+                    .on_hover_text(&self.status);
+            });
+        }
+        if session.read_only()
+            || self.protected.is_some()
             || self.tab == Some(Tab::Record)
             || (self.tab == Some(Tab::Drums) && self.drums.protected.is_some())
         {
             return;
         }
+        if ui.available_width() < 840. {
+            ui.add(Label::new(self.source_label(session)).truncate());
+        }
         Frame::new()
             .fill(RAISED)
-            .inner_margin(6)
+            .inner_margin(3)
             .corner_radius(6)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if ui
-                        .button("Preview")
-                        .on_hover_text("Play a snapshot of the draft. Preview again after editing.")
-                        .clicked()
-                        && let Err(e) = self.preview(session)
-                    {
-                        self.status = e;
-                    }
-                    if ui.button("Stop").clicked() {
-                        self.stop();
-                    }
-                    ui.add_enabled_ui(self.timeline.is_none(), |ui| {
-                        ui.checkbox(&mut self.repeating, "Repeat");
-                    });
-                    if self.timeline.is_some() {
-                        ui.colored_label(SUCCESS, "Playing");
-                    }
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    self.sources(ui, session);
                     ui.separator();
-                    let available = !self.busy() && !self.midi.recording();
-                    let synth = self.tab == Some(Tab::Midi) && !self.sampled;
-                    if synth {
-                        if ui
-                            .add_enabled(
-                                available,
-                                Button::new("Add MIDI clip").fill(theme::ACCENT_A),
-                            )
-                            .on_hover_text(
-                                "Add an editable synth pattern on a new track at the cursor",
-                            )
-                            .clicked()
-                            && let Err(e) = self.submit_midi(session, false)
-                        {
-                            self.status = e;
-                        }
-                        if ui
-                            .add_enabled(
-                                available && self.can_update(session),
-                                Button::new("Update MIDI clip"),
-                            )
-                            .on_hover_text("Apply this draft to the loaded clip in place")
-                            .on_disabled_hover_text("Load the selected MIDI clip first")
-                            .clicked()
-                            && let Err(e) = self.submit_midi(session, true)
-                        {
-                            self.status = e;
-                        }
+                    self.audition_controls(ui, session);
+                    ui.separator();
+                    self.commit_controls(ui, session);
+                    if ui.available_width() > 185. {
+                        ui.colored_label(TEXT_DIM, "Draft saves with project");
                     }
-                    if ui
-                        .add_enabled(available, Button::new("Print to Arrange"))
-                        .on_hover_text("Print a fixed audio track at the cursor")
-                        .clicked()
-                        && let Err(e) = self.print(session)
-                    {
-                        self.status = e;
-                    }
-                    ui.colored_label(
-                        TEXT_DIM,
-                        if self.tab == Some(Tab::Drums) && self.timeline.is_some() {
-                            "Playing a snapshot · Preview again to hear edits"
-                        } else if synth {
-                            "Draft saves with project"
-                        } else {
-                            "Draft saves with project · Print adds a new audio track at cursor"
-                        },
-                    );
                 });
             });
+    }
+
+    fn sources(&mut self, ui: &mut Ui, session: &Session) {
+        let available = !self.exclusive();
+        match self.tab {
+            Some(Tab::Drums) => self.drums.files(ui, &mut self.status),
+            Some(Tab::Midi) => {
+                ui.add_enabled_ui(available, |ui| {
+                    let before = self.sampled;
+                    ui.selectable_value(&mut self.sampled, false, "Synth");
+                    ui.selectable_value(&mut self.sampled, true, "Use sampler");
+                    if before != self.sampled {
+                        self.stop();
+                    }
+                });
+                if ui
+                    .add_enabled(
+                        available && self.can_load(session),
+                        Button::new("Load selected MIDI"),
+                    )
+                    .on_hover_text(
+                        "Replace the piano roll draft with the selected clip's full pattern",
+                    )
+                    .on_disabled_hover_text("Select one MIDI clip in Arrange first")
+                    .clicked()
+                {
+                    self.open_selected_midi(session);
+                }
+            }
+            Some(Tab::Sampler) => {
+                let source = selected_source(session);
+                if ui
+                    .add_enabled(
+                        available && source.is_some(),
+                        Button::new("Load selected clip"),
+                    )
+                    .on_disabled_hover_text("Select an audio clip in Arrange first")
+                    .clicked()
+                    && let Some(path) = source
+                {
+                    self.open_sample(path, session);
+                }
+                if let Some(path) = self.last_take.clone()
+                    && ui
+                        .add_enabled(available, Button::new("Load last take"))
+                        .clicked()
+                {
+                    self.open_sample(path, session);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn audition_controls(&mut self, ui: &mut Ui, session: &Session) {
+        if ui
+            .button("Preview")
+            .on_hover_text("Play a snapshot of the draft. Preview again after editing.")
+            .clicked()
+            && let Err(e) = self.preview(session)
+        {
+            self.status = e;
+        }
+        if ui.button("Stop preview").clicked() {
+            self.stop();
+        }
+        ui.add_enabled_ui(self.timeline.is_none(), |ui| {
+            ui.checkbox(&mut self.repeating, "Repeat");
+        });
+    }
+
+    fn commit_controls(&mut self, ui: &mut Ui, session: &mut Session) {
+        let available = !self.exclusive();
+        let synth = self.tab == Some(Tab::Midi) && !self.sampled;
+        if synth {
+            let update = available && self.can_update(session);
+            if ui
+                .add_enabled(available, Button::new("Add MIDI clip").selected(!update))
+                .on_hover_text("Add an editable synth pattern on a new track at the cursor")
+                .clicked()
+                && let Err(e) = self.submit_midi(session, false)
+            {
+                self.status = e;
+            }
+            if ui
+                .add_enabled(update, Button::new("Update MIDI clip").selected(update))
+                .on_hover_text("Apply this draft to the loaded clip in place")
+                .on_disabled_hover_text("Select the loaded MIDI clip, or load a different one")
+                .clicked()
+                && let Err(e) = self.submit_midi(session, true)
+            {
+                self.status = e;
+            }
+        }
+        if ui
+            .add_enabled(available, Button::new("Print audio").selected(!synth))
+            .on_hover_text("Print a fixed audio track at the cursor")
+            .clicked()
+            && let Err(e) = self.print(session)
+        {
+            self.status = e;
+        }
+        if self.tab == Some(Tab::Midi) {
+            ui.add_enabled_ui(available && self.discovery.is_none(), |ui| {
+                ui.menu_button("Print CLAP…", |ui| self.clap_menu(ui, session));
+            });
+        }
     }
 
     fn capture(&mut self, ui: &mut Ui, session: &Session) {
@@ -472,7 +494,7 @@ impl Studio {
                 "Input disabled under null audio. Restart with an audio device to record.",
             );
         } else {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.add_enabled_ui(!self.recorder.active(), |ui| {
                     ui.checkbox(&mut self.backing, "Play arrangement on capture start · approximate timing, no latency compensation");
                 });
@@ -481,9 +503,7 @@ impl Studio {
                         .on_hover_text(path.display().to_string())
                         .clicked()
                 {
-                    let path = path.clone();
-                    self.switch(Some(Tab::Sampler));
-                    self.sampler.load(path);
+                    self.open_sample(path.clone(), session);
                 }
             });
             ui.add_enabled_ui(self.importing.is_none(), |ui| {

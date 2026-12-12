@@ -6,8 +6,7 @@ use rizz_ui::theme::{BG, PANEL, STROKE, SUCCESS, TEXT, TEXT_DIM, TRACK_COLORS, W
 
 pub(super) const COLORS: [Color32; 4] =
     [TRACK_COLORS[9], WARNING, TRACK_COLORS[4], TRACK_COLORS[7]];
-pub(super) const ROW: f32 = 52.;
-pub(super) const HEADER: f32 = 26.;
+pub(super) const HEADER: f32 = 21.;
 
 struct Grid(Rect);
 
@@ -16,12 +15,16 @@ impl Grid {
         let group = self.0.width() / 4.;
         let pitch = (group - 6.) / 4.;
         let x = group * (step / 4) as f32 + pitch * (step % 4) as f32;
-        Rect::from_min_size(self.0.min + vec2(x, row as f32 * ROW), vec2(pitch, ROW))
-            .shrink2(vec2(2., 4.))
+        let height = self.0.height() / 4.;
+        Rect::from_min_size(
+            self.0.min + vec2(x, row as f32 * height),
+            vec2(pitch, height),
+        )
+        .shrink2(vec2(2., (height * 0.07).round()))
     }
 
     fn at(&self, pos: Pos2) -> Option<(usize, usize)> {
-        let row = ((pos.y - self.0.top()) / ROW) as usize;
+        let row = ((pos.y - self.0.top()) * 4. / self.0.height()) as usize;
         let step = (0..16).find(|&step| self.cell(row, step).contains(pos))?;
         (row < 4).then_some((row, step))
     }
@@ -50,16 +53,25 @@ impl Drums {
     }
 
     /// One tab stop for the sequencer. Enter/Space activate via Response::clicked.
-    pub(super) fn grid(&mut self, ui: &mut Ui, playing: Option<usize>) -> Option<usize> {
+    pub(super) fn grid(
+        &mut self,
+        ui: &mut Ui,
+        playing: Option<usize>,
+        height: f32,
+        focused: bool,
+    ) -> Option<usize> {
         let width = ui.available_width();
         ui.add_space(HEADER);
-        let (rect, response) = ui.allocate_exact_size(vec2(width, 4. * ROW), Sense::click());
+        let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
         let grid = Grid(rect);
         let hovered = response.hover_pos().and_then(|p| grid.at(p));
-        if response.clicked() || response.secondary_clicked() {
+        let pointer =
+            response.clicked_by(egui::PointerButton::Primary) || response.secondary_clicked();
+        if !focused && response.has_focus() {
+            response.surrender_focus();
+        }
+        if pointer || (focused && response.clicked()) {
             response.request_focus();
-            let pointer =
-                response.clicked_by(egui::PointerButton::Primary) || response.secondary_clicked();
             if pointer && let Some(cell) = hovered {
                 (self.row, self.step) = cell;
             }
@@ -69,7 +81,7 @@ impl Drums {
             }
         }
         let mut hit = None;
-        if response.has_focus() {
+        if focused && response.has_focus() {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(
                     response.id,
@@ -108,7 +120,7 @@ impl Drums {
                 TEXT_DIM
             };
             painter.text(
-                pos2(x, rect.top() - 14.),
+                pos2(x, rect.top() - HEADER / 2.),
                 Align2::CENTER_CENTER,
                 step + 1,
                 FontId::monospace(13.),
@@ -142,7 +154,7 @@ impl Drums {
                         FontId::monospace(13.),
                         BG,
                     );
-                    let start = cell.left_bottom() + vec2(6., -8.);
+                    let start = cell.left_bottom() + vec2(6., -4.);
                     painter.line_segment(
                         [
                             start,
