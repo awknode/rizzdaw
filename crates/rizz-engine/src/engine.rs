@@ -4,9 +4,9 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use rizz_core::Ticks;
 use rizz_core::engine_api::{EngineStatus, MeterFrame, TransportCmd};
 use rizz_core::time::TimeMap;
+use rizz_core::{Samples, Ticks};
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 
 use crate::clock::{Clock, MonotonicClock};
@@ -108,6 +108,47 @@ impl Transport {
             None => plan.loop_samples(),
         };
         self.loop_samples = range.filter(|&(s, e)| enabled && s >= 0 && s < e);
+    }
+
+    /// Only the installed winner changes musical time. Queued seeks run
+    /// afterwards, against its map, and can still target outside the loop.
+    fn install_plan(&mut self, previous: Option<&RenderPlan>, next: &RenderPlan) {
+        let old_loop = self.loop_samples;
+        self.loop_override = None;
+        self.resolve_loop(Some(next));
+        let Some(old) = previous.map(RenderPlan::time_map) else {
+            return;
+        };
+        let new = next.time_map();
+        if old.tempo() == new.tempo() {
+            return;
+        }
+        // Same engine rate. Preserve rounded tick anchors (notably Seek),
+        // but don't quantize the running head to an integer tick.
+        let project = |sample| {
+            let tick = old.samples_to_ticks(Samples(sample));
+            if old.ticks_to_samples(tick).get() == sample {
+                new.ticks_to_samples(tick).get()
+            } else {
+                (sample as f64 * old.tempo().get() / new.tempo().get()).round() as i64
+            }
+        };
+        let same_loop = old_loop
+            .zip(self.loop_samples)
+            .filter(|&((s, e), range)| (project(s), project(e)) == range);
+        let remap = |sample| {
+            let mapped = project(sample);
+            // Rounding the final frame up to the exclusive end would lose
+            // the loop. Only constrain positions already inside this loop.
+            if let Some(((s, e), (start, end))) = same_loop
+                && (s..e).contains(&sample)
+            {
+                return mapped.max(start).min(end - 1);
+            }
+            mapped
+        };
+        self.position = remap(self.position);
+        self.play_start = remap(self.play_start);
     }
 
     fn seek_samples(&mut self, s: i64) {
@@ -505,13 +546,12 @@ impl Engine {
             // SAFETY: distinct claimed plans, as above. No other RT borrows.
             unsafe { hand_over(old, old.rt_mut(), next, rt) };
         }
+        self.transport.install_plan(self.active.as_deref(), next);
         std::mem::swap(&mut self.active, &mut self.staged);
         if let Some(old) = self.staged.take() {
             self.retire_plan(old);
         }
         self.faulted = false;
-        self.transport.loop_override = None;
-        self.transport.resolve_loop(self.active.as_deref());
     }
 
     fn process_inner(&mut self, out: &mut [&mut [f32]], frames: usize) {

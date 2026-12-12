@@ -104,6 +104,8 @@ pub enum CompileIssueKind {
     Validation,
     /// A clip's media is not in the pool or not decoded; the clip is silent.
     MediaUnavailable,
+    /// A supported synth pattern exceeds the render budget and needs its backing media.
+    SynthBudgetExceeded,
     /// A clip's source range was clamped to the media length (§3.2).
     SourceClamped,
     /// A device could not be created; it passes audio through.
@@ -863,7 +865,17 @@ impl Compiler<'_> {
         // source_offset is at the media's native rate (§3.2); convert to the
         // engine rate, rounding half away from zero.
         let src = rescale(c.source_offset().get(), sr, mref.native_rate());
-        let (source, frames) = if let Some(synth) = self.synth.compile(c, tm, src) {
+        let synth = self.synth.compile(c, tm, src).unwrap_or_else(|reason| {
+            self.report.warn(
+                CompileIssueKind::SynthBudgetExceeded,
+                format!(
+                    "clip {}: {reason}; falling back to fixed audio. Reduce synth polyphony or note count to follow tempo changes",
+                    c.id()
+                ),
+            );
+            None
+        });
+        let (source, frames) = if let Some(synth) = synth {
             let frames = synth.frames;
             (ClipSource::Synth(synth), frames)
         } else if let Some(buf) = self.media.decoded(mref, sr) {
