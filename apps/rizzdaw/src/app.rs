@@ -303,7 +303,9 @@ fn dock_input(model: &Session, files: Arc<Vec<String>>) -> DockInput {
                 } => DeviceCardData {
                     id,
                     type_id: "clap".into(),
-                    title: if model.host().is_missing(*instance) {
+                    title: if model.plugins.failed_restore(*instance) {
+                        format!("Restore failed: {plugin_name}")
+                    } else if model.host().is_missing(*instance) {
                         format!("Missing plugin: {plugin_name}")
                     } else {
                         plugin_name.clone()

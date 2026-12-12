@@ -364,6 +364,12 @@ impl Session {
         self.plugins.set_param(id, param, value)
     }
 
+    /// Retry a missing or rejected plugin with the original document bytes.
+    pub fn retry_plugin_restore(&mut self, id: PluginInstanceId) -> Result<(), String> {
+        self.audio.rebuild = true;
+        self.plugins.retry_restore(id, self.editor.document())
+    }
+
     fn insert(&self, name: &str) -> Result<EditCommand, String> {
         let kind = match name {
             "Filter" => DeviceKind::Builtin(BuiltinKind::Filter),
@@ -530,7 +536,13 @@ impl UiModel for Session {
             return Ok(None);
         }
         let old = self.document().clone();
-        let result = self.editor.apply(action.clone())?;
+        if let A::Edit(EditCommand::AddDevice { kind, .. }) = &action {
+            self.plugins.prepare_insert(kind)?;
+        }
+        let result = self.editor.apply(action.clone()).inspect_err(|_| {
+            // A rejected AddDevice must not leave an unreferenced instance.
+            self.plugins.reconcile(&old);
+        })?;
         if !Arc::ptr_eq(&old, self.document())
             && !matches!(action,A::Edit(ref cmd) if self.audio.fast_edit(cmd))
         {

@@ -242,7 +242,14 @@ fn plugin_controls(ui: &mut egui::Ui, s: &mut Session) -> Result<(), String> {
             any = true;
             ui.heading(format!("{owner} — {plugin_name}"));
             if s.host().is_missing(instance) {
-                ui.label("Missing plugin — state preserved");
+                ui.label(if s.plugins.failed_restore(instance) {
+                    "Plugin rejected its saved state — original state preserved"
+                } else {
+                    "Missing plugin — state preserved"
+                });
+                if ui.button("Retry restore").clicked() {
+                    s.retry_plugin_restore(instance)?;
+                }
                 continue;
             }
             if s.host().has_editor(instance) {

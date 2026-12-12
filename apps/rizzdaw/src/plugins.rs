@@ -120,6 +120,55 @@ impl Plugins {
         }
     }
 
+    pub fn failed_restore(&self, id: Id) -> bool {
+        self.failed_restore.contains(&id)
+    }
+
+    /// Only a deliberate retry can take a rejected blob out of quarantine.
+    /// The document, including the blob, is never modified by a retry.
+    pub fn retry_restore(&mut self, id: Id, doc: &Document) -> Result<(), String> {
+        if !self.host.is_missing(id) || !self.live.contains_key(&id) {
+            return Err("This plugin is not awaiting restore".into());
+        }
+        self.remove(id);
+        self.reconcile(doc);
+        if self.host.is_missing(id) {
+            return Err(
+                "Plugin still unavailable or rejected its state. Original state preserved.".into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Picker and browser insertions must support saving *before* we record
+    /// the edit. Unknown IDs and pre-populated slots use the restoring path
+    /// instead, which supports offline placeholders.
+    pub fn prepare_insert(&mut self, kind: &DeviceKind) -> Result<(), String> {
+        if let DeviceKind::Clap {
+            plugin_id,
+            instance,
+            state: None,
+            ..
+        } = kind
+            && self
+                .host
+                .registry()
+                .plugins()
+                .iter()
+                .any(|p| p.id == *plugin_id)
+        {
+            self.host
+                .instantiate_with_id(plugin_id, *instance)
+                .map_err(|e| format!("Cannot insert {plugin_id}: {e}"))?;
+            if let Err(e) = self.host.capture_state(*instance) {
+                self.host.remove_instance(*instance);
+                return Err(format!("Cannot save state for {plugin_id}: {e}"));
+            }
+            self.live.insert(*instance, kind.clone());
+        }
+        Ok(())
+    }
+
     pub fn load(&mut self, doc: &Document) {
         for id in self.live.keys().copied().collect::<Vec<_>>() {
             self.remove(id);
@@ -227,7 +276,7 @@ impl Plugins {
                         .live
                         .keys()
                         .copied()
-                        .filter(|id| self.host.is_missing(*id))
+                        .filter(|id| self.host.is_missing(*id) && !self.failed_restore(*id))
                         .collect::<Vec<_>>()
                     {
                         self.remove(id);
