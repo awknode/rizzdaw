@@ -30,6 +30,7 @@ const EDGE: Color32 = Color32::from_rgb(57, 65, 86);
 pub(crate) struct Canvas {
     visible: bool,
     selected: Option<TrackId>,
+    rename: Option<String>,
     view: View,
     init: bool,
     error: Option<String>,
@@ -80,6 +81,7 @@ impl Canvas {
     }
 
     fn select(&mut self, id: Option<TrackId>) {
+        self.rename = None;
         self.selected = id;
         self.removing = None;
         self.error = None;
@@ -191,6 +193,13 @@ impl Canvas {
 
     fn header(&mut self, ui: &mut Ui, session: &mut Session, small: bool) {
         let playing = session.engine().playing;
+        if self.rename.is_some()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.rename = None;
+            self.error = None;
+        }
         let free = !egui::Popup::is_any_open(ui.ctx()) && !ui.ctx().egui_wants_keyboard_input();
         let key = |mods, key| free && ui.input_mut(|i| i.consume_key(mods, key));
         let escape = key(egui::Modifiers::NONE, egui::Key::Escape);
