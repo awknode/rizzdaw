@@ -202,6 +202,7 @@ impl RizzApp {
         }
         if self.studio.visible() {
             self.studio.ui(&mut body, &mut self.session);
+            self.sample_drop(&mut body, blocked || self.studio.sample_unavailable());
         }
     }
 }

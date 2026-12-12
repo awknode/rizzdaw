@@ -99,6 +99,10 @@ impl Studio {
         self.tab.is_some()
     }
 
+    pub fn sample_unavailable(&self) -> bool {
+        self.protected.is_some() || self.sampler.loading()
+    }
+
     pub fn active_tab(&self) -> Option<Tab> {
         self.tab
     }

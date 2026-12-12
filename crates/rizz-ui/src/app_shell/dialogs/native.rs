@@ -108,6 +108,8 @@ fn workspace(ui: &mut Ui) {
     row(ui, "Preview / stop draft", "Ctrl+Space");
     row(ui, "Move in the drum grid", "Arrow keys");
     row(ui, "Toggle focused drum step", "Space");
+    row(ui, "Open drum step menu", "Shift+F10");
+    row(ui, "Erase a piano roll note", "Alt+click");
     hint(ui, "Click a track header to return to arrangement keys.");
 
     section(ui, "Files & gestures");

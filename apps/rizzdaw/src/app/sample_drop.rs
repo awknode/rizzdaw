@@ -13,6 +13,13 @@ const UNSUPPORTED: &str = "Sampler drop requires a WAV file";
 impl RizzApp {
     /// Shared with DockAction::LoadSampler. Studio owns replacement confirmation.
     pub(super) fn load_sampler(&mut self, path: PathBuf) {
+        if self.session.read_only() || self.studio.sample_unavailable() || self.studio.exclusive() {
+            self.shell.toasts_mut().push(
+                Kind::Info,
+                "Sampler unavailable · finish loading or open a writable project",
+            );
+            return;
+        }
         self.files.stop();
         self.studio.open_sample(path, &self.session);
         self.host.focus();

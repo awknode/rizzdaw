@@ -8,7 +8,8 @@ to work on its draft.
 ## Change a phrase
 
 1. Click **Lantern call** on the first track at bar 5. Check the name and
-   bar in the editor. Right-click a note to see its editing options.
+   bar in the editor. Right-click a note to duplicate it, change its velocity
+   or delete it. **Alt+click** erases a note immediately.
 2. Move a note, click **Preview** and listen to the draft by itself. When
    Studio owns the keyboard, **Ctrl+Space** starts or stops the preview.
    Restart the preview to hear further changes.
@@ -49,6 +50,7 @@ To turn your edits into a recording on a new track, choose **Print audio**.
 
 The shortcuts work from the arrangement and Studio. Finish text entry or
 close an open menu first. The focused drum grid uses **Space** to toggle a
-step. Right-click a step for its options. Use **Help → Keyboard Shortcuts**
+step. Right-click a step or press **Shift+F10** on the focused grid for its
+options. Use **Help → Keyboard Shortcuts**
 for the rest of the controls. See [drafts and clip selection](workspace.md)
 for what happens when you switch between clips.

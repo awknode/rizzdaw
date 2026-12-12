@@ -307,17 +307,21 @@ fn native_920_panel_draw_move_resize_velocity_and_erase() {
     rizz_ui::theme::install(&ctx);
     let mut studio = MidiStudio::default();
     frame(&ctx, &mut studio, vec![]);
-    let gesture = |studio: &mut MidiStudio, from, to, button| {
+    let gesture = |studio: &mut MidiStudio, from, to, modifiers| {
         let event = |pos, pressed| Event::PointerButton {
             pos,
-            button,
+            button: PointerButton::Primary,
             pressed,
-            modifiers: Default::default(),
+            modifiers,
         };
         frame(
             &ctx,
             studio,
-            vec![Event::PointerMoved(from), event(from, true)],
+            vec![
+                Event::ModifiersChanged(modifiers),
+                Event::PointerMoved(from),
+                event(from, true),
+            ],
         );
         frame(&ctx, studio, vec![Event::PointerMoved(to)]);
         frame(&ctx, studio, vec![event(to, false)]);
@@ -326,7 +330,7 @@ fn native_920_panel_draw_move_resize_velocity_and_erase() {
         &mut studio,
         pos2(65., 200.),
         pos2(98., 200.),
-        PointerButton::Primary,
+        egui::Modifiers::NONE,
     );
     assert_eq!(studio.notes().len(), 1);
     let old = studio.notes()[0];
@@ -335,28 +339,28 @@ fn native_920_panel_draw_move_resize_velocity_and_erase() {
         &mut studio,
         pos2(65., 200.),
         pos2(173., 215.),
-        PointerButton::Primary,
+        egui::Modifiers::NONE,
     );
     assert_eq!(studio.notes()[0], (960, 480, old.2 - 1, 100));
     gesture(
         &mut studio,
         pos2(214., 215.),
         pos2(270., 215.),
-        PointerButton::Primary,
+        egui::Modifiers::NONE,
     );
     assert_eq!(studio.notes()[0].1, 960);
     gesture(
         &mut studio,
         pos2(162., 403.),
         pos2(162., 415.),
-        PointerButton::Primary,
+        egui::Modifiers::NONE,
     );
     assert!(studio.notes()[0].3 < 60);
     gesture(
         &mut studio,
         pos2(176., 215.),
         pos2(176., 215.),
-        PointerButton::Secondary,
+        egui::Modifiers::ALT,
     );
     assert!(studio.notes().is_empty());
     assert_eq!(studio.undo.len(), 5);

@@ -4,6 +4,7 @@ use std::time::Instant;
 
 mod library;
 mod previews;
+mod sample_drop;
 mod workspace;
 
 use crate::canvas::Canvas;
@@ -283,11 +284,7 @@ impl RizzApp {
                 }
                 DockAction::Preview(path) => self.files.preview(path, self.session.audio.null),
                 DockAction::StopPreview => self.files.stop(),
-                DockAction::LoadSampler(path) => {
-                    self.files.stop();
-                    self.studio.open_sample(path.into(), &self.session);
-                    self.host.focus();
-                }
+                DockAction::LoadSampler(path) => self.load_sampler(path.into()),
                 DockAction::AddSample(path) => {
                     self.files.stop();
                     let engine = self.session.engine();
