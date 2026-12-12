@@ -73,9 +73,38 @@ struct ProcessorParts {
     to_host: rtrb::Producer<PluginParamChange>,
 }
 
+/// Main-thread FIFO of all edits the plugin has not yet acknowledged. The
+/// first `sent` entries have copies in the ring (including any in process).
+/// Keeping that prefix here also lets retirement recover unprocessed edits.
+struct PendingEdits {
+    to_proc: rtrb::Producer<ParamEvent>,
+    edits: VecDeque<ParamEvent>,
+    sent: usize,
+}
+
+impl PendingEdits {
+    fn acknowledge(&mut self) {
+        // Producer::slots acquires the consumer's read position. Only a
+        // successful process commits a chunk; there is exactly one producer.
+        let outstanding = PARAM_QUEUE_CAPACITY - self.to_proc.slots();
+        self.edits.drain(..self.sent - outstanding);
+        self.sent = outstanding;
+    }
+
+    fn pump(&mut self) {
+        self.acknowledge();
+        while let Some(&ev) = self.edits.get(self.sent) {
+            if self.to_proc.push(ev).is_err() {
+                break;
+            }
+            self.sent += 1;
+        }
+    }
+}
+
 /// State of an active instance.
 struct Active {
-    to_proc: RefCell<rtrb::Producer<ParamEvent>>,
+    pending: RefCell<PendingEdits>,
     from_proc: rtrb::Consumer<PluginParamChange>,
     parts: Option<ProcessorParts>,
     max_block: usize,
@@ -159,7 +188,6 @@ pub struct ClapInstance {
     latency: Cell<u32>,
     deactivate_pending: bool,
     changes: RefCell<Vec<PluginParamChange>>,
-    overflow: RefCell<VecDeque<ParamEvent>>,
     stats: Arc<ProcessorStats>,
 }
 
@@ -229,7 +257,6 @@ impl ClapInstance {
             latency: Cell::new(0),
             deactivate_pending: false,
             changes: RefCell::new(Vec::new()),
-            overflow: RefCell::new(VecDeque::new()),
             stats: Arc::new(ProcessorStats::default()),
         })
     }
@@ -308,36 +335,14 @@ impl ClapInstance {
             param_id: id,
             value,
         };
-        if self.active.is_some() {
-            self.queue_to_processor(ev);
+        if let Some(active) = &self.active {
+            let mut pending = active.pending.borrow_mut();
+            pending.edits.push_back(ev);
+            pending.pump();
         } else {
             self.flush_inactive(&[ev]);
         }
         Ok(())
-    }
-
-    fn queue_to_processor(&self, ev: ParamEvent) {
-        let mut overflow = self.overflow.borrow_mut();
-        if let Some(active) = &self.active
-            && overflow.is_empty()
-            && active.to_proc.borrow_mut().push(ev).is_ok()
-        {
-            return;
-        }
-        overflow.push_back(ev);
-    }
-
-    /// Moves queued overflow events into the processor queue.
-    fn drain_overflow(&self) {
-        let Some(active) = &self.active else { return };
-        let mut overflow = self.overflow.borrow_mut();
-        let mut q = active.to_proc.borrow_mut();
-        while let Some(ev) = overflow.front().copied() {
-            if q.push(ev).is_err() {
-                break;
-            }
-            overflow.pop_front();
-        }
     }
 
     /// Delivers parameter events to an inactive plugin (`params.flush` on the
@@ -379,17 +384,22 @@ impl ClapInstance {
     }
 
     fn finish_deactivate(&mut self) {
-        if let Some(active) = &mut self.active {
+        self.deactivate_pending = false;
+        if let Some(mut active) = self.active.take() {
             while let Ok(c) = active.from_proc.pop() {
                 self.changes.get_mut().push(c);
             }
-        }
-        self.active = None;
-        self.deactivate_pending = false;
-        // Events that never reached the processor are applied directly.
-        let pending: Vec<ParamEvent> = self.overflow.get_mut().drain(..).collect();
-        if !pending.is_empty() {
-            self.flush_inactive(&pending);
+            // Only now is main-thread params.flush legal. Include events
+            // still in the retired ring, not just overflow beyond capacity.
+            let pending = active.pending.get_mut();
+            pending.acknowledge();
+            for batch in pending
+                .edits
+                .make_contiguous()
+                .chunks(crate::MAX_EVENTS_PER_BLOCK)
+            {
+                self.flush_inactive(batch);
+            }
         }
     }
 
@@ -541,7 +551,11 @@ impl PluginInstance for ClapInstance {
         let (to_host, from_proc) = rtrb::RingBuffer::new(CHANGE_QUEUE_CAPACITY);
         self.stats = Arc::new(ProcessorStats::default());
         self.active = Some(Active {
-            to_proc: RefCell::new(to_proc),
+            pending: RefCell::new(PendingEdits {
+                to_proc,
+                edits: VecDeque::new(),
+                sent: 0,
+            }),
             from_proc,
             parts: Some(ProcessorParts {
                 audio,
@@ -550,7 +564,6 @@ impl PluginInstance for ClapInstance {
             }),
             max_block: max_block as usize,
         });
-        self.drain_overflow();
         self.query_latency();
         Ok(())
     }
@@ -646,6 +659,16 @@ impl PluginInstance for ClapInstance {
     }
 
     fn save_state(&mut self) -> Result<Vec<u8>, PluginError> {
+        if let Some(active) = &mut self.active {
+            let pending = active.pending.get_mut();
+            pending.pump();
+            if !pending.edits.is_empty() {
+                return Err(PluginError::State(format!(
+                    "{}: parameter edits pending; retry after processing (enable or restart a bypassed effect)",
+                    self.plugin_id
+                )));
+            }
+        }
         let ext = self
             .exts
             .state
@@ -672,6 +695,7 @@ impl PluginInstance for ClapInstance {
             self.instance.get_mut().call_on_main_thread_callback();
         }
         if let Some(active) = &mut self.active {
+            active.pending.get_mut().pump();
             let changes = self.changes.get_mut();
             while let Ok(c) = active.from_proc.pop() {
                 changes.push(c);
@@ -680,7 +704,6 @@ impl PluginInstance for ClapInstance {
         if HostFlags::take(&f.flush) && self.active.is_none() {
             self.flush_inactive(&[]);
         }
-        self.drain_overflow();
         if self.deactivate_pending {
             self.deactivate();
         }
