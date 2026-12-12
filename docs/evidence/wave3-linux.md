@@ -1,5 +1,23 @@
 # Wave 3 Linux verification
 
+**Current preview:** `cd5471357c04d0937ebe0fd4ac956d02d852e48b` adds T-41
+`8c5bd29..e2fd482` to the T-42/T-43 combination below. The integrator
+verified the resulting worktree against the task diffs. The locked build
+of the GUI, CLI and test plugin passed. The following Linux runs passed:
+
+```bash
+xvfb-run -a cargo test --locked -p rizzdaw -- --include-ignored
+xvfb-run -a cargo test --locked --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui -- --nocapture
+```
+
+**30 app tests passed**, including the ten new recovery regressions.
+**14 journeys passed, 0 failed, 0 ignored in 32.55 seconds.** The standalone
+T-41 branch predates T-43's saved-state comparison, explaining the J-5
+failure in its handoff. Both J-5 and the two J-7 kill/recovery cases passed
+with the combined inputs. The Windows gate remains unavailable on this host.
+See [HANDOFF](../HANDOFF.md#build-a-wave-3-preview-without-merging) for the
+current helper. The runs below describe earlier revisions.
+
 First combined checkout: T-33 `e3a227b` with the files changed since
 `a728ee8` on T-32 `14f9096`, T-35 `e748a3e`, T-36 `b14d507` and packaging
 `378a989`. These task diffs have disjoint paths. The verification checkout

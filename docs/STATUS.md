@@ -56,7 +56,7 @@ see `AGENTS.md`.
 | T-38 | persistence remediation | `b9275ae`: recovery ownership, media identity and unknown-field precision; app integration T-41 |
 | T-39 | application plugin state | `62acff6`: pending edit capture, preserving failed restores and removal checkpoints; J-5 follow-up T-43 |
 | T-40 | J-6 capture | `4d5efff`: full-bar capture fixed; [14 of 14 journeys passed](evidence/wave3-linux.md) with T-37 |
-| T-41 | recovery in the application | in progress: connect session-scoped autosave and media checks to the app |
+| T-41 | recovery in the application | `e2fd482`: editor-owned autosaves, scoped cleanup and media checks; 30 app tests and all 14 journeys passed in the combined preview |
 | T-42 | audio fault recovery | `9b73ad7`: fresh graph after faults, bounded busy-processor retry and explicit Play retry |
 | T-43 | J-5 state comparison | `2d9c31f`: exact saved/reopened equality plus counter validation; all 14 journeys passed with T-39 |
 | L-PRE | Linux checks and plugin portability | `task/L-PRE`: native path fixture, editor teardown and developer preflight |
@@ -90,8 +90,8 @@ the checks required after these changes come together.
 - T-22 uses stable IDs. `046dbaa` restored the T-21 demo device chain; its
   Linux dock image matches the baseline byte-for-byte. Live compressor
   detector/gain-reduction values need an engine
-  accessor. Collect and Save currently replaces the controller on adoption;
-  check undo continuity before acceptance.
+  accessor. T-41 retains the controller across Collect and Save and tests
+  undo continuity; check the integrated Windows build before acceptance.
 - T-37 makes the engine the sole bypass owner. Check wet re-entry and latency
   compensation on the integrated graph before accepting the transition.
 - Extreme filter settings can exceed the simple stability bound (documented
