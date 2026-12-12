@@ -6,6 +6,7 @@ mod panel;
 pub(crate) mod pattern;
 mod print;
 mod song_head;
+mod takes;
 #[cfg(test)]
 mod tests;
 
@@ -53,6 +54,7 @@ pub(crate) struct Studio {
     repeating: bool,
     timeline: Option<Preview>,
     recorder: Recorder,
+    take: takes::Destination,
     backing: bool,
     started_backing: bool,
     last_take: Option<PathBuf>,
@@ -127,6 +129,7 @@ impl Studio {
 
     fn busy(&self) -> bool {
         self.recorder.active()
+            || matches!(self.take, takes::Destination::Capturing(..))
             || self.printing.is_some()
             || self.importing.is_some()
             || self.pending_midi.is_some()
@@ -220,6 +223,7 @@ impl Studio {
         }
         self.stop();
         self.tab = tab;
+        self.reset_take();
         self.set_editor_focus(tab.is_some());
     }
 
@@ -418,6 +422,15 @@ impl Studio {
         out: Result<impl Into<print::Printed>, String>,
         take: bool,
     ) {
+        // Only a writer started by Record owns a latched destination. Review
+        // can also deliver a file, but Use always imports to a new track.
+        let track = if take
+            && let takes::Destination::Capturing(target, _) = std::mem::take(&mut self.take)
+        {
+            target.track
+        } else {
+            None
+        };
         let print::Printed(path, at_ticks, patch, beat) = match out {
             Ok(ok) => ok.into(),
             Err(e) => {
@@ -425,15 +438,20 @@ impl Studio {
                 return;
             }
         };
-        if take {
-            self.last_take = Some(path.clone());
-        }
         if self.epoch != Some(session.studio_epoch()) {
             session.notices.push(format!(
                 "Project changed. Audio retained at {}",
                 path.display()
             ));
             return;
+        }
+        if take {
+            self.last_take = Some(path.clone());
+            if track.is_some_and(|id| session.document().track(id).is_none()) {
+                self.status = format!("Overdub track removed · File kept at {}", path.display());
+                session.notices.push(self.status.clone());
+                return;
+            }
         }
         if let Some(patch) = patch {
             let notice = match self.update_patch(session, Some(patch)) {
@@ -448,13 +466,19 @@ impl Studio {
             session
                 .apply(ModelAction::ImportFiles {
                     paths: vec![path.clone()],
-                    track: None,
+                    track,
                     at_ticks,
                 })
                 .map(|_| ())
         };
         match import {
             Ok(_) => {
+                if take {
+                    self.take = takes::Destination::Importing(rizz_ui::model::take::TakeTarget {
+                        track,
+                        at: at_ticks,
+                    });
+                }
                 self.status = format!("Importing {}", path.display());
                 self.importing = Some(path);
             }
@@ -474,14 +498,8 @@ impl Studio {
                 self.recorder.stop();
             }
         }
-        if self.recorder.recording()
-            && !changed
-            && self.backing
-            && !self.started_backing
-            && !session.engine().playing
-        {
-            session.audio.transport(TransportCmd::Play);
-            self.started_backing = true;
+        if !changed {
+            self.poll_take(session);
         }
         if let Some(result) = self.recorder.take_finished() {
             if self.started_backing {
@@ -501,13 +519,23 @@ impl Studio {
         if !session.media.importing()
             && let Some(path) = self.importing.take()
         {
+            let added = if let takes::Destination::Importing(target) = self.take {
+                self.take = takes::Destination::Idle;
+                if target.track.is_some() {
+                    "Added overdub"
+                } else {
+                    "Added new track"
+                }
+            } else {
+                "Added new track"
+            };
             self.status = if session
                 .document()
                 .media()
                 .values()
                 .any(|m| std::path::Path::new(m.path_absolute()) == path)
             {
-                format!("Added new track · {}", path.display())
+                format!("{added} · {}", path.display())
             } else {
                 format!("Import failed · File kept at {}", path.display())
             };
