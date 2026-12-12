@@ -30,7 +30,6 @@ fn recording_controls_clear_the_take_footer() {
         let mut h = Harness::builder()
             .with_context_setup(rizz_ui::theme::install)
             .with_size(size)
-            .with_accessibility_check(false) // Existing unnamed capture controls; test geometry only.
             .build_ui(|ui| studio.ui(ui, &mut session));
         h.run_steps(4);
         let send = h.get_by_label("Send last take to sampler").rect();

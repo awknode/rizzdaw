@@ -56,7 +56,7 @@ impl Recorder {
         });
     }
 
-    fn settings(&mut self, ui: &mut Ui) {
+    fn settings(&mut self, ui: &mut Ui, input_label: egui::Id) {
         ui.horizontal(|ui| {
             if ui.button("Refresh").clicked() {
                 self.refresh();
@@ -82,14 +82,17 @@ impl Recorder {
                         ui.selectable_value(&mut self.prefs.device, Some(id.clone()), name)
                             .on_hover_text(id);
                     }
-                });
+                })
+                .response
+                .labelled_by(input_label);
         });
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.prefs.stereo, false, "Mono");
             ui.selectable_value(&mut self.prefs.stereo, true, "Stereo");
             let mut channel = self.prefs.channel + 1;
-            ui.label("Channel");
-            ui.add(DragValue::new(&mut channel).range(1..=64));
+            let label = ui.label("Channel");
+            ui.add(DragValue::new(&mut channel).range(1..=64))
+                .labelled_by(label.id);
             self.prefs.channel = channel - 1;
             if self.prefs.stereo {
                 ui.label(format!("+ {}", channel + 1));
@@ -109,10 +112,11 @@ impl Recorder {
                 .unwrap_or(1)
                 .min(MAX_PASSES);
             let mut passes = (self.prefs.extra_passes + 1).min(max);
-            ui.label("Passes").on_hover_text(
+            let label = ui.label("Passes").on_hover_text(
                 "Choose 1–64 bars for multiple passes · up to 8 passes and 128 bars total",
             );
             ui.add_enabled(max > 1, DragValue::new(&mut passes).range(1..=max))
+                .labelled_by(label.id)
                 .on_disabled_hover_text("Set a punch length of 1–64 bars first");
             self.prefs.extra_passes = passes - 1;
         });
@@ -217,9 +221,9 @@ impl Recorder {
         }
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
-            ui.strong("INPUT  /  ROUTING");
+            let input = ui.strong("INPUT  /  ROUTING");
             ui.add_space(6.0);
-            ui.add_enabled_ui(!active, |ui| self.settings(ui));
+            ui.add_enabled_ui(!active, |ui| self.settings(ui, input.id));
             let ui = &mut cols[1];
             egui::Frame::new()
                 .fill(color::PANEL)
