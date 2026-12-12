@@ -13,6 +13,11 @@ Windows x64 MSVC or Linux x64 GNU target. It covers the normal workspace
 dependency graph and appends the full Inter, JetBrains Mono and Lucide
 notices. The output directory `target/package-rizzdaw` contains both native
 release binaries, `THIRD_PARTY_LICENSES.md`, `LICENSE-MIT` and `LICENSE-APACHE`.
+It also includes the local MCP bridge, user guides and the Afterglow Mix
+media, Moonrise and Radio Walk recipes, and Side Street drum rack. Check
+`docs/link.md` from the staged folder using the bundled executables. Only
+the optional bridge requires Python 3.10+. Pairing files belong in a private
+local directory and must never be shipped or checked in.
 Ship these files together. Use a new directory for each build. `-Destination`
 selects another directory on the same filesystem with an existing parent.
 

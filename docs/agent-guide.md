@@ -9,6 +9,10 @@ For a client that connects to local tools, follow [MCP setup](mcp.md).
 The bridge starts in read-only mode. The direct CLI workflow below also
 works in scripts and terminals without a client.
 
+**Choose a starting point:** [Radio Walk](link.md) for editable drums,
+[Moonrise](#five-minute-example-moonrise) for MIDI and filter automation,
+or [Side Street](pulse.md) for writing a beat from individual hits.
+
 ## Start from scratch
 
 Start in the repository root. Build both apps with `cargo build --locked
@@ -99,10 +103,16 @@ For example, send the following request to an agent with CLI access:
 | Write or replace a phrase | MIDI Studio → Generate, piano roll | `compose`, `notes` |
 | Change the arrangement | Timeline, transport | `clip`, `tempo`, `loop` |
 | Bring in a WAV beside the song | Import audio | `audio` |
+| Set the editable drum draft | MIDI Studio → Drums | `rack` |
 | Balance the song | Mixer, Final mix | `mix`, `master` |
 | Connect sounds | Mix Map groups, copies and cues | `bus`, `route` |
 | Move a control over time | Mix Map → Automation | `automate` |
 | Add and adjust built-in effects | Devices | `insert`, `device` |
+
+`rack` accepts a preset name or a complete four-pad object. It changes
+the draft, so use `beat` and `audio` as well if you need sound in the mix.
+Sample paths are never part of a drum draft. `audio` uses a WAV beside
+the project and accepts a bare filename. Set tempo before attaching audio.
 
 Each `actions` entry includes an example. For instance, add a room and
 send the lead to it in one batch:
@@ -141,5 +151,5 @@ For the beat generator, audio attachment and loudness analysis, see
 
 The installed catalog is the source of truth for programmatic edits. Physical
 recording, MIDI device selection and plugin editor gestures still require the
-desktop app. The file commands operate on saved projects, not on a running
-session's unsaved changes.
+desktop app. The file commands operate on saved projects. To check the
+playhead or control playback in the running app, use [Agent Link](mcp.md).

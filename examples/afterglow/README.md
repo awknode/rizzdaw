@@ -5,6 +5,12 @@ kick is a descending sine, the hats and snare use shaped noise, and the
 keys use a short phase-modulated tone with two quieter repeats. There are
 no external plugins or downloaded samples.
 
+**Prefer to build from a recipe?** Start with [Radio Walk](../../docs/link.md)
+to make a new song with an editable drum grid, or apply the
+[Moonrise recipe](../../docs/agent-guide.md#five-minute-example-moonrise)
+to a copy of Afterglow Mix. `side-street.rack.json` opens directly in
+**MIDI Studio → Drums**; see the [beat walkthrough](../../docs/pulse.md).
+
 ### Try mixing by ear
 
 ```sh
@@ -29,7 +35,7 @@ uses the same source recordings, so don't replace the WAVs.
 
 ### Try an editable lead
 
-In the Live preview, open `Afterglow-Live.rizz.json`. The fourth track
+Open `Afterglow-Live.rizz.json`. The fourth track
 contains all 19 notes from `glass.mid` in a four-bar MIDI clip. It plays
 the built-in Prism synth instead of the echoed recording. Solo the track
 and change the project tempo to hear the melody follow the grid. The three

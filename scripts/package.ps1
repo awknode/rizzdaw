@@ -62,13 +62,14 @@ try {
             # tracked inputs only: a developer may have local renders or edits.
             $guideDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'docs')
             Copy-Item -LiteralPath 'docs/agent-guide.md','docs/mcp.md','docs/pulse.md','docs/pulse-design.md' -Destination $guideDir.FullName
+            Copy-Item -LiteralPath 'docs/link.md','docs/link-design.md' -Destination $guideDir.FullName
             $tools = New-Item -ItemType Directory -Path (Join-Path $tmp 'scripts')
             Copy-Item -LiteralPath 'scripts/rizz-mcp.py' -Destination $tools.FullName
             $shots = New-Item -ItemType Directory -Path (Join-Path $guideDir.FullName 'screenshots')
             Copy-Item -LiteralPath 'docs/screenshots/create-filter.png','docs/screenshots/create-roll.png' -Destination $shots.FullName
             Copy-Item -LiteralPath 'docs/screenshots/pulse-drums.png','docs/screenshots/pulse-ideas.png' -Destination $shots.FullName
             $demoDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'examples/afterglow') -Force
-            foreach ($file in 'Afterglow-Mix.rizz.json','moonrise.recipe.json','side-street.rack.json','break.wav','sub.wav','chords.wav','glass.wav') {
+            foreach ($file in 'Afterglow-Mix.rizz.json','moonrise.recipe.json','radio-walk.recipe.json','side-street.rack.json','break.wav','sub.wav','chords.wav','glass.wav') {
                 Copy-Item -LiteralPath (Join-Path 'examples/afterglow' $file) -Destination $demoDir.FullName
             }
         }
