@@ -15,6 +15,27 @@ impl Studio {
             return;
         }
         let ctx = root.ctx().clone();
+        if self.replace_draft.is_some() {
+            let prompt = egui::Modal::new(egui::Id::unique("replace_midi_draft")).show(&ctx, |ui| {
+                ui.heading("Replace piano roll draft?");
+                ui.label("Loading the selected MIDI clip discards this draft and its Undo/Redo history.");
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        ui.close();
+                    } else if ui.button("Replace draft").clicked()
+                        && let Err(e) = self.confirm_load(session)
+                    {
+                        self.status = e;
+                    }
+                });
+            });
+            if prompt.should_close() {
+                self.replace_draft = None;
+            }
+            self.sync(session);
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            return;
+        }
         let available = ctx.content_rect().size();
         let w = (available.x - 60.).clamp(200., 1060.);
         let h = (available.y - 60.).clamp(120., 660.);

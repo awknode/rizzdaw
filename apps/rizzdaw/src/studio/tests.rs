@@ -141,10 +141,14 @@ fn midi_clip_collect_reopen_playback_and_independent_draft() {
     select(&mut s, id);
     assert!(!studio.can_update(&s));
     studio.load_midi(&s).unwrap();
+    assert_eq!(studio.midi.save(), second);
+    assert!(!studio.can_update(&s));
+    studio.confirm_load(&s).unwrap();
     assert_eq!(studio.midi.save(), first);
     select(&mut s, other);
     assert!(studio.submit_midi(&mut s, true).is_err());
     studio.load_midi(&s).unwrap();
+    studio.confirm_load(&s).unwrap();
     assert_eq!(studio.midi.save(), second);
 }
 
@@ -200,9 +204,14 @@ fn midi_duplicate_trim_revise_and_undo_in_place() {
     assert_eq!(clip(&s, original.id()), original);
     s.apply(ModelAction::Undo).unwrap();
     assert!(Arc::ptr_eq(&before, s.document()));
+    select(&mut s, id);
     assert!(studio.submit_midi(&mut s, true).is_err());
+    studio.load_midi(&s).unwrap();
+    assert_eq!(studio.midi.save(), revision);
+    assert!(!studio.can_update(&s));
     s.apply(ModelAction::Redo).unwrap();
     select(&mut s, id);
+    assert!(studio.confirm_load(&s).is_err()); // prompt referred to the pre-Redo clip
     studio.load_midi(&s).unwrap();
     assert_eq!(studio.midi.save(), revision);
     studio.submit_midi(&mut s, true).unwrap();
@@ -342,6 +351,71 @@ fn failed_midi_render_keeps_the_draft_and_allows_retry() {
     studio.submit_midi(&mut s, false).unwrap();
     settle(&mut s, &mut studio);
     assert!(studio.can_update(&s));
+}
+
+#[test]
+fn midi_load_cancel_preserves_draft_binding_and_roll_history() {
+    let case = Case::new();
+    let mut s = Session::new(&case.options()).unwrap();
+    let mut studio = Studio::default();
+    settle(&mut s, &mut studio);
+    studio.switch(Some(Tab::Midi));
+    let original = note(&mut studio, 60);
+    studio.submit_midi(&mut s, false).unwrap();
+    settle(&mut s, &mut studio);
+    let before = s.document().clone();
+    studio.switch(None);
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(egui::vec2(1280., 720.))
+        .build_ui_state(
+            |ui, (studio, s): &mut (Studio, Session)| {
+                if studio.visible() {
+                    studio.ui(ui, s);
+                }
+            },
+            (studio, s),
+        );
+    h.state_mut().0.switch(Some(Tab::Midi));
+    h.run_steps(5);
+    h.get_by_label("+1").click();
+    h.run_steps(3);
+    let edited = h.state().0.midi.save();
+    assert_eq!(edited["notes"][0]["key"], 61);
+    h.get_by_label("Load selected MIDI").click();
+    h.run_steps(4);
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+    let (studio, s) = h.state();
+    assert_eq!(studio.midi.save(), edited);
+    assert_eq!(s.studio_data().unwrap()["midi"], edited);
+    assert!(studio.can_update(s));
+    assert!(Arc::ptr_eq(&before, s.document()));
+    h.get_by_label("Undo").click();
+    h.run_steps(3);
+    assert_eq!(h.state().0.midi.save(), original);
+    // An identical load rebinds without losing Redo.
+    h.get_by_label("Load selected MIDI").click();
+    h.run_steps(3);
+    h.get_by_label("Redo").click();
+    h.run_steps(3);
+    assert_eq!(h.state().0.midi.save(), edited);
+    h.get_by_label("Load selected MIDI").click();
+    h.run_steps(4);
+    h.get_by_label("Replace draft").click();
+    h.run_steps(4);
+    let (studio, s) = h.state();
+    assert_eq!(studio.midi.save(), original);
+    assert!(studio.can_update(s));
+    assert!(Arc::ptr_eq(&before, s.document()));
+    h.get_by_label("Clear").click();
+    h.run_steps(3);
+    assert!(h.state().0.midi.notes().is_empty());
+    h.get_by_label("Load selected MIDI").click();
+    h.run_steps(3);
+    assert_eq!(h.state().0.midi.save(), original);
+    h.get_by_label("Close Studio").click();
+    h.run_steps(3);
 }
 
 #[test]
