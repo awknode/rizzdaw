@@ -54,7 +54,7 @@ and app used during initial integration.
 ```bash
 git worktree add --detach ../rizzdaw-wt/check-copy 913019f
 cd ../rizzdaw-wt/check-copy
-git restore --worktree --source=c4ee239 -- Cargo.lock apps/rizzdaw crates/rizz-ui/src/app_shell/{docks,transport}.rs
+git restore --worktree --source=046dbaa -- Cargo.lock apps/rizzdaw crates/rizz-ui/src/app_shell/{docks,transport}.rs crates/rizz-ui/src/model/mock.rs crates/rizz-ui/tests/shell.rs
 git restore --worktree --source=b76df34 -- crates/rizz-plugin-clap/src/instance.rs crates/rizz-plugin/src/paths.rs scripts/check-linux.sh docs/linux-development.md
 git restore --worktree --source=5e04ddb -- tests/journeys docs/evidence/T-30.md
 git restore --worktree --source=4292d40 -- benches/perf docs/evidence/T-31.md

@@ -60,8 +60,13 @@ audit and the clean-room scan (350 files) exited 0. Workspace tests exited
 unchanged, but their images revealed a new issue. Seven of the eight PNGs
 matched the Linux baseline pixel-for-pixel. `t21_devices_dock_1280x720`
 changed within the dock area; the snapshot diagnostic rose from `Diff: 1`
-to `Diff: 232675`. This requires investigation separate from backend color
-rounding. No goldens or comparison thresholds were changed.
+to `Diff: 232675`.
+
+T-22 follow-up `046dbaa` restored the three-device demo fixture, including
+stable-ID compressor readings. The targeted test returned to `Diff: 1`.
+The original and corrected Linux dock captures have the same SHA-256:
+`faa95848f5169cc06d6bc6034dc73b24bb55b0d98a681e80e3aa4298248ea8d5`.
+No goldens or comparison thresholds were changed.
 
 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1` exited
 127 on Linux (`powershell: command not found`). Windows verification, physical
