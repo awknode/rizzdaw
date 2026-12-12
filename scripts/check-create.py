@@ -103,7 +103,7 @@ def verify(cli, folder):
     examples['notes']['track'] = 'Bass'
     call('beat', 'pulse', starter / examples['audio']['file'], '--bpm', str(examples['tempo']['bpm']))
     order = ('mix', 'bus', 'route', 'automate', 'tempo', 'master', 'loop', 'clip',
-             'insert', 'device', 'compose', 'notes', 'audio')
+             'insert', 'device', 'compose', 'notes', 'audio', 'rack')
     check(set(order) == set(examples), 'Exercise every published recipe action')
     batch = {'version': 1, 'revision': current['revision'], 'actions': [examples[k] for k in order]}
     variation = starter / 'Variation.rizz'
