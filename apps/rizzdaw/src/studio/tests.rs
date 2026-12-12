@@ -321,6 +321,72 @@ fn starter_print_undo_and_project_draft() {
 }
 
 #[test]
+fn failed_midi_render_keeps_the_draft_and_allows_retry() {
+    let case = Case::new();
+    let mut s = Session::new(&case.options()).unwrap();
+    let mut studio = Studio::default();
+    settle(&mut s, &mut studio);
+    studio.switch(Some(Tab::Midi));
+    let draft = note(&mut studio, 65);
+    let before = s.document().clone();
+    std::fs::create_dir_all(&s.paths.local).unwrap();
+    let obstacle = s.paths.local.join("Prints");
+    std::fs::write(&obstacle, b"keep this file").unwrap();
+    studio.submit_midi(&mut s, false).unwrap();
+    settle(&mut s, &mut studio);
+    assert!(studio.status.contains("unchanged"), "{}", studio.status);
+    assert!(Arc::ptr_eq(&before, s.document()));
+    assert_eq!(studio.midi.save(), draft);
+    assert_eq!(std::fs::read(&obstacle).unwrap(), b"keep this file");
+    std::fs::remove_file(obstacle).unwrap();
+    studio.submit_midi(&mut s, false).unwrap();
+    settle(&mut s, &mut studio);
+    assert!(studio.can_update(&s));
+}
+
+#[test]
+fn midi_clip_buttons_commit_to_arrange() {
+    let case = Case::new();
+    let options = case.options();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 720.))
+        .build_ui_state(
+            move |ui, app: &mut Option<RizzApp>| {
+                app.get_or_insert_with(|| RizzApp::new(ui.ctx(), options.clone()).unwrap())
+                    .ui(ui);
+            },
+            None,
+        );
+    h.state_mut()
+        .as_mut()
+        .unwrap()
+        .command(CommandId::MidiStudio);
+    h.run_steps(5);
+    h.get_by_label("Print to Arrange");
+    h.get_by_label("Add MIDI clip").click();
+    h.run_steps(3);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while h.state().as_ref().unwrap().session.undo_len() < 1 {
+        assert!(Instant::now() < deadline);
+        h.run_steps(2);
+    }
+    let id = h.state().as_ref().unwrap().session.selection().clips[0];
+    h.get_by_label("Load selected MIDI").click();
+    h.run_steps(3);
+    h.get_by_label("Update MIDI clip").click();
+    h.run_steps(3);
+    while h.state().as_ref().unwrap().session.undo_len() < 2 {
+        assert!(Instant::now() < deadline);
+        h.run_steps(2);
+    }
+    h.get_by_label("Close Studio").click();
+    h.run_steps(3);
+    let s = &h.state().as_ref().unwrap().session;
+    assert_eq!(s.selection().clips, [id]);
+    assert_eq!(s.undo_label().as_deref(), Some("Update MIDI clip"));
+}
+
+#[test]
 fn modal_dispatch_isolated_from_shell_and_null_audio() {
     let case = Case::new();
     let options = case.options();
