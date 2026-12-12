@@ -28,13 +28,10 @@ fn radio_walk_rack_survives_native_edit_and_undo() {
     settle(&mut h);
     let rack = |h: &App| session(h).studio_data().unwrap()["rack"].clone();
     assert_eq!(rack(&h), expected);
-    h.state_mut()
-        .as_mut()
-        .unwrap()
-        .command(CommandId::MidiStudio);
+    let bar = h.get_by_label("clip Kit 1").rect().center();
+    drag(&mut h, bar, bar);
     h.run_steps(4);
-    h.get_by_label("Drums").click();
-    h.run_steps(4);
+    assert!(!session(&h).is_dirty());
     h.get_by_label("Clear steps").click();
     h.run_steps(4);
     assert_ne!(rack(&h), expected);

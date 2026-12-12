@@ -682,6 +682,8 @@ fn drums_null_preview_print_and_reopen() {
     draft["rack"] = json!(studio.drums.rack);
     assert_eq!(s.studio_data(), Some(&draft));
     studio.print(&s).unwrap();
+    // The print must carry its original recipe, even if the editor moves on.
+    studio.drums.rack = rizz_engine::rack::Rack::preset("breaks").unwrap();
     settle(&mut s, &mut studio);
     assert_eq!(s.doc().tracks[0].clips[0].length, 3840);
     let path = case.0.join("beat.rizz");
@@ -692,6 +694,9 @@ fn drums_null_preview_print_and_reopen() {
     assert!(studio.protected.is_none());
     assert!(!s.is_dirty());
     assert_eq!(json!(studio.drums.rack), draft["rack"]);
+    let printed = &s.document().tracks()[0].clips()[0];
+    let metadata: Value = serde_json::from_str(printed.passthrough().as_json().unwrap()).unwrap();
+    assert_eq!(metadata["org.rizzdaw.rack"], draft["rack"]);
     assert_eq!(s.studio_data(), Some(&draft));
 }
 

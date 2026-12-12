@@ -76,7 +76,7 @@ impl RizzApp {
 
     fn in_arrangement(&self) -> bool {
         !self.studio.exclusive()
-            && !self.canvas.visible()
+            && (!self.canvas.visible() || self.canvas.floating())
             && self.ideas.is_none()
             && !self.link.dialog_open()
     }
@@ -129,8 +129,12 @@ impl RizzApp {
             if ideas.show(&ctx, &mut self.session) {
                 self.ideas = None;
             }
-        } else if map_was_open {
+        } else if map_was_open && !self.canvas.floating() {
             self.canvas.ui(ui, &mut self.session);
+        } else if self.canvas.floating() && !self.studio.exclusive() {
+            let focused = self.canvas.owns_keyboard(&ctx);
+            self.canvas.ui(ui, &mut self.session);
+            workspace::scoped_keys(&ctx, !focused, || self.workspace(ui));
         } else {
             self.workspace(ui);
         }
@@ -171,6 +175,8 @@ impl RizzApp {
 
     fn link_available(&self) -> bool {
         self.in_arrangement()
+            && !self.canvas.visible()
+            && !self.studio.record_panel_open()
             && !self.shell.palette_open()
             && !self.shell.unsaved_dialog_open()
             && !self.shell.show_shortcuts
@@ -267,6 +273,11 @@ impl RizzApp {
                 }
                 DockAction::Preview(path) => self.files.preview(path, self.session.audio.null),
                 DockAction::StopPreview => self.files.stop(),
+                DockAction::LoadSampler(path) => {
+                    self.files.stop();
+                    self.studio.open_sample(path.into(), &self.session);
+                    self.host.focus();
+                }
                 DockAction::AddSample(path) => {
                     self.files.stop();
                     let engine = self.session.engine();
@@ -292,6 +303,13 @@ impl RizzApp {
         if let Some(action) = self.shell.take_app_menu() {
             match action {
                 AppMenu::MidiStudio => self.studio.switch(Some(Tab::Midi)),
+                AppMenu::Drums => self.studio.switch(Some(Tab::Drums)),
+                AppMenu::FollowClip(id) => {
+                    if self.session.selection().clips == [id] {
+                        self.files.stop();
+                        self.studio.follow_clip(&mut self.session);
+                    }
+                }
                 AppMenu::Sampler => self.studio.switch(Some(Tab::Sampler)),
                 AppMenu::Record => self.studio.switch(Some(Tab::Record)),
                 AppMenu::Ideas => self.ideas = Some(Coach::open(&self.session)),
@@ -335,7 +353,7 @@ impl RizzApp {
             }
             if matches!(
                 action,
-                AppMenu::MidiStudio | AppMenu::Sampler | AppMenu::Record
+                AppMenu::MidiStudio | AppMenu::Sampler | AppMenu::Record | AppMenu::Drums
             ) {
                 self.host.focus();
             }

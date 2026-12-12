@@ -211,7 +211,7 @@ fn global_shortcut(ctx: &Context) -> Option<CommandId> {
 
 // Even widgets outside the command map can read raw keys. Leave releases
 // visible (held notes), and preserve pointer events and drag modifiers.
-fn scoped_keys(ctx: &Context, enabled: bool, draw: impl FnOnce()) {
+pub(super) fn scoped_keys(ctx: &Context, enabled: bool, draw: impl FnOnce()) {
     if enabled {
         return draw();
     }

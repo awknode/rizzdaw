@@ -96,6 +96,10 @@ impl Studio {
         self.tab.is_some()
     }
 
+    pub fn record_panel_open(&self) -> bool {
+        self.tab == Some(Tab::Record)
+    }
+
     pub fn dialog_open(&self) -> bool {
         self.replace_draft.is_some() || self.replace_sample.is_some() || self.automation.is_some()
     }

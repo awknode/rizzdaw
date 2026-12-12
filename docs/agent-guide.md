@@ -103,7 +103,7 @@ For example, send the following request to an agent with CLI access:
 | Write or replace a phrase | MIDI Studio → Generate, piano roll | `compose`, `notes` |
 | Change the arrangement | Timeline, transport | `clip`, `tempo`, `loop` |
 | Bring in a WAV beside the song | Import audio | `audio` |
-| Set the editable drum draft | MIDI Studio → Drums | `rack` |
+| Set the editable drum draft | Drums | `rack` |
 | Balance the song | Mixer, Final mix | `mix`, `master` |
 | Connect sounds | Mix Map groups, copies and cues | `bus`, `route` |
 | Move a control over time | Mix Map → Automation | `automate` |
@@ -113,6 +113,11 @@ For example, send the following request to an agent with CLI access:
 the draft, so use `beat` and `audio` as well if you need sound in the mix.
 Sample paths are never part of a drum draft. `audio` uses a WAV beside
 the project and accepts a bare filename. Set tempo before attaching audio.
+For a printed drum WAV, include the recipe that produced it, for example
+`{"op":"audio","file":"Breaks.wav","name":"Kit","repeat":4,"rack":"breaks"}`.
+The optional `rack` field tags each clip separately so a click can open its
+pattern. `inspect` reports `tracks[].clips[].rack` independently of the
+project draft. Omit it when the pattern is unknown.
 
 Each `actions` entry includes an example. For instance, add a room and
 send the lead to it in one batch:

@@ -40,6 +40,7 @@ def verify(cli, root):
     data = command('inspect', take)
     check(data['rack'] == beat['rack'], 'Drum draft differs from the printed bar')
     kit = next(t for t in data['tracks'] if t['name'] == 'Kit')
+    check(all(c.get('rack') == beat['rack'] for c in kit['clips']), 'Missing per-clip drum recipe')
     check([c['start_ticks'] for c in kit['clips']] == [0, 3840, 7680, 11520], 'Unexpected grid')
     check(source.read_bytes() == original, 'Starter changed')
 
@@ -47,7 +48,10 @@ def verify(cli, root):
     edit = {'version': 1, 'revision': data['revision'], 'actions': [{'op': 'rack', 'rack': 'house'}]}
     alt = song / 'Variation.rizz'
     command('apply', take, '-', alt, recipe=edit)
-    check(command('inspect', alt)['rack'] != data['rack'], 'Draft did not change')
+    updated = command('inspect', alt)
+    check(updated['rack'] != data['rack'], 'Draft did not change')
+    check(next(t for t in updated['tracks'] if t['name'] == 'Kit')['clips'] == kit['clips'],
+          'Draft edit changed a printed clip')
     command('plan', alt, '-', recipe=edit, fail=True)
     for project in (take, alt):
         command('render', project, project.with_suffix('.wav'), '--pcm24')

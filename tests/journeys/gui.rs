@@ -169,6 +169,8 @@ fn j2_mixer_devices_and_scope() {
     save(&case.song(), &take.doc, &take.ext);
     let mut h = launch(&case.dir, Some(case.song()));
     select_low(&mut h);
+    h.get_by_label("Close Studio").click();
+    h.run_steps(3);
     change(&mut h, "Low volume", 10.);
     change(&mut h, "Low pan", -36.);
     let track = &session(&h).doc().tracks[0];
@@ -280,6 +282,8 @@ fn j5_clap_controls_and_state() {
     assert!(!extensions.is_empty());
     assert_eq!(session(&h).host().registry().plugins().len(), 1);
     select_low(&mut h);
+    h.get_by_label("Close Studio").click();
+    h.run_steps(3);
     devices(&mut h);
     insert(&mut h, 2, PLUGIN_NAME);
     let slot = &session(&h).document().tracks()[0].devices()[2];
