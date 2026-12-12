@@ -22,8 +22,8 @@ pub mod peaks;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use egui::Color32;
 pub use controller::DocumentController;
+use egui::Color32;
 pub use mock::MockModel;
 pub use peaks::{PeakAtlas, PeakBin};
 use rizz_core::edit::EditCommand;
@@ -167,12 +167,10 @@ impl DocView {
     /// Finds a clip view by id, as `(track_index, clip_index)`.
     #[must_use]
     pub fn find_clip(&self, id: ClipId) -> Option<(usize, usize)> {
-        self.tracks.iter().enumerate().find_map(|(ti, t)| {
-            t.clips
-                .iter()
-                .position(|c| c.id == id)
-                .map(|ci| (ti, ci))
-        })
+        self.tracks
+            .iter()
+            .enumerate()
+            .find_map(|(ti, t)| t.clips.iter().position(|c| c.id == id).map(|ci| (ti, ci)))
     }
 }
 

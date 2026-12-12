@@ -13,7 +13,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use rizz_core::document::{Blake3Hex, MediaRef};
 use rizz_core::edit::{EditCommand, apply};
-use rizz_core::{Clip, ClipId, Document, MediaId, ProjectMeta, ProjectId, Rgb, Ticks, TrackId};
+use rizz_core::{Clip, ClipId, Document, MediaId, ProjectId, ProjectMeta, Rgb, Ticks, TrackId};
 use rizz_ui::model::{DocumentController, UiModel};
 use rizz_ui::views::arrange::{HEADER_WIDTH, RULER_HEIGHT};
 use rizz_ui::{LayoutState, RizzUi};
@@ -26,8 +26,15 @@ fn controller_fixture() -> DocumentController {
     let doc = Document::new(ProjectMeta::new(ProjectId::new(), "shell-it", "t", "0"));
     let mut d = Arc::new(doc);
     let media_id = MediaId::new();
-    let media =
-        MediaRef::new(media_id, "C:/audio/kick.wav", hash(), 2, RATE, RATE as u64 * 60).unwrap();
+    let media = MediaRef::new(
+        media_id,
+        "C:/audio/kick.wav",
+        hash(),
+        2,
+        RATE,
+        RATE as u64 * 60,
+    )
+    .unwrap();
     d = apply(&d, &EditCommand::AddMedia { media }).unwrap();
     let mut tracks = Vec::new();
     for i in 0..3 {
@@ -76,9 +83,11 @@ fn shell_harness(model: DocumentController) -> Harness<'static, Shell> {
         .build_ui_state(
             |ui, s: &mut Shell| {
                 let rizz = s.rizz.get_or_insert_with(|| {
-                    let mut layout = LayoutState::default();
-                    layout.dock_open = false;
-                    layout.browser_open = false;
+                    let layout = LayoutState {
+                        dock_open: false,
+                        browser_open: false,
+                        ..LayoutState::default()
+                    };
                     RizzUi::with_layout(ui.ctx(), layout)
                 });
                 rizz.ui(ui, &mut s.model);
@@ -104,7 +113,12 @@ fn lane_y(h: &Harness<'static, Shell>, rect: egui::Rect, ti: usize) -> f32 {
 
 fn setup(h: &mut Harness<'static, Shell>) -> egui::Rect {
     h.run_steps(2);
-    h.state_mut().rizz.as_mut().unwrap().arrange.set_view(f64::from(PPT), 0.0);
+    h.state_mut()
+        .rizz
+        .as_mut()
+        .unwrap()
+        .arrange
+        .set_view(f64::from(PPT), 0.0);
     h.run_steps(1);
     arrange(h)
 }
@@ -186,10 +200,18 @@ fn nudge_undo_redo_through_shell_keymap() {
 
     ctrl_z(&mut h);
     let d = h.state().model.doc();
-    assert_eq!(d.tracks[0].clips[0].start, 2 * BAR, "undo reverted the nudge");
+    assert_eq!(
+        d.tracks[0].clips[0].start,
+        2 * BAR,
+        "undo reverted the nudge"
+    );
     ctrl_y(&mut h);
     let d = h.state().model.doc();
-    assert_eq!(d.tracks[0].clips[0].start, 2 * BAR + 960, "redo replayed it");
+    assert_eq!(
+        d.tracks[0].clips[0].start,
+        2 * BAR + 960,
+        "redo replayed it"
+    );
 }
 
 #[test]
@@ -205,7 +227,11 @@ fn drag_move_is_one_undo_entry_end_to_end() {
 
     ctrl_z(&mut h);
     let d = h.state().model.doc();
-    assert_eq!(d.tracks[0].clips[0].start, 2 * BAR, "single undo reverts the drag");
+    assert_eq!(
+        d.tracks[0].clips[0].start,
+        2 * BAR,
+        "single undo reverts the drag"
+    );
 }
 
 #[test]
@@ -216,7 +242,11 @@ fn delete_key_removes_selection_through_shell() {
     key(&mut h, Key::Delete);
     assert!(h.state().model.doc().tracks[0].clips.is_empty());
     ctrl_z(&mut h);
-    assert_eq!(h.state().model.doc().tracks[0].clips.len(), 1, "undo restores");
+    assert_eq!(
+        h.state().model.doc().tracks[0].clips.len(),
+        1,
+        "undo restores"
+    );
 }
 
 #[test]
@@ -279,4 +309,3 @@ fn os_file_drop_emits_import_request_at_drop_position() {
     // bar 3, snapped to the beat grid (exactly on the grid already).
     assert_eq!(*at, 3 * BAR);
 }
-

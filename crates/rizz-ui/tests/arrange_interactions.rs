@@ -15,7 +15,7 @@ use egui::{Modifiers, Pos2};
 use egui_kittest::Harness;
 use rizz_core::document::{Blake3Hex, MediaRef};
 use rizz_core::edit::{EditCommand, apply};
-use rizz_core::{Clip, ClipId, Document, MediaId, ProjectMeta, ProjectId, Rgb, Ticks, TrackId};
+use rizz_core::{Clip, ClipId, Document, MediaId, ProjectId, ProjectMeta, Rgb, Ticks, TrackId};
 use rizz_ui::app_shell::Intents;
 use rizz_ui::keymap::CommandId;
 use rizz_ui::model::peaks::{SynthKind, synth_level0};
@@ -46,8 +46,15 @@ fn fixture() -> Fixture {
     let doc = Document::new(ProjectMeta::new(ProjectId::new(), "test", "t", "0"));
     let mut d = Arc::new(doc);
     let media_id = MediaId::new();
-    let media =
-        MediaRef::new(media_id, "C:/audio/take.wav", hash(), 2, RATE, RATE as u64 * 60).unwrap();
+    let media = MediaRef::new(
+        media_id,
+        "C:/audio/take.wav",
+        hash(),
+        2,
+        RATE,
+        RATE as u64 * 60,
+    )
+    .unwrap();
     d = apply(&d, &EditCommand::AddMedia { media }).unwrap();
     let track0 = TrackId::new();
     let track1 = TrackId::new();
@@ -110,8 +117,7 @@ fn arrange_harness(fx: Fixture, w: f32, h: f32) -> Harness<'static, ArrangeApp> 
             |ui, s: &mut ArrangeApp| {
                 // Anchor at the origin: the egui root ui is inset by the
                 // window margin, and the tests compute exact pixel positions.
-                let rect =
-                    egui::Rect::from_min_size(egui::Pos2::ZERO, ui.max_rect().size());
+                let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, ui.max_rect().size());
                 let mut intents = Intents::default();
                 s.view.show(ui, rect, &s.model, &mut intents);
                 for a in intents.actions {
@@ -415,7 +421,10 @@ fn copy_paste_places_clip_at_playhead_on_selected_track() {
     h.run_steps(1);
 
     // Click clip A to select it.
-    click(&mut h, Pos2::new(x_of_tick(BAR + 960, 0.05), lane_center_y(0)));
+    click(
+        &mut h,
+        Pos2::new(x_of_tick(BAR + 960, 0.05), lane_center_y(0)),
+    );
     assert!(h.state().model.selection().contains(clip));
 
     // Seek the playhead to bar 6, then copy and paste through the command
@@ -451,7 +460,10 @@ fn delete_command_removes_selection() {
     h.run_steps(2);
     h.state_mut().view.set_view(0.05, 0.0);
     h.run_steps(1);
-    click(&mut h, Pos2::new(x_of_tick(BAR + 960, 0.05), lane_center_y(0)));
+    click(
+        &mut h,
+        Pos2::new(x_of_tick(BAR + 960, 0.05), lane_center_y(0)),
+    );
     assert!(h.state().model.selection().contains(clip));
 
     h.state_mut()
@@ -473,7 +485,10 @@ fn split_at_playhead_via_command() {
     h.run_steps(2);
     h.state_mut().view.set_view(0.05, 0.0);
     h.run_steps(1);
-    click(&mut h, Pos2::new(x_of_tick(BAR + 960, 0.05), lane_center_y(0)));
+    click(
+        &mut h,
+        Pos2::new(x_of_tick(BAR + 960, 0.05), lane_center_y(0)),
+    );
 
     // Seek to bar 3 absolute (two bars into the clip).
     h.state_mut()
@@ -500,7 +515,10 @@ fn duplicate_command_copies_after_selection() {
     h.run_steps(2);
     h.state_mut().view.set_view(0.05, 0.0);
     h.run_steps(1);
-    click(&mut h, Pos2::new(x_of_tick(BAR + 960, 0.05), lane_center_y(0)));
+    click(
+        &mut h,
+        Pos2::new(x_of_tick(BAR + 960, 0.05), lane_center_y(0)),
+    );
 
     h.state_mut()
         .model
@@ -529,7 +547,10 @@ fn ruler_click_seeks_and_drag_sets_loop() {
     h.run_steps(1);
 
     // Click the ruler at bar 4, inside the ruler strip.
-    click(&mut h, Pos2::new(x_of_tick(4 * BAR, 0.05), RULER_HEIGHT - 10.0));
+    click(
+        &mut h,
+        Pos2::new(x_of_tick(4 * BAR, 0.05), RULER_HEIGHT - 10.0),
+    );
     // The controller converts the seek into a position: 4 bars at 120 BPM
     // = 8 s = 384000 samples.
     assert_eq!(h.state().model.engine().position_samples, 384_000);
@@ -552,7 +573,10 @@ fn nudge_moves_selection_by_one_grid_step() {
     h.run_steps(2);
     h.state_mut().view.set_view(0.05, 0.0);
     h.run_steps(1);
-    click(&mut h, Pos2::new(x_of_tick(BAR + 960, 0.05), lane_center_y(0)));
+    click(
+        &mut h,
+        Pos2::new(x_of_tick(BAR + 960, 0.05), lane_center_y(0)),
+    );
 
     // Translate the keymap command through the view (what the shell does).
     let actions = h
@@ -603,4 +627,3 @@ fn alt_disables_snap_during_move() {
         "unsnapped move lands exactly, got {start}"
     );
 }
-

@@ -318,7 +318,11 @@ impl ArrangeView {
         };
         match id {
             CommandId::NudgeLeft | CommandId::NudgeRight => {
-                let dx = if id == CommandId::NudgeLeft { -step } else { step };
+                let dx = if id == CommandId::NudgeLeft {
+                    -step
+                } else {
+                    step
+                };
                 let edits = sel
                     .clips
                     .iter()
@@ -810,8 +814,7 @@ impl ArrangeView {
                 // --- Interaction zones (before painting; z-order within the
                 // clip is registration order, so specific zones come last).
                 let clip_key = |zone: &str| id.with(("clip", clip.id.as_uuid(), zone));
-                let body_resp =
-                    ui.interact(body, clip_key("body"), Sense::click_and_drag());
+                let body_resp = ui.interact(body, clip_key("body"), Sense::click_and_drag());
                 body_resp.widget_info(|| {
                     egui::WidgetInfo::labeled(
                         egui::Role::Canvas,
@@ -827,10 +830,8 @@ impl ArrangeView {
                     Pos2::new((body.right() - TRIM_W).max(body.left()), body.top()),
                     body.max,
                 );
-                let trim_l =
-                    ui.interact(trim_l_rect, clip_key("trim_l"), Sense::click_and_drag());
-                let trim_r =
-                    ui.interact(trim_r_rect, clip_key("trim_r"), Sense::click_and_drag());
+                let trim_l = ui.interact(trim_l_rect, clip_key("trim_l"), Sense::click_and_drag());
+                let trim_r = ui.interact(trim_r_rect, clip_key("trim_r"), Sense::click_and_drag());
                 let fade_in_rect = Rect::from_min_max(
                     body.min,
                     Pos2::new(
@@ -839,10 +840,7 @@ impl ArrangeView {
                     ),
                 );
                 let fade_out_rect = Rect::from_min_max(
-                    Pos2::new(
-                        (body.right() - FADE_W).max(body.left()),
-                        body.top(),
-                    ),
+                    Pos2::new((body.right() - FADE_W).max(body.left()), body.top()),
                     Pos2::new(body.right(), (body.top() + FADE_W).min(body.bottom())),
                 );
                 let fade_in_r =
@@ -876,7 +874,11 @@ impl ArrangeView {
                     let cur = model.selection();
                     let in_sel = cur.contains(clip.id);
                     if !in_sel {
-                        let mut clips = if mods.shift { cur.clips.clone() } else { Vec::new() };
+                        let mut clips = if mods.shift {
+                            cur.clips.clone()
+                        } else {
+                            Vec::new()
+                        };
                         clips.push(clip.id);
                         intents.action(ModelAction::Select(Selection {
                             clips,
@@ -1158,7 +1160,9 @@ impl ArrangeView {
         }
 
         // ---- Active clip drags ---------------------------------------------
-        self.update_drag(ui, model, intents, &lanes, &tick_at, &lane_at, &x_of, mods.alt);
+        self.update_drag(
+            ui, model, intents, &lanes, &tick_at, &lane_at, &x_of, mods.alt,
+        );
 
         // ---- Marquee ---------------------------------------------------------
         if lanes_resp.drag_started_by(egui::PointerButton::Primary)
@@ -1258,7 +1262,10 @@ impl ArrangeView {
                 let w = (pc.length as f64 * ppt) as f32;
                 let gy = lane_y(lane);
                 lp.rect(
-                    Rect::from_min_size(Pos2::new(x, gy + 2.0), Vec2::new(w, self.track_height - 5.0)),
+                    Rect::from_min_size(
+                        Pos2::new(x, gy + 2.0),
+                        Vec2::new(w, self.track_height - 5.0),
+                    ),
                     4,
                     ACCENT_A.gamma_multiply(0.10),
                     Stroke::new(1.0, ACCENT_A.gamma_multiply(0.5)),
@@ -1268,7 +1275,16 @@ impl ArrangeView {
         }
 
         // ---- External / browser file drops (R-UI-02) --------------------------
-        self.file_drops(ui, model, intents, &lanes, &tick_at, &lane_at, &lanes_resp, mods.alt);
+        self.file_drops(
+            ui,
+            model,
+            intents,
+            &lanes,
+            &tick_at,
+            &lane_at,
+            &lanes_resp,
+            mods.alt,
+        );
 
         // ---- Playhead -------------------------------------------------------
         let px = x_of(play_ticks);
@@ -1412,8 +1428,7 @@ impl ArrangeView {
                         TrimEdge::Start => {
                             total = total.min(tr.orig_len - 1);
                             total = total.max(-tr.orig_start);
-                            let spt = 60.0 * f64::from(tr.media_rate)
-                                / (doc.tempo_bpm * 960.0);
+                            let spt = 60.0 * f64::from(tr.media_rate) / (doc.tempo_bpm * 960.0);
                             let min_delta = -(tr.orig_offset as f64 / spt) as i64;
                             total = total.max(min_delta);
                         }
@@ -1446,11 +1461,9 @@ impl ArrangeView {
                     let t = tick_at(pos.x);
                     let (mut fi, mut fo) = (cur.fade_in, cur.fade_out);
                     if fd.fade_in_edge {
-                        fi = (self.snap_tick(t, alt) as i64 - cur.start)
-                            .clamp(0, cur.length - fo);
+                        fi = (self.snap_tick(t, alt) as i64 - cur.start).clamp(0, cur.length - fo);
                     } else {
-                        fo = (cur.end() - self.snap_tick(t, alt) as i64)
-                            .clamp(0, cur.length - fi);
+                        fo = (cur.end() - self.snap_tick(t, alt) as i64).clamp(0, cur.length - fi);
                     }
                     if fi != cur.fade_in || fo != cur.fade_out {
                         intents.action(ModelAction::Edit(EditCommand::SetFade {
@@ -1514,8 +1527,8 @@ impl ArrangeView {
                     .collect::<Vec<_>>(),
             )
         });
-        let hovering = (hover_payload.is_some() || hovering_ext)
-            && ui.rect_contains_pointer(*lanes);
+        let hovering =
+            (hover_payload.is_some() || hovering_ext) && ui.rect_contains_pointer(*lanes);
         if hovering {
             let lp = ui.painter_at(*lanes);
             lp.rect(
@@ -1607,8 +1620,8 @@ impl ArrangeView {
             }
             if edge_resp.dragged() {
                 let d = edge_resp.drag_delta().y;
-                self.track_height = (self.track_height + d)
-                    .clamp(TRACK_HEIGHT_RANGE.0, TRACK_HEIGHT_RANGE.1);
+                self.track_height =
+                    (self.track_height + d).clamp(TRACK_HEIGHT_RANGE.0, TRACK_HEIGHT_RANGE.1);
             }
             let cp = child.painter();
             cp.rect_filled(
@@ -1763,7 +1776,10 @@ mod tests {
     fn snap_rounds_to_grid() {
         let v = ArrangeView::default();
         assert!((v.snap_tick(1000.0, false) - 960.0).abs() < 1e-9);
-        assert!((v.snap_tick(1000.0, true) - 1000.0).abs() < 1e-9, "Alt disables");
+        assert!(
+            (v.snap_tick(1000.0, true) - 1000.0).abs() < 1e-9,
+            "Alt disables"
+        );
     }
 
     #[test]

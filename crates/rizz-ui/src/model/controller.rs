@@ -25,9 +25,7 @@ use std::sync::Arc;
 use rizz_core::document::{BuiltinKind, DeviceKind};
 use rizz_core::edit::{ClipboardContents, EditCommand, EditError, TrackMix, apply, copy};
 use rizz_core::undo::UndoStack;
-use rizz_core::{
-    ClipId, Db, DeviceId, Document, MediaId, ProjectMeta, ProjectId, Ticks, TrackId,
-};
+use rizz_core::{ClipId, Db, DeviceId, Document, MediaId, ProjectId, ProjectMeta, Ticks, TrackId};
 
 use super::peaks::{PeakAtlas, PeakBin};
 use super::{
@@ -258,9 +256,10 @@ impl DocumentController {
             .iter()
             .copied()
             .filter(|id| {
-                doc.tracks().iter().flat_map(|t| t.clips().iter()).any(|c| {
-                    c.id() == *id && at > c.start() && at < c.end()
-                })
+                doc.tracks()
+                    .iter()
+                    .flat_map(|t| t.clips().iter())
+                    .any(|c| c.id() == *id && at > c.start() && at < c.end())
             })
             .collect();
         if hits.is_empty() {
@@ -315,11 +314,7 @@ pub fn project(doc: &Document, media_order: &[MediaId]) -> DocView {
         id: d.id(),
         kind_label: kind_label(d.kind()),
         enabled: d.enabled(),
-        params: d
-            .params()
-            .iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect(),
+        params: d.params().iter().map(|(k, v)| (k.to_owned(), v)).collect(),
     };
     DocView {
         title: doc.meta().title.clone(),
@@ -343,9 +338,7 @@ pub fn project(doc: &Document, media_order: &[MediaId]) -> DocView {
                             // Fall back to the media file name.
                             doc.media()
                                 .get(&c.media())
-                                .map_or_else(|| "Clip".to_owned(), |m| {
-                                    file_stem(m.path_absolute())
-                                })
+                                .map_or_else(|| "Clip".to_owned(), |m| file_stem(m.path_absolute()))
                         } else {
                             c.name().to_owned()
                         },
@@ -385,7 +378,9 @@ pub fn kind_label(kind: &DeviceKind) -> String {
 
 fn file_stem(path: &str) -> String {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    name.rsplit_once('.').map_or(name, |(stem, _)| stem).to_owned()
+    name.rsplit_once('.')
+        .map_or(name, |(stem, _)| stem)
+        .to_owned()
 }
 
 impl UiModel for DocumentController {
@@ -496,9 +491,9 @@ impl UiModel for DocumentController {
                     TransportCmd::Stop => self.status.playing = false,
                     TransportCmd::Seek(t) => {
                         let rate = f64::from(self.status.sample_rate.max(1));
-                        self.status.position_samples =
-                            (t.get() as f64 * 60.0 * rate / (self.view.tempo_bpm * 960.0)).round()
-                                as i64;
+                        self.status.position_samples = (t.get() as f64 * 60.0 * rate
+                            / (self.view.tempo_bpm * 960.0))
+                            .round() as i64;
                     }
                     TransportCmd::SetLoop(range, enabled) => {
                         // The document is the source of truth for the loop
@@ -630,9 +625,9 @@ impl UiModel for DocumentController {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rizz_core::document::Blake3Hex;
     use rizz_core::time::Ticks;
     use rizz_core::{Clip, MediaRef, Rgb, TrackId as Tid};
-    use rizz_core::document::Blake3Hex;
 
     fn hash() -> Blake3Hex {
         Blake3Hex::new("a".repeat(64)).unwrap()
@@ -683,7 +678,8 @@ mod tests {
         let (doc, _t, clip, _m) = one_clip_doc();
         let start = doc.clone();
         let mut c = DocumentController::new(doc);
-        c.apply(ModelAction::BeginGesture("Move Clip".into())).unwrap();
+        c.apply(ModelAction::BeginGesture("Move Clip".into()))
+            .unwrap();
         for dx in [100, 200, 300, 400] {
             c.apply(ModelAction::Edit(EditCommand::MoveClip {
                 clip,
@@ -705,7 +701,8 @@ mod tests {
     fn copy_cut_paste_roundtrip() {
         let (doc, track, clip, _m) = one_clip_doc();
         let mut c = DocumentController::new(doc);
-        c.apply(ModelAction::Select(Selection::single(clip, track))).unwrap();
+        c.apply(ModelAction::Select(Selection::single(clip, track)))
+            .unwrap();
         c.apply(ModelAction::CopySelection).unwrap();
         assert!(c.has_clipboard());
         c.apply(ModelAction::Paste { at_ticks: 8 * 3840 }).unwrap();
@@ -716,7 +713,8 @@ mod tests {
         assert_eq!(c.doc().tracks[ti].clips[ci].start, 8 * 3840);
         assert_eq!(c.doc().tracks[ti].clips.len(), 2);
 
-        c.apply(ModelAction::Select(Selection::single(clip, track))).unwrap();
+        c.apply(ModelAction::Select(Selection::single(clip, track)))
+            .unwrap();
         c.apply(ModelAction::CutSelection).unwrap();
         assert!(!c.doc().tracks[0].clips.iter().any(|cl| cl.id == clip));
         assert_eq!(c.undo_len(), 2, "paste + cut so far (copy is not undoable)");
@@ -726,7 +724,8 @@ mod tests {
     fn selection_is_pruned_after_delete_and_undo() {
         let (doc, track, clip, _m) = one_clip_doc();
         let mut c = DocumentController::new(doc);
-        c.apply(ModelAction::Select(Selection::single(clip, track))).unwrap();
+        c.apply(ModelAction::Select(Selection::single(clip, track)))
+            .unwrap();
         c.apply(ModelAction::Command(CommandId::Delete)).unwrap();
         assert!(c.selection().is_empty());
         c.apply(ModelAction::Undo).unwrap();
