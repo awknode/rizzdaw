@@ -578,9 +578,9 @@ pub fn compile(
 /// Like [`compile`], but pre-links devices with the `previous` plan
 /// (R-RT-02): devices whose `DeviceId`, kind and engine configuration match a
 /// working device in `previous` get **no** new instance; the engine moves the
-/// running instance over at install time. Their `ParamBlock`s and
-/// non-finite counters are shared with `previous` (and updated from the
-/// document), so UI handles stay valid.
+/// running instance over at install time. Non-finite counters and unchanged
+/// parameter blocks are shared. Changed parameters use private draft blocks:
+/// take fast-path handles from the most recently submitted plan.
 ///
 /// `previous` must be the most recently *submitted* plan of the engine. The
 /// engine can source a carried instance from a skipped predecessor, but will
@@ -626,6 +626,18 @@ struct Compiler<'a> {
 
 fn issue_message(i: &Issue) -> String {
     i.to_string()
+}
+
+/// Compilation may fail or the draft may be skipped. Never publish its values
+/// to an older plan; only deliberate fast-path edits write shared atomics.
+fn draft_params(previous: Option<&Arc<ParamBlock>>, draft: ParamBlock) -> Arc<ParamBlock> {
+    if let Some(prev) = previous
+        && prev.len() == draft.len()
+        && (0..draft.len()).all(|i| prev.get(i) == draft.get(i))
+    {
+        return Arc::clone(prev);
+    }
+    Arc::new(draft)
 }
 
 impl Compiler<'_> {
@@ -690,14 +702,10 @@ impl Compiler<'_> {
             }
             let (devices, device_rts) = self.devices(t.devices())?;
             let latency: u32 = devices.iter().map(|d| d.latency).sum();
-            let mix = self.mix_block(
-                self.previous
-                    .and_then(|p| p.track_mix_params(t.id()))
-                    .cloned(),
-                TRACK_MIX_PARAMS,
-            );
+            let mix = ParamBlock::from_descs(TRACK_MIX_PARAMS);
             mix.set(MIX_VOLUME_SLOT, volume_param(t.volume_db().get()));
             mix.set(MIX_PAN_SLOT, PAN_DESC.clamp(t.pan()));
+            let mix = draft_params(self.previous.and_then(|p| p.track_mix_params(t.id())), mix);
             let audible = !t.mute() && (!any_solo || t.solo());
             let sr = cfg.sample_rate;
             track_rts.push(TrackRt {
@@ -740,14 +748,12 @@ impl Compiler<'_> {
         }
 
         let (mdevices, mdevice_rts) = self.devices(doc.master().devices())?;
-        let mmix = self.mix_block(
-            self.previous.map(|p| Arc::clone(p.master_mix_params())),
-            MASTER_MIX_PARAMS,
-        );
+        let mmix = ParamBlock::from_descs(MASTER_MIX_PARAMS);
         mmix.set(
             MIX_VOLUME_SLOT,
             volume_param(doc.master().volume_db().get()),
         );
+        let mmix = draft_params(self.previous.map(RenderPlan::master_mix_params), mmix);
         let master_rt = MasterRt {
             devices: mdevice_rts,
             l: vec![0.0; cfg.max_block].into_boxed_slice(),
@@ -827,11 +833,6 @@ impl Compiler<'_> {
                 master: master_rt,
             }),
         })
-    }
-
-    fn mix_block(&self, prev: Option<Arc<ParamBlock>>, descs: &[ParamDesc]) -> Arc<ParamBlock> {
-        prev.filter(|b| b.len() == descs.len())
-            .unwrap_or_else(|| Arc::new(ParamBlock::from_descs(descs)))
     }
 
     fn schedule_clip(
@@ -951,17 +952,12 @@ impl Compiler<'_> {
         });
 
         let (proc, latency, descs, params, has_instance) = if let Some(prev) = carried {
-            for (i, d) in prev.descs.iter().enumerate() {
-                prev.params.set(
-                    i,
-                    slot.params().get(d.key).map_or(d.default, |v| d.clamp(v)),
-                );
-            }
+            let draft = ParamBlock::from_values(prev.descs, slot.params());
             (
                 None,
                 prev.latency,
                 prev.descs,
-                Arc::clone(&prev.params),
+                draft_params(Some(&prev.params), draft),
                 true,
             )
         } else {

@@ -524,13 +524,29 @@ fn impossible_latency_fails_before_allocating_a_delay_or_summing() {
     let mut p = Proj::new();
     let d = builtin(BuiltinKind::GainPan);
     let f = TestFactory::default().with(d.id(), || Box::new(BadLatency));
+    let m = p.mono(dc(0.5, 25));
+    let original = builtin(BuiltinKind::GainPan);
+    let t = hard_left(track(vec![clip(m, 0, 1)]));
+    p.add_track(t.clone().with_devices(vec![Arc::new(original.clone())]));
+    let live = compile(&p.doc, &p.media, &DspProcessorFactory, &NoPlugins, cfg(4)).unwrap();
+    let inverted = original.with_params(rizz_core::ParamValues::new().with("phase_invert_l", 1.));
+    p.replace_track(
+        t.with_devices(vec![Arc::new(inverted)])
+            .with_pan(1.)
+            .unwrap(),
+    );
     p.add_track(track(vec![]).with_devices(vec![
         Arc::new(d),
         Arc::new(builtin(BuiltinKind::Compressor)),
     ]));
-    let err = compile(&p.doc, &p.media, &f, &NoPlugins, cfg(4)).unwrap_err();
+    let err = recompile(&p.doc, &p.media, &f, &NoPlugins, cfg(4), &live).unwrap_err();
     assert_eq!(err.errors[0].kind, CompileIssueKind::Validation);
     assert_eq!(f.created.get(), 1);
+    assert_eq!(
+        render(live, 4, 4).0,
+        [0.5 * CENTRE; 4],
+        "failed draft changed live parameters"
+    );
 }
 
 #[test]
