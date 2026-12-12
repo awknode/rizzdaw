@@ -1,24 +1,35 @@
 # Studio · first session
 
-Click a timeline clip to open its [matching editor](workspace.md). To start
-from scratch, the strip under the transport opens **MIDI Studio**, **Drums**, **Sampler** and
-**Record**. You can find them by name with **Ctrl+K**. The instructions
-below use the [Afterglow project](../examples/afterglow/README.md), but
-the sampler also has a built-in **Demo** you can try in an empty session.
+For a first remix, open [Afterglow Live](../examples/afterglow/README.md)
+with **Ctrl+O**. Save a copy with **Ctrl+Shift+S**. Try [changing the
+melody](#make-a-melody) or [slicing the drums](#chop-the-drums), then
+[export the song](#export-your-song). To start from silence instead,
+use **Drums** or **MIDI Studio** below the playback controls.
 
-**Preview** plays a snapshot of the current pattern. Choose **Repeat**
-before starting it for continuous playback. Stop and start again to hear
-your edits. **Print to Arrange** writes a new stereo WAV and places it on a
-new track at the arrangement cursor. With the synth selected you can also
-keep the notes editable. Choose **Float** to show the mixer alongside Studio.
+**Two ways to listen:** **Preview** plays just the pattern in Studio.
+Enable **Repeat** first to loop it. Preview again after each edit; you're
+listening to a snapshot. **Stop preview**, then use the top play button
+to hear the timeline. To get a draft onto that timeline, choose:
+
+| Goal | Action |
+|---|---|
+| Change the selected synth part | **Update MIDI clip** edits the loaded clip in place. |
+| Keep both melodies editable | **Synth → Add MIDI clip** creates a new track at the playhead. |
+| Keep the sound exactly as played | **Print audio** writes a stereo WAV to a new track at the playhead. |
+
+Drag the drawer's top edge or choose **Expand** for more room. **Float**
+reveals the mixer below the tracks. See [Workspace](workspace.md) for
+switching clips and returning to a draft.
 
 ### Make a beat
 
-In **Drums**, choose **Pulse**, **Breaks** or **House**.
-Preview the groove, change a few notes and press Preview again to hear
-the changes. A printed bar stays in the arrangement while you try
-another variation. See [From a beat to a finished mix](pulse.md) for
-step editing, sample slices and export measurements.
+1. Open **Drums** and choose **Pulse**. Press **Preview**. Count four
+   beats; each covers four columns in the grid.
+2. Click an empty cell on the hat row. Preview again. Click the same cell
+   to remove the new hit, or use **Undo beat**.
+3. Choose **Print audio**. Click the new bar to reopen its saved steps.
+   Changing these steps won't change the recorded sound. Print a second
+   bar to compare. Try [Side Street](pulse.md) for a softer snare hit.
 
 ### Start with an idea
 
@@ -26,13 +37,17 @@ Open **MIDI Studio → Piano roll → Generate**. Choose **Chords** for notes
 played together, **Arpeggio** to hear them one by one, or **Bass** for a
 lower rhythmic line. The preview shows which notes will play and when.
 
-![Piano roll generator showing four bars and editable chords](screenshots/create-generator.png)
-
-1. Try **Minor** and **Drift**. Select a numbered bar to audition its chord.
+1. Try **Arpeggio**, **Minor** and **Drift**. Set **Bars** to **4**.
+   Select a numbered bar to audition its chord.
    Choose a different chord below to change just that bar.
+
+![Arpeggio generator with bar three selected and the rising and falling notes shown across four bars](screenshots/create-generator.png)
+
+*The highlighted column is the bar you're changing. The roll still holds your original notes.*
+
 2. For Arpeggio or Bass, try **Swing** near 33%. It delays offbeats by about
    a third of an eighth note. Whole-bar chords have no offbeats to shift.
-3. Choose **Create pattern** or **Replace** to put the proposal into the
+3. Choose **Create pattern** or **Replace … notes** to put the proposal into the
    piano roll. **Cancel** keeps your current pattern. **Undo** restores it
    after a replacement.
 4. Press **Preview** to hear the applied pattern. Change individual notes
@@ -43,17 +58,19 @@ the resulting clips here and keep editing.
 
 ### Edit a clip on the timeline
 
-Use **Piano roll → Synth → Add MIDI clip** to put the current pattern at
-the arrangement cursor. Click the resulting clip or one of its duplicates
-to bring its notes back into the roll.
-**Update MIDI clip** commits your changes in one arrangement undo step.
-Keep the same bar count when editing an already trimmed clip. Use **Add MIDI
-clip** to make a different length variation on another track.
+Click the body of an editable synth clip once. You'll see the full pattern,
+even if the clip has been trimmed. Keep its bar count when updating a trim.
+**Update MIDI clip** changes just this instance in one arrangement undo
+step. For a longer variation, choose **Add MIDI clip** instead.
+
+**Update unavailable?** Check that **Synth** is selected and only the
+loaded clip is selected on the timeline. If you opened a different part
+by mistake, use **Return to draft** before editing that part.
 
 The synth follows tempo changes during timeline playback and WAV export.
 Each revision also produces a backing WAV for readers that only understand
 audio. Keep those files with your project. A future or unsupported pattern
-can still play its backing track. **Print to Arrange** deliberately renders
+can still play its backing track. **Print audio** deliberately renders
 a fixed performance; use it for sampler hits or to freeze the sound.
 
 Browsing clips leaves the song unchanged. WAV export requires
@@ -80,13 +97,15 @@ separate process for crash containment; use only plugins you trust.
 
 ### Change an instrument control during a print
 
-![Test instrument level rising once per bar](screenshots/link-print.png)
-
 Choose **Print CLAP… → Discover parameters** for a trusted instrument, or
 **Discover saved patch parameters** for a matching trusted project patch.
 Choose a named control and 1, 2, 4, 8 or 16 equal steps. For a four-bar
 pattern choose four steps to set one value per bar. Each percentage holds
 until the next step; selecting a different control resets the values.
+
+![Four ascending level settings in the test instrument's print automation dialog](screenshots/link-print.png)
+
+*With four steps over four bars, the level rises once per bar.*
 
 **Print with automation** creates a new stereo track at the cursor. The
 steps apply to this print only. Your patch stays intact. Only continuous
@@ -94,6 +113,8 @@ controls advertised as automatable are available. If none appear, use the
 ordinary print button.
 
 ![The four-bar test instrument print appears below the editable lead](screenshots/live-instrument.png)
+
+*Mute the original lead while judging the new audio track.*
 
 ## Three things you can loop
 
@@ -109,50 +130,62 @@ clips. Looping does not stretch audio or change the length of a WAV export.
 
 ## Find a sample
 
-Open **Files → Choose folder**. RizzDAW searches the folder and its
-subfolders. Type several words in any order to narrow the list by path:
-`break afterglow` finds `Afterglow/break.wav`. Click the name to audition
-it, then click again to stop. Drag to the timeline, or press **+** to
-add it at the playhead. **Refresh** picks up files added since the last scan.
+1. In **Files**, choose **Choose folder…** and select `examples`.
+   RizzDAW searches this folder and its subfolders.
+2. Type `break afterglow` to find `afterglow/break.wav`. Click the name
+   to audition the recording. Click again to stop.
+3. Drag the file to the timeline or press **+** to add it at the playhead.
+   Click the new clip to open it in Sampler. **Refresh** picks up new files.
+
+![The Files search narrows the list to break.wav with playback and import controls beside it](screenshots/live-library.png)
+
+*The name previews the file; the plus button adds it to the song.*
 
 Preview plays up to six seconds and is disabled in null-audio mode. Import
 the full file if the preview is too large to decode. The index skips links
 and stops at 10,000 audio files, 50,000 entries or 12 directory levels.
 Choose a smaller subfolder if you get a partial index.
 
-![Searching a nested library and auditioning the matching drum break](screenshots/live-library.png)
-
 ## Chop the drums
 
-![A recorded take with 16 detected regions and a filled beat grid](screenshots/studio-sampler.png)
+Borrow one beat from the second bar of the break to change the first bar.
 
-1. Open **Sampler → Open sample…** and choose `examples/afterglow/break.wav`.
-   This break contains two bars at 120 BPM. Select **Full sample** to start
-   over if you're already editing a region.
-2. Set **Divisions** to **8** and choose **Even cuts**. Play pads 01–08.
-   Each is one beat. Choose **Region** to hear one slice at its tuned length.
-3. Try **Detect transients** instead. This replaces the cuts inside the
-   current trim. Increase **Sensitivity** for quieter hits. The detector
-   keeps peaks at least 55 ms apart. Use your ears for flams and ghost notes.
-4. Double-click the waveform to split. For precise placement, click once,
-   edit **Cursor** in source frames and choose **Add cut**. Drag the small
-   handles to move boundaries. **Remove cut** joins neighboring slices.
-5. Select **Beat loop**. Each column is a sixteenth. Choose a pad and click
-   a step to place it. A hit cuts off the previous voice, so leave empty
-   steps where a tail should ring. **Fill** spreads the pads over **one**
-   bar; it doesn't fit a two-bar recording back to its original tempo.
+1. Click a **Carbon break** clip in Afterglow. From an empty song at 120 BPM,
+   use **Sampler → Open sample…** and select `examples/afterglow/break.wav`.
 
-Try this variation: with eight even cuts, choose **Clear grid**, then
-place pads **01, 02, 07, 04** on steps **1, 5, 9, 13**. You have replaced
-the third beat of the first bar with the third beat of the second bar.
+![Sampler below the arrangement showing break.wav with the Cuts tab selected and Region as the output](screenshots/workspace-sampler.png)
 
-Click an audio clip on the timeline to open Sampler with its trimmed range.
-The original file stays intact. For a printed beat with a saved pattern,
-the same click opens Drums instead.
+*The compact drawer groups controls under Cuts, Sound, Timing and Grid. Expand it to see them together.*
+
+2. In **Cuts**, choose **Full sample**, set **Divisions** to **8**, then
+   choose **Even cuts**. With **Slices** selected under **Sound**, play
+   pads **01–08**. Each should play one beat.
+3. Open **Grid**, choose **Beat loop**, then **Clear grid**. Click pad
+   **01** and then the first step. Place the remaining hits the same way:
+
+   | Step (counting from the left) | 1 | 5 | 9 | 13 |
+   |---|---|---|---|---|
+   | Pad | 01 | 02 | **07** | 04 |
+
+4. Enable **Repeat**, then **Preview**. Listen to beat three. Try pad **03**
+   there instead of **07** and preview again to hear the original first bar.
+5. Choose **Stop preview**, move the playhead to the start and choose
+   **Print audio**. Mute **Carbon break** and loop the new one-bar clip
+   with **Selection** to hear the variation against the bass.
+
+Each grid step is a sixteenth note. A hit cuts off the previous one, so
+leave gaps for long sounds. **Fill** spreads the pads across **one** bar.
+
+**Try a different cut.** **Detect transients** replaces the cuts inside the
+current trim. Raise **Sensitivity** for quieter attacks; detected peaks stay
+at least 55 ms apart. Double-click to split, drag a handle to move a cut or
+choose **Remove cut** to join slices. For a precise split, click once, edit
+**Cursor** in source frames and choose **Add cut**. The WAV stays intact.
 
 ### Fit a loop to your tempo
 
-Select **Full sample** or a single slice. Check **Source BPM** against the
+Choose **Region** as the output, then select **Full sample** or a single
+slice. In **Timing**, check **Source BPM** against the
 pulse you hear. The percentage describes how well the attacks agree. A
 quiet recording or irregular beat may have no estimate. Choose **½** or
 **×2** to correct the beat unit, drag the value for a manual estimate, or
@@ -161,31 +194,40 @@ choose **Auto** to clear it.
 Choose **Fit region**, set the destination length in beats and wait for
 **Ready**. Pitch now changes the tuning while the selected duration stays
 fixed. For example, four beats at 120 BPM last two seconds. Use **Preview**
-to check the attacks, then **Print to Arrange**. Fit applies to the region;
+to check the attacks, then **Print audio**. Fit applies to the region;
 it does not change every slice in an existing sequence. Fits support ¼–16
 beats within 80 ms–24 seconds and stretch ratios from ¼ to 4×.
 
 ![Fit region ready to render half a beat at 120 BPM](screenshots/live-fit.png)
 
+*Wait for Ready before comparing pitches at the new length.*
+
 ## Make a melody
 
-![Two-bar, twelve-note pattern with a velocity lane](screenshots/studio-roll.png)
+1. In **Afterglow Live**, click **MIDI · Glass keys**. To start in an
+   empty project instead, open **MIDI Studio** and **Import**
+   `examples/afterglow/glass.mid`. Import replaces the current roll.
 
-1. In **MIDI Studio**, use **Import** on `examples/afterglow/glass.mid`.
-   This replaces the current roll. The lead has 19 notes. Mute **Glass keys**
-   on the timeline to compare your performance without doubling the part.
+![The Glass keys piano roll with note rectangles above a row of velocity stems](screenshots/workspace-midi.png)
+
+*A taller stem means a stronger hit. In the compact roll, find Import and Voice under MIDI and Quantize under Edit.*
+
 2. Draw in empty space. Drag the note body to move it or the right edge to
    resize. Right-click to erase. Select a note in a chord before dragging
-   the shared velocity stem below it. **New velocity** affects newly drawn notes.
+   the shared velocity stem below it. **Vel** (**New velocity** when
+   expanded) affects newly drawn notes.
 3. Set the grid, then choose **Quantize** to align note starts. Try the
    scale tools separately: they change pitch. Use the roll's undo controls
    to compare with the original performance.
-4. Try a built-in synth tone. To use the sampler instead, first select your
-   favorite slice and **Pitch map**. The root plays at the original pitch
-   when tuning is zero. Higher keys play the audio faster and lower keys
-   play it slower. In **Slices** mode, successive notes starting at the
-   root (default MIDI 60) address successive pads. Other keys are silent.
-   Return to **Piano roll → Use sampler** to hear or print the mapped notes.
+4. Choose a **Voice** and press **Preview**. Choose **Update MIDI clip**
+   for the Live clip or **Add MIDI clip** for the imported pattern.
+
+**Play the melody with a sample:** In **Sampler → Sound**, select your
+favorite slice and **Pitch map**. The root plays at the original pitch
+when tuning is zero. Higher keys play faster, lower keys slower. In
+**Slices** mode, successive notes starting at the root (default MIDI 60)
+play successive pads. Other keys are silent. Return to **Piano roll →
+Use sampler** to preview or print the mapped notes.
 
 ### Record MIDI
 
@@ -204,14 +246,15 @@ to the audio device clock.
 
 ## Record a take
 
-![One-bar count-in with the input meter active](screenshots/live-count.png)
+For a first test, use headphones and record a short phrase. If the app
+shows **Null audio**, restart with an audio device before recording.
 
 1. Set the song tempo and move the playhead to the take's starting point.
    Open **Record**. Choose a device, or **Refresh** to pick up a new input.
    Choose **Mono** and the channel for a microphone. **Stereo** uses the
    selected channel and its neighbor.
-2. Set **Punch length** to **0** for manual stop or choose a fixed number
-   of bars. Two bars at 120 BPM last four seconds. Start with **Offset** at
+2. Set **Punch** to **2** bars and **Passes** to **1**. At 120 BPM you'll
+   record four seconds. For manual stop, set Punch to **0**. Start with **Offset** at
    zero. If a wired loopback test shows a late recording, apply a negative
    offset. Moving the take before project zero trims its beginning.
 3. Choose **Count-in → 1 bar** or **2 bars** for a lead-in. Beat one has a
@@ -219,6 +262,11 @@ to the audio device clock.
    **During take** to keep the click going. **Cancel** during the countdown
    abandons the take. The click is routed to the monitor; use headphones
    to keep it from bleeding into a microphone.
+
+![Record audio counting down one bar before capture with the input level shown](screenshots/live-count.png)
+
+*Use the count to get ready. The click isn't added to the WAV.*
+
 4. Use headphones for **Monitor this take**. The default output and input
    must run at the same rate. If you already hear the input through an
    interface's direct monitor, leave software monitoring off. **Save input
@@ -227,8 +275,8 @@ to the audio device clock.
    Choose **Record** inside the panel. Watch the meter, then **Stop** or
    let the punch finish. Wait for the WAV to finish writing. On an input
    or disk error, check the reported path for a partial take before retrying.
-6. The take appears on a new audio track. Choose **Send take to sampler**
-   or use **Load last take** in Sampler to cut it into playable pads.
+6. The take appears on a new audio track. Choose **Send last take to sampler**
+   or **Sampler → Load last take** to cut it into playable pads.
 
 Placement uses the chosen timeline tick and a manual offset. Starting the
 input stream and starting playback aren't sample-locked. Test your interface
@@ -236,9 +284,9 @@ before overdubbing and check the first transient against the grid.
 
 ![Afterglow with a recorded take and a one-bar sampler print below the original tracks](screenshots/studio-prints.png)
 
-### Check the timing of a recording
+*Mute the recording to hear just the sliced version against the song.*
 
-![Timing check showing a recorded return 600 frames late](screenshots/link-timing.png)
+### Check the timing of a recording
 
 Use two WAVs at the same sample rate. Choose a reference with one distinct
 sound in the first two seconds, then record the same cue at **Offset 0 ms**.
@@ -249,6 +297,11 @@ In **Record audio → Check timing**, select the reference first and the
 recorded return second. Choose **Measure delay**. A positive lag means
 the take arrived late. A 600-frame delay at 48 kHz means 12.5 ms late;
 the whole-millisecond control suggests moving future takes 13 ms earlier.
+
+![Check timing reports a lag of 600 frames and suggests a negative 13 millisecond offset](screenshots/link-timing.png)
+
+*A late return needs an earlier start. Check the sign before applying the correction.*
+
 Choose **Use correction** to replace the manual offset or **Back to input**
 to leave it alone. Save input preferences separately to keep the change.
 Earlier takes stay intact. On future takes, audio shifted before the start
@@ -262,19 +315,43 @@ separate check over a longer recording.
 
 ### Compare consecutive takes
 
-![Two consecutive recorded passes in the session take picker](screenshots/pulse-takes.png)
-
 Choose **Punch** in bars and set **Passes** to 2–8 for multiple takes.
 Setting Punch to zero selects a single recording with manual stop. You can
 record up to 128 bars total. One count-in precedes the whole run. The
 input continues while the writer starts each new WAV. Backing playback
 doesn't restart or synchronize at pass boundaries.
 
-The last complete pass is added to the timeline. In **Session takes**, pick
-another take, give it a short label and preview its first ten seconds.
+![Two passes listed under Session takes, with the second selected and its preview and add controls below](screenshots/pulse-takes.png)
+
+*Each pass has its own WAV. The session label helps you remember which one to keep.*
+
+After a successful run, the last complete pass is added to the timeline.
+In **Session takes**, pick another take, give it a short label and preview its first ten seconds.
 **Add as new track** puts it at the original recording position. Mute one
 of the two tracks to compare them. The latest 64 takes and their labels
 are listed for the current session; the WAVs remain on disk afterward.
+
+**Interrupted?** Check **Session takes** before recording again. Look for
+completed passes and any **Partial** WAV. A pass stopped early can appear
+as **Short**. Preview the take, then use **Add as new track** if it's worth
+keeping. If nothing appears, check the reported path and **Takes folder**.
+
+## Export your song
+
+1. Stop any preview. Play the song from the start and check for muted or
+   doubled parts. Apply your MIDI edits or print your beat before exporting.
+2. Choose **Project → Export WAV…**. Use **Browse…** to give the file a new
+   name, for example `Afterglow-variation.wav`. Existing files aren't replaced.
+3. For this example choose **48000 Hz** and **PCM24 · TPDF dither**. Choose
+   **Start export** and wait for **Export check**. The original four bars
+   should last eight seconds. [Read the meters](pulse.md#listen-before-sharing)
+   and listen to the WAV from start to finish.
+
+The desktop exports the stereo mix from the start through the last clip,
+including unsaved timeline changes. A loop selection won't shorten it.
+If a part is missing, check that you can hear it with the top play button
+and that the current MIDI backing WAVs are available. Save the `.rizz`
+project separately to keep editing.
 
 ## What travels with the song?
 

@@ -5,47 +5,78 @@ kick is a descending sine, the hats and snare use shaped noise, and the
 keys use a short phase-modulated tone with two quieter repeats. There are
 no external plugins or downloaded samples.
 
+### Pick a first project
+
+In RizzDAW, press **Ctrl+O** and choose one of these files in
+`examples/afterglow`. Keep the whole folder together. Each song loops
+after eight seconds, so you can compare one change at a time.
+
+| I want to… | Open | First move |
+|---|---|---|
+| [Change a note](#try-an-editable-lead) | `Afterglow-Live.rizz.json` | Click the fourth clip lane, **MIDI · Glass keys**. |
+| [Balance the band](#try-mixing-by-ear) | `Afterglow-Mix.rizz.json` | Choose **Mix Map** below the transport. |
+| [Chop a recording](#play-the-original-mix) | `Afterglow.rizz.json` | Click either **Carbon break** clip. |
+
+Press **Space** to start or stop the song in Arrange. Use **Ctrl+Shift+S**
+to save your own `.rizz` copy beside the originals before editing. To share
+a project with its timeline audio, use **Project → Collect and Save…**.
+For a file someone can just play, [export a stereo WAV](../../docs/studio.md#export-your-song).
+
 **Prefer to build from a recipe?** Start with [Radio Walk](../../docs/link.md)
 to make a new song with an editable drum grid, or apply the
 [Moonrise recipe](../../docs/agent-guide.md#five-minute-example-moonrise)
-to a copy of Afterglow Mix. `side-street.rack.json` opens directly in
-**MIDI Studio → Drums**; see the [beat walkthrough](../../docs/pulse.md).
+to a copy of Afterglow Mix. For a beat on its own, open **Drums → Import
+JSON…** and select `side-street.rack.json`; see the [beat walkthrough](../../docs/pulse.md).
 
 ### Try mixing by ear
+
+Use the Mix project above, or launch it from the repository root:
 
 ```sh
 cargo run --locked -p rizzdaw -- --mix-map examples/afterglow/Afterglow-Mix.rizz.json
 ```
 
-Press **Space** to play in [Mix Map](../../docs/mix-map.md). Listen for one change at a time:
+![Afterglow Mix Map with Drums and Bass feeding Rhythm, and a separate copy of Chords going to Small room](../../docs/screenshots/mix-map.png)
+
+*Follow the lines from left to right. Rhythm controls two tracks together; Small room adds reflections.*
+
+Press **Space** to play in [Mix Map](../../docs/mix-map.md). Choose **Undo**
+after each experiment. Use **Float** to see the tracks alongside the map.
 
 1. **Turn down the rhythm.** Follow Drums and Bass to Rhythm. Lower just
    Rhythm. Both parts get quieter, but you keep the balance between them.
 2. **Hear the room.** Mute Small room. The chords keep playing. The track
    sends a copy into the room, so muting the room only removes its reflections.
 3. **Make space for the drums.** Select Bass. Drums is its cue to dip in
-   volume. Remove that cue and compare. The kick should feel less separated
+   volume. Choose **Disconnect** beside **Make space for**. The kick should feel less separated
    from the bass, even though the drum track itself hasn't changed.
 4. **Listen to movement.** Chords fades up over the first bar. Lead travels
    a little to the right, then back. The two curves repeat when the song loops.
 
-Use Undo after each experiment to return to the starting mix. If you like a
-change, use **Save As** to keep your own version. The original mix below
-uses the same source recordings, so don't replace the WAVs.
+Choose **Back** to return to the song. The three projects share recordings,
+so leave the original WAVs in place.
 
 ### Try an editable lead
 
-Open `Afterglow-Live.rizz.json`. The fourth track
-contains all 19 notes from `glass.mid` in a four-bar MIDI clip. It plays
-the built-in Prism synth instead of the echoed recording. Solo the track
-and change the project tempo to hear the melody follow the grid. The three
-audio stems keep their original playback rate; reset to 120 BPM before
-comparing them. Keep `glass.wav` alongside the song for compatibility with
-older versions and media collection.
+Open `Afterglow-Live.rizz.json` or launch it from the repository root:
 
 ```sh
 cargo run --locked -p rizzdaw -- examples/afterglow/Afterglow-Live.rizz.json
 ```
+
+1. Click the body of **MIDI · Glass keys** once. The piano roll opens with
+   all 19 notes from `glass.mid`. Choose **Preview** to hear the built-in
+   Prism synth without the recorded echoes.
+2. Drag one note up or down. Preview again. Choose **Update MIDI clip** to
+   play the change in the song. See the [illustrated lesson](../../docs/workspace.md)
+   for how to keep a second version instead.
+3. Solo the track with **S** and change the tempo. The notes follow the
+   grid, but the three recordings keep their original playback rate. Reset
+   to 120 BPM before turning solo off. Keep `glass.wav` for compatibility
+   and media collection.
+
+**Seeing Sampler instead?** Glass keys in the original mix is recorded
+audio. Open the **Live** project for the editable version.
 
 ### Play the original mix
 
@@ -55,10 +86,8 @@ Run this from the repository root after [building the app](../../README.md#build
 cargo run --locked -p rizzdaw -- examples/afterglow/Afterglow.rizz.json
 ```
 
-Press **Space** to hear the four-bar loop. Save As a new `.rizz` project
-before editing. Keep the WAVs next to the example; their relative paths
-and content hashes are part of the project. To move your remix, use
-**Project → Collect and Save…**.
+All four parts here are recordings. Click a clip to open its source range
+in Sampler. Use the **M** buttons to mute parts as you listen.
 
 | File | Listen for | Try this |
 |---|---|---|
@@ -68,12 +97,12 @@ and content hashes are part of the project. To move your remix, use
 | `glass.wav` | The lead with dotted-eighth echoes | Mute it before adding your own version. |
 | `glass.mid` | The same 19 notes without echoes | Import in the piano roll. Try a different sound or change the final two notes. |
 
-**Slice exercise.** The break lasts exactly 192,000 frames at 48 kHz.
-Split it into eight equal pieces. Each is now a quarter note: 24,000
-frames, 960 ticks, or half a second. Play the pieces in order, then swap
-the second and last hits. Try the onset detector next: it follows the
-actual attacks, including off-grid hats. Listen for clipped attacks before
-moving a marker closer to the loudest part of a hit.
+**Slice exercise.** Click **Carbon break**. Set **Divisions** to **8** and
+choose **Even cuts**. The two-bar break lasts 192,000 frames at 48 kHz.
+Each pad now plays one beat: 24,000 frames, 960 ticks or half a second.
+Try the [one-bar variation](../../docs/studio.md#chop-the-drums), then
+choose **Detect transients**. Listen for the off-grid hats: these cuts
+follow attacks instead of dividing the recording into equal lengths.
 
 **Export check.** With the unmodified song, this produces an eight-second
 stereo mix (384,000 frames at 48 kHz). Pick a new output path each time.

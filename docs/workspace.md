@@ -1,53 +1,84 @@
 # A song and its editors in one window
 
-Open `examples/afterglow/Afterglow-Live.rizz.json`. Press **Space** to
-start the song. Click the **body** of a clip once. The matching editor
-appears below the arrangement. Click another clip to change editors.
+Change a note in [Afterglow](../examples/afterglow/README.md), hear it
+against the drums, then turn a drum recording into playable slices. You
+can do both with the mouse. Keep the example folder and its WAVs together.
 
-![The selected Glass keys clip with the piano roll open below the timeline](screenshots/workspace-midi.png)
+## Change one note
 
-| Click | What opens | How to hear your change in the song |
-|---|---|---|
-| **MIDI · Glass keys** | Piano roll with the clip's full note pattern and synth tone | Move a note. Choose **Update MIDI clip** to revise the selected instance or **Add MIDI clip** to keep both. |
-| **Carbon break** | Sampler with the audio clip's source range | Adjust the region or chop it into pads. Use **Print to Arrange** to create a separate WAV track. |
-| A **Kit** clip in [Radio Walk](link.md) | Drums with the recipe saved on that particular bar | Change a few steps, listen with **Preview**, then print the variation to a new track. |
+1. Press **Ctrl+O** and open `examples/afterglow/Afterglow-Live.rizz.json`.
+   Use **Ctrl+Shift+S** to save your own `.rizz` copy in the same folder.
+2. Press **Space**. Listen to the high melody over the four-bar loop, then
+   press **Space** again to stop.
+3. Click once in the **middle** of the fourth track's **MIDI · Glass keys**
+   clip. The piano roll opens below the tracks. Each rectangle is a note:
+   higher means higher pitch, wider means longer.
 
-The new print starts at the arrangement cursor. Mute the original track
-if you want to compare versions without doubling the sound. **Preview**
-auditions a snapshot of the editor, independently of song playback.
+![MIDI · Glass keys selected on track four, with its notes in the piano roll and Update MIDI clip above the grid](screenshots/workspace-midi.png)
 
-![Selecting the second Carbon break clip opens its waveform and pads](screenshots/workspace-sampler.png)
+*The roll holds all 19 notes. The waveform above it is the same part on the timeline.*
+
+4. Drag the middle of a note up two rows. Choose **Preview** to hear the
+   melody alone. Try the roll's **Undo** and preview again to compare.
+   Preview plays a snapshot, so restart it after each edit.
+5. With your preferred edit in the roll, choose **Stop preview**, then
+   **Update MIDI clip**. Use **Return to start** in the top bar and play
+   the song. The new pitch now plays with the band. Press **Ctrl+S**.
+
+**Prefer to keep both versions?** Instead of updating, return to the start
+and choose **Add MIDI clip**. This puts a second editable part on a new
+track at the playhead. Mute one track at a time to compare.
+
+## Play the break in pieces
+
+1. Stop the song. Click the second **Carbon break** clip on the first
+   track. Sampler opens the range of the recording used by that clip.
+
+![The second Carbon break clip selected at tick 7680 with its waveform and Cuts controls in Sampler](screenshots/workspace-sampler.png)
+
+*Both clips use the same two-bar recording. Moving a cut in Sampler leaves both clips intact.*
+
+2. Under **Cuts**, set **Divisions** to **8** and choose **Even cuts**.
+   Play pads **01** through **08**. Each plays one beat at 120 BPM.
+3. Pick **Region** and choose **Preview** to hear just the selected slice.
+   To make a new bar, follow the [four-hit grid exercise](studio.md#chop-the-drums).
+   **Print audio** puts the result on a new WAV track at the playhead.
+
+**Expected a drum grid?** A recording opens Sampler, even if it sounds like
+drums. Click a **Kit** bar in [Radio Walk](link.md) to open **Drums** with
+that bar's saved pattern. The pattern comes from the clip, not the track
+name. A beat that uses slices needs the original sample loaded again to
+preview or print it.
 
 ## Keep the right tools in reach
 
-* Drag the top edge of the drawer to give the editor more room. **Float**
-  brings back the usual mixer and device dock. Move the Studio window by
-  its title bar; choose **Dock** to put it below the tracks again.
+* Choose **Expand** for more room, **Compact** to see more tracks or drag
+  the drawer's top edge. Choose **Float** to bring back the mixer. Drag
+  Studio by its title bar, then choose **Dock** to return below the tracks.
 * Open **Mix Map** and choose **Float** to adjust routing alongside the
   timeline. **Expand** returns to the large graph. **Back** closes the map.
 * Click a track header to select a track without opening an editor. Drag
   to move a clip, **Shift+click** to toggle membership of a selection, or
   **Ctrl+click** to split. These gestures don't switch editors.
-* You can still start with an empty project. Open **Drums**, **MIDI
-  Studio**, **Sampler** or **Record** from the strip below the transport.
+* Check the header for **Studio keys** or **Arrangement keys**. If Space
+  toggles a drum step, use the top play button to hear the song. Close
+  Studio with **×** to leave the editor while keeping the draft.
 
 ## What the project remembers
 
-Browsing clips adds no undo steps and doesn't change the saved song.
-**Return to draft** brings back your previous work in that editor, including
-its undo history. Use it **before** editing the clicked clip: the first
-change makes the new version that editor's project draft. To keep an
-earlier melody as well, use **Add MIDI clip** before editing another one.
+Each editor keeps one working version, called a **draft**. Try this after
+making the eight cuts above: click the **Soft sub** clip to inspect its
+waveform. Before changing anything, choose **Return to draft**. Your eight
+slices should be back. Browsing doesn't add an undo step.
 
-The association comes from data on the clip, not the track name. An old
-drum print with no saved recipe, a microphone recording and a frozen
-instrument print are all audio. A drum recipe stores the pattern, not an
-external sample file. If a pad needs a sample, supply it again before
-printing. Keep the project's audio files together.
+**Return to draft** restores that editor's previous work and local undo
+history only **before the first edit**. Editing the newly opened clip makes
+it the new draft. Saving the project keeps the draft; to hear it in a song
+export, update, add or print it to the timeline first.
 
-Use **Ideas → Load recipe…** to review a variation saved by Ideas for
-the same selected track. Check the preview, then choose **Apply**.
-General CLI action batches belong in `rizzdaw-cli plan` and `apply`.
+To review a saved Ideas variation, select its track and choose **Ideas →
+Load recipe…**. Check the proposed change before choosing **Apply**.
+For a multi-step recipe like Radio Walk, use `rizzdaw-cli plan` and `apply`.
 
 See also: [Studio tutorial](studio.md) · [Recipe guide](agent-guide.md) ·
 [Design references](workspace-design.md).
