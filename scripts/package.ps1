@@ -32,8 +32,10 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Failed to generate third-party notices' }
         $utf8 = New-Object System.Text.UTF8Encoding($false)
         $text = [IO.File]::ReadAllText($notice, $utf8)
-        if ($text -notmatch 'egui [0-9]' -or $text -notmatch 'symphonia [0-9]') {
-            throw 'Expected UI and audio dependencies in notices'
+        foreach ($crate in 'egui', 'symphonia', 'midir', 'midly') {
+            if ($text -notmatch "\b$crate [0-9]") {
+                throw "Missing dependency in third-party notices: $crate"
+            }
         }
         $text += "`n## Bundled assets`n"
         $assets = [ordered]@{
