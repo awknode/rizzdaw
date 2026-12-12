@@ -2,7 +2,12 @@
 
 mod driver;
 mod fixture;
+mod playback;
 mod recovery;
+
+#[global_allocator]
+static ALLOC: rizz_engine::alloc_guard::CountingAllocator =
+    rizz_engine::alloc_guard::CountingAllocator;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
