@@ -1,10 +1,14 @@
 # RizzDAW — implementation status
 
-Last updated: 2026-12-12. Wave 2a is merged at `4d6f776`; the work below
-is on separate branches. No Windows verification or merge is recorded for
-these new branches. See [HANDOFF.md](HANDOFF.md) for reproduction steps.
-For requirements and task definitions see `docs/SPEC.md`; for how to work here
-see `AGENTS.md`.
+Last updated: 2026-12-12 (Windows integration). **All Wave 2 and Wave 3
+work is merged into `main` and verified on native Windows** (Windows 11
+x64, MSVC, Rust 1.100.1, RTX 4070 Laptop reference machine). The six-stage
+gate passed on the original baseline, on every integration candidate, on
+main after every merge and on the final integrated main; all 14 end-to-end
+journeys pass; release binaries build, package and launch. Full evidence:
+[evidence/windows-integration.md](evidence/windows-integration.md).
+See [HANDOFF.md](HANDOFF.md) for what is next. For requirements and task
+definitions see `docs/SPEC.md`; for how to work here see `AGENTS.md`.
 
 ## What works today
 
@@ -44,22 +48,22 @@ see `AGENTS.md`.
 | T-21 | mixer/device/visualizer views | merged, device curves verified against real DSP |
 | T-23 | CLAP host service + engine glue | merged, engine integration 7/7 |
 | T-24 | engine adapters + `rizzdaw-cli` | merged, CLI integration 7/7 |
-| **T-22** | **native GUI application** | `task/T-22`: wired, null-audio tests; needs T-34 rebase and Windows verification |
-| T-30 | end-to-end journeys | `task/T-30`: 7 headless + 7 real-app checks passed on the combined Linux checkout; manual checks pending |
-| T-31 | performance baseline/profiling | `task/T-31`: Linux diagnostics and reference runbook; reference measurements pending |
-| T-32 | independent review | [preview review](evidence/T-32.md) complete; G-3 held for six critical findings |
-| T-33 | visual/UI quality review | `2838e14`: compact mixer, device contrast and CPU/scope clearance fixed; clip handles and G-4 pending |
-| T-34 | implement CR-002 passthrough fields | `task/T-34`: implemented, first in integration order |
-| T-35 | offline audio export | `e748a3e`: GUI and CLI WAV export with CLAP, cancellation and no-overwrite output |
-| T-36 | Linux portability | `b14d507`: native discovery, X11, ALSA and host-side state safeguards; app follow-up T-39 |
-| T-37 | engine remediation | `6c63773`: callback bounds, bypass, plan continuity, queued tempo and busy-processor handling; app retry follow-up |
-| T-38 | persistence remediation | `b9275ae`: recovery ownership, media identity and unknown-field precision; app integration T-41 |
-| T-39 | application plugin state | `62acff6`: pending edit capture, preserving failed restores and removal checkpoints; J-5 follow-up T-43 |
-| T-40 | J-6 capture | `4d5efff`: full-bar capture fixed; [14 of 14 journeys passed](evidence/wave3-linux.md) with T-37 |
-| T-41 | recovery in the application | `e2fd482`: editor-owned autosaves, scoped cleanup and media checks; 30 app tests and all 14 journeys passed in the combined preview |
-| T-42 | audio fault recovery | `9b73ad7`: fresh graph after faults, bounded busy-processor retry and explicit Play retry |
-| T-43 | J-5 state comparison | `2d9c31f`: exact saved/reopened equality plus counter validation; all 14 journeys passed with T-39 |
-| L-PRE | Linux checks and plugin portability | `task/L-PRE`: native path fixture, editor teardown and developer preflight |
+| T-22 | native GUI application | merged, Windows-verified: 30 app tests incl. real CLAP restart/save/retire |
+| T-30 | end-to-end journeys | merged: 14/14 journeys pass on Windows (locked and unlocked); manual checks pending |
+| T-31 | performance baseline/profiling | merged; reference runbook executed here — R-PERF-01/02/03/05 pass, see [windows-integration](evidence/windows-integration.md) |
+| T-32 | independent review | merged: [review](evidence/T-32.md) + [RT follow-up](evidence/T-32-rt-followup.md); remediation merged via T-35..T-43; G-3 acceptance remains with owner |
+| T-33 | visual/UI quality review | merged: compact mixer, device contrast and CPU/scope clearance fixed; clip handles and G-4 visual acceptance remain with owner |
+| T-34 | implement CR-002 passthrough fields | merged first; passthrough verified through every save path |
+| T-35 | offline audio export | merged, Windows-verified incl. one Windows clippy correction (`b1fe989`) |
+| T-36 | Linux/Windows portability | merged: Win32 editor hosting preserved, portability layer green on Windows |
+| T-37 | engine remediation | merged: callback bounds, bypass ownership, plan continuity, queued tempo, ProcessorBusy API |
+| T-38 | persistence remediation | merged: recovery ownership, verified media identity, unknown-field precision |
+| T-39 | application plugin state | merged with T-43: saves deferred until CLAP state acknowledged, rejected restores quarantined |
+| T-40 | J-6 capture | merged: full-bar capture; 14/14 journeys pass on Windows |
+| T-41 | recovery in the application | merged: editor-owned autosave generations, scoped cleanup, verified media |
+| T-42 | audio fault recovery | merged: fresh graph after faults, bounded busy retry, explicit Play retry |
+| T-43 | J-5 state comparison | merged: exact saved/reopened equality verified on Windows |
+| L-PRE | Linux checks and plugin portability | merged: cross-platform fixtures and preflight green on Windows |
 
 See [Wave 3](WAVE3.md) for the exact input revisions, task ownership and
 the checks required after these changes come together.
@@ -69,7 +73,7 @@ the checks required after these changes come together.
 - **CR-001** (accepted, implemented): `PluginInstance` is not `Send`;
   `PluginDescriptor` gained `audio_ports`; plugin parameter-change events
   exist. See `docs/changes/CR-001.md`.
-- **CR-002** (accepted; implemented on T-34): the six persisted entity types
+- **CR-002** (accepted; implemented, merged): the six persisted entity types
   carry opaque data. The save API still accepts `rizz_persist::Extensions`;
   the snapshot wins over stale side data and either read-only marker blocks
   saving. Keep `Extensions` on **every** app save path. See the record and
@@ -77,13 +81,13 @@ the checks required after these changes come together.
 
 ## Known caveats and open work (carried from handoffs)
 
-- **Data safety on preview `a728ee8`:** work on disposable project copies.
-  Render only to a new path distinct from the project and its source media.
-  Avoid concurrent sessions using the same project, verify collected files
-  and keep a backup before saving plugin state. See the [T-32 review](evidence/T-32.md)
-  for specific failure cases and verification requirements.
-- Physical audio device unplug/replug and audible-output confirmation were
-  never verified on real hardware (T-14 could not physically test).
+- **Manual/hardware acceptance remains with the owner.** The automated
+  suite passes fully on Windows, but listening tests, physical device
+  unplug/replug, native third-party CLAP editor interaction and the
+  strict-condition R-PERF-04 device run need a human on a quiet machine —
+  see the list in [windows-integration](evidence/windows-integration.md).
+  The T-32 review counterexamples are remediated in code and covered by
+  the passing journeys; G-3/G-4/G-5 sign-off itself is the owner's.
 - No manual end-to-end test with a third-party commercial CLAP plugin yet —
   only the in-tree test plugin. Editor embedding (DPI/resize) is incomplete.
 - `rizz-engine` uses unsafe `RtCell`; needs independent review (T-32).

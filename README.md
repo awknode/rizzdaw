@@ -10,14 +10,15 @@ RizzDAW pairs a real-time-safe audio engine with a GPU-rendered interface
 (egui + wgpu). It is built around a simple idea: the audio thread never waits,
 never allocates, and never blocks — everything else is designed around that.
 
-> **Status: early prototype, under active construction.**
-> The engine, DSP, persistence, media import, CLAP hosting, arrange view,
-> mixer, and device UI are implemented and tested; the headless CLI renders
-> real projects end to end. The native application is on `task/T-22` and the
-> [Wave 3 preview](docs/WAVE3.md) adds WAV export, Linux editor support and
-> work on save and playback safety. Windows integration and safety review
-> remain open. Use project copies when trying the preview. For the branch map
-> and verification status see [`docs/STATUS.md`](docs/STATUS.md).
+> **Status: prototype, feature-complete through Wave 3.**
+> The native Windows application is integrated and verified: the six-stage
+> gate passes on the reference machine (Windows 11, RTX 4070 Laptop), all
+> 14 end-to-end journeys pass, and release binaries build, package and
+> launch. WAV export, CLAP hosting with state-safe saves, crash recovery
+> and audio fault recovery are all in. Manual acceptance items (listening
+> tests, physical device handling, third-party plugin editors) remain with
+> the owner — see [`docs/STATUS.md`](docs/STATUS.md) and
+> [`docs/evidence/windows-integration.md`](docs/evidence/windows-integration.md).
 
 ## Highlights
 

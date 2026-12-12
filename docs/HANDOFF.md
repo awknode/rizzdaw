@@ -3,98 +3,39 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
-## Where we are (2026-12-12)
+## Where we are (2026-12-12, post-integration)
 
-`main` at `4d6f776` is Wave 2a. The native app, contract work, journeys,
-benchmarks and Linux preflight are on separate task branches. **Resume the
-existing worktrees.** Use `git worktree list` first. In a fresh clone, fetch
-the branches and use `git worktree add ../rizzdaw-wt/T-34 -b task/T-34
-origin/task/T-34` for each missing task, substituting its ID. Check the
-current branch against [STATUS.md](STATUS.md) and the branch-specific
-evidence before resuming. The instructions below describe the development
-branches; a checkout of this documentation alone does not include their code.
+**Windows integration is complete.** All Wave 2 and Wave 3 branches are
+merged into `main` and verified on the native Windows reference machine:
+the six-stage gate passes, all 14 end-to-end journeys pass, the release
+builds and packages cleanly, the application launches on null-audio and
+real WASAPI output, and reference-machine performance budgets R-PERF-01,
+02, 03 and 05 pass (R-PERF-04's strict device run remains). Full evidence:
+[evidence/windows-integration.md](evidence/windows-integration.md).
 
-[Wave 3](WAVE3.md) uses development snapshots of these inputs. Resume T-32,
-T-33 and T-35 through T-43 in their own worktrees. Exclude the setup commits
-listed under [Integration checks](WAVE3.md#integration-checks) when rebasing.
-See the [combined Linux runs](evidence/wave3-linux.md) for tested revisions,
-and the [second review](evidence/T-32-rt-followup.md) for follow-up cases.
+There are no development branches left to resume; the original `task/*`
+branches remain on the remote as published history. Start new work from
+`main` in fresh worktrees.
 
-## Windows integration queue
+What remains before the owner can accept the prototype (G-3/G-4/G-5):
 
-Use Windows 10/11 x64, MSVC, Rust 1.100.1, Windows PowerShell and cargo-deny
-0.22.3. Keep `UPDATE_SNAPSHOTS` unset. Run the gate on the base, on each
-reviewed candidate **before merge**, and on `main` after each merge:
+1. **Manual acceptance on a quiet machine** — the human-in-the-loop items
+   in `tests/journeys/MANUAL.md`: listening tests, physical device
+   unplug/replug, native third-party CLAP editor interaction, and the
+   strict R-PERF-04 ten-minute device playback at 48 kHz / 256 frames.
+2. **Visual review** of the shipped UI for G-4, including clip handle and
+   title clearance in the compact layout.
+3. New-feature waves per `docs/SPEC.md` once acceptance lands.
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
-if ($LASTEXITCODE -ne 0) { throw 'Stop integration and review the failing check' }
-```
+## Historical integration record
 
-Record the commit, output and any unverified hardware steps. Rebase each
-dependent task on green `main` before its candidate gate. Regenerate the lock
-with Cargo after each merge; do not hand-resolve it. A green candidate must
-be reviewed again if its contents change.
-
-1. `task/T-34`: review CR-002, run `cargo test -p rizz-core` and
-   `cargo test -p rizz-persist --features fault-injection`. Merge first.
-2. `task/T-22`: rebase after T-34. Build the CLI and test plugin first, then
-   `cargo test -p rizzdaw -- --include-ignored`. Verify null and physical
-   output, device reconnect, and shutdown with a CLAP instance checked out.
-3. `task/T-30`: rebase on the integrated app. Follow `tests/journeys/README.md`
-   and `MANUAL.md`. Record results for J-1..7 in `docs/evidence/T-30.md`.
-4. `task/T-31`: run `docs/evidence/T-31.md` on the reference laptop with
-   background builds stopped. The standalone journey and performance packages
-   are outside `cargo test --workspace`.
-5. `task/L-PRE`: check the Linux preflight and verify native Win32 plugin
-   teardown. Reconcile these docs with the actual merged revisions last.
-
-## Build a Wave 3 preview without merging
-
-Start from `docs/linux-handoff` in a full clone with the task history fetched,
-or use the `docs` worktree from the offline transfer. Run this from that
-checkout with Git and Python 3. The destination must be new:
-
-```sh
-python3 scripts/wave3-preview.py ../preview-test
-cd ../preview-test
-cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
-cargo run --locked -p rizzdaw -- --null-audio
-```
-
-On Windows use `py -3` in place of `python3`. The helper applies pinned task
-patches in a temporary index and verifies the expected Git tree before it
-creates the detached worktree. The differences from its base are intentional.
-Use the original worktrees to make changes. Use the full Windows gate on
-each actual branch candidate, after rebasing on the green prerequisites.
-
-## Earlier Linux integration checks without merging
-
-The pinned toolchain supports a native Linux host. See `docs/linux-development.md`
-on `task/L-PRE` for prerequisites. Use a fresh scratch worktree after fetching
-the task branches; these commands overlay files without rewriting task history.
-Run from the repository root. These pins include the corrected dock demo and
-the real-app journey suite.
-
-```bash
-git worktree add --detach ../rizzdaw-wt/check-copy 913019f
-cd ../rizzdaw-wt/check-copy
-git restore --worktree --source=046dbaa -- Cargo.lock apps/rizzdaw crates/rizz-ui/src/app_shell/{docks,transport}.rs crates/rizz-ui/src/model/mock.rs crates/rizz-ui/tests/shell.rs
-git restore --worktree --source=b76df34 -- crates/rizz-plugin-clap/src/instance.rs crates/rizz-plugin/src/paths.rs scripts/check-linux.sh docs/linux-development.md
-git restore --worktree --source=a7d7d3b -- tests/journeys docs/evidence/T-30.md
-git restore --worktree --source=4292d40 -- benches/perf docs/evidence/T-31.md
-export PATH="$HOME/.cargo/bin:$PATH"
-cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
-cargo test --locked -p rizzdaw -- --include-ignored
-cp Cargo.lock tests/journeys/Cargo.lock
-cargo test --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui -- --nocapture
-xvfb-run -a bash scripts/check-linux.sh
-```
-
-For interactive use, run `cargo run --locked -p rizzdaw -- --null-audio`
-on a desktop with Vulkan support. `--dev-gallery` enables development UI.
-Null audio cannot confirm physical playback. Treat the Linux preflight as
-diagnostic evidence; it cannot authorize a merge.
+The Linux team's integration procedure (rebase-per-branch excluding the
+four synthetic setup snapshots, candidate gates before merge, post-merge
+gates) was executed exactly as documented in the previous revision of this
+file and in [WAVE3.md](WAVE3.md); none of the setup commits entered main.
+The combined Wave 3 preview is no longer needed: main now contains
+everything the preview had, modulo the Windows correction documented in
+the evidence.
 
 ## Review checklist for the existing implementation
 
