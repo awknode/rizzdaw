@@ -146,6 +146,65 @@ impl DelayLine {
     }
 }
 
+/// Shared transport history, tapped at each node's compensated departure.
+/// Store actual positions: subtracting latency from a playhead cannot recover
+/// loop wraps, especially if the loop changes with audio still in flight.
+pub(crate) struct PositionHistory {
+    ring: Box<[i64]>,
+    next: usize,
+    valid: usize,
+}
+
+impl PositionHistory {
+    pub(crate) fn new(len: usize) -> Self {
+        Self {
+            ring: vec![-1; len].into_boxed_slice(),
+            next: 0,
+            valid: 0,
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.valid = 0;
+    }
+
+    pub(crate) fn swap_if_same_len(&mut self, other: &mut Self) {
+        if self.ring.len() == other.ring.len() {
+            std::mem::swap(self, other);
+        }
+    }
+
+    /// Unprimed samples have no automation. Then read up to two slices
+    /// ending at `next`, followed by the start of this block.
+    pub(crate) fn delayed<'a>(
+        &'a self,
+        delay: usize,
+        block: &'a [i64],
+    ) -> impl Iterator<Item = &'a i64> {
+        let ready = delay.min(self.valid);
+        let (head, tail) = self.ring.split_at(self.next);
+        let wrap = ready.saturating_sub(head.len());
+        std::iter::repeat_n(&-1, delay - ready)
+            .chain(&tail[tail.len() - wrap..])
+            .chain(&head[head.len().saturating_sub(ready)..])
+            .chain(block)
+            .take(block.len())
+    }
+
+    pub(crate) fn record(&mut self, block: &[i64]) {
+        // Only the last ring.len() samples can be needed on the next call.
+        let len = self.ring.len();
+        for &at in &block[block.len().saturating_sub(len)..] {
+            self.ring[self.next] = at;
+            self.next += 1;
+            if self.next == len {
+                self.next = 0;
+            }
+        }
+        self.valid = len.min(self.valid + block.len());
+    }
+}
+
 /// Stereo delay line.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StereoDelay {

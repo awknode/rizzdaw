@@ -36,12 +36,12 @@ impl Channel {
 
     /// Positions are absolute engine samples and can jump, e.g. at loop wraps.
     /// Negative positions have no timeline automation.
-    pub fn process(
+    pub fn process<'a>(
         &mut self,
         left: &mut [f32],
         right: &mut [f32],
         side: Option<(&[f32], &[f32])>,
-        positions: &[i64],
+        positions: impl IntoIterator<Item = &'a i64>,
     ) {
         for (i, ((l, r), &at)) in left.iter_mut().zip(right).zip(positions).enumerate() {
             let (a, b) = self.effect.step(finite(*l), finite(*r));
