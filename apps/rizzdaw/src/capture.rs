@@ -5,6 +5,7 @@ mod input;
 mod metronome;
 mod panel;
 mod preview;
+mod progress;
 mod review;
 mod timing;
 mod worker;
@@ -176,6 +177,7 @@ pub struct Recorder {
     prefs: Preferences,
     devices: Option<Vec<(String, String)>>,
     live: Arc<Live>,
+    trace: progress::Trace,
     worker: Option<JoinHandle<Result<Batch, String>>>,
     finished: Option<Take>,
     review: review::Review,
@@ -190,6 +192,7 @@ impl Default for Recorder {
             prefs: Preferences::load(),
             devices: None,
             live: Arc::default(),
+            trace: progress::Trace::default(),
             worker: None,
             finished: None,
             review: review::Review::default(),
@@ -209,6 +212,7 @@ impl Recorder {
         self.notice.clear();
         self.levels = [0.0; 2];
         self.live = Arc::default();
+        self.trace = progress::Trace::new(&self.prefs, bpm, at_ticks);
         let live = self.live.clone();
         let prefs = self.prefs.clone();
         match std::thread::Builder::new()
@@ -221,6 +225,7 @@ impl Recorder {
     }
 
     fn finish(&mut self, batch: Result<Batch, String>) {
+        self.trace = progress::Trace::default();
         let result = batch.and_then(|b| {
             let delivery = b.delivery();
             self.review
@@ -244,6 +249,8 @@ impl Recorder {
             self.finish(worker.join().unwrap_or_else(|_| {
                 Err("Recording worker failed; inspect the take folder".into())
             }));
+        } else if self.active() {
+            self.trace.sample(&self.live);
         }
     }
 
