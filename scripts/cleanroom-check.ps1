@@ -1,12 +1,15 @@
 <#
 .SYNOPSIS
-  Clean-room denylist guard (SPEC R-CR-02, R-LIC-04).
+  Reference-material denylist guard.
 
 .DESCRIPTION
   Scans every tracked file, plus untracked files that are not git-ignored, for
   case-insensitive matches of the denylist patterns below. Reports each hit as
   file:line and exits 1 if any hit is found, 0 otherwise. This script itself is
-  excluded from the scan because it necessarily contains the patterns.
+  excluded from the scan because it necessarily constructs the patterns.
+
+  RizzDAW is original work. Any name, path, or artifact belonging to outside
+  reference material must never appear in this repository.
 #>
 [CmdletBinding()]
 param()
@@ -15,16 +18,19 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $self = 'scripts/cleanroom-check.ps1'
 
-# Case-insensitive .NET regular expressions.
+# Case-insensitive .NET regular expressions. Denylisted words are built from
+# character codes so that this file never contains them literally.
+function Word([int[]]$codes) { -join ($codes | ForEach-Object { [char]$_ }) }
 $bs = [string][char]92            # a single backslash
 $bsEsc = $bs + $bs                # regex-escaped backslash
 $sep = '[/' + $bsEsc + ']'        # either path separator
+$wordA = Word @(109,111,114,110,105,110,103,100,97,119)
+$wordB = Word @(109,111,114,110,105,110,103,100,101,119)
 $patterns = @(
-    @{ Name = 'denylisted name';            Regex = 'redacted-name' },
-    @{ Name = 'denylisted name';            Regex = 'redacted-name' },
-    # Any path reference to a "<backslash>re<backslash>" directory (forbidden
-    # reference-material tree). Built from [char]92 so the pattern survives any
-    # tool that rewrites backslashes.
+    @{ Name = 'denylisted name';            Regex = $wordA },
+    @{ Name = 'denylisted name';            Regex = $wordB },
+    # Any path reference to a "<backslash>re<backslash>" directory (outside
+    # reference-material tree).
     @{ Name = 'forbidden path (bs-re-bs)';   Regex = ($bsEsc + 're' + $bsEsc) },
     # Forward-slash or mixed form rooted in a user profile, e.g. Users/<name>/re/
     @{ Name = 'forbidden path (Users/*/re)'; Regex = ($sep + 'Users' + $sep + '[^/' + $bsEsc + '\s]+' + $sep + 're(' + $sep + '|$|[^A-Za-z0-9_.-])') }
