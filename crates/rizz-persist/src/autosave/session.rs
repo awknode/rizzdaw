@@ -463,9 +463,30 @@ mod tests {
         }
         let originals = ["A.rizz", "B.rizz"].map(|name| fs::read(dir.join(name)).unwrap());
         let active = scan_recovery(&dir, &NoCodec).unwrap();
+        // Cleanup in a second process must not disturb this live writer,
+        // even though the complete staged bytes have already been synced.
+        let project_dir = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .find(|e| e.path().is_dir())
+            .unwrap()
+            .path();
+        let staged = fs::read_dir(&project_dir)
+            .unwrap()
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .unwrap()
+            .path();
+        let name = staged.file_name().unwrap().to_string_lossy();
+        let target = project_dir.join(name.split_once(".tmp-").unwrap().0);
+        let active_removed = crate::save::cleanup_temp_files(&target).unwrap();
         child.kill().unwrap();
         assert!(!child.wait().unwrap().success());
         assert!(active.is_empty());
+        assert_eq!(active_removed, 0);
+        assert!(staged.is_file());
+        assert_eq!(crate::save::cleanup_temp_files(&target).unwrap(), 1);
+        assert!(!staged.exists());
         let offers = scan_recovery(&dir, &NoCodec).unwrap();
         assert_eq!(offers.len(), 1);
         assert_eq!(
