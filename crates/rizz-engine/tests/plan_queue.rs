@@ -116,6 +116,56 @@ fn pending_seek_uses_only_the_winning_tempo_and_duplicate_claims_retire() {
 }
 
 #[test]
+fn skipped_draft_does_not_invert_the_audible_graph() {
+    use rizz_core::{Db, ParamValues};
+    use rizz_engine::{DspProcessorFactory, compile};
+    let mut c = cfg(1);
+    c.retire_queue_capacity = 1;
+    let parts = Engine::create(c).unwrap();
+    let (mut e, mut h, mut retired) = (parts.engine, parts.handle, parts.retired);
+    let mut p = Proj::new();
+    let m = p.mono(dc(0.5, 25));
+    let t = hard_left(track(vec![clip(m, 0, 1)]));
+    let d = builtin(BuiltinKind::GainPan);
+    p.add_track(t.clone().with_devices(vec![Arc::new(d.clone())]));
+    let mut prev =
+        Arc::new(compile(&p.doc, &p.media, &DspProcessorFactory, &NoPlugins, c).unwrap());
+    h.submit_plan(prev.clone()).unwrap();
+    e.start_without_fade();
+    let expected = frame(&mut e);
+    assert!(expected > 0.);
+    let inverted = d.with_params(ParamValues::new().with("phase_invert_l", 1.));
+    let changed = t
+        .clone()
+        .with_devices(vec![Arc::new(inverted)])
+        .with_pan(0.)
+        .unwrap();
+    let master = p
+        .doc
+        .master()
+        .as_ref()
+        .clone()
+        .with_volume_db(Db::new(-6.).unwrap())
+        .unwrap();
+    let draft = p
+        .doc
+        .clone()
+        .with_tracks(vec![Arc::new(changed)])
+        .with_master(Arc::new(master));
+    let removed = p.doc.clone().with_tracks(vec![Arc::new(t)]);
+    for doc in [&draft, &removed, &p.doc] {
+        prev =
+            Arc::new(recompile(doc, &p.media, &DspProcessorFactory, &NoPlugins, c, &prev).unwrap());
+        h.submit_plan(prev.clone()).unwrap();
+    }
+    assert_eq!(frame(&mut e), expected, "P0 must remain audible unchanged");
+    assert!(e.has_held_plan());
+    assert_eq!(retired.drain(), 1);
+    assert_eq!(frame(&mut e), expected);
+    assert_eq!(e.active_plan().unwrap().generation(), prev.generation());
+}
+
+#[test]
 fn seek_and_play_wait_for_staged_tempo_under_pressure() {
     for (play, cancel) in [(false, false), (true, false), (true, true)] {
         let mut c = cfg(1);
