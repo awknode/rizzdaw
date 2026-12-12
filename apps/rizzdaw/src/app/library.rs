@@ -179,6 +179,7 @@ impl Library {
             self.stop();
         }
         if let Some(result) = self.scan.poll() {
+            ctx.request_repaint();
             match result {
                 Ok(index) => {
                     self.view.samples = Arc::new(index.samples);
@@ -201,8 +202,9 @@ impl Library {
                 return Err(format!("Preview: {error}"));
             }
         }
-        if !self.view.loading && self.player.position().is_none() {
+        if self.view.preview.is_some() && !self.view.loading && self.player.position().is_none() {
             self.view.preview = None;
+            ctx.request_repaint();
         }
         if self.scan.running.is_some()
             || self.decode.running.is_some()

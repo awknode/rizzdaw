@@ -77,7 +77,12 @@ impl Results {
     ) {
         ui.horizontal(|ui| {
             ui.add_space(8.);
-            if ui.button("Choose folder…").clicked() {
+            let choose = if view.folder.is_some() && ui.available_width() < 215. {
+                "Folder…"
+            } else {
+                "Choose folder…"
+            };
+            if ui.button(choose).clicked() {
                 actions.push(DockAction::ChooseFolder);
             }
             if view.folder.is_some() && ui.button("Refresh").clicked() {
@@ -221,6 +226,37 @@ impl Sample {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn narrow_library_virtualizes_and_routes_clicks() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        let samples = (0..10_000)
+            .map(|i| Sample::new(format!("root/{i}.wav"), &format!("{i}.wav")))
+            .collect();
+        let view = LibraryView {
+            folder: Some("root".into()),
+            samples: Arc::new(samples),
+            ..Default::default()
+        };
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(200., 400.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                move |ui, state: &mut (Results, Vec<DockAction>)| {
+                    state.0.show(ui, &view, "", &mut state.1);
+                },
+                (Results::default(), vec![]),
+            );
+        h.run_steps(3);
+        assert!(h.get_by_label("Refresh").rect().right() <= 200.);
+        assert!(h.query_by_label("500.wav").is_none());
+        h.get_by_label("0.wav").click();
+        h.run_steps(2);
+        assert!(
+            matches!(h.state().1.as_slice(), [DockAction::Preview(path)] if path == "root/0.wav")
+        );
+    }
 
     #[test]
     fn terms_match_across_path_components_and_cache_tracks_index() {
