@@ -137,17 +137,37 @@ fn save_reopen_and_clear_preserve_foreign_fields() {
     s.open(&path).unwrap();
     assert_eq!(patch(&s, 0), p);
     assert_eq!(patch(&s, 1).role, Role::Group);
+    let before = s.document().clone();
+    for bad in ["   ", "a\nb", &"é".repeat(129)] {
+        assert!(s.rename_mix_track(id, bad).is_err());
+    }
+    assert!(s.rename_mix_track(TrackId::new(), "Missing").is_err());
+    s.rename_mix_track(id, "  Vocals  ").unwrap();
+    assert!(Arc::ptr_eq(&before, s.document()));
+    s.rename_mix_track(id, "  Lead voix  ").unwrap();
+    assert_eq!(s.undo_len(), 1);
+    assert_eq!(s.doc().tracks[0].name, "Lead voix");
+    assert_eq!(patch(&s, 0), p);
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(&before, s.document()));
+    s.apply(ModelAction::Redo).unwrap();
+    s.rename_mix_track(group, "Ensemble").unwrap();
     s.set_mix_patch(id, Patch::default()).unwrap();
     s.save_as(&path).unwrap();
     s.finish_save().unwrap();
     s.open(&path).unwrap();
     assert_eq!(patch(&s, 0), Patch::default());
+    assert_eq!(s.doc().tracks[0].name, "Lead voix");
+    assert_eq!(s.doc().tracks[1].name, "Ensemble");
+    assert_eq!(s.doc().tracks[1].id, group);
     assert_eq!(s.extensions.tracks[&id]["future"], foreign);
     assert_eq!(s.studio_data(), Some(&json!({"song": 3})));
     s.apply(ModelAction::BeginGesture("Drag".into())).unwrap();
+    assert!(s.rename_mix_track(id, "Busy").is_err());
     assert!(s.set_mix_patch(id, p.clone()).is_err());
     s.apply(ModelAction::EndGesture).unwrap();
     s.read_only = true;
+    assert!(s.rename_mix_track(id, "Locked").is_err());
     assert!(s.set_mix_patch(id, p).is_err());
     assert!(s.reset_mix_positions().is_err());
     assert!(s.add_mix_bus(Role::Group).is_err());

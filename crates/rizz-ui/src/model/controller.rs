@@ -172,9 +172,9 @@ impl DocumentController {
         Ok(())
     }
 
-    /// Stage opaque track metadata (optionally on a newly added track) and
+    /// Stage a track name or opaque metadata (optionally on a new track) and
     /// validate the whole candidate before recording one history entry. The
-    /// host can change passthrough data only, never replace the document.
+    /// host cannot replace the document or change track identity.
     ///
     /// # Errors
     /// Rejects an open gesture, failed track creation or invalid metadata.
@@ -183,6 +183,7 @@ impl DocumentController {
         &mut self,
         label: &str,
         add: Option<(TrackId, String, rizz_core::Rgb)>,
+        rename: Option<(TrackId, &str)>,
         update: impl Fn(&rizz_core::Track) -> Result<Option<rizz_core::Passthrough>, String>,
         validate: impl FnOnce(&Document) -> Result<(), String>,
     ) -> Result<bool, String> {
@@ -204,6 +205,16 @@ impl DocumentController {
         }
         let mut tracks = next.tracks().to_vec();
         let mut changed = false;
+        if let Some((id, name)) = rename {
+            let track = tracks
+                .iter_mut()
+                .find(|t| t.id() == id)
+                .ok_or("That track no longer exists")?;
+            if track.name() != name {
+                *track = Arc::new((**track).clone().with_name(name));
+                changed = true;
+            }
+        }
         for track in &mut tracks {
             if let Some(data) = update(track)?
                 && track.passthrough() != &data
