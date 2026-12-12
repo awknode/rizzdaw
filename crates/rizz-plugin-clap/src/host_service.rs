@@ -1,0 +1,1296 @@
+//! App-facing CLAP plugin host service (R-PLUG-01..06, R-DOC-02).
+//!
+//! The service lives on the UI/main thread. It owns the plugin registry, the
+//! scan cache, and every live [`PluginInstance`] keyed by
+//! [`PluginInstanceId`]. The real-time processors checked out by the engine
+//! are wrapped so their retirement (drop off the audio thread) is reported
+//! back to the service; a plugin instance is never intentionally dropped
+//! while one of its processors is still alive.
+//!
+//! # Engine lifecycle contract
+//!
+//! Compilation runs on this same UI thread. The engine provider calls
+//! [`PluginHostService::processor_for_instance`], which activates the
+//! instance if necessary and checks out exactly one processor. Recompiles
+//! must use `rizz_engine::recompile`: unchanged devices are carried over by
+//! the engine and therefore do not ask for another processor. A full
+//! `compile` of a device whose processor is already checked out reports
+//! [`PluginHostError::ProcessorBusy`], which is the signal that the caller
+//! used the wrong compile path or must wait for retirement.
+//!
+//! Plugin-directed restarts (including latency changes that only take effect
+//! at activation) use the workflow documented at
+//! [`PluginHostService::restart_instance`]: compile and install a transitional
+//! plan without the device, wait for `ProcessorReleased`, then compile the
+//! full document again.
+//!
+//! # Main-thread servicing
+//!
+//! Call [`PluginHostService::poll`] once per UI frame. It services every
+//! instance's CLAP main-thread callbacks, scan worker events, parameter
+//! changes, state-dirty notifications, and processor-retirement messages.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
+
+use rizz_core::document::Blob;
+use rizz_core::plugin_api::{
+    EditorParent, InstantiateConfig, PluginError, PluginFormatId, PluginInstance,
+    PluginParamChange, PluginParamId, PluginProcessor, RawEditorParent,
+};
+use rizz_core::{DeviceId, DeviceKind, DeviceSlot, Document, PluginInstanceId};
+use rizz_plugin::scan_service::{ScanService, ScanServiceError, ScanServiceEvent};
+use rizz_plugin::{
+    ChildScanner, PluginRegistry, ScanCache, ScanProgress, ScanSummary, SearchPaths,
+};
+
+use crate::param_ui::{self, GenericParam};
+use crate::{CLAP_EXTENSION, ClapFormat, ClapInstance};
+
+/// Errors reported by the host service.
+#[derive(Debug, thiserror::Error)]
+pub enum PluginHostError {
+    /// Error from the plugin backend.
+    #[error(transparent)]
+    Plugin(#[from] PluginError),
+    /// No instance with this id is hosted.
+    #[error("unknown plugin instance {0}")]
+    UnknownInstance(PluginInstanceId),
+    /// An instance with this id already exists.
+    #[error("duplicate plugin instance {0}")]
+    DuplicateInstance(PluginInstanceId),
+    /// The instance's processor is still checked out by a render plan.
+    #[error("processor for plugin instance {0} is still checked out")]
+    ProcessorBusy(PluginInstanceId),
+    /// The slot refers to a missing-plugin placeholder.
+    #[error("plugin instance {instance} is missing: {reason}")]
+    MissingPlugin {
+        /// Instance id.
+        instance: PluginInstanceId,
+        /// Why the real plugin could not be created.
+        reason: String,
+    },
+    /// Sample rate or maximum block size cannot be represented by the CLAP API.
+    #[error("invalid activation configuration: sample rate {sample_rate}, max block {max_block}")]
+    InvalidActivationConfig {
+        /// Requested sample rate.
+        sample_rate: u32,
+        /// Requested maximum block size.
+        max_block: usize,
+    },
+    /// Scanning is not configured on this service.
+    #[error("plugin scanning is not configured")]
+    ScanNotConfigured,
+    /// Starting the scan worker failed.
+    #[error(transparent)]
+    Scan(#[from] ScanServiceError),
+}
+
+/// A processor checked out for the engine, plus the latency observed when it
+/// was created.
+pub struct HostedPluginDevice {
+    /// Instance this processor belongs to.
+    pub instance: PluginInstanceId,
+    /// RT-side processor. It reports its eventual retirement back to the
+    /// service when dropped.
+    pub processor: Box<dyn PluginProcessor>,
+    /// Plugin-reported latency in samples at activation/checkout time.
+    pub latency_samples: u32,
+}
+
+impl std::fmt::Debug for HostedPluginDevice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostedPluginDevice")
+            .field("instance", &self.instance)
+            .field("latency_samples", &self.latency_samples)
+            .finish_non_exhaustive()
+    }
+}
+
+impl HostedPluginDevice {
+    /// Splits into the parts used by `rizz_engine::PluginDevice`.
+    #[must_use]
+    pub fn into_parts(self) -> (Box<dyn PluginProcessor>, u32) {
+        (self.processor, self.latency_samples)
+    }
+}
+
+/// Events surfaced by [`PluginHostService::poll`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum PluginHostEvent {
+    /// Scan progress changed.
+    ScanProgress(ScanProgress),
+    /// A scan finished and the service adopted its updated cache and registry.
+    ScanFinished {
+        /// Scan totals.
+        summary: ScanSummary,
+        /// Whether the scan was cancelled early.
+        canceled: bool,
+        /// Cache write failure, if any.
+        cache_save_error: Option<String>,
+    },
+    /// The scan worker ended abnormally; the old cache remains in use.
+    ScanWorkerLost,
+    /// A processor was retired and dropped outside the audio thread. If a
+    /// compile previously failed with `ProcessorBusy`, it can be retried now.
+    ProcessorReleased {
+        /// Owning instance.
+        instance: PluginInstanceId,
+    },
+    /// A pending instance removal completed after processor retirement.
+    InstanceRemoved {
+        /// Removed instance.
+        instance: PluginInstanceId,
+    },
+    /// A requested restart has completed its deactivation; compiling the full
+    /// document now activates the instance again.
+    RestartReady {
+        /// Instance ready to reactivate.
+        instance: PluginInstanceId,
+    },
+    /// The plugin asked to be restarted.
+    RestartRequested {
+        /// Instance making the request.
+        instance: PluginInstanceId,
+    },
+    /// The plugin asked to be processed while the transport is stopped.
+    ProcessRequested {
+        /// Instance making the request.
+        instance: PluginInstanceId,
+    },
+    /// Plugin latency changed. This is a recompile signal (R-ENG-05).
+    LatencyChanged {
+        /// Instance making the request.
+        instance: PluginInstanceId,
+        /// Latency currently reported by the instance.
+        latency_samples: u32,
+    },
+    /// Parameter metadata, values, or text should be re-read.
+    ParamsRescan {
+        /// Instance making the request.
+        instance: PluginInstanceId,
+    },
+    /// Plugin state changed in the plugin itself (normally its editor). Start
+    /// or restart the app's 500 ms quiet-period undo debounce (R-DOC-02).
+    StateDirty {
+        /// Instance making the request.
+        instance: PluginInstanceId,
+    },
+    /// Plugin-initiated gesture begin (undo gesture begin).
+    ParamGestureBegin {
+        /// Instance.
+        instance: PluginInstanceId,
+        /// Parameter id.
+        param: PluginParamId,
+    },
+    /// Plugin-initiated value change. Re-read the generic parameter list or
+    /// use the value directly; it should be visible within one UI frame.
+    ParamValueChanged {
+        /// Instance.
+        instance: PluginInstanceId,
+        /// Parameter id.
+        param: PluginParamId,
+        /// Plain value.
+        value: f64,
+    },
+    /// Plugin-initiated gesture end (undo gesture end).
+    ParamGestureEnd {
+        /// Instance.
+        instance: PluginInstanceId,
+        /// Parameter id.
+        param: PluginParamId,
+    },
+    /// The plugin editor was closed, either by the user or by the plugin.
+    EditorClosed {
+        /// Instance whose editor closed.
+        instance: PluginInstanceId,
+    },
+}
+
+impl PluginHostEvent {
+    /// Whether the app should recompile because of this event. Parameter
+    /// changes alone use the fast/event path and do not require recompilation.
+    #[must_use]
+    pub fn triggers_recompile(&self) -> bool {
+        matches!(
+            self,
+            Self::LatencyChanged { .. } | Self::RestartRequested { .. }
+        )
+    }
+}
+
+/// Outcome of restoring one instance from a document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreOutcome {
+    /// The plugin was instantiated and its state (if present) loaded.
+    Restored,
+    /// The plugin was instantiated, but loading its state failed. The
+    /// instance remains usable with its current/default state.
+    StateError(String),
+    /// The plugin is missing or could not be instantiated. A pass-through
+    /// placeholder was installed and the blob is preserved byte-for-byte.
+    Missing(String),
+}
+
+/// Per-device restore report returned by
+/// [`PluginHostService::restore_instances_from_document`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceRestoreReport {
+    /// Device slot in the document.
+    pub device: DeviceId,
+    /// Instance id stored in that slot.
+    pub instance: PluginInstanceId,
+    /// What happened.
+    pub outcome: RestoreOutcome,
+}
+
+/// Result of asking an instance to restart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestartRequestResult {
+    /// The instance is already deactivated. Compiling the full document will
+    /// activate it again.
+    Ready,
+    /// Its processor is still in a plan. Compile/install a transitional plan
+    /// without this device; [`PluginHostEvent::RestartReady`] is emitted after
+    /// retirement and deactivation.
+    PendingRetirement,
+}
+
+/// Result of removing an instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoveInstanceResult {
+    /// The instance was deactivated and dropped immediately.
+    Removed,
+    /// Its processor is still in a plan; removal finishes when retirement is
+    /// reported. The editor is closed immediately.
+    PendingRetirement,
+    /// No such instance.
+    NotFound,
+}
+
+/// Failure to capture one state blob for saving.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateCaptureFailure {
+    /// Device slot.
+    pub device: DeviceId,
+    /// Plugin instance.
+    pub instance: PluginInstanceId,
+    /// Human-readable reason.
+    pub error: String,
+}
+
+/// Result of [`PluginHostService::capture_states_into_document`].
+#[derive(Debug, Clone)]
+pub struct StateCapture {
+    /// Copy of the input document with CLAP state blobs refreshed wherever
+    /// capture succeeded (and preserved byte-for-byte for missing plugins).
+    pub document: Document,
+    /// Number of real plugin states captured.
+    pub captured: usize,
+    /// Number of missing-plugin placeholders whose blob was preserved.
+    pub missing_preserved: usize,
+    /// Instances whose state could not be captured; their document slots are
+    /// left unchanged.
+    pub failures: Vec<StateCaptureFailure>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ProcessorRelease {
+    instance: PluginInstanceId,
+    checkout: u64,
+}
+
+/// RT wrapper whose `Drop` reports processor retirement to the UI thread.
+/// The drop itself is performed by the engine's collector (or by the caller
+/// for a plan that was never submitted), never in `process`.
+struct ManagedProcessor {
+    inner: Box<dyn PluginProcessor>,
+    instance: PluginInstanceId,
+    checkout: u64,
+    releases: mpsc::Sender<ProcessorRelease>,
+}
+
+impl PluginProcessor for ManagedProcessor {
+    fn process(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        events: &[rizz_core::plugin_api::ParamEvent],
+    ) {
+        self.inner.process(inputs, outputs, frames, events);
+    }
+}
+
+impl Drop for ManagedProcessor {
+    fn drop(&mut self) {
+        let _ = self.releases.send(ProcessorRelease {
+            instance: self.instance,
+            checkout: self.checkout,
+        });
+    }
+}
+
+enum HostedState {
+    Real(ClapInstance),
+    Missing {
+        reason: String,
+        state: Option<Vec<u8>>,
+    },
+}
+
+struct HostedInstance {
+    plugin_id: String,
+    plugin_name: String,
+    state: HostedState,
+    checkout: Option<u64>,
+    active_config: Option<(u32, usize)>,
+    remove_when_free: bool,
+    restart_when_free: bool,
+    deactivate_when_free: bool,
+}
+
+impl HostedInstance {
+    fn real_mut(&mut self) -> Option<&mut ClapInstance> {
+        match &mut self.state {
+            HostedState::Real(instance) => Some(instance),
+            HostedState::Missing { .. } => None,
+        }
+    }
+
+    fn real(&self) -> Option<&ClapInstance> {
+        match &self.state {
+            HostedState::Real(instance) => Some(instance),
+            HostedState::Missing { .. } => None,
+        }
+    }
+}
+
+/// The app-facing plugin host. It is deliberately `!Send`: keep it on the UI
+/// thread for the lifetime of every plugin instance.
+pub struct PluginHostService {
+    registry: PluginRegistry,
+    cache: ScanCache,
+    scan_service: Option<ScanService>,
+    search_paths: SearchPaths,
+    scan_progress: Option<ScanProgress>,
+    instances: RefCell<HashMap<PluginInstanceId, HostedInstance>>,
+    release_tx: mpsc::Sender<ProcessorRelease>,
+    release_rx: mpsc::Receiver<ProcessorRelease>,
+    next_checkout: Cell<u64>,
+    pending_events: RefCell<Vec<PluginHostEvent>>,
+}
+
+impl std::fmt::Debug for PluginHostService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginHostService")
+            .field("registry", &self.registry)
+            .field("instances", &self.instances.borrow().len())
+            .field("scan_running", &self.scan_running())
+            .finish_non_exhaustive()
+    }
+}
+
+impl PluginHostService {
+    /// Creates a service with an explicit registry and cache. Register
+    /// [`ClapFormat`] in the registry before calling this, or use
+    /// [`Self::new_with_clap`].
+    #[must_use]
+    pub fn new(registry: PluginRegistry, cache: ScanCache) -> Self {
+        let (release_tx, release_rx) = mpsc::channel();
+        Self {
+            registry,
+            cache,
+            scan_service: None,
+            search_paths: SearchPaths::from_env(),
+            scan_progress: None,
+            instances: RefCell::new(HashMap::new()),
+            release_tx,
+            release_rx,
+            next_checkout: Cell::new(1),
+            pending_events: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// Creates a service with the CLAP backend registered and no known
+    /// plugins beyond those already in `cache`.
+    #[must_use]
+    pub fn new_with_clap(cache: ScanCache) -> Self {
+        let mut registry = PluginRegistry::new();
+        registry.register_format(Arc::new(ClapFormat::new()));
+        registry.load_from_cache(&cache);
+        Self::new(registry, cache)
+    }
+
+    /// The registry (known plugins and failed scan entries).
+    #[must_use]
+    pub fn registry(&self) -> &PluginRegistry {
+        &self.registry
+    }
+
+    /// Mutable registry access for app setup. Call before or outside a scan.
+    #[must_use]
+    pub fn registry_mut(&mut self) -> &mut PluginRegistry {
+        &mut self.registry
+    }
+
+    /// The scan cache owned by the service.
+    #[must_use]
+    pub fn cache(&self) -> &ScanCache {
+        &self.cache
+    }
+
+    /// Replaces the cache and refreshes the registry from it.
+    pub fn adopt_cache(&mut self, cache: ScanCache) {
+        self.cache = cache;
+        self.registry.load_from_cache(&self.cache);
+    }
+
+    /// Configures worker-thread scanning. `cache_path` is normally
+    /// `ScanCache::default_path("clap-cache.json")`; the worker writes it when
+    /// the scan finishes.
+    pub fn configure_scanning(
+        &mut self,
+        scanner: ChildScanner,
+        search_paths: SearchPaths,
+        cache_path: impl Into<PathBuf>,
+    ) {
+        self.scan_service = Some(ScanService::new(scanner, CLAP_EXTENSION).with_cache_path(cache_path));
+        self.search_paths = search_paths;
+    }
+
+    /// Starts a scan of the configured CLAP search paths.
+    ///
+    /// # Errors
+    /// [`PluginHostError::ScanNotConfigured`] or [`PluginHostError::Scan`].
+    pub fn start_scan(&mut self) -> Result<(), PluginHostError> {
+        let roots = self.search_paths.build();
+        self.start_scan_in_roots(&roots)
+    }
+
+    /// Starts a scan of explicit roots (tests and custom tools). Files,
+    /// bundle folders, and folders are all valid roots.
+    ///
+    /// # Errors
+    /// [`PluginHostError::ScanNotConfigured`] or [`PluginHostError::Scan`].
+    pub fn start_scan_in_roots(&mut self, roots: &[PathBuf]) -> Result<(), PluginHostError> {
+        let service = self
+            .scan_service
+            .as_mut()
+            .ok_or(PluginHostError::ScanNotConfigured)?;
+        service.start(roots, self.cache.clone())?;
+        self.scan_progress = None;
+        Ok(())
+    }
+
+    /// Cooperatively cancels the active scan.
+    pub fn cancel_scan(&self) {
+        if let Some(scan) = &self.scan_service {
+            scan.cancel();
+        }
+    }
+
+    /// Whether a scan is active.
+    #[must_use]
+    pub fn scan_running(&self) -> bool {
+        self.scan_service.as_ref().is_some_and(ScanService::is_running)
+    }
+
+    /// Most recent scan progress.
+    #[must_use]
+    pub fn scan_progress(&self) -> Option<&ScanProgress> {
+        self.scan_progress.as_ref()
+    }
+
+    /// Marks one failed file for probing again on the next scan (the Retry
+    /// action). Returns `false` when no failed entry exists at `path`.
+    pub fn retry_failed(&mut self, path: &Path) -> bool {
+        let marked = self.cache.mark_retry(path);
+        if marked {
+            self.registry.load_from_cache(&self.cache);
+        }
+        marked
+    }
+
+    /// Marks every failed file for probing again; returns how many.
+    pub fn retry_all_failed(&mut self) -> usize {
+        let n = self.cache.mark_all_failed_for_retry();
+        if n > 0 {
+            self.registry.load_from_cache(&self.cache);
+        }
+        n
+    }
+
+    /// Instantiates a known CLAP plugin with a fresh instance id.
+    ///
+    /// # Errors
+    /// [`PluginHostError::Plugin`] if the plugin is unknown, unsupported, or
+    /// cannot be instantiated.
+    pub fn instantiate(&mut self, plugin_id: &str) -> Result<PluginInstanceId, PluginHostError> {
+        let id = PluginInstanceId::new();
+        self.instantiate_with_id(plugin_id, id)?;
+        Ok(id)
+    }
+
+    /// Instantiates a known CLAP plugin with an explicit instance id (used by
+    /// project load). No state is loaded here; use [`Self::restore_instance`]
+    /// for document restores.
+    ///
+    /// # Errors
+    /// [`PluginHostError::DuplicateInstance`] or creation errors.
+    pub fn instantiate_with_id(
+        &mut self,
+        plugin_id: &str,
+        instance_id: PluginInstanceId,
+    ) -> Result<(), PluginHostError> {
+        if self.instances.borrow().contains_key(&instance_id) {
+            return Err(PluginHostError::DuplicateInstance(instance_id));
+        }
+        let (name, instance) = self.create_instance(plugin_id, instance_id)?;
+        self.instances.borrow_mut().insert(
+            instance_id,
+            HostedInstance {
+                plugin_id: plugin_id.to_owned(),
+                plugin_name: name,
+                state: HostedState::Real(instance),
+                checkout: None,
+                active_config: None,
+                remove_when_free: false,
+                restart_when_free: false,
+                deactivate_when_free: false,
+            },
+        );
+        Ok(())
+    }
+
+    fn create_instance(
+        &self,
+        plugin_id: &str,
+        instance_id: PluginInstanceId,
+    ) -> Result<(String, ClapInstance), PluginError> {
+        let desc = self
+            .registry
+            .find(PluginFormatId::Clap, plugin_id)
+            .ok_or_else(|| PluginError::NotFound(plugin_id.to_owned()))?;
+        if !desc.is_effect || !desc.is_supported_phase1() {
+            return Err(PluginError::Unsupported(
+                "not a stereo effect with one stereo input and one stereo output".into(),
+            ));
+        }
+        let instance = ClapFormat::new().instantiate_clap(
+            plugin_id,
+            &InstantiateConfig {
+                instance_id,
+                path: desc.path.clone(),
+            },
+        )?;
+        Ok((desc.name.clone(), instance))
+    }
+
+    /// Restores one instance from a document slot. Instantiation failure does
+    /// not fail project load: it creates a missing-plugin placeholder that
+    /// passes audio through and preserves `state` byte-for-byte (R-PLUG-04).
+    ///
+    /// State loading, when the plugin exists, happens before the first
+    /// activation as required by R-PLUG-04.
+    pub fn restore_instance(
+        &mut self,
+        plugin_id: &str,
+        plugin_name: &str,
+        instance_id: PluginInstanceId,
+        state: Option<&[u8]>,
+    ) -> RestoreOutcome {
+        if self.instances.borrow().contains_key(&instance_id) {
+            return RestoreOutcome::Missing(format!(
+                "duplicate plugin instance id {instance_id}"
+            ));
+        }
+        let created = self.create_instance(plugin_id, instance_id);
+        match created {
+            Ok((scanned_name, mut instance)) => {
+                let outcome = match state {
+                    Some(bytes) => match instance.load_state(bytes) {
+                        Ok(()) => RestoreOutcome::Restored,
+                        Err(e) => RestoreOutcome::StateError(e.to_string()),
+                    },
+                    None => RestoreOutcome::Restored,
+                };
+                let name = if plugin_name.is_empty() {
+                    scanned_name
+                } else {
+                    plugin_name.to_owned()
+                };
+                self.instances.borrow_mut().insert(
+                    instance_id,
+                    HostedInstance {
+                        plugin_id: plugin_id.to_owned(),
+                        plugin_name: name,
+                        state: HostedState::Real(instance),
+                        checkout: None,
+                        active_config: None,
+                        remove_when_free: false,
+                        restart_when_free: false,
+                        deactivate_when_free: false,
+                    },
+                );
+                outcome
+            }
+            Err(e) => {
+                let reason = e.to_string();
+                self.instances.borrow_mut().insert(
+                    instance_id,
+                    HostedInstance {
+                        plugin_id: plugin_id.to_owned(),
+                        plugin_name: if plugin_name.is_empty() {
+                            plugin_id.to_owned()
+                        } else {
+                            plugin_name.to_owned()
+                        },
+                        state: HostedState::Missing {
+                            reason: reason.clone(),
+                            state: state.map(<[u8]>::to_vec),
+                        },
+                        checkout: None,
+                        active_config: None,
+                        remove_when_free: false,
+                        restart_when_free: false,
+                        deactivate_when_free: false,
+                    },
+                );
+                RestoreOutcome::Missing(reason)
+            }
+        }
+    }
+
+    /// Restores every CLAP instance referenced by `doc` (track and master
+    /// chains). Intended for a freshly opened project on a service with no
+    /// existing instances.
+    pub fn restore_instances_from_document(
+        &mut self,
+        doc: &Document,
+    ) -> Vec<InstanceRestoreReport> {
+        let mut reports = Vec::new();
+        let mut restore_chain = |devices: &[Arc<DeviceSlot>]| {
+            for slot in devices {
+                if let DeviceKind::Clap {
+                    plugin_id,
+                    plugin_name,
+                    instance,
+                    state,
+                } = slot.kind()
+                {
+                    let outcome = self.restore_instance(
+                        plugin_id,
+                        plugin_name,
+                        *instance,
+                        state.as_ref().map(Blob::as_bytes),
+                    );
+                    reports.push(InstanceRestoreReport {
+                        device: slot.id(),
+                        instance: *instance,
+                        outcome,
+                    });
+                }
+            }
+        };
+        for track in doc.tracks() {
+            restore_chain(track.devices());
+        }
+        restore_chain(doc.master().devices());
+        reports
+    }
+
+    /// Display name of a hosted instance.
+    #[must_use]
+    pub fn instance_name(&self, instance: PluginInstanceId) -> Option<String> {
+        self.instances
+            .borrow()
+            .get(&instance)
+            .map(|h| h.plugin_name.clone())
+    }
+
+    /// Stable plugin id backing a hosted instance.
+    #[must_use]
+    pub fn instance_plugin_id(&self, instance: PluginInstanceId) -> Option<String> {
+        self.instances
+            .borrow()
+            .get(&instance)
+            .map(|h| h.plugin_id.clone())
+    }
+
+    /// Whether `instance` is a missing-plugin placeholder.
+    #[must_use]
+    pub fn is_missing(&self, instance: PluginInstanceId) -> bool {
+        self.instances.borrow().get(&instance).is_some_and(|h| {
+            matches!(h.state, HostedState::Missing { .. })
+        })
+    }
+
+    /// Whether the real plugin instance is currently activated.
+    #[must_use]
+    pub fn is_active(&self, instance: PluginInstanceId) -> bool {
+        self.instances
+            .borrow()
+            .get(&instance)
+            .and_then(HostedInstance::real)
+            .is_some_and(ClapInstance::is_active)
+    }
+
+    /// Instances whose processors are currently checked out by plans. The app
+    /// can use this during shutdown diagnostics; normally retirement is
+    /// handled automatically.
+    #[must_use]
+    pub fn checked_out_instances(&self) -> Vec<PluginInstanceId> {
+        self.instances
+            .borrow()
+            .iter()
+            .filter_map(|(id, h)| h.checkout.map(|_| *id))
+            .collect()
+    }
+
+    /// Checks out the RT processor for an already-hosted instance, activating
+    /// it on the calling UI thread when needed. This method is synchronous
+    /// and must only be called by plan compilation on that thread.
+    ///
+    /// # Errors
+    /// [`PluginHostError::UnknownInstance`], [`PluginHostError::MissingPlugin`],
+    /// activation errors, or [`PluginHostError::ProcessorBusy`] when the
+    /// processor is still in a live/retiring plan.
+    pub fn processor_for_instance(
+        &self,
+        instance_id: PluginInstanceId,
+        sample_rate: u32,
+        max_block: usize,
+    ) -> Result<HostedPluginDevice, PluginHostError> {
+        if sample_rate == 0 || max_block == 0 || max_block > u32::MAX as usize {
+            return Err(PluginHostError::InvalidActivationConfig {
+                sample_rate,
+                max_block,
+            });
+        }
+        self.drain_releases();
+        let mut instances = self.instances.borrow_mut();
+        let hosted = instances
+            .get_mut(&instance_id)
+            .ok_or(PluginHostError::UnknownInstance(instance_id))?;
+        if let HostedState::Missing { reason, .. } = &hosted.state {
+            return Err(PluginHostError::MissingPlugin {
+                instance: instance_id,
+                reason: reason.clone(),
+            });
+        }
+        if hosted.checkout.is_some() {
+            return Err(PluginHostError::ProcessorBusy(instance_id));
+        }
+        let HostedInstance {
+            state,
+            checkout: checkout_slot,
+            active_config,
+            ..
+        } = hosted;
+        let HostedState::Real(instance) = state else {
+            unreachable!("missing state handled above");
+        };
+        let wanted = (sample_rate, max_block);
+        if *active_config != Some(wanted) {
+            if instance.is_active() {
+                instance.deactivate();
+            }
+            if instance.is_active() {
+                return Err(PluginHostError::ProcessorBusy(instance_id));
+            }
+            instance.activate(sample_rate, max_block as u32)?;
+            *active_config = Some(wanted);
+        }
+        let processor = instance.audio_processor()?;
+        let latency = instance.latency_samples();
+        let checkout = self.next_checkout.get();
+        self.next_checkout.set(checkout.wrapping_add(1).max(1));
+        *checkout_slot = Some(checkout);
+        Ok(HostedPluginDevice {
+            instance: instance_id,
+            processor: Box::new(ManagedProcessor {
+                inner: processor,
+                instance: instance_id,
+                checkout,
+                releases: self.release_tx.clone(),
+            }),
+            latency_samples: latency,
+        })
+    }
+
+    /// Asks the instance to deactivate/reactivate, normally in response to
+    /// `RestartRequested` or `LatencyChanged`.
+    ///
+    /// If a processor is checked out, removal of the device from a transitional
+    /// compile is the only way to make the engine release it: compile and
+    /// install a document without this device, wait for
+    /// [`PluginHostEvent::ProcessorReleased`] / [`PluginHostEvent::RestartReady`],
+    /// then compile the full document again. `rizz_engine::plugin_node`
+    /// provides a helper for constructing that transitional document.
+    pub fn restart_instance(
+        &self,
+        instance_id: PluginInstanceId,
+    ) -> Result<RestartRequestResult, PluginHostError> {
+        self.drain_releases();
+        let mut instances = self.instances.borrow_mut();
+        let hosted = instances
+            .get_mut(&instance_id)
+            .ok_or(PluginHostError::UnknownInstance(instance_id))?;
+        if hosted.real_mut().is_none() {
+            return Err(PluginHostError::MissingPlugin {
+                instance: instance_id,
+                reason: "missing plugin".into(),
+            });
+        }
+        if hosted.checkout.is_some() {
+            hosted.restart_when_free = true;
+            return Ok(RestartRequestResult::PendingRetirement);
+        }
+        if let Some(instance) = hosted.real_mut() {
+            instance.deactivate();
+        }
+        hosted.active_config = None;
+        hosted.restart_when_free = false;
+        Ok(RestartRequestResult::Ready)
+    }
+
+    /// Deactivates an instance when its processor is free, or defers the
+    /// deactivation until retirement. The instance remains hosted and can be
+    /// activated again by a later compile.
+    pub fn deactivate_instance(
+        &self,
+        instance_id: PluginInstanceId,
+    ) -> Result<(), PluginHostError> {
+        self.drain_releases();
+        let mut instances = self.instances.borrow_mut();
+        let hosted = instances
+            .get_mut(&instance_id)
+            .ok_or(PluginHostError::UnknownInstance(instance_id))?;
+        if hosted.checkout.is_some() {
+            hosted.deactivate_when_free = true;
+            return Ok(());
+        }
+        if let Some(instance) = hosted.real_mut() {
+            instance.deactivate();
+        }
+        hosted.active_config = None;
+        Ok(())
+    }
+
+    /// Removes an instance. If its processor is still checked out, removal is
+    /// deferred until the engine retires it; close any editor immediately as
+    /// required when the device is removed (R-PLUG-05).
+    pub fn remove_instance(&mut self, instance_id: PluginInstanceId) -> RemoveInstanceResult {
+        self.drain_releases();
+        let mut instances = self.instances.borrow_mut();
+        let Some(hosted) = instances.get_mut(&instance_id) else {
+            return RemoveInstanceResult::NotFound;
+        };
+        if hosted.checkout.is_some() {
+            hosted.remove_when_free = true;
+            if let Some(instance) = hosted.real_mut() {
+                instance.close_editor();
+            }
+            return RemoveInstanceResult::PendingRetirement;
+        }
+        drop(instances.remove(&instance_id));
+        drop(instances);
+        self.push_event(PluginHostEvent::InstanceRemoved {
+            instance: instance_id,
+        });
+        RemoveInstanceResult::Removed
+    }
+
+    /// Captures the current state blob for one instance on the plugin's main
+    /// thread. Missing placeholders return their original blob unchanged.
+    ///
+    /// # Errors
+    /// Plugin state errors or unknown instance.
+    pub fn capture_state(
+        &self,
+        instance_id: PluginInstanceId,
+    ) -> Result<Option<Vec<u8>>, PluginHostError> {
+        let mut instances = self.instances.borrow_mut();
+        let hosted = instances
+            .get_mut(&instance_id)
+            .ok_or(PluginHostError::UnknownInstance(instance_id))?;
+        match &mut hosted.state {
+            HostedState::Real(instance) => instance.save_state().map(Some).map_err(Into::into),
+            HostedState::Missing { state, .. } => Ok(state.clone()),
+        }
+    }
+
+    /// Returns a copy of `doc` with every hosted CLAP state blob refreshed for
+    /// saving (R-PLUG-04). Missing plugins keep their original blob untouched,
+    /// so the blob survives a re-save even when the plugin is not installed.
+    #[must_use]
+    pub fn capture_states_into_document(&self, doc: &Document) -> StateCapture {
+        let mut captured = 0;
+        let mut missing_preserved = 0;
+        let mut failures = Vec::new();
+        let capture_chain = |devices: &[Arc<DeviceSlot>],
+                             captured: &mut usize,
+                             missing: &mut usize,
+                             failures: &mut Vec<StateCaptureFailure>|
+         -> (Vec<Arc<DeviceSlot>>, bool) {
+            let mut changed = false;
+            let out = devices
+                .iter()
+                .map(|slot| {
+                    let DeviceKind::Clap { instance, .. } = slot.kind() else {
+                        return Arc::clone(slot);
+                    };
+                    let was_missing = self.is_missing(*instance);
+                    match self.capture_state(*instance) {
+                        Ok(state) => {
+                            if was_missing {
+                                *missing += 1;
+                            } else {
+                                *captured += 1;
+                            }
+                            let mut kind = slot.kind().clone();
+                            if let DeviceKind::Clap { state: slot_state, .. } = &mut kind {
+                                *slot_state = state.map(Blob::new);
+                            }
+                            changed = true;
+                            Arc::new(slot.as_ref().clone().with_kind(kind))
+                        }
+                        Err(e) => {
+                            failures.push(StateCaptureFailure {
+                                device: slot.id(),
+                                instance: *instance,
+                                error: e.to_string(),
+                            });
+                            Arc::clone(slot)
+                        }
+                    }
+                })
+                .collect();
+            (out, changed)
+        };
+
+        let mut tracks = Vec::with_capacity(doc.tracks().len());
+        for track in doc.tracks() {
+            let (devices, changed) =
+                capture_chain(track.devices(), &mut captured, &mut missing_preserved, &mut failures);
+            if changed {
+                tracks.push(Arc::new(track.as_ref().clone().with_devices(devices)));
+            } else {
+                tracks.push(Arc::clone(track));
+            }
+        }
+        let (master_devices, master_changed) = capture_chain(
+            doc.master().devices(),
+            &mut captured,
+            &mut missing_preserved,
+            &mut failures,
+        );
+        let mut document = doc.clone().with_tracks(tracks);
+        if master_changed {
+            document = document.with_master(Arc::new(
+                doc.master().as_ref().clone().with_devices(master_devices),
+            ));
+        }
+        StateCapture {
+            document,
+            captured,
+            missing_preserved,
+            failures,
+        }
+    }
+
+    /// Generic, UI-consumable parameter snapshot (R-PLUG-03).
+    ///
+    /// # Errors
+    /// Unknown or missing instance.
+    pub fn generic_params(
+        &self,
+        instance_id: PluginInstanceId,
+    ) -> Result<Vec<GenericParam>, PluginHostError> {
+        let instances = self.instances.borrow();
+        let hosted = instances
+            .get(&instance_id)
+            .ok_or(PluginHostError::UnknownInstance(instance_id))?;
+        let Some(instance) = hosted.real() else {
+            return Err(PluginHostError::MissingPlugin {
+                instance: instance_id,
+                reason: "missing plugin".into(),
+            });
+        };
+        Ok(param_ui::generic_params(instance))
+    }
+
+    /// Sets a plain parameter value from the host. The value reaches the
+    /// processor at sample offset 0 of its next block (R-PLUG-03).
+    pub fn set_param(
+        &self,
+        instance_id: PluginInstanceId,
+        param: PluginParamId,
+        value: f64,
+    ) -> Result<(), PluginHostError> {
+        let instances = self.instances.borrow();
+        let hosted = instances
+            .get(&instance_id)
+            .ok_or(PluginHostError::UnknownInstance(instance_id))?;
+        let Some(instance) = hosted.real() else {
+            return Err(PluginHostError::MissingPlugin {
+                instance: instance_id,
+                reason: "missing plugin".into(),
+            });
+        };
+        instance.set_param(param, value);
+        Ok(())
+    }
+
+    /// Sets a parameter from its normalized generic-UI control position.
+    pub fn set_param_normalized(
+        &self,
+        instance_id: PluginInstanceId,
+        param: PluginParamId,
+        normalized: f64,
+    ) -> Result<(), PluginHostError> {
+        let info = self
+            .generic_params(instance_id)?
+            .into_iter()
+            .find(|p| p.info.id == param)
+            .ok_or_else(|| {
+                PluginError::NotFound(format!("parameter {param} on instance {instance_id}"))
+            })?;
+        self.set_param(
+            instance_id,
+            param,
+            param_ui::denormalize_param(&info.info, normalized),
+        )
+    }
+
+    /// Whether the plugin has an editor.
+    #[must_use]
+    pub fn has_editor(&self, instance_id: PluginInstanceId) -> bool {
+        self.instances
+            .borrow()
+            .get(&instance_id)
+            .and_then(HostedInstance::real)
+            .is_some_and(PluginInstance::has_editor)
+    }
+
+    /// Whether an editor is currently open.
+    #[must_use]
+    pub fn is_editor_open(&self, instance_id: PluginInstanceId) -> bool {
+        self.instances
+            .borrow()
+            .get(&instance_id)
+            .and_then(HostedInstance::real)
+            .is_some_and(ClapInstance::is_editor_open)
+    }
+
+    /// Opens the plugin editor with the required title
+    /// `"<Track> — <Plugin>"` (R-PLUG-05). Pass `Some(raw)` to embed into an
+    /// existing native parent, or `None` to let the service/plugin create the
+    /// floating/top-level window.
+    pub fn open_editor(
+        &self,
+        instance_id: PluginInstanceId,
+        track_name: &str,
+        parent: Option<RawEditorParent>,
+    ) -> Result<(), PluginHostError> {
+        let mut instances = self.instances.borrow_mut();
+        let hosted = instances
+            .get_mut(&instance_id)
+            .ok_or(PluginHostError::UnknownInstance(instance_id))?;
+        let title = format!("{} — {}", track_name, hosted.plugin_name);
+        let Some(instance) = hosted.real_mut() else {
+            return Err(PluginHostError::MissingPlugin {
+                instance: instance_id,
+                reason: "missing plugin".into(),
+            });
+        };
+        instance.open_editor(EditorParent::from_raw(
+            parent.unwrap_or(RawEditorParent::Floating),
+            title,
+        ))?;
+        Ok(())
+    }
+
+    /// Closes the plugin editor if open.
+    pub fn close_editor(&self, instance_id: PluginInstanceId) {
+        if let Some(hosted) = self.instances.borrow_mut().get_mut(&instance_id)
+            && let Some(instance) = hosted.real_mut()
+        {
+            instance.close_editor();
+        }
+    }
+
+    /// Services scan events, processor-retirement messages, plugin callbacks,
+    /// and plugin-initiated parameter changes. Call at least once per UI frame
+    /// (R-PLUG-06).
+    pub fn poll(&mut self) -> Vec<PluginHostEvent> {
+        self.drain_releases();
+        self.poll_scan();
+        self.poll_instances();
+        std::mem::take(self.pending_events.get_mut())
+    }
+
+    fn push_event(&self, event: PluginHostEvent) {
+        self.pending_events.borrow_mut().push(event);
+    }
+
+    fn drain_releases(&self) {
+        while let Ok(release) = self.release_rx.try_recv() {
+            let mut removed = false;
+            let mut restart_ready = false;
+            let mut matched = false;
+            {
+                let mut instances = self.instances.borrow_mut();
+                if let Some(hosted) = instances.get_mut(&release.instance)
+                    && hosted.checkout == Some(release.checkout)
+                {
+                    matched = true;
+                    hosted.checkout = None;
+                    if hosted.remove_when_free {
+                        instances.remove(&release.instance);
+                        removed = true;
+                    } else {
+                        if hosted.restart_when_free || hosted.deactivate_when_free {
+                            if let Some(instance) = hosted.real_mut() {
+                                instance.deactivate();
+                            }
+                            hosted.active_config = None;
+                        }
+                        restart_ready = hosted.restart_when_free;
+                        hosted.restart_when_free = false;
+                        hosted.deactivate_when_free = false;
+                    }
+                }
+            }
+            if matched {
+                self.push_event(PluginHostEvent::ProcessorReleased {
+                    instance: release.instance,
+                });
+            }
+            if removed {
+                self.push_event(PluginHostEvent::InstanceRemoved {
+                    instance: release.instance,
+                });
+            } else if restart_ready {
+                self.push_event(PluginHostEvent::RestartReady {
+                    instance: release.instance,
+                });
+            }
+        }
+    }
+
+    fn poll_scan(&mut self) {
+        let Some(scan) = &mut self.scan_service else {
+            return;
+        };
+        for event in scan.poll() {
+            match event {
+                ScanServiceEvent::Progress(progress) => {
+                    self.scan_progress = Some(progress.clone());
+                    self.push_event(PluginHostEvent::ScanProgress(progress));
+                }
+                ScanServiceEvent::Finished {
+                    cache,
+                    summary,
+                    canceled,
+                    cache_save_error,
+                } => {
+                    self.adopt_cache(cache);
+                    self.push_event(PluginHostEvent::ScanFinished {
+                        summary,
+                        canceled,
+                        cache_save_error,
+                    });
+                }
+                ScanServiceEvent::WorkerLost => {
+                    self.push_event(PluginHostEvent::ScanWorkerLost);
+                }
+            }
+        }
+    }
+
+    fn poll_instances(&self) {
+        let mut instances = self.instances.borrow_mut();
+        for (id, hosted) in instances.iter_mut() {
+            let Some(instance) = hosted.real_mut() else {
+                continue;
+            };
+            let editor_was_open = instance.is_editor_open();
+            let requests = instance.poll_main_thread();
+            let changes = instance.take_param_changes();
+            let editor_open = instance.is_editor_open();
+            if editor_was_open && !editor_open {
+                self.push_event(PluginHostEvent::EditorClosed { instance: *id });
+            }
+            if requests.restart {
+                self.push_event(PluginHostEvent::RestartRequested { instance: *id });
+            }
+            if requests.process {
+                self.push_event(PluginHostEvent::ProcessRequested { instance: *id });
+            }
+            if requests.latency_changed {
+                self.push_event(PluginHostEvent::LatencyChanged {
+                    instance: *id,
+                    latency_samples: instance.latency_samples(),
+                });
+            }
+            if requests.params_rescan {
+                self.push_event(PluginHostEvent::ParamsRescan { instance: *id });
+            }
+            if requests.state_dirty {
+                self.push_event(PluginHostEvent::StateDirty { instance: *id });
+            }
+            for change in changes {
+                let event = match change {
+                    PluginParamChange::GestureBegin(param) => {
+                        PluginHostEvent::ParamGestureBegin {
+                            instance: *id,
+                            param,
+                        }
+                    }
+                    PluginParamChange::Value(param, value) => PluginHostEvent::ParamValueChanged {
+                        instance: *id,
+                        param,
+                        value,
+                    },
+                    PluginParamChange::GestureEnd(param) => PluginHostEvent::ParamGestureEnd {
+                        instance: *id,
+                        param,
+                    },
+                };
+                self.push_event(event);
+            }
+        }
+    }
+}
+
+impl Drop for PluginHostService {
+    fn drop(&mut self) {
+        self.cancel_scan();
+        self.drain_releases();
+        let mut instances = self.instances.borrow_mut();
+        let free: Vec<PluginInstanceId> = instances
+            .iter()
+            .filter_map(|(id, h)| (h.checkout.is_none()).then_some(*id))
+            .collect();
+        for id in free {
+            if let Some(mut hosted) = instances.remove(&id)
+                && let Some(instance) = hosted.real_mut()
+            {
+                instance.deactivate();
+            }
+        }
+        if !instances.is_empty() {
+            // A processor is still alive in a plan. Dropping the main-thread
+            // instance first would violate the CLAP lifetime ordering. Leak
+            // the remaining small host-side records instead; shutdown wiring
+            // should retire all plans and poll once before dropping the
+            // service (documented in the public API summary).
+            std::mem::forget(std::mem::take(&mut *instances));
+        }
+    }
+}
+

@@ -13,4 +13,5 @@ workspace = true
 
 [dependencies]
 rizz-core = { workspace = true }
+rizz-plugin-clap = { workspace = true }
 rtrb = { workspace = true }
