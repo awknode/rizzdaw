@@ -77,6 +77,30 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 xvfb-run -a cargo test --locked -q -p rizz-plugin -p rizz-plugin-clap -p rizz-test-plugin -p rizz-audio-io -- --include-ignored
 ```
 
+## Linux preflight and plugin-state integration
+
+The Linux preflight at the preceding revision (`a2a0a07`, `4d5efff` and
+the first run's inputs) used `xvfb-run -a bash scripts/check-linux.sh` with
+the cached dependencies, cargo-deny and Linux `pwsh`. Formatting, Clippy,
+65 persistence fault-injection checks, deny and clean-room checks passed.
+Workspace tests failed on seven `rizz-ui --test shell` snapshots. The eight
+generated `.new.png` files matched the earlier Linux integration captures
+byte for byte. No image or comparison threshold was updated.
+
+The next overlay used the changes from `a728ee8..b9275ae` (T-38),
+`21e6632..62acff6` (T-39) and `14f9096..2ebb6c9` (review only). The
+application build, workspace Clippy, 28 application and CLI tests with
+`--include-ignored`, and 75 persistence checks with `--features fault-injection`
+passed. The full journey command returned 101: 13 passed and GUI J-5 failed
+at the comparison between the editor checkpoint and the reopened document.
+
+A diagnostic copy of the harness printed both decoded fixture states before
+the original equality assertion. The only differing blob byte was offset 8:
+processed-block count 42 at the undo checkpoint and 51 at save; gain 0.4 and
+latency 0 in both. A save can refresh runtime counters without creating an
+undo edit. T-43 must test exact saved/reopened equality and separately check
+that no edit or other project field changed between the checkpoint and save.
+
 ## Native export smoke test
 
 With the first run's debug binaries and the T-31 `rizz-perf generate` fixture,

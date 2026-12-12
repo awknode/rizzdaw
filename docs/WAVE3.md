@@ -37,7 +37,12 @@ original journey suite does not cover these counterexamples.
 | F4, F5 | T-35 export | Project/source path aliases rejected, original hashes intact, rendered CLAP state verified |
 | L1 | `tooling/notices` | Notices generated for the final graph and bundled assets, verified in release package |
 
-PL3, PL4, F3, F6, F7 and roadmap findings H1/H2 also remain open in the report.
+The [independent follow-up](evidence/T-32-rt-followup.md) covers T-36
+`b14d507` and T-37 `f8b6583`. It predates the T-39 application changes.
+The original panic inputs appear addressed. Further work covers the order
+of queued seeks, transiently busy processors, application fault recovery and
+the interaction of bypassed plugin edits with save and undo. PL4, F3 and
+roadmap findings H1/H2 also remain open in the report.
 
 ### T-33 — visual review and focused polish (SPEC §6.5, G-4)
 
@@ -84,6 +89,8 @@ See [Wave 3 Linux verification](evidence/wave3-linux.md) for the exact
 export and host inputs and the first combined journey results. For T-39 and
 T-40, use `21e6632` instead of `a728ee8` as the excluded base when reviewing
 and rebasing. That snapshot includes T-35 and T-36, which must land first.
+For T-41 and T-43 exclude `8c5bd29` (T-39, T-38 and T-40), and for T-42
+exclude `e49d6f3` (T-39 and T-37). These bases are single-parent test inputs.
 
 The preview packaging recipe at `tooling/notices` (`378a989`) uses cargo-about
 0.9.3 and the bundled font and icon license texts. Its Linux `-Offline
