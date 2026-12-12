@@ -1,0 +1,60 @@
+use super::*;
+use egui_kittest::{Harness, kittest::Queryable};
+
+#[test]
+fn wide_drawer_paints_settings_and_history_above_footer() {
+    for size in [vec2(1260., 220.), vec2(1420., 280.), vec2(1900., 480.)] {
+        let mut recorder = Recorder::default();
+        recorder.simulate_passes(Path::new("Take.wav"));
+        recorder.take_finished().unwrap().unwrap();
+        let mut h = Harness::builder()
+            .with_context_setup(rizz_ui::theme::install)
+            .with_size(size)
+            .build_ui_state(
+                |ui, r: &mut Recorder| r.ui(ui, Path::new("."), 120., 5280),
+                recorder,
+            );
+        h.run_steps(3);
+        let footer = h.get_by_label("Takes folder").rect();
+        assert!(footer.bottom() <= size.y, "{footer:?}");
+        for label in [
+            "Record",
+            "Start  ·  Bar 2 · Beat 2 + 480/960",
+            "Save input preferences",
+            "During take",
+            "Check timing",
+            "Add as new track",
+            "Use headphones to avoid feedback and click bleed.",
+        ] {
+            assert!(
+                h.output().shapes.iter().any(|item| {
+                    matches!(&item.shape, egui::Shape::Text(text) if text.galley.text()==label
+                    && item.clip_rect.contains_rect(text.visual_bounding_rect())
+                    && text.visual_bounding_rect().bottom() < footer.top())
+                }),
+                "{size:?} hidden: {label}"
+            );
+        }
+        h.get_by_label("2 bars").click();
+        h.run_steps(3);
+        assert_eq!(h.state().prefs.click.count_bars, 2);
+    }
+}
+
+#[test]
+fn count_in_can_be_cancelled_before_first_frame() {
+    let mut r = Recorder::default();
+    r.devices = Some(Vec::new());
+    r.worker = Some(std::thread::spawn(|| Err(String::new())));
+    r.live.beats_left.store(4, Relaxed);
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(vec2(1260., 190.))
+        .build_ui_state(|ui, r: &mut Recorder| r.ui(ui, Path::new("."), 120., 0), r);
+    h.run_steps(3);
+    h.get_by_label("4 beats");
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    h.get_by_label("FINALIZING");
+    assert!(!h.state().live.begin_take());
+}

@@ -2,10 +2,24 @@ use std::path::Path;
 use std::sync::atomic::Ordering::Relaxed;
 
 use cpal::traits::{DeviceTrait, HostTrait};
-use egui::{Button, DragValue, Label, RichText, Ui, vec2};
+use egui::{Button, DragValue, Frame, Label, RichText, Ui, vec2};
+use rizz_core::time::{PPQ, TICKS_PER_BAR};
 use rizz_ui::theme::tokens as color;
 
 use super::{MAX_BARS, MAX_OFFSET_MS, MAX_PASSES, Recorder, device};
+
+#[cfg(test)]
+mod tests;
+
+fn position(ticks: i64) -> String {
+    let ticks = ticks.max(0);
+    let bar = ticks / TICKS_PER_BAR + 1;
+    let beat = ticks % TICKS_PER_BAR / PPQ + 1;
+    match ticks % PPQ {
+        0 => format!("Bar {bar} · Beat {beat}"),
+        part => format!("Bar {bar} · Beat {beat} + {part}/{PPQ}"),
+    }
+}
 
 impl Recorder {
     #[cfg(test)]
@@ -56,9 +70,27 @@ impl Recorder {
         });
     }
 
-    fn settings(&mut self, ui: &mut Ui, input_label: egui::Id) {
+    fn input_settings(&mut self, ui: &mut Ui) {
+        let input_label = ui.horizontal(|ui| {
+            let title = ui.strong("INPUT");
+            if ui
+                .button("Save input preferences")
+                .on_hover_text("Save input and timing settings. Monitoring and extra passes reset on launch.")
+                .clicked()
+            {
+                self.notice = self.prefs.save().map_or_else(
+                    |e| format!("Cannot save preferences: {e}"),
+                    |()| "Input preferences saved".into(),
+                );
+            }
+            title.id
+        }).inner;
         ui.horizontal(|ui| {
-            if ui.button("Refresh").clicked() {
+            if ui
+                .button("Refresh")
+                .on_hover_text("Rescan audio inputs")
+                .clicked()
+            {
                 self.refresh();
             }
             let devices = self.devices.as_deref().unwrap_or_default();
@@ -73,14 +105,14 @@ impl Recorder {
                         .map_or("Missing input", |(_, name)| name.as_str())
                 });
             egui::ComboBox::from_id_salt("take-input")
-                .width(260.0)
+                .width(ui.available_width())
                 .truncate()
                 .selected_text(label)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.prefs.device, None, "System default input");
                     for (id, name) in devices {
                         ui.selectable_value(&mut self.prefs.device, Some(id.clone()), name)
-                            .on_hover_text(id);
+                            .on_hover_text(format!("{name}\n{id}"));
                     }
                 })
                 .response
@@ -98,14 +130,44 @@ impl Recorder {
                 ui.label(format!("+ {}", channel + 1));
             }
         });
-        ui.add_space(6.0);
+        ui.checkbox(
+            &mut self.prefs.monitor,
+            "Monitor this take  ·  default output  /  −18 dB",
+        );
+        ui.label(
+            RichText::new("Use headphones to avoid feedback and click bleed.")
+                .small()
+                .color(color::WARNING),
+        );
+    }
+
+    fn timing_settings(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.label("Punch");
+            ui.strong("TIMING");
+            if ui
+                .button("Check timing")
+                .on_hover_text("Compare two WAVs to estimate an offset for future takes")
+                .clicked()
+            {
+                self.timing.open = true;
+            }
+            let label = ui.label("Offset");
+            ui.add(
+                DragValue::new(&mut self.prefs.offset_ms)
+                    .range(-MAX_OFFSET_MS..=MAX_OFFSET_MS)
+                    .suffix(" ms"),
+            )
+            .labelled_by(label.id)
+            .on_hover_text("Negative shifts earlier. Audio before project start is trimmed.");
+        });
+        ui.horizontal(|ui| {
+            let punch = ui.label("Punch");
             ui.add(
                 DragValue::new(&mut self.prefs.bars)
                     .range(0..=MAX_BARS)
                     .suffix(" bars"),
-            );
+            )
+            .labelled_by(punch.id);
             ui.weak("0 = manual");
             let max = MAX_BARS
                 .checked_div(self.prefs.bars)
@@ -120,28 +182,6 @@ impl Recorder {
                 .on_disabled_hover_text("Set a punch length of 1–64 bars first");
             self.prefs.extra_passes = passes - 1;
         });
-        if self.prefs.extra_passes > 0 {
-            ui.small(format!("{} consecutive bars · one WAV per pass. Backing does not restart or sync. On success the last full pass auto-imports.", (1+self.prefs.extra_passes) * self.prefs.bars));
-        }
-        ui.horizontal(|ui| {
-            let label = ui.label("Offset");
-            ui.add(
-                DragValue::new(&mut self.prefs.offset_ms)
-                    .range(-MAX_OFFSET_MS..=MAX_OFFSET_MS)
-                    .suffix(" ms"),
-            )
-            .labelled_by(label.id);
-            ui.weak("Negative shifts earlier");
-            if ui
-                .button("Check timing")
-                .on_hover_text("Compare two WAVs to estimate an offset for future takes")
-                .clicked()
-            {
-                self.timing.open = true;
-            }
-        });
-        ui.small("Audio shifted before project start is trimmed.");
-        ui.add_space(6.0);
         let click = &mut self.prefs.click;
         ui.horizontal(|ui| {
             ui.label("Count-in");
@@ -150,31 +190,15 @@ impl Recorder {
             ui.selectable_value(&mut click.count_bars, 2, "2 bars");
         });
         ui.horizontal(|ui| {
-            ui.label("Click volume");
+            let label = ui.label("Click volume");
+            ui.spacing_mut().slider_width = (ui.available_width() - 164.).clamp(48., 180.);
             ui.add(egui::Slider::new(&mut click.volume, 0..=100).suffix("%"))
+                .labelled_by(label.id)
                 .on_hover_text("Default output only · 0% for a silent count-in");
             ui.checkbox(&mut click.through_take, "During take")
                 .on_hover_text("Also works without a count-in. Click is not mixed into the WAV.");
         });
-        ui.add_space(6.0);
-        ui.checkbox(
-            &mut self.prefs.monitor,
-            "Monitor this take  ·  default output  /  −18 dB",
-        );
-        ui.colored_label(
-            color::WARNING,
-            "Use headphones to avoid feedback and click bleed.",
-        );
-        if ui
-            .button("Save input preferences")
-            .on_hover_text("Monitoring always starts off")
-            .clicked()
-        {
-            self.notice = self.prefs.save().map_or_else(
-                |e| format!("Cannot save preferences: {e}"),
-                |()| "Input preferences saved".into(),
-            );
-        }
+        ui.small("Negative shifts earlier · Audio before bar 1 is trimmed.");
     }
 
     fn meters(&mut self, ui: &mut Ui) {
@@ -200,20 +224,29 @@ impl Recorder {
                 color::SUCCESS
             };
             ui.horizontal(|ui| {
-                ui.monospace(format!("{:02}", self.prefs.channel as usize + i + 1));
+                ui.monospace(format!("IN {:02}", self.prefs.channel as usize + i + 1));
                 let (bar, _) = ui.allocate_exact_size(
-                    vec2((ui.available_width() - 88.0).max(16.0), 12.0),
+                    vec2((ui.available_width() - 110.0).max(16.0), 16.0),
                     egui::Sense::hover(),
                 );
                 ui.painter().rect_filled(bar, 3, color::STROKE);
                 let mut fill = bar;
                 fill.set_width(bar.width() * ((db + 60.0) / 60.0).clamp(0.0, 1.0));
-                ui.painter().rect_filled(fill, 3, tint);
-                ui.monospace(if db < -60.0 {
+                if fill.width() > 0. {
+                    ui.painter().rect_filled(fill, 3, tint);
+                }
+                for mark in 1..10 {
+                    let x = bar.left() + bar.width() * mark as f32 / 10.;
+                    ui.painter().vline(x, bar.y_range(), (1., color::BG));
+                }
+                let level = if db < -60.0 {
                     "— dB".into()
+                } else if db >= 0. {
+                    format!("CLIP {db:.1} dB")
                 } else {
                     format!("{db:.1} dB")
-                });
+                };
+                ui.label(RichText::new(level).monospace().color(tint));
             });
         }
     }
@@ -221,18 +254,23 @@ impl Recorder {
     fn transport(&mut self, ui: &mut Ui, folder: &Path, bpm: f64, at_ticks: i64) {
         let active = self.active();
         let recording = self.recording();
-        let stopping = self.live.stop.load(Relaxed);
+        let stopping = self.live.stop.load(Relaxed) || self.live.failed.load(Relaxed);
         let beats = self.live.beats_left.load(Relaxed);
         let counting = active && !recording && !stopping && beats > 0;
         let rate = self.live.rate.load(Relaxed);
-        ui.horizontal_wrapped(|ui| {
+        let controls = |ui: &mut Ui| {
+            let ready = !active && self.finished.is_none() && !self.timing.open;
             if ui
                 .add_enabled(
-                    !active && self.finished.is_none() && !self.timing.open,
-                    Button::new(RichText::new("Record").strong().color(color::BG))
-                        .fill(color::DANGER)
-                        .min_size(vec2(96., 32.)),
+                    ready,
+                    Button::image_and_text(
+                        rizz_ui::theme::Icon::Mic.image(16., color::BG),
+                        RichText::new("Record").strong().color(color::BG),
+                    )
+                    .fill(color::DANGER)
+                    .min_size(vec2(108., 32.)),
                 )
+                .on_hover_text("Open the selected input and start the take")
                 .clicked()
             {
                 self.start(folder.to_owned(), bpm, at_ticks);
@@ -241,40 +279,89 @@ impl Recorder {
             if ui
                 .add_enabled(
                     active && !stopping,
-                    Button::new(action).min_size(vec2(84., 32.)),
+                    Button::new(RichText::new(action).strong().color(color::BG))
+                        .fill(color::TEXT)
+                        .min_size(vec2(84., 32.)),
                 )
                 .clicked()
             {
                 self.stop();
             }
+            ui.separator();
             let (status, tint) = if recording {
                 ("RECORDING", color::DANGER)
             } else if counting {
                 ("COUNT-IN", color::WARNING)
+            } else if ready {
+                ("READY", color::SUCCESS)
             } else if !active {
-                ("READY", color::TEXT_DIM)
+                (
+                    if self.timing.open {
+                        "TIMING"
+                    } else {
+                        "PENDING"
+                    },
+                    color::TEXT_DIM,
+                )
             } else if stopping {
                 ("FINALIZING", color::TEXT_DIM)
             } else {
                 ("OPENING", color::TEXT_DIM)
             };
-            ui.colored_label(tint, status);
-            let ms = self.live.frames.load(Relaxed) * 1000 / u64::from(rate.max(1));
+            ui.label(RichText::new(status).strong().color(tint));
+            let ms = if active {
+                self.live.frames.load(Relaxed) * 1000 / u64::from(rate.max(1))
+            } else {
+                0
+            };
             let readout = if counting {
                 format!("{beats} {}", if beats == 1 { "beat" } else { "beats" })
             } else {
                 format!("{:02}:{:02}.{:03}", ms / 60000, ms / 1000 % 60, ms % 1000)
             };
-            ui.label(RichText::new(readout).monospace().size(21.));
+            ui.label(RichText::new(readout).monospace().size(color::FONT_DISPLAY));
+            ui.separator();
             if !active {
-                ui.small(format!("Start at tick {at_ticks}  /  {bpm:.2} BPM"));
+                ui.label(format!("Start  ·  {}", position(at_ticks)));
+                ui.weak(format!("{bpm:.2} BPM"));
             } else if rate > 0 {
-                ui.small(format!("{rate} Hz  /  float WAV"));
+                ui.label(format!("{rate} Hz  /  float WAV"));
             }
-        });
+            if self.prefs.extra_passes > 0 {
+                let passes = 1 + self.prefs.extra_passes;
+                let bars = self.prefs.bars;
+                let details = format!(
+                    "{passes} × {bars} bars · Last full pass imports · Backing does not restart or sync"
+                );
+                ui.add(Label::new(RichText::new(&details).color(color::WARNING)).truncate())
+                    .on_hover_text(format!("{details}\nConsecutive passes · one WAV per pass"));
+            } else if self.prefs.bars > 0 {
+                ui.label(format!("Punch  ·  {} bars", self.prefs.bars));
+            } else {
+                ui.label("Manual stop");
+            }
+        };
+        if ui.available_width() < 760. {
+            ui.horizontal_wrapped(controls);
+        } else {
+            ui.horizontal(controls);
+        }
     }
 
     fn live_status(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.strong("INPUT PEAKS");
+            ui.weak("−60 to 0 dBFS  ·  6 dB per division");
+            let name = self
+                .prefs
+                .device
+                .as_ref()
+                .and_then(|id| self.devices.as_ref()?.iter().find(|(key, _)| key == id));
+            ui.add(
+                Label::new(name.map_or("System default input", |(_, name)| name.as_str()))
+                    .truncate(),
+            );
+        });
         self.meters(ui);
         if self.live.monitor_muted.load(Relaxed) {
             ui.colored_label(color::WARNING, "Monitor / click output interrupted");
@@ -305,8 +392,15 @@ impl Recorder {
                 );
             }
         } else {
-            let input = ui.strong("INPUT  /  ROUTING");
-            self.settings(ui, input.id);
+            self.input_settings(ui);
+            ui.separator();
+            self.timing_settings(ui);
+        }
+    }
+
+    fn history(&mut self, ui: &mut Ui) {
+        if self.finished.is_none() {
+            self.finished = self.review.ui(ui, &mut self.notice);
         }
     }
 
@@ -314,11 +408,23 @@ impl Recorder {
         if self.devices.is_none() {
             self.refresh();
         }
-        ui.spacing_mut().item_spacing.y = 4.;
-        self.transport(ui, folder, bpm, at_ticks);
+        let compact = ui.available_height() < 260.;
+        ui.spacing_mut().item_spacing = vec2(6., if compact { 2. } else { 6. });
+        ui.spacing_mut().interact_size.y = if compact { 24. } else { 28. };
+        ui.spacing_mut().button_padding = vec2(6., 2.);
+        Frame::new()
+            .fill(color::BG)
+            .corner_radius(color::RADIUS_PANEL)
+            .inner_margin(egui::Margin::symmetric(8, if compact { 2 } else { 6 }))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                self.transport(ui, folder, bpm, at_ticks);
+            });
         // Scroll only the options. Stop stays at the same position during
         // count-in and recording, even in a shallow Studio drawer.
-        let height = (ui.available_height() - ui.spacing().interact_size.y - 8.).max(0.);
+        let height =
+            (ui.available_height() - ui.spacing().interact_size.y - ui.spacing().item_spacing.y)
+                .max(0.);
         let scroll = |id| {
             egui::ScrollArea::vertical()
                 .id_salt(id)
@@ -329,21 +435,26 @@ impl Recorder {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(33));
             scroll("live-input").show(ui, |ui| self.live_status(ui));
-        } else if ui.available_width() >= 840. {
+        } else if ui.available_width() >= 1020. && !self.timing.open {
+            ui.columns(3, |cols| {
+                scroll("take-input-options").show(&mut cols[0], |ui| self.input_settings(ui));
+                scroll("take-timing-options").show(&mut cols[1], |ui| self.timing_settings(ui));
+                scroll("take-history").show(&mut cols[2], |ui| self.history(ui));
+            });
+        } else if ui.available_width() >= 760. {
             ui.columns(2, |cols| {
-                scroll("take-settings").show(&mut cols[0], |ui| self.routing(ui));
-                scroll("take-history").show(&mut cols[1], |ui| {
-                    if self.finished.is_none() {
-                        self.finished = self.review.ui(ui, &mut self.notice);
-                    }
-                });
+                let id = if self.timing.open {
+                    "take-timing"
+                } else {
+                    "take-settings"
+                };
+                scroll(id).show(&mut cols[0], |ui| self.routing(ui));
+                scroll("take-history").show(&mut cols[1], |ui| self.history(ui));
             });
         } else {
             scroll("take-stack").show(ui, |ui| {
                 self.routing(ui);
-                if self.finished.is_none() {
-                    self.finished = self.review.ui(ui, &mut self.notice);
-                }
+                self.history(ui);
             });
         }
         ui.horizontal(|ui| {
