@@ -151,3 +151,85 @@ pub(super) fn resolve(edges: &mut [Edge], params: &[InstrumentParameter]) -> Res
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::instrument::{InstrumentSequence, common};
+
+    const ID: &str = "org.rizzdaw.test-pulse";
+
+    fn sequence(changes: &[InstrumentChange]) -> InstrumentSequence<'_> {
+        InstrumentSequence {
+            notes: &[(0, 32, 60, 127), (32, 32, 60, 127)],
+            length_ticks: 64,
+            bpm: 125.,
+            rate: 32_000,
+            changes,
+        }
+    }
+
+    #[test]
+    fn discovery_reads_only_supported_live_parameters_after_restore() {
+        let path = common::plugin_path(common::Variant::Instrument);
+        let table = instrument_parameters(&path, ID, Some(b"RZP1\x20")).unwrap();
+        assert_eq!(
+            table,
+            [InstrumentParameter {
+                id: 73,
+                name: "Level".into(),
+                min: 0.,
+                max: 128.,
+                current: 0.25,
+            }]
+        );
+        assert_eq!(
+            instrument_parameters(&path, ID, None).unwrap()[0].current,
+            1.
+        );
+        assert!(instrument_parameters(&path, ID, Some(b"bad")).is_err());
+        assert!(instrument_parameters(&path, "wrong.id", None).is_err());
+    }
+
+    #[test]
+    fn ordered_plain_steps_at_block_retrigger_and_inside_notes() {
+        let path = common::plugin_path(common::Variant::Instrument);
+        // 16 frames/tick. Pulse rejects a parameter following a note at the
+        // same sample. The second change at frame 512 must win.
+        let changes = [(32, 73, 0.), (47, 73, 1.), (16, 73, 0.25), (32, 73, 0.75)];
+        let print = sequence(&changes)
+            .render_with_state(&path, ID, Some(b"RZP1\x40"))
+            .unwrap();
+        assert_eq!(print.state, b"RZP1\x80");
+        assert_eq!(print.frames.len(), 1029);
+        for (frame, pair) in print.frames.iter().enumerate() {
+            let level = match frame {
+                0..256 => 0.5,
+                256..512 => 0.25,
+                512..752 => 0.75,
+                752..1024 => 1.,
+                _ => 0.125,
+            };
+            assert_eq!(*pair, [level, -level], "frame {frame}");
+        }
+    }
+
+    #[test]
+    fn dense_steps_under_allocation_guard_and_limits() {
+        let path = common::plugin_path(common::Variant::Instrument);
+        let mut changes = vec![(0, 73, 0.); 1024];
+        changes[1023].2 = 0.5;
+        let frames = sequence(&changes).render(&path, ID).unwrap();
+        assert_eq!(frames[..1024], [[0.5, -0.5]; 1024]);
+        changes.push((0, 73, 1.));
+        assert!(sequence(&changes).render(&path, ID).is_err());
+        for value in [-0.1, 1.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(sequence(&[(1, 73, value)]).render(&path, ID).is_err());
+        }
+        assert!(sequence(&[(64, 73, 0.)]).render(&path, ID).is_err());
+        for id in [1, 74, 75, 76, 77, u32::MAX] {
+            let result = sequence(&[(0, 73, 0.), (63, id, 1.)]).render(&path, ID);
+            assert!(result.unwrap_err().contains("parameter"));
+        }
+    }
+}

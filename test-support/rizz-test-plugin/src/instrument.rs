@@ -2,11 +2,14 @@
 //! latency compensation and delivery of the final note-off observable.
 
 use std::cell::Cell;
+use std::ffi::CStr;
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 
 use clack_extensions::audio_ports::*;
 use clack_extensions::latency::{PluginLatency, PluginLatencyImpl};
 use clack_extensions::note_ports::*;
+use clack_extensions::params::*;
 use clack_extensions::state::{PluginState, PluginStateImpl};
 use clack_extensions::tail::{PluginTail, PluginTailImpl, TailLength};
 use clack_plugin::events::{Pckn, spaces::CoreEventSpace};
@@ -16,6 +19,7 @@ use clack_plugin::stream::{InputStream, OutputStream};
 
 const DELAY: usize = 7;
 const RELEASE: u32 = 5;
+const LEVEL: u32 = 73;
 
 pub struct Pulse;
 
@@ -76,6 +80,7 @@ impl Plugin for Pulse {
         builder
             .register::<PluginAudioPorts>()
             .register::<PluginNotePorts>()
+            .register::<PluginParams>()
             .register::<PluginLatency>()
             .register::<PluginTail>();
         if !cfg!(feature = "no_state") {
@@ -136,6 +141,69 @@ impl PluginNotePortsImpl for Main {
             });
         }
     }
+}
+
+// Only Level is supported for printing. Include otherwise plausible IDs to
+// catch hosts that assume indices, or ignore the automation and visibility flags.
+impl PluginMainThreadParams for Main {
+    fn count(&self) -> u32 {
+        5
+    }
+
+    fn get_info(&self, index: u32, info: &mut ParamInfoWriter) {
+        if thread_token() != self.owner || self.phase.get() != Phase::Fresh {
+            return;
+        }
+        let auto = ParamInfoFlags::IS_AUTOMATABLE;
+        let (id, name, flags): (_, &[u8], _) = match index {
+            0 => (74, b"Hidden", auto | ParamInfoFlags::IS_HIDDEN),
+            1 => (LEVEL, b"Level", auto),
+            2 => (75, b"Discrete", auto | ParamInfoFlags::IS_STEPPED),
+            3 => (76, b"Meter", auto | ParamInfoFlags::IS_READONLY),
+            4 => (77, b"Manual", ParamInfoFlags::empty()),
+            _ => return,
+        };
+        info.set(&ParamInfo {
+            id: ClapId::new(id),
+            flags,
+            cookie: Default::default(),
+            name,
+            module: b"",
+            min_value: 0.,
+            max_value: 128.,
+            default_value: 128.,
+        });
+    }
+
+    fn get_value(&self, id: ClapId) -> Option<f64> {
+        if thread_token() != self.owner || self.phase.get() != Phase::Fresh {
+            return None;
+        }
+        match id.get() {
+            LEVEL => Some(f64::from(self.level.get())),
+            74..=77 => Some(128.),
+            _ => None,
+        }
+    }
+
+    fn value_to_text(
+        &self,
+        _: ClapId,
+        value: f64,
+        writer: &mut ParamDisplayWriter,
+    ) -> std::fmt::Result {
+        write!(writer, "{value}")
+    }
+
+    fn text_to_value(&self, _: ClapId, text: &CStr) -> Option<f64> {
+        text.to_str().ok()?.parse().ok()
+    }
+
+    fn flush(&self, _: &InputEvents, _: &mut OutputEvents) {}
+}
+
+impl PluginAudioProcessorParams for Gate {
+    fn flush(&mut self, _: &InputEvents, _: &mut OutputEvents) {}
 }
 
 impl PluginLatencyImpl for Main {
@@ -203,7 +271,7 @@ impl Gate {
         } else {
             self.voices.iter().flatten().map(|(_, level)| level).sum()
         };
-        let out = std::mem::replace(&mut self.delay[self.pos], next);
+        let out = std::mem::replace(&mut self.delay[self.pos], next * self.gain);
         self.pos = (self.pos + 1) % DELAY;
         out
     }
@@ -224,6 +292,7 @@ impl<'a> PluginAudioProcessor<'a, (), Main> for Gate {
     }
 
     fn deactivate(self, main: &Main) {
+        main.level.set((self.gain * 128.).round() as u8);
         main.phase.set(Phase::Deactivated);
     }
 
@@ -243,15 +312,28 @@ impl<'a> PluginAudioProcessor<'a, (), Main> for Gate {
         let mut iter = channels.iter_mut();
         let left = iter.next().ok_or(PluginError::Message("missing left"))?;
         let right = iter.next().ok_or(PluginError::Message("missing right"))?;
-        let mut notes = events.input.iter().peekable();
+        let mut pending = events.input.iter().peekable();
         for (frame, (l, r)) in left.iter_mut().zip(right).enumerate() {
-            while let Some(note) = notes.next_if(|n| n.header().time() as usize == frame) {
-                self.event(note)?;
+            let mut saw_note = false;
+            while let Some(event) = pending.next_if(|n| n.header().time() as usize == frame) {
+                if let Some(CoreEventSpace::ParamValue(param)) = event.as_core_event() {
+                    if saw_note
+                        || param.param_id() != Some(ClapId::new(LEVEL))
+                        || param.pckn() != Pckn::match_all()
+                        || !(0.0..=128.0).contains(&param.value())
+                    {
+                        return Err(PluginError::Message("unexpected pulse parameter"));
+                    }
+                    self.gain = param.value() as f32 / 128.;
+                } else {
+                    saw_note = true;
+                    self.event(event)?;
+                }
             }
-            *l = self.sample() * self.gain;
+            *l = self.sample();
             *r = -*l;
         }
-        if notes.next().is_some() {
+        if pending.next().is_some() {
             return Err(PluginError::Message("invalid event timing"));
         }
         Ok(ProcessStatus::Continue)
