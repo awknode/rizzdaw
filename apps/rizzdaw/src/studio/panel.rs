@@ -17,7 +17,7 @@ impl Studio {
         let ctx = root.ctx().clone();
         let available = ctx.content_rect().size();
         let w = (available.x - 60.).clamp(200., 1060.);
-        let h = (available.y - 60.).clamp(120., 615.);
+        let h = (available.y - 60.).clamp(120., 660.);
         let frame = Frame::new()
             .fill(PANEL)
             .inner_margin(16)
@@ -27,7 +27,10 @@ impl Studio {
         let response = egui::Modal::new(egui::Id::unique("studio"))
             .frame(frame)
             .show(&ctx, |ui| {
+                // An Area starts with egui's default height. A scroll area's
+                // max_height alone never expands that first 400 pt viewport.
                 ui.set_width(w);
+                ui.set_height(h);
                 ui.spacing_mut().item_spacing = vec2(8., 7.);
                 ui.spacing_mut().button_padding = vec2(9., 4.);
                 ui.horizontal(|ui| {
@@ -88,12 +91,17 @@ impl Studio {
                         } else {
                             let bpm = session.doc().tempo_bpm;
                             let head = self.head();
-                            match self.tab {
-                                Some(Tab::Midi) => self.midi.ui(ui, bpm, head),
-                                Some(Tab::Sampler) => self.sampler.ui(ui, bpm, head),
-                                Some(Tab::Record) => self.capture(ui, session),
-                                None => {}
-                            }
+                            // Keep pitch rows, velocity lane and input settings
+                            // at full size even when the viewport must scroll.
+                            ui.scope(|ui| {
+                                ui.set_height(480.);
+                                match self.tab {
+                                    Some(Tab::Midi) => self.midi.ui(ui, bpm, head),
+                                    Some(Tab::Sampler) => self.sampler.ui(ui, bpm, head),
+                                    Some(Tab::Record) => self.capture(ui, session),
+                                    None => {}
+                                }
+                            });
                         }
                     });
             });
