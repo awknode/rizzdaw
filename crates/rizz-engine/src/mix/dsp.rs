@@ -4,6 +4,7 @@ use super::{Patch, Point, Role};
 use rizz_core::{ConstantTempoMap, Ticks, TimeMap, TrackId};
 use rizz_dsp::db_to_lin;
 
+mod filter;
 #[cfg(test)]
 mod tests;
 mod wet;
@@ -13,6 +14,7 @@ pub struct Channel {
     role: Role,
     rate: u32,
     effect: wet::Effect,
+    filter: Option<filter::LowPass>,
     duck: Option<Duck>,
     volume: Lane,
     pan: Lane,
@@ -26,6 +28,7 @@ impl Channel {
             role: patch.role,
             rate,
             effect: wet::Effect::new(patch.role, map),
+            filter: (!patch.cutoff.is_empty()).then(|| filter::LowPass::new(&patch.cutoff, map)),
             duck: patch
                 .duck_from
                 .map(|source| Duck::new(source, patch.duck_db, rate)),
@@ -44,7 +47,8 @@ impl Channel {
         positions: impl IntoIterator<Item = &'a i64>,
     ) {
         for (i, ((l, r), &at)) in left.iter_mut().zip(right).zip(positions).enumerate() {
-            let (a, b) = self.effect.step(finite(*l), finite(*r));
+            let wet = self.effect.step(finite(*l), finite(*r));
+            let (a, b) = self.filter.as_mut().map_or(wet, |lp| lp.step(wet, at));
             let reduction = self.duck.as_mut().map_or(0., |duck| {
                 let key = side.and_then(|(a, b)| Some((*a.get(i)?, *b.get(i)?)));
                 duck.step(key.unwrap_or_default())
@@ -60,6 +64,9 @@ impl Channel {
 
     pub fn reset(&mut self) {
         self.effect.reset();
+        if let Some(lp) = &mut self.filter {
+            lp.reset();
+        }
         if let Some(duck) = &mut self.duck {
             duck.envelope = 0.;
         }
@@ -71,6 +78,9 @@ impl Channel {
             return;
         }
         self.effect.carry(&mut previous.effect);
+        if let (Some(new), Some(old)) = (&mut self.filter, &previous.filter) {
+            new.carry(old);
+        }
         if let (Some(new), Some(old)) = (&mut self.duck, &previous.duck)
             && new.source == old.source
         {

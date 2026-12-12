@@ -758,6 +758,7 @@ impl Compiler<'_> {
                 _ => (),
             }
             let process = matches!(patch.role, Role::Echo | Role::Room)
+                || !patch.cutoff.is_empty()
                 || !patch.pan.is_empty()
                 || !patch.volume.is_empty()
                 || route.side.is_some();
