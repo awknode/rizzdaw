@@ -31,7 +31,7 @@ impl Drop for Partial<'_> {
     }
 }
 
-fn write(path: &Path, frames: &[[f32; 2]], rate: u32) -> Result<(), String> {
+pub(super) fn write(path: &Path, frames: &[[f32; 2]], rate: u32) -> Result<(), String> {
     if frames.is_empty() || rate == 0 {
         return Err("Empty or invalid pattern".into());
     }
