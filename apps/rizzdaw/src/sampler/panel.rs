@@ -1,0 +1,479 @@
+use egui::{Align2, Button, DragValue, FontId, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use rizz_ui::theme::{self, BG, PANEL, RAISED, STROKE, SUCCESS, TEXT, TEXT_DIM, WARNING};
+
+use super::{PADS, STEPS, Sampler, render::STEP};
+
+impl Sampler {
+    /// `playhead` is relative to preview start (960 PPQ).
+    pub fn ui(&mut self, ui: &mut Ui, bpm: f64, playhead: Option<u32>) {
+        self.poll();
+        let before = self.patch.clone();
+        ui.scope(|ui| {
+            let spacing = ui.spacing_mut();
+            spacing.button_padding = vec2(8., 3.);
+            spacing.interact_size.y = 25.;
+            spacing.item_spacing = vec2(6., 6.);
+            self.header(ui);
+            if self.audio.is_none() {
+                ui.colored_label(
+                    WARNING,
+                    "Sampler offline · Source required before playback or commit",
+                );
+                if let Some(path) = self.source_path() {
+                    ui.label(path.display().to_string());
+                }
+                if self.worker.is_none()
+                    && ui.button("Retry saved source").clicked()
+                    && let Some(path) = self.source_path()
+                {
+                    self.load(path.to_owned());
+                }
+                return;
+            }
+            self.waveform(ui, bpm, playhead);
+            self.markers(ui);
+            self.controls(ui);
+            self.pads(ui);
+            self.grid(ui, bpm, playhead);
+        });
+        if self.patch != before {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    fn header(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            if ui.button("Open sample…").clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Audio", &["wav", "flac", "mp3", "ogg"])
+                    .pick_file()
+            {
+                self.load(path);
+            }
+            if ui
+                .button("Demo")
+                .on_hover_text("Reset to the built-in percussion loop")
+                .clicked()
+            {
+                let demo = Self::default();
+                self.pending = None;
+                self.discard = self.worker.is_some();
+                self.install(demo.patch, demo.audio);
+            }
+            ui.separator();
+            if self.worker.is_some() {
+                ui.spinner();
+                ui.label("Decoding…");
+            }
+            let source = &self.patch.source;
+            let name = source
+                .path()
+                .and_then(|p| p.file_name()?.to_str())
+                .unwrap_or("Glass & Gravity · 120 BPM");
+            let info = format!(
+                "{name}   /   {:.2} s   /   {} Hz",
+                source.frames() as f64 / source.rate() as f64,
+                source.rate()
+            );
+            if !self.message.is_empty() {
+                ui.add(egui::Label::new(RichText::new(&self.message).color(WARNING)).truncate())
+                    .on_hover_text(&self.message);
+            } else {
+                if let Some(audio) = &self.audio
+                    && !audio.warning.is_empty()
+                {
+                    ui.colored_label(WARNING, "Media warning")
+                        .on_hover_text(&audio.warning);
+                }
+                ui.add(egui::Label::new(info).truncate())
+                    .on_hover_text(source.path().map_or_else(
+                        || "Synthesized percussion".into(),
+                        |p| p.display().to_string(),
+                    ));
+            }
+        });
+    }
+
+    fn waveform(&mut self, ui: &mut Ui, bpm: f64, playhead: Option<u32>) {
+        let Some(audio) = &self.audio else {
+            return;
+        };
+        let p = &mut self.patch;
+        let (rect, r) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 112.), Sense::click_and_drag());
+        let inner = rect.shrink(5.);
+        let n = p.source.frames() as f32;
+        let x = |frame: usize| inner.left() + frame as f32 / n * inner.width();
+        if r.drag_started()
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+        {
+            self.dragging = p
+                .edges
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &edge)| {
+                    let d = (origin.x - x(edge)).abs();
+                    (d < 10.).then_some((i, d))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|a| a.0);
+        }
+        if (r.clicked() || r.dragged() || r.drag_stopped())
+            && let Some(pos) = r.interact_pointer_pos()
+        {
+            self.cursor =
+                (((pos.x - inner.left()) / inner.width()).clamp(0., 1.) * n).round() as usize;
+            if let Some(i) = self.dragging {
+                p.move_edge(i, self.cursor);
+            } else if r.double_clicked() {
+                p.split(self.cursor);
+            } else if let Some(i) = p
+                .edges
+                .windows(2)
+                .position(|e| self.cursor >= e[0] && self.cursor < e[1])
+            {
+                p.selected = i;
+            }
+        }
+        if !r.dragged() {
+            self.dragging = None;
+        }
+        r.on_hover_cursor(egui::CursorIcon::Crosshair).on_hover_text("Click to select and position the cut cursor. Double-click to split. Drag a handle to trim.");
+        let paint = ui.painter_at(rect);
+        paint.rect_filled(rect, 6, BG);
+        let left = x(p.edges[p.selected]);
+        let right = x(p.edges[p.selected + 1]);
+        paint.rect_filled(
+            Rect::from_x_y_ranges(left..=right, rect.y_range()),
+            0,
+            theme::ACCENT_A.gamma_multiply(0.23),
+        );
+        let mid = inner.center().y;
+        paint.hline(inner.x_range(), mid, (1., STROKE));
+        let width = inner.width() / audio.peaks.len() as f32;
+        for (i, &(lo, hi)) in audio.peaks.iter().enumerate() {
+            let px = inner.left() + (i as f32 + 0.5) * width;
+            let color = if px < x(p.edges[0]) || px > x(p.edges[p.count()]) {
+                STROKE
+            } else if (left..right).contains(&px) {
+                TEXT
+            } else {
+                theme::rizz_gradient(i as f32 / audio.peaks.len() as f32)
+            };
+            paint.vline(
+                px,
+                mid - 48. * hi.min(1.)..=mid - 48. * lo.max(-1.),
+                (width.max(1.), color),
+            );
+        }
+        paint.vline(x(self.cursor), inner.y_range(), (1., WARNING));
+        for (i, &edge) in p.edges.iter().enumerate() {
+            let px = x(edge);
+            let color = if i == 0 || i == p.count() {
+                SUCCESS
+            } else {
+                TEXT_DIM
+            };
+            paint.vline(px, inner.y_range(), (1., color));
+            paint.rect_filled(
+                Rect::from_center_size(pos2(px, inner.top() + 3.), vec2(8., 10.)),
+                2,
+                color,
+            );
+            if i < p.count() && x(p.edges[i + 1]) - px > 30. {
+                paint.text(
+                    pos2(px + 7., inner.top()),
+                    Align2::LEFT_TOP,
+                    format!("{:02}", i + 1),
+                    FontId::monospace(11.),
+                    TEXT,
+                );
+            }
+        }
+        if !p.beat
+            && let Some(t) = playhead
+        {
+            let ratio = 2f64.powf(p.pitch as f64 / 12.);
+            let offset = t as f64 * 60. * p.source.rate() as f64 * ratio / (960. * bpm);
+            let span = p.edges[p.selected + 1] - p.edges[p.selected];
+            if offset >= 0. && offset < span as f64 {
+                let dx = (right - left) * offset as f32 / span as f32;
+                paint.vline(
+                    if p.reverse { right - dx } else { left + dx },
+                    inner.y_range(),
+                    (2., SUCCESS),
+                );
+            }
+        }
+    }
+
+    fn controls(&mut self, ui: &mut Ui) {
+        let p = &mut self.patch;
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut p.pitched, false, "Slices")
+                .on_hover_text("One key per slice, starting at root. Unmapped steps are removed.");
+            ui.selectable_value(&mut p.pitched, true, "Pitch map")
+                .on_hover_text("Transpose the selected slice chromatically across the keyboard");
+            p.prune();
+            field(ui, "Root key", DragValue::new(&mut p.root).range(0..=112));
+            field(
+                ui,
+                "Pitch",
+                DragValue::new(&mut p.pitch)
+                    .range(-24.0..=24.)
+                    .speed(0.1)
+                    .fixed_decimals(1)
+                    .suffix(" st"),
+            );
+            field(
+                ui,
+                "Gain",
+                DragValue::new(&mut p.gain_db)
+                    .range(-60.0..=12.)
+                    .speed(0.1)
+                    .fixed_decimals(1)
+                    .suffix(" dB"),
+            );
+            ui.checkbox(&mut p.reverse, "Reverse");
+        });
+        ui.horizontal(|ui| {
+            field(
+                ui,
+                "Fade in",
+                DragValue::new(&mut p.attack_ms)
+                    .range(0.0..=500.)
+                    .speed(0.1)
+                    .fixed_decimals(1)
+                    .suffix(" ms"),
+            );
+            field(
+                ui,
+                "Fade out",
+                DragValue::new(&mut p.release_ms)
+                    .range(0.0..=500.)
+                    .speed(0.1)
+                    .fixed_decimals(1)
+                    .suffix(" ms"),
+            );
+            ui.checkbox(&mut p.sustain, "Loop gate").on_hover_text(
+                "Repeat until the next hit or MIDI note end. Region and pad auditions play once.",
+            );
+            ui.separator();
+            ui.label(if p.pitched {
+                "Pads transpose the selected slice"
+            } else {
+                "Pads select and play slices"
+            });
+        });
+    }
+
+    fn pads(&mut self, ui: &mut Ui) {
+        let p = &mut self.patch;
+        if !p.pitched {
+            self.pad = p.selected as u8;
+        }
+        ui.horizontal(|ui| {
+            let w = cell_width(ui);
+            for i in 0..PADS {
+                let active = i < p.pad_count();
+                let key = p.root + i as u8;
+                let label = if active {
+                    format!("{:02}\n{}", i + 1, note_name(key))
+                } else {
+                    "–".to_owned()
+                };
+                let selected = i == self.pad as usize;
+                let button = Button::new(RichText::new(label).monospace().color(TEXT))
+                    .selected(selected)
+                    .stroke(Stroke::new(
+                        if selected { 2. } else { 1. },
+                        if active {
+                            theme::rizz_gradient(i as f32 / 15.)
+                        } else {
+                            STROKE
+                        },
+                    ))
+                    .min_size(vec2(w, 45.));
+                if ui
+                    .add_enabled(active, button)
+                    .on_hover_text(format!("Play pad {} · MIDI key {key}", i + 1))
+                    .clicked()
+                {
+                    self.pad = i as u8;
+                    if !p.pitched {
+                        p.selected = i;
+                    }
+                    if self.triggers.len() < 32 {
+                        self.triggers.push((key, 127));
+                    }
+                }
+            }
+        });
+    }
+
+    fn grid(&mut self, ui: &mut Ui, bpm: f64, playhead: Option<u32>) {
+        let p = &mut self.patch;
+        ui.horizontal(|ui| {
+            ui.strong("Output");
+            ui.selectable_value(&mut p.beat, false, "Region")
+                .on_hover_text("Render the selected slice at its natural tuned length");
+            ui.selectable_value(&mut p.beat, true, "Beat loop")
+                .on_hover_text("Render one 4/4 bar. Each hit cuts off the previous one.");
+            ui.separator();
+            ui.label(format!(
+                "{bpm:.1} BPM   /   1⁄16   ·   Click a step to place pad {:02}",
+                self.pad + 1
+            ));
+            if ui
+                .button("Fill")
+                .on_hover_text("Play available pads in order across one bar")
+                .clicked()
+            {
+                let count = p.pad_count();
+                p.steps = [None; STEPS];
+                for i in 0..count {
+                    p.steps[i * STEPS / count] = Some(i as u8);
+                }
+                p.beat = true;
+            }
+            if ui.button("Clear grid").clicked() {
+                p.steps = [None; STEPS];
+            }
+        });
+        ui.horizontal(|ui| {
+            let w = cell_width(ui);
+            for (i, hit) in p.steps.iter_mut().enumerate() {
+                let now = p.beat && playhead.is_some_and(|t| (t / STEP) as usize == i);
+                let fill = hit.map_or(if (i / 4) % 2 == 0 { RAISED } else { PANEL }, |pad| {
+                    theme::rizz_gradient(pad as f32 / 15.).gamma_multiply(0.5)
+                });
+                let label = hit.map_or_else(|| "·".into(), |pad| format!("{:02}", pad + 1));
+                let step = i + 1;
+                let button = Button::new(
+                    RichText::new(format!("{step}\n{label}"))
+                        .monospace()
+                        .color(TEXT),
+                )
+                .fill(fill)
+                .stroke(if now {
+                    (2., SUCCESS)
+                } else if i % 4 == 0 {
+                    (1., TEXT_DIM)
+                } else {
+                    (1., STROKE)
+                })
+                .min_size(vec2(w, 42.));
+                if ui
+                    .add(button)
+                    .on_hover_text(format!(
+                        "Step {step} · click to assign pad {} or toggle it off",
+                        self.pad + 1
+                    ))
+                    .clicked()
+                {
+                    *hit = (*hit != Some(self.pad)).then_some(self.pad);
+                    p.beat = true;
+                }
+            }
+        });
+    }
+
+    fn markers(&mut self, ui: &mut Ui) {
+        let p = &mut self.patch;
+        ui.horizontal(|ui| {
+            let count = p.count();
+            let mut slice = p.selected + 1;
+            field(ui, "Slice", DragValue::new(&mut slice).range(1..=count));
+            p.selected = slice - 1;
+            for (i, label) in [(p.selected, "Start"), (p.selected + 1, "End")] {
+                let mut f = p.edges[i];
+                field(
+                    ui,
+                    label,
+                    DragValue::new(&mut f).range(0..=p.source.frames()),
+                );
+                p.move_edge(i, f);
+            }
+            field(
+                ui,
+                "Cursor",
+                DragValue::new(&mut self.cursor).range(0..=p.source.frames()),
+            );
+            let can_split = count < PADS
+                && self.cursor > p.edges[0]
+                && self.cursor < p.edges[count]
+                && !p.edges.contains(&self.cursor);
+            if ui.add_enabled(can_split, Button::new("Add cut")).clicked() {
+                p.split(self.cursor);
+            }
+            if ui
+                .add_enabled(count > 1, Button::new("Remove cut"))
+                .on_hover_text("Merge with the preceding slice, or the next for slice 1")
+                .clicked()
+            {
+                let i = p.selected.max(1);
+                p.edges.remove(i);
+                p.selected = i - 1;
+                p.prune();
+            }
+        });
+        ui.horizontal(|ui| {
+            field(
+                ui,
+                "Sensitivity",
+                DragValue::new(&mut self.sensitivity)
+                    .range(0.0..=100.)
+                    .suffix("%"),
+            );
+            if ui
+                .button("Detect transients")
+                .on_hover_text("Replace cuts inside the trimmed range; peaks at least 55 ms apart")
+                .clicked()
+                && let Some(audio) = &self.audio
+            {
+                p.cuts(audio.detect(
+                    p.edges[0],
+                    p.edges[p.count()],
+                    p.source.rate(),
+                    self.sensitivity,
+                ));
+            }
+            ui.separator();
+            field(
+                ui,
+                "Divisions",
+                DragValue::new(&mut self.divisions).range(1..=16),
+            );
+            if ui.button("Even cuts").clicked() {
+                p.divide(self.divisions);
+            }
+            if ui
+                .button("Full sample")
+                .on_hover_text("Remove all cuts and reset trim")
+                .clicked()
+            {
+                p.edges = vec![0, p.source.frames()];
+                p.prune();
+            }
+            ui.label("Drag edges · Double-click to cut");
+        });
+    }
+}
+
+fn field(ui: &mut Ui, label: &str, value: DragValue<'_>) {
+    let id = ui.label(label).id;
+    ui.add(value).labelled_by(id);
+}
+
+fn cell_width(ui: &mut Ui) -> f32 {
+    ui.spacing_mut().item_spacing.x = 4.;
+    ui.spacing_mut().button_padding.x = 2.;
+    ((ui.available_width() - 60.) / 16.).floor().max(32.)
+}
+
+fn note_name(key: u8) -> String {
+    let name = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ][usize::from(key % 12)];
+    format!("{name}{}", (key / 12) as i16 - 1)
+}

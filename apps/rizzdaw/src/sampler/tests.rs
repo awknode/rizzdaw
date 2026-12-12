@@ -1,6 +1,112 @@
 use super::*;
 
 #[test]
+fn pad_trigger_and_grid_edit_round_trip() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(egui::vec2(920., 460.))
+        .build_ui_state(
+            |ui, s: &mut Sampler| s.ui(ui, 120., None),
+            Sampler::default(),
+        );
+    h.get_by_label("Clear grid").click();
+    h.run();
+    h.get_by_label("02\nC#4").click();
+    h.run();
+    assert_eq!(h.state_mut().take_triggers(), [(61, 127)]);
+    h.get_by_label("3\n·").click();
+    h.run();
+    let s = h.state();
+    assert!(s.revision() >= 3);
+    let mut other = Sampler::default();
+    other.restore(&s.save()).unwrap();
+    let out = other.render(120., 48000).unwrap();
+    assert!(out[..12000].iter().all(|x| *x == [0.; 2]));
+    assert!(out[12000..].iter().any(|x| x[0].abs() > 0.05));
+}
+
+#[test]
+fn panel_fits_project_theme_and_idle_does_not_edit() {
+    let ctx = egui::Context::default();
+    rizz_ui::theme::install(&ctx);
+    let mut s = Sampler::default();
+    let size = egui::vec2(920., 460.);
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| {
+        s.ui(ui, 120., Some(1920));
+        let used = ui.min_rect().size();
+        assert!(used.x <= size.x && used.y <= size.y, "{used:?}");
+    });
+    output.textures_delta.clear();
+    assert_eq!(s.revision(), 0);
+    assert!(s.take_triggers().is_empty());
+}
+
+fn finish(s: &mut Sampler) {
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while s.worker.is_some() {
+        assert!(std::time::Instant::now() < limit);
+        s.poll();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn source_identity_restore_offline_retry_and_stale_worker() {
+    let path = std::env::temp_dir().join(format!("sampler-{}.wav", uuid::Uuid::new_v4()));
+    let write = |level: f32| {
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 44100,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut wav = hound::WavWriter::create(&path, spec).unwrap();
+        for _ in 0..4410 {
+            wav.write_sample(level).unwrap();
+        }
+        wav.finalize().unwrap();
+    };
+    write(0.25);
+    let mut s = Sampler::default();
+    let demo = s.save();
+    s.load(path.clone());
+    finish(&mut s);
+    assert_eq!(s.source_path(), Some(path.as_path()), "{}", s.message);
+    assert_eq!(s.render(120., 48000).unwrap().len(), 4800);
+    s.patch.split(2205);
+    s.patch.pitch = 12.;
+    let expected = s.render(120., 44100).unwrap();
+    assert_eq!(expected[0], [0.25; 2]);
+    assert_eq!(expected.len(), 1103);
+    let saved = s.save();
+    std::fs::remove_file(&path).unwrap();
+    s.restore(&saved).unwrap();
+    assert!(s.render(120., 44100).is_err());
+    finish(&mut s);
+    assert!(s.audition(60, 127, 44100).is_empty());
+    assert_eq!(s.save(), saved);
+    write(0.75);
+    s.restore(&saved).unwrap();
+    finish(&mut s);
+    assert!(s.render(120., 44100).is_err());
+    write(0.25);
+    s.load(path.clone());
+    finish(&mut s);
+    assert_eq!(s.render(120., 44100).unwrap(), expected);
+    assert_eq!(s.save(), saved);
+    s.load(path.clone());
+    s.restore(&demo).unwrap();
+    finish(&mut s);
+    assert_eq!(s.save(), demo);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn native_half_open_cuts_never_round_accumulate_or_cross() {
     let mut p = Patch::new(Source::Demo);
     p.move_edge(0, 51);

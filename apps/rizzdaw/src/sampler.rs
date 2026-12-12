@@ -1,6 +1,7 @@
 //! Non-real-time sampler editor. All renders (including auditions) allocate;
 //! send only prepared PCM to the audio side. Poll from the host UI update.
 
+mod panel;
 mod render;
 mod source;
 #[cfg(test)]
