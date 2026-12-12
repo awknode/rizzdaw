@@ -49,7 +49,6 @@ pub struct TransportBar {
     bpm_edit: Option<f64>,
     pub(super) native: bool,
     pub(super) request: Option<AppMenu>,
-    pub(super) grid: crate::views::arrange::GridStep,
     xruns: u64,
     flash_until: f64,
 }
@@ -254,15 +253,7 @@ impl TransportBar {
                     self.bpm_edit = None;
                 }
                 chip(ui, "4/4", "Time signature");
-                chip(
-                    ui,
-                    if self.native {
-                        self.grid.label()
-                    } else {
-                        "1/16"
-                    },
-                    "Grid",
-                );
+                chip(ui, "1/16", "Grid");
 
                 // Right side.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
