@@ -9,8 +9,8 @@ use std::sync::atomic::Ordering;
 use rizz_core::engine_api::{MeterFrame, MeterTarget};
 
 use crate::plan::{
-    DevLoc, DeviceInfo, DeviceProc, DeviceRt, MIX_PAN_SLOT, MIX_VOLUME_SLOT, RenderPlan, RtState,
-    TrackInfo, volume_to_linear,
+    ClipSource, DevLoc, DeviceInfo, DeviceProc, DeviceRt, MIX_PAN_SLOT, MIX_VOLUME_SLOT,
+    RenderPlan, RtState, TrackInfo, volume_to_linear,
 };
 use crate::rt::{MeterReading, pan_gains};
 
@@ -68,19 +68,33 @@ pub(crate) fn render_clips(
             if a >= b {
                 continue;
             }
-            let ch_l = c.buf.channel(0);
-            let ch_r = if c.buf.channel_count() >= 2 {
-                c.buf.channel(1)
-            } else {
-                ch_l
-            };
-            for t in a..b {
-                let k = t - c.start;
-                let g = c.gain_at(k);
-                let si = c.src + k as usize;
-                let o = offset + (t - segment.start) as usize;
-                trt.l[o] = ch_l.get(si).copied().unwrap_or(0.0) * g;
-                trt.r[o] = ch_r.get(si).copied().unwrap_or(0.0) * g;
+            let k = a - c.start;
+            let src = c.src + k as usize;
+            let first = offset + (a - segment.start) as usize;
+            let limit = first + (b - a) as usize;
+            let l = &mut trt.l[first..limit];
+            let r = &mut trt.r[first..limit];
+            match &c.source {
+                ClipSource::Media(buf) => {
+                    let ch_l = buf.channel(0);
+                    let ch_r = if buf.channel_count() >= 2 {
+                        buf.channel(1)
+                    } else {
+                        ch_l
+                    };
+                    for (i, (left, right)) in l.iter_mut().zip(r).enumerate() {
+                        let g = c.gain_at(k + i as i64);
+                        *left = ch_l.get(src + i).copied().unwrap_or(0.0) * g;
+                        *right = ch_r.get(src + i).copied().unwrap_or(0.0) * g;
+                    }
+                }
+                ClipSource::Synth(synth) => {
+                    synth.render(src as i64, l);
+                    for (i, (left, right)) in l.iter_mut().zip(r).enumerate() {
+                        *left *= c.gain_at(k + i as i64);
+                        *right = *left;
+                    }
+                }
             }
         }
     }
