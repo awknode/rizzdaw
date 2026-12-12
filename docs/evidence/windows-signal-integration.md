@@ -202,7 +202,15 @@ passed on first run.
 
 ## Final integration record
 
-Filled in after merge:
-
-- Final local main SHA: `PENDING`
-- Confirmed remote main SHA: `PENDING`
+- Gate-verified pre-merge SHA: `5b7bd7a567234ce6f544f761179ee86dccfd5f28`
+  (fast-forward of candidate `6cbc6ff` plus the verification commit; the
+  mandatory gate passed both on the integration branch before merge and on
+  the resulting main after merge)
+- Final local main SHA: `5b7bd7a567234ce6f544f761179ee86dccfd5f28`
+- Confirmed remote main SHA: `5b7bd7a567234ce6f544f761179ee86dccfd5f28`
+  (`git rev-parse origin/main` matches local exactly, zero diff; verified
+  tree identical)
+- The desktop application builds and launches on the resulting main
+  (verified: process starts with valid window handle).
+- Integration branch `integration/windows-signal` is pushed as a recoverable
+  checkpoint.
