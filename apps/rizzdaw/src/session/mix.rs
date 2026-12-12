@@ -1,0 +1,145 @@
+//! Mix Map edits use the same document, plugin checkpoint and plan lifecycle
+//! as arrangement edits, including undo/redo across view changes.
+
+use super::*;
+use rizz_core::{Passthrough, Rgb, Track, TrackId};
+use rizz_engine::mix::{Patch, Role, validate_graph};
+
+#[cfg(test)]
+mod tests;
+
+impl Session {
+    fn commit_mix(
+        &mut self,
+        label: &str,
+        add: Option<(TrackId, String, Rgb)>,
+        edit: impl Fn(&Track) -> Result<Option<Passthrough>, String>,
+    ) -> Result<(), String> {
+        if self.read_only {
+            return Err(rizz_persist::project::READ_ONLY_BANNER.into());
+        }
+        if self.is_saving()
+            || self.media.importing()
+            || self.waiting.is_some()
+            || self.editor.undo_stack().in_gesture()
+        {
+            return Err("Finish editing, saving or importing before changing the mix".into());
+        }
+        // These calls must synchronously return the new stable ID or report
+        // failure. Never enqueue a speculative edit behind a plugin capture.
+        let now = Instant::now();
+        self.poll_plugins(now);
+        self.plugins.reconcile(self.editor.document());
+        if self.plugins.pending()
+            || self
+                .plugins
+                .capture(&mut self.editor, now, Capture::Checkpoint)?
+                .is_none()
+        {
+            return Err("Wait for pending plugin edits to finish, then retry".into());
+        }
+        if self
+            .editor
+            .edit_track_data(label, add, edit, validate_graph)?
+        {
+            // Routing and point data have no fast parameter slots.
+            self.audio.rebuild = true;
+            self.plugins.reconcile(self.editor.document());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_mix_patch(&mut self, id: TrackId, patch: Patch) -> Result<(), String> {
+        let track = self
+            .document()
+            .tracks()
+            .iter()
+            .find(|t| t.id() == id)
+            .ok_or("Select an existing track")?;
+        let old = Patch::read(track)?;
+        patch.validate()?;
+        // The compiler tolerates legacy dangling links. Don't introduce new
+        // ones if a destination disappeared during a pointer gesture.
+        for (target, previous) in [
+            (patch.output, old.output),
+            (patch.send, old.send),
+            (patch.duck_from, old.duck_from),
+        ] {
+            if target != previous
+                && let Some(id) = target
+                && !self.document().tracks().iter().any(|t| t.id() == id)
+            {
+                return Err("That track no longer exists. Choose another track.".into());
+            }
+        }
+        let label = if old.volume != patch.volume || old.pan != patch.pan {
+            "Edit Automation"
+        } else if old.position != patch.position {
+            "Move Mix Card"
+        } else {
+            "Edit Routing"
+        };
+        self.commit_mix(label, None, |t| {
+            if t.id() != id || old == patch {
+                return Ok(None);
+            }
+            Ok(Some(patch.apply(t)?.passthrough().clone()))
+        })
+    }
+
+    pub(crate) fn add_mix_bus(&mut self, role: Role) -> Result<TrackId, String> {
+        let base = match role {
+            Role::Group => "Group",
+            Role::Room => "Room",
+            Role::Echo => "Echo",
+            Role::Track => return Err("Choose a group, echo or room".into()),
+        };
+        let tracks = self.document().tracks();
+        let names: std::collections::HashSet<_> = tracks.iter().map(|t| t.name()).collect();
+        let mut n = 1;
+        while names.contains(format!("{base} {n}").as_str()) {
+            n += 1;
+        }
+        let id = TrackId::new();
+        let [r, g, b, _] = rizz_ui::theme::track_color(tracks.len()).to_array();
+        let add = (id, format!("{base} {n}"), Rgb { r, g, b });
+        let patch = Patch {
+            role,
+            ..Default::default()
+        };
+        self.commit_mix(&format!("Add {base}"), Some(add), |t| {
+            if t.id() != id {
+                return Ok(None);
+            }
+            Ok(Some(patch.apply(t)?.passthrough().clone()))
+        })?;
+        self.editor.apply(ModelAction::Select(Selection {
+            track: Some(id),
+            clips: vec![],
+        }))?;
+        Ok(id)
+    }
+
+    pub(crate) fn reset_mix_positions(&mut self) -> Result<(), String> {
+        self.commit_mix("Reset Mix Layout", None, |t| {
+            let mut patch = Patch::read(t)?;
+            if patch.position.take().is_none() {
+                return Ok(None);
+            }
+            Ok(Some(patch.apply(t)?.passthrough().clone()))
+        })
+    }
+
+    pub(super) fn check_mix_removal(&self, id: TrackId) -> Result<(), String> {
+        for t in self.document().tracks() {
+            let p = Patch::read(t)?;
+            if [p.output, p.send, p.duck_from].contains(&Some(id)) {
+                return Err(format!(
+                    "Disconnect {} in Mix Map before removing this track",
+                    t.name()
+                ));
+            }
+        }
+        Ok(())
+    }
+}

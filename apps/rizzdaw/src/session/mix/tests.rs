@@ -1,0 +1,155 @@
+use super::*;
+use rizz_engine::mix::Point;
+use rizzdaw_cli::Staging;
+use serde_json::json;
+
+fn session(root: &Path) -> Session {
+    Session::new(&AppOptions {
+        null_audio: true,
+        paths: Some(AppPaths::under(root)),
+        ..Default::default()
+    })
+    .unwrap()
+}
+
+fn patch(s: &Session, index: usize) -> Patch {
+    Patch::read(&s.document().tracks()[index]).unwrap()
+}
+
+#[test]
+fn atomic_history_rebuilds_on_metadata_and_rejects_bad_edits() {
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut s = session(root.path());
+    let group = s.add_mix_bus(Role::Group).unwrap();
+    assert_eq!(s.selection().track, Some(group));
+    assert_eq!(patch(&s, 0).role, Role::Group);
+    assert_eq!(s.undo_len(), 1);
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(s.doc().tracks.is_empty());
+    assert!(!s.is_dirty());
+    s.apply(ModelAction::Redo).unwrap();
+    let echo = s.add_mix_bus(Role::Echo).unwrap();
+    s.tick().unwrap();
+    let count = s.plan_submissions();
+    let p = Patch {
+        role: Role::Group,
+        send: Some(echo),
+        position: Some([10., 12.]),
+        volume: vec![Point {
+            tick: 120,
+            value: -6.,
+        }],
+        ..Default::default()
+    };
+    s.set_mix_patch(group, p.clone()).unwrap();
+    s.tick().unwrap();
+    assert_eq!(s.plan_submissions(), count + 1);
+    let doc = s.document().clone();
+    s.set_mix_patch(group, p.clone()).unwrap();
+    assert!(
+        s.set_mix_patch(
+            echo,
+            Patch {
+                role: Role::Echo,
+                output: Some(group),
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        s.apply(ModelAction::Edit(EditCommand::RemoveTrack { track: echo }))
+            .is_err()
+    );
+    assert!(
+        s.set_mix_patch(
+            group,
+            Patch {
+                send_db: 1.,
+                ..p.clone()
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(s.undo_len(), 3);
+    assert!(Arc::ptr_eq(s.document(), &doc));
+    s.set_mix_patch(
+        echo,
+        Patch {
+            position: Some([-20., 255.]),
+            ..patch(&s, 1)
+        },
+    )
+    .unwrap();
+    s.reset_mix_positions().unwrap();
+    assert_eq!(
+        patch(&s, 0),
+        Patch {
+            position: None,
+            ..p.clone()
+        }
+    );
+    assert_eq!(patch(&s, 1).position, None);
+    s.apply(ModelAction::Undo).unwrap();
+    assert_eq!(patch(&s, 0), p);
+    assert_eq!(patch(&s, 1).position, Some([-20., 255.]));
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(s.document(), &doc));
+    s.apply(ModelAction::Undo).unwrap();
+    assert_eq!(patch(&s, 0).send, None);
+    s.apply(ModelAction::Redo).unwrap();
+    assert!(Arc::ptr_eq(s.document(), &doc));
+}
+
+#[test]
+fn save_reopen_and_clear_preserve_foreign_fields() {
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut s = session(root.path());
+    let path = root.path().join("mix.rizz");
+    let id = TrackId::new();
+    let track = Track::new(id, "Vocals", Rgb { r: 0, g: 0, b: 0 });
+    let doc = Arc::new(
+        (*project::untitled())
+            .clone()
+            .with_tracks(vec![Arc::new(track)]),
+    );
+    let foreign = json!({"reserved": [true, u64::MAX, null]});
+    let mut ext = Extensions::default();
+    ext.tracks
+        .entry(id)
+        .or_default()
+        .insert("future".into(), foreign.clone());
+    s.reset(doc, ext, None, false, false).unwrap();
+    s.set_studio_data(json!({"song": 3})).unwrap();
+    let group = s.add_mix_bus(Role::Group).unwrap();
+    let p = Patch {
+        output: Some(group),
+        pan: vec![Point {
+            tick: 960,
+            value: -0.3,
+        }],
+        ..Default::default()
+    };
+    s.set_mix_patch(id, p.clone()).unwrap();
+    s.save_as(&path).unwrap();
+    assert!(s.add_mix_bus(Role::Room).is_err());
+    s.finish_save().unwrap();
+    s.open(&path).unwrap();
+    assert_eq!(patch(&s, 0), p);
+    assert_eq!(patch(&s, 1).role, Role::Group);
+    s.set_mix_patch(id, Patch::default()).unwrap();
+    s.save_as(&path).unwrap();
+    s.finish_save().unwrap();
+    s.open(&path).unwrap();
+    assert_eq!(patch(&s, 0), Patch::default());
+    assert_eq!(s.extensions.tracks[&id]["future"], foreign);
+    assert_eq!(s.studio_data(), Some(&json!({"song": 3})));
+    s.apply(ModelAction::BeginGesture("Drag".into())).unwrap();
+    assert!(s.set_mix_patch(id, p.clone()).is_err());
+    s.apply(ModelAction::EndGesture).unwrap();
+    s.read_only = true;
+    assert!(s.set_mix_patch(id, p).is_err());
+    assert!(s.reset_mix_positions().is_err());
+    assert!(s.add_mix_bus(Role::Group).is_err());
+    assert!(!s.is_dirty());
+}
