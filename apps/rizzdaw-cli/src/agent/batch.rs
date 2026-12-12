@@ -13,8 +13,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    ACTION_LIMIT, BuiltinParamCodec, Failure, RECIPE_LIMIT, Result, bounded, edit, load, read_file,
-    state,
+    ACTION_LIMIT, BuiltinParamCodec, Failure, RECIPE_LIMIT, Result, bounded, edit, load, rack,
+    read_file, state,
 };
 use crate::{EXIT_INVALID_PROJECT, EXIT_IO_ERROR, EXIT_USAGE};
 
@@ -60,11 +60,12 @@ fn step(
     doc: &Document,
     action: &action::Action,
     audio: &mut edit::AudioInputs,
+    extensions: &mut Extensions,
 ) -> std::result::Result<Document, String> {
     if let Some(key) = &action.duplicate {
         return Err(format!("duplicate field {key:?}"));
     }
-    let next = edit::apply(doc, &action.value, audio)?;
+    let next = edit::apply(doc, &action.value, audio, extensions)?;
     if let Some(issue) = validate(&next)
         .iter()
         .find(|i| i.severity == Severity::Error)
@@ -104,11 +105,18 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         message,
         exit: EXIT_USAGE,
     };
-    let mut doc = (*loaded.document).clone();
+    // As in the desktop session, detach only Studio: embedded values take
+    // precedence over side-map edits on save. Other passthrough stays in place.
+    let mut extensions = Extensions::default();
+    let original = extensions
+        .detach_project_extension(loaded.document, rack::STUDIO)
+        .map_err(Failure::project)?;
+    let mut doc = (*original).clone();
     let mut audio = edit::AudioInputs::new(source);
     let mut timing_change = None;
     for (index, action) in recipe.actions.iter().enumerate() {
-        doc = step(&doc, action, &mut audio).map_err(|message| invalid_action(index, message))?;
+        doc = step(&doc, action, &mut audio, &mut extensions)
+            .map_err(|message| invalid_action(index, message))?;
         // MIDI edits already validate the whole arrangement. Later moves,
         // trims and tempo changes can change overlapping voice reservations.
         match action.value["op"].as_str() {
@@ -133,14 +141,17 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         .map(crate::project::describe_load_warning)
         .chain(validate(&doc).iter().map(ToString::to_string))
         .collect();
+    let changed = doc != *original
+        || extensions.extensions.get(rack::STUDIO)
+            != loaded.extensions.extensions.get(rack::STUDIO);
     let mut result = json!({
         "dry_run":output.is_none(), "source_revision":revision,
-        "actions":recipe.actions.len(), "changed":doc != *loaded.document,
+        "actions":recipe.actions.len(), "changed":changed,
         "warnings":warnings
     });
-    result["state"] = state(&doc)?;
+    result["state"] = state(&doc, &extensions)?;
     if let Some(path) = output {
-        result["revision"] = json!(publish(source, path, &doc, &revision)?);
+        result["revision"] = json!(publish(source, path, &doc, &extensions, &revision)?);
         result["output"] = json!(path.to_string_lossy());
     }
     Ok(result)
@@ -154,7 +165,13 @@ fn parent(path: &Path) -> Result<PathBuf> {
     dir.canonicalize().map_err(Failure::io)
 }
 
-fn publish(source: &Path, output: &Path, doc: &Document, revision: &str) -> Result<String> {
+fn publish(
+    source: &Path,
+    output: &Path,
+    doc: &Document,
+    extensions: &Extensions,
+    revision: &str,
+) -> Result<String> {
     let dir = parent(source)?;
     if parent(output)? != dir {
         return Err(Failure::new(
@@ -182,7 +199,7 @@ fn publish(source: &Path, output: &Path, doc: &Document, revision: &str) -> Resu
         save_atomic(
             &file,
             doc,
-            &Extensions::default(),
+            extensions,
             &BuiltinParamCodec,
             &SaveOptions::with_format(FileFormat::from_path(&target)),
         )

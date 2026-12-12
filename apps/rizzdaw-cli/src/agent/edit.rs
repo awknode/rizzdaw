@@ -2,6 +2,7 @@
 
 use rizz_core::{ClipId, Db, Document, Rgb, TempoBpm, Ticks, Track, TrackId};
 use rizz_engine::mix::{Patch, Point, Role};
+use rizz_persist::Extensions;
 use serde_json::Value;
 
 use super::catalog;
@@ -290,6 +291,7 @@ pub(super) fn apply(
     doc: &Document,
     a: &Value,
     audio: &mut AudioInputs,
+    extensions: &mut Extensions,
 ) -> Result<Document, String> {
     let op = text(a, "op")?;
     if matches!(op, "compose" | "notes") {
@@ -297,6 +299,10 @@ pub(super) fn apply(
     }
     catalog::check(op, a)?;
     match op {
+        "rack" => {
+            super::rack::replace(extensions, &a["rack"])?;
+            Ok(doc.clone())
+        }
         "audio" => audio.attach(doc, a),
         "device" | "insert" => device::edit(doc, a, op),
         "bus" => bus(doc, a),
