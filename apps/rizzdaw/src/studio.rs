@@ -1,4 +1,5 @@
 //! Project-scoped creation tools. Nothing in this module runs on the audio thread.
+mod automation;
 mod drums;
 mod panel;
 pub(crate) mod pattern;
@@ -51,6 +52,8 @@ pub(crate) struct Studio {
     started_backing: bool,
     last_take: Option<PathBuf>,
     printing: Option<JoinHandle<print::Output>>,
+    discovery: Option<automation::Worker>,
+    automation: Option<automation::Editor>,
     importing: Option<PathBuf>,
     status: String,
 }
@@ -186,6 +189,7 @@ impl Studio {
             return;
         }
         self.stop();
+        self.automation = None;
         self.tab = tab;
     }
 
@@ -293,6 +297,16 @@ impl Studio {
         Ok(())
     }
 
+    fn clap_available(&self, session: &Session) -> bool {
+        self.tab == Some(Tab::Midi)
+            && self.epoch == Some(session.studio_epoch())
+            && !session.read_only()
+            && self.protected.is_none()
+            && !self.busy()
+            && !self.midi.recording()
+            && !session.host().scan_running()
+    }
+
     fn print_clap(
         &mut self,
         session: &Session,
@@ -300,14 +314,7 @@ impl Studio {
         id: &str,
         mode: print::Mode,
     ) -> Result<(), String> {
-        if self.tab != Some(Tab::Midi)
-            || self.epoch != Some(session.studio_epoch())
-            || session.read_only()
-            || self.protected.is_some()
-            || self.busy()
-            || self.midi.recording()
-            || session.host().scan_running()
-        {
+        if !self.clap_available(session) || self.discovery.is_some() {
             return Err("Instrument printing unavailable".into());
         }
         let rate = session.engine().sample_rate;
@@ -448,6 +455,7 @@ impl Studio {
             self.timeline = None;
         }
         self.midi.poll(session.doc().tempo_bpm);
+        self.poll_parameters(session);
         self.sampler.poll();
         self.drums.poll();
         self.sync(session);

@@ -4,7 +4,7 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 
-use crate::instrument::Job;
+use crate::instrument::{Change, Job};
 use rizz_plugin::FileKey;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -51,6 +51,10 @@ impl<'a> Patch<'a> {
     }
 
     pub fn recall(&self, key: &FileKey, id: &str) -> Result<Mode, String> {
+        self.bytes(key, id).map(Mode::Recall)
+    }
+
+    pub fn bytes(&self, key: &FileKey, id: &str) -> Result<Vec<u8>, String> {
         if !self.matches(key, id) {
             return Err("Saved patch does not match the scanned instrument".into());
         }
@@ -65,7 +69,7 @@ impl<'a> Patch<'a> {
                 digit(pair[0]) << 4 | digit(pair[1])
             })
             .collect();
-        Ok(Mode::Recall(bytes))
+        Ok(bytes)
     }
 }
 
@@ -109,6 +113,7 @@ pub(super) enum Mode {
     Default,
     Remember,
     Recall(Vec<u8>),
+    Automated(Option<Vec<u8>>, Vec<Change>),
 }
 
 pub(super) enum Source {
@@ -138,6 +143,16 @@ pub(super) fn spawn(
                 Source::Instrument(job, Mode::Recall(bytes)) => {
                     let print = job.render_with_state(&folder, Some(&bytes))?;
                     (print.frames, None)
+                }
+                Source::Instrument(job, Mode::Automated(state, steps)) => {
+                    let frames = match state {
+                        Some(bytes) => {
+                            job.render_with_state_and_automation(&folder, Some(&bytes), &steps)?
+                                .frames
+                        }
+                        None => job.render_with_automation(&folder, &steps)?,
+                    };
+                    (frames, None)
                 }
             };
             write(&path, &frames, rate).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -316,6 +331,8 @@ mod tests {
         h.get_by_label("Print CLAP…").click();
         h.run_steps(4);
         h.get_by_label("Print using saved patch");
+        h.get_by_label("Discover saved patch parameters…");
+        assert!(h.state().0.discovery.is_none());
         h.get_by_label("Clear saved patch").click();
         h.run_steps(4);
         draft.as_object_mut().unwrap().remove(PATCH);
@@ -325,6 +342,7 @@ mod tests {
         h.run_steps(4);
         h.get_by_label("Print and remember patch");
         h.get_by_label("Print Pulse · Test");
+        h.get_by_label("Discover parameters · Pulse…");
 
         let (studio, s) = h.state_mut();
         draft[PATCH] = value.clone();
