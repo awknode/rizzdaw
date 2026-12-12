@@ -7,11 +7,30 @@ desktop audio workstation built in Rust. Arrange clips on a GPU-drawn timeline,
 shape the sound with native effects and CLAP plugins, and export the same
 project from the app or the command line.
 
-[Create a phrase](#create-a-phrase) · [Build and run](#build-and-run) · [Studio guide](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [Keyboard controls](#keyboard-controls)
+[Make a beat](#make-a-beat) · [Build and run](#build-and-run) · [Studio guide](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [Keyboard controls](#keyboard-controls)
 
-> **Create preview.** `preview/create` includes Studio, Live and Mix Map. `main`
+> **Pulse preview.** `preview/pulse` includes Create, Studio, Live and Mix Map. `main`
 > is the Windows-verified Wave 3 build. Use a copy of your project to try
 > the preview. Older builds won't play the new routing or automation.
+
+## Make a beat
+
+![The native Drums tab with an editable four-part groove](docs/screenshots/pulse-drums.png)
+
+Open **MIDI Studio → Drums**, choose a groove and press **Preview**.
+Each square is one sixteenth note. Click to play a hit, tap it again to
+remove it, or turn a quiet note into an accent. **Print to Arrange** adds
+the bar to the song. Export the grid as JSON to hand it to an agent.
+
+To hear the same groove from a terminal after building:
+
+```sh
+./target/debug/rizzdaw-cli beat pulse Beat.wav --bpm 120
+./target/debug/rizzdaw-cli analyze Beat.wav
+```
+
+The [Side Street walkthrough](docs/pulse.md) shows how to use a sample,
+repeat a beat beneath a melody, and check a finished WAV for clipping.
 
 ## Create a phrase
 
@@ -99,7 +118,7 @@ and [Rustup](https://rustup.rs/). The repository pins Rust 1.100.1.
 | Linux x86-64 | ALSA headers, X11/Wayland development files and a Vulkan driver. [Debian package list and device setup](docs/linux-development.md). |
 
 ```sh
-git clone --branch preview/create https://github.com/mojomast/rizzdaw.git
+git clone --branch preview/pulse https://github.com/mojomast/rizzdaw.git
 cd rizzdaw
 cargo build --locked -p rizzdaw -p rizzdaw-cli
 cargo run --locked -p rizzdaw

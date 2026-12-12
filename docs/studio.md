@@ -11,6 +11,14 @@ your edits. **Print to Arrange** writes a new stereo WAV and places it on a
 new track at the arrangement cursor. With the synth selected you can also
 keep the notes editable. Close Studio to mix or export the song.
 
+### Make a beat
+
+In **MIDI Studio → Drums**, choose **Pulse**, **Breaks** or **House**.
+Preview the groove, change a few notes and press Preview again to hear
+the changes. A printed bar stays in the arrangement while you try
+another variation. See [From a beat to a finished mix](pulse.md) for
+step editing, sample slices and export measurements.
+
 ### Start with an idea
 
 Open **MIDI Studio → Piano roll → Generate**. Choose **Chords** for notes
@@ -206,6 +214,20 @@ input stream and starting playback aren't sample-locked. Test your interface
 before overdubbing and check the first transient against the grid.
 
 ![Afterglow with a recorded take and a one-bar sampler print below the original tracks](screenshots/studio-prints.png)
+
+### Compare consecutive takes
+
+Choose **Punch** in bars and set **Passes** to 2–8 for multiple takes.
+Setting Punch to zero selects a single recording with manual stop. You can
+record up to 128 bars total. One count-in precedes the whole run. The
+input continues while the writer starts each new WAV. Backing playback
+doesn't restart or synchronize at pass boundaries.
+
+The last complete pass is added to the timeline. In **Session takes**, pick
+another take, give it a short label and preview its first ten seconds.
+**Add as new track** puts it at the original recording position. Mute one
+of the two tracks to compare them. The latest 64 takes and their labels
+are listed for the current session; the WAVs remain on disk afterward.
 
 ## What travels with the song?
 
