@@ -2,6 +2,8 @@
 mod pairing;
 mod protocol;
 mod server;
+#[cfg(test)]
+mod tests;
 
 use std::time::Duration;
 
