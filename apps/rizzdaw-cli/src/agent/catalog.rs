@@ -122,11 +122,11 @@ fn definitions() -> Vec<Value> {
             json!({"op":"rack","rack":"breaks"}),
         ),
         action(
-            "Reference a sibling WAV on a new uniquely named track. Repeat the whole file at its nearest tick length (set tempo first). Keep the file beside the project.",
+            "Reference a sibling WAV on a new uniquely named track. Repeat the whole file at its nearest tick length (set tempo first). Keep the file beside the project. Optional rack associates a drum recipe with each clip without changing the Studio draft or rendering audio.",
             &["file", "name"],
             json!({"file":{"type":"string","description":"Bare .wav filename only; no paths or links. Mono/stereo PCM or float32, 8000–192000 Hz, max 16 MiB per file and 64 MiB per recipe."},
                 "name":name,"start_ticks":{"type":"integer","minimum":0,"maximum":LAST_TICK,"default":0},
-                "repeat":{"type":"integer","minimum":1,"maximum":16,"default":1}}),
+                "repeat":{"type":"integer","minimum":1,"maximum":16,"default":1},"rack":rack_field()}),
             json!({"op":"audio","file":"beat.wav","name":"Beat","start_ticks":0,"repeat":4}),
         ),
         action(

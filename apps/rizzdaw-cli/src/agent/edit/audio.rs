@@ -7,12 +7,13 @@ use std::path::Path;
 
 use hound::{SampleFormat, WavReader, WavSpec};
 use rizz_core::{
-    Clip, ClipId, ConstantTempoMap, Document, MediaId, MediaRef, Rgb, Samples, Ticks, TimeMap,
-    Track, TrackId,
+    Clip, ClipId, ConstantTempoMap, Document, MediaId, MediaRef, Passthrough, Rgb, Samples, Ticks,
+    TimeMap, Track, TrackId,
 };
 use serde_json::Value;
 
 use super::{catalog, message, text, track_name};
+use crate::agent::rack;
 
 pub(in crate::agent) struct AudioInputs<'a> {
     project: &'a Path,
@@ -31,6 +32,10 @@ impl<'a> AudioInputs<'a> {
         let name = track_name(doc, text(a, "name")?, None)?;
         let start = a["start_ticks"].as_i64().unwrap_or(0);
         let repeat = a["repeat"].as_i64().unwrap_or(1);
+        let recipe =
+            a.get("rack").map(rack::parse).transpose()?.map(|rack| {
+                Passthrough::from_json(serde_json::json!({(rack::CLIP):rack}).to_string())
+            });
         let file = text(a, "file")?;
         let (path, bytes) = sibling::read(self.project, file, self.remaining)?;
         self.remaining -= bytes.len() as u64;
@@ -57,7 +62,7 @@ impl<'a> AudioInputs<'a> {
         }
         let mut track = Track::new(TrackId::new(), name, Rgb::new(230, 156, 89));
         for i in 0..repeat {
-            let clip = Clip::new(
+            let mut clip = Clip::new(
                 ClipId::new(),
                 media.id(),
                 Ticks(start + i * length),
@@ -69,6 +74,9 @@ impl<'a> AudioInputs<'a> {
             } else {
                 format!("{name} {}", i + 1)
             });
+            if let Some(data) = &recipe {
+                clip = clip.with_passthrough(data.clone());
+            }
             track = track.with_clip(clip.into());
         }
         Ok(doc

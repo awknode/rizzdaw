@@ -1,4 +1,4 @@
-//! Exercise the saved-project boundary with no tracks, MIDI clips or audio files.
+//! Exercise project and per-clip rack recipes at the saved-project boundary.
 
 use std::{fs, path::PathBuf, process::Command};
 
@@ -74,6 +74,55 @@ impl Song {
         assert_eq!(result["error"]["index"], 1);
         assert_eq!(self.data(INPUT), before);
         assert!(!self.0.join(OUTPUT).exists());
+    }
+}
+
+#[test]
+fn audio_associates_only_explicit_validated_recipes_with_each_repeat() {
+    let song = Song::new();
+    let mut wav = hound::WavWriter::create(
+        song.0.join("beat.wav"),
+        hound::WavSpec {
+            sample_rate: 48000,
+            channels: 1,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .unwrap();
+    wav.write_sample(1_i16).unwrap();
+    wav.finalize().unwrap();
+    let mut custom = json!(Rack::default());
+    custom["pads"][0]["sound"] = json!("slice:16");
+    song.recipe(json!([
+        {"op":"rack","rack":"house"},
+        {"op":"audio","file":"beat.wav","name":"Beat"},
+        {"op":"audio","file":"beat.wav","name":"Pattern","repeat":2,"rack":"breaks"},
+        {"op":"audio","file":"beat.wav","name":"Slices","rack":custom}
+    ]));
+    song.call(&["apply", INPUT, RECIPE, "beat.rizz.json"], true);
+    let view = song.call(&["inspect", "beat.rizz.json"], true);
+    assert_eq!(view["rack"], json!(Rack::preset("house").unwrap()));
+    let tracks = &view["tracks"];
+    assert!(tracks[0]["clips"][0].get("rack").is_none());
+    for i in 0..2 {
+        assert_eq!(
+            tracks[1]["clips"][i]["rack"],
+            json!(Rack::preset("breaks").unwrap())
+        );
+    }
+    assert_eq!(tracks[2]["clips"][0]["rack"], custom);
+    let mut bad = song.data("beat.rizz.json");
+    let saved = &mut bad["project"]["tracks"][2]["clips"][0]["org.rizzdaw.rack"];
+    assert_eq!(*saved, custom);
+    saved["pads"][0]["path"] = json!("private.wav");
+    song.write("bad.rizz.json", &bad);
+    let view = song.call(&["inspect", "bad.rizz.json"], true);
+    assert!(view["tracks"][2]["clips"][0]["rack_error"].is_string());
+    assert!(!view.to_string().contains("private.wav"));
+    custom["version"] = json!(2);
+    for rack in [Value::Null, json!("private.wav"), custom] {
+        song.reject(json!({"op":"audio","file":"beat.wav","name":"Beat","rack":rack}));
     }
 }
 
