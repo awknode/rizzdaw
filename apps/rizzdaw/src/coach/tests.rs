@@ -46,6 +46,19 @@ fn native_preview_save_apply_undo_and_stale_guard() {
     h.event(Event::Text("fade in".into()));
     h.run_steps(3);
     h.get_by_label_contains("Fade up over bar 1");
+    h.key_press(Key::F3);
+    h.run_steps(3);
+    h.get_by_label_contains("Fade up over bars 1–4");
+    h.get_by_label("F2  ·  2 bars").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Fade up over bars 1–2");
+    for label in ["Bar 1", "Bar 4", "−60 dB", "0 dB", "Apply"] {
+        assert!(h.output().shapes.iter().any(|item| matches!(&item.shape,
+            egui::Shape::Text(text) if text.galley.text() == label && item.clip_rect.contains_rect(text.visual_bounding_rect()))), "hidden: {label}");
+    }
+    h.key_press(Key::F1);
+    h.run_steps(3);
+    h.get_by_label_contains("Fade up over bar 1");
     h.key_press(Key::Enter);
     h.run_steps(3);
     h.get_by_label("Save recipe…");
@@ -91,6 +104,9 @@ fn native_preview_save_apply_undo_and_stale_guard() {
     h.get_by_label("Open filter").click();
     h.run_steps(3);
     h.get_by_label_contains("Open a low-pass filter");
+    h.key_press(Key::F3);
+    h.run_steps(3);
+    h.get_by_label_contains("16 kHz over bars 1–4");
     h.state_mut()
         .as_mut()
         .unwrap()
@@ -107,10 +123,118 @@ fn native_preview_save_apply_undo_and_stale_guard() {
     assert_eq!(h.state().as_ref().unwrap().session.undo_len(), undo + 1);
 }
 
+#[test]
+fn displayed_nondefault_recipe_matches_the_single_applied_edit() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1024., 640.))
+        .build_ui_state(
+            |ui, state: &mut Option<(RizzApp, super::Coach)>| {
+                let (app, coach) = state.get_or_insert_with(|| {
+                    let mut app = RizzApp::null_audio(ui.ctx(), dir.path()).unwrap();
+                    app.session.add_mix_bus(Role::Group).unwrap();
+                    let coach = super::Coach::open(&app.session);
+                    (app, coach)
+                });
+                coach.show(ui.ctx(), &mut app.session);
+            },
+            None,
+        );
+    h.run_steps(4);
+    h.get_by_label("Close filter").click();
+    h.run_steps(4);
+    h.get_by_label("F3  ·  4 bars").click();
+    h.run_steps(4);
+    h.get_by_label_contains("300 Hz over bars 1–4");
+    let (app, coach) = h.state().as_ref().unwrap();
+    let id = coach.selected.unwrap();
+    let undo = app.session.undo_len();
+    let plan = coach.preview.as_ref().unwrap().as_ref().unwrap().current();
+    let file = save_recipe(dir.path().join("sweep"), plan).unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        json!({"version":1,"actions":[{"op":"automate","track":id.to_string(),
+        "lane":"cutoff","points":[{"tick":0,"value":16000.0},{"tick":15360,"value":300.0}]}]})
+    );
+    assert!(
+        Patch::read(app.session.document().track(id).unwrap())
+            .unwrap()
+            .cutoff
+            .is_empty()
+    );
+    h.get_by_label("Apply").click();
+    h.run_steps(4);
+    let session = &h.state().as_ref().unwrap().0.session;
+    assert_eq!(session.undo_len(), undo + 1);
+    let patch = Patch::read(session.document().track(id).unwrap()).unwrap();
+    assert_eq!(json!(patch.cutoff), saved["actions"][0]["points"]);
+}
+
 fn track(name: &str, patch: Patch) -> Track {
     patch
         .apply(&Track::new(TrackId::new(), name, Rgb::new(11, 12, 13)))
         .unwrap()
+}
+
+#[test]
+fn level_variations_keep_other_automation_and_export_the_selected_amount() {
+    let existing = vec![Point {
+        tick: 960,
+        value: 0.2,
+    }];
+    let lead = track(
+        "Lead",
+        Patch {
+            pan: existing.clone(),
+            ..Patch::default()
+        },
+    );
+    let id = lead.id();
+    let room = track(
+        "Hall",
+        Patch {
+            role: Role::Room,
+            ..Patch::default()
+        },
+    );
+    let target = room.id();
+    let doc = Document::new(ProjectMeta::new(ProjectId::new(), "Song", "", ""))
+        .with_track(lead.into())
+        .with_track(room.into());
+    assert!(preview(&doc, id, "move right to left").is_err());
+    let quieter = preview(&doc, id, "quieter").unwrap();
+    let duck = preview(&doc, id, "make space for Hall").unwrap();
+    let send = preview(&doc, id, "send to Hall").unwrap();
+    for (i, (offset, dip, level)) in [(-1., 3., -18.), (-3., 6., -12.), (-6., 12., -6.)]
+        .into_iter()
+        .enumerate()
+    {
+        let quiet = &quieter.choices[i];
+        assert_eq!(
+            quiet.patch.volume,
+            [Point {
+                tick: 0,
+                value: offset
+            }]
+        );
+        assert_eq!(quiet.patch.pan, existing);
+        let recipe: Value = serde_json::from_str(&quiet.recipe).unwrap();
+        assert_eq!(recipe["actions"][0]["points"], json!(quiet.patch.volume));
+        for (plan, key, db, amount) in [
+            (&duck.choices[i], "duck_from", "duck_db", dip),
+            (&send.choices[i], "send", "send_db", level),
+        ] {
+            assert_eq!(plan.patch.pan, existing);
+            let recipe: Value = serde_json::from_str(&plan.recipe).unwrap();
+            assert_eq!(
+                recipe["actions"][0],
+                json!({"op":"route","track":id.to_string(), (key):target.to_string(), (db):amount})
+            );
+        }
+        assert_eq!(duck.choices[i].patch.duck_db, dip);
+        assert_eq!(send.choices[i].patch.send_db, level);
+    }
 }
 
 #[test]

@@ -13,6 +13,7 @@ use rizzdaw_cli::Staging;
 
 use crate::Session;
 
+mod chart;
 mod plan;
 #[cfg(test)]
 mod tests;
@@ -102,8 +103,12 @@ impl Coach {
                     );
                     return ui.add(Button::new("Back to arrangement")).clicked();
                 }
+                // The modal can retain the height of a previous short prompt.
+                // Let the viewport grow with the preview, up to the screen limit.
+                let limit = (ctx.content_rect().height() - 120.).max(140.);
                 egui::ScrollArea::vertical()
-                    .max_height((ctx.content_rect().height() - 120.).max(140.))
+                    .min_scrolled_height(limit)
+                    .max_height(limit)
                     .show(ui, |ui| self.editor(ui, session, id))
                     .inner
             });
@@ -183,7 +188,9 @@ impl Coach {
                             changed = true;
                             self.feedback = None;
                         }
-                        ui.label(&proposals.current().summary);
+                        let plan = proposals.current();
+                        chart::draw(ui, plan);
+                        ui.label(&plan.summary);
                     }
                     Some(Err(why)) => {
                         ui.colored_label(theme::WARNING, why.as_str());
@@ -191,6 +198,9 @@ impl Coach {
                 }
             });
         // Give each changed phrase or variation a frame of review first.
+        if changed {
+            ui.ctx().request_repaint();
+        }
         let plan = self
             .preview
             .as_ref()
