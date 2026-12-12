@@ -124,10 +124,14 @@ fn recovery_discovery() {
     assert_eq!(all[0].autosave.path, newer);
     assert_eq!(list_autosaves(root.path(), pid).unwrap().len(), 2);
 
-    // Clean exit deletes the project's recovery folder.
+    // Clean exit deletes only recognized generations, never unrelated files.
+    clear_recovery(root.path(), pid).unwrap();
+    let notes = recovery_dir(root.path(), pid).join("notes.txt");
+    assert_eq!(std::fs::read(&notes).unwrap(), b"x");
+    assert_eq!(discover_recovery(root.path(), pid, None).unwrap(), None);
+    std::fs::remove_file(notes).unwrap();
     clear_recovery(root.path(), pid).unwrap();
     assert!(!recovery_dir(root.path(), pid).exists());
-    assert_eq!(discover_recovery(root.path(), pid, None).unwrap(), None);
     clear_recovery(root.path(), pid).unwrap(); // idempotent
 }
 
