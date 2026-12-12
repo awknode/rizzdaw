@@ -1,0 +1,168 @@
+//! Decoding tests (R-MEDIA-01): every WAV variant, FLAC round trip, channel
+//! policy, and corrupt-file errors.
+
+mod common;
+
+use common::TempDir;
+use rizz_fixtures::{WavFormat, dc, flac_bytes, noise, sine, wav_bytes, write_flac, write_wav};
+use rizz_media::{MediaError, MediaWarning, decode_file};
+
+/// Max allowed decode error for a format. Integer fixtures are quantized with
+/// full scale 2^(b-1)-1 while the decoder divides by 2^(b-1), so allow two
+/// LSBs (rounding plus scale convention).
+fn tolerance(format: WavFormat) -> f32 {
+    match format.int_full_scale() {
+        Some(full) => (2.0 / full) as f32,
+        None => 1e-7,
+    }
+}
+
+fn assert_close(a: &[f32], b: &[f32], tol: f32, what: &str) {
+    assert_eq!(a.len(), b.len(), "{what}: length");
+    for (i, (x, y)) in a.iter().zip(b).enumerate() {
+        assert!(
+            (x - y).abs() <= tol,
+            "{what}: sample {i}: {x} vs {y} (tol {tol})"
+        );
+    }
+}
+
+#[test]
+fn decodes_every_wav_variant() {
+    let dir = TempDir::new("wav");
+    let left = sine(440.0, 0.8, 44_100, 10_000);
+    let right = noise(42, 0.5, 10_000);
+    for format in WavFormat::ALL {
+        let path = dir.file(&format!("{format:?}.wav"));
+        write_wav(&path, &[left.clone(), right.clone()], 44_100, format).unwrap();
+        let d = decode_file(&path).unwrap_or_else(|e| panic!("{format:?}: {e}"));
+        assert_eq!(d.native_rate(), 44_100, "{format:?}");
+        assert_eq!(d.source_channels, 2);
+        assert_eq!(d.buffer.num_channels(), 2);
+        assert!(d.warnings.is_empty(), "{format:?}: {:?}", d.warnings);
+        let tol = tolerance(format);
+        assert_close(d.buffer.channel(0), &left, tol, &format!("{format:?} L"));
+        assert_close(d.buffer.channel(1), &right, tol, &format!("{format:?} R"));
+    }
+}
+
+#[test]
+fn wav_full_scale_and_mono() {
+    let dir = TempDir::new("wav-mono");
+    // Integer full scale (2^(b-1) - 1) decodes to within one LSB of ±1.0.
+    let sig = vec![1.0f32, -1.0, 0.5, 0.0];
+    for format in WavFormat::ALL {
+        let path = dir.file(&format!("m-{format:?}.wav"));
+        write_wav(&path, std::slice::from_ref(&sig), 48_000, format).unwrap();
+        let d = decode_file(&path).unwrap();
+        assert_eq!(d.buffer.num_channels(), 1);
+        assert_eq!(d.native_rate(), 48_000);
+        assert_close(
+            d.buffer.channel(0),
+            &sig,
+            tolerance(format),
+            &format!("{format:?}"),
+        );
+    }
+}
+
+#[test]
+fn flac_round_trip_16_and_24_bit() {
+    let dir = TempDir::new("flac");
+    // Several 4096-frame blocks plus a partial block; stereo.
+    let frames = 4096 * 3 + 123;
+    let left = sine(1000.0, 0.7, 48_000, frames);
+    let right = noise(7, 0.9, frames);
+    for bits in [16u16, 24] {
+        let path = dir.file(&format!("t{bits}.flac"));
+        write_flac(&path, &[left.clone(), right.clone()], 48_000, bits).unwrap();
+        let d = decode_file(&path).unwrap_or_else(|e| panic!("{bits}-bit: {e}"));
+        assert_eq!(d.native_rate(), 48_000);
+        assert_eq!(d.buffer.num_channels(), 2);
+        assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+        let tol = 2.0 / ((1u32 << (bits - 1)) - 1) as f32;
+        assert_close(d.buffer.channel(0), &left, tol, "flac L");
+        assert_close(d.buffer.channel(1), &right, tol, "flac R");
+    }
+}
+
+#[test]
+fn flac_mono_short() {
+    let dir = TempDir::new("flac-mono");
+    let sig = dc(0.25, 100);
+    let path = dir.file("m.flac");
+    std::fs::write(
+        &path,
+        flac_bytes(std::slice::from_ref(&sig), 22_050, 16).unwrap(),
+    )
+    .unwrap();
+    let d = decode_file(&path).unwrap();
+    assert_eq!(d.native_rate(), 22_050);
+    assert_eq!(d.buffer.num_channels(), 1);
+    assert_close(d.buffer.channel(0), &sig, 2.0 / 32767.0, "mono flac");
+}
+
+#[test]
+fn more_than_two_channels_keeps_first_two_with_warning() {
+    let dir = TempDir::new("multich");
+    let chans: Vec<Vec<f32>> = (0..4).map(|c| dc(0.1 * (c + 1) as f32, 256)).collect();
+    let path = dir.file("quad.wav");
+    write_wav(&path, &chans, 48_000, WavFormat::Float32).unwrap();
+    let d = decode_file(&path).unwrap();
+    assert_eq!(d.source_channels, 4);
+    assert_eq!(d.buffer.num_channels(), 2);
+    assert_close(d.buffer.channel(0), &chans[0], 1e-7, "ch0");
+    assert_close(d.buffer.channel(1), &chans[1], 1e-7, "ch1");
+    assert_eq!(
+        d.warnings,
+        vec![MediaWarning::ChannelsDropped { source_channels: 4 }]
+    );
+}
+
+#[test]
+fn corrupt_files_are_errors() {
+    let dir = TempDir::new("corrupt");
+
+    // Random bytes: not a recognised format.
+    let garbage = dir.file("garbage.wav");
+    let bytes: Vec<u8> = noise(1, 1.0, 4096)
+        .iter()
+        .map(|x| (x * 127.0) as i8 as u8)
+        .collect();
+    std::fs::write(&garbage, bytes).unwrap();
+    let e = decode_file(&garbage).unwrap_err();
+    assert!(
+        matches!(e, MediaError::Unsupported(_) | MediaError::Corrupt(_)),
+        "{e:?}"
+    );
+
+    // A WAV header cut off in the middle of the fmt chunk.
+    let full = wav_bytes(&[dc(0.5, 64)], 48_000, WavFormat::Int16).unwrap();
+    let truncated = dir.file("truncated.wav");
+    std::fs::write(&truncated, &full[..20]).unwrap();
+    let e = decode_file(&truncated).unwrap_err();
+    assert!(
+        matches!(e, MediaError::Unsupported(_) | MediaError::Corrupt(_)),
+        "{e:?}"
+    );
+
+    // Empty file.
+    let empty = dir.file("empty.flac");
+    std::fs::write(&empty, b"").unwrap();
+    assert!(decode_file(&empty).is_err());
+
+    // FLAC with a damaged STREAMINFO (zero sample rate / garbage after magic).
+    let mut flac = flac_bytes(&[dc(0.5, 5000)], 44_100, 16).unwrap();
+    for b in &mut flac[8..42] {
+        *b = 0xFF;
+    }
+    let bad_flac = dir.file("bad.flac");
+    std::fs::write(&bad_flac, &flac).unwrap();
+    assert!(decode_file(&bad_flac).is_err());
+
+    // Missing file: I/O error.
+    let e = decode_file(&dir.file("does-not-exist.wav")).unwrap_err();
+    assert!(matches!(e, MediaError::Io(_)), "{e:?}");
+    // The message is user-presentable.
+    assert!(e.to_string().contains("could not be read"));
+}

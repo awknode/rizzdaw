@@ -10,3 +10,14 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+rizz-core = { workspace = true }
+symphonia = { workspace = true, features = ["mp3"] }
+rubato = { workspace = true }
+blake3 = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+rizz-fixtures = { workspace = true }
