@@ -23,7 +23,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
-use crate::paths::normalize;
+use crate::paths::same_path;
 use rizz_core::plugin_api::PluginDescriptor;
 
 /// Current cache format version.
@@ -92,7 +92,7 @@ impl FileKey {
     }
 
     fn same_path(&self, path: &Path) -> bool {
-        normalize(&self.path) == normalize(path)
+        same_path(&self.path, path)
     }
 }
 
@@ -157,16 +157,27 @@ impl ScanCache {
         Self::default()
     }
 
-    /// The default cache file: `%LOCALAPPDATA%\RizzDAW\plugins\<file_name>`.
-    /// `None` if `LOCALAPPDATA` is not set.
+    /// The default cache file under `RizzDAW/plugins` in the app's local
+    /// data directory. Respect an explicit `LOCALAPPDATA` for portable CLI
+    /// profiles; on Linux otherwise match the GUI's XDG data directory.
     #[must_use]
     pub fn default_path(file_name: &str) -> Option<PathBuf> {
-        std::env::var_os("LOCALAPPDATA").map(|d| {
-            PathBuf::from(d)
-                .join("RizzDAW")
-                .join("plugins")
-                .join(file_name)
-        })
+        let root = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        #[cfg(target_os = "linux")]
+        let root = root
+            .filter(|p| p.is_absolute())
+            .or_else(|| {
+                std::env::var_os("XDG_DATA_HOME")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+            })
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+                    .map(|p| p.join(".local/share"))
+            });
+        root.map(|d| d.join("RizzDAW").join("plugins").join(file_name))
     }
 
     /// Parses a cache document.
@@ -355,6 +366,9 @@ mod tests {
         assert!(c.needs_probe(&key("b.clap", 10, 100)), "new file");
         if cfg!(windows) {
             assert!(!c.needs_probe(&key("A.CLAP", 10, 100)), "case-insensitive");
+        } else {
+            assert!(c.needs_probe(&key("A.clap", 10, 100)));
+            assert!(!same_path(Path::new(r"a\b.clap"), Path::new("a/b.clap")));
         }
         assert_eq!(c.plugins().count(), 1);
     }

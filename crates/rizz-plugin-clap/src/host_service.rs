@@ -425,7 +425,7 @@ impl PluginHostService {
             registry,
             cache,
             scan_service: None,
-            search_paths: SearchPaths::from_env(),
+            search_paths: SearchPaths::new(),
             scan_progress: None,
             instances: RefCell::new(HashMap::new()),
             release_tx,
@@ -484,13 +484,19 @@ impl PluginHostService {
         self.search_paths = search_paths;
     }
 
-    /// Starts a scan of the configured CLAP search paths.
+    /// Scans native defaults, CLAP_PATH and configured Settings folders.
+    /// Use [`Self::start_scan_in_roots`] for an isolated scan instead.
     ///
     /// # Errors
     /// [`PluginHostError::ScanNotConfigured`] or [`PluginHostError::Scan`].
     pub fn start_scan(&mut self) -> Result<(), PluginHostError> {
-        let roots = self.search_paths.build();
-        self.start_scan_in_roots(&roots)
+        self.start_scan_in_roots(&self.scan_roots())
+    }
+
+    fn scan_roots(&self) -> Vec<PathBuf> {
+        SearchPaths::from_env()
+            .user_folders(self.search_paths.build())
+            .build()
     }
 
     /// Starts a scan of explicit roots (tests and custom tools). Files,
@@ -1325,4 +1331,51 @@ impl Drop for PluginHostService {
             std::mem::forget(std::mem::take(&mut *instances));
         }
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn settings_augment_native_and_environment_paths() {
+    // Exercise the same setup as the GUI, without loading any installed plugins
+    // or mutating the environment of concurrent tests.
+    if std::env::var_os("RIZZ_TEST_PATHS").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "host_service::settings_augment_native_and_environment_paths",
+            ])
+            .env("RIZZ_TEST_PATHS", "1")
+            .env("HOME", "/home/music")
+            .env("XDG_DATA_HOME", "/local/data")
+            .env_remove("LOCALAPPDATA")
+            .env("COMMONPROGRAMFILES", "/ignored")
+            .env("CLAP_PATH", "/opt/Effects::/home/music/.clap/:/opt/Synths")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let mut service = PluginHostService::new_with_clap(ScanCache::new());
+    let cache = ScanCache::default_path("clap-cache.json").unwrap();
+    assert_eq!(
+        cache,
+        Path::new("/local/data/RizzDAW/plugins/clap-cache.json")
+    );
+    service.configure_scanning(
+        ChildScanner::new("unused"),
+        SearchPaths::new().user_folders(["/opt/Effects", "/opt/effects"]),
+        cache,
+    );
+    assert_eq!(
+        service.scan_roots(),
+        [
+            "/home/music/.clap",
+            "/usr/lib/clap",
+            "/usr/local/lib/clap",
+            "/opt/Effects",
+            "/opt/Synths",
+            "/opt/effects"
+        ]
+        .map(PathBuf::from)
+    );
 }
