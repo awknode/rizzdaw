@@ -5,9 +5,11 @@
 //! need a new argument-parsing dependency.
 
 mod agent;
+mod analyze;
 mod args;
 mod new_song;
 mod project;
+mod rack;
 mod render;
 mod scan;
 mod studio;
@@ -32,6 +34,8 @@ pub(crate) const EXIT_USAGE: u8 = 64;
 const HELP: &str = r##"RizzDAW headless tools
 
 USAGE:
+    rizzdaw-cli beat <pulse|breaks|house|empty|rack.json|-> <new.wav> [--bpm N] [--sample audio]
+    rizzdaw-cli analyze <audio.wav>
     rizzdaw-cli new-song <new-folder> [--bars N] [--bpm N] [--root N] [--scale major|minor] [--swing N]
     rizzdaw-cli render <project.rizz> <out.wav> [--block N] [--rate R] [--range BARS] [--pcm24] [--plugin-cache FILE]
     rizzdaw-cli validate <project.rizz>
@@ -43,6 +47,10 @@ USAGE:
     rizzdaw-cli scan-plugins [--one <plugin.clap> --out <report.json>]
     rizzdaw-cli --help
     rizzdaw-cli --version
+
+RHYTHM AND ANALYSIS:
+    beat prints one bar of the Studio drum rack. Use - for a rack on stdin.
+    analyze reads a WAV and reports measured audio levels as JSON.
 
 NEW SONG:
     Creates Song.rizz with editable Chords, Bass and Lead plus their WAVs.
@@ -107,6 +115,11 @@ fn print_usage_error(message: &str) {
 
 fn run() -> u8 {
     let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    match argv.first().and_then(|s| s.to_str()) {
+        Some("beat") => return rack::run(&argv[1..]),
+        Some("analyze") => return analyze::run(&argv[1..]),
+        _ => {}
+    }
     if argv.first().is_some_and(|s| s == "new-song") {
         return new_song::run(&argv[1..]);
     }
