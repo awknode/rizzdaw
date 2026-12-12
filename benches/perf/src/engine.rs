@@ -106,3 +106,43 @@ fn report(totals: &Totals, status: EngineStatusSnapshot, wall: f64) {
         status.callback_load_pct_avg
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_engine::alloc_guard::{CountingAllocator, assert_no_alloc, is_installed};
+
+    #[global_allocator]
+    static ALLOC: CountingAllocator = CountingAllocator;
+
+    #[test]
+    fn guard_timed_render_and_loop() -> Result<()> {
+        assert!(is_installed());
+        let dir = std::env::current_dir()?.join("target");
+        std::fs::create_dir_all(&dir)?;
+        let dir = dir.join(format!("timing-{}", rizz_core::ProjectId::new()));
+        fixture::generate(&dir)?;
+        let doc = fixture::load(&dir)?;
+        let plan = fixture::plan(&doc, fixture::import(&doc)?)?;
+        std::fs::remove_dir_all(dir)?;
+        let clock = MeterClock::default();
+        let totals = clock.totals.clone();
+        let mut parts = Engine::with_clock(CONFIG, Box::new(clock))?;
+        parts.handle.submit_plan(plan)?;
+        parts.handle.transport(TransportCmd::Play)?;
+        parts.engine.set_position_samples(768_000 - 128);
+        let (mut l, mut r) = ([0.0; 256], [0.0; 256]);
+        for _ in 0..4 {
+            assert_no_alloc(|| parts.engine.process_block(&mut [&mut l, &mut r], 256));
+        }
+        let s = parts.handle.status().snapshot();
+        assert_eq!((s.sample_rate, s.block_size), (48_000, 256));
+        assert!(s.playing && !s.fault_reset);
+        assert_eq!(s.position_samples, 896);
+        assert!(l.iter().chain(&r).all(|x| x.is_finite()));
+        assert!(l.iter().zip(r).any(|(a, b)| *a != b));
+        assert_eq!(totals.calls.load(Relaxed), 4);
+        assert_eq!(totals.over.load(Relaxed), s.xrun_count);
+        Ok(())
+    }
+}
