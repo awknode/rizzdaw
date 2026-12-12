@@ -245,6 +245,15 @@ fn indexed_rejections_are_atomic() {
         assert_eq!(response["error"]["index"], 1, "{response}");
         assert_eq!(response["error"]["code"], "invalid_action");
     }
+    let duplicate = s.call(&["apply", "in.rizz.json", "-", "out.rizz"],
+        r#"{"version":1,"actions":[{"op":"tempo","bpm":122},{"op":"insert","track":null,"type":"builtin.filter","params":{"q":2,"q":3}}]}"#,false);
+    assert_eq!(duplicate["error"]["index"], 1);
+    assert!(
+        duplicate["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("duplicate")
+    );
     assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
     assert_eq!(fs::read(s.0.join("in.rizz.json")).unwrap(), original);
 }

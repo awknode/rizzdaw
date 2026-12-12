@@ -1,12 +1,14 @@
 //! Sequential edits on a private snapshot. Publication is one no-replace
 //! operation, after the regular project writer has verified the result.
 
+mod action;
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use rizz_core::{Document, ProjectId, validate, validate::Severity};
-use rizz_persist::{Extensions, FileFormat, SaveOptions, save_atomic};
+use rizz_persist::{Extensions, FileFormat, LoadWarning, SaveOptions, save_atomic};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -22,7 +24,7 @@ struct Recipe {
     version: u32,
     #[serde(default, deserialize_with = "revision")]
     revision: Option<String>,
-    actions: Vec<Value>,
+    actions: Vec<action::Action>,
 }
 
 fn revision<'de, D: serde::Deserializer<'de>>(
@@ -54,8 +56,11 @@ fn recipe(path: &Path) -> Result<Recipe> {
     Ok(recipe)
 }
 
-fn step(doc: &Document, action: &Value) -> std::result::Result<Document, String> {
-    let next = edit::apply(doc, action)?;
+fn step(doc: &Document, action: &action::Action) -> std::result::Result<Document, String> {
+    if let Some(key) = &action.duplicate {
+        return Err(format!("duplicate field {key:?}"));
+    }
+    let next = edit::apply(doc, &action.value)?;
     if let Some(issue) = validate(&next)
         .iter()
         .find(|i| i.severity == Severity::Error)
@@ -73,6 +78,15 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
     if loaded.read_only {
         return Err(Failure::project(rizz_persist::READ_ONLY_BANNER));
     }
+    if loaded
+        .warnings
+        .iter()
+        .any(|w| matches!(w, LoadWarning::NonFiniteParam { .. }))
+    {
+        return Err(Failure::project(
+            "cannot preserve non-finite device parameters; inspect the source",
+        ));
+    }
     if recipe.revision.is_some_and(|expected| expected != revision) {
         return Err(Failure::new(
             "stale_revision",
@@ -89,10 +103,17 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
             exit: EXIT_USAGE,
         })?;
     }
+    let warnings: Vec<_> = loaded
+        .warnings
+        .iter()
+        .filter(|w| !matches!(w, LoadWarning::Validation(_)))
+        .map(crate::project::describe_load_warning)
+        .chain(validate(&doc).iter().map(ToString::to_string))
+        .collect();
     let mut result = json!({
         "dry_run":output.is_none(), "source_revision":revision,
         "actions":recipe.actions.len(), "changed":doc != *loaded.document,
-        "warnings":validate(&doc).iter().map(ToString::to_string).collect::<Vec<_>>()
+        "warnings":warnings
     });
     result["state"] = state(&doc)?;
     if let Some(path) = output {

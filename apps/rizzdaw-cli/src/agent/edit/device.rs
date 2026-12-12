@@ -23,7 +23,7 @@ fn parameters(slot: DeviceSlot, changes: &Value) -> Result<DeviceSlot, String> {
             .as_f64()
             .or_else(|| p.choice_index(value.as_str()?).map(|i| i as f64));
         let Some(n) = n.filter(|n| {
-            (p.min as f64..=p.max as f64).contains(n) && (!p.is_discrete() || n.fract() == 0.)
+            (p.min..=p.max).contains(&(*n as f32)) && (!p.is_discrete() || n.fract() == 0.)
         }) else {
             return Err(if p.is_discrete() {
                 format!("{key}: expected one of {:?} or integer index", p.choices)
