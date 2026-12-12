@@ -3108,6 +3108,8 @@ dependencies = [
  "egui_extras",
  "egui_kittest",
  "rizz-core",
+ "rizz-dsp",
+ "rustfft",
  "serde",
  "serde_json",
  "wgpu",

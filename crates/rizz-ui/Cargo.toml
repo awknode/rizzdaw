@@ -13,6 +13,8 @@ workspace = true
 
 [dependencies]
 rizz-core = { workspace = true }
+rizz-dsp = { workspace = true }
+rustfft = { workspace = true }
 egui = { workspace = true }
 eframe = { workspace = true, features = ["wgpu", "accesskit"] }
 egui-wgpu = { workspace = true }
