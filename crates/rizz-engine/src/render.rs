@@ -9,8 +9,8 @@ use std::sync::atomic::Ordering;
 use rizz_core::engine_api::{MeterFrame, MeterTarget};
 
 use crate::plan::{
-    ClipSource, DevLoc, DeviceInfo, DeviceProc, DeviceRt, MIX_PAN_SLOT, MIX_VOLUME_SLOT,
-    RenderPlan, RtState, TrackInfo, volume_to_linear,
+    ClipSource, DevLoc, DeviceInfo, DeviceProc, DeviceRt, Input, MIX_PAN_SLOT, MIX_VOLUME_SLOT,
+    MasterRt, RenderPlan, RtState, TrackInfo, TrackRt, volume_to_linear,
 };
 use crate::rt::{MeterReading, pan_gains};
 
@@ -45,6 +45,9 @@ fn push_meter(
 
 /// Zeroes the first `n` samples of every track source buffer.
 pub(crate) fn clear_sources(rt: &mut RtState, n: usize) {
+    if !rt.positions.is_empty() {
+        rt.positions[..n].fill(-1);
+    }
     for t in &mut rt.tracks {
         t.l[..n].fill(0.0);
         t.r[..n].fill(0.0);
@@ -60,6 +63,11 @@ pub(crate) fn render_clips(
     offset: usize,
     segment: std::ops::Range<i64>,
 ) {
+    if !rt.positions.is_empty() {
+        for (slot, sample) in rt.positions[offset..].iter_mut().zip(segment.clone()) {
+            *slot = sample;
+        }
+    }
     for (info, trt) in plan.tracks.iter().zip(&mut rt.tracks) {
         for c in &info.clips {
             let a = segment.start.max(c.start);
@@ -124,6 +132,26 @@ fn run_chain(infos: &[DeviceInfo], rts: &mut [DeviceRt], l: &mut [f32], r: &mut 
     }
 }
 
+/// The master buffers are free until the final sum. Borrow the predecessor
+/// directly on zero-delay edges, otherwise reuse that scratch for one read.
+fn read_input<'a>(
+    input: &mut Input,
+    done: &'a [TrackRt],
+    scratch: &'a mut MasterRt,
+    n: usize,
+) -> (&'a [f32], &'a [f32]) {
+    let source = &done[input.source];
+    let (l, r) = (&source.l[..n], &source.r[..n]);
+    if input.delay.is_empty() {
+        return (l, r);
+    }
+    let (a, b) = (&mut scratch.l[..n], &mut scratch.r[..n]);
+    a.copy_from_slice(l);
+    b.copy_from_slice(r);
+    input.delay.process(a, b);
+    (a, b)
+}
+
 /// Processes `n` frames of every track and the master bus. `tgain` holds the
 /// per-sample transport fade gain applied to the clip sources. The master
 /// output is left in `rt.master.l/r[..n]`.
@@ -135,19 +163,51 @@ pub(crate) fn process_graph(
     meters: &mut rtrb::Producer<MeterFrame>,
 ) {
     let master = &mut rt.master;
-    master.l[..n].fill(0.0);
-    master.r[..n].fill(0.0);
-
-    // Nodes 0..tracks have no dependencies; the master depends on all of them
-    // (R-ENG-07). Phase 1 runs them in order.
-    for (info, t) in plan.tracks.iter().zip(&mut rt.tracks) {
+    // The schedule guarantees all incoming edges point into `done`.
+    for (i, info) in plan.tracks.iter().enumerate() {
+        let (done, rest) = rt.tracks.split_at_mut(i);
+        let t = &mut rest[0];
         let (l, r) = (&mut t.l[..n], &mut t.r[..n]);
-        for ((sl, sr), g) in l.iter_mut().zip(r.iter_mut()).zip(tgain) {
-            *sl *= g;
-            *sr *= g;
+        if !info.clips.is_empty() {
+            for ((sl, sr), g) in l.iter_mut().zip(r.iter_mut()).zip(tgain) {
+                *sl *= g;
+                *sr *= g;
+            }
+            t.clip_delay.process(l, r);
+        }
+        for input in &mut t.inputs {
+            let (a, b) = read_input(input, done, master, n);
+            for (dest, src) in l.iter_mut().zip(a) {
+                *dest += src * input.gain;
+            }
+            for (dest, src) in r.iter_mut().zip(b) {
+                *dest += src * input.gain;
+            }
         }
         run_chain(&info.devices, &mut t.devices, l, r);
+        if let Some(channel) = &mut t.channel {
+            let side = t
+                .side
+                .as_mut()
+                .map(|input| read_input(input, done, master, n));
+            t.signal_delay.process(l, r);
+            channel.process(l, r, side, &rt.positions[..n]);
+            // A stop fade can end partway through a block. Never emit an
+            // effect tail on the stopped suffix; loop wraps stay continuous.
+            if rt.positions[n - 1] < 0 {
+                let active = rt.positions[..n].partition_point(|&at| at >= 0);
+                l[active..].fill(0.);
+                r[active..].fill(0.);
+            }
+        }
         mix_track(info, t, n, meters);
+    }
+    master.l[..n].fill(0.0);
+    master.r[..n].fill(0.0);
+    for (info, t) in plan.tracks.iter().zip(&mut rt.tracks) {
+        if !info.to_master {
+            continue;
+        }
         let (l, r) = (&mut t.l[..n], &mut t.r[..n]);
         t.pdc.process(l, r);
         for (m, s) in master.l[..n].iter_mut().zip(l.iter()) {
@@ -223,6 +283,25 @@ pub(crate) fn hand_over(
         nt.pan.continue_from(&o.pan);
         nt.audible.continue_from(&o.audible);
         nt.pdc.swap_if_same_len(&mut o.pdc);
+        nt.clip_delay.swap_if_same_len(&mut o.clip_delay);
+        nt.signal_delay.swap_if_same_len(&mut o.signal_delay);
+        if let (Some(new), Some(old)) = (&mut nt.channel, &mut o.channel) {
+            new.carry(old);
+        }
+        if let (Some(new), Some(old)) = (&mut nt.side, &mut o.side)
+            && new_plan.tracks[new.source].id == old_plan.tracks[old.source].id
+        {
+            new.delay.swap_if_same_len(&mut old.delay);
+        }
+        for input in &mut nt.inputs {
+            // Input lists are in predecessor order, not display order.
+            if !input.delay.is_empty()
+                && let Some(source) = old_plan.find_track(new_plan.tracks[input.source].id)
+                && let Ok(i) = o.inputs.binary_search_by_key(&source, |edge| edge.source)
+            {
+                input.delay.swap_if_same_len(&mut o.inputs[i].delay);
+            }
+        }
         nt.meter.swap_if_compatible(&mut o.meter);
     }
     new.master.vol.continue_from(&old.master.vol);

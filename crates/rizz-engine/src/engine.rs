@@ -72,6 +72,7 @@ struct Transport {
     loop_samples: Option<(i64, i64)>,
     pending_seek: Option<Ticks>,
     pending_play: bool,
+    reset_mix: bool,
     pending_loop: Option<(Option<(Ticks, Ticks)>, bool)>,
 }
 
@@ -88,6 +89,7 @@ impl Transport {
             loop_samples: None,
             pending_seek: None,
             pending_play: false,
+            reset_mix: false,
             pending_loop: None,
         }
     }
@@ -152,6 +154,7 @@ impl Transport {
     }
 
     fn seek_samples(&mut self, s: i64) {
+        self.reset_mix = true;
         self.position = s.max(0);
         if self.playing {
             // A seek while playing moves the return point of Stop as well.
@@ -211,6 +214,7 @@ impl Transport {
     }
 
     fn halt(&mut self) {
+        self.reset_mix = true;
         self.playing = false;
         self.stopping = false;
         self.fade_pos = 0;
@@ -593,6 +597,13 @@ impl Engine {
         let mut clipped = 0u64;
         while off < frames {
             let n = chunk.min(frames - off);
+            if std::mem::take(&mut transport.reset_mix) {
+                for t in &mut rt.tracks {
+                    if let Some(channel) = &mut t.channel {
+                        channel.reset();
+                    }
+                }
+            }
             clear_sources(rt, n);
             transport.run(plan, rt, n, &mut tgain[..n]);
             process_graph(plan, rt, n, &tgain[..n], meters);
