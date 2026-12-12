@@ -3,9 +3,11 @@
 use std::sync::Arc;
 
 use super::peaks::{PeakAtlas, Rng, SynthKind, synth_level0};
+use rizz_core::{ClipId, DeviceId, FadeShape, MediaId, TrackId};
+
 use super::{
-    ActionResult, Activity, Banner, ClipView, DocView, EngineStatusSnapshot, MeterReading,
-    ModelAction, TrackView, TransportCmd, UiModel,
+    ActionResult, Activity, Banner, ClipView, DeviceView, DocView, EngineStatusSnapshot,
+    MeterReading, ModelAction, Selection, TrackView, TransportCmd, UiModel,
 };
 use crate::keymap::CommandId;
 use crate::theme::track_color;
@@ -30,6 +32,7 @@ pub struct MockModel {
     pub activity: Activity,
     /// Log of applied actions (tests inspect this).
     pub log: Vec<ModelAction>,
+    selection: Selection,
 }
 
 impl MockModel {
@@ -51,6 +54,7 @@ impl MockModel {
             banners: Vec::new(),
             activity: Activity::default(),
             log: Vec::new(),
+            selection: Selection::default(),
         }
     }
 
@@ -78,7 +82,7 @@ impl MockModel {
                     (seconds * RATE as f32) as u64,
                     &bins,
                 );
-                media.push((idx, *name));
+                media.push((idx, *name, MediaId::new()));
             }
         }
         let names = [
@@ -93,6 +97,12 @@ impl MockModel {
             loop_enabled: true,
             tracks: Vec::new(),
             master_volume_db: 0.0,
+            master_devices: vec![DeviceView {
+                id: DeviceId::new(),
+                kind_label: "Gain/Pan".to_owned(),
+                enabled: true,
+                params: vec![("gain_db".to_owned(), 0.0), ("pan".to_owned(), 0.0)],
+            }],
         };
         for t in 0..tracks {
             let name = if t < names.len() {
@@ -112,22 +122,48 @@ impl MockModel {
             // Several clips per track over ~64 bars.
             while pos < 64 * BAR {
                 let len_bars = [2, 4, 4, 8][(rng.next_f32() * 4.0) as usize % 4];
-                let (m, mname) = media[kind_idx + 5 * (clips.len() % 2)];
+                let (m, mname, media_id) = media[kind_idx + 5 * (clips.len() % 2)];
                 clips.push(ClipView {
+                    id: ClipId::new(),
+                    media_id,
                     name: format!("{mname} {}", clips.len() + 1),
                     start: pos,
                     length: len_bars * BAR,
                     media: Some(m),
                     source_offset: 0,
                     gain_db: 0.0,
+                    fade_in: 0,
+                    fade_out: 0,
+                    fade_shape: FadeShape::EqualPower,
                     color: None,
                 });
                 pos += len_bars * BAR + [0, 0, BAR, 2 * BAR][(rng.next_f32() * 4.0) as usize % 4];
             }
             doc.tracks.push(TrackView {
+                id: TrackId::new(),
                 name,
                 color: track_color(t),
                 clips,
+                devices: vec![
+                    DeviceView {
+                        id: DeviceId::new(),
+                        kind_label: "Filter".to_owned(),
+                        enabled: true,
+                        params: vec![
+                            ("cutoff_hz".to_owned(), 1200.0),
+                            ("resonance".to_owned(), 0.7),
+                        ],
+                    },
+                    DeviceView {
+                        id: DeviceId::new(),
+                        kind_label: "Compressor".to_owned(),
+                        enabled: t % 3 != 0,
+                        params: vec![
+                            ("threshold_db".to_owned(), -18.0),
+                            ("ratio".to_owned(), 4.0),
+                        ],
+                    },
+                ],
                 volume_db: -2.0 - (t % 5) as f32,
                 pan: ((t % 7) as f32 - 3.0) / 6.0,
                 mute: t == 13,
@@ -230,6 +266,10 @@ impl UiModel for MockModel {
         self.dirty
     }
 
+    fn selection(&self) -> Selection {
+        self.selection.clone()
+    }
+
     fn banners(&self) -> Vec<Banner> {
         self.banners.clone()
     }
@@ -300,6 +340,22 @@ impl UiModel for MockModel {
             }
             ModelAction::InsertDevice(name) => {
                 return Ok(Some(format!("Inserted {name} on the selected track")));
+            }
+            ModelAction::Select(sel) => {
+                self.selection = sel;
+            }
+            ModelAction::Edit(_)
+            | ModelAction::BeginGesture(_)
+            | ModelAction::EndGesture
+            | ModelAction::Undo
+            | ModelAction::Redo
+            | ModelAction::CopySelection
+            | ModelAction::CutSelection
+            | ModelAction::Paste { .. } => {
+                // The mock has no real document; editing is a no-op.
+            }
+            ModelAction::ImportFiles { .. } => {
+                return Err("Import is not available in the mock model".to_owned());
             }
             ModelAction::Command(id) => {
                 return match id {

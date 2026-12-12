@@ -2,26 +2,49 @@
 //!
 //! The UI never reaches into the engine, media or persistence crates. It
 //! reads everything through [`UiModel`] and reports user intent as
-//! [`ModelAction`]s. In Wave 1 the [`MockModel`] supplies a fake document,
-//! fake engine status, fake meters and synthetic waveform peaks. In Wave 2,
-//! `apps/rizzdaw` implements [`UiModel`] over `EditorState`, `EngineHandle`
-//! and the media cache.
+//! [`ModelAction`]s. Three implementations exist:
+//!
+//! - [`MockModel`]: a fake document, fake engine status, fake meters and
+//!   synthetic waveform peaks, for demos and shell snapshots.
+//! - [`DocumentController`]: the real document backing store. It wraps
+//!   `Arc<Document>` + [`rizz_core::undo::UndoStack`] + the clipboard and
+//!   applies every edit through [`rizz_core::edit::apply`] (R-DOC-01/02/03).
+//!   It has no engine dependencies, so it is the harness for interaction
+//!   tests and the core that `apps/rizzdaw` (T-22) reuses.
+//!
+//! Projections carry the stable document IDs ([`TrackId`], [`ClipId`],
+//! [`DeviceId`]) so views can construct [`EditCommand`]s directly.
 
+mod controller;
 mod mock;
 pub mod peaks;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::Color32;
+pub use controller::DocumentController;
 pub use mock::MockModel;
 pub use peaks::{PeakAtlas, PeakBin};
+use rizz_core::edit::EditCommand;
 pub use rizz_core::engine_api::{EngineStatusSnapshot, TransportCmd};
+use rizz_core::{ClipId, DeviceId, FadeShape, MediaId, Rgb, TrackId};
 
 use crate::keymap::CommandId;
+
+/// Converts a document colour to egui.
+#[must_use]
+pub fn color32(rgb: Rgb) -> Color32 {
+    Color32::from_rgb(rgb.r, rgb.g, rgb.b)
+}
 
 /// A clip as the UI sees it (a projection of `rizz_core::Clip`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClipView {
+    /// Stable clip identity; used in [`EditCommand`]s.
+    pub id: ClipId,
+    /// Identity of the referenced media (§3.2).
+    pub media_id: MediaId,
     /// Clip name shown in the header strip.
     pub name: String,
     /// Start in ticks (960 PPQ).
@@ -34,19 +57,53 @@ pub struct ClipView {
     pub source_offset: i64,
     /// Clip gain in dB.
     pub gain_db: f32,
+    /// Fade-in length in ticks.
+    pub fade_in: i64,
+    /// Fade-out length in ticks.
+    pub fade_out: i64,
+    /// Fade curve.
+    pub fade_shape: FadeShape,
     /// Optional colour override.
     pub color: Option<Color32>,
+}
+
+impl ClipView {
+    /// End position (exclusive) in ticks.
+    #[must_use]
+    pub fn end(&self) -> i64 {
+        self.start + self.length
+    }
+}
+
+/// A device slot as the UI sees it (projection of `rizz_core::DeviceSlot`),
+/// sufficient for the mixer/device panels (T-21) to build `SetParam`,
+/// `SetDeviceEnabled`, `MoveDevice` and `RemoveDevice` commands.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeviceView {
+    /// Stable device identity.
+    pub id: DeviceId,
+    /// Human label of the device kind ("Gain/Pan", the plugin name, ...).
+    pub kind_label: String,
+    /// Whether the device is enabled (not bypassed).
+    pub enabled: bool,
+    /// Snapshot of the stored parameter values, sorted by key (§3.3).
+    /// Keys not present use the device's descriptor defaults.
+    pub params: Vec<(String, f32)>,
 }
 
 /// A track as the UI sees it (a projection of `rizz_core::Track`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackView {
+    /// Stable track identity; used in [`EditCommand`]s.
+    pub id: TrackId,
     /// Track name.
     pub name: String,
     /// Track colour.
     pub color: Color32,
     /// Clips sorted by start.
     pub clips: Vec<ClipView>,
+    /// Device chain in processing order.
+    pub devices: Vec<DeviceView>,
     /// Fader in dB.
     pub volume_db: f32,
     /// Pan in `[-1, 1]`.
@@ -72,6 +129,8 @@ pub struct DocView {
     pub tracks: Vec<TrackView>,
     /// Master fader in dB.
     pub master_volume_db: f32,
+    /// Master bus device chain.
+    pub master_devices: Vec<DeviceView>,
 }
 
 impl DocView {
@@ -85,6 +144,7 @@ impl DocView {
             loop_enabled: false,
             tracks: Vec::new(),
             master_volume_db: 0.0,
+            master_devices: Vec::new(),
         }
     }
 
@@ -93,10 +153,74 @@ impl DocView {
     pub fn end_ticks(&self) -> i64 {
         self.tracks
             .iter()
-            .flat_map(|t| t.clips.iter().map(|c| c.start + c.length))
+            .flat_map(|t| t.clips.iter().map(ClipView::end))
             .max()
             .unwrap_or(0)
     }
+
+    /// Track index of `id`, if present.
+    #[must_use]
+    pub fn track_index(&self, id: TrackId) -> Option<usize> {
+        self.tracks.iter().position(|t| t.id == id)
+    }
+
+    /// Finds a clip view by id, as `(track_index, clip_index)`.
+    #[must_use]
+    pub fn find_clip(&self, id: ClipId) -> Option<(usize, usize)> {
+        self.tracks.iter().enumerate().find_map(|(ti, t)| {
+            t.clips
+                .iter()
+                .position(|c| c.id == id)
+                .map(|ci| (ti, ci))
+        })
+    }
+}
+
+/// The current edit selection (R-DOC-03).
+///
+/// Selection is model state, not view state: the device chain panel (§6.3)
+/// follows the selected track, and copy/cut/paste act on the selected clips.
+/// It is never undoable.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Selection {
+    /// Selected clips.
+    pub clips: Vec<ClipId>,
+    /// The selected track (paste target, device-chain panel target).
+    pub track: Option<TrackId>,
+}
+
+impl Selection {
+    /// Whether nothing is selected.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.clips.is_empty()
+    }
+
+    /// Whether `clip` is selected.
+    #[must_use]
+    pub fn contains(&self, clip: ClipId) -> bool {
+        self.clips.contains(&clip)
+    }
+
+    /// One clip selected.
+    #[must_use]
+    pub fn single(clip: ClipId, track: TrackId) -> Self {
+        Self {
+            clips: vec![clip],
+            track: Some(track),
+        }
+    }
+}
+
+/// Payload of a file dragged out of the browser's Files tab (R-UI-02).
+///
+/// The browser panel is a shell concern; the arrange view accepts the drop.
+/// `path` is a display path in Wave 1 mock data; T-22 wires real filesystem
+/// paths.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileDragPayload {
+    /// Path or display name of the dragged file.
+    pub path: String,
 }
 
 /// One stereo meter reading (linear amplitudes).
@@ -137,7 +261,8 @@ pub struct Activity {
 pub enum ModelAction {
     /// Transport control.
     Transport(TransportCmd),
-    /// Set a track fader (dB).
+    /// Set a track fader (dB) by display index. Real models translate the
+    /// index to the stable [`TrackId`].
     SetTrackVolume(usize, f32),
     /// Set a track pan.
     SetTrackPan(usize, f32),
@@ -155,6 +280,48 @@ pub enum ModelAction {
     InsertDevice(String),
     /// A document-level command from the keymap or palette (save, undo, ...).
     Command(CommandId),
+
+    // -- Document editing (R-DOC-01/02/03) -----------------------------------
+    /// Applies one pure edit command through `rizz_core::edit::apply`.
+    Edit(EditCommand),
+    /// Starts an undo gesture: every [`Self::Edit`] until [`Self::EndGesture`]
+    /// coalesces into one undo entry labelled with this label (§3.4).
+    BeginGesture(String),
+    /// Ends the open undo gesture.
+    EndGesture,
+    /// Undo one step.
+    Undo,
+    /// Redo one step.
+    Redo,
+    /// Replaces the selection (never undoable).
+    Select(Selection),
+    /// Copies the current selection to the session clipboard (R-DOC-03).
+    CopySelection,
+    /// Copies the selection, then deletes it as one undo entry.
+    CutSelection,
+    /// Pastes the clipboard at `at_ticks` (the playhead) on the selected
+    /// track, preserving relative positions (R-DOC-03).
+    Paste {
+        /// Playhead position in ticks.
+        at_ticks: i64,
+    },
+    /// Audio files dropped on the timeline (R-UI-02).
+    ///
+    /// **Seam:** [`DocumentController`] cannot import media itself (decoding
+    /// is a worker-thread job owned by `rizz-media`, and creating tracks is
+    /// an app decision). It therefore reports this action as unhandled;
+    /// `apps/rizzdaw` (T-22) intercepts it, decodes the files, and applies
+    /// the resulting `AddMedia`/`AddTrack`/`AddClip` commands as one undo
+    /// gesture. `track: None` means the drop landed on empty space and new
+    /// tracks must be created, one per file, at the same position.
+    ImportFiles {
+        /// Dropped file paths.
+        paths: Vec<PathBuf>,
+        /// Target track, or `None` for "create new tracks" (R-UI-02).
+        track: Option<TrackId>,
+        /// Drop position in ticks.
+        at_ticks: i64,
+    },
 }
 
 /// Result of a [`ModelAction`] the shell shows as a toast.
@@ -195,6 +362,32 @@ pub trait UiModel {
             "Filter".to_owned(),
             "Compressor".to_owned(),
         ]
+    }
+
+    // -- Editing state (T-20); defaults keep Wave-1 implementors working -----
+    /// The current selection (R-DOC-03).
+    fn selection(&self) -> Selection {
+        Selection::default()
+    }
+    /// Label of the next undo, for the Edit menu ("Undo Move Clip", R-DOC-02).
+    fn undo_label(&self) -> Option<String> {
+        None
+    }
+    /// Label of the next redo.
+    fn redo_label(&self) -> Option<String> {
+        None
+    }
+    /// Whether undo is available.
+    fn can_undo(&self) -> bool {
+        false
+    }
+    /// Whether redo is available.
+    fn can_redo(&self) -> bool {
+        false
+    }
+    /// Whether the session clipboard holds clips (paste is available).
+    fn has_clipboard(&self) -> bool {
+        false
     }
     /// Applies a user action.
     fn apply(&mut self, action: ModelAction) -> ActionResult;

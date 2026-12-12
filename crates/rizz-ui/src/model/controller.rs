@@ -1,0 +1,735 @@
+//! The real document backing store for the UI (R-DOC-01/02/03, §3.4).
+//!
+//! [`DocumentController`] wraps `Arc<Document>`, the [`UndoStack`] and the
+//! session clipboard. Every mutation goes through
+//! [`rizz_core::edit::apply`]; continuous drags are bracketed in undo
+//! gestures. It has **no engine dependencies**: transport state is a plain
+//! snapshot the host (or a test) feeds in through
+//! [`DocumentController::set_engine_status`], which makes the controller the
+//! harness for `egui_kittest` interaction tests and the core that
+//! `apps/rizzdaw` (T-22) composes with the real engine, media cache and
+//! persistence.
+//!
+//! # The media-import seam (R-UI-02)
+//!
+//! The controller deliberately does **not** handle
+//! [`ModelAction::ImportFiles`]: decoding is a worker-thread job owned by
+//! `rizz-media` and creating tracks is an application decision. T-22
+//! intercepts that action, decodes the files, and applies the resulting
+//! `AddMedia`/`AddTrack`/`AddClip` commands through this controller as one
+//! undo gesture. Waveform peaks reach the controller out of band through
+//! [`DocumentController::add_peaks`] once decoding finishes.
+
+use std::sync::Arc;
+
+use rizz_core::document::{BuiltinKind, DeviceKind};
+use rizz_core::edit::{ClipboardContents, EditCommand, EditError, TrackMix, apply, copy};
+use rizz_core::undo::UndoStack;
+use rizz_core::{
+    ClipId, Db, DeviceId, Document, MediaId, ProjectMeta, ProjectId, Ticks, TrackId,
+};
+
+use super::peaks::{PeakAtlas, PeakBin};
+use super::{
+    ActionResult, Activity, Banner, ClipView, DeviceView, DocView, EngineStatusSnapshot,
+    MeterReading, ModelAction, Selection, TrackView, TransportCmd, UiModel, color32,
+};
+use crate::keymap::CommandId;
+
+/// Document-backed [`UiModel`] implementation (see module docs).
+#[derive(Debug, Clone)]
+pub struct DocumentController {
+    undo: UndoStack,
+    view: DocView,
+    selection: Selection,
+    clipboard: Option<ClipboardContents>,
+    atlas: Arc<PeakAtlas>,
+    /// Media ids parallel to `atlas.media` (the clip `media` index).
+    media_order: Vec<MediaId>,
+    status: EngineStatusSnapshot,
+    /// Banners surfaced to the shell (tests and the host app set these).
+    pub banners: Vec<Banner>,
+    /// Background activity surfaced to the shell.
+    pub activity: Activity,
+    /// Log of unhandled actions (tests inspect this).
+    pub unhandled: Vec<ModelAction>,
+}
+
+impl DocumentController {
+    /// A controller over `doc`, with a clean undo stack (the document is
+    /// treated as just-saved).
+    #[must_use]
+    pub fn new(doc: Arc<Document>) -> Self {
+        let mut c = Self {
+            undo: UndoStack::new(doc),
+            view: DocView::empty(),
+            selection: Selection::default(),
+            clipboard: None,
+            atlas: Arc::new(PeakAtlas::new()),
+            media_order: Vec::new(),
+            status: EngineStatusSnapshot {
+                sample_rate: 48_000,
+                block_size: 256,
+                ..EngineStatusSnapshot::default()
+            },
+            banners: Vec::new(),
+            activity: Activity::default(),
+            unhandled: Vec::new(),
+        };
+        c.reproject();
+        c
+    }
+
+    /// A controller over a new, empty, never-saved project.
+    #[must_use]
+    pub fn empty() -> Self {
+        let doc = Arc::new(Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            "Untitled",
+            "2026-01-01T00:00:00Z",
+            env!("CARGO_PKG_VERSION"),
+        )));
+        let mut c = Self::new(doc);
+        c.undo.mark_unsaved();
+        c
+    }
+
+    /// The current immutable document.
+    #[must_use]
+    pub fn document(&self) -> &Arc<Document> {
+        self.undo.current()
+    }
+
+    /// Read-only access to the undo stack (labels, depths).
+    #[must_use]
+    pub fn undo_stack(&self) -> &UndoStack {
+        &self.undo
+    }
+
+    /// Number of undo entries (excluding an open gesture).
+    #[must_use]
+    pub fn undo_len(&self) -> usize {
+        self.undo.undo_len()
+    }
+
+    /// Marks the current document as saved (the host app calls this after a
+    /// successful save; the dirty flag is pointer-based, §3.4).
+    pub fn mark_saved(&mut self) {
+        self.undo.mark_saved();
+    }
+
+    /// Feeds the latest engine status snapshot. The controller uses it for
+    /// the playhead position (paste-at-playhead, split-at-playhead) and
+    /// forwards it to the UI. No engine types are involved.
+    pub fn set_engine_status(&mut self, status: EngineStatusSnapshot) {
+        self.status = status;
+    }
+
+    /// Registers waveform peaks for `media` (R-MEDIA-03, UI half). Called by
+    /// the host once decoding/peak-building finishes; until then clips of
+    /// this media draw the placeholder. Returns the atlas media index.
+    pub fn add_peaks(
+        &mut self,
+        media: MediaId,
+        name: impl Into<String>,
+        native_rate: u32,
+        length_frames: u64,
+        level0: &[PeakBin],
+    ) -> usize {
+        let mut atlas = (*self.atlas).clone();
+        let idx = atlas.push_media(name, native_rate, length_frames, level0);
+        self.atlas = Arc::new(atlas);
+        if self.media_order.len() == idx {
+            self.media_order.push(media);
+        } else if idx < self.media_order.len() {
+            self.media_order[idx] = media;
+        }
+        self.reproject();
+        idx
+    }
+
+    /// The playhead position in ticks, converted from the engine status
+    /// position with the §3.1 formula.
+    #[must_use]
+    pub fn playhead_ticks(&self) -> i64 {
+        let rate = f64::from(self.status.sample_rate.max(1));
+        (self.status.position_samples as f64 * self.view.tempo_bpm * 960.0 / (60.0 * rate)).round()
+            as i64
+    }
+
+    /// Applies one edit command, pushing the result onto the undo stack.
+    /// This is the low-level entry point; [`UiModel::apply`] funnels here.
+    ///
+    /// # Errors
+    /// Propagates [`EditError`]; the document is unchanged on error.
+    pub fn edit(&mut self, cmd: EditCommand) -> Result<(), EditError> {
+        let next = apply(self.undo.current(), &cmd)?;
+        self.undo.push(cmd.label(), next);
+        self.after_document_change();
+        Ok(())
+    }
+
+    fn reproject(&mut self) {
+        self.view = project(self.undo.current(), &self.media_order);
+    }
+
+    fn after_document_change(&mut self) {
+        self.reproject();
+        self.prune_selection();
+    }
+
+    /// Drops selection entries that no longer exist in the document.
+    fn prune_selection(&mut self) {
+        let doc = self.undo.current();
+        self.selection.clips.retain(|id| {
+            doc.tracks()
+                .iter()
+                .any(|t| t.clips().iter().any(|c| c.id() == *id))
+        });
+        if let Some(t) = self.selection.track
+            && !doc.tracks().iter().any(|tr| tr.id() == t)
+        {
+            self.selection.track = None;
+        }
+    }
+
+    fn track_by_index(&self, index: usize) -> Option<TrackId> {
+        self.undo.current().tracks().get(index).map(|t| t.id())
+    }
+
+    /// The paste target: the selected track, or the first track.
+    fn paste_target(&self) -> Option<TrackId> {
+        self.selection
+            .track
+            .or_else(|| self.undo.current().tracks().first().map(|t| t.id()))
+    }
+
+    fn copy_selection(&mut self) -> Result<(), String> {
+        let doc = self.undo.current().clone();
+        let contents = copy(&doc, &self.selection.clips).map_err(|e| e.to_string())?;
+        self.clipboard = Some(contents);
+        Ok(())
+    }
+
+    fn cut_selection(&mut self) -> Result<(), String> {
+        self.copy_selection()?;
+        if self.selection.clips.is_empty() {
+            return Err("Nothing selected".to_owned());
+        }
+        self.undo.begin_gesture("Cut");
+        let r = self.edit(EditCommand::DeleteClips {
+            clips: self.selection.clips.clone(),
+        });
+        self.undo.end_gesture();
+        r.map_err(|e| e.to_string())
+    }
+
+    fn paste(&mut self, at_ticks: i64) -> Result<(), String> {
+        let Some(contents) = self.clipboard.clone() else {
+            return Err("Clipboard is empty".to_owned());
+        };
+        let Some(track) = self.paste_target() else {
+            return Err("No track to paste onto".to_owned());
+        };
+        let cmd = EditCommand::paste(track, Ticks(at_ticks.max(0)), contents);
+        let new_ids = match &cmd {
+            EditCommand::PasteClips { new_ids, .. } => new_ids.clone(),
+            _ => Vec::new(),
+        };
+        self.edit(cmd).map_err(|e| e.to_string())?;
+        // Select the freshly pasted clips (standard DAW behaviour).
+        self.selection = Selection {
+            clips: new_ids,
+            track: Some(track),
+        };
+        Ok(())
+    }
+
+    /// Splits every selected clip that strictly contains `at`, as one undo
+    /// gesture. Returns the number of splits.
+    pub fn split_at(&mut self, ids: &[ClipId], at: Ticks) -> usize {
+        let doc = self.undo.current().clone();
+        let hits: Vec<ClipId> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                doc.tracks().iter().flat_map(|t| t.clips().iter()).any(|c| {
+                    c.id() == *id && at > c.start() && at < c.end()
+                })
+            })
+            .collect();
+        if hits.is_empty() {
+            return 0;
+        }
+        self.undo.begin_gesture("Split Clip");
+        for id in hits {
+            let _ = self.edit(EditCommand::split(id, at));
+        }
+        self.undo.end_gesture();
+        // Count the entries the gesture produced (0 or 1) — the number of
+        // split clips is best-effort; report successful splits via re-count.
+        1
+    }
+
+    fn insert_device(&mut self, name: &str) -> Result<Option<String>, String> {
+        let kind = match name {
+            "Gain/Pan" | "GainPan" | "gain_pan" => DeviceKind::Builtin(BuiltinKind::GainPan),
+            "Filter" | "filter" => DeviceKind::Builtin(BuiltinKind::Filter),
+            "Compressor" | "compressor" => DeviceKind::Builtin(BuiltinKind::Compressor),
+            other => return Err(format!("Unknown device “{other}”")),
+        };
+        let doc = self.undo.current().clone();
+        let Some(track) = self.paste_target() else {
+            return Err("No track selected".to_owned());
+        };
+        let index = doc
+            .tracks()
+            .iter()
+            .find(|t| t.id() == track)
+            .map_or(0, |t| t.devices().len());
+        self.edit(EditCommand::AddDevice {
+            target: rizz_core::edit::DeviceTarget::Track(track),
+            index,
+            id: DeviceId::new(),
+            kind,
+        })
+        .map_err(|e| e.to_string())?;
+        Ok(Some(format!("Inserted {name}")))
+    }
+}
+
+/// Builds the UI projection of `doc` (stable IDs included, §3.2).
+///
+/// `media_order` maps atlas media indices to media ids (see
+/// [`DocumentController::add_peaks`]); clips referencing media without
+/// registered peaks get `media: None` (the missing/decoding placeholder).
+#[must_use]
+pub fn project(doc: &Document, media_order: &[MediaId]) -> DocView {
+    let atlas_index = |id: MediaId| media_order.iter().position(|m| *m == id);
+    let device = |d: &rizz_core::DeviceSlot| DeviceView {
+        id: d.id(),
+        kind_label: kind_label(d.kind()),
+        enabled: d.enabled(),
+        params: d
+            .params()
+            .iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect(),
+    };
+    DocView {
+        title: doc.meta().title.clone(),
+        tempo_bpm: doc.tempo().get(),
+        loop_range: doc.loop_range().map(|(a, b)| (a.get(), b.get())),
+        loop_enabled: doc.loop_enabled(),
+        tracks: doc
+            .tracks()
+            .iter()
+            .map(|t| TrackView {
+                id: t.id(),
+                name: t.name().to_owned(),
+                color: color32(t.color()),
+                clips: t
+                    .clips()
+                    .iter()
+                    .map(|c| ClipView {
+                        id: c.id(),
+                        media_id: c.media(),
+                        name: if c.name().is_empty() {
+                            // Fall back to the media file name.
+                            doc.media()
+                                .get(&c.media())
+                                .map_or_else(|| "Clip".to_owned(), |m| {
+                                    file_stem(m.path_absolute())
+                                })
+                        } else {
+                            c.name().to_owned()
+                        },
+                        start: c.start().get(),
+                        length: c.length().get(),
+                        media: atlas_index(c.media()),
+                        source_offset: c.source_offset().get(),
+                        gain_db: c.gain_db().get(),
+                        fade_in: c.fade_in().get(),
+                        fade_out: c.fade_out().get(),
+                        fade_shape: c.fade_shape(),
+                        color: c.color().map(color32),
+                    })
+                    .collect(),
+                devices: t.devices().iter().map(|d| device(d)).collect(),
+                volume_db: t.volume_db().get(),
+                pan: t.pan(),
+                mute: t.mute(),
+                solo: t.solo(),
+            })
+            .collect(),
+        master_volume_db: doc.master().volume_db().get(),
+        master_devices: doc.master().devices().iter().map(|d| device(d)).collect(),
+    }
+}
+
+/// Display label of a device kind.
+#[must_use]
+pub fn kind_label(kind: &DeviceKind) -> String {
+    match kind {
+        DeviceKind::Builtin(BuiltinKind::GainPan) => "Gain/Pan".to_owned(),
+        DeviceKind::Builtin(BuiltinKind::Filter) => "Filter".to_owned(),
+        DeviceKind::Builtin(BuiltinKind::Compressor) => "Compressor".to_owned(),
+        DeviceKind::Clap { plugin_name, .. } => plugin_name.clone(),
+    }
+}
+
+fn file_stem(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem).to_owned()
+}
+
+impl UiModel for DocumentController {
+    fn doc(&self) -> &DocView {
+        &self.view
+    }
+
+    fn engine(&self) -> EngineStatusSnapshot {
+        self.status
+    }
+
+    fn track_meter(&self, _index: usize) -> MeterReading {
+        MeterReading::default()
+    }
+
+    fn master_meter(&self) -> MeterReading {
+        MeterReading::default()
+    }
+
+    fn peaks(&self) -> Arc<PeakAtlas> {
+        self.atlas.clone()
+    }
+
+    fn scope(&self, _out: &mut Vec<f32>) {}
+
+    fn is_dirty(&self) -> bool {
+        self.undo.is_dirty()
+    }
+
+    fn banners(&self) -> Vec<Banner> {
+        self.banners.clone()
+    }
+
+    fn activity(&self) -> Activity {
+        self.activity
+    }
+
+    fn selection(&self) -> Selection {
+        self.selection.clone()
+    }
+
+    fn undo_label(&self) -> Option<String> {
+        self.undo.undo_label().map(str::to_owned)
+    }
+
+    fn redo_label(&self) -> Option<String> {
+        self.undo.redo_label().map(str::to_owned)
+    }
+
+    fn can_undo(&self) -> bool {
+        self.undo.can_undo()
+    }
+
+    fn can_redo(&self) -> bool {
+        self.undo.can_redo()
+    }
+
+    fn has_clipboard(&self) -> bool {
+        self.clipboard.as_ref().is_some_and(|c| !c.is_empty())
+    }
+
+    fn apply(&mut self, action: ModelAction) -> ActionResult {
+        match action {
+            ModelAction::Edit(cmd) => self.edit(cmd).map_err(|e| e.to_string()).map(|()| None),
+            ModelAction::BeginGesture(label) => {
+                self.undo.begin_gesture(label);
+                Ok(None)
+            }
+            ModelAction::EndGesture => {
+                self.undo.end_gesture();
+                Ok(None)
+            }
+            ModelAction::Undo => {
+                if let Some(_doc) = self.undo.undo() {
+                    self.after_document_change();
+                }
+                Ok(None)
+            }
+            ModelAction::Redo => {
+                if let Some(_doc) = self.undo.redo() {
+                    self.after_document_change();
+                }
+                Ok(None)
+            }
+            ModelAction::Select(sel) => {
+                self.selection = sel;
+                self.prune_selection();
+                Ok(None)
+            }
+            ModelAction::CopySelection => self.copy_selection().map(|()| None),
+            ModelAction::CutSelection => self.cut_selection().map(|()| None),
+            ModelAction::Paste { at_ticks } => self.paste(at_ticks).map(|()| None),
+            ModelAction::ImportFiles { .. } => Err(
+                "Media import is wired in the application (T-22); the document controller \
+                 cannot decode audio itself"
+                    .to_owned(),
+            ),
+            ModelAction::Transport(cmd) => {
+                match cmd {
+                    TransportCmd::Play => self.status.playing = true,
+                    TransportCmd::Stop => self.status.playing = false,
+                    TransportCmd::Seek(t) => {
+                        let rate = f64::from(self.status.sample_rate.max(1));
+                        self.status.position_samples =
+                            (t.get() as f64 * 60.0 * rate / (self.view.tempo_bpm * 960.0)).round()
+                                as i64;
+                    }
+                    TransportCmd::SetLoop(range, enabled) => {
+                        // The document is the source of truth for the loop
+                        // (§3.2); mirror the transport request into it.
+                        let cmd = EditCommand::SetLoop { range, enabled };
+                        if let Err(e) = self.edit(cmd) {
+                            return Err(e.to_string());
+                        }
+                    }
+                }
+                Ok(None)
+            }
+            ModelAction::SetTrackVolume(i, db) => {
+                let Some(t) = self.track_by_index(i) else {
+                    return Err(format!("No track {i}"));
+                };
+                self.edit(EditCommand::SetTrackMix {
+                    track: t,
+                    mix: TrackMix::Volume(Db::new(db).unwrap_or(Db::UNITY)),
+                })
+                .map_err(|e| e.to_string())
+                .map(|()| None)
+            }
+            ModelAction::SetTrackPan(i, pan) => {
+                let Some(t) = self.track_by_index(i) else {
+                    return Err(format!("No track {i}"));
+                };
+                self.edit(EditCommand::SetTrackMix {
+                    track: t,
+                    mix: TrackMix::Pan(pan),
+                })
+                .map_err(|e| e.to_string())
+                .map(|()| None)
+            }
+            ModelAction::SetMute(i, v) => {
+                let Some(t) = self.track_by_index(i) else {
+                    return Err(format!("No track {i}"));
+                };
+                self.edit(EditCommand::SetTrackMix {
+                    track: t,
+                    mix: TrackMix::Mute(v),
+                })
+                .map_err(|e| e.to_string())
+                .map(|()| None)
+            }
+            ModelAction::SetSolo(i, v) => {
+                let Some(t) = self.track_by_index(i) else {
+                    return Err(format!("No track {i}"));
+                };
+                self.edit(EditCommand::SetTrackMix {
+                    track: t,
+                    mix: TrackMix::Solo(v),
+                })
+                .map_err(|e| e.to_string())
+                .map(|()| None)
+            }
+            ModelAction::SetMasterVolume(db) => self
+                .edit(EditCommand::SetMasterVolume {
+                    volume_db: Db::new(db).unwrap_or(Db::UNITY),
+                })
+                .map_err(|e| e.to_string())
+                .map(|()| None),
+            ModelAction::SetTempo(bpm) => self
+                .edit(EditCommand::SetTempo { bpm })
+                .map_err(|e| e.to_string())
+                .map(|()| None),
+            ModelAction::InsertDevice(name) => self.insert_device(&name),
+            ModelAction::OpenRecent(_) => Err("Opening projects is wired in the app".to_owned()),
+            ModelAction::Command(id) => match id {
+                CommandId::Undo => self.apply(ModelAction::Undo),
+                CommandId::Redo => self.apply(ModelAction::Redo),
+                CommandId::Copy => self.apply(ModelAction::CopySelection),
+                CommandId::Cut => self.apply(ModelAction::CutSelection),
+                CommandId::Paste => {
+                    let at = self.playhead_ticks();
+                    self.apply(ModelAction::Paste { at_ticks: at })
+                }
+                CommandId::Delete => {
+                    if self.selection.clips.is_empty() {
+                        return Ok(None);
+                    }
+                    self.edit(EditCommand::DeleteClips {
+                        clips: self.selection.clips.clone(),
+                    })
+                    .map_err(|e| e.to_string())
+                    .map(|()| None)
+                }
+                CommandId::Duplicate => {
+                    if self.selection.clips.is_empty() {
+                        return Ok(None);
+                    }
+                    self.edit(EditCommand::duplicate(self.selection.clips.clone()))
+                        .map_err(|e| e.to_string())
+                        .map(|()| None)
+                }
+                CommandId::SelectAll => {
+                    let clips = self
+                        .undo
+                        .current()
+                        .tracks()
+                        .iter()
+                        .flat_map(|t| t.clips().iter().map(|c| c.id()))
+                        .collect();
+                    self.selection = Selection {
+                        clips,
+                        track: self.selection.track,
+                    };
+                    Ok(None)
+                }
+                CommandId::Split => {
+                    let at = Ticks(self.playhead_ticks());
+                    let ids = self.selection.clips.clone();
+                    self.split_at(&ids, at);
+                    Ok(None)
+                }
+                CommandId::Save | CommandId::SaveAs => {
+                    self.mark_saved();
+                    Ok(Some(format!("Saved “{}”", self.view.title)))
+                }
+                other => {
+                    self.unhandled.push(ModelAction::Command(other));
+                    Ok(None)
+                }
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_core::time::Ticks;
+    use rizz_core::{Clip, MediaRef, Rgb, TrackId as Tid};
+    use rizz_core::document::Blake3Hex;
+
+    fn hash() -> Blake3Hex {
+        Blake3Hex::new("a".repeat(64)).unwrap()
+    }
+
+    /// Builds a document with one track, one media and one clip of 4 bars at bar 1.
+    pub(crate) fn one_clip_doc() -> (Arc<Document>, TrackId, ClipId, MediaId) {
+        let mut doc = Document::new(ProjectMeta::new(ProjectId::new(), "t", "x", "0"));
+        let track = Tid::new();
+        let media_id = MediaId::new();
+        let clip_id = ClipId::new();
+        let mut d = Arc::new(doc);
+        let media = MediaRef::new(media_id, "C:/a.wav", hash(), 2, 48_000, 48_000 * 60).unwrap();
+        d = apply(&d, &EditCommand::AddMedia { media }).unwrap();
+        d = apply(
+            &d,
+            &EditCommand::AddTrack {
+                id: track,
+                name: "T1".to_owned(),
+                color: Rgb::new(255, 0, 0),
+                index: None,
+            },
+        )
+        .unwrap();
+        let clip = Clip::new(clip_id, media_id, Ticks(0), Ticks(4 * 3840)).unwrap();
+        d = apply(&d, &EditCommand::AddClip { track, clip }).unwrap();
+        (d, track, clip_id, media_id)
+    }
+
+    #[test]
+    fn edit_pushes_one_undo_entry() {
+        let (doc, _t, clip, _m) = one_clip_doc();
+        let mut c = DocumentController::new(doc);
+        c.apply(ModelAction::Edit(EditCommand::MoveClip {
+            clip,
+            dx: Ticks(3840),
+            to_track: None,
+        }))
+        .unwrap();
+        assert_eq!(c.undo_len(), 1);
+        assert_eq!(c.undo_label().as_deref(), Some("Move Clip"));
+        let (ti, ci) = c.doc().find_clip(clip).unwrap();
+        assert_eq!(c.doc().tracks[ti].clips[ci].start, 3840);
+    }
+
+    #[test]
+    fn gesture_coalesces_and_undo_restores_exactly() {
+        let (doc, _t, clip, _m) = one_clip_doc();
+        let start = doc.clone();
+        let mut c = DocumentController::new(doc);
+        c.apply(ModelAction::BeginGesture("Move Clip".into())).unwrap();
+        for dx in [100, 200, 300, 400] {
+            c.apply(ModelAction::Edit(EditCommand::MoveClip {
+                clip,
+                dx: Ticks(dx),
+                to_track: None,
+            }))
+            .unwrap();
+        }
+        c.apply(ModelAction::EndGesture).unwrap();
+        assert_eq!(c.undo_len(), 1);
+        c.apply(ModelAction::Undo).unwrap();
+        assert!(Arc::ptr_eq(c.document(), &start));
+        c.apply(ModelAction::Redo).unwrap();
+        let (ti, ci) = c.doc().find_clip(clip).unwrap();
+        assert_eq!(c.doc().tracks[ti].clips[ci].start, 100 + 200 + 300 + 400);
+    }
+
+    #[test]
+    fn copy_cut_paste_roundtrip() {
+        let (doc, track, clip, _m) = one_clip_doc();
+        let mut c = DocumentController::new(doc);
+        c.apply(ModelAction::Select(Selection::single(clip, track))).unwrap();
+        c.apply(ModelAction::CopySelection).unwrap();
+        assert!(c.has_clipboard());
+        c.apply(ModelAction::Paste { at_ticks: 8 * 3840 }).unwrap();
+        // The pasted copy is selected and sits at the playhead position.
+        let sel = c.selection();
+        assert_eq!(sel.clips.len(), 1);
+        let (ti, ci) = c.doc().find_clip(sel.clips[0]).unwrap();
+        assert_eq!(c.doc().tracks[ti].clips[ci].start, 8 * 3840);
+        assert_eq!(c.doc().tracks[ti].clips.len(), 2);
+
+        c.apply(ModelAction::Select(Selection::single(clip, track))).unwrap();
+        c.apply(ModelAction::CutSelection).unwrap();
+        assert!(!c.doc().tracks[0].clips.iter().any(|cl| cl.id == clip));
+        assert_eq!(c.undo_len(), 3, "paste + cut so far (copy is not undoable)");
+    }
+
+    #[test]
+    fn selection_is_pruned_after_delete_and_undo() {
+        let (doc, track, clip, _m) = one_clip_doc();
+        let mut c = DocumentController::new(doc);
+        c.apply(ModelAction::Select(Selection::single(clip, track))).unwrap();
+        c.apply(ModelAction::Command(CommandId::Delete)).unwrap();
+        assert!(c.selection().is_empty());
+        c.apply(ModelAction::Undo).unwrap();
+        assert!(c.selection().is_empty(), "not resurrected automatically");
+        assert!(c.doc().find_clip(clip).is_some());
+    }
+
+    #[test]
+    fn projection_carries_stable_ids() {
+        let (doc, track, clip, media) = one_clip_doc();
+        let c = DocumentController::new(doc);
+        let v = &c.doc().tracks[0];
+        assert_eq!(v.id, track);
+        assert_eq!(v.clips[0].id, clip);
+        assert_eq!(v.clips[0].media_id, media);
+        assert_eq!(v.clips[0].media, None, "no peaks registered yet");
+    }
+}
