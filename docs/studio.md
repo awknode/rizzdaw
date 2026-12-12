@@ -221,6 +221,28 @@ before overdubbing and check the first transient against the grid.
 
 ![Afterglow with a recorded take and a one-bar sampler print below the original tracks](screenshots/studio-prints.png)
 
+### Check the timing of a recording
+
+Use two WAVs at the same sample rate. Choose a reference with one distinct
+sound in the first two seconds, then record the same cue at **Offset 0 ms**.
+Keep both starts aligned and retain leading silence. Repeating clicks can
+give several plausible matches.
+
+In **Record audio → Check timing**, select the reference first and the
+recorded return second. Choose **Measure delay**. A positive lag means
+the take arrived late. A 600-frame delay at 48 kHz means 12.5 ms late;
+the whole-millisecond control suggests moving future takes 13 ms earlier.
+Choose **Use correction** to replace the manual offset or **Back to input**
+to leave it alone. Save input preferences separately to keep the change.
+Earlier takes stay intact. On future takes, audio shifted before the start
+of the project will be trimmed. Check a fresh take after changing devices
+or buffer sizes.
+
+`rizzdaw-cli align reference.wav recorded.wav` and `rizz_align` in
+[MCP](mcp.md) use the same measurement. It estimates a fixed time difference
+between files, including any performance delay. Clock drift requires a
+separate check over a longer recording.
+
 ### Compare consecutive takes
 
 ![Two consecutive recorded passes in the session take picker](screenshots/pulse-takes.png)

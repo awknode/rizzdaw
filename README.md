@@ -112,6 +112,7 @@ use **Ctrl+Shift+S** and choose a new `.rizz` filename.
 | Start here | Try this |
 |---|---|
 | [Record a take](docs/studio.md#record-a-take) | Start with an accented metronome and one or two bars of count-in. Record for a fixed number of bars or until you stop. |
+| [Check recording timing](docs/studio.md#check-the-timing-of-a-recording) | Compare a recorded cue with the original WAV. Review the measured delay before changing the offset for future takes. |
 | [Find a sample](docs/studio.md#find-a-sample) | Search across subfolders, audition a hit and add it at the playhead. |
 | [Fit a loop](docs/studio.md#fit-a-loop-to-your-tempo) | Check the detected BPM and fit a sample to a musical duration with independent pitch control. |
 | [Chop a break](docs/studio.md#chop-the-drums) | Detect transients or set your own cuts, play 16 pads, then rearrange the hits on a one-bar sequencer. |

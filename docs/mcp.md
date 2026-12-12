@@ -19,7 +19,13 @@ at the directory containing `Afterglow-Mix.rizz.json`.
 
 ## Pair with a running desktop (optional)
 
-1. In RizzDAW open **Agent Link**, leave **Allow transport** off and start
+![Agent Link starts with status-only access](screenshots/link-access.png)
+
+**Disconnect** or **Ctrl+Alt+D** revokes access. The session lasts up to
+30 minutes and ends on project changes. Delete the old pairing file after
+disconnecting. A new session always needs a new file.
+
+1. In RizzDAW press **Ctrl+K**, open **Agent Link**, leave **Allow transport** off and start
    a link. Save the fresh pairing file in the suggested private folder. Keep
    it outside the workshop and out of chat, logs and version control.
 2. Add `--live-session /absolute/private/Link/pairing.json` to the launch
