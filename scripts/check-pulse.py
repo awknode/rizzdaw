@@ -93,6 +93,32 @@ def check(cli, root):
     require(report.get('ok') is True, f'Analysis failed: {report}')
     print('Analysis:', json.dumps(report)[:500])
 
+    # A person can open the exact song an agent just created. Require the
+    # copies to line up on the beat even at a non-integer frame duration.
+    folder = root / 'Beat and bass'
+    starter = run('new-song', folder, '--bpm', '107', '--bars', '4')
+    song = folder / 'Song.rizz'
+    wav = folder / 'One bar.wav'
+    run('beat', FIXTURE, wav, '--bpm', '107')
+    recipe = {'version': 1, 'revision': starter['revision'], 'actions': [
+        {'op': 'audio', 'file': wav.name, 'name': 'Side Street', 'repeat': 4},
+        {'op': 'mix', 'track': 'Side Street', 'volume_db': -7},
+        {'op': 'route', 'track': 'Bass', 'duck_from': 'Side Street', 'duck_db': 5}
+    ]}
+    take = folder / 'With drums.rizz'
+    run('plan', song, '-', data=recipe)
+    run('apply', song, '-', take, data=recipe)
+    info = run('inspect', take)
+    drums = next(t for t in info['tracks'] if t['name'] == 'Side Street')
+    require([c['start_ticks'] for c in drums['clips']] == [0, 3840, 7680, 11520],
+            'Repeated groove drifted off the bar grid')
+    require(run('inspect', song)['revision'] == starter['revision'], 'Changed source song')
+    out = folder / 'Mix.wav'
+    subprocess.run([cli, 'render', take, out, '--pcm24'], timeout=60, check=True,
+                   stdout=subprocess.DEVNULL)
+    require(len(left(out)) == round(16 * 60 * 48000 / 107), 'Incorrect final mix length')
+    print('Song: four exact bars of drums, bass ducking and full export at 107 BPM')
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
