@@ -625,6 +625,10 @@ fn take_placement_import_failure_and_epoch_guard() {
     assert!(broken.is_file());
     studio.switch(Some(Tab::Sampler));
     studio.print(&s).unwrap();
+    assert!(studio.exclusive() && !studio.dialog_open());
+    studio.open_selected_midi(&s);
+    studio.switch(None);
+    assert_eq!(studio.tab, Some(Tab::Sampler));
     s.new_confirmed().unwrap();
     settle(&mut s, &mut studio);
     assert_eq!(s.doc().tracks.len(), tracks);
@@ -641,6 +645,9 @@ fn future_data_stays_intact_and_known_drafts_keep_sibling_keys() {
     let mut studio = Studio::default();
     studio.poll(&mut s);
     assert!(studio.protected.is_some());
+    studio.open_sample(case.0.join("sample.wav"), &s);
+    assert!(!studio.dialog_open());
+    assert_eq!(studio.sampler.revision(), 0);
     studio.sampled = true;
     studio.sync(&mut s);
     assert_eq!(s.studio_data(), Some(&future));
