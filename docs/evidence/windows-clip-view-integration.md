@@ -204,3 +204,13 @@ only very low level audio (mic gain or distance); spoken content at
 adequate level remains a user-hardware acceptance item. Content fidelity
 of the capture pipeline itself is objectively proven by the full-scale
 loopback clicks through the same pipeline.
+
+## Final integration record
+
+- Integration branch final commit: `2f5f22e` (`integration/windows-clip-view`, pushed as checkpoint)
+- Pre-merge gate on integration branch: ALL PASSED
+- Fast-forward merge: `main` advanced `c7e1712` → `2f5f22e`; zero divergent commits
+- Post-merge gate on main: ALL PASSED (fmt, clippy, test, test-fault, deny, cleanroom — 870 files)
+- `git merge-base --is-ancestor da45e901… origin/main` verified after push
+- Remote main SHA after push: `2f5f22e7df5e8d6b664c61ee914ed814fea9c1d0` — matches the verified local main exactly
+- 317 commits integrated since handoff main `6ea0dac`
