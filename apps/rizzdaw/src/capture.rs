@@ -6,6 +6,7 @@ mod metronome;
 mod panel;
 mod preview;
 mod review;
+mod timing;
 mod worker;
 
 #[cfg(test)]
@@ -24,6 +25,7 @@ type Frame = [f32; 2];
 type Take = Result<(PathBuf, i64), String>;
 const MAX_BARS: u16 = 128;
 const MAX_PASSES: u16 = 8;
+const MAX_OFFSET_MS: i32 = 1000;
 
 #[derive(Clone, Debug)]
 struct Saved {
@@ -81,7 +83,7 @@ impl Preferences {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         prefs.channel = prefs.channel.min(63);
-        prefs.offset_ms = prefs.offset_ms.clamp(-1000, 1000);
+        prefs.offset_ms = prefs.offset_ms.clamp(-MAX_OFFSET_MS, MAX_OFFSET_MS);
         prefs.bars = prefs.bars.min(MAX_BARS);
         prefs.click.count_bars = prefs.click.count_bars.min(2);
         prefs.click.volume = prefs.click.volume.min(100);
@@ -170,6 +172,7 @@ pub struct Recorder {
     worker: Option<JoinHandle<Result<Batch, String>>>,
     finished: Option<Take>,
     review: review::Review,
+    timing: timing::Timing,
     notice: String,
     levels: Frame,
 }
@@ -183,6 +186,7 @@ impl Default for Recorder {
             worker: None,
             finished: None,
             review: review::Review::default(),
+            timing: timing::Timing::default(),
             notice: String::new(),
             levels: [0.0; 2],
         }

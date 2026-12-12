@@ -5,7 +5,7 @@ use cpal::traits::{DeviceTrait, HostTrait};
 use egui::{Button, DragValue, Label, RichText, Ui, vec2};
 use rizz_ui::theme::tokens as color;
 
-use super::{MAX_BARS, MAX_PASSES, Recorder, device};
+use super::{MAX_BARS, MAX_OFFSET_MS, MAX_PASSES, Recorder, device};
 
 impl Recorder {
     #[cfg(test)]
@@ -124,13 +124,21 @@ impl Recorder {
             ui.small(format!("{} consecutive bars · one WAV per pass. Backing does not restart or sync. Last full pass auto-imports.", (1+self.prefs.extra_passes) * self.prefs.bars));
         }
         ui.horizontal(|ui| {
-            ui.label("Offset");
+            let label = ui.label("Offset");
             ui.add(
                 DragValue::new(&mut self.prefs.offset_ms)
-                    .range(-1000..=1000)
+                    .range(-MAX_OFFSET_MS..=MAX_OFFSET_MS)
                     .suffix(" ms"),
-            );
+            )
+            .labelled_by(label.id);
             ui.weak("Negative shifts earlier");
+            if ui
+                .button("Check timing")
+                .on_hover_text("Compare two WAVs to estimate an offset for future takes")
+                .clicked()
+            {
+                self.timing.open = true;
+            }
         });
         ui.small("Audio shifted before project start is trimmed.");
         ui.add_space(6.0);
@@ -221,9 +229,18 @@ impl Recorder {
         }
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
-            let input = ui.strong("INPUT  /  ROUTING");
-            ui.add_space(6.0);
-            ui.add_enabled_ui(!active, |ui| self.settings(ui, input.id));
+            if self.timing.open && !active {
+                if let Some(offset) = self.timing.ui(ui, self.prefs.offset_ms) {
+                    self.prefs.offset_ms = offset;
+                    self.notice = format!(
+                        "Offset {offset:+} ms for future takes. Save input preferences to keep it."
+                    );
+                }
+            } else {
+                let input = ui.strong("INPUT  /  ROUTING");
+                ui.add_space(6.0);
+                ui.add_enabled_ui(!active, |ui| self.settings(ui, input.id));
+            }
             let ui = &mut cols[1];
             egui::Frame::new()
                 .fill(color::PANEL)
@@ -269,7 +286,7 @@ impl Recorder {
                     ui.horizontal(|ui| {
                         if ui
                             .add_enabled(
-                                !active && self.finished.is_none(),
+                                !active && self.finished.is_none() && !self.timing.open,
                                 Button::new(RichText::new("Record").strong().color(color::BG))
                                     .fill(color::DANGER)
                                     .min_size(vec2(110.0, 34.0)),
