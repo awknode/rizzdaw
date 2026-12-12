@@ -8,6 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use rizz_engine::analysis::{Analysis, analyze};
+use rizz_ui::theme::signal::{self, AQUA, LILAC};
 use rizz_ui::theme::{DANGER, SUCCESS, WARNING};
 use rizzdaw_cli::{Progress, RenderArgs, Rendered, Staging};
 
@@ -173,8 +174,12 @@ pub(crate) struct ExportDialog {
     path: String,
     options: WavOptions,
     job: Option<WavExport>,
-    status: Option<(egui::Color32, String)>,
-    check: Option<Result<Analysis, String>>,
+    status: Option<Outcome>,
+}
+
+enum Outcome {
+    Message(egui::Color32, String),
+    Published { path: String, done: Completed },
 }
 
 impl ExportDialog {
@@ -184,7 +189,6 @@ impl ExportDialog {
         }
         self.open = true;
         self.status = None;
-        self.check = None;
         self.options.rate = session.audio.rate();
         self.path = session
             .project_path()
@@ -202,25 +206,14 @@ impl ExportDialog {
             ctx.request_repaint_after(Duration::from_millis(33));
             if let Some(result) = job.poll_checked() {
                 self.status = Some(if job.progress.cancelled() {
-                    (WARNING, "Export cancelled.".into())
+                    Outcome::Message(WARNING, "Export cancelled.".into())
                 } else {
                     match result {
-                        Ok(Completed {
-                            rendered: done,
-                            check,
-                        }) => {
-                            self.check = Some(check);
-                            let text = format!(
-                                "Exported {} frames at {} Hz to {}",
-                                done.frames, done.rate, self.path
-                            );
-                            if done.warnings.is_empty() {
-                                (SUCCESS, text)
-                            } else {
-                                (WARNING, format!("{text}\n{}", done.warnings))
-                            }
-                        }
-                        Err(error) => (DANGER, format!("Export failed: {error}")),
+                        Ok(done) => Outcome::Published {
+                            path: self.path.clone(),
+                            done,
+                        },
+                        Err(error) => Outcome::Message(DANGER, format!("Export failed: {error}")),
                     }
                 });
                 self.job = None;
@@ -229,12 +222,23 @@ impl ExportDialog {
             }
         }
         egui::Modal::new(egui::Id::unique("export-wav")).show(ctx, |ui| {
-            ui.set_width(460.);
-            ui.heading("Export WAV");
-            ui.weak("Stereo master · From the start to the last clip · Includes unsaved edits");
-            ui.weak("MIDI clips need their current backing WAV to export.");
+            ui.set_width((ctx.content_rect().width() - 48.).clamp(300., 536.));
+            ui.spacing_mut().item_spacing.y = 5.;
+            ui.horizontal(|ui| {
+                ui.label(signal::title("Export WAV"));
+                signal::tag(ui, "STEREO MASTER", AQUA);
+                if let Some(name) = session.project_path().and_then(Path::file_stem) {
+                    signal::summary(ui, &name.to_string_lossy());
+                }
+            });
+            ui.label(signal::field("Start to last clip · Includes unsaved edits"));
+            ui.label(signal::hint(
+                "MIDI clips need their current backing WAV to export.",
+            ));
             ui.separator();
-            ui.add_enabled_ui(self.job.is_none(), |ui| self.controls(ui));
+            ui.add_enabled_ui(self.job.is_none(), |ui| {
+                self.controls(ui, session.audio.rate())
+            });
             ui.separator();
             if let Some(job) = &self.job {
                 let percent = job.percent();
@@ -253,33 +257,26 @@ impl ExportDialog {
                     job.cancel();
                 }
             } else {
-                if let Some((color, text)) = &self.status {
+                if let Some(outcome) = &self.status {
+                    let used = ui.min_rect().height();
                     egui::ScrollArea::vertical()
-                        .min_scrolled_height(if self.check.is_some() { 210. } else { 64. })
-                        .max_height(210.)
-                        .auto_shrink([true, self.check.is_none()])
-                        .show(ui, |ui| {
-                            if let Some(check) = &self.check {
-                                match check {
-                                    Ok(report) => summary(ui, report),
-                                    Err(error) => {
-                                        ui.weak(format!("Level check: {error}"));
-                                    }
-                                }
-                            }
-                            ui.colored_label(*color, text);
-                        });
+                        .min_scrolled_height(64.)
+                        .max_height((ctx.content_rect().height() - used - 108.).clamp(64., 260.))
+                        .show(ui, |ui| outcome.show(ui));
+                    ui.separator();
                 }
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(!self.path.is_empty(), egui::Button::new("Start export"))
+                        .add_enabled(
+                            !self.path.is_empty(),
+                            signal::primary("Start export", LILAC),
+                        )
                         .clicked()
                     {
                         self.status = None;
-                        self.check = None;
                         match session.export_wav(&self.path, self.options) {
                             Ok(job) => self.job = Some(job),
-                            Err(error) => self.status = Some((DANGER, error)),
+                            Err(error) => self.status = Some(Outcome::Message(DANGER, error)),
                         }
                         ctx.request_repaint();
                     }
@@ -291,13 +288,21 @@ impl ExportDialog {
         });
     }
 
-    fn controls(&mut self, ui: &mut egui::Ui) {
+    fn controls(&mut self, ui: &mut egui::Ui, engine_rate: u32) {
+        let label = ui
+            .horizontal_wrapped(|ui| {
+                let label = signal::section(ui, "DESTINATION", LILAC);
+                ui.label(signal::hint(
+                    "Choose a new file. Existing files are never replaced.",
+                ));
+                label
+            })
+            .inner;
         ui.horizontal(|ui| {
-            let label = ui.label("Destination");
             ui.add(
                 egui::TextEdit::singleline(&mut self.path)
                     .hint_text("New WAV file")
-                    .desired_width(280.),
+                    .desired_width(ui.available_width() - 96.),
             )
             .labelled_by(label.id);
             if ui.button("Browse…").clicked()
@@ -317,61 +322,185 @@ impl ExportDialog {
                 self.path = path.to_string_lossy().into_owned();
             }
         });
-        ui.weak("Choose a new file. Existing files are never replaced.");
-        ui.horizontal(|ui| {
-            ui.label("Sample rate");
+        ui.add_space(4.);
+        ui.horizontal_wrapped(|ui| {
+            signal::section(ui, "RENDER SETTINGS", LILAC);
+            ui.selectable_value(
+                &mut self.options.rate,
+                engine_rate,
+                format!("Match engine · {engine_rate} Hz"),
+            );
+        });
+        setting(ui, "Sample rate", |ui| {
             for rate in [44_100, 48_000, 88_200, 96_000, 192_000] {
-                ui.selectable_value(&mut self.options.rate, rate, format!("{rate} Hz"));
+                ui.selectable_value(
+                    &mut self.options.rate,
+                    rate,
+                    signal::value(format!("{rate} Hz")),
+                );
             }
         });
-        ui.horizontal(|ui| {
-            ui.label("Block size");
+        setting(ui, "Block size", |ui| {
             for block in [64, 128, 256, 512, 1024, 2048, 4096] {
-                ui.selectable_value(&mut self.options.block, block, block.to_string());
+                ui.selectable_value(
+                    &mut self.options.block,
+                    block,
+                    signal::value(block.to_string()),
+                );
             }
-            ui.weak("frames");
+            ui.label(signal::hint("frames"));
         });
-        ui.horizontal(|ui| {
-            ui.label("Format");
+        setting(ui, "Format", |ui| {
             ui.radio_value(&mut self.options.pcm24, false, "Float32");
             ui.radio_value(&mut self.options.pcm24, true, "PCM24 · TPDF dither");
         });
     }
 }
 
+fn setting(ui: &mut egui::Ui, label: &str, choices: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.add_sized(
+            [88., 26.],
+            egui::Label::new(signal::field(label)).halign(egui::Align::Min),
+        );
+        ui.spacing_mut().button_padding.x = 7.;
+        ui.spacing_mut().item_spacing.x = 4.;
+        ui.horizontal_wrapped(choices);
+    });
+}
+
+impl Outcome {
+    fn show(&self, ui: &mut egui::Ui) {
+        match self {
+            Self::Message(color, text) => {
+                ui.colored_label(*color, text);
+            }
+            Self::Published { path, done } => {
+                let render = &done.rendered;
+                ui.horizontal_wrapped(|ui| {
+                    signal::section(ui, "EXPORTED", SUCCESS);
+                    ui.label(signal::value(format!(
+                        "{} frames · {} Hz",
+                        render.frames, render.rate
+                    )));
+                });
+                ui.label(signal::hint(path));
+                if !render.warnings.is_empty() {
+                    ui.colored_label(WARNING, &render.warnings);
+                }
+                match &done.check {
+                    Ok(report) => summary(ui, report),
+                    Err(error) => {
+                        ui.colored_label(WARNING, format!("Level check: {error}"));
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn summary(ui: &mut egui::Ui, report: &Analysis) {
     let level =
         |v: Option<f64>, unit: &str| v.map_or_else(|| "—".into(), |v| format!("{v:.1} {unit}"));
-    ui.strong(format!("Export check · {:.2} s", report.duration_seconds));
-    egui::Grid::new("export-check").show(ui, |ui| {
-        ui.label("Sample peak")
-            .on_hover_text("Highest recorded sample. Peaks between samples are not measured.");
-        ui.monospace(level(report.sample_peak_dbfs, "dBFS"));
-        ui.label("RMS");
-        ui.monospace(level(report.rms_dbfs, "dBFS"));
-        ui.end_row();
-        ui.label("Integrated")
-            .on_hover_text("Average loudness with quiet passages gated out.");
-        ui.monospace(level(report.integrated_lufs, "LUFS"));
-        ui.label("L/R correlation")
-            .on_hover_text("+1 means aligned. Negative values can indicate cancellation in mono.");
-        ui.monospace(
-            report
-                .stereo_correlation
-                .map_or_else(|| "—".into(), |v| format!("{v:+.2}")),
-        );
-        ui.end_row();
+    ui.horizontal(|ui| {
+        signal::section(ui, "LEVEL CHECK", AQUA);
+        ui.label(signal::value(format!("{:.2} s", report.duration_seconds)));
     });
+    let narrow = ui.available_width() < 420.;
+    egui::Grid::new("export-check")
+        .spacing([16., 3.])
+        .min_row_height(18.)
+        .show(ui, |ui| {
+            ui.label(signal::hint("Sample peak"))
+                .on_hover_text("Highest recorded sample. Peaks between samples are not measured.");
+            ui.label(signal::value(level(report.sample_peak_dbfs, "dBFS")));
+            if narrow {
+                ui.end_row();
+            }
+            ui.label(signal::hint("RMS"));
+            ui.label(signal::value(level(report.rms_dbfs, "dBFS")));
+            ui.end_row();
+            ui.label(signal::hint("Integrated"))
+                .on_hover_text("Average loudness with quiet passages gated out.");
+            ui.label(signal::value(level(report.integrated_lufs, "LUFS")));
+            if narrow {
+                ui.end_row();
+            }
+            ui.label(signal::hint("L/R correlation")).on_hover_text(
+                "+1 means aligned. Negative values can indicate cancellation in mono.",
+            );
+            ui.label(signal::value(
+                report
+                    .stereo_correlation
+                    .map_or_else(|| "—".into(), |v| format!("{v:+.2}")),
+            ));
+            ui.end_row();
+        });
     let limit = format!("Samples at or beyond the limit: {}", report.clipped_samples);
     if report.clipped_samples > 0 {
         ui.colored_label(WARNING, limit);
     } else {
-        ui.label(limit);
+        ui.label(signal::hint(limit));
     }
     for hint in &report.advice {
-        ui.label(hint);
+        ui.label(signal::field(hint));
     }
-    ui.separator();
+}
+
+#[test]
+fn match_engine_keeps_format_and_block_with_results_at_720p() {
+    use crate::{AppOptions, AppPaths};
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let session = Session::new(&AppOptions {
+        null_audio: true,
+        paths: Some(AppPaths::under(dir.path())),
+        ..Default::default()
+    })
+    .unwrap();
+    let rate = session.audio.rate();
+    let mut dialog = ExportDialog::default();
+    dialog.open(&session);
+    dialog.path = "Mix.wav".into();
+    dialog.status = Some(Outcome::Published {
+        path: dialog.path.clone(),
+        done: Completed {
+            rendered: Rendered {
+                frames: 1,
+                rate,
+                warnings: String::new(),
+            },
+            check: analyze(rate, 2, None, [Ok::<_, String>(1.), Ok(-1.)].into_iter()),
+        },
+    });
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(egui::vec2(1280., 720.))
+        .build_ui_state(
+            move |ui, dialog: &mut ExportDialog| dialog.show(ui.ctx(), &session),
+            dialog,
+        );
+    h.run_steps(4);
+    for label in ["44100 Hz", "4096", "PCM24 · TPDF dither"] {
+        h.get_by_label(label).click();
+        h.run_steps(2);
+    }
+    assert_eq!(h.state().options.rate, 44100);
+    h.get_by_label(&format!("Match engine · {rate} Hz")).click();
+    h.run_steps(2);
+    assert_eq!(h.state().options.rate, rate);
+    assert!(h.state().options.pcm24);
+    assert_eq!(h.state().options.block, 4096);
+    assert!(h.get_by_label("Export WAV").rect().top() > 0.);
+    let start = h.get_by_label("Start export").rect();
+    assert!(start.bottom() < 720.);
+    assert!(
+        h.get_by_label("Samples at or beyond the limit: 2")
+            .rect()
+            .bottom()
+            < start.top()
+    );
 }
 
 #[test]
