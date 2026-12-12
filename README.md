@@ -9,10 +9,10 @@ project from the app or the command line.
 
 [Build and run](#build-and-run) · [First beat](#make-a-beat) · [Studio](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [MCP setup](docs/mcp.md) · [Shortcuts](#keyboard-controls)
 
-> **Studio Flow preview.** `preview/flow` includes Clip View, Sessions and Workspace
+> **Timeline Takes preview.** `preview/takes` includes Studio Flow, Clip View, Sessions and Workspace
 > plus the [Windows fixes from Link](docs/evidence/link-windows.md). Use a copy
-> of your project to try it. The latest native Windows verification covers Link
-> on `main`. [Try the Studio workflow](docs/flow.md).
+> of your project to try it. The latest native Windows verification covers
+> [Clip View on main](docs/evidence/windows-clip-view-integration.md). [Try the Studio workflow](docs/flow.md).
 
 ## Start with a song
 
@@ -28,13 +28,14 @@ included. No plugins required.
 |---|---|
 | Hear a finished arrangement | Open [Afterglow Mix](#follow-a-sound) and press **Space**. |
 | Edit what you hear | Read notes, drum steps and waveforms directly on the timeline. [Click a clip](docs/workspace.md) to open its editor below. |
+| Layer a performance | Press **Alt+4** for a new track, or right-click a lane and choose **Overdub here**. Check the start marker and press [Record](docs/studio.md#record-a-take). |
 | Write something together | Build [Radio Walk](docs/link.md), a four-bar song with an editable drum grid, bass ducking and a moving filter. |
 | Shape a sound | Select a track, open **Ideas**, and compare changes before you apply one. |
 | Let an agent follow playback | Search for **Agent Link** with **Ctrl+K**. Start with status only. [Connect a local client](docs/mcp.md). |
 
 ## Make a beat
 
-![The native Drums tab with an editable four-part groove](docs/screenshots/pulse-drums.png)
+![The native Drums tab with an editable four-part groove](docs/screenshots/learn-drums.png)
 
 Open **Drums**, choose a groove and press **Preview**.
 Each square is one sixteenth note. Click to play a hit, tap it again to
@@ -166,7 +167,7 @@ and [Rustup](https://rustup.rs/). The repository pins Rust 1.100.1.
 | Linux x86-64 | ALSA headers, X11/Wayland development files and a Vulkan driver. [Debian package list and device setup](docs/linux-development.md). |
 
 ```sh
-git clone --branch preview/flow https://github.com/mojomast/rizzdaw.git
+git clone --branch preview/takes https://github.com/mojomast/rizzdaw.git
 cd rizzdaw
 cargo build --locked -p rizzdaw -p rizzdaw-cli
 cargo run --locked -p rizzdaw

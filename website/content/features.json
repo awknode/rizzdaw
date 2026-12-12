@@ -37,11 +37,11 @@
     "title": "Create beats & melodies",
     "intro": "Start with a drum grid, a chord progression or a slice of your own recording. Use Preview to hear the idea before adding it to the song.",
     "image": "learn-drums.png",
-    "alt": "A 16-step grid in the Drums drawer. A quiet percussion hit on step 2 has velocity 48.",
+    "alt": "The Drums drawer aligns each pad, sound and gain control with its row of 16 steps. Each hit shows its velocity.",
     "features": [
       {
         "title": "Program a beat",
-        "text": "Place hits on four rows of 16 steps. Soften every other hi-hat, add swing, then choose Print audio to put the bar on a new track."
+        "text": "Place hits on four rows of 16 steps. Right-click a row to rotate its rhythm or repeat its first half. Soften every other hi-hat, add swing, then choose Print audio to put the bar on a new track."
       },
       {
         "title": "Reopen a printed beat",
@@ -68,9 +68,9 @@
   {
     "slug": "record",
     "title": "Record & compare takes",
-    "intro": "Capture a performance as audio or overdub MIDI notes into a loop. Windows audio recording is still under review in this preview.",
-    "image": "pulse-takes.png",
-    "alt": "The Record audio panel shows the second of two one-bar takes, with controls to preview it or add it as a track.",
+    "intro": "Watch a take grow on the timeline. Record onto a new track or right-click a track and choose Overdub here to add a layer at that spot. Windows verification of these new controls is pending.",
+    "image": "timeline-passes.png",
+    "alt": "Take 1 occupies its own lane. The Record audio panel shows the second of two two-bar passes, with controls to preview or add it as a track.",
     "features": [
       {
         "title": "Choose an input",

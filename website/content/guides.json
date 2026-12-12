@@ -102,12 +102,12 @@
     "intro": "Build a steady kick and an offbeat hi-hat, then tuck a quiet snare hit just before beat three. Turn the bar into a clip you can reopen in Drums.",
     "minutes": 5,
     "image": "learn-drums.png",
-    "alt": "Drums has four sound rows and 16 numbered columns. The velocity controls show the strength of the selected hit.",
+    "alt": "Drums has four sound rows and four groups of four steps. The velocity controls show the strength of the selected hit.",
     "needs": "A new project (Ctrl+N). The built-in drum sounds are enough for this beat.",
     "steps": [
       {
         "title": "Start with an empty grid",
-        "text": "Press Enter to put the arrangement cursor at the start. In the Studio strip, click Drums. Under Groove, choose Empty. Each group of four steps lasts one beat."
+        "text": "Press Enter to put the arrangement cursor at the start. In the Studio strip, click Drums. Under Groove, choose Empty. Count each group as 1 e & a, then 2 e & a. The four beat numbers mark steps 1, 5, 9 and 13."
       },
       {
         "title": "Set the pulse",
@@ -118,7 +118,7 @@
       },
       {
         "title": "Fill the gaps",
-        "text": "On Hat, click steps 3, 7, 11 and 15. Turn on Repeat and click Preview. Listen for a hat halfway between each pair of kicks, then click Stop preview."
+        "text": "On Hat, click steps 3 and 7, under the first two & marks. Right-click the Hat row and choose Copy 1–8 to 9–16. Turn on Repeat and click Preview. Listen for a hat halfway between each pair of kicks, then click Stop preview."
       },
       {
         "title": "Add a quiet snare",
@@ -305,13 +305,13 @@
     "title": "Record two takes with one count-in",
     "intro": "Sing the same line twice without stopping. Compare the performances from the same point in the song and keep your favorite in the mix.",
     "minutes": 7,
-    "image": "pulse-takes.png",
+    "image": "timeline-passes.png",
     "alt": "Record audio lists two passes under Session takes, with controls to preview a pass or add it as a track.",
     "needs": "A working microphone input, headphones and a project in 4/4. Use matching input and default output sample rates for monitoring.",
     "steps": [
       {
         "title": "Choose the recording start",
-        "text": "Stop playback and press Enter to return to the start. In the Studio strip, click Record. Choose Expand if you need more room for the input settings."
+        "text": "Stop playback and press Enter to return to the start. Click Record in the Studio strip. Check that Record to shows New track and the timeline marker is at bar 1. Choose Expand for more room."
       },
       {
         "title": "Select your microphone",
@@ -319,13 +319,13 @@
       },
       {
         "title": "Set up two passes",
-        "text": "Set Punch to 2 bars first, then Passes to 2 and Offset to 0 ms. Leave Play arrangement on capture start off. Backing playback won’t restart for the second pass."
+        "text": "Set Punch to 2 bars first, then Passes to 2 and Offset to 0 ms. Leave Play along off. Backing playback won’t restart for the second pass."
       },
       {
         "title": "Count in once",
-        "text": "Set Count-in to 1 bar, turn on During take and set Click volume low. Click Record inside the panel. After four clicks, sing for eight beats and repeat immediately for eight more.",
-        "image": "live-count.png",
-        "alt": "The count-in display shows four beats and a mono input meter during a one-bar count-in.",
+        "text": "Set Count-in to 1 bar. Set Click volume to 0% for a visual count, or turn it up a little to hear the beat in your headphones. Click Record inside the panel. After the four-beat count, sing for eight beats and repeat immediately for eight more.",
+        "image": "timeline-count.png",
+        "alt": "The timeline shows a new recording lane during a one-bar count-in, with three beats remaining and a mono input meter.",
         "caption": "The count-in comes before the first pass only."
       },
       {
@@ -335,6 +335,13 @@
       {
         "title": "Compare one voice at a time",
         "text": "Close Studio with ×. Click M on one take, then press Enter and Space to play. Stop, swap the mute buttons and replay from the start. Leave your favorite unmuted and save the project."
+      },
+      {
+        "title": "Optional: layer a harmony",
+        "text": "Right-click where the harmony should enter on the unmuted track. Choose Overdub here. Check the bar and beat, set Punch to 0 and press Record. Stop with Space. Both clips play together through the same fader. Right-click the overlap and choose Open layer… to reach either clip.",
+        "image": "timeline-overdub.png",
+        "alt": "The recording trace starts on bar 3 of Carbon break. The Record to control shows the first track.",
+        "caption": "The original plays underneath the new clip. Play along starts backing playback during capture; check timing by ear because the input and playback clocks are independent."
       }
     ],
     "tip": "If recording stops unexpectedly, check Session takes for a Partial WAV before trying again. Use Preview · first 10 s to hear what survived. Add anything worth keeping to the project before closing the session."

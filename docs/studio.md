@@ -262,7 +262,10 @@ For a first test, use headphones and record a short phrase. If the app
 shows **Null audio**, restart with an audio device before recording.
 
 1. Set the song tempo and move the playhead to the take's starting point.
-   Open **Record**. Choose a device, or **Refresh** to pick up a new input.
+   Open **Record** (**Alt+4**) to prepare a new track. Check the destination
+   and start marker on the timeline. To layer audio instead, right-click the
+   spot on an existing track and choose **Overdub here**. Choose a device,
+   or **Refresh** to pick up a new input.
    Choose **Mono** and the channel for a microphone. **Stereo** uses the
    selected channel and its neighbor.
 2. Set **Punch** to **2** bars and **Passes** to **1**. At 120 BPM you'll
@@ -275,20 +278,41 @@ shows **Null audio**, restart with an audio device before recording.
    abandons the take. The click is routed to the monitor; use headphones
    to keep it from bleeding into a microphone.
 
-![Record audio counting down one bar before capture with the input level shown](screenshots/live-count.png)
+![Record audio counting down one bar before capture with the input level shown](screenshots/timeline-count.png)
 
-*Use the count to get ready. The click isn't added to the WAV.*
+*Use the count to get ready. The click isn't added to the WAV. If your
+output device interrupts the count, try a visual count with **Click volume**
+at zero and monitoring off.*
 
 4. Use headphones for **Monitor this take**. The default output and input
    must run at the same rate. If you already hear the input through an
    interface's direct monitor, leave software monitoring off. **Save input
    preferences** remembers the input settings; monitoring resets to off.
-5. Enable **Play arrangement on capture start** if you want backing audio.
-   Choose **Record** inside the panel. Watch the meter, then **Stop** or
+5. Enable **Play along** if you want backing audio.
+   Choose **Record** inside the panel. Watch the take grow in the timeline.
+   Click **Stop**, press **Space** during recording, or
    let the punch finish. Wait for the WAV to finish writing. On an input
    or disk error, check the reported path for a partial take before retrying.
-6. The take appears on a new audio track. Choose **Send last take to sampler**
+6. The take appears as a clip on the chosen track. Choose **Send last take to sampler**
    or **Sampler → Load last take** to cut it into playable pads.
+
+### Overdub at a particular bar
+
+Stop the song. Right-click a clip or an empty part of its lane at the spot
+you want, then choose **Overdub here**. Check **Record to** and the bar and
+beat before starting. The menu remembers where you clicked, using the current
+snap setting. Hold **Alt** while right-clicking to bypass snap. Choose
+**Record here on new track** to use the same spot with a separate fader.
+
+![Recording a second layer at bar 3 over Carbon break. The live trace grows to the right; the input meter is below.](screenshots/timeline-overdub.png)
+
+The original clips stay in the song. Where they
+overlap the new take, both play through the same track controls and effects.
+Check your levels: adding another layer can make the track louder. To keep
+the performances independently mixable, choose **New track** instead.
+Right-click an overlapping clip and choose **Open layer…** to access a
+covered clip. Use **Ctrl+Z** in the arrangement to undo the addition.
+After the take, the next recording defaults to a new track again.
 
 Placement uses the chosen timeline tick and a manual offset. Starting the
 input stream and starting playback aren't sample-locked. Test your interface
@@ -333,7 +357,7 @@ record up to 128 bars total. One count-in precedes the whole run. The
 input continues while the writer starts each new WAV. Backing playback
 doesn't restart or synchronize at pass boundaries.
 
-![Two passes listed under Session takes, with the second selected and its preview and add controls below](screenshots/pulse-takes.png)
+![Two passes listed under Session takes, with the second selected and its preview and add controls below](screenshots/timeline-passes.png)
 
 *Each pass has its own WAV. The session label helps you remember which one to keep.*
 

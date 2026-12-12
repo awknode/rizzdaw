@@ -14,7 +14,7 @@ desktop app or use the optional terminal lesson to add chords, bass and lead.
    plays one sound; each group of four columns is one beat. Listen for the
    softer snare just before beat three. That's a *ghost note*.
 
-![Drums grid with four sound rows, sixteen numbered steps and velocity controls below the selected cell](screenshots/learn-drums.png)
+![Four drum pads aligned with their colored steps. The velocity strip underneath follows the selected pad and step.](screenshots/learn-drums.png)
 
 *This example shows the Pulse groove. In Side Street, look for 34 on the Snare row at step 8.*
 
@@ -27,6 +27,13 @@ desktop app or use the optional terminal lesson to add chords, bass and lead.
 **Keyboard tip:** With the grid focused, arrows move between cells, Space
 toggles a hit, **+** and **−** change its strength (velocity), and **1–4**
 play the pads. Use **Stop preview** before listening to the whole song.
+
+**Try a variation:** Each group counts **1 e & a**, then **2 e & a**,
+and so on. Each number starts a beat (steps 1, 5, 9 and 13). Right-click
+any step on the Hat row or use **Shift+F10**. Choose **Rotate right 1 step**
+to move just the hats one sixteenth later. Step 16 wraps to step 1. Use
+**Undo beat** to compare. **Copy 1–8 to 9–16** repeats the first two beats
+of one row, including the rests, replacing the last two beats.
 
 ### Put the beat in the song
 

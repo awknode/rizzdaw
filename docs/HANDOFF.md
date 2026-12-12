@@ -3,12 +3,12 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
-## Studio Flow preview · 2026-12-12
+## Timeline Takes preview · 2026-12-12
 
-Use **`preview/flow`** for the complete candidate, including Clip View `da45e90`, Sessions `0b31b4b`, Workspace
+Use **`preview/takes`** for the complete candidate, including Studio Flow `e43c036`, Clip View `da45e90`, Sessions `0b31b4b`, Workspace
 `60f3aea` and [Night Market](../examples/night-market/README.md). It includes the
 website `95c3420`, Link `ad3d509` and their predecessors. Do not merge
-individual tasks. See [Linux results](evidence/workspace-linux.md) for
+individual tasks. See [Linux results](evidence/takes-linux.md) for
 tested workflows and limits. Walk through [Workspace](workspace.md) at
 1280×720 and on a scaled high-DPI monitor. Check clip switching, editing,
 dock/float transitions, file dialogs, focus and close during recording.
@@ -16,12 +16,17 @@ Check the [Clip View tasks](clip-view-design.md) with Night Market. Compare
 notes, steps and waveforms at overview zoom and after a split, undo and
 tempo change. Check text-field undo, retracting a Shift selection and
 dropping a WAV behind a dialog with Explorer.
+Capture a short take to a new lane, then right-click both a clip and a gap
+on a track and overdub at each point. Check monitoring, cursor placement,
+count-in cancellation, the live trace, undo, project reload, offset and
+disconnection on real devices. Verify the drum layout in compact, floating
+and expanded Studio, including step and row menu actions.
 Test [Studio Flow](flow.md) with the US and a localized Windows keyboard,
 including shortcut focus while editing text and dismissing context menus.
-This candidate carries the Windows code fixes and evidence from `main` via
-cherry-picks. The branches have diverged. Reconcile the current main and
-preview documentation on a Windows integration branch, keeping both the
-Link verification history and the latest workflows. Verify the combined tree.
+This candidate replays Studio Flow and Timeline Takes on the Windows-verified
+Clip View baseline `231d716`. Fetch current `main` before integration; keep
+the [capture fixes and diagnostics](evidence/windows-clip-view-integration.md).
+Review the changed shortcut sheet on the Windows reference machine.
 
 The Link wave portion was already Windows-verified on `main` (see [Windows evidence](evidence/link-windows.md)); the Workspace, Sessions and Clip View additions are now Windows-verified as well — see the [Windows integration evidence](evidence/windows-clip-view-integration.md) for gate results, the capture start-transient correction, recording alignment measurements and remaining hardware acceptance items (spoken-word mic take at adequate level, wired loopback at two buffer sizes, physical MIDI hardware, R-PERF-04 formal run).
 

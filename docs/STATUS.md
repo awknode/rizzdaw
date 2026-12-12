@@ -1,5 +1,13 @@
 # RizzDAW — implementation status
 
+## Timeline Takes preview · 2026-12-12
+
+`preview/takes` builds on Windows-verified `main` at `231d716` and includes
+Studio Flow. Try [timeline recording and overdubs](studio.md#record-a-take)
+or [the adaptive drum grid](pulse.md#make-the-beat-your-own). See
+[Linux verification and remaining device checks](evidence/takes-linux.md).
+Windows verification of Flow and Takes is pending.
+
 ## Studio Flow preview · 2026-12-12
 
 `preview/flow` combines Clip View `da45e90` with the Windows corrections from
@@ -7,7 +15,7 @@
 [Linux verification](evidence/flow-linux.md). The new desktop
 candidate still requires native Windows integration.
 
-## Clip View preview · 2026-12-12
+## Clip View — Windows-verified on main · 2026-12-12
 
 The complete consolidated candidate (Studio, Live, Mix, Create, Pulse, Link,
 Website, Workspace, Sessions, Clip View) is integrated and verified on native
