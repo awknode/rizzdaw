@@ -1,7 +1,12 @@
 use super::*;
 use crate::{AppOptions, AppPaths, RizzApp};
 use egui_kittest::{Harness, kittest::Queryable};
+use rizz_core::{
+    Clip, ClipId, Passthrough, Ticks,
+    edit::{EditCommand, TrimEdge},
+};
 use rizz_ui::keymap::CommandId;
+use std::sync::Arc;
 use std::time::Duration;
 
 struct Case(PathBuf);
@@ -33,6 +38,228 @@ fn settle(s: &mut Session, studio: &mut Studio) {
         }
         assert!(Instant::now() < deadline, "{}", studio.status);
         std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn note(studio: &mut Studio, key: u8) -> Value {
+    let mut data = studio.midi.save();
+    data["bars"] = json!(1);
+    data["notes"] = json!([{"start":0,"duration":1440,"key":key,"velocity":112}]);
+    studio.midi.restore(&data).unwrap();
+    data
+}
+
+fn clip(s: &Session, id: ClipId) -> Arc<Clip> {
+    s.document()
+        .tracks()
+        .iter()
+        .find_map(|t| t.clip(id))
+        .unwrap()
+        .clone()
+}
+
+fn select(s: &mut Session, id: ClipId) {
+    let track = s
+        .document()
+        .tracks()
+        .iter()
+        .find(|t| t.clip(id).is_some())
+        .unwrap()
+        .id();
+    s.apply(ModelAction::Select(rizz_ui::model::Selection::single(
+        id, track,
+    )))
+    .unwrap();
+}
+
+#[test]
+fn midi_clip_collect_reopen_playback_and_independent_draft() {
+    use rizz_engine::{
+        DspProcessorFactory, EngineConfig, MediaCacheProvider, NoPlugins, OfflineRenderer, compile,
+    };
+    let case = Case::new();
+    let mut s = Session::new(&case.options()).unwrap();
+    let mut studio = Studio::default();
+    settle(&mut s, &mut studio);
+    studio.switch(Some(Tab::Midi));
+    let first = note(&mut studio, 60);
+    let empty = s.document().clone();
+    studio.submit_midi(&mut s, false).unwrap();
+    assert!(studio.submit_midi(&mut s, false).is_err());
+    let second = note(&mut studio, 72); // while the first snapshot is in flight
+    settle(&mut s, &mut studio);
+    assert_eq!(
+        s.doc().tracks.len(),
+        empty.tracks().len() + 1,
+        "{}",
+        studio.status
+    );
+    assert_eq!(s.undo_label().as_deref(), Some("Add MIDI clip"));
+    let id = s.selection().clips[0];
+    let source = clip(&s, id);
+    assert_eq!(source.length(), Ticks(3840));
+    assert!(source.name().contains("MIDI"));
+    let data: Value = serde_json::from_str(source.passthrough().as_json().unwrap()).unwrap();
+    assert_eq!(
+        data,
+        json!({"org.rizzdaw.pattern":{"version":1,"midi":first,"instrument":"synth"}})
+    );
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(&empty, s.document()));
+    s.apply(ModelAction::Redo).unwrap();
+    studio.submit_midi(&mut s, false).unwrap();
+    settle(&mut s, &mut studio);
+    let other = s.selection().clips[0];
+    assert_ne!(other, id);
+    assert_ne!(source.media(), clip(&s, other).media());
+    let path = case.0.join("portable.rizz");
+    s.save(crate::SaveKind::Collect, &path).unwrap();
+    settle(&mut s, &mut studio);
+    std::fs::remove_dir_all(s.paths.local.join("Prints")).unwrap();
+    s.open(&path).unwrap();
+    settle(&mut s, &mut studio);
+    assert!(!s.is_dirty());
+    assert!(s.media.missing.is_empty());
+    assert_eq!(studio.midi.save(), second);
+    assert_eq!(clip(&s, id).passthrough(), source.passthrough());
+    let rate = s.engine().sample_rate;
+    let backing = s.audio.cache.get(source.media(), rate).unwrap();
+    assert!(backing.channel(0).iter().any(|x| x.abs() > 0.05));
+    let plan = compile(
+        s.document(),
+        &MediaCacheProvider::new(s.audio.cache.clone()),
+        &DspProcessorFactory::new(),
+        &NoPlugins,
+        EngineConfig::new(rate, 512),
+    )
+    .unwrap();
+    let (left, _) = OfflineRenderer::new(Arc::new(plan), 512)
+        .unwrap()
+        .render(4096);
+    assert!(left.iter().any(|x| x.abs() > 0.01));
+    studio.switch(Some(Tab::Midi));
+    select(&mut s, id);
+    assert!(!studio.can_update(&s));
+    studio.load_midi(&s).unwrap();
+    assert_eq!(studio.midi.save(), first);
+    select(&mut s, other);
+    assert!(studio.submit_midi(&mut s, true).is_err());
+    studio.load_midi(&s).unwrap();
+    assert_eq!(studio.midi.save(), second);
+}
+
+#[test]
+fn midi_duplicate_trim_revise_and_undo_in_place() {
+    let case = Case::new();
+    let mut s = Session::new(&case.options()).unwrap();
+    let mut studio = Studio::default();
+    settle(&mut s, &mut studio);
+    studio.switch(Some(Tab::Midi));
+    let first = note(&mut studio, 60);
+    studio.submit_midi(&mut s, false).unwrap();
+    settle(&mut s, &mut studio);
+    let original = clip(&s, s.selection().clips[0]);
+    let path = selected_source(&s).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let id = ClipId::new();
+    s.apply(ModelAction::Edit(EditCommand::DuplicateClips {
+        clips: vec![original.id()],
+        new_ids: vec![id],
+    }))
+    .unwrap();
+    select(&mut s, id);
+    s.apply(ModelAction::Edit(EditCommand::TrimClip {
+        clip: id,
+        edge: TrimEdge::Start,
+        delta: Ticks(480),
+    }))
+    .unwrap();
+    assert_eq!(clip(&s, id).passthrough(), original.passthrough());
+    studio.load_midi(&s).unwrap();
+    assert_eq!(studio.midi.save(), first);
+    let revision = note(&mut studio, 69);
+    studio.submit_midi(&mut s, true).unwrap();
+    s.apply(ModelAction::Edit(EditCommand::MoveClip {
+        clip: id,
+        dx: Ticks(960),
+        to_track: None,
+    }))
+    .unwrap();
+    let before = s.document().clone();
+    let old = clip(&s, id);
+    settle(&mut s, &mut studio);
+    assert_eq!(s.undo_label().as_deref(), Some("Update MIDI clip"));
+    let updated = clip(&s, id);
+    assert_eq!(updated.start(), Ticks(5280));
+    assert_eq!(updated.length(), Ticks(3360));
+    assert_eq!(updated.source_offset(), old.source_offset());
+    assert!(updated.source_offset().get() > 0);
+    assert_ne!(updated.media(), original.media());
+    assert_ne!(selected_source(&s).unwrap(), path);
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    assert_eq!(clip(&s, original.id()), original);
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(&before, s.document()));
+    assert!(studio.submit_midi(&mut s, true).is_err());
+    s.apply(ModelAction::Redo).unwrap();
+    select(&mut s, id);
+    studio.load_midi(&s).unwrap();
+    assert_eq!(studio.midi.save(), revision);
+    studio.submit_midi(&mut s, true).unwrap();
+    s.apply(ModelAction::Edit(EditCommand::DeleteClips {
+        clips: vec![id],
+    }))
+    .unwrap();
+    let deleted = s.document().clone();
+    settle(&mut s, &mut studio);
+    assert!(Arc::ptr_eq(&deleted, s.document()));
+    assert!(studio.status.contains("removed"), "{}", studio.status);
+}
+
+#[test]
+fn midi_unknown_fields_round_trip_and_future_clip_is_protected() {
+    let case = Case::new();
+    let mut s = Session::new(&case.options()).unwrap();
+    let mut studio = Studio::default();
+    settle(&mut s, &mut studio);
+    studio.switch(Some(Tab::Midi));
+    note(&mut studio, 60);
+    studio.submit_midi(&mut s, false).unwrap();
+    settle(&mut s, &mut studio);
+    let track = s.selection().track.unwrap();
+    let original = clip(&s, s.selection().clips[0]);
+    let mut data: Value = serde_json::from_str(original.passthrough().as_json().unwrap()).unwrap();
+    data["custom"] = json!({"nested":[1,true,"other"]});
+    for version in [1, 2] {
+        data["org.rizzdaw.pattern"]["version"] = json!(version);
+        let id = ClipId::new();
+        let copy = (*original)
+            .clone()
+            .with_id(id)
+            .with_passthrough(Passthrough::from_json(data.to_string()));
+        s.apply(ModelAction::Edit(EditCommand::AddClip {
+            track,
+            clip: copy,
+        }))
+        .unwrap();
+        select(&mut s, id);
+        if version == 1 {
+            studio.load_midi(&s).unwrap();
+            note(&mut studio, 65);
+            studio.submit_midi(&mut s, true).unwrap();
+            settle(&mut s, &mut studio);
+            let updated: Value =
+                serde_json::from_str(clip(&s, id).passthrough().as_json().unwrap()).unwrap();
+            assert_eq!(updated["custom"], data["custom"]);
+            assert_ne!(updated["org.rizzdaw.pattern"], data["org.rizzdaw.pattern"]);
+        } else {
+            let draft = studio.midi.save();
+            let before = s.document().clone();
+            assert!(studio.load_midi(&s).is_err());
+            assert!(studio.submit_midi(&mut s, true).is_err());
+            assert_eq!(studio.midi.save(), draft);
+            assert!(Arc::ptr_eq(&before, s.document()));
+        }
     }
 }
 
