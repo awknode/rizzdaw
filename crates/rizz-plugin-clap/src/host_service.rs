@@ -315,7 +315,10 @@ struct ProcessorRelease {
 /// The drop itself is performed by the engine's collector (or by the caller
 /// for a plan that was never submitted), never in `process`.
 struct ManagedProcessor {
-    inner: Box<dyn PluginProcessor>,
+    // `Option` lets `Drop` explicitly retire the inner processor *before*
+    // notifying the UI thread. Otherwise the notification could win a race
+    // against the final field drop on the collector thread.
+    inner: Option<Box<dyn PluginProcessor>>,
     instance: PluginInstanceId,
     checkout: u64,
     releases: mpsc::Sender<ProcessorRelease>,
@@ -329,12 +332,17 @@ impl PluginProcessor for ManagedProcessor {
         frames: usize,
         events: &[rizz_core::plugin_api::ParamEvent],
     ) {
-        self.inner.process(inputs, outputs, frames, events);
+        if let Some(inner) = &mut self.inner {
+            inner.process(inputs, outputs, frames, events);
+        }
     }
 }
 
 impl Drop for ManagedProcessor {
     fn drop(&mut self) {
+        if let Some(inner) = self.inner.take() {
+            drop(inner);
+        }
         let _ = self.releases.send(ProcessorRelease {
             instance: self.instance,
             checkout: self.checkout,
@@ -828,7 +836,7 @@ impl PluginHostService {
         Ok(HostedPluginDevice {
             instance: instance_id,
             processor: Box::new(ManagedProcessor {
-                inner: processor,
+                inner: Some(processor),
                 instance: instance_id,
                 checkout,
                 releases: self.release_tx.clone(),

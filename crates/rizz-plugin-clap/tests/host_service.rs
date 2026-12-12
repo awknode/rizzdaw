@@ -69,7 +69,7 @@ fn checkout_activation_release_and_restart_lifecycle() {
         service.restart_instance(instance).unwrap(),
         RestartRequestResult::PendingRetirement
     );
-    drop(processor);
+    std::thread::spawn(move || drop(processor)).join().unwrap();
     let events = service.poll();
     assert!(
         events.contains(&PluginHostEvent::ProcessorReleased { instance }),
@@ -110,7 +110,9 @@ fn removal_waits_for_processor_retirement() {
         service.remove_instance(instance),
         RemoveInstanceResult::PendingRetirement
     );
-    drop(device.processor);
+    std::thread::spawn(move || drop(device.processor))
+        .join()
+        .unwrap();
     let events = service.poll();
     assert!(
         events.contains(&PluginHostEvent::ProcessorReleased { instance }),

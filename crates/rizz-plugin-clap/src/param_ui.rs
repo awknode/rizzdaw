@@ -46,6 +46,9 @@ pub fn normalize_param(info: &PluginParamInfo, value: f64) -> Option<f64> {
 /// clamped; stepped parameters are rounded to the nearest step.
 #[must_use]
 pub fn denormalize_param(info: &PluginParamInfo, normalized: f64) -> f64 {
+    if !(info.min.is_finite() && info.max.is_finite() && info.max > info.min) {
+        return info.default;
+    }
     let n = if normalized.is_finite() {
         normalized.clamp(0.0, 1.0)
     } else {
@@ -110,5 +113,11 @@ mod tests {
         let stepped = info(true);
         assert_eq!(denormalize_param(&stepped, 0.26), 1.0);
         assert_eq!(denormalize_param(&stepped, 0.24), 0.0);
+        let invalid = PluginParamInfo {
+            max: f64::INFINITY,
+            ..info(false)
+        };
+        assert_eq!(normalize_param(&invalid, 1.0), None);
+        assert_eq!(denormalize_param(&invalid, 0.5), 1.0);
     }
 }
