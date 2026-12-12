@@ -1,16 +1,18 @@
 //! Shared native and egui_kittest entry point.
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Instant;
+
+mod library;
 
 use crate::studio::{Studio, Tab};
 use crate::windows::Windows;
 use crate::{AppOptions, AppPaths, SaveKind, Session};
 use rizz_core::edit::{DeviceTarget, EditCommand};
-use rizz_core::{BuiltinKind, DeviceKind, Rgb, TrackId};
+use rizz_core::{BuiltinKind, ConstantTempoMap, DeviceKind, Rgb, Samples, TimeMap, TrackId};
 use rizz_ui::RizzUi;
 use rizz_ui::app_shell::dialogs::GuardedAction;
-use rizz_ui::app_shell::docks::{DockAction, DockInput};
+use rizz_ui::app_shell::docks::{DockAction, DockInput, LibraryView};
+use rizz_ui::app_shell::layout::BrowserTab;
 use rizz_ui::app_shell::transport::AppMenu;
 use rizz_ui::keymap::CommandId;
 use rizz_ui::model::{ModelAction, Selection, UiModel};
@@ -23,7 +25,7 @@ pub struct RizzApp {
     windows: Windows,
     studio: Studio,
     after_save: Option<GuardedAction>,
-    files: Arc<Vec<String>>,
+    files: library::Library,
 }
 
 impl RizzApp {
@@ -33,12 +35,7 @@ impl RizzApp {
         shell.dev_tools |= options.dev_gallery;
         shell.show_gallery = options.dev_gallery;
         shell.enable_app_menu();
-        let files = session
-            .settings
-            .browser_dir
-            .as_deref()
-            .map(browser_files)
-            .unwrap_or_default();
+        let files = library::Library::new(session.settings.browser_dir.as_deref());
         let mut studio = Studio::default();
         studio.poll(&mut session);
         Ok(Self {
@@ -104,6 +101,12 @@ impl RizzApp {
         } else {
             self.arrangement(ui);
         }
+        let browsing = !self.studio.visible()
+            && self.shell.layout.browser_open
+            && self.shell.layout.browser_tab == BrowserTab::Files;
+        if let Err(error) = self.files.poll(&ctx, self.session.audio.null, browsing) {
+            self.shell.toasts_mut().push(Kind::Info, error);
+        }
         let start = Instant::now();
         if let Err(e) = self.session.end_frame() {
             self.windows.error = Some(e);
@@ -119,8 +122,9 @@ impl RizzApp {
     fn arrangement(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let guard = self.shell.pending_guard();
+        self.files.view.null_audio = self.session.audio.null;
         self.shell
-            .project_docks(dock_input(&self.session, self.files.clone()));
+            .project_docks(dock_input(&self.session, self.files.view.clone()));
         self.windows.audio_banner(ui, &mut self.session);
         self.shell.ui(ui, &mut self.session);
         if let Err(e) = self.actions(guard) {
@@ -179,10 +183,33 @@ impl RizzApp {
                     self.session.apply(ModelAction::InsertDevice(name))?;
                 }
                 DockAction::ChooseFolder => {
+                    self.files.stop();
                     if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                        self.files = browser_files(&dir);
+                        self.files.refresh(&dir);
                         self.session.settings.browser_dir = Some(dir);
                     }
+                }
+                DockAction::RefreshFolder => {
+                    if let Some(dir) = &self.session.settings.browser_dir {
+                        self.files.refresh(dir);
+                    }
+                }
+                DockAction::Preview(path) => self.files.preview(path, self.session.audio.null),
+                DockAction::StopPreview => self.files.stop(),
+                DockAction::AddSample(path) => {
+                    self.files.stop();
+                    let engine = self.session.engine();
+                    let map =
+                        ConstantTempoMap::new(self.session.document().tempo(), engine.sample_rate)
+                            .map_err(|e| e.to_string())?;
+                    self.session.apply(ModelAction::ImportFiles {
+                        paths: vec![path.into()],
+                        track: self.session.selection().track,
+                        at_ticks: map
+                            .samples_to_ticks(Samples(engine.position_samples))
+                            .get()
+                            .max(0),
+                    })?;
                 }
                 DockAction::PluginControls => self.windows.plugins = true,
                 DockAction::Presets(_) => self
@@ -259,27 +286,7 @@ fn save_dialog(json: bool) -> Option<PathBuf> {
         })
 }
 
-fn browser_files(path: &Path) -> Arc<Vec<String>> {
-    let mut files: Vec<_> = std::fs::read_dir(path)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|f| f.path())
-        .filter(|p| {
-            p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                matches!(
-                    e.to_ascii_lowercase().as_str(),
-                    "wav" | "flac" | "ogg" | "mp3"
-                )
-            })
-        })
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect();
-    files.sort();
-    Arc::new(files)
-}
-
-fn dock_input(model: &Session, files: Arc<Vec<String>>) -> DockInput {
+fn dock_input(model: &Session, files: LibraryView) -> DockInput {
     let doc = model.document();
     let selected = model.selection().track;
     let (target, owner, slots) =
