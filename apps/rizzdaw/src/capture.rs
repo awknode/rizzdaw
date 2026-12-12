@@ -27,6 +27,13 @@ const MAX_BARS: u16 = 128;
 const MAX_PASSES: u16 = 8;
 const MAX_OFFSET_MS: i32 = 1000;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TakeStatus {
+    Saved,
+    Short,   // Early manual stop during a punch.
+    Partial, // Interrupted before a known endpoint, or in manual mode.
+}
+
 #[derive(Clone, Debug)]
 struct Saved {
     path: PathBuf,
@@ -35,7 +42,7 @@ struct Saved {
     spec: hound::WavSpec,
     pass: usize,
     passes: usize,
-    short: bool,
+    status: TakeStatus,
 }
 
 #[derive(Debug)]
@@ -53,7 +60,7 @@ impl Batch {
         let saved = self
             .files
             .iter()
-            .rfind(|s| !s.short)
+            .rfind(|s| s.status == TakeStatus::Saved)
             .or(self.files.first())
             .ok_or("No frames recorded")?;
         Ok((saved.path.clone(), saved.ticks))

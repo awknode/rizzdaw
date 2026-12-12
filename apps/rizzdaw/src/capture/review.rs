@@ -5,7 +5,7 @@ use std::thread::JoinHandle;
 
 use egui::{Button, ComboBox, Label, TextEdit, Ui};
 
-use super::{Audition, Frame, Saved, Take, device, preview};
+use super::{Audition, Frame, Saved, Take, TakeStatus, device, preview};
 
 const LIMIT: usize = 64;
 const SECONDS: u32 = 10;
@@ -19,10 +19,14 @@ struct Entry {
 impl Entry {
     fn title(&self) -> String {
         let s = &self.saved;
-        let status = if s.short { "Short" } else { "Saved" };
+        let status = match s.status {
+            TakeStatus::Saved => "Saved",
+            TakeStatus::Short => "Short",
+            TakeStatus::Partial => "Partial",
+        };
         let duration = f64::from(s.frames) / f64::from(s.spec.sample_rate);
         format!(
-            "#{}  {}  ·  {duration:.3} s  ·  {status}",
+            "#{}  {status}  ·  {duration:.3} s  ·  {}",
             self.number, self.label
         )
     }
@@ -202,7 +206,7 @@ impl Review {
                 *notice = e;
             }
             ui.button("Add as new track")
-                .on_hover_text("Import again at the original recording tick")
+                .on_hover_text("Import at the original recording tick")
                 .clicked()
                 .then(|| self.deliver())
         })
@@ -244,7 +248,7 @@ mod tests {
             frames: 80001,
             pass: 1,
             passes: 1,
-            short: false,
+            status: TakeStatus::Saved,
             spec: hound::WavSpec {
                 channels: 1,
                 sample_rate: 8000,
@@ -252,6 +256,31 @@ mod tests {
                 sample_format: hound::SampleFormat::Float,
             },
         }
+    }
+
+    #[test]
+    fn partial_is_selected_for_review_not_imported() {
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let mut partial = saved(dir.path().join("Interrupted.wav"));
+        partial.frames = 2;
+        partial.status = TakeStatus::Partial;
+        let mut writer = hound::WavWriter::create(&partial.path, partial.spec).unwrap();
+        writer.write_sample(0.5_f32).unwrap();
+        writer.write_sample(-0.5_f32).unwrap();
+        writer.finalize().unwrap();
+        let mut recorder = Recorder::default();
+        recorder.finish(Ok(Batch {
+            files: vec![saved(dir.path().join("First.wav")), partial.clone()],
+            fault: Some("Input stream interrupted".into()),
+        }));
+        assert!(recorder.take_finished().unwrap().is_err());
+        let review = &mut recorder.review;
+        let selected = &mut review.entries[review.selected];
+        selected.label = "Verse".into();
+        assert!(selected.title().contains("Partial"));
+        assert!(selected.title().contains("Verse"));
+        assert_eq!(read(&selected.saved).unwrap(), [[0.5; 2], [-0.5; 2]]);
+        assert_eq!(review.deliver().unwrap(), (partial.path, 3840));
     }
 
     #[test]
@@ -265,7 +294,7 @@ mod tests {
         writer.finalize().unwrap();
         let original = std::fs::read(&source.path).unwrap();
         let mut short = saved(dir.path().join("Early.wav"));
-        short.short = true;
+        short.status = TakeStatus::Short;
         let mut recorder = Recorder::default();
         recorder.finish(Ok(Batch {
             files: vec![source.clone(), short.clone()],

@@ -23,7 +23,7 @@ impl Recorder {
                 frames: 96000,
                 pass,
                 passes: 2,
-                short: false,
+                status: super::TakeStatus::Saved,
                 spec: hound::WavSpec {
                     channels: 1,
                     sample_rate: 48000,
@@ -311,7 +311,7 @@ impl Recorder {
                         }
                     });
                     if active && self.live.monitor_muted.load(Relaxed) {
-                        ui.colored_label(color::WARNING, "Monitor / click output disconnected");
+                        ui.colored_label(color::WARNING, "Monitor / click output interrupted");
                     } else if active {
                         let under = self.live.monitor_underruns.load(Relaxed);
                         let over = self.live.monitor_overruns.load(Relaxed);

@@ -133,7 +133,7 @@ fn passes_share_one_clock_count_in_and_trim() {
     let mut pos = 0;
     for (index, saved) in batch.files.iter().enumerate() {
         assert_eq!((saved.pass, saved.passes), (index + 1, 3));
-        assert!(!saved.short);
+        assert_eq!(saved.status, TakeStatus::Saved);
         let mut wav = hound::WavReader::open(&saved.path).unwrap();
         assert_eq!(wav.duration(), plan.lengths[index]);
         assert_eq!(wav.duration(), saved.frames);
@@ -156,11 +156,7 @@ fn early_stop_or_fault_keeps_previous_pass_and_any_partial_wav() {
         ..Default::default()
     };
     let plan = Plan::new(&prefs, 8000, 240., 3840).unwrap();
-    for (tail, fault) in [
-        (0, None),
-        (3, None),
-        (3, Some("Input disconnected".to_string())),
-    ] {
+    for (tail, failed) in [(0, false), (3, false), (0, true), (3, true)] {
         let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
         let (mut tx, rx) = RingBuffer::new(8000);
         let mut sink = FileSink::open(dir.path(), &plan, rx).unwrap();
@@ -172,22 +168,73 @@ fn early_stop_or_fault_keeps_previous_pass_and_any_partial_wav() {
         for _ in 0..tail {
             tx.push([0.5; 2]).unwrap();
         }
-        let batch = sink.finish(fault.clone(), Ok(())).unwrap();
+        let live = Live::default();
+        live.stop.store(true, Relaxed);
+        live.failed.store(failed, Relaxed);
+        let batch = sink.finish(completion_fault(&live, None), Ok(())).unwrap();
         assert_eq!(
             fs::read_dir(dir.path()).unwrap().count(),
             if tail > 0 { 2 } else { 1 }
         );
         assert_eq!(hound::WavReader::open(&first).unwrap().duration(), 8000);
-        if fault.is_some() {
-            assert!(batch.delivery().unwrap_err().contains("Partial WAV"));
-            assert_eq!(batch.files.len(), 1);
-            assert_eq!(batch.files[0].path, first);
+        assert_eq!(batch.files.len(), if tail > 0 { 2 } else { 1 });
+        assert_eq!(batch.files[0].path, first);
+        assert_eq!(batch.files[0].status, TakeStatus::Saved);
+        if failed {
+            let error = batch.delivery().unwrap_err();
+            assert!(error.starts_with("Input stream interrupted"));
+            assert!(error.contains("not imported"));
+            assert_eq!(error.contains("Partial WAV"), tail > 0);
+            if tail > 0 {
+                assert_eq!(batch.files[1].status, TakeStatus::Partial);
+                assert_eq!(batch.files[1].frames, 3);
+            }
+            let mut recorder = crate::capture::Recorder::default();
+            recorder.finish(Ok(batch));
+            assert_eq!(recorder.take_finished(), Some(Err(error)));
+            recorder.poll();
+            assert!(recorder.take_finished().is_none());
         } else {
             assert_eq!(batch.delivery().unwrap(), (first, 3840));
             if tail > 0 {
-                assert!(batch.files[1].short);
+                assert_eq!(batch.files[1].status, TakeStatus::Short);
             }
         }
+    }
+}
+
+#[test]
+fn damaged_tail_never_enters_review_or_hides_previous_pass() {
+    let prefs = Preferences {
+        bars: 1,
+        extra_passes: 1,
+        stereo: true,
+        ..Default::default()
+    };
+    let plan = Plan::new(&prefs, 8000, 240., 3840).unwrap();
+    for fail_write in [true, false] {
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let (mut tx, rx) = RingBuffer::new(8001);
+        let mut sink = FileSink::open(dir.path(), &plan, rx).unwrap();
+        for _ in 0..8001 {
+            tx.push([0.25; 2]).unwrap();
+        }
+        sink.drain().unwrap();
+        let write = if fail_write {
+            Err("Write failed".into())
+        } else {
+            // Incomplete stereo frame: hound rejects finalization.
+            sink.writer.as_mut().unwrap().write_sample(0.5_f32).unwrap();
+            Ok(())
+        };
+        let batch = sink
+            .finish(Some("Input interrupted".into()), write)
+            .unwrap();
+        let error = batch.delivery().unwrap_err();
+        assert!(!error.contains("Partial WAV"));
+        assert_eq!(batch.files.len(), 1);
+        assert_eq!(batch.files[0].status, TakeStatus::Saved);
+        assert_eq!(batch.files[0].frames, 8000);
     }
 }
 
@@ -249,9 +296,9 @@ fn manual_limit_and_time_gap_report_recoverable_files() {
         assert_no_alloc(|| tap.capture(&[0.5f32; 2], 1, if gap { 200_000_000 } else { 41767 }));
         assert!(live.stop.load(Relaxed));
         assert_no_alloc(|| drop(tap));
-        let error = sink
-            .finish(completion_fault(&live, None), Ok(()))
-            .unwrap_err();
+        let batch = sink.finish(completion_fault(&live, None), Ok(())).unwrap();
+        assert_eq!(batch.files[0].status, TakeStatus::Partial);
+        let error = batch.delivery().unwrap_err();
         assert!(error.contains(if gap {
             "timestamp gap"
         } else {
@@ -327,8 +374,9 @@ fn stereo_punch_monitor_and_overflow_preserve_prefix() {
         assert_eq!(live.frames.load(Relaxed), 2);
         assert_eq!(live.overflow.load(Relaxed), overflow);
         assert!(live.stop.load(Relaxed));
-        let result = sink.finish(overflow.then(|| "overflow".into()), Ok(()));
-        assert_eq!(result.is_err(), overflow);
+        let batch = sink.finish(completion_fault(&live, None), Ok(())).unwrap();
+        assert_eq!(batch.delivery().is_err(), overflow);
+        assert_eq!(batch.files[0].status == TakeStatus::Partial, overflow);
         let bytes = fs::read(&path).unwrap();
         assert_eq!(&bytes[..4], b"RIFF");
         assert_eq!(&bytes[8..12], b"WAVE");

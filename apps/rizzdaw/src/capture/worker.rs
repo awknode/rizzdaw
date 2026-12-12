@@ -14,7 +14,7 @@ use rtrb::{Consumer, RingBuffer};
 
 use super::input::{Monitor, Tap, microphone};
 use super::{
-    Batch, CANCELLED, Frame, Live, MAX_BARS, MAX_PASSES, Preferences, Saved, device,
+    Batch, CANCELLED, Frame, Live, MAX_BARS, MAX_PASSES, Preferences, Saved, TakeStatus, device,
     metronome::{Click, CountIn},
 };
 
@@ -30,7 +30,7 @@ fn input(prefs: &Preferences) -> Result<(cpal::Device, cpal::SupportedStreamConf
             .map_err(|e| e.to_string())?
             .find(|d| d.id().is_ok_and(|value| value.to_string() == *id)),
     }
-    .ok_or("Input disconnected. Refresh devices and choose an input.")?;
+    .ok_or("Input unavailable. Refresh devices and choose an input.")?;
     let mut config = device
         .default_input_config()
         .map_err(|e| format!("Input unavailable: {e}"))?;
@@ -177,10 +177,11 @@ fn completion_fault(live: &Live, mut fault: Option<String>) -> Option<String> {
     } else if live.discontinuity.load(Relaxed) {
         fault = Some("Input timestamp gap".into());
     } else if live.failed.load(Relaxed) && fault.is_none() {
-        fault = Some("Input disconnected".into());
+        fault = Some("Input stream interrupted".into());
     } else if live.phase.load(Relaxed) == CANCELLED && fault.is_none() {
         fault = Some("Recording cancelled".into());
-    } else if live.riff_limit.load(Relaxed) != 0
+    } else if fault.is_none()
+        && live.riff_limit.load(Relaxed) != 0
         && live.frames.load(Relaxed) >= live.riff_limit.load(Relaxed)
     {
         fault = Some("Recording stopped at the RIFF size limit".into());
@@ -226,7 +227,7 @@ impl FileSink {
         Ok(())
     }
 
-    fn close(&mut self) -> Result<(), String> {
+    fn close(&mut self, interrupted: bool) -> Result<(), String> {
         let Some(writer) = self.writer.take() else {
             return Ok(());
         };
@@ -238,18 +239,28 @@ impl FileSink {
         if frames == 0 {
             let _ = fs::remove_file(&self.path);
         } else {
-            self.files.push(Saved {
+            let status = match self.lengths.get(self.files.len()) {
+                Some(&end) if frames == end => TakeStatus::Saved,
+                _ if interrupted => TakeStatus::Partial,
+                Some(_) => TakeStatus::Short,
+                None => TakeStatus::Saved,
+            };
+            let saved = Saved {
                 path: self.path.clone(),
                 ticks: self.ticks,
                 frames,
                 spec,
                 pass: self.files.len() + 1,
                 passes: self.lengths.len().max(1),
-                short: self
-                    .lengths
-                    .get(self.files.len())
-                    .is_some_and(|&end| frames < end),
-            });
+                status,
+            };
+            if interrupted {
+                // Check the header and that the final frame is really on disk,
+                // without loading a potentially hours-long take into memory.
+                verify_tail(&saved)
+                    .map_err(|e| format!("Cannot verify WAV {}: {e}", self.path.display()))?;
+            }
+            self.files.push(saved);
         }
         Ok(())
     }
@@ -269,7 +280,7 @@ impl FileSink {
                 // A stop exactly on a boundary creates no empty trailing WAV.
                 if end == Some(writer.duration()) {
                     let spec = writer.spec();
-                    self.close()?;
+                    self.close(false)?;
                     end = Some(
                         *self
                             .lengths
@@ -308,12 +319,20 @@ impl FileSink {
                 let _ = writer.finalize();
             }
             fault = Some(error);
-        } else if let Err(error) = self.close() {
+        } else if let Err(error) = self.close(fault.is_some()) {
             fault = Some(error);
         } else if let Some(reason) = &mut fault
-            && let Some(last) = self.files.pop()
+            && let Some(last) = self.files.last()
         {
-            *reason = format!("{reason}. Partial WAV saved: {}", last.path.display());
+            let kind = if last.status == TakeStatus::Partial {
+                "Partial WAV"
+            } else {
+                "Full pass"
+            };
+            *reason = format!(
+                "{reason}. {kind} in Session Takes · not imported. {}",
+                last.path.display()
+            );
         }
         if self.files.is_empty() {
             return Err(fault.unwrap_or_else(|| "No frames recorded".into()));
@@ -323,6 +342,22 @@ impl FileSink {
             fault,
         })
     }
+}
+
+fn verify_tail(saved: &Saved) -> Result<(), String> {
+    let mut wav = hound::WavReader::open(&saved.path).map_err(|e| e.to_string())?;
+    if wav.spec() != saved.spec || wav.duration() != saved.frames {
+        return Err("Unexpected format or length".into());
+    }
+    wav.seek(saved.frames - 1).map_err(|e| e.to_string())?;
+    let mut samples = wav.samples::<f32>();
+    for _ in 0..saved.spec.channels {
+        samples
+            .next()
+            .ok_or("Truncated WAV")?
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 impl Plan {
