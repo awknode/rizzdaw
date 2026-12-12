@@ -102,7 +102,11 @@ impl Studio {
     }
 
     fn sync(&mut self, session: &mut Session) {
-        if self.revisions == self.revision() || self.protected.is_some() || session.read_only() {
+        if self.epoch != Some(session.studio_epoch())
+            || self.revisions == self.revision()
+            || self.protected.is_some()
+            || session.read_only()
+        {
             return;
         }
         let mut data = session
@@ -275,7 +279,18 @@ impl Studio {
 
     pub fn poll(&mut self, session: &mut Session) {
         self.recorder.poll();
+        let changed = self.epoch != Some(session.studio_epoch());
+        if changed {
+            // External project replacement (e.g. recovery) must never transfer
+            // a pending capture, preview or draft to the new editor.
+            self.started_backing = false;
+            self.stop();
+            if self.recorder.active() {
+                self.recorder.stop();
+            }
+        }
         if self.recorder.recording()
+            && !changed
             && self.backing
             && !self.started_backing
             && !session.engine().playing
@@ -314,19 +329,14 @@ impl Studio {
                 format!("Import failed · File kept at {}", path.display())
             };
         }
-        if self.epoch != Some(session.studio_epoch()) {
-            self.stop();
-            if self.recorder.active() {
-                self.recorder.stop();
+        if changed {
+            if self.recorder.active() || self.printing.is_some() {
                 return;
             }
-            if self.printing.is_some() {
-                return;
+            if self.epoch.is_some() {
+                *self = Self::default();
             }
-            *self = Self {
-                epoch: Some(session.studio_epoch()),
-                ..Self::default()
-            };
+            self.epoch = Some(session.studio_epoch());
             if let Some(data) = session.studio_data()
                 && let Err(e) = self.restore(data)
             {

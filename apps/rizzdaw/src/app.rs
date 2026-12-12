@@ -28,7 +28,7 @@ pub struct RizzApp {
 
 impl RizzApp {
     pub fn new(ctx: &egui::Context, options: AppOptions) -> Result<Self, String> {
-        let session = Session::new(&options)?;
+        let mut session = Session::new(&options)?;
         let mut shell = RizzUi::with_layout(ctx, session.settings.layout.clone());
         shell.dev_tools |= options.dev_gallery;
         shell.show_gallery = options.dev_gallery;
@@ -40,7 +40,6 @@ impl RizzApp {
             .map(browser_files)
             .unwrap_or_default();
         let mut studio = Studio::default();
-        let mut session = session;
         studio.poll(&mut session);
         Ok(Self {
             studio,

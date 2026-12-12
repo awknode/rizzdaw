@@ -8,6 +8,12 @@ use rizz_ui::{
 
 impl Studio {
     pub fn ui(&mut self, root: &mut Ui, session: &mut Session) {
+        if self.epoch != Some(session.studio_epoch()) {
+            root.label("Finishing previous Studio job…");
+            root.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
+            return;
+        }
         let ctx = root.ctx().clone();
         let available = ctx.content_rect().size();
         let w = (available.x - 60.).clamp(200., 1060.);
@@ -125,12 +131,10 @@ impl Studio {
                 Some(Tab::Midi) => {
                     ui.label("Instrument");
                     ui.add_enabled_ui(editable && !self.midi.recording(), |ui| {
-                        if ui
-                            .selectable_value(&mut self.sampled, false, "Synth")
-                            .changed()
-                            | ui.selectable_value(&mut self.sampled, true, "Use sampler")
-                                .changed()
-                        {
+                        let before = self.sampled;
+                        ui.selectable_value(&mut self.sampled, false, "Synth");
+                        ui.selectable_value(&mut self.sampled, true, "Use sampler");
+                        if before != self.sampled {
                             self.stop();
                         }
                     });
