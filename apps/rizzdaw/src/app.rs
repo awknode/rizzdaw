@@ -23,7 +23,7 @@ use rizz_ui::toasts::Kind;
 use rizz_ui::views::devices::{DeviceCardData, DeviceChainData, DevicePickerEntry};
 
 pub struct RizzApp {
-    link: Link,
+    pub(crate) link: Link,
     pub shell: RizzUi,
     pub session: Session,
     windows: Windows,

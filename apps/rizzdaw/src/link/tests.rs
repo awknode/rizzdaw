@@ -1,0 +1,216 @@
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, TcpStream};
+use std::thread;
+use std::time::Instant;
+
+use egui_kittest::{Harness, kittest::Queryable};
+use rizz_ui::keymap::CommandId;
+use rizzdaw_cli::Staging;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::RizzApp;
+
+fn stage() -> Staging {
+    Staging::new(&std::env::temp_dir()).unwrap()
+}
+
+fn connect(pair: &Value) -> TcpStream {
+    let port = pair["port"].as_u64().unwrap();
+    let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, u16::try_from(port).unwrap())).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    stream
+}
+
+fn roundtrip(pair: &Value, request: Value, mut tick: impl FnMut()) -> Value {
+    let mut stream = connect(pair);
+    let mut req = request;
+    req["version"] = json!(1);
+    if req.get("token").is_none() {
+        req["token"] = pair["token"].clone();
+    }
+    writeln!(stream, "{req}").unwrap();
+    let worker = thread::spawn(move || {
+        let mut text = String::new();
+        stream.read_to_string(&mut text).unwrap();
+        text
+    });
+    let start = Instant::now();
+    while !worker.is_finished() {
+        tick();
+        assert!(start.elapsed() < Duration::from_secs(4));
+        thread::sleep(Duration::from_millis(5));
+    }
+    let text = worker.join().unwrap();
+    assert!(text.len() <= 16384 && text.ends_with('\n'));
+    assert!(!text.contains(pair["token"].as_str().unwrap()));
+    let value: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(value["version"], 1);
+    value
+}
+
+fn pair_app(app: &mut RizzApp, allow: bool) -> Value {
+    let path = pairing::directory(&app.session.paths)
+        .unwrap()
+        .join("fresh.json");
+    app.link.server = Some(Server::start(&app.session, &path, allow).unwrap());
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+#[test]
+fn palette_consent_is_keyboard_accessible_and_never_remembered() {
+    let dir = stage();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 720.))
+        .build_ui_state(
+            |ui, app: &mut Option<RizzApp>| {
+                app.get_or_insert_with(|| RizzApp::null_audio(ui.ctx(), dir.path()).unwrap())
+                    .ui(ui);
+            },
+            None,
+        );
+    h.run_steps(4);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+    h.run_steps(3);
+    h.event(egui::Event::Text("Agent Link".into()));
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    h.run_steps(4);
+    h.get_by_label("Allow transport");
+    h.get_by_label("Start · Status only…");
+    h.key_press(Key::Space);
+    h.run_steps(3);
+    h.get_by_label("Start with transport…");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    let app = h.state_mut().as_mut().unwrap();
+    assert!(!app.link.dialog_open() && !app.session.engine().playing);
+    assert!(!app.session.paths.local.join("Link").exists());
+    app.command(CommandId::AgentLink);
+    h.run_steps(4);
+    h.get_by_label("Start · Status only…");
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    let pair = pair_app(h.state_mut().as_mut().unwrap(), true);
+    h.run_steps(5);
+    h.get_by_label("Transport allowed");
+    let status = roundtrip(&pair, json!({"action":"status"}), || h.run_steps(1));
+    assert_eq!(status["status"]["transport_allowed"], true, "{status}");
+    h.state_mut().as_mut().unwrap().open_wav_export();
+    let busy = roundtrip(&pair, json!({"action":"play"}), || h.run_steps(1));
+    assert_eq!(busy["error"]["code"], "busy");
+    h.key_press_modifiers(Modifiers::CTRL | Modifiers::ALT, Key::D);
+    h.run_steps(3);
+    assert!(h.state().as_ref().unwrap().link.server.is_none());
+}
+
+#[test]
+fn pairing_and_status_are_private_fresh_and_read_only() {
+    let dir = stage();
+    let mut app = RizzApp::null_audio(&Context::default(), dir.path()).unwrap();
+    let pair = pair_app(&mut app, false);
+    let path = dir.path().join("Link/fresh.json");
+    assert_eq!(pair.as_object().unwrap().len(), 3);
+    let token = pair["token"].as_str().unwrap();
+    assert_eq!(token.len(), 32);
+    assert_eq!(uuid::Uuid::parse_str(token).unwrap().get_version_num(), 4);
+    assert!(Server::start(&app.session, &path, true).is_err());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(),
+        pair
+    );
+    assert!(Server::start(&app.session, &dir.path().join("outside.json"), true).is_err());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
+        assert_eq!(
+            path.parent().unwrap().metadata().unwrap().mode() & 0o777,
+            0o700
+        );
+    }
+    let s = &mut app.session;
+    let server = app.link.server.as_mut().unwrap();
+    s.tick().unwrap();
+    server.poll(s, true);
+    let res = roundtrip(&pair, json!({"action":"status"}), || server.poll(s, true));
+    let status = &res["status"];
+    assert_eq!(res["accepted"], false);
+    assert_eq!(status["playing"], false);
+    assert_eq!(status["position_ticks"], 0);
+    assert_eq!(status["sample_rate"], s.engine().sample_rate);
+    assert_eq!(status["tempo_bpm"], s.doc().tempo_bpm);
+    assert_eq!(status["track_count"], s.doc().tracks.len());
+    assert_eq!(status["null_audio"], true);
+    assert_eq!(status["transport_allowed"], false);
+    assert!(!res.to_string().contains(dir.path().to_str().unwrap()));
+    for (request, code) in [
+        (json!({"action":"play"}), "transport_denied"),
+        (json!({"action":"status","token":"wrong"}), "unauthorized"),
+        (json!({"action":"record"}), "invalid_request"),
+        (
+            json!({"action":"status","path":"private"}),
+            "invalid_request",
+        ),
+        (json!({"action":"status","ticks":null}), "invalid_request"),
+        (
+            json!({"action":"seek","ticks":1000000001}),
+            "invalid_request",
+        ),
+        (json!({"action":"seek","ticks":1.0}), "invalid_request"),
+        (json!({"action":"seek"}), "invalid_request"),
+    ] {
+        let reply = roundtrip(&pair, request, || server.poll(s, true));
+        assert_eq!(reply["error"]["code"], code);
+    }
+    let mut client = connect(&pair);
+    client.write_all(&[b' '; 16384]).unwrap();
+    let reply: Value = serde_json::from_reader(client).unwrap();
+    assert_eq!(reply["error"]["code"], "invalid_request");
+    s.tick().unwrap();
+    assert!(!s.engine().playing);
+}
+
+#[test]
+fn null_transport_is_observed_and_stale_requests_never_play() {
+    let dir = stage();
+    let mut app = RizzApp::null_audio(&Context::default(), dir.path()).unwrap();
+    let pair = pair_app(&mut app, true);
+    let s = &mut app.session;
+    let server = app.link.server.as_mut().unwrap();
+    s.tick().unwrap();
+    server.poll(s, true);
+    let expired = roundtrip(&pair, json!({"action":"play"}), || {});
+    assert_eq!(expired["error"]["code"], "timeout");
+    server.poll(s, true);
+    assert!(!s.audio.pending());
+    let busy = roundtrip(&pair, json!({"action":"play"}), || server.poll(s, false));
+    assert_eq!(busy["error"]["code"], "busy");
+    server.poll(s, true);
+    assert!(!s.audio.pending());
+    for (request, playing) in [
+        (json!({"action":"seek","ticks":960}), false),
+        (json!({"action":"play"}), true),
+        (json!({"action":"pause"}), false),
+        (json!({"action":"stop"}), false),
+    ] {
+        let reply = roundtrip(&pair, request, || {
+            server.poll(s, true);
+            s.tick().unwrap();
+        });
+        assert_eq!(reply["accepted"], true);
+        let observed = roundtrip(&pair, json!({"action":"status"}), || server.poll(s, true));
+        assert_eq!(observed["status"]["playing"], playing);
+        if reply["action"] == "seek" {
+            assert_eq!(observed["status"]["position_ticks"], 960);
+        }
+    }
+    assert!(!s.is_dirty());
+    s.new_confirmed().unwrap();
+    assert!(!server.active(s));
+    app.link.poll(&Context::default(), s, true);
+    assert!(app.link.server.is_none());
+}
