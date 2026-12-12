@@ -17,7 +17,7 @@ notes, steps and waveforms at overview zoom and after a split, undo and
 tempo change. Check text-field undo, retracting a Shift selection and
 dropping a WAV behind a dialog with Explorer.
 
-The Link wave portion is already Windows-verified on `main` (see [Windows evidence](evidence/link-windows.md)); this integration verifies the Workspace, Sessions and Clip View additions on Windows.
+The Link wave portion was already Windows-verified on `main` (see [Windows evidence](evidence/link-windows.md)); the Workspace, Sessions and Clip View additions are now Windows-verified as well — see the [Windows integration evidence](evidence/windows-clip-view-integration.md) for gate results, the capture start-transient correction, recording alignment measurements and remaining hardware acceptance items (spoken-word mic take at adequate level, wired loopback at two buffer sizes, physical MIDI hardware, R-PERF-04 formal run).
 
 1. On native Windows 10/11 x64 MSVC, build `cargo build --locked -p rizzdaw
    -p rizzdaw-cli -p rizz-test-plugin`. Run

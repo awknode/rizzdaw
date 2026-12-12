@@ -1,11 +1,14 @@
 # RizzDAW — implementation status
 
-## Clip View preview · 2026-12-12
+## Clip View — Windows-verified on main · 2026-12-12
 
-`preview/clip-view` builds on Sessions `0b31b4b`. The arrangement shows notes,
-drum patterns and waveforms at the same time. See [how to read a clip](workspace.md),
-[usability research and priorities](clip-view-design.md), [input review](evidence/T-127.md)
-and [Linux verification](evidence/clip-view-linux.md).
+The complete consolidated candidate (Studio, Live, Mix, Create, Pulse, Link,
+Website, Workspace, Sessions, Clip View) is integrated and verified on native
+Windows. The arrangement shows notes, drum patterns and waveforms at the same
+time. See [how to read a clip](workspace.md),
+[usability research and priorities](clip-view-design.md), [input review](evidence/T-127.md),
+[Linux verification](evidence/clip-view-linux.md) and the
+[Windows integration evidence](evidence/windows-clip-view-integration.md).
 
 ## Sessions preview · 2026-12-12
 
@@ -27,7 +30,7 @@ and [Linux evidence](evidence/workspace-linux.md).
 | Recipe review and interrupted take history | [T-112](evidence/T-112.md), [T-113](evidence/T-113.md) |
 | Single-click editing, native trims and drum recipes | [T-115](evidence/T-115.md), [integration](evidence/workspace-linux.md) |
 
-The WASAPI service-lifetime correction is integrated (vendored cpal, see [Windows Link evidence](evidence/link-windows.md)); Windows verification of the Workspace/Sessions/Clip View waves is in progress on the integration branch.
+The WASAPI service-lifetime correction is integrated (vendored cpal, see [Windows Link evidence](evidence/link-windows.md)). Windows verification additionally found and fixed the capture start transient that aborted recordings on every take (see the [Windows integration evidence](evidence/windows-clip-view-integration.md)); recording, loopback alignment, Clip View interaction, journeys, probes and the full gate are verified on native Windows.
 
 ## Link preview · 2026-12-12
 
