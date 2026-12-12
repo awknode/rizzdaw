@@ -21,6 +21,9 @@ use std::time::{Duration, Instant};
 
 const STUDIO: &str = "org.rizzdaw.studio";
 
+#[cfg(test)]
+mod studio_tests;
+
 enum Request {
     Save(SaveKind, PathBuf),
     Edit(Box<ModelAction>),
