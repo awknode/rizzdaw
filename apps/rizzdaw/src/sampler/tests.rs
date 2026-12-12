@@ -274,7 +274,7 @@ fn covered_waveform_ignores_drag_but_exposed_handle_moves() {
             |ui, (s, covered): &mut (Sampler, bool)| {
                 s.ui(ui, 120., None);
                 if *covered {
-                    Area::new("cover".into())
+                    Area::new(egui::Id::unique("cover"))
                         .order(Order::Foreground)
                         .fixed_pos(pos2(400., 20.))
                         .show(ui.ctx(), |ui| {
