@@ -2,6 +2,7 @@
 
 mod app;
 mod audio;
+mod export;
 mod media;
 mod plugins;
 mod project;
@@ -9,6 +10,7 @@ mod session;
 mod windows;
 
 pub use app::RizzApp;
+pub use export::{WavExport, WavOptions};
 pub use project::{AppPaths, SaveKind};
 pub use session::Session;
 

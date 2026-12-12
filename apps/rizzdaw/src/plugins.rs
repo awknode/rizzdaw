@@ -28,8 +28,10 @@ pub(crate) fn slots(doc: &Document) -> impl Iterator<Item = &DeviceSlot> {
 pub(crate) struct Plugins {
     pub host: PluginHostService,
     cache: PathBuf,
-    scanner: PathBuf,
+    pub(crate) scanner: PathBuf,
     live: BTreeMap<Id, DeviceKind>,
+    failed_restore: BTreeSet<Id>,
+    requested: BTreeMap<(Id, u32), f64>,
     retiring: BTreeSet<Id>,
     restarting: BTreeSet<Id>,
     dirty: BTreeMap<Id, Instant>,
@@ -45,6 +47,8 @@ impl Plugins {
             cache,
             scanner,
             live: BTreeMap::new(),
+            failed_restore: BTreeSet::new(),
+            requested: BTreeMap::new(),
             retiring: BTreeSet::new(),
             restarting: BTreeSet::new(),
             dirty: BTreeMap::new(),
@@ -91,6 +95,8 @@ impl Plugins {
 
     fn remove(&mut self, id: Id) {
         self.live.remove(&id);
+        self.failed_restore.remove(&id);
+        self.requested.retain(|(instance, _), _| *instance != id);
         self.dirty.remove(&id);
         self.gestures.retain(|(instance, _)| *instance != id);
         self.restarting.remove(&id);
@@ -100,15 +106,17 @@ impl Plugins {
         }
     }
 
-    fn report(&mut self, outcome: RestoreOutcome) {
+    fn report(&mut self, instance: Id, outcome: RestoreOutcome) {
         match outcome {
             RestoreOutcome::Restored => (),
             RestoreOutcome::Missing(reason) => {
                 self.warnings.push(format!("Missing plugin: {reason}"))
             }
-            RestoreOutcome::StateError(reason) => self
-                .warnings
-                .push(format!("Plugin could not restore its state: {reason}")),
+            RestoreOutcome::StateError(reason) => {
+                self.failed_restore.insert(instance);
+                self.warnings
+                    .push(format!("Plugin could not restore its state: {reason}"));
+            }
         }
     }
 
@@ -121,7 +129,7 @@ impl Plugins {
         let ready = self.transition(doc);
         let ready = ready.as_ref().unwrap_or(doc);
         for report in self.host.restore_instances_from_document(ready) {
-            self.report(report.outcome);
+            self.report(report.instance, report.outcome);
         }
         for slot in slots(ready) {
             if let DeviceKind::Clap { instance, .. } = slot.kind() {
@@ -164,7 +172,7 @@ impl Plugins {
                     id,
                     state.as_ref().map(Blob::as_bytes),
                 );
-                self.report(outcome);
+                self.report(id, outcome);
                 self.live.insert(id, kind.clone());
             }
         }
@@ -240,7 +248,54 @@ impl Plugins {
             .set_param(instance, param, value)
             .map_err(|e| e.to_string())?;
         self.dirty.insert(instance, Instant::now());
+        self.requested.insert((instance, param), value);
         Ok(())
+    }
+
+    /// Export directly from the live instance, including changes that have
+    /// not crossed the undo debounce. Never render a stale/default blob.
+    pub fn capture_export(&self, doc: &Document) -> Result<Document, String> {
+        if self.pending() || !self.gestures.is_empty() {
+            return Err("Plugins are changing. Retry export shortly.".into());
+        }
+        for slot in slots(doc) {
+            if let DeviceKind::Clap {
+                instance,
+                plugin_id,
+                ..
+            } = slot.kind()
+            {
+                if self.live.get(instance) != Some(slot.kind()) {
+                    return Err(format!(
+                        "Waiting for CLAP plugin {plugin_id}. Retry export shortly."
+                    ));
+                }
+                if self.failed_restore.contains(instance) || self.host.is_missing(*instance) {
+                    return Err(format!(
+                        "Cannot export: CLAP plugin {plugin_id} is missing or its state could not be restored."
+                    ));
+                }
+            }
+        }
+        // Active host edits enter the processor at the next block. A click
+        // before that boundary must not silently capture the old value.
+        for (&(instance, param), &value) in &self.requested {
+            let params = self
+                .host
+                .generic_params(instance)
+                .map_err(|e| e.to_string())?;
+            if !params
+                .iter()
+                .any(|p| p.info.id == param && p.value == Some(value))
+            {
+                return Err("Waiting for plugin parameters. Retry export shortly.".into());
+            }
+        }
+        let capture = self.host.capture_states_into_document(doc);
+        if let Some(failure) = capture.failures.first() {
+            return Err(format!("Cannot capture plugin state: {}", failure.error));
+        }
+        Ok(capture.document)
     }
 
     pub fn capture(
@@ -290,6 +345,7 @@ impl Plugins {
                 self.live.insert(*instance, after.kind().clone());
             }
             self.dirty.remove(instance);
+            self.requested.retain(|(id, _), _| id != instance);
         }
         Ok(())
     }

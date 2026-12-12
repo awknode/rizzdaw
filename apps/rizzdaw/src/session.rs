@@ -237,6 +237,25 @@ impl Session {
         self.saving.is_some()
     }
 
+    /// Main-thread capture without committing an undo edit, marking anything
+    /// saved or borrowing a processor from the live plan.
+    pub(crate) fn export_snapshot(&self) -> Result<Snapshot, String> {
+        if self.read_only {
+            return Err(rizz_persist::project::READ_ONLY_BANNER.into());
+        }
+        if self.media.pending() > 0 || self.is_saving() || self.editor.undo_stack().in_gesture() {
+            return Err("Finish editing, saving or importing before exporting.".into());
+        }
+        let mut locations = self.media.loaded_paths.clone();
+        locations.extend(self.media.located.clone());
+        Ok(Snapshot {
+            doc: Arc::new(self.plugins.capture_export(self.document())?),
+            ext: self.extensions.clone(),
+            source: self.source.clone(),
+            locations,
+        })
+    }
+
     pub fn save_target(&self) -> Option<&Path> {
         self.source
             .as_deref()

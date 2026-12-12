@@ -63,6 +63,10 @@ impl RizzApp {
         self.shell.command(id, &mut self.session);
     }
 
+    pub fn open_wav_export(&mut self) {
+        self.windows.export.open(&self.session);
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if let Err(e) = self.session.begin_frame() {
@@ -165,6 +169,7 @@ impl RizzApp {
         if let Some(action) = self.shell.take_app_menu() {
             match action {
                 AppMenu::Settings => self.windows.settings(&self.session),
+                AppMenu::ExportWav => self.open_wav_export(),
                 AppMenu::Plugins => self.windows.plugins = true,
                 AppMenu::AddTrack => {
                     let n = self.session.doc().tracks.len();
