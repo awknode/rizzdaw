@@ -83,10 +83,13 @@ impl Tone {
         } else {
             0.
         };
+        // Rotate a double-precision oscillator once per sample. Even a burst of
+        // monitor voices now needs just one trigonometric evaluation per voice.
+        let (ds, dc) = step.sin_cos();
+        let (mut sin, mut cos) = (0., 1.);
         for (i, sample) in out.iter_mut().enumerate() {
-            let phase = step * i as f64;
-            let (sin, cos) = phase.sin_cos();
             let wave = sin * (1. + b * 2. * cos + c * (3. - 4. * sin * sin));
+            (sin, cos) = (sin * dc + cos * ds, cos * dc - sin * ds);
             let rise = (i.min(release_at) as f32 / attack).min(1.);
             let fall = ((last - i) as f32 / release).min(1.);
             let voice = wave as f32 * gain * rise * fall * fall;
