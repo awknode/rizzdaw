@@ -1,5 +1,6 @@
 //! Project-scoped creation tools. Nothing in this module runs on the audio thread.
 mod panel;
+pub(crate) mod pattern;
 mod print;
 #[cfg(test)]
 mod tests;
