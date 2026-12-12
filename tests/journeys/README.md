@@ -48,9 +48,10 @@ cargo clippy --manifest-path tests/journeys/Cargo.toml --target-dir target --loc
   J-4 gesture, clipboard, undo, redo, plan swaps; J-6 live `Play` PCM vs
   CLI WAV at 64/512/4096 frames. Direct callback calls are allocation guarded.
 - `plugin.rs`: J-5 CLI scan, cache, insertion, half-gain and state recovery,
-  Windows editor smoke, and the plugin portion of J-3/J-6. CLI render uses
-  `NoPlugins` in this checkout, so the wet render is through the real CLAP
-  host, DSP, media and engine, checked against half a plugin-free CLI render.
+  Windows editor smoke, and the plugin portion of J-3/J-6. This journey
+  compares the CLAP host's wet output against half a plugin-free CLI render.
+  The CLI also renders projects with scanned CLAP effects; its [integration
+  tests](../../apps/rizzdaw-cli/tests/cli.rs) cover wet WAV output directly.
 - `recovery.rs`: J-7 child processes run `save_atomic` and `write_autosave`.
   A parameter codec pauses verification after temp sync and before rename.
   The parent kills each writer via `Child::kill`, verifies the staged and
