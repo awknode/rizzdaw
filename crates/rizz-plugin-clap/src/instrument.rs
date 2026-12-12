@@ -1,0 +1,320 @@
+//! Headless instrument prints. A dedicated worker owns the CLAP instance
+//! throughout. It also takes the symbolic audio-thread role exclusively during
+//! start/process/stop (CLAP ext/thread-check.h). No live engine or editor.
+
+use std::ffi::CString;
+use std::path::Path;
+use std::sync::{Arc, atomic::Ordering, mpsc};
+use std::time::{Duration, Instant};
+
+use clack_extensions::audio_ports::{AudioPortInfoBuffer, PluginAudioPorts};
+use clack_extensions::latency::PluginLatency;
+use clack_extensions::note_ports::{NoteDialect, NotePortInfoBuffer, PluginNotePorts};
+use clack_extensions::tail::{PluginTail, TailLength};
+use clack_host::events::event_types::{NoteOffEvent, NoteOnEvent};
+use clack_host::events::io::InputEventBuffer;
+use clack_host::prelude::*;
+use rizz_core::time::{ConstantTempoMap, TempoBpm, Ticks, TimeMap};
+
+use crate::host::{HostFlags, HostMainThread, HostShared, RizzHost, host_info};
+use crate::instance::load_entry;
+
+const BLOCK: usize = 512;
+const TIMEOUT: Duration = Duration::from_secs(30);
+const TIMEOUT_ERROR: &str = "CLAP instrument render timed out";
+const MAX_FRAMES: usize = 32_000_000;
+
+/// Render a trusted, headless CLAP instrument at its default settings.
+/// Call from a non-RT worker: this blocks for up to 30 seconds. A timeout
+/// cannot kill hung native code, and a crash can still terminate the process.
+/// `path` must be an absolute path selected by the user, never project data.
+///
+/// Notes are (start, duration, key, velocity) at 960 PPQ. The first native
+/// CLAP note input receives channel 0. One mono (duplicated) or stereo output
+/// and zero audio inputs are supported. Returns latency-compensated frames
+/// covering at least the pattern and the release after the last note (up to
+/// ten seconds; two seconds if the plugin provides no tail extension).
+///
+/// # Errors
+/// Invalid input, unsupported plugin/layout, timeout, restart request, or
+/// failure to load, activate or process the instrument.
+pub fn render_instrument(
+    path: &Path,
+    plugin_id: &str,
+    notes: &[(u32, u32, u8, u8)],
+    length_ticks: u32,
+    bpm: f64,
+    rate: u32,
+) -> Result<Vec<[f32; 2]>, String> {
+    if !path.is_absolute() || plugin_id.trim().is_empty() || plugin_id.len() > 4096 {
+        return Err("Expected a trusted absolute CLAP path and plugin ID".into());
+    }
+    let id = CString::new(plugin_id).map_err(|_| "Invalid CLAP plugin ID")?;
+    let score = Score::new(notes, length_ticks, bpm, rate)?;
+    let path = path.to_owned();
+    let deadline = Instant::now() + TIMEOUT;
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("clap-print".into())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(|| score.render(&path, &id, deadline))
+                .unwrap_or_else(|_| Err("CLAP instrument render panicked".into()));
+            let _ = tx.send(result);
+        })
+        .map_err(|e| format!("Could not start CLAP worker: {e}"))?;
+    rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(|e| match e {
+            mpsc::RecvTimeoutError::Timeout => TIMEOUT_ERROR,
+            mpsc::RecvTimeoutError::Disconnected => "CLAP instrument worker stopped",
+        })?
+}
+
+enum Note {
+    On(NoteOnEvent),
+    Off(NoteOffEvent),
+}
+
+struct Edge {
+    frame: usize,
+    note: Note,
+}
+
+struct BlockEvents<'a>(&'a [Edge]);
+
+impl InputEventBuffer for BlockEvents<'_> {
+    fn len(&self) -> u32 {
+        self.0.len() as u32
+    }
+
+    fn get(&self, index: u32) -> Option<&UnknownEvent> {
+        Some(match &self.0.get(index as usize)?.note {
+            Note::On(e) => e.as_unknown(),
+            Note::Off(e) => e.as_unknown(),
+        })
+    }
+}
+
+struct Score {
+    rate: u32,
+    frames: usize,
+    edges: Vec<Edge>,
+}
+
+impl Score {
+    fn new(
+        notes: &[(u32, u32, u8, u8)],
+        length: u32,
+        bpm: f64,
+        rate: u32,
+    ) -> Result<Self, &'static str> {
+        if !(1..=4096).contains(&notes.len()) || !(8000..=384000).contains(&rate) || length == 0 {
+            return Err("Expected 1–4096 notes, positive length and a rate of 8000–384000 Hz");
+        }
+        let tempo = TempoBpm::new(bpm).map_err(|_| "Invalid instrument tempo")?;
+        let map = ConstantTempoMap::new(tempo, rate).map_err(|_| "Invalid instrument rate")?;
+        let frame = |ticks: u32| {
+            usize::try_from(map.ticks_to_samples(Ticks(i64::from(ticks))).get())
+                .map_err(|_| "Instrument time out of range")
+        };
+        let frames = frame(length)?;
+        if !(1..=MAX_FRAMES).contains(&frames) {
+            return Err("Invalid instrument render length");
+        }
+        let mut edges = Vec::with_capacity(2 * notes.len());
+        for (id, &(start, duration, key, velocity)) in notes.iter().enumerate() {
+            let end = start.checked_add(duration).ok_or("Note end overflow")?;
+            if end > length || key > 127 || !(1..=127).contains(&velocity) {
+                return Err("Invalid instrument note");
+            }
+            let (on, off) = (frame(start)?, frame(end)?);
+            if off <= on {
+                return Err("Note must last at least one sample");
+            }
+            let address = Pckn::new(0u16, 0u16, u16::from(key), id as u32);
+            edges.push(Edge {
+                frame: on,
+                note: Note::On(NoteOnEvent::new(
+                    (on % BLOCK) as u32,
+                    address,
+                    f64::from(velocity) / 127.0,
+                )),
+            });
+            edges.push(Edge {
+                frame: off,
+                note: Note::Off(NoteOffEvent::new((off % BLOCK) as u32, address, 0.0)),
+            });
+        }
+        // Release before retrigger at a shared boundary. Stable for chords.
+        edges.sort_by_key(|e| (e.frame, matches!(e.note, Note::On(_))));
+        Ok(Self {
+            rate,
+            frames,
+            edges,
+        })
+    }
+
+    fn render(
+        mut self,
+        path: &Path,
+        id: &CString,
+        deadline: Instant,
+    ) -> Result<Vec<[f32; 2]>, String> {
+        let entry = load_entry(path).map_err(|e| e.to_string())?;
+        let factory = entry.get_plugin_factory().ok_or("No CLAP plugin factory")?;
+        if !factory
+            .plugin_descriptors()
+            .any(|d| d.id() == Some(id.as_c_str()) && d.features().any(|f| f == c"instrument"))
+        {
+            return Err("CLAP instrument ID not found".into());
+        }
+        let flags = Arc::new(HostFlags::default());
+        let mut instance = PluginInstance::<RizzHost>::new(
+            |_| HostShared {
+                flags: flags.clone(),
+            },
+            |_| HostMainThread {
+                flags: flags.clone(),
+            },
+            &entry,
+            id,
+            &host_info().map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("CLAP instrument creation failed: {e}"))?;
+        let handle = instance.plugin_handle();
+        let ports = handle
+            .get_extension::<PluginAudioPorts>()
+            .ok_or("Missing CLAP audio ports")?;
+        if ports.count(&handle, true) != 0 || ports.count(&handle, false) != 1 {
+            return Err("Instrument needs zero audio inputs and one output port".into());
+        }
+        let channels = ports
+            .get(&handle, 0, false, &mut AudioPortInfoBuffer::new())
+            .ok_or("Invalid CLAP output port")?
+            .channel_count;
+        if !matches!(channels, 1 | 2) {
+            return Err("Expected mono or stereo output".into());
+        }
+        let notes = handle
+            .get_extension::<PluginNotePorts>()
+            .ok_or("Missing CLAP note ports")?;
+        let mut info = NotePortInfoBuffer::new();
+        let port = (0..notes.count(&handle, true).min(32768))
+            .find(|&i| {
+                notes
+                    .get(&handle, i, true, &mut info)
+                    .is_some_and(|p| p.supported_dialects.supports(NoteDialect::Clap))
+            })
+            .ok_or("Instrument needs a native CLAP note input")?;
+        for edge in &mut self.edges {
+            match &mut edge.note {
+                Note::On(e) => e.set_port_index((port as u16).into()),
+                Note::Off(e) => e.set_port_index((port as u16).into()),
+            }
+        }
+        let latency = handle.get_extension::<PluginLatency>();
+        let tail = handle.get_extension::<PluginTail>();
+        let config = PluginAudioConfiguration {
+            sample_rate: f64::from(self.rate),
+            min_frames_count: 1,
+            max_frames_count: BLOCK as u32,
+        };
+        let mut audio: PluginAudioProcessor<_> = instance
+            .activate(|_, _| (), config)
+            .map_err(|e| format!("CLAP instrument activation failed: {e}"))?
+            .into();
+        let latency = latency.map_or(0, |ext| ext.get(&instance.plugin_handle()));
+        flags.latency_changed.store(false, Ordering::Release);
+        let result = self.process(
+            &mut instance,
+            &mut audio,
+            &flags,
+            latency as usize,
+            tail,
+            channels as usize,
+            deadline,
+        );
+        instance.deactivate(audio.into_stopped());
+        result.map_err(str::to_owned)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn process(
+        &self,
+        instance: &mut PluginInstance<RizzHost>,
+        audio: &mut PluginAudioProcessor<RizzHost>,
+        flags: &HostFlags,
+        latency: usize,
+        tail: Option<PluginTail>,
+        channels: usize,
+        deadline: Instant,
+    ) -> Result<Vec<[f32; 2]>, &'static str> {
+        let limit = self.rate as usize * 10;
+        if latency > limit {
+            return Err("Excessive CLAP instrument latency");
+        }
+        let last = self.edges.last().ok_or("No notes")?.frame;
+        let mut out = Vec::new();
+        out.try_reserve_exact(self.frames + limit)
+            .map_err(|_| "Instrument render too large")?;
+        let mut buffers = [[0.0f32; BLOCK]; 2];
+        let mut ports = AudioPorts::with_capacity(channels, 1);
+        let started = audio
+            .ensure_processing_started()
+            .map_err(|_| "CLAP start processing failed")?;
+        let mut pending = self.edges.as_slice();
+        let mut pos = 0;
+        // Even a zero-tail, zero-latency plugin must see a release exactly
+        // at the pattern end, so schedule at least that one extra frame.
+        let mut end = (self.frames + latency).max(last + 1);
+        while pos < end {
+            if Instant::now() >= deadline {
+                return Err(TIMEOUT_ERROR);
+            }
+            if HostFlags::take(&flags.callback) {
+                instance.call_on_main_thread_callback();
+            }
+            if flags.restart.load(Ordering::Acquire)
+                || flags.latency_changed.load(Ordering::Acquire)
+            {
+                return Err("CLAP instrument requested reconfiguration");
+            }
+            // Keep full blocks until the last event so precomputed local
+            // timestamps remain valid. Only the tail may require more calls.
+            let n = BLOCK.min(end - pos);
+            let (current, rest) = pending.split_at(pending.partition_point(|e| e.frame < pos + n));
+            pending = rest;
+            let events = BlockEvents(current);
+            buffers.fill([0.0; BLOCK]);
+            let mut output = ports.with_output_buffers([AudioPortBuffer {
+                latency: 0,
+                channels: AudioPortBufferType::f32_output_only(
+                    buffers.iter_mut().take(channels).map(|b| &mut b[..n]),
+                ),
+            }]);
+            started
+                .process(
+                    &InputAudioBuffers::empty(),
+                    &mut output,
+                    &InputEvents::from_buffer(&events),
+                    &mut OutputEvents::void(),
+                    Some(pos as u64),
+                    None,
+                )
+                .map_err(|_| "CLAP instrument process failed")?;
+            if pos <= last && last < pos + n {
+                let release = match tail.map(|ext| ext.get(&started.plugin_handle())) {
+                    Some(TailLength::Finite(samples)) => (samples as usize).min(limit),
+                    Some(TailLength::Infinite) => limit,
+                    None => self.rate as usize * 2,
+                };
+                end = (self.frames.max(last + release)) + latency;
+            }
+            let finite = |x: f32| if x.is_finite() { x } else { 0.0 };
+            for i in latency.saturating_sub(pos)..n.min(end - pos) {
+                out.push([finite(buffers[0][i]), finite(buffers[channels - 1][i])]);
+            }
+            pos += n;
+        }
+        Ok(out)
+    }
+}
