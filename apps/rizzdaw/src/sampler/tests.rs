@@ -313,6 +313,93 @@ fn finish(s: &mut Sampler) {
     }
 }
 
+fn clip_wav() -> PathBuf {
+    let path = std::env::temp_dir().join(format!("clip-{}.wav", uuid::Uuid::new_v4()));
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: 44100,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut wav = hound::WavWriter::create(&path, spec).unwrap();
+    for i in 0..4410 {
+        let level = if i < 2205 { 0.25f32 } else { 0.75 };
+        wav.write_sample(level).unwrap();
+        wav.write_sample(-level).unwrap();
+    }
+    wav.finalize().unwrap();
+    path
+}
+
+#[test]
+fn rapid_clip_selection_installs_only_latest_native_range_on_same_wav() {
+    let path = clip_wav();
+    let mut s = Sampler::default();
+    s.load_clip(path.clone(), 0, 2205);
+    finish(&mut s);
+    assert_eq!(s.render(120., 44100).unwrap(), vec![[0.25, -0.25]; 2205]);
+    s.triggers.push((60, 127));
+    let revision = s.revision();
+    s.load_clip(path.clone(), 0, 441);
+    s.load_clip(path.clone(), 441, 882);
+    s.load_clip(path.clone(), 2205, 441);
+    assert!(s.clip_pending());
+    assert!(s.source_path().is_none());
+    assert!(s.take_triggers().is_empty());
+    assert!(s.render(120., 44100).is_err());
+    assert!(s.audition(60, 127, 44100).is_empty());
+    finish(&mut s);
+    assert!(!s.clip_pending());
+    assert_eq!(s.revision(), revision + 1);
+    assert_eq!(s.cursor, 2205);
+    assert_eq!(s.patch.edges, [2205, 2646]);
+    assert_eq!(s.render(120., 48000).unwrap(), vec![[0.75, -0.75]; 480]);
+    s.patch.move_edge(0, 2204);
+    let saved = s.save();
+    s.load_clip(path.clone(), 0, 1);
+    s.restore(&saved).unwrap();
+    assert!(!s.clip_pending());
+    finish(&mut s);
+    assert_eq!(s.save(), saved);
+    let out = s.render(120., 44100).unwrap();
+    assert_eq!(out.len(), 442);
+    assert_eq!(out[0], [0.25, -0.25]);
+    assert_eq!(out[1], [0.75, -0.75]);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn clip_range_clamps_at_eof_and_unavailable_selection_stays_silent() {
+    let path = clip_wav();
+    let mut s = Sampler::default();
+    s.load_clip(path.clone(), 4409, usize::MAX);
+    finish(&mut s);
+    assert_eq!(s.render(120., 44100).unwrap(), [[0.75, -0.75]]);
+    let saved = s.save();
+    for (start, len) in [(0, 0), (4410, 100), (usize::MAX, 1)] {
+        s.load_clip(path.clone(), start, len);
+        finish(&mut s);
+        assert!(!s.clip_pending());
+        assert!(s.source_path().is_none());
+        assert!(s.render(120., 44100).unwrap_err().contains("range"));
+        assert_eq!(s.save(), saved);
+    }
+    s.load_clip(path.clone(), 0, 10);
+    s.load(path.clone());
+    assert!(!s.clip_pending());
+    finish(&mut s);
+    assert_eq!(s.render(120., 44100).unwrap().len(), 4410);
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(33 * 1024 * 1024)
+        .unwrap();
+    s.load_clip(path.clone(), 0, 10);
+    finish(&mut s);
+    assert!(s.render(120., 44100).unwrap_err().contains("32 MiB"));
+    assert!(s.audition(60, 127, 44100).is_empty());
+    std::fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn source_identity_restore_offline_retry_and_stale_worker() {
     let path = std::env::temp_dir().join(format!("sampler-{}.wav", uuid::Uuid::new_v4()));

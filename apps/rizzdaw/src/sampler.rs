@@ -143,7 +143,38 @@ impl Patch {
 
 struct Request {
     path: PathBuf,
-    verify: Option<Source>,
+    target: Target,
+}
+
+enum Target {
+    Sample,
+    Restore(Patch),
+    Clip(std::ops::Range<usize>),
+}
+
+impl Target {
+    fn decode(self, path: &Path) -> Result<(Patch, Audio), String> {
+        let verify = match &self {
+            Target::Restore(patch) => Some(&patch.source),
+            _ => None,
+        };
+        let (source, audio) = source::decode(path, verify)?;
+        let patch = match self {
+            Target::Sample => Patch::new(source),
+            Target::Restore(patch) => patch,
+            Target::Clip(range) => {
+                let end = range.end.min(source.frames());
+                if range.start >= end {
+                    return Err("Clip has no audio in the requested range".into());
+                }
+                let mut patch = Patch::new(source);
+                patch.edges = vec![range.start, end];
+                patch.release_ms = 0.;
+                patch
+            }
+        };
+        Ok((patch, audio))
+    }
 }
 
 type Decoded = Result<(Source, Audio), String>;
@@ -153,7 +184,8 @@ pub struct Sampler {
     patch: Patch,
     audio: Option<Audio>,
     fit: fit::Cache,
-    worker: Option<Receiver<Decoded>>,
+    worker: Option<Receiver<Result<(Patch, Audio), String>>>,
+    clip_offline: bool,
     discard: bool,
     pending: Option<Request>,
     revision: u64,
@@ -180,6 +212,7 @@ impl Default for Sampler {
             audio: Some(Audio::demo()),
             fit: fit::Cache::default(),
             worker: None,
+            clip_offline: false,
             discard: false,
             pending: None,
             revision: 0,
@@ -197,6 +230,9 @@ impl Default for Sampler {
 
 impl Sampler {
     pub fn source_path(&self) -> Option<&Path> {
+        if self.clip_offline {
+            return None;
+        }
         self.patch.source.path()
     }
     pub fn revision(&self) -> u64 {
@@ -210,6 +246,7 @@ impl Sampler {
     }
 
     fn install(&mut self, patch: Patch, audio: Option<Audio>) {
+        self.clip_offline = false;
         self.triggers.clear();
         self.message.clear();
         self.cursor = patch.edges[patch.selected];
@@ -237,7 +274,7 @@ impl Sampler {
         if let Some(path) = patch.source.path() {
             let request = Request {
                 path: path.to_owned(),
-                verify: Some(patch.source.clone()),
+                target: Target::Restore(patch.clone()),
             };
             self.install(patch, None);
             self.request(request);
@@ -249,13 +286,38 @@ impl Sampler {
 
     /// Replace on success only. Loading the same offline source retries verification.
     pub fn load(&mut self, path: PathBuf) {
-        let verify = (self.audio.is_none() && self.source_path() == Some(path.as_path()))
-            .then(|| self.patch.source.clone());
-        self.request(Request { path, verify });
+        let target = if self.audio.is_none() && self.source_path() == Some(path.as_path()) {
+            Target::Restore(self.patch.clone())
+        } else {
+            Target::Sample
+        };
+        self.request(Request { path, target });
+    }
+
+    /// Follow a verified arrangement source. Keep the whole decoded sample so
+    /// either trim handle can be extended again in native frames.
+    pub fn load_clip(&mut self, path: PathBuf, start_frame: usize, length_frames: usize) {
+        self.audio = None;
+        self.fit.invalidate();
+        self.triggers.clear();
+        self.dragging = None;
+        self.request(Request {
+            path,
+            target: Target::Clip(start_frame..start_frame.saturating_add(length_frames)),
+        });
+    }
+
+    /// Includes a clip queued behind a superseded decode.
+    pub fn clip_pending(&self) -> bool {
+        self.clip_offline && self.worker.is_some()
     }
 
     fn request(&mut self, request: Request) {
         self.message.clear();
+        self.clip_offline = matches!(request.target, Target::Clip(_));
+        if self.clip_offline {
+            self.message = format!("Loading clip · {}", request.path.display());
+        }
         if self.worker.is_some() {
             self.pending = Some(request);
             return;
@@ -264,7 +326,9 @@ impl Sampler {
         let task = std::thread::Builder::new()
             .name("sampler-decode".into())
             .spawn(move || {
-                let result = source::decode(&request.path, request.verify.as_ref())
+                let result = request
+                    .target
+                    .decode(&request.path)
                     .map_err(|e| format!("{e} · {}", request.path.display()));
                 let _ = tx.send(result);
             });
@@ -295,14 +359,7 @@ impl Sampler {
         }
         match result {
             Err(e) => self.message = e,
-            Ok((source, audio)) => {
-                let patch = if self.audio.is_none() && source == self.patch.source {
-                    self.patch.clone()
-                } else {
-                    Patch::new(source)
-                };
-                self.install(patch, Some(audio));
-            }
+            Ok((patch, audio)) => self.install(patch, Some(audio)),
         }
     }
 }
