@@ -6,16 +6,20 @@ for the second, softer snare right before beat three. That's a *ghost note*.
 
 ## Make the beat your own
 
-Start in **Studio → Drums**. Each row plays one sound. Each group of four
+![The Studio drum rack playing four sounds on a 16-step grid](screenshots/pulse-drums.png)
+
+Open **MIDI Studio → Drums**. Each row plays one sound. Each group of four
 steps is one beat. Two lit steps in the same column play together.
 
-1. Start with **Pulse**. Listen to the bar on repeat.
+1. Start with **Pulse**. Turn on **Repeat** and press **Preview**.
 2. Leave the kick as an anchor. Change a few hat steps, making every other
    hit quieter. An empty step is silent; a higher velocity gives more emphasis.
 3. Move **Swing** up gradually. Only every other step moves later. Turn it
    down to zero for an even rhythm.
-4. To give someone the editable beat, export the rack as JSON. To give them
-   the sound, print the beat as audio. A rack containing slices needs the
+4. Select a cell with the arrow keys. Space toggles it, +/− changes velocity
+   and 1–4 lets you hear the pads. **Undo beat** reverses your last change.
+5. To give someone the editable beat, choose **Export JSON**. To keep it
+   on your timeline, choose **Print to Arrange**. A rack containing slices needs the
    original sample as well as the JSON.
 
 ## Reproduce a beat from a terminal
@@ -77,6 +81,10 @@ rizzdaw-cli analyze Night/Listen.wav
 - **Stereo correlation** near +1 indicates similar channels. A negative
   reading is a reason to listen in mono: parts may cancel. Silence carries
   no useful stereo information.
+- **Integrated LUFS** estimates perceived loudness across the programme.
+  More negative numbers indicate quieter material. Very short files or
+  silence can have no measured value. Compare similar songs at the same
+  playback volume rather than targeting a number by itself.
 
 See the [agent guide](agent-guide.md) for guarded file edits, and the
 [design notes](pulse-design.md) for timing and measurement details.
