@@ -47,11 +47,12 @@ see `AGENTS.md`.
 | **T-22** | **native GUI application** | `task/T-22`: wired, null-audio tests; needs T-34 rebase and Windows verification |
 | T-30 | end-to-end journeys | `task/T-30`: 7 headless + 7 real-app checks passed on the combined Linux checkout; manual checks pending |
 | T-31 | performance baseline/profiling | `task/T-31`: Linux diagnostics and reference runbook; reference measurements pending |
-| T-32 | independent review | in progress on the frozen Wave 3 input; G-3 pending |
+| T-32 | independent review | [preview review](evidence/T-32.md) complete; G-3 held for six critical findings |
 | T-33 | visual/UI quality review | in progress; reference review and G-4 owner approval pending |
 | T-34 | implement CR-002 passthrough fields | `task/T-34`: implemented, first in integration order |
 | T-35 | offline audio export | in progress: GUI export, CLI CLAP processing and cancellation |
-| T-36 | Linux portability | in progress: discovery, native editor handling and audio configuration |
+| T-36 | Linux portability | native discovery, X11 and ALSA checks completed on Linux; plugin state follow-up in progress |
+| T-37 | engine remediation | in progress: callback input bounds, bypass and plan continuity |
 | L-PRE | Linux checks and plugin portability | `task/L-PRE`: native path fixture, editor teardown and developer preflight |
 
 See [Wave 3](WAVE3.md) for the exact input revisions, task ownership and
@@ -70,6 +71,11 @@ the checks required after these changes come together.
 
 ## Known caveats and open work (carried from handoffs)
 
+- **Data safety on preview `a728ee8`:** work on disposable project copies.
+  Render only to a new path distinct from the project and its source media.
+  Avoid concurrent sessions using the same project, verify collected files
+  and keep a backup before saving plugin state. See the [T-32 review](evidence/T-32.md)
+  for specific failure cases and verification requirements.
 - Physical audio device unplug/replug and audible-output confirmation were
   never verified on real hardware (T-14 could not physically test).
 - No manual end-to-end test with a third-party commercial CLAP plugin yet —
