@@ -4,6 +4,7 @@ use std::time::Instant;
 
 mod library;
 
+use crate::canvas::Canvas;
 use crate::studio::{Studio, Tab};
 use crate::windows::Windows;
 use crate::{AppOptions, AppPaths, SaveKind, Session};
@@ -24,6 +25,7 @@ pub struct RizzApp {
     pub session: Session,
     windows: Windows,
     studio: Studio,
+    canvas: Canvas,
     after_save: Option<GuardedAction>,
     files: library::Library,
 }
@@ -40,6 +42,7 @@ impl RizzApp {
         studio.poll(&mut session);
         Ok(Self {
             studio,
+            canvas: Canvas::default(),
             shell,
             session,
             windows: Windows::default(),
@@ -61,8 +64,12 @@ impl RizzApp {
         )
     }
 
+    fn in_arrangement(&self) -> bool {
+        !self.studio.visible() && !self.canvas.visible()
+    }
+
     pub fn command(&mut self, id: CommandId) {
-        if !self.studio.visible() {
+        if self.in_arrangement() {
             self.shell.command(id, &mut self.session);
         }
     }
@@ -78,14 +85,14 @@ impl RizzApp {
             self.after_save = None;
         }
         self.studio.poll(&mut self.session);
-        if !self.studio.visible()
+        if self.in_arrangement()
             && !self.session.is_saving()
             && let Some(action) = self.after_save.take()
         {
             self.shell.resume_after_save(action, &mut self.session);
         }
         if ctx.input(|i| i.viewport().close_requested())
-            && (self.studio.visible()
+            && (!self.in_arrangement()
                 || self.session.is_saving()
                 || !self.shell.request_close(&self.session))
         {
@@ -94,14 +101,16 @@ impl RizzApp {
         for message in self.session.notices.drain(..) {
             self.shell.toasts_mut().push(Kind::Info, message);
         }
-        // The shell reads raw key events globally. While Studio owns input,
+        // The shell reads raw key events globally. While a tool owns input,
         // do not run it, the project dialogs, or their dispatch paths at all.
-        if self.studio.visible() {
+        if self.canvas.visible() {
+            self.canvas.ui(ui, &mut self.session);
+        } else if self.studio.visible() {
             self.studio.ui(ui, &mut self.session);
         } else {
             self.arrangement(ui);
         }
-        let browsing = !self.studio.visible()
+        let browsing = self.in_arrangement()
             && self.shell.layout.browser_open
             && self.shell.layout.browser_tab == BrowserTab::Files;
         if let Err(error) = self.files.poll(&ctx, self.session.audio.null, browsing) {
@@ -223,6 +232,10 @@ impl RizzApp {
                 AppMenu::MidiStudio => self.studio.switch(Some(Tab::Midi)),
                 AppMenu::Sampler => self.studio.switch(Some(Tab::Sampler)),
                 AppMenu::Record => self.studio.switch(Some(Tab::Record)),
+                AppMenu::MixMap => {
+                    self.files.stop();
+                    self.canvas.open();
+                }
                 AppMenu::Settings => self.windows.settings(&self.session),
                 AppMenu::ExportWav => self.open_wav_export(),
                 AppMenu::Plugins => self.windows.plugins = true,
