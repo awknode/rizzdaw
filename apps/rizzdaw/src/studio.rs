@@ -1,4 +1,5 @@
 //! Project-scoped creation tools. Nothing in this module runs on the audio thread.
+mod panel;
 mod print;
 
 use std::path::PathBuf;
@@ -32,6 +33,7 @@ pub(crate) struct Studio {
     sampled: bool,
     revisions: (u64, u64, bool),
     preview: Audition,
+    keys: Audition,
     repeating: bool,
     timeline: Option<Preview>,
     recorder: Recorder,
@@ -121,6 +123,7 @@ impl Studio {
     fn stop(&mut self) {
         self.timeline = None;
         self.preview.stop();
+        self.keys.stop();
         self.sampler.take_triggers();
         self.midi.take_triggers();
     }
@@ -209,7 +212,7 @@ impl Studio {
             }
         }
         if !frames.is_empty()
-            && let Err(e) = self.preview.play(frames, rate, false)
+            && let Err(e) = self.keys.play(frames, rate, false)
         {
             self.status = e;
         }
@@ -330,6 +333,7 @@ impl Studio {
             self.revisions = self.revision();
         }
         self.preview.poll();
+        self.keys.poll();
         if self.head().is_none() {
             self.timeline = None;
         }

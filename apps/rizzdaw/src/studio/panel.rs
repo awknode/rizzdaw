@@ -1,0 +1,239 @@
+use super::{Studio, Tab, cursor, selected_source};
+use crate::Session;
+use egui::{Button, Frame, Label, RichText, Ui, vec2};
+use rizz_ui::{
+    model::UiModel,
+    theme::{self, PANEL, RAISED, SUCCESS, TEXT_DIM, WARNING},
+};
+
+impl Studio {
+    pub fn ui(&mut self, root: &mut Ui, session: &mut Session) {
+        let ctx = root.ctx().clone();
+        let available = ctx.content_rect().size();
+        let w = (available.x - 60.).clamp(200., 1060.);
+        let h = (available.y - 60.).clamp(120., 615.);
+        let frame = Frame::new()
+            .fill(PANEL)
+            .inner_margin(16)
+            .corner_radius(12)
+            .stroke((1., theme::STROKE));
+        let mut close = false;
+        let response = egui::Modal::new(egui::Id::unique("studio"))
+            .frame(frame)
+            .show(&ctx, |ui| {
+                ui.set_width(w);
+                ui.spacing_mut().item_spacing = vec2(8., 7.);
+                ui.spacing_mut().button_padding = vec2(9., 4.);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("STUDIO").strong().size(17.).color(SUCCESS));
+                    if w > 500. {
+                        ui.separator();
+                        ui.monospace(format!(
+                            "{:.2} BPM   /   Tick {}",
+                            session.doc().tempo_bpm,
+                            cursor(session)
+                        ));
+                        if session.audio.null {
+                            ui.colored_label(WARNING, "Null audio · silent");
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        close = ui
+                            .add_enabled(
+                                !self.busy() && !self.midi.recording(),
+                                Button::new("Close Studio"),
+                            )
+                            .clicked();
+                        if self.recorder.active() || self.midi.recording() {
+                            ui.colored_label(theme::ACCENT_B, "TAKE ACTIVE");
+                        } else if self.busy() {
+                            ui.spinner();
+                        }
+                    });
+                });
+                egui::ScrollArea::both()
+                    .max_height(h - 38.)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_width((w - 10.).max(952.));
+                        self.tools(ui, session);
+                        if !self.status.is_empty() {
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Dismiss notice").clicked() {
+                                    self.status.clear();
+                                }
+                                ui.add(Label::new(&self.status).truncate())
+                                    .on_hover_text(&self.status);
+                            });
+                        }
+                        ui.separator();
+                        if let Some(reason) = &self.protected {
+                            ui.colored_label(
+                                WARNING,
+                                format!(
+                                    "Studio draft protected · {reason} · Original data retained"
+                                ),
+                            );
+                        } else if session.read_only() {
+                            ui.colored_label(
+                                WARNING,
+                                "Read-only project · Editing, printing and recording disabled",
+                            );
+                        } else {
+                            let bpm = session.doc().tempo_bpm;
+                            let head = self.head();
+                            match self.tab {
+                                Some(Tab::Midi) => self.midi.ui(ui, bpm, head),
+                                Some(Tab::Sampler) => self.sampler.ui(ui, bpm, head),
+                                Some(Tab::Record) => self.capture(ui, session),
+                                None => {}
+                            }
+                        }
+                    });
+            });
+        self.triggers(session);
+        self.sync(session);
+        if close
+            || (response.is_top_modal
+                && !response.any_popup_open
+                && ctx.input(|i| i.key_pressed(egui::Key::Escape)))
+        {
+            self.switch(None);
+            ctx.request_repaint();
+        }
+        if self.busy() || self.timeline.is_some() || self.tab == Some(Tab::Midi) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        }
+    }
+
+    fn tools(&mut self, ui: &mut Ui, session: &Session) {
+        let editable = !session.read_only() && self.protected.is_none();
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(!self.busy() && !self.midi.recording(), |ui| {
+                for (tab, name) in [
+                    (Tab::Midi, "Piano roll"),
+                    (Tab::Sampler, "Sampler"),
+                    (Tab::Record, "Record audio"),
+                ] {
+                    if ui.selectable_label(self.tab == Some(tab), name).clicked() {
+                        self.switch(Some(tab));
+                    }
+                }
+            });
+            ui.separator();
+            match self.tab {
+                Some(Tab::Midi) => {
+                    ui.label("Instrument");
+                    ui.add_enabled_ui(editable && !self.midi.recording(), |ui| {
+                        if ui
+                            .selectable_value(&mut self.sampled, false, "Synth")
+                            .changed()
+                            | ui.selectable_value(&mut self.sampled, true, "Use sampler")
+                                .changed()
+                        {
+                            self.stop();
+                        }
+                    });
+                }
+                Some(Tab::Sampler) => {
+                    let source = selected_source(session);
+                    if ui
+                        .add_enabled(
+                            editable && source.is_some(),
+                            Button::new("Load selected clip · whole source"),
+                        )
+                        .on_disabled_hover_text("Select an audio clip in Arrange first")
+                        .clicked()
+                        && let Some(path) = source
+                    {
+                        self.stop();
+                        self.sampler.load(path);
+                    }
+                    if let Some(path) = self.last_take.clone()
+                        && ui
+                            .add_enabled(editable, Button::new("Load last take"))
+                            .clicked()
+                    {
+                        self.stop();
+                        self.sampler.load(path);
+                    }
+                }
+                _ => {
+                    ui.label("Record to a new track at the arrangement cursor");
+                }
+            }
+        });
+        if !editable || self.tab == Some(Tab::Record) {
+            return;
+        }
+        Frame::new()
+            .fill(RAISED)
+            .inner_margin(6)
+            .corner_radius(6)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Preview")
+                        .on_hover_text("Play a snapshot of the draft. Preview again after editing.")
+                        .clicked()
+                        && let Err(e) = self.preview(session)
+                    {
+                        self.status = e;
+                    }
+                    if ui.button("Stop").clicked() {
+                        self.stop();
+                    }
+                    ui.add_enabled_ui(self.timeline.is_none(), |ui| {
+                        ui.checkbox(&mut self.repeating, "Repeat");
+                    });
+                    if self.timeline.is_some() {
+                        ui.colored_label(SUCCESS, "Playing");
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(
+                            !self.busy() && !self.midi.recording(),
+                            Button::new("Print to Arrange").fill(theme::ACCENT_A),
+                        )
+                        .clicked()
+                        && let Err(e) = self.print(session)
+                    {
+                        self.status = e;
+                    }
+                    ui.colored_label(
+                        TEXT_DIM,
+                        "Draft saves with project · Print adds a new audio track at cursor",
+                    );
+                });
+            });
+    }
+
+    fn capture(&mut self, ui: &mut Ui, session: &Session) {
+        let folder = session.paths.local.join("Takes");
+        if session.audio.null {
+            ui.colored_label(
+                WARNING,
+                "Input disabled under null audio. Restart with an audio device to record.",
+            );
+        } else {
+            ui.add_enabled_ui(!self.recorder.active(),|ui|{
+                ui.checkbox(&mut self.backing,"Play arrangement on capture start · approximate timing, no latency compensation");
+            });
+            ui.add_enabled_ui(self.importing.is_none(), |ui| {
+                self.recorder
+                    .ui(ui, &folder, session.doc().tempo_bpm, cursor(session));
+            });
+        }
+        ui.label(format!("Takes · {}", folder.display()));
+        if let Some(path) = self.last_take.clone() {
+            if ui
+                .add_enabled(!self.busy(), Button::new("Send take to sampler"))
+                .clicked()
+            {
+                self.switch(Some(Tab::Sampler));
+                self.sampler.load(path.clone());
+            }
+            ui.label(path.display().to_string());
+        }
+    }
+}
