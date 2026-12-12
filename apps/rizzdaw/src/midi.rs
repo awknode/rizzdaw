@@ -8,6 +8,8 @@ mod input;
 mod roll;
 mod smf;
 mod synth;
+#[cfg(test)]
+mod tests;
 
 const BAR: u32 = rizz_core::time::TICKS_PER_BAR as u32;
 const MAX_BARS: u32 = 16;

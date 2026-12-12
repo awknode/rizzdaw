@@ -1,0 +1,167 @@
+use super::*;
+use egui::{Event, PointerButton, Pos2, RawInput, Rect, pos2};
+
+fn note(key: u8) -> Note {
+    Note {
+        start: 960,
+        duration: 480,
+        key,
+        velocity: 100,
+    }
+}
+
+#[test]
+fn absolute_timing_attack_release_pitch_and_polyphony() {
+    let mut studio = MidiStudio::default();
+    studio.pattern.notes.push(note(69));
+    let a = studio.render(120., 48000).unwrap();
+    assert_eq!(a.len(), 192000);
+    assert!(a[..=24000].iter().all(|s| *s == [0.; 2]));
+    assert!(a[24001][0] > 0. && a[24001][0] < 0.001);
+    let peak = |slice: &[[f32; 2]]| slice.iter().map(|s| s[0].abs()).fold(0., f32::max);
+    assert!(peak(&a[24000..24100]) < 0.06);
+    assert!(peak(&a[25000..26000]) > 0.1);
+    let crossings = a[25000..29801]
+        .windows(2)
+        .filter(|w| w[0][0] < 0. && w[1][0] >= 0.)
+        .count();
+    assert_eq!(crossings, 44);
+    assert!(peak(&a[36000..37000]) > 0.08);
+    assert!(peak(&a[40000..40800]) < 0.005);
+    assert!(a[40800..].iter().all(|s| *s == [0.; 2]));
+    studio.pattern.notes[0].key = 60;
+    let b = studio.render(120., 48000).unwrap();
+    studio.pattern.notes.push(note(69));
+    let chord = studio.render(120., 48000).unwrap();
+    assert_eq!(chord, studio.render(120., 48000).unwrap());
+    for ((x, y), z) in a.iter().zip(b).zip(chord) {
+        assert_eq!(z, [x[0] + y[0]; 2]);
+    }
+    assert_eq!(studio.render(123., 44100).unwrap().len(), 172098);
+    assert!(studio.render(f64::NAN, 48000).is_err());
+    assert!(studio.render(120., 0).is_err());
+    let soft = studio.audition(60, 30, 48000);
+    let loud = studio.audition(60, 120, 48000);
+    assert_eq!(peak(&loud), 4. * peak(&soft));
+    assert_eq!(loud.last(), Some(&[0.; 2]));
+}
+
+#[test]
+fn restore_is_validated_transactionally_and_edits_are_bounded() {
+    let mut studio = MidiStudio::default();
+    let p = &mut studio.pattern;
+    p.scale = Scale::Minor;
+    p.notes = vec![
+        Note {
+            start: 125,
+            ..note(64)
+        },
+        Note {
+            start: 7660,
+            duration: 20,
+            ..note(67)
+        },
+    ];
+    p.quantize();
+    p.conform();
+    p.transpose(12).unwrap();
+    assert!(p.transpose(60).is_err());
+    assert_eq!(studio.notes(), [(240, 480, 75, 100), (7440, 20, 79, 100)]);
+    let saved = studio.save();
+    let mut loaded = MidiStudio::default();
+    loaded.restore(&saved).unwrap();
+    let rev = loaded.revision();
+    for (field, value) in [
+        ("duration", 0),
+        ("start", u32::MAX),
+        ("velocity", 128),
+        ("key", 128),
+    ] {
+        let mut bad = saved.clone();
+        bad["notes"][0][field] = value.into();
+        assert!(loaded.restore(&bad).is_err());
+    }
+    assert_eq!(loaded.revision(), rev);
+    assert_eq!(loaded.save(), saved);
+}
+
+fn frame(ctx: &egui::Context, studio: &mut MidiStudio, events: Vec<Event>) {
+    let screen = Rect::from_min_max(Pos2::ZERO, pos2(920., 460.));
+    let raw = RawInput {
+        screen_rect: Some(screen),
+        events,
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(raw, |ui| {
+        studio.ui(ui, 120., Some(0));
+        assert!(
+            screen.contains_rect(ui.min_rect()),
+            "overflow {:?}",
+            ui.min_rect()
+        );
+    });
+    output.textures_delta.clear();
+}
+
+#[test]
+fn native_920_panel_draw_move_resize_velocity_and_erase() {
+    let ctx = egui::Context::default();
+    rizz_ui::theme::install(&ctx);
+    let mut studio = MidiStudio::default();
+    frame(&ctx, &mut studio, vec![]);
+    let gesture = |studio: &mut MidiStudio, from, to, button| {
+        let event = |pos, pressed| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(
+            &ctx,
+            studio,
+            vec![Event::PointerMoved(from), event(from, true)],
+        );
+        frame(&ctx, studio, vec![Event::PointerMoved(to)]);
+        frame(&ctx, studio, vec![event(to, false)]);
+    };
+    gesture(
+        &mut studio,
+        pos2(65., 200.),
+        pos2(98., 200.),
+        PointerButton::Primary,
+    );
+    assert_eq!(studio.notes().len(), 1);
+    let old = studio.notes()[0];
+    assert_eq!((old.0, old.1), (0, 480));
+    gesture(
+        &mut studio,
+        pos2(65., 200.),
+        pos2(173., 215.),
+        PointerButton::Primary,
+    );
+    assert_eq!(studio.notes()[0], (960, 480, old.2 - 1, 100));
+    gesture(
+        &mut studio,
+        pos2(214., 215.),
+        pos2(270., 215.),
+        PointerButton::Primary,
+    );
+    assert_eq!(studio.notes()[0].1, 960);
+    gesture(
+        &mut studio,
+        pos2(162., 403.),
+        pos2(162., 415.),
+        PointerButton::Primary,
+    );
+    assert!(studio.notes()[0].3 < 60);
+    gesture(
+        &mut studio,
+        pos2(176., 215.),
+        pos2(176., 215.),
+        PointerButton::Secondary,
+    );
+    assert!(studio.notes().is_empty());
+    assert_eq!(studio.undo.len(), 5);
+    studio.history(false);
+    assert_eq!(studio.notes().len(), 1);
+}

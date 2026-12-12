@@ -1,0 +1,607 @@
+use super::{BAR, MAX_BARS, MAX_NOTES, MidiStudio, Note, Pattern, STEPS, Scale, Tone, nearest};
+use egui::{
+    Align2, Button, Color32, ComboBox, CursorIcon, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui,
+    pos2, vec2,
+};
+use rizz_ui::theme::tokens::*;
+
+const NAMES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+const ROWS: u8 = 18;
+const MINT: Color32 = Color32::from_rgb(101, 232, 203);
+const LILAC: Color32 = Color32::from_rgb(179, 163, 255);
+
+fn pitch(key: u8) -> String {
+    format!("{}{}", NAMES[key as usize % 12], (key / 12) as i8 - 1)
+}
+
+enum Action {
+    Move,
+    Resize,
+    Velocity,
+    Draw,
+}
+struct Drag {
+    before: Pattern,
+    original: Note,
+    origin: Pos2,
+    action: Action,
+    index: usize,
+}
+
+pub(super) struct View {
+    low: u8,
+    bar: u32,
+    zoom: bool,
+    velocity: u8,
+    selected: Option<usize>,
+    drag: Option<Drag>,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            low: 57,
+            bar: 0,
+            zoom: false,
+            velocity: 100,
+            selected: None,
+            drag: None,
+        }
+    }
+}
+
+struct Grid {
+    rect: Rect,
+    lane: Rect,
+    start: u32,
+    ticks: u32,
+    low: u8,
+}
+
+impl Grid {
+    fn x(&self, tick: u32) -> f32 {
+        self.rect.left() + (tick as f32 - self.start as f32) * self.rect.width() / self.ticks as f32
+    }
+    fn tick(&self, x: f32) -> u32 {
+        (self.start as f32 + (x - self.rect.left()) * self.ticks as f32 / self.rect.width())
+            .clamp(0., (MAX_BARS * BAR) as f32) as u32
+    }
+    fn height(&self) -> f32 {
+        self.rect.height() / ROWS as f32
+    }
+    fn y(&self, key: u8) -> f32 {
+        self.rect.bottom() - (key as f32 - self.low as f32 + 1.) * self.height()
+    }
+    fn key(&self, y: f32) -> u8 {
+        self.low + ((self.rect.bottom() - y) / self.height()).clamp(0., (ROWS - 1) as f32) as u8
+    }
+    fn bounds(&self, note: Note) -> Rect {
+        let left = self.x(note.start);
+        Rect::from_min_size(
+            pos2(left, self.y(note.key)),
+            vec2(
+                (self.x(note.start + note.duration) - left).max(6.),
+                self.height(),
+            ),
+        )
+    }
+    fn hit(&self, p: Pos2, notes: &[Note]) -> Option<usize> {
+        notes.iter().rposition(|&n| self.bounds(n).contains(p))
+    }
+    fn resize(&self, p: Pos2, note: Note) -> bool {
+        let r = self.bounds(note);
+        p.x > r.right() - 7f32.min(r.width() * 0.4)
+    }
+}
+
+impl MidiStudio {
+    pub(super) fn focus_notes(&mut self) {
+        self.view.selected = None;
+        if let Some(n) = self.pattern.notes.iter().min_by_key(|n| n.start) {
+            self.view.low = n.key.saturating_sub(5).min(128 - ROWS);
+            self.view.bar = n.start / BAR;
+        }
+    }
+
+    /// Pass a pattern-relative preview tick. The host owns transport and audio output.
+    pub fn ui(&mut self, ui: &mut Ui, bpm: f64, playhead: Option<u32>) {
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing = vec2(5., 4.);
+            ui.spacing_mut().button_padding = vec2(6., 3.);
+            ui.spacing_mut().interact_size.y = 24.;
+            ui.horizontal(|ui| {
+                self.input_bar(ui, bpm, playhead);
+                ui.separator();
+                ui.colored_label(TEXT_DIM, "Voice");
+                ui.add_enabled_ui(!self.recording(), |ui| {
+                    let before = self.pattern.clone();
+                    ComboBox::from_id_salt("voice").width(84.).selected_text(format!("{:?}", self.pattern.tone)).show_ui(ui, |ui| {
+                        for tone in [Tone::Silk, Tone::Prism, Tone::Hollow] {
+                            if ui.selectable_value(&mut self.pattern.tone, tone, format!("{tone:?}")).clicked() { self.trigger(60, self.view.velocity); }
+                        }
+                    });
+                    self.checkpoint(before);
+                    ui.separator();
+                    if ui.button("Import").on_hover_text("Replace with notes from a .mid file (16 bars max)").clicked() {
+                        let before = self.pattern.clone();
+                        if let Err(e) = self.import() { self.message = e; }
+                        self.checkpoint(before);
+                    }
+                    if ui.add_enabled(!self.pattern.notes.is_empty(), Button::new("Export")).on_hover_text("Save notes as a MIDI file").clicked() && let Err(e) = self.export(bpm) { self.message = e; }
+                });
+            });
+            ui.horizontal(|ui| { ui.add_enabled_ui(!self.recording(), |ui| self.tools(ui)); });
+            ui.horizontal(|ui| self.navigation(ui));
+            self.keyboard(ui, self.view.low.div_ceil(12).min(9)*12, self.view.velocity);
+            self.canvas(ui, playhead);
+            ui.horizontal(|ui| {
+                ui.colored_label(MINT, format!("{} notes", self.pattern.notes.len()));
+                ui.separator();
+                if let Some(n) = self.view.selected.and_then(|i| self.pattern.notes.get(i)) {
+                    ui.monospace(format!("{}   t {}   len {}   vel {}", pitch(n.key), n.start, n.duration, n.velocity));
+                    ui.separator();
+                }
+                if !self.message.is_empty() {
+                    if ui.small_button("Dismiss").clicked() { self.message.clear(); }
+                    ui.add(egui::Label::new(egui::RichText::new(&self.message).color(WARNING)).truncate()).on_hover_text(&self.message);
+                } else if self.recording() {
+                    ui.colored_label(ACCENT_B, "Recording   /   Loop overdub");
+                } else {
+                    ui.add(egui::Label::new("Draw or move   /   Drag end to resize   /   Right-click erases   /   Drag below for velocity").truncate());
+                }
+            });
+        });
+    }
+
+    fn tools(&mut self, ui: &mut Ui) {
+        if ui
+            .add_enabled(!self.undo.is_empty(), Button::new("Undo"))
+            .clicked()
+        {
+            self.history(false);
+        }
+        if ui
+            .add_enabled(!self.redo.is_empty(), Button::new("Redo"))
+            .clicked()
+        {
+            self.history(true);
+        }
+        ui.separator();
+        let before = self.pattern.clone();
+        let p = &mut self.pattern;
+        ui.colored_label(TEXT_DIM, "Grid");
+        let step = STEPS.iter().find(|s| s.0 == p.step).map_or("", |s| s.1);
+        ComboBox::from_id_salt("grid")
+            .width(76.)
+            .selected_text(step)
+            .show_ui(ui, |ui| {
+                for (t, name) in STEPS {
+                    ui.selectable_value(&mut p.step, t, name);
+                }
+            });
+        if ui
+            .button("Quantize")
+            .on_hover_text("Align all starts to the nearest grid division")
+            .clicked()
+        {
+            p.quantize();
+        }
+        ui.separator();
+        ComboBox::from_id_salt("root")
+            .width(48.)
+            .selected_text(NAMES[p.root as usize])
+            .show_ui(ui, |ui| {
+                for (i, name) in NAMES.iter().enumerate() {
+                    ui.selectable_value(&mut p.root, i as u8, *name);
+                }
+            });
+        ComboBox::from_id_salt("scale")
+            .width(108.)
+            .selected_text(format!("{:?}", p.scale))
+            .show_ui(ui, |ui| {
+                for scale in [
+                    Scale::Chromatic,
+                    Scale::Major,
+                    Scale::Minor,
+                    Scale::Dorian,
+                    Scale::Pentatonic,
+                ] {
+                    ui.selectable_value(&mut p.scale, scale, format!("{scale:?}"));
+                }
+            });
+        if ui
+            .add_enabled(p.scale != Scale::Chromatic, Button::new("Fit"))
+            .on_hover_text("Move every pitch to the nearest highlighted scale degree")
+            .clicked()
+        {
+            p.conform();
+        }
+        ui.separator();
+        for semitones in [-12, -1, 1, 12] {
+            if ui
+                .button(format!("{semitones:+}"))
+                .on_hover_text("Transpose all notes by semitones")
+                .clicked()
+            {
+                if let Err(e) = p.transpose(semitones) {
+                    self.message = e;
+                } else {
+                    self.view.low = self
+                        .view
+                        .low
+                        .saturating_add_signed(semitones)
+                        .min(128 - ROWS);
+                }
+            }
+        }
+        if ui
+            .add_enabled(!p.notes.is_empty(), Button::new("Clear"))
+            .clicked()
+        {
+            p.notes.clear();
+            self.view.selected = None;
+        }
+        self.checkpoint(before);
+    }
+
+    fn navigation(&mut self, ui: &mut Ui) {
+        ui.colored_label(TEXT_DIM, "Bars");
+        let min = self
+            .pattern
+            .notes
+            .iter()
+            .map(|n| (n.start + n.duration).div_ceil(BAR))
+            .max()
+            .unwrap_or(1);
+        let before = self.pattern.clone();
+        ui.add_enabled_ui(!self.recording(), |ui| {
+            ComboBox::from_id_salt("bars")
+                .width(52.)
+                .selected_text(self.pattern.bars.to_string())
+                .show_ui(ui, |ui| {
+                    for bars in min..=MAX_BARS {
+                        ui.selectable_value(&mut self.pattern.bars, bars, bars.to_string());
+                    }
+                })
+                .response
+                .on_hover_text("Length cannot trim existing notes");
+        });
+        self.checkpoint(before);
+        let v = &mut self.view;
+        ui.toggle_value(&mut v.zoom, "1 bar")
+            .on_hover_text("Zoom to one bar instead of two");
+        let visible = self.pattern.bars.min(if v.zoom { 1 } else { 2 });
+        let end = self.pattern.bars - visible;
+        v.bar = v.bar.min(end);
+        if ui.add_enabled(v.bar > 0, Button::new("<")).clicked() {
+            v.bar -= 1;
+        }
+        ui.monospace(format!("{:02}–{:02}", v.bar + 1, v.bar + visible));
+        if ui.add_enabled(v.bar < end, Button::new(">")).clicked() {
+            v.bar += 1;
+        }
+        ui.separator();
+        if ui.button("Oct -").clicked() {
+            v.low = v.low.saturating_sub(12);
+        }
+        if ui.button("Oct +").clicked() {
+            v.low = (v.low + 12).min(128 - ROWS);
+        }
+        ui.separator();
+        ui.colored_label(TEXT_DIM, "New velocity");
+        ui.add(egui::Slider::new(&mut v.velocity, 1..=127));
+        ui.separator();
+        ui.colored_label(LILAC, "960 PPQ");
+    }
+
+    fn canvas(&mut self, ui: &mut Ui, head: Option<u32>) {
+        let size = vec2(
+            ui.available_width().max(200.),
+            (ui.available_height() - 32.).clamp(196., 510.),
+        );
+        let (area, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        let rect = Rect::from_min_max(area.min + vec2(54., 22.), area.max - vec2(0., 58.));
+        let grid = Grid {
+            rect,
+            lane: Rect::from_min_max(rect.left_bottom() + vec2(0., 5.), area.max - vec2(0., 5.)),
+            start: self.view.bar * BAR,
+            ticks: BAR
+                * if self.view.zoom || self.pattern.bars == 1 {
+                    1
+                } else {
+                    2
+                },
+            low: self.view.low,
+        };
+        if let Some(p) = response.hover_pos() {
+            let cursor = if p.x < rect.left() {
+                CursorIcon::PointingHand
+            } else if grid.lane.contains(p) {
+                CursorIcon::ResizeVertical
+            } else if let Some(i) = grid.hit(p, &self.pattern.notes) {
+                if grid.resize(p, self.pattern.notes[i]) {
+                    CursorIcon::ResizeHorizontal
+                } else {
+                    CursorIcon::Grab
+                }
+            } else {
+                CursorIcon::Crosshair
+            };
+            ui.ctx().set_cursor_icon(cursor);
+            let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+            if wheel.abs() > 1. && self.view.drag.is_none() {
+                self.view.low = self
+                    .view
+                    .low
+                    .saturating_add_signed(wheel.signum() as i8)
+                    .min(128 - ROWS);
+            }
+        }
+        if let Some(p) = response.interact_pointer_pos() {
+            if response.secondary_clicked()
+                && !self.recording()
+                && rect.contains(p)
+                && let Some(i) = grid.hit(p, &self.pattern.notes)
+            {
+                let before = self.pattern.clone();
+                self.pattern.notes.remove(i);
+                self.view.selected = None;
+                self.checkpoint(before);
+            } else if ui.input(|i| i.pointer.primary_pressed()) && area.contains(p) {
+                self.begin(&grid, p);
+            }
+            if self.view.drag.is_some() {
+                self.update_drag(&grid, p);
+            }
+        }
+        if !ui.input(|i| i.pointer.primary_down())
+            && let Some(d) = self.view.drag.take()
+        {
+            self.checkpoint(d.before);
+        }
+        self.paint(
+            &ui.painter_at(area),
+            area,
+            &grid,
+            self.record_head().or(head),
+        );
+    }
+
+    fn paint(&self, p: &Painter, area: Rect, g: &Grid, head: Option<u32>) {
+        let text = |pos, value: &str, color| {
+            p.text(
+                pos,
+                Align2::LEFT_CENTER,
+                value,
+                FontId::monospace(10.),
+                color,
+            );
+        };
+        p.rect_filled(area, 6., PANEL);
+        text(area.min + vec2(8., 11.), "PITCH", LILAC);
+        text(pos2(area.left() + 8., g.lane.center().y), "VEL", MINT);
+        for key in g.low..g.low + ROWS {
+            let y = g.y(key);
+            let black = matches!(key % 12, 1 | 3 | 6 | 8 | 10);
+            let row = Rect::from_min_size(pos2(g.rect.left(), y), vec2(g.rect.width(), g.height()));
+            let root = key % 12 == self.pattern.root;
+            let fill = if root {
+                Color32::from_rgb(42, 37, 67)
+            } else if !self.pattern.in_scale(key) {
+                BG
+            } else if black {
+                PANEL
+            } else {
+                RAISED
+            };
+            p.rect_filled(row, 0., fill);
+            let cap = Rect::from_min_size(pos2(area.left(), y), vec2(51., g.height() - 1.));
+            p.rect_filled(
+                cap,
+                2.,
+                if root {
+                    LILAC
+                } else if black {
+                    BG
+                } else {
+                    Color32::from_rgb(185, 194, 214)
+                },
+            );
+            text(
+                cap.left_center() + vec2(8., 0.),
+                &pitch(key),
+                if root || !black { BG } else { TEXT },
+            );
+            if root {
+                p.circle_filled(cap.right_center() - vec2(7., 0.), 2., ACCENT_A);
+            }
+        }
+        let step = self.pattern.step.min(960);
+        for dt in (0..g.ticks).step_by(step as usize) {
+            let tick = g.start + dt;
+            let x = g.x(tick);
+            let bar = tick.is_multiple_of(BAR);
+            let beat = tick.is_multiple_of(960);
+            let color = if bar {
+                LILAC.gamma_multiply(0.65)
+            } else if beat {
+                TEXT_DIM.gamma_multiply(0.46)
+            } else {
+                STROKE
+            };
+            p.vline(x, g.rect.top()..=area.bottom(), Stroke::new(1., color));
+            if beat {
+                let label = format!("{}.{}", tick / BAR + 1, (tick / 960) % 4 + 1);
+                text(
+                    pos2(x + 5., area.top() + 11.),
+                    &label,
+                    if bar { LILAC } else { TEXT_DIM },
+                );
+            }
+        }
+        p.hline(g.rect.x_range(), g.rect.bottom(), Stroke::new(1., STROKE));
+        let notes = p.with_clip_rect(g.rect);
+        let lane = p.with_clip_rect(g.lane.expand(3.));
+        for (i, &n) in self.pattern.notes.iter().enumerate() {
+            if n.start >= g.start + g.ticks || n.start + n.duration <= g.start {
+                continue;
+            }
+            let selected = self.view.selected == Some(i);
+            let color = if selected {
+                MINT
+            } else if head.is_some_and(|t| (n.start..n.start + n.duration).contains(&t)) {
+                WARNING
+            } else {
+                LILAC
+            };
+            let r = g.bounds(n).shrink(1.);
+            if r.intersects(g.rect) {
+                notes.rect_filled(
+                    r,
+                    3.,
+                    color.gamma_multiply(0.62 + n.velocity as f32 * 0.003),
+                );
+                notes.rect_filled(Rect::from_min_size(r.min, vec2(2., r.height())), 1., color);
+                if r.width() > 40. {
+                    notes.text(
+                        r.left_center() + vec2(5., 0.),
+                        Align2::LEFT_CENTER,
+                        pitch(n.key),
+                        FontId::monospace(10.),
+                        BG,
+                    );
+                }
+                if r.width() > 10. {
+                    notes.vline(
+                        r.right() - 3.,
+                        r.top() + 3.0..=r.bottom() - 3.0,
+                        Stroke::new(1., BG),
+                    );
+                }
+            }
+            let x = g.x(n.start);
+            let y = g.lane.bottom() - n.velocity as f32 * g.lane.height() / 127.;
+            lane.vline(x, y..=g.lane.bottom(), Stroke::new(3., color));
+            lane.circle_filled(pos2(x, y), 3., color);
+        }
+        if let Some(tick) = head.filter(|t| (g.start..g.start + g.ticks).contains(t)) {
+            let x = g.x(tick);
+            let color = if self.recording() { ACCENT_B } else { MINT };
+            p.vline(x, area.y_range(), Stroke::new(1.5, color));
+            p.circle_filled(pos2(x, area.top() + 4.), 4., color);
+        }
+    }
+
+    fn begin(&mut self, grid: &Grid, p: Pos2) {
+        let key = grid.key(p.y);
+        if p.x < grid.rect.left() && grid.rect.y_range().contains(p.y) {
+            self.trigger(key, self.view.velocity);
+            return;
+        }
+        if self.recording() {
+            return;
+        }
+        let before = self.pattern.clone();
+        let (index, action) = if grid.rect.contains(p) {
+            if let Some(i) = grid.hit(p, &self.pattern.notes) {
+                let n = self.pattern.notes[i];
+                self.trigger(n.key, n.velocity);
+                (
+                    i,
+                    if grid.resize(p, n) {
+                        Action::Resize
+                    } else {
+                        Action::Move
+                    },
+                )
+            } else {
+                if self.pattern.notes.len() == MAX_NOTES {
+                    self.message = "Pattern full".into();
+                    return;
+                }
+                let step = self.pattern.step;
+                let start = (grid.tick(p.x) / step * step).min(self.length_ticks() - step);
+                self.trigger(key, self.view.velocity);
+                self.pattern.notes.push(Note {
+                    start,
+                    duration: step,
+                    key,
+                    velocity: self.view.velocity,
+                });
+                self.changed();
+                (self.pattern.notes.len() - 1, Action::Draw)
+            }
+        } else if grid.lane.contains(p) {
+            let Some((i, _)) = self
+                .pattern
+                .notes
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| (grid.x(n.start) - p.x).abs() < 10.)
+                .min_by_key(|(i, n)| {
+                    (
+                        Some(*i) != self.view.selected,
+                        (grid.x(n.start) - p.x).abs() as u32,
+                    )
+                })
+            else {
+                return;
+            };
+            (i, Action::Velocity)
+        } else {
+            return;
+        };
+        self.view.selected = Some(index);
+        self.view.drag = Some(Drag {
+            before,
+            original: self.pattern.notes[index],
+            origin: p,
+            action,
+            index,
+        });
+    }
+
+    fn update_drag(&mut self, grid: &Grid, p: Pos2) {
+        let Some(d) = &self.view.drag else {
+            return;
+        };
+        let mut n = d.original;
+        let step = self.pattern.step;
+        let len = self.length_ticks();
+        match d.action {
+            Action::Draw => {
+                n.duration = ((grid.tick(p.x) / step + 1) * step)
+                    .saturating_sub(n.start)
+                    .clamp(step, len - n.start);
+            }
+            Action::Velocity => {
+                n.velocity = ((grid.lane.bottom() - p.y) / grid.lane.height() * 127.)
+                    .round()
+                    .clamp(1., 127.) as u8;
+            }
+            _ if p.distance(d.origin) < 2. => {}
+            Action::Resize => {
+                n.duration = nearest(grid.tick(p.x), step)
+                    .saturating_sub(n.start)
+                    .clamp(1, len - n.start);
+            }
+            Action::Move => {
+                let x = grid.x(n.start) + p.x - d.origin.x;
+                n.start = nearest(grid.tick(x) + 1, step).min(len - n.duration);
+                n.key = grid.key(p.y);
+            }
+        }
+        if let Some(old) = self.pattern.notes.get_mut(d.index)
+            && *old != n
+        {
+            let sound = old.key != n.key;
+            *old = n;
+            self.changed();
+            if sound {
+                self.trigger(n.key, n.velocity);
+            }
+        }
+    }
+}
