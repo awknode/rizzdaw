@@ -1,7 +1,9 @@
 //! Editable synth clips. The recipe travels with the clip, not the backing
 //! media (which may be shared by many duplicates and undo snapshots).
-use super::{MidiStudio, print};
+use super::{MidiStudio, Studio, Tab, cursor, print};
+use crate::Session;
 use rizz_core::{Clip, ClipId, Document, MediaId, Passthrough, Samples, TempoBpm, Ticks, TrackId};
+use rizz_ui::model::UiModel;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 
@@ -28,6 +30,113 @@ fn restore(midi: &mut MidiStudio, data: &Value) -> Result<(), String> {
 /// (move, trim, gain, etc.) are rebased at commit, never copied from here.
 #[derive(Clone)]
 pub(crate) struct Source(pub Arc<Clip>);
+
+pub(crate) type Outcome = Result<Source, String>;
+pub(crate) type Pending = std::sync::mpsc::Receiver<Outcome>;
+
+fn selected(session: &Session) -> Option<&Arc<Clip>> {
+    let selection = session.selection();
+    let [id] = selection.clips.as_slice() else {
+        return None;
+    };
+    session.document().tracks().iter().find_map(|t| t.clip(*id))
+}
+
+impl Studio {
+    pub(super) fn can_load(&self, session: &Session) -> bool {
+        selected(session)
+            .and_then(|c| c.passthrough().as_json())
+            .is_some_and(|s| s.contains(KEY))
+    }
+
+    pub(super) fn can_update(&self, session: &Session) -> bool {
+        self.source.as_ref().is_some_and(|src| {
+            session.selection().clips == [src.0.id()] && src.current(session.document()).is_ok()
+        })
+    }
+
+    fn check_roll(&self, session: &Session) -> Result<(), String> {
+        if self.tab != Some(Tab::Midi)
+            || self.epoch != Some(session.studio_epoch())
+            || session.read_only()
+            || self.protected.is_some()
+            || self.busy()
+            || self.midi.recording()
+        {
+            return Err("MIDI clip editing unavailable".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn load_midi(&mut self, session: &Session) -> Result<(), String> {
+        self.check_roll(session)?;
+        let clip = selected(session).ok_or("Select one MIDI clip in Arrange")?;
+        // MidiStudio validates before touching the current draft.
+        restore(&mut self.midi, &fields(clip)?)?;
+        self.stop();
+        self.sampled = false;
+        self.source = Some(Source(clip.clone()));
+        self.status = format!(
+            "Loaded {} · Edit the full pattern, then Update MIDI clip",
+            clip.name()
+        );
+        Ok(())
+    }
+
+    pub(super) fn submit_midi(
+        &mut self,
+        session: &mut Session,
+        update: bool,
+    ) -> Result<(), String> {
+        self.check_roll(session)?;
+        if self.sampled {
+            return Err("Select Synth to add or update a MIDI clip".into());
+        }
+        let (source, rate) = if update {
+            if !self.can_update(session) {
+                return Err(STALE.into());
+            }
+            let src = self.source.as_ref().ok_or(STALE)?;
+            // Retain the original native rate so trimmed offsets keep their units.
+            let media = session
+                .document()
+                .media()
+                .get(&src.0.media())
+                .ok_or(STALE)?;
+            (Some(src.clone()), media.native_rate())
+        } else {
+            (None, session.engine().sample_rate)
+        };
+        let edit = Edit {
+            source,
+            rate,
+            midi: self.midi.save(),
+            length: Ticks(self.midi.length_ticks().into()),
+            at: Ticks(cursor(session)),
+            tempo: session.document().tempo(),
+        };
+        self.pending_midi = Some(session.import_midi(edit)?);
+        self.status = "Rendering MIDI clip…".into();
+        Ok(())
+    }
+
+    pub(super) fn poll_midi(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(job) = &self.pending_midi else {
+            return;
+        };
+        self.status = match job.try_recv() {
+            Ok(Ok(source)) => {
+                self.source = Some(source);
+                "MIDI clip ready · Update to apply further edits".into()
+            }
+            Ok(Err(e)) => format!("MIDI clip unchanged · {e}"),
+            Err(TryRecvError::Disconnected) => "MIDI clip import interrupted".into(),
+            Err(TryRecvError::Empty) => return,
+        };
+        self.pending_midi = None;
+    }
+}
 
 impl Source {
     fn current<'a>(&self, doc: &'a Document) -> Result<(TrackId, &'a Clip), String> {

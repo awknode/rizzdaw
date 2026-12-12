@@ -128,6 +128,19 @@ impl Session {
         self.studio_epoch
     }
 
+    pub(crate) fn import_midi(
+        &mut self,
+        edit: crate::studio::pattern::Edit,
+    ) -> Result<crate::studio::pattern::Pending, String> {
+        if self.read_only || self.waiting.is_some() || self.editor.undo_stack().in_gesture() {
+            return Err(
+                "Cannot edit MIDI clips while the project is locked or being edited".into(),
+            );
+        }
+        self.media
+            .import_midi(edit, self.paths.local.join("Prints"), &self.audio)
+    }
+
     /// The host interprets and versions this opaque project payload.
     pub fn studio_data(&self) -> Option<&serde_json::Value> {
         self.extensions.extensions.get(STUDIO)
