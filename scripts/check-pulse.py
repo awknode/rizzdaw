@@ -90,8 +90,19 @@ def check(cli, root):
             'Wrong sample slice or trigger')
     print('Slices: isolated second sixteenth with explicit source')
     report = run('analyze', first)
-    require(report.get('ok') is True, f'Analysis failed: {report}')
-    print('Analysis:', json.dumps(report)[:500])
+    require(report['frames'] == len(left(first)) and report['clipped_samples'] == 0
+            and math.isfinite(report['integrated_lufs']), f'Unexpected analysis: {report}')
+    print(f"Analysis: {report['integrated_lufs']:.2f} LUFS, {report['sample_peak_dbfs']:.2f} dBFS")
+    # Known signal independent of the drum synthesizer and WAV writer.
+    tone = root / 'phase check.wav'
+    with wave.open(str(tone), 'wb') as f:
+        f.setparams((2, 2, 48000, 48000, 'NONE', 'not compressed'))
+        f.writeframes(b''.join(struct.pack('<hh', s, -s) for s in
+                               (round(3276.7 * math.sin(2*math.pi*i/48)) for i in range(48000))))
+    report = run('analyze', tone)
+    require(abs(report['sample_peak_dbfs'] + 20) < .01 and abs(report['rms_dbfs'] + 23.01) < .01
+            and abs(report['integrated_lufs'] + 20) < .1 and report['stereo_correlation'] < -.999,
+            'Tone or phase analysis failed')
 
     # A person can open the exact song an agent just created. Require the
     # copies to line up on the beat even at a non-integer frame duration.
