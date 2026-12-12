@@ -11,11 +11,12 @@ use rizz_audio_io::{
 use rizz_core::edit::{EditCommand, TrackMix};
 use rizz_core::engine_api::{EngineCommandSink, EngineStatus, MeterTarget, SinkError};
 use rizz_core::time::{ConstantTempoMap, TimeMap};
-use rizz_core::{Document, Samples, TrackId};
+use rizz_core::{Document, PluginInstanceId, Samples, TrackId};
 use rizz_engine::plugin_node::ClapPluginProvider;
 use rizz_engine::{
-    Collector, DspProcessorFactory, Engine, EngineConfig, EngineHandle, EngineParts, MIX_PAN_SLOT,
-    MIX_VOLUME_SLOT, MediaCacheProvider, RenderPlan, VOLUME_FLOOR_DB, compile, recompile,
+    Collector, CompileIssueKind, DspProcessorFactory, Engine, EngineConfig, EngineHandle,
+    EngineParts, MIX_PAN_SLOT, MIX_VOLUME_SLOT, MediaCacheProvider, RenderPlan, VOLUME_FLOOR_DB,
+    compile, recompile,
 };
 use rizz_media::MediaCache;
 use rizz_plugin_clap::host_service::PluginHostService;
@@ -30,6 +31,14 @@ enum Recovery {
     Reset(Instant),
     Drain(Instant),
     Blocked,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Checkout {
+    #[default]
+    Ready,
+    Waiting(PluginInstanceId, Instant),
+    TimedOut,
 }
 
 struct Replacement {
@@ -92,6 +101,7 @@ pub(crate) struct Audio {
     config: EngineConfig,
     backend_status: Arc<EngineStatus>,
     recovery: Recovery,
+    checkout: Checkout,
     awaiting_play: bool,
     pub null: bool,
     pub meters: HashMap<TrackId, MeterReading>,
@@ -165,6 +175,7 @@ impl Audio {
             config,
             backend_status,
             recovery: Recovery::Ready,
+            checkout: Checkout::Ready,
             awaiting_play: false,
             null,
             meters: HashMap::new(),
@@ -204,6 +215,10 @@ impl Audio {
     pub fn transport(&mut self, cmd: TransportCmd) {
         if matches!(cmd, TransportCmd::Play) {
             self.awaiting_play = false;
+            if matches!(self.checkout, Checkout::TimedOut) {
+                self.checkout = Checkout::Ready;
+                self.rebuild = true;
+            }
             if matches!(self.recovery, Recovery::Blocked) {
                 self.recovery = Recovery::Reset(Instant::now());
                 self.rebuild = true;
@@ -222,6 +237,7 @@ impl Audio {
         // Renderer::prepare has already destroyed the old consumer. Drop
         // the producer (queued plans), UI pin and finally drain the collector.
         self.handle = next.handle;
+        self.checkout = Checkout::Ready;
         self.plan = None;
         self.collector = next.collector;
         self.config = next.config;
@@ -337,17 +353,44 @@ impl Audio {
             }
         };
         if self.rebuild {
+            // Polling the host is Session's job. Gate only on the instance
+            // that failed checkout: unchanged devices may still be in use.
+            if let Checkout::Waiting(id, start) = self.checkout
+                && crate::plugins::slots(doc).any(|s| matches!(s.kind(), rizz_core::DeviceKind::Clap {instance, ..} if *instance == id))
+                && host.checked_out_instances().contains(&id)
+            {
+                if start.elapsed() < RESET_TIMEOUT {
+                    return Ok(());
+                }
+                self.rebuild = false;
+                self.pending_transport.clear();
+                self.checkout = Checkout::TimedOut;
+                return Err(format!("Plugin {id} is still busy. The audio graph was not updated. Check the plugin, then press Play to retry."));
+            }
+            self.checkout = Checkout::Ready;
             let provider = MediaCacheProvider::new(self.cache.clone());
             let dsp = DspProcessorFactory::new();
             let plugins = ClapPluginProvider::new(host);
-            let plan = match &self.plan {
+            let draft = match &self.plan {
                 Some(prev) => recompile(doc, &provider, &dsp, &plugins, self.config, prev),
                 None => compile(doc, &provider, &dsp, &plugins, self.config),
+            };
+            if let Err(report) = &draft
+                && let [issue] = report.errors.as_slice()
+                && let CompileIssueKind::ProcessorBusy(id) = issue.kind
+            {
+                // Keep both the submitted Arc and the queued transport. Do
+                // not send Play/Seek to the previous (possibly dry) graph.
+                self.checkout = Checkout::Waiting(id, Instant::now());
+                return Ok(());
             }
-            .map_err(|report| {
+            let plan = draft.map_err(|report| {
                 if recovering {
                     return self.block(&format!("cannot prepare playback: {:?}", report.errors));
                 }
+                // A terminal error after a checkout retry must not leak the
+                // deferred transport to the previous graph next frame.
+                self.pending_transport.clear();
                 self.rebuild = false;
                 format!("Cannot prepare playback: {:?}", report.errors)
             })?;
@@ -683,6 +726,60 @@ mod tests {
         drop(audio);
         host.poll();
         assert!(host.checked_out_instances().is_empty());
+    }
+
+    #[test]
+    #[ignore = "build rizz-test-plugin first"]
+    fn busy_checkout_defers_rebuild_and_transport_until_release_or_explicit_retry() {
+        for timeout in [false, true] {
+            let mut host = host_with_fixture();
+            let id = host.instantiate("org.rizzdaw.test-plugin").unwrap();
+            let (fake, mut audio) = fake_audio();
+            let doc = wet_doc(&audio, id);
+            let dry = rizz_engine::plugin_node::without_plugin_instances(&doc, [id]);
+            audio.flush(&dry, &host).unwrap();
+            let submitted = audio.plan.clone().unwrap();
+            let held = host.processor_for_instance(id, 48000, MAX_BLOCK).unwrap();
+            host.set_param(id, 1, 0.5).unwrap();
+            audio.rebuild = true;
+            audio.transport(TransportCmd::Seek(Ticks(960)));
+            audio.transport(TransportCmd::Play);
+            audio.flush(&doc, &host).unwrap();
+            audio.poll(&doc).unwrap();
+            host.poll();
+            audio.flush(&doc, &host).unwrap();
+            assert!(audio.pending());
+            assert!(Arc::ptr_eq(&submitted, audio.plan.as_ref().unwrap()));
+            assert_eq!(audio.submissions, 1);
+            assert_eq!(fake.render(512).unwrap(), vec![0.; 1024]);
+            assert!(!audio.status().playing);
+            assert_eq!(audio.status().position_samples, 0);
+            if timeout {
+                audio.checkout = Checkout::Waiting(id, Instant::now() - Duration::from_secs(3));
+                assert!(audio.flush(&doc, &host).unwrap_err().contains("press Play"));
+                assert!(!audio.pending());
+            }
+            drop(held);
+            audio.poll(&doc).unwrap();
+            host.poll();
+            if timeout {
+                audio.flush(&doc, &host).unwrap();
+                assert_eq!(audio.submissions, 1);
+                audio.transport(TransportCmd::Play);
+            }
+            audio.flush(&doc, &host).unwrap();
+            assert_eq!(audio.submissions, 2);
+            assert!(!audio.pending());
+            let wet = fake.render(512).unwrap();
+            assert_eq!(
+                audio.status().position_samples,
+                if timeout { 512 } else { 24512 }
+            );
+            assert!((wet[1023] - 0.5 * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+            drop(audio);
+            host.poll();
+            assert!(host.checked_out_instances().is_empty());
+        }
     }
 
     #[test]
