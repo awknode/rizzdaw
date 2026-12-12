@@ -18,7 +18,7 @@ fn count_in_gates_host_and_wav_even_when_stop_races_boundary() {
         live.rate.store(8000, Relaxed);
         live.armed.store(true, Relaxed);
         let (disk, rx) = RingBuffer::new(16000);
-        let sink = FileSink::open(dir.path(), plan.spec, rx).unwrap();
+        let sink = FileSink::open(dir.path(), &plan, rx).unwrap();
         let path = sink.path.clone();
         // A worker handle exists until poll; advance the data callbacks by hand.
         recorder.worker = Some(std::thread::spawn(|| Err(String::new())));
@@ -49,7 +49,7 @@ fn count_in_gates_host_and_wav_even_when_stop_races_boundary() {
         assert_eq!(live.frames.load(Relaxed), 0);
         if cancel {
             let error = sink
-                .finish(0, completion_fault(&live, None), Ok(()))
+                .finish(completion_fault(&live, None), Ok(()))
                 .unwrap_err();
             assert_eq!(error, "Recording cancelled");
             assert!(!path.exists());
@@ -57,8 +57,7 @@ fn count_in_gates_host_and_wav_even_when_stop_races_boundary() {
             assert_no_alloc(|| tap.capture(&take, 1, 4_001_000_000));
             assert!(!recorder.recording());
             assert!(live.stop.load(Relaxed));
-            sink.finish(0, completion_fault(&live, None), Ok(()))
-                .unwrap();
+            sink.finish(completion_fault(&live, None), Ok(())).unwrap();
             let mut reader = hound::WavReader::open(path).unwrap();
             assert_eq!(reader.duration(), 16000);
             assert!(
@@ -85,6 +84,139 @@ fn offset_and_punch() {
 }
 
 #[test]
+fn passes_share_one_clock_count_in_and_trim() {
+    let prefs = Preferences {
+        extra_passes: 2,
+        bars: 1,
+        stereo: true,
+        offset_ms: -10,
+        click: super::super::metronome::Settings {
+            count_bars: 1,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let plan = Plan::new(&prefs, 44100, 137.5, 0).unwrap();
+    // A bar is 846720/11 input frames. Rounding each pass independently
+    // would lose alignment with the through-click by the second boundary.
+    assert_eq!(plan.lengths, [76975, 76974, 76975]);
+    assert_eq!(
+        (plan.count_in.frames, plan.skip, plan.frames, plan.bars),
+        (76975, 441, 230924, 3)
+    );
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let (disk, rx) = RingBuffer::new(230924);
+    let sink = FileSink::open(dir.path(), &plan, rx).unwrap();
+    let live = Arc::new(Live::default());
+    live.armed.store(true, Relaxed);
+    live.rate.store(44100, Relaxed);
+    let mut tap = Tap {
+        live: live.clone(),
+        disk,
+        monitor: None,
+        first: 0,
+        stereo: true,
+        count_in: plan.count_in,
+        skip: plan.skip,
+        remaining: plan.frames,
+        previous: None,
+    };
+    let samples: Vec<_> = (-77416..230940)
+        .flat_map(|i| [i as f32, -i as f32])
+        .collect();
+    assert_no_alloc(|| tap.capture(&samples, 2, 0));
+    assert_eq!(live.frames.load(Relaxed), 230924);
+    assert!(live.stop.load(Relaxed));
+    let batch = sink.finish(completion_fault(&live, None), Ok(())).unwrap();
+    assert_eq!(batch.files.len(), 3);
+    assert_eq!(batch.delivery().unwrap(), (batch.files[2].path.clone(), 0));
+    let mut pos = 0;
+    for (index, saved) in batch.files.iter().enumerate() {
+        assert_eq!((saved.pass, saved.passes), (index + 1, 3));
+        assert!(!saved.short);
+        let mut wav = hound::WavReader::open(&saved.path).unwrap();
+        assert_eq!(wav.duration(), plan.lengths[index]);
+        assert_eq!(wav.duration(), saved.frames);
+        assert_eq!(wav.spec(), saved.spec);
+        let mut data = wav.samples::<f32>();
+        for _ in 0..saved.frames {
+            assert_eq!(data.next().unwrap().unwrap(), pos as f32);
+            assert_eq!(data.next().unwrap().unwrap(), -pos as f32);
+            pos += 1;
+        }
+    }
+    assert_eq!(pos, 230924);
+}
+
+#[test]
+fn early_stop_or_fault_keeps_previous_pass_and_any_partial_wav() {
+    let prefs = Preferences {
+        bars: 1,
+        extra_passes: 2,
+        ..Default::default()
+    };
+    let plan = Plan::new(&prefs, 8000, 240., 3840).unwrap();
+    for (tail, fault) in [
+        (0, None),
+        (3, None),
+        (3, Some("Input disconnected".to_string())),
+    ] {
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let (mut tx, rx) = RingBuffer::new(8000);
+        let mut sink = FileSink::open(dir.path(), &plan, rx).unwrap();
+        let first = sink.path.clone();
+        for _ in 0..8000 {
+            tx.push([1.; 2]).unwrap();
+        }
+        sink.drain().unwrap();
+        for _ in 0..tail {
+            tx.push([0.5; 2]).unwrap();
+        }
+        let batch = sink.finish(fault.clone(), Ok(())).unwrap();
+        assert_eq!(
+            fs::read_dir(dir.path()).unwrap().count(),
+            if tail > 0 { 2 } else { 1 }
+        );
+        assert_eq!(hound::WavReader::open(&first).unwrap().duration(), 8000);
+        if fault.is_some() {
+            assert!(batch.delivery().unwrap_err().contains("Partial WAV"));
+            assert_eq!(batch.files.len(), 1);
+            assert_eq!(batch.files[0].path, first);
+        } else {
+            assert_eq!(batch.delivery().unwrap(), (first, 3840));
+            if tail > 0 {
+                assert!(batch.files[1].short);
+            }
+        }
+    }
+}
+
+#[test]
+fn bounded_pass_plans_only() {
+    for (bars, extra, valid) in [
+        (0, 1, false),
+        (16, 7, true),
+        (17, 7, false),
+        (1, 8, false),
+        (u16::MAX, u16::MAX, false),
+    ] {
+        let prefs = Preferences {
+            bars,
+            extra_passes: extra,
+            ..Default::default()
+        };
+        assert_eq!(Plan::new(&prefs, 48000, 120., 0).is_ok(), valid);
+    }
+    let prefs = Preferences {
+        bars: 16,
+        extra_passes: 7,
+        stereo: true,
+        ..Default::default()
+    };
+    assert!(Plan::new(&prefs, 384000, 20., 0).is_err_and(|e| e.contains("WAV")));
+}
+
+#[test]
 fn manual_limit_and_time_gap_report_recoverable_files() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let plan = Plan::new(&Preferences::default(), 48000, 120., 0).unwrap();
@@ -96,7 +228,7 @@ fn manual_limit_and_time_gap_report_recoverable_files() {
         live.riff_limit.store(3, Relaxed);
         assert_eq!(live.riff_warning(), Some(1));
         let (disk, rx) = RingBuffer::new(8);
-        let sink = FileSink::open(dir.path(), plan.spec, rx).unwrap();
+        let sink = FileSink::open(dir.path(), &plan, rx).unwrap();
         let path = sink.path.clone();
         let mut tap = Tap {
             live: live.clone(),
@@ -118,7 +250,7 @@ fn manual_limit_and_time_gap_report_recoverable_files() {
         assert!(live.stop.load(Relaxed));
         assert_no_alloc(|| drop(tap));
         let error = sink
-            .finish(0, completion_fault(&live, None), Ok(()))
+            .finish(completion_fault(&live, None), Ok(()))
             .unwrap_err();
         assert!(error.contains(if gap {
             "timestamp gap"
@@ -163,7 +295,7 @@ fn stereo_punch_monitor_and_overflow_preserve_prefix() {
         let click = Click::new(&settings, map, 0);
         let (mut monitor, retired) = Monitor::new(Some(queue), Some(click), live.clone(), 1);
         let mut output = [1.0f32; 4];
-        let sink = FileSink::open(&dir, plan.spec, rx).unwrap();
+        let sink = FileSink::open(&dir, &plan, rx).unwrap();
         let path = sink.path.clone();
         assert_no_alloc(|| {
             tap.capture(&[0.0f32, 4.0, -4.0], 3, 100);
@@ -195,7 +327,7 @@ fn stereo_punch_monitor_and_overflow_preserve_prefix() {
         assert_eq!(live.frames.load(Relaxed), 2);
         assert_eq!(live.overflow.load(Relaxed), overflow);
         assert!(live.stop.load(Relaxed));
-        let result = sink.finish(0, overflow.then(|| "overflow".into()), Ok(()));
+        let result = sink.finish(overflow.then(|| "overflow".into()), Ok(()));
         assert_eq!(result.is_err(), overflow);
         let bytes = fs::read(&path).unwrap();
         assert_eq!(&bytes[..4], b"RIFF");

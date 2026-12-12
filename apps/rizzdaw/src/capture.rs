@@ -21,6 +21,41 @@ use serde::{Deserialize, Serialize};
 
 type Frame = [f32; 2];
 type Take = Result<(PathBuf, i64), String>;
+const MAX_BARS: u16 = 128;
+const MAX_PASSES: u16 = 8;
+
+#[derive(Debug)]
+struct Saved {
+    path: PathBuf,
+    ticks: i64,
+    frames: u32,
+    spec: hound::WavSpec,
+    pass: usize,
+    passes: usize,
+    short: bool,
+}
+
+#[derive(Debug)]
+struct Batch {
+    files: Vec<Saved>,
+    // A later fault must not discard earlier, cleanly closed passes.
+    fault: Option<String>,
+}
+
+impl Batch {
+    fn delivery(&self) -> Take {
+        if let Some(reason) = &self.fault {
+            return Err(reason.clone());
+        }
+        let saved = self
+            .files
+            .iter()
+            .rfind(|s| !s.short)
+            .or(self.files.first())
+            .ok_or("No frames recorded")?;
+        Ok((saved.path.clone(), saved.ticks))
+    }
+}
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -30,6 +65,8 @@ struct Preferences {
     stereo: bool,
     offset_ms: i32,
     bars: u16, // zero = manual stop
+    #[serde(skip)]
+    extra_passes: u16, // session only; don't silently re-arm multi-pass
     click: metronome::Settings,
     #[serde(skip)]
     monitor: bool,
@@ -44,7 +81,7 @@ impl Preferences {
             .unwrap_or_default();
         prefs.channel = prefs.channel.min(63);
         prefs.offset_ms = prefs.offset_ms.clamp(-1000, 1000);
-        prefs.bars = prefs.bars.min(128);
+        prefs.bars = prefs.bars.min(MAX_BARS);
         prefs.click.count_bars = prefs.click.count_bars.min(2);
         prefs.click.volume = prefs.click.volume.min(100);
         prefs
@@ -129,7 +166,7 @@ pub struct Recorder {
     prefs: Preferences,
     devices: Option<Vec<(String, String)>>,
     live: Arc<Live>,
-    worker: Option<JoinHandle<Take>>,
+    worker: Option<JoinHandle<Result<Batch, String>>>,
     finished: Option<Take>,
     notice: String,
     levels: Frame,
@@ -168,7 +205,8 @@ impl Recorder {
         }
     }
 
-    fn finish(&mut self, result: Take) {
+    fn finish(&mut self, batch: Result<Batch, String>) {
+        let result = batch.and_then(|b| b.delivery());
         self.prefs.monitor = false;
         self.notice = match &result {
             Ok((path, ticks)) => format!("Saved at tick {ticks}  ·  {}", path.display()),
