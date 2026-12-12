@@ -6,7 +6,7 @@ use std::sync::Arc;
 use proptest::prelude::*;
 
 use super::*;
-use crate::document::{Blake3Hex, BuiltinKind, ProjectMeta};
+use crate::document::{Blake3Hex, BuiltinKind, Passthrough, ProjectMeta};
 use crate::ids::{PluginInstanceId, ProjectId};
 use crate::undo::UndoStack;
 use crate::validate::{has_errors, validate};
@@ -1068,6 +1068,48 @@ fn copy_produces_relative_positions() {
     assert_eq!(copy(&f.doc, &[]), Err(EditError::EmptySelection));
     let mc = ClipId::new();
     assert_eq!(copy(&f.doc, &[f.c1, mc]), Err(EditError::ClipNotFound(mc)));
+}
+
+#[test]
+fn passthrough_follows_clip_and_media_across_projects_and_new_ids() {
+    let f = fx();
+    let media = MediaId::new();
+    let clip_id = ClipId::new();
+    let media_data = Passthrough::from_json(r#"{"origin":"field"}"#);
+    let clip_data = Passthrough::from_json(r#"{"warp":[1,3,5]}"#);
+    let source = Document::new(ProjectMeta::new(ProjectId::new(), "src", "t", "0"))
+        .with_media(Arc::new(
+            media_ref(media, RATE).with_passthrough(media_data.clone()),
+        ))
+        .with_track(Arc::new(
+            Track::new(TrackId::new(), "source", Rgb::new(0, 0, 0)).with_clip(Arc::new(
+                Clip::new(clip_id, media, Ticks(120), Ticks(960))
+                    .unwrap()
+                    .with_passthrough(clip_data.clone()),
+            )),
+        ));
+    let contents = copy(&source, &[clip_id]).unwrap();
+    drop(source);
+    let pasted = ok(&f.doc, EditCommand::paste(f.t2, Ticks(0), contents));
+    let id = pasted.track(f.t2).unwrap().clips()[0].id();
+    assert_ne!(id, clip_id);
+    assert_eq!(pasted.media()[&media].passthrough(), &media_data);
+    let duplicated = ok(&pasted, EditCommand::duplicate(vec![id]));
+    let split = ok(&duplicated, EditCommand::split(id, Ticks(480)));
+    let copies: Vec<_> = split
+        .track(f.t2)
+        .unwrap()
+        .clips()
+        .iter()
+        .filter(|c| c.media() == media)
+        .collect();
+    assert_eq!(copies.len(), 3);
+    for c in copies {
+        assert!(std::ptr::eq(
+            c.passthrough().as_json().unwrap(),
+            clip_data.as_json().unwrap()
+        ));
+    }
 }
 
 #[test]
