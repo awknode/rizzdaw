@@ -205,16 +205,19 @@ impl Studio {
             return;
         };
         let label = format!(
-            "{} · {}",
+            "{} · {} · Tick {}",
             track.name(),
             if clip.name().is_empty() {
-                "Audio"
+                "Clip"
             } else {
                 clip.name()
-            }
+            },
+            clip.start().get(),
         );
         if let Err(reason) = self.show_clip(session, clip, &label) {
-            self.stop();
+            // Retire a previous borrowed editor (including any in-flight
+            // decode) rather than displaying it beneath a new selection.
+            self.return_to_draft();
             self.status = format!("{label} · Not loaded: {reason}");
             session.notices.push(self.status.clone());
         }

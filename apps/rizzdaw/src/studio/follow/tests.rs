@@ -162,10 +162,16 @@ fn never_fall_back_to_document_path_and_reject_unsupported_recipes() {
     session.apply(ModelAction::Select(selection)).unwrap();
     studio.follow_clip(&mut session);
     assert!(!studio.visible());
+    let draft = studio.sampler.save();
+    click(&mut session, &mut studio, audio);
+    assert!(studio.sampler.clip_pending());
     session.media.loaded_paths.clear();
     click(&mut session, &mut studio, audio);
     assert!(studio.status.contains("Audio unavailable"));
     assert!(!studio.sampler.clip_pending());
+    assert_eq!(studio.sampler.save(), draft);
+    assert!(studio.follow.sampler.is_none());
+    studio.switch(None);
     assert!(!studio.visible());
     for fields in [
         json!({"org.rizzdaw.pattern":{"version":2}}),
