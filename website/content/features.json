@@ -2,7 +2,7 @@
   {
     "slug": "arrange",
     "title": "Arrange & edit",
-    "intro": "Click the body of a clip once. Studio opens the piano roll for synth MIDI clips, Drums for clips with a saved beat pattern or Sampler for other audio.",
+    "intro": "Read notes, drum steps and audio waveforms directly on the timeline. Click once to open the matching editor, or press Ctrl+E for the selected clip.",
     "image": "workspace-midi.png",
     "alt": "The Glass keys clip is selected in Afterglow Live. Its notes and their velocities appear in the piano roll below the four tracks.",
     "features": [

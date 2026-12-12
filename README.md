@@ -9,7 +9,7 @@ project from the app or the command line.
 
 [Build and run](#build-and-run) · [First beat](#make-a-beat) · [Studio](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [MCP setup](docs/mcp.md) · [Shortcuts](#keyboard-controls)
 
-> **Sessions preview.** `preview/sessions` includes Workspace, Link, Pulse, Create, Studio, Live and Mix Map. `main`
+> **Clip View preview.** `preview/clip-view` includes Sessions, Workspace, Link, Pulse, Create, Studio, Live and Mix Map. `main`
 > is the Windows-verified Wave 3 build. Use a copy of your project to try
 > the preview. Older builds won't play the new routing or automation.
 > Windows hardware sign-off is pending a [WASAPI service lifetime review](docs/evidence/T-102.md).
@@ -27,7 +27,7 @@ included. No plugins required.
 | If you want to… | First step |
 |---|---|
 | Hear a finished arrangement | Open [Afterglow Mix](#follow-a-sound) and press **Space**. |
-| Edit what you hear | [Click a clip](docs/workspace.md) to see its notes, drum steps or trimmed waveform below the timeline. |
+| Edit what you hear | Read notes, drum steps and waveforms directly on the timeline. [Click a clip](docs/workspace.md) to open its editor below. |
 | Write something together | Build [Radio Walk](docs/link.md), a four-bar song with an editable drum grid, bass ducking and a moving filter. |
 | Shape a sound | Select a track, open **Ideas**, and compare changes before you apply one. |
 | Let an agent follow playback | Search for **Agent Link** with **Ctrl+K**. Start with status only. [Connect a local client](docs/mcp.md). |
@@ -166,7 +166,7 @@ and [Rustup](https://rustup.rs/). The repository pins Rust 1.100.1.
 | Linux x86-64 | ALSA headers, X11/Wayland development files and a Vulkan driver. [Debian package list and device setup](docs/linux-development.md). |
 
 ```sh
-git clone --branch preview/sessions https://github.com/mojomast/rizzdaw.git
+git clone --branch preview/clip-view https://github.com/mojomast/rizzdaw.git
 cd rizzdaw
 cargo build --locked -p rizzdaw -p rizzdaw-cli
 cargo run --locked -p rizzdaw
@@ -205,6 +205,7 @@ an output device, use `cargo run --locked -p rizzdaw -- --null-audio`.
 | Space | Play / stop | Enter | Return to start |
 | L | Toggle loop | Tab | Show / hide bottom dock |
 | Ctrl+K | Find a command | Ctrl+0 | Zoom to fit |
+| Ctrl+E | Open the selected clip in Studio | Ctrl+wheel | Zoom at the pointer |
 | Ctrl+D | Duplicate selection | Arrow keys | Nudge or move between tracks |
 | Ctrl+Z / Ctrl+Y | Undo / redo | Ctrl+S | Save |
 

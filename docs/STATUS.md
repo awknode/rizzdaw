@@ -1,5 +1,11 @@
 # RizzDAW — implementation status
 
+## Clip View preview · 2026-12-12
+
+`preview/clip-view` builds on Sessions `0b31b4b`. The arrangement shows notes,
+drum patterns and waveforms at the same time. See [how to read a clip](workspace.md),
+[usability research and priorities](clip-view-design.md) and [input review](evidence/T-127.md).
+
 ## Sessions preview · 2026-12-12
 
 `preview/sessions` builds on Workspace `60f3aea`. Open [Night Market](../examples/night-market/README.md)

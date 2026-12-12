@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent
 OUT = ROOT / 'dist'
 HOST = 'https://daw.rizz.click'
 GIT = 'https://github.com/mojomast/rizzdaw'
-SRC = GIT + '/tree/preview/sessions'
+SRC = GIT + '/tree/preview/clip-view'
 SESSION = json.loads((ROOT/'content/night-market.json').read_text(encoding='utf8'))
 GUIDES = [SESSION] + json.loads((ROOT/'content/guides.json').read_text(encoding='utf8'))
 FEATURES = json.loads((ROOT/'content/features.json').read_text(encoding='utf8'))
@@ -169,7 +169,7 @@ def project_pack(folder):
             data = p.read_bytes()
             if p.suffix == '.md':
                 data = data.replace(b'](../../docs/screenshots/',
-                                    b'](https://raw.githubusercontent.com/mojomast/rizzdaw/refs/heads/preview/sessions/docs/screenshots/')
+                                    b'](https://raw.githubusercontent.com/mojomast/rizzdaw/refs/heads/preview/clip-view/docs/screenshots/')
                 data = data.replace(b'](../../',f']({SRC}/'.encode())
             archive.writestr(entry,data,compress_type=zipfile.ZIP_DEFLATED,compresslevel=9)
 

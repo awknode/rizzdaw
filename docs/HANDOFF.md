@@ -3,15 +3,19 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
-## Workspace preview · 2026-12-12
+## Clip View preview · 2026-12-12
 
-Use **`preview/sessions`** for the complete candidate, including Workspace
+Use **`preview/clip-view`** for the complete candidate, including Sessions `0b31b4b`, Workspace
 `60f3aea` and [Night Market](../examples/night-market/README.md). It includes the
 website `95c3420`, Link `ad3d509` and their predecessors. Do not merge
 individual tasks. See [Linux results](evidence/workspace-linux.md) for
 tested workflows and limits. Walk through [Workspace](workspace.md) at
 1280×720 and on a scaled high-DPI monitor. Check clip switching, editing,
 dock/float transitions, file dialogs, focus and close during recording.
+Check the [Clip View tasks](clip-view-design.md) with Night Market. Compare
+notes, steps and waveforms at overview zoom and after a split, undo and
+tempo change. Check text-field undo, retracting a Shift selection and
+dropping a WAV behind a dialog with Explorer.
 
 1. On native Windows 10/11 x64 MSVC, build `cargo build --locked -p rizzdaw
    -p rizzdaw-cli -p rizz-test-plugin`. Run

@@ -3,7 +3,7 @@ use egui::{Modifiers, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable};
 use rizz_core::ProjectId;
 use rizz_engine::rack::Rack;
-use rizz_ui::model::UiModel;
+use rizz_ui::model::{ModelAction, UiModel, visual::Music};
 use rizzdaw::RizzApp;
 use serde_json::{Value, json};
 use std::{
@@ -92,6 +92,74 @@ fn click_clip(h: &mut Harness<'_, Option<RizzApp>>, label: &str) {
 }
 
 #[test]
+fn waveform_mode_preserves_editor_routing_and_song() {
+    let song = Song::new();
+    let mut h = song.open();
+    let original = h.state().as_ref().unwrap().session.document().clone();
+    h.get_by_label("Clip previews: Musical").click();
+    h.run_steps(4);
+    assert!(h.state().as_ref().unwrap().shell.arrange.waveform_only);
+    h.get_by_label("clip Tagged beat")
+        .click_modifiers(Modifiers::SHIFT);
+    h.run_steps(4);
+    assert!(h.query_by_label("Undo beat").is_none());
+    h.key_press_modifiers(Modifiers::CTRL, egui::Key::E);
+    h.run_steps(5);
+    h.get_by_label("Undo beat");
+    assert_eq!(
+        h.state().as_ref().unwrap().shell.active_studio,
+        Some(rizz_ui::keymap::CommandId::Drums)
+    );
+    h.get_by_label("Clip previews: Waveforms").click();
+    h.run_steps(4);
+    let app = h.state().as_ref().unwrap();
+    assert!(!app.shell.arrange.waveform_only);
+    assert!(Arc::ptr_eq(&original, app.session.document()));
+    assert_eq!(app.session.undo_len(), 0);
+}
+
+#[test]
+fn draft_transpose_reaches_the_timeline_only_on_update_and_tracks_undo() {
+    let song = Song::new();
+    let mut h = song.open();
+    click_clip(&mut h, "MIDI · Glass keys");
+    let id = h.state().as_ref().unwrap().session.selection().clips[0];
+    let keys = |app: &RizzApp| {
+        let Music::Roll { notes, .. } = app.shell.arrange.previews[&id].music.as_ref() else {
+            panic!("missing piano roll");
+        };
+        notes.iter().map(|n| n.key).collect::<Vec<_>>()
+    };
+    let original = keys(h.state().as_ref().unwrap());
+    assert_eq!(original.len(), 19);
+    let revised: Vec<_> = original.iter().map(|n| n + 12).collect();
+    for name in ["Edit", "+12"] {
+        h.get_by_label(name).click();
+        h.run_steps(4);
+    }
+    assert_eq!(keys(h.state().as_ref().unwrap()), original);
+    h.get_by_label("Update MIDI clip").click();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while keys(h.state().as_ref().unwrap()) != revised {
+        assert!(
+            Instant::now() < deadline,
+            "transpose did not reach arrangement"
+        );
+        h.step();
+    }
+    for (action, expected) in [(ModelAction::Undo, original), (ModelAction::Redo, revised)] {
+        h.state_mut()
+            .as_mut()
+            .unwrap()
+            .session
+            .apply(action)
+            .unwrap();
+        h.run_steps(4);
+        assert_eq!(keys(h.state().as_ref().unwrap()), expected);
+    }
+}
+
+#[test]
 fn one_click_routes_by_clip_not_shared_media_and_browsing_is_clean() {
     let song = Song::new();
     let mut h = song.open();
@@ -100,7 +168,16 @@ fn one_click_routes_by_clip_not_shared_media_and_browsing_is_clean() {
     h.get_by_label("Update MIDI clip");
     click_clip(&mut h, "Tagged beat");
     h.get_by_label("Undo beat");
+    let app = h.state().as_ref().unwrap();
+    let tagged = app.session.selection().clips[0];
+    assert!(matches!(
+        app.shell.arrange.previews[&tagged].music.as_ref(),
+        Music::Beat { .. }
+    ));
     click_clip(&mut h, "Plain audio");
+    let app = h.state().as_ref().unwrap();
+    let plain = app.session.selection().clips[0];
+    assert!(!app.shell.arrange.previews.contains_key(&plain));
     // The decoder is asynchronous; four UI frames can finish before it.
     let deadline = Instant::now() + Duration::from_secs(10);
     while h.query_by_label("Detect transients").is_none() {

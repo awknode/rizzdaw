@@ -4,6 +4,30 @@ Change a note in [Afterglow](../examples/afterglow/README.md), hear it
 against the drums, then turn a drum recording into playable slices. You
 can do both with the mouse. Keep the example folder and its WAVs together.
 
+## Read a clip before you open it
+
+Open [Night Market](../examples/night-market/README.md) and look at the first
+three tracks. The **Musical** view shows what each clip plays:
+
+* **Lanterns** — the little horizontal bars are notes. Read left to right
+  for time and bottom to top for pitch. A longer bar means a longer note.
+* **Night bus** — each row is one drum pad. Follow the hits across the four
+  groups of four steps. Click **Arcade** to see the full beat in Drums.
+* **Glass canopy** — the waveform shows recorded audio. Click **Glass tide**
+  to see the part of that recording used by the clip in Sampler.
+
+Choose **Musical** in the Studio strip to switch to **Waveforms** for all
+clips. Click again to switch back, or use **View → Clip previews**. The app
+remembers the setting. Either way, a click opens the same editor. To reopen
+one selected clip from the arrangement, press **Ctrl+E**, or use **Ctrl+K**
+and search for **open clip**. Zoom with **Ctrl+wheel** over the part you
+want to inspect. **Ctrl+0** fits the song again.
+
+The timeline shows the version in the song. Use **Update MIDI clip** to
+put a revised melody there, or **Print audio** to add a revised beat on a
+new track. A split or trimmed clip shows only its portion of the source;
+the piano roll or Drums still opens the full pattern.
+
 ## Change one note
 
 1. Press **Ctrl+O** and open `examples/afterglow/Afterglow-Live.rizz.json`.
@@ -16,7 +40,7 @@ can do both with the mouse. Keep the example folder and its WAVs together.
 
 ![MIDI · Glass keys selected on track four, with its notes in the piano roll and Update MIDI clip above the grid](screenshots/workspace-midi.png)
 
-*The roll holds all 19 notes. The waveform above it is the same part on the timeline.*
+*The roll holds all 19 notes. Follow their outline in the fourth track above it.*
 
 4. Drag the middle of the opening E5 down two rows to D5. Choose **Preview** to hear the
    melody alone. Try the roll's **Undo** and preview again to compare.
