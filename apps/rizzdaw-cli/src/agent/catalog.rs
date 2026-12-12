@@ -1,11 +1,29 @@
 //! Discovery data doubles as the allowlist for action fields.
 
-use rizz_core::{PPQ, TempoBpm};
+use std::sync::LazyLock;
+
+use rizz_core::{BuiltinKind, PPQ, TempoBpm};
 use serde_json::{Value, json};
 
 use super::{ACTION_LIMIT, PROJECT_LIMIT, RECIPE_LIMIT};
 
 pub(super) const LAST_TICK: i64 = 1_000_000_000;
+static DEFINITIONS: LazyLock<Vec<Value>> = LazyLock::new(definitions);
+
+const BUILTINS: [BuiltinKind; 3] = [
+    BuiltinKind::GainPan,
+    BuiltinKind::Filter,
+    BuiltinKind::Compressor,
+];
+
+fn parameters(kind: BuiltinKind) -> Value {
+    let mut table = json!({});
+    for p in rizz_dsp::builtin_params(kind) {
+        table[p.key] = json!({"unit":format!("{:?}",p.unit),"minimum":p.min,
+            "maximum":p.max,"default":p.default,"choices":p.choices});
+    }
+    table
+}
 
 fn number(min: f64, max: f64) -> Value {
     json!({"type":"number","minimum":min,"maximum":max})
@@ -22,6 +40,8 @@ fn definitions() -> Vec<Value> {
     let tick = json!({"type":"integer","minimum":0,"maximum":LAST_TICK});
     let boolean = json!({"type":"boolean"});
     let db = number(-120., 6.);
+    let chain = json!({"type":["string","null"],"description":"Track UUID or exact unique name; null for Final Mix"});
+    let params = json!({"type":"object","description":"See builtins. Plain numbers or exact choice tokens (also accepts choice indices)."});
     vec![
         action(
             "Change one or more channel controls",
@@ -69,14 +89,39 @@ fn definitions() -> Vec<Value> {
             json!({"enabled":boolean,"start_ticks":tick,"end_ticks":tick}),
             json!({"op":"loop","enabled":true,"start_ticks":0,"end_ticks":3840}),
         ),
+        action(
+            "Move, resize, rename or adjust a clip. Fades together must fit the length. Overlaps allowed.",
+            &["track", "clip"],
+            json!({"track":track,"clip":{"type":"string","description":"Clip UUID or exact unique name within track"},
+                "name":name,"start_ticks":tick,"length_ticks":{"type":"integer","minimum":1,"maximum":LAST_TICK},
+                "gain_db":number(-120.,24.),"fade_in_ticks":tick,"fade_out_ticks":tick,
+                "fade_shape":{"enum":["equal_power","linear"]},"color":{"type":["string","null"],"format":"#RRGGBB"}}),
+            json!({"op":"clip","track":"Lead","clip":"Hook","gain_db":-2,"fade_in_ticks":60}),
+        ),
+        action(
+            "Append a built-in device to the chain",
+            &["track", "type"],
+            json!({"track":chain,"type":{"enum":BUILTINS.map(BuiltinKind::type_str)},"enabled":boolean,"params":params}),
+            json!({"op":"insert","track":"Lead","type":"builtin.filter","params":{"mode":"high_pass","freq_hz":80}}),
+        ),
+        action(
+            "Enable or bypass any slot; patch built-in parameters only",
+            &["track", "device"],
+            json!({"track":chain,"device":{"type":"string","description":"Slot UUID or unique built-in type within chain"},"enabled":boolean,"params":params}),
+            json!({"op":"device","track":"Lead","device":"builtin.filter","params":{"freq_hz":100}}),
+        ),
     ]
 }
 
 pub(super) fn describe() -> Value {
-    let mut actions = definitions();
+    let mut actions = DEFINITIONS.clone();
     actions.extend(crate::studio::catalog());
+    let mut builtins = json!({});
+    for kind in BUILTINS {
+        builtins[kind.type_str()] = parameters(kind);
+    }
     json!({
-        "actions":actions,"ppq":PPQ,
+        "actions":actions,"ppq":PPQ,"builtins":builtins,
         "recipe":{"version":1,"actions":[{"op":"master","volume_db":-3}]},
         "revision":"Optional recipe field: BLAKE3 of original project bytes from inspect",
         "limits":{"project_bytes":PROJECT_LIMIT,"recipe_bytes":RECIPE_LIMIT,"actions":ACTION_LIMIT},
@@ -86,8 +131,8 @@ pub(super) fn describe() -> Value {
 }
 
 pub(super) fn check(op: &str, value: &Value) -> Result<(), String> {
-    let spec = definitions()
-        .into_iter()
+    let spec = DEFINITIONS
+        .iter()
         .find(|s| s["op"] == op)
         .ok_or_else(|| format!("unknown op {op:?}; see actions"))?;
     let fields = value.as_object().ok_or("expected an action object")?;
@@ -115,7 +160,10 @@ pub(super) fn check(op: &str, value: &Value) -> Result<(), String> {
                 desc["minimum"].as_f64().is_none_or(|min| n >= min)
                     && desc["maximum"].as_f64().is_none_or(|max| n <= max)
             }),
-            Some("integer") => value.as_i64().is_some_and(|n| (0..=LAST_TICK).contains(&n)),
+            Some("integer") => value.as_i64().is_some_and(|n| {
+                desc["minimum"].as_i64().is_none_or(|min| n >= min)
+                    && desc["maximum"].as_i64().is_none_or(|max| n <= max)
+            }),
             Some("boolean") => value.is_boolean(),
             Some("string") => value.is_string(),
             Some("array") => value.is_array(),

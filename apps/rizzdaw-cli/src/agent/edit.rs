@@ -1,10 +1,12 @@
 //! Control-side edits use core constructors and the engine's patch model.
 
-use rizz_core::{Db, Document, Rgb, TempoBpm, Ticks, Track, TrackId};
+use rizz_core::{ClipId, Db, Document, Rgb, TempoBpm, Ticks, Track, TrackId};
 use rizz_engine::mix::{Patch, Point, Role};
 use serde_json::Value;
 
 use super::catalog;
+
+mod device;
 
 fn message(error: impl ToString) -> String {
     error.to_string()
@@ -175,6 +177,61 @@ fn mix(doc: &Document, mut t: Track, a: &Value) -> Result<Track, String> {
     Ok(t)
 }
 
+fn clip(track: &Track, a: &Value) -> Result<Track, String> {
+    if a.as_object().is_none_or(|m| m.len() <= 3) {
+        return Err("clip: supply a change".into());
+    }
+    let selector = text(a, "clip")?;
+    let id = selector.parse::<ClipId>().ok();
+    let index = unique(
+        track
+            .clips()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| (Some(c.id()) == id || c.name() == selector).then_some(i)),
+        "clip",
+        selector,
+    )?;
+    let old = &track.clips()[index];
+    let ticks = |key: &str, default| a[key].as_i64().map(Ticks).unwrap_or(default);
+    let shape = match a.get("fade_shape") {
+        Some(v) => serde_json::from_value(v.clone()).map_err(message)?,
+        None => old.fade_shape(),
+    };
+    let start = ticks("start_ticks", old.start());
+    let length = ticks("length_ticks", old.length());
+    start
+        .get()
+        .checked_add(length.get())
+        .ok_or("clip end overflow")?;
+    // Validate the requested fades against the *new* length, not an intermediate edit.
+    let mut clip = (**old)
+        .clone()
+        .with_start(start)
+        .and_then(|c| c.with_fades(Ticks::ZERO, Ticks::ZERO, shape))
+        .and_then(|c| c.with_length(length))
+        .and_then(|c| {
+            c.with_fades(
+                ticks("fade_in_ticks", old.fade_in()),
+                ticks("fade_out_ticks", old.fade_out()),
+                shape,
+            )
+        })
+        .map_err(message)?;
+    if let Some(v) = a.get("gain_db") {
+        clip = clip.with_gain_db(level(v)?).map_err(message)?;
+    }
+    if let Some(v) = a["name"].as_str() {
+        clip = clip.with_name(name(v)?);
+    }
+    if let Some(v) = a.get("color") {
+        clip = clip.with_color(serde_json::from_value(v.clone()).map_err(message)?);
+    }
+    let mut clips = track.clips().to_vec();
+    clips[index] = clip.into();
+    Ok(track.clone().with_clips(clips))
+}
+
 fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String> {
     let i = track_index(doc, text(a, "track")?)?;
     if a.as_object().is_none_or(|m| m.len() <= 2) {
@@ -182,6 +239,7 @@ fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String>
     }
     let t = &doc.tracks()[i];
     let updated = match op {
+        "clip" => clip(t, a)?,
         "mix" => mix(doc, (**t).clone(), a)?,
         "route" | "automate" => {
             let mut patch = Patch::read(t)?;
@@ -206,6 +264,7 @@ pub(super) fn apply(doc: &Document, a: &Value) -> Result<Document, String> {
     }
     catalog::check(op, a)?;
     match op {
+        "device" | "insert" => device::edit(doc, a, op),
         "bus" => bus(doc, a),
         "master" => {
             let master = (**doc.master())
