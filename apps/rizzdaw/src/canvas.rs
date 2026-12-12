@@ -1,4 +1,4 @@
-//! Full-window Mix Map. Only explicit edits cross the Session boundary.
+//! Full or floating Mix Map. Only explicit edits cross the Session boundary.
 mod automation;
 mod graph;
 mod inspector;
@@ -29,6 +29,8 @@ const EDGE: Color32 = Color32::from_rgb(57, 65, 86);
 #[derive(Default)]
 pub(crate) struct Canvas {
     visible: bool,
+    floating: bool,
+    focused: bool,
     selected: Option<TrackId>,
     rename: Option<String>,
     view: View,
@@ -68,12 +70,44 @@ impl Canvas {
     pub(crate) fn open(&mut self) {
         *self = Self {
             visible: true,
+            focused: true,
             init: true,
             ..Default::default()
         };
     }
     pub(crate) fn visible(&self) -> bool {
         self.visible
+    }
+
+    pub(crate) fn floating(&self) -> bool {
+        self.visible && self.floating
+    }
+
+    fn layer() -> egui::LayerId {
+        egui::LayerId::new(egui::Order::Middle, egui::Id::unique("mix-map-window"))
+    }
+
+    /// Query before shell shortcuts, including on the press that changes focus.
+    pub(crate) fn owns_keyboard(&self, ctx: &egui::Context) -> bool {
+        if !self.visible || ctx.memory(|m| m.top_modal_layer().is_some()) {
+            return false;
+        }
+        if !self.floating() {
+            return true;
+        }
+        let press = ctx.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.any_pressed()));
+        let layer = if let Some(pos) = press {
+            ctx.layer_id_at(pos)
+        } else {
+            ctx.memory(|m| m.focused())
+                .and_then(|id| ctx.read_response(id))
+                .map(|r| r.layer_id)
+        };
+        match layer {
+            // Picking from a popup keeps its parent editor active.
+            Some(layer) if layer.order != egui::Order::Foreground => layer == Self::layer(),
+            _ => self.focused,
+        }
     }
 
     fn result<T>(&mut self, r: Result<T, String>) {
@@ -88,11 +122,37 @@ impl Canvas {
     }
 
     pub(crate) fn ui(&mut self, root: &mut Ui, session: &mut Session) {
+        let bounds = root
+            .available_rect_before_wrap()
+            .intersect(root.clip_rect());
+        if !self.visible || !bounds.is_positive() {
+            return;
+        }
+        self.focused = self.owns_keyboard(root.ctx());
+        if self.floating() {
+            let size = vec2(944., 540.).min(bounds.size());
+            let title = RichText::new("Mix Map").color(if self.focused { TEAL } else { DIM });
+            egui::Window::new(title)
+                .id(Self::layer().id)
+                .collapsible(false)
+                .drag_area(egui::WindowDrag::TitleBar)
+                .resizable(true)
+                .constrain_to(bounds)
+                .default_pos(bounds.center() - size * 0.5)
+                .default_size(size)
+                .min_size(vec2(524., 380.).min(bounds.size()))
+                .show(root.ctx(), |ui| self.content(ui, session));
+        } else {
+            self.content(root, session);
+        }
+    }
+
+    fn content(&mut self, root: &mut Ui, session: &mut Session) {
         let ctx = root.ctx().clone();
-        let screen = ctx.content_rect();
+        let screen = root.available_rect_before_wrap();
+        root.allocate_rect(screen, Sense::hover());
         let mut ui = root.new_child(UiBuilder::new().id_salt("mix-map").max_rect(screen));
-        ui.set_clip_rect(screen);
-        ui.set_min_size(screen.size());
+        ui.set_clip_rect(screen.intersect(root.clip_rect()));
         ui.spacing_mut().item_spacing = vec2(8., 7.);
         ui.spacing_mut().button_padding = vec2(10., 5.);
         ui.visuals_mut().widgets.inactive.bg_fill = RAISED;
@@ -193,14 +253,17 @@ impl Canvas {
 
     fn header(&mut self, ui: &mut Ui, session: &mut Session, small: bool) {
         let playing = session.engine().playing;
-        if self.rename.is_some()
+        if self.focused
+            && self.rename.is_some()
             && !egui::Popup::is_any_open(ui.ctx())
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             self.rename = None;
             self.error = None;
         }
-        let free = !egui::Popup::is_any_open(ui.ctx()) && !ui.ctx().egui_wants_keyboard_input();
+        let free = self.focused
+            && !egui::Popup::is_any_open(ui.ctx())
+            && !ui.ctx().egui_wants_keyboard_input();
         let key = |mods, key| free && ui.input_mut(|i| i.consume_key(mods, key));
         let escape = key(egui::Modifiers::NONE, egui::Key::Escape);
         if escape && (self.cable.is_some() || self.moving.is_some()) {
@@ -214,8 +277,9 @@ impl Canvas {
         let mut undo = key(egui::Modifiers::COMMAND, egui::Key::Z);
         let mut redo = key(egui::Modifiers::COMMAND, egui::Key::Y);
         let mut play = key(egui::Modifiers::NONE, egui::Key::Space);
-        let wide = ui.available_width() > 1030.;
+        let wide = ui.available_width() > 1140.;
         let mut close = false;
+        let mut toggle = false;
         let mut add = None;
         let mut details = false;
         let mut line = |ui: &mut Ui, first: bool| {
@@ -225,7 +289,19 @@ impl Canvas {
                         .add(tool(Icon::X, "Back", TEXT))
                         .on_hover_text("Back to the song · Esc")
                         .clicked();
-                    if ui.available_width() > 490. {
+                    toggle = ui
+                        .add(if self.floating() {
+                            tool(Icon::ZoomIn, "Expand", TEAL)
+                        } else {
+                            tool(Icon::PanelBottom, "Float", TEAL)
+                        })
+                        .on_hover_text(if self.floating() {
+                            "Fill the workspace with Mix Map"
+                        } else {
+                            "Show over the song · Drag the title to move or the edges to resize"
+                        })
+                        .clicked();
+                    if !self.floating() && ui.available_width() > 655. {
                         ui.add_space(6.);
                         ui.label(
                             RichText::new("Mix Map")
@@ -325,6 +401,11 @@ impl Canvas {
         }
         if close {
             self.visible = false;
+        }
+        if toggle {
+            self.floating = !self.floating;
+            self.focused = true;
+            ui.ctx().request_repaint();
         }
         if details {
             self.details = !self.details;

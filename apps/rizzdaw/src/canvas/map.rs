@@ -41,8 +41,10 @@ impl Canvas {
                     .truncate(),
             )
             .on_hover_text(text);
-        if window != self.view.window || self.view.zoom == 0. {
-            self.view.window = window;
+        // Moving a floating window changes screen coordinates, not framing.
+        let resized = window.size() != self.view.window.size();
+        self.view.window = window;
+        if resized || self.view.zoom == 0. {
             self.view.fit(g, false);
             self.reveal = true;
         }
@@ -141,11 +143,11 @@ impl Canvas {
         let drag = ui
             .interact(window, ui.scope_id().with("pan"), Sense::drag())
             .on_hover_cursor(egui::CursorIcon::Grab);
-        if drag.dragged() {
+        if drag.dragged() && ui.rect_contains_pointer(window) {
             self.view.center -= drag.drag_delta() / self.view.zoom;
         }
         if let Some(p) = ui.input(|i| i.pointer.hover_pos())
-            && window.contains(p)
+            && ui.rect_contains_pointer(window)
             && !egui::Popup::is_any_open(ui.ctx())
         {
             let factor = ui.input(|i| (i.smooth_scroll_delta.y * 0.004).exp() * i.zoom_delta());
@@ -294,14 +296,18 @@ impl Canvas {
             self.view.zoom = 1.2;
         }
         if let Some(track) = n.id {
-            if hit.drag_started() {
+            if hit.drag_started_by(egui::PointerButton::Primary) {
                 self.moving = Some((track, n.rect.min));
             }
             if let Some((moving, ref mut pos)) = self.moving
                 && moving == track
             {
-                *pos += hit.drag_delta() / z;
-                if hit.drag_stopped() {
+                if ui.rect_contains_pointer(self.view.window) {
+                    *pos += hit.drag_delta() / z;
+                }
+                if hit.drag_stopped_by(egui::PointerButton::Primary)
+                    && ui.rect_contains_pointer(self.view.window)
+                {
                     let mut patch = n.patch.clone();
                     patch.position = Some([pos.x, pos.y]);
                     self.moving = None;
@@ -477,7 +483,7 @@ impl Canvas {
                 if hit.clicked() || hit.drag_started() {
                     self.select(n.id);
                 }
-                if hit.drag_started() {
+                if hit.drag_started_by(egui::PointerButton::Primary) {
                     self.cable = Some((track, route));
                 }
                 let focus = hit.hovered() || hit.has_focus() || hit.dragged();
@@ -512,7 +518,7 @@ impl Canvas {
         let color = route.color(source.color);
         curve(&mut path, self.port(source, route), pos, self.view.zoom);
         line(ui.painter(), path, route, Stroke::new(3., color));
-        if !self.view.window.contains(pos) {
+        if !ui.rect_contains_pointer(self.view.window) {
             return;
         }
         let options = g.eligible(from, route);
@@ -527,7 +533,7 @@ impl Canvas {
                 (2., if options[i].is_ok() { TEAL } else { PINK }),
                 StrokeKind::Inside,
             );
-            if ui.input(|i| i.pointer.any_released()) {
+            if ui.input(|i| i.pointer.primary_released()) {
                 if let Err(reason) = options[i] {
                     self.error = Some(reason.into());
                 } else if route.get(&source.patch) != n.id {

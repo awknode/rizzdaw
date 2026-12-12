@@ -85,8 +85,9 @@ impl Canvas {
                         if start_rename {
                             field.request_focus();
                         }
-                        let enter =
-                            field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let enter = self.focused
+                            && field.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         (
                             ui.button("Apply").clicked() || enter,
                             ui.button("Cancel").clicked(),
