@@ -3,6 +3,14 @@
 use rizzdaw::{AppOptions, AppPaths, RizzApp};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(rizzdaw::instrument::CHILD))
+    {
+        let dir = std::env::args_os()
+            .nth(2)
+            .ok_or("Missing print staging directory")?;
+        return rizzdaw::instrument::run_child(std::path::Path::new(&dir)).map_err(Into::into);
+    }
     // Standalone builds may lack the sibling CLI. Still use an isolated
     // subprocess with the exact same one-candidate protocol in that case.
     if std::env::args_os().nth(1).as_deref()

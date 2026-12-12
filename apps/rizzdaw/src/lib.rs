@@ -4,6 +4,7 @@ mod app;
 mod audio;
 pub mod capture;
 mod export;
+pub mod instrument;
 mod media;
 pub mod midi;
 mod plugins;
