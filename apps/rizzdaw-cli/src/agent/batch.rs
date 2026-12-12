@@ -1,0 +1,168 @@
+//! Sequential edits on a private snapshot. Publication is one no-replace
+//! operation, after the regular project writer has verified the result.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use rizz_core::{Document, ProjectId, validate, validate::Severity};
+use rizz_persist::{Extensions, FileFormat, SaveOptions, save_atomic};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{
+    ACTION_LIMIT, BuiltinParamCodec, Failure, RECIPE_LIMIT, Result, bounded, edit, load, read_file,
+    state,
+};
+use crate::{EXIT_INVALID_PROJECT, EXIT_IO_ERROR, EXIT_USAGE};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Recipe {
+    version: u32,
+    #[serde(default, deserialize_with = "revision")]
+    revision: Option<String>,
+    actions: Vec<Value>,
+}
+
+fn revision<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
+fn invalid(message: impl ToString) -> Failure {
+    Failure::new("invalid_recipe", message, EXIT_USAGE)
+}
+
+fn recipe(path: &Path) -> Result<Recipe> {
+    let bytes = if path == Path::new("-") {
+        bounded(io::stdin().lock(), RECIPE_LIMIT)?
+    } else {
+        read_file(path, RECIPE_LIMIT)?
+    };
+    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(invalid("expected a JSON recipe object"));
+    }
+    let recipe: Recipe = serde_json::from_slice(&bytes).map_err(invalid)?;
+    if recipe.version != 1 {
+        return Err(invalid("expected recipe version 1"));
+    }
+    if !(1..=ACTION_LIMIT).contains(&recipe.actions.len()) {
+        return Err(invalid(format!("expected 1..={ACTION_LIMIT} actions")));
+    }
+    Ok(recipe)
+}
+
+fn step(doc: &Document, action: &Value) -> std::result::Result<Document, String> {
+    let next = edit::apply(doc, action)?;
+    if let Some(issue) = validate(&next)
+        .iter()
+        .find(|i| i.severity == Severity::Error)
+    {
+        return Err(issue.to_string());
+    }
+    rizz_engine::mix::validate_graph(&next)?;
+    Ok(next)
+}
+
+pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Result<Value> {
+    // Read stdin first so a slow producer cannot hold a stale source snapshot.
+    let recipe = recipe(input)?;
+    let (revision, loaded) = load(source)?;
+    if loaded.read_only {
+        return Err(Failure::project(rizz_persist::READ_ONLY_BANNER));
+    }
+    if recipe.revision.is_some_and(|expected| expected != revision) {
+        return Err(Failure::new(
+            "stale_revision",
+            "source revision differs; inspect again",
+            EXIT_INVALID_PROJECT,
+        ));
+    }
+    let mut doc = (*loaded.document).clone();
+    for (index, action) in recipe.actions.iter().enumerate() {
+        doc = step(&doc, action).map_err(|message| Failure {
+            code: "invalid_action",
+            index: Some(index),
+            message,
+            exit: EXIT_USAGE,
+        })?;
+    }
+    let mut result = json!({
+        "dry_run":output.is_none(), "source_revision":revision,
+        "actions":recipe.actions.len(), "changed":doc != *loaded.document,
+        "warnings":validate(&doc).iter().map(ToString::to_string).collect::<Vec<_>>()
+    });
+    result["state"] = state(&doc)?;
+    if let Some(path) = output {
+        result["revision"] = json!(publish(source, path, &doc, &revision)?);
+        result["output"] = json!(path.to_string_lossy());
+    }
+    Ok(result)
+}
+
+fn parent(path: &Path) -> Result<PathBuf> {
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    dir.canonicalize().map_err(Failure::io)
+}
+
+fn publish(source: &Path, output: &Path, doc: &Document, revision: &str) -> Result<String> {
+    let dir = parent(source)?;
+    if parent(output)? != dir {
+        return Err(Failure::new(
+            "invalid_output",
+            "use the same directory to preserve relative media paths",
+            EXIT_USAGE,
+        ));
+    }
+    let name = output
+        .file_name()
+        .ok_or_else(|| invalid("missing file name"))?;
+    let lower = name.to_string_lossy().to_ascii_lowercase();
+    if !lower.ends_with(".rizz") && !lower.ends_with(".rizz.json") {
+        return Err(Failure::new(
+            "invalid_output",
+            "expected new .rizz or .rizz.json",
+            EXIT_USAGE,
+        ));
+    }
+    let target = dir.join(name);
+    let stage = dir.join(format!(".rizz-recipe-{}", ProjectId::new()));
+    fs::create_dir(&stage).map_err(Failure::io)?;
+    let file = stage.join("snapshot");
+    let result = (|| {
+        save_atomic(
+            &file,
+            doc,
+            &Extensions::default(),
+            &BuiltinParamCodec,
+            &SaveOptions::with_format(FileFormat::from_path(&target)),
+        )
+        .map_err(Failure::io)?;
+        let (new_revision, _) = load(&file)?;
+        let current = read_file(source, super::PROJECT_LIMIT)?;
+        if blake3::hash(&current).to_string() != revision {
+            return Err(Failure::new(
+                "stale_revision",
+                "source changed during apply",
+                EXIT_INVALID_PROJECT,
+            ));
+        }
+        fs::hard_link(&file, &target).map_err(|e| match e.kind() {
+            io::ErrorKind::AlreadyExists => Failure::new(
+                "output_exists",
+                "choose an unused output path",
+                EXIT_IO_ERROR,
+            ),
+            _ => Failure::io(format!("cannot publish project (hard links required): {e}")),
+        })?;
+        Ok(new_revision)
+    })();
+    let _ = fs::remove_file(file);
+    let _ = fs::remove_dir(stage);
+    result
+}

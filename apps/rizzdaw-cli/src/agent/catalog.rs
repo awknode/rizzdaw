@@ -1,0 +1,131 @@
+//! Discovery data doubles as the allowlist for action fields.
+
+use rizz_core::{PPQ, TempoBpm};
+use serde_json::{Value, json};
+
+use super::{ACTION_LIMIT, PROJECT_LIMIT, RECIPE_LIMIT};
+
+pub(super) const LAST_TICK: i64 = 1_000_000_000;
+
+fn number(min: f64, max: f64) -> Value {
+    json!({"type":"number","minimum":min,"maximum":max})
+}
+
+fn action(description: &str, required: &[&str], fields: Value, example: Value) -> Value {
+    json!({"op":example["op"],"description":description,"required":required,"fields":fields,"example":example})
+}
+
+fn definitions() -> Vec<Value> {
+    let track = json!({"type":"string","description":"Track UUID or exact unique name"});
+    let route = json!({"type":["string","null"],"description":"Track UUID or exact unique name; null disconnects"});
+    let name = json!({"type":"string","minLength":1,"maxLength":128});
+    let tick = json!({"type":"integer","minimum":0,"maximum":LAST_TICK});
+    let boolean = json!({"type":"boolean"});
+    let db = number(-120., 6.);
+    vec![
+        action(
+            "Change one or more channel controls",
+            &["track"],
+            json!({"track":track,"name":name,"color":{"type":"string","format":"#RRGGBB"},
+                "mute":boolean,"solo":boolean,"volume_db":db,"pan":number(-1.,1.)}),
+            json!({"op":"mix","track":"Lead","volume_db":-4,"pan":-0.25}),
+        ),
+        action(
+            "Append a uniquely named bus",
+            &["name", "role"],
+            json!({"name":name,"role":{"enum":["group","echo","room"]}}),
+            json!({"op":"bus","name":"Space","role":"room"}),
+        ),
+        action(
+            "Patch output (group), post-fader send (different bus), or ducking source. No cycles.",
+            &["track"],
+            json!({"track":track,"output":route,"send":route,"duck_from":route,
+                "send_db":number(-60.,0.),"duck_db":number(0.,24.)}),
+            json!({"op":"route","track":"Lead","send":"Space","send_db":-9}),
+        ),
+        action(
+            "Replace a curve in increasing tick order. Volume/pan are offsets; cutoff in Hz. [] clears.",
+            &["track", "lane", "points"],
+            json!({"track":track,"lane":{"enum":["volume","pan","cutoff"]},
+                "points":{"type":"array","maxItems":1024,"items":{"type":"object","required":["tick","value"],
+                    "properties":{"tick":tick,"value":{"type":"number","ranges":{"volume":[-60,12],"pan":[-1,1],"cutoff":[20,20000]}}}}}}),
+            json!({"op":"automate","track":"Lead","lane":"cutoff","points":[{"tick":0,"value":300},{"tick":3840,"value":8000}]}),
+        ),
+        action(
+            "Set constant tempo (does not stretch audio)",
+            &["bpm"],
+            json!({"bpm":number(TempoBpm::MIN,TempoBpm::MAX)}),
+            json!({"op":"tempo","bpm":124}),
+        ),
+        action(
+            "Set Final Mix level",
+            &["volume_db"],
+            json!({"volume_db":db}),
+            json!({"op":"master","volume_db":-3}),
+        ),
+        action(
+            "Toggle looping. Supply both endpoints [start,end) or retain the previous range.",
+            &["enabled"],
+            json!({"enabled":boolean,"start_ticks":tick,"end_ticks":tick}),
+            json!({"op":"loop","enabled":true,"start_ticks":0,"end_ticks":3840}),
+        ),
+    ]
+}
+
+pub(super) fn describe() -> Value {
+    let mut actions = definitions();
+    actions.extend(crate::studio::catalog());
+    json!({
+        "actions":actions,"ppq":PPQ,
+        "recipe":{"version":1,"actions":[{"op":"master","volume_db":-3}]},
+        "revision":"Optional recipe field: BLAKE3 of original project bytes from inspect",
+        "limits":{"project_bytes":PROJECT_LIMIT,"recipe_bytes":RECIPE_LIMIT,"actions":ACTION_LIMIT},
+        "usage":"plan <project> <recipe|-> previews; apply <project> <recipe|-> <new-project> writes a sibling. New IDs in plans are provisional.",
+        "semantics":"Actions run in order, all or nothing. Include op and required fields. Omit unchanged fields. Unknown keys rejected. Errors on stderr with zero-based error.index."
+    })
+}
+
+pub(super) fn check(op: &str, value: &Value) -> Result<(), String> {
+    let spec = definitions()
+        .into_iter()
+        .find(|s| s["op"] == op)
+        .ok_or_else(|| format!("unknown op {op:?}; see actions"))?;
+    let fields = value.as_object().ok_or("expected an action object")?;
+    let required = spec["required"].as_array().ok_or("invalid catalog")?;
+    for key in required {
+        if !fields.contains_key(key.as_str().ok_or("invalid field")?) {
+            return Err(format!("{op}: missing field {key}"));
+        }
+    }
+    for (key, value) in fields {
+        if key == "op" {
+            continue;
+        }
+        let desc = spec["fields"]
+            .get(key)
+            .ok_or_else(|| format!("{op}: unknown field {key:?}"))?;
+        if let Some(choices) = desc["enum"].as_array() {
+            if !choices.contains(value) {
+                return Err(format!("{key}: expected one of {}", desc["enum"]));
+            }
+            continue;
+        }
+        let valid = match desc["type"].as_str() {
+            Some("number") => value.as_f64().is_some_and(|n| {
+                desc["minimum"].as_f64().is_none_or(|min| n >= min)
+                    && desc["maximum"].as_f64().is_none_or(|max| n <= max)
+            }),
+            Some("integer") => value.as_i64().is_some_and(|n| (0..=LAST_TICK).contains(&n)),
+            Some("boolean") => value.is_boolean(),
+            Some("string") => value.is_string(),
+            Some("array") => value.is_array(),
+            Some("object") => value.is_object(),
+            None => value.is_string() || value.is_null(),
+            _ => false,
+        };
+        if !valid {
+            return Err(format!("{key}: expected {desc}"));
+        }
+    }
+    Ok(())
+}

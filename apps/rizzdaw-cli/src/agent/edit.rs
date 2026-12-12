@@ -1,0 +1,231 @@
+//! Control-side edits use core constructors and the engine's patch model.
+
+use rizz_core::{Db, Document, Rgb, TempoBpm, Ticks, Track, TrackId};
+use rizz_engine::mix::{Patch, Point, Role};
+use serde_json::Value;
+
+use super::catalog;
+
+fn message(error: impl ToString) -> String {
+    error.to_string()
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
+    value[key]
+        .as_str()
+        .ok_or_else(|| format!("{key}: expected a string"))
+}
+
+fn unique(
+    mut matches: impl Iterator<Item = usize>,
+    kind: &str,
+    selector: &str,
+) -> Result<usize, String> {
+    let index = matches
+        .next()
+        .ok_or_else(|| format!("{kind} {selector:?} not found"))?;
+    if matches.next().is_some() {
+        return Err(format!(
+            "ambiguous {kind} {selector:?}; use a UUID from inspect"
+        ));
+    }
+    Ok(index)
+}
+
+fn track_index(doc: &Document, selector: &str) -> Result<usize, String> {
+    let id = selector.parse::<TrackId>().ok();
+    unique(
+        doc.tracks()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| (Some(t.id()) == id || t.name() == selector).then_some(i)),
+        "track",
+        selector,
+    )
+}
+
+fn name(value: &str) -> Result<&str, String> {
+    if value.trim().is_empty() || value.chars().count() > 128 || value.chars().any(char::is_control)
+    {
+        return Err("name: expected 1–128 characters without control codes or blank names".into());
+    }
+    Ok(value)
+}
+
+fn track_name<'a>(
+    doc: &Document,
+    value: &'a str,
+    current: Option<TrackId>,
+) -> Result<&'a str, String> {
+    let value = name(value)?;
+    if doc
+        .tracks()
+        .iter()
+        .any(|t| t.name() == value && Some(t.id()) != current)
+        || value.parse::<TrackId>().is_ok()
+    {
+        return Err("name: choose a unique name distinct from a UUID".into());
+    }
+    Ok(value)
+}
+
+fn level(value: &Value) -> Result<Db, String> {
+    serde_json::from_value(value.clone()).map_err(message)
+}
+
+fn bus(doc: &Document, a: &Value) -> Result<Document, String> {
+    let role = match text(a, "role")? {
+        "group" => Role::Group,
+        "room" => Role::Room,
+        "echo" => Role::Echo,
+        _ => return Err("expected group, room or echo".into()),
+    };
+    let track = Track::new(
+        TrackId::new(),
+        track_name(doc, text(a, "name")?, None)?,
+        Rgb::new(97, 183, 205),
+    );
+    let patch = Patch {
+        role,
+        ..Patch::default()
+    };
+    Ok(doc.clone().with_track(patch.apply(&track)?.into()))
+}
+
+fn route(doc: &Document, a: &Value, p: &mut Patch) -> Result<(), String> {
+    for (key, field) in [
+        ("output", &mut p.output),
+        ("send", &mut p.send),
+        ("duck_from", &mut p.duck_from),
+    ] {
+        if let Some(v) = a.get(key) {
+            *field = if v.is_null() {
+                None
+            } else {
+                Some(doc.tracks()[track_index(doc, text(a, key)?)?].id())
+            };
+        }
+    }
+    if let Some(n) = a["send_db"].as_f64() {
+        p.send_db = n as f32;
+    }
+    if let Some(n) = a["duck_db"].as_f64() {
+        p.duck_db = n as f32;
+    }
+    Ok(())
+}
+
+fn automate(a: &Value, p: &mut Patch) -> Result<(), String> {
+    let (lane, min, max) = match text(a, "lane")? {
+        "volume" => (&mut p.volume, -60., 12.),
+        "pan" => (&mut p.pan, -1., 1.),
+        "cutoff" => (&mut p.cutoff, 20., 20000.),
+        _ => return Err("invalid lane".into()),
+    };
+    let points = a["points"].as_array().ok_or("expected points array")?;
+    if points.len() > 1024 {
+        return Err("points: maximum 1024".into());
+    }
+    lane.clear();
+    for (i, item) in points.iter().enumerate() {
+        if !item.is_object()
+            || !item["value"]
+                .as_f64()
+                .is_some_and(|v| (min..=max).contains(&v))
+        {
+            return Err(format!(
+                "points[{i}]: expected object with value in {min}..={max}"
+            ));
+        }
+        let point: Point =
+            serde_json::from_value(item.clone()).map_err(|e| format!("points[{i}]: {e}"))?;
+        if !(0..=catalog::LAST_TICK).contains(&point.tick)
+            || lane.last().is_some_and(|prev| prev.tick >= point.tick)
+        {
+            return Err(format!(
+                "points[{i}]: ticks must increase strictly from 0 through {}",
+                catalog::LAST_TICK
+            ));
+        }
+        lane.push(point);
+    }
+    Ok(())
+}
+
+fn mix(doc: &Document, mut t: Track, a: &Value) -> Result<Track, String> {
+    if let Some(v) = a["name"].as_str() {
+        let new_name = track_name(doc, v, Some(t.id()))?;
+        t = t.with_name(new_name);
+    }
+    if let Some(v) = a["color"].as_str() {
+        t = t.with_color(v.parse().map_err(message)?);
+    }
+    if let Some(v) = a["mute"].as_bool() {
+        t = t.with_mute(v);
+    }
+    if let Some(v) = a["solo"].as_bool() {
+        t = t.with_solo(v);
+    }
+    if let Some(v) = a.get("volume_db") {
+        t = t.with_volume_db(level(v)?).map_err(message)?;
+    }
+    if let Some(v) = a["pan"].as_f64() {
+        t = t.with_pan(v as f32).map_err(message)?;
+    }
+    Ok(t)
+}
+
+fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String> {
+    let i = track_index(doc, text(a, "track")?)?;
+    if a.as_object().is_none_or(|m| m.len() <= 2) {
+        return Err(format!("{op}: supply a change"));
+    }
+    let t = &doc.tracks()[i];
+    let updated = match op {
+        "mix" => mix(doc, (**t).clone(), a)?,
+        "route" | "automate" => {
+            let mut patch = Patch::read(t)?;
+            if op == "route" {
+                route(doc, a, &mut patch)?;
+            } else {
+                automate(a, &mut patch)?;
+            }
+            patch.apply(t)?
+        }
+        _ => return Err(format!("unsupported action {op}")),
+    };
+    let mut tracks = doc.tracks().to_vec();
+    tracks[i] = updated.into();
+    Ok(doc.clone().with_tracks(tracks))
+}
+
+pub(super) fn apply(doc: &Document, a: &Value) -> Result<Document, String> {
+    let op = text(a, "op")?;
+    if matches!(op, "compose" | "notes") {
+        return crate::studio::edit(doc, a);
+    }
+    catalog::check(op, a)?;
+    match op {
+        "bus" => bus(doc, a),
+        "master" => {
+            let master = (**doc.master())
+                .clone()
+                .with_volume_db(level(&a["volume_db"])?)
+                .map_err(message)?;
+            Ok(doc.clone().with_master(master.into()))
+        }
+        "tempo" => Ok(doc
+            .clone()
+            .with_tempo(TempoBpm::new(a["bpm"].as_f64().ok_or("expected bpm")?).map_err(message)?)),
+        "loop" => {
+            let enabled = a["enabled"].as_bool().ok_or("expected enabled")?;
+            let range = match (a["start_ticks"].as_i64(), a["end_ticks"].as_i64()) {
+                (Some(start), Some(end)) => Some((Ticks(start), Ticks(end))),
+                (None, None) if !enabled || doc.loop_range().is_some() => doc.loop_range(),
+                _ => return Err("supply start_ticks and end_ticks together".into()),
+            };
+            doc.clone().with_loop(range, enabled).map_err(message)
+        }
+        _ => change_track(doc, a, op),
+    }
+}
