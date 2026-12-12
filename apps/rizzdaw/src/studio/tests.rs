@@ -1,0 +1,127 @@
+use super::*;
+use crate::{AppOptions, AppPaths, RizzApp};
+use egui_kittest::{Harness, kittest::Queryable};
+use rizz_ui::keymap::CommandId;
+use std::time::Duration;
+
+struct Case(PathBuf);
+impl Case {
+    fn new() -> Self {
+        Self(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()))
+    }
+    fn options(&self) -> AppOptions {
+        AppOptions {
+            paths: Some(AppPaths::under(&self.0)),
+            null_audio: true,
+            ..Default::default()
+        }
+    }
+}
+impl Drop for Case {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn settle(s: &mut Session, studio: &mut Studio) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        s.tick().unwrap();
+        studio.poll(s);
+        if !studio.busy() && !s.busy() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{}", studio.status);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn starter_print_undo_and_project_draft() {
+    let case = Case::new();
+    let mut s = Session::new(&case.options()).unwrap();
+    let mut studio = Studio::default();
+    let starter = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/afterglow/Afterglow.rizz.json");
+    s.open(starter).unwrap();
+    settle(&mut s, &mut studio);
+    assert!(!s.is_dirty());
+    let track = &s.doc().tracks[0];
+    s.apply(ModelAction::Select(rizz_ui::model::Selection::single(
+        track.clips[0].id,
+        track.id,
+    )))
+    .unwrap();
+    assert!(selected_source(&s).unwrap().is_file());
+    let n = s.doc().tracks.len();
+    studio.switch(Some(Tab::Sampler));
+    studio.preview(&s).unwrap();
+    assert!(studio.head().is_some());
+    assert!(studio.preview.position().is_none());
+    assert!(!s.is_dirty());
+    studio.print(&s).unwrap();
+    studio.switch(None);
+    assert!(studio.visible());
+    settle(&mut s, &mut studio);
+    assert_eq!(s.doc().tracks.len(), n + 1, "{}", studio.status);
+    assert_eq!(s.doc().tracks[n].clips[0].length, 3840);
+    assert!(selected_source(&s).unwrap().starts_with(&case.0));
+    s.apply(ModelAction::Undo).unwrap();
+    settle(&mut s, &mut studio);
+    assert_eq!(s.doc().tracks.len(), n);
+    studio.switch(Some(Tab::Midi));
+    assert!(studio.head().is_none());
+    let mut pattern = studio.midi.save();
+    pattern["notes"] = json!([{"start":0,"duration":480,"key":60,"velocity":112}]);
+    studio.midi.restore(&pattern).unwrap();
+    let synth = studio.render(120., 48000).unwrap();
+    studio.sampled = true;
+    let sampled = studio.render(120., 48000).unwrap();
+    assert_ne!(sampled, synth);
+    assert!(sampled.iter().any(|f| f[0].abs() > 0.05));
+    studio.sync(&mut s);
+    let draft = s.studio_data().unwrap().clone();
+    let path = case.0.join("session.rizz");
+    s.save_as(&path).unwrap();
+    settle(&mut s, &mut studio);
+    s.open(&path).unwrap();
+    settle(&mut s, &mut studio);
+    assert!(!s.is_dirty());
+    assert!(!studio.visible());
+    assert_eq!(s.studio_data(), Some(&draft));
+    assert_eq!(studio.midi.save(), pattern);
+    assert!(studio.sampled);
+}
+
+#[test]
+fn modal_dispatch_isolated_from_shell_and_null_audio() {
+    let case = Case::new();
+    let options = case.options();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 720.))
+        .build_ui_state(
+            move |ui, app: &mut Option<RizzApp>| {
+                app.get_or_insert_with(|| RizzApp::new(ui.ctx(), options.clone()).unwrap())
+                    .ui(ui);
+            },
+            None,
+        );
+    h.state_mut().as_mut().unwrap().command(CommandId::Sampler);
+    h.run_steps(5);
+    h.get_by_label("Preview").click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(2);
+    h.get_by_label("Record audio").click();
+    h.run_steps(3);
+    h.get_by_label("Input disabled under null audio. Restart with an audio device to record.");
+    h.get_by_label("Piano roll").click();
+    h.run_steps(2);
+    h.get_by_label("Use sampler");
+    h.get_by_label("Close Studio").click();
+    h.run_steps(3);
+    let app = h.state().as_ref().unwrap();
+    assert!(!app.session.is_dirty());
+    assert_eq!(app.session.undo_len(), 0);
+    assert!(app.session.studio_data().is_none());
+}
