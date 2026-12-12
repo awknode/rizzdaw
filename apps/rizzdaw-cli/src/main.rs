@@ -39,7 +39,8 @@ USAGE:
 RENDER:
     Opens the project with rizz-persist, blocking-imports all referenced
     media, compiles the real built-in DSP engine plan, and renders through
-    OfflineRenderer/process_block.
+    OfflineRenderer/process_block. Unused media is skipped. Live MIDI clips
+    still require their current backing WAV.
 
     --block N   Processing block size in frames (default: 512)
     --rate R    Engine sample rate in Hz (default: project sample-rate hint,

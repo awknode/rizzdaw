@@ -365,6 +365,46 @@ fn render_applies_clip_gain_and_pcm24_writes_dithered_24_bit_wav() {
 }
 
 #[test]
+fn render_skips_unused_revisions_but_requires_the_live_clips_backing_wav() {
+    let temp = TempDir::new("revisions");
+    let (media, id, current) = write_media(&temp.path, "current.wav", vec![0.; 48000], 48000);
+    let (old, _, obsolete) = write_media(&temp.path, "obsolete.wav", vec![0.; 48000], 48000);
+    let clip = Clip::new(ClipId::new(), id, Ticks::ZERO, Ticks(3840)).unwrap();
+    let doc = project_with_clip("revisions", media, id, clip, vec![]).with_media(Arc::new(old));
+    let mut data =
+        rizz_persist::project::to_json_value(&doc, &Extensions::default(), &TestParamCodec)
+            .unwrap();
+    data["project"]["tracks"][0]["clips"][0]["org.rizzdaw.pattern"] = serde_json::json!({
+        "version": 1, "instrument": "synth", "midi": {
+            "version": 1, "bars": 1, "tone": "Silk", "root": 0, "scale": "Chromatic", "step": 240,
+            "notes": [{"start": 0, "duration": 960, "key": 69, "velocity": 100}]
+        }
+    });
+    let project = temp.path.join("song.rizz.json");
+    std::fs::write(&project, data.to_string()).unwrap();
+
+    std::fs::remove_file(&obsolete).unwrap();
+    let out = temp.path.join("mix.wav");
+    assert_success(&render(&project, &out, 512, &[]));
+    // A silent backing file ensures this really exercised the live synth.
+    assert!(read_float_wav(&out).1.iter().any(|x| x.abs() > 0.001));
+
+    std::fs::write(&obsolete, b"corrupt").unwrap();
+    let second = temp.path.join("second.wav");
+    assert_success(&render(&project, &second, 512, &[]));
+    assert_eq!(std::fs::read(out).unwrap(), std::fs::read(second).unwrap());
+    assert_eq!(render(&project, &obsolete, 512, &[]).status.code(), Some(4));
+    assert_eq!(std::fs::read(obsolete).unwrap(), b"corrupt");
+
+    std::fs::remove_file(current).unwrap();
+    let failed = temp.path.join("failed.wav");
+    let result = render(&project, &failed, 512, &[]);
+    assert_eq!(result.status.code(), Some(3));
+    assert!(stderr(&result).contains("current.wav"));
+    assert!(!failed.exists());
+}
+
+#[test]
 fn render_reports_missing_media_with_exit_code_3() {
     let temp = TempDir::new("missing-media");
     let media_id = MediaId::new();
