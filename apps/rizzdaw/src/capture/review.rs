@@ -131,19 +131,22 @@ impl Review {
 
     pub fn ui(&mut self, ui: &mut Ui, notice: &mut String) -> Option<Take> {
         if self.entries.is_empty() {
+            ui.strong("SESSION TAKES");
+            ui.weak("Record a take to preview it here. If recording is interrupted, check here for a partial WAV before recording again.");
             return None;
         }
         self.visible = true;
-        ui.separator();
-        let takes = ui
-            .strong(format!(
-                "SESSION TAKES  ·  {} / {LIMIT}",
-                self.entries.len()
-            ))
-            .on_hover_text(
-                "Last 64 takes for this project session. Labels stay here; WAVs stay on disk.",
-            );
         let current = self.selected;
+        let takes = ui.horizontal(|ui| {
+            let title = ui.strong(format!("SESSION TAKES  ·  {} / {LIMIT}", self.entries.len()))
+                .on_hover_text("Last 64 takes for this project session. Labels stay here; WAVs stay on disk.");
+            let saved = &self.entries[current].saved;
+            let layout = if saved.spec.channels == 1 { "Mono" } else { "Stereo" };
+            let details = format!("{layout}  ·  {} Hz  ·  Tick {}", saved.spec.sample_rate, saved.ticks);
+            ui.add(Label::new(details).truncate())
+                .on_hover_text(saved.path.display().to_string());
+            title
+        }).inner;
         ComboBox::from_id_salt("session-takes")
             .selected_text(self.entries[current].title())
             .width(ui.available_width())
@@ -169,18 +172,6 @@ impl Review {
             )
             .labelled_by(label.id);
         });
-        let saved = &entry.saved;
-        let layout = if saved.spec.channels == 1 {
-            "Mono"
-        } else {
-            "Stereo"
-        };
-        let details = format!(
-            "{layout}  ·  {} Hz  ·  Tick {}",
-            saved.spec.sample_rate, saved.ticks
-        );
-        ui.add(Label::new(details).truncate())
-            .on_hover_text(saved.path.display().to_string());
         let playing = self.player.position().is_some();
         if self.loading.is_some() || playing {
             ui.ctx()

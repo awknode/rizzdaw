@@ -109,6 +109,35 @@ fn panel_fits_with_long_names_and_error() {
 }
 
 #[test]
+fn compact_record_keeps_review_actions_and_live_stop_in_view() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut recorder = Recorder::default();
+    recorder.simulate_passes(std::path::Path::new("Take.wav"));
+    recorder.take_finished().unwrap().unwrap();
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(egui::vec2(960., 210.))
+        .build_ui_state(
+            |ui, r: &mut Recorder| r.ui(ui, std::path::Path::new("."), 120., 0),
+            recorder,
+        );
+    h.run_steps(3);
+    let footer = h.get_by_label("Takes folder").rect();
+    assert!(footer.bottom() <= 210.);
+    assert!(h.get_by_label("Add as new track").rect().bottom() < footer.top());
+    let stop = h.get_by_label("Stop").rect();
+    h.state_mut().worker = Some(std::thread::spawn(|| Err(String::new())));
+    h.state().live.phase.store(TAKING, Relaxed);
+    h.state().live.monitor_muted.store(true, Relaxed);
+    h.run_steps(3);
+    h.get_by_label("Monitor / click output interrupted");
+    assert_eq!(stop, h.get_by_label("Stop").rect());
+    h.get_by_label("Stop").click();
+    h.run_steps(3);
+    assert!(h.state().live.stop.load(Relaxed));
+}
+
+#[test]
 fn errors_retire_off_rt_and_stop_capture() {
     assert!(alloc_guard::is_installed());
     let live = Live::default();
