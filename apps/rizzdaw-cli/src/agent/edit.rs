@@ -18,11 +18,11 @@ fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("{key}: expected a string"))
 }
 
-fn unique(
-    mut matches: impl Iterator<Item = usize>,
+fn unique<T>(
+    mut matches: impl Iterator<Item = T>,
     kind: &str,
     selector: &str,
-) -> Result<usize, String> {
+) -> Result<T, String> {
     let index = matches
         .next()
         .ok_or_else(|| format!("{kind} {selector:?} not found"))?;
@@ -34,14 +34,42 @@ fn unique(
     Ok(index)
 }
 
-fn track_index(doc: &Document, selector: &str) -> Result<usize, String> {
-    let id = selector.parse::<TrackId>().ok();
-    unique(
-        doc.tracks()
-            .iter()
+// A UUID must resolve by identity, never just by a coincidentally equal name.
+// Still include exact names in the ambiguity check, including on older projects.
+fn named_index<'a, Id: std::str::FromStr + Eq>(
+    items: impl Iterator<Item = (Id, &'a str)>,
+    kind: &str,
+    selector: &str,
+) -> Result<usize, String> {
+    if selector.trim().is_empty() {
+        return Err(format!("{kind} must be a UUID or name"));
+    }
+    let id = selector.parse::<Id>().ok();
+    let (index, (candidate, _)) = unique(
+        items
             .enumerate()
-            .filter_map(|(i, t)| (Some(t.id()) == id || t.name() == selector).then_some(i)),
+            .filter(|(_, (candidate, name))| Some(candidate) == id.as_ref() || *name == selector),
+        kind,
+        selector,
+    )?;
+    if id.is_some_and(|id| candidate != id) {
+        return Err(format!("{kind} UUID {selector:?} not found"));
+    }
+    Ok(index)
+}
+
+pub(crate) fn track_index(doc: &Document, selector: &str) -> Result<usize, String> {
+    named_index(
+        doc.tracks().iter().map(|t| (t.id(), t.name())),
         "track",
+        selector,
+    )
+}
+
+pub(crate) fn clip_index(track: &Track, selector: &str) -> Result<usize, String> {
+    named_index(
+        track.clips().iter().map(|c| (c.id(), c.name())),
+        "clip",
         selector,
     )
 }
@@ -181,17 +209,7 @@ fn clip(track: &Track, a: &Value) -> Result<Track, String> {
     if a.as_object().is_none_or(|m| m.len() <= 3) {
         return Err("clip: supply a change".into());
     }
-    let selector = text(a, "clip")?;
-    let id = selector.parse::<ClipId>().ok();
-    let index = unique(
-        track
-            .clips()
-            .iter()
-            .enumerate()
-            .filter_map(|(i, c)| (Some(c.id()) == id || c.name() == selector).then_some(i)),
-        "clip",
-        selector,
-    )?;
+    let index = clip_index(track, text(a, "clip")?)?;
     let old = &track.clips()[index];
     let ticks = |key: &str, default| a[key].as_i64().map(Ticks).unwrap_or(default);
     let shape = match a.get("fade_shape") {
@@ -222,6 +240,9 @@ fn clip(track: &Track, a: &Value) -> Result<Track, String> {
         clip = clip.with_gain_db(level(v)?).map_err(message)?;
     }
     if let Some(v) = a["name"].as_str() {
+        if v.parse::<ClipId>().is_ok() {
+            return Err("name: choose a clip name distinct from a UUID".into());
+        }
         clip = clip.with_name(name(v)?);
     }
     if let Some(v) = a.get("color") {

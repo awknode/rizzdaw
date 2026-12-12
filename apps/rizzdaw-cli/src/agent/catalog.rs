@@ -124,6 +124,7 @@ pub(super) fn describe() -> Value {
         "actions":actions,"ppq":PPQ,"builtins":builtins,
         "recipe":{"version":1,"actions":[{"op":"master","volume_db":-3}]},
         "revision":"Optional recipe field: BLAKE3 of original project bytes from inspect",
+        "selectors":"Track and clip UUIDs must match an ID and cannot also name another item. Use non-UUID names.",
         "limits":{"project_bytes":PROJECT_LIMIT,"recipe_bytes":RECIPE_LIMIT,"actions":ACTION_LIMIT},
         "usage":"plan <project> <recipe|-> previews; apply <project> <recipe|-> <new-project> writes a sibling. New IDs in plans are provisional.",
         "semantics":"Actions run in order, all or nothing. Include op and required fields. Omit unchanged fields. Unknown keys rejected. Errors on stderr with zero-based error.index."
