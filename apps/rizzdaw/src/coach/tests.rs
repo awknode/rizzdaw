@@ -11,7 +11,7 @@ use rizz_ui::{
 use rizzdaw_cli::Staging;
 use serde_json::{Value, json};
 
-use super::{plan::preview, save_recipe};
+use super::{load::load, plan::preview, save_recipe};
 use crate::RizzApp;
 
 #[test]
@@ -117,6 +117,7 @@ fn native_preview_save_apply_undo_and_stale_guard() {
     h.get_by_label_contains("Reopen Ideas");
     assert!(h.query_by_label("Apply").is_none());
     assert!(h.query_by_label("Save recipe…").is_none());
+    assert!(h.query_by_label("Load recipe…").is_none());
     h.key_press(Key::Escape);
     h.run_steps(4);
     h.get_by_label("Mix Map");
@@ -124,7 +125,7 @@ fn native_preview_save_apply_undo_and_stale_guard() {
 }
 
 #[test]
-fn displayed_nondefault_recipe_matches_the_single_applied_edit() {
+fn reloaded_nondefault_recipe_matches_the_single_applied_edit() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let mut h = Harness::builder()
         .with_size(egui::vec2(1024., 640.))
@@ -141,6 +142,7 @@ fn displayed_nondefault_recipe_matches_the_single_applied_edit() {
             None,
         );
     h.run_steps(4);
+    h.get_by_label("Load recipe…");
     h.get_by_label("Close filter").click();
     h.run_steps(4);
     h.get_by_label("F3  ·  4 bars").click();
@@ -149,9 +151,10 @@ fn displayed_nondefault_recipe_matches_the_single_applied_edit() {
     let (app, coach) = h.state().as_ref().unwrap();
     let id = coach.selected.unwrap();
     let undo = app.session.undo_len();
+    let before = app.session.document().clone();
     let plan = coach.preview.as_ref().unwrap().as_ref().unwrap().current();
     let file = save_recipe(dir.path().join("sweep"), plan).unwrap();
-    let saved: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     assert_eq!(
         saved,
         json!({"version":1,"actions":[{"op":"automate","track":id.to_string(),
@@ -163,18 +166,132 @@ fn displayed_nondefault_recipe_matches_the_single_applied_edit() {
             .cutoff
             .is_empty()
     );
+    h.get_by_label("Quieter").click();
+    h.run_steps(4);
+    // Bypass only the file picker. An invalid import must disarm the old plan.
+    let bad = dir.path().join("bad.json");
+    fs::write(&bad, "{}").unwrap();
+    h.state_mut().as_mut().unwrap().1.load_recipe(&bad, id);
+    h.run_steps(4);
+    h.get_by_label_contains("Choose a version 1");
     h.get_by_label("Apply").click();
     h.run_steps(4);
-    let session = &h.state().as_ref().unwrap().0.session;
+    assert_eq!(h.state().as_ref().unwrap().0.session.document(), &before);
+    h.state_mut().as_mut().unwrap().1.load_recipe(&file, id);
+    fs::remove_file(file).unwrap();
+    h.run_steps(4);
+    h.get_by_label_contains("Recipe loaded");
+    h.get_by_label_contains("300 Hz over bars 1–4");
+    assert_eq!(h.state().as_ref().unwrap().0.session.undo_len(), undo);
+    h.get_by_label("Apply").click();
+    h.run_steps(4);
+    let session = &mut h.state_mut().as_mut().unwrap().0.session;
     assert_eq!(session.undo_len(), undo + 1);
     let patch = Patch::read(session.document().track(id).unwrap()).unwrap();
     assert_eq!(json!(patch.cutoff), saved["actions"][0]["points"]);
+    session.apply(ModelAction::Undo).unwrap();
+    assert_eq!(session.document(), &before);
 }
 
 fn track(name: &str, patch: Patch) -> Track {
     patch
         .apply(&Track::new(TrackId::new(), name, Rgb::new(11, 12, 13)))
         .unwrap()
+}
+
+#[test]
+fn load_recognizes_all_24_exports_and_requires_live_matching_ids() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let lead = track("Lead", Patch::default());
+    let id = lead.id();
+    let bus = track(
+        "Hall",
+        Patch {
+            role: Role::Room,
+            ..Patch::default()
+        },
+    );
+    let base =
+        Document::new(ProjectMeta::new(ProjectId::new(), "Song", "", "")).with_track(lead.into());
+    let doc = base.clone().with_track(bus.clone().into());
+    for phrase in [
+        "Fade in",
+        "Quieter",
+        "Move left to right",
+        "Move right to left",
+        "Open filter",
+        "Close filter",
+        "Make space for Hall",
+        "Send to Hall",
+    ] {
+        let plans = preview(&doc, id, phrase).unwrap();
+        for (index, choice) in plans.choices.iter().enumerate() {
+            let file =
+                save_recipe(dir.path().join(format!("choice-{index}.json")), choice).unwrap();
+            let (request, loaded) = load(&file, &doc, id).unwrap();
+            assert_eq!(request, phrase);
+            assert_eq!(loaded.active, index);
+            assert_eq!(loaded.current().recipe, choice.recipe);
+            assert!(load(&file, &doc, bus.id()).is_err());
+            if phrase.ends_with("Hall") {
+                let other = base.clone().with_track(
+                    track(
+                        "Hall",
+                        Patch {
+                            role: Role::Room,
+                            ..Patch::default()
+                        },
+                    )
+                    .into(),
+                );
+                assert!(load(&file, &other, id).is_err());
+            }
+            fs::remove_file(file).unwrap();
+        }
+    }
+}
+
+#[test]
+fn load_rejects_extra_instructions_ambiguous_json_and_edited_values() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let file = dir.path().join("idea.json");
+    let lead = track("Lead", Patch::default());
+    let id = lead.id();
+    let doc =
+        Document::new(ProjectMeta::new(ProjectId::new(), "Song", "", "")).with_track(lead.into());
+    let action = format!(
+        r#"{{"op":"automate","track":"{id}","lane":"volume","points":[{{"tick":0,"value":-3.0}}]}}"#
+    );
+    let valid = format!(r#"{{"version":1,"actions":[{action}]}}"#);
+    let padded = format!("{valid:<4096}");
+    fs::write(&file, &padded).unwrap();
+    assert!(load(&file, &doc, id).is_ok());
+    let occupied = preview(&doc, id, "fade in")
+        .unwrap()
+        .current()
+        .patch
+        .apply(doc.track(id).unwrap())
+        .unwrap();
+    assert!(load(&file, &doc.clone().with_tracks(vec![occupied.into()]), id).is_err());
+    for invalid in [
+        format!("{padded} "),
+        format!("{valid}{{}}"),
+        valid.replace("version\":1", "version\":2"),
+        valid.replace("version\":1", "version\":2,\"version\":1"),
+        valid.replace(&action, &format!("{action},{action}")),
+        valid.replace("automate", "import_audio"),
+        valid.replace("\"op\"", r#""op":"delete","op""#),
+        valid.replace("\"lane\"", r#""path":"other.json","lane""#),
+        valid.replace("\"tick\"", r#""tick":1,"tick""#),
+        valid.replace("tick\":0", "tick\":1"),
+        valid.replace("-3.0", "-3.0000001"),
+        valid.replace("-3.0", "-4.0"),
+        valid.replace(&id.to_string(), "Lead"),
+        valid.replace(r#"{"tick":0,"value":-3.0}"#, "[0,-3.0]"),
+    ] {
+        fs::write(&file, &invalid).unwrap();
+        assert!(load(&file, &doc, id).is_err(), "accepted {invalid}");
+    }
 }
 
 #[test]
