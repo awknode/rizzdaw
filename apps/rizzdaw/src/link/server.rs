@@ -2,7 +2,7 @@
 //! channels are reachable from audio. The UI owns the only command consumer.
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
@@ -32,6 +32,7 @@ pub(super) struct Server {
     inbox: mpsc::Receiver<Pending>,
     ready_since: Option<Instant>,
     epoch: u64,
+    project: Option<PathBuf>,
     expires: Instant,
     pub allow: bool,
 }
@@ -88,6 +89,7 @@ impl Server {
             inbox,
             ready_since: None,
             epoch: session.studio_epoch(),
+            project: session.project_path().map(Path::to_owned),
             expires,
             allow,
         })
@@ -95,6 +97,7 @@ impl Server {
 
     pub fn active(&self, session: &Session) -> bool {
         session.studio_epoch() == self.epoch
+            && session.project_path() == self.project.as_deref()
             && Instant::now() < self.expires
             && self.worker.as_ref().is_some_and(|w| !w.is_finished())
     }
@@ -116,10 +119,10 @@ impl Server {
             self.ready_since = None;
         }
         let Ok(p) = self.inbox.try_recv() else { return };
-        let result = if self.ready_since.is_none_or(|start| p.since < start)
+        let result = if !p.live.swap(false, Ordering::AcqRel)
+            || self.ready_since.is_none_or(|start| p.since < start)
             || !self.active(session)
             || p.since.elapsed() >= TIMEOUT
-            || !p.live.swap(false, Ordering::AcqRel)
         {
             busy()
         } else if let Some(cmd) = p.command.transport
@@ -172,6 +175,16 @@ impl Client {
     /// partial reads and the wait for the UI. Never retry an action.
     fn poll(&mut self, tx: &mpsc::SyncSender<Pending>, token: &str, allow: bool) -> bool {
         if self.since.elapsed() >= TIMEOUT {
+            // Once claimed by the UI we cannot promise the action didn't
+            // happen. Prefer its answer; otherwise close without a verdict.
+            if !self.live.swap(false, Ordering::AcqRel) {
+                if let Some(rx) = &self.reply
+                    && let Ok(value) = rx.try_recv()
+                {
+                    return self.finish(value);
+                }
+                return false;
+            }
             return self.finish(error("timeout", "Link request expired."));
         }
         if let Some(rx) = &self.reply {

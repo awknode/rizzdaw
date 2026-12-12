@@ -108,6 +108,40 @@ fn palette_consent_is_keyboard_accessible_and_never_remembered() {
 }
 
 #[test]
+fn studio_rejects_transport_and_disconnect_drops_pending_input() {
+    let dir = stage();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 720.))
+        .build_ui_state(
+            |ui, app: &mut Option<RizzApp>| {
+                app.get_or_insert_with(|| RizzApp::null_audio(ui.ctx(), dir.path()).unwrap())
+                    .ui(ui);
+            },
+            None,
+        );
+    h.run_steps(4);
+    let pair = pair_app(h.state_mut().as_mut().unwrap(), true);
+    h.run_steps(4);
+    h.state_mut().as_mut().unwrap().command(CommandId::Record);
+    h.run_steps(4);
+    h.get_by_label("Requests paused");
+    let busy = roundtrip(&pair, json!({"action":"play"}), || h.run_steps(1));
+    assert_eq!(busy["error"]["code"], "busy");
+    let mut socket = connect(&pair);
+    writeln!(
+        socket,
+        "{}",
+        json!({"action":"play", "version":1, "token":pair["token"]})
+    )
+    .unwrap();
+    h.key_press_modifiers(Modifiers::CTRL | Modifiers::ALT, Key::D);
+    h.run_steps(4);
+    let app = h.state().as_ref().unwrap();
+    assert!(app.link.server.is_none());
+    assert!(!app.session.engine().playing);
+}
+
+#[test]
 fn pairing_and_status_are_private_fresh_and_read_only() {
     let dir = stage();
     let mut app = RizzApp::null_audio(&Context::default(), dir.path()).unwrap();
@@ -202,6 +236,15 @@ fn null_transport_is_observed_and_stale_requests_never_play() {
             s.tick().unwrap();
         });
         assert_eq!(reply["accepted"], true);
+        // Let the real null driver consume the request independently of the
+        // UI response; the callback cadence can lag under test runner load.
+        let start = Instant::now();
+        while s.engine().playing != playing
+            || (reply["action"] == "seek" && s.engine().position_samples == 0)
+        {
+            assert!(start.elapsed() < Duration::from_secs(2));
+            thread::sleep(Duration::from_millis(5));
+        }
         let observed = roundtrip(&pair, json!({"action":"status"}), || server.poll(s, true));
         assert_eq!(observed["status"]["playing"], playing);
         if reply["action"] == "seek" {
