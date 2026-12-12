@@ -445,7 +445,14 @@ impl MidiStudio {
         {
             self.panic_input("All keys released");
         }
-        ui.separator();
+        ui.toggle_value(&mut self.input.keyboard, "Keys A–K")
+            .on_hover_text("Play A W S E D F T G Y H U J K from the visible C");
+        if rec || self.input.device.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(12));
+        }
+    }
+
+    pub(super) fn devices(&mut self, ui: &mut egui::Ui) {
         ui.add_enabled_ui(!self.recording(), |ui| {
             if ui
                 .button("Scan")
@@ -484,11 +491,6 @@ impl MidiStudio {
                 self.message = e;
             }
         });
-        ui.toggle_value(&mut self.input.keyboard, "Keys A–K")
-            .on_hover_text("Play A W S E D F T G Y H U J K from the visible C");
-        if rec || self.input.device.is_some() {
-            ui.ctx().request_repaint_after(Duration::from_millis(12));
-        }
     }
 
     pub(super) fn record_head(&self) -> Option<u32> {

@@ -32,6 +32,7 @@ struct Drag {
 
 pub(super) struct View {
     low: u8,
+    rows: u8,
     bar: u32,
     zoom: bool,
     velocity: u8,
@@ -43,6 +44,7 @@ impl Default for View {
     fn default() -> Self {
         Self {
             low: 57,
+            rows: ROWS,
             bar: 0,
             zoom: false,
             velocity: 100,
@@ -58,6 +60,7 @@ struct Grid {
     start: u32,
     ticks: u32,
     low: u8,
+    rows: u8,
 }
 
 impl Grid {
@@ -69,13 +72,14 @@ impl Grid {
             .clamp(0., (MAX_BARS * BAR) as f32) as u32
     }
     fn height(&self) -> f32 {
-        self.rect.height() / ROWS as f32
+        self.rect.height() / self.rows as f32
     }
     fn y(&self, key: u8) -> f32 {
         self.rect.bottom() - (key as f32 - self.low as f32 + 1.) * self.height()
     }
     fn key(&self, y: f32) -> u8 {
-        self.low + ((self.rect.bottom() - y) / self.height()).clamp(0., (ROWS - 1) as f32) as u8
+        self.low
+            + ((self.rect.bottom() - y) / self.height()).clamp(0., (self.rows - 1) as f32) as u8
     }
     fn bounds(&self, note: Note) -> Rect {
         let left = self.x(note.start);
@@ -111,77 +115,174 @@ impl MidiStudio {
                     (lo.min(note.key), hi.max(note.key))
                 });
             // Keep the entire visible voicing in reach when it fits the roll.
-            self.view.low = if high - low < ROWS {
-                low.saturating_sub((ROWS - 1 - (high - low)) / 2)
+            let rows = self.view.rows;
+            self.view.low = if high - low < rows {
+                low.saturating_sub((rows - 1 - (high - low)) / 2)
             } else {
                 n.key.saturating_sub(5)
             }
-            .min(128 - ROWS);
+            .min(128 - rows);
         }
     }
 
     /// Pass a pattern-relative preview tick. The host owns transport and audio output.
     pub fn ui(&mut self, ui: &mut Ui, bpm: f64, playhead: Option<u32>) {
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing = vec2(5., 4.);
-            ui.spacing_mut().button_padding = vec2(6., 3.);
-            ui.spacing_mut().interact_size.y = 24.;
-            if self.generator.is_some() {
-                self.generator_panel(ui);
-                return;
-            }
-            ui.horizontal(|ui| {
-                if ui.add_enabled(!self.recording() && self.view.drag.is_none(),
-                    Button::new(egui::RichText::new("Generate").strong().color(BG)).fill(MINT))
-                    .on_hover_text("Try chords, an arpeggio or a bass line before changing the piano roll")
-                    .clicked() {
-                    self.generator = Some(super::generate::Generator::new(&self.pattern));
+        egui::ScrollArea::both()
+            .id_salt(("piano_roll", self.generator.is_some()))
+            .min_scrolled_height(0.)
+            .min_scrolled_width(0.)
+            .scroll_source(egui::scroll_area::ScrollSource {
+                mouse_wheel: true,
+                ..egui::scroll_area::ScrollSource::SCROLL_BAR
+            })
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(5., 4.);
+                ui.spacing_mut().button_padding = vec2(6., 3.);
+                ui.spacing_mut().interact_size.y = 24.;
+                if self.generator.is_some() {
+                    ui.set_min_width(820.);
+                    self.generator_panel(ui);
+                    return;
                 }
-                ui.separator();
-                self.input_bar(ui, bpm, playhead);
-                ui.separator();
-                let voice = ui.colored_label(TEXT_DIM, "Voice");
-                ui.add_enabled_ui(!self.recording(), |ui| {
-                    let before = self.pattern.clone();
-                    ComboBox::from_id_salt("voice").width(84.).selected_text(format!("{:?}", self.pattern.tone)).show_ui(ui, |ui| {
-                        for tone in [Tone::Silk, Tone::Prism, Tone::Hollow] {
-                            if ui.selectable_value(&mut self.pattern.tone, tone, format!("{tone:?}")).clicked() { self.trigger(60, self.view.velocity); }
+                let compact = ui.available_height() < 380. || ui.available_width() < 920.;
+                if compact {
+                    ui.spacing_mut().button_padding = vec2(4., 2.);
+                    ui.spacing_mut().item_spacing.x = 4.;
+                    let width = ui.available_width();
+                    ui.horizontal_wrapped(|ui| {
+                        self.input_bar(ui, bpm, playhead);
+                        ui.menu_button("MIDI", |ui| {
+                            ui.horizontal(|ui| self.devices(ui));
+                            ui.horizontal(|ui| self.voice_and_files(ui, bpm));
+                        })
+                        .response
+                        .on_hover_text("Device, synth voice, import and export");
+                        self.generate_button(ui);
+                        if width < 560. {
+                            ui.end_row();
+                        } else {
+                            ui.separator();
                         }
-                    }).response.labelled_by(voice.id);
-                    self.checkpoint(before);
-                    ui.separator();
-                    if ui.button("Import").on_hover_text("Replace with notes from a .mid file (16 bars max)").clicked() {
-                        let before = self.pattern.clone();
-                        if let Err(e) = self.import() { self.message = e; }
-                        self.checkpoint(before);
-                    }
-                    if ui.add_enabled(!self.pattern.notes.is_empty(), Button::new("Export")).on_hover_text("Save notes as a MIDI file").clicked() && let Err(e) = self.export(bpm) { self.message = e; }
-                });
-            });
-            ui.horizontal(|ui| { ui.add_enabled_ui(!self.recording(), |ui| self.tools(ui)); });
-            ui.horizontal(|ui| self.navigation(ui));
-            self.keyboard(ui, self.view.low.div_ceil(12).min(9)*12, self.view.velocity);
-            self.canvas(ui, playhead);
-            ui.horizontal(|ui| {
-                ui.colored_label(MINT, format!("{} notes", self.pattern.notes.len()));
-                ui.separator();
-                if let Some(n) = self.view.selected.and_then(|i| self.pattern.notes.get(i)) {
-                    ui.monospace(format!("{}   t {}   len {}   vel {}", pitch(n.key), n.start, n.duration, n.velocity));
-                    ui.separator();
-                }
-                if !self.message.is_empty() {
-                    if ui.small_button("Dismiss").clicked() { self.message.clear(); }
-                    ui.add(egui::Label::new(egui::RichText::new(&self.message).color(WARNING)).truncate()).on_hover_text(&self.message);
-                } else if self.recording() {
-                    ui.colored_label(ACCENT_B, "Recording   /   Loop overdub");
+                        ui.add_enabled_ui(!self.recording(), |ui| self.tools(ui, true));
+                        if width < 940. {
+                            ui.end_row();
+                        }
+                        self.navigation(ui, true);
+                    });
                 } else {
-                    ui.add(egui::Label::new("Draw or move   /   Drag end to resize   /   Right-click erases   /   Drag below for velocity").truncate());
+                    ui.horizontal(|ui| {
+                        self.generate_button(ui);
+                        ui.separator();
+                        self.input_bar(ui, bpm, playhead);
+                        ui.separator();
+                        self.devices(ui);
+                        ui.separator();
+                        self.voice_and_files(ui, bpm);
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add_enabled_ui(!self.recording(), |ui| self.tools(ui, false));
+                    });
+                    ui.horizontal(|ui| self.navigation(ui, false));
+                }
+                let status = ui.available_height() >= 208. || !self.message.is_empty();
+                self.canvas(ui, playhead, status);
+                self.keyboard(
+                    ui,
+                    self.view.low.div_ceil(12).min(9) * 12,
+                    self.view.velocity,
+                );
+                if status {
+                    ui.horizontal(|ui| self.status(ui));
                 }
             });
+    }
+
+    fn generate_button(&mut self, ui: &mut Ui) {
+        if ui
+            .add_enabled(
+                !self.recording() && self.view.drag.is_none(),
+                Button::new(egui::RichText::new("Generate").strong().color(BG)).fill(MINT),
+            )
+            .on_hover_text("Try chords, an arpeggio or a bass line before changing the piano roll")
+            .clicked()
+        {
+            self.generator = Some(super::generate::Generator::new(&self.pattern));
+        }
+    }
+
+    fn voice_and_files(&mut self, ui: &mut Ui, bpm: f64) {
+        let voice = ui.colored_label(TEXT_DIM, "Voice");
+        ui.add_enabled_ui(!self.recording(), |ui| {
+            let before = self.pattern.clone();
+            ComboBox::from_id_salt("voice")
+                .width(84.)
+                .selected_text(format!("{:?}", self.pattern.tone))
+                .show_ui(ui, |ui| {
+                    for tone in [Tone::Silk, Tone::Prism, Tone::Hollow] {
+                        if ui
+                            .selectable_value(&mut self.pattern.tone, tone, format!("{tone:?}"))
+                            .clicked()
+                        {
+                            self.trigger(60, self.view.velocity);
+                        }
+                    }
+                })
+                .response
+                .labelled_by(voice.id);
+            self.checkpoint(before);
+            ui.separator();
+            if ui
+                .button("Import")
+                .on_hover_text("Replace with notes from a .mid file (16 bars max)")
+                .clicked()
+            {
+                let before = self.pattern.clone();
+                if let Err(e) = self.import() {
+                    self.message = e;
+                }
+                self.checkpoint(before);
+            }
+            if ui
+                .add_enabled(!self.pattern.notes.is_empty(), Button::new("Export"))
+                .on_hover_text("Save notes as a MIDI file")
+                .clicked()
+                && let Err(e) = self.export(bpm)
+            {
+                self.message = e;
+            }
         });
     }
 
-    fn tools(&mut self, ui: &mut Ui) {
+    fn status(&mut self, ui: &mut Ui) {
+        ui.colored_label(MINT, format!("{} notes", self.pattern.notes.len()));
+        ui.separator();
+        if self.message.is_empty()
+            && ui.available_width() > 320.
+            && let Some(n) = self.view.selected.and_then(|i| self.pattern.notes.get(i))
+        {
+            ui.monospace(format!(
+                "{}   t {}   len {}   vel {}",
+                pitch(n.key),
+                n.start,
+                n.duration,
+                n.velocity
+            ));
+            ui.separator();
+        }
+        if !self.message.is_empty() {
+            if ui.small_button("Dismiss").clicked() {
+                self.message.clear();
+            }
+            ui.add(egui::Label::new(egui::RichText::new(&self.message).color(WARNING)).truncate())
+                .on_hover_text(&self.message);
+        } else if self.recording() {
+            ui.colored_label(ACCENT_B, "Recording   /   Loop overdub");
+        } else {
+            ui.add(egui::Label::new("Draw or move   /   Drag end to resize   /   Right-click erases   /   Drag below for velocity").truncate());
+        }
+    }
+
+    fn tools(&mut self, ui: &mut Ui, compact: bool) {
         if ui
             .add_enabled(!self.undo.is_empty(), Button::new("Undo"))
             .clicked()
@@ -209,6 +310,22 @@ impl MidiStudio {
             })
             .response
             .labelled_by(grid.id);
+        self.checkpoint(before);
+        if compact {
+            ui.menu_button("Edit", |ui| {
+                ui.set_width(300.);
+                ui.horizontal_wrapped(|ui| self.pitch_tools(ui, true));
+            })
+            .response
+            .on_hover_text("Quantize, scale, transpose and clear");
+        } else {
+            self.pitch_tools(ui, false);
+        }
+    }
+
+    fn pitch_tools(&mut self, ui: &mut Ui, compact: bool) {
+        let before = self.pattern.clone();
+        let p = &mut self.pattern;
         if ui
             .button("Quantize")
             .on_hover_text("Align all starts to the nearest grid division")
@@ -250,7 +367,12 @@ impl MidiStudio {
         {
             p.conform();
         }
-        ui.separator();
+        if compact {
+            ui.end_row();
+            ui.label("Transpose");
+        } else {
+            ui.separator();
+        }
         for semitones in [-12, -1, 1, 12] {
             if ui
                 .button(format!("{semitones:+}"))
@@ -264,7 +386,7 @@ impl MidiStudio {
                         .view
                         .low
                         .saturating_add_signed(semitones)
-                        .min(128 - ROWS);
+                        .min(128 - self.view.rows);
                 }
             }
         }
@@ -278,7 +400,7 @@ impl MidiStudio {
         self.checkpoint(before);
     }
 
-    fn navigation(&mut self, ui: &mut Ui) {
+    fn navigation(&mut self, ui: &mut Ui, compact: bool) {
         ui.colored_label(TEXT_DIM, "Bars");
         let min = self
             .pattern
@@ -315,13 +437,24 @@ impl MidiStudio {
             v.bar += 1;
         }
         ui.separator();
-        if ui.button("Oct -").clicked() {
-            v.low = v.low.saturating_sub(12);
+        let step = v.rows.min(12);
+        let unit = if step == 12 { "Oct" } else { "Page" };
+        if ui.button(format!("{unit} -")).clicked() {
+            v.low = v.low.saturating_sub(step);
         }
-        if ui.button("Oct +").clicked() {
-            v.low = (v.low + 12).min(128 - ROWS);
+        if ui.button(format!("{unit} +")).clicked() {
+            v.low = (v.low + step).min(128 - v.rows);
         }
         ui.separator();
+        if compact {
+            ui.add(
+                egui::DragValue::new(&mut v.velocity)
+                    .range(1..=127)
+                    .prefix("Vel "),
+            )
+            .on_hover_text("Velocity for new notes");
+            return;
+        }
         let velocity = ui.colored_label(TEXT_DIM, "New velocity");
         ui.add(egui::Slider::new(&mut v.velocity, 1..=127))
             .labelled_by(velocity.id);
@@ -329,13 +462,25 @@ impl MidiStudio {
         ui.colored_label(LILAC, "960 PPQ");
     }
 
-    fn canvas(&mut self, ui: &mut Ui, head: Option<u32>) {
+    fn canvas(&mut self, ui: &mut Ui, head: Option<u32>, status: bool) {
+        let footer = if status { 32. } else { 0. };
         let size = vec2(
             ui.available_width().max(200.),
-            (ui.available_height() - 32.).clamp(196., 510.),
+            (ui.available_height() - footer).clamp(140., 690.),
         );
         let (area, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
-        let rect = Rect::from_min_max(area.min + vec2(54., 22.), area.max - vec2(0., 58.));
+        let ruler = (size.y * 0.09).clamp(16., 22.);
+        let velocity = (size.y * 0.18).clamp(32., 58.);
+        let rect = Rect::from_min_max(area.min + vec2(54., ruler), area.max - vec2(0., velocity));
+        // Preserve the middle pitch when docking; don't compress labels into tiny keys.
+        let rows = (rect.height() / 11.).floor().clamp(8., ROWS as f32) as u8;
+        let v = &mut self.view;
+        v.low = match v.low {
+            0 => 0,
+            low if low + v.rows == 128 => 128 - rows,
+            low => (low + v.rows / 2).saturating_sub(rows / 2).min(128 - rows),
+        };
+        v.rows = rows;
         let grid = Grid {
             rect,
             lane: Rect::from_min_max(rect.left_bottom() + vec2(0., 5.), area.max - vec2(0., 5.)),
@@ -347,6 +492,7 @@ impl MidiStudio {
                     2
                 },
             low: self.view.low,
+            rows,
         };
         if let Some(p) = response.hover_pos() {
             let cursor = if p.x < rect.left() {
@@ -363,13 +509,15 @@ impl MidiStudio {
                 CursorIcon::Crosshair
             };
             ui.ctx().set_cursor_icon(cursor);
-            let wheel = ui.input(|i| i.smooth_scroll_delta.y);
-            if wheel.abs() > 1. && self.view.drag.is_none() {
-                self.view.low = self
-                    .view
-                    .low
-                    .saturating_add_signed(wheel.signum() as i8)
-                    .min(128 - ROWS);
+            if self.view.drag.is_none() && ui.clip_rect().contains_rect(area) {
+                let wheel = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
+                if wheel.abs() > 1. {
+                    self.view.low = self
+                        .view
+                        .low
+                        .saturating_add_signed(wheel.signum() as i8)
+                        .min(128 - rows);
+                }
             }
         }
         let primary = egui::PointerButton::Primary;
@@ -425,9 +573,10 @@ impl MidiStudio {
             );
         };
         p.rect_filled(area, 6., PANEL);
-        text(area.min + vec2(8., 11.), "PITCH", LILAC);
+        let ruler_y = (area.top() + g.rect.top()) / 2.;
+        text(pos2(area.left() + 8., ruler_y), "PITCH", LILAC);
         text(pos2(area.left() + 8., g.lane.center().y), "VEL", MINT);
-        for key in g.low..g.low + ROWS {
+        for key in g.low..g.low + g.rows {
             let y = g.y(key);
             let black = matches!(key % 12, 1 | 3 | 6 | 8 | 10);
             let row = Rect::from_min_size(pos2(g.rect.left(), y), vec2(g.rect.width(), g.height()));
@@ -477,10 +626,10 @@ impl MidiStudio {
                 STROKE
             };
             p.vline(x, g.rect.top()..=area.bottom(), Stroke::new(1., color));
-            if beat {
+            if bar || (beat && g.x(960) - g.x(0) >= 34.) {
                 let label = format!("{}.{}", tick / BAR + 1, (tick / 960) % 4 + 1);
                 text(
-                    pos2(x + 5., area.top() + 11.),
+                    pos2(x + 5., ruler_y),
                     &label,
                     if bar { LILAC } else { TEXT_DIM },
                 );

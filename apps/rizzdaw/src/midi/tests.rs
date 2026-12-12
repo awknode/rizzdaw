@@ -199,6 +199,109 @@ fn computer_chord_triggers_once_and_releases() {
 }
 
 #[test]
+fn docked_roll_keeps_readable_keys_and_velocity_visible_on_resize() {
+    let ctx = egui::Context::default();
+    rizz_ui::theme::install(&ctx);
+    let mut studio = MidiStudio::default();
+    studio.pattern.notes.push(note(64));
+    let saved = studio.save();
+    for (w, h, min_keys) in [
+        (960., 210., 12),
+        (1280., 340., 18),
+        (480., 240., 8),
+        (920., 460., 18),
+    ] {
+        let screen = Rect::from_min_max(Pos2::ZERO, pos2(w, h));
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                studio.ui(ui, 120., None);
+            },
+        );
+        output.textures_delta.clear();
+        let mut keys = Vec::new();
+        let mut lane = None;
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape {
+                let label = text.galley.text();
+                if label == "VEL" {
+                    lane = Some(text.pos.y);
+                } else if text.pos.x == 8. && (0..128).any(|key| roll::pitch(key) == label) {
+                    keys.push(text.pos.y);
+                }
+            }
+        }
+        assert!(keys.len() >= min_keys, "{screen:?} {keys:?}");
+        assert!(keys.windows(2).all(|pair| pair[0] - pair[1] >= 10.));
+        assert!(lane.unwrap() < h - 12., "{screen:?} {lane:?}");
+        assert_eq!(studio.save(), saved);
+        assert_eq!(studio.revision(), 0);
+    }
+}
+
+#[test]
+fn compact_tools_do_not_draw_notes_through_the_menu() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut studio = MidiStudio::default();
+    studio.pattern.notes.push(note(64));
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(egui::vec2(960., 210.))
+        .build_ui_state(|ui, s: &mut MidiStudio| s.ui(ui, 120., None), studio);
+    for label in ["1 bar", "Edit", "+12"] {
+        h.get_by_label(label).click();
+        h.run();
+    }
+    assert_eq!(h.state().notes(), [(960, 480, 76, 100)]);
+    assert_eq!(h.state().undo.len(), 1);
+    assert!(h.state_mut().take_triggers().is_empty());
+}
+
+#[test]
+fn floating_window_press_drag_and_release_do_not_paint_through_to_roll() {
+    let ctx = egui::Context::default();
+    let mut studio = MidiStudio::default();
+    let mut draw = |events| {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_max(Pos2::ZERO, pos2(960., 210.))),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            studio.ui(ui, 120., None);
+            egui::Window::new("Foreground")
+                .fixed_pos(pos2(120., 30.))
+                .fixed_size(egui::vec2(200., 120.))
+                .show(ui.ctx(), |ui| {
+                    ui.allocate_rect(ui.max_rect(), egui::Sense::click_and_drag());
+                });
+        });
+        output.textures_delta.clear();
+    };
+    let pointer = |pos, pressed| Event::PointerButton {
+        pos,
+        pressed,
+        button: PointerButton::Primary,
+        modifiers: Default::default(),
+    };
+    let covered = pos2(200., 100.);
+    let bare = pos2(550., 100.);
+    draw(vec![]);
+    draw(vec![]);
+    draw(vec![Event::PointerMoved(covered), pointer(covered, true)]);
+    draw(vec![Event::PointerMoved(bare)]);
+    draw(vec![pointer(bare, false)]);
+    draw(vec![pointer(bare, true)]);
+    draw(vec![pointer(bare, false)]);
+    assert_eq!(studio.notes().len(), 1);
+    assert_eq!(studio.notes()[0].0, 4080);
+    assert_eq!(studio.take_triggers().len(), 1);
+}
+
+#[test]
 fn native_920_panel_draw_move_resize_velocity_and_erase() {
     let ctx = egui::Context::default();
     rizz_ui::theme::install(&ctx);
