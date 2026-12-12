@@ -341,7 +341,7 @@ impl RizzUi {
             let mut entries = palette::entries(&model.recent_files(), &model.insertable_devices());
             if !self.transport.native {
                 entries.retain(
-                    |e| !matches!(e.item, PaletteItem::Command(id) if studio::tool(id).is_some()),
+                    |e| !matches!(e.item, PaletteItem::Command(id) if id == CommandId::EditSelectedClip || studio::tool(id).is_some()),
                 );
             }
             if !self.dev_tools {
@@ -484,6 +484,7 @@ impl RizzUi {
         }
         let transport = |cmd| ModelAction::Transport(cmd);
         match c {
+            CommandId::EditSelectedClip => self.edit_selected_clip(model),
             CommandId::CommandPalette => self.palette.toggle(),
             CommandId::ToggleBottomDock => self.layout.dock_open = !self.layout.dock_open,
             CommandId::ToggleBrowser => self.layout.browser_open = !self.layout.browser_open,
@@ -672,7 +673,8 @@ fn menus(
             |ui| {
                 ui.set_min_width(240.0);
                 for c in COMMANDS.iter().filter(|c| c.group == g) {
-                    if !native && c.id == CommandId::AgentLink {
+                    if !native && matches!(c.id, CommandId::AgentLink | CommandId::EditSelectedClip)
+                    {
                         continue;
                     }
                     if !dev_tools
