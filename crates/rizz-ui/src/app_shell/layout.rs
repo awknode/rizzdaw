@@ -45,6 +45,12 @@ pub struct LayoutState {
     pub dock_height: f32,
     /// Selected dock tab.
     pub dock_tab: DockTab,
+    /// Studio floats over the workspace instead of replacing the bottom dock.
+    pub studio_floating: bool,
+    /// Fraction of the workspace used by docked Studio.
+    pub studio_fraction: f32,
+    /// Last floating Studio size in logical points.
+    pub studio_size: [f32; 2],
     /// Arrange track height in points.
     pub track_height: f32,
     /// Appearance settings.
@@ -60,6 +66,9 @@ impl Default for LayoutState {
             dock_open: true,
             dock_height: 280.0,
             dock_tab: DockTab::Mixer,
+            studio_floating: false,
+            studio_fraction: 0.48,
+            studio_size: [1040., 420.],
             track_height: 64.0,
             settings: UiSettings::default(),
         }
@@ -94,6 +103,9 @@ impl LayoutState {
         };
         self.browser_width = fix(self.browser_width, BROWSER_WIDTH, 240.0);
         self.dock_height = fix(self.dock_height, DOCK_HEIGHT, 300.0);
+        self.studio_fraction = fix(self.studio_fraction, (0.15, 0.8), 0.48);
+        self.studio_size[0] = fix(self.studio_size[0], (560., 7680.), 1040.);
+        self.studio_size[1] = fix(self.studio_size[1], (260., 4320.), 420.);
         self.track_height = fix(self.track_height, (32.0, 240.0), 64.0);
     }
 }
@@ -109,6 +121,9 @@ mod tests {
             browser_width: 300.0,
             dock_tab: DockTab::Devices,
             dock_height: 412.0,
+            studio_floating: true,
+            studio_fraction: 0.6,
+            studio_size: [950., 340.],
             settings: UiSettings {
                 reduce_motion: true,
             },
@@ -122,6 +137,11 @@ mod tests {
         let l = LayoutState::from_json(r#"{"dock_height": 9999, "browser_width": -5}"#);
         assert!((l.dock_height - DOCK_HEIGHT.1).abs() < f32::EPSILON);
         assert!((l.browser_width - BROWSER_WIDTH.0).abs() < f32::EPSILON);
+        assert_eq!(l.studio_fraction, 0.48);
+        assert!(!l.studio_floating);
+        let bad = LayoutState::from_json(r#"{"studio_fraction":42,"studio_size":[-1,0]}"#);
+        assert_eq!(bad.studio_fraction, 0.8);
+        assert_eq!(bad.studio_size, [560., 260.]);
         assert_eq!(LayoutState::from_json("not json"), LayoutState::default());
     }
 }

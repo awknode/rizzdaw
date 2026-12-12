@@ -64,6 +64,17 @@ impl Intents {
 /// Height of the status line.
 pub const STATUS_HEIGHT: f32 = 26.0;
 
+/// Host-owned presentation and input policy for one frame only.
+#[derive(Clone, Copy, Default)]
+pub struct Workspace {
+    /// A lower editor occupies the dock without changing its saved state.
+    pub replace_dock: bool,
+    /// Another editor owns shortcuts; the shell still accepts pointer input.
+    pub editor_focus: bool,
+    /// A take, worker or nested dialog requires a read-only backdrop.
+    pub locked: bool,
+}
+
 /// The embeddable RizzDAW UI.
 ///
 /// ```no_run
@@ -181,6 +192,14 @@ impl RizzUi {
     /// Draws one frame of the whole UI into `ui` (the root `Ui` from
     /// `eframe::App::ui`).
     pub fn ui(&mut self, ui: &mut Ui, model: &mut dyn UiModel) {
+        self.ui_in_workspace(ui, model, Workspace::default());
+    }
+
+    /// Draw the shell alongside an editor hosted by the native application.
+    pub fn ui_in_workspace(&mut self, ui: &mut Ui, model: &mut dyn UiModel, workspace: Workspace) {
+        if workspace.locked {
+            ui.disable();
+        }
         let t0 = Instant::now();
         let ctx = ui.ctx().clone();
         model.advance(f64::from(ctx.input(|i| i.stable_dt).min(0.1)));
@@ -192,7 +211,7 @@ impl RizzUi {
         let mut intents = Intents::default();
         let modal_open =
             self.palette.open || self.unsaved.is_open() || self.show_shortcuts || self.show_about;
-        if modal_open {
+        if modal_open && !workspace.locked {
             let sc = keymap::spec(CommandId::CommandPalette).shortcut;
             if let Some(sc) = sc
                 && !self.unsaved.is_open()
@@ -201,7 +220,7 @@ impl RizzUi {
             {
                 intents.command(CommandId::CommandPalette);
             }
-        } else {
+        } else if !workspace.editor_focus && !workspace.locked {
             intents.commands.extend(keymap::pressed_commands(&ctx));
         }
 
@@ -244,21 +263,23 @@ impl RizzUi {
             .show_separator_line(false)
             .show(ui, |ui| self.status_line(ui, model, &mut intents));
 
-        let mut dock_open = self.layout.dock_open;
-        let dock = egui::Panel::bottom("rizz-dock")
-            .frame(Frame::NONE)
-            .resizable(true)
-            .show_separator_line(false)
-            .default_size(self.layout.dock_height)
-            .size_range(DOCK_HEIGHT.0..=DOCK_HEIGHT.1)
-            .show_collapsible(ui, &mut dock_open, |ui| {
-                docks::bottom_dock(ui, &mut self.layout, &mut self.docks, model, &mut intents);
-            });
-        self.layout.dock_open = dock_open;
-        if let Some(r) = dock {
-            let h = r.response.rect.height();
-            if h >= DOCK_HEIGHT.0 && ctx.input(|i| i.pointer.primary_down()) {
-                self.layout.dock_height = h;
+        if !workspace.replace_dock {
+            let mut dock_open = self.layout.dock_open;
+            let dock = egui::Panel::bottom("rizz-dock")
+                .frame(Frame::NONE)
+                .resizable(true)
+                .show_separator_line(false)
+                .default_size(self.layout.dock_height)
+                .size_range(DOCK_HEIGHT.0..=DOCK_HEIGHT.1)
+                .show_collapsible(ui, &mut dock_open, |ui| {
+                    docks::bottom_dock(ui, &mut self.layout, &mut self.docks, model, &mut intents);
+                });
+            self.layout.dock_open = dock_open;
+            if let Some(r) = dock {
+                let h = r.response.rect.height();
+                if h >= DOCK_HEIGHT.0 && ctx.input(|i| i.pointer.primary_down()) {
+                    self.layout.dock_height = h;
+                }
             }
         }
         let mut browser_open = self.layout.browser_open;
@@ -292,6 +313,11 @@ impl RizzUi {
         });
         self.layout.track_height = self.arrange.track_height;
         self.last_central_rect = central;
+
+        // Disabled widgets alone cannot guard raw drops or deferred actions.
+        if workspace.locked {
+            return;
+        }
 
         // ---- Overlays -----------------------------------------------------------
         if self.palette.open {
@@ -337,6 +363,18 @@ impl RizzUi {
 
         // ---- Dispatch -------------------------------------------------------------
         for c in intents.commands {
+            if workspace.replace_dock
+                && matches!(
+                    c,
+                    CommandId::ShowMixer | CommandId::ShowDevices | CommandId::ToggleBottomDock
+                )
+            {
+                self.layout.studio_floating = true;
+                self.layout.dock_open = true;
+                if c == CommandId::ToggleBottomDock {
+                    continue;
+                }
+            }
             self.command(c, model);
         }
         for a in intents.actions {
