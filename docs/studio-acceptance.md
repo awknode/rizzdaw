@@ -1,0 +1,70 @@
+# Studio acceptance session
+
+Use a copy of [Afterglow](../examples/afterglow/README.md). Log the commit,
+OS build, device and driver, sample rate, buffer size, MIDI port and plugin
+versions. Keep the input take, printed mix and re-opened project together
+if a check fails. This list is a test plan; completed runs belong in
+[`docs/evidence`](evidence/).
+
+## Build and verify on Windows
+
+Use a clean checkout on Windows x64 MSVC. Stop at any nonzero exit code.
+The first command is the mandatory pre-merge gate. The remaining commands
+extend coverage beyond the workspace; run them from the repository root.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
+cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
+py -3 scripts/check-afterglow.py
+Copy-Item Cargo.lock tests/journeys/Cargo.lock
+cargo test --offline --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui -- --nocapture
+cargo clippy --locked --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui --all-targets -- -D warnings
+```
+
+If the standalone suite needs a crate that isn't cached, run the first
+journey invocation without `--offline`. The song check copies the project
+to an unrelated directory, confirms the track and clip counts, compares
+PCM24 bytes at three block sizes, and checks each channel of every bar.
+Repeat it against a [staged build](packaging.md) with
+`py -3 scripts/check-afterglow.py --cli target/package-rizzdaw/rizzdaw-cli.exe`.
+
+## Without a controller
+
+1. Open the song. Play across the end of the fourth bar twice. Test a loop
+   around one selected clip, turn looping off, undo the range edit and
+   reopen the saved project. Verify the range and enabled state.
+2. Import `glass.mid`. Check 19 notes and the gap before the first note.
+   Move a note, shorten another, change a velocity and undo that change.
+   Export a new MIDI file. Re-import it and compare the notes, not the bytes.
+3. Load `break.wav`. Compare eight equal slices with transient detection.
+   Drag a boundary across a quiet section, play each side, then reverse one
+   region. Verify the source WAV's hash has not changed.
+4. Trigger sampler slices from the piano roll. Commit the pattern to the
+   arrangement, undo the new clip, redo, then make another pattern edit.
+   Verify the first print still sounds the same. Save, quit, reopen and
+   compare the draft, the printed clip and a CLI render.
+5. Create a new project and check for leftover notes, samples or playback.
+   Try opening an older project with unknown extension data. Export JSON
+   before and after a Studio edit; the other extension keys must survive.
+6. At 1280×720, inspect all Studio tabs and About. Test keyboard focus,
+   hiding the mixer, closing a modal, high DPI and Reduce Motion. Verify
+   editing notes does not delete selected arrangement clips.
+
+## With hardware
+
+Start with wired headphones, monitoring off and a quiet input. Test a
+microphone and a two-channel interface separately. Keep hardware direct
+monitoring off when testing software monitoring.
+
+| Exercise | Listen or look for |
+|---|---|
+| Record two bars at 120 BPM, 48 kHz | 192,000 frames before manual offset adjustments. Inspect both channels, onset and final transient. |
+| Repeat at 44.1 kHz | 176,400 source frames. Playback pitch and duration should agree. |
+| Record a wired loopback click | Measure onset minus expected frame. Repeat after correction and at two buffer sizes. Record residual error and drift over ten minutes. |
+| Unplug during capture and attempt to close | Visible error or stop; no false success, lost earlier file or silent replacement of an existing take. Check any partial WAV for a readable header. |
+| Hold a chord across the MIDI pattern boundary | No hanging notes. Check Note On with velocity zero, stop with keys held, port removal, and reconnect. |
+| Play a dense take while switching windows | No unexplained dropouts. Note reported overruns, engine CPU, frame rate and input-to-sound delay. |
+
+Record gaps as gaps. An injected signal or a virtual device checks code
+paths, not physical latency, microphone quality or driver recovery. Finish
+the [base manual suite](../tests/journeys/MANUAL.md) separately.
