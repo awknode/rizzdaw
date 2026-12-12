@@ -80,6 +80,11 @@ separately from simulated device tests.
 
 ## Integration checks
 
+See [Wave 3 Linux verification](evidence/wave3-linux.md) for the exact
+export and host inputs and the first combined journey results. For T-39 and
+T-40, use `21e6632` instead of `a728ee8` as the excluded base when reviewing
+and rebasing. That snapshot includes T-35 and T-36, which must land first.
+
 The preview packaging recipe at `tooling/notices` (`378a989`) uses cargo-about
 0.9.3 and the bundled font and icon license texts. Its Linux `-Offline
 -NoticesOnly` output included all 298 external normal dependencies reported
