@@ -94,8 +94,14 @@ pub(super) fn finite(value: f32) -> f32 {
     if value.is_finite() { value } else { 0.0 }
 }
 
-fn sample<T: FromSample<f32>>(value: f32) -> T {
-    T::from_sample_(finite(value).clamp(-1.0, 1.0))
+fn sample<T: SizedSample + FromSample<f32>>(value: f32) -> T {
+    // dasp's packed I24 conversion assumes strictly less than +1.
+    let limit = if T::FORMAT.is_float() {
+        1.0
+    } else {
+        1.0f32.next_down()
+    };
+    T::from_sample_(finite(value).clamp(-1.0, limit))
 }
 
 pub(super) fn render<T: SizedSample + FromSample<f32>>(
