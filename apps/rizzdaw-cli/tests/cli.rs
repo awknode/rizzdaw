@@ -1,0 +1,469 @@
+//! End-to-end tests of the real `rizzdaw-cli` executable (T-24, R-ENG-06,
+//! R-PLUG-01). Fixture projects are written through `rizz-persist` and media
+//! through `rizz-fixtures`; nothing tests a private reimplementation.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::Arc;
+
+use rizz_core::document::{Blake3Hex, MediaRef, ProjectMeta, Rgb};
+use rizz_core::{
+    BuiltinKind, Clip, ClipId, Db, DeviceId, DeviceKind, DeviceSlot, Document, MediaId,
+    ParamValues, ProjectId, Ticks, Track, TrackId,
+};
+use rizz_persist::{Extensions, ParamCodec, SaveOptions, save_atomic};
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "rizzdaw-cli-test-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Self { path }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+struct TestParamCodec;
+
+impl ParamCodec for TestParamCodec {
+    fn choices(&self, device_type: &str, key: &str) -> Option<&'static [&'static str]> {
+        let kind = BuiltinKind::from_type_str(device_type)?;
+        let desc = rizz_dsp::builtin_params(kind)
+            .iter()
+            .find(|desc| desc.key == key)?;
+        desc.is_discrete().then_some(desc.choices)
+    }
+}
+
+fn cli(args: &[&OsStr]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn write_media(
+    dir: &Path,
+    name: &str,
+    samples: Vec<f32>,
+    rate: u32,
+) -> (MediaRef, MediaId, PathBuf) {
+    let path = dir.join(name);
+    let frames = samples.len() as u64;
+    rizz_fixtures::write_wav(&path, &[samples], rate, rizz_fixtures::WavFormat::Float32).unwrap();
+    let id = MediaId::new();
+    let hash = rizz_media::to_hex(&rizz_media::hash_file(&path).unwrap());
+    let media = MediaRef::new(
+        id,
+        path.to_string_lossy().into_owned(),
+        hash,
+        1,
+        rate,
+        frames,
+    )
+    .unwrap();
+    (media, id, path)
+}
+
+fn save_project(dir: &Path, name: &str, doc: &Document) -> PathBuf {
+    let path = dir.join(name);
+    save_atomic(
+        &path,
+        doc,
+        &Extensions::default(),
+        &TestParamCodec,
+        &SaveOptions::default(),
+    )
+    .unwrap();
+    path
+}
+
+fn project_with_clip(
+    title: &str,
+    media: MediaRef,
+    _media_id: MediaId,
+    clip: Clip,
+    devices: Vec<DeviceSlot>,
+) -> Document {
+    let track = Track::new(TrackId::new(), "fixture track", Rgb::new(0x33, 0x99, 0xCC))
+        .with_clip(Arc::new(clip))
+        .with_devices(devices.into_iter().map(Arc::new).collect());
+    Document::new(ProjectMeta::new(
+        ProjectId::new(),
+        title,
+        "2026-01-01T00:00:00Z",
+        "0.1.0",
+    ))
+    .with_media(Arc::new(media))
+    .with_track(Arc::new(track))
+}
+
+fn loud_fixture_signal(rate: u32, frames: usize) -> Vec<f32> {
+    let mut signal = rizz_fixtures::sine(5_000.0, 0.8, rate, frames);
+    signal[0] = 1.0;
+    signal
+}
+
+fn dsp_project(dir: &Path) -> PathBuf {
+    let rate = 48_000;
+    let frames = 48_000;
+    let (media, media_id, _) = write_media(
+        dir,
+        "dsp-media.wav",
+        loud_fixture_signal(rate, frames),
+        rate,
+    );
+    let clip = Clip::new(ClipId::new(), media_id, Ticks(960), Ticks(1920)).unwrap();
+    let filter = DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Filter))
+        .with_params(
+            ParamValues::new()
+                .with("mode", 0.0)
+                .with("freq_hz", 4_000.0)
+                .with("q", 0.9),
+        );
+    let compressor = DeviceSlot::new(
+        DeviceId::new(),
+        DeviceKind::Builtin(BuiltinKind::Compressor),
+    )
+    .with_params(
+        ParamValues::new()
+            .with("threshold_db", -24.0)
+            .with("ratio", 6.0)
+            .with("attack_ms", 2.0)
+            .with("release_ms", 80.0),
+    );
+    let doc = project_with_clip(
+        "DSP fixture",
+        media,
+        media_id,
+        clip,
+        vec![filter, compressor],
+    );
+    save_project(dir, "dsp-fixture.rizz", &doc)
+}
+
+fn read_float_wav(path: &Path) -> (hound::WavSpec, Vec<f32>, Vec<f32>) {
+    let mut reader = hound::WavReader::open(path).unwrap();
+    let spec = reader.spec();
+    let interleaved: Vec<f32> = reader.samples::<f32>().map(Result::unwrap).collect();
+    let mut left = Vec::with_capacity(interleaved.len() / 2);
+    let mut right = Vec::with_capacity(interleaved.len() / 2);
+    for frame in interleaved.as_chunks::<2>().0 {
+        left.push(frame[0]);
+        right.push(frame[1]);
+    }
+    (spec, left, right)
+}
+
+fn render(project: &Path, out: &Path, block: usize, extra: &[&str]) -> Output {
+    let block_text = block.to_string();
+    let mut args = vec![
+        OsStr::new("render"),
+        project.as_os_str(),
+        out.as_os_str(),
+        OsStr::new("--block"),
+        OsStr::new(&block_text),
+        OsStr::new("--rate"),
+        OsStr::new("48000"),
+        OsStr::new("--range"),
+        OsStr::new("1"),
+    ];
+    for flag in extra {
+        args.push(OsStr::new(flag));
+    }
+    cli(&args)
+}
+
+fn assert_success(output: &Output) {
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "command failed\nstdout:\n{}\nstderr:\n{}",
+        stdout(output),
+        stderr(output)
+    );
+}
+
+#[test]
+fn validate_and_info_commands() {
+    let temp = TempDir::new("validate-info");
+    let project = dsp_project(&temp.path);
+
+    let valid = cli(&[OsStr::new("validate"), project.as_os_str()]);
+    assert_success(&valid);
+    assert_eq!(stdout(&valid).trim(), "valid");
+
+    let invalid = temp.path.join("invalid.rizz");
+    std::fs::write(&invalid, b"this is not a project").unwrap();
+    let bad = cli(&[OsStr::new("validate"), invalid.as_os_str()]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(
+        stderr(&bad).contains("invalid project"),
+        "unexpected stderr: {}",
+        stderr(&bad)
+    );
+
+    let info = cli(&[OsStr::new("info"), project.as_os_str()]);
+    assert_success(&info);
+    let summary: serde_json::Value = serde_json::from_str(&stdout(&info)).unwrap();
+    assert_eq!(summary["title"], "DSP fixture");
+    assert_eq!(summary["tempo_bpm"], 120.0);
+    assert_eq!(summary["track_count"], 1);
+    assert_eq!(summary["clip_count"], 1);
+    assert_eq!(summary["device_count"], 2);
+    assert_eq!(summary["media_count"], 1);
+    assert_eq!(summary["tracks"][0]["devices"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn render_is_sample_accurate_block_independent_and_deterministic_with_real_dsp() {
+    let temp = TempDir::new("render-equivalence");
+    let project = dsp_project(&temp.path);
+    let mut renders = Vec::new();
+    for block in [64usize, 512, 4096] {
+        let out = temp.path.join(format!("render-{block}.wav"));
+        let output = render(&project, &out, block, &[]);
+        assert_success(&output);
+        let (spec, left, right) = read_float_wav(&out);
+        assert_eq!(spec.sample_rate, 48_000);
+        assert_eq!(spec.channels, 2);
+        assert_eq!(spec.bits_per_sample, 32);
+        assert_eq!(spec.sample_format, hound::SampleFormat::Float);
+        assert_eq!(left.len(), 96_000, "one bar at 120 BPM/48 kHz");
+        assert_eq!(right.len(), 96_000);
+        renders.push((left, right));
+    }
+
+    let (reference_l, reference_r) = &renders[1]; // 512-frame reference
+    let first_nonzero = reference_l
+        .iter()
+        .position(|sample| sample.abs() > 1e-8)
+        .expect("the DSP fixture must not render silence");
+    assert_eq!(
+        first_nonzero, 24_000,
+        "the impulse at tick 960 must start exactly at one beat (R-ENG-01)"
+    );
+
+    for (block, (left, right)) in [64usize, 4096].into_iter().zip([&renders[0], &renders[2]]) {
+        for (index, (a, b)) in reference_l
+            .iter()
+            .zip(left.iter())
+            .chain(reference_r.iter().zip(right.iter()))
+            .enumerate()
+        {
+            assert!(
+                (a - b).abs() <= 1e-6,
+                "block {block} differs at flattened sample {index}: reference {a}, candidate {b}"
+            );
+        }
+    }
+
+    let repeat_path = temp.path.join("render-repeat.wav");
+    let repeat = render(&project, &repeat_path, 512, &[]);
+    assert_success(&repeat);
+    let first_bytes = std::fs::read(temp.path.join("render-512.wav")).unwrap();
+    let repeat_bytes = std::fs::read(&repeat_path).unwrap();
+    assert_eq!(
+        first_bytes, repeat_bytes,
+        "two identical renders must be bit-identical (R-ENG-06)"
+    );
+}
+
+#[test]
+fn render_resamples_media_to_the_requested_engine_rate() {
+    let temp = TempDir::new("render-resample");
+    let native_rate = 44_100;
+    let (media, media_id, _) = write_media(
+        &temp.path,
+        "dc-44k1.wav",
+        rizz_fixtures::dc(0.5, 44_100),
+        native_rate,
+    );
+    let clip = Clip::new(ClipId::new(), media_id, Ticks(960), Ticks(1920)).unwrap();
+    let doc = project_with_clip("resample fixture", media, media_id, clip, Vec::new());
+    let project = save_project(&temp.path, "resample.rizz", &doc);
+
+    let mut rendered = Vec::new();
+    for block in [64usize, 512] {
+        let out = temp.path.join(format!("resampled-{block}.wav"));
+        let output = render(&project, &out, block, &[]);
+        assert_success(&output);
+        let (spec, left, _) = read_float_wav(&out);
+        assert_eq!(spec.sample_rate, 48_000);
+        assert!(
+            left[24_000..48_000]
+                .iter()
+                .any(|sample| sample.abs() > 0.01),
+            "resampled media did not become audible"
+        );
+        rendered.push(left);
+    }
+    for (index, (a, b)) in rendered[0].iter().zip(&rendered[1]).enumerate() {
+        assert!(
+            (a - b).abs() <= 1e-6,
+            "44.1→48 kHz render differs by block size at sample {index}: {a} vs {b}"
+        );
+    }
+}
+
+#[test]
+fn render_applies_clip_gain_and_pcm24_writes_dithered_24_bit_wav() {
+    let temp = TempDir::new("gain-pcm24");
+    let rate = 48_000;
+    let impulse = rizz_fixtures::impulse(48_000, 0, 0.8);
+    let (media, media_id, _) = write_media(&temp.path, "impulse.wav", impulse, rate);
+    let clip = Clip::new(ClipId::new(), media_id, Ticks(960), Ticks(1920))
+        .unwrap()
+        .with_gain_db(Db::new(-6.0).unwrap())
+        .unwrap();
+    let doc = project_with_clip("gain fixture", media, media_id, clip, Vec::new());
+    let project = save_project(&temp.path, "gain.rizz", &doc);
+
+    let float_out = temp.path.join("gain.wav");
+    let rendered = render(&project, &float_out, 512, &[]);
+    assert_success(&rendered);
+    let (_, left, _) = read_float_wav(&float_out);
+    let expected = 0.8 * Db::new(-6.0).unwrap().to_linear() * std::f32::consts::FRAC_1_SQRT_2;
+    assert!(
+        (left[24_000] - expected).abs() < 2e-5,
+        "impulse gain mismatch: got {}, expected {expected}",
+        left[24_000]
+    );
+
+    let pcm_out = temp.path.join("gain-pcm24.wav");
+    let pcm = render(&project, &pcm_out, 512, &["--pcm24"]);
+    assert_success(&pcm);
+    let mut reader = hound::WavReader::open(&pcm_out).unwrap();
+    let spec = reader.spec();
+    assert_eq!(spec.bits_per_sample, 24);
+    assert_eq!(spec.sample_format, hound::SampleFormat::Int);
+    assert!(reader.samples::<i32>().count() > 0);
+}
+
+#[test]
+fn render_reports_missing_media_with_exit_code_3() {
+    let temp = TempDir::new("missing-media");
+    let media_id = MediaId::new();
+    let hash = Blake3Hex::new("ab".repeat(32)).unwrap();
+    let missing_path = temp.path.join("does-not-exist.wav");
+    let media = MediaRef::new(
+        media_id,
+        missing_path.to_string_lossy().into_owned(),
+        hash,
+        1,
+        48_000,
+        48_000,
+    )
+    .unwrap();
+    let clip = Clip::new(ClipId::new(), media_id, Ticks::ZERO, Ticks(1920)).unwrap();
+    let doc = project_with_clip("missing media", media, media_id, clip, Vec::new());
+    let project = save_project(&temp.path, "missing.rizz", &doc);
+    let out = temp.path.join("out.wav");
+
+    let result = render(&project, &out, 512, &[]);
+    assert_eq!(result.status.code(), Some(3));
+    assert!(
+        stderr(&result).contains("missing media"),
+        "unexpected stderr: {}",
+        stderr(&result)
+    );
+    assert!(!out.exists());
+}
+
+#[test]
+fn scan_plugins_child_protocol_and_cached_parent_scan() {
+    let temp = TempDir::new("scan-plugins");
+    let scan_root = temp.path.join("plugins");
+    std::fs::create_dir_all(&scan_root).unwrap();
+    let fake = scan_root.join("fake.clap");
+    std::fs::write(&fake, b"not a loadable plugin").unwrap();
+    let report = temp.path.join("report.json");
+
+    let child = cli(&[
+        OsStr::new("scan-plugins"),
+        OsStr::new("--one"),
+        fake.as_os_str(),
+        OsStr::new("--out"),
+        report.as_os_str(),
+    ]);
+    assert_eq!(child.status.code(), Some(2));
+    let report_json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
+    assert_eq!(report_json["format_version"], 1);
+    assert_eq!(report_json["result"]["kind"], "error");
+
+    let common = temp.path.join("common");
+    let local = temp.path.join("local");
+    std::fs::create_dir_all(&common).unwrap();
+    std::fs::create_dir_all(&local).unwrap();
+    let run_scan = || {
+        Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+            .arg("scan-plugins")
+            .env("COMMONPROGRAMFILES", &common)
+            .env("LOCALAPPDATA", &local)
+            .env("CLAP_PATH", &scan_root)
+            .output()
+            .unwrap()
+    };
+    let first = run_scan();
+    assert_success(&first);
+    let first_stdout = stdout(&first);
+    assert!(first_stdout.contains("files=1"), "{first_stdout}");
+    assert!(first_stdout.contains("probed=1"), "{first_stdout}");
+    assert!(first_stdout.contains("failed=1"), "{first_stdout}");
+    let cache_path = local
+        .join("RizzDAW")
+        .join("plugins")
+        .join("clap-cache.json");
+    assert!(cache_path.is_file(), "scan cache was not written");
+
+    let second = run_scan();
+    assert_success(&second);
+    let second_stdout = stdout(&second);
+    assert!(second_stdout.contains("probed=0"), "{second_stdout}");
+    assert!(second_stdout.contains("cached=1"), "{second_stdout}");
+}
+
+#[test]
+fn help_documents_commands_and_exit_codes() {
+    let help = cli(&[OsStr::new("--help")]);
+    assert_success(&help);
+    let text = stdout(&help);
+    for needle in [
+        "render <project.rizz> <out.wav>",
+        "validate <project.rizz>",
+        "info <project.rizz>",
+        "scan-plugins",
+        "EXIT CODES:",
+        "3   one or more referenced media files are missing",
+    ] {
+        assert!(text.contains(needle), "help is missing {needle:?}");
+    }
+
+    let usage = cli(&[OsStr::new("render")]);
+    assert_eq!(usage.status.code(), Some(64));
+}

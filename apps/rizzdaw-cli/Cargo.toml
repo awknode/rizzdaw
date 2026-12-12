@@ -10,3 +10,17 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+rizz-core = { workspace = true }
+rizz-engine = { workspace = true }
+rizz-dsp = { workspace = true }
+rizz-media = { workspace = true }
+rizz-persist = { workspace = true }
+rizz-plugin = { workspace = true }
+rizz-plugin-clap = { workspace = true }
+hound = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+rizz-fixtures = { workspace = true }

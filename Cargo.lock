@@ -3028,6 +3028,8 @@ name = "rizz-engine"
 version = "0.1.0"
 dependencies = [
  "rizz-core",
+ "rizz-dsp",
+ "rizz-media",
  "rtrb",
 ]
 
@@ -3120,6 +3122,18 @@ version = "0.1.0"
 [[package]]
 name = "rizzdaw-cli"
 version = "0.1.0"
+dependencies = [
+ "hound",
+ "rizz-core",
+ "rizz-dsp",
+ "rizz-engine",
+ "rizz-fixtures",
+ "rizz-media",
+ "rizz-persist",
+ "rizz-plugin",
+ "rizz-plugin-clap",
+ "serde_json",
+]
 
 [[package]]
 name = "roxmltree"
