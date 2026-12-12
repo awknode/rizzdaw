@@ -91,6 +91,30 @@ def verify(cli, folder):
     check(diff > .0001 and max(map(abs, x)) < .999, 'Missing filter effect or clipping')
     print(f'Moonrise: identical at 64/4096 frames, cutoff peak difference {diff:.5f}')
 
+    # Exercise the catalog as an agent would: use its own examples and point
+    # them at the new song. Keep the two MIDI replacements on separate tracks.
+    starter = folder / 'First song'
+    created = call('new-song', starter, '--bpm', '105', '--root', '57', '--scale', 'minor')
+    song = starter / 'Song.rizz'
+    current = call('inspect', song)
+    check(current['revision'] == created['revision'], 'Creator and inspector revisions differ')
+    examples = {a['op']: deepcopy(a['example']) for a in catalog['actions']}
+    examples['clip']['clip'] = 'Lead'
+    examples['notes']['track'] = 'Bass'
+    order = ('mix', 'bus', 'route', 'automate', 'tempo', 'master', 'loop', 'clip',
+             'insert', 'device', 'compose', 'notes')
+    batch = {'version': 1, 'revision': current['revision'], 'actions': [examples[k] for k in order]}
+    variation = starter / 'Variation.rizz'
+    call('plan', song, '-', recipe=batch)
+    call('apply', song, '-', variation, recipe=batch)
+    result = call('inspect', variation)
+    check(result['track_count'] == 4 and result['device_count'] == 1,
+          'Expected the new room and built-in filter')
+    check(result['tempo_bpm'] == examples['tempo']['bpm'], 'Expected the requested tempo')
+    check(call('inspect', song)['revision'] == created['revision'], 'Starter song was modified')
+    render(variation, 'variation', 512)
+    print('Starter: 12 catalog operations planned, applied, reopened and rendered')
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
