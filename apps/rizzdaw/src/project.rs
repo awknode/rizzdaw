@@ -10,7 +10,9 @@ use std::time::{Duration, SystemTime};
 use rizz_audio_io::AudioSettings;
 use rizz_core::{BuiltinKind, Document, ProjectId, ProjectMeta};
 use rizz_persist::autosave::{RecoveryOffer, RecoverySession, format_utc_compact, scan_recovery};
-use rizz_persist::paths::{MediaLocation, relocate_media, resolve_media, with_relative_paths};
+use rizz_persist::paths::{
+    MediaLocation, relocate_media, resolve_media, with_relative_paths, with_verified_media_paths,
+};
 use rizz_persist::{
     AutosavePolicy, Extensions, FileFormat, LoadedProject, ParamCodec, SaveOptions,
     collect_and_save, open_project, save_atomic,
@@ -170,23 +172,14 @@ pub(crate) fn untitled() -> Arc<Document> {
     )))
 }
 
-pub(crate) fn load(path: &Path, source: Option<&Path>) -> Result<LoadedProject, String> {
-    let mut project = open_project(path, &DspCodec)
+pub(crate) fn load(path: &Path) -> Result<LoadedProject, String> {
+    let project = open_project(path, &DspCodec)
         .map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
     for warning in &project.warnings {
         tracing::warn!(?warning);
     }
-    // A project and its relative media may have moved together. Refresh the
-    // absolute fallback before a subsequent Save As changes the base folder.
-    let doc = project.document.clone();
-    for media in doc.media().values() {
-        if let MediaLocation::Relative(file) = resolve_media(media, source)
-            && !Path::new(media.path_absolute()).is_file()
-        {
-            project.document =
-                Arc::new(relocate_media(&project.document, media.id(), &file, source));
-        }
-    }
+    // Preserve both candidate paths until the decoder/save worker checks
+    // their hashes. Existence alone is not proof of identity.
     Ok(project)
 }
 
@@ -208,11 +201,34 @@ pub(crate) struct Snapshot {
 }
 
 pub(crate) struct Saved {
-    pub location_count: usize,
     pub path: PathBuf,
     pub snapshot: Arc<Document>,
-    pub collected: Option<Arc<Document>>,
     pub kind: SaveKind,
+}
+
+// Save As can be called directly, without a file dialog. Never replace an
+// input recording (even if the user picked a symlink or a moved project).
+fn protect_inputs(doc: &Document, target: &Path, source: Option<&Path>) -> Result<(), String> {
+    let target = match fs::canonicalize(target) {
+        Ok(path) => path,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("Cannot verify save destination: {e}")),
+    };
+    for media in doc.media().values() {
+        let absolute = Path::new(media.path_absolute());
+        let relative = source
+            .and_then(Path::parent)
+            .zip(media.path_relative())
+            .map(|(dir, path)| dir.join(path));
+        if Some(absolute)
+            .into_iter()
+            .chain(relative.as_deref())
+            .any(|path| fs::canonicalize(path).is_ok_and(|p| p == target))
+        {
+            return Err(format!("Cannot replace source audio: {}", target.display()));
+        }
+    }
+    Ok(())
 }
 
 impl Snapshot {
@@ -252,12 +268,20 @@ impl Snapshot {
             source,
             locations,
         } = self;
-        let location_count = locations.len();
-        let mut doc = snapshot.clone();
+        let mut doc = snapshot;
         for (id, path) in locations {
+            // The initial playback candidate might have failed its hash
+            // check. Leave both original links available in that case.
+            if let Some(media) = doc.media().get(&id)
+                && matches!(resolve_media(media, source.as_deref()), MediaLocation::Relative(ref p) | MediaLocation::Absolute(ref p) if p == &path)
+            {
+                continue;
+            }
             doc = Arc::new(relocate_media(&doc, id, &path, source.as_deref()));
         }
-        let mut collected = None;
+        if kind != SaveKind::Autosave {
+            protect_inputs(&doc, &target, source.as_deref())?;
+        }
         if matches!(kind, SaveKind::Project | SaveKind::Collect)
             && source.as_ref() == Some(&target)
             && let Some(offer) = &recovery.restored
@@ -277,10 +301,11 @@ impl Snapshot {
                 } else {
                     FileFormat::Rizz
                 };
-                let relative = with_relative_paths(&doc, &target);
+                let verified = with_verified_media_paths(&doc, source.as_deref());
+                doc = Arc::new(with_relative_paths(&verified, &target));
                 save_atomic(
                     &target,
-                    &relative,
+                    &doc,
                     &ext,
                     &DspCodec,
                     &SaveOptions::with_format(format),
@@ -298,29 +323,32 @@ impl Snapshot {
                     &SaveOptions::with_format(FileFormat::Rizz),
                 )
                 .map_err(|e| e.to_string())?;
-                collected = Some(updated);
+                doc = updated;
                 report.saved.path
             }
-            SaveKind::Autosave => recovery
-                .owner
-                .write_autosave(
-                    &doc,
-                    &ext,
-                    &DspCodec,
-                    &policy,
-                    SystemTime::now(),
-                    source.as_deref(),
-                )
-                .map_err(|e| e.to_string())?,
+            SaveKind::Autosave => {
+                // A detached restore has no project-relative base. Include
+                // the verified absolute fallback in the saved generation.
+                doc = Arc::new(with_verified_media_paths(&doc, source.as_deref()));
+                recovery
+                    .owner
+                    .write_autosave(
+                        &doc,
+                        &ext,
+                        &DspCodec,
+                        &policy,
+                        SystemTime::now(),
+                        source.as_deref(),
+                    )
+                    .map_err(|e| e.to_string())?
+            }
         };
         if matches!(kind, SaveKind::Project | SaveKind::Collect) {
             recovery.clear();
         }
         Ok(Saved {
             path,
-            snapshot,
-            location_count,
-            collected,
+            snapshot: doc,
             kind,
         })
     }
