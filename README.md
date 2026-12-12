@@ -13,8 +13,8 @@ never allocates, and never blocks — everything else is designed around that.
 > **Status: early prototype, under active construction.**
 > The engine, DSP, persistence, media import, CLAP hosting, arrange view,
 > mixer, and device UI are implemented and tested; the headless CLI renders
-> real projects end to end. The final application wiring (making `rizzdaw.exe`
-> the app you open and play) is the current task — see
+> real projects end to end. The native application is available on `task/T-22`
+> pending Windows integration. For the branch map and verification status see
 > [`docs/STATUS.md`](docs/STATUS.md).
 
 ## Highlights
@@ -31,9 +31,9 @@ never allocates, and never blocks — everything else is designed around that.
 - **Built-in DSP** — gain/pan, a full RBJ biquad filter (7 modes, 12/24
   dB/oct) with a live response curve, and a soft-knee compressor with proper
   detector ballistics.
-- **Crash-proof projects** — `.rizz` files are compressed JSON written
+- **Verified project saves** — `.rizz` files are compressed JSON written
   atomically and verified by re-decoding before replacing the original;
-  autosave + recovery means a crash never loses work. Unlimited snapshot
+  recovery can restore the newest completed autosave. Snapshot-based
   undo/redo with gesture coalescing.
 - **CLAP plugins** — scanning is crash-isolated in a child process, with
   per-plugin failure attribution; in-process hosting with editors in native
@@ -45,6 +45,11 @@ never allocates, and never blocks — everything else is designed around that.
   navigation; screen-reader support through AccessKit.
 
 ## Screenshots
+
+Native Linux application on the integration checkout, playing the 32-track
+performance fixture through null audio. See [test evidence](docs/evidence/linux-integration.md).
+
+![Native application playing the generated project](docs/screenshots/linux-native-play.png)
 
 The UI shell rendering a synthetic 32-track demo project (2560×1440, live
 device chains, mixer, and arrange interactions wired):
@@ -63,8 +68,12 @@ curve, driven by the real DSP code they control:
 
 ## Try it
 
-The GUI application is mid-integration; the **headless CLI already renders
-real projects end to end**:
+For the native GUI, use a checkout of `task/T-22` and run
+`cargo run --locked -p rizzdaw -- --null-audio`. Append a `.rizz` path to
+open a project. Null audio advances the engine without producing sound.
+The Wave 2a `main` revision (`4d6f776`) only prints a version for this command.
+
+The **headless CLI** is available on both branches:
 
 ```powershell
 cargo run -p rizzdaw-cli -- render mysong.rizz out.wav --pcm24
@@ -73,9 +82,10 @@ cargo run -p rizzdaw-cli -- info mysong.rizz
 cargo run -p rizzdaw-cli -- scan-plugins
 ```
 
-- `render` decodes and resamples all media, runs the full device chain with
-  plugin-delay compensation, and writes a WAV (32-bit float, or 24-bit with
-  TPDF dither). Renders are bit-identical across block sizes — `--block 64`
+- `render` decodes and resamples media, runs built-in processors, and writes
+  a WAV. The CLI currently uses `NoPlugins`; it does not render wet CLAP
+  effects. Output is 32-bit float or 24-bit with
+  TPDF dither. Renders are bit-identical across block sizes — `--block 64`
   and `--block 4096` produce the same file.
 - `validate` reports structural problems with exit code 2 on failure.
 - `scan-plugins` scans your CLAP folders in a crash-isolated child process
@@ -108,11 +118,13 @@ cargo run -p rizzdaw-cli -- scan-plugins
 
 ## Building
 
-Windows 10/11, Rust (pinned in `rust-toolchain.toml`), MSVC build tools:
+Linux development uses the same Rust pin as Windows. See the
+[integration instructions](docs/HANDOFF.md) for setup, branch dependencies
+and the Linux preflight. Windows 10/11 with MSVC remains the merge gate:
 
 ```powershell
 cargo build --workspace
-./scripts/check.ps1   # fmt + clippy + tests + license/advisory audit + repo hygiene
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
 ```
 
 ## Project files
