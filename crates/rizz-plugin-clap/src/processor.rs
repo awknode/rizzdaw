@@ -30,7 +30,7 @@ pub struct ProcessorStats {
     pub blocks: AtomicU64,
     /// Blocks where the plugin reported an error (output was silenced).
     pub errors: AtomicU64,
-    /// Input events dropped because a block had too many.
+    /// Invalid input events and events dropped because a block had too many.
     pub dropped_input_events: AtomicU64,
     /// Plugin output events dropped because the main-thread queue was full.
     pub dropped_output_events: AtomicU64,
@@ -242,13 +242,11 @@ impl ClapProcessor {
 }
 
 fn push_event(list: &mut Vec<ParamValueEvent>, stats: &ProcessorStats, at: u32, e: ParamEvent) {
-    if list.len() < list.capacity() {
-        list.push(ParamValueEvent::new(
-            at,
-            ClapId::new(e.param_id),
-            Pckn::match_all(),
-            e.value,
-        ));
+    if list.len() < list.capacity()
+        && e.value.is_finite()
+        && let Some(id) = ClapId::from_raw(e.param_id)
+    {
+        list.push(ParamValueEvent::new(at, id, Pckn::match_all(), e.value));
     } else {
         stats.dropped_input_events.fetch_add(1, Ordering::Relaxed);
     }

@@ -281,6 +281,37 @@ impl ClapInstance {
         self.editor.is_some()
     }
 
+    /// Validate on the main thread before either queueing or flushing. The
+    /// service reports errors; the infallible core trait ignores invalid edits.
+    pub(crate) fn try_set_param(&self, id: PluginParamId, value: f64) -> Result<(), PluginError> {
+        if ClapId::from_raw(id).is_none() || !value.is_finite() {
+            return Err(PluginError::Unsupported(
+                "invalid CLAP parameter ID or value".into(),
+            ));
+        }
+        let info = self
+            .params()
+            .into_iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| PluginError::NotFound(format!("parameter {id}")))?;
+        if info.is_read_only {
+            return Err(PluginError::Unsupported(format!(
+                "parameter {id} is read-only"
+            )));
+        }
+        let ev = ParamEvent {
+            sample_offset: 0,
+            param_id: id,
+            value,
+        };
+        if self.active.is_some() {
+            self.queue_to_processor(ev);
+        } else {
+            self.flush_inactive(&[ev]);
+        }
+        Ok(())
+    }
+
     fn queue_to_processor(&self, ev: ParamEvent) {
         let mut overflow = self.overflow.borrow_mut();
         if let Some(active) = &self.active
@@ -313,7 +344,14 @@ impl ClapInstance {
         };
         let list: Vec<ParamValueEvent> = events
             .iter()
-            .map(|e| ParamValueEvent::new(0, ClapId::new(e.param_id), Pckn::match_all(), e.value))
+            .filter_map(|e| {
+                Some(ParamValueEvent::new(
+                    0,
+                    ClapId::from_raw(e.param_id)?,
+                    Pckn::match_all(),
+                    e.value,
+                ))
+            })
             .collect();
         let slice: &[ParamValueEvent] = &list;
         let input = InputEvents::from_buffer(&slice);
@@ -571,7 +609,7 @@ impl PluginInstance for ClapInstance {
     fn param_value(&self, id: PluginParamId) -> Option<f64> {
         let ext = self.exts.params?;
         let mut inst = self.instance.borrow_mut();
-        ext.get_value(&inst.plugin_handle(), ClapId::new(id))
+        ext.get_value(&inst.plugin_handle(), ClapId::from_raw(id)?)
     }
 
     fn param_value_text(&self, id: PluginParamId, value: f64) -> Option<String> {
@@ -579,22 +617,18 @@ impl PluginInstance for ClapInstance {
         let mut inst = self.instance.borrow_mut();
         let mut buf = [0u8; 256];
         let text = ext
-            .value_to_text(&inst.plugin_handle(), ClapId::new(id), value, &mut buf)
+            .value_to_text(
+                &inst.plugin_handle(),
+                ClapId::from_raw(id)?,
+                value,
+                &mut buf,
+            )
             .ok()?;
         Some(bytes_to_string(text))
     }
 
     fn set_param(&self, id: PluginParamId, value: f64) {
-        let ev = ParamEvent {
-            sample_offset: 0,
-            param_id: id,
-            value,
-        };
-        if self.active.is_some() {
-            self.queue_to_processor(ev);
-        } else {
-            self.flush_inactive(&[ev]);
-        }
+        let _ = self.try_set_param(id, value);
     }
 
     fn latency_samples(&self) -> u32 {
