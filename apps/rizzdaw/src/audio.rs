@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use rizz_audio_io::{
     AudioBackend, AudioEvent, AudioIo, AudioIoConfig, AudioRenderer, AudioSettings, CpalBackend,
@@ -21,6 +22,15 @@ use rizz_plugin_clap::host_service::PluginHostService;
 use rizz_ui::model::{Banner, EngineStatusSnapshot, MeterReading, TransportCmd};
 
 const MAX_BLOCK: usize = 4096;
+const RESET_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy)]
+enum Recovery {
+    Ready,
+    Reset(Instant),
+    Drain(Instant),
+    Blocked,
+}
 
 struct Replacement {
     handle: EngineHandle,
@@ -56,7 +66,7 @@ impl AudioRenderer for Renderer {
     // The engine internally chunks large device buffers. A size-only change
     // therefore needs neither a new engine nor a new plugin activation.
     fn prepare(&mut self, rate: u32, _: usize) {
-        if self.engine.config().sample_rate != rate {
+        if self.engine.config().sample_rate != rate || self.engine.status().snapshot().fault_reset {
             let next = engine(rate).map(|(new, parts)| {
                 self.engine = new;
                 parts
@@ -81,6 +91,7 @@ pub(crate) struct Audio {
     replacements: mpsc::Receiver<Result<Replacement, String>>,
     config: EngineConfig,
     backend_status: Arc<EngineStatus>,
+    recovery: Recovery,
     pub null: bool,
     pub meters: HashMap<TrackId, MeterReading>,
     pub master: MeterReading,
@@ -152,6 +163,7 @@ impl Audio {
             replacements,
             config,
             backend_status,
+            recovery: Recovery::Ready,
             null,
             meters: HashMap::new(),
             master: MeterReading::default(),
@@ -175,6 +187,7 @@ impl Audio {
         // MAX_BLOCK before the first callback). Null publishes its cadence too.
         status.block_size = backend.block_size;
         status.xrun_count += backend.xrun_count;
+        status.fault_reset |= backend.fault_reset || !matches!(self.recovery, Recovery::Ready);
         status
     }
 
@@ -187,12 +200,53 @@ impl Audio {
     }
 
     pub fn transport(&mut self, cmd: TransportCmd) {
+        if matches!(self.recovery, Recovery::Blocked) && matches!(cmd, TransportCmd::Play) {
+            self.recovery = Recovery::Reset(Instant::now());
+            self.rebuild = true;
+        }
         // Flush only *after* this frame's plan (seeks use its tempo map).
         self.pending_transport.push(cmd);
     }
 
     pub fn pending(&self) -> bool {
-        self.rebuild || !self.pending_transport.is_empty()
+        !matches!(self.recovery, Recovery::Blocked)
+            && (self.rebuild || !self.pending_transport.is_empty())
+    }
+
+    fn adopt(&mut self, next: Replacement) {
+        // Renderer::prepare has already destroyed the old consumer. Drop
+        // the producer (queued plans), UI pin and finally drain the collector.
+        self.handle = next.handle;
+        self.plan = None;
+        self.collector = next.collector;
+        self.config = next.config;
+        self.rebuild = true;
+    }
+
+    fn block(&mut self, cause: &str) -> String {
+        self.recovery = Recovery::Blocked;
+        self.pending_transport.clear();
+        self.rebuild = false;
+        format!(
+            "Audio reset failed: {cause}. Check the output device and plugins, then press Play to retry."
+        )
+    }
+
+    fn reset(&mut self, start: Instant) -> Result<(), String> {
+        // Backend panics need not have reached the engine's catch boundary.
+        // Force the same full replacement in either case, off the callback.
+        self.handle.status().set_fault_reset(true);
+        if self.io.try_reprepare() {
+            let next = self
+                .replacements
+                .try_recv()
+                .map_err(|_| self.block("missing replacement engine"))?
+                .map_err(|e| self.block(&e))?;
+            self.handle.status().set_fault_reset(false);
+            self.adopt(next);
+            self.recovery = Recovery::Drain(start);
+        }
+        Ok(())
     }
 
     /// Poll off-RT. A rate change drops the old collector before host.poll(),
@@ -212,26 +266,31 @@ impl Audio {
         let old = self.status();
         let mut changed = false;
         while let Ok(replacement) = self.replacements.try_recv() {
-            let replacement = replacement?;
-            self.handle = replacement.handle;
-            self.plan = None;
-            self.collector = replacement.collector;
-            self.config = replacement.config;
-            self.rebuild = true;
+            self.adopt(replacement?);
             changed = true;
         }
-        if changed {
+        let fault = old.fault_reset && matches!(self.recovery, Recovery::Ready);
+        if fault {
+            self.plan = None;
+            self.pending_transport.clear();
+            self.rebuild = true;
+            self.recovery = Recovery::Reset(Instant::now());
+        }
+        if changed || fault {
             let map =
                 ConstantTempoMap::new(doc.tempo(), old.sample_rate).map_err(|e| e.to_string())?;
             self.transport(TransportCmd::Seek(
                 map.samples_to_ticks(Samples(old.position_samples)),
             ));
-            if old.playing && !lost {
+            if old.playing && !lost && !fault {
                 self.transport(TransportCmd::Play);
             }
         }
         if lost {
             self.transport(TransportCmd::Stop);
+        }
+        if let Recovery::Reset(start) = self.recovery {
+            self.reset(start)?;
         }
         self.meters.clear();
         self.master = MeterReading::default();
@@ -254,6 +313,19 @@ impl Audio {
 
     /// Keep the last *submitted* plan, never a rejected or transitional draft.
     pub fn flush(&mut self, doc: &Document, host: &PluginHostService) -> Result<(), String> {
+        // Session polls the host between Audio::poll and this call. If an
+        // owner remains, do not compile a temporary pass-through in its place.
+        let recovering = match self.recovery {
+            Recovery::Ready => false,
+            Recovery::Blocked => return Ok(()),
+            Recovery::Drain(_) if host.checked_out_instances().is_empty() => true,
+            Recovery::Reset(start) | Recovery::Drain(start) => {
+                if start.elapsed() >= RESET_TIMEOUT {
+                    return Err(self.block("previous audio owners are still busy"));
+                }
+                return Ok(());
+            }
+        };
         if self.rebuild {
             let provider = MediaCacheProvider::new(self.cache.clone());
             let dsp = DspProcessorFactory::new();
@@ -263,6 +335,9 @@ impl Audio {
                 None => compile(doc, &provider, &dsp, &plugins, self.config),
             }
             .map_err(|report| {
+                if recovering {
+                    return self.block(&format!("cannot prepare playback: {:?}", report.errors));
+                }
                 self.rebuild = false;
                 format!("Cannot prepare playback: {:?}", report.errors)
             })?;
@@ -275,6 +350,7 @@ impl Audio {
                     self.plan = Some(plan);
                     self.rebuild = false;
                     self.submissions += 1;
+                    self.recovery = Recovery::Ready;
                 }
                 Err(SinkError::QueueFull) => return Ok(()), // retry next UI frame
                 Err(e) => return Err(format!("Audio plan rejected: {e:?}")),
@@ -288,6 +364,9 @@ impl Audio {
                 Err(SinkError::QueueFull) => break,
                 Err(e) => return Err(format!("Transport disconnected: {e:?}")),
             }
+        }
+        if recovering {
+            return Err("Audio processing failed. Playback stopped and the audio engine was reset. Press Play to resume.".into());
         }
         Ok(())
     }
@@ -334,7 +413,218 @@ impl Audio {
 mod tests {
     use super::*;
     use rizz_audio_io::fake::FakeDevice;
-    use rizz_core::Ticks;
+    use rizz_core::params::ParamDesc;
+    use rizz_core::processor::{ParamBlock, Processor};
+    use rizz_core::{
+        BuiltinKind, Clip, ClipId, DeviceId, DeviceKind, DeviceSlot, MediaId, MediaRef,
+        PluginInstanceId, Rgb, Ticks,
+    };
+    use rizz_engine::ProcessorFactory;
+
+    // Inject faults on the synchronous fake callback only. Unwinding is not
+    // RT-safe, and is intentionally outside normal allocation guard tests.
+    struct Fault;
+
+    impl ProcessorFactory for Fault {
+        fn create(&self, _: BuiltinKind, _: &DeviceSlot) -> Result<Box<dyn Processor>, String> {
+            Ok(Box::new(Fault))
+        }
+    }
+
+    impl Processor for Fault {
+        fn params(&self) -> &'static [ParamDesc] {
+            &[]
+        }
+        fn set_sample_rate(&mut self, _: u32, _: usize) {}
+        fn reset(&mut self) {}
+        fn process(&mut self, _: &mut [f32], _: &mut [f32], _: usize, _: &ParamBlock) {
+            panic!("injected engine fault");
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct FaultSample(bool);
+
+    impl rizz_audio_io::OutputSample for FaultSample {
+        const FORMAT: rizz_audio_io::SampleFormatKind = rizz_audio_io::SampleFormatKind::F32;
+        fn silence() -> Self {
+            Self(false)
+        }
+        fn from_f32(_: f32) -> Self {
+            panic!("injected backend conversion fault")
+        }
+        fn to_f32(self) -> f32 {
+            f32::from(self.0)
+        }
+    }
+
+    fn fake_audio() -> (FakeBackend, Audio) {
+        let fake = FakeBackend::new();
+        fake.add_device(FakeDevice::new("test", "Test"));
+        fake.set_default(Some("test"));
+        let audio =
+            Audio::with_backend(Box::new(fake.clone()), false, &AudioSettings::default()).unwrap();
+        (fake, audio)
+    }
+
+    fn host_with_fixture() -> PluginHostService {
+        use rizz_plugin::{CacheEntry, EntryStatus, FileKey, ScanCache};
+        use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+        let exe = std::env::current_exe().unwrap();
+        let path = exe
+            .ancestors()
+            .map(|p| p.join(format!("{DLL_PREFIX}rizz_test_plugin{DLL_SUFFIX}")))
+            .find(|p| p.is_file())
+            .expect("build rizz-test-plugin first");
+        let plugins = rizz_plugin_clap::scan_one(&path).unwrap();
+        let mut cache = ScanCache::new();
+        cache.upsert(CacheEntry {
+            key: FileKey::from_file(&path).unwrap(),
+            status: EntryStatus::Ok { plugins },
+        });
+        PluginHostService::new_with_clap(cache)
+    }
+
+    fn wet_doc(audio: &Audio, instance: PluginInstanceId) -> Arc<Document> {
+        use rizz_core::document::Blake3Hex;
+        use rizz_core::edit::{DeviceTarget, apply};
+        let mut doc = crate::project::untitled();
+        let track = TrackId::new();
+        let id = MediaId::new();
+        let media = MediaRef::new(
+            id,
+            "fixture.wav",
+            Blake3Hex::new("ab".repeat(32)).unwrap(),
+            1,
+            48_000,
+            48000,
+        )
+        .unwrap();
+        audio.cache.insert(
+            id,
+            Arc::new(rizz_media::DecodedBuffer::new(vec![vec![1.; 48000]], 48000).unwrap()),
+        );
+        let mut edit = |cmd| doc = apply(&doc, &cmd).unwrap();
+        edit(EditCommand::AddMedia { media });
+        edit(EditCommand::AddTrack {
+            id: track,
+            index: None,
+            name: "DC".into(),
+            color: Rgb::new(1, 2, 3),
+        });
+        edit(EditCommand::AddClip {
+            track,
+            clip: Clip::new(ClipId::new(), id, Ticks(0), Ticks(1920)).unwrap(),
+        });
+        edit(EditCommand::AddDevice {
+            id: DeviceId::new(),
+            target: DeviceTarget::Master,
+            index: 0,
+            kind: DeviceKind::Clap {
+                instance,
+                plugin_id: "org.rizzdaw.test-plugin".into(),
+                plugin_name: "Test".into(),
+                state: None,
+            },
+        });
+        doc
+    }
+
+    fn inject_engine_fault(
+        audio: &mut Audio,
+        fake: &FakeBackend,
+        host: &PluginHostService,
+        doc: &Arc<Document>,
+        pressure: bool,
+    ) {
+        // Stop the real collector while filling the queue so the pressure
+        // branch does not depend on thread scheduling or collector latency.
+        let held = pressure.then(|| {
+            let spare = engine(48000).unwrap().1.collector;
+            let queue = std::mem::replace(&mut audio.collector, spare)
+                .stop()
+                .unwrap();
+            let empty = crate::project::untitled();
+            for _ in 0..=audio.config.retire_queue_capacity {
+                audio.rebuild = true;
+                audio.flush(&empty, host).unwrap();
+                fake.render(1).unwrap();
+            }
+            assert_eq!(queue.len(), audio.config.retire_queue_capacity);
+            queue
+        });
+        let broken = rizz_core::edit::apply(
+            doc,
+            &EditCommand::AddDevice {
+                id: DeviceId::new(),
+                target: rizz_core::edit::DeviceTarget::Master,
+                index: 1,
+                kind: DeviceKind::Builtin(BuiltinKind::GainPan),
+            },
+        )
+        .unwrap();
+        let failed = Arc::new(
+            compile(
+                &broken,
+                &MediaCacheProvider::new(audio.cache.clone()),
+                &Fault,
+                &ClapPluginProvider::new(host),
+                audio.config,
+            )
+            .unwrap(),
+        );
+        audio.handle.submit_plan(failed.clone()).unwrap();
+        audio.plan = Some(failed);
+        audio.rebuild = false;
+        assert_eq!(fake.render(1).unwrap(), [0., 0.]);
+        assert!(audio.handle.status().snapshot().fault_reset);
+        assert_eq!(audio.status().missed_plan_count, u64::from(pressure));
+        if let Some(queue) = held {
+            audio.collector = Collector::spawn(queue).unwrap();
+        }
+    }
+
+    #[test]
+    #[ignore = "build rizz-test-plugin first"]
+    fn engine_and_backend_faults_release_owners_and_restore_wet_output() {
+        let mut host = host_with_fixture();
+        let id = host.instantiate("org.rizzdaw.test-plugin").unwrap();
+        for pressure in [Some(false), Some(true), None] {
+            let (fake, mut audio) = fake_audio();
+            let doc = wet_doc(&audio, id);
+            if let Some(full) = pressure {
+                inject_engine_fault(&mut audio, &fake, &host, &doc, full);
+            } else {
+                audio.flush(&doc, &host).unwrap();
+                let mut buf = [FaultSample(true); 16];
+                fake.callbacks().unwrap().render(&mut buf, 2);
+                assert!(buf.iter().all(|s| !s.0));
+                assert!(audio.backend_status.snapshot().fault_reset);
+                assert!(!audio.handle.status().snapshot().fault_reset);
+            }
+            assert!(audio.status().fault_reset);
+            let stale = Arc::downgrade(audio.plan.as_ref().unwrap());
+            host.set_param(id, 1, 0.5).unwrap();
+            assert_eq!(host.checked_out_instances(), [id]);
+            audio.poll(&doc).unwrap();
+            assert!(audio.plan.is_none() && stale.upgrade().is_none());
+            audio.flush(&doc, &host).unwrap();
+            assert!(audio.plan.is_none()); // host has not yet polled
+            host.poll();
+            assert!(host.checked_out_instances().is_empty());
+            assert!(audio.flush(&doc, &host).unwrap_err().contains("Press Play"));
+            assert!(!audio.status().fault_reset);
+            assert_eq!(host.checked_out_instances(), [id]);
+            assert_eq!(fake.render(1).unwrap(), [0., 0.]);
+            audio.transport(TransportCmd::Play);
+            audio.flush(&doc, &host).unwrap();
+            let wet = fake.render(512).unwrap();
+            assert!((wet[1023] - 0.5 * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+            drop(audio);
+            host.poll();
+            assert!(host.checked_out_instances().is_empty());
+        }
+    }
 
     #[test]
     fn device_rate_changes_keep_ticks_and_loss_stops_transport() {
