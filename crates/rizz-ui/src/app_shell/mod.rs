@@ -13,6 +13,7 @@
 //! animation manager, the zoom easing, meter decay, toast fades), or while
 //! the transport plays.
 
+mod about;
 pub mod arrange;
 pub mod dialogs;
 pub mod docks;
@@ -91,6 +92,8 @@ pub struct RizzUi {
     unsaved: UnsavedDialog,
     /// Help → Shortcuts is open.
     pub show_shortcuts: bool,
+    /// Help → About RizzDAW is open.
+    pub show_about: bool,
     /// The style gallery window is open.
     pub show_gallery: bool,
     gallery: GalleryState,
@@ -124,6 +127,7 @@ impl RizzUi {
             toasts: Toasts::default(),
             unsaved: UnsavedDialog::default(),
             show_shortcuts: false,
+            show_about: false,
             show_gallery: false,
             gallery: GalleryState::default(),
             allow_close: false,
@@ -186,7 +190,9 @@ impl RizzUi {
 
         let mut intents = Intents::default();
         let modal_open = self.palette.open || self.unsaved.is_open() || self.show_shortcuts;
-        if modal_open {
+        if self.show_about {
+            // About owns keyboard focus, including Escape and palette shortcuts.
+        } else if modal_open {
             let sc = keymap::spec(CommandId::CommandPalette).shortcut;
             if let Some(sc) = sc
                 && !self.unsaved.is_open()
@@ -301,6 +307,9 @@ impl RizzUi {
         }
         if self.show_shortcuts && !dialogs::shortcuts_window(&ctx) {
             self.show_shortcuts = false;
+        }
+        if self.show_about {
+            self.show_about = !self.unsaved.is_open() && about::show(&ctx);
         }
         if self.show_gallery {
             let mut open = true;
@@ -422,6 +431,7 @@ impl RizzUi {
                 self.toasts.push(Kind::Info, format!("Reduce motion {on}"));
             }
             CommandId::ShowShortcuts => self.show_shortcuts = true,
+            CommandId::About => self.show_about = true,
             CommandId::ToggleDevOverlay => {
                 if self.dev_tools {
                     self.dev.open = !self.dev.open;
