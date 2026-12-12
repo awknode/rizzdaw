@@ -103,12 +103,23 @@ impl RizzApp {
         }
         // The shell reads raw key events globally. While a tool owns input,
         // do not run it, the project dialogs, or their dispatch paths at all.
-        if self.canvas.visible() {
+        let map_was_open = self.canvas.visible();
+        if map_was_open {
             self.canvas.ui(ui, &mut self.session);
         } else if self.studio.visible() {
             self.studio.ui(ui, &mut self.session);
         } else {
             self.arrangement(ui);
+        }
+        if map_was_open != self.canvas.visible() {
+            // A text field in the outgoing view must not swallow the next
+            // key, even when a palette command opened the map.
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+            ctx.request_repaint();
         }
         let browsing = self.in_arrangement()
             && self.shell.layout.browser_open
@@ -385,5 +396,47 @@ fn dock_input(model: &Session, files: LibraryView) -> DockInput {
         files,
         plugins,
         master_latency: plan.map_or(0, |p| p.master_latency()),
+    }
+}
+
+#[cfg(test)]
+mod mix_tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable};
+    use rizzdaw_cli::Staging;
+
+    #[test]
+    fn strip_and_palette_open_exclusive_mix_map() {
+        for palette in [false, true] {
+            let dir = Staging::new(&std::env::temp_dir()).unwrap();
+            let mut h = Harness::builder()
+                .with_size(egui::vec2(1280., 720.))
+                .build_ui_state(
+                    |ui, maybe: &mut Option<RizzApp>| {
+                        maybe
+                            .get_or_insert_with(|| {
+                                RizzApp::null_audio(ui.ctx(), dir.path()).unwrap()
+                            })
+                            .ui(ui);
+                    },
+                    None,
+                );
+            h.run_steps(4);
+            if palette {
+                h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+                h.run_steps(3);
+                h.event(egui::Event::Text("Mix Map".into()));
+                h.run_steps(3);
+                h.key_press(egui::Key::Enter);
+            } else {
+                h.get_by_label("Mix Map").click();
+            }
+            h.run_steps(3);
+            let app = h.state_mut().as_mut().unwrap();
+            assert!(app.canvas.visible());
+            assert!(!app.studio.visible());
+            app.command(CommandId::NewProject);
+            assert!(app.session.requests.is_empty());
+        }
     }
 }
