@@ -24,6 +24,7 @@ impl Canvas {
         let n = &g.nodes[i];
         ui.spacing_mut().slider_width = 140.;
         ui.spacing_mut().interact_size.y = 26.;
+        let mut start_rename = false;
         ui.horizontal(|ui| {
             ui.add(n.icon().image(17., n.color));
             ui.label(
@@ -35,6 +36,9 @@ impl Canvas {
                 if session.read_only() {
                     ui.colored_label(GOLD, "Read only");
                 } else {
+                    if n.id.is_some() && self.rename.is_none() {
+                        start_rename = ui.small_button("Rename").clicked();
+                    }
                     ui.colored_label(DIM, "Selected card");
                 }
             });
@@ -60,6 +64,47 @@ impl Canvas {
             })
             .response
             .on_hover_text("Select any card by name");
+        if let Some(id) = n.id
+            && self.selected == Some(id)
+            && !session.read_only()
+        {
+            if start_rename {
+                self.rename = Some(n.name.clone());
+                self.error = None;
+            }
+            if let Some(name) = &mut self.rename {
+                let (apply, cancel) = ui
+                    .horizontal(|ui| {
+                        ui.spacing_mut().button_padding.x = 6.;
+                        let field = ui.add(
+                            egui::TextEdit::singleline(name)
+                                .id_salt(("track-name", id))
+                                .hint_text("Track name")
+                                .desired_width(ui.available_width() - 136.),
+                        );
+                        if start_rename {
+                            field.request_focus();
+                        }
+                        let enter =
+                            field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        (
+                            ui.button("Apply").clicked() || enter,
+                            ui.button("Cancel").clicked(),
+                        )
+                    })
+                    .inner;
+                if cancel {
+                    self.rename = None;
+                    self.error = None;
+                } else if apply {
+                    let result = session.rename_mix_track(id, name);
+                    if result.is_ok() {
+                        self.rename = None;
+                    }
+                    self.result(result);
+                }
+            }
+        }
         if session.read_only() {
             ui.disable();
         }
@@ -186,6 +231,43 @@ impl Canvas {
             }
         }
     }
+}
+
+#[test]
+fn rename_commits_only_on_confirmation() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut s = Session::new(&crate::AppOptions {
+        null_audio: true,
+        paths: Some(crate::AppPaths::under(dir.path())),
+        ..Default::default()
+    })
+    .unwrap();
+    s.add_mix_bus(Role::Echo).unwrap();
+    let mut canvas = Canvas::default();
+    canvas.open();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (map, s): &mut (Canvas, Session)| map.ui(ui, s),
+            (canvas, s),
+        );
+    h.run_steps(3);
+    for key in [egui::Key::Escape, egui::Key::Enter] {
+        h.get_by_label("Rename").click();
+        h.run_steps(3);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(2);
+        h.event(egui::Event::Text("Wide echoes".into()));
+        h.run_steps(2);
+        assert_eq!(h.state().1.doc().tracks[0].name, "Echo 1");
+        h.key_press(key);
+        h.run_steps(3);
+        assert!(h.state().0.visible());
+    }
+    assert_eq!(h.state().1.doc().tracks[0].name, "Wide echoes");
+    assert_eq!(h.state().1.undo_len(), 2);
 }
 
 fn slider(
