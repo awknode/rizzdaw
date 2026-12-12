@@ -100,6 +100,95 @@ fn edited_parameter_wins_and_undo_restores_raw_value() {
 }
 
 #[test]
+fn unknown_numbers_survive_every_writer_edits_undo_and_stale_side_data() {
+    use rizz_persist::autosave::RecoverySession;
+    use rizz_persist::{AutosavePolicy, NoCodec, collect_and_save, container};
+    use std::fs;
+
+    let dir = TempDir::new("future-numbers");
+    let mut input = json(&sample_document());
+    for (i, (name, bytes)) in [("kick.wav", "kick"), ("pad.flac", "pad")]
+        .into_iter()
+        .enumerate()
+    {
+        fs::write(dir.join(name), bytes).unwrap();
+        input["project"]["media"][i]["abs_path"] = json!(dir.join(name));
+    }
+    let fields = json!({
+        "future": 16_777_217u64,
+        "small_int": 4,
+        "large": u64::MAX,
+        "negative": i64::MIN,
+        "precise": 0.1234567890123456,
+        "huge": 1e77,
+        "token": "custom",
+        "shape": {"x": [true, null, 16_777_217]}
+    });
+    let params = &mut input["project"]["tracks"][0]["devices"][0]["params"];
+    for (key, value) in fields.as_object().unwrap() {
+        params[key] = value.clone();
+    }
+    params["freq_hz"] = json!(1200); // known integers are still modeled
+    let loaded = decode_json_value(input, &NoCodec).unwrap();
+    let original = loaded.document;
+    let device = &original.tracks()[0].devices()[0];
+    assert_eq!(device.params().get("freq_hz"), Some(1200.0));
+    assert_eq!(device.params().get("future"), None);
+    let mut stale = loaded.extensions;
+    stale
+        .params
+        .get_mut(&device.id())
+        .unwrap()
+        .insert("future".to_owned(), json!(9));
+    let mut history = UndoStack::new(original.clone());
+    let edited = apply(
+        &original,
+        &EditCommand::SetParam {
+            device: device.id(),
+            key: "q".into(),
+            value: 0.625,
+        },
+    )
+    .unwrap();
+    history.push("Q", edited.clone());
+    let restored = history.undo().unwrap();
+    let opts = SaveOptions::default();
+    let session = RecoverySession::new(dir.path(), original.meta().id);
+    for (doc, ext) in [(&edited, &stale), (&restored, &Extensions::default())] {
+        let binary = dir.join("project.rizz");
+        let debug = dir.join("export.rizz.json");
+        let collected = dir.join("copy.rizz");
+        for path in [&binary, &debug] {
+            save_atomic(path, doc, ext, &NoCodec, &opts).unwrap();
+        }
+        collect_and_save(doc, ext, &NoCodec, &collected, None, &opts).unwrap();
+        let autosave = session
+            .write_autosave(
+                doc,
+                ext,
+                &NoCodec,
+                &AutosavePolicy::default(),
+                std::time::SystemTime::now(),
+                None,
+            )
+            .unwrap();
+        for path in [binary, debug, collected, autosave] {
+            let bytes = fs::read(&path).unwrap();
+            let payload = if path.extension().unwrap() == "json" {
+                bytes
+            } else {
+                container::decode(&bytes).unwrap()
+            };
+            let persisted: Value = serde_json::from_slice(&payload).unwrap();
+            let params = &persisted["project"]["tracks"][0]["devices"][0]["params"];
+            for (key, expected) in fields.as_object().unwrap() {
+                assert_eq!(&params[key], expected, "{path:?} {key}");
+            }
+        }
+    }
+}
+
+#[test]
 fn embedded_fields_beat_stale_side_maps_and_accept_legacy_supplements() {
     let mut input = json(&sample_document());
     input["future"] = json!({"version": 4});
