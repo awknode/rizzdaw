@@ -179,8 +179,11 @@ impl MidiStudio {
     }
 
     fn trigger(&mut self, key: u8, velocity: u8) {
-        if self.triggers.len() < 32 {
+        // Match the host's simultaneous monitor voice budget. Capture is independent.
+        if self.triggers.len() < 8 {
             self.triggers.push((key, velocity));
+        } else if self.message.is_empty() {
+            self.message = "Audition limited to 8 voices per update".into();
         }
     }
 

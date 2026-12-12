@@ -648,6 +648,23 @@ mod tests {
     }
 
     #[test]
+    fn audition_limit_does_not_truncate_the_recorded_chord() {
+        let (mut studio, mut w) = connected();
+        let t = Instant::now();
+        studio.start(t, 120., 0);
+        for key in 48..60 {
+            w.receive(0, &[0x90, key, 100], t);
+        }
+        studio.stop(t + Duration::from_millis(250));
+        assert_eq!(studio.take_triggers().len(), 8);
+        assert!(studio.message.contains("Audition"));
+        assert_eq!(
+            studio.notes(),
+            (48..60).map(|key| (0, 480, key, 100)).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn timestamps_reanchor_on_regression_and_counter_wrap() {
         let (mut w, _device) = queue(String::new());
         let t = Instant::now();
