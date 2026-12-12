@@ -19,6 +19,8 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+const STUDIO: &str = "org.rizzdaw.studio";
+
 enum Request {
     Save(SaveKind, PathBuf),
     Edit(Box<ModelAction>),
@@ -28,6 +30,7 @@ struct Saving {
     // The worker's snapshot can have fresher plugin runtime metadata; track
     // the editor Arc which produced it for clean/dirty and undo identity.
     editor: Arc<Document>,
+    extensions: Arc<Extensions>,
     located: std::collections::BTreeMap<rizz_core::MediaId, PathBuf>,
     worker: JoinHandle<Result<Saved, String>>,
 }
@@ -39,6 +42,8 @@ pub struct Session {
     pub(crate) media: Media,
     editor: DocumentController,
     extensions: Arc<Extensions>,
+    saved_extensions: Arc<Extensions>,
+    studio_epoch: u64,
     source: Option<PathBuf>,
     saved: Option<Arc<Document>>,
     read_only: bool,
@@ -80,12 +85,15 @@ impl Session {
             Vec::new()
         });
         let editor_recovery = Recovery::new(&paths, doc.meta().id);
+        let extensions = Arc::new(Extensions::default());
         let mut s = Self {
             audio,
             plugins,
             media,
             editor: DocumentController::new(doc.clone()),
-            extensions: Arc::new(Extensions::default()),
+            saved_extensions: extensions.clone(),
+            extensions,
+            studio_epoch: 1,
             source: None,
             saved: Some(doc),
             read_only: false,
@@ -109,6 +117,40 @@ impl Session {
 
     pub fn document(&self) -> &Arc<Document> {
         self.editor.document()
+    }
+
+    /// Changes on editor replacement, even when reopening the same project.
+    /// Save As and Collect keep the current editor and epoch.
+    pub fn studio_epoch(&self) -> u64 {
+        self.studio_epoch
+    }
+
+    /// The host interprets and versions this opaque project payload.
+    pub fn studio_data(&self) -> Option<&serde_json::Value> {
+        self.extensions.extensions.get(STUDIO)
+    }
+
+    /// Replace the Studio draft without an arrangement edit or plan rebuild.
+    /// A pending writer retains the exact data it started with.
+    pub fn set_studio_data(&mut self, value: serde_json::Value) -> Result<(), String> {
+        if self.read_only {
+            return Err(rizz_persist::project::READ_ONLY_BANNER.into());
+        }
+        if self.studio_data() != Some(&value) {
+            Arc::make_mut(&mut self.extensions)
+                .extensions
+                .insert(STUDIO.into(), value);
+            self.reconcile_extensions();
+        }
+        Ok(())
+    }
+
+    // Compare on edits and save completion only. Restoring the saved value
+    // (even during a write) makes the per-frame dirty check O(1) again.
+    fn reconcile_extensions(&mut self) {
+        if self.extensions == self.saved_extensions {
+            self.extensions = self.saved_extensions.clone();
+        }
     }
     pub fn undo_len(&self) -> usize {
         self.editor.undo_len()
@@ -137,11 +179,16 @@ impl Session {
     fn reset(
         &mut self,
         doc: Arc<Document>,
-        ext: Extensions,
+        mut ext: Extensions,
         source: Option<PathBuf>,
         recovered: bool,
         read_only: bool,
-    ) {
+    ) -> Result<(), String> {
+        // Take ownership before creating any undo history. Otherwise the
+        // embedded CR-002 value would override later side-map writes.
+        let doc = ext
+            .detach_project_extension(doc, STUDIO)
+            .map_err(|e| e.to_string())?;
         // Reached only after the open succeeded and the old editor passed
         // the save/discard guard. Save As never goes through this reset.
         self.editor_recovery.clear();
@@ -154,11 +201,14 @@ impl Session {
         self.media.load(&doc, source.as_deref(), &mut self.audio);
         self.audio.rebuild = true;
         self.extensions = Arc::new(ext);
+        self.saved_extensions = self.extensions.clone();
+        self.studio_epoch += 1;
         self.saved = (!recovered).then(|| doc.clone());
         self.editor = DocumentController::new(doc);
         self.source = source;
         self.read_only = read_only;
         self.last_save = Instant::now();
+        Ok(())
     }
 
     pub fn open(&mut self, path: impl AsRef<Path>) -> Result<(), String> {
@@ -183,7 +233,7 @@ impl Session {
             Some(path),
             false,
             loaded.read_only,
-        );
+        )?;
         self.editor_recovery.origin_hash = Some(origin_hash);
         Ok(())
     }
@@ -198,8 +248,7 @@ impl Session {
             None,
             false,
             false,
-        );
-        Ok(())
+        )
     }
 
     pub fn restore_recovery(&mut self) -> Result<(), String> {
@@ -223,7 +272,7 @@ impl Session {
             source,
             true,
             loaded.read_only,
-        );
+        )?;
         self.editor_recovery.restored = self.recovery.pop();
         self.recovery.clear(); // other candidates remain on disk for next launch
         Ok(())
@@ -308,6 +357,7 @@ impl Session {
         };
         self.saving = Some(Saving {
             editor: self.document().clone(),
+            extensions: self.extensions.clone(),
             located: self.media.located.clone(),
             worker: snapshot.spawn(
                 kind,
@@ -355,6 +405,7 @@ impl Session {
     fn finish_save(&mut self) -> Result<(), String> {
         let Some(Saving {
             editor,
+            extensions,
             worker,
             located,
         }) = self.saving.take()
@@ -372,6 +423,8 @@ impl Session {
             self.source = Some(saved.path.clone());
             debug_assert_eq!(editor.meta().id, saved.snapshot.meta().id);
             self.saved = Some(editor);
+            self.saved_extensions = extensions;
+            self.reconcile_extensions();
             // File locations are session metadata, keyed by stable ID. Keep
             // the live controller, plugins, history, clipboard and any
             // imports that started while the worker was copying files.
@@ -581,6 +634,7 @@ impl UiModel for Session {
     }
     fn is_dirty(&self) -> bool {
         self.plugins.dirty()
+            || !Arc::ptr_eq(&self.extensions, &self.saved_extensions)
             || (!self.read_only && !self.media.located.is_empty())
             || self.media.importing()
             || self

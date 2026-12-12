@@ -59,6 +59,32 @@ fn unpack<T: serde::de::DeserializeOwned + Default>(data: &Passthrough) -> Resul
     }
 }
 
+impl Extensions {
+    /// Transfer one `project.extensions` key to the caller's side map before
+    /// creating an editor. Use for data managed outside arrangement undo.
+    /// The embedded value wins on transfer, just as it would on save. All
+    /// other opaque fields and the embedded schema guard stay on the document.
+    /// **Pass this map on every subsequent save** of the returned document.
+    ///
+    /// # Errors
+    /// Returns [`PersistError::InvalidValue`] for malformed passthrough data.
+    pub fn detach_project_extension(
+        &mut self,
+        doc: Arc<Document>,
+        key: &str,
+    ) -> Result<Arc<Document>, PersistError> {
+        let mut data: DocumentData = unpack(doc.passthrough())?;
+        let Some(value) = data.extensions.remove(key) else {
+            return Ok(doc);
+        };
+        let remaining = pack(&data)?;
+        self.extensions.insert(key.to_owned(), value);
+        Ok(Arc::new(
+            Arc::unwrap_or_clone(doc).with_passthrough(remaining),
+        ))
+    }
+}
+
 // Never let a flattened map inject duplicate (or omitted optional) DTO
 // fields. The model owns these keys. Embedded data wins over a stale side
 // map; legacy callers can still supply additional, non-conflicting fields.
