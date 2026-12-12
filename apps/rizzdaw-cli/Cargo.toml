@@ -24,3 +24,4 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 rizz-fixtures = { workspace = true }
+rizz-test-plugin = { path = "../../test-support/rizz-test-plugin" }

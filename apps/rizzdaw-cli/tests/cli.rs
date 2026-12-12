@@ -467,3 +467,151 @@ fn help_documents_commands_and_exit_codes() {
     let usage = cli(&[OsStr::new("render")]);
     assert_eq!(usage.status.code(), Some(64));
 }
+
+fn no_staging(dir: &Path) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        assert!(
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".rizz-export-")
+        );
+    }
+}
+
+#[test]
+fn render_never_overwrites_a_project_media_or_previous_mix() {
+    let temp = TempDir::new("protect");
+    let project = dsp_project(&temp.path);
+    let mix = temp.path.join("previous.wav");
+    std::fs::write(&mix, b"keep this").unwrap();
+    let media = temp.path.join("dsp-media.wav");
+    let alias = temp.path.join("other.wav");
+    std::fs::hard_link(&media, &alias).unwrap();
+    for path in [&project, &media, &mix, &alias] {
+        let original = std::fs::read(path).unwrap();
+        let result = render(&project, path, 512, &[]);
+        assert_eq!(result.status.code(), Some(4));
+        assert!(stderr(&result).contains("already exists"));
+        assert!(std::fs::read(path).unwrap() == original);
+    }
+    let out = temp.path.join("failed.wav");
+    for flags in [
+        ["--block", "999999999"],
+        ["--range", "100000"],
+        ["--rate", "4294967295"],
+    ] {
+        assert_eq!(render(&project, &out, 512, &flags).status.code(), Some(4));
+        assert!(!out.exists());
+    }
+    no_staging(&temp.path);
+}
+
+#[test]
+fn scanned_clap_gain_after_compressor_matches_half_the_dry_mix() {
+    use rizz_core::document::Blob;
+    use rizz_core::edit::{DeviceTarget, EditCommand, apply};
+    use rizz_plugin_clap::host_service::PluginHostService;
+    use rizz_test_plugin::{PARAM_GAIN, PLUGIN_ID, PLUGIN_NAME};
+    use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+
+    let temp = TempDir::new("wet");
+    let dir = &temp.path;
+    let plugin = dir.join("Test gain.clap");
+    // As in T-16, build the cdylib separately: a dev dependency gives us
+    // the rlib, but Cargo need not put the shared library beside this test.
+    let target =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/rizz-test-plugin-build/normal");
+    assert!(
+        Command::new(env!("CARGO"))
+            .args([
+                "build",
+                "--quiet",
+                "-p",
+                "rizz-test-plugin",
+                "--lib",
+                "--target-dir"
+            ])
+            .arg(&target)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let fixture = target
+        .join("debug")
+        .join(format!("{DLL_PREFIX}rizz_test_plugin{DLL_SUFFIX}"));
+    std::fs::copy(fixture, &plugin).unwrap();
+    let scan = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+        .arg("scan-plugins")
+        .env("CLAP_PATH", dir)
+        .env("LOCALAPPDATA", dir)
+        .env_remove("COMMONPROGRAMFILES")
+        .output()
+        .unwrap();
+    assert_success(&scan);
+    let cache = dir.join("RizzDAW/plugins/clap-cache.json");
+    let mut host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::load(&cache).unwrap());
+    let instance = host.instantiate(PLUGIN_ID).unwrap();
+    host.set_param(instance, PARAM_GAIN, 0.5).unwrap();
+    let state = host.capture_state(instance).unwrap().unwrap();
+    assert_eq!(rizz_test_plugin::decode_state(&state).unwrap().gain, 0.5);
+    drop(host);
+    let dry = dsp_project(dir);
+    let reference = dir.join("dry.wav");
+    assert_success(&render(&dry, &reference, 512, &[]));
+    let (_, left, right) = read_float_wav(&reference);
+    assert!(left.iter().any(|&s| s.abs() > 0.01));
+    let doc = rizz_persist::open_project(&dry, &TestParamCodec)
+        .unwrap()
+        .document;
+    let with_plugin = |plugin_id: &str, blob| {
+        apply(
+            &doc,
+            &EditCommand::AddDevice {
+                target: DeviceTarget::Track(doc.tracks()[0].id()),
+                index: 2,
+                id: DeviceId::new(),
+                kind: DeviceKind::Clap {
+                    instance,
+                    plugin_id: plugin_id.into(),
+                    plugin_name: PLUGIN_NAME.into(),
+                    state: Some(Blob::new(blob)),
+                },
+            },
+        )
+        .unwrap()
+    };
+    let wet = save_project(dir, "wet.rizz", &with_plugin(PLUGIN_ID, state.clone()));
+    let flags = ["--plugin-cache", cache.to_str().unwrap()];
+    for block in [64, 512, 4096] {
+        let out = dir.join(format!("wet-{block}.wav"));
+        assert_success(&render(&wet, &out, block, &flags));
+        let (_, l, r) = read_float_wav(&out);
+        assert_eq!((l.len(), r.len()), (96000, 96000));
+        for (sample, dry) in l.iter().chain(&r).zip(left.iter().chain(&right)) {
+            assert!((sample - 0.5 * dry).abs() <= 1e-6);
+        }
+        let repeat = dir.join(format!("repeat-{block}.wav"));
+        assert_success(&render(&wet, &repeat, block, &flags));
+        assert!(std::fs::read(repeat).unwrap() == std::fs::read(out).unwrap());
+    }
+    let bad_state = save_project(dir, "bad.rizz", &with_plugin(PLUGIN_ID, vec![1]));
+    let path_id = save_project(
+        dir,
+        "path.rizz",
+        &with_plugin(plugin.to_str().unwrap(), state),
+    );
+    let out = dir.join("failed.wav");
+    let failure = |project: &Path, message: &str| {
+        let result = render(project, &out, 512, &flags);
+        assert_eq!(result.status.code(), Some(4), "{}", stderr(&result));
+        assert!(stderr(&result).contains(message), "{}", stderr(&result));
+        assert!(!out.exists());
+        no_staging(dir);
+    };
+    failure(&bad_state, "Cannot restore CLAP");
+    failure(&path_id, "Unavailable CLAP");
+    std::fs::write(&plugin, b"changed since scan").unwrap();
+    failure(&wet, "Unavailable CLAP");
+}
