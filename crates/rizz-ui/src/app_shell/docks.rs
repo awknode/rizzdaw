@@ -16,7 +16,8 @@ use crate::theme::{
 use crate::toasts;
 use crate::views::StereoMeterData;
 use crate::views::devices::{
-    DeviceCardData, DeviceChainAction, DeviceChainData, DeviceChainView, DevicePickerEntry,
+    CompressorLiveData, DeviceCardData, DeviceChainAction, DeviceChainData, DeviceChainView,
+    DevicePickerEntry,
 };
 use crate::views::mixer::{MasterStripData, MixerAction, MixerData, MixerStripData, MixerView};
 use crate::widgets::tabs::segmented;
@@ -42,6 +43,15 @@ impl super::RizzUi {
     pub fn project_docks(&mut self, input: DockInput) {
         self.docks.live = Some(input);
     }
+    /// Hosts using the shell's DocView projection supply per-device meters
+    /// separately. Native DockInput already includes these on the cards.
+    pub fn project_compressor_readings(
+        &mut self,
+        readings: impl IntoIterator<Item = (DeviceId, CompressorLiveData)>,
+    ) {
+        self.docks.compressor_readings.clear();
+        self.docks.compressor_readings.extend(readings);
+    }
     pub fn take_dock_actions(&mut self) -> Vec<DockAction> {
         std::mem::take(&mut self.docks.actions)
     }
@@ -55,6 +65,7 @@ pub struct DockState {
     mixer_view: MixerView,
     device_view: DeviceChainView,
     live: Option<DockInput>,
+    compressor_readings: std::collections::HashMap<DeviceId, CompressorLiveData>,
     actions: Vec<DockAction>,
 }
 
@@ -403,6 +414,9 @@ fn device_chain_panel(
                     };
                     let mut card = DeviceCardData::builtin(d.id, kind, &d.params);
                     card.enabled = d.enabled;
+                    if let Some(reading) = state.compressor_readings.get(&d.id) {
+                        card.compressor = Some(*reading);
+                    }
                     Some(card)
                 })
                 .collect(),
