@@ -13,8 +13,11 @@ Windows, hardware and listening checks.
 | Sampling | [T-45](evidence/T-45.md): pitched and slice mapping, transient and manual cuts, waveform editor and 16 steps |
 | Capture and preview | [T-46](evidence/T-46.md): device and channel selection, WAV writer, monitor, punch duration and manual offset |
 | Navigation | [T-47](evidence/T-47.md): Studio strip, About, loop selection and bar presets |
+| Host | [T-48](evidence/T-48.md): Studio tabs, audition, arrangement prints and take imports |
 | Persistence | [T-49](evidence/T-49.md): project-scoped Studio extension with save, autosave, recovery and edit-during-save protection |
 | Fixture tests | [T-50](evidence/T-50.md): MIDI and sampler interoperability with the original demo song |
+| Loop regression | [T-51](evidence/T-51.md): live editor, save/reopen, undo and null-driver wrap |
+| Independent review | [T-52](evidence/T-52.md): audio callback ownership and MIDI take boundaries. See the T-44 and T-46 follow-ups for fixes. WASAPI service lifetime remains open. |
 
 This covers parts of R-P2-02 and R-P2-04. One editable draft per instrument
 is stored under `project.extensions["org.rizzdaw.studio"]`. The sequencer

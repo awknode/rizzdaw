@@ -67,7 +67,7 @@ an output device, use `cargo run --locked -p rizzdaw -- --null-audio`.
 
 ## From arrangement to a finished mix
 
-![A 32-track RizzDAW arrangement with the mixer open](docs/screenshots/linux-native-play.png)
+![Afterglow playing in the Studio preview with the mixer open](docs/screenshots/studio-afterglow.png)
 
 - **Arrange.** Import WAV, FLAC, MP3 or Ogg audio. Move and trim clips,
   draw a loop on the ruler, and zoom into transients. Peak data is cached
@@ -135,6 +135,11 @@ are separate Cargo packages. For a bug report, include the commit, platform,
 audio backend, sample rate, block size and a minimal project you can share.
 
 ## License
+
+Open **Help → About RizzDAW** for the build version, design credits and a
+direct link to report an issue.
+
+![About RizzDAW with layered waveform artwork](docs/screenshots/studio-about.png)
 
 Licensed under [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your
 option. Unless explicitly stated otherwise, contributions are offered under

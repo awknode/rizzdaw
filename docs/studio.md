@@ -5,6 +5,11 @@ The strip under the transport opens **MIDI Studio**, **Sampler** and
 below use the [Afterglow project](../examples/afterglow/README.md), but
 the sampler also has a built-in **Demo** you can try in an empty session.
 
+**Preview** plays a snapshot of the current pattern. Choose **Repeat**
+before starting it for continuous playback. Stop and start again to hear
+your edits. **Print to Arrange** writes a new stereo WAV and places it on a
+new track at the arrangement cursor. Close Studio to mix or export the song.
+
 ## Three things you can loop
 
 | I want to repeat… | Use |
@@ -39,6 +44,10 @@ Try this variation: with eight even cuts, choose **Clear grid**, then
 place pads **01, 02, 07, 04** on steps **1, 5, 9, 13**. You have replaced
 the third beat of the first bar with the third beat of the second bar.
 
+To start from an existing clip, select it on the timeline, open Sampler
+and choose **Load selected clip · whole source**. This loads the underlying
+audio file, including material outside the current timeline trim.
+
 ## Make a melody
 
 1. In **MIDI Studio**, use **Import** on `examples/afterglow/glass.mid`.
@@ -55,6 +64,7 @@ the third beat of the first bar with the third beat of the second bar.
    when tuning is zero. Higher keys play the audio faster and lower keys
    play it slower. In **Slices** mode, successive notes starting at the
    root (default MIDI 60) address successive pads. Other keys are silent.
+   Return to **Piano roll → Use sampler** to hear or print the mapped notes.
 
 ### Record MIDI
 
@@ -85,9 +95,12 @@ to the audio device clock.
    must run at the same rate. If you already hear the input through an
    interface's direct monitor, leave software monitoring off. **Save input
    preferences** remembers the input settings; monitoring resets to off.
-4. Choose **Record** inside the panel. Watch the meter, then **Stop** or
+4. Enable **Play arrangement on capture start** if you want backing audio.
+   Choose **Record** inside the panel. Watch the meter, then **Stop** or
    let the punch finish. Wait for the WAV to finish writing. On an input
    or disk error, check the reported path for a partial take before retrying.
+5. The take appears on a new audio track. Choose **Send take to sampler**
+   or use **Load last take** in Sampler to cut it into playable pads.
 
 Placement uses the chosen timeline tick and a manual offset. Starting the
 input stream and starting playback aren't sample-locked. Test your interface
