@@ -244,21 +244,26 @@ pub(crate) struct DeviceRt {
     pub(crate) in_r: Box<[f32]>,
 }
 
+pub(crate) enum ClipSource {
+    Media(Arc<dyn MediaBuffer>),
+    Synth(crate::synth::Synth),
+}
+
 /// A clip scheduled in engine samples (R-ENG-01, R-ENG-02).
 pub(crate) struct ClipSched {
     #[allow(dead_code)]
     pub(crate) id: ClipId,
     /// Absolute start sample.
     pub(crate) start: i64,
-    /// Length in samples (after clamping to the media).
+    /// Length in samples (after clamping to the source).
     pub(crate) len: i64,
-    /// First media frame (engine rate).
+    /// First source frame (engine rate).
     pub(crate) src: usize,
     pub(crate) fade_in: i64,
     pub(crate) fade_out: i64,
     pub(crate) shape: FadeShape,
     pub(crate) gain: f32,
-    pub(crate) buf: Arc<dyn MediaBuffer>,
+    pub(crate) source: ClipSource,
 }
 
 impl ClipSched {
@@ -569,6 +574,7 @@ pub fn compile(
         plugins,
         config,
         previous: None,
+        synth: crate::synth::SynthBudget::default(),
         delay_frames_left: DELAY_FRAME_BUDGET,
         report: CompileReport::default(),
     }
@@ -603,6 +609,7 @@ pub fn recompile(
         plugins,
         config,
         previous: Some(previous),
+        synth: crate::synth::SynthBudget::default(),
         delay_frames_left: DELAY_FRAME_BUDGET,
         report: CompileReport::default(),
     }
@@ -620,6 +627,7 @@ struct Compiler<'a> {
     plugins: &'a dyn PluginProvider,
     config: EngineConfig,
     previous: Option<&'a RenderPlan>,
+    synth: crate::synth::SynthBudget,
     delay_frames_left: u64,
     report: CompileReport,
 }
@@ -852,7 +860,26 @@ impl Compiler<'_> {
             );
             return None;
         };
-        let Some(buf) = self.media.decoded(mref, sr) else {
+        // source_offset is at the media's native rate (§3.2); convert to the
+        // engine rate, rounding half away from zero.
+        let src = rescale(c.source_offset().get(), sr, mref.native_rate());
+        let (source, frames) = if let Some(synth) = self.synth.compile(c, tm, src) {
+            let frames = synth.frames;
+            (ClipSource::Synth(synth), frames)
+        } else if let Some(buf) = self.media.decoded(mref, sr) {
+            if buf.channel_count() > 2 {
+                self.report.warn(
+                    CompileIssueKind::ExtraChannelsIgnored,
+                    format!(
+                        "media {} has {} channels; only channels 1 and 2 play",
+                        mref.path_absolute(),
+                        buf.channel_count()
+                    ),
+                );
+            }
+            let frames = i64::try_from(buf.frames()).unwrap_or(i64::MAX);
+            (ClipSource::Media(buf), frames)
+        } else {
             self.report.warn(
                 CompileIssueKind::MediaUnavailable,
                 format!(
@@ -864,24 +891,10 @@ impl Compiler<'_> {
             );
             return None;
         };
-        if buf.channel_count() > 2 {
-            self.report.warn(
-                CompileIssueKind::ExtraChannelsIgnored,
-                format!(
-                    "media {} has {} channels; only channels 1 and 2 play",
-                    mref.path_absolute(),
-                    buf.channel_count()
-                ),
-            );
-        }
         let ticks = |t: Ticks| tm.ticks_to_samples(t).get();
         let start = ticks(c.start());
         let end = ticks(c.end());
         let full_len = end - start;
-        // source_offset is at the media's native rate (§3.2); convert to the
-        // engine rate, rounding half away from zero.
-        let src = rescale(c.source_offset().get(), sr, mref.native_rate());
-        let frames = i64::try_from(buf.frames()).unwrap_or(i64::MAX);
         let fade_in = ticks(c.start() + c.fade_in()) - start;
         let fade_out = end - ticks(c.end() - c.fade_out());
         // Both terms are non-negative and can independently saturate to
@@ -909,7 +922,7 @@ impl Compiler<'_> {
             fade_out: fade_out.clamp(0, len),
             shape: c.fade_shape(),
             gain: c.gain_db().to_linear(),
-            buf,
+            source,
         })
     }
 

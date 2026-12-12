@@ -28,6 +28,7 @@ mod plan;
 pub mod plugin_node;
 mod render;
 mod rt;
+mod synth;
 
 pub use adapters::{
     MediaBuffer, MediaProvider, NoPlugins, PluginCheckoutError, PluginDevice, PluginProvider,
