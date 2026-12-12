@@ -23,7 +23,7 @@ pub(crate) struct Coach {
     chips: Vec<String>,
     request: String,
     focus: bool,
-    preview: Option<Result<plan::Plan, String>>,
+    preview: Option<Result<Box<plan::Proposals>, String>>,
     feedback: Option<Result<PathBuf, String>>,
 }
 
@@ -102,7 +102,10 @@ impl Coach {
                     );
                     return ui.add(Button::new("Back to arrangement")).clicked();
                 }
-                self.editor(ui, session, id)
+                egui::ScrollArea::vertical()
+                    .max_height((ctx.content_rect().height() - 120.).max(140.))
+                    .show(ui, |ui| self.editor(ui, session, id))
+                    .inner
             });
         response.inner || response.should_close()
     }
@@ -146,7 +149,7 @@ impl Coach {
         if changed {
             self.feedback = None;
             self.preview = (!self.request.trim().is_empty())
-                .then(|| plan::preview(&self.snapshot, id, &self.request));
+                .then(|| plan::preview(&self.snapshot, id, &self.request).map(Box::new));
         }
         Frame::NONE
             .fill(theme::BG)
@@ -155,28 +158,52 @@ impl Coach {
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.set_min_height(62.);
+                let heading = match &self.preview {
+                    Some(Ok(p)) => match p.current().shape {
+                        plan::Shape::Fade => "VOLUME  /  FADE LENGTH",
+                        plan::Shape::Pan => "PAN  /  SWEEP LENGTH",
+                        plan::Shape::Filter => "LOW-PASS  /  SWEEP LENGTH",
+                        plan::Shape::Quieter => "VOLUME  /  OFFSET",
+                        plan::Shape::Duck => "DUCKING  /  MAXIMUM DIP",
+                        plan::Shape::Send => "SEND  /  COPY LEVEL",
+                    },
+                    _ => "CHANGE PREVIEW",
+                };
                 ui.label(
-                    RichText::new("CHANGE PREVIEW")
+                    RichText::new(heading)
                         .font(theme::mono(12.))
                         .color(theme::WARNING),
                 );
-                match &self.preview {
-                    None => ui.label(
-                        "Try a phrase to see what would change. Nothing happens until you apply.",
-                    ),
-                    Some(Ok(plan)) => ui.label(&plan.summary),
-                    Some(Err(why)) => ui.colored_label(theme::WARNING, why),
-                };
+                match &mut self.preview {
+                    None => {
+                        ui.label("Choose a phrase, then compare three variations. Nothing changes until you apply.");
+                    }
+                    Some(Ok(proposals)) => {
+                        if variations(ui, proposals) {
+                            changed = true;
+                            self.feedback = None;
+                        }
+                        ui.label(&proposals.current().summary);
+                    }
+                    Some(Err(why)) => {
+                        ui.colored_label(theme::WARNING, why.as_str());
+                    }
+                }
             });
-        // A changed input must get a frame of review before it is actionable.
-        let ready = !changed && matches!(self.preview, Some(Ok(_)));
+        // Give each changed phrase or variation a frame of review first.
+        let plan = self
+            .preview
+            .as_ref()
+            .and_then(|p| p.as_ref().ok())
+            .map(|p| p.current());
+        let ready = !changed && plan.is_some();
         let mut done = false;
         ui.horizontal_wrapped(|ui| {
             let save = Button::new("Save recipe…")
                 .tooltip("Save this agent action to a new JSON file without applying it")
                 .enabled(ready);
             if ui.add_enabled(ready, save).clicked()
-                && let Some(Ok(plan)) = &self.preview
+                && let Some(plan) = plan
             {
                 self.feedback = rfd::FileDialog::new()
                     .set_title("Save recipe to a new file")
@@ -191,7 +218,7 @@ impl Coach {
                     .kind(ButtonKind::Primary)
                     .enabled(ready);
                 if ui.add_enabled(ready, apply).clicked()
-                    && let Some(Ok(plan)) = &self.preview
+                    && let Some(plan) = plan
                 {
                     match session.set_mix_patch(id, plan.patch.clone()) {
                         Ok(()) => {
@@ -203,7 +230,9 @@ impl Coach {
                         Err(error) => self.feedback = Some(Err(error)),
                     }
                 }
-                ui.colored_label(theme::TEXT_DIM, "One undo step");
+                if ui.available_width() > 110. {
+                    ui.colored_label(theme::TEXT_DIM, "One undo step");
+                }
             });
         });
         match &self.feedback {
@@ -217,6 +246,27 @@ impl Coach {
         }
         done
     }
+}
+
+fn variations(ui: &mut Ui, proposals: &mut plan::Proposals) -> bool {
+    let previous = proposals.active;
+    let width = (ui.available_width() - 2. * ui.spacing().item_spacing.x) / 3.;
+    ui.horizontal_wrapped(|ui| {
+        for (i, key) in [Key::F1, Key::F2, Key::F3].into_iter().enumerate() {
+            let choice = &proposals.choices[i];
+            let button = Button::new(format!("F{}  ·  {}", i + 1, choice.label))
+                .min_size(vec2(width, 32.))
+                .selected(i == previous)
+                .accent(theme::WARNING)
+                .tooltip(&choice.summary);
+            if ui.add(button).clicked()
+                || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key))
+            {
+                proposals.active = i;
+            }
+        }
+    });
+    previous != proposals.active
 }
 
 fn save_recipe(mut path: PathBuf, plan: &plan::Plan) -> Result<PathBuf, String> {
