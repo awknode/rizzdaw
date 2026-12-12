@@ -7,7 +7,7 @@ desktop audio workstation built in Rust. Arrange clips on a GPU-drawn timeline,
 shape the sound with native effects and CLAP plugins, and export the same
 project from the app or the command line.
 
-[Start with a song](#play-afterglow) · [Build and run](#build-and-run) · [Keyboard controls](#keyboard-controls) · [Engineering notes](docs/studio-design.md) · [Contribute](#contribute)
+[Start with a song](#play-afterglow) · [Build and run](#build-and-run) · [Studio guide](docs/studio.md) · [Keyboard controls](#keyboard-controls) · [Contribute](#contribute)
 
 > **Which checkout?** `main` contains the Windows-verified Wave 3 app. The
 > `preview/studio` branch adds the recording, MIDI and sampling workspace.
@@ -28,6 +28,20 @@ cargo run --locked -p rizzdaw -- examples/afterglow/Afterglow.rizz.json
 Press **Space**. Solo the break, bring the bass back in and listen to where
 the octave jumps land. Toggle looping with **L**. To keep your changes,
 use **Ctrl+Shift+S** and choose a new `.rizz` filename.
+
+## Explore Studio
+
+| Start here | Try this |
+|---|---|
+| [Record a take](docs/studio.md#record-a-take) | Choose a mono input or stereo pair, monitor through headphones and record for a fixed number of bars or until you stop. |
+| [Chop a break](docs/studio.md#chop-the-drums) | Detect transients or set your own cuts, play 16 pads, then rearrange the hits on a one-bar sequencer. |
+| [Write a melody](docs/studio.md#make-a-melody) | Draw notes in the piano roll, overdub from MIDI or the computer keyboard, and play the synth or your own sampled sound. |
+| [Loop the song](docs/studio.md#three-things-you-can-loop) | Select clips or pick a 1/2/4/8-bar range from the Studio strip. |
+
+Studio keeps an editable instrument draft per project. Print it to audio
+to hear it on the timeline, run it through effects and include it in the
+export. The timeline still uses audio tracks. Live MIDI tracks and CLAP
+instruments are future work.
 
 ## Build and run
 
@@ -107,6 +121,7 @@ and persistence rules in the interactive and offline paths.
 | I want to… | Start here |
 |---|---|
 | Understand musical timing, MIDI and slicing | [Studio design notes](docs/studio-design.md) |
+| Test input, device loss or a packaged CLI | [Studio acceptance session](docs/studio-acceptance.md) |
 | Change an editor, DSP or engine component | [Working rules](AGENTS.md) and [architecture](docs/SPEC.md) |
 | Reproduce an end-to-end bug | [Journey tests](tests/journeys/README.md) and [manual scenarios](tests/journeys/MANUAL.md) |
 | Understand `.rizz` or contribute a migration | [Schema](docs/schema/rizz-project-v1.schema.json) and [contract changes](docs/changes/README.md) |
