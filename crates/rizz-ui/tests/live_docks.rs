@@ -63,3 +63,27 @@ fn browser_search_has_a_name_and_tab_skips_unavailable_plugins() {
     h.run_steps(2);
     assert!(h.get_by_label("Effect").is_focused());
 }
+
+#[test]
+fn unselected_audio_is_enabled_and_track_switches_report_both_states() {
+    let mut h = harness(1.0);
+    h.state_mut().model = Some(MockModel::demo(1));
+    h.run_steps(4);
+    for name in ["track Kick", "clip Drums 1"] {
+        let node = h.get_by_label(name);
+        assert!(!node.accesskit_node().is_disabled(), "{name}");
+        assert_eq!(node.accesskit_node().is_selected(), Some(false));
+    }
+    let before = h.get_by_label("Mute track Kick").accesskit_node().toggled();
+    assert!(before.is_some());
+    h.get_by_label("Mute track Kick").focus();
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    let after = h.get_by_label("Mute track Kick").accesskit_node().toggled();
+    assert_ne!(before, after);
+    assert_eq!(
+        after,
+        h.get_by_label("Mute Kick").accesskit_node().toggled()
+    );
+}

@@ -35,7 +35,7 @@ pub struct Button {
     label: Option<String>,
     a11y: Option<String>,
     kind: ButtonKind,
-    selected: bool,
+    selected: Option<bool>,
     enabled: bool,
     min_size: Vec2,
     tooltip: Option<String>,
@@ -51,7 +51,7 @@ impl Button {
             label: Some(label.into()),
             a11y: None,
             kind: ButtonKind::Secondary,
-            selected: false,
+            selected: None,
             enabled: true,
             min_size: Vec2::new(0.0, 28.0),
             tooltip: None,
@@ -68,7 +68,7 @@ impl Button {
             label: None,
             a11y: Some(name.clone()),
             kind: ButtonKind::Ghost,
-            selected: false,
+            selected: None,
             enabled: true,
             min_size: Vec2::splat(28.0),
             tooltip: Some(name),
@@ -91,7 +91,13 @@ impl Button {
 
     /// Marks the button as selected/latched (e.g. loop on).
     pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
+        self.selected = Some(selected);
+        self
+    }
+
+    /// Expand a short label (e.g. M/S) for assistive technology and hover.
+    pub(crate) fn full_name(mut self, name: String) -> Self {
+        self.a11y = Some(name);
         self
     }
 
@@ -154,10 +160,10 @@ impl Widget for Button {
         let (rect, mut response) = ui.allocate_exact_size(size, sense);
         let name = a11y_label(self.a11y.as_deref(), self.label.as_deref());
         let enabled = self.enabled;
-        let selected = self.selected;
+        let selected = self.selected.unwrap_or(false);
         response.widget_info(|| {
-            if selected {
-                WidgetInfo::selected(Role::Button, enabled, true, &name)
+            if let Some(on) = self.selected {
+                WidgetInfo::selected(Role::Button, enabled, on, &name)
             } else {
                 WidgetInfo::labeled(Role::Button, enabled, &name)
             }
@@ -169,10 +175,10 @@ impl Widget for Button {
                 rect,
                 self.kind,
                 &st,
-                self.selected,
+                selected,
                 self.accent.unwrap_or(ACCENT_A),
             );
-            let fg = button_fg(self.kind, &st, self.selected);
+            let fg = button_fg(self.kind, &st, selected);
             let mut x = rect.center().x - (w - pad_x * 2.0) * 0.5;
             if let Some(icon) = self.icon {
                 let r = Rect::from_min_size(
@@ -190,14 +196,13 @@ impl Widget for Button {
         if enabled {
             response = response.on_hover_cursor(CursorIcon::PointingHand);
         }
-        if let Some(tip) = self.tooltip.or(self.label) {
+        if self.tooltip.is_some() || self.a11y.is_some() || self.shortcut.is_some() {
+            let tip = self.tooltip.unwrap_or(name);
             let text = match self.shortcut {
                 Some(sc) => format!("{tip}  ·  {sc}"),
                 None => tip,
             };
-            if self.icon.is_some() || text.contains('·') {
-                response = response.on_hover_text(text);
-            }
+            response = response.on_hover_text(text);
         }
         response
     }
