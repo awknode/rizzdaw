@@ -77,6 +77,8 @@ pub struct Staging(PathBuf);
 impl Staging {
     pub fn new(folder: &Path) -> io::Result<Self> {
         let dir = folder.join(format!(".rizz-export-{}", rizz_core::ProjectId::new()));
+        // `mode` is unix-only; without the attribute Windows clippy flags the unused mut.
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
