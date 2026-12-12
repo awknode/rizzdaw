@@ -244,11 +244,49 @@ impl Studio {
         self.printing = Some(print::spawn(
             session.paths.local.join("Prints"),
             name,
-            frames,
+            print::Source::Frames(frames),
             rate,
             cursor(session),
         )?);
         self.status = "Writing WAV…".into();
+        Ok(())
+    }
+
+    fn print_clap(
+        &mut self,
+        session: &Session,
+        key: &rizz_plugin::FileKey,
+        id: &str,
+    ) -> Result<(), String> {
+        if self.tab != Some(Tab::Midi)
+            || session.read_only()
+            || self.protected.is_some()
+            || self.busy()
+            || self.midi.recording()
+            || session.host().scan_running()
+        {
+            return Err("Instrument printing unavailable".into());
+        }
+        let rate = session.engine().sample_rate;
+        let job = crate::instrument::Job {
+            key: key.clone(),
+            id: id.to_owned(),
+            notes: self.midi.notes(),
+            ticks: self.midi.length_ticks(),
+            bpm: session.doc().tempo_bpm,
+            rate,
+        };
+        if job.notes.is_empty() {
+            return Err("Add notes to the piano roll first".into());
+        }
+        self.printing = Some(print::spawn(
+            session.paths.local.join("Prints"),
+            "Instrument",
+            print::Source::Instrument(job),
+            rate,
+            cursor(session),
+        )?);
+        self.status = "Printing CLAP instrument…".into();
         Ok(())
     }
 

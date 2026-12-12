@@ -6,10 +6,15 @@ use std::thread::{self, JoinHandle};
 
 pub(super) type Output = Result<(PathBuf, i64), String>;
 
+pub(super) enum Source {
+    Frames(Vec<[f32; 2]>),
+    Instrument(crate::instrument::Job),
+}
+
 pub(super) fn spawn(
     folder: PathBuf,
     name: &str,
-    frames: Vec<[f32; 2]>,
+    source: Source,
     rate: u32,
     at: i64,
 ) -> Result<JoinHandle<Output>, String> {
@@ -18,6 +23,10 @@ pub(super) fn spawn(
         .name("studio-print".into())
         .spawn(move || {
             std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            let frames = match source {
+                Source::Frames(data) => data,
+                Source::Instrument(job) => job.render(&folder)?,
+            };
             write(&path, &frames, rate).map_err(|e| format!("{}: {e}", path.display()))?;
             Ok((path, at))
         })

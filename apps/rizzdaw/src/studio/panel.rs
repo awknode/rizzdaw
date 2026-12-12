@@ -145,6 +145,32 @@ impl Studio {
                         if before != self.sampled {
                             self.stop();
                         }
+                        ui.add_enabled_ui(!self.busy(), |ui| {
+                            ui.menu_button("Print CLAP…", |ui| {
+                                ui.set_max_width(320.);
+                                ui.label("Choose a trusted instrument to print these notes with its default patch. Adds a stereo audio track at the cursor. Preview stays unchanged.");
+                                ui.separator();
+                                if session.host().scan_running() {
+                                    ui.label("Scanning plugins…");
+                                    return;
+                                }
+                                let mut instruments = crate::instrument::candidates(session.host().cache()).peekable();
+                                if instruments.peek().is_none() {
+                                    ui.label("No scanned CLAP instruments with zero audio inputs and mono or stereo output.");
+                                }
+                                egui::ScrollArea::vertical().max_height(220.).show(ui, |ui| {
+                                    for (key, plugin) in instruments {
+                                        if ui.button(format!("Print {} · {}", plugin.name, plugin.vendor))
+                                            .on_hover_text(format!("{}\n{}", plugin.id, key.path.display())).clicked() {
+                                            ui.close();
+                                            if let Err(e) = self.print_clap(session, key, &plugin.id) {
+                                                self.status = e;
+                                            }
+                                        }
+                                    }
+                                });
+                            });
+                        });
                         if ui
                             .add_enabled(!self.busy() && self.can_load(session), Button::new("Load selected MIDI"))
                             .on_hover_text("Replace the piano roll draft with the selected clip's full pattern")
