@@ -7,11 +7,30 @@ desktop audio workstation built in Rust. Arrange clips on a GPU-drawn timeline,
 shape the sound with native effects and CLAP plugins, and export the same
 project from the app or the command line.
 
-[Start with a song](#play-afterglow) · [Build and run](#build-and-run) · [Studio guide](docs/studio.md) · [Keyboard controls](#keyboard-controls) · [Contribute](#contribute)
+[Follow a sound](#follow-a-sound) · [Build and run](#build-and-run) · [Studio guide](docs/studio.md) · [Keyboard controls](#keyboard-controls) · [Contribute](#contribute)
 
-> **Live preview.** `preview/live` adds editable, tempo-aware synth clips to
-> the Studio workspace. `main` is the Windows-verified Wave 3 build. Try
-> these development features with a copy of your project.
+> **Mix preview.** `preview/mix` includes Studio, Live and Mix Map. `main`
+> is the Windows-verified Wave 3 build. Use a copy of your project to try
+> the preview. Older builds won't play the new routing or automation.
+
+## Follow a sound
+
+![Mix Map showing Afterglow's drum and bass group, shared effects and final output](docs/screenshots/mix-map.png)
+
+Open **Mix Map** or start with this playable example:
+
+```sh
+cargo run --locked -p rizzdaw -- --mix-map examples/afterglow/Afterglow-Mix.rizz.json
+```
+
+Press **Space**. Follow the lines from Drums and Bass to Rhythm. Lower
+Rhythm's volume to turn down both parts together. Now mute Echo: listen for
+the repeats to disappear while the lead keeps playing.
+
+Drag a cable or choose a destination by name. To make one part dip when
+another plays, select the quieter part and choose **Make space for**.
+The [Mix Map guide](docs/mix-map.md) walks through each connection and
+shows how to draw a fade.
 
 ## Play Afterglow
 
@@ -60,7 +79,7 @@ and [Rustup](https://rustup.rs/). The repository pins Rust 1.100.1.
 | Linux x86-64 | ALSA headers, X11/Wayland development files and a Vulkan driver. [Debian package list and device setup](docs/linux-development.md). |
 
 ```sh
-git clone --branch preview/live https://github.com/mojomast/rizzdaw.git
+git clone --branch preview/mix https://github.com/mojomast/rizzdaw.git
 cd rizzdaw
 cargo build --locked -p rizzdaw -p rizzdaw-cli
 cargo run --locked -p rizzdaw

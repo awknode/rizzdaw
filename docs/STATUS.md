@@ -1,5 +1,23 @@
 # RizzDAW — implementation status
 
+## Mix preview · 2026-12-12
+
+`preview/mix` builds on `preview/live` (`8f7350b`). Start with the
+[Mix Map guide](mix-map.md), [design notes](mix-map-design.md) and
+[integration evidence](evidence/mix-linux.md). Native Windows acceptance is pending.
+
+| Area | Evidence |
+|---|---|
+| Acyclic groups, post-fader sends, ducking, effect returns and sample-timed volume/pan | [T-64](evidence/T-64.md), [T-65](evidence/T-65.md) |
+| Canvas, named connections, undo, persistence, automation editor | [T-66](evidence/T-66.md), [T-67](evidence/T-67.md) |
+| Review, solo isolation, delayed automation and transport fade | [T-68](evidence/T-68.md), [T-70](evidence/T-70.md), [T-71](evidence/T-71.md) |
+| Direct launch, editable track names and large-project framing | [T-69](evidence/mix-linux.md), [T-72](evidence/T-72.md), [T-73](evidence/T-73.md) |
+
+Each track has a main output, one optional post-fader copy and one optional
+ducking source. Automation covers volume and stereo balance at constant tempo.
+Filter and plugin lanes, tempo maps, more sends per track, live CLAP
+instrument tracks and device-clock calibration remain open.
+
 ## Live preview · 2026-12-12
 
 `preview/live` builds on Studio `4482953`. See [Linux results](evidence/live-linux.md),
@@ -14,9 +32,8 @@
 | Recursive library, search, audition and import | [T-58](evidence/T-58.md) |
 | Independent review and follow-up | [T-60](evidence/T-60.md), [T-61](evidence/T-61.md), [T-62](evidence/T-62.md), [T-63](evidence/T-63.md) |
 
-Live playback currently covers built-in synth clips. CLAP instruments print
-to audio. Persistent live plugin instruments, automation, buses, sidechains,
-tempo maps and device-clock calibration remain open. The entries below
+Live playback in this earlier build covers built-in synth clips. CLAP instruments print
+to audio. The entries below
 describe earlier baselines.
 
 ## Studio preview · 2026-12-12

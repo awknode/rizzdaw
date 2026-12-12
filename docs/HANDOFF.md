@@ -3,9 +3,29 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
+## Mix preview · 2026-12-12
+
+Use **`preview/mix`** as the complete development candidate. It includes
+Studio, Live `8f7350b` and the integrated Mix Map. Do not stack individual
+task branches on this candidate. `main` remains at the verified Wave 3 baseline.
+
+1. Build `cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin`.
+   Launch `cargo run --locked -p rizzdaw -- --mix-map examples/afterglow/Afterglow-Mix.rizz.json`.
+   Follow the [listening and usability checks](mix-map-design.md#acceptance-session).
+2. On local Windows MSVC, run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1`
+   successfully **before any merge**, and repeat after integration. Review the
+   Studio-strip and palette changes on the reference GPU. Keep snapshot
+   thresholds intact. See [Linux integration evidence](evidence/mix-linux.md).
+3. Run `py -3 scripts/check-mix-map.py`, `py -3 scripts/check-live-midi.py`
+   and `py -3 scripts/check-afterglow.py`, the standalone journeys, persistence
+   fault injection, [Studio hardware checks](studio-acceptance.md) and the
+   ten-minute device performance run. T-52 remains open for WASAPI review.
+
+The sections below describe previous candidates.
+
 ## Live preview · 2026-12-12
 
-Use `preview/live` as the complete development candidate. It already includes
+`preview/live` includes
 Studio and T-53 through T-63. Start with [Afterglow Live](../examples/afterglow/README.md)
 and [Linux evidence](evidence/live-linux.md). Run the native Windows gate on
 the candidate before integration. Test the [Studio acceptance session](studio-acceptance.md)

@@ -8,10 +8,10 @@ no external plugins or downloaded samples.
 ### Try mixing by ear
 
 ```sh
-cargo run --locked -p rizzdaw -- examples/afterglow/Afterglow-Mix.rizz.json
+cargo run --locked -p rizzdaw -- --mix-map examples/afterglow/Afterglow-Mix.rizz.json
 ```
 
-Open **Mix Map** and play the song. Listen for one change at a time:
+Press **Space** to play in [Mix Map](../../docs/mix-map.md). Listen for one change at a time:
 
 1. **Turn down the rhythm.** Follow Drums and Bass to Rhythm. Lower just
    Rhythm. Both parts get quieter, but you keep the balance between them.

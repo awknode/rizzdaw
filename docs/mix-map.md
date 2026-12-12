@@ -5,6 +5,23 @@ Press **Space** to play the song, then open **Mix Map**. Start with the
 Lead. You can trace its path to the final mix and a second path to Echo.
 Mute Echo for a moment. The lead stays; only its repeats disappear.
 
+![The Chords card selected while Afterglow plays](screenshots/mix-map.png)
+
+**Find a sound.** Select its card, or use the list at the top of the
+right panel. The highlighted lines show the signal path. A solid line is
+the main sound, a dashed line is a copy and a dotted line is a cue. The
+meters show where audio is flowing. **M** means Mute and **S** means Solo.
+
+**Connect it.** Use the three named choices in the panel. Or drag the round
+dot to a group, and the **+** dot to an effect. **Reset** returns the main
+sound to Final mix. **Disconnect** removes a copy or cue. **Ctrl+Z** undoes
+the last change. Use **Back** or **Esc** to return to the song and save.
+
+**Make room.** Drag a card by its title to move it. Drag the background to
+look around, use the wheel to zoom, or choose **Fit** to see the whole song.
+**Auto-layout** puts the cards back in order. Moving cards doesn't change
+the sound.
+
 ## Which connection do I want?
 
 | What you want to hear | What to change | Try it in Afterglow |
@@ -16,15 +33,17 @@ Mute Echo for a moment. The lead stays; only its repeats disappear.
 
 ### One control for several sounds
 
-Make a group, give it a name you'll recognize, then choose it as the main
-destination for each sound you want in it. Try **Voices**, **Drums**, or
+Press **+ Group**, select **Rename** and enter a name you'll recognize.
+Choose **Apply**, then select each sound you want in the group and set
+**Sound goes to** to the new name. Try **Voices**, **Drums**, or
 **Backing**. A track has one main destination. If you hear the part twice,
 look for a second path through a copy. To take a sound out of a group,
 route its main output straight to the final mix again.
 
 ### Add space without losing the original
 
-**Room** adds short reflections. **Echo** repeats the sound every half beat.
+Press **+ Room** for short reflections or **+ Echo** for repeats every half beat.
+Select the original track again and choose the new effect under **Also send a copy**.
 At 120 BPM, the first repeat arrives a quarter of a second later. To give
 several sounds the same space, use the same effect for each. The copy level
 sets how much of one sound goes in; the effect's volume changes the result
@@ -32,7 +51,7 @@ for everyone. Lowering or muting a source also lowers its copy.
 
 ### Let the kick come through
 
-Select **Bass** first. Use **Drums** as the cue. On each hit the bass dips
+Select **Bass** first. Choose **Drums** under **Make space for**. On each hit the bass dips
 briefly, then comes back up. This is sometimes called *sidechain ducking*.
 It doesn't add the drum sound to the bass track. Start at about 3 dB for a
 subtle change or 6 dB to make it easier to hear. If the bass seems to pulse
@@ -40,6 +59,9 @@ too much, reduce the amount.
 
 ### Make a fade
 
+Scroll the right panel to **Automation** and choose **Volume**. **Fade in**
+replaces the line across the whole displayed time range. For a shorter fade,
+click the graph to add points, drag to move them or right-click to delete.
 Think of the line as a series of instructions: “start quiet here, reach
 normal volume there.” Put the first level point at −24 dB and the next at
 0 dB one bar later. The line follows the song, including when you loop.
@@ -53,6 +75,8 @@ left and positive goes right.
   group they all pass through. Check which tracks are soloed, too.
 - **A connection is refused:** follow the path back from the destination.
   A route cannot feed itself, even through another group or a cue.
+- **You can't remove a group:** select each card feeding the group and
+  reset its output or disconnect its copy first. Check for cues too.
 - **The final mix is too loud:** turn down the loudest sources or their
   group together. Adding several copies can raise the combined level.
 - **The end of an echo is cut off in an export:** render extra bars. For
