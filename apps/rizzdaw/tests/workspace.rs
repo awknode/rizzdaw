@@ -133,10 +133,14 @@ fn draft_transpose_reaches_the_timeline_only_on_update_and_tracks_undo() {
     let original = keys(h.state().as_ref().unwrap());
     assert_eq!(original.len(), 19);
     let revised: Vec<_> = original.iter().map(|n| n + 12).collect();
-    for name in ["Edit", "+12"] {
-        h.get_by_label(name).click();
-        h.run_steps(4);
-    }
+    // The compact piano roll's Edit menu sits below the main Edit menu.
+    h.query_all_by_label("Edit")
+        .find(|item| item.rect().top() > 100.)
+        .unwrap()
+        .click();
+    h.run_steps(4);
+    h.get_by_label("+12").click();
+    h.run_steps(4);
     assert_eq!(keys(h.state().as_ref().unwrap()), original);
     h.get_by_label("Update MIDI clip").click();
     let deadline = Instant::now() + Duration::from_secs(10);
