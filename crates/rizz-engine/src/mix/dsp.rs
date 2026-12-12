@@ -4,6 +4,8 @@ use super::{Patch, Point, Role};
 use rizz_core::{ConstantTempoMap, Ticks, TimeMap, TrackId};
 use rizz_dsp::db_to_lin;
 
+#[cfg(test)]
+mod tests;
 mod wet;
 
 /// One plan's processing state for a single track or bus.
