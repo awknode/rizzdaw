@@ -49,6 +49,7 @@ pub enum CommandId {
     ToggleReduceMotion,
     // Help / developer
     ShowShortcuts,
+    About,
     ToggleDevOverlay,
     StyleGallery,
 }
@@ -290,6 +291,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         None,
         "animation accessibility"
+    ),
+    cmd!(
+        About,
+        "About RizzDAW",
+        Help,
+        None,
+        "version credits license repository issues"
     ),
     cmd!(
         ShowShortcuts,
