@@ -16,6 +16,7 @@
 //! Adapter traits implemented by other crates in Wave 2 live in [`adapters`].
 
 pub mod adapters;
+pub mod adapters_impl;
 pub mod alloc_guard;
 mod clock;
 mod config;
@@ -31,6 +32,7 @@ pub use adapters::{
     MediaBuffer, MediaProvider, NoPlugins, PluginDevice, PluginProvider, ProcessorFactory,
     VecMediaBuffer,
 };
+pub use adapters_impl::{DspProcessorFactory, MediaCacheProvider};
 pub use clock::{Clock, MonotonicClock};
 pub use config::EngineConfig;
 pub use engine::{Engine, EngineError, EngineParts, TRANSPORT_FADE_MS};
