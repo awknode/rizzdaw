@@ -84,6 +84,11 @@ def workshop_path(folder, name, accepts):
     return None
 
 
+def input_wav(folder, name):
+    path = workshop_path(folder, name, wav_name)
+    return path if path is not None and ordinary(path) else None
+
+
 def list_files(folder, key, accepts):
     files, pending = [], [folder]
     remaining = MAX_ENTRIES
@@ -139,6 +144,8 @@ def tools(write, live, transport):
         tool('rizz_songs', 'List projects here and one folder deep.'),
         tool('rizz_wavs', 'List WAV files here and one folder deep.'),
         tool('rizz_analyze', 'Measure WAV sample peak, clipping, RMS, correlation and loudness.', wav=wav),
+        tool('rizz_align', 'Estimate recorded lag against a same-rate reference WAV. No changes are applied.',
+             reference=wav, recorded=wav),
         tool('rizz_inspect', 'Read tracks, clips, IDs and source revision.', song=song),
         tool('rizz_plan', 'Preview all edits without saving.', song=song, recipe=recipe),
     ]
@@ -284,8 +291,8 @@ def invoke(command, data=b''):
 
 
 def analyze(config, name):
-    path = workshop_path(config.folder, name, wav_name)
-    if path is None or not ordinary(path):
+    path = input_wav(config.folder, name)
+    if path is None:
         return failure('invalid_wav', 'Choose a regular WAV from rizz_wavs.')
     # Analyze emits a bare report on success and path-bearing text on stderr on failure.
     proc = subprocess.run([config.cli, 'analyze', path], stdin=subprocess.DEVNULL,
@@ -328,8 +335,8 @@ def beat(config, args):
     if sliced != ('sample' in args):
         return failure('invalid_sample', 'Supply one sample WAV exactly when using slice pads.')
     if sliced:
-        sample = workshop_path(config.folder, args['sample'], wav_name)
-        if sample is None or not ordinary(sample):
+        sample = input_wav(config.folder, args['sample'])
+        if sample is None:
             return failure('invalid_sample', 'Choose a regular WAV from rizz_wavs.')
         command.extend(['--sample', sample])
     result = invoke(command, data)
@@ -380,6 +387,12 @@ def execute(config, name, args):
         return list_files(folder, 'wavs', wav_name)
     if name == 'rizz_analyze':
         return analyze(config, args['wav'])
+    if name == 'rizz_align':
+        reference = input_wav(folder, args['reference'])
+        recorded = input_wav(folder, args['recorded'])
+        if reference is None or recorded is None:
+            return failure('invalid_wav', 'Choose two regular WAV files from rizz_wavs.')
+        return invoke([config.cli, 'align', reference, recorded])
     if name == 'rizz_beat':
         return beat(config, args)
     if name == 'rizz_new_song':

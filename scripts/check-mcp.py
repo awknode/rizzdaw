@@ -1,9 +1,10 @@
-"""Black-box test of the stdio bridge with a Pulse-capable RizzDAW CLI."""
+"""Black-box test of the stdio bridge with a Link-capable RizzDAW CLI."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import random
 import shutil
 import socket
 import subprocess
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import time
 import uuid
+import wave
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / 'examples' / 'afterglow' / 'Afterglow-Mix.rizz.json'
@@ -190,10 +192,31 @@ def verify_wavs(session, folder, song, recipe):
     data(invalid, 'invalid_wav')
     assert str(folder) not in str([first, made, bar, hit, invalid])
 
+    reference, recorded = 'Cue.wav', 'Takes/Late.wav'
+    cue = random.Random(97).randbytes(8192)
+    for name, audio in [(reference, cue), (recorded, bytes(960) + cue)]:
+        with wave.open(str(folder / name), 'wb') as out:
+            out.setparams((1, 2, 48000, 0, 'NONE', 'not compressed'))
+            out.writeframes(audio)
+    before = [(folder / name).read_bytes() for name in (reference, recorded)]
+    missing, aligned, broken = session(tool('align', recorded=recorded),
+                                       tool('align', reference=reference, recorded=recorded),
+                                       tool('align', reference=reference, recorded='Invalid.wav'))
+    assert missing['error']['code'] == -32602
+    timing = data(aligned)
+    assert timing['sample_rate'] == 48000 and timing['lag_frames'] == 480
+    assert timing['lag_ms'] == 10 and timing['correction_ms'] == -10 and timing['confidence'] > 0.99
+    data(broken, 'invalid_wav')
+    assert str(folder) not in str([aligned, broken])
+    assert before == [(folder / name).read_bytes() for name in (reference, recorded)]
+
     unsafe = ['../outside.wav', str(folder.parent / 'outside.wav'), r'Takes\hit.wav', 'Takes//hit.wav',
               'Takes/Deep/hit.wav', 'Missing/hit.wav', 'NUL.wav', 'a:track.wav', 'other.rizz', None]
     if os.name != 'nt':
         unsafe.append('Linked/escape.wav')
+    for reply in session(*(tool('align', reference=a, recorded=b) for name in unsafe + inaccessible
+                           for a, b in [(name, recorded), (reference, name)])):
+        data(reply, 'invalid_wav')
     for reply in session(*(tool('beat', rack='breaks', output=n) for n in unsafe), write=True):
         data(reply, 'invalid_output')
     dest = 'Bad.wav'
@@ -262,7 +285,7 @@ def verify(cli, folder):
 
     listing, songs, catalog, inspect = session(request('tools/list'), tool('songs'),
                                                tool('actions'), tool('inspect', song=song))
-    readonly = {'rizz_actions', 'rizz_songs', 'rizz_inspect', 'rizz_plan', 'rizz_analyze', 'rizz_wavs'}
+    readonly = {'rizz_actions', 'rizz_songs', 'rizz_inspect', 'rizz_plan', 'rizz_analyze', 'rizz_align', 'rizz_wavs'}
     assert {t['name'] for t in listing['result']['tools']} == readonly
     assert data(songs)['songs'] == [song]
     assert any(a['op'] == 'mix' for a in data(catalog)['actions'])
@@ -361,7 +384,7 @@ def verify(cli, folder):
     full = data(session(tool('inspect', song='New idea/Full.rizz'))[0])
     hits = next(t for t in full['tracks'] if t['name'] == 'Drums')['clips']
     assert [c['start_ticks'] for c in hits] == [0, 3840, 7680, 11520]
-    print('MCP: discovery, guards, preset and slice beats, analysis, new song and plan/apply/reopen passed')
+    print('MCP: discovery, guards, beats, analysis, alignment, new song and plan/apply/reopen passed')
 
 
 if __name__ == '__main__':
