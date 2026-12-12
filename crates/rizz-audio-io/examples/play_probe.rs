@@ -4,11 +4,12 @@
 //!
 //! Run: `cargo run -p rizz-audio-io --example play_probe -- <wav> [device-id-substring]`
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+#[cfg(not(windows))]
+fn main() -> Result<(), &'static str> {
+    Err("play_probe requires WASAPI on Windows")
+}
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-
+#[cfg(windows)]
 fn read_wav_f32(path: &str) -> (Vec<f32>, u32) {
     let raw = std::fs::read(path).expect("read wav");
     let mut pos = 12usize;
@@ -34,7 +35,12 @@ fn read_wav_f32(path: &str) -> (Vec<f32>, u32) {
     (vals, rate)
 }
 
+#[cfg(windows)]
 fn main() {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+
     if std::env::args().nth(1).as_deref() == Some("list") {
         let host = cpal::host_from_id(cpal::HostId::Wasapi).expect("wasapi host");
         for d in host.output_devices().expect("output devices") {

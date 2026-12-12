@@ -5,13 +5,18 @@
 //!
 //! Run: `cargo run -p rizz-audio-io --example capture_probe -- [seconds]`
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::time::{Duration, Instant};
+#[cfg(not(windows))]
+fn main() -> Result<(), &'static str> {
+    Err("capture_probe requires WASAPI on Windows")
+}
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-
+#[cfg(windows)]
 fn main() {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::time::{Duration, Instant};
+
     if std::env::args().nth(1).as_deref() == Some("list") {
         let host = cpal::host_from_id(cpal::HostId::Wasapi).expect("wasapi host");
         for d in host.input_devices().expect("input devices") {

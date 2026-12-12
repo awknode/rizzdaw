@@ -6,14 +6,19 @@
 //!
 //! Run: `cargo run -p rizz-audio-io --example duplex_probe -- <output-id-sub> <input-id-sub>`
 
-use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::time::Duration;
+#[cfg(not(windows))]
+fn main() -> Result<(), &'static str> {
+    Err("duplex_probe requires WASAPI on Windows")
+}
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-
+#[cfg(windows)]
 fn main() {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use std::sync::Arc;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::time::Duration;
+
     let out_filter = std::env::args().nth(1).expect("output id substring");
     let in_filter = std::env::args().nth(2).expect("input id substring");
     let host = cpal::host_from_id(cpal::HostId::Wasapi).expect("wasapi host");
