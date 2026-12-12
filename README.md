@@ -7,11 +7,26 @@ desktop audio workstation built in Rust. Arrange clips on a GPU-drawn timeline,
 shape the sound with native effects and CLAP plugins, and export the same
 project from the app or the command line.
 
-[Follow a sound](#follow-a-sound) · [Build and run](#build-and-run) · [Studio guide](docs/studio.md) · [Keyboard controls](#keyboard-controls) · [Contribute](#contribute)
+[Create a phrase](#create-a-phrase) · [Build and run](#build-and-run) · [Studio guide](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [Keyboard controls](#keyboard-controls)
 
-> **Mix preview.** `preview/mix` includes Studio, Live and Mix Map. `main`
+> **Create preview.** `preview/create` includes Studio, Live and Mix Map. `main`
 > is the Windows-verified Wave 3 build. Use a copy of your project to try
 > the preview. Older builds won't play the new routing or automation.
+
+## Create a phrase
+
+![Arpeggio preview with the third bar selected](docs/screenshots/create-generator.png)
+
+In **MIDI Studio → Generate**, choose Chords, Arpeggio or Bass. Try a
+progression, audition each bar, then change one chord. When you're happy,
+put the notes in the piano roll and edit them individually.
+
+**Working with an agent?** Use the same generator from the CLI. Run
+`rizzdaw-cli actions` for the catalog and `rizzdaw-cli inspect <song>`
+for the project's tracks, clips, notes and mix. Preview edits with `plan`,
+then use `apply` to write a separate project. The [Moonrise walkthrough](docs/agent-guide.md)
+turns Afterglow into a new four-bar arrangement with a swung lead and a
+filter sweep. Open the result in the app to keep playing.
 
 ## Follow a sound
 
@@ -79,7 +94,7 @@ and [Rustup](https://rustup.rs/). The repository pins Rust 1.100.1.
 | Linux x86-64 | ALSA headers, X11/Wayland development files and a Vulkan driver. [Debian package list and device setup](docs/linux-development.md). |
 
 ```sh
-git clone --branch preview/mix https://github.com/mojomast/rizzdaw.git
+git clone --branch preview/create https://github.com/mojomast/rizzdaw.git
 cd rizzdaw
 cargo build --locked -p rizzdaw -p rizzdaw-cli
 cargo run --locked -p rizzdaw

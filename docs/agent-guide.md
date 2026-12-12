@@ -5,12 +5,24 @@ edits its in-memory copy. Save before handing off to an agent, then open
 the **new** file it returns. There is no need to drive a mouse or keep a
 window open for a file edit.
 
-## Five-minute example: Moonrise
+## Start from scratch
 
 Start in the repository root. Build both apps with `cargo build --locked
 -p rizzdaw -p rizzdaw-cli`. The examples below use `rizzdaw-cli` and
 `rizzdaw` on PATH; for a local debug build use `./target/debug/rizzdaw-cli`
 or `./target/debug/rizzdaw` (add `.exe` on Windows).
+
+```sh
+rizzdaw-cli new-song FirstSong --bars 4 --bpm 105 --root 57 --scale minor --swing 22
+rizzdaw-cli inspect FirstSong/Song.rizz
+rizzdaw FirstSong/Song.rizz
+```
+
+Choose a fresh folder name. The result is a portable song with editable
+Chords, Bass and Lead clips and three backing WAVs. Copy the entire folder
+to move it. For a desktop-first start, try **MIDI Studio → Generate**.
+
+## Five-minute example: Moonrise
 
 ```sh
 rizzdaw-cli actions
@@ -36,6 +48,10 @@ Select **Lead**, press **Space**, then scroll to **Automation** and select
 return to the arrangement and select the lead clip. In MIDI Studio, use
 **Load selected MIDI**. After editing, choose **Update MIDI clip** and save.
 The Studio draft and a clip on the timeline are separate until you update it.
+
+![Moonrise in Mix Map showing the Lead filter envelope](screenshots/create-filter.png)
+
+![The same 32-note lead loaded into MIDI Studio](screenshots/create-roll.png)
 
 ## A reliable agent loop
 
@@ -71,6 +87,35 @@ For example, send the following request to an agent with CLI access:
 | Volume points | Relative dB. Zero leaves the track fader alone. |
 | Pan points | −1 left, 0 unchanged, +1 right. |
 | Cutoff points | 20–20,000 Hz. An empty lane bypasses the filter. |
+
+## Action map
+
+| Goal | Desktop | Recipe operations |
+|---|---|---|
+| Write or replace a phrase | MIDI Studio → Generate, piano roll | `compose`, `notes` |
+| Change the arrangement | Timeline, transport | `clip`, `tempo`, `loop` |
+| Balance the song | Mixer, Final mix | `mix`, `master` |
+| Connect sounds | Mix Map groups, copies and cues | `bus`, `route` |
+| Move a control over time | Mix Map → Automation | `automate` |
+| Add and adjust built-in effects | Devices | `insert`, `device` |
+
+Each `actions` entry includes an example. For instance, add a room and
+send the lead to it in one batch:
+
+```json
+{"version":1,"actions":[
+  {"op":"bus","role":"room","name":"Hall"},
+  {"op":"route","track":"Lead","send":"Hall","send_db":-14}
+]}
+```
+
+Operations run in order. A later action can reference a group by its new
+name. The batch limit is 128 actions, with a 1 MiB recipe and a 32 MiB
+project input limit. Use the live `actions` catalog for field constraints.
+`notes` replaces the full pattern, including any notes outside timeline
+trims. Preserve notes you want to keep. Editing a synth clip by recipe
+changes its live notes and retains its existing backing WAV. Use a current
+build to play the edits; an older audio-only reader can play the old take.
 
 The installed catalog is the source of truth for programmatic edits. Physical
 recording, MIDI device selection and plugin editor gestures still require the

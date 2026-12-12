@@ -62,6 +62,8 @@ try {
             # tracked inputs only: a developer may have local renders or edits.
             $guideDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'docs')
             Copy-Item -LiteralPath 'docs/agent-guide.md' -Destination $guideDir.FullName
+            $shots = New-Item -ItemType Directory -Path (Join-Path $guideDir.FullName 'screenshots')
+            Copy-Item -LiteralPath 'docs/screenshots/create-filter.png','docs/screenshots/create-roll.png' -Destination $shots.FullName
             $demoDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'examples/afterglow') -Force
             foreach ($file in 'Afterglow-Mix.rizz.json','moonrise.recipe.json','break.wav','sub.wav','chords.wav','glass.wav') {
                 Copy-Item -LiteralPath (Join-Path 'examples/afterglow' $file) -Destination $demoDir.FullName

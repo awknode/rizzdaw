@@ -60,6 +60,9 @@ cargo clippy --manifest-path tests/journeys/Cargo.toml --target-dir target --loc
 - `gui.rs` (`gui` feature): Covers the real composition root, including file
   drops, pointer drags, mixer and device fast paths, shortcuts, unsaved guard,
   CLAP controls and state, and null playback scope vs CLI renders.
+- `gui/handoff.rs`: apply the Moonrise recipe using the real CLI, open the
+  resulting binary project in the native app, restore the pattern in the
+  piano roll and verify the filter points and clean session after Mix Map.
 - `gui/crash.rs`: Ctrl+S through `RizzApp` after two completed autosaves
   (one explicitly requested, one timer-driven). The parent observes the
   worker's real temporary file before killing the child. A fresh app
