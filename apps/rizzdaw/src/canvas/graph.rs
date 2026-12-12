@@ -140,8 +140,12 @@ impl Graph {
                 if route != Route::Main && target.is_none() {
                     continue;
                 }
-                let Some(&j) = index.get(&target) else {
-                    return Err(format!("{} has a missing connection. Try Undo.", n.name));
+                // Match the compiler's legacy missing-link fallback. Keep the
+                // original ID in the inspector so the user can repair it.
+                let j = match index.get(&target) {
+                    Some(&j) => j,
+                    None if route == Route::Main => nodes.len() - 1,
+                    None => continue,
                 };
                 edges.push(if route == Route::Space {
                     (j, i, route)

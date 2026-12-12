@@ -21,7 +21,7 @@ impl Canvas {
             format!(
                 "{} goes to {}",
                 n.name,
-                g.nodes[g.find(n.patch.output).unwrap_or(selected)].name
+                g.nodes[g.find(n.patch.output).unwrap_or(g.nodes.len() - 1)].name
             )
         };
         let mut summary = section(
@@ -192,14 +192,34 @@ impl Canvas {
                 };
                 let z = self.view.zoom;
                 let mut points = vec![];
-                // Cross a middle column through its nearest gap, never through a card.
-                if dest.x - start.x > 350. * z
+                // A return to the same column (notably Make space) needs to
+                // wrap around the cards or both its arrow and line disappear.
+                if dest.x < start.x && (dest.y - start.y).abs() > 85. * z {
+                    let y = dest.y + (start.y - dest.y).signum() * 64. * z;
+                    let turn = pos2(start.x + 26. * z, y);
+                    let end = pos2(dest.x - 12. * z, y);
+                    curve_between(
+                        &mut points,
+                        start,
+                        turn,
+                        vec2(51. * z, 0.),
+                        vec2(37. * z, 0.),
+                    );
+                    points.push(end);
+                    curve_between(
+                        &mut points,
+                        end,
+                        dest,
+                        vec2(-21. * z, 0.),
+                        vec2(-28. * z, 0.),
+                    );
+                } else if dest.x - start.x > 350. * z
                     && g.nodes.iter().any(|n| n.patch.role != Role::Track)
                 {
                     let x = (start.x + dest.x) * 0.5;
-                    let mut y = (start.y + dest.y) * 0.5;
+                    let mut y = start.y * 0.75 + dest.y * 0.25;
                     for n in &g.nodes {
-                        let r = self.view.screen(n.rect).expand(13. * z);
+                        let r = self.view.screen(n.rect).expand(10. * z);
                         if r.contains(pos2(x, y)) {
                             y = if y < r.center().y {
                                 r.top()
@@ -378,7 +398,13 @@ impl Canvas {
         hit.on_hover_text(hint);
         let volume = Rect::from_min_size(at(14., 67.), vec2(90., 25.) * z);
         let mut db = n.volume;
-        let mut child = section(ui, volume, Layout::left_to_right(Align::Center));
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .id_salt(("volume", n.id))
+                .max_rect(volume)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        child.set_clip_rect(volume.intersect(ui.clip_rect()));
         child.spacing_mut().interact_size = vec2(88., 24.) * z;
         child.spacing_mut().button_padding = vec2(3., 1.);
         child
@@ -523,12 +549,16 @@ impl Canvas {
 
 fn curve(points: &mut Vec<Pos2>, a: Pos2, b: Pos2, z: f32) {
     let control = vec2(((b.x - a.x).abs() * 0.48).max(55. * z), 0.);
+    curve_between(points, a, b, control, -control);
+}
+
+fn curve_between(points: &mut Vec<Pos2>, a: Pos2, b: Pos2, outgoing: Vec2, incoming: Vec2) {
     for step in 0..=32 {
         let t = step as f32 / 32.;
         let u = 1. - t;
         let q = a.to_vec2() * u.powi(3)
-            + (a + control).to_vec2() * (3. * u * u * t)
-            + (b - control).to_vec2() * (3. * u * t * t)
+            + (a + outgoing).to_vec2() * (3. * u * u * t)
+            + (b + incoming).to_vec2() * (3. * u * t * t)
             + b.to_vec2() * t.powi(3);
         points.push(q.to_pos2());
     }

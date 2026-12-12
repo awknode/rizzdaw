@@ -153,7 +153,6 @@ impl Canvas {
         for route in [Route::Main, Route::Copy, Route::Space] {
             commit |= picker(ui, g, i, route, &mut patch);
         }
-        ui.separator();
         commit |= automation::editor(
             ui,
             &mut patch,
@@ -251,9 +250,14 @@ fn picker(ui: &mut Ui, g: &Graph, i: usize, route: Route, patch: &mut Patch) -> 
             });
         }
     });
-    let selected = current
-        .and_then(|id| g.find(Some(id)))
-        .map_or(off, |idx| g.nodes[idx].name.as_str());
+    let selected = current.and_then(|id| g.find(Some(id))).map_or(
+        if current.is_some() {
+            "Missing card · choose another"
+        } else {
+            off
+        },
+        |idx| g.nodes[idx].name.as_str(),
+    );
     egui::ComboBox::from_id_salt((g.nodes[i].id, route))
         .width(ui.available_width())
         .truncate()

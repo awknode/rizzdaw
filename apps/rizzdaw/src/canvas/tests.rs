@@ -3,7 +3,7 @@ use crate::{AppOptions, AppPaths};
 use egui_kittest::{Harness, kittest::Queryable};
 
 #[test]
-fn navigate_without_editing() {
+fn native_view_drag_keyboard_copy_disconnect_undo_and_layout() {
     let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     let options = AppOptions {
         null_audio: true,
@@ -72,6 +72,11 @@ fn navigate_without_editing() {
         Patch::read(&s.document().tracks()[0]).unwrap().output,
         Some(s.doc().tracks[4].id)
     );
+    // Making the vocal duck from its own group would feed a downstream
+    // control signal back into the vocal. A duplicate copy is invalid too.
+    let g = Graph::read(s).unwrap();
+    assert!(g.eligible(0, Route::Space)[4].is_err());
+    assert!(g.eligible(0, Route::Copy)[4].is_err());
     h.get_by_label("Also send a copy: Add echo or room without losing the original.")
         .focus();
     h.run_steps(2);
@@ -110,11 +115,38 @@ fn navigate_without_editing() {
             .output
             .is_some()
     );
+    let start = h.get_by_label("Select Bass").rect().center();
+    let end = start + vec2(44., 13.);
+    h.hover_at(start);
+    h.run_steps(2);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    h.drop_at(end);
+    h.run_steps(3);
+    let s = &h.state().as_ref().unwrap().1;
+    assert!(
+        Patch::read(&s.document().tracks()[1])
+            .unwrap()
+            .position
+            .is_some()
+    );
+    assert_eq!(s.undo_len(), 10);
+    h.get_by_label("Auto-layout").click();
+    h.run_steps(3);
+    let s = &h.state().as_ref().unwrap().1;
+    assert!(
+        Patch::read(&s.document().tracks()[1])
+            .unwrap()
+            .position
+            .is_none()
+    );
     h.get_by_label("Back").click();
     h.run_steps(2);
     let (map, s) = h.state().as_ref().unwrap();
     assert!(!map.visible());
-    assert_eq!(s.undo_len(), 9);
+    assert_eq!(s.undo_len(), 11);
     drop(h);
     let _ = std::fs::remove_dir_all(home);
 }
