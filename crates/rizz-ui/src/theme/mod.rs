@@ -7,6 +7,7 @@
 //! texture.
 
 pub mod icons;
+pub mod signal;
 pub mod tokens;
 
 pub use icons::Icon;
