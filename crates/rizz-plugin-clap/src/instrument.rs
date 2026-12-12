@@ -14,15 +14,22 @@ use clack_extensions::note_ports::{
     HostNotePorts, HostNotePortsImpl, NoteDialect, NoteDialects, NotePortInfoBuffer,
     NotePortRescanFlags, PluginNotePorts,
 };
+use clack_extensions::params::HostParams;
 use clack_extensions::state::{HostState, PluginState};
 use clack_extensions::tail::{PluginTail, TailLength};
-use clack_host::events::event_types::{NoteOffEvent, NoteOnEvent};
+use clack_host::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEvent};
 use clack_host::events::io::InputEventBuffer;
 use clack_host::prelude::*;
 use rizz_core::time::{ConstantTempoMap, TempoBpm, Ticks, TimeMap};
 
 use crate::host::{HostFlags, HostMainThread, HostShared, host_info};
 use crate::instance::load_entry;
+
+mod parameters;
+pub use parameters::{
+    InstrumentChange, InstrumentParameter, MAX_INSTRUMENT_CHANGES, MAX_INSTRUMENT_PARAMETERS,
+    instrument_parameters,
+};
 
 const BLOCK: usize = 512;
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -48,6 +55,15 @@ enum Patch {
     Restore(Vec<u8>),
 }
 
+impl Patch {
+    fn restore(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() > MAX_INSTRUMENT_STATE_BYTES {
+            return Err(STATE_LIMIT.into());
+        }
+        Ok(Self::Restore(bytes.to_vec()))
+    }
+}
+
 // Fail closed even if a plugin ignores an error returned by clap_ostream.
 #[derive(Default)]
 struct StateWriter {
@@ -70,8 +86,7 @@ impl Write for StateWriter {
     }
 }
 
-// Advertise note support only here, not on the live effects host. Conversely,
-// the offline worker has no editor window or parameter automation.
+// Advertise note support only here, not on the live effects host.
 struct PrintHost;
 
 impl HostHandlers for PrintHost {
@@ -82,6 +97,7 @@ impl HostHandlers for PrintHost {
     fn declare_extensions(builder: &mut HostExtensions<Self>, _: &HostShared) {
         builder
             .register::<HostNotePorts>()
+            .register::<HostParams>()
             .register::<HostLatency>()
             .register::<HostState>()
             .register::<HostAudioPorts>();
@@ -122,16 +138,14 @@ pub fn render_instrument(
     bpm: f64,
     rate: u32,
 ) -> Result<Vec<[f32; 2]>, String> {
-    print(
-        path,
-        plugin_id,
+    InstrumentSequence {
         notes,
         length_ticks,
         bpm,
         rate,
-        Patch::Default,
-    )
-    .map(|p| p.frames)
+        changes: &[],
+    }
+    .render(path, plugin_id)
 }
 
 /// Like [`render_instrument`], but require CLAP state support. `None` starts
@@ -152,35 +166,89 @@ pub fn render_instrument_with_state(
     rate: u32,
     state: Option<&[u8]>,
 ) -> Result<InstrumentPrint, String> {
-    let patch = match state {
-        Some(bytes) if bytes.len() > MAX_INSTRUMENT_STATE_BYTES => return Err(STATE_LIMIT.into()),
-        Some(bytes) => Patch::Restore(bytes.to_vec()),
-        None => Patch::Capture,
-    };
-    print(path, plugin_id, notes, length_ticks, bpm, rate, patch)
+    InstrumentSequence {
+        notes,
+        length_ticks,
+        bpm,
+        rate,
+        changes: &[],
+    }
+    .render_with_state(path, plugin_id, state)
 }
 
-fn print(
+/// A note print with optional global parameter steps. Like [`render_instrument`],
+/// these methods load trusted native code in this process. Use an isolated child.
+pub struct InstrumentSequence<'a> {
+    /// (start tick, duration in ticks, MIDI key, velocity), at 960 PPQ.
+    pub notes: &'a [(u32, u32, u8, u8)],
+    /// Pattern length in ticks.
+    pub length_ticks: u32,
+    /// Constant tempo in beats per minute.
+    pub bpm: f64,
+    /// Output sample rate in Hz.
+    pub rate: u32,
+    /// At most [`MAX_INSTRUMENT_CHANGES`]; ties use caller order before notes.
+    pub changes: &'a [InstrumentChange],
+}
+
+impl InstrumentSequence<'_> {
+    /// Print from defaults without requiring state support.
+    ///
+    /// # Errors
+    /// As for [`render_instrument`], also rejects invalid or unsupported steps.
+    pub fn render(&self, path: &Path, plugin_id: &str) -> Result<Vec<[f32; 2]>, String> {
+        self.print(path, plugin_id, Patch::Default)
+            .map(|p| p.frames)
+    }
+
+    /// Print from defaults or trusted matching bytes; capture post-print state.
+    ///
+    /// # Errors
+    /// As for [`render_instrument_with_state`], also rejects invalid or unsupported steps.
+    pub fn render_with_state(
+        &self,
+        path: &Path,
+        plugin_id: &str,
+        state: Option<&[u8]>,
+    ) -> Result<InstrumentPrint, String> {
+        let patch = state.map_or(Ok(Patch::Capture), Patch::restore)?;
+        self.print(path, plugin_id, patch)
+    }
+
+    fn print(&self, path: &Path, plugin_id: &str, patch: Patch) -> Result<InstrumentPrint, String> {
+        if !(1..=4096).contains(&self.notes.len()) {
+            return Err("Expected 1–4096 notes".into());
+        }
+        parameters::validate(self.changes, self.length_ticks)?;
+        let notes = self.notes.to_vec();
+        let changes = self.changes.to_vec();
+        let (length, bpm, rate) = (self.length_ticks, self.bpm, self.rate);
+        worker(path, plugin_id, move |path, id, deadline| {
+            let score = Score::new(&notes, length, bpm, rate, &changes)?;
+            score.render(Prepared::open(path, id, patch)?, deadline)
+        })
+    }
+}
+
+fn worker<T: Send + 'static>(
     path: &Path,
     plugin_id: &str,
-    notes: &[(u32, u32, u8, u8)],
-    length_ticks: u32,
-    bpm: f64,
-    rate: u32,
-    patch: Patch,
-) -> Result<InstrumentPrint, String> {
+    task: impl FnOnce(&Path, &CString, Instant) -> Result<T, String>
+    + Send
+    + 'static
+    + std::panic::UnwindSafe,
+) -> Result<T, String> {
     if !path.is_absolute() || plugin_id.trim().is_empty() || plugin_id.len() > 4096 {
         return Err("Expected a trusted absolute CLAP path and plugin ID".into());
     }
     let id = CString::new(plugin_id).map_err(|_| "Invalid CLAP plugin ID")?;
-    let score = Score::new(notes, length_ticks, bpm, rate)?;
     let path = path.to_owned();
     let deadline = Instant::now() + TIMEOUT;
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("clap-print".into())
         .spawn(move || {
-            let result = std::panic::catch_unwind(|| score.render(&path, &id, deadline, patch))
+            let result = std::panic::catch_unwind(|| task(&path, &id, deadline))
                 .unwrap_or_else(|_| Err("CLAP instrument render panicked".into()));
             let _ = tx.send(result);
         })
@@ -192,14 +260,15 @@ fn print(
         })?
 }
 
-enum Note {
+enum Message {
+    Parameter(ParamValueEvent),
     On(NoteOnEvent),
     Off(NoteOffEvent),
 }
 
 struct Edge {
     frame: usize,
-    note: Note,
+    message: Message,
 }
 
 struct BlockEvents<'a>(&'a [Edge]);
@@ -210,9 +279,10 @@ impl InputEventBuffer for BlockEvents<'_> {
     }
 
     fn get(&self, index: u32) -> Option<&UnknownEvent> {
-        Some(match &self.0.get(index as usize)?.note {
-            Note::On(e) => e.as_unknown(),
-            Note::Off(e) => e.as_unknown(),
+        Some(match &self.0.get(index as usize)?.message {
+            Message::Parameter(e) => e.as_unknown(),
+            Message::On(e) => e.as_unknown(),
+            Message::Off(e) => e.as_unknown(),
         })
     }
 }
@@ -229,9 +299,10 @@ impl Score {
         length: u32,
         bpm: f64,
         rate: u32,
+        changes: &[InstrumentChange],
     ) -> Result<Self, &'static str> {
-        if !(1..=4096).contains(&notes.len()) || !(8000..=384000).contains(&rate) || length == 0 {
-            return Err("Expected 1–4096 notes, positive length and a rate of 8000–384000 Hz");
+        if !(8000..=384000).contains(&rate) || length == 0 {
+            return Err("Expected positive length and a rate of 8000–384000 Hz");
         }
         let tempo = TempoBpm::new(bpm).map_err(|_| "Invalid instrument tempo")?;
         let map = ConstantTempoMap::new(tempo, rate).map_err(|_| "Invalid instrument rate")?;
@@ -243,7 +314,23 @@ impl Score {
         if !(1..=MAX_FRAMES).contains(&frames) {
             return Err("Invalid instrument render length");
         }
-        let mut edges = Vec::with_capacity(2 * notes.len());
+        let mut edges = Vec::with_capacity(2 * notes.len() + changes.len());
+        for &(tick, id, normalized) in changes {
+            let at = frame(tick)?;
+            if at >= frames {
+                return Err("Parameter change outside instrument print");
+            }
+            let id = ClapId::from_raw(id).ok_or("Invalid parameter ID")?;
+            edges.push(Edge {
+                frame: at,
+                message: Message::Parameter(ParamValueEvent::new(
+                    (at % BLOCK) as u32,
+                    id,
+                    Pckn::match_all(),
+                    normalized,
+                )),
+            });
+        }
         for (id, &(start, duration, key, velocity)) in notes.iter().enumerate() {
             let end = start.checked_add(duration).ok_or("Note end overflow")?;
             if end > length || key > 127 || !(1..=127).contains(&velocity) {
@@ -256,7 +343,7 @@ impl Score {
             let address = Pckn::new(0u16, 0u16, u16::from(key), id as u32);
             edges.push(Edge {
                 frame: on,
-                note: Note::On(NoteOnEvent::new(
+                message: Message::On(NoteOnEvent::new(
                     (on % BLOCK) as u32,
                     address,
                     f64::from(velocity) / 127.0,
@@ -264,25 +351,38 @@ impl Score {
             });
             edges.push(Edge {
                 frame: off,
-                note: Note::Off(NoteOffEvent::new((off % BLOCK) as u32, address, 0.0)),
+                message: Message::Off(NoteOffEvent::new((off % BLOCK) as u32, address, 0.0)),
             });
         }
-        // Release before retrigger at a shared boundary. Stable for chords.
-        edges.sort_by_key(|e| (e.frame, matches!(e.note, Note::On(_))));
+        // Stable for same-frame parameter steps and chords. Release before retrigger.
+        edges.sort_by_key(|e| {
+            (
+                e.frame,
+                match e.message {
+                    Message::Parameter(_) => 0,
+                    Message::Off(_) => 1,
+                    Message::On(_) => 2,
+                },
+            )
+        });
         Ok(Self {
             rate,
             frames,
             edges,
         })
     }
+}
 
-    fn render(
-        mut self,
-        path: &Path,
-        id: &CString,
-        deadline: Instant,
-        patch: Patch,
-    ) -> Result<InstrumentPrint, String> {
+struct Prepared {
+    instance: PluginInstance<PrintHost>,
+    flags: Arc<HostFlags>,
+    state_ext: Option<PluginState>,
+    channels: u32,
+    port: u32,
+}
+
+impl Prepared {
+    fn open(path: &Path, id: &CString, patch: Patch) -> Result<Self, String> {
         let entry = load_entry(path).map_err(|e| e.to_string())?;
         let factory = entry.get_plugin_factory().ok_or("No CLAP plugin factory")?;
         if !factory
@@ -344,12 +444,45 @@ impl Score {
                     .is_some_and(|p| p.supported_dialects.supports(NoteDialect::Clap))
             })
             .ok_or("Instrument needs a native CLAP note input")?;
+        Ok(Self {
+            instance,
+            flags,
+            state_ext,
+            channels,
+            port,
+        })
+    }
+}
+
+impl Score {
+    fn render(
+        mut self,
+        mut prepared: Prepared,
+        deadline: Instant,
+    ) -> Result<InstrumentPrint, String> {
+        let automated = self
+            .edges
+            .iter()
+            .any(|e| matches!(e.message, Message::Parameter(_)));
+        if automated {
+            let params = prepared.parameters()?;
+            parameters::resolve(&mut self.edges, &params)?;
+        }
+        let Prepared {
+            mut instance,
+            flags,
+            state_ext,
+            channels,
+            port,
+        } = prepared;
         for edge in &mut self.edges {
-            match &mut edge.note {
-                Note::On(e) => e.set_port_index((port as u16).into()),
-                Note::Off(e) => e.set_port_index((port as u16).into()),
+            match &mut edge.message {
+                Message::Parameter(_) => (),
+                Message::On(e) => e.set_port_index((port as u16).into()),
+                Message::Off(e) => e.set_port_index((port as u16).into()),
             }
         }
+        let handle = instance.plugin_handle();
         let latency = handle.get_extension::<PluginLatency>();
         let tail = handle.get_extension::<PluginTail>();
         let config = PluginAudioConfiguration {
@@ -364,6 +497,7 @@ impl Score {
         let latency = latency.map_or(0, |ext| ext.get(&instance.plugin_handle()));
         flags.latency_changed.store(false, Ordering::Release);
         let config = PrintConfig {
+            automated,
             latency: latency as usize,
             tail,
             channels: channels as usize,
@@ -394,6 +528,7 @@ impl Score {
         config: PrintConfig,
     ) -> Result<Vec<[f32; 2]>, &'static str> {
         let PrintConfig {
+            automated,
             latency,
             tail,
             channels,
@@ -426,6 +561,7 @@ impl Score {
                     instance.call_on_main_thread_callback();
                 }
                 if flags.restart.load(Ordering::Acquire)
+                    || (automated && flags.params_rescan.load(Ordering::Acquire))
                     || flags.latency_changed.load(Ordering::Acquire)
                 {
                     return Err("CLAP instrument requested reconfiguration");
@@ -469,6 +605,7 @@ impl Score {
                 pos += n;
             }
             if flags.restart.load(Ordering::Acquire)
+                || (automated && flags.params_rescan.load(Ordering::Acquire))
                 || flags.latency_changed.load(Ordering::Acquire)
             {
                 return Err("CLAP instrument requested reconfiguration");
@@ -487,6 +624,7 @@ impl Score {
 }
 
 struct PrintConfig {
+    automated: bool,
     latency: usize,
     tail: Option<PluginTail>,
     channels: usize,
