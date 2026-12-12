@@ -1,20 +1,71 @@
 //! Deterministic note gate. A short delay and five-sample release make
 //! latency compensation and delivery of the final note-off observable.
 
+use std::cell::Cell;
+use std::io::{Read, Write};
+
 use clack_extensions::audio_ports::*;
 use clack_extensions::latency::{PluginLatency, PluginLatencyImpl};
 use clack_extensions::note_ports::*;
+use clack_extensions::state::{PluginState, PluginStateImpl};
 use clack_extensions::tail::{PluginTail, PluginTailImpl, TailLength};
 use clack_plugin::events::{Pckn, spaces::CoreEventSpace};
 use clack_plugin::plugin::features::INSTRUMENT;
 use clack_plugin::prelude::*;
+use clack_plugin::stream::{InputStream, OutputStream};
 
 const DELAY: usize = 7;
 const RELEASE: u32 = 5;
 
 pub struct Pulse;
-pub struct Main;
+
+// No thread-exit destructors: the fixture library may already be unloaded
+// when the host's worker thread exits.
+fn thread_token() -> *const u8 {
+    thread_local! { static TOKEN: u8 = const { 0 }; }
+    TOKEN.with(std::ptr::from_ref)
+}
+
+pub struct Main {
+    owner: *const u8,
+    level: Cell<u8>,
+    phase: Cell<Phase>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Fresh,
+    Active,
+    Deactivated,
+}
+
 impl PluginMainThread<'_, ()> for Main {}
+
+// Deliberately strict print fixture: a save before deactivation or a load
+// after activation must fail even if the audio happens to sound correct.
+impl PluginStateImpl for Main {
+    fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
+        if thread_token() != self.owner || self.phase.get() != Phase::Deactivated {
+            return Err(PluginError::Message("unexpected pulse save"));
+        }
+        output.write_all(b"RZP1")?;
+        output.write_all(&[self.level.get()])?;
+        Ok(())
+    }
+
+    fn load(&self, input: &mut InputStream) -> Result<(), PluginError> {
+        if thread_token() != self.owner || self.phase.get() != Phase::Fresh {
+            return Err(PluginError::Message("unexpected pulse load"));
+        }
+        let mut bytes = [0; 5];
+        input.read_exact(&mut bytes)?;
+        if &bytes[..4] != b"RZP1" || bytes[4] > 128 || input.read(&mut [0])? != 0 {
+            return Err(PluginError::Message("invalid pulse state"));
+        }
+        self.level.set(bytes[4]);
+        Ok(())
+    }
+}
 
 impl Plugin for Pulse {
     type AudioProcessor<'a> = Gate;
@@ -27,6 +78,9 @@ impl Plugin for Pulse {
             .register::<PluginNotePorts>()
             .register::<PluginLatency>()
             .register::<PluginTail>();
+        if !cfg!(feature = "no_state") {
+            builder.register::<PluginState>();
+        }
     }
 }
 
@@ -40,7 +94,11 @@ impl DefaultPluginFactory for Pulse {
     }
 
     fn new_main_thread<'a>(_: HostMainThreadHandle<'a>, _: &'a ()) -> Result<Main, PluginError> {
-        Ok(Main)
+        Ok(Main {
+            owner: thread_token(),
+            level: Cell::new(128),
+            phase: Cell::new(Phase::Fresh),
+        })
     }
 }
 
@@ -94,6 +152,7 @@ impl PluginTailImpl for Gate {
 
 #[derive(Default)]
 pub struct Gate {
+    gain: f32,
     voices: [Option<(Pckn, f32)>; 16],
     release: u32,
     delay: [f32; DELAY],
@@ -153,11 +212,19 @@ impl Gate {
 impl<'a> PluginAudioProcessor<'a, (), Main> for Gate {
     fn activate(
         _: HostAudioProcessorHandle<'a>,
-        _: &Main,
+        main: &Main,
         _: &'a (),
         _: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
-        Ok(Self::default())
+        main.phase.set(Phase::Active);
+        Ok(Self {
+            gain: f32::from(main.level.get()) / 128.,
+            ..Self::default()
+        })
+    }
+
+    fn deactivate(self, main: &Main) {
+        main.phase.set(Phase::Deactivated);
     }
 
     fn process(
@@ -181,7 +248,7 @@ impl<'a> PluginAudioProcessor<'a, (), Main> for Gate {
             while let Some(note) = notes.next_if(|n| n.header().time() as usize == frame) {
                 self.event(note)?;
             }
-            *l = self.sample();
+            *l = self.sample() * self.gain;
             *r = -*l;
         }
         if notes.next().is_some() {
