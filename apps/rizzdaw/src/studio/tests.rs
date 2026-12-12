@@ -125,3 +125,65 @@ fn modal_dispatch_isolated_from_shell_and_null_audio() {
     assert_eq!(app.session.undo_len(), 0);
     assert!(app.session.studio_data().is_none());
 }
+
+#[test]
+fn take_placement_import_failure_and_epoch_guard() {
+    let case = Case::new();
+    let mut s = Session::new(&case.options()).unwrap();
+    let mut studio = Studio::default();
+    settle(&mut s, &mut studio);
+    let tracks = s.doc().tracks.len();
+    let folder = case.0.join("Takes");
+    let take = print::spawn(
+        folder.clone(),
+        "Test take",
+        vec![[0.1, -0.1]; 4800],
+        48000,
+        1920,
+    )
+    .unwrap()
+    .join()
+    .unwrap()
+    .unwrap();
+    studio.finished(&mut s, Ok(take.clone()), true);
+    settle(&mut s, &mut studio);
+    assert_eq!(s.doc().tracks[tracks].clips[0].start, 1920);
+    assert_eq!(studio.last_take, Some(take.0));
+    let broken = folder.join("damaged.wav");
+    std::fs::write(&broken, b"bad audio").unwrap();
+    studio.finished(&mut s, Ok((broken.clone(), 0)), true);
+    settle(&mut s, &mut studio);
+    assert!(studio.status.contains("Import failed"));
+    assert_eq!(studio.last_take, Some(broken.clone()));
+    assert!(broken.is_file());
+    studio.switch(Some(Tab::Sampler));
+    studio.print(&s).unwrap();
+    s.new_confirmed().unwrap();
+    settle(&mut s, &mut studio);
+    assert_eq!(s.doc().tracks.len(), tracks);
+    assert!(!studio.visible());
+    assert!(studio.last_take.is_none());
+}
+
+#[test]
+fn future_data_stays_intact_and_known_drafts_keep_sibling_keys() {
+    let case = Case::new();
+    let mut s = Session::new(&case.options()).unwrap();
+    let future = json!({"version":22,"future":{"foo":1}});
+    s.set_studio_data(future.clone()).unwrap();
+    let mut studio = Studio::default();
+    studio.poll(&mut s);
+    assert!(studio.protected.is_some());
+    studio.sampled = true;
+    studio.sync(&mut s);
+    assert_eq!(s.studio_data(), Some(&future));
+    let known = json!({"version":1,"instrument":"synth","midi":studio.midi.save(),"sampler":studio.sampler.save(),"extra":[1,2]});
+    s.set_studio_data(known).unwrap();
+    let mut reopened = Studio::default();
+    reopened.poll(&mut s);
+    reopened.sampled = true;
+    reopened.sync(&mut s);
+    let draft = s.studio_data().unwrap();
+    assert_eq!(draft["extra"], json!([1, 2]));
+    assert_eq!(draft["instrument"], "sampler");
+}
