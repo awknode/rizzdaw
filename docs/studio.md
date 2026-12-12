@@ -136,6 +136,8 @@ clips. Looping does not stretch audio or change the length of a WAV export.
    to audition the recording. Click again to stop.
 3. Drag the file to the timeline or press **+** to add it at the playhead.
    Click the new clip to open it in Sampler. **Refresh** picks up new files.
+   To edit a WAV first, drag it to **Sampler** in the strip, drop it into
+   the open Sampler editor or right-click its name to choose a destination.
 
 ![The Files search narrows the list to break.wav with playback and import controls beside it](screenshots/live-library.png)
 
@@ -222,7 +224,7 @@ beats within 80 ms–24 seconds and stretch ratios from ¼ to 4×.
 *A taller stem means a stronger hit. In the compact roll, find Import and Voice under MIDI and Quantize under Edit.*
 
 2. Draw in empty space. Drag the note body to move it or the right edge to
-   resize. Right-click to erase. Select a note in a chord before dragging
+   resize. Right-click a note for its actions. Select a note in a chord before dragging
    the shared velocity stem below it. **Vel** (**New velocity** when
    expanded) affects newly drawn notes.
 3. Set the grid, then choose **Quantize** to align note starts. Try the
