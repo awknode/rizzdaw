@@ -13,6 +13,7 @@ impl Session {
         &mut self,
         label: &str,
         add: Option<(TrackId, String, Rgb)>,
+        rename: Option<(TrackId, &str)>,
         edit: impl Fn(&Track) -> Result<Option<Passthrough>, String>,
     ) -> Result<(), String> {
         if self.read_only {
@@ -40,13 +41,24 @@ impl Session {
         }
         if self
             .editor
-            .edit_track_data(label, add, edit, validate_graph)?
+            .edit_track_data(label, add, rename, edit, validate_graph)?
         {
             // Routing and point data have no fast parameter slots.
             self.audio.rebuild = true;
             self.plugins.reconcile(self.editor.document());
         }
         Ok(())
+    }
+
+    pub(crate) fn rename_mix_track(&mut self, id: TrackId, name: &str) -> Result<(), String> {
+        if name.trim().is_empty() || name.chars().any(char::is_control) {
+            return Err("Enter a name on one line.".into());
+        }
+        let name = name.trim();
+        if name.chars().count() > 128 {
+            return Err("Use 128 characters or fewer.".into());
+        }
+        self.commit_mix("Rename Track", None, Some((id, name)), |_| Ok(None))
     }
 
     pub(crate) fn set_mix_patch(&mut self, id: TrackId, patch: Patch) -> Result<(), String> {
@@ -79,7 +91,7 @@ impl Session {
         } else {
             "Edit Routing"
         };
-        self.commit_mix(label, None, |t| {
+        self.commit_mix(label, None, None, |t| {
             if t.id() != id || old == patch {
                 return Ok(None);
             }
@@ -107,7 +119,7 @@ impl Session {
             role,
             ..Default::default()
         };
-        self.commit_mix(&format!("Add {base}"), Some(add), |t| {
+        self.commit_mix(&format!("Add {base}"), Some(add), None, |t| {
             if t.id() != id {
                 return Ok(None);
             }
@@ -121,7 +133,7 @@ impl Session {
     }
 
     pub(crate) fn reset_mix_positions(&mut self) -> Result<(), String> {
-        self.commit_mix("Reset Mix Layout", None, |t| {
+        self.commit_mix("Reset Mix Layout", None, None, |t| {
             let mut patch = Patch::read(t)?;
             if patch.position.take().is_none() {
                 return Ok(None);
