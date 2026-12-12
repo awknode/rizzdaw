@@ -21,6 +21,7 @@ pub enum CommandId {
     LoopFour,
     LoopEight,
     MidiStudio,
+    Drums,
     MixMap,
     Ideas,
     AgentLink,
@@ -166,6 +167,13 @@ pub const COMMANDS: &[CommandSpec] = &[
     cmd!(LoopFour, "Loop 4 bars", Transport, None, "repeat playhead"),
     cmd!(LoopEight, "Loop 8 bars", Transport, None, "repeat playhead"),
     cmd!(MidiStudio, "MIDI Studio", Transport, None, "studio notes"),
+    cmd!(
+        Drums,
+        "Drums",
+        Transport,
+        None,
+        "studio beat pattern step sequencer"
+    ),
     cmd!(
         MixMap,
         "Mix Map",

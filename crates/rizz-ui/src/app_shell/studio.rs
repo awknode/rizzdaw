@@ -21,8 +21,9 @@ const PRESETS: [(CommandId, i64); 4] = [
     (CommandId::LoopFour, 4),
     (CommandId::LoopEight, 8),
 ];
-const TOOLS: [(CommandId, AppMenu, Icon); 5] = [
+const TOOLS: [(CommandId, AppMenu, Icon); 6] = [
     (CommandId::MidiStudio, AppMenu::MidiStudio, Icon::Music),
+    (CommandId::Drums, AppMenu::Drums, Icon::Activity),
     (CommandId::Sampler, AppMenu::Sampler, Icon::AudioWaveform),
     (CommandId::Record, AppMenu::Record, Icon::Mic),
     (CommandId::MixMap, AppMenu::MixMap, Icon::SlidersHorizontal),
@@ -81,22 +82,30 @@ pub(super) fn strip(ui: &mut Ui, model: &dyn UiModel, intents: &mut Intents) {
         .show(ui, |ui| {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.;
+                let compact = ui.available_width() < 1160.;
                 ui.add_space(12.);
-                ui.label(RichText::new("STUDIO").font(theme::mono(12.)).color(AQUA));
-                ui.add_space(8.);
+                if !compact {
+                    ui.label(RichText::new("STUDIO").font(theme::mono(12.)).color(AQUA));
+                    ui.add_space(8.);
+                }
                 for (id, _, icon) in TOOLS {
                     let title = keymap::spec(id).label;
+                    let mut button = Button::new(title);
+                    if !compact {
+                        button = button.with_icon(icon);
+                    }
                     if ui
                         .add(
-                            Button::new(title)
-                                .with_icon(icon)
+                            button
                                 .icon_tint(match id {
+                                    CommandId::Drums => theme::TRACK_COLORS[2],
                                     CommandId::Record => theme::DANGER,
                                     CommandId::Ideas => theme::WARNING,
                                     CommandId::Sampler | CommandId::MixMap => AQUA,
                                     _ => theme::TRACK_COLORS[7],
                                 })
                                 .tooltip(match id {
+                                    CommandId::Drums => "Build a beat in the drum grid".to_owned(),
                                     CommandId::MixMap => {
                                         "Open Mix Map for routing, effects and automation"
                                             .to_owned()
@@ -112,9 +121,10 @@ pub(super) fn strip(ui: &mut Ui, model: &dyn UiModel, intents: &mut Intents) {
                         intents.command(id);
                     }
                 }
-                ui.add_space(16.);
+                let gap = if compact { 4. } else { 16. };
+                ui.add_space(gap);
                 ui.separator();
-                ui.add_space(16.);
+                ui.add_space(gap);
                 let doc = model.doc();
                 if ui
                     .add(
@@ -180,4 +190,36 @@ pub(super) fn strip(ui: &mut Ui, model: &dyn UiModel, intents: &mut Intents) {
                 .on_hover_text("Drag the ruler to change the range. Hold Alt to bypass snapping.");
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{model::MockModel, palette};
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    #[test]
+    fn drums_strip_and_palette_share_the_same_host_request() {
+        let entry = palette::entries(&[], &[])
+            .into_iter()
+            .find(|e| e.label == "Drums")
+            .unwrap();
+        assert_eq!(entry.item, palette::PaletteItem::Command(CommandId::Drums));
+        for width in [960., 1280.] {
+            let model = MockModel::empty();
+            let mut h = Harness::builder()
+                .with_size(vec2(width, 80.))
+                .with_context_setup(theme::install)
+                .build_ui_state(
+                    move |ui, intents| strip(ui, &model, intents),
+                    Intents::default(),
+                );
+            h.run_steps(2);
+            assert!(h.get_by_label("Loop 8 bars").rect().right() <= width);
+            h.get_by_label("Drums").click();
+            h.run_steps(2);
+            assert_eq!(h.state().commands, [CommandId::Drums]);
+            assert_eq!(tool(h.state().commands[0]), Some(AppMenu::Drums));
+        }
+    }
 }
