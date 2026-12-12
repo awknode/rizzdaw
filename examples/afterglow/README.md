@@ -1,0 +1,42 @@
+# Afterglow · A minor · 120 BPM
+
+A four-bar song you can take apart. **Everything here is original**: the
+kick is a descending sine, the hats and snare use shaped noise, and the
+keys use a short phase-modulated tone with two quieter repeats. There are
+no external plugins or downloaded samples.
+
+Run this from the repository root after [building the app](../../README.md#build-and-run):
+
+```sh
+cargo run --locked -p rizzdaw -- examples/afterglow/Afterglow.rizz.json
+```
+
+Press **Space** to hear the four-bar loop. Save As a new `.rizz` project
+before editing. Keep the WAVs next to the example; their relative paths
+and content hashes are part of the project. To move your remix, use
+**Project → Collect and Save…**.
+
+| File | Listen for | Try this |
+|---|---|---|
+| `break.wav` | Two bars of kick, snare and swung hats | Load into the sampler and compare equal cuts with transient cuts. |
+| `sub.wav` | A, F, C and G, with octave jumps | Solo with the break, then move the bass behind the beat. |
+| `chords.wav` | Four sustained voicings | Put a low-pass filter on the track, then open it slowly. |
+| `glass.wav` | The lead with dotted-eighth echoes | Mute it before adding your own version. |
+| `glass.mid` | The same 19 notes without echoes | Import in the piano roll. Try a different sound or change the final two notes. |
+
+**Slice exercise.** The break lasts exactly 192,000 frames at 48 kHz.
+Split it into eight equal pieces. Each is now a quarter note: 24,000
+frames, 960 ticks, or half a second. Play the pieces in order, then swap
+the second and last hits. Try the onset detector next: it follows the
+actual attacks, including off-grid hats. Listen for clipped attacks before
+moving a marker closer to the loudest part of a hit.
+
+**Export check.** With the unmodified song, this produces an eight-second
+stereo mix (384,000 frames at 48 kHz). Pick a new output path each time.
+
+```sh
+cargo run --locked -p rizzdaw-cli -- render examples/afterglow/Afterglow.rizz.json Afterglow-mix.wav --rate 48000
+```
+
+The project, stems and MIDI are distributed under the repository's
+[MIT](../../LICENSE-MIT) or [Apache-2.0](../../LICENSE-APACHE) license.
