@@ -47,9 +47,21 @@ failures were UI shell snapshots. Format, Clippy, fault injection (65 passed),
 offline cargo-deny and clean-room checks exited 0. The eight differing PNGs
 were byte-identical to the corresponding Linux outputs from unmodified main.
 Against the committed references, maximum RGB channel difference was 2/255,
-alpha unchanged. Keep these results distinct from T-22's changed dock UI.
+alpha unchanged.
 Forcing GL failed waveform layout creation: three shader storage buffers
 required and zero available. Use Vulkan on this host.
+
+## App-inclusive preflight
+
+With all five branches at the commits above, the same preflight exited 1.
+Formatting, workspace Clippy, 65 fault-injection tests, cached dependency
+audit and the clean-room scan (350 files) exited 0. Workspace tests exited
+101: 497 passed, 7 failed, 2 ignored. The seven failing test names were
+unchanged, but their images revealed a new issue. Seven of the eight PNGs
+matched the Linux baseline pixel-for-pixel. `t21_devices_dock_1280x720`
+changed within the dock area; the snapshot diagnostic rose from `Diff: 1`
+to `Diff: 232675`. This requires investigation separate from backend color
+rounding. No goldens or comparison thresholds were changed.
 
 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1` exited
 127 on Linux (`powershell: command not found`). Windows verification, physical
