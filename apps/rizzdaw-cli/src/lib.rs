@@ -1,12 +1,25 @@
 //! Shared non-RT supervisor for CLI and GUI exports (T-35). A fresh process
 //! owns the offline CLAP instances. Only the parent can publish its WAV.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
+
+use rizz_core::{Document, MediaId};
+
+/// Media required for WAV export, including the current backing WAV of each
+/// live MIDI clip. Older revisions may still be in the pool for undo.
+pub fn export_media_ids(doc: &Document) -> BTreeSet<MediaId> {
+    doc.tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .map(|clip| clip.media())
+        .collect()
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RenderArgs {

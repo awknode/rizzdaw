@@ -255,7 +255,12 @@ impl Snapshot {
     /// private scratch space; never resolve a relative path inside it.
     pub(crate) fn write_export(self, target: &Path) -> Result<(), String> {
         let mut doc = self.doc.as_ref().clone();
+        let required = rizzdaw_cli::export_media_ids(&doc);
         for media in self.doc.media().values() {
+            if !required.contains(&media.id()) {
+                doc = doc.without_media(media.id());
+                continue;
+            }
             let path = if let Some(path) = self.locations.get(&media.id()) {
                 path.clone()
             } else {
@@ -387,8 +392,8 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rizz_core::document::Blake3Hex;
-    use rizz_core::{MediaId, MediaRef};
+    use rizz_core::document::{Blake3Hex, Rgb};
+    use rizz_core::{Clip, ClipId, MediaId, MediaRef, Ticks, Track, TrackId};
     use rizz_persist::project::{decode_json_value, to_json_value};
     use rizzdaw_cli::Staging;
 
@@ -405,18 +410,31 @@ mod tests {
         }
         let relative_id = MediaId::new();
         let located_id = MediaId::new();
+        let obsolete_id = MediaId::new();
+        let obsolete = source.path().join("obsolete.wav");
         let mut doc = untitled().as_ref().clone();
-        for id in [relative_id, located_id] {
+        for (id, path) in [
+            (relative_id, &fallback),
+            (located_id, &fallback),
+            (obsolete_id, &obsolete),
+        ] {
             let media = MediaRef::new(
                 id,
-                fallback.to_string_lossy().into_owned(),
+                path.to_string_lossy().into_owned(),
                 Blake3Hex::new("ab".repeat(32)).unwrap(),
                 1,
                 48000,
                 1,
             )
-            .unwrap()
-            .with_path_relative(Some("preferred.wav".into()));
+            .unwrap();
+            let media = if id == obsolete_id {
+                media
+            } else {
+                let clip = Clip::new(ClipId::new(), id, Ticks::ZERO, Ticks(960)).unwrap();
+                let track = Track::new(TrackId::new(), "Active", Rgb::new(1, 2, 3));
+                doc = doc.with_track(Arc::new(track.with_clip(Arc::new(clip))));
+                media.with_path_relative(Some("preferred.wav".into()))
+            };
             doc = doc.with_media(Arc::new(media));
         }
         let mut seed = to_json_value(&doc, &Extensions::default(), &DspCodec).unwrap();
@@ -433,6 +451,8 @@ mod tests {
         .unwrap();
         let snapshot = open_project(&target, &DspCodec).unwrap();
         assert_eq!(snapshot.extensions, loaded.extensions);
+        assert!(!snapshot.document.media().contains_key(&obsolete_id));
+        assert!(loaded.document.media().contains_key(&obsolete_id));
         for (id, expected) in [(relative_id, preferred), (located_id, located)] {
             let media = &snapshot.document.media()[&id];
             assert_eq!(media.path_relative(), None);

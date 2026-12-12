@@ -178,6 +178,7 @@ impl ExportDialog {
             ui.set_width(460.);
             ui.heading("Export WAV");
             ui.weak("Stereo master · From the start to the last clip · Includes unsaved edits");
+            ui.weak("MIDI clips need their current backing WAV to export.");
             ui.separator();
             ui.add_enabled_ui(self.job.is_none(), |ui| self.controls(ui));
             ui.separator();

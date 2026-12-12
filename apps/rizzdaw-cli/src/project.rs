@@ -227,14 +227,18 @@ struct ImportFailure {
     missing: bool,
 }
 
-fn import_all_media(
+fn import_export_media(
     doc: &Document,
     project_file: &Path,
     rate: u32,
     cache: &Arc<MediaCache>,
 ) -> Result<(), Vec<ImportFailure>> {
     let mut failures = Vec::new();
+    let required = rizzdaw_cli::export_media_ids(doc);
     for media in doc.media().values() {
+        if !required.contains(&media.id()) {
+            continue;
+        }
         let location = resolve_media(media, Some(project_file));
         let path: PathBuf = match location {
             MediaLocation::Relative(path) | MediaLocation::Absolute(path) => path,
@@ -322,7 +326,7 @@ pub fn render_command(args: &RenderArgs) -> u8 {
     }
 
     let cache = Arc::new(MediaCache::new());
-    if let Err(failures) = import_all_media(&doc, &args.project, rate, &cache) {
+    if let Err(failures) = import_export_media(&doc, &args.project, rate, &cache) {
         let mut any_missing = false;
         for failure in &failures {
             any_missing |= failure.missing;
