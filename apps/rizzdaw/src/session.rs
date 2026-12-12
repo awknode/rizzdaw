@@ -173,6 +173,8 @@ impl Session {
             return Err("Please wait for saving to finish".into());
         }
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+        let origin_hash = rizz_persist::paths::hash_file(&path)
+            .map_err(|e| format!("Cannot verify {}: {e}", path.display()))?;
         let loaded = project::load(&path)?;
         self.settings.remember(&path);
         self.reset(
@@ -182,6 +184,7 @@ impl Session {
             false,
             loaded.read_only,
         );
+        self.editor_recovery.origin_hash = Some(origin_hash);
         Ok(())
     }
 
@@ -364,6 +367,7 @@ impl Session {
         }
         if matches!(saved.kind, SaveKind::Project | SaveKind::Collect) {
             self.editor_recovery.restored = None;
+            self.editor_recovery.origin_hash = saved.origin_hash;
             self.settings.remember(&saved.path);
             self.source = Some(saved.path.clone());
             debug_assert_eq!(editor.meta().id, saved.snapshot.meta().id);

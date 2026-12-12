@@ -178,6 +178,30 @@ fn changed_original_after_restore_cannot_be_silently_overwritten() {
 }
 
 #[test]
+fn sibling_save_before_autosave_detaches_even_when_the_uuid_matches() {
+    let p = Profile::new();
+    let song = p.project("shared.rizz");
+    let mut a = p.session();
+    let mut b = p.session();
+    a.open(&song).unwrap();
+    b.open(&song).unwrap();
+    a.apply(ModelAction::SetTempo(133.)).unwrap();
+    a.save_as(&song).unwrap();
+    settle(&mut a).unwrap();
+    let saved_a = fs::read(&song).unwrap();
+    autosave(&mut b, 158.);
+    b.save_as(&song).unwrap();
+    assert!(settle(&mut b).unwrap_err().contains("Save As"));
+    drop(b);
+    drop(a);
+    let mut recovered = p.session();
+    recovered.restore_recovery().unwrap();
+    assert_eq!(recovered.doc().tempo_bpm, 158.);
+    assert!(recovered.save_target().is_none());
+    assert_eq!(fs::read(song).unwrap(), saved_a);
+}
+
+#[test]
 fn inaccessible_recovery_root_does_not_prevent_startup() {
     let p = Profile::new();
     fs::write(p.0.join("recovery"), b"not a directory").unwrap();
