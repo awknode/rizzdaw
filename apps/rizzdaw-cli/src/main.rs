@@ -5,6 +5,7 @@
 //! need a new argument-parsing dependency.
 
 mod agent;
+mod alignment;
 mod analyze;
 mod args;
 mod new_song;
@@ -36,6 +37,7 @@ const HELP: &str = r##"RizzDAW headless tools
 USAGE:
     rizzdaw-cli beat <pulse|breaks|house|empty|rack.json|-> <new.wav> [--bpm N] [--sample audio]
     rizzdaw-cli analyze <audio.wav>
+    rizzdaw-cli align <reference.wav> <recorded.wav>
     rizzdaw-cli new-song <new-folder> [--bars N] [--bpm N] [--root N] [--scale major|minor] [--swing N]
     rizzdaw-cli render <project.rizz> <out.wav> [--block N] [--rate R] [--range BARS] [--pcm24] [--plugin-cache FILE]
     rizzdaw-cli validate <project.rizz>
@@ -51,6 +53,10 @@ USAGE:
 RHYTHM AND ANALYSIS:
     beat prints one bar of the Studio drum rack. Use - for a rack on stdin.
     analyze reads a WAV and reports measured audio levels as JSON.
+    align compares the first two seconds of same-rate WAVs (8–192 kHz).
+    Use one distinct hit and a common start. Positive lag means late;
+    correction_ms is a proposed offset for future takes (within ±1000 ms).
+    JSON on stdout, including errors. Neither file is changed.
 
 NEW SONG:
     Creates Song.rizz with editable Chords, Bass and Lead plus their WAVs.
@@ -118,6 +124,7 @@ fn run() -> u8 {
     match argv.first().and_then(|s| s.to_str()) {
         Some("beat") => return rack::run(&argv[1..]),
         Some("analyze") => return analyze::run(&argv[1..]),
+        Some("align") => return alignment::run(&argv[1..]),
         _ => {}
     }
     if argv.first().is_some_and(|s| s == "new-song") {
