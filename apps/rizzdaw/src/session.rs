@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 
 const STUDIO: &str = "org.rizzdaw.studio";
 
+mod mix;
+
 #[cfg(test)]
 mod studio_tests;
 
@@ -205,6 +207,11 @@ impl Session {
         let doc = ext
             .detach_project_extension(doc, STUDIO)
             .map_err(|e| e.to_string())?;
+        // Track patches live on the undoable CR-002 snapshots. A duplicate
+        // legacy entry would resurrect a cleared patch on the next save.
+        for data in ext.tracks.values_mut() {
+            data.remove("org.rizzdaw.mix");
+        }
         // Reached only after the open succeeded and the old editor passed
         // the save/discard guard. Save As never goes through this reset.
         self.editor_recovery.clear();
@@ -781,6 +788,9 @@ impl Session {
     fn apply_editor(&mut self, action: ModelAction) -> ActionResult {
         use ModelAction as A;
         let old = self.document().clone();
+        if let A::Edit(EditCommand::RemoveTrack { track }) = &action {
+            self.check_mix_removal(*track)?;
+        }
         if let A::Edit(EditCommand::AddDevice { kind, .. }) = &action {
             self.plugins.prepare_insert(kind)?;
         }
