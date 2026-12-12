@@ -17,6 +17,7 @@
 
 pub mod adapters;
 pub mod adapters_impl;
+pub mod alignment;
 pub mod alloc_guard;
 pub mod analysis;
 mod clock;
