@@ -4,7 +4,8 @@
 
 `preview/clip-view` builds on Sessions `0b31b4b`. The arrangement shows notes,
 drum patterns and waveforms at the same time. See [how to read a clip](workspace.md),
-[usability research and priorities](clip-view-design.md) and [input review](evidence/T-127.md).
+[usability research and priorities](clip-view-design.md), [input review](evidence/T-127.md)
+and [Linux verification](evidence/clip-view-linux.md).
 
 ## Sessions preview · 2026-12-12
 

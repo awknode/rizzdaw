@@ -8,7 +8,7 @@
   "minutes": 8,
   "intro": "A three-note call travels through a 28-bar song. Hear it in context, open the notes behind it and change its answer. No plugins or controller needed.",
   "image": "night-market.png",
-  "alt": "Night Market playing in RizzDAW. Seven colored tracks feed the mix and two effects returns below them.",
+  "alt": "Night Market playing in RizzDAW. Note bars, four rows of drum hits and audio waveforms share the timeline above the mixer.",
   "needs": "Extract the whole Night Market folder. Open Night Market.rizz.json in the Clip View preview and save a copy with Ctrl+Shift+S. Choose Musical in the View menu to see notes on Lanterns, drum steps on Night bus and waveforms on Glass canopy. The Listen buttons here play the original mix.",
   "steps": [
     {
@@ -25,7 +25,7 @@
       "text": "At bar 5 the bass and drums lock together. Click the small Night bus clip directly under the start of Lantern call. Check for Arcade in the drawer. Choose Preview, then Stop preview. Click the next bar, Side step, and compare the kick row.",
       "image": "night-arcade.png",
       "alt": "Arcade in Drums with kick hits at steps 1, 7, 9 and 12 beneath the Night bus track.",
-      "caption": "Each short drum clip stores its own grid. Click near the middle to avoid dragging a trim handle."
+      "caption": "Compare the four rows of hits in the clip with the grid below. Use Ctrl+wheel over the clip to zoom in, then Ctrl+0 to see the song again."
     },
     {
       "title": "Quiet crossing · notice what disappears",

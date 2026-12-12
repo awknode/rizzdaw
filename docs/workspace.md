@@ -9,6 +9,8 @@ can do both with the mouse. Keep the example folder and its WAVs together.
 Open [Night Market](../examples/night-market/README.md) and look at the first
 three tracks. The **Musical** view shows what each clip plays:
 
+![Zoomed timeline showing an ascending melody, four rows of drum hits, audio waveforms and stacked chord notes.](screenshots/clip-detail.png)
+
 * **Lanterns** — the little horizontal bars are notes. Read left to right
   for time and bottom to top for pitch. A longer bar means a longer note.
 * **Night bus** — each row is one drum pad. Follow the hits across the four
@@ -16,12 +18,19 @@ three tracks. The **Musical** view shows what each clip plays:
 * **Glass canopy** — the waveform shows recorded audio. Click **Glass tide**
   to see the part of that recording used by the clip in Sampler.
 
+![Night Market with the Arcade bar selected. The miniature grid in the second track corresponds to the four drum rows below.](screenshots/night-arcade.png)
+
+*Arcade starts at bar 5. Check the kick on steps 1, 7, 9 and 12.*
+
 Choose **Musical** in the Studio strip to switch to **Waveforms** for all
 clips. Click again to switch back, or use **View → Clip previews**. The app
 remembers the setting. Either way, a click opens the same editor. To reopen
 one selected clip from the arrangement, press **Ctrl+E**, or use **Ctrl+K**
 and search for **open clip**. Zoom with **Ctrl+wheel** over the part you
-want to inspect. **Ctrl+0** fits the song again.
+want to inspect. **Ctrl++** and **Ctrl+=** also zoom in. **Ctrl+0** fits
+the song again.
+
+![Waveforms selected on the right of the Studio strip. All tracks now show audio, with Glass tide open below.](screenshots/clip-waveforms.png)
 
 The timeline shows the version in the song. Use **Update MIDI clip** to
 put a revised melody there, or **Print audio** to add a revised beat on a
