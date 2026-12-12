@@ -48,6 +48,15 @@ Arcade, Glass tide, waveform switch and the Afterglow Live melody. At
 - Follow-up T-135: `cargo test --locked -p rizz-ui --lib`: 94 passed.
   Reproduced Ctrl+Plus failing while Ctrl+Equals zoomed; after integration,
   three presses of each gave the same zoomed section in the native app.
+- Follow-up T-134 at `42429f5`: rebuilt, `cargo fmt --all -- --check` and
+  `cargo clippy --locked --workspace --all-targets -- -D warnings` passed.
+  `xvfb-run -a cargo test --locked -p rizzdaw --lib --test workspace`:
+  138 library and six workspace tests passed, four ignored. Recaptured the
+  drawer headers: Lantern call and Arcade both start at bar 5, beat 1.
+- `python3 website/build.py`: 70 generated files. Playwright Chromium
+  exercised ten lessons, 32 inline screenshot placements, five listening
+  cues, four demos and responsive navigation. A cue timed out once with
+  the simple local HTTP server; the full run passed with MP3 range serving.
 
 ## Windows handoff
 
