@@ -224,7 +224,8 @@ beats within 80 ms–24 seconds and stretch ratios from ¼ to 4×.
 *A taller stem means a stronger hit. In the compact roll, find Import and Voice under MIDI and Quantize under Edit.*
 
 2. Draw in empty space. Drag the note body to move it or the right edge to
-   resize. Right-click a note for its actions. Select a note in a chord before dragging
+   resize. Right-click a note for its actions or **Alt+click** to erase it.
+   Select a note in a chord before dragging
    the shared velocity stem below it. **Vel** (**New velocity** when
    expanded) affects newly drawn notes.
 3. Set the grid, then choose **Quantize** to align note starts. Try the

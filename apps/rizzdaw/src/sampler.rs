@@ -229,6 +229,10 @@ impl Default for Sampler {
 }
 
 impl Sampler {
+    pub(crate) fn loading(&self) -> bool {
+        self.worker.is_some()
+    }
+
     pub fn source_path(&self) -> Option<&Path> {
         if self.clip_offline {
             return None;
