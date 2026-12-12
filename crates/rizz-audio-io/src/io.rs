@@ -337,6 +337,22 @@ impl AudioIo {
         self.state = IoState::Null;
     }
 
+    /// Force a non-RT prepare at the current format after a rendering fault,
+    /// even if the device has not changed. The renderer can retire its engine
+    /// here, with exclusive access. Returns false (retry next UI poll) if a
+    /// callback owns the slot. Never wait for a callback to return.
+    #[must_use]
+    pub fn try_reprepare(&mut self) -> bool {
+        self.slot
+            .try_with(|bridge| {
+                bridge.prepare(bridge.sample_rate(), bridge.max_block());
+                // Acknowledge the old backend fault before releasing the slot;
+                // a fault from the next invocation must stay observable.
+                self.status.set_fault_reset(false);
+            })
+            .is_some()
+    }
+
     /// Handles stream faults and checks the device list (at most every
     /// `monitor_interval`), performing the state transitions in the module
     /// docs. Call regularly from a non-real-time thread.
@@ -483,6 +499,15 @@ impl AudioIo {
         };
         let mut stream = self.backend.open_output(&request, callbacks)?;
         let fmt = stream.format();
+        // Match EngineConfig's supported range. Check what was negotiated,
+        // not just the preference: a rejected rate cannot be allowed to run
+        // the existing engine against a different clock, including on retry.
+        if !(3..=768_000).contains(&fmt.sample_rate) || fmt.buffer_size > 1 << 20 {
+            return Err(AudioIoError::UnsupportedFormat(format!(
+                "{} Hz, {} frames; choose another audio format or output device",
+                fmt.sample_rate, fmt.buffer_size
+            )));
+        }
         if let Some(null) = self.null.take() {
             null.stop();
         }

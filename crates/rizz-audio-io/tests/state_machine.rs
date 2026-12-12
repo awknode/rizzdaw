@@ -72,6 +72,44 @@ fn rig() -> Rig {
     rig_with(true)
 }
 
+#[test]
+fn reprepare_after_fault_keeps_stream_and_observes_the_next_fault() {
+    let mut r = rig();
+    let fmt = r.io.open(AudioSettings::default()).unwrap();
+    let prepares = r.probe.prepares.lock().unwrap().len();
+    for _ in 0..2 {
+        r.status.set_fault_reset(true);
+        assert!(r.io.try_reprepare());
+        assert!(!r.status.snapshot().fault_reset);
+        assert_eq!(r.fake.render(1).unwrap(), [0.25, -0.25]);
+    }
+    assert_eq!(r.probe.prepares.lock().unwrap().len(), prepares + 2);
+    assert_eq!(r.io.format(), Some(fmt));
+    assert_eq!(r.fake.open_count(), 1);
+}
+
+#[test]
+fn unsupported_negotiated_rates_do_not_retime_the_null_fallback() {
+    for rate in [0, 1, 2, 768_001, u32::MAX] {
+        let mut r = rig();
+        r.fake.set_device_rate("a", rate);
+        assert!(matches!(
+            r.io.open(AudioSettings::default()),
+            Err(AudioIoError::UnsupportedFormat(_))
+        ));
+        assert!(matches!(
+            r.io.reconnect(),
+            Err(AudioIoError::UnsupportedFormat(_))
+        ));
+        assert_eq!(r.probe.rate.load(Ordering::Relaxed), 48_000);
+        assert!(matches!(r.io.state(), IoState::Lost { .. }));
+        assert!(r.fake.active_stream().is_none());
+        assert!(events(&r.io).is_empty());
+        r.fake.set_device_rate("a", 44_100);
+        assert_eq!(r.io.reconnect().unwrap().sample_rate, 44_100);
+    }
+}
+
 fn events(io: &AudioIo) -> Vec<AudioEvent> {
     std::iter::from_fn(|| io.try_event()).collect()
 }
