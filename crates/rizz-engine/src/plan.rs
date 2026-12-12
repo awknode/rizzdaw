@@ -744,6 +744,16 @@ impl Compiler<'_> {
             let mix = draft_params(self.previous.and_then(|p| p.track_mix_params(t.id())), mix);
             let audible = !t.mute() && (route.through || route.needed);
             let patch = &route.patch;
+            // Charge wet storage before Channel::new. Echo has two half-beat
+            // lines; the eight mono room taps total less than 160 ms.
+            match patch.role {
+                Role::Echo => {
+                    let frames = time_map.ticks_to_samples(Ticks(rizz_core::PPQ / 2)).get();
+                    self.reserve_delay(frames.max(1) as u64)?;
+                }
+                Role::Room => self.reserve_delay(u64::from(cfg.sample_rate) * 80 / 1000 + 4)?,
+                _ => (),
+            }
             let process = matches!(patch.role, Role::Echo | Role::Room)
                 || !patch.pan.is_empty()
                 || !patch.volume.is_empty()
@@ -1045,7 +1055,7 @@ impl Compiler<'_> {
         let Some(left) = self.delay_frames_left.checked_sub(stereo_frames) else {
             self.report.error(
                 CompileIssueKind::Validation,
-                "reported latency needs more than 64 MiB of delay storage; reduce the latency or number of devices".into(),
+                "mix needs more than 64 MiB of delay storage; reduce the latency or number of devices or effects".into(),
             );
             return Err(std::mem::take(&mut self.report));
         };

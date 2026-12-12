@@ -599,6 +599,12 @@ impl Engine {
             let n = chunk.min(frames - off);
             if std::mem::take(&mut transport.reset_mix) {
                 for t in &mut rt.tracks {
+                    t.pdc.reset();
+                    t.clip_delay.reset();
+                    t.signal_delay.reset();
+                    for input in t.inputs.iter_mut().chain(&mut t.side) {
+                        input.delay.reset();
+                    }
                     if let Some(channel) = &mut t.channel {
                         channel.reset();
                     }

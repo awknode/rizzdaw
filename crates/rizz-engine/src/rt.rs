@@ -92,6 +92,7 @@ impl LinearSmoother {
 pub(crate) struct DelayLine {
     buf: Box<[f32]>,
     pos: usize,
+    priming: bool,
 }
 
 impl DelayLine {
@@ -100,6 +101,7 @@ impl DelayLine {
         Self {
             buf: vec![0.0; len].into_boxed_slice(),
             pos: 0,
+            priming: false,
         }
     }
 
@@ -110,7 +112,23 @@ impl DelayLine {
         if n == 0 {
             return;
         }
-        for s in x {
+        // After a discontinuity, invalidate history in constant time. Write
+        // over the old contents before resuming normal ring reads.
+        let mut samples = x;
+        if self.priming {
+            let count = samples.len().min(n - self.pos);
+            let (fill, rest) = samples.split_at_mut(count);
+            self.buf[self.pos..self.pos + count].copy_from_slice(fill);
+            fill.fill(0.0);
+            self.pos += count;
+            if self.pos < n {
+                return;
+            }
+            self.priming = false;
+            self.pos = 0;
+            samples = rest;
+        }
+        for s in samples {
             std::mem::swap(&mut self.buf[self.pos], s);
             self.pos += 1;
             if self.pos == n {
@@ -136,6 +154,13 @@ pub(crate) struct StereoDelay {
 }
 
 impl StereoDelay {
+    pub(crate) fn reset(&mut self) {
+        for line in [&mut self.l, &mut self.r] {
+            line.pos = 0;
+            line.priming = !line.buf.is_empty();
+        }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.l.buf.is_empty()
     }
