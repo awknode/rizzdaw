@@ -45,7 +45,7 @@ see `AGENTS.md`.
 | T-23 | CLAP host service + engine glue | merged, engine integration 7/7 |
 | T-24 | engine adapters + `rizzdaw-cli` | merged, CLI integration 7/7 |
 | **T-22** | **native GUI application** | `task/T-22`: wired, null-audio tests; needs T-34 rebase and Windows verification |
-| T-30 | end-to-end journeys | `task/T-30`: seven headless checks passed; real-app coverage in progress |
+| T-30 | end-to-end journeys | `task/T-30`: 7 headless + 7 real-app checks passed on the combined Linux checkout; manual checks pending |
 | T-31 | performance baseline/profiling | `task/T-31`: Linux diagnostics and reference runbook; reference measurements pending |
 | T-32 | independent review | not started |
 | T-33 | visual/UI quality review | not started |

@@ -48,21 +48,21 @@ be reviewed again if its contents change.
 The pinned toolchain supports a native Linux host. See `docs/linux-development.md`
 on `task/L-PRE` for prerequisites. Use a fresh scratch worktree after fetching
 the task branches; these commands overlay files without rewriting task history.
-Run from the repository root. The pins below identify the headless test suite
-and app used during initial integration.
+Run from the repository root. These pins include the corrected dock demo and
+the real-app journey suite.
 
 ```bash
 git worktree add --detach ../rizzdaw-wt/check-copy 913019f
 cd ../rizzdaw-wt/check-copy
 git restore --worktree --source=046dbaa -- Cargo.lock apps/rizzdaw crates/rizz-ui/src/app_shell/{docks,transport}.rs crates/rizz-ui/src/model/mock.rs crates/rizz-ui/tests/shell.rs
 git restore --worktree --source=b76df34 -- crates/rizz-plugin-clap/src/instance.rs crates/rizz-plugin/src/paths.rs scripts/check-linux.sh docs/linux-development.md
-git restore --worktree --source=5e04ddb -- tests/journeys docs/evidence/T-30.md
+git restore --worktree --source=a7d7d3b -- tests/journeys docs/evidence/T-30.md
 git restore --worktree --source=4292d40 -- benches/perf docs/evidence/T-31.md
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
 cargo test --locked -p rizzdaw -- --include-ignored
 cp Cargo.lock tests/journeys/Cargo.lock
-cargo test --manifest-path tests/journeys/Cargo.toml --target-dir target -- --nocapture
+cargo test --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui -- --nocapture
 xvfb-run -a bash scripts/check-linux.sh
 ```
 
