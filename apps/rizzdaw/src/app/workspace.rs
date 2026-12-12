@@ -34,6 +34,7 @@ impl Host {
     fn owns_keyboard(&mut self, ctx: &Context) -> bool {
         if let Some((layer, rect)) = self.last
             && !ctx.any_popup_open()
+            && !egui::Popup::is_any_open(ctx)
         {
             if ctx.input(|i| i.pointer.any_pressed()) {
                 self.focused = ctx.rect_contains_pointer(layer, rect);
@@ -76,7 +77,14 @@ impl RizzApp {
         let docked = !self.shell.layout.studio_floating;
         self.studio.set_editor_focus(focused);
 
-        let shortcuts = focused && !exclusive && !ctx.any_popup_open() && !ctx.text_edit_focused();
+        // The context tracks popups painted this pass. Before painting Studio
+        // we also need the menu retained from the previous frame, so Esc
+        // dismisses the menu instead of closing its entire editor.
+        let shortcuts = focused
+            && !exclusive
+            && !ctx.any_popup_open()
+            && !egui::Popup::is_any_open(&ctx)
+            && !ctx.text_edit_focused();
         let escape = shortcuts
             && !self.host.text_edit
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));

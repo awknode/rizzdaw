@@ -3,7 +3,8 @@
 ## Studio Flow preview · 2026-12-12
 
 `preview/flow` combines Clip View `da45e90` with the Windows corrections from
-`main` through `c7e1712`. Try the [Studio workflow](flow.md). The new desktop
+`main` through `c7e1712`. Try the [Studio workflow](flow.md) or see
+[Linux verification](evidence/flow-linux.md). The new desktop
 candidate still requires native Windows integration.
 
 ## Clip View preview · 2026-12-12

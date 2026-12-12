@@ -207,6 +207,7 @@ impl Studio {
             || !ui.is_enabled()
             || !ctx.input(|i| i.focused)
             || ctx.any_popup_open()
+            || egui::Popup::is_any_open(ctx)
             || ctx.memory(|m| m.top_modal_layer().is_some())
             || !self.preview_available()
             || session.busy()

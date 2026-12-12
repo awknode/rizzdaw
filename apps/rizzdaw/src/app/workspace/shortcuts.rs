@@ -131,6 +131,31 @@ fn browser_search_owns_text_edits_until_blur() {
 }
 
 #[test]
+fn escape_dismisses_the_step_menu_before_the_editor() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = workspace(&dir);
+    tool(&mut h, Key::Num2);
+    let grid = h.get_by_label("Pad 1 step 1 velocity 121").rect();
+    let pos = grid.min + vec2(grid.width() / 32., grid.height() / 8.);
+    h.hover_at(pos);
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Secondary,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.run_steps(4);
+    h.get_by_label("Clear row");
+    h.key_press(Key::Escape);
+    h.run_steps(4);
+    assert!(h.query_by_label("Clear row").is_none());
+    h.get_by_label("Undo beat");
+    assert!(h.state().as_ref().unwrap().studio.visible());
+}
+
+#[test]
 fn palette_cannot_interrupt_a_take() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let mut h = workspace(&dir);

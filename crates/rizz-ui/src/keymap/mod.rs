@@ -457,6 +457,7 @@ fn is_tool(id: CommandId) -> bool {
 pub fn pressed_tool(ctx: &Context) -> Option<CommandId> {
     if ctx.text_edit_focused()
         || ctx.any_popup_open()
+        || egui::Popup::is_any_open(ctx)
         || ctx.memory(|m| m.top_modal_layer().is_some())
     {
         return None;
