@@ -267,10 +267,17 @@ impl Media {
             let mut ready = vec![];
             if let Some(DropAt::Midi(edit, reply)) = batch.drop {
                 let outcome = match results.pop() {
-                    Some(Ok(mut file)) => insert_midi(editor, &edit, &file.media).inspect(|_| {
-                        self.notices.append(&mut file.warnings);
-                        ready.push(file);
-                    }),
+                    Some(Ok(mut file)) => {
+                        let outcome = insert_midi(editor, &edit, &file.media);
+                        if outcome.is_ok() {
+                            self.notices.append(&mut file.warnings);
+                            ready.push(file);
+                        } else {
+                            // This generated ID never entered the document or undo stack.
+                            audio.cache.evict(file.media.id());
+                        }
+                        outcome
+                    }
                     Some(Err((_, message))) => Err(message),
                     None => Err("No MIDI backing audio returned".into()),
                 };
