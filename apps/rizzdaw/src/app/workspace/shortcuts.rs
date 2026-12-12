@@ -31,6 +31,37 @@ fn chord(h: &mut App<'_>, key: Key) {
     h.run_steps(4);
 }
 
+fn tool(h: &mut App<'_>, key: Key) {
+    h.key_press_modifiers(Modifiers::ALT, key);
+    h.run_steps(4);
+}
+
+#[test]
+fn tools_launch_from_arrangement_and_focused_editor_without_recording() {
+    use crate::studio::Tab;
+    for floating in [false, true] {
+        let dir = Staging::new(&std::env::temp_dir()).unwrap();
+        let mut h = workspace(&dir);
+        h.state_mut().as_mut().unwrap().shell.layout.studio_floating = floating;
+        for (key, tab) in [
+            (Key::Num1, Tab::Midi),
+            (Key::Num2, Tab::Drums),
+            (Key::Num3, Tab::Sampler),
+            (Key::Num4, Tab::Record),
+        ] {
+            tool(&mut h, key);
+            let app = h.state().as_ref().unwrap();
+            assert_eq!(app.studio.active_tab(), Some(tab));
+            assert!(app.host.focused && !app.studio.exclusive());
+        }
+        tool(&mut h, if floating { Key::Num5 } else { Key::Num6 });
+        let app = h.state().as_ref().unwrap();
+        assert_eq!(app.canvas.visible(), floating);
+        assert_eq!(app.ideas.is_some(), !floating);
+        assert_eq!(app.session.undo_len(), 0);
+    }
+}
+
 #[test]
 fn browser_search_owns_text_edits_until_blur() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
@@ -73,6 +104,8 @@ fn browser_search_owns_text_edits_until_blur() {
     h.event(Event::Text("kick".into()));
     h.run_steps(3);
     assert_eq!(h.get_by_label(search).value().as_deref(), Some("kick"));
+    tool(&mut h, Key::Num4);
+    assert!(!h.state().as_ref().unwrap().studio.visible());
     chord(&mut h, Key::Z);
     assert_eq!(h.get_by_label(search).value().unwrap_or_default(), "");
     assert_eq!(h.state().as_ref().unwrap().session.undo_len(), history);
@@ -109,6 +142,8 @@ fn palette_cannot_interrupt_a_take() {
     h.get_by_label("Overdub").click();
     h.run_steps(4);
     assert!(h.state().as_ref().unwrap().studio.exclusive());
+    tool(&mut h, Key::Num5);
+    assert!(!h.state().as_ref().unwrap().canvas.visible());
     chord(&mut h, Key::K);
     assert!(!h.state().as_ref().unwrap().shell.palette_open());
     h.get_by_label("Stop take").click();
@@ -133,6 +168,8 @@ fn palette_returns_keys_to_docked_and_floating_drums() {
         chord(&mut h, Key::K);
         assert!(h.state().as_ref().unwrap().shell.palette_open());
         assert!(h.get_by_label("Command palette search").is_focused());
+        tool(&mut h, Key::Num4);
+        assert!(!h.state().as_ref().unwrap().studio.record_panel_open());
         h.key_press(Key::Escape);
         h.run_steps(4);
         let app = h.state().as_ref().unwrap();
