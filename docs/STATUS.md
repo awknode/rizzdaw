@@ -50,10 +50,12 @@ see `AGENTS.md`.
 | T-32 | independent review | [preview review](evidence/T-32.md) complete; G-3 held for six critical findings |
 | T-33 | visual/UI quality review | Linux review and captures on `task/T-33`; compact layout, contrast and G-4 approval pending |
 | T-34 | implement CR-002 passthrough fields | `task/T-34`: implemented, first in integration order |
-| T-35 | offline audio export | in progress: GUI export, CLI CLAP processing and cancellation |
-| T-36 | Linux portability | native discovery, X11 and ALSA checks completed on Linux; plugin state follow-up in progress |
+| T-35 | offline audio export | `e748a3e`: GUI and CLI WAV export with CLAP, cancellation and no-overwrite output |
+| T-36 | Linux portability | `b14d507`: native discovery, X11, ALSA and host-side state safeguards; app follow-up T-39 |
 | T-37 | engine remediation | in progress: callback input bounds, bypass and plan continuity |
 | T-38 | persistence remediation | in progress: recovery ownership, media identity and unknown-field precision |
+| T-39 | application plugin state | in progress: save and removal while a plugin edit is pending |
+| T-40 | J-6 capture | in progress: keep full-bar comparison when scope delivery lags transport |
 | L-PRE | Linux checks and plugin portability | `task/L-PRE`: native path fixture, editor teardown and developer preflight |
 
 See [Wave 3](WAVE3.md) for the exact input revisions, task ownership and
