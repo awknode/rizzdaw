@@ -7,11 +7,20 @@ desktop audio workstation built in Rust. Arrange clips on a GPU-drawn timeline,
 shape the sound with native effects and CLAP plugins, and export the same
 project from the app or the command line.
 
-[Make a beat](#make-a-beat) · [Build and run](#build-and-run) · [Studio guide](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [Keyboard controls](#keyboard-controls)
+[Build and run](#build-and-run) · [First beat](#make-a-beat) · [Studio](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [MCP setup](docs/mcp.md) · [Shortcuts](#keyboard-controls)
 
-> **Pulse preview.** `preview/pulse` includes Create, Studio, Live and Mix Map. `main`
+> **Link preview.** `preview/link` includes Pulse, Create, Studio, Live and Mix Map. `main`
 > is the Windows-verified Wave 3 build. Use a copy of your project to try
 > the preview. Older builds won't play the new routing or automation.
+
+## Start with a song
+
+| If you want to… | First step |
+|---|---|
+| Hear a finished arrangement | Open [Afterglow Mix](#follow-a-sound) and press **Space**. |
+| Write something together | Build [Radio Walk](docs/link.md), a four-bar song with an editable drum grid, bass ducking and a moving filter. |
+| Shape a sound | Select a track, open **Ideas**, and compare changes before you apply one. |
+| Let an agent follow playback | Search for **Agent Link** with **Ctrl+K**. Start with status only. [Connect a local client](docs/mcp.md). |
 
 ## Make a beat
 
@@ -22,7 +31,7 @@ Each square is one sixteenth note. Click to play a hit, tap it again to
 remove it, or turn a quiet note into an accent. **Print to Arrange** adds
 the bar to the song. Export the grid as JSON to hand it to an agent.
 
-To hear the same groove from a terminal after building:
+To print and measure the same groove from a terminal after building:
 
 ```sh
 ./target/debug/rizzdaw-cli beat pulse Beat.wav --bpm 120
@@ -31,6 +40,8 @@ To hear the same groove from a terminal after building:
 
 The [Side Street walkthrough](docs/pulse.md) shows how to use a sample,
 repeat a beat beneath a melody, and check a finished WAV for clipping.
+In an agent recipe, `rack` sets the editable pattern; `audio` adds the
+printed WAV to the arrangement. Changing the draft leaves the mix intact.
 
 ## Create a phrase
 
@@ -83,7 +94,7 @@ Start with [Afterglow](examples/afterglow/README.md), an original four-bar
 song in A minor. It comes with a drum break, sub bass, chords, glassy lead
 and the lead's MIDI file. No plugins or controller required.
 
-After building, run this from the Studio checkout:
+After building, run this from the repository root:
 
 ```sh
 cargo run --locked -p rizzdaw -- examples/afterglow/Afterglow-Live.rizz.json
@@ -124,7 +135,7 @@ and [Rustup](https://rustup.rs/). The repository pins Rust 1.100.1.
 | Linux x86-64 | ALSA headers, X11/Wayland development files and a Vulkan driver. [Debian package list and device setup](docs/linux-development.md). |
 
 ```sh
-git clone --branch preview/pulse https://github.com/mojomast/rizzdaw.git
+git clone --branch preview/link https://github.com/mojomast/rizzdaw.git
 cd rizzdaw
 cargo build --locked -p rizzdaw -p rizzdaw-cli
 cargo run --locked -p rizzdaw
@@ -191,6 +202,7 @@ and persistence rules in the interactive and offline paths.
 | I want to… | Start here |
 |---|---|
 | Understand musical timing, MIDI and slicing | [Studio design notes](docs/studio-design.md) |
+| Understand transport permissions, timing comparisons and CLAP events | [Link design notes](docs/link-design.md) |
 | Test input, device loss or a packaged CLI | [Studio acceptance session](docs/studio-acceptance.md) |
 | Change an editor, DSP or engine component | [Working rules](AGENTS.md) and [architecture](docs/SPEC.md) |
 | Reproduce an end-to-end bug | [Journey tests](tests/journeys/README.md) and [manual scenarios](tests/journeys/MANUAL.md) |
