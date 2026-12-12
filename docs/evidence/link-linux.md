@@ -64,3 +64,36 @@ parameters** and set Level to 22%, 48.5%, 74% and 100%. **Print with
 automation** produced 384,000 float stereo frames. Absolute left sample
 peaks per bar were 0.1802, 0.3933, 0.6118 and 0.8189. See the
 [step editor](../screenshots/link-print.png).
+
+## Integrated checks
+
+Product commit `5f820c2`. Commands below ran from the Link worktree. The
+standalone journey package used a copy of the root lockfile resolved with
+`cargo metadata --offline --manifest-path tests/journeys/Cargo.toml --format-version 1`.
+
+| Command | Result |
+|---|---|
+| `cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin` | Passed. |
+| `xvfb-run -a bash scripts/check-linux.sh` | **Exit 1**. 776 workspace tests passed; seven GPU comparisons failed. Formatting, strict Clippy, 75 persistence fault tests, offline dependency policy and clean-room guard passed. |
+| `cargo test --locked --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui -- --nocapture` | 16 passed in 33.95 s. |
+| `cargo clippy --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui --locked --all-targets -- -D warnings` | Passed. |
+| `cargo fmt --manifest-path tests/journeys/Cargo.toml --check` | Passed. |
+| `python3 scripts/check-link.py` | Passed: Radio Walk, non-destructive draft variation and delay sign. |
+| `python3 scripts/check-mcp.py` | Passed: guarded tools, mock live peer, redaction, deadlines, timing, song creation and edits. |
+| `python3 scripts/check-create.py` | Passed: all 14 catalog operations and Moonrise PCM invariance. |
+| `python3 scripts/check-pulse.py` | Passed: velocity grid, swing, slicing, measurements and repeats. |
+| `python3 scripts/check-mix-map.py` | Passed: groups, parallel effects, ducking, automation and block invariance. |
+| `python3 scripts/check-live-midi.py` | Passed at 48 and 44.1 kHz. |
+| `python3 scripts/check-afterglow.py` | Identical PCM24 at 64, 512 and 4096 frames. |
+| `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1` | Exit 127. Native Windows PowerShell unavailable. No merge. |
+
+The seven comparisons are the two demo sizes, two gallery sizes, devices
+dock, empty main window and palette/shortcuts. These are the same test names
+as Pulse, not proof of identical pixels. Review on Windows with the original
+references and thresholds. `git diff --check 7bb6f7e` passed.
+
+The package script parsed under Linux `pwsh`. Windows packaging, native
+pickers, screen-reader output, hardware, third-party instruments, an installed
+MCP client and performance acceptance are outstanding. [T-102](T-102.md)
+identifies a pinned WASAPI ownership problem by source review. No Windows
+runtime inference is made from these Linux checks.
