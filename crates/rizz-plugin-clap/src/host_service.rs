@@ -1124,9 +1124,8 @@ impl PluginHostService {
     }
 
     /// Opens the plugin editor with the required title
-    /// `"<Track> — <Plugin>"` (R-PLUG-05). Pass `Some(raw)` to embed into an
-    /// existing native parent, or `None` to let the service/plugin create the
-    /// floating/top-level window.
+    /// `"<Track> — <Plugin>"` (R-PLUG-05). Pass `None` for a service/plugin
+    /// owned top level. Only Win32 supports a caller-provided parent.
     pub fn open_editor(
         &self,
         instance_id: PluginInstanceId,

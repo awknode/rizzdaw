@@ -16,13 +16,114 @@ use rizz_test_plugin::{PARAM_GAIN, PLUGIN_ID};
 
 fn cache_with_test_plugin() -> ScanCache {
     let path = plugin_path(Variant::Normal);
-    let plugins = scan_one(&path).expect("scan test plugin");
+    cache_with_path(&path)
+}
+
+fn cache_with_path(path: &std::path::Path) -> ScanCache {
+    let plugins = scan_one(path).expect("scan test plugin");
     let mut cache = ScanCache::new();
     cache.upsert(CacheEntry {
-        key: FileKey::from_file(&path).unwrap(),
+        key: FileKey::from_file(path).unwrap(),
         status: EntryStatus::Ok { plugins },
     });
     cache
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires Xvfb and xwininfo"]
+fn native_editor_lifecycle() {
+    use rizz_core::plugin_api::RawEditorParent;
+    use std::process::Command;
+    // Isolate each mode in a subprocess: no process-wide environment writes
+    // or shared Xlib state between parallel tests.
+    let Some(path) = std::env::var_os("RIZZ_TEST_PLUGIN_PATH") else {
+        let _desktop = rizz_test_plugin::TestDisplay::open().expect("run with xvfb-run");
+        let path = plugin_path(Variant::Normal);
+        for mode in ["both", "embedded", "retry", "fail-show", "none", "headless"] {
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            cmd.args(["--ignored", "--exact", "native_editor_lifecycle"])
+                .env("RIZZ_TEST_PLUGIN_PATH", &path)
+                .env("RIZZ_TEST_PLUGIN_EDITOR", mode)
+                .env_remove("WAYLAND_DISPLAY")
+                .env_remove("WAYLAND_SOCKET");
+            if mode == "headless" {
+                cmd.env_remove("DISPLAY");
+            }
+            assert!(cmd.status().unwrap().success(), "editor mode: {mode}");
+        }
+        return;
+    };
+    let tree = || {
+        let out = Command::new("xwininfo")
+            .args(["-root", "-tree"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let mode = std::env::var("RIZZ_TEST_PLUGIN_EDITOR").unwrap();
+    let mut host = PluginHostService::new_with_clap(cache_with_path(path.as_ref()));
+    let id = host.instantiate(PLUGIN_ID).unwrap();
+    let title = "T36 editor test";
+    let windows_parent = RawEditorParent::Win32 {
+        hwnd: std::num::NonZeroIsize::new(1).unwrap(),
+    };
+    assert!(host.open_editor(id, title, Some(windows_parent)).is_err());
+    assert!(!host.is_editor_open(id));
+    let supported = !matches!(mode.as_str(), "none" | "headless");
+    assert_eq!(host.has_editor(id), supported);
+    if !supported || mode == "fail-show" {
+        assert!(host.open_editor(id, title, None).is_err());
+        assert!(!host.is_editor_open(id));
+        assert!(!host.generic_params(id).unwrap().is_empty());
+        if mode != "headless" {
+            assert!(!tree().contains(title));
+        }
+        return;
+    }
+    let check_closed = || {
+        let t = tree();
+        assert!(
+            !t.contains(title) && !t.contains("RizzDAW test child"),
+            "{t}"
+        );
+    };
+    host.open_editor(id, title, None).unwrap();
+    host.open_editor(id, title, None).unwrap();
+    let t = tree();
+    assert_eq!(t.matches(title).count(), 1, "{t}");
+    assert_eq!(t.contains("RizzDAW test child"), mode != "both", "{t}");
+    let line = t.lines().find(|l| l.contains(title)).unwrap();
+    assert!(
+        line.contains(rizz_test_plugin::PLUGIN_NAME) && line.contains("320x120"),
+        "{line}"
+    );
+    let xid = line
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .trim_start_matches("0x");
+    rizz_test_plugin::TestDisplay::open()
+        .unwrap()
+        .request_close(std::ffi::c_ulong::from_str_radix(xid, 16).unwrap());
+    assert!(
+        host.poll()
+            .iter()
+            .any(|e| matches!(e, PluginHostEvent::EditorClosed { instance } if *instance == id))
+    );
+    assert!(!host.is_editor_open(id));
+    check_closed();
+    host.open_editor(id, title, None).unwrap();
+    host.close_editor(id);
+    check_closed();
+    host.open_editor(id, title, None).unwrap();
+    assert_eq!(host.remove_instance(id), RemoveInstanceResult::Removed);
+    check_closed();
+    let id = host.instantiate(PLUGIN_ID).unwrap();
+    host.open_editor(id, title, None).unwrap();
+    drop(host);
+    check_closed();
 }
 
 fn service() -> PluginHostService {
