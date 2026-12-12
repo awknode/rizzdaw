@@ -1,8 +1,8 @@
 //! The real document backing store for the UI (R-DOC-01/02/03, §3.4).
 //!
 //! [`DocumentController`] wraps `Arc<Document>`, the [`UndoStack`] and the
-//! session clipboard. Every mutation goes through
-//! [`rizz_core::edit::apply`]; continuous drags are bracketed in undo
+//! session clipboard. Core commands go through [`rizz_core::edit::apply`];
+//! host track extensions use [`DocumentController::edit_track_data`]. Continuous drags are bracketed in undo
 //! gestures. It has **no engine dependencies**: transport state is a plain
 //! snapshot the host (or a test) feeds in through
 //! [`DocumentController::set_engine_status`], which makes the controller the
@@ -170,6 +170,57 @@ impl DocumentController {
         self.undo.push(cmd.label(), next);
         self.after_document_change();
         Ok(())
+    }
+
+    /// Stage opaque track metadata (optionally on a newly added track) and
+    /// validate the whole candidate before recording one history entry. The
+    /// host can change passthrough data only, never replace the document.
+    ///
+    /// # Errors
+    /// Rejects an open gesture, failed track creation or invalid metadata.
+    /// On error neither the editor nor its history changes.
+    pub fn edit_track_data(
+        &mut self,
+        label: &str,
+        add: Option<(TrackId, String, rizz_core::Rgb)>,
+        update: impl Fn(&rizz_core::Track) -> Result<Option<rizz_core::Passthrough>, String>,
+        validate: impl FnOnce(&Document) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        if self.undo.in_gesture() {
+            return Err("Finish the current edit first".into());
+        }
+        let mut next = self.document().clone();
+        if let Some((id, name, color)) = add {
+            next = apply(
+                &next,
+                &EditCommand::AddTrack {
+                    id,
+                    index: None,
+                    name,
+                    color,
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let mut tracks = next.tracks().to_vec();
+        let mut changed = false;
+        for track in &mut tracks {
+            if let Some(data) = update(track)?
+                && track.passthrough() != &data
+            {
+                *track = Arc::new((**track).clone().with_passthrough(data));
+                changed = true;
+            }
+        }
+        if changed {
+            next = Arc::new((*next).clone().with_tracks(tracks));
+        } else if Arc::ptr_eq(&next, self.document()) {
+            return Ok(false);
+        }
+        validate(&next)?;
+        self.undo.push(label, next);
+        self.after_document_change();
+        Ok(true)
     }
 
     fn reproject(&mut self) {
