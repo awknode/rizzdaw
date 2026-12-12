@@ -131,13 +131,14 @@ impl Review {
         }
         self.visible = true;
         ui.separator();
-        ui.strong(format!(
-            "SESSION TAKES  ·  {} / {LIMIT}",
-            self.entries.len()
-        ))
-        .on_hover_text(
-            "Last 64 takes for this project session. Labels stay here; WAVs stay on disk.",
-        );
+        let takes = ui
+            .strong(format!(
+                "SESSION TAKES  ·  {} / {LIMIT}",
+                self.entries.len()
+            ))
+            .on_hover_text(
+                "Last 64 takes for this project session. Labels stay here; WAVs stay on disk.",
+            );
         let current = self.selected;
         ComboBox::from_id_salt("session-takes")
             .selected_text(self.entries[current].title())
@@ -147,19 +148,22 @@ impl Review {
                 for (index, entry) in self.entries.iter().enumerate() {
                     ui.selectable_value(&mut self.selected, index, entry.title());
                 }
-            });
+            })
+            .response
+            .labelled_by(takes.id);
         if current != self.selected {
             self.stop();
         }
         let entry = &mut self.entries[self.selected];
         ui.horizontal(|ui| {
-            ui.label("Session label");
+            let label = ui.label("Session label");
             ui.add(
                 TextEdit::singleline(&mut entry.label)
                     .char_limit(40)
                     .id_salt(entry.number)
                     .desired_width(200.),
-            );
+            )
+            .labelled_by(label.id);
         });
         let saved = &entry.saved;
         let layout = if saved.spec.channels == 1 {
