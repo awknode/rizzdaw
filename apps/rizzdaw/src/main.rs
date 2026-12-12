@@ -1,5 +1,6 @@
 //! RizzDAW GUI application entrypoint (SPEC §2.3).
 
+use rizz_ui::keymap::CommandId;
 use rizzdaw::{AppOptions, AppPaths, RizzApp};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -25,12 +26,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ));
     }
     let mut options = AppOptions::default();
+    let mut mix_map = false;
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {
             Some("--null-audio") => options.null_audio = true,
             Some("--dev-gallery") => options.dev_gallery = true,
+            Some("--mix-map") => mix_map = true,
             Some("--help" | "-h") => {
-                println!("rizzdaw [--null-audio] [--dev-gallery] [project.rizz]");
+                println!("rizzdaw [--null-audio] [--dev-gallery] [--mix-map] [project.rizz]");
                 return Ok(());
             }
             Some(s) if s.starts_with('-') => return Err(format!("Unknown option: {s}").into()),
@@ -95,7 +98,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 rizz_ui::widgets::waveform::install(rs);
                 rizz_ui::views::visualizer::install(rs);
             }
-            Ok(Box::new(RizzApp::new(&cc.egui_ctx, options)?))
+            let mut app = RizzApp::new(&cc.egui_ctx, options)?;
+            if mix_map {
+                app.command(CommandId::MixMap);
+            }
+            Ok(Box::new(app))
         }),
     )?;
     Ok(())
