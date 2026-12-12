@@ -41,6 +41,7 @@ pub enum DockAction {
     Preview(String),
     StopPreview,
     AddSample(String),
+    LoadSampler(String),
     Insert(String),
     Presets(DeviceId),
     PluginControls,

@@ -1,4 +1,5 @@
 //! Files tab. Keep the host's immutable snapshot and filter only on change.
+use crate::widgets::Button;
 use std::sync::{Arc, Weak};
 
 use super::{
@@ -148,10 +149,14 @@ impl Sample {
         let active = view.preview.as_deref() == Some(&self.path);
         let (row, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.), Sense::hover());
-        let mut main = row;
-        main.max.x -= 32.;
         let mut add = row;
-        add.min.x = main.right();
+        add.min.x = row.right() - 32.;
+        let compact = row.width() < 216.;
+        let mut sampler = row;
+        sampler.max.x = add.left();
+        sampler.min.x = sampler.right() - if compact { 32. } else { 88. };
+        let mut main = row;
+        main.max.x = sampler.left();
         let response = ui.interact(main, ui.scope_id().with("sample"), Sense::click_and_drag());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &self.name));
         if response.drag_started() {
@@ -213,6 +218,21 @@ impl Sample {
             "Click to preview or stop"
         };
         response.on_hover_text(format!("{}\n{hint} · Drag to arrange", self.path));
+        let label = format!("Load {} in Sampler", self.name);
+        let load = if compact {
+            Button::icon(Icon::AudioWaveform, label)
+        } else {
+            Button::new("Sampler").full_name(label)
+        };
+        if ui
+            .put(
+                sampler,
+                load.tooltip("Load in Sampler without adding to Arrange"),
+            )
+            .clicked()
+        {
+            actions.push(DockAction::LoadSampler(self.path.clone()));
+        }
         if ui
             .put(add.shrink2(egui::vec2(3., 7.)), egui::Button::new("+"))
             .on_hover_text("Add at playhead on selected track")
@@ -255,6 +275,39 @@ mod tests {
         h.run_steps(2);
         assert!(
             matches!(h.state().1.as_slice(), [DockAction::Preview(path)] if path == "root/0.wav")
+        );
+        h.get_by_label("Load 1.wav in Sampler").click();
+        h.run_steps(2);
+        assert!(
+            matches!(h.state().1.as_slice(), [DockAction::Preview(_), DockAction::LoadSampler(path)] if path == "root/1.wav")
+        );
+    }
+
+    #[test]
+    fn sampler_and_add_work_independently_without_preview_audio() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let view = LibraryView {
+            folder: Some("folder".into()),
+            samples: Arc::new(vec![Sample::new("folder/Kick.WAV".into(), "Kick.WAV")]),
+            null_audio: true,
+            ..Default::default()
+        };
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(260., 300.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                move |ui, state: &mut (Results, Vec<DockAction>)| {
+                    state.0.show(ui, &view, "kick", &mut state.1);
+                },
+                (Results::default(), vec![]),
+            );
+        h.run_steps(2);
+        for label in ["Kick.WAV", "Load Kick.WAV in Sampler", "+"] {
+            h.get_by_label(label).click();
+            h.run_steps(2);
+        }
+        assert!(
+            matches!(h.state().1.as_slice(), [DockAction::LoadSampler(a), DockAction::AddSample(b)] if a == "folder/Kick.WAV" && a == b)
         );
     }
 
