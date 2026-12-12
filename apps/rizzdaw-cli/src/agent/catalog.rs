@@ -100,7 +100,7 @@ fn definitions() -> Vec<Value> {
             json!({"op":"audio","file":"beat.wav","name":"Beat","start_ticks":0,"repeat":4}),
         ),
         action(
-            "Move, resize, rename or adjust a clip. Fades together must fit the length. Overlaps allowed.",
+            "Move, resize, rename or adjust a clip. Moves and resizes must end by tick 1000000000. Fades together must fit the length. Overlaps allowed.",
             &["track", "clip"],
             json!({"track":track,"clip":{"type":"string","description":"Clip UUID or exact unique name within track"},
                 "name":name,"start_ticks":tick,"length_ticks":{"type":"integer","minimum":1,"maximum":LAST_TICK},
