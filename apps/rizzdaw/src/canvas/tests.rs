@@ -1,0 +1,120 @@
+use super::*;
+use crate::{AppOptions, AppPaths};
+use egui_kittest::{Harness, kittest::Queryable};
+
+#[test]
+fn navigate_without_editing() {
+    let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let options = AppOptions {
+        null_audio: true,
+        paths: Some(AppPaths::under(&home)),
+        ..Default::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .build_ui_state(
+            move |ui, state: &mut Option<(Canvas, Session)>| {
+                let (map, s) = state.get_or_insert_with(|| {
+                    theme::install(ui.ctx());
+                    let mut c = Canvas::default();
+                    c.open();
+                    (c, Session::new(&options).unwrap())
+                });
+                if map.visible() {
+                    map.ui(ui, s);
+                }
+            },
+            None,
+        );
+    h.run_steps(4);
+    h.get_by_label("Start with a sound");
+    let (map, s) = h.state_mut().as_mut().unwrap();
+    assert!(!s.is_dirty());
+    for (index, name) in ["Vocal", "Bass", "Keys", "Drums"].iter().enumerate() {
+        let [r, g, b, _] = theme::track_color(index).to_array();
+        s.apply(Action::Edit(EditCommand::AddTrack {
+            id: TrackId::new(),
+            name: name.to_string(),
+            color: rizz_core::Rgb::new(r, g, b),
+            index: None,
+        }))
+        .unwrap();
+    }
+    let original = s.document().clone();
+    map.open();
+    h.run_steps(4);
+    h.get_by_label("Fit").click();
+    h.run_steps(3);
+    h.get_by_label("Make space for");
+    assert!(std::sync::Arc::ptr_eq(
+        h.state().as_ref().unwrap().1.document(),
+        &original
+    ));
+    h.get_by_label("Group").click();
+    h.run_steps(4);
+    h.get_by_label("Echo").click();
+    h.run_steps(4);
+    let start = h
+        .get_by_label("Vocal: Sound goes to · drag to a group or Final mix")
+        .rect()
+        .center();
+    let end = h.get_by_label("Select Group 1").rect().center();
+    h.hover_at(start);
+    h.run_steps(2);
+    h.drag_at(start);
+    h.run_steps(2);
+    h.hover_at(end);
+    h.run_steps(3);
+    h.drop_at(end);
+    h.run_steps(4);
+    let s = &h.state().as_ref().unwrap().1;
+    assert_eq!(
+        Patch::read(&s.document().tracks()[0]).unwrap().output,
+        Some(s.doc().tracks[4].id)
+    );
+    h.get_by_label("Also send a copy: Add echo or room without losing the original.")
+        .focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    h.get_by_label("06   Echo 1").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    let s = &h.state().as_ref().unwrap().1;
+    assert_eq!(
+        Patch::read(&s.document().tracks()[0]).unwrap().send,
+        Some(s.doc().tracks[5].id)
+    );
+    h.get_by_label("Disconnect").click();
+    h.run_steps(4);
+    assert!(
+        Patch::read(&h.state().as_ref().unwrap().1.document().tracks()[0])
+            .unwrap()
+            .send
+            .is_none()
+    );
+    h.get_by_label("Reset").click();
+    h.run_steps(4);
+    assert!(
+        Patch::read(&h.state().as_ref().unwrap().1.document().tracks()[0])
+            .unwrap()
+            .output
+            .is_none()
+    );
+    h.get_by_label("Undo").click();
+    h.run_steps(3);
+    assert!(
+        Patch::read(&h.state().as_ref().unwrap().1.document().tracks()[0])
+            .unwrap()
+            .output
+            .is_some()
+    );
+    h.get_by_label("Back").click();
+    h.run_steps(2);
+    let (map, s) = h.state().as_ref().unwrap();
+    assert!(!map.visible());
+    assert_eq!(s.undo_len(), 9);
+    drop(h);
+    let _ = std::fs::remove_dir_all(home);
+}

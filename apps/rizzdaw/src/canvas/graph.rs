@@ -21,7 +21,9 @@ pub(super) struct Node {
 
 impl Node {
     pub fn kind(&self) -> &'static str {
-        if self.id.is_none() { return "OUTPUT"; }
+        if self.id.is_none() {
+            return "OUTPUT";
+        }
         match self.patch.role {
             Role::Track => "TRACK",
             Role::Group => "GROUP",
@@ -31,7 +33,9 @@ impl Node {
     }
 
     pub fn icon(&self) -> Icon {
-        if self.id.is_none() { return Icon::Headphones; }
+        if self.id.is_none() {
+            return Icon::Headphones;
+        }
         match self.patch.role {
             Role::Track => Icon::AudioWaveform,
             Role::Group => Icon::SlidersHorizontal,
@@ -42,19 +46,35 @@ impl Node {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub(super) enum Route { Main, Copy, Space }
+pub(super) enum Route {
+    Main,
+    Copy,
+    Space,
+}
 
 impl Route {
     pub fn get(self, p: &Patch) -> Option<TrackId> {
-        match self { Self::Main => p.output, Self::Copy => p.send, Self::Space => p.duck_from }
+        match self {
+            Self::Main => p.output,
+            Self::Copy => p.send,
+            Self::Space => p.duck_from,
+        }
     }
 
     pub fn set(self, p: &mut Patch, id: Option<TrackId>) {
-        match self { Self::Main => p.output = id, Self::Copy => p.send = id, Self::Space => p.duck_from = id }
+        match self {
+            Self::Main => p.output = id,
+            Self::Copy => p.send = id,
+            Self::Space => p.duck_from = id,
+        }
     }
 
     pub fn color(self, source: Color32) -> Color32 {
-        match self { Self::Main => source, Self::Copy => PINK, Self::Space => GOLD }
+        match self {
+            Self::Main => source,
+            Self::Copy => PINK,
+            Self::Space => GOLD,
+        }
     }
 }
 
@@ -66,7 +86,7 @@ pub(super) struct Graph {
 }
 
 impl Graph {
-    pub fn read(session: &Session) -> Result<Self,String> {
+    pub fn read(session: &Session) -> Result<Self, String> {
         let mut nodes = vec![];
         for (i, t) in session.doc().tracks.iter().enumerate() {
             let patch = Patch::read(&session.document().tracks()[i])
@@ -75,106 +95,183 @@ impl Graph {
                 Role::Group => LILAC,
                 Role::Echo => PINK,
                 Role::Room => TEAL,
-                Role::Track => if theme::contrast_ratio(t.color, theme::RAISED) < 4.5 {
-                    theme::lerp_color(t.color, TEXT, 0.4)
-                } else { t.color },
+                Role::Track => {
+                    if theme::contrast_ratio(t.color, theme::RAISED) < 4.5 {
+                        theme::lerp_color(t.color, TEXT, 0.4)
+                    } else {
+                        t.color
+                    }
+                }
             };
             nodes.push(Node {
-                id: Some(t.id), name: if t.name.trim().is_empty() {format!("Track {}",i+1)} else {t.name.clone()},
-                color, patch, volume: t.volume_db, pan: t.pan, mute:t.mute, solo:t.solo,
-                meter:session.track_meter(i), rect:Rect::NOTHING,
+                id: Some(t.id),
+                name: if t.name.trim().is_empty() {
+                    format!("Track {}", i + 1)
+                } else {
+                    t.name.clone()
+                },
+                color,
+                patch,
+                volume: t.volume_db,
+                pan: t.pan,
+                mute: t.mute,
+                solo: t.solo,
+                meter: session.track_meter(i),
+                rect: Rect::NOTHING,
             });
         }
         nodes.push(Node {
-            id:None, name:"Final mix".into(), color:TEAL, patch:Patch::default(),
-            volume:session.doc().master_volume_db, pan:0., mute:false, solo:false,
-            meter:session.master_meter(), rect:Rect::NOTHING,
+            id: None,
+            name: "Final mix".into(),
+            color: TEAL,
+            patch: Patch::default(),
+            volume: session.doc().master_volume_db,
+            pan: 0.,
+            mute: false,
+            solo: false,
+            meter: session.master_meter(),
+            rect: Rect::NOTHING,
         });
-        let index: HashMap<_,_> = nodes.iter().enumerate().map(|(i,n)|(n.id,i)).collect();
+        let index: HashMap<_, _> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
         let mut edges = vec![];
-        for (i,n) in nodes.iter().enumerate().filter(|(_,n)| n.id.is_some()) {
+        for (i, n) in nodes.iter().enumerate().filter(|(_, n)| n.id.is_some()) {
             for route in [Route::Main, Route::Copy, Route::Space] {
                 let target = route.get(&n.patch);
-                if route != Route::Main && target.is_none() {continue;}
-                let Some(&j) = index.get(&target) else { return Err(format!("{} has a missing connection. Try Undo.", n.name)); };
-                edges.push(if route == Route::Space {(j,i,route)} else {(i,j,route)});
+                if route != Route::Main && target.is_none() {
+                    continue;
+                }
+                let Some(&j) = index.get(&target) else {
+                    return Err(format!("{} has a missing connection. Try Undo.", n.name));
+                };
+                edges.push(if route == Route::Space {
+                    (j, i, route)
+                } else {
+                    (i, j, route)
+                });
             }
         }
         layout(&mut nodes);
-        Ok(Self {nodes,edges,index})
+        Ok(Self {
+            nodes,
+            edges,
+            index,
+        })
     }
 
-    pub fn find(&self,id:Option<TrackId>)->Option<usize> { self.index.get(&id).copied() }
+    pub fn find(&self, id: Option<TrackId>) -> Option<usize> {
+        self.index.get(&id).copied()
+    }
 
     /// Walk in either direction, but never turn around at a shared destination.
-    pub fn connected(&self,start:usize,upstream:bool)->HashSet<usize> {
-        let mut links = vec![Vec::new();self.nodes.len()];
-        for &(a,b,_) in &self.edges {
-            if upstream {links[b].push(a);} else {links[a].push(b);}
+    pub fn connected(&self, start: usize, upstream: bool) -> HashSet<usize> {
+        let mut links = vec![Vec::new(); self.nodes.len()];
+        for &(a, b, _) in &self.edges {
+            if upstream {
+                links[b].push(a);
+            } else {
+                links[a].push(b);
+            }
         }
         let mut visited = HashSet::from([start]);
         let mut stack = vec![start];
         while let Some(at) = stack.pop() {
             for &next in &links[at] {
-                if visited.insert(next) {stack.push(next);}
+                if visited.insert(next) {
+                    stack.push(next);
+                }
             }
         }
         visited
     }
 
-    pub fn eligible(&self,from:usize,route:Route)->Vec<Result<(), &'static str>> {
+    pub fn eligible(&self, from: usize, route: Route) -> Vec<Result<(), &'static str>> {
         // A duck connection points *from* the track listed in the picker.
         let blocked = self.connected(from, route != Route::Space);
-        self.nodes.iter().enumerate().map(|(i,n)| {
-            let p = &self.nodes[from].patch;
-            if i == from { Err("Choose another card.") }
-            else if n.id.is_none() && route != Route::Main {Err("Choose a track or group.")}
-            else if n.id.is_some() && route == Route::Main && n.patch.role != Role::Group {Err("Sound can go to a group or the Final mix. For effects, send a copy.")}
-            else if route == Route::Copy && n.patch.role == Role::Track {Err("Send a copy to a group, echo or room.")}
-            else if blocked.contains(&i) {Err("This would send sound back into itself. Choose another card.")}
-            else if n.id.is_some() && ((route == Route::Copy && p.output == n.id) || (route == Route::Main && p.send == n.id)) {Err("The sound and its copy need different destinations.")}
-            else { Ok(()) }
-        }).collect()
+        self.nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let p = &self.nodes[from].patch;
+                if i == from {
+                    Err("Choose another card.")
+                } else if n.id.is_none() && route != Route::Main {
+                    Err("Choose a track or group.")
+                } else if n.id.is_some() && route == Route::Main && n.patch.role != Role::Group {
+                    Err("Sound can go to a group or the Final mix. For effects, send a copy.")
+                } else if route == Route::Copy && n.patch.role == Role::Track {
+                    Err("Send a copy to a group, echo or room.")
+                } else if blocked.contains(&i) {
+                    Err("This would send sound back into itself. Choose another card.")
+                } else if n.id.is_some()
+                    && ((route == Route::Copy && p.output == n.id)
+                        || (route == Route::Main && p.send == n.id))
+                {
+                    Err("The sound and its copy need different destinations.")
+                } else {
+                    Ok(())
+                }
+            })
+            .collect()
     }
 }
 
-fn layout(nodes:&mut [Node]) {
-    let tracks = nodes.iter().filter(|n| n.id.is_some() && n.patch.role == Role::Track).count();
-    let buses = nodes.len()-tracks-1;
-    let mut row = [0;2];
+fn layout(nodes: &mut [Node]) {
+    let tracks = nodes
+        .iter()
+        .filter(|n| n.id.is_some() && n.patch.role == Role::Track)
+        .count();
+    let buses = nodes.len() - tracks - 1;
+    let mut row = [0; 2];
     for n in nodes {
         let col = usize::from(n.patch.role != Role::Track);
-        let pos = if let Some([x,y]) = n.patch.position { pos2(x,y) }
-        else if n.id.is_none() { pos2(if buses == 0 {530.} else {648.},0.) }
-        else {
-            let count = [tracks,buses][col];
-            pos2(col as f32 * 324.,(row[col] as f32-(count-1) as f32 * 0.5)*ROW)
+        let pos = if let Some([x, y]) = n.patch.position {
+            pos2(x, y)
+        } else if n.id.is_none() {
+            pos2(if buses == 0 { 530. } else { 648. }, 0.)
+        } else {
+            let count = [tracks, buses][col];
+            pos2(
+                col as f32 * 324.,
+                (row[col] as f32 - (count - 1) as f32 * 0.5) * ROW,
+            )
         };
         row[col] += 1;
-        n.rect = Rect::from_min_size(pos,CARD);
+        n.rect = Rect::from_min_size(pos, CARD);
     }
 }
 
-#[derive(Default)]
 pub(super) struct View {
     pub center: Pos2,
     pub zoom: f32,
     pub window: Rect,
 }
 
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            window: Rect::NOTHING,
+            zoom: 0.,
+            center: Pos2::ZERO,
+        }
+    }
+}
+
 impl View {
-    pub fn fit(&mut self,g:&Graph,all:bool) {
-        let bounds = g.nodes.iter().fold(Rect::NOTHING,|r,n| r.union(n.rect));
-        let fit = (self.window.shrink2(vec2(30.,22.)).size()/bounds.size()).min_elem();
-        self.zoom = fit.clamp(if all {0.0001} else {0.75},1.35);
+    pub fn fit(&mut self, g: &Graph, all: bool) {
+        let bounds = g.nodes.iter().fold(Rect::NOTHING, |r, n| r.union(n.rect));
+        let fit = (self.window.shrink2(vec2(30., 22.)).size() / bounds.size()).min_elem();
+        self.zoom = fit.clamp(if all { 0.0001 } else { 0.75 }, 1.35);
         self.center = bounds.center();
     }
-    pub fn zoom_at(&mut self,point:Pos2,factor:f32) {
+    pub fn zoom_at(&mut self, point: Pos2, factor: f32) {
         let old = self.zoom;
-        self.zoom = (old*factor).clamp(old.min(0.25),2.25);
-        self.center += (point-self.window.center()) * (1./old-1./self.zoom);
+        self.zoom = (old * factor).clamp(old.min(0.25), 2.25);
+        self.center += (point - self.window.center()) * (1. / old - 1. / self.zoom);
     }
-    pub fn screen(&self,r:Rect)->Rect {
-        Rect::from_center_size(self.window.center()+(r.center()-self.center)*self.zoom,r.size()*self.zoom)
+    pub fn screen(&self, r: Rect) -> Rect {
+        Rect::from_center_size(
+            self.window.center() + (r.center() - self.center) * self.zoom,
+            r.size() * self.zoom,
+        )
     }
 }
