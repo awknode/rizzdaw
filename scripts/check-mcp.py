@@ -225,6 +225,19 @@ def verify(cli, folder):
     original, edited = session(tool('inspect', song=path), tool('inspect', song=data(take)['output']))
     assert data(original)['revision'] == idea['revision'] != data(edited)['revision']
     assert next(t for t in data(edited)['tracks'] if t['name'] == 'Lead')['pan'] == -0.375
+    groove = 'New idea/Kit.wav'
+    data(session(tool('beat', rack='pulse', output=groove,
+                      bpm=data(edited)['tempo_bpm']), write=True)[0])
+    attachment = dict(version=1, revision=data(edited)['revision'], actions=[
+        dict(op='audio', file='Kit.wav', name='Drums', repeat=4)])
+    project = data(take)['output']
+    preview, result = session(tool('plan', song=project, recipe=attachment),
+                              tool('apply', song=project, recipe=attachment,
+                                   output='Full.rizz'), write=True)
+    assert data(preview)['dry_run'] and data(result)['output'] == 'New idea/Full.rizz'
+    full = data(session(tool('inspect', song='New idea/Full.rizz'))[0])
+    hits = next(t for t in full['tracks'] if t['name'] == 'Drums')['clips']
+    assert [c['start_ticks'] for c in hits] == [0, 3840, 7680, 11520]
     print('MCP: discovery, guards, preset and slice beats, analysis, new song and plan/apply/reopen passed')
 
 
