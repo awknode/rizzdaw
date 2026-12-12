@@ -1,0 +1,1026 @@
+//! The render plan and the plan compiler (SPEC §2.1, §3.5, R-RT-02,
+//! R-ENG-01..05, R-ENG-07).
+//!
+//! A [`RenderPlan`] is an immutable, preallocated description of everything
+//! the audio thread needs. Building one may allocate; executing one must not.
+//! Mutable real-time state (device instances, smoothers, delay lines, scratch
+//! buffers) lives inside the plan in an [`RtCell`] that only the engine which
+//! *claimed* the plan touches (see [`RenderPlan::claim`]).
+
+use std::cell::UnsafeCell;
+use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use rizz_core::params::{ParamDesc, ParamScale, ParamUnit};
+use rizz_core::plugin_api::PluginProcessor;
+use rizz_core::processor::{ParamBlock, Processor};
+use rizz_core::time::{ConstantTempoMap, TimeMap};
+use rizz_core::validate::{Issue, Severity, validate};
+use rizz_core::{
+    BuiltinKind, ClipId, DeviceId, DeviceKind, DeviceSlot, Document, FadeShape, PluginInstanceId,
+    Ticks, TrackId,
+};
+
+use crate::adapters::{MediaBuffer, MediaProvider, PluginProvider, ProcessorFactory};
+use crate::config::EngineConfig;
+use crate::rt::{LinearSmoother, MeterAcc, StereoDelay};
+
+// ---------------------------------------------------------------------------
+// Mixer parameters (fast parameter path, §2.1)
+// ---------------------------------------------------------------------------
+
+/// Volume values at or below this are silence (`-inf` dB cannot be stored in
+/// a [`ParamBlock`], which ignores non-finite writes).
+pub const VOLUME_FLOOR_DB: f32 = -150.0;
+
+const VOLUME_DESC: ParamDesc = ParamDesc {
+    key: "volume_db",
+    name: "Volume",
+    unit: ParamUnit::Db,
+    min: VOLUME_FLOOR_DB,
+    max: 6.0,
+    default: 0.0,
+    scale: ParamScale::Db,
+    smoothing_ms: 20.0,
+    choices: &[],
+};
+
+const PAN_DESC: ParamDesc = ParamDesc {
+    key: "pan",
+    name: "Pan",
+    unit: ParamUnit::Pan,
+    min: -1.0,
+    max: 1.0,
+    default: 0.0,
+    scale: ParamScale::Linear,
+    smoothing_ms: 20.0,
+    choices: &[],
+};
+
+/// Track mixer parameter table: slot [`MIX_VOLUME_SLOT`] = `volume_db`,
+/// slot [`MIX_PAN_SLOT`] = `pan` (R-ENG-03, R-DSP-05).
+pub const TRACK_MIX_PARAMS: &[ParamDesc] = &[VOLUME_DESC, PAN_DESC];
+/// Master mixer parameter table: slot [`MIX_VOLUME_SLOT`] = `volume_db`.
+pub const MASTER_MIX_PARAMS: &[ParamDesc] = &[VOLUME_DESC];
+/// Volume slot index in the mixer blocks.
+pub const MIX_VOLUME_SLOT: usize = 0;
+/// Pan slot index in the track mixer block.
+pub const MIX_PAN_SLOT: usize = 1;
+
+/// Mute/solo changes ramp over this many milliseconds.
+const AUDIBLE_RAMP_MS: f32 = 5.0;
+
+/// dB → linear with the [`VOLUME_FLOOR_DB`] floor.
+#[must_use]
+pub(crate) fn volume_to_linear(db: f32) -> f32 {
+    if !db.is_finite() || db <= VOLUME_FLOOR_DB {
+        0.0
+    } else {
+        10f32.powf(db / 20.0)
+    }
+}
+
+fn volume_param(db: f32) -> f32 {
+    if db.is_finite() {
+        db.clamp(VOLUME_FLOOR_DB, 6.0)
+    } else {
+        VOLUME_FLOOR_DB
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Compile report
+// ---------------------------------------------------------------------------
+
+/// What a compile finding is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompileIssueKind {
+    /// The engine configuration is unusable (rate or block size 0).
+    InvalidConfig,
+    /// A document validation finding (see [`rizz_core::validate`]).
+    Validation,
+    /// A clip's media is not in the pool or not decoded; the clip is silent.
+    MediaUnavailable,
+    /// A clip's source range was clamped to the media length (§3.2).
+    SourceClamped,
+    /// A device could not be created; it passes audio through.
+    DeviceUnavailable,
+    /// Media has more than two channels; only channels 1 and 2 play.
+    ExtraChannelsIgnored,
+}
+
+/// One compile finding.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompileIssue {
+    /// Kind.
+    pub kind: CompileIssueKind,
+    /// Human-readable description (what happened and what to do).
+    pub message: String,
+}
+
+/// Errors and warnings from [`compile`] (§8).
+///
+/// `compile` returns `Err(report)` when `errors` is non-empty; otherwise the
+/// warnings are available from [`RenderPlan::report`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CompileReport {
+    /// Problems that prevented building a plan.
+    pub errors: Vec<CompileIssue>,
+    /// Problems worked around (silent clips, pass-through devices, …).
+    pub warnings: Vec<CompileIssue>,
+}
+
+impl CompileReport {
+    fn warn(&mut self, kind: CompileIssueKind, message: String) {
+        self.warnings.push(CompileIssue { kind, message });
+    }
+    fn error(&mut self, kind: CompileIssueKind, message: String) {
+        self.errors.push(CompileIssue { kind, message });
+    }
+    /// Whether there are no errors and no warnings.
+    #[must_use]
+    pub fn is_clean(&self) -> bool {
+        self.errors.is_empty() && self.warnings.is_empty()
+    }
+}
+
+impl fmt::Display for CompileReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "plan compile: {} error(s), {} warning(s)",
+            self.errors.len(),
+            self.warnings.len()
+        )?;
+        for i in self.errors.iter().chain(&self.warnings) {
+            write!(f, "; {}", i.message)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for CompileReport {}
+
+// ---------------------------------------------------------------------------
+// Plan data
+// ---------------------------------------------------------------------------
+
+/// Interior-mutable real-time state of a plan.
+///
+/// Invariant: after a successful [`RenderPlan::claim`], only the claiming
+/// engine (on its audio thread) accesses the contents, and it stops before it
+/// gives up its `Arc` (retirement). Nobody else can reach the contents: the
+/// accessor is crate-private and only the engine calls it.
+pub(crate) struct RtCell<T>(UnsafeCell<T>);
+
+// SAFETY: the contents are only accessed by the single engine that claimed
+// the plan (an atomic swap guarantees at most one claimant), so there is
+// never concurrent access; `T: Send` makes moving that access to the audio
+// thread sound.
+unsafe impl<T: Send> Sync for RtCell<T> {}
+
+impl<T> RtCell<T> {
+    fn new(v: T) -> Self {
+        Self(UnsafeCell::new(v))
+    }
+}
+
+/// A device's processing implementation.
+pub(crate) enum DeviceProc {
+    Builtin(Box<dyn Processor>),
+    Plugin(Box<dyn PluginProcessor>),
+}
+
+/// Identity used to decide whether a device instance can carry over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DeviceSig {
+    Builtin(BuiltinKind),
+    Plugin {
+        plugin_id: String,
+        instance: PluginInstanceId,
+    },
+}
+
+impl DeviceSig {
+    fn of(kind: &DeviceKind) -> Self {
+        match kind {
+            DeviceKind::Builtin(k) => Self::Builtin(*k),
+            DeviceKind::Clap {
+                plugin_id,
+                instance,
+                ..
+            } => Self::Plugin {
+                plugin_id: plugin_id.clone(),
+                instance: *instance,
+            },
+        }
+    }
+}
+
+/// Immutable per-device description.
+pub(crate) struct DeviceInfo {
+    pub(crate) id: DeviceId,
+    pub(crate) sig: DeviceSig,
+    pub(crate) enabled: bool,
+    pub(crate) latency: u32,
+    pub(crate) has_instance: bool,
+    pub(crate) descs: &'static [ParamDesc],
+    pub(crate) params: Arc<ParamBlock>,
+    pub(crate) nonfinite: Arc<AtomicU64>,
+}
+
+/// Mutable per-device state.
+pub(crate) struct DeviceRt {
+    pub(crate) proc: Option<DeviceProc>,
+    /// Delay used while bypassed so latency stays constant (R-DSP-04).
+    pub(crate) bypass: StereoDelay,
+    pub(crate) in_l: Box<[f32]>,
+    pub(crate) in_r: Box<[f32]>,
+}
+
+/// A clip scheduled in engine samples (R-ENG-01, R-ENG-02).
+pub(crate) struct ClipSched {
+    #[allow(dead_code)]
+    pub(crate) id: ClipId,
+    /// Absolute start sample.
+    pub(crate) start: i64,
+    /// Length in samples (after clamping to the media).
+    pub(crate) len: i64,
+    /// First media frame (engine rate).
+    pub(crate) src: usize,
+    pub(crate) fade_in: i64,
+    pub(crate) fade_out: i64,
+    pub(crate) shape: FadeShape,
+    pub(crate) gain: f32,
+    pub(crate) buf: Arc<dyn MediaBuffer>,
+}
+
+impl ClipSched {
+    /// Fade × gain at clip-local sample `k` (R-ENG-02).
+    #[inline]
+    pub(crate) fn gain_at(&self, k: i64) -> f32 {
+        let mut g = self.gain;
+        if k < self.fade_in {
+            let x = k as f64 / self.fade_in as f64;
+            g *= match self.shape {
+                FadeShape::Linear => x,
+                FadeShape::EqualPower => (x * std::f64::consts::FRAC_PI_2).sin(),
+            } as f32;
+        }
+        let fo_start = self.len - self.fade_out;
+        if self.fade_out > 0 && k >= fo_start {
+            let x = (k - fo_start) as f64 / self.fade_out as f64;
+            g *= match self.shape {
+                FadeShape::Linear => 1.0 - x,
+                FadeShape::EqualPower => (x * std::f64::consts::FRAC_PI_2).cos(),
+            } as f32;
+        }
+        g
+    }
+}
+
+/// Immutable per-track description.
+pub(crate) struct TrackInfo {
+    pub(crate) id: TrackId,
+    pub(crate) clips: Vec<ClipSched>,
+    pub(crate) devices: Vec<DeviceInfo>,
+    pub(crate) mix: Arc<ParamBlock>,
+    pub(crate) audible: bool,
+    pub(crate) latency: u32,
+    pub(crate) pdc_delay: usize,
+}
+
+/// Mutable per-track state.
+pub(crate) struct TrackRt {
+    pub(crate) devices: Vec<DeviceRt>,
+    pub(crate) l: Box<[f32]>,
+    pub(crate) r: Box<[f32]>,
+    pub(crate) vol: LinearSmoother,
+    pub(crate) pan: LinearSmoother,
+    pub(crate) audible: LinearSmoother,
+    pub(crate) pdc: StereoDelay,
+    pub(crate) meter: MeterAcc,
+}
+
+/// Immutable master description.
+pub(crate) struct MasterInfo {
+    pub(crate) devices: Vec<DeviceInfo>,
+    pub(crate) mix: Arc<ParamBlock>,
+    pub(crate) latency: u32,
+}
+
+/// Mutable master state.
+pub(crate) struct MasterRt {
+    pub(crate) devices: Vec<DeviceRt>,
+    pub(crate) l: Box<[f32]>,
+    pub(crate) r: Box<[f32]>,
+    pub(crate) vol: LinearSmoother,
+    pub(crate) meter: MeterAcc,
+}
+
+/// All mutable state of a plan.
+pub(crate) struct RtState {
+    pub(crate) tracks: Vec<TrackRt>,
+    pub(crate) master: MasterRt,
+}
+
+/// Where a device lives in the plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DevLoc {
+    /// Track index, or `None` for the master chain.
+    pub(crate) track: Option<usize>,
+    pub(crate) index: usize,
+}
+
+/// What a plan node renders (R-ENG-07).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeKind {
+    /// A track: clips → devices → volume → pan → delay compensation.
+    Track(TrackId),
+    /// The master bus: sum → devices → volume.
+    Master,
+}
+
+/// A node of the render graph with explicit dependencies (R-ENG-07).
+///
+/// `deps` are indices into [`RenderPlan::nodes`]. Nodes are stored in a valid
+/// topological order. Phase 1 renders them sequentially; Phase 2 can run
+/// nodes without mutual dependencies on worker threads without changing
+/// this format.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanNode {
+    /// What the node renders.
+    pub kind: NodeKind,
+    /// Nodes that must finish first.
+    pub deps: Vec<usize>,
+}
+
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+/// A compiled, immutable render plan (§2.1, §3.5). Opaque to the UI except
+/// for the inspection and fast-parameter accessors below.
+pub struct RenderPlan {
+    generation: u64,
+    pub(crate) config: EngineConfig,
+    pub(crate) time_map: ConstantTempoMap,
+    pub(crate) loop_samples: Option<(i64, i64)>,
+    pub(crate) loop_enabled: bool,
+    pub(crate) tracks: Vec<TrackInfo>,
+    pub(crate) master: MasterInfo,
+    nodes: Vec<PlanNode>,
+    /// Sorted by id.
+    pub(crate) device_index: Vec<(DeviceId, DevLoc)>,
+    /// Sorted by id.
+    pub(crate) track_index: Vec<(TrackId, usize)>,
+    report: CompileReport,
+    claimed: AtomicBool,
+    rt: RtCell<RtState>,
+}
+
+impl fmt::Debug for RenderPlan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RenderPlan")
+            .field("generation", &self.generation)
+            .field("config", &self.config)
+            .field("tracks", &self.tracks.len())
+            .field("devices", &self.device_index.len())
+            .field("nodes", &self.nodes)
+            .finish_non_exhaustive()
+    }
+}
+
+impl RenderPlan {
+    /// Process-unique, increasing number of this plan (diagnostics, tests).
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The configuration the plan was compiled for.
+    #[must_use]
+    pub fn config(&self) -> EngineConfig {
+        self.config
+    }
+
+    /// The tick/sample map of the plan (tempo and engine rate).
+    #[must_use]
+    pub fn time_map(&self) -> &ConstantTempoMap {
+        &self.time_map
+    }
+
+    /// Loop range in samples from the document, and whether it is enabled.
+    #[must_use]
+    pub fn loop_samples(&self) -> (Option<(i64, i64)>, bool) {
+        (self.loop_samples, self.loop_enabled)
+    }
+
+    /// Compile warnings.
+    #[must_use]
+    pub fn report(&self) -> &CompileReport {
+        &self.report
+    }
+
+    /// The render graph (R-ENG-07).
+    #[must_use]
+    pub fn nodes(&self) -> &[PlanNode] {
+        &self.nodes
+    }
+
+    /// Track ids in render order.
+    pub fn track_ids(&self) -> impl Iterator<Item = TrackId> + '_ {
+        self.tracks.iter().map(|t| t.id)
+    }
+
+    pub(crate) fn find_device(&self, id: DeviceId) -> Option<DevLoc> {
+        self.device_index
+            .binary_search_by(|(d, _)| d.cmp(&id))
+            .ok()
+            .map(|i| self.device_index[i].1)
+    }
+
+    pub(crate) fn find_track(&self, id: TrackId) -> Option<usize> {
+        self.track_index
+            .binary_search_by(|(t, _)| t.cmp(&id))
+            .ok()
+            .map(|i| self.track_index[i].1)
+    }
+
+    pub(crate) fn device_info(&self, loc: DevLoc) -> &DeviceInfo {
+        match loc.track {
+            Some(t) => &self.tracks[t].devices[loc.index],
+            None => &self.master.devices[loc.index],
+        }
+    }
+
+    fn device(&self, id: DeviceId) -> Option<&DeviceInfo> {
+        self.find_device(id).map(|l| self.device_info(l))
+    }
+
+    /// The device's fast-parameter block (UI writes, audio reads; §2.1).
+    /// Slot `i` corresponds to [`Self::device_param_descs`]`[i]`.
+    #[must_use]
+    pub fn device_params(&self, id: DeviceId) -> Option<&Arc<ParamBlock>> {
+        self.device(id).map(|d| &d.params)
+    }
+
+    /// The device's parameter table (empty for plugins and unavailable devices).
+    #[must_use]
+    pub fn device_param_descs(&self, id: DeviceId) -> Option<&'static [ParamDesc]> {
+        self.device(id).map(|d| d.descs)
+    }
+
+    /// Non-finite samples scrubbed at this device's output so far (R-RT-03).
+    /// The counter carries over across recompiles that keep the device.
+    #[must_use]
+    pub fn device_nonfinite_count(&self, id: DeviceId) -> Option<u64> {
+        self.device(id).map(|d| d.nonfinite.load(Ordering::Relaxed))
+    }
+
+    /// Reported latency of a device in samples (R-ENG-05, R-DSP-04).
+    #[must_use]
+    pub fn device_latency(&self, id: DeviceId) -> Option<u32> {
+        self.device(id).map(|d| d.latency)
+    }
+
+    /// Whether the device has a working processor (`false` = pass-through).
+    #[must_use]
+    pub fn device_available(&self, id: DeviceId) -> Option<bool> {
+        self.device(id).map(|d| d.has_instance)
+    }
+
+    /// The track's mixer block ([`TRACK_MIX_PARAMS`]).
+    #[must_use]
+    pub fn track_mix_params(&self, id: TrackId) -> Option<&Arc<ParamBlock>> {
+        self.find_track(id).map(|i| &self.tracks[i].mix)
+    }
+
+    /// The master mixer block ([`MASTER_MIX_PARAMS`]).
+    #[must_use]
+    pub fn master_mix_params(&self) -> &Arc<ParamBlock> {
+        &self.master.mix
+    }
+
+    /// Sum of the track's device latencies (R-ENG-05).
+    #[must_use]
+    pub fn track_latency(&self, id: TrackId) -> Option<u32> {
+        self.find_track(id).map(|i| self.tracks[i].latency)
+    }
+
+    /// Compensation delay applied to the track (`max - own`, R-ENG-05).
+    #[must_use]
+    pub fn track_compensation(&self, id: TrackId) -> Option<usize> {
+        self.find_track(id).map(|i| self.tracks[i].pdc_delay)
+    }
+
+    /// Master-chain latency (displayed, not compensated in Phase 1).
+    #[must_use]
+    pub fn master_latency(&self) -> u32 {
+        self.master.latency
+    }
+
+    /// Claims exclusive access to the real-time state. Succeeds once per plan.
+    pub(crate) fn claim(&self) -> bool {
+        !self.claimed.swap(true, Ordering::AcqRel)
+    }
+
+    /// Mutable access to the real-time state.
+    ///
+    /// # Safety
+    /// The caller must have successfully [`claim`](Self::claim)ed this plan
+    /// and must not hold another reference obtained from this method.
+    #[allow(clippy::mut_from_ref)]
+    pub(crate) unsafe fn rt_mut(&self) -> &mut RtState {
+        // SAFETY: guaranteed by the caller (exclusive claimant, no aliasing).
+        unsafe { &mut *self.rt.0.get() }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Compiler
+// ---------------------------------------------------------------------------
+
+/// Compiles a document into a render plan (§3.5).
+///
+/// Device instances are created fresh; when the engine installs the plan it
+/// still moves the running instances of devices with the same `DeviceId`
+/// (and kind) from the active plan into it, so state carries over
+/// (R-RT-02). Use [`recompile`] to avoid creating instances that will be
+/// replaced anyway (important for plugins).
+///
+/// # Errors
+/// A [`CompileReport`] with `errors` if the configuration is invalid or the
+/// document has validation errors.
+pub fn compile(
+    doc: &Document,
+    media: &dyn MediaProvider,
+    processors: &dyn ProcessorFactory,
+    plugins: &dyn PluginProvider,
+    config: EngineConfig,
+) -> Result<RenderPlan, CompileReport> {
+    Compiler {
+        media,
+        processors,
+        plugins,
+        config,
+        previous: None,
+        report: CompileReport::default(),
+    }
+    .run(doc)
+}
+
+/// Like [`compile`], but pre-links devices with the `previous` plan
+/// (R-RT-02): devices whose `DeviceId`, kind and engine configuration match a
+/// working device in `previous` get **no** new instance; the engine moves the
+/// running instance over at install time. Their `ParamBlock`s and
+/// non-finite counters are shared with `previous` (and updated from the
+/// document), so UI handles stay valid.
+///
+/// `previous` must be the most recently *submitted* plan of the engine.
+///
+/// # Errors
+/// As [`compile`].
+pub fn recompile(
+    doc: &Document,
+    media: &dyn MediaProvider,
+    processors: &dyn ProcessorFactory,
+    plugins: &dyn PluginProvider,
+    config: EngineConfig,
+    previous: &RenderPlan,
+) -> Result<RenderPlan, CompileReport> {
+    Compiler {
+        media,
+        processors,
+        plugins,
+        config,
+        previous: Some(previous),
+        report: CompileReport::default(),
+    }
+    .run(doc)
+}
+
+struct Compiler<'a> {
+    media: &'a dyn MediaProvider,
+    processors: &'a dyn ProcessorFactory,
+    plugins: &'a dyn PluginProvider,
+    config: EngineConfig,
+    previous: Option<&'a RenderPlan>,
+    report: CompileReport,
+}
+
+fn issue_message(i: &Issue) -> String {
+    i.to_string()
+}
+
+impl Compiler<'_> {
+    fn run(mut self, doc: &Document) -> Result<RenderPlan, CompileReport> {
+        let cfg = self.config;
+        if !cfg.is_valid() {
+            self.report.error(
+                CompileIssueKind::InvalidConfig,
+                format!(
+                    "engine configuration is invalid (sample rate {} Hz, max block {}); \
+                     choose a non-zero rate and block size",
+                    cfg.sample_rate, cfg.max_block
+                ),
+            );
+            return Err(self.report);
+        }
+        for issue in validate(doc) {
+            match issue.severity {
+                Severity::Error => self
+                    .report
+                    .error(CompileIssueKind::Validation, issue_message(&issue)),
+                Severity::Warning => self
+                    .report
+                    .warn(CompileIssueKind::Validation, issue_message(&issue)),
+            }
+        }
+        if !self.report.errors.is_empty() {
+            return Err(self.report);
+        }
+        let Ok(time_map) = ConstantTempoMap::new(doc.tempo(), cfg.sample_rate) else {
+            self.report.error(
+                CompileIssueKind::InvalidConfig,
+                "sample rate must be non-zero".to_owned(),
+            );
+            return Err(self.report);
+        };
+
+        let any_solo = doc.tracks().iter().any(|t| t.solo());
+        let mut tracks = Vec::with_capacity(doc.tracks().len());
+        let mut track_rts = Vec::with_capacity(doc.tracks().len());
+        for t in doc.tracks() {
+            let mut clips = Vec::with_capacity(t.clips().len());
+            for c in t.clips() {
+                if let Some(s) = self.schedule_clip(doc, &time_map, c) {
+                    clips.push(s);
+                }
+            }
+            let (devices, device_rts) = self.devices(t.devices());
+            let latency: u32 = devices.iter().map(|d| d.latency).sum();
+            let mix = self.mix_block(
+                self.previous
+                    .and_then(|p| p.track_mix_params(t.id()))
+                    .cloned(),
+                TRACK_MIX_PARAMS,
+            );
+            mix.set(MIX_VOLUME_SLOT, volume_param(t.volume_db().get()));
+            mix.set(MIX_PAN_SLOT, PAN_DESC.clamp(t.pan()));
+            let audible = !t.mute() && (!any_solo || t.solo());
+            let sr = cfg.sample_rate;
+            track_rts.push(TrackRt {
+                devices: device_rts,
+                l: vec![0.0; cfg.max_block].into_boxed_slice(),
+                r: vec![0.0; cfg.max_block].into_boxed_slice(),
+                vol: LinearSmoother::new(
+                    volume_to_linear(mix.get(MIX_VOLUME_SLOT)),
+                    LinearSmoother::ramp_samples(VOLUME_DESC.smoothing_ms, sr),
+                ),
+                pan: LinearSmoother::new(
+                    mix.get(MIX_PAN_SLOT),
+                    LinearSmoother::ramp_samples(PAN_DESC.smoothing_ms, sr),
+                ),
+                audible: LinearSmoother::new(
+                    if audible { 1.0 } else { 0.0 },
+                    LinearSmoother::ramp_samples(AUDIBLE_RAMP_MS, sr),
+                ),
+                pdc: StereoDelay::new(0),
+                meter: MeterAcc::new(sr),
+            });
+            tracks.push(TrackInfo {
+                id: t.id(),
+                clips,
+                devices,
+                mix,
+                audible,
+                latency,
+                pdc_delay: 0,
+            });
+        }
+
+        // Delay compensation (R-ENG-05).
+        let max_latency = tracks.iter().map(|t| t.latency).max().unwrap_or(0);
+        for (info, rt) in tracks.iter_mut().zip(&mut track_rts) {
+            info.pdc_delay = (max_latency - info.latency) as usize;
+            rt.pdc = StereoDelay::new(info.pdc_delay);
+        }
+
+        let (mdevices, mdevice_rts) = self.devices(doc.master().devices());
+        let mmix = self.mix_block(
+            self.previous.map(|p| Arc::clone(p.master_mix_params())),
+            MASTER_MIX_PARAMS,
+        );
+        mmix.set(
+            MIX_VOLUME_SLOT,
+            volume_param(doc.master().volume_db().get()),
+        );
+        let master_rt = MasterRt {
+            devices: mdevice_rts,
+            l: vec![0.0; cfg.max_block].into_boxed_slice(),
+            r: vec![0.0; cfg.max_block].into_boxed_slice(),
+            vol: LinearSmoother::new(
+                volume_to_linear(mmix.get(MIX_VOLUME_SLOT)),
+                LinearSmoother::ramp_samples(VOLUME_DESC.smoothing_ms, cfg.sample_rate),
+            ),
+            meter: MeterAcc::new(cfg.sample_rate),
+        };
+        let master = MasterInfo {
+            latency: mdevices.iter().map(|d| d.latency).sum(),
+            devices: mdevices,
+            mix: mmix,
+        };
+
+        let mut device_index = Vec::new();
+        for (ti, t) in tracks.iter().enumerate() {
+            for (di, d) in t.devices.iter().enumerate() {
+                device_index.push((
+                    d.id,
+                    DevLoc {
+                        track: Some(ti),
+                        index: di,
+                    },
+                ));
+            }
+        }
+        for (di, d) in master.devices.iter().enumerate() {
+            device_index.push((
+                d.id,
+                DevLoc {
+                    track: None,
+                    index: di,
+                },
+            ));
+        }
+        device_index.sort_by_key(|a| a.0);
+        let mut track_index: Vec<(TrackId, usize)> =
+            tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+        track_index.sort_by_key(|a| a.0);
+
+        let mut nodes: Vec<PlanNode> = tracks
+            .iter()
+            .map(|t| PlanNode {
+                kind: NodeKind::Track(t.id),
+                deps: Vec::new(),
+            })
+            .collect();
+        nodes.push(PlanNode {
+            kind: NodeKind::Master,
+            deps: (0..tracks.len()).collect(),
+        });
+
+        let loop_samples = doc.loop_range().map(|(s, e)| {
+            (
+                time_map.ticks_to_samples(s).get(),
+                time_map.ticks_to_samples(e).get(),
+            )
+        });
+
+        Ok(RenderPlan {
+            generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
+            config: cfg,
+            time_map,
+            loop_samples,
+            loop_enabled: doc.loop_enabled(),
+            tracks,
+            master,
+            nodes,
+            device_index,
+            track_index,
+            report: self.report,
+            claimed: AtomicBool::new(false),
+            rt: RtCell::new(RtState {
+                tracks: track_rts,
+                master: master_rt,
+            }),
+        })
+    }
+
+    fn mix_block(&self, prev: Option<Arc<ParamBlock>>, descs: &[ParamDesc]) -> Arc<ParamBlock> {
+        prev.filter(|b| b.len() == descs.len())
+            .unwrap_or_else(|| Arc::new(ParamBlock::from_descs(descs)))
+    }
+
+    fn schedule_clip(
+        &mut self,
+        doc: &Document,
+        tm: &ConstantTempoMap,
+        c: &rizz_core::Clip,
+    ) -> Option<ClipSched> {
+        let sr = self.config.sample_rate;
+        let Some(mref) = doc.media().get(&c.media()) else {
+            self.report.warn(
+                CompileIssueKind::MediaUnavailable,
+                format!(
+                    "clip {} references unknown media; it will be silent",
+                    c.id()
+                ),
+            );
+            return None;
+        };
+        let Some(buf) = self.media.decoded(mref, sr) else {
+            self.report.warn(
+                CompileIssueKind::MediaUnavailable,
+                format!(
+                    "media for clip {} is not decoded yet ({}); it will be silent until \
+                     it loads",
+                    c.id(),
+                    mref.path_absolute()
+                ),
+            );
+            return None;
+        };
+        if buf.channel_count() > 2 {
+            self.report.warn(
+                CompileIssueKind::ExtraChannelsIgnored,
+                format!(
+                    "media {} has {} channels; only channels 1 and 2 play",
+                    mref.path_absolute(),
+                    buf.channel_count()
+                ),
+            );
+        }
+        let ticks = |t: Ticks| tm.ticks_to_samples(t).get();
+        let start = ticks(c.start());
+        let end = ticks(c.end());
+        let full_len = end - start;
+        // source_offset is at the media's native rate (§3.2); convert to the
+        // engine rate, rounding half away from zero.
+        let src = rescale(c.source_offset().get(), sr, mref.native_rate());
+        let frames = buf.frames() as i64;
+        let fade_in = ticks(c.start() + c.fade_in()) - start;
+        let fade_out = end - ticks(c.end() - c.fade_out());
+        let mut len = full_len;
+        if src + len > frames {
+            len = (frames - src).max(0);
+            self.report.warn(
+                CompileIssueKind::SourceClamped,
+                format!(
+                    "clip {} extends beyond the end of its media; it was shortened to \
+                     the media length",
+                    c.id()
+                ),
+            );
+        }
+        if len <= 0 || src < 0 {
+            return None;
+        }
+        Some(ClipSched {
+            id: c.id(),
+            start,
+            len,
+            src: src as usize,
+            fade_in: fade_in.clamp(0, len),
+            fade_out: fade_out.clamp(0, len),
+            shape: c.fade_shape(),
+            gain: c.gain_db().to_linear(),
+            buf,
+        })
+    }
+
+    fn devices(&mut self, slots: &[Arc<DeviceSlot>]) -> (Vec<DeviceInfo>, Vec<DeviceRt>) {
+        let mut infos = Vec::with_capacity(slots.len());
+        let mut rts = Vec::with_capacity(slots.len());
+        for slot in slots {
+            let (info, rt) = self.device(slot);
+            infos.push(info);
+            rts.push(rt);
+        }
+        (infos, rts)
+    }
+
+    fn device(&mut self, slot: &DeviceSlot) -> (DeviceInfo, DeviceRt) {
+        let cfg = self.config;
+        let sig = DeviceSig::of(slot.kind());
+        let carried = self.previous.and_then(|p| {
+            let d = p.device(slot.id())?;
+            (d.has_instance
+                && d.sig == sig
+                && p.config.sample_rate == cfg.sample_rate
+                && p.config.max_block == cfg.max_block)
+                .then_some(d)
+        });
+
+        let (proc, latency, descs, params, has_instance) = if let Some(prev) = carried {
+            for (i, d) in prev.descs.iter().enumerate() {
+                prev.params.set(
+                    i,
+                    slot.params().get(d.key).map_or(d.default, |v| d.clamp(v)),
+                );
+            }
+            (
+                None,
+                prev.latency,
+                prev.descs,
+                Arc::clone(&prev.params),
+                true,
+            )
+        } else {
+            match slot.kind() {
+                DeviceKind::Builtin(kind) => match self.processors.create(*kind, slot) {
+                    Ok(mut p) => {
+                        p.set_sample_rate(cfg.sample_rate, cfg.max_block);
+                        let descs = p.params();
+                        let latency = p.latency_samples();
+                        let block = Arc::new(ParamBlock::from_values(descs, slot.params()));
+                        (Some(DeviceProc::Builtin(p)), latency, descs, block, true)
+                    }
+                    Err(why) => {
+                        self.report.warn(
+                            CompileIssueKind::DeviceUnavailable,
+                            format!(
+                                "device {} ({}) could not be created: {why}; it passes \
+                                 audio through",
+                                slot.id(),
+                                kind.type_str()
+                            ),
+                        );
+                        (None, 0, &[][..], Arc::new(ParamBlock::new(0)), false)
+                    }
+                },
+                DeviceKind::Clap {
+                    plugin_name,
+                    plugin_id,
+                    ..
+                } => match self.plugins.processor(slot, cfg.sample_rate, cfg.max_block) {
+                    Ok(pd) => (
+                        Some(DeviceProc::Plugin(pd.processor)),
+                        pd.latency_samples,
+                        &[][..],
+                        Arc::new(ParamBlock::new(0)),
+                        true,
+                    ),
+                    Err(why) => {
+                        self.report.warn(
+                            CompileIssueKind::DeviceUnavailable,
+                            format!(
+                                "plugin \"{plugin_name}\" ({plugin_id}) is unavailable: \
+                                 {why}; it passes audio through"
+                            ),
+                        );
+                        (None, 0, &[][..], Arc::new(ParamBlock::new(0)), false)
+                    }
+                },
+            }
+        };
+        let nonfinite = self
+            .previous
+            .and_then(|p| p.device(slot.id()))
+            .map_or_else(|| Arc::new(AtomicU64::new(0)), |d| Arc::clone(&d.nonfinite));
+        let is_plugin = matches!(sig, DeviceSig::Plugin { .. });
+        let scratch = if is_plugin { cfg.max_block } else { 0 };
+        let bypass_len = if slot.enabled() { 0 } else { latency as usize };
+        (
+            DeviceInfo {
+                id: slot.id(),
+                sig,
+                enabled: slot.enabled(),
+                latency,
+                has_instance,
+                descs,
+                params,
+                nonfinite,
+            },
+            DeviceRt {
+                proc,
+                bypass: StereoDelay::new(bypass_len),
+                in_l: vec![0.0; scratch].into_boxed_slice(),
+                in_r: vec![0.0; scratch].into_boxed_slice(),
+            },
+        )
+    }
+}
+
+/// `v * to / from`, rounded half away from zero.
+fn rescale(v: i64, to: u32, from: u32) -> i64 {
+    if from == 0 {
+        return v;
+    }
+    let num = i128::from(v) * i128::from(to);
+    let den = i128::from(from);
+    let q = (2 * num.abs() + den) / (2 * den);
+    let q = if num < 0 { -q } else { q };
+    i64::try_from(q).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rescale_rounds_half_away() {
+        assert_eq!(rescale(44_100, 48_000, 44_100), 48_000);
+        assert_eq!(rescale(1, 3, 2), 2); // 1.5 → 2
+        assert_eq!(rescale(-1, 3, 2), -2);
+        assert_eq!(rescale(10, 48_000, 48_000), 10);
+    }
+
+    #[test]
+    fn mixer_tables_are_consistent() {
+        for d in TRACK_MIX_PARAMS.iter().chain(MASTER_MIX_PARAMS) {
+            assert_eq!(d.check(), Ok(()));
+        }
+        assert_eq!(volume_to_linear(VOLUME_FLOOR_DB), 0.0);
+        assert!((volume_to_linear(-6.0) - 0.501_187).abs() < 1e-5);
+    }
+}

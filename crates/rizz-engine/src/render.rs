@@ -1,0 +1,245 @@
+//! Executing a claimed plan: clip rendering, device chains, mixing, delay
+//! compensation and metering (R-ENG-01..05, R-RT-03, R-DSP-06).
+//!
+//! Every function here runs on the audio thread and is allocation-free
+//! (R-RT-01).
+
+use std::sync::atomic::Ordering;
+
+use rizz_core::engine_api::{MeterFrame, MeterTarget};
+
+use crate::plan::{
+    DeviceInfo, DeviceProc, DeviceRt, MIX_PAN_SLOT, MIX_VOLUME_SLOT, RenderPlan, RtState,
+    TrackInfo, volume_to_linear,
+};
+use crate::rt::{MeterReading, pan_gains};
+
+/// Replaces non-finite samples with 0.0 and returns how many were replaced
+/// (R-RT-03).
+#[inline]
+pub(crate) fn scrub(l: &mut [f32], r: &mut [f32]) -> u64 {
+    let mut n = 0;
+    for s in l.iter_mut().chain(r.iter_mut()) {
+        if !s.is_finite() {
+            *s = 0.0;
+            n += 1;
+        }
+    }
+    n
+}
+
+fn push_meter(
+    meters: &mut rtrb::Producer<MeterFrame>,
+    target: MeterTarget,
+    (peak_l, peak_r, rms_l, rms_r): MeterReading,
+) {
+    // Full queue: the UI is not draining; drop the frame (never block).
+    let _ = meters.push(MeterFrame {
+        target,
+        peak_l,
+        peak_r,
+        rms_l,
+        rms_r,
+    });
+}
+
+/// Zeroes the first `n` samples of every track source buffer.
+pub(crate) fn clear_sources(rt: &mut RtState, n: usize) {
+    for t in &mut rt.tracks {
+        t.l[..n].fill(0.0);
+        t.r[..n].fill(0.0);
+    }
+}
+
+/// Writes clip audio for timeline samples `[pos, pos+len)` into the track
+/// buffers at `offset` (R-ENG-01, R-ENG-02). Later clips in sort order
+/// overwrite earlier ones ("latest wins").
+pub(crate) fn render_clips(
+    plan: &RenderPlan,
+    rt: &mut RtState,
+    offset: usize,
+    len: usize,
+    pos: i64,
+) {
+    let seg_end = pos + len as i64;
+    for (info, trt) in plan.tracks.iter().zip(&mut rt.tracks) {
+        for c in &info.clips {
+            let a = pos.max(c.start);
+            let b = seg_end.min(c.start + c.len);
+            if a >= b {
+                continue;
+            }
+            let ch_l = c.buf.channel(0);
+            let ch_r = if c.buf.channel_count() >= 2 {
+                c.buf.channel(1)
+            } else {
+                ch_l
+            };
+            for t in a..b {
+                let k = t - c.start;
+                let g = c.gain_at(k);
+                let si = c.src + k as usize;
+                let o = offset + (t - pos) as usize;
+                trt.l[o] = ch_l.get(si).copied().unwrap_or(0.0) * g;
+                trt.r[o] = ch_r.get(si).copied().unwrap_or(0.0) * g;
+            }
+        }
+    }
+}
+
+/// Runs one device chain in place (R-ENG-03, R-DSP-04, R-RT-03).
+fn run_chain(infos: &[DeviceInfo], rts: &mut [DeviceRt], l: &mut [f32], r: &mut [f32]) {
+    let n = l.len();
+    for (info, d) in infos.iter().zip(rts.iter_mut()) {
+        if !info.enabled {
+            // Bypass keeps the reported latency (R-DSP-04).
+            d.bypass.process(l, r);
+            continue;
+        }
+        match &mut d.proc {
+            None => {}
+            Some(DeviceProc::Builtin(p)) => p.process(l, r, n, &info.params),
+            Some(DeviceProc::Plugin(p)) => {
+                d.in_l[..n].copy_from_slice(l);
+                d.in_r[..n].copy_from_slice(r);
+                let inputs: [&[f32]; 2] = [&d.in_l[..n], &d.in_r[..n]];
+                let mut outputs: [&mut [f32]; 2] = [&mut *l, &mut *r];
+                p.process(&inputs, &mut outputs, n, &[]);
+            }
+        }
+        let bad = scrub(l, r);
+        if bad > 0 {
+            info.nonfinite.fetch_add(bad, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Processes `n` frames of every track and the master bus. `tgain` holds the
+/// per-sample transport fade gain applied to the clip sources. The master
+/// output is left in `rt.master.l/r[..n]`.
+pub(crate) fn process_graph(
+    plan: &RenderPlan,
+    rt: &mut RtState,
+    n: usize,
+    tgain: &[f32],
+    meters: &mut rtrb::Producer<MeterFrame>,
+) {
+    let master = &mut rt.master;
+    master.l[..n].fill(0.0);
+    master.r[..n].fill(0.0);
+
+    // Nodes 0..tracks have no dependencies; the master depends on all of them
+    // (R-ENG-07). Phase 1 runs them in order.
+    for (info, t) in plan.tracks.iter().zip(&mut rt.tracks) {
+        let (l, r) = (&mut t.l[..n], &mut t.r[..n]);
+        for ((sl, sr), g) in l.iter_mut().zip(r.iter_mut()).zip(tgain) {
+            *sl *= g;
+            *sr *= g;
+        }
+        run_chain(&info.devices, &mut t.devices, l, r);
+        mix_track(info, t, n, meters);
+        let (l, r) = (&mut t.l[..n], &mut t.r[..n]);
+        t.pdc.process(l, r);
+        for (m, s) in master.l[..n].iter_mut().zip(l.iter()) {
+            *m += s;
+        }
+        for (m, s) in master.r[..n].iter_mut().zip(r.iter()) {
+            *m += s;
+        }
+    }
+
+    let (l, r) = (&mut master.l[..n], &mut master.r[..n]);
+    run_chain(&plan.master.devices, &mut master.devices, l, r);
+    master
+        .vol
+        .set_target(volume_to_linear(plan.master.mix.get(MIX_VOLUME_SLOT)));
+    for (sl, sr) in l.iter_mut().zip(r.iter_mut()) {
+        let v = master.vol.next_value();
+        *sl *= v;
+        *sr *= v;
+        if let Some(m) = master.meter.push(*sl, *sr) {
+            push_meter(meters, MeterTarget::Master, m);
+        }
+    }
+}
+
+/// Volume → audible (mute/solo) → constant-power pan, smoothed per sample,
+/// then the post-fader meter (R-ENG-03, R-DSP-05, R-DSP-06).
+fn mix_track(
+    info: &TrackInfo,
+    t: &mut crate::plan::TrackRt,
+    n: usize,
+    meters: &mut rtrb::Producer<MeterFrame>,
+) {
+    t.vol
+        .set_target(volume_to_linear(info.mix.get(MIX_VOLUME_SLOT)));
+    t.pan.set_target(info.mix.get(MIX_PAN_SLOT));
+    t.audible.set_target(if info.audible { 1.0 } else { 0.0 });
+    let mut cached = pan_gains(t.pan.value());
+    for i in 0..n {
+        let g = t.vol.next_value() * t.audible.next_value();
+        let (gl, gr) = if t.pan.is_ramping() {
+            cached = pan_gains(t.pan.next_value());
+            cached
+        } else {
+            cached
+        };
+        let (l, r) = (t.l[i] * g * gl, t.r[i] * g * gr);
+        t.l[i] = l;
+        t.r[i] = r;
+        if let Some(m) = t.meter.push(l, r) {
+            push_meter(meters, MeterTarget::Track(info.id), m);
+        }
+    }
+}
+
+/// Moves running state from `old` into `new` (R-RT-02): device instances
+/// matched by `DeviceId` + kind + configuration, bypass delays, track
+/// smoothers, delay-compensation history and meters matched by `TrackId`.
+/// Allocation-free; displaced fresh instances end up in `old` and are dropped
+/// with it by the collector.
+pub(crate) fn hand_over(
+    old_plan: &RenderPlan,
+    old: &mut RtState,
+    new_plan: &RenderPlan,
+    new: &mut RtState,
+) {
+    let compatible = old_plan.config.sample_rate == new_plan.config.sample_rate
+        && old_plan.config.max_block == new_plan.config.max_block;
+    for (ti, info) in new_plan.tracks.iter().enumerate() {
+        let Some(oi) = old_plan.find_track(info.id) else {
+            continue;
+        };
+        let (o, nt) = (&mut old.tracks[oi], &mut new.tracks[ti]);
+        nt.vol.continue_from(&o.vol);
+        nt.pan.continue_from(&o.pan);
+        nt.audible.continue_from(&o.audible);
+        nt.pdc.swap_if_same_len(&mut o.pdc);
+        nt.meter.swap_if_compatible(&mut o.meter);
+    }
+    new.master.vol.continue_from(&old.master.vol);
+    new.master.meter.swap_if_compatible(&mut old.master.meter);
+    if !compatible {
+        return;
+    }
+    for &(id, loc) in &new_plan.device_index {
+        let Some(oloc) = old_plan.find_device(id) else {
+            continue;
+        };
+        if old_plan.device_info(oloc).sig != new_plan.device_info(loc).sig {
+            continue;
+        }
+        let od = match oloc.track {
+            Some(t) => &mut old.tracks[t].devices[oloc.index],
+            None => &mut old.master.devices[oloc.index],
+        };
+        let nd = match loc.track {
+            Some(t) => &mut new.tracks[t].devices[loc.index],
+            None => &mut new.master.devices[loc.index],
+        };
+        if od.proc.is_some() {
+            std::mem::swap(&mut od.proc, &mut nd.proc);
+        }
+        nd.bypass.swap_if_same_len(&mut od.bypass);
+    }
+}

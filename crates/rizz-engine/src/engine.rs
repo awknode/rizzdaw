@@ -1,0 +1,529 @@
+//! The real-time engine: [`Engine::process_block`] is the one real-time
+//! entry point (SPEC §3.5, R-RT-01..04, R-ENG-01..05).
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+
+use rizz_core::Ticks;
+use rizz_core::engine_api::{EngineStatus, MeterFrame, TransportCmd};
+use rizz_core::time::TimeMap;
+use rtrb::{Consumer, Producer, PushError, RingBuffer};
+
+use crate::clock::{Clock, MonotonicClock};
+use crate::config::EngineConfig;
+use crate::handle::{EngineHandle, RetireQueue};
+use crate::plan::RenderPlan;
+use crate::render::{clear_sources, hand_over, process_graph, render_clips};
+use crate::rt::LoadMeter;
+
+/// Length of the transport start/stop fade (R-ENG-04).
+pub const TRANSPORT_FADE_MS: f64 = 5.0;
+
+/// Errors creating an engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineError {
+    /// Sample rate, block size or a queue capacity is zero.
+    InvalidConfig,
+}
+
+impl std::fmt::Display for EngineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "invalid engine configuration: sample rate, block size and queue \
+             capacities must be non-zero",
+        )
+    }
+}
+
+impl std::error::Error for EngineError {}
+
+/// The three ends created with an engine.
+pub struct EngineParts {
+    /// The audio-thread side; move it into the audio callback.
+    pub engine: Engine,
+    /// The UI-side handle ([`rizz_core::EngineCommandSink`], status, meters,
+    /// scope).
+    pub handle: EngineHandle,
+    /// Retired plans; give it to a [`crate::Collector`].
+    pub retired: RetireQueue,
+}
+
+impl std::fmt::Debug for EngineParts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EngineParts").finish_non_exhaustive()
+    }
+}
+
+/// Transport state (R-ENG-04).
+#[derive(Debug, Clone)]
+struct Transport {
+    /// Timeline is advancing (includes the stop fade).
+    playing: bool,
+    /// Stop fade in progress.
+    stopping: bool,
+    /// Fade position `0..=fade_len`; gain = `fade_pos / fade_len`.
+    fade_pos: u32,
+    fade_len: u32,
+    position: i64,
+    play_start: i64,
+    /// Loop set by `TransportCmd::SetLoop`; overrides the plan's loop until
+    /// the next plan install.
+    loop_override: Option<(Option<(Ticks, Ticks)>, bool)>,
+    /// Resolved loop in samples, if enabled and valid.
+    loop_samples: Option<(i64, i64)>,
+    pending_seek: Option<Ticks>,
+}
+
+impl Transport {
+    fn new(sample_rate: u32) -> Self {
+        Self {
+            playing: false,
+            stopping: false,
+            fade_pos: 0,
+            fade_len: (TRANSPORT_FADE_MS * 1e-3 * f64::from(sample_rate)).round() as u32,
+            position: 0,
+            play_start: 0,
+            loop_override: None,
+            loop_samples: None,
+            pending_seek: None,
+        }
+    }
+
+    fn resolve_loop(&mut self, plan: Option<&RenderPlan>) {
+        let Some(plan) = plan else {
+            self.loop_samples = None;
+            return;
+        };
+        let (range, enabled) = match self.loop_override {
+            Some((r, e)) => (
+                r.map(|(s, e)| {
+                    let tm = plan.time_map();
+                    (tm.ticks_to_samples(s).get(), tm.ticks_to_samples(e).get())
+                }),
+                e,
+            ),
+            None => plan.loop_samples(),
+        };
+        self.loop_samples = range.filter(|&(s, e)| enabled && s >= 0 && s < e);
+    }
+
+    fn seek_samples(&mut self, s: i64) {
+        self.position = s.max(0);
+        if self.playing {
+            // A seek while playing moves the return point of Stop as well.
+            self.play_start = self.position;
+        }
+    }
+
+    fn apply(&mut self, cmd: TransportCmd, plan: Option<&RenderPlan>) {
+        match cmd {
+            TransportCmd::Play => {
+                if !self.playing {
+                    self.playing = true;
+                    self.stopping = false;
+                    self.play_start = self.position;
+                    self.fade_pos = 0;
+                } else if self.stopping {
+                    self.stopping = false;
+                }
+            }
+            TransportCmd::Stop => {
+                if self.playing && !self.stopping {
+                    if self.fade_len == 0 || self.fade_pos == 0 {
+                        self.halt();
+                    } else {
+                        self.stopping = true;
+                    }
+                }
+            }
+            TransportCmd::Seek(t) => match plan {
+                Some(p) => self.seek_samples(p.time_map().ticks_to_samples(t).get()),
+                None => self.pending_seek = Some(t),
+            },
+            TransportCmd::SetLoop(range, enabled) => {
+                self.loop_override = Some((range, enabled));
+                self.resolve_loop(plan);
+            }
+        }
+    }
+
+    fn halt(&mut self) {
+        self.playing = false;
+        self.stopping = false;
+        self.fade_pos = 0;
+        self.position = self.play_start;
+    }
+
+    /// Renders clip sources for `n` frames, splitting at the loop end and at
+    /// the end of a stop fade, and fills `tgain` with the fade gain.
+    fn run(
+        &mut self,
+        plan: &RenderPlan,
+        rt: &mut crate::plan::RtState,
+        n: usize,
+        tgain: &mut [f32],
+    ) {
+        let mut off = 0;
+        while off < n {
+            if !self.playing {
+                tgain[off..n].fill(0.0);
+                break;
+            }
+            let mut len = n - off;
+            if let Some((_, le)) = self.loop_samples
+                && self.position < le
+            {
+                len = len.min((le - self.position) as usize);
+            }
+            if self.stopping {
+                len = len.min(self.fade_pos as usize);
+            }
+            render_clips(plan, rt, off, len, self.position);
+            for g in &mut tgain[off..off + len] {
+                if self.stopping {
+                    self.fade_pos = self.fade_pos.saturating_sub(1);
+                } else if self.fade_pos < self.fade_len {
+                    self.fade_pos += 1;
+                }
+                *g = if self.fade_len == 0 {
+                    1.0
+                } else {
+                    self.fade_pos as f32 / self.fade_len as f32
+                };
+            }
+            self.position += len as i64;
+            off += len;
+            if let Some((ls, le)) = self.loop_samples
+                && self.position == le
+            {
+                self.position = ls;
+            }
+            if self.stopping && self.fade_pos == 0 {
+                self.halt();
+            }
+        }
+    }
+}
+
+/// The audio-thread side of the engine.
+///
+/// Create with [`Engine::create`]; move into the audio callback (or a
+/// [`crate::NullAudioIo`] / [`crate::OfflineRenderer`]) and call
+/// [`Engine::process_block`] once per callback.
+pub struct Engine {
+    cfg: EngineConfig,
+    plans: Consumer<Arc<RenderPlan>>,
+    cmds: Consumer<TransportCmd>,
+    retire: Producer<Arc<RenderPlan>>,
+    meters: Producer<MeterFrame>,
+    scope: Producer<f32>,
+    status: Arc<EngineStatus>,
+    clock: Box<dyn Clock>,
+    active: Option<Arc<RenderPlan>>,
+    /// Retired plan that did not fit into the retire queue (R-RT-02).
+    holding: Option<Arc<RenderPlan>>,
+    transport: Transport,
+    load: LoadMeter,
+    tgain: Box<[f32]>,
+    faulted: bool,
+}
+
+impl std::fmt::Debug for Engine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Engine")
+            .field("cfg", &self.cfg)
+            .field("active", &self.active.as_ref().map(|p| p.generation()))
+            .field("holding", &self.holding.as_ref().map(|p| p.generation()))
+            .field("transport", &self.transport)
+            .field("faulted", &self.faulted)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Engine {
+    /// Creates an engine with the real monotonic clock.
+    ///
+    /// # Errors
+    /// [`EngineError::InvalidConfig`].
+    pub fn create(cfg: EngineConfig) -> Result<EngineParts, EngineError> {
+        Self::with_clock(cfg, Box::new(MonotonicClock::new()))
+    }
+
+    /// Creates an engine with an injected clock (R-RT-04 tests).
+    ///
+    /// # Errors
+    /// [`EngineError::InvalidConfig`].
+    pub fn with_clock(
+        cfg: EngineConfig,
+        clock: Box<dyn Clock>,
+    ) -> Result<EngineParts, EngineError> {
+        if !cfg.is_valid() {
+            return Err(EngineError::InvalidConfig);
+        }
+        let (plan_tx, plan_rx) = RingBuffer::new(cfg.plan_queue_capacity);
+        let (cmd_tx, cmd_rx) = RingBuffer::new(cfg.command_queue_capacity);
+        let (retire_tx, retire_rx) = RingBuffer::new(cfg.retire_queue_capacity);
+        let (meter_tx, meter_rx) = RingBuffer::new(cfg.meter_queue_capacity);
+        let (scope_tx, scope_rx) = RingBuffer::new(cfg.scope_queue_capacity);
+        let status = Arc::new(EngineStatus::new());
+        status.set_stream_format(cfg.sample_rate, cfg.max_block as u32);
+        let engine = Self {
+            cfg,
+            plans: plan_rx,
+            cmds: cmd_rx,
+            retire: retire_tx,
+            meters: meter_tx,
+            scope: scope_tx,
+            status: Arc::clone(&status),
+            clock,
+            active: None,
+            holding: None,
+            transport: Transport::new(cfg.sample_rate),
+            load: LoadMeter::new(),
+            tgain: vec![0.0; cfg.max_block].into_boxed_slice(),
+            faulted: false,
+        };
+        Ok(EngineParts {
+            engine,
+            handle: EngineHandle::new(plan_tx, cmd_tx, status, meter_rx, scope_rx),
+            retired: RetireQueue::new(retire_rx),
+        })
+    }
+
+    /// Engine configuration.
+    #[must_use]
+    pub fn config(&self) -> EngineConfig {
+        self.cfg
+    }
+
+    /// Shared status block.
+    #[must_use]
+    pub fn status(&self) -> &Arc<EngineStatus> {
+        &self.status
+    }
+
+    /// The installed plan, if any (inspection; do not keep clones on the
+    /// audio thread).
+    #[must_use]
+    pub fn active_plan(&self) -> Option<&Arc<RenderPlan>> {
+        self.active.as_ref()
+    }
+
+    /// Whether a retired plan is waiting in the local holding slot (R-RT-02).
+    #[must_use]
+    pub fn has_held_plan(&self) -> bool {
+        self.holding.is_some()
+    }
+
+    /// Whether the engine is in silence-and-reset after a panic (§8).
+    #[must_use]
+    pub fn is_faulted(&self) -> bool {
+        self.faulted
+    }
+
+    /// Whether the transport is playing (including a stop fade).
+    #[must_use]
+    pub fn is_playing(&self) -> bool {
+        self.transport.playing
+    }
+
+    /// Playhead in samples.
+    #[must_use]
+    pub fn position_samples(&self) -> i64 {
+        self.transport.position
+    }
+
+    /// Driver helper: sets the playhead in samples (not while the audio
+    /// thread runs elsewhere; the engine is `&mut`).
+    pub fn set_position_samples(&mut self, pos: i64) {
+        self.transport.seek_samples(pos);
+    }
+
+    /// Driver helper for offline rendering: starts playback from the current
+    /// position **without** the start fade, so the very first sample is at
+    /// full gain (R-ENG-06; the fade exists to avoid clicks in live play).
+    pub fn start_without_fade(&mut self) {
+        self.transport.playing = true;
+        self.transport.stopping = false;
+        self.transport.play_start = self.transport.position;
+        self.transport.fade_pos = self.transport.fade_len;
+    }
+
+    /// Counts an xrun reported by the audio driver (R-RT-04).
+    pub fn report_xrun(&self) {
+        self.status.add_xrun();
+    }
+
+    /// The one real-time entry point (§3.5, R-RT-01): renders `frames`
+    /// frames into the planar channels `out` (channel 0 = left, 1 = right,
+    /// others silent; a single channel receives the mono sum).
+    ///
+    /// Never allocates, locks, blocks, logs, or drops a plan. Without an
+    /// installed plan it writes silence and advances nothing (R-RT-03). A
+    /// panic in host code switches the engine to silence-and-reset (§8).
+    pub fn process_block(&mut self, out: &mut [&mut [f32]], frames: usize) {
+        let t0 = self.clock.now();
+        let frames = out.iter().map(|c| c.len()).fold(frames, usize::min);
+        let result = catch_unwind(AssertUnwindSafe(|| self.process_inner(out, frames)));
+        if let Err(payload) = result {
+            // Do not deallocate the payload on the audio thread.
+            std::mem::forget(payload);
+            self.enter_fault();
+            silence(out, frames);
+        }
+        self.status.set_playing(self.transport.playing);
+        self.status.set_position_samples(self.transport.position);
+        self.status
+            .set_stream_format(self.cfg.sample_rate, frames as u32);
+        if frames > 0 {
+            let elapsed = self.clock.now().saturating_sub(t0).as_secs_f64();
+            let block_s = frames as f64 / f64::from(self.cfg.sample_rate);
+            let load = elapsed / block_s * 100.0;
+            let (avg, max) = self.load.record(load, block_s);
+            self.status.set_callback_load(avg, max);
+            if load > 100.0 {
+                self.status.add_xrun();
+            }
+        }
+    }
+
+    fn enter_fault(&mut self) {
+        self.faulted = true;
+        self.status.set_fault_reset(true);
+        self.transport.halt();
+        if self.holding.is_none()
+            && let Some(p) = self.active.take()
+        {
+            self.retire_plan(p);
+        }
+    }
+
+    fn retire_plan(&mut self, p: Arc<RenderPlan>) {
+        if let Err(PushError::Full(p)) = self.retire.push(p) {
+            // Never drop on the audio thread: hold it (R-RT-02).
+            self.holding = Some(p);
+            self.status.add_missed_plan();
+        }
+    }
+
+    fn install(&mut self, p: Arc<RenderPlan>) {
+        if p.config.sample_rate != self.cfg.sample_rate || !p.claim() {
+            self.retire_plan(p);
+            return;
+        }
+        if let Some(old) = self.active.take() {
+            // SAFETY: both plans were claimed by this engine (the old one when
+            // it was installed); `old` is still exclusively ours until it is
+            // pushed to the retire queue below; the two cells are distinct.
+            unsafe {
+                hand_over(&old, old.rt_mut(), &p, p.rt_mut());
+            }
+            self.active = Some(p);
+            self.retire_plan(old);
+        } else {
+            self.active = Some(p);
+        }
+        self.faulted = false;
+        self.transport.loop_override = None;
+        self.transport.resolve_loop(self.active.as_deref());
+        if let Some(t) = self.transport.pending_seek.take()
+            && let Some(plan) = self.active.as_deref()
+        {
+            self.transport
+                .seek_samples(plan.time_map().ticks_to_samples(t).get());
+        }
+    }
+
+    fn process_inner(&mut self, out: &mut [&mut [f32]], frames: usize) {
+        // 1. Plan swap at the block boundary (R-RT-02).
+        if let Some(p) = self.holding.take() {
+            // Retry; a plan already counted as missed is not counted again.
+            if let Err(PushError::Full(p)) = self.retire.push(p) {
+                self.holding = Some(p);
+            }
+        }
+        while self.holding.is_none() {
+            match self.plans.pop() {
+                Ok(p) => self.install(p),
+                Err(_) => break,
+            }
+        }
+        // 2. Transport commands.
+        while let Ok(cmd) = self.cmds.pop() {
+            self.transport.apply(cmd, self.active.as_deref());
+        }
+        // 3. Never-stall fallback (R-RT-03).
+        if self.faulted || self.active.is_none() {
+            silence(out, frames);
+            return;
+        }
+        let Self {
+            active,
+            transport,
+            tgain,
+            meters,
+            scope,
+            status,
+            ..
+        } = self;
+        let Some(plan) = active.as_deref() else {
+            return;
+        };
+        // SAFETY: the active plan was claimed by this engine in `install` and
+        // no other reference into its state exists during this call.
+        let rt = unsafe { plan.rt_mut() };
+        let chunk = plan.config.max_block.min(tgain.len()).max(1);
+        let mut off = 0;
+        let mut clipped = 0u64;
+        while off < frames {
+            let n = chunk.min(frames - off);
+            clear_sources(rt, n);
+            transport.run(plan, rt, n, &mut tgain[..n]);
+            process_graph(plan, rt, n, &tgain[..n], meters);
+            let (ml, mr) = (&rt.master.l[..n], &rt.master.r[..n]);
+            for i in 0..n {
+                let l = final_sample(ml[i], &mut clipped);
+                let r = final_sample(mr[i], &mut clipped);
+                match out.len() {
+                    0 => {}
+                    1 => out[0][off + i] = 0.5 * (l + r),
+                    _ => {
+                        out[0][off + i] = l;
+                        out[1][off + i] = r;
+                    }
+                }
+                // Full scope queue: drop samples (never block).
+                let _ = scope.push(0.5 * (l + r));
+            }
+            for ch in out.iter_mut().skip(2) {
+                ch[off..off + n].fill(0.0);
+            }
+            off += n;
+        }
+        if clipped > 0 {
+            status.add_master_clips(clipped);
+        }
+    }
+}
+
+/// Final device write: scrub non-finite and hard-clip to [-1, 1]
+/// (R-RT-03).
+#[inline]
+fn final_sample(x: f32, clipped: &mut u64) -> f32 {
+    if !x.is_finite() {
+        return 0.0;
+    }
+    if x.abs() > 1.0 {
+        *clipped += 1;
+        x.clamp(-1.0, 1.0)
+    } else {
+        x
+    }
+}
+
+fn silence(out: &mut [&mut [f32]], frames: usize) {
+    for ch in out.iter_mut() {
+        let n = frames.min(ch.len());
+        ch[..n].fill(0.0);
+    }
+}
