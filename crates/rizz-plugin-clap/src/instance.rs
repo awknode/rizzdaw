@@ -698,9 +698,8 @@ impl PluginInstance for ClapInstance {
 
     fn close_editor(&mut self) {
         if let Some(editor) = self.editor.take() {
+            // Keep the host window alive until `editor` drops at the end of this scope.
             editor.gui.destroy(&self.instance.get_mut().plugin_handle());
-            // The host window (if any) is destroyed after the plugin GUI.
-            drop(editor.window);
         }
     }
 }
