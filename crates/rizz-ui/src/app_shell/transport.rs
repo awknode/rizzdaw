@@ -57,6 +57,7 @@ pub struct TransportBar {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppMenu {
     MidiStudio,
+    MixMap,
     Sampler,
     Record,
     Settings,
