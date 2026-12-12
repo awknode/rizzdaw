@@ -105,7 +105,8 @@ impl BiquadCoeffs {
     };
 
     /// RBJ cookbook coefficients. `freq_hz` is clamped to
-    /// `[1, 0.49·sample_rate]` and `q` to `[0.01, 100]`, so every in-range
+    /// `[1, 0.49·sample_rate]` (the upper bound wins at sub-audio rates)
+    /// and `q` to `[0.01, 100]`, so every in-range
     /// parameter value gives a stable filter (poles inside the unit circle).
     #[must_use]
     pub fn rbj(mode: FilterMode, freq_hz: f64, q: f64, gain_db: f64, sample_rate: f64) -> Self {
@@ -114,7 +115,9 @@ impl BiquadCoeffs {
         } else {
             f64::from(DEFAULT_SAMPLE_RATE)
         };
-        let f = if freq_hz.is_finite() { freq_hz } else { 1000.0 }.clamp(1.0, 0.49 * sr);
+        let f = if freq_hz.is_finite() { freq_hz } else { 1000.0 }
+            .max(1.0)
+            .min(0.49 * sr);
         let q = if q.is_finite() {
             q
         } else {

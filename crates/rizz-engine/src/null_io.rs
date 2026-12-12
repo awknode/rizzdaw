@@ -33,8 +33,14 @@ impl NullAudioIo {
     /// the output.
     ///
     /// # Errors
-    /// If the OS cannot spawn a thread.
+    /// If the block exceeds the engine buffer limit or the OS cannot spawn a thread.
     pub fn start(mut engine: Engine, block: usize) -> std::io::Result<Self> {
+        if block > crate::EngineConfig::MAX_CAPACITY {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                crate::EngineConfig::LIMITS,
+            ));
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let blocks = Arc::new(AtomicU64::new(0));
         let (s, b) = (Arc::clone(&stop), Arc::clone(&blocks));

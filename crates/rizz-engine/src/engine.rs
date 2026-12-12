@@ -22,16 +22,13 @@ pub const TRANSPORT_FADE_MS: f64 = 5.0;
 /// Errors creating an engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineError {
-    /// Sample rate, block size or a queue capacity is zero.
+    /// Sample rate, block size or a queue capacity is out of range.
     InvalidConfig,
 }
 
 impl std::fmt::Display for EngineError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(
-            "invalid engine configuration: sample rate, block size and queue \
-             capacities must be non-zero",
-        )
+        write!(f, "invalid engine configuration: {}", EngineConfig::LIMITS)
     }
 }
 
@@ -170,15 +167,19 @@ impl Transport {
                 break;
             }
             let mut len = n - off;
-            if let Some((_, le)) = self.loop_samples
-                && self.position < le
-            {
-                len = len.min((le - self.position) as usize);
+            let ahead = self.loop_samples.filter(|&(_, end)| self.position < end);
+            if let Some((_, le)) = ahead {
+                // Never truncate a distant loop boundary to zero on 32-bit.
+                len = len.min(usize::try_from(le - self.position).unwrap_or(usize::MAX));
             }
             if self.stopping {
                 len = len.min(self.fade_pos as usize);
             }
-            render_clips(plan, rt, off, len, self.position);
+            // MAX is the exclusive timeline limit, not a sample to repeat.
+            // Past it the cleared sources stay silent, but output, fades and
+            // device tails still advance. len is bounded by cfg.max_block.
+            let end = self.position.saturating_add(len as i64);
+            render_clips(plan, rt, off, self.position..end);
             for g in &mut tgain[off..off + len] {
                 if self.stopping {
                     self.fade_pos = self.fade_pos.saturating_sub(1);
@@ -191,10 +192,10 @@ impl Transport {
                     self.fade_pos as f32 / self.fade_len as f32
                 };
             }
-            self.position += len as i64;
+            self.position = end;
             off += len;
-            if let Some((ls, le)) = self.loop_samples
-                && self.position == le
+            if let Some((ls, le)) = ahead
+                && end == le
             {
                 self.position = ls;
             }
@@ -356,14 +357,15 @@ impl Engine {
 
     /// The one real-time entry point (§3.5, R-RT-01): renders `frames`
     /// frames into the planar channels `out` (channel 0 = left, 1 = right,
-    /// others silent; a single channel receives the mono sum).
+    /// others silent; a single channel receives the mono sum). Capped to the
+    /// shortest channel, or zero frames when no output channel is supplied.
     ///
     /// Never allocates, locks, blocks, logs, or drops a plan. Without an
     /// installed plan it writes silence and advances nothing (R-RT-03). A
     /// panic in host code switches the engine to silence-and-reset (§8).
     pub fn process_block(&mut self, out: &mut [&mut [f32]], frames: usize) {
         let t0 = self.clock.now();
-        let frames = out.iter().map(|c| c.len()).fold(frames, usize::min);
+        let frames = frames.min(out.iter().map(|c| c.len()).min().unwrap_or(0));
         let result = catch_unwind(AssertUnwindSafe(|| self.process_inner(out, frames)));
         if let Err(payload) = result {
             // Do not deallocate the payload on the audio thread.
@@ -373,8 +375,10 @@ impl Engine {
         }
         self.status.set_playing(self.transport.playing);
         self.status.set_position_samples(self.transport.position);
-        self.status
-            .set_stream_format(self.cfg.sample_rate, frames as u32);
+        self.status.set_stream_format(
+            self.cfg.sample_rate,
+            u32::try_from(frames).unwrap_or(u32::MAX),
+        );
         if frames > 0 {
             let elapsed = self.clock.now().saturating_sub(t0).as_secs_f64();
             let block_s = frames as f64 / f64::from(self.cfg.sample_rate);

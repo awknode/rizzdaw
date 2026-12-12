@@ -96,7 +96,7 @@ fn volume_param(db: f32) -> f32 {
 /// What a compile finding is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompileIssueKind {
-    /// The engine configuration is unusable (rate or block size 0).
+    /// The engine configuration is out of range (see [`EngineConfig::is_valid`]).
     InvalidConfig,
     /// A document validation finding (see [`rizz_core::validate`]).
     Validation,
@@ -619,9 +619,10 @@ impl Compiler<'_> {
             self.report.error(
                 CompileIssueKind::InvalidConfig,
                 format!(
-                    "engine configuration is invalid (sample rate {} Hz, max block {}); \
-                     choose a non-zero rate and block size",
-                    cfg.sample_rate, cfg.max_block
+                    "engine configuration is invalid (sample rate {} Hz, max block {}); {}",
+                    cfg.sample_rate,
+                    cfg.max_block,
+                    EngineConfig::LIMITS
                 ),
             );
             return Err(self.report);
@@ -634,6 +635,20 @@ impl Compiler<'_> {
                 Severity::Warning => self
                     .report
                     .warn(CompileIssueKind::Validation, issue_message(&issue)),
+            }
+        }
+        // Core validates non-negative start, positive length and fades within
+        // length, but not their absolute endpoint. Check before Clip::end(),
+        // fade arithmetic, media lookups or checking out any processors.
+        for c in doc.tracks().iter().flat_map(|t| t.clips()) {
+            if c.start().get().checked_add(c.length().get()).is_none() {
+                self.report.error(
+                    CompileIssueKind::Validation,
+                    format!(
+                        "clip {} ends beyond the tick range; shorten or move it earlier",
+                        c.id()
+                    ),
+                );
             }
         }
         if !self.report.errors.is_empty() {
@@ -847,12 +862,13 @@ impl Compiler<'_> {
         // source_offset is at the media's native rate (§3.2); convert to the
         // engine rate, rounding half away from zero.
         let src = rescale(c.source_offset().get(), sr, mref.native_rate());
-        let frames = buf.frames() as i64;
+        let frames = i64::try_from(buf.frames()).unwrap_or(i64::MAX);
         let fade_in = ticks(c.start() + c.fade_in()) - start;
         let fade_out = end - ticks(c.end() - c.fade_out());
-        let mut len = full_len;
-        if src + len > frames {
-            len = (frames - src).max(0);
+        // Both terms are non-negative and can independently saturate to
+        // i64::MAX. Compare against the remainder instead of adding them.
+        let len = full_len.min((frames - src).max(0));
+        if len < full_len {
             self.report.warn(
                 CompileIssueKind::SourceClamped,
                 format!(

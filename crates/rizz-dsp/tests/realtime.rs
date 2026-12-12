@@ -200,6 +200,18 @@ fn process_and_reset_do_not_allocate() {
 }
 
 #[test]
+fn filter_is_finite_even_below_the_engine_minimum_rate() {
+    let mut filter = Filter::new();
+    let params = ParamBlock::from_descs(filter.params());
+    for rate in [0, 1, 2, 3] {
+        filter.set_sample_rate(rate, 64);
+        let (mut l, mut r) = ([0.5; 64], [0.25; 64]);
+        assert_no_alloc(|| filter.process(&mut l, &mut r, 64, &params));
+        assert!(l.iter().chain(&r).all(|v| v.is_finite()));
+    }
+}
+
+#[test]
 fn meters_and_delay_do_not_allocate() {
     let mut m = StereoMeter::new(48_000);
     let mut d = BypassDelay::new(100);
