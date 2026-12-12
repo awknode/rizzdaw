@@ -13,7 +13,10 @@ use rizz_core::{ConstantTempoMap, Samples, TempoBpm, Ticks, TimeMap, time::TICKS
 use rtrb::{Consumer, RingBuffer};
 
 use super::input::{Monitor, Tap, microphone};
-use super::{CANCELLED, Frame, Live, Preferences, Take, device, metronome::CountIn};
+use super::{
+    CANCELLED, Frame, Live, Preferences, Take, device,
+    metronome::{Click, CountIn},
+};
 
 #[cfg(test)]
 mod tests;
@@ -45,16 +48,6 @@ fn input(prefs: &Preferences) -> Result<(cpal::Device, cpal::SupportedStreamConf
     Ok((device, config))
 }
 
-fn monitor(source: Monitor, rate: u32) -> Result<device::Playing, String> {
-    let (device, config) = device::output()?;
-    if config.sample_rate() != rate {
-        return Err(
-            "Monitor needs matching input/output rates. Match them or disable monitoring.".into(),
-        );
-    }
-    device::speaker(&device, config, source)?.play()
-}
-
 struct Plan {
     ticks: i64,
     count_in: CountIn,
@@ -81,11 +74,31 @@ pub(super) fn record(
     // Declared before both stream handles: retained through both joins, even
     // if setup fails or a supervisor closes its own stream first.
     let _monitor_retired;
-    let (send, mut output) = if prefs.monitor {
-        let (tx, rx) = RingBuffer::new(rate as usize / 10);
-        let (source, retired) = Monitor::new(rx, live.clone(), rate as usize / 100);
+    let (send, mut output) = if prefs.monitor || prefs.click.audible() {
+        let (speaker, format) = device::output()?;
+        let (tx, rx) = if prefs.monitor {
+            if format.sample_rate() != rate {
+                return Err(
+                    "Monitor needs matching input/output rates. Match them or disable monitoring."
+                        .into(),
+                );
+            }
+            let (tx, rx) = RingBuffer::new(rate as usize / 10);
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
+        let click = if prefs.click.audible() {
+            let map = TempoBpm::new(bpm)
+                .and_then(|tempo| ConstantTempoMap::new(tempo, format.sample_rate()))
+                .map_err(|e| e.to_string())?;
+            Some(Click::new(&prefs.click, map, prefs.bars))
+        } else {
+            None
+        };
+        let (source, retired) = Monitor::new(rx, click, live.clone(), rate as usize / 100);
         _monitor_retired = retired;
-        (Some(tx), Some(monitor(source, rate)?))
+        (tx, Some(device::speaker(&speaker, format, source)?.play()?))
     } else {
         (None, None)
     };
@@ -120,9 +133,13 @@ pub(super) fn record(
             break;
         }
         if let Some(speaker) = &mut output
-            && speaker.fault().is_some()
+            && let Some(error) = speaker.fault()
         {
             live.monitor_muted.store(true, Relaxed);
+            if prefs.click.audible() && prefs.click.count_bars != 0 && live.cancel_pending() {
+                fault = Some(format!("Count-in interrupted: {error}"));
+                break;
+            }
             output = None;
         }
         // Pre-roll and project-zero trim consume input without filling disk.

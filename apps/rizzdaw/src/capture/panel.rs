@@ -89,11 +89,29 @@ impl Recorder {
         });
         ui.small("Audio shifted before project start is trimmed.");
         ui.add_space(6.0);
+        let click = &mut self.prefs.click;
+        ui.horizontal(|ui| {
+            ui.label("Count-in");
+            ui.selectable_value(&mut click.count_bars, 0, "Off");
+            ui.selectable_value(&mut click.count_bars, 1, "1 bar");
+            ui.selectable_value(&mut click.count_bars, 2, "2 bars");
+        });
+        ui.horizontal(|ui| {
+            ui.label("Click volume");
+            ui.add(egui::Slider::new(&mut click.volume, 0..=100).suffix("%"))
+                .on_hover_text("Default output only · 0% for a silent count-in");
+            ui.checkbox(&mut click.through_take, "During take")
+                .on_hover_text("Also works without a count-in. Click is not mixed into the WAV.");
+        });
+        ui.add_space(6.0);
         ui.checkbox(
             &mut self.prefs.monitor,
             "Monitor this take  ·  default output  /  −18 dB",
         );
-        ui.colored_label(color::WARNING, "Use headphones to prevent feedback.");
+        ui.colored_label(
+            color::WARNING,
+            "Use headphones to avoid feedback and click bleed.",
+        );
         if ui
             .button("Save input preferences")
             .on_hover_text("Monitoring always starts off")
@@ -115,7 +133,7 @@ impl Recorder {
             .take(if self.prefs.stereo { 2 } else { 1 })
         {
             let peak = f32::from_bits(meter.swap(0, Relaxed));
-            self.levels[i] = if self.recording() {
+            self.levels[i] = if self.active() && !self.live.stop.load(Relaxed) {
                 peak.max(self.levels[i] * 0.85)
             } else {
                 0.0
@@ -168,8 +186,14 @@ impl Recorder {
                 .inner_margin(14)
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    let status = if self.recording() {
+                    let beats = self.live.beats_left.load(Relaxed);
+                    let recording = self.recording();
+                    let counting =
+                        active && !recording && beats > 0 && !self.live.stop.load(Relaxed);
+                    let status = if recording {
                         "RECORDING"
+                    } else if counting {
+                        "COUNT-IN"
                     } else if !active {
                         "READY"
                     } else if self.live.stop.load(Relaxed) {
@@ -178,8 +202,10 @@ impl Recorder {
                         "OPENING"
                     };
                     ui.colored_label(
-                        if self.recording() {
+                        if recording {
                             color::DANGER
+                        } else if counting {
+                            color::WARNING
                         } else {
                             color::TEXT_DIM
                         },
@@ -187,16 +213,12 @@ impl Recorder {
                     );
                     let rate = self.live.rate.load(Relaxed);
                     let ms = self.live.frames.load(Relaxed) * 1000 / u64::from(rate.max(1));
-                    ui.label(
-                        RichText::new(format!(
-                            "{:02}:{:02}.{:03}",
-                            ms / 60000,
-                            ms / 1000 % 60,
-                            ms % 1000
-                        ))
-                        .monospace()
-                        .size(30.0),
-                    );
+                    let readout = if counting {
+                        format!("{beats} · {}", if beats == 1 { "beat" } else { "beats" })
+                    } else {
+                        format!("{:02}:{:02}.{:03}", ms / 60000, ms / 1000 % 60, ms % 1000)
+                    };
+                    ui.label(RichText::new(readout).monospace().size(30.0));
                     self.meters(ui);
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -211,15 +233,23 @@ impl Recorder {
                         {
                             self.start(folder.to_owned(), bpm, at_ticks);
                         }
+                        let action = if active && !recording && self.prefs.click.count_bars > 0 {
+                            "Cancel"
+                        } else {
+                            "Stop"
+                        };
                         if ui
-                            .add_enabled(active, Button::new("Stop").min_size(vec2(84.0, 34.0)))
+                            .add_enabled(
+                                active && !self.live.stop.load(Relaxed),
+                                Button::new(action).min_size(vec2(84.0, 34.0)),
+                            )
                             .clicked()
                         {
                             self.stop();
                         }
                     });
                     if active && self.live.monitor_muted.load(Relaxed) {
-                        ui.colored_label(color::WARNING, "Monitor disconnected");
+                        ui.colored_label(color::WARNING, "Monitor / click output disconnected");
                     } else if active {
                         let under = self.live.monitor_underruns.load(Relaxed);
                         let over = self.live.monitor_overruns.load(Relaxed);

@@ -21,6 +21,12 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    pub fn audible(&self) -> bool {
+        self.volume > 0 && (self.count_bars > 0 || self.through_take)
+    }
+}
+
 fn endpoint(map: ConstantTempoMap, beat: i64) -> u64 {
     map.ticks_to_samples(Ticks(beat.saturating_mul(PPQ))).0 as u64
 }
@@ -44,5 +50,105 @@ impl CountIn {
 
     pub fn beats_left(&self, frame: u64) -> u8 {
         self.ends.iter().filter(|&&end| frame < end).count() as u8
+    }
+}
+
+/// A decaying sinusoid. Compute rotations once on the writer thread, then
+/// re-strike from the same phase on each beat. No samples or heap ownership.
+#[derive(Clone, Copy)]
+struct Tone {
+    cos: f32,
+    sin: f32,
+    gain: f32,
+}
+
+impl Tone {
+    fn new(rate: f32, hz: f32, gain: f32) -> Self {
+        let decay = (-500.0 / rate).exp();
+        let (sin, cos) = (std::f32::consts::TAU * hz / rate).sin_cos();
+        Self {
+            cos: cos * decay,
+            sin: sin * decay,
+            gain,
+        }
+    }
+}
+
+pub(super) struct Click {
+    map: ConstantTempoMap,
+    count_beats: i64,
+    count_frames: u64,
+    end: u64,
+    frame: u64,
+    beat: i64,
+    next_beat: u64,
+    accent: Tone,
+    regular: Tone,
+    tone: Tone,
+    phase: [f32; 2],
+    tail: u32,
+}
+
+impl Click {
+    pub fn new(settings: &Settings, map: ConstantTempoMap, punch_bars: u16) -> Self {
+        let rate = map.sample_rate() as f32;
+        let gain = 0.25 * f32::from(settings.volume.min(100)) / 100.;
+        let count_beats = i64::from(settings.count_bars.min(2)) * 4;
+        let count_frames = endpoint(map, count_beats);
+        let end = if !settings.through_take {
+            count_frames
+        } else if punch_bars == 0 {
+            u64::MAX
+        } else {
+            count_frames.saturating_add(endpoint(map, i64::from(punch_bars) * 4))
+        };
+        let accent = Tone::new(rate, 1680., gain);
+        Self {
+            map,
+            count_beats,
+            count_frames,
+            end,
+            frame: 0,
+            beat: 0,
+            next_beat: 0,
+            accent,
+            regular: Tone::new(rate, 1120., gain * 0.6),
+            tone: accent,
+            phase: [0.; 2],
+            tail: 0,
+        }
+    }
+
+    pub fn next(&mut self) -> f32 {
+        if self.frame >= self.end {
+            return 0.;
+        }
+        if self.frame == self.next_beat {
+            self.tone = if self.beat % 4 == 0 {
+                self.accent
+            } else {
+                self.regular
+            };
+            self.phase = [self.tone.gain, 0.];
+            self.tail = self.map.sample_rate() / 50;
+            self.beat = self.beat.saturating_add(1);
+            self.next_beat = if self.beat <= self.count_beats {
+                endpoint(self.map, self.beat)
+            } else {
+                self.count_frames.saturating_add(endpoint(
+                    self.map,
+                    self.beat.saturating_sub(self.count_beats),
+                ))
+            };
+        }
+        self.frame = self.frame.saturating_add(1);
+        if self.tail == 0 {
+            return 0.;
+        }
+        self.tail = self.tail.saturating_sub(1);
+        let [x, y] = self.phase;
+        let Tone { cos, sin, .. } = self.tone;
+        self.phase = [x * cos - y * sin, x * sin + y * cos];
+        x
     }
 }

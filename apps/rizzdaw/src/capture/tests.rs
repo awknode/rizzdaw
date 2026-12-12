@@ -1,8 +1,86 @@
 use super::*;
+use metronome::{Click, CountIn, Settings};
+use rizz_core::{ConstantTempoMap, TempoBpm};
 use rizz_engine::alloc_guard::{self, assert_no_alloc};
 
 #[global_allocator]
 static ALLOC: alloc_guard::CountingAllocator = alloc_guard::CountingAllocator;
+
+#[test]
+fn fractional_beats_land_on_absolute_frames_through_128_bars() {
+    let map = ConstantTempoMap::new(TempoBpm::new(137.5).unwrap(), 44100).unwrap();
+    let settings = Settings {
+        count_bars: 2,
+        through_take: true,
+        volume: 100,
+    };
+    let mut click = Click::new(&settings, map, 128);
+    // 44,100 * 60 / 137.5 = 211,680 / 11. Even one rounded beat
+    // repeated 512 times would finish more than 100 frames late.
+    let frame = |beat: u64| (beat * 211680 + 5) / 11;
+    let count = CountIn::new(map, 2);
+    assert_eq!(count.frames, frame(8));
+    for beat in 0..8 {
+        assert_eq!(count.beats_left(frame(beat)), 8 - beat as u8);
+        assert_eq!(count.beats_left(frame(beat + 1) - 1), 8 - beat as u8);
+    }
+    assert_eq!(count.beats_left(frame(8)), 0);
+    let mut starts = [0; 520];
+    let mut hits = 0;
+    assert_no_alloc(|| {
+        for sample in 0..frame(8) + frame(512) + 1 {
+            let amplitude = click.next();
+            // Only the first sample reaches its full strike level.
+            if amplitude == 0.25 || amplitude == 0.15 {
+                starts[hits] = sample;
+                assert_eq!(amplitude, if hits.is_multiple_of(4) { 0.25 } else { 0.15 });
+                hits += 1;
+            }
+        }
+    });
+    assert_eq!(hits, 520);
+    for (beat, start) in starts.into_iter().enumerate() {
+        let beat = beat as u64;
+        assert_eq!(
+            start,
+            if beat < 8 {
+                frame(beat)
+            } else {
+                frame(8) + frame(beat - 8)
+            }
+        );
+    }
+}
+
+#[test]
+fn count_only_click_at_output_rate_stays_silent_before_input_and_after_count() {
+    let map = ConstantTempoMap::new(TempoBpm::new(120.).unwrap(), 48000).unwrap();
+    let settings = Settings {
+        count_bars: 1,
+        ..Default::default()
+    };
+    let live = Arc::new(Live::default());
+    live.rate.store(44100, Relaxed);
+    let click = Click::new(&settings, map, 0);
+    let (mut speaker, _retired) = input::Monitor::new(None, Some(click), live.clone(), 480);
+    let mut audio = vec![1.0f32; 120001];
+    assert_no_alloc(|| device::render(&mut speaker, &mut audio[..317], 1));
+    assert!(audio[..317].iter().all(|&v| v == 0.));
+    live.received.store(128, Relaxed);
+    assert_no_alloc(|| {
+        for block in audio.chunks_mut(317) {
+            device::render(&mut speaker, block, 1);
+        }
+        drop(speaker);
+    });
+    assert_eq!(audio[0], 0.125);
+    for i in [24000, 48000, 72000] {
+        assert_eq!(audio[i - 1], 0.);
+        assert_eq!(audio[i], 0.075);
+    }
+    assert!(audio[96000..].iter().all(|&v| v == 0.));
+    assert_eq!(live.monitor_underruns.load(Relaxed), 0);
+}
 
 #[test]
 fn panel_fits_with_long_names_and_error() {
@@ -117,6 +195,11 @@ fn alsa_null_capture_and_preview() {
     assert!(!dir.exists());
     recorder.prefs = Preferences {
         bars: 1,
+        click: metronome::Settings {
+            count_bars: 1,
+            through_take: true,
+            ..Default::default()
+        },
         stereo: true,
         monitor: true,
         ..Preferences::default()
