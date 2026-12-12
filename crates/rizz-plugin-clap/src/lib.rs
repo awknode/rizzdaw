@@ -9,7 +9,7 @@
 //! - [`ClapInstance`]: the main-thread instance (lifecycle, parameters, state,
 //!   latency, editor, main-thread callbacks).
 //! - [`ClapProcessor`]: the RT-side processor moved into the render plan.
-//! - [`editor`]: Win32 helpers for the host-created editor window.
+//! - [`editor`]: Win32 and X11 host-created editor windows.
 //!
 //! # Threading
 //!

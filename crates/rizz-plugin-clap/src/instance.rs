@@ -89,6 +89,53 @@ struct Editor {
     resizable: bool,
 }
 
+/// Only advertise modes the host can actually use. Linux prefers a plugin's
+/// own event loop; Wayland has no embedded CLAP mode. An X11 child always
+/// uses a parent we own through gui.destroy, never an unvalidated raw XID.
+fn editor_modes(parent: RawEditorParent) -> Vec<GuiConfiguration<'static>> {
+    #[cfg(windows)]
+    if matches!(
+        parent,
+        RawEditorParent::Floating | RawEditorParent::Win32 { .. }
+    ) {
+        return [false, true]
+            .map(|is_floating| GuiConfiguration {
+                api_type: GuiApiType::WIN32,
+                is_floating,
+            })
+            .into();
+    }
+    #[cfg(target_os = "linux")]
+    if matches!(parent, RawEditorParent::Floating) {
+        let set = |key| std::env::var_os(key).is_some_and(|s| !s.is_empty());
+        return linux_modes(
+            set("DISPLAY"),
+            set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET"),
+        );
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = parent;
+    Vec::new()
+}
+
+#[cfg(target_os = "linux")]
+fn linux_modes(x11: bool, wayland: bool) -> Vec<GuiConfiguration<'static>> {
+    let mut modes = Vec::new();
+    if wayland {
+        modes.push(GuiConfiguration {
+            api_type: GuiApiType::WAYLAND,
+            is_floating: true,
+        });
+    }
+    if x11 {
+        modes.extend([true, false].map(|is_floating| GuiConfiguration {
+            api_type: GuiApiType::X11,
+            is_floating,
+        }));
+    }
+    modes
+}
+
 /// A hosted CLAP plugin instance (implements [`PluginInstance`]).
 ///
 /// Main-thread object (not `Send`, CR-draft-T-16). Lifecycle:
@@ -225,7 +272,7 @@ impl ClapInstance {
         self.editor
             .as_ref()
             .and_then(|e| e.window.as_ref())
-            .map(HostWindow::hwnd)
+            .map(HostWindow::handle)
     }
 
     /// Whether an editor is open.
@@ -332,20 +379,64 @@ impl ClapInstance {
         }
     }
 
-    fn embed(&self, gui: PluginGui, hwnd: isize) -> Result<(), PluginError> {
+    #[cfg(any(target_os = "linux", windows))]
+    fn embed(&self, gui: PluginGui, native: isize) -> Result<(), PluginError> {
         let mut inst = self.instance.borrow_mut();
         let handle = inst.plugin_handle();
-        // SAFETY: `hwnd` is a live window owned by the host (either the
+        // SAFETY: `native` is a live window owned by the host (either the
         // caller's or our own `HostWindow`) that outlives the plugin GUI: the
         // GUI is destroyed in `close_editor` before the window.
+        #[cfg(windows)]
         let window = unsafe {
-            clack_extensions::gui::Window::from_win32_hwnd(hwnd as *mut std::ffi::c_void)
+            clack_extensions::gui::Window::from_win32_hwnd(native as *mut std::ffi::c_void)
         };
+        #[cfg(target_os = "linux")]
+        let window = clack_extensions::gui::Window::from_x11_handle(native as _);
         // SAFETY: see above.
         unsafe { gui.set_parent(&handle, window) }
             .map_err(|e| PluginError::Editor(format!("set_parent failed: {e}")))?;
-        // Some plugins show nothing until `show`; others return an error.
+        // Preserve compatibility with Win32 children already visible at set_parent.
+        #[cfg(windows)]
         let _ = gui.show(&handle);
+        #[cfg(target_os = "linux")]
+        gui.show(&handle)
+            .map_err(|e| PluginError::Editor(format!("show failed: {e}")))?;
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    fn attach_editor(
+        &mut self,
+        editor: &mut Editor,
+        parent: &EditorParent,
+        mode: GuiConfiguration,
+    ) -> Result<(), PluginError> {
+        let gui = editor.gui;
+        if mode.is_floating {
+            let h = self.instance.get_mut().plugin_handle();
+            let title = CString::new(parent.title().replace('\0', " ")).unwrap_or_default();
+            gui.suggest_title(&h, &title);
+            gui.show(&h)
+                .map_err(|e| PluginError::Editor(format!("show failed: {e}")))?;
+            return Ok(());
+        }
+        #[cfg(windows)]
+        if let RawEditorParent::Win32 { hwnd } = parent.raw() {
+            self.embed(gui, hwnd.get())?;
+            return Ok(());
+        }
+        let h = self.instance.get_mut().plugin_handle();
+        let size = gui.get_size(&h).unwrap_or(GuiSize {
+            width: 640,
+            height: 480,
+        });
+        editor.resizable = gui.can_resize(&h);
+        let window = HostWindow::create(parent.title(), size.width, size.height, editor.resizable)
+            .ok_or_else(|| PluginError::Editor("could not create editor window".into()))?;
+        // Keep the parent alive until gui.destroy even if set_parent/show fails.
+        let window = editor.window.insert(window);
+        self.embed(gui, window.handle())?;
+        window.show();
         Ok(())
     }
 }
@@ -577,123 +668,53 @@ impl PluginInstance for ClapInstance {
         let Some(gui) = self.exts.gui else {
             return false;
         };
-        let Some(api_type) = GuiApiType::default_for_current_platform() else {
-            return false;
-        };
         let mut inst = self.instance.borrow_mut();
         let handle = inst.plugin_handle();
-        [false, true].into_iter().any(|is_floating| {
-            gui.is_api_supported(
-                &handle,
-                GuiConfiguration {
-                    api_type,
-                    is_floating,
-                },
-            )
-        })
+        editor_modes(RawEditorParent::Floating)
+            .into_iter()
+            .any(|mode| gui.is_api_supported(&handle, mode))
     }
 
     fn open_editor(&mut self, parent: EditorParent) -> Result<(), PluginError> {
         if self.editor.is_some() {
             return Ok(());
         }
+        #[cfg(any(windows, target_os = "linux"))]
         let gui = self
             .exts
             .gui
             .ok_or_else(|| PluginError::Unsupported("plugin has no editor".into()))?;
-        let embedded = GuiConfiguration {
-            api_type: GuiApiType::WIN32,
-            is_floating: false,
-        };
-        let floating = GuiConfiguration {
-            api_type: GuiApiType::WIN32,
-            is_floating: true,
-        };
-        let title = CString::new(parent.title().replace('\0', " ")).unwrap_or_default();
-        let (supports_embedded, supports_floating) = {
-            let mut inst = self.instance.borrow_mut();
-            let h = inst.plugin_handle();
-            (
-                gui.is_api_supported(&h, embedded),
-                gui.is_api_supported(&h, floating),
-            )
-        };
-        HostFlags::take(&self.flags.gui_closed);
-        HostFlags::take(&self.flags.gui_resize);
-
-        match parent.raw() {
-            RawEditorParent::Win32 { hwnd } if supports_embedded => {
-                {
-                    let mut inst = self.instance.borrow_mut();
-                    gui.create(&inst.plugin_handle(), embedded)
-                        .map_err(|e| PluginError::Editor(format!("create failed: {e}")))?;
-                }
-                if let Err(e) = self.embed(gui, hwnd.get()) {
-                    gui.destroy(&self.instance.get_mut().plugin_handle());
-                    return Err(e);
-                }
-                self.editor = Some(Editor {
-                    gui,
-                    window: None,
-                    resizable: false,
-                });
-                Ok(())
+        let mut error =
+            PluginError::Unsupported("no compatible native editor; use generic controls".into());
+        #[cfg(any(windows, target_os = "linux"))]
+        for mode in editor_modes(parent.raw()) {
+            let h = self.instance.get_mut().plugin_handle();
+            if !gui.is_api_supported(&h, mode) {
+                continue;
             }
-            RawEditorParent::Win32 { .. } | RawEditorParent::Floating if supports_embedded => {
-                // Host-created top-level window with the plugin embedded.
-                let (size, resizable) = {
-                    let mut inst = self.instance.borrow_mut();
-                    let h = inst.plugin_handle();
-                    gui.create(&h, embedded)
-                        .map_err(|e| PluginError::Editor(format!("create failed: {e}")))?;
-                    (
-                        gui.get_size(&h).unwrap_or(GuiSize {
-                            width: 640,
-                            height: 480,
-                        }),
-                        gui.can_resize(&h),
-                    )
-                };
-                let window = HostWindow::create(parent.title(), size.width, size.height, resizable);
-                let Some(window) = window else {
-                    gui.destroy(&self.instance.get_mut().plugin_handle());
-                    return Err(PluginError::Editor("could not create editor window".into()));
-                };
-                if let Err(e) = self.embed(gui, window.hwnd()) {
-                    gui.destroy(&self.instance.get_mut().plugin_handle());
-                    return Err(e);
-                }
-                window.show();
-                self.editor = Some(Editor {
-                    gui,
-                    window: Some(window),
-                    resizable,
-                });
-                Ok(())
+            HostFlags::take(&self.flags.gui_closed);
+            HostFlags::take(&self.flags.gui_resize);
+            if let Err(e) = gui.create(&h, mode) {
+                error = PluginError::Editor(format!("create failed: {e}"));
+                continue;
             }
-            RawEditorParent::Win32 { .. } | RawEditorParent::Floating if supports_floating => {
-                // The plugin's own floating window (its only mode).
-                let mut inst = self.instance.borrow_mut();
-                let h = inst.plugin_handle();
-                gui.create(&h, floating)
-                    .map_err(|e| PluginError::Editor(format!("create failed: {e}")))?;
-                gui.suggest_title(&h, &title);
-                if let Err(e) = gui.show(&h) {
-                    gui.destroy(&h);
-                    return Err(PluginError::Editor(format!("show failed: {e}")));
+            let mut editor = Editor {
+                gui,
+                window: None,
+                resizable: false,
+            };
+            match self.attach_editor(&mut editor, &parent, mode) {
+                Ok(()) => {
+                    self.editor = Some(editor);
+                    return Ok(());
                 }
-                drop(inst);
-                self.editor = Some(Editor {
-                    gui,
-                    window: None,
-                    resizable: false,
-                });
-                Ok(())
+                Err(e) => {
+                    gui.destroy(&self.instance.get_mut().plugin_handle());
+                    error = e;
+                }
             }
-            _ => Err(PluginError::Unsupported(
-                "the plugin's editor does not support this window system".into(),
-            )),
         }
+        Err(error)
     }
 
     fn close_editor(&mut self) {
@@ -711,4 +732,29 @@ impl Drop for ClapInstance {
             PluginInstance::deactivate(self);
         }
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn linux_never_probes_win32_or_embedded_wayland() {
+    let modes = |x, w| {
+        linux_modes(x, w)
+            .into_iter()
+            .map(|m| (m.api_type, m.is_floating))
+            .collect::<Vec<_>>()
+    };
+    assert!(modes(false, false).is_empty());
+    assert_eq!(modes(false, true), [(GuiApiType::WAYLAND, true)]);
+    assert_eq!(
+        modes(true, false),
+        [(GuiApiType::X11, true), (GuiApiType::X11, false)]
+    );
+    assert_eq!(
+        modes(true, true),
+        [
+            (GuiApiType::WAYLAND, true),
+            (GuiApiType::X11, true),
+            (GuiApiType::X11, false)
+        ]
+    );
 }

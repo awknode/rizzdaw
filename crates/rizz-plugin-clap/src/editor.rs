@@ -1,4 +1,4 @@
-//! Host-created top-level window for plugin editors (R-PLUG-05, Win32).
+//! Host-created top-level windows for plugin editors (R-PLUG-05).
 //!
 //! The window belongs to the UI (main) thread, whose message loop (eframe /
 //! winit in the app) dispatches its messages. Closing it with the title-bar
@@ -7,15 +7,22 @@
 //! `ClapInstance::poll_main_thread` tears the editor down in the right order
 //! (plugin `gui.destroy`, then the window).
 
+#[cfg(target_os = "linux")]
+mod x11;
+#[cfg(target_os = "linux")]
+pub(crate) use x11::HostWindow;
+
 /// A top-level editor window owned by the host.
+#[cfg(not(target_os = "linux"))]
 #[derive(Debug)]
 pub(crate) struct HostWindow {
     hwnd: isize,
 }
 
+#[cfg(not(target_os = "linux"))]
 impl HostWindow {
     /// Native handle (`HWND` as an integer).
-    pub(crate) fn hwnd(&self) -> isize {
+    pub(crate) fn handle(&self) -> isize {
         self.hwnd
     }
 }
@@ -217,8 +224,10 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
+    #[cfg(not(target_os = "linux"))]
     use super::HostWindow;
 
+    #[cfg(not(target_os = "linux"))]
     impl HostWindow {
         pub(crate) fn create(_: &str, _: u32, _: u32, _: bool) -> Option<Self> {
             None
