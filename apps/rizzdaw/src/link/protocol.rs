@@ -1,7 +1,7 @@
 //! The only messages allowed across the Link boundary. Never return a
 //! parser, OS, or session error: those can contain input or private paths.
 use rizz_core::{ConstantTempoMap, Samples, Ticks, TimeMap};
-use rizz_ui::model::{TransportCmd, UiModel};
+use rizz_ui::model::{ModelAction, TransportCmd, UiModel};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -49,7 +49,7 @@ pub(super) fn busy() -> Value {
 
 pub(super) struct Command {
     action: Action,
-    pub transport: Option<TransportCmd>,
+    transport: Option<TransportCmd>,
 }
 
 impl Command {
@@ -64,7 +64,6 @@ impl Command {
         let transport = match (r.action, r.ticks) {
             (Action::Status, None) => None,
             (Action::Play, None) => Some(TransportCmd::Play),
-            // Same as manual Stop: retain position. Rewind is a separate seek.
             (Action::Pause | Action::Stop, None) => Some(TransportCmd::Stop),
             (Action::Seek, Some(t @ 0..=1_000_000_000)) => {
                 Some(TransportCmd::Seek(Ticks(t.into())))
@@ -80,14 +79,24 @@ impl Command {
         })
     }
 
-    /// The snapshot is observed, not a prediction of future engine state.
-    pub fn success(&self, s: &Session, allow: bool) -> Value {
+    /// Use one observed snapshot for both the reply and the pause target.
+    pub fn execute(&self, s: &mut Session, allow: bool) -> Value {
         let engine = s.engine();
-        let doc = s.doc();
         let Ok(map) = ConstantTempoMap::new(s.document().tempo(), engine.sample_rate) else {
             return busy();
         };
         let ticks = map.samples_to_ticks(Samples(engine.position_samples));
+        // Native Stop returns to the play start (R-ENG-04). For pause, queue
+        // the hold point immediately after Stop in this same UI dispatch.
+        // Seek updates the return point even during the native stop fade.
+        let hold =
+            (self.action == Action::Pause && engine.playing).then_some(TransportCmd::Seek(ticks));
+        for cmd in self.transport.into_iter().chain(hold) {
+            if s.apply(ModelAction::Transport(cmd)).is_err() {
+                return error("rejected", "The session did not accept this command.");
+            }
+        }
+        let doc = s.doc();
         json!({
             "version":1, "ok":true, "action": self.action,
             "accepted": self.transport.is_some(),

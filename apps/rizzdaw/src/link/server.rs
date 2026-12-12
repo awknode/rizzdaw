@@ -8,7 +8,6 @@ use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use rizz_ui::model::{ModelAction, UiModel};
 use serde_json::Value;
 
 use super::protocol::{Command, busy, error, invalid};
@@ -125,12 +124,8 @@ impl Server {
             || p.since.elapsed() >= TIMEOUT
         {
             busy()
-        } else if let Some(cmd) = p.command.transport
-            && session.apply(ModelAction::Transport(cmd)).is_err()
-        {
-            error("rejected", "The session did not accept this command.")
         } else {
-            p.command.success(session, self.allow)
+            p.command.execute(session, self.allow)
         };
         let _ = p.reply.try_send(result);
     }
