@@ -42,6 +42,28 @@ index 97024 from 96768 captured samples. The test stopped before comparing
 the full bar. This run established neither a waveform mismatch nor agreement.
 T-40 must retain all samples and all comparison tolerances.
 
+## Native export smoke test
+
+With the same debug binaries and the T-31 `rizz-perf generate` fixture,
+open the generated 32-track `perf.rizz` with `rizzdaw --null-audio` on a
+1280×720 Xvfb display using Vulkan. Choose **Project → Export WAV… → Start
+export** with the default Float32, 48 kHz, 512-frame settings. In the
+integrator's run, the app reported 768,000 frames exported. A separate
+`rizzdaw-cli render perf.rizz cli.wav` produced byte-identical output:
+6,144,068 bytes, SHA-256
+`040cc7ffe5294243d256f0ca643b969c89c602695091e922e68f8b43c4bba8a0`.
+The automation terminated the app after the comparison; this check did
+not exercise orderly shutdown, physical output or a native file chooser.
+
+![Completed GUI WAV export on Linux](../screenshots/linux-wave3-export.png)
+
+Three one-bar CLI renders (`--range 1 --block N`, N = 64, 512, 4096)
+produced identical 768,068-byte files, SHA-256
+`d6b67b7694b9114e7995f093a687d84e837e4515027bdde1c0acf90ce74c2958`.
+Three further attempts to publish to a symbolic link targeting the project,
+a source WAV and a nonexistent path each returned exit 4. The links remained
+in place, the two file hashes were unchanged and the missing path stayed absent.
+
 The Windows gate `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1`
 returned 127 on Linux (`powershell` unavailable). Windows verification,
 reference hardware and the independent review of the fixes are outstanding.
