@@ -1,12 +1,16 @@
 """Black-box test of the stdio bridge with a Pulse-capable RizzDAW CLI."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / 'examples' / 'afterglow' / 'Afterglow-Mix.rizz.json'
@@ -28,6 +32,112 @@ def data(reply, error=None):
     if error:
         assert value['error']['code'] == error, value
     return value
+
+
+def verify_live(session, folder):
+    path = folder.parent / 'Private pairing.json'
+    status = tool('live_status')
+    play = tool('transport', action='play')
+    denied = session(status, play, write=True)
+    assert all(reply['error']['code'] == -32602 for reply in denied)
+    flags = ['--live-session', path]
+    control = [*flags, '--allow-transport']
+    token = uuid.uuid4().hex
+    snapshot = dict(playing=False, position_ticks=960, track_count=2, sample_rate=48000,
+                    tempo_bpm=121.5, transport_allowed=True, null_audio=True)
+
+    def success(action):
+        return dict(version=1, ok=True, action=action, status=dict(snapshot, extra=token), path=str(path))
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server, ThreadPoolExecutor(1) as pool:
+        server.bind(('127.0.0.1', 0))
+        server.listen()
+        server.settimeout(5)
+        pair = dict(version=1, port=server.getsockname()[1], token=token)
+        path.touch(mode=0o600)
+        for invalid in [dict(pair, host='127.0.0.1'), dict(pair, version=True), dict(pair, port=1023),
+                        dict(pair, port=65536), dict(pair, token='A' * 32), dict(pair, port=1024.0),
+                        '{"port":1024,' + json.dumps(pair)[1:], json.dumps(pair) + ' ' * 16384]:
+            path.write_text(invalid if isinstance(invalid, str) else json.dumps(invalid))
+            data(session(status, flags=flags)[0], 'invalid_pairing')
+        path.write_text(json.dumps(pair))
+        if os.name == 'posix':
+            path.chmod(0o644)
+            data(session(status, flags=flags)[0], 'invalid_pairing')
+            path.chmod(0o600)
+            link = folder.parent / 'Link.json'
+            link.symlink_to(path)
+            data(session(status, flags=['--live-session', link])[0], 'invalid_pairing')
+
+        def peer(exchanges):
+            for action, result in exchanges:
+                connection, address = server.accept()
+                with connection:
+                    assert address[0] == '127.0.0.1'
+                    connection.settimeout(4)
+                    with connection.makefile('rb') as stream:
+                        line = stream.readline(16385)
+                    assert line.endswith(b'\n') and len(line) <= 16384
+                    assert json.loads(line) == dict(action, version=1, token=token)
+                    if result == 'slow':
+                        # Each fragment arrives before a fresh timeout would expire.
+                        connection.sendall(b' ')
+                        time.sleep(1.2)
+                        connection.sendall(b' ')
+                        time.sleep(1.2)
+                        assert connection.recv(1) == b''
+                    else:
+                        if result == 'replace':
+                            path.write_text(json.dumps(dict(pair, token=uuid.uuid4().hex)))
+                            result = success('status')
+                        raw = result if isinstance(result, bytes) else json.dumps(result).encode() + b'\n'
+                        connection.sendall(raw)
+
+        def run(exchanges, *messages, transport=True, write=False):
+            done = pool.submit(peer, exchanges)
+            replies = session(*messages, flags=control if transport else flags, write=write)
+            done.result()
+            assert token not in str(replies) and path.name not in str(replies)
+            return replies
+
+        read = dict(action='status')
+        listing, observed, disabled = run([(read, success('status'))], request('tools/list'), status,
+                                          play, transport=False, write=True)
+        names = {item['name'] for item in listing['result']['tools']}
+        assert 'rizz_live_status' in names and 'rizz_transport' not in names
+        assert data(observed)['status'] == snapshot and disabled['error']['code'] == -32602
+        bad = [tool('transport', action='record'), tool('transport', action='status'),
+               tool('transport', action='play', ticks=0), tool('transport', action='seek')]
+        bad += [tool('transport', action='seek', ticks=v) for v in (True, 0.5, -1, 1_000_000_001)]
+        actions = [dict(action=a) for a in ('play', 'pause', 'stop')]
+        actions += [dict(action='seek', ticks=v) for v in (0, 1_000_000_000)]
+        accepted = [(a, success(a['action'])) for a in actions]
+        listing, inject, extra, *rest = run(accepted, request('tools/list'), tool('live_status', port=1234),
+                                            tool('transport', action='play', token='other'), *bad,
+                                            *(tool('transport', **a) for a in actions))
+        catalog = {item['name']: item for item in listing['result']['tools']}
+        assert 'rizz_apply' not in catalog and catalog['rizz_live_status']['annotations']['readOnlyHint']
+        assert not catalog['rizz_transport']['annotations']['readOnlyHint']
+        assert catalog['rizz_transport']['inputSchema']['required'] == ['action']
+        assert inject['error']['code'] == extra['error']['code'] == -32602
+        for i, reply in enumerate(rest[:len(bad)]):
+            data(reply, 'invalid_action' if i < 2 else 'invalid_ticks')
+        for reply in rest[len(bad):]:
+            assert data(reply)['transport_accepted'] and data(reply)['status'] == snapshot
+
+        rejected = dict(version=1, ok=False, error=dict(code='busy', message=token + str(path)))
+        malformed = [success('play'), dict(success('status'), status=dict(snapshot, playing=token)),
+                     b'{"version":1,"version":1}\n', b'\xff\n', b' ' * 16384 + b'\n',
+                     json.dumps(success('status')).encode()]
+        cases = [rejected, *malformed, 'slow', 'replace']
+        busy, *rest = run([(read, value) for value in cases], *([status] * (len(cases) + 1)))
+        data(busy, 'busy')
+        for reply in rest[:-3]:
+            data(reply, 'invalid_reply')
+        data(rest[-3], 'timeout')
+        data(rest[-2])
+        data(rest[-1], 'invalid_pairing')
+    print('MCP: Agent Link guards, loopback status and transport, redaction and deadline passed')
 
 
 def verify_wavs(session, folder, song, recipe):
@@ -102,6 +212,8 @@ def verify(cli, folder):
     command = [sys.executable, ROOT / 'scripts/rizz-mcp.py', '--cli', cli, '--folder', folder]
     relative = subprocess.run([*command[:-1], '.'], input=b'', capture_output=True, timeout=5)
     assert relative.returncode == 2 and not relative.stdout
+    orphan = subprocess.run([*command, '--allow-transport'], input=b'', capture_output=True, timeout=5)
+    assert orphan.returncode == 2 and not orphan.stdout
     song, output = 'Écho mix.rizz.json', 'New take.rizz'
     source = Path(shutil.copyfile(DEMO, folder / song))
     original = source.read_bytes()
@@ -112,7 +224,7 @@ def verify(cli, folder):
         (folder / 'Dangling.rizz').symlink_to(folder.parent / 'outside.rizz')
         (folder / 'Hard.rizz').hardlink_to(Path(shutil.copyfile(DEMO, folder.parent / 'other.rizz')))
 
-    def session(*messages, write=False):
+    def session(*messages, write=False, flags=()):
         init = request('initialize', protocolVersion='2025-06-18', capabilities={},
                        clientInfo={'name': 'check', 'version': '1'})
         lines = [json.dumps(dict(init, id='start')), json.dumps(request('notifications/initialized'))]
@@ -121,8 +233,9 @@ def verify(cli, folder):
             lines.append(json.dumps(apply('Unrequested.rizz')))
         for i, msg in enumerate(messages):
             lines.append(msg if isinstance(msg, str) else json.dumps(dict(msg, id=i)))
-        run = subprocess.run(command + (['--allow-write'] if write else []), capture_output=True,
+        run = subprocess.run([*command, *flags] + (['--allow-write'] if write else []), capture_output=True,
                              input=('\n'.join(lines) + '\n').encode(), timeout=45, check=True)
+        assert not run.stderr
         hello, *replies = map(json.loads, run.stdout.splitlines())
         assert hello['id'] == 'start' and hello['result']['protocolVersion'] == '2025-06-18'
         assert 'tools' in hello['result']['capabilities'] and len(replies) == len(messages)
@@ -151,6 +264,7 @@ def verify(cli, folder):
     def apply(dest=output, edits=recipe):
         return tool('apply', song=song, recipe=edits, output=dest)
 
+    verify_live(session, folder)
     before = set(folder.iterdir())
     plan, denied = session(tool('plan', song=song, recipe=recipe), apply())
     assert data(plan)['dry_run'] and data(plan)['changed']
