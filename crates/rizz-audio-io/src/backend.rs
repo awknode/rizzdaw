@@ -4,8 +4,8 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
-use crossbeam_channel::Sender;
 use rizz_core::engine_api::EngineStatus;
 
 use crate::bridge::RenderSlot;
@@ -73,39 +73,52 @@ pub enum StreamFault {
     Other,
 }
 
-/// A fault tagged with the stream generation that raised it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FaultMsg {
-    pub generation: u64,
-    pub fault: StreamFault,
+/// One mailbox per open attempt. Retired callbacks can never overwrite a
+/// new stream's fault or period. An unplug dominates any number of errors.
+#[derive(Default)]
+pub(crate) struct StreamSignals {
+    fault: AtomicU8,
+    frames: AtomicU32,
+}
+
+impl StreamSignals {
+    pub(crate) fn take_fault(&self) -> Option<StreamFault> {
+        match self.fault.swap(0, Ordering::Relaxed) {
+            3 => Some(StreamFault::DeviceNotAvailable),
+            2 => Some(StreamFault::Invalidated),
+            1 => Some(StreamFault::Other),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn frames(&self) -> u32 {
+        self.frames.load(Ordering::Relaxed)
+    }
 }
 
 /// Everything a backend stream needs on its audio thread: the render slot,
-/// the shared status, and the fault channel to the controller.
+/// the shared status, and the mailbox to the controller.
 ///
 /// Both methods are real-time safe: [`StreamCallbacks::render`] does not
 /// allocate or lock (R-RT-01), and [`StreamCallbacks::report`] only touches
-/// atomics and a bounded, preallocated channel (`try_send`).
+/// atomics.
 #[derive(Clone)]
 pub struct StreamCallbacks {
     slot: Arc<RenderSlot>,
     status: Arc<EngineStatus>,
-    faults: Sender<FaultMsg>,
-    generation: u64,
+    signals: Arc<StreamSignals>,
 }
 
 impl StreamCallbacks {
     pub(crate) fn new(
         slot: Arc<RenderSlot>,
         status: Arc<EngineStatus>,
-        faults: Sender<FaultMsg>,
-        generation: u64,
+        signals: Arc<StreamSignals>,
     ) -> Self {
         Self {
             slot,
             status,
-            faults,
-            generation,
+            signals,
         }
     }
 
@@ -115,6 +128,12 @@ impl StreamCallbacks {
     /// Outputs silence if the renderer is busy (being re-prepared) or
     /// panics; a panic also sets `EngineStatus::fault_reset` (§8).
     pub fn render<T: OutputSample>(&self, out: &mut [T], channels: usize) {
+        // Measure before the bridge splits a large callback into engine blocks.
+        if let Some(frames) = out.len().checked_div(channels)
+            && let Ok(frames @ 1..) = u32::try_from(frames)
+        {
+            self.signals.frames.store(frames, Ordering::Relaxed);
+        }
         let result = catch_unwind(AssertUnwindSafe(|| {
             self.slot
                 .try_with(|bridge| bridge.render_interleaved(out, channels))
@@ -133,15 +152,13 @@ impl StreamCallbacks {
     /// (R-RT-04); other faults are forwarded to the controller, which handles
     /// them off the audio thread (R-IO-02).
     pub fn report(&self, fault: StreamFault) {
-        if fault == StreamFault::Xrun {
-            self.status.add_xrun();
-        } else {
-            // A full channel means the controller already has faults queued.
-            let _ = self.faults.try_send(FaultMsg {
-                generation: self.generation,
-                fault,
-            });
-        }
+        let priority = match fault {
+            StreamFault::Xrun => return self.status.add_xrun(),
+            StreamFault::Other => 1,
+            StreamFault::Invalidated => 2,
+            StreamFault::DeviceNotAvailable => 3,
+        };
+        self.signals.fault.fetch_max(priority, Ordering::Relaxed);
     }
 }
 

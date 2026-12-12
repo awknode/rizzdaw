@@ -30,10 +30,46 @@ suite. It uses the committed workspace lockfile. Standalone suites such as
 The Windows 10/11 MSVC gate `powershell -NoProfile -ExecutionPolicy Bypass
 -File scripts/check.ps1` is required before merging.
 
-For plugin discovery, set `CLAP_PATH` to a colon-separated list of native
-directories. CLAP audio processing and the Win32 editor host are separate:
-use generic controls for Linux tests. A paced null driver does not establish
-physical playback, unplug recovery or callback performance. Investigate GPU
+## CLAP on Linux
+
+Build `rizzdaw-cli` alongside `rizzdaw` for child-process scanning. The host
+searches `$HOME/.clap`, `/usr/lib/clap`, `/usr/local/lib/clap`, the nonempty
+colon-separated entries of `CLAP_PATH`, and folders added in Settings. Use
+absolute paths; for instance, `export CLAP_PATH="$HOME/Audio FX:/opt/clap"`.
+Case and literal backslashes distinguish paths on Linux. The `.clap` suffix
+also accepts mixed case. Discovery descends eight levels, treats directories
+as folders, and skips non-UTF-8 paths (the child report and cache use JSON).
+Use Linux-native plugins. Scanning is isolated; running plugins are in-process.
+
+The standard GUI profile keeps `RizzDAW/plugins/clap-cache.json` under
+`$XDG_DATA_HOME` or `$HOME/.local/share`. The CLI also honors an explicit
+absolute `LOCALAPPDATA` override. Its scan covers defaults and `CLAP_PATH`;
+rescan in the GUI to include Settings folders.
+
+The editor host tries floating Wayland when advertised by the session, then
+floating X11 and a host-created X11 parent when `DISPLAY` is set. XWayland
+can provide the latter two. Headless or incompatible plugins still have
+generic controls. X11 uses the system Xlib (`libx11-dev` at build time).
+For the native editor smoke test, install `x11-utils` for `xwininfo` and run:
+
+```sh
+xvfb-run -a cargo test --locked -p rizz-plugin-clap --test host_service native_editor_lifecycle -- --include-ignored
+```
+
+## Audio on Linux
+
+The Linux backend uses cpal's ALSA host, including the virtual `default`
+PCM. A desktop sound server can provide that PCM. Settings requests a rate
+and 64–2048 frames; the actual device configuration can differ. A change of
+route behind the same virtual PCM can be invisible to cpal. If necessary
+reapply the device settings, or choose an explicit output. Use `--null-audio`
+to bypass host enumeration. `cargo test --locked -p rizz-audio-io --test
+linux_alsa` exercises a private silent ALSA PCM without changing the session's
+audio configuration. Neither this test nor the paced null driver establishes
+physical playback, unplug recovery or callback performance. See
+[T-36 evidence](evidence/T-36.md) for limitations and manual checks.
+
+Investigate GPU
 snapshot failures against the same checkout and rendering backend before
 attributing differences to a feature. Do not replace reference images to make
 a different renderer pass.

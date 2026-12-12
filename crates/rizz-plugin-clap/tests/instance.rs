@@ -89,7 +89,36 @@ fn params_are_listed_with_text() {
         Some("0.500 x")
     );
     assert_eq!(inst.param_value(9999), None);
-    assert!(inst.has_editor() == cfg!(windows));
+    // The test plugin offers Win32 and X11 (no Wayland). Headless Linux
+    // keeps the same parameter list and falls back to generic controls.
+    let x11 =
+        cfg!(target_os = "linux") && std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
+    assert_eq!(inst.has_editor(), cfg!(windows) || x11);
+}
+
+#[test]
+fn invalid_param_ids_are_safe_inactive_active_and_in_guarded_block_events() {
+    let mut inst = new_instance();
+    assert_eq!(inst.param_value(u32::MAX), None);
+    assert_eq!(inst.param_value_text(u32::MAX, 1.0), None);
+    inst.set_param(u32::MAX, 0.0);
+    inst.activate(SR, BLOCK as u32).unwrap();
+    let mut processor = inst.audio_processor().unwrap();
+    inst.set_param(u32::MAX, 0.0);
+    inst.set_param(PARAM_GAIN, 0.5);
+    let invalid = ParamEvent {
+        param_id: u32::MAX,
+        value: 0.0,
+        sample_offset: 0,
+    };
+    let (left, right) = run(&mut *processor, &[1.0], &[1.0], &[invalid]);
+    assert_eq!((left[0], right[0]), (0.5, 0.5));
+    assert_eq!(
+        inst.processor_stats()
+            .dropped_input_events
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
 }
 
 #[test]

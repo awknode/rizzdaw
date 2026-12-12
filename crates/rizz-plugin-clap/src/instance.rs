@@ -73,9 +73,38 @@ struct ProcessorParts {
     to_host: rtrb::Producer<PluginParamChange>,
 }
 
+/// Main-thread FIFO of all edits the plugin has not yet acknowledged. The
+/// first `sent` entries have copies in the ring (including any in process).
+/// Keeping that prefix here also lets retirement recover unprocessed edits.
+struct PendingEdits {
+    to_proc: rtrb::Producer<ParamEvent>,
+    edits: VecDeque<ParamEvent>,
+    sent: usize,
+}
+
+impl PendingEdits {
+    fn acknowledge(&mut self) {
+        // Producer::slots acquires the consumer's read position. Only a
+        // successful process commits a chunk; there is exactly one producer.
+        let outstanding = PARAM_QUEUE_CAPACITY - self.to_proc.slots();
+        self.edits.drain(..self.sent - outstanding);
+        self.sent = outstanding;
+    }
+
+    fn pump(&mut self) {
+        self.acknowledge();
+        while let Some(&ev) = self.edits.get(self.sent) {
+            if self.to_proc.push(ev).is_err() {
+                break;
+            }
+            self.sent += 1;
+        }
+    }
+}
+
 /// State of an active instance.
 struct Active {
-    to_proc: RefCell<rtrb::Producer<ParamEvent>>,
+    pending: RefCell<PendingEdits>,
     from_proc: rtrb::Consumer<PluginParamChange>,
     parts: Option<ProcessorParts>,
     max_block: usize,
@@ -87,6 +116,53 @@ struct Editor {
     /// Host-created top-level window, when we created one.
     window: Option<HostWindow>,
     resizable: bool,
+}
+
+/// Only advertise modes the host can actually use. Linux prefers a plugin's
+/// own event loop; Wayland has no embedded CLAP mode. An X11 child always
+/// uses a parent we own through gui.destroy, never an unvalidated raw XID.
+fn editor_modes(parent: RawEditorParent) -> Vec<GuiConfiguration<'static>> {
+    #[cfg(windows)]
+    if matches!(
+        parent,
+        RawEditorParent::Floating | RawEditorParent::Win32 { .. }
+    ) {
+        return [false, true]
+            .map(|is_floating| GuiConfiguration {
+                api_type: GuiApiType::WIN32,
+                is_floating,
+            })
+            .into();
+    }
+    #[cfg(target_os = "linux")]
+    if matches!(parent, RawEditorParent::Floating) {
+        let set = |key| std::env::var_os(key).is_some_and(|s| !s.is_empty());
+        return linux_modes(
+            set("DISPLAY"),
+            set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET"),
+        );
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = parent;
+    Vec::new()
+}
+
+#[cfg(target_os = "linux")]
+fn linux_modes(x11: bool, wayland: bool) -> Vec<GuiConfiguration<'static>> {
+    let mut modes = Vec::new();
+    if wayland {
+        modes.push(GuiConfiguration {
+            api_type: GuiApiType::WAYLAND,
+            is_floating: true,
+        });
+    }
+    if x11 {
+        modes.extend([true, false].map(|is_floating| GuiConfiguration {
+            api_type: GuiApiType::X11,
+            is_floating,
+        }));
+    }
+    modes
 }
 
 /// A hosted CLAP plugin instance (implements [`PluginInstance`]).
@@ -112,7 +188,6 @@ pub struct ClapInstance {
     latency: Cell<u32>,
     deactivate_pending: bool,
     changes: RefCell<Vec<PluginParamChange>>,
-    overflow: RefCell<VecDeque<ParamEvent>>,
     stats: Arc<ProcessorStats>,
 }
 
@@ -182,7 +257,6 @@ impl ClapInstance {
             latency: Cell::new(0),
             deactivate_pending: false,
             changes: RefCell::new(Vec::new()),
-            overflow: RefCell::new(VecDeque::new()),
             stats: Arc::new(ProcessorStats::default()),
         })
     }
@@ -212,6 +286,10 @@ impl ClapInstance {
         self.active.is_some()
     }
 
+    pub(crate) fn supports_state(&self) -> bool {
+        self.exts.state.is_some()
+    }
+
     /// RT counters of the current/last activation (errors, dropped events).
     #[must_use]
     pub fn processor_stats(&self) -> &ProcessorStats {
@@ -225,7 +303,7 @@ impl ClapInstance {
         self.editor
             .as_ref()
             .and_then(|e| e.window.as_ref())
-            .map(HostWindow::hwnd)
+            .map(HostWindow::handle)
     }
 
     /// Whether an editor is open.
@@ -234,28 +312,37 @@ impl ClapInstance {
         self.editor.is_some()
     }
 
-    fn queue_to_processor(&self, ev: ParamEvent) {
-        let mut overflow = self.overflow.borrow_mut();
-        if let Some(active) = &self.active
-            && overflow.is_empty()
-            && active.to_proc.borrow_mut().push(ev).is_ok()
-        {
-            return;
+    /// Validate on the main thread before either queueing or flushing. The
+    /// service reports errors; the infallible core trait ignores invalid edits.
+    pub(crate) fn try_set_param(&self, id: PluginParamId, value: f64) -> Result<(), PluginError> {
+        if ClapId::from_raw(id).is_none() || !value.is_finite() {
+            return Err(PluginError::Unsupported(
+                "invalid CLAP parameter ID or value".into(),
+            ));
         }
-        overflow.push_back(ev);
-    }
-
-    /// Moves queued overflow events into the processor queue.
-    fn drain_overflow(&self) {
-        let Some(active) = &self.active else { return };
-        let mut overflow = self.overflow.borrow_mut();
-        let mut q = active.to_proc.borrow_mut();
-        while let Some(ev) = overflow.front().copied() {
-            if q.push(ev).is_err() {
-                break;
-            }
-            overflow.pop_front();
+        let info = self
+            .params()
+            .into_iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| PluginError::NotFound(format!("parameter {id}")))?;
+        if info.is_read_only {
+            return Err(PluginError::Unsupported(format!(
+                "parameter {id} is read-only"
+            )));
         }
+        let ev = ParamEvent {
+            sample_offset: 0,
+            param_id: id,
+            value,
+        };
+        if let Some(active) = &self.active {
+            let mut pending = active.pending.borrow_mut();
+            pending.edits.push_back(ev);
+            pending.pump();
+        } else {
+            self.flush_inactive(&[ev]);
+        }
+        Ok(())
     }
 
     /// Delivers parameter events to an inactive plugin (`params.flush` on the
@@ -266,7 +353,14 @@ impl ClapInstance {
         };
         let list: Vec<ParamValueEvent> = events
             .iter()
-            .map(|e| ParamValueEvent::new(0, ClapId::new(e.param_id), Pckn::match_all(), e.value))
+            .filter_map(|e| {
+                Some(ParamValueEvent::new(
+                    0,
+                    ClapId::from_raw(e.param_id)?,
+                    Pckn::match_all(),
+                    e.value,
+                ))
+            })
             .collect();
         let slice: &[ParamValueEvent] = &list;
         let input = InputEvents::from_buffer(&slice);
@@ -290,17 +384,22 @@ impl ClapInstance {
     }
 
     fn finish_deactivate(&mut self) {
-        if let Some(active) = &mut self.active {
+        self.deactivate_pending = false;
+        if let Some(mut active) = self.active.take() {
             while let Ok(c) = active.from_proc.pop() {
                 self.changes.get_mut().push(c);
             }
-        }
-        self.active = None;
-        self.deactivate_pending = false;
-        // Events that never reached the processor are applied directly.
-        let pending: Vec<ParamEvent> = self.overflow.get_mut().drain(..).collect();
-        if !pending.is_empty() {
-            self.flush_inactive(&pending);
+            // Only now is main-thread params.flush legal. Include events
+            // still in the retired ring, not just overflow beyond capacity.
+            let pending = active.pending.get_mut();
+            pending.acknowledge();
+            for batch in pending
+                .edits
+                .make_contiguous()
+                .chunks(crate::MAX_EVENTS_PER_BLOCK)
+            {
+                self.flush_inactive(batch);
+            }
         }
     }
 
@@ -332,20 +431,64 @@ impl ClapInstance {
         }
     }
 
-    fn embed(&self, gui: PluginGui, hwnd: isize) -> Result<(), PluginError> {
+    #[cfg(any(target_os = "linux", windows))]
+    fn embed(&self, gui: PluginGui, native: isize) -> Result<(), PluginError> {
         let mut inst = self.instance.borrow_mut();
         let handle = inst.plugin_handle();
-        // SAFETY: `hwnd` is a live window owned by the host (either the
+        // SAFETY: `native` is a live window owned by the host (either the
         // caller's or our own `HostWindow`) that outlives the plugin GUI: the
         // GUI is destroyed in `close_editor` before the window.
+        #[cfg(windows)]
         let window = unsafe {
-            clack_extensions::gui::Window::from_win32_hwnd(hwnd as *mut std::ffi::c_void)
+            clack_extensions::gui::Window::from_win32_hwnd(native as *mut std::ffi::c_void)
         };
+        #[cfg(target_os = "linux")]
+        let window = clack_extensions::gui::Window::from_x11_handle(native as _);
         // SAFETY: see above.
         unsafe { gui.set_parent(&handle, window) }
             .map_err(|e| PluginError::Editor(format!("set_parent failed: {e}")))?;
-        // Some plugins show nothing until `show`; others return an error.
+        // Preserve compatibility with Win32 children already visible at set_parent.
+        #[cfg(windows)]
         let _ = gui.show(&handle);
+        #[cfg(target_os = "linux")]
+        gui.show(&handle)
+            .map_err(|e| PluginError::Editor(format!("show failed: {e}")))?;
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    fn attach_editor(
+        &mut self,
+        editor: &mut Editor,
+        parent: &EditorParent,
+        mode: GuiConfiguration,
+    ) -> Result<(), PluginError> {
+        let gui = editor.gui;
+        if mode.is_floating {
+            let h = self.instance.get_mut().plugin_handle();
+            let title = CString::new(parent.title().replace('\0', " ")).unwrap_or_default();
+            gui.suggest_title(&h, &title);
+            gui.show(&h)
+                .map_err(|e| PluginError::Editor(format!("show failed: {e}")))?;
+            return Ok(());
+        }
+        #[cfg(windows)]
+        if let RawEditorParent::Win32 { hwnd } = parent.raw() {
+            self.embed(gui, hwnd.get())?;
+            return Ok(());
+        }
+        let h = self.instance.get_mut().plugin_handle();
+        let size = gui.get_size(&h).unwrap_or(GuiSize {
+            width: 640,
+            height: 480,
+        });
+        editor.resizable = gui.can_resize(&h);
+        let window = HostWindow::create(parent.title(), size.width, size.height, editor.resizable)
+            .ok_or_else(|| PluginError::Editor("could not create editor window".into()))?;
+        // Keep the parent alive until gui.destroy even if set_parent/show fails.
+        let window = editor.window.insert(window);
+        self.embed(gui, window.handle())?;
+        window.show();
         Ok(())
     }
 }
@@ -408,7 +551,11 @@ impl PluginInstance for ClapInstance {
         let (to_host, from_proc) = rtrb::RingBuffer::new(CHANGE_QUEUE_CAPACITY);
         self.stats = Arc::new(ProcessorStats::default());
         self.active = Some(Active {
-            to_proc: RefCell::new(to_proc),
+            pending: RefCell::new(PendingEdits {
+                to_proc,
+                edits: VecDeque::new(),
+                sent: 0,
+            }),
             from_proc,
             parts: Some(ProcessorParts {
                 audio,
@@ -417,7 +564,6 @@ impl PluginInstance for ClapInstance {
             }),
             max_block: max_block as usize,
         });
-        self.drain_overflow();
         self.query_latency();
         Ok(())
     }
@@ -480,7 +626,7 @@ impl PluginInstance for ClapInstance {
     fn param_value(&self, id: PluginParamId) -> Option<f64> {
         let ext = self.exts.params?;
         let mut inst = self.instance.borrow_mut();
-        ext.get_value(&inst.plugin_handle(), ClapId::new(id))
+        ext.get_value(&inst.plugin_handle(), ClapId::from_raw(id)?)
     }
 
     fn param_value_text(&self, id: PluginParamId, value: f64) -> Option<String> {
@@ -488,22 +634,18 @@ impl PluginInstance for ClapInstance {
         let mut inst = self.instance.borrow_mut();
         let mut buf = [0u8; 256];
         let text = ext
-            .value_to_text(&inst.plugin_handle(), ClapId::new(id), value, &mut buf)
+            .value_to_text(
+                &inst.plugin_handle(),
+                ClapId::from_raw(id)?,
+                value,
+                &mut buf,
+            )
             .ok()?;
         Some(bytes_to_string(text))
     }
 
     fn set_param(&self, id: PluginParamId, value: f64) {
-        let ev = ParamEvent {
-            sample_offset: 0,
-            param_id: id,
-            value,
-        };
-        if self.active.is_some() {
-            self.queue_to_processor(ev);
-        } else {
-            self.flush_inactive(&[ev]);
-        }
+        let _ = self.try_set_param(id, value);
     }
 
     fn latency_samples(&self) -> u32 {
@@ -517,6 +659,16 @@ impl PluginInstance for ClapInstance {
     }
 
     fn save_state(&mut self) -> Result<Vec<u8>, PluginError> {
+        if let Some(active) = &mut self.active {
+            let pending = active.pending.get_mut();
+            pending.pump();
+            if !pending.edits.is_empty() {
+                return Err(PluginError::State(format!(
+                    "{}: parameter edits pending; retry after processing (enable or restart a bypassed effect)",
+                    self.plugin_id
+                )));
+            }
+        }
         let ext = self
             .exts
             .state
@@ -543,6 +695,7 @@ impl PluginInstance for ClapInstance {
             self.instance.get_mut().call_on_main_thread_callback();
         }
         if let Some(active) = &mut self.active {
+            active.pending.get_mut().pump();
             let changes = self.changes.get_mut();
             while let Ok(c) = active.from_proc.pop() {
                 changes.push(c);
@@ -551,7 +704,6 @@ impl PluginInstance for ClapInstance {
         if HostFlags::take(&f.flush) && self.active.is_none() {
             self.flush_inactive(&[]);
         }
-        self.drain_overflow();
         if self.deactivate_pending {
             self.deactivate();
         }
@@ -577,123 +729,53 @@ impl PluginInstance for ClapInstance {
         let Some(gui) = self.exts.gui else {
             return false;
         };
-        let Some(api_type) = GuiApiType::default_for_current_platform() else {
-            return false;
-        };
         let mut inst = self.instance.borrow_mut();
         let handle = inst.plugin_handle();
-        [false, true].into_iter().any(|is_floating| {
-            gui.is_api_supported(
-                &handle,
-                GuiConfiguration {
-                    api_type,
-                    is_floating,
-                },
-            )
-        })
+        editor_modes(RawEditorParent::Floating)
+            .into_iter()
+            .any(|mode| gui.is_api_supported(&handle, mode))
     }
 
     fn open_editor(&mut self, parent: EditorParent) -> Result<(), PluginError> {
         if self.editor.is_some() {
             return Ok(());
         }
+        #[cfg(any(windows, target_os = "linux"))]
         let gui = self
             .exts
             .gui
             .ok_or_else(|| PluginError::Unsupported("plugin has no editor".into()))?;
-        let embedded = GuiConfiguration {
-            api_type: GuiApiType::WIN32,
-            is_floating: false,
-        };
-        let floating = GuiConfiguration {
-            api_type: GuiApiType::WIN32,
-            is_floating: true,
-        };
-        let title = CString::new(parent.title().replace('\0', " ")).unwrap_or_default();
-        let (supports_embedded, supports_floating) = {
-            let mut inst = self.instance.borrow_mut();
-            let h = inst.plugin_handle();
-            (
-                gui.is_api_supported(&h, embedded),
-                gui.is_api_supported(&h, floating),
-            )
-        };
-        HostFlags::take(&self.flags.gui_closed);
-        HostFlags::take(&self.flags.gui_resize);
-
-        match parent.raw() {
-            RawEditorParent::Win32 { hwnd } if supports_embedded => {
-                {
-                    let mut inst = self.instance.borrow_mut();
-                    gui.create(&inst.plugin_handle(), embedded)
-                        .map_err(|e| PluginError::Editor(format!("create failed: {e}")))?;
-                }
-                if let Err(e) = self.embed(gui, hwnd.get()) {
-                    gui.destroy(&self.instance.get_mut().plugin_handle());
-                    return Err(e);
-                }
-                self.editor = Some(Editor {
-                    gui,
-                    window: None,
-                    resizable: false,
-                });
-                Ok(())
+        let mut error =
+            PluginError::Unsupported("no compatible native editor; use generic controls".into());
+        #[cfg(any(windows, target_os = "linux"))]
+        for mode in editor_modes(parent.raw()) {
+            let h = self.instance.get_mut().plugin_handle();
+            if !gui.is_api_supported(&h, mode) {
+                continue;
             }
-            RawEditorParent::Win32 { .. } | RawEditorParent::Floating if supports_embedded => {
-                // Host-created top-level window with the plugin embedded.
-                let (size, resizable) = {
-                    let mut inst = self.instance.borrow_mut();
-                    let h = inst.plugin_handle();
-                    gui.create(&h, embedded)
-                        .map_err(|e| PluginError::Editor(format!("create failed: {e}")))?;
-                    (
-                        gui.get_size(&h).unwrap_or(GuiSize {
-                            width: 640,
-                            height: 480,
-                        }),
-                        gui.can_resize(&h),
-                    )
-                };
-                let window = HostWindow::create(parent.title(), size.width, size.height, resizable);
-                let Some(window) = window else {
-                    gui.destroy(&self.instance.get_mut().plugin_handle());
-                    return Err(PluginError::Editor("could not create editor window".into()));
-                };
-                if let Err(e) = self.embed(gui, window.hwnd()) {
-                    gui.destroy(&self.instance.get_mut().plugin_handle());
-                    return Err(e);
-                }
-                window.show();
-                self.editor = Some(Editor {
-                    gui,
-                    window: Some(window),
-                    resizable,
-                });
-                Ok(())
+            HostFlags::take(&self.flags.gui_closed);
+            HostFlags::take(&self.flags.gui_resize);
+            if let Err(e) = gui.create(&h, mode) {
+                error = PluginError::Editor(format!("create failed: {e}"));
+                continue;
             }
-            RawEditorParent::Win32 { .. } | RawEditorParent::Floating if supports_floating => {
-                // The plugin's own floating window (its only mode).
-                let mut inst = self.instance.borrow_mut();
-                let h = inst.plugin_handle();
-                gui.create(&h, floating)
-                    .map_err(|e| PluginError::Editor(format!("create failed: {e}")))?;
-                gui.suggest_title(&h, &title);
-                if let Err(e) = gui.show(&h) {
-                    gui.destroy(&h);
-                    return Err(PluginError::Editor(format!("show failed: {e}")));
+            let mut editor = Editor {
+                gui,
+                window: None,
+                resizable: false,
+            };
+            match self.attach_editor(&mut editor, &parent, mode) {
+                Ok(()) => {
+                    self.editor = Some(editor);
+                    return Ok(());
                 }
-                drop(inst);
-                self.editor = Some(Editor {
-                    gui,
-                    window: None,
-                    resizable: false,
-                });
-                Ok(())
+                Err(e) => {
+                    gui.destroy(&self.instance.get_mut().plugin_handle());
+                    error = e;
+                }
             }
-            _ => Err(PluginError::Unsupported(
-                "the plugin's editor does not support this window system".into(),
-            )),
         }
+        Err(error)
     }
 
     fn close_editor(&mut self) {
@@ -711,4 +793,29 @@ impl Drop for ClapInstance {
             PluginInstance::deactivate(self);
         }
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn linux_never_probes_win32_or_embedded_wayland() {
+    let modes = |x, w| {
+        linux_modes(x, w)
+            .into_iter()
+            .map(|m| (m.api_type, m.is_floating))
+            .collect::<Vec<_>>()
+    };
+    assert!(modes(false, false).is_empty());
+    assert_eq!(modes(false, true), [(GuiApiType::WAYLAND, true)]);
+    assert_eq!(
+        modes(true, false),
+        [(GuiApiType::X11, true), (GuiApiType::X11, false)]
+    );
+    assert_eq!(
+        modes(true, true),
+        [
+            (GuiApiType::WAYLAND, true),
+            (GuiApiType::X11, true),
+            (GuiApiType::X11, false)
+        ]
+    );
 }

@@ -20,7 +20,8 @@ use rizz_core::plugin_api::{ParamEvent, PluginParamChange, PluginProcessor};
 use crate::host::RizzHost;
 
 /// Maximum number of parameter events delivered per block (host queue plus
-/// the block's events). Extra events in one block are dropped and counted.
+/// the block's events). Queued edits carry over; excess caller-supplied
+/// block events are dropped and counted.
 pub const MAX_EVENTS_PER_BLOCK: usize = 512;
 
 /// Counters shared between the processor and its instance (RT-safe atomics).
@@ -30,7 +31,7 @@ pub struct ProcessorStats {
     pub blocks: AtomicU64,
     /// Blocks where the plugin reported an error (output was silenced).
     pub errors: AtomicU64,
-    /// Input events dropped because a block had too many.
+    /// Invalid input events and events dropped because a block had too many.
     pub dropped_input_events: AtomicU64,
     /// Plugin output events dropped because the main-thread queue was full.
     pub dropped_output_events: AtomicU64,
@@ -146,8 +147,17 @@ impl ClapProcessor {
         // 1. Events: queued host changes (offset 0, first chunk only), then the
         //    block's events for this chunk. Capacity is preallocated.
         self.events.clear();
-        if first_chunk {
-            while let Ok(e) = self.from_host.pop() {
+        // Snapshot once and borrow the FIFO prefix. A pop here would tell
+        // the UI the edit was applied *before* the plugin had even seen it.
+        let queued = if first_chunk {
+            let n = self.from_host.slots().min(MAX_EVENTS_PER_BLOCK);
+            self.from_host.read_chunk(n).ok()
+        } else {
+            None
+        };
+        if let Some(chunk) = &queued {
+            let (a, b) = chunk.as_slices();
+            for &e in a.iter().chain(b) {
                 push_event(&mut self.events, &self.stats, 0, e);
             }
         }
@@ -224,6 +234,11 @@ impl ClapProcessor {
             }
             Err(_) => false,
         };
+        // Release the slots only after a successful call. On failure the
+        // uncommitted chunk stays queued for retry or inactive flush.
+        if ok && let Some(chunk) = queued {
+            chunk.commit_all();
+        }
         *steady_time = steady_time.wrapping_add(n as u64);
 
         // 3. Output audio: main output port channels to the caller.
@@ -242,13 +257,11 @@ impl ClapProcessor {
 }
 
 fn push_event(list: &mut Vec<ParamValueEvent>, stats: &ProcessorStats, at: u32, e: ParamEvent) {
-    if list.len() < list.capacity() {
-        list.push(ParamValueEvent::new(
-            at,
-            ClapId::new(e.param_id),
-            Pckn::match_all(),
-            e.value,
-        ));
+    if list.len() < list.capacity()
+        && e.value.is_finite()
+        && let Some(id) = ClapId::from_raw(e.param_id)
+    {
+        list.push(ParamValueEvent::new(at, id, Pckn::match_all(), e.value));
     } else {
         stats.dropped_input_events.fetch_add(1, Ordering::Relaxed);
     }

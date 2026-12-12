@@ -22,8 +22,8 @@
 //! Cargo feature `crash_on_scan` aborts the process while the CLAP entry is
 //! initialised (factory creation), to prove scan crash isolation (R-PLUG-01).
 //!
-//! On Windows the plugin offers a tiny embedded editor (a static child window)
-//! so hosts can smoke-test editor open/close (R-PLUG-05).
+//! A tiny Win32 child or floating/embedded X11 window exercises native editor
+//! open/close (R-PLUG-05).
 
 use std::ffi::CStr;
 use std::fmt::Write as _;
@@ -48,6 +48,8 @@ use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
 
 mod gui;
+#[cfg(target_os = "linux")]
+pub use gui::TestDisplay;
 
 /// CLAP plugin id.
 pub const PLUGIN_ID: &str = "org.rizzdaw.test-plugin";
@@ -150,8 +152,10 @@ impl Plugin for TestPlugin {
         builder
             .register::<PluginAudioPorts>()
             .register::<PluginParams>()
-            .register::<PluginState>()
             .register::<PluginLatency>();
+        if !cfg!(feature = "no_state") {
+            builder.register::<PluginState>();
+        }
         gui::declare(builder);
     }
 }
@@ -298,6 +302,8 @@ pub struct TestMainThread<'a> {
 
 impl<'a> PluginMainThread<'a, TestShared<'a>> for TestMainThread<'a> {
     fn on_main_thread(&self) {
+        #[cfg(target_os = "linux")]
+        self.poll_editor();
         let s = self.shared;
         if s.pending_latency_changed.swap(false, Ordering::Relaxed)
             && let Some(ext) = self.host.get_extension::<HostLatency>()

@@ -1,9 +1,9 @@
-//! Minimal embedded editor (R-PLUG-05 smoke test).
+//! Minimal native editor (R-PLUG-05 smoke test).
 //!
 //! On Windows the editor is a single `STATIC` child window that shows a fixed
 //! label inside the host-provided parent window. Only embedding is supported
 //! (`is_floating == false`), so hosts must create the top-level window
-//! themselves. Other platforms report no supported GUI API.
+//! themselves. Linux supports both floating and embedded X11 windows.
 
 use std::cell::Cell;
 
@@ -11,6 +11,11 @@ use clack_extensions::gui::{GuiApiType, GuiConfiguration, GuiSize, PluginGui, Pl
 use clack_plugin::prelude::*;
 
 use crate::{TestMainThread, TestPlugin};
+
+#[cfg(target_os = "linux")]
+mod x11;
+#[cfg(target_os = "linux")]
+pub use x11::TestDisplay;
 
 /// Editor size in pixels.
 pub const EDITOR_SIZE: GuiSize = GuiSize {
@@ -29,9 +34,22 @@ pub struct EditorState {
     created: Cell<bool>,
     /// The child window handle (`HWND` as an integer, 0 = none).
     child: Cell<isize>,
+    #[cfg(target_os = "linux")]
+    window: std::cell::RefCell<Option<x11::Window>>,
+    #[cfg(target_os = "linux")]
+    floating: Cell<bool>,
 }
 
 fn supported(configuration: &GuiConfiguration) -> bool {
+    #[cfg(target_os = "linux")]
+    if configuration.api_type == GuiApiType::X11 {
+        return match std::env::var("RIZZ_TEST_PLUGIN_EDITOR").as_deref() {
+            Ok("none") => false,
+            Ok("embedded") => !configuration.is_floating,
+            Ok("fail-show") => configuration.is_floating,
+            _ => true,
+        };
+    }
     cfg!(windows) && configuration.api_type == GuiApiType::WIN32 && !configuration.is_floating
 }
 
@@ -41,21 +59,37 @@ impl PluginGuiImpl for TestMainThread<'_> {
     }
 
     fn get_preferred_api(&self) -> Option<GuiConfiguration<'_>> {
-        cfg!(windows).then_some(GuiConfiguration {
-            api_type: GuiApiType::WIN32,
-            is_floating: false,
-        })
+        let api_type = GuiApiType::default_for_current_platform()?;
+        [true, false]
+            .map(|is_floating| GuiConfiguration {
+                api_type,
+                is_floating,
+            })
+            .into_iter()
+            .find(supported)
     }
 
     fn create(&self, configuration: GuiConfiguration) -> Result<(), PluginError> {
         if !supported(&configuration) {
             return Err(PluginError::Message("unsupported GUI configuration"));
         }
+        if self.gui.created.get() {
+            return Err(PluginError::Message("editor already created"));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.gui.floating.set(configuration.is_floating);
+            if configuration.is_floating {
+                self.gui.window.replace(Some(x11::Window::create(None)?));
+            }
+        }
         self.gui.created.set(true);
         Ok(())
     }
 
     fn destroy(&self) {
+        #[cfg(target_os = "linux")]
+        self.gui.window.take();
         let child = self.gui.child.replace(0);
         if child != 0 {
             win::destroy(child);
@@ -83,6 +117,15 @@ impl PluginGuiImpl for TestMainThread<'_> {
         if !self.gui.created.get() {
             return Err(PluginError::Message("editor not created"));
         }
+        #[cfg(target_os = "linux")]
+        if !self.gui.floating.get()
+            && let Some(parent) = window.as_x11_handle()
+        {
+            self.gui
+                .window
+                .replace(Some(x11::Window::create(Some(parent))?));
+            return Ok(());
+        }
         let parent = window
             .as_win32_hwnd()
             .ok_or(PluginError::Message("expected a win32 parent"))?;
@@ -96,15 +139,63 @@ impl PluginGuiImpl for TestMainThread<'_> {
     }
 
     fn set_transient(&self, _window: clack_extensions::gui::Window) -> Result<(), PluginError> {
-        Err(PluginError::Message("floating mode not supported"))
+        Err(PluginError::Message("transient mode not supported"))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn suggest_title(&self, title: &str) {
+        if let Some(window) = self.gui.window.borrow().as_ref() {
+            window.title(title);
+        }
     }
 
     fn show(&self) -> Result<(), PluginError> {
+        #[cfg(target_os = "linux")]
+        {
+            let window = self.gui.window.borrow();
+            let window = window
+                .as_ref()
+                .ok_or(PluginError::Message("missing X11 window"))?;
+            window.show();
+            if self.gui.floating.get() {
+                if matches!(
+                    std::env::var("RIZZ_TEST_PLUGIN_EDITOR").as_deref(),
+                    Ok("fail-show" | "retry")
+                ) {
+                    return Err(PluginError::Message("test show failure"));
+                }
+                self.shared.host.request_callback();
+            }
+        }
         Ok(())
     }
 
     fn hide(&self) -> Result<(), PluginError> {
+        #[cfg(target_os = "linux")]
+        if let Some(window) = self.gui.window.borrow().as_ref() {
+            window.hide();
+        }
         Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl TestMainThread<'_> {
+    pub(super) fn poll_editor(&self) {
+        use clack_extensions::gui::HostGui;
+        if self.gui.floating.get()
+            && let Some(window) = self.gui.window.borrow().as_ref()
+        {
+            let host = &self.shared.host;
+            if window.close_requested() {
+                window.hide();
+                if let Some(gui) = host.get_extension::<HostGui>() {
+                    gui.closed(host, false);
+                }
+            } else {
+                host.request_callback();
+            }
+        }
     }
 }
 

@@ -235,8 +235,8 @@ impl PluginHostEvent {
 pub enum RestoreOutcome {
     /// The plugin was instantiated and its state (if present) loaded.
     Restored,
-    /// The plugin was instantiated, but loading its state failed. The
-    /// instance remains usable with its current/default state.
+    /// The plugin rejected its state. A preserving placeholder replaces the
+    /// potentially partially restored instance until explicit retry/removal.
     StateError(String),
     /// The plugin is missing or could not be instantiated. A pass-through
     /// placeholder was installed and the blob is preserved byte-for-byte.
@@ -425,7 +425,7 @@ impl PluginHostService {
             registry,
             cache,
             scan_service: None,
-            search_paths: SearchPaths::from_env(),
+            search_paths: SearchPaths::new(),
             scan_progress: None,
             instances: RefCell::new(HashMap::new()),
             release_tx,
@@ -484,13 +484,19 @@ impl PluginHostService {
         self.search_paths = search_paths;
     }
 
-    /// Starts a scan of the configured CLAP search paths.
+    /// Scans native defaults, CLAP_PATH and configured Settings folders.
+    /// Use [`Self::start_scan_in_roots`] for an isolated scan instead.
     ///
     /// # Errors
     /// [`PluginHostError::ScanNotConfigured`] or [`PluginHostError::Scan`].
     pub fn start_scan(&mut self) -> Result<(), PluginHostError> {
-        let roots = self.search_paths.build();
-        self.start_scan_in_roots(&roots)
+        self.start_scan_in_roots(&self.scan_roots())
+    }
+
+    fn scan_roots(&self) -> Vec<PathBuf> {
+        SearchPaths::from_env()
+            .user_folders(self.search_paths.build())
+            .build()
     }
 
     /// Starts a scan of explicit roots (tests and custom tools). Files,
@@ -611,6 +617,13 @@ impl PluginHostService {
                 path: desc.path.clone(),
             },
         )?;
+        // The project format stores opaque plugin state, not a parameter
+        // snapshot. Never insert a live effect whose edits we cannot save.
+        if !instance.supports_state() {
+            return Err(PluginError::Unsupported(format!(
+                "{plugin_id} has no CLAP state extension"
+            )));
+        }
         Ok((desc.name.clone(), instance))
     }
 
@@ -618,8 +631,8 @@ impl PluginHostService {
     /// not fail project load: it creates a missing-plugin placeholder that
     /// passes audio through and preserves `state` byte-for-byte (R-PLUG-04).
     ///
-    /// State loading, when the plugin exists, happens before the first
-    /// activation as required by R-PLUG-04.
+    /// State loading happens before activation. A rejected blob is preserved
+    /// just like a missing plugin; the failed instance is never published.
     pub fn restore_instance(
         &mut self,
         plugin_id: &str,
@@ -630,61 +643,52 @@ impl PluginHostService {
         if self.instances.borrow().contains_key(&instance_id) {
             return RestoreOutcome::Missing(format!("duplicate plugin instance id {instance_id}"));
         }
-        let created = self.create_instance(plugin_id, instance_id);
-        match created {
-            Ok((scanned_name, mut instance)) => {
-                let outcome = match state {
-                    Some(bytes) => match instance.load_state(bytes) {
-                        Ok(()) => RestoreOutcome::Restored,
-                        Err(e) => RestoreOutcome::StateError(e.to_string()),
-                    },
-                    None => RestoreOutcome::Restored,
-                };
-                let name = if plugin_name.is_empty() {
-                    scanned_name
+        let preserve = |error: &PluginError| HostedState::Missing {
+            reason: error.to_string(),
+            state: state.map(<[u8]>::to_vec),
+        };
+        let (name, hosted, outcome) = match self.create_instance(plugin_id, instance_id) {
+            Ok((name, mut instance)) => {
+                if let Some(bytes) = state
+                    && let Err(error) = instance.load_state(bytes)
+                {
+                    (
+                        name,
+                        preserve(&error),
+                        RestoreOutcome::StateError(error.to_string()),
+                    )
+                } else {
+                    (
+                        name,
+                        HostedState::Real(Box::new(instance)),
+                        RestoreOutcome::Restored,
+                    )
+                }
+            }
+            Err(error) => (
+                plugin_id.to_owned(),
+                preserve(&error),
+                RestoreOutcome::Missing(error.to_string()),
+            ),
+        };
+        self.instances.borrow_mut().insert(
+            instance_id,
+            HostedInstance {
+                plugin_id: plugin_id.to_owned(),
+                plugin_name: if plugin_name.is_empty() {
+                    name
                 } else {
                     plugin_name.to_owned()
-                };
-                self.instances.borrow_mut().insert(
-                    instance_id,
-                    HostedInstance {
-                        plugin_id: plugin_id.to_owned(),
-                        plugin_name: name,
-                        state: HostedState::Real(Box::new(instance)),
-                        checkout: None,
-                        active_config: None,
-                        remove_when_free: false,
-                        restart_when_free: false,
-                        deactivate_when_free: false,
-                    },
-                );
-                outcome
-            }
-            Err(e) => {
-                let reason = e.to_string();
-                self.instances.borrow_mut().insert(
-                    instance_id,
-                    HostedInstance {
-                        plugin_id: plugin_id.to_owned(),
-                        plugin_name: if plugin_name.is_empty() {
-                            plugin_id.to_owned()
-                        } else {
-                            plugin_name.to_owned()
-                        },
-                        state: HostedState::Missing {
-                            reason: reason.clone(),
-                            state: state.map(<[u8]>::to_vec),
-                        },
-                        checkout: None,
-                        active_config: None,
-                        remove_when_free: false,
-                        restart_when_free: false,
-                        deactivate_when_free: false,
-                    },
-                );
-                RestoreOutcome::Missing(reason)
-            }
-        }
+                },
+                state: hosted,
+                checkout: None,
+                active_config: None,
+                remove_when_free: false,
+                restart_when_free: false,
+                deactivate_when_free: false,
+            },
+        );
+        outcome
     }
 
     /// Restores every CLAP instance referenced by `doc` (track and master
@@ -930,6 +934,9 @@ impl PluginHostService {
 
     /// Captures the current state blob for one instance on the plugin's main
     /// thread. Missing placeholders return their original blob unchanged.
+    /// If edits are pending, keep the document dirty and retry after further
+    /// processing. For a bypassed effect, retire the processor and poll so
+    /// deactivation can flush edits. Do not wait for a callback on this thread.
     ///
     /// # Errors
     /// Plugin state errors or unknown instance.
@@ -950,6 +957,8 @@ impl PluginHostService {
     /// Returns a copy of `doc` with every hosted CLAP state blob refreshed for
     /// saving (R-PLUG-04). Missing plugins keep their original blob untouched,
     /// so the blob survives a re-save even when the plugin is not installed.
+    /// Do not commit this snapshot if `failures` is nonempty: it includes
+    /// pending edits (see [`Self::capture_state`]) as well as plugin errors.
     #[must_use]
     pub fn capture_states_into_document(&self, doc: &Document) -> StateCapture {
         let mut captured = 0;
@@ -1072,7 +1081,7 @@ impl PluginHostService {
                 reason: "missing plugin".into(),
             });
         };
-        instance.set_param(param, value);
+        instance.try_set_param(param, value)?;
         Ok(())
     }
 
@@ -1118,9 +1127,8 @@ impl PluginHostService {
     }
 
     /// Opens the plugin editor with the required title
-    /// `"<Track> — <Plugin>"` (R-PLUG-05). Pass `Some(raw)` to embed into an
-    /// existing native parent, or `None` to let the service/plugin create the
-    /// floating/top-level window.
+    /// `"<Track> — <Plugin>"` (R-PLUG-05). Pass `None` for a service/plugin
+    /// owned top level. Only Win32 supports a caller-provided parent.
     pub fn open_editor(
         &self,
         instance_id: PluginInstanceId,
@@ -1325,4 +1333,51 @@ impl Drop for PluginHostService {
             std::mem::forget(std::mem::take(&mut *instances));
         }
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn settings_augment_native_and_environment_paths() {
+    // Exercise the same setup as the GUI, without loading any installed plugins
+    // or mutating the environment of concurrent tests.
+    if std::env::var_os("RIZZ_TEST_PATHS").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "host_service::settings_augment_native_and_environment_paths",
+            ])
+            .env("RIZZ_TEST_PATHS", "1")
+            .env("HOME", "/home/music")
+            .env("XDG_DATA_HOME", "/local/data")
+            .env_remove("LOCALAPPDATA")
+            .env("COMMONPROGRAMFILES", "/ignored")
+            .env("CLAP_PATH", "/opt/Effects::/home/music/.clap/:/opt/Synths")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let mut service = PluginHostService::new_with_clap(ScanCache::new());
+    let cache = ScanCache::default_path("clap-cache.json").unwrap();
+    assert_eq!(
+        cache,
+        Path::new("/local/data/RizzDAW/plugins/clap-cache.json")
+    );
+    service.configure_scanning(
+        ChildScanner::new("unused"),
+        SearchPaths::new().user_folders(["/opt/Effects", "/opt/effects"]),
+        cache,
+    );
+    assert_eq!(
+        service.scan_roots(),
+        [
+            "/home/music/.clap",
+            "/usr/lib/clap",
+            "/usr/local/lib/clap",
+            "/opt/Effects",
+            "/opt/Synths",
+            "/opt/effects"
+        ]
+        .map(PathBuf::from)
+    );
 }
