@@ -3,9 +3,11 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use rizz_engine::analysis::{Analysis, analyze};
 use rizz_ui::theme::{DANGER, SUCCESS, WARNING};
 use rizzdaw_cli::{Progress, RenderArgs, Rendered, Staging};
 
@@ -32,7 +34,40 @@ impl Default for WavOptions {
 /// an in-flight job (including on app exit) cancels, reaps and cleans up.
 pub struct WavExport {
     progress: Arc<Progress>,
-    worker: Option<JoinHandle<Result<Rendered, String>>>,
+    skip_check: Arc<AtomicBool>,
+    worker: Option<JoinHandle<Result<Completed, String>>>,
+}
+
+struct Completed {
+    rendered: Rendered,
+    check: Result<Analysis, String>,
+}
+
+// Inspect the published samples (including PCM quantization/dither). A failed
+// or interrupted check must never turn successful publication into failure.
+fn check_levels(path: &Path, skip: &AtomicBool) -> Result<Analysis, String> {
+    let mut wav = hound::WavReader::open(path).map_err(|e| e.to_string())?;
+    let spec = wav.spec();
+    let result = match spec.sample_format {
+        hound::SampleFormat::Float => analyze(
+            spec.sample_rate,
+            spec.channels,
+            None,
+            wav.samples::<f32>()
+                .take_while(|_| !skip.load(Ordering::Relaxed)),
+        ),
+        hound::SampleFormat::Int => analyze(
+            spec.sample_rate,
+            spec.channels,
+            Some(spec.bits_per_sample),
+            wav.samples::<i32>()
+                .take_while(|_| !skip.load(Ordering::Relaxed)),
+        ),
+    };
+    if skip.load(Ordering::Relaxed) {
+        return Err("Skipped".into());
+    }
+    result
 }
 
 impl Session {
@@ -55,6 +90,8 @@ impl Session {
         let cache = self.host().cache().clone();
         let progress = Arc::new(Progress::default());
         let monitor = progress.clone();
+        let skip_check = Arc::new(AtomicBool::new(false));
+        let skip = skip_check.clone();
         let worker = thread::Builder::new()
             .name("rizz-export".into())
             .spawn(move || {
@@ -69,7 +106,7 @@ impl Session {
                 if monitor.cancelled() {
                     return Err("Export cancelled".into());
                 }
-                RenderArgs {
+                let args = RenderArgs {
                     project,
                     output,
                     rate: Some(options.rate),
@@ -77,13 +114,16 @@ impl Session {
                     range_bars: None,
                     pcm24: options.pcm24,
                     plugin_cache: Some(plugin_cache),
-                }
-                .render(&cli, &monitor)
-                .map_err(|e| e.message)
+                };
+                let rendered = args.render(&cli, &monitor).map_err(|e| e.message)?;
+                drop(dir);
+                let check = check_levels(&args.output, &skip);
+                Ok(Completed { rendered, check })
             })
             .map_err(|e| e.to_string())?;
         Ok(WavExport {
             progress,
+            skip_check,
             worker: Some(worker),
         })
     }
@@ -100,6 +140,11 @@ impl WavExport {
 
     /// Returns the result once, after all cleanup. Does not wait for a render.
     pub fn poll(&mut self) -> Option<Result<Rendered, String>> {
+        self.poll_checked()
+            .map(|result| result.map(|done| done.rendered))
+    }
+
+    fn poll_checked(&mut self) -> Option<Result<Completed, String>> {
         if !self.worker.as_ref()?.is_finished() {
             return None;
         }
@@ -116,6 +161,7 @@ impl Drop for WavExport {
     fn drop(&mut self) {
         if let Some(worker) = self.worker.take() {
             self.cancel();
+            self.skip_check.store(true, Ordering::Relaxed);
             let _ = worker.join();
         }
     }
@@ -128,6 +174,7 @@ pub(crate) struct ExportDialog {
     options: WavOptions,
     job: Option<WavExport>,
     status: Option<(egui::Color32, String)>,
+    check: Option<Result<Analysis, String>>,
 }
 
 impl ExportDialog {
@@ -137,6 +184,7 @@ impl ExportDialog {
         }
         self.open = true;
         self.status = None;
+        self.check = None;
         self.options.rate = session.audio.rate();
         self.path = session
             .project_path()
@@ -152,12 +200,16 @@ impl ExportDialog {
         }
         if let Some(job) = &mut self.job {
             ctx.request_repaint_after(Duration::from_millis(33));
-            if let Some(result) = job.poll() {
+            if let Some(result) = job.poll_checked() {
                 self.status = Some(if job.progress.cancelled() {
                     (WARNING, "Export cancelled.".into())
                 } else {
                     match result {
-                        Ok(done) => {
+                        Ok(Completed {
+                            rendered: done,
+                            check,
+                        }) => {
+                            self.check = Some(check);
                             let text = format!(
                                 "Exported {} frames at {} Hz to {}",
                                 done.frames, done.rate, self.path
@@ -172,6 +224,8 @@ impl ExportDialog {
                     }
                 });
                 self.job = None;
+                // Recenter the taller modal before exposing clickable buttons.
+                ctx.request_discard("export summary layout");
             }
         }
         egui::Modal::new(egui::Id::unique("export-wav")).show(ctx, |ui| {
@@ -187,21 +241,32 @@ impl ExportDialog {
                 let label = match (job.progress.cancelled(), percent) {
                     (true, _) => "Cancelling…".into(),
                     (_, 0) => "Preparing export…".into(),
-                    (_, 100) => "Finishing…".into(),
+                    (_, 100) => "Finishing and checking levels…".into(),
                     _ => format!("Rendering · {percent}%"),
                 };
                 ui.add(egui::ProgressBar::new(f32::from(percent) / 100.).text(label));
-                if ui
-                    .add_enabled(percent < 100, egui::Button::new("Cancel export"))
-                    .clicked()
-                {
+                if percent == 100 && !job.progress.cancelled() {
+                    if ui.button("Skip level check").clicked() {
+                        job.skip_check.store(true, Ordering::Relaxed);
+                    }
+                } else if ui.button("Cancel export").clicked() {
                     job.cancel();
                 }
             } else {
                 if let Some((color, text)) = &self.status {
                     egui::ScrollArea::vertical()
-                        .max_height(120.)
+                        .min_scrolled_height(if self.check.is_some() { 210. } else { 64. })
+                        .max_height(210.)
+                        .auto_shrink([true, self.check.is_none()])
                         .show(ui, |ui| {
+                            if let Some(check) = &self.check {
+                                match check {
+                                    Ok(report) => summary(ui, report),
+                                    Err(error) => {
+                                        ui.weak(format!("Level check: {error}"));
+                                    }
+                                }
+                            }
                             ui.colored_label(*color, text);
                         });
                 }
@@ -211,6 +276,7 @@ impl ExportDialog {
                         .clicked()
                     {
                         self.status = None;
+                        self.check = None;
                         match session.export_wav(&self.path, self.options) {
                             Ok(job) => self.job = Some(job),
                             Err(error) => self.status = Some((DANGER, error)),
@@ -271,4 +337,69 @@ impl ExportDialog {
             ui.radio_value(&mut self.options.pcm24, true, "PCM24 · TPDF dither");
         });
     }
+}
+
+fn summary(ui: &mut egui::Ui, report: &Analysis) {
+    let level =
+        |v: Option<f64>, unit: &str| v.map_or_else(|| "—".into(), |v| format!("{v:.1} {unit}"));
+    ui.strong(format!("Export check · {:.2} s", report.duration_seconds));
+    egui::Grid::new("export-check").show(ui, |ui| {
+        ui.label("Sample peak")
+            .on_hover_text("Highest recorded sample. Peaks between samples are not measured.");
+        ui.monospace(level(report.sample_peak_dbfs, "dBFS"));
+        ui.label("RMS");
+        ui.monospace(level(report.rms_dbfs, "dBFS"));
+        ui.end_row();
+        ui.label("Integrated")
+            .on_hover_text("Average loudness with quiet passages gated out.");
+        ui.monospace(level(report.integrated_lufs, "LUFS"));
+        ui.label("L/R correlation")
+            .on_hover_text("+1 means aligned. Negative values can indicate cancellation in mono.");
+        ui.monospace(
+            report
+                .stereo_correlation
+                .map_or_else(|| "—".into(), |v| format!("{v:+.2}")),
+        );
+        ui.end_row();
+    });
+    let limit = format!("Samples at or beyond the limit: {}", report.clipped_samples);
+    if report.clipped_samples > 0 {
+        ui.colored_label(WARNING, limit);
+    } else {
+        ui.label(limit);
+    }
+    for hint in &report.advice {
+        ui.label(hint);
+    }
+    ui.separator();
+}
+
+#[test]
+fn exported_pcm_rails_and_mono_risk_are_visible() {
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let path = dir.path().join("check.wav");
+    let spec = hound::WavSpec {
+        sample_rate: 48_000,
+        channels: 2,
+        bits_per_sample: 24,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut wav = hound::WavWriter::create(&path, spec).unwrap();
+    wav.write_sample(8_388_607).unwrap();
+    wav.write_sample(-8_388_608).unwrap();
+    wav.finalize().unwrap();
+    assert!(check_levels(&path, &AtomicBool::new(true)).is_err());
+    let report = check_levels(&path, &AtomicBool::new(false)).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(460., 300.))
+        .build_ui(move |ui| {
+            rizz_ui::theme::install(ui.ctx());
+            summary(ui, &report);
+        });
+    h.run_steps(3);
+    h.get_by_label("Samples at or beyond the limit: 2");
+    h.get_by_label("-1.00");
+    h.get_by_label_contains("may cancel in mono");
 }
