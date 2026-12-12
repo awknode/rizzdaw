@@ -5,6 +5,9 @@ use std::{f32::consts::TAU, path::Path};
 use rizz_core::TempoBpm;
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rack {
@@ -227,7 +230,13 @@ impl<'a> Voice<'a> {
         let len = self.len.min(out.len());
         // Short ramps also de-click arbitrary slice boundaries and tails cut by the bar.
         let fade = (len / 3).min((self.rate * 0.002) as usize);
-        let mut seed = 0xa085_46edu32;
+        // Separate fixed streams keep layered attacks from sharing the same noise.
+        let mut seed: u32 = match self.pad.sound.as_str() {
+            "snare" => 0x5441_2dae,
+            "hat" => 0x6272_d936,
+            "clap" => 0xfdeb_217b,
+            _ => 0xa085_46ed,
+        };
         let mut prev = 0.0;
         for (i, dst) in out[..len].iter_mut().enumerate() {
             let frame = if let Some(region) = self.slice {
