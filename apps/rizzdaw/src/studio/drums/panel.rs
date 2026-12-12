@@ -100,8 +100,17 @@ impl Drums {
     fn toolbar(&mut self, ui: &mut Ui, status: &mut String) -> bool {
         let mut undo = false;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Build a beat").size(19.).strong());
-            ui.separator();
+            ui.label(RichText::new("Build a beat").size(21.).strong());
+            ui.colored_label(
+                TEXT_DIM,
+                "Choose a groove or tap the grid, then preview your bar.",
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.monospace("4 BEATS   /   16 STEPS");
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label("Groove");
             for name in ["Pulse", "Breaks", "House", "Empty"] {
                 if ui
                     .button(name)
@@ -121,6 +130,7 @@ impl Drums {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 undo = ui
                     .add_enabled(!self.history.is_empty(), Button::new("Undo beat"))
+                    .on_hover_text("Undo a rack edit · Ctrl+Z")
                     .clicked();
                 if ui
                     .button("Clear steps")
@@ -144,7 +154,12 @@ impl Drums {
             vec2(246., HEADER),
             Layout::left_to_right(Align::Center),
             |ui| {
-                ui.colored_label(TEXT_DIM, "PLAY         SOUND                 LEVEL");
+                for (width, text) in [(46., "PLAY"), (98., "SOUND"), (74., "LEVEL")] {
+                    ui.add_sized(
+                        [width, HEADER],
+                        Label::new(RichText::new(text).color(TEXT_DIM)),
+                    );
+                }
             },
         );
         for (index, pad) in self.rack.pads.iter_mut().enumerate() {
@@ -202,6 +217,7 @@ impl Drums {
             .inner_margin(9)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    ui.set_width(ui.available_width());
                     ui.colored_label(
                         COLORS[self.row],
                         format!(
@@ -220,9 +236,12 @@ impl Drums {
                     {
                         ui.selectable_value(velocity, value, label);
                     }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.colored_label(TEXT_DIM, "Right-click to select without editing");
+                    });
                 });
             });
-        ui.colored_label(TEXT_DIM, "Click to toggle · Right-click to select     /     On the grid: arrows move, Space toggles, + / − change velocity, 1–4 play pads");
+        ui.colored_label(TEXT_DIM, "On the grid: click or Space to toggle   ·   Arrow keys to move   ·   + / − for velocity   ·   1–4 to play pads");
     }
 
     fn slices(&mut self, ui: &mut Ui, rate: u32) {
@@ -253,6 +272,8 @@ impl Drums {
 
 fn sound_name(sound: &str) -> String {
     let mut label = sound.replace(':', " ");
-    label[..1].make_ascii_uppercase();
+    if let Some(first) = label.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
     label
 }

@@ -141,3 +141,40 @@ impl Drums {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_is_bounded_validated_and_never_overwrites_or_reloads_slice_audio() {
+        let path = std::env::temp_dir().join(format!("{}.json", uuid::Uuid::new_v4()));
+        let mut drums = Drums::default();
+        drums.rack.pads[0].sound = "slice:1".into();
+        drums.load(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow/break.wav"),
+            48000,
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while drums.loading.is_some() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            drums.poll();
+        }
+        assert!(drums.render(120., 48000).is_ok());
+        assert!(drums.render(120., 44100).is_err());
+        drums.export(&path).unwrap();
+        assert!(Drums::default().export(&path).is_err());
+        let rack = import(&path).unwrap();
+        assert_eq!(rack, drums.rack);
+        let mut restored = Drums::default();
+        restored.restore(&serde_json::json!(rack));
+        assert!(restored.render(120., 48000).is_err());
+        drums.rack.swing = 61;
+        std::fs::write(&path, serde_json::to_vec(&drums.rack).unwrap()).unwrap();
+        assert!(import(&path).is_err());
+        std::fs::write(&path, vec![b' '; 65537]).unwrap();
+        assert!(import(&path).unwrap_err().contains("64 KiB"));
+        std::fs::remove_file(&path).unwrap();
+    }
+}

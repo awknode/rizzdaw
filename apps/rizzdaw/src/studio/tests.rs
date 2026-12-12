@@ -597,3 +597,104 @@ fn future_data_stays_intact_and_known_drafts_keep_sibling_keys() {
     assert_eq!(draft["extra"], json!([1, 2]));
     assert_eq!(draft["instrument"], "sampler");
 }
+
+#[test]
+fn drums_null_preview_print_and_reopen() {
+    let case = Case::new();
+    let mut s = Session::new(&case.options()).unwrap();
+    let mut studio = Studio::default();
+    studio.poll(&mut s);
+    studio.switch(Some(Tab::Drums));
+    studio.repeating = true;
+    studio.preview(&s).unwrap();
+    assert!(studio.head().is_some());
+    assert!(!s.is_dirty());
+    studio.stop();
+    let mut draft = json!({"version":1,"instrument":"synth","midi":studio.midi.save(),"sampler":studio.sampler.save(),"extra":42});
+    s.set_studio_data(draft.clone()).unwrap();
+    studio.drums.rack = rizz_engine::rack::Rack::preset("house").unwrap();
+    studio.drums.revision += 1;
+    studio.sync(&mut s);
+    draft["rack"] = json!(studio.drums.rack);
+    assert_eq!(s.studio_data(), Some(&draft));
+    studio.print(&s).unwrap();
+    settle(&mut s, &mut studio);
+    assert_eq!(s.doc().tracks[0].clips[0].length, 3840);
+    let path = case.0.join("beat.rizz");
+    s.save_as(&path).unwrap();
+    settle(&mut s, &mut studio);
+    s.open(&path).unwrap();
+    settle(&mut s, &mut studio);
+    assert!(studio.protected.is_none());
+    assert!(!s.is_dirty());
+    assert_eq!(json!(studio.drums.rack), draft["rack"]);
+    assert_eq!(s.studio_data(), Some(&draft));
+}
+
+#[test]
+fn unsupported_rack_protects_only_drums() {
+    let case = Case::new();
+    let mut s = Session::new(&case.options()).unwrap();
+    let mut studio = Studio::default();
+    let mut rack = json!(studio.drums.rack);
+    rack["pads"][1]["future"] = json!({"custom": true});
+    s.set_studio_data(json!({"version":1,"instrument":"synth","midi":studio.midi.save(),"sampler":studio.sampler.save(),"rack":rack})).unwrap();
+    studio.poll(&mut s);
+    assert!(studio.protected.is_none());
+    assert!(studio.drums.protected.is_some());
+    studio.switch(Some(Tab::Drums));
+    assert!(studio.print(&s).is_err());
+    studio.sampled = true;
+    studio.sync(&mut s);
+    let draft = s.studio_data().unwrap();
+    assert_eq!(draft["instrument"], "sampler");
+    assert_eq!(draft["rack"], rack);
+}
+
+#[test]
+fn drums_grid_pointer_then_keyboard_at_720p() {
+    let case = Case::new();
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(egui::vec2(1280., 720.))
+        .build_ui_state(
+            |ui, (studio, s): &mut (Studio, Session)| {
+                studio.poll(s);
+                studio.ui(ui, s);
+            },
+            (Studio::default(), Session::new(&case.options()).unwrap()),
+        );
+    h.state_mut().0.switch(Some(Tab::Drums));
+    h.run_steps(4);
+    for label in [
+        "Build a beat",
+        "Undo beat",
+        "Load slice audio…",
+        "Export JSON…",
+    ] {
+        assert!(h.output().shapes.iter().any(|item| matches!(&item.shape, egui::Shape::Text(text) if text.galley.text() == label && item.clip_rect.contains_rect(text.visual_bounding_rect()))), "hidden: {label}");
+    }
+    h.get_by_label("Clear steps").click();
+    h.run_steps(3);
+    let pos = egui::pos2(454., 332.);
+    h.hover_at(pos);
+    h.drag_at(pos);
+    h.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(4);
+    for key in [egui::Key::ArrowRight, egui::Key::Space, egui::Key::Minus] {
+        h.key_press(key);
+        h.run_steps(3);
+    }
+    assert_eq!(&h.state().0.drums.rack.pads[1].steps[2..4], &[100, 92]);
+    h.get_by_label("Undo beat").click();
+    h.run_steps(3);
+    assert_eq!(
+        h.state().1.studio_data().unwrap()["rack"]["pads"][1]["steps"][3],
+        100
+    );
+}
