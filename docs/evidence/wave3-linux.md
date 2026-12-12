@@ -101,6 +101,32 @@ latency 0 in both. A save can refresh runtime counters without creating an
 undo edit. T-43 must test exact saved/reopened equality and separately check
 that no edit or other project field changed between the checkpoint and save.
 
+The T-38/T-39 preflight returned 1. In addition to the seven known shell
+snapshot failures (again all eight generated files identical to the previous
+Linux baseline), `arrange_build_times_32_tracks` reported p95 168.76 ms,
+then 122.02 ms on a targeted rerun during concurrent builds. Both exceeded
+the debug limit. Formatting, workspace Clippy, 75 persistence checks with fault
+injection, offline cargo-deny and the clean-room check all passed. Recheck
+the timing on an idle machine before drawing performance conclusions.
+
+### T-37 engine follow-up
+
+`6c63773` adds the backpressure/tempo, transient CLAP checkout and draft
+parameter fixes identified in the [second review](T-32-rt-followup.md).
+With the input files above plus the `a2a0a07..6c63773` diff, the combined
+Git tree was `1f7ee46019477459b4593bd09e83cf4a9533b443`. The integrator
+verified the checkout against independently applied task patches using
+temporary Git indexes. After rebuilding the GUI, CLI and fixture, this run
+passed **160 tests** including the allocation-guard example:
+
+```bash
+xvfb-run -a cargo test --locked -q -p rizzdaw -p rizzdaw-cli -p rizz-engine -p rizz-dsp -- --include-ignored
+```
+
+The host can now distinguish a busy processor from a missing plugin. Verify
+that the app retries transient compile failures after release; a passing
+engine retry test alone does not establish automatic app recovery.
+
 ## Native export smoke test
 
 With the first run's debug binaries and the T-31 `rizz-perf generate` fixture,
