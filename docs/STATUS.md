@@ -1,5 +1,23 @@
 # RizzDAW — implementation status
 
+## Create preview · 2026-12-12
+
+`preview/create` builds on `preview/mix` (`f0c33b6`). See the
+[agent workflow](agent-guide.md), [musical controls](studio.md#start-with-an-idea),
+[research notes](create-design.md) and [Linux evidence](evidence/create-linux.md).
+
+| Area | Evidence |
+|---|---|
+| Discover, inspect, plan and apply project edits | [T-74](evidence/T-74.md), [T-77](evidence/T-77.md) |
+| Sample-timed low-pass sweeps in Mix Map | [T-75](evidence/T-75.md) |
+| Shared chord, bass and arpeggio generation with swing | [T-76](evidence/T-76.md) |
+| Local MCP tools and portable starter songs | [T-78](evidence/T-78.md), [T-79](evidence/T-79.md) |
+
+The command interface operates on saved projects. Hardware recording,
+sampler editing, plugin editors and live transport remain desktop workflows.
+Still open: persistent live plugin instruments, plugin parameter lanes,
+automatic recording alignment, loop takes and native Windows acceptance.
+
 ## Mix preview · 2026-12-12
 
 `preview/mix` builds on `preview/live` (`8f7350b`). Start with the

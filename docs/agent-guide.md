@@ -5,6 +5,10 @@ edits its in-memory copy. Save before handing off to an agent, then open
 the **new** file it returns. There is no need to drive a mouse or keep a
 window open for a file edit.
 
+For a client that connects to local tools, follow [MCP setup](mcp.md).
+The bridge starts in read-only mode. The direct CLI workflow below also
+works in scripts and terminals without a client.
+
 ## Start from scratch
 
 Start in the repository root. Build both apps with `cargo build --locked

@@ -61,7 +61,9 @@ try {
             # Include the editable song and the matching action recipe. Use
             # tracked inputs only: a developer may have local renders or edits.
             $guideDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'docs')
-            Copy-Item -LiteralPath 'docs/agent-guide.md' -Destination $guideDir.FullName
+            Copy-Item -LiteralPath 'docs/agent-guide.md','docs/mcp.md' -Destination $guideDir.FullName
+            $tools = New-Item -ItemType Directory -Path (Join-Path $tmp 'scripts')
+            Copy-Item -LiteralPath 'scripts/rizz-mcp.py' -Destination $tools.FullName
             $shots = New-Item -ItemType Directory -Path (Join-Path $guideDir.FullName 'screenshots')
             Copy-Item -LiteralPath 'docs/screenshots/create-filter.png','docs/screenshots/create-roll.png' -Destination $shots.FullName
             $demoDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'examples/afterglow') -Force

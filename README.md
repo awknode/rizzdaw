@@ -28,6 +28,11 @@ then use `apply` to write a separate project. The [Moonrise walkthrough](docs/ag
 turns Afterglow into a new four-bar arrangement with a swung lead and a
 filter sweep. Open the result in the app to keep playing.
 
+To create a song from scratch, run `rizzdaw-cli new-song FirstSong --bpm 105`
+and open `FirstSong/Song.rizz`. The new folder includes editable Chords,
+Bass and Lead tracks and their audio files. For local tool discovery and
+recipe previews from an agent client, see [MCP setup](docs/mcp.md).
+
 ## Follow a sound
 
 ![Mix Map showing Afterglow's drum and bass group, shared effects and final output](docs/screenshots/mix-map.png)

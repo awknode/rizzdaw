@@ -3,9 +3,32 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
+## Create preview · 2026-12-12
+
+The combined candidate is **`preview/create`**, based on Mix `f0c33b6`.
+Use this one branch for Windows integration; individual task branches may
+depend on one another. Start with the [agent guide](agent-guide.md),
+[MCP setup](mcp.md) and [integration evidence](evidence/create-linux.md).
+
+1. Build the GUI, CLI and ordinary test plugin together with `cargo build
+   --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin`. On Windows, run
+   `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1`
+   successfully before merging and again after integration.
+2. On the local Windows machine, run `py -3 scripts/check-create.py` and
+   `py -3 scripts/check-mcp.py`, the three older audio probes below, the
+   fault-injection suite and all 15 standalone journeys. Check the CLI
+   and packaged examples from paths containing spaces.
+3. Use **MIDI Studio → Generate**, try each voice and progression, then
+   apply, undo and restore an idea. Open the Moonrise project from the
+   walkthrough. Select Lead in Mix Map, follow Filter during playback,
+   then load the selected clip in MIDI Studio and change a note. Save a
+   copy and inspect it with the CLI. Listen on physical hardware.
+
+The following sections describe earlier candidates.
+
 ## Mix preview · 2026-12-12
 
-Use **`preview/mix`** as the complete development candidate. It includes
+**`preview/mix`** includes
 Studio, Live `8f7350b` and the integrated Mix Map. Do not stack individual
 task branches on this candidate. `main` remains at the verified Wave 3 baseline.
 
