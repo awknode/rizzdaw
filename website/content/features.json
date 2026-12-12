@@ -1,0 +1,176 @@
+[
+  {
+    "slug": "arrange",
+    "title": "Arrange & edit",
+    "intro": "Lay out audio and synth clips on the same timeline. Loop a few bars to hear where the parts meet.",
+    "image": "studio-afterglow.png",
+    "alt": "Afterglow’s four audio tracks under a four-bar loop, with matching mixer channels below.",
+    "features": [
+      {
+        "title": "Search your samples",
+        "text": "Search a folder and its subfolders, audition up to six seconds, then drag a WAV, FLAC, MP3 or Ogg file onto the timeline."
+      },
+      {
+        "title": "Line up clips",
+        "text": "Zoom into the waveform to trim a start, nudge a clip with the arrow keys or duplicate a selection with Ctrl+D."
+      },
+      {
+        "title": "Set a loop",
+        "text": "Loop selected clips, drag a range on the ruler or choose 1, 2, 4 or 8 bars. Press L to toggle the loop."
+      },
+      {
+        "title": "Revisit a synth part",
+        "text": "Load a timeline MIDI clip into the piano roll, change its notes and update the clip in one undo step. Each clip keeps its own synth tone."
+      }
+    ]
+  },
+  {
+    "slug": "create",
+    "title": "Create beats & melodies",
+    "intro": "Start with a drum grid, a chord progression or a slice of your own recording in Studio.",
+    "image": "pulse-drums.png",
+    "alt": "A 16-step drum grid with kick, snare, hat and percussion rows and swing set to 18%.",
+    "features": [
+      {
+        "title": "Program a beat",
+        "text": "Place hits on four rows of 16 steps. Give each hit its own velocity, add swing and print the bar to a new audio track."
+      },
+      {
+        "title": "Try a progression",
+        "text": "Generate chords, an arpeggio or a bass line. Audition one bar at a time and swap a chord before sending the notes to the piano roll."
+      },
+      {
+        "title": "Edit individual notes",
+        "text": "Draw, move and resize notes, adjust their velocity or snap their starts to the grid. The piano roll holds up to 16 bars of 4/4."
+      },
+      {
+        "title": "Chop a break",
+        "text": "Detect drum hits or place cuts by hand on the waveform. Play the slices on pads or rearrange them in a one-bar sequence."
+      },
+      {
+        "title": "Fit a sample to the beat",
+        "text": "Check the estimated tempo, correct it by ear and fit a region to a chosen number of beats. Retune it without changing that duration."
+      },
+      {
+        "title": "Print a CLAP instrument",
+        "text": "Render notes through a compatible instrument and vary one control in up to 16 steps. The result is stereo audio, so print again after changing notes."
+      }
+    ]
+  },
+  {
+    "slug": "record",
+    "title": "Record & compare takes",
+    "intro": "Capture a performance as audio or overdub MIDI notes into a loop. Windows audio recording is still under review in this preview.",
+    "image": "pulse-takes.png",
+    "alt": "The Record audio panel shows the second of two one-bar takes, with controls to preview it or add it as a track.",
+    "features": [
+      {
+        "title": "Choose an input",
+        "text": "Select one channel for a mono microphone or two neighboring channels for stereo. Watch the input meter and monitor through headphones."
+      },
+      {
+        "title": "Count in and punch out",
+        "text": "Start with one or two bars of clicks, with an accent on beat one. Record for a fixed number of bars or stop by hand."
+      },
+      {
+        "title": "Compare consecutive passes",
+        "text": "Record up to eight passes as separate WAVs. Label and preview takes before adding another to the timeline. Backing playback doesn’t restart or sync between passes."
+      },
+      {
+        "title": "Check recording delay",
+        "text": "Compare a reference WAV with a recording of the same cue. Apply the suggested offset to future takes if needed. It corrects fixed delay, not clock drift."
+      },
+      {
+        "title": "Overdub MIDI",
+        "text": "Play along with a MIDI controller or your computer keyboard. Notes held across the loop split at the boundary, and you can undo the whole take at once."
+      }
+    ]
+  },
+  {
+    "slug": "mix",
+    "title": "Mix & automate",
+    "intro": "Follow a sound from its track to the final mix. Mix Map shows the main path, effect sends and ducking cues as separate lines.",
+    "image": "mix-map.png",
+    "alt": "Mix Map highlights Chords running directly to Final mix and through Small room, with volume automation on the right.",
+    "features": [
+      {
+        "title": "Group tracks",
+        "text": "Drag a cable or pick a destination by name. Route drums and bass to a rhythm group to turn both down with one fader."
+      },
+      {
+        "title": "Share a room or echo",
+        "text": "Send several tracks to the same effect and adjust each send level separately. Each track has one post-fader send."
+      },
+      {
+        "title": "Make space for the kick",
+        "text": "Choose the drums as a cue for the bass. Set how far the bass dips on each hit without mixing drum audio into the bass track."
+      },
+      {
+        "title": "Shape each track",
+        "text": "Use the seven-mode filter and soft-knee compressor or add trusted CLAP effects. Plugin delay compensation keeps tracks aligned when effects add latency."
+      },
+      {
+        "title": "Draw automation",
+        "text": "Place points for volume, pan or low-pass filter cutoff. Try opening the filter over two bars to bring out the high notes in a lead."
+      }
+    ]
+  },
+  {
+    "slug": "export",
+    "title": "Export & share",
+    "intro": "Send someone a stereo mix to hear, a MIDI part to play or a project they can keep editing.",
+    "image": "linux-wave3-export.png",
+    "alt": "Export WAV reports a completed 48 kHz stereo export with Float32 selected and a dithered PCM24 option.",
+    "features": [
+      {
+        "title": "Export a stereo WAV",
+        "text": "The desktop app includes unsaved arrangement edits through the last clip. Choose 32-bit float or dithered 24-bit PCM and use a new filename."
+      },
+      {
+        "title": "Render from the command line",
+        "text": "Save your edits first. The command-line renderer reads the saved project and lets you include extra bars so the last echo can fade out."
+      },
+      {
+        "title": "Check the mix",
+        "text": "Analyze a WAV from the command line for clipped samples, RMS, stereo correlation and integrated loudness in LUFS. The peak reading is sample peak, not true peak."
+      },
+      {
+        "title": "Share a MIDI part",
+        "text": "Export the piano roll as a type 0 Standard MIDI File. Keep the original if you imported a file with controller changes or a tempo map."
+      },
+      {
+        "title": "Gather project audio",
+        "text": "Collect and Save gathers timeline media for a move. Keep the .rizz file with that media and copy any sampler sources outside the timeline separately."
+      }
+    ]
+  },
+  {
+    "slug": "agents",
+    "title": "Work with agents",
+    "intro": "Review proposed edits to a saved song, or pair a local tool with the desktop to follow playback. Agent Link can’t edit or record in the open session.",
+    "image": "link-active.png",
+    "alt": "Afterglow playing with the Agent Link bar showing transport permission, time remaining and a Disconnect button.",
+    "features": [
+      {
+        "title": "Start with a local idea",
+        "text": "Try three variations on a filter sweep or another of the eight suggestions in Ideas. Apply one in a single undo step or save the recipe for an agent."
+      },
+      {
+        "title": "Inspect a saved song",
+        "text": "Use the command line or a local MCP client to read tracks, clips, notes and mix settings. The MCP bridge starts in read-only mode."
+      },
+      {
+        "title": "Review edits before writing",
+        "text": "Preview a recipe without saving, then apply it to a new project beside the original. Open that version to hear the changes. MCP writes require separate permission."
+      },
+      {
+        "title": "Follow playback",
+        "text": "Pair a trusted local tool to read playback position, tempo and track count. Links last up to 30 minutes. Press Ctrl+Alt+D to disconnect sooner."
+      },
+      {
+        "title": "Allow transport controls",
+        "text": "Enable transport in both the desktop app and the MCP bridge to let a paired agent play, pause, stop or move the playhead."
+      }
+    ]
+  }
+]
