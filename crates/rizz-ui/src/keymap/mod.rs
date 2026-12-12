@@ -444,9 +444,9 @@ pub fn shortcut_text(id: CommandId) -> Option<String> {
 pub fn pressed_commands(ctx: &Context) -> Vec<CommandId> {
     let focused = ctx.memory(|m| m.focused().is_some()) || ctx.egui_wants_keyboard_input();
     // Opening an editor transfers focus. Keep text fields and host dialogs in control.
-    let editor_blocked = ctx.text_edit_focused()
-        || ctx.any_popup_open()
-        || ctx.memory(|m| m.top_modal_layer().is_some());
+    let editing_text = ctx.text_edit_focused();
+    let editor_blocked =
+        editing_text || ctx.any_popup_open() || ctx.memory(|m| m.top_modal_layer().is_some());
     let mut out = Vec::new();
     ctx.input_mut(|i| {
         // Longest modifier sets first, so Ctrl+Shift+S wins over Ctrl+S.
@@ -461,11 +461,17 @@ pub fn pressed_commands(ctx: &Context) -> Vec<CommandId> {
             if c.id == CommandId::EditSelectedClip && editor_blocked {
                 continue;
             }
+            if c.id == CommandId::ZoomIn && editing_text {
+                continue;
+            }
             let plain = !sc.modifiers.command && !sc.modifiers.alt && !sc.modifiers.ctrl;
             if plain && focused && sc.logical_key != Key::F12 {
                 continue;
             }
-            if i.consume_shortcut(&sc) {
+            // egui matches logical Plus with or without Shift. Consume both
+            // spellings even if they arrive together, but dispatch only once.
+            let plus = c.id == CommandId::ZoomIn && i.consume_key(sc.modifiers, Key::Plus);
+            if i.consume_shortcut(&sc) || plus {
                 out.push(c.id);
             }
         }
@@ -495,7 +501,32 @@ mod tests {
     }
 
     #[test]
-    fn text_edit_keeps_ctrl_e() {
+    fn zoom_in_consumes_plus_and_equals_once_per_frame() {
+        let ctx = Context::default();
+        for keys in [
+            &[(CTRL, Key::Equals)][..],
+            &[(CTRL, Key::Plus)],
+            &[(CTRL_SHIFT, Key::Plus)],
+            &[(CTRL, Key::Equals), (CTRL_SHIFT, Key::Plus)],
+        ] {
+            ctx.input_mut(|i| {
+                for &(modifiers, key) in keys {
+                    i.events.push(egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    });
+                }
+            });
+            assert_eq!(pressed_commands(&ctx), [CommandId::ZoomIn], "{keys:?}");
+            assert!(pressed_commands(&ctx).is_empty());
+        }
+    }
+
+    #[test]
+    fn text_edit_keeps_ctrl_e_and_zoom_in_keys() {
         let mut h = egui_kittest::Harness::builder()
             .with_context_setup(crate::theme::install)
             .build_ui_state(
@@ -509,9 +540,16 @@ mod tests {
                 (String::new(), vec![]),
             );
         h.run_steps(3);
-        h.key_press_modifiers(CTRL, Key::E);
-        h.run_steps(2);
-        assert!(h.state().1.is_empty());
+        for (modifiers, key) in [
+            (CTRL, Key::E),
+            (CTRL, Key::Equals),
+            (CTRL, Key::Plus),
+            (CTRL_SHIFT, Key::Plus),
+        ] {
+            h.key_press_modifiers(modifiers, key);
+            h.run_steps(2);
+            assert!(h.state().1.is_empty());
+        }
     }
 
     #[test]
