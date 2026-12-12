@@ -506,6 +506,34 @@ fn invalid_config_is_a_compile_error() {
 }
 
 #[test]
+fn impossible_latency_fails_before_allocating_a_delay_or_summing() {
+    use rizz_core::params::ParamDesc;
+    use rizz_core::processor::{ParamBlock, Processor};
+    struct BadLatency;
+    impl Processor for BadLatency {
+        fn params(&self) -> &'static [ParamDesc] {
+            &[]
+        }
+        fn set_sample_rate(&mut self, _: u32, _: usize) {}
+        fn reset(&mut self) {}
+        fn latency_samples(&self) -> u32 {
+            u32::MAX
+        }
+        fn process(&mut self, _: &mut [f32], _: &mut [f32], _: usize, _: &ParamBlock) {}
+    }
+    let mut p = Proj::new();
+    let d = builtin(BuiltinKind::GainPan);
+    let f = TestFactory::default().with(d.id(), || Box::new(BadLatency));
+    p.add_track(track(vec![]).with_devices(vec![
+        Arc::new(d),
+        Arc::new(builtin(BuiltinKind::Compressor)),
+    ]));
+    let err = compile(&p.doc, &p.media, &f, &NoPlugins, cfg(4)).unwrap_err();
+    assert_eq!(err.errors[0].kind, CompileIssueKind::Validation);
+    assert_eq!(f.created.get(), 1);
+}
+
+#[test]
 fn lowest_accepted_rate_filter_and_subsample_loop_make_progress() {
     let mut p = Proj::new();
     let m = p.mono(impulse(3));

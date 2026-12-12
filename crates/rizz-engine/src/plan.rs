@@ -233,8 +233,8 @@ pub(crate) struct DeviceInfo {
 /// Mutable per-device state.
 pub(crate) struct DeviceRt {
     pub(crate) proc: Option<DeviceProc>,
-    /// Delay used while bypassed so latency stays constant (R-DSP-04).
-    pub(crate) bypass: StereoDelay,
+    /// Running dry history and wet warmup (R-DSP-04).
+    pub(crate) bypass: rizz_dsp::BypassState,
     pub(crate) in_l: Box<[f32]>,
     pub(crate) in_r: Box<[f32]>,
 }
@@ -564,6 +564,7 @@ pub fn compile(
         plugins,
         config,
         previous: None,
+        delay_frames_left: DELAY_FRAME_BUDGET,
         report: CompileReport::default(),
     }
     .run(doc)
@@ -594,10 +595,16 @@ pub fn recompile(
         plugins,
         config,
         previous: Some(previous),
+        delay_frames_left: DELAY_FRAME_BUDGET,
         report: CompileReport::default(),
     }
     .run(doc)
 }
+
+// 64 MiB per plan for stereo f32 delay storage. Bound reported latencies
+// before allocation, including dry history, warmup scratch and track PDC.
+// The resulting device sums (per track and master) also fit in u32.
+const DELAY_FRAME_BUDGET: u64 = 1 << 23;
 
 struct Compiler<'a> {
     media: &'a dyn MediaProvider,
@@ -605,6 +612,7 @@ struct Compiler<'a> {
     plugins: &'a dyn PluginProvider,
     config: EngineConfig,
     previous: Option<&'a RenderPlan>,
+    delay_frames_left: u64,
     report: CompileReport,
 }
 
@@ -672,7 +680,7 @@ impl Compiler<'_> {
                     clips.push(s);
                 }
             }
-            let (devices, device_rts) = self.devices(t.devices());
+            let (devices, device_rts) = self.devices(t.devices())?;
             let latency: u32 = devices.iter().map(|d| d.latency).sum();
             let mix = self.mix_block(
                 self.previous
@@ -717,11 +725,13 @@ impl Compiler<'_> {
         // Delay compensation (R-ENG-05).
         let max_latency = tracks.iter().map(|t| t.latency).max().unwrap_or(0);
         for (info, rt) in tracks.iter_mut().zip(&mut track_rts) {
-            info.pdc_delay = (max_latency - info.latency) as usize;
+            let delay = max_latency - info.latency;
+            self.reserve_delay(u64::from(delay))?;
+            info.pdc_delay = delay as usize;
             rt.pdc = StereoDelay::new(info.pdc_delay);
         }
 
-        let (mdevices, mdevice_rts) = self.devices(doc.master().devices());
+        let (mdevices, mdevice_rts) = self.devices(doc.master().devices())?;
         let mmix = self.mix_block(
             self.previous.map(|p| Arc::clone(p.master_mix_params())),
             MASTER_MIX_PARAMS,
@@ -894,18 +904,33 @@ impl Compiler<'_> {
         })
     }
 
-    fn devices(&mut self, slots: &[Arc<DeviceSlot>]) -> (Vec<DeviceInfo>, Vec<DeviceRt>) {
+    fn reserve_delay(&mut self, stereo_frames: u64) -> Result<(), CompileReport> {
+        let Some(left) = self.delay_frames_left.checked_sub(stereo_frames) else {
+            self.report.error(
+                CompileIssueKind::Validation,
+                "reported latency needs more than 64 MiB of delay storage; reduce the latency or number of devices".into(),
+            );
+            return Err(std::mem::take(&mut self.report));
+        };
+        self.delay_frames_left = left;
+        Ok(())
+    }
+
+    fn devices(
+        &mut self,
+        slots: &[Arc<DeviceSlot>],
+    ) -> Result<(Vec<DeviceInfo>, Vec<DeviceRt>), CompileReport> {
         let mut infos = Vec::with_capacity(slots.len());
         let mut rts = Vec::with_capacity(slots.len());
         for slot in slots {
-            let (info, rt) = self.device(slot);
+            let (info, rt) = self.device(slot)?;
             infos.push(info);
             rts.push(rt);
         }
-        (infos, rts)
+        Ok((infos, rts))
     }
 
-    fn device(&mut self, slot: &DeviceSlot) -> (DeviceInfo, DeviceRt) {
+    fn device(&mut self, slot: &DeviceSlot) -> Result<(DeviceInfo, DeviceRt), CompileReport> {
         let cfg = self.config;
         let sig = DeviceSig::of(slot.kind());
         let carried = self.previous.and_then(|p| {
@@ -985,8 +1010,8 @@ impl Compiler<'_> {
             .map_or_else(|| Arc::new(AtomicU64::new(0)), |d| Arc::clone(&d.nonfinite));
         let is_plugin = matches!(sig, DeviceSig::Plugin { .. });
         let scratch = if is_plugin { cfg.max_block } else { 0 };
-        let bypass_len = if slot.enabled() { 0 } else { latency as usize };
-        (
+        self.reserve_delay(2 * u64::from(latency))?;
+        Ok((
             DeviceInfo {
                 id: slot.id(),
                 sig,
@@ -999,11 +1024,11 @@ impl Compiler<'_> {
             },
             DeviceRt {
                 proc,
-                bypass: StereoDelay::new(bypass_len),
+                bypass: rizz_dsp::BypassState::new(latency),
                 in_l: vec![0.0; scratch].into_boxed_slice(),
                 in_r: vec![0.0; scratch].into_boxed_slice(),
             },
-        )
+        ))
     }
 }
 

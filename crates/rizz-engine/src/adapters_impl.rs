@@ -15,9 +15,8 @@ use crate::adapters::{MediaBuffer, MediaProvider, ProcessorFactory};
 
 /// Built-in processor factory backed by [`rizz_dsp::create_builtin`].
 ///
-/// Every device is wrapped in [`rizz_dsp::Bypass`] and initialized from
-/// [`DeviceSlot::enabled`]. Bypassing therefore preserves the device latency
-/// contract (R-DSP-04) even if a future built-in reports nonzero latency.
+/// Returns the wet processor. Only the engine applies [`DeviceSlot::enabled`]
+/// and fixed-latency bypass (R-DSP-04), including on carried instances.
 /// Parameter values are not baked in here: the compiler installs the slot's
 /// persisted values in the device's fast [`rizz_core::processor::ParamBlock`].
 #[derive(Debug, Clone, Copy, Default)]
@@ -48,9 +47,7 @@ impl ProcessorFactory for DspProcessorFactory {
                 ));
             }
         }
-        let mut device = rizz_dsp::Bypass::new(rizz_dsp::create_builtin(kind));
-        device.set_enabled(slot.enabled());
-        Ok(Box::new(device))
+        Ok(rizz_dsp::create_builtin(kind))
     }
 }
 
@@ -252,7 +249,7 @@ mod tests {
     }
 
     #[test]
-    fn factory_honours_slot_enable_state_and_rejects_mismatched_kind() {
+    fn factory_returns_wet_processor_and_rejects_mismatched_kind() {
         let slot = DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Filter))
             .with_enabled(false)
             .with_params(ParamValues::new().with("freq_hz", 100.0));
@@ -263,8 +260,8 @@ mod tests {
         let input = [1.0, 0.25, -0.5, 0.75];
         let (mut l, mut r) = (input, input);
         proc.process(&mut l, &mut r, input.len(), &params);
-        assert_eq!(l, input, "disabled device must bypass processing");
-        assert_eq!(r, input);
+        assert_ne!(l, input, "bypass belongs to the engine, not the factory");
+        assert_eq!(r, l);
 
         let other = DeviceSlot::new(
             DeviceId::new(),
