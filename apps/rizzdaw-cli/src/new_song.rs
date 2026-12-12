@@ -123,6 +123,7 @@ fn create(folder: &Path, draft: Document) -> Result<Value> {
             return Err("Choose a folder without symlink ancestors".into());
         }
     }
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut dir = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
