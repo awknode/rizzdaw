@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use crate::audio::Audio;
+use crate::studio::pattern;
 use rizz_core::edit::EditCommand;
 use rizz_core::time::{ConstantTempoMap, TimeMap};
 use rizz_core::{Clip, ClipId, Document, MediaId, MediaRef, Rgb, Samples, Ticks, TrackId};
@@ -70,10 +71,9 @@ fn decode(
     })
 }
 
-#[derive(Clone, Copy)]
-struct DropAt {
-    track: Option<TrackId>,
-    at: i64,
+enum DropAt {
+    Audio { track: Option<TrackId>, at: i64 },
+    Midi(pattern::Edit, std::sync::mpsc::SyncSender<pattern::Outcome>),
 }
 
 type Jobs = Vec<(PathBuf, Option<Arc<MediaRef>>)>;
@@ -149,9 +149,46 @@ impl Media {
         let track = track.filter(|_| files.len() == 1);
         self.spawn(
             files.into_iter().map(|p| (p, None)).collect(),
-            Some(DropAt { track, at }),
+            Some(DropAt::Audio { track, at }),
             audio,
         );
+    }
+
+    pub fn import_midi(
+        &mut self,
+        edit: pattern::Edit,
+        folder: PathBuf,
+        audio: &Audio,
+    ) -> Result<pattern::Pending, String> {
+        if self.importing() {
+            return Err("Finish the pending import first".into());
+        }
+        let options = ImportOptions {
+            media_id: None,
+            engine_rate: Some(audio.rate()),
+            peaks: Some(self.peaks.clone()),
+            cache: None,
+        };
+        let cache = audio.cache.clone();
+        let snapshot = edit.clone();
+        let worker = thread::Builder::new()
+            .name("midi-clip".into())
+            .spawn(move || {
+                let result = snapshot.render(folder).and_then(|path| {
+                    decode(&path, None, options, &cache)
+                        .map_err(|e| format!("{}: {e}", path.display()))
+                });
+                vec![result.map_err(|e| (None, e))]
+            })
+            .map_err(|e| e.to_string())?;
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        self.loading.push_back(Batch {
+            drop: Some(DropAt::Midi(edit, tx)),
+            locate: false,
+            count: 1,
+            worker,
+        });
+        Ok(rx)
     }
 
     fn spawn(&mut self, jobs: Jobs, drop: Option<DropAt>, audio: &Audio) {
@@ -226,23 +263,36 @@ impl Media {
             let Some(batch) = self.loading.pop_front() else {
                 break;
             };
+            let mut results = batch.worker.join().map_err(|_| "Decode worker stopped")?;
             let mut ready = vec![];
-            for result in batch.worker.join().map_err(|_| "Decode worker stopped")? {
-                match result {
-                    Ok(mut d) => {
-                        self.notices.append(&mut d.warnings);
-                        ready.push(d);
-                    }
-                    Err((id, message)) => {
-                        self.notices.push(message);
-                        self.missing.extend(id);
+            if let Some(DropAt::Midi(edit, reply)) = batch.drop {
+                let outcome = match results.pop() {
+                    Some(Ok(mut file)) => insert_midi(editor, &edit, &file.media).inspect(|_| {
+                        self.notices.append(&mut file.warnings);
+                        ready.push(file);
+                    }),
+                    Some(Err((_, message))) => Err(message),
+                    None => Err("No MIDI backing audio returned".into()),
+                };
+                let _ = reply.try_send(outcome);
+            } else {
+                for result in results {
+                    match result {
+                        Ok(mut d) => {
+                            self.notices.append(&mut d.warnings);
+                            ready.push(d);
+                        }
+                        Err((id, message)) => {
+                            self.notices.push(message);
+                            self.missing.extend(id);
+                        }
                     }
                 }
-            }
-            if let Some(drop) = batch.drop
-                && !ready.is_empty()
-            {
-                insert(editor, drop, &ready)?;
+                if let Some(DropAt::Audio { track, at }) = batch.drop
+                    && !ready.is_empty()
+                {
+                    insert(editor, track, at, &ready)?;
+                }
             }
             for d in ready {
                 if batch.locate {
@@ -264,26 +314,86 @@ impl Media {
     }
 }
 
-fn insert(editor: &mut DocumentController, drop: DropAt, files: &[Decoded]) -> Result<(), String> {
+fn add_track(next: &mut DocumentController, name: String) -> Result<TrackId, String> {
+    let id = TrackId::new();
+    let [r, g, b, _] = rizz_ui::theme::track_color(next.document().tracks().len()).to_array();
+    next.edit(EditCommand::AddTrack {
+        id,
+        name,
+        color: Rgb { r, g, b },
+        index: None,
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
+fn insert_midi(
+    editor: &mut DocumentController,
+    edit: &pattern::Edit,
+    media: &MediaRef,
+) -> pattern::Outcome {
+    let (target, clip) = edit.build(editor.document(), media.id())?;
+    let id = clip.id();
+    let mut next = editor.clone();
+    next.apply(ModelAction::BeginGesture(edit.label().into()))?;
+    let mut replacements = vec![clip];
+    let track = if let Some(track) = target {
+        // AddClip sorts after ties. Reinsert the rest of this tie group too,
+        // so updating a covered clip does not bring it to the foreground.
+        let original = editor.document().track(track).ok_or("Missing MIDI track")?;
+        let start = replacements[0].start();
+        replacements.extend(
+            original
+                .clips()
+                .iter()
+                .skip_while(|c| c.id() != id)
+                .skip(1)
+                .take_while(|c| c.start() == start)
+                .map(|c| (**c).clone()),
+        );
+        next.edit(EditCommand::DeleteClips {
+            clips: replacements.iter().map(Clip::id).collect(),
+        })
+        .map_err(|e| e.to_string())?;
+        track
+    } else {
+        add_track(&mut next, "MIDI · Synth".into())?
+    };
+    next.edit(EditCommand::AddMedia {
+        media: media.clone(),
+    })
+    .map_err(|e| e.to_string())?;
+    for clip in replacements {
+        next.edit(EditCommand::AddClip { track, clip })
+            .map_err(|e| e.to_string())?;
+    }
+    next.apply(ModelAction::EndGesture)?;
+    next.apply(ModelAction::Select(Selection::single(id, track)))?;
+    let committed = next
+        .document()
+        .track(track)
+        .and_then(|t| t.clip(id))
+        .ok_or("Missing MIDI clip")?
+        .clone();
+    *editor = next;
+    Ok(pattern::Source(committed))
+}
+
+fn insert(
+    editor: &mut DocumentController,
+    target: Option<TrackId>,
+    at: i64,
+    files: &[Decoded],
+) -> Result<(), String> {
     let mut next = editor.clone();
     next.apply(ModelAction::BeginGesture("Import Audio".into()))?;
     let mut selection = Selection::default();
     for file in files {
         let media = &file.media;
-        let track = if let Some(id) = drop.track {
+        let track = if let Some(id) = target {
             id
         } else {
-            let id = TrackId::new();
-            let [r, g, b, _] =
-                rizz_ui::theme::track_color(next.document().tracks().len()).to_array();
-            next.edit(EditCommand::AddTrack {
-                id,
-                name: file.name.clone(),
-                color: Rgb { r, g, b },
-                index: None,
-            })
-            .map_err(|e| e.to_string())?;
-            id
+            add_track(&mut next, file.name.clone())?
         };
         let map = ConstantTempoMap::new(next.document().tempo(), media.native_rate())
             .map_err(|e| e.to_string())?;
@@ -292,7 +402,7 @@ fn insert(editor: &mut DocumentController, drop: DropAt, files: &[Decoded]) -> R
             .max(Ticks(1));
         let id = ClipId::new();
         let clip =
-            Clip::new(id, media.id(), Ticks(drop.at.max(0)), length).map_err(|e| e.to_string())?;
+            Clip::new(id, media.id(), Ticks(at.max(0)), length).map_err(|e| e.to_string())?;
         next.edit(EditCommand::AddMedia {
             media: media.clone(),
         })

@@ -120,7 +120,7 @@ impl Studio {
         }
     }
 
-    fn tools(&mut self, ui: &mut Ui, session: &Session) {
+    fn tools(&mut self, ui: &mut Ui, session: &mut Session) {
         let editable = !session.read_only() && self.protected.is_none();
         ui.horizontal(|ui| {
             ui.add_enabled_ui(!self.busy() && !self.midi.recording(), |ui| {
@@ -144,6 +144,15 @@ impl Studio {
                         ui.selectable_value(&mut self.sampled, true, "Use sampler");
                         if before != self.sampled {
                             self.stop();
+                        }
+                        if ui
+                            .add_enabled(!self.busy() && self.can_load(session), Button::new("Load selected MIDI"))
+                            .on_hover_text("Replace the piano roll draft with the selected clip's full pattern")
+                            .on_disabled_hover_text("Select one MIDI clip in Arrange first")
+                            .clicked()
+                            && let Err(e) = self.load_midi(session)
+                        {
+                            self.status = e;
                         }
                     });
                 }
@@ -202,11 +211,38 @@ impl Studio {
                         ui.colored_label(SUCCESS, "Playing");
                     }
                     ui.separator();
+                    let available = !self.busy() && !self.midi.recording();
+                    let synth = self.tab == Some(Tab::Midi) && !self.sampled;
+                    if synth {
+                        if ui
+                            .add_enabled(
+                                available,
+                                Button::new("Add MIDI clip").fill(theme::ACCENT_A),
+                            )
+                            .on_hover_text(
+                                "Add an editable synth pattern on a new track at the cursor",
+                            )
+                            .clicked()
+                            && let Err(e) = self.submit_midi(session, false)
+                        {
+                            self.status = e;
+                        }
+                        if ui
+                            .add_enabled(
+                                available && self.can_update(session),
+                                Button::new("Update MIDI clip"),
+                            )
+                            .on_hover_text("Apply this draft to the loaded clip in place")
+                            .on_disabled_hover_text("Load the selected MIDI clip first")
+                            .clicked()
+                            && let Err(e) = self.submit_midi(session, true)
+                        {
+                            self.status = e;
+                        }
+                    }
                     if ui
-                        .add_enabled(
-                            !self.busy() && !self.midi.recording(),
-                            Button::new("Print to Arrange").fill(theme::ACCENT_A),
-                        )
+                        .add_enabled(available, Button::new("Print to Arrange"))
+                        .on_hover_text("Print a fixed audio track at the cursor")
                         .clicked()
                         && let Err(e) = self.print(session)
                     {
@@ -214,7 +250,11 @@ impl Studio {
                     }
                     ui.colored_label(
                         TEXT_DIM,
-                        "Draft saves with project · Print adds a new audio track at cursor",
+                        if synth {
+                            "Draft saves with project"
+                        } else {
+                            "Draft saves with project · Print adds a new audio track at cursor"
+                        },
                     );
                 });
             });

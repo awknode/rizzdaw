@@ -32,6 +32,8 @@ pub(crate) struct Studio {
     epoch: Option<u64>,
     protected: Option<String>,
     midi: MidiStudio,
+    source: Option<pattern::Source>,
+    pending_midi: Option<pattern::Pending>,
     sampler: Sampler,
     sampled: bool,
     revisions: (u64, u64, bool),
@@ -82,7 +84,10 @@ impl Studio {
     }
 
     fn busy(&self) -> bool {
-        self.recorder.active() || self.printing.is_some() || self.importing.is_some()
+        self.recorder.active()
+            || self.printing.is_some()
+            || self.importing.is_some()
+            || self.pending_midi.is_some()
     }
 
     fn restore(&mut self, data: &Value) -> Result<(), String> {
@@ -346,6 +351,7 @@ impl Studio {
             self.revisions = self.revision();
         }
         self.preview.poll();
+        self.poll_midi();
         self.keys.poll();
         if self.head().is_none() {
             self.timeline = None;
