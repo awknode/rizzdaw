@@ -93,6 +93,8 @@ pub struct RizzUi {
     pub dev: DevOverlay,
     /// Arrange view state.
     pub arrange: ArrangeView,
+    /// Studio tool currently visible in the host, or `None` when closed.
+    pub active_studio: Option<CommandId>,
     /// The arrange rect of the last frame; tests use it to compute
     /// deterministic hit positions inside a full-shell harness.
     #[doc(hidden)]
@@ -133,6 +135,7 @@ impl RizzUi {
             last_central_rect: egui::Rect::NOTHING,
             dev: DevOverlay::default(),
             arrange,
+            active_studio: None,
             transport: TransportBar::default(),
             docks: DockState::default(),
             palette: CommandPalette::default(),
@@ -227,6 +230,7 @@ impl RizzUi {
         // ---- Layout -----------------------------------------------------------
         let dev_tools = self.dev_tools;
         let native = self.transport.native;
+        let mut waveform_only = self.layout.waveform_only;
         egui::Panel::top("rizz-transport")
             .exact_size(transport::HEIGHT)
             .frame(Frame::NONE)
@@ -234,11 +238,23 @@ impl RizzUi {
             .show(ui, |ui| {
                 self.transport
                     .show_with_menu(ui, model, &mut intents, |ui, intents| {
-                        ui.scope(|ui| menus(ui, intents, dev_tools, native, model));
+                        ui.scope(|ui| {
+                            menus(ui, intents, dev_tools, native, model, &mut waveform_only)
+                        });
                     });
             });
-        if self.transport.native {
-            studio::strip(ui, model, &mut intents);
+        if native {
+            studio::strip(
+                ui,
+                model,
+                &mut intents,
+                self.active_studio,
+                &mut waveform_only,
+            );
+            // A View popup can outlive the frame that opened it.
+            if !workspace.locked && !modal_open {
+                self.layout.waveform_only = waveform_only;
+            }
         }
         let banners = model.banners();
         if !banners.is_empty() {
@@ -308,6 +324,7 @@ impl RizzUi {
         let mut central = Rect::NOTHING;
         egui::CentralPanel::no_frame().show(ui, |ui| {
             central = ui.max_rect();
+            self.arrange.waveform_only = self.layout.waveform_only;
             self.arrange
                 .show_workspace(ui, central, model, &mut intents, self.transport.native);
         });
@@ -635,7 +652,14 @@ impl RizzUi {
 
 /// The File / Edit / View / Help menus, generated from the command table.
 /// Undo/redo rows show the document labels ("Undo Move Clip", R-DOC-02).
-fn menus(ui: &mut Ui, intents: &mut Intents, dev_tools: bool, native: bool, model: &dyn UiModel) {
+fn menus(
+    ui: &mut Ui,
+    intents: &mut Intents,
+    dev_tools: bool,
+    native: bool,
+    model: &dyn UiModel,
+    waveform_only: &mut bool,
+) {
     // Quiet chrome: menu titles have no frame until hovered.
     let w = &mut ui.style_mut().visuals.widgets;
     w.inactive.weak_bg_fill = Color32::TRANSPARENT;
@@ -687,6 +711,10 @@ fn menus(ui: &mut Ui, intents: &mut Intents, dev_tools: bool, native: bool, mode
                         intents.command(c.id);
                         ui.close();
                     }
+                }
+                if native && g == Group::View {
+                    ui.separator();
+                    studio::preview_menu(ui, waveform_only);
                 }
             },
         );

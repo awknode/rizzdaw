@@ -53,6 +53,8 @@ pub struct LayoutState {
     pub studio_size: [f32; 2],
     /// Arrange track height in points.
     pub track_height: f32,
+    /// Show waveforms instead of note and step previews on musical clips.
+    pub waveform_only: bool,
     /// Appearance settings.
     pub settings: UiSettings,
 }
@@ -70,6 +72,7 @@ impl Default for LayoutState {
             studio_fraction: 0.48,
             studio_size: [1040., 420.],
             track_height: 64.0,
+            waveform_only: false,
             settings: UiSettings::default(),
         }
     }
@@ -124,6 +127,7 @@ mod tests {
             studio_floating: true,
             studio_fraction: 0.6,
             studio_size: [950., 340.],
+            waveform_only: true,
             settings: UiSettings {
                 reduce_motion: true,
             },
@@ -139,6 +143,7 @@ mod tests {
         assert!((l.browser_width - BROWSER_WIDTH.0).abs() < f32::EPSILON);
         assert_eq!(l.studio_fraction, 0.48);
         assert!(!l.studio_floating);
+        assert!(!l.waveform_only);
         let bad = LayoutState::from_json(r#"{"studio_fraction":42,"studio_size":[-1,0]}"#);
         assert_eq!(bad.studio_fraction, 0.8);
         assert_eq!(bad.studio_size, [560., 260.]);

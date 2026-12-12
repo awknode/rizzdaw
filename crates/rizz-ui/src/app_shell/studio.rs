@@ -12,7 +12,7 @@ use super::{
 use crate::keymap::{self, CommandId};
 use crate::model::{ModelAction, UiModel};
 use crate::theme::{self, BG, Icon, TEXT, TEXT_DIM};
-use crate::widgets::Button;
+use crate::widgets::{Button, ButtonKind};
 
 const BAR: i64 = 3840;
 const PRESETS: [(CommandId, i64); 4] = [
@@ -74,7 +74,58 @@ pub(super) fn loop_edit(
     }))
 }
 
-pub(super) fn strip(ui: &mut Ui, model: &dyn UiModel, intents: &mut Intents) {
+const MUSICAL: &str =
+    "Musical: show MIDI notes and drum steps on editable clips, waveforms on audio.";
+const WAVES: &str = "Waveforms: show the audio waveform on every clip.";
+
+pub(super) fn preview_menu(ui: &mut Ui, waveform_only: &mut bool) {
+    ui.label(RichText::new("Clip previews").color(TEXT_DIM));
+    for (mode, name, tip) in [(false, "Musical", MUSICAL), (true, "Waveforms", WAVES)] {
+        if ui
+            .radio_value(waveform_only, mode, name)
+            .on_hover_text(tip)
+            .clicked()
+        {
+            ui.close();
+        }
+    }
+}
+
+fn preview_button(ui: &mut Ui, waveform_only: &mut bool) {
+    let (mode, icon, tip, next) = if *waveform_only {
+        ("Waveforms", Icon::AudioWaveform, WAVES, "Musical")
+    } else {
+        ("Musical", Icon::Music, MUSICAL, "Waveforms")
+    };
+    let name = format!("Clip previews: {mode}");
+    // Keep the hit target stationary across mode changes.
+    let button = if ui.available_width() >= 132. {
+        Button::new(mode)
+            .with_icon(icon)
+            .full_name(name)
+            .min_size(vec2(124., 28.))
+    } else {
+        Button::icon(icon, name).kind(ButtonKind::Secondary)
+    };
+    if ui
+        .add(
+            button
+                .icon_tint(AQUA)
+                .tooltip(format!("Clip previews · {tip}\nSwitch to {next}")),
+        )
+        .clicked()
+    {
+        *waveform_only = !*waveform_only;
+    }
+}
+
+pub(super) fn strip(
+    ui: &mut Ui,
+    model: &dyn UiModel,
+    intents: &mut Intents,
+    active_studio: Option<CommandId>,
+    waveform_only: &mut bool,
+) {
     egui::Panel::top("studio-strip")
         .exact_size(44.)
         .frame(Frame::NONE.fill(BG))
@@ -82,121 +133,182 @@ pub(super) fn strip(ui: &mut Ui, model: &dyn UiModel, intents: &mut Intents) {
         .show(ui, |ui| {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.;
-                let compact = ui.available_width() < 1160.;
-                ui.add_space(12.);
-                if !compact {
-                    ui.label(RichText::new("STUDIO").font(theme::mono(12.)).color(AQUA));
-                    ui.add_space(8.);
-                }
-                for (id, _, icon) in TOOLS {
-                    let title = keymap::spec(id).label;
-                    let mut button = Button::new(title);
-                    if !compact {
-                        button = button.with_icon(icon);
-                    }
-                    if ui
-                        .add(
-                            button
-                                .icon_tint(match id {
-                                    CommandId::Drums => theme::TRACK_COLORS[2],
-                                    CommandId::Record => theme::DANGER,
-                                    CommandId::Ideas => theme::WARNING,
-                                    CommandId::Sampler | CommandId::MixMap => AQUA,
-                                    _ => theme::TRACK_COLORS[7],
-                                })
-                                .tooltip(match id {
-                                    CommandId::Drums => "Build a beat in the drum grid".to_owned(),
-                                    CommandId::MixMap => {
-                                        "Open Mix Map for routing, effects and automation"
-                                            .to_owned()
-                                    }
-                                    CommandId::Ideas => {
-                                        "Preview a mix idea for the selected track".to_owned()
-                                    }
-                                    _ => format!("Open {title}"),
-                                }),
-                        )
-                        .clicked()
-                    {
-                        intents.command(id);
-                    }
-                }
-                let gap = if compact { 4. } else { 16. };
+                let width = ui.available_width();
+                studio_tools(ui, intents, active_studio);
+                let gap = if width < 1160. { 4. } else { 16. };
                 ui.add_space(gap);
                 ui.separator();
                 ui.add_space(gap);
-                let doc = model.doc();
-                if ui
-                    .add(
-                        Button::new("Loop")
-                            .with_icon(Icon::Repeat)
-                            .selected(doc.loop_enabled)
-                            .accent(AQUA)
-                            .tooltip("Toggle loop")
-                            .shortcut(keymap::shortcut_text(CommandId::ToggleLoop)),
-                    )
-                    .clicked()
-                {
-                    intents.command(CommandId::ToggleLoop);
-                }
-                let selected = !model.selection().clips.is_empty();
-                if ui
-                    .add_enabled(
-                        selected,
-                        Button::new("Selection")
-                            .enabled(selected)
-                            .full_name("Loop Selection".into())
-                            .tooltip("Loop from first selected clip start to last end"),
-                    )
-                    .clicked()
-                {
-                    intents.command(CommandId::LoopSelection);
-                }
-                for (id, bars) in PRESETS {
-                    let label = keymap::spec(id).label;
-                    let active = doc.loop_enabled
-                        && doc.loop_range.is_some_and(|(a, b)| b - a == bars * BAR);
-                    if ui
-                        .add(
-                            Button::new(bars.to_string())
-                                .min_size(vec2(36., 28.))
-                                .selected(active)
-                                .full_name(label.into())
-                                .tooltip(format!("{label} from the bar containing the playhead")),
-                        )
-                        .clicked()
-                    {
-                        intents.command(id);
+                loop_controls(ui, model, intents, width < 600.);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_space(12.);
+                    if ui.available_width() >= 32. {
+                        preview_button(ui, waveform_only);
                     }
-                }
-                ui.label(RichText::new("bars").color(TEXT_DIM));
-                ui.add_space(12.);
-                let caption = match doc.loop_range {
-                    Some((a, b)) => format!(
-                        "{}  →  {}",
-                        format_bbt(a as f64).trim(),
-                        format_bbt(b as f64).trim()
-                    ),
-                    None => "Drag the ruler to set a loop".into(),
-                };
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(caption)
-                            .font(theme::mono(12.))
-                            .color(if doc.loop_enabled { TEXT } else { TEXT_DIM }),
-                    )
-                    .truncate(),
-                )
-                .on_hover_text("Drag the ruler to change the range. Hold Alt to bypass snapping.");
+                    if ui.available_width() >= 72. {
+                        ui.label(RichText::new("CLIPS").font(theme::mono(12.)).color(AQUA));
+                        ui.add_space(12.);
+                    }
+                    if ui.available_width() >= 120. {
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            loop_caption(ui, model)
+                        });
+                    }
+                });
             });
         });
+}
+
+fn studio_tools(ui: &mut Ui, intents: &mut Intents, active_studio: Option<CommandId>) {
+    let width = ui.available_width();
+    let compact = width < 1160.;
+    ui.add_space(12.);
+    if !compact {
+        ui.label(RichText::new("STUDIO").font(theme::mono(12.)).color(AQUA));
+        ui.add_space(8.);
+    }
+    for (id, _, icon) in TOOLS {
+        let title = keymap::spec(id).label;
+        let button = if !compact {
+            Button::new(title).with_icon(icon)
+        } else if width < 900. {
+            Button::icon(icon, title).kind(ButtonKind::Secondary)
+        } else {
+            Button::new(title)
+        };
+        let active = active_studio == Some(id);
+        let response = ui.add(
+            button
+                .selected(active)
+                .accent(AQUA)
+                .icon_tint(match id {
+                    CommandId::Drums => theme::TRACK_COLORS[2],
+                    CommandId::Record => theme::DANGER,
+                    CommandId::Ideas => theme::WARNING,
+                    CommandId::Sampler | CommandId::MixMap => AQUA,
+                    _ => theme::TRACK_COLORS[7],
+                })
+                .tooltip(match id {
+                    CommandId::Drums => "Drums · Build a beat in the drum grid".to_owned(),
+                    CommandId::MixMap => {
+                        "Open Mix Map for routing, effects and automation".to_owned()
+                    }
+                    CommandId::Ideas => {
+                        "Ideas · Preview a mix idea for the selected track".to_owned()
+                    }
+                    _ => format!("Open {title}"),
+                }),
+        );
+        if active {
+            // A separate marker distinguishes selection from keyboard focus.
+            let center = response.rect.center_bottom() + vec2(0., 4.);
+            ui.painter().rect_filled(
+                egui::Rect::from_center_size(center, vec2(18., 2.)),
+                1.,
+                AQUA,
+            );
+        }
+        if response.clicked() {
+            intents.command(id);
+        }
+    }
+}
+
+fn loop_controls(ui: &mut Ui, model: &dyn UiModel, intents: &mut Intents, collapse: bool) {
+    let doc = model.doc();
+    if ui
+        .add(
+            Button::new("Loop")
+                .with_icon(Icon::Repeat)
+                .selected(doc.loop_enabled)
+                .accent(AQUA)
+                .tooltip("Toggle loop")
+                .shortcut(keymap::shortcut_text(CommandId::ToggleLoop)),
+        )
+        .clicked()
+    {
+        intents.command(CommandId::ToggleLoop);
+    }
+    let selected = !model.selection().clips.is_empty();
+    if collapse {
+        ui.menu_button("Range", |ui| {
+            for id in std::iter::once(CommandId::LoopSelection).chain(PRESETS.map(|p| p.0)) {
+                let enabled = id != CommandId::LoopSelection || selected;
+                if ui
+                    .add_enabled(enabled, egui::Button::new(keymap::spec(id).label))
+                    .clicked()
+                {
+                    intents.command(id);
+                    ui.close();
+                }
+            }
+        });
+        return;
+    }
+    if ui
+        .add_enabled(
+            selected,
+            Button::new("Selection")
+                .enabled(selected)
+                .full_name("Loop Selection".into())
+                .tooltip("Loop from first selected clip start to last end"),
+        )
+        .clicked()
+    {
+        intents.command(CommandId::LoopSelection);
+    }
+    for (id, bars) in PRESETS {
+        let label = keymap::spec(id).label;
+        let active = doc.loop_enabled && doc.loop_range.is_some_and(|(a, b)| b - a == bars * BAR);
+        if ui
+            .add(
+                Button::new(bars.to_string())
+                    .min_size(vec2(36., 28.))
+                    .selected(active)
+                    .full_name(label.into())
+                    .tooltip(format!("{label} from the bar containing the playhead")),
+            )
+            .clicked()
+        {
+            intents.command(id);
+        }
+    }
+    if ui.available_width() >= 84. {
+        ui.label(RichText::new("bars").color(TEXT_DIM));
+    }
+}
+
+fn loop_caption(ui: &mut Ui, model: &dyn UiModel) {
+    let doc = model.doc();
+    ui.add_space(12.);
+    let caption = match doc.loop_range {
+        Some((a, b)) => format!(
+            "{}  →  {}",
+            format_bbt(a as f64).trim(),
+            format_bbt(b as f64).trim()
+        ),
+        None => "Drag the ruler to set a loop".into(),
+    };
+    ui.add(
+        egui::Label::new(
+            RichText::new(caption)
+                .font(theme::mono(12.))
+                .color(if doc.loop_enabled { TEXT } else { TEXT_DIM }),
+        )
+        .truncate(),
+    )
+    .on_hover_text("Drag the ruler to change the range. Hold Alt to bypass snapping.");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{model::MockModel, palette};
-    use egui_kittest::{Harness, kittest::Queryable};
+    use crate::{RizzUi, app_shell::Workspace, model::MockModel, palette};
+    use egui::accesskit::Toggled;
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
 
     #[test]
     fn drums_strip_and_palette_share_the_same_host_request() {
@@ -205,21 +317,77 @@ mod tests {
             .find(|e| e.label == "Drums")
             .unwrap();
         assert_eq!(entry.item, palette::PaletteItem::Command(CommandId::Drums));
-        for width in [960., 1280.] {
+        for width in [480., 640., 920., 960., 1024., 1180., 1280., 1440.] {
             let model = MockModel::empty();
             let mut h = Harness::builder()
                 .with_size(vec2(width, 80.))
                 .with_context_setup(theme::install)
                 .build_ui_state(
-                    move |ui, intents| strip(ui, &model, intents),
-                    Intents::default(),
+                    move |ui, (intents, mode)| {
+                        strip(ui, &model, intents, Some(CommandId::Drums), mode)
+                    },
+                    (Intents::default(), false),
                 );
             h.run_steps(2);
-            assert!(h.get_by_label("Loop 8 bars").rect().right() <= width);
+            let preview = h.get_by_label("Clip previews: Musical").rect();
+            if width >= 1280. {
+                assert!(preview.width() >= 124.);
+            }
+            let last = if width < 600. { "Range" } else { "Loop 8 bars" };
+            assert!(h.get_by_label(last).rect().right() < preview.left());
+            assert!(preview.right() <= width && preview.width() >= 28.);
+            for (id, _, _) in TOOLS {
+                let tool = h.get_by_label(keymap::spec(id).label);
+                let expected = if id == CommandId::Drums {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                };
+                assert_eq!(tool.accesskit_node().toggled(), Some(expected));
+            }
+            h.get_by_label("Clip previews: Musical").click();
+            h.run_steps(2);
+            assert_eq!(h.get_by_label("Clip previews: Waveforms").rect(), preview);
             h.get_by_label("Drums").click();
             h.run_steps(2);
-            assert_eq!(h.state().commands, [CommandId::Drums]);
-            assert_eq!(tool(h.state().commands[0]), Some(AppMenu::Drums));
+            assert_eq!(h.state().0.commands, [CommandId::Drums]);
+            assert_eq!(tool(h.state().0.commands[0]), Some(AppMenu::Drums));
         }
+    }
+
+    #[test]
+    fn preview_keyboard_reaches_arrange_and_respects_backdrop() {
+        let mut h = Harness::builder()
+            .with_size(vec2(1280., 720.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, (shell, model, workspace)| {
+                    let shell = shell.get_or_insert_with(|| {
+                        let mut shell = RizzUi::new(ui.ctx());
+                        shell.enable_app_menu();
+                        shell
+                    });
+                    shell.ui_in_workspace(ui, model, *workspace);
+                },
+                (None::<RizzUi>, MockModel::empty(), Workspace::default()),
+            );
+        h.run_steps(3);
+        h.get_by_label("Clip previews: Musical").focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        let shell = h.state().0.as_ref().unwrap();
+        assert!(shell.layout.waveform_only && shell.arrange.waveform_only);
+        h.state_mut().2.locked = true;
+        h.run_steps(2);
+        h.get_by_label("Clip previews: Waveforms").click();
+        h.run_steps(2);
+        assert!(h.state().0.as_ref().unwrap().layout.waveform_only);
+        h.state_mut().2.locked = false;
+        h.state_mut().0.as_mut().unwrap().show_shortcuts = true;
+        h.run_steps(3);
+        h.get_by_label("Clip previews: Waveforms").click();
+        h.run_steps(2);
+        assert!(h.state().0.as_ref().unwrap().layout.waveform_only);
     }
 }
