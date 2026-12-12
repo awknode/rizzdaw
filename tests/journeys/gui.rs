@@ -254,12 +254,29 @@ fn j6_null_output_matches_cli() {
 
 #[test]
 fn j5_clap_controls_and_state() {
-    use rizz_core::DeviceKind;
+    use crate::fixture::Codec;
+    use rizz_core::document::Blob;
+    use rizz_core::edit::{EditCommand, apply};
+    use rizz_core::{DeviceKind, Document};
+    use rizz_persist::open_project;
     use rizz_test_plugin::{PARAM_GAIN, PLUGIN_NAME, decode_state};
+
+    fn state_bytes(doc: &Document) -> &[u8] {
+        let DeviceKind::Clap {
+            state: Some(blob), ..
+        } = doc.tracks()[0].devices()[2].kind()
+        else {
+            panic!("state not captured")
+        };
+        blob.as_bytes()
+    }
+
     let case = Case::new("GUI-J5");
     let folder = crate::plugin::install_fixture(&case);
     settings(&case, serde_json::json!({"plugin_folders":[folder]}));
     let mut h = fixture(&case);
+    let extensions = open_project(&case.song(), &Codec).unwrap().extensions;
+    assert!(!extensions.is_empty());
     assert_eq!(session(&h).host().registry().plugins().len(), 1);
     select_low(&mut h);
     devices(&mut h);
@@ -304,27 +321,51 @@ fn j5_clap_controls_and_state() {
         assert!(!session(&h).host().is_editor_open(instance));
     }
     until(&mut h, "quiet-period state capture", |s| s.undo_len() == 2);
+    let checkpoint = session(&h).document().clone();
     ctrl(&mut h, Key::S);
     settle(&mut h);
     assert!(!session(&h).is_dirty());
-    let expected = session(&h).document().clone();
-    let DeviceKind::Clap {
-        state: Some(blob), ..
-    } = expected.tracks()[0].devices()[2].kind()
-    else {
-        panic!("state not captured")
-    };
-    assert_eq!(decode_state(blob.as_bytes()).unwrap().gain, changed);
+    assert_eq!(session(&h).undo_len(), 2);
+    assert!(Arc::ptr_eq(session(&h).document(), &checkpoint));
+
+    // The writer captures live state without replacing the undo checkpoint.
+    // Only the fixture's v1 processed-block counter can advance between them.
+    let saved = open_project(&case.song(), &Codec).unwrap();
+    assert_eq!(saved.extensions, extensions);
+    let before = state_bytes(&checkpoint);
+    let written = state_bytes(&saved.document);
+    let edit = decode_state(before).expect("invalid checkpoint state");
+    let disk = decode_state(written).expect("invalid saved state");
+    assert_eq!(edit.gain, changed);
+    assert_eq!(disk.gain, edit.gain);
+    assert_eq!(edit.latency, 0);
+    assert_eq!(disk.latency, edit.latency);
+    assert_eq!(&before[4..8], &1_u32.to_le_bytes());
+    assert_eq!(&written[..8], &before[..8], "fixture magic/version");
+    assert_eq!(&written[16..], &before[16..]);
+    assert!(disk.counter >= edit.counter, "{edit:?} -> {disk:?}");
+    let mut expected = before.to_vec();
+    expected[8..16].copy_from_slice(&disk.counter.to_le_bytes());
+    let expected = apply(
+        &checkpoint,
+        &EditCommand::SetPluginState {
+            device,
+            state: Some(Blob::new(expected)),
+        },
+    )
+    .unwrap();
+    assert_eq!(saved.document, expected);
+
     drop(h);
     let h = launch(&case.dir, Some(case.song()));
     let s = session(&h);
-    assert_eq!(s.document(), &expected);
+    assert_eq!(s.document(), &saved.document);
     assert_eq!(s.device_latency(device), Some(0));
     assert_eq!(gain(s), changed);
     assert_eq!(s.host().checked_out_instances(), [instance]);
     assert_eq!(
         case.info(&case.song())["tracks"][0]["devices"][2]["state_bytes"],
-        blob.as_bytes().len()
+        written.len()
     );
 }
 
