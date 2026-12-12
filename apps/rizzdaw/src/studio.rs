@@ -1,6 +1,8 @@
 //! Project-scoped creation tools. Nothing in this module runs on the audio thread.
 mod panel;
 mod print;
+#[cfg(test)]
+mod tests;
 
 use std::path::PathBuf;
 use std::thread::JoinHandle;
