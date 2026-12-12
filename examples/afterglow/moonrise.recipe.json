@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "actions": [
+    {
+      "op": "compose",
+      "track": "Lead",
+      "spec": {
+        "style": "arp",
+        "root": 57,
+        "scale": "minor",
+        "bars": 4,
+        "progression": [1, 6, 3, 7],
+        "swing": 24,
+        "tone": "Prism"
+      }
+    },
+    {
+      "op": "automate",
+      "track": "Lead",
+      "lane": "cutoff",
+      "points": [
+        { "tick": 0, "value": 320 },
+        { "tick": 7680, "value": 9200 },
+        { "tick": 13440, "value": 5400 },
+        { "tick": 15360, "value": 320 }
+      ]
+    },
+    { "op": "route", "track": "Lead", "send": "Echo", "send_db": -10 },
+    { "op": "mix", "track": "Lead", "volume_db": -4 },
+    { "op": "mix", "track": "Chords", "volume_db": -18 }
+  ]
+}
