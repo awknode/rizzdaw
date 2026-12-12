@@ -64,6 +64,9 @@ pub(super) fn read(
 fn open_single(path: &Path, before: &Metadata) -> Result<File, String> {
     use std::os::unix::fs::MetadataExt;
 
+    if before.nlink() != 1 {
+        return Err("file: linked WAV".into());
+    }
     let mut options = File::options();
     options.read(true);
     #[cfg(all(
@@ -85,7 +88,6 @@ fn open_single(path: &Path, before: &Metadata) -> Result<File, String> {
     let meta = file.metadata().map_err(message)?;
     if !meta.is_file()
         || meta.nlink() != 1
-        || before.nlink() != 1
         || (meta.dev(), meta.ino()) != (before.dev(), before.ino())
     {
         return Err("file: linked or changed WAV".into());
