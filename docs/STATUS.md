@@ -92,17 +92,17 @@ the checks required after these changes come together.
   detector/gain-reduction values need an engine
   accessor. Collect and Save currently replaces the controller on adoption;
   check undo continuity before acceptance.
-- The `rizz_dsp::Bypass` wrapper and the engine both track enablement; the
-  engine is the owner — see T-24's handoff note before touching bypass logic.
+- T-37 makes the engine the sole bypass owner. Check wet re-entry and latency
+  compensation on the integrated graph before accepting the transition.
 - Extreme filter settings can exceed the simple stability bound (documented
   in `rizz-dsp`); filter mode/slope changes are not crossfaded.
 - MP3/OGG decode paths have no real-file fixture tests (encoder licensing);
   compile/decoder-presence tested only.
 - `ProcessRequested` CLAP events are surfaced but idle processing is not
   wired; T-22 may log/ignore.
-- The T-21 production adapter shims were replaced on T-22. The CLI still
-  uses `NoPlugins`: T-30 checks wet CLAP output through the host and engine
-  separately from the plugin-free CLI reference.
+- The T-21 production adapter shims were replaced on T-22. T-30 compares
+  host output with a plugin-free CLI reference. T-35 separately verifies wet
+  CLAP export through the shipped CLI and GUI.
 - egui menus don't open inside egui_kittest (harness limitation, documented);
   Edit-menu undo-label coverage verifies the data path instead.
 - Pre-existing warning noise: several workspace dependencies are intentionally

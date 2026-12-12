@@ -14,9 +14,11 @@ current branch against [STATUS.md](STATUS.md) and the branch-specific
 evidence before resuming. The instructions below describe the development
 branches; a checkout of this documentation alone does not include their code.
 
-[Wave 3](WAVE3.md) has started on a local snapshot of these inputs. Resume
-T-32, T-33, T-35 and T-36 in their own worktrees. The snapshot commit is
-for development only; do not merge it into `main`.
+[Wave 3](WAVE3.md) uses development snapshots of these inputs. Resume T-32,
+T-33 and T-35 through T-43 in their own worktrees. Exclude the setup commits
+listed under [Integration checks](WAVE3.md#integration-checks) when rebasing.
+See the [combined Linux runs](evidence/wave3-linux.md) for tested revisions,
+and the [second review](evidence/T-32-rt-followup.md) for follow-up cases.
 
 ## Windows integration queue
 

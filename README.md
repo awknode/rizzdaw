@@ -13,9 +13,11 @@ never allocates, and never blocks — everything else is designed around that.
 > **Status: early prototype, under active construction.**
 > The engine, DSP, persistence, media import, CLAP hosting, arrange view,
 > mixer, and device UI are implemented and tested; the headless CLI renders
-> real projects end to end. The native application is available on `task/T-22`
-> pending Windows integration. For the branch map and verification status see
-> [`docs/STATUS.md`](docs/STATUS.md).
+> real projects end to end. The native application is on `task/T-22` and the
+> [Wave 3 preview](docs/WAVE3.md) adds WAV export, Linux editor support and
+> work on save and playback safety. Windows integration and safety review
+> remain open. Use project copies when trying the preview. For the branch map
+> and verification status see [`docs/STATUS.md`](docs/STATUS.md).
 
 ## Highlights
 
@@ -82,14 +84,22 @@ cargo run -p rizzdaw-cli -- info mysong.rizz
 cargo run -p rizzdaw-cli -- scan-plugins
 ```
 
-- `render` decodes and resamples media, runs built-in processors, and writes
-  a WAV. The CLI currently uses `NoPlugins`; it does not render wet CLAP
-  effects. Output is 32-bit float or 24-bit with
-  TPDF dither. Renders are bit-identical across block sizes — `--block 64`
-  and `--block 4096` produce the same file.
+- `render` decodes and resamples media, runs built-in processors and writes
+  Float32 or dithered PCM24 WAV. Choose a new output path. `main` and
+  `task/T-22` use `NoPlugins`; `task/T-35` adds CLAP processing and refuses
+  an existing destination. Scan trusted plugins first. A missing or changed
+  plugin stops the Wave 3 export with a diagnostic.
 - `validate` reports structural problems with exit code 2 on failure.
 - `scan-plugins` scans your CLAP folders in a crash-isolated child process
   and caches the results.
+
+### Export from the Wave 3 app
+
+Build both binaries together with `cargo build --locked -p rizzdaw -p rizzdaw-cli`.
+Choose **Project → Export WAV…**, select the sample rate, block size and format,
+and enter a new filename on a filesystem that supports hard links. The export
+includes unsaved edits. Keep the CLI next to the GUI executable.
+[Linux verification and screenshot](docs/evidence/wave3-linux.md#native-export-smoke-test)
 
 ## Documentation
 
