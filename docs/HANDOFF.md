@@ -3,7 +3,24 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
-## Where we are (2026-12-12, post-integration)
+## Studio preview · 2026-12-12
+
+`preview/studio` builds on `main` at `6ea0dac`. Use **one** candidate
+containing the complete stack. The `task/T-44` through `task/T-52` branches
+are individual work packets, including some that require the corresponding
+host changes. Do not merge them on top of the combined preview. The Studio
+code has not passed the Windows merge gate yet.
+
+1. Build and open [Afterglow](../examples/afterglow/README.md), then follow
+   the [Studio guide](studio.md). Confirm the project still works on a copy.
+2. Review the [engineering notes](studio-design.md) and the numbered evidence
+   files. Check the outstanding issues in [STATUS](STATUS.md).
+3. Follow [Studio acceptance](studio-acceptance.md) on Windows. Reconcile
+   the lock with Cargo, run the native gate on the complete candidate before
+   any merge and again after integration, then repeat the standalone journeys.
+   Do not replace Windows snapshot references with Linux captures.
+
+## Windows baseline · Waves 2 and 3
 
 **Windows integration is complete.** All Wave 2 and Wave 3 branches are
 merged into `main` and verified on the native Windows reference machine:
@@ -12,10 +29,6 @@ builds and packages cleanly, the application launches on null-audio and
 real WASAPI output, and reference-machine performance budgets R-PERF-01,
 02, 03 and 05 pass (R-PERF-04's strict device run remains). Full evidence:
 [evidence/windows-integration.md](evidence/windows-integration.md).
-
-There are no development branches left to resume; the original `task/*`
-branches remain on the remote as published history. Start new work from
-`main` in fresh worktrees.
 
 What remains before the owner can accept the prototype (G-3/G-4/G-5):
 

@@ -1,6 +1,30 @@
 # RizzDAW — implementation status
 
-Last updated: 2026-12-12 (Windows integration). **All Wave 2 and Wave 3
+## Studio preview · 2026-12-12
+
+The [Studio guide](studio.md) covers the Linux development candidate.
+Its starting point is `6ea0dac`. Windows verification below applies to that
+baseline only. See [Studio acceptance](studio-acceptance.md) for the pending
+Windows, hardware and listening checks.
+
+| Area | Implementation and evidence |
+|---|---|
+| MIDI and synthesis | [T-44](evidence/T-44.md): piano roll, computer keys, MIDI input, SMF, loop overdub and a built-in synth |
+| Sampling | [T-45](evidence/T-45.md): pitched and slice mapping, transient and manual cuts, waveform editor and 16 steps |
+| Capture and preview | [T-46](evidence/T-46.md): device and channel selection, WAV writer, monitor, punch duration and manual offset |
+| Navigation | [T-47](evidence/T-47.md): Studio strip, About, loop selection and bar presets |
+| Persistence | [T-49](evidence/T-49.md): project-scoped Studio extension with save, autosave, recovery and edit-during-save protection |
+| Fixture tests | [T-50](evidence/T-50.md): MIDI and sampler interoperability with the original demo song |
+
+This covers parts of R-P2-02 and R-P2-04. One editable draft per instrument
+is stored under `project.extensions["org.rizzdaw.studio"]`. The sequencer
+prints ordinary audio clips. MIDI tracks in the real-time render plan, CLAP
+instrument input, tempo maps, automatic latency measurement and sample-locked
+punch recording remain open. See [design notes](studio-design.md).
+
+## Windows baseline
+
+2026-12-12 (Windows integration). **All Wave 2 and Wave 3
 work is merged into `main` and verified on native Windows** (Windows 11
 x64, MSVC, Rust 1.100.1, RTX 4070 Laptop reference machine). The six-stage
 gate passed on the original baseline, on every integration candidate, on
