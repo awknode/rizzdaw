@@ -110,7 +110,9 @@ pub enum MediaLocation {
 }
 
 /// Resolves a media reference: the relative path (against the project
-/// folder) first, then the absolute path (R-MEDIA-02).
+/// folder) first, then the absolute path (R-MEDIA-02). This cheap lookup
+/// checks existence only. Use [`resolve_verified_media`] on a worker before
+/// making the result authoritative.
 #[must_use]
 pub fn resolve_media(media: &MediaRef, project_file: Option<&Path>) -> MediaLocation {
     if let (Some(rel), Some(pf)) = (media.path_relative(), project_file) {
@@ -161,6 +163,90 @@ pub fn check_relocated(media: &MediaRef, candidate: &Path) -> std::io::Result<Re
     } else {
         RelocateCheck::Mismatch { found }
     })
+}
+
+/// A file exists, but cannot be used as the referenced audio.
+#[derive(Debug, thiserror::Error)]
+pub enum MediaCheckError {
+    /// The bytes differ from those imported.
+    #[error("content hash mismatch at {path}: expected {expected}, found {found}")]
+    HashMismatch {
+        /// Candidate path.
+        path: PathBuf,
+        /// Recorded BLAKE3 digest.
+        expected: String,
+        /// Actual BLAKE3 digest.
+        found: String,
+    },
+    /// A candidate could not be read.
+    #[error("could not verify {path}: {source}")]
+    Io {
+        /// Candidate path.
+        path: PathBuf,
+        /// Underlying error.
+        source: std::io::Error,
+    },
+}
+
+pub(crate) fn verify_media(media: &MediaRef, path: &Path) -> Result<(), MediaCheckError> {
+    let found = hash_file(path).map_err(|source| MediaCheckError::Io {
+        path: path.to_owned(),
+        source,
+    })?;
+    if found != media.content_hash().as_str() {
+        return Err(MediaCheckError::HashMismatch {
+            path: path.to_owned(),
+            expected: media.content_hash().as_str().to_owned(),
+            found,
+        });
+    }
+    Ok(())
+}
+
+/// Resolve by content, preferring a matching project-relative file even if
+/// the old absolute path still exists. Streams the files; call on a worker.
+///
+/// # Errors
+/// The preferred candidate's error if neither candidate verifies. If both
+/// files are absent this returns [`MediaLocation::Missing`].
+pub fn resolve_verified_media(
+    media: &MediaRef,
+    project_file: Option<&Path>,
+) -> Result<MediaLocation, MediaCheckError> {
+    let location = resolve_media(media, project_file);
+    match &location {
+        MediaLocation::Relative(path) => {
+            if let Err(err) = verify_media(media, path) {
+                let absolute = Path::new(media.path_absolute());
+                if absolute != path && absolute.is_file() && verify_media(media, absolute).is_ok() {
+                    return Ok(MediaLocation::Absolute(absolute.to_owned()));
+                }
+                return Err(err);
+            }
+        }
+        MediaLocation::Absolute(path) => verify_media(media, path)?,
+        MediaLocation::Missing => {}
+    }
+    Ok(location)
+}
+
+/// Refresh both links for verified media against the *source* project,
+/// before changing the base with [`with_relative_paths`] for Save As. Leaves
+/// offline or mismatched references intact so a user can still save edits
+/// and locate those files later. Call on a worker (R-MEDIA-02).
+#[must_use]
+pub fn with_verified_media_paths(doc: &Document, source: Option<&Path>) -> Document {
+    let mut out = doc.clone();
+    for media in doc.media().values() {
+        if let Ok(MediaLocation::Relative(path) | MediaLocation::Absolute(path)) =
+            resolve_verified_media(media, source)
+            && let Ok(path) = std::path::absolute(path)
+            && path.to_str().is_some()
+        {
+            out = relocate_media(&out, media.id(), &path, source);
+        }
+    }
+    out
 }
 
 /// Returns a copy of `doc` with media `id` pointing at `new_path` (absolute

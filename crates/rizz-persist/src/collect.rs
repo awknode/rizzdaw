@@ -10,13 +10,29 @@ use std::sync::Arc;
 use rizz_core::{Document, MediaId};
 
 use crate::mapping::{Extensions, ParamCodec};
-use crate::paths::{MediaLocation, hash_file, project_dir, resolve_media};
-use crate::save::{SaveError, SaveOptions, SaveOutcome, save_atomic};
+use crate::paths::{
+    MediaCheckError, MediaLocation, hash_file, project_dir, resolve_verified_media, verify_media,
+};
+use crate::save::{
+    SaveError, SaveErrorKind, SaveOptions, SaveOutcome, SaveStep, save_atomic_checked,
+};
 
 /// Collect and Save failures. Media are checked before anything is copied,
 /// and the project file is only written after every copy succeeded.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum CollectError {
+    /// Neither link points to the bytes originally imported.
+    #[error("media {id} content hash mismatch at {path}: expected {expected}, found {found}")]
+    HashMismatch {
+        /// The media id.
+        id: MediaId,
+        /// The file checked.
+        path: PathBuf,
+        /// Recorded BLAKE3 digest.
+        expected: String,
+        /// Actual BLAKE3 digest.
+        found: String,
+    },
     /// A referenced file is missing at both its relative and absolute paths.
     #[error("media {id} is missing (last known at {path})")]
     MissingMedia {
@@ -47,8 +63,7 @@ pub struct CollectReport {
     pub copied: BTreeMap<MediaId, PathBuf>,
     /// Media already present in the folder with identical content.
     pub already_present: BTreeMap<MediaId, PathBuf>,
-    /// Media whose file content no longer matches `content_hash` (copied
-    /// anyway; the UI may warn, R-MEDIA-02).
+    /// Compatibility field. Always empty: mismatches now fail the operation.
     pub hash_mismatches: Vec<MediaId>,
     /// The save result.
     pub saved: SaveOutcome,
@@ -98,7 +113,6 @@ fn pick_destination(
     dir: &Path,
     src: &Path,
     src_hash: &str,
-    taken: &[PathBuf],
 ) -> Result<(PathBuf, bool), CollectError> {
     let file_name = src
         .file_name()
@@ -115,11 +129,12 @@ fn pick_destination(
             format!("{stem} ({n}){ext}")
         };
         let candidate = dir.join(&name);
-        if !candidate.exists() && !taken.contains(&candidate) {
-            return Ok((candidate, false));
-        }
-        if candidate.is_file()
-            && hash_file(&candidate).map_err(|e| io_err(&candidate, &e))? == src_hash
+        let meta = match fs::symlink_metadata(&candidate) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((candidate, false)),
+            Err(e) => return Err(io_err(&candidate, &e)),
+            Ok(meta) => meta,
+        };
+        if meta.is_file() && hash_file(&candidate).map_err(|e| io_err(&candidate, &e))? == src_hash
         {
             return Ok((candidate, true));
         }
@@ -148,12 +163,34 @@ pub fn collect_and_save(
     source_project_file: Option<&Path>,
     options: &SaveOptions,
 ) -> Result<(Arc<Document>, CollectReport), CollectError> {
-    // Resolve everything first so a missing file aborts before any copy.
+    // Preflight every source before creating anything. Neither an existing
+    // but stale absolute path nor a changed relative one is authoritative.
     let mut sources = Vec::with_capacity(doc.media().len());
     for m in doc.media().values() {
-        match resolve_media(m, source_project_file) {
-            MediaLocation::Relative(p) | MediaLocation::Absolute(p) => sources.push((m, p)),
-            MediaLocation::Missing => {
+        match resolve_verified_media(m, source_project_file) {
+            Ok(MediaLocation::Relative(p) | MediaLocation::Absolute(p)) => {
+                if same_file(&p, project_file) {
+                    return Err(io_err(
+                        project_file,
+                        &std::io::Error::other("target is source media"),
+                    ));
+                }
+                sources.push((m, p));
+            }
+            Err(MediaCheckError::HashMismatch {
+                path,
+                expected,
+                found,
+            }) => {
+                return Err(CollectError::HashMismatch {
+                    id: m.id(),
+                    path,
+                    expected,
+                    found,
+                });
+            }
+            Err(MediaCheckError::Io { path, source }) => return Err(io_err(&path, &source)),
+            Ok(MediaLocation::Missing) => {
                 return Err(CollectError::MissingMedia {
                     id: m.id(),
                     path: m.path_absolute().to_owned(),
@@ -164,55 +201,70 @@ pub fn collect_and_save(
 
     let media_dir = media_dir_for(project_file);
     fs::create_dir_all(&media_dir).map_err(|e| io_err(&media_dir, &e))?;
+    if !fs::symlink_metadata(&media_dir)
+        .map_err(|e| io_err(&media_dir, &e))?
+        .is_dir()
+    {
+        return Err(io_err(
+            &media_dir,
+            &std::io::Error::other("expected a local media folder"),
+        ));
+    }
     let media_dir_abs = std::path::absolute(&media_dir).map_err(|e| io_err(&media_dir, &e))?;
     let folder_name = format!("{} Media", project_name(project_file));
 
     let mut out = doc.clone();
     let mut copied = BTreeMap::new();
     let mut already_present = BTreeMap::new();
-    let mut hash_mismatches = Vec::new();
-    let mut taken: Vec<PathBuf> = Vec::new();
     for (m, src) in sources {
-        let src_hash = hash_file(&src).map_err(|e| io_err(&src, &e))?;
-        if src_hash != m.content_hash().as_str() {
-            hash_mismatches.push(m.id());
-        }
-        let in_folder = src.parent().is_some_and(|p| same_file(p, &media_dir_abs));
-        let dest = if in_folder {
-            let dest = media_dir_abs.join(src.file_name().unwrap_or_default());
+        let (dest, present) = pick_destination(&media_dir_abs, &src, m.content_hash().as_str())?;
+        if present {
             already_present.insert(m.id(), dest.clone());
-            dest
         } else {
-            let (dest, present) = pick_destination(&media_dir_abs, &src, &src_hash, &taken)?;
-            if present {
-                already_present.insert(m.id(), dest.clone());
-            } else {
-                fs::copy(&src, &dest).map_err(|e| io_err(&dest, &e))?;
-                copied.insert(m.id(), dest.clone());
-            }
-            dest
-        };
-        taken.push(dest.clone());
+            // Avoid fs::copy: a competing writer or a dangling link must
+            // never cause us to truncate an existing file.
+            let mut input = fs::File::open(&src).map_err(|e| io_err(&src, &e))?;
+            let mut output = fs::File::create_new(&dest).map_err(|e| io_err(&dest, &e))?;
+            std::io::copy(&mut input, &mut output)
+                .and_then(|_| output.sync_all())
+                .map_err(|e| io_err(&dest, &e))?;
+            copied.insert(m.id(), dest.clone());
+        }
         let file = dest
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let rewritten = (**m)
             .clone()
-            .with_path_absolute(dest.to_string_lossy().into_owned())
+            .with_path_absolute(
+                dest.to_str()
+                    .ok_or_else(|| io_err(&dest, &std::io::Error::other("path is not UTF-8")))?
+                    .to_owned(),
+            )
             .with_path_relative(Some(format!("{folder_name}/{file}")));
         out = out.with_media(Arc::new(rewritten));
     }
 
     let out = Arc::new(out);
-    let saved = save_atomic(project_file, &out, ext, codec, options)?;
+    let saved = save_atomic_checked(project_file, &out, ext, codec, options, |_| {
+        // Re-read the actual destinations, including reused files, after
+        // project verification and immediately before replacing the target.
+        for m in out.media().values() {
+            verify_media(m, Path::new(m.path_absolute())).map_err(|e| SaveError {
+                step: SaveStep::Verify,
+                kind: SaveErrorKind::Io(format!("media {}: {e}", m.id())),
+                cleanup_error: None,
+            })?;
+        }
+        Ok(())
+    })?;
     Ok((
         out,
         CollectReport {
             media_dir: media_dir_abs,
             copied,
             already_present,
-            hash_mismatches,
+            hash_mismatches: Vec::new(),
             saved,
         },
     ))
