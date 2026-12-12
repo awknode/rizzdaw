@@ -47,6 +47,41 @@ pub struct TransportBar {
     scope: Vec<f32>,
     visualizer: Visualizer,
     bpm_edit: Option<f64>,
+    native: bool,
+    request: Option<AppMenu>,
+    xruns: u64,
+    flash_until: f64,
+}
+
+/// Application-only commands outside the shared keymap.
+#[derive(Debug, Clone, Copy)]
+pub enum AppMenu {
+    Settings,
+    Collect,
+    Export,
+    AddTrack,
+    Plugins,
+}
+
+impl super::RizzUi {
+    /// Enables native project operations without exposing them in the demo.
+    pub fn enable_app_menu(&mut self) {
+        self.transport.native = true;
+    }
+    pub fn take_app_menu(&mut self) -> Option<AppMenu> {
+        self.transport.request.take()
+    }
+    /// The host keeps this continuation while the verified write is in flight.
+    pub fn pending_guard(&self) -> Option<super::dialogs::GuardedAction> {
+        self.unsaved.pending().cloned()
+    }
+    pub fn resume_after_save(
+        &mut self,
+        action: super::dialogs::GuardedAction,
+        model: &mut dyn UiModel,
+    ) {
+        self.guard(action, model);
+    }
 }
 
 impl TransportBar {
@@ -92,6 +127,22 @@ impl TransportBar {
                 );
                 ui.add_space(4.0);
                 menu(ui, intents);
+                if self.native {
+                    ui.menu_button("Project", |ui| {
+                        for (title, command) in [
+                            ("Add audio track", AppMenu::AddTrack),
+                            ("Collect and Save…", AppMenu::Collect),
+                            ("Export JSON (debug)…", AppMenu::Export),
+                            ("Plugin controls", AppMenu::Plugins),
+                            ("Settings…", AppMenu::Settings),
+                        ] {
+                            if ui.button(title).clicked() {
+                                self.request = Some(command);
+                                ui.close();
+                            }
+                        }
+                    });
+                }
                 ui.add_space(8.0);
 
                 if ui
@@ -179,9 +230,15 @@ impl TransportBar {
                         .speed(0.1)
                         .width(96.0),
                 );
+                if r.drag_started() {
+                    intents.action(ModelAction::BeginGesture("Change Tempo".into()));
+                }
                 if r.changed() {
                     self.bpm_edit = Some(bpm);
                     intents.action(ModelAction::SetTempo(bpm));
+                }
+                if r.drag_stopped() {
+                    intents.action(ModelAction::EndGesture);
                 }
                 if !r.dragged() && !r.has_focus() {
                     self.bpm_edit = None;
@@ -196,7 +253,7 @@ impl TransportBar {
                         .add(
                             Button::new("Search")
                                 .with_icon(Icon::Search)
-                                .min_size(Vec2::new(150.0, 30.0))
+                                .min_size(Vec2::new(if self.native { 100.0 } else { 150.0 }, 30.0))
                                 .shortcut(shortcut_text(CommandId::CommandPalette))
                                 .tooltip("Command palette"),
                         )
@@ -205,7 +262,16 @@ impl TransportBar {
                         intents.command(CommandId::CommandPalette);
                     }
                     self.visualizer(ui, model);
-                    cpu_meter(ui, &status);
+                    let time = ui.input(|i| i.time);
+                    if self.xruns < status.xrun_count {
+                        self.flash_until = time + 0.3;
+                    }
+                    self.xruns = status.xrun_count;
+                    let flash = time < self.flash_until;
+                    if flash {
+                        ui.ctx().request_repaint();
+                    }
+                    cpu_meter(ui, &status, flash);
                 });
             },
         );
@@ -220,9 +286,8 @@ impl TransportBar {
         };
         self.scope.clear();
         model.scope(&mut self.scope);
-        // Mode changes are intentionally view-local in Wave 1. The returned
-        // action stream is available for T-22 if visualizer mode becomes a
-        // persisted layout preference.
+        // Only the UI thread consumes the master's mono samples. The
+        // visualizer owns the FFT history and stop/fade behaviour.
         let _actions = self.visualizer.show(
             ui,
             Vec2::new(w, 36.0),
@@ -253,7 +318,7 @@ fn chip(ui: &mut Ui, text: &str, name: &str) {
     ui.painter().galley(rect.center() - g.size() * 0.5, g, TEXT);
 }
 
-fn cpu_meter(ui: &mut Ui, status: &crate::model::EngineStatusSnapshot) {
+fn cpu_meter(ui: &mut Ui, status: &crate::model::EngineStatusSnapshot, flash: bool) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(86.0, 28.0), Sense::hover());
     let load = status.callback_load_pct_avg.clamp(0.0, 100.0);
     resp.widget_info(|| WidgetInfo::slider(true, f64::from(load), "Audio engine load"));
@@ -284,12 +349,12 @@ fn cpu_meter(ui: &mut Ui, status: &crate::model::EngineStatusSnapshot) {
         Pos2::new(rect.left(), rect.bottom() - 8.0),
         Vec2::new(rect.width(), 4.0),
     );
-    p.rect_filled(bar, 2, RAISED);
+    p.rect_filled(bar, 2, if flash { DANGER } else { RAISED });
     let w = bar.width() * load / 100.0;
     if w > 0.5 {
-        let c = if load > 80.0 {
+        let c = if load > 90.0 || flash {
             DANGER
-        } else if load > 60.0 {
+        } else if load > 70.0 {
             WARNING
         } else {
             lerp_color(ACCENT_A, ACCENT_B, load / 100.0)

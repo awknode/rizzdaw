@@ -1,15 +1,11 @@
 //! Docked panels: the browser (left), and the mixer and device chain (bottom).
 //!
 //! Mixer and device-chain rendering is implemented by the pure T-21 views.
-//! This module is only the temporary Wave-1 adapter between those views and
-//! the current `UiModel`; T-22 replaces the adapter with real document ids,
-//! device slots, undo gestures and engine projections.
-
-use std::collections::HashMap;
+//! All editing actions return to the stable-ID model, including gesture edges.
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
-use rizz_core::edit::{DeviceTarget, EditCommand, TrackMix};
-use rizz_core::ids::TrackId;
+use rizz_core::edit::DeviceTarget;
+use rizz_core::{BuiltinKind, DeviceId};
 
 use super::Intents;
 use super::layout::{BrowserTab, DockTab, LayoutState};
@@ -20,26 +16,46 @@ use crate::theme::{
 use crate::toasts;
 use crate::views::StereoMeterData;
 use crate::views::devices::{
-    DeviceChainAction, DeviceChainData, DeviceChainView, FakeDeviceData, apply_command_to_data,
+    DeviceCardData, DeviceChainAction, DeviceChainData, DeviceChainView, DevicePickerEntry,
 };
 use crate::views::mixer::{MasterStripData, MixerAction, MixerData, MixerStripData, MixerView};
 use crate::widgets::tabs::segmented;
 
-/// Local state of the dock views.
-///
-/// Mixer/device view state is interaction-only (gestures/reorder). Until the
-/// T-20/T-22 document seam exposes real device chains, device edits are also
-/// applied to deterministic view-local chain snapshots; mixer edits are still
-/// translated into the existing `ModelAction` seam at this boundary.
+/// Non-document information supplied by the host application each frame.
+#[derive(Debug)]
+pub struct DockInput {
+    pub chain: DeviceChainData,
+    pub files: std::sync::Arc<Vec<String>>,
+    pub plugins: Vec<(String, bool)>,
+    pub master_latency: u32,
+}
+
+#[derive(Debug)]
+pub enum DockAction {
+    ChooseFolder,
+    Insert(String),
+    Presets(DeviceId),
+    PluginControls,
+}
+
+impl super::RizzUi {
+    pub fn project_docks(&mut self, input: DockInput) {
+        self.docks.live = Some(input);
+    }
+    pub fn take_dock_actions(&mut self) -> Vec<DockAction> {
+        std::mem::take(&mut self.docks.actions)
+    }
+}
+
+/// Interaction state plus one read-only projection, never an editable mirror.
 #[derive(Debug, Default)]
 pub struct DockState {
     /// Browser search query.
     pub search: String,
-    /// View-local selected track index (replaced by canonical selection in T-22).
-    pub selected_track: usize,
     mixer_view: MixerView,
     device_view: DeviceChainView,
-    device_chains: HashMap<TrackId, DeviceChainData>,
+    live: Option<DockInput>,
+    actions: Vec<DockAction>,
 }
 
 const FILES: &[&str] = &[
@@ -79,14 +95,30 @@ pub fn browser(ui: &mut Ui, layout: &mut LayoutState, state: &mut DockState, mod
     });
     ui.add_space(8.0);
     let q = state.search.to_lowercase();
-    let devices = model.insertable_devices();
+    if layout.browser_tab == BrowserTab::Files
+        && state.live.is_some()
+        && ui.button("Choose folder…").clicked()
+    {
+        state.actions.push(DockAction::ChooseFolder);
+    }
+    let devices = model.insertable_devices().into_iter().take(3).collect();
     let (items, icon): (Vec<String>, Icon) = match layout.browser_tab {
         BrowserTab::Files => (
-            FILES.iter().map(|s| (*s).to_owned()).collect(),
+            state.live.as_ref().map_or_else(
+                || FILES.iter().map(|s| (*s).to_owned()).collect(),
+                |input| input.files.as_ref().clone(),
+            ),
             Icon::FileAudio,
         ),
         BrowserTab::Devices => (devices, Icon::SlidersHorizontal),
-        BrowserTab::Plugins => (Vec::new(), Icon::Plug),
+        BrowserTab::Plugins => (
+            state
+                .live
+                .iter()
+                .flat_map(|input| input.plugins.iter().map(|(n, _)| n.clone()))
+                .collect(),
+            Icon::Plug,
+        ),
     };
     let items: Vec<String> = items
         .into_iter()
@@ -109,20 +141,34 @@ pub fn browser(ui: &mut Ui, layout: &mut LayoutState, state: &mut DockState, mod
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for name in items {
-                browser_row(ui, icon, &name);
+                let enabled = layout.browser_tab != BrowserTab::Plugins
+                    || state
+                        .live
+                        .iter()
+                        .any(|d| d.plugins.iter().any(|(n, ok)| *ok && *n == name));
+                if browser_row(ui, icon, &name, enabled) && icon != Icon::FileAudio {
+                    state.actions.push(DockAction::Insert(name));
+                }
             }
         });
 }
 
-fn browser_row(ui: &mut Ui, icon: Icon, name: &str) {
+fn browser_row(ui: &mut Ui, icon: Icon, path: &str, enabled: bool) -> bool {
+    let name = if icon == Icon::FileAudio {
+        path.rsplit(['/', '\\']).next().unwrap_or(path)
+    } else {
+        path
+    };
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click_and_drag());
     let n = name.to_owned();
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &n));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, enabled, &n));
     // Files can be dragged onto the arrange timeline (R-UI-02); the arrange
     // view accepts the drop and emits `ModelAction::ImportFiles`.
     if icon == Icon::FileAudio {
-        resp.dnd_set_drag_payload(FileDragPayload { path: n.clone() });
+        resp.dnd_set_drag_payload(FileDragPayload {
+            path: path.to_owned(),
+        });
     }
     let r = rect.shrink2(Vec2::new(8.0, 1.0));
     let hover = theme::animate_bool(ui.ctx(), resp.id.with("h"), resp.hovered());
@@ -147,8 +193,13 @@ fn browser_row(ui: &mut Ui, icon: Icon, name: &str) {
         Align2::LEFT_CENTER,
         name,
         theme::body(theme::FONT_BODY),
-        TEXT,
+        if enabled { TEXT } else { TEXT_DIM },
     );
+    if !enabled {
+        resp.on_hover_text("Not supported yet");
+        return false;
+    }
+    resp.on_hover_text(path).clicked()
 }
 
 /// A search text field with a leading icon.
@@ -214,14 +265,33 @@ pub fn bottom_dock(
             &[(DockTab::Mixer, "Mixer"), (DockTab::Devices, "Devices")],
         );
         ui.add_space(8.0);
-        let track_count = model.doc().tracks.len();
-        if track_count == 0 {
-            state.selected_track = 0;
-        } else {
-            state.selected_track = state.selected_track.min(track_count - 1);
-        }
         if layout.dock_tab == DockTab::Devices
-            && let Some(t) = model.doc().tracks.get(state.selected_track)
+            && let Some(input) = &state.live
+        {
+            let selected = model.selection();
+            egui::ComboBox::from_id_salt("chain-owner")
+                .selected_text(input.chain.owner_name.as_deref().unwrap_or("Master"))
+                .show_ui(ui, |ui| {
+                    for (id, name) in model
+                        .doc()
+                        .tracks
+                        .iter()
+                        .map(|t| (Some(t.id), t.name.as_str()))
+                        .chain([(None, "Master")])
+                    {
+                        if ui.selectable_label(selected.track == id, name).clicked() {
+                            intents.action(ModelAction::Select(crate::model::Selection {
+                                track: id,
+                                clips: vec![],
+                            }));
+                        }
+                    }
+                });
+            if ui.button("Plugin controls").clicked() {
+                state.actions.push(DockAction::PluginControls);
+            }
+        } else if layout.dock_tab == DockTab::Devices
+            && let Some(t) = model.doc().tracks.first()
         {
             ui.label(
                 egui::RichText::new(format!("Track: {}", t.name))
@@ -229,22 +299,19 @@ pub fn bottom_dock(
                     .color(TEXT_DIM),
             );
         }
+        if let Some(input) = &state.live {
+            ui.weak(format!(
+                "Master latency: {} samples  ·  Clips: {}",
+                input.master_latency,
+                model.engine().master_clip_count
+            ));
+        }
     });
     ui.add_space(8.0);
     match layout.dock_tab {
         DockTab::Mixer => mixer_panel(ui, state, model, intents),
-        DockTab::Devices => device_chain_panel(ui, state, model),
+        DockTab::Devices => device_chain_panel(ui, state, model, intents),
     }
-}
-
-/// Deterministic temporary ids used only by the Wave-1 shell adapter.
-///
-/// The current `UiModel` projection does not expose document ids. T-22 must
-/// replace this positional mapping with real `TrackId`s from the document. The
-/// ids never leave `app_shell` except inside the pure views' emitted commands.
-fn shell_track_id(index: usize) -> TrackId {
-    const BASE: u128 = 0x5421_0000_0000_0000_0000_0000_0000;
-    TrackId::from_u128(BASE + index as u128)
 }
 
 fn meter_data(m: MeterReading) -> StereoMeterData {
@@ -258,13 +325,20 @@ fn meter_data(m: MeterReading) -> StereoMeterData {
 
 fn mixer_panel(ui: &mut Ui, state: &mut DockState, model: &dyn UiModel, intents: &mut Intents) {
     let doc = model.doc();
+    let selected = model.selection().track.or_else(|| {
+        if state.live.is_none() {
+            doc.tracks.first().map(|t| t.id)
+        } else {
+            None
+        }
+    });
     let data = MixerData {
         tracks: doc
             .tracks
             .iter()
             .enumerate()
             .map(|(index, t)| MixerStripData {
-                track_id: shell_track_id(index),
+                track_id: t.id,
                 name: t.name.clone(),
                 color: t.color,
                 volume_db: t.volume_db,
@@ -272,7 +346,7 @@ fn mixer_panel(ui: &mut Ui, state: &mut DockState, model: &dyn UiModel, intents:
                 mute: t.mute,
                 solo: t.solo,
                 meter: meter_data(model.track_meter(index)),
-                selected: index == state.selected_track,
+                selected: selected == Some(t.id),
             })
             .collect(),
         master: MasterStripData {
@@ -284,74 +358,73 @@ fn mixer_panel(ui: &mut Ui, state: &mut DockState, model: &dyn UiModel, intents:
     for action in state.mixer_view.show(ui, &data) {
         match action {
             MixerAction::SelectTrack(track) => {
-                if let Some(index) = data.tracks.iter().position(|t| t.track_id == track) {
-                    state.selected_track = index;
-                }
+                intents.action(ModelAction::Select(crate::model::Selection {
+                    track: Some(track),
+                    clips: vec![],
+                }));
             }
-            MixerAction::Command(EditCommand::SetTrackMix { track, mix }) => {
-                let Some(index) = data.tracks.iter().position(|t| t.track_id == track) else {
-                    continue;
-                };
-                match mix {
-                    TrackMix::Volume(v) => {
-                        intents.action(ModelAction::SetTrackVolume(index, v.get()));
-                    }
-                    TrackMix::Pan(v) => intents.action(ModelAction::SetTrackPan(index, v)),
-                    TrackMix::Mute(v) => intents.action(ModelAction::SetMute(index, v)),
-                    TrackMix::Solo(v) => intents.action(ModelAction::SetSolo(index, v)),
-                }
-            }
-            MixerAction::Command(EditCommand::SetMasterVolume { volume_db }) => {
-                intents.action(ModelAction::SetMasterVolume(volume_db.get()));
-            }
-            // The legacy `ModelAction` seam cannot represent undo gestures.
-            // T-22 consumes these edges directly; ignoring them here is better
-            // than losing or duplicating the continuous parameter commands.
-            MixerAction::BeginGesture(_) | MixerAction::EndGesture | MixerAction::Command(_) => {}
+            MixerAction::Command(cmd) => intents.action(ModelAction::Edit(cmd)),
+            MixerAction::BeginGesture(label) => intents.action(ModelAction::BeginGesture(label)),
+            MixerAction::EndGesture => intents.action(ModelAction::EndGesture),
         }
     }
 }
 
-fn device_chain_panel(ui: &mut Ui, state: &mut DockState, model: &dyn UiModel) {
-    if model.doc().tracks.is_empty() {
-        toasts::empty_state(
-            ui,
-            ui.available_rect_before_wrap(),
-            Icon::Plug,
-            "No track selected",
-            "Select a track to see its devices",
-        );
-        return;
-    }
-
-    let index = state
-        .selected_track
-        .min(model.doc().tracks.len().saturating_sub(1));
-    let track_id = shell_track_id(index);
-    let target = DeviceTarget::Track(track_id);
-    let view = &mut state.device_view;
-    let chain = state.device_chains.entry(track_id).or_insert_with(|| {
-        // Distinct deterministic seeds keep egui ids stable while avoiding
-        // accidental reuse between per-track demo chains.
-        FakeDeviceData::chain(target, 0xD21_0000 + index as u128 * 0x1000)
-    });
-    chain.target = target;
-    chain.owner_name = model.doc().tracks.get(index).map(|t| t.name.clone());
-    chain.sample_rate = model.engine().sample_rate.max(1);
-
-    for action in view.show(ui, chain) {
+fn device_chain_panel(
+    ui: &mut Ui,
+    state: &mut DockState,
+    model: &dyn UiModel,
+    intents: &mut Intents,
+) {
+    let projection;
+    let chain = if let Some(input) = &state.live {
+        &input.chain
+    } else {
+        // Engine-free DocumentController hosts can still edit built-ins.
+        let doc = model.doc();
+        let track = model
+            .selection()
+            .track
+            .and_then(|id| doc.tracks.iter().find(|t| t.id == id))
+            .or_else(|| doc.tracks.first());
+        let devices = track.map_or(&doc.master_devices, |t| &t.devices);
+        projection = DeviceChainData {
+            target: track.map_or(DeviceTarget::Master, |t| DeviceTarget::Track(t.id)),
+            owner_name: track.map(|t| t.name.clone()),
+            sample_rate: model.engine().sample_rate,
+            devices: devices
+                .iter()
+                .filter_map(|d| {
+                    let kind = match d.kind_label.as_str() {
+                        "Gain/Pan" => BuiltinKind::GainPan,
+                        "Filter" => BuiltinKind::Filter,
+                        "Compressor" => BuiltinKind::Compressor,
+                        _ => return None,
+                    };
+                    let mut card = DeviceCardData::builtin(d.id, kind, &d.params);
+                    card.enabled = d.enabled;
+                    Some(card)
+                })
+                .collect(),
+            available_devices: [
+                BuiltinKind::GainPan,
+                BuiltinKind::Filter,
+                BuiltinKind::Compressor,
+            ]
+            .into_iter()
+            .map(DevicePickerEntry::builtin)
+            .collect(),
+        };
+        &projection
+    };
+    for action in state.device_view.show(ui, chain) {
         match action {
-            DeviceChainAction::Command(cmd) => {
-                // Wave 1 has no document-device seam in `UiModel`, so the dock
-                // uses the pure view's local adapter. This preserves direct,
-                // testable interaction while keeping all command generation in
-                // core form. T-22 replaces only this arm with document/undo
-                // application and engine projection.
-                apply_command_to_data(chain, &cmd);
+            DeviceChainAction::Command(cmd) => intents.action(ModelAction::Edit(cmd)),
+            DeviceChainAction::BeginGesture(label) => {
+                intents.action(ModelAction::BeginGesture(label))
             }
-            DeviceChainAction::BeginGesture(_)
-            | DeviceChainAction::EndGesture
-            | DeviceChainAction::ShowPresets(_) => {}
+            DeviceChainAction::EndGesture => intents.action(ModelAction::EndGesture),
+            DeviceChainAction::ShowPresets(id) => state.actions.push(DockAction::Presets(id)),
         }
     }
 }
