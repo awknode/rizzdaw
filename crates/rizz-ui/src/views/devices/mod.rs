@@ -1,0 +1,558 @@
+//! Horizontal device-chain panel (R-UI-04).
+//!
+//! Cards are data-driven snapshots. Every user edit is returned as an
+//! `EditCommand` (or as the small view action `ShowPresets`) rather than being
+//! applied here. This keeps the panel independent of the parallel Wave-2 model
+//! redesign and lets T-22 route edits through document/undo/ParamBlock paths.
+
+mod data;
+mod param_knob;
+mod visuals;
+
+use egui::{Align2, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo};
+
+use rizz_core::document::BuiltinKind;
+use rizz_core::edit::EditCommand;
+use rizz_core::ids::DeviceId;
+
+pub use data::{
+    CompressorLiveData, DeviceCardData, DeviceChainData, DeviceParamData, DevicePickerEntry,
+    DevicePickerKind, FakeDeviceData, apply_command_to_data,
+};
+pub use param_knob::{ParamKnob, format_param_value};
+pub use visuals::{
+    FILTER_MAX_HZ, FILTER_MIN_HZ, compressor_static_output_db, compressor_transfer_samples,
+    filter_curve_db, filter_curve_samples, filter_db_to_y, filter_handle_norm, filter_settings,
+    filter_y_to_db, freq_to_norm, norm_to_freq, paint_compressor_visual, paint_filter_curve,
+};
+
+use super::{EditEvent, GestureTracker};
+use crate::theme::{
+    self, ACCENT_A, Icon, RADIUS_CONTROL, RADIUS_PANEL, STROKE, TEXT_DIM, lerp_color,
+};
+use crate::widgets::{Button, ButtonKind, Card, Toggle};
+
+/// User intent emitted by [`DeviceChainView`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeviceChainAction {
+    /// Starts one continuous parameter undo gesture.
+    BeginGesture(String),
+    /// A pure document edit.
+    Command(EditCommand),
+    /// Ends the current continuous parameter gesture.
+    EndGesture,
+    /// The user opened the presets menu item. Preset browsing is a T-22/app
+    /// responsibility in Wave 2; the view deliberately emits a placeholder.
+    ShowPresets(DeviceId),
+}
+
+impl From<EditEvent> for DeviceChainAction {
+    fn from(e: EditEvent) -> Self {
+        match e {
+            EditEvent::BeginGesture(label) => Self::BeginGesture(label),
+            EditEvent::Command(cmd) => Self::Command(cmd),
+            EditEvent::EndGesture => Self::EndGesture,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ReorderDrag {
+    device: DeviceId,
+    accumulated_x: f32,
+}
+
+/// Stateful device-chain component. State is limited to gestures/reorder drag;
+/// the chain itself is always supplied as input data.
+#[derive(Debug, Default)]
+pub struct DeviceChainView {
+    gestures: GestureTracker,
+    reorder: Option<ReorderDrag>,
+}
+
+impl DeviceChainView {
+    /// Creates a device-chain view.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Draws the horizontal device chain and returns emitted intent.
+    pub fn show(&mut self, ui: &mut Ui, data: &DeviceChainData) -> Vec<DeviceChainAction> {
+        let mut out = Vec::new();
+        egui::ScrollArea::horizontal()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.add_space(12.0);
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if data.devices.is_empty() {
+                        ui.vertical(|ui| {
+                            ui.add_space(12.0);
+                            ui.label(
+                                egui::RichText::new("No devices")
+                                    .font(theme::medium(theme::FONT_BODY))
+                                    .color(TEXT_DIM),
+                            );
+                            ui.label(
+                                egui::RichText::new("Use + to insert a device")
+                                    .font(theme::body(theme::FONT_SMALL))
+                                    .color(TEXT_DIM.gamma_multiply(0.75)),
+                            );
+                        });
+                    }
+                    for index in 0..data.devices.len() {
+                        self.add_button(ui, data, index, &mut out);
+                        let width = card_width(&data.devices[index]);
+                        ui.allocate_ui(Vec2::new(width, ui.available_height()), |ui| {
+                            self.device_card(ui, data, index, width, &mut out);
+                        });
+                    }
+                    self.add_button(ui, data, data.devices.len(), &mut out);
+                    ui.add_space(12.0);
+                });
+            });
+        out
+    }
+
+    fn add_button(
+        &mut self,
+        ui: &mut Ui,
+        data: &DeviceChainData,
+        index: usize,
+        out: &mut Vec<DeviceChainAction>,
+    ) {
+        ui.push_id(("device-add", index), |ui| {
+            // Insertion slots are fixed-width columns. Centring directly in
+            // the horizontal scroll layout would otherwise consume the whole
+            // scroll width and push cards far off-screen.
+            let slot = Vec2::new(42.0, ui.available_height().min(170.0));
+            ui.allocate_ui(slot, |ui| {
+                ui.with_layout(
+                    egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                    |ui| {
+                        let r = ui.add(
+                            Button::icon(
+                                Icon::Plus,
+                                format!("Insert device at position {}", index + 1),
+                            )
+                            .kind(ButtonKind::Secondary)
+                            .min_size(Vec2::new(34.0, 34.0)),
+                        );
+                        egui::Popup::menu(&r).show(|ui| {
+                            ui.set_min_width(170.0);
+                            for entry in &data.available_devices {
+                                if ui.button(&entry.name).clicked() {
+                                    out.push(DeviceChainAction::Command(
+                                        entry.add_command(data.target, index),
+                                    ));
+                                    ui.close();
+                                }
+                            }
+                            if data.available_devices.is_empty() {
+                                ui.label("No devices available");
+                            }
+                        });
+                    },
+                );
+            });
+        });
+    }
+
+    fn device_card(
+        &mut self,
+        ui: &mut Ui,
+        chain: &DeviceChainData,
+        index: usize,
+        width: f32,
+        out: &mut Vec<DeviceChainAction>,
+    ) {
+        let device = &chain.devices[index];
+        let title = device.title.clone();
+        let accent = if device.enabled {
+            ACCENT_A
+        } else {
+            TEXT_DIM.gamma_multiply(0.5)
+        };
+        // Card::show takes the header and body closures at the same time, so
+        // their mutable captures must be disjoint. Header intent/reorder state
+        // is collected separately and joined in visual order afterwards.
+        let mut reorder = self.reorder.take();
+        let mut header_actions = Vec::new();
+        let mut body_actions = Vec::new();
+        Card::new(title).width(width).accent(accent).show(
+            ui,
+            |ui| {
+                Self::card_header(ui, chain, index, width, &mut reorder, &mut header_actions);
+            },
+            |ui| {
+                let device = &chain.devices[index];
+                let kind = BuiltinKind::from_type_str(&device.type_id);
+                match kind {
+                    Some(BuiltinKind::Filter) => {
+                        let settings = filter_settings(&device.params);
+                        let rect =
+                            Rect::from_min_size(ui.cursor().min, Vec2::new(width - 26.0, 76.0));
+                        let (_, response) =
+                            ui.allocate_exact_size(rect.size(), Sense::click_and_drag());
+                        response.widget_info(|| {
+                            WidgetInfo::slider(
+                                device.enabled,
+                                f64::from(settings.freq_hz),
+                                "Filter frequency and gain handle",
+                            )
+                        });
+                        paint_filter_curve(ui, rect, &settings, chain.sample_rate, device.enabled);
+                        self.filter_handle_input(
+                            ui,
+                            &response,
+                            rect,
+                            device,
+                            &settings,
+                            &mut body_actions,
+                        );
+                        ui.add_space(4.0);
+                        self.param_rows(ui, device, 5, &mut body_actions);
+                    }
+                    Some(BuiltinKind::Compressor) => {
+                        ui.horizontal(|ui| {
+                            let visual_w = 104.0;
+                            let curve = Rect::from_min_size(ui.cursor().min, Vec2::new(88.0, 88.0));
+                            let meter = Rect::from_min_size(
+                                Pos2::new(curve.right() + 5.0, curve.top()),
+                                Vec2::new(9.0, 88.0),
+                            );
+                            let total = Rect::from_min_max(
+                                curve.min,
+                                Pos2::new(meter.right(), curve.bottom()),
+                            );
+                            let (_, _) =
+                                ui.allocate_exact_size(Vec2::new(visual_w, 92.0), Sense::hover());
+                            paint_compressor_visual(
+                                ui,
+                                curve,
+                                meter,
+                                &device.params,
+                                device.compressor,
+                                device.enabled,
+                            );
+                            let _ = total;
+                            ui.add_space(4.0);
+                            ui.vertical(|ui| {
+                                self.param_rows(ui, device, 3, &mut body_actions);
+                            });
+                        });
+                    }
+                    _ => {
+                        if device.params.is_empty() {
+                            plugin_placeholder(ui, device);
+                        } else {
+                            self.param_rows(ui, device, 5, &mut body_actions);
+                        }
+                    }
+                }
+                ui.add_space(3.0);
+                ui.label(
+                    egui::RichText::new(format!("latency: {} spl", device.latency_samples))
+                        .font(theme::mono(9.5))
+                        .color(TEXT_DIM.gamma_multiply(0.75)),
+                );
+            },
+        );
+        self.reorder = reorder;
+        out.extend(header_actions);
+        out.extend(body_actions);
+    }
+
+    fn card_header(
+        ui: &mut Ui,
+        chain: &DeviceChainData,
+        index: usize,
+        width: f32,
+        reorder: &mut Option<ReorderDrag>,
+        out: &mut Vec<DeviceChainAction>,
+    ) {
+        let device = &chain.devices[index];
+        let device_id = device.id;
+        device_menu(ui, chain, index, out);
+
+        let mut enabled = device.enabled;
+        let toggle_response =
+            ui.add(Toggle::new(&mut enabled, format!("{} enabled", device.title)).hide_label());
+        if toggle_response.changed() && enabled != device.enabled {
+            out.push(DeviceChainAction::Command(EditCommand::SetDeviceEnabled {
+                device: device_id,
+                enabled,
+            }));
+        }
+
+        // Drag reorder handle. The menu remains the keyboard-accessible way to
+        // reorder; dragging is the direct-manipulation path required by R-UI-04.
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(20.0, 24.0), Sense::click_and_drag());
+        let drag_name = format!("Drag {} to reorder", device.title);
+        response
+            .clone()
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &drag_name));
+        let hover = theme::animate_bool(
+            ui.ctx(),
+            response.id.with("h"),
+            response.hovered() || response.dragged(),
+        );
+        if hover > 0.0 {
+            ui.painter().rect_filled(
+                rect,
+                RADIUS_CONTROL,
+                egui::Color32::from_white_alpha((hover * 12.0) as u8),
+            );
+        }
+        Icon::GripVertical.paint(
+            ui,
+            rect.shrink(3.0),
+            14.0,
+            lerp_color(TEXT_DIM, ACCENT_A, hover),
+        );
+        if response.drag_started() {
+            *reorder = Some(ReorderDrag {
+                device: device_id,
+                accumulated_x: 0.0,
+            });
+        }
+        if response.dragged()
+            && let Some(mut drag) = *reorder
+            && drag.device == device_id
+        {
+            drag.accumulated_x += response.drag_delta().x;
+            let threshold = (width * 0.55).max(70.0);
+            if drag.accumulated_x > threshold && index + 1 < chain.devices.len() {
+                out.push(DeviceChainAction::Command(EditCommand::MoveDevice {
+                    device: device_id,
+                    target: chain.target,
+                    index: index + 1,
+                }));
+                drag.accumulated_x = 0.0;
+            } else if drag.accumulated_x < -threshold && index > 0 {
+                out.push(DeviceChainAction::Command(EditCommand::MoveDevice {
+                    device: device_id,
+                    target: chain.target,
+                    index: index - 1,
+                }));
+                drag.accumulated_x = 0.0;
+            }
+            *reorder = Some(drag);
+        }
+        if response.drag_stopped() {
+            *reorder = None;
+        }
+    }
+
+    fn filter_handle_input(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        rect: Rect,
+        device: &DeviceCardData,
+        settings: &rizz_dsp::FilterSettings,
+        out: &mut Vec<DeviceChainAction>,
+    ) {
+        let mut cmds = Vec::new();
+        if response.dragged()
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            let xn = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+            let yn = ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+            let freq = visuals::norm_to_freq(xn);
+            if (freq - settings.freq_hz).abs() / settings.freq_hz.max(1.0) > 0.0005 {
+                cmds.push(EditCommand::SetParam {
+                    device: device.id,
+                    key: "freq_hz".to_owned(),
+                    value: freq,
+                });
+            }
+            if visuals::filter_uses_gain(settings.mode) {
+                let gain = visuals::filter_y_to_db(yn);
+                if (gain - settings.gain_db).abs() > 0.03 {
+                    cmds.push(EditCommand::SetParam {
+                        device: device.id,
+                        key: "gain_db".to_owned(),
+                        value: gain,
+                    });
+                }
+            }
+        }
+        let mut edits = Vec::new();
+        self.gestures
+            .commands(&mut edits, response, "Filter Curve", cmds);
+        out.extend(edits.into_iter().map(DeviceChainAction::from));
+        if response.dragged() {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn param_rows(
+        &mut self,
+        ui: &mut Ui,
+        device: &DeviceCardData,
+        per_row: usize,
+        out: &mut Vec<DeviceChainAction>,
+    ) {
+        for row in device.params.chunks(per_row.max(1)) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for param in row {
+                    let mut value = param.value;
+                    let response = ui.add(
+                        ParamKnob::new(&mut value, param.desc)
+                            .diameter(34.0)
+                            .enabled(device.enabled),
+                    );
+                    let cmd =
+                        (value.to_bits() != param.value.to_bits()).then(|| EditCommand::SetParam {
+                            device: device.id,
+                            key: param.desc.key.to_owned(),
+                            value,
+                        });
+                    let mut edits = Vec::new();
+                    self.gestures.command(
+                        &mut edits,
+                        &response,
+                        &format!("{} {}", device.title, param.desc.name),
+                        cmd,
+                    );
+                    out.extend(edits.into_iter().map(DeviceChainAction::from));
+                }
+            });
+        }
+    }
+}
+
+fn card_width(device: &DeviceCardData) -> f32 {
+    match BuiltinKind::from_type_str(&device.type_id) {
+        Some(BuiltinKind::Filter) => 350.0,
+        Some(BuiltinKind::Compressor) => 420.0,
+        Some(BuiltinKind::GainPan) => 330.0,
+        None if device.params.is_empty() => 250.0,
+        None => 350.0,
+    }
+}
+
+fn device_menu(
+    ui: &mut Ui,
+    chain: &DeviceChainData,
+    index: usize,
+    out: &mut Vec<DeviceChainAction>,
+) {
+    let device = &chain.devices[index];
+    ui.push_id(("device-menu", device.id), |ui| {
+        let r = ui.add(
+            Button::icon(Icon::Ellipsis, format!("{} menu", device.title))
+                .min_size(Vec2::splat(24.0)),
+        );
+        egui::Popup::menu(&r).show(|ui| {
+            if ui.button("Presets…").clicked() {
+                out.push(DeviceChainAction::ShowPresets(device.id));
+                ui.close();
+            }
+            if ui
+                .add_enabled(index > 0, egui::Button::new("Move left"))
+                .clicked()
+            {
+                out.push(DeviceChainAction::Command(EditCommand::MoveDevice {
+                    device: device.id,
+                    target: chain.target,
+                    index: index - 1,
+                }));
+                ui.close();
+            }
+            if ui
+                .add_enabled(
+                    index + 1 < chain.devices.len(),
+                    egui::Button::new("Move right"),
+                )
+                .clicked()
+            {
+                out.push(DeviceChainAction::Command(EditCommand::MoveDevice {
+                    device: device.id,
+                    target: chain.target,
+                    index: index + 1,
+                }));
+                ui.close();
+            }
+            if ui.button("Remove").clicked() {
+                out.push(DeviceChainAction::Command(EditCommand::RemoveDevice {
+                    device: device.id,
+                }));
+                ui.close();
+            }
+        });
+    });
+}
+
+fn plugin_placeholder(ui: &mut Ui, device: &DeviceCardData) {
+    let rect = Rect::from_min_size(ui.cursor().min, Vec2::new(190.0, 74.0));
+    let (_, response) = ui.allocate_exact_size(rect.size(), Sense::hover());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Pane,
+            device.enabled,
+            format!("{} plugin placeholder", device.title),
+        )
+    });
+    ui.painter().rect(
+        rect,
+        RADIUS_PANEL,
+        crate::theme::BG,
+        Stroke::new(1.0, STROKE),
+        StrokeKind::Inside,
+    );
+    Icon::Plug.paint(
+        ui,
+        Rect::from_center_size(rect.center() + egui::vec2(-52.0, -8.0), Vec2::splat(22.0)),
+        22.0,
+        ACCENT_A,
+    );
+    ui.painter().text(
+        rect.center() + egui::vec2(16.0, -12.0),
+        Align2::CENTER_CENTER,
+        "Hosted plugin",
+        theme::medium(theme::FONT_SMALL + 1.0),
+        crate::theme::TEXT,
+    );
+    ui.painter().text(
+        rect.center() + egui::vec2(16.0, 8.0),
+        Align2::CENTER_CENTER,
+        "Parameters are supplied by the host",
+        theme::body(theme::FONT_SMALL),
+        TEXT_DIM,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_core::edit::DeviceTarget;
+    use rizz_core::ids::TrackId;
+
+    #[test]
+    fn picker_entry_creates_builtin_add_command() {
+        let entry = DevicePickerEntry::builtin(BuiltinKind::Filter);
+        let target = DeviceTarget::Track(TrackId::from_u128(7));
+        let cmd = entry.add_command(target, 2);
+        match cmd {
+            EditCommand::AddDevice {
+                target: got,
+                index,
+                kind,
+                ..
+            } => {
+                assert_eq!(got, target);
+                assert_eq!(index, 2);
+                assert_eq!(
+                    kind,
+                    rizz_core::document::DeviceKind::Builtin(BuiltinKind::Filter)
+                );
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+}

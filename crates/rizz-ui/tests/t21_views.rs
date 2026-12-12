@@ -1,0 +1,355 @@
+//! T-21 interaction tests for the pure mixer and device-chain views.
+
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
+use rizz_core::document::BuiltinKind;
+use rizz_core::edit::{DeviceTarget, EditCommand, TrackMix};
+use rizz_core::ids::TrackId;
+use rizz_ui::theme;
+use rizz_ui::views::devices::{
+    DeviceChainAction, DeviceChainView, FakeDeviceData, apply_command_to_data, filter_y_to_db,
+    norm_to_freq,
+};
+use rizz_ui::views::mixer::{MasterStripData, MixerAction, MixerData, MixerStripData, MixerView};
+use rizz_ui::views::visualizer::{Visualizer, VisualizerAction, VisualizerInput, VisualizerMode};
+use rizz_ui::views::{StereoMeterData, devices};
+
+struct DeviceState {
+    view: DeviceChainView,
+    chain: devices::DeviceChainData,
+    actions: Vec<DeviceChainAction>,
+}
+
+fn device_harness() -> Harness<'static, DeviceState> {
+    let chain = FakeDeviceData::chain(DeviceTarget::Track(TrackId::from_u128(77)), 100);
+    Harness::builder()
+        .with_size(egui::vec2(1280.0, 430.0))
+        .with_theme(egui::Theme::Dark)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, s: &mut DeviceState| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        let actions = s.view.show(ui, &s.chain);
+                        // The real consumer will apply commands to the document. Tests use the
+                        // view-local adapter so multi-frame drags behave like a live session.
+                        for action in &actions {
+                            if let DeviceChainAction::Command(cmd) = action {
+                                apply_command_to_data(&mut s.chain, cmd);
+                            }
+                        }
+                        s.actions.extend(actions);
+                    });
+            },
+            DeviceState {
+                view: DeviceChainView::new(),
+                chain,
+                actions: Vec::new(),
+            },
+        )
+}
+
+fn set_param_values(actions: &[DeviceChainAction], key: &str) -> Vec<f32> {
+    actions
+        .iter()
+        .filter_map(|a| match a {
+            DeviceChainAction::Command(EditCommand::SetParam { key: k, value, .. }) if k == key => {
+                Some(*value)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn gesture_counts(actions: &[DeviceChainAction], label: &str) -> (usize, usize) {
+    let begin = actions
+        .iter()
+        .filter(|a| matches!(a, DeviceChainAction::BeginGesture(l) if l == label))
+        .count();
+    let end = actions
+        .iter()
+        .filter(|a| matches!(a, DeviceChainAction::EndGesture))
+        .count();
+    (begin, end)
+}
+
+#[test]
+fn filter_handle_drag_emits_frequency_and_gain_in_one_gesture() {
+    let mut h = device_harness();
+    h.run_steps(2);
+    let node = h.get_by_label("Filter frequency and gain handle");
+    let rect = node.rect();
+    let start = rect.center();
+    let end = egui::pos2(
+        rect.left() + rect.width() * 0.70,
+        rect.top() + rect.height() * 0.25,
+    );
+
+    h.drag_at(start);
+    h.run_steps(1);
+    h.hover_at(egui::pos2(
+        rect.left() + rect.width() * 0.60,
+        rect.top() + rect.height() * 0.38,
+    ));
+    h.run_steps(1);
+    h.hover_at(end);
+    h.run_steps(1);
+    h.drop_at(end);
+    h.run_steps(2);
+
+    let actions = &h.state().actions;
+    assert_eq!(gesture_counts(actions, "Filter Curve"), (1, 1));
+    let freqs = set_param_values(actions, "freq_hz");
+    let gains = set_param_values(actions, "gain_db");
+    assert!(!freqs.is_empty(), "missing freq_hz SetParam");
+    assert!(!gains.is_empty(), "missing gain_db SetParam");
+    let expected_freq = norm_to_freq(0.70);
+    let expected_gain = filter_y_to_db(0.25);
+    let freq = *freqs.last().expect("frequency");
+    let gain = *gains.last().expect("gain");
+    assert!(
+        ((freq - expected_freq) / expected_freq).abs() < 0.03,
+        "freq {freq}, expected {expected_freq}"
+    );
+    assert!(
+        (gain - expected_gain).abs() < 0.2,
+        "gain {gain}, expected {expected_gain}"
+    );
+}
+
+#[test]
+fn one_param_knob_drag_is_one_gesture() {
+    let mut h = device_harness();
+    h.run_steps(2);
+    let node = h.get_by_label("Frequency");
+    let rect = node.rect();
+    let start = rect.center();
+    let end = egui::pos2(start.x, start.y - 42.0);
+
+    h.drag_at(start);
+    h.run_steps(1);
+    h.hover_at(egui::pos2(start.x, start.y - 18.0));
+    h.run_steps(1);
+    h.hover_at(end);
+    h.run_steps(1);
+    h.drop_at(end);
+    h.run_steps(2);
+
+    let actions = &h.state().actions;
+    assert_eq!(gesture_counts(actions, "Filter Frequency"), (1, 1));
+    assert!(
+        !set_param_values(actions, "freq_hz").is_empty(),
+        "knob drag emitted no frequency edits"
+    );
+}
+
+#[test]
+fn bypass_drag_reorder_and_remove_emit_device_commands() {
+    let mut h = device_harness();
+    h.run_steps(2);
+    let filter_id = h
+        .state()
+        .chain
+        .devices
+        .iter()
+        .find(|d| d.type_id == BuiltinKind::Filter.type_str())
+        .expect("filter card")
+        .id;
+
+    h.get_by_label("Filter enabled").click();
+    h.run_steps(2);
+
+    let handle = h.get_by_label("Drag Filter to reorder");
+    let start = handle.rect().center();
+    let end = egui::pos2(start.x - 230.0, start.y);
+    h.drag_at(start);
+    h.run_steps(1);
+    h.hover_at(egui::pos2(start.x - 120.0, start.y));
+    h.run_steps(1);
+    h.hover_at(end);
+    h.run_steps(1);
+    h.drop_at(end);
+    h.run_steps(2);
+
+    h.get_by_label("Filter menu").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::Role::Button, "Remove")
+        .click();
+    h.run_steps(2);
+
+    let actions = &h.state().actions;
+    assert!(
+        actions.iter().any(|a| matches!(
+            a,
+            DeviceChainAction::Command(EditCommand::SetDeviceEnabled { device, enabled: false })
+                if *device == filter_id
+        )),
+        "missing bypass command"
+    );
+    assert!(
+        actions.iter().any(|a| matches!(
+            a,
+            DeviceChainAction::Command(EditCommand::MoveDevice { device, index: 0, .. })
+                if *device == filter_id
+        )),
+        "missing drag reorder command"
+    );
+    assert!(
+        actions.iter().any(|a| matches!(
+            a,
+            DeviceChainAction::Command(EditCommand::RemoveDevice { device })
+                if *device == filter_id
+        )),
+        "missing remove command"
+    );
+}
+
+#[test]
+fn picker_insertion_emits_add_device() {
+    let mut h = device_harness();
+    h.run_steps(2);
+    h.get_by_label("Insert device at position 1").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::Role::Button, "Compressor")
+        .click();
+    h.run_steps(2);
+
+    assert!(
+        h.state().actions.iter().any(|a| matches!(
+            a,
+            DeviceChainAction::Command(EditCommand::AddDevice {
+                kind: rizz_core::document::DeviceKind::Builtin(BuiltinKind::Compressor),
+                index: 0,
+                ..
+            })
+        )),
+        "missing Compressor AddDevice command: {:?}",
+        h.state().actions
+    );
+}
+
+struct MixerState {
+    view: MixerView,
+    actions: Vec<MixerAction>,
+}
+
+fn mixer_harness() -> Harness<'static, MixerState> {
+    Harness::builder()
+        .with_size(egui::vec2(700.0, 430.0))
+        .with_theme(egui::Theme::Dark)
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, s: &mut MixerState| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        let data = MixerData {
+                            tracks: vec![MixerStripData {
+                                track_id: TrackId::from_u128(9),
+                                name: "Kick".to_owned(),
+                                color: theme::ACCENT_A,
+                                volume_db: -3.0,
+                                pan: 0.0,
+                                mute: false,
+                                solo: false,
+                                meter: StereoMeterData::default(),
+                                selected: false,
+                            }],
+                            master: MasterStripData {
+                                volume_db: 0.0,
+                                meter: StereoMeterData::default(),
+                            },
+                        };
+                        s.actions.extend(s.view.show(ui, &data));
+                    });
+            },
+            MixerState {
+                view: MixerView::new(),
+                actions: Vec::new(),
+            },
+        )
+}
+
+#[test]
+fn mute_and_solo_clicks_emit_track_mix_commands() {
+    let mut h = mixer_harness();
+    h.run_steps(2);
+    h.get_by_label("Mute Kick").click();
+    h.run_steps(1);
+    h.get_by_label("Solo Kick").click();
+    h.run_steps(1);
+
+    let mut saw_mute = false;
+    let mut saw_solo = false;
+    for action in &h.state().actions {
+        if let MixerAction::Command(EditCommand::SetTrackMix { track, mix }) = action {
+            assert_eq!(*track, TrackId::from_u128(9));
+            saw_mute |= matches!(mix, TrackMix::Mute(true));
+            saw_solo |= matches!(mix, TrackMix::Solo(true));
+        }
+    }
+    assert!(saw_mute, "missing mute command");
+    assert!(saw_solo, "missing solo command");
+}
+
+struct VizState {
+    visualizer: Visualizer,
+    actions: Vec<VisualizerAction>,
+}
+
+#[test]
+fn visualizer_toggles_to_spectrum_and_paints_through_wgpu() {
+    let rs = create_render_state(
+        default_wgpu_setup(),
+        egui_wgpu::RendererOptions::PREDICTABLE,
+    );
+    rizz_ui::views::visualizer::install(&rs);
+    let renderer = WgpuTestRenderer::from_render_state(rs);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(360.0, 120.0))
+        .with_theme(egui::Theme::Dark)
+        .with_context_setup(theme::install)
+        .with_render_every_step(true)
+        .renderer(renderer)
+        .build_ui_state(
+            |ui, s: &mut VizState| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        // A bin-centred sine gives the spectrum renderer a strong,
+                        // deterministic peak. `show` must exercise the wgpu callback.
+                        let samples: Vec<f32> =
+                            (0..512).map(|i| (i as f32 * 0.19).sin() * 0.8).collect();
+                        s.actions.extend(s.visualizer.show(
+                            ui,
+                            egui::vec2(220.0, 36.0),
+                            VisualizerInput {
+                                samples: &samples,
+                                playing: true,
+                                sample_rate: 48_000,
+                            },
+                        ));
+                    });
+            },
+            VizState {
+                visualizer: Visualizer::new(),
+                actions: Vec::new(),
+            },
+        );
+    h.run_steps(2);
+    h.render().expect("wgpu oscilloscope frame");
+    assert_eq!(h.state().visualizer.mode(), VisualizerMode::Oscilloscope);
+
+    h.get_by_label("OSC").click();
+    h.run_steps(2);
+    h.render().expect("wgpu spectrum frame");
+    assert_eq!(h.state().visualizer.mode(), VisualizerMode::Spectrum);
+    assert!(
+        h.state()
+            .actions
+            .contains(&VisualizerAction::SetMode(VisualizerMode::Spectrum)),
+        "missing spectrum mode action"
+    );
+}

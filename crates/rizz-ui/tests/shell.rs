@@ -32,6 +32,7 @@ fn renderer() -> WgpuTestRenderer {
         egui_wgpu::RendererOptions::PREDICTABLE,
     );
     rizz_ui::widgets::waveform::install(&rs);
+    rizz_ui::views::visualizer::install(&rs);
     WgpuTestRenderer::from_render_state(rs)
 }
 
@@ -127,6 +128,27 @@ fn snapshot_demo_main_window_2560x1440() {
     let mut h = shell_harness(2560.0, 1440.0, MockModel::demo(32), true);
     h.run_steps(3);
     h.snapshot("t15_demo_main_2560x1440");
+}
+
+#[test]
+fn snapshot_devices_dock_1280x720() {
+    let _gpu = gpu_lock();
+    let mut h = shell_harness(1280.0, 720.0, MockModel::demo(32), true);
+    h.run_steps(2);
+    // There is a Devices tab in both docks; choose the lower (bottom-dock) one.
+    let tab = h
+        .get_all_by_label("Devices")
+        .max_by(|a, b| {
+            a.rect()
+                .center()
+                .y
+                .partial_cmp(&b.rect().center().y)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .expect("bottom Devices tab");
+    tab.click();
+    h.run_steps(4);
+    h.snapshot("t21_devices_dock_1280x720");
 }
 
 #[test]
