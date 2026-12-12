@@ -119,6 +119,7 @@ impl Studio {
                                 match self.tab {
                                     Some(Tab::Midi) => self.midi.ui(ui, bpm, head),
                                     Some(Tab::Sampler) => self.sampler.ui(ui, bpm, head),
+                                    Some(Tab::Drums) => self.drum_editor(ui, session, head),
                                     Some(Tab::Record) => self.capture(ui, session),
                                     None => {}
                                 }
@@ -148,6 +149,7 @@ impl Studio {
                 for (tab, name) in [
                     (Tab::Midi, "Piano roll"),
                     (Tab::Sampler, "Sampler"),
+                    (Tab::Drums, "Drums"),
                     (Tab::Record, "Record audio"),
                 ] {
                     if ui.selectable_label(self.tab == Some(tab), name).clicked() {
@@ -157,6 +159,11 @@ impl Studio {
             });
             ui.separator();
             match self.tab {
+                Some(Tab::Drums) => {
+                    ui.add_enabled_ui(editable && self.drums.protected.is_none(), |ui| {
+                        self.drums.files(ui, &mut self.status);
+                    });
+                }
                 Some(Tab::Midi) => {
                     ui.label("Instrument");
                     ui.add_enabled_ui(editable && !self.midi.recording(), |ui| {
@@ -231,7 +238,10 @@ impl Studio {
                 }
             }
         });
-        if !editable || self.tab == Some(Tab::Record) {
+        if !editable
+            || self.tab == Some(Tab::Record)
+            || (self.tab == Some(Tab::Drums) && self.drums.protected.is_some())
+        {
             return;
         }
         Frame::new()
@@ -297,7 +307,9 @@ impl Studio {
                     }
                     ui.colored_label(
                         TEXT_DIM,
-                        if synth {
+                        if self.tab == Some(Tab::Drums) && self.timeline.is_some() {
+                            "Playing a snapshot · Preview again to hear edits"
+                        } else if synth {
                             "Draft saves with project"
                         } else {
                             "Draft saves with project · Print adds a new audio track at cursor"
