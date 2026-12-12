@@ -10,3 +10,26 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+rizz-core.workspace = true
+rizz-engine.workspace = true
+rizz-dsp.workspace = true
+rizz-audio-io.workspace = true
+rizz-media.workspace = true
+rizz-persist.workspace = true
+rizz-plugin.workspace = true
+rizz-plugin-clap.workspace = true
+rizz-ui.workspace = true
+eframe = { workspace = true, features = ["wgpu", "accesskit", "x11", "wayland"] }
+egui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+directories.workspace = true
+rfd.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
+hound.workspace = true
