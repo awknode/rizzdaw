@@ -18,6 +18,8 @@ use rizz_persist::{Extensions, NoCodec, SaveOptions, open_project, save_atomic};
 
 pub const PROJECT: &str = "perf.rizz";
 pub const RATE: u32 = 48_000;
+pub const BLOCK: usize = 256;
+pub const FRAMES: usize = CLIPS as usize * FRAMES_PER_BAR;
 const TRACKS: usize = 32;
 const CLIPS: i64 = 8;
 const FRAMES_PER_BAR: usize = 2 * RATE as usize; // 120 BPM, 4/4
