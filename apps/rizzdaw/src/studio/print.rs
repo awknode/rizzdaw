@@ -99,11 +99,16 @@ fn encode(job: &Job, bytes: &[u8]) -> Result<Value, String> {
 }
 
 #[derive(Clone)]
-pub(super) struct Printed(pub PathBuf, pub i64, pub Option<Value>);
+pub(super) struct Printed(
+    pub PathBuf,
+    pub i64,
+    pub Option<Value>,
+    pub Option<rizz_engine::rack::Rack>,
+);
 
 impl From<(PathBuf, i64)> for Printed {
     fn from((path, at): (PathBuf, i64)) -> Self {
-        Self(path, at, None)
+        Self(path, at, None, None)
     }
 }
 
@@ -118,6 +123,7 @@ pub(super) enum Mode {
 
 pub(super) enum Source {
     Frames(Vec<[f32; 2]>),
+    Beat(Vec<[f32; 2]>, rizz_engine::rack::Rack),
     Instrument(Job, Mode),
 }
 
@@ -133,8 +139,13 @@ pub(super) fn spawn(
         .name("studio-print".into())
         .spawn(move || {
             std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            let mut beat = None;
             let (frames, patch) = match source {
                 Source::Frames(data) => (data, None),
+                Source::Beat(data, rack) => {
+                    beat = Some(rack);
+                    (data, None)
+                }
                 Source::Instrument(job, Mode::Default) => (job.render(&folder)?, None),
                 Source::Instrument(job, Mode::Remember) => {
                     let print = job.render_with_state(&folder, None)?;
@@ -156,7 +167,7 @@ pub(super) fn spawn(
                 }
             };
             write(&path, &frames, rate).map_err(|e| format!("{}: {e}", path.display()))?;
-            Ok(Printed(path, at, patch))
+            Ok(Printed(path, at, patch, beat))
         })
         .map_err(|e| e.to_string())
 }
@@ -352,7 +363,7 @@ mod tests {
         assert!(studio.update_patch(s, Some(value.clone())).is_err());
         assert_eq!(s.studio_data(), Some(&draft));
         s.new_confirmed().unwrap();
-        studio.finished(s, Ok(Printed(path, 0, Some(value))), false);
+        studio.finished(s, Ok(Printed(path, 0, Some(value), None)), false);
         assert!(s.studio_data().is_none());
     }
 }

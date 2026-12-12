@@ -21,7 +21,11 @@ Read the plan. The [recipe](../examples/afterglow/radio-walk.recipe.json)
 stores **Breaks** as a drum draft, adds four copies of the printed WAV to
 **Kit**, lowers Kit by 5 dB, connects it as a cue for Bass, and draws four
 filter points for Lead. The first two steps have different jobs: `rack`
-lets you edit the pattern; `audio` puts sound on the timeline.
+sets the project's drum draft; `audio` puts sound on the timeline. The
+`rack` field **inside** `audio` identifies the pattern that made this WAV.
+That lets you click any printed bar to open its own grid, even after you
+change the project draft. The pattern is supplied by the author; it isn't
+inferred from the filename or transcribed from audio.
 
 ## 2. Open the proposed version
 
@@ -37,7 +41,7 @@ The drums trigger a reduction in bass level without feeding audio into Bass.
 
 ![The restored Breaks grid with velocities and 25 percent swing](screenshots/link-radio.png)
 
-Open **MIDI Studio → Drums**. Choose **Clear steps**, then **Undo beat**.
+Click the first clip on **Kit**. In **Drums**, choose **Clear steps**, then **Undo beat**.
 The four printed clips stay as they were. Try your own pattern and use
 **Preview** to hear it. To put the change on the timeline, move the cursor
 to the beginning, print the new bar, and mute the old Kit when comparing.

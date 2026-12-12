@@ -9,7 +9,7 @@ project from the app or the command line.
 
 [Build and run](#build-and-run) · [First beat](#make-a-beat) · [Studio](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [MCP setup](docs/mcp.md) · [Shortcuts](#keyboard-controls)
 
-> **Link preview.** `preview/link` includes Pulse, Create, Studio, Live and Mix Map. `main`
+> **Workspace preview.** `preview/workspace` includes Link, Pulse, Create, Studio, Live and Mix Map. `main`
 > is the Windows-verified Wave 3 build. Use a copy of your project to try
 > the preview. Older builds won't play the new routing or automation.
 > Windows hardware sign-off is pending a [WASAPI service lifetime review](docs/evidence/T-102.md).
@@ -19,6 +19,7 @@ project from the app or the command line.
 | If you want to… | First step |
 |---|---|
 | Hear a finished arrangement | Open [Afterglow Mix](#follow-a-sound) and press **Space**. |
+| Edit what you hear | [Click a clip](docs/workspace.md) to see its notes, drum steps or trimmed waveform below the timeline. |
 | Write something together | Build [Radio Walk](docs/link.md), a four-bar song with an editable drum grid, bass ducking and a moving filter. |
 | Shape a sound | Select a track, open **Ideas**, and compare changes before you apply one. |
 | Let an agent follow playback | Search for **Agent Link** with **Ctrl+K**. Start with status only. [Connect a local client](docs/mcp.md). |
@@ -27,7 +28,7 @@ project from the app or the command line.
 
 ![The native Drums tab with an editable four-part groove](docs/screenshots/pulse-drums.png)
 
-Open **MIDI Studio → Drums**, choose a groove and press **Preview**.
+Open **Drums**, choose a groove and press **Preview**.
 Each square is one sixteenth note. Click to play a hit, tap it again to
 remove it, or turn a quiet note into an accent. **Print to Arrange** adds
 the bar to the song. Export the grid as JSON to hand it to an agent.
@@ -133,8 +134,8 @@ use **Ctrl+Shift+S** and choose a new `.rizz` filename.
 | [Print a CLAP instrument](docs/studio.md#print-a-clap-instrument) | Recall a saved patch or change one named parameter in up to 16 musical steps during a print. |
 | [Loop the song](docs/studio.md#three-things-you-can-loop) | Select clips or pick a 1/2/4/8-bar range from the Studio strip. |
 
-**Edit a timeline melody:** select the **MIDI · Glass keys** clip, open
-**MIDI Studio → Load selected MIDI**, and move a note. Choose **Update MIDI
+**Edit a timeline melody:** click the **MIDI · Glass keys** clip and move
+a note in the piano roll that opens below. Choose **Update MIDI
 clip** to hear the change in the arrangement. For a second part, use **Add
 MIDI clip**. Each clip keeps its own notes and synth tone. [How playback
 works](docs/live-design.md).
@@ -152,7 +153,7 @@ and [Rustup](https://rustup.rs/). The repository pins Rust 1.100.1.
 | Linux x86-64 | ALSA headers, X11/Wayland development files and a Vulkan driver. [Debian package list and device setup](docs/linux-development.md). |
 
 ```sh
-git clone --branch preview/link https://github.com/mojomast/rizzdaw.git
+git clone --branch preview/workspace https://github.com/mojomast/rizzdaw.git
 cd rizzdaw
 cargo build --locked -p rizzdaw -p rizzdaw-cli
 cargo run --locked -p rizzdaw

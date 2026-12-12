@@ -3,11 +3,14 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
-## Link preview · 2026-12-12
+## Workspace preview · 2026-12-12
 
-Use **`preview/link`** for the complete candidate. It includes Pulse `7bb6f7e`
-and its predecessors. Do not merge individual tasks into this branch.
-See [Linux results](evidence/link-linux.md) for tested workflows and limits.
+Use **`preview/workspace`** for the complete candidate. It includes the
+website `95c3420`, Link `ad3d509` and their predecessors. Do not merge
+individual tasks. See [Linux results](evidence/workspace-linux.md) for
+tested workflows and limits. Walk through [Workspace](workspace.md) at
+1280×720 and on a scaled high-DPI monitor. Check clip switching, editing,
+dock/float transitions, file dialogs, focus and close during recording.
 
 1. On native Windows 10/11 x64 MSVC, build `cargo build --locked -p rizzdaw
    -p rizzdaw-cli -p rizz-test-plugin`. Run

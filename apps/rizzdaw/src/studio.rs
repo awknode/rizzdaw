@@ -286,10 +286,17 @@ impl Studio {
             Some(Tab::Drums) => "Drums",
             _ => "Pattern",
         };
+        // Capture the recipe with the PCM, never from a later draft when
+        // the background writer returns. A shared WAV isn't a clip identity.
+        let source = if self.tab == Some(Tab::Drums) {
+            print::Source::Beat(frames, self.drums.rack.clone())
+        } else {
+            print::Source::Frames(frames)
+        };
         self.printing = Some(print::spawn(
             session.paths.local.join("Prints"),
             name,
-            print::Source::Frames(frames),
+            source,
             rate,
             cursor(session),
         )?);
@@ -346,7 +353,7 @@ impl Studio {
         out: Result<impl Into<print::Printed>, String>,
         take: bool,
     ) {
-        let print::Printed(path, at_ticks, patch) = match out {
+        let print::Printed(path, at_ticks, patch, beat) = match out {
             Ok(ok) => ok.into(),
             Err(e) => {
                 self.status = e;
@@ -370,11 +377,18 @@ impl Studio {
             };
             session.notices.push(notice);
         }
-        match session.apply(ModelAction::ImportFiles {
-            paths: vec![path.clone()],
-            track: None,
-            at_ticks,
-        }) {
+        let import = if let Some(rack) = beat {
+            session.import_beat(path.clone(), at_ticks, rack)
+        } else {
+            session
+                .apply(ModelAction::ImportFiles {
+                    paths: vec![path.clone()],
+                    track: None,
+                    at_ticks,
+                })
+                .map(|_| ())
+        };
+        match import {
             Ok(_) => {
                 self.status = format!("Importing {}", path.display());
                 self.importing = Some(path);

@@ -1,6 +1,7 @@
 # Studio · first session
 
-The strip under the transport opens **MIDI Studio**, **Sampler** and
+Click a timeline clip to open its [matching editor](workspace.md). To start
+from scratch, the strip under the transport opens **MIDI Studio**, **Drums**, **Sampler** and
 **Record**. You can find them by name with **Ctrl+K**. The instructions
 below use the [Afterglow project](../examples/afterglow/README.md), but
 the sampler also has a built-in **Demo** you can try in an empty session.
@@ -9,11 +10,11 @@ the sampler also has a built-in **Demo** you can try in an empty session.
 before starting it for continuous playback. Stop and start again to hear
 your edits. **Print to Arrange** writes a new stereo WAV and places it on a
 new track at the arrangement cursor. With the synth selected you can also
-keep the notes editable. Close Studio to mix or export the song.
+keep the notes editable. Choose **Float** to show the mixer alongside Studio.
 
 ### Make a beat
 
-In **MIDI Studio → Drums**, choose **Pulse**, **Breaks** or **House**.
+In **Drums**, choose **Pulse**, **Breaks** or **House**.
 Preview the groove, change a few notes and press Preview again to hear
 the changes. A printed bar stays in the arrangement while you try
 another variation. See [From a beat to a finished mix](pulse.md) for
@@ -43,8 +44,8 @@ the resulting clips here and keep editing.
 ### Edit a clip on the timeline
 
 Use **Piano roll → Synth → Add MIDI clip** to put the current pattern at
-the arrangement cursor. Select the resulting clip or one of its duplicates
-and click **Load selected MIDI** to bring its notes back into the roll.
+the arrangement cursor. Click the resulting clip or one of its duplicates
+to bring its notes back into the roll.
 **Update MIDI clip** commits your changes in one arrangement undo step.
 Keep the same bar count when editing an already trimmed clip. Use **Add MIDI
 clip** to make a different length variation on another track.
@@ -55,8 +56,7 @@ audio. Keep those files with your project. A future or unsupported pattern
 can still play its backing track. **Print to Arrange** deliberately renders
 a fixed performance; use it for sampler hits or to freeze the sound.
 
-Loading a different clip over a nonempty draft asks for confirmation.
-Cancel keeps the current notes and their undo history. WAV export requires
+Browsing clips leaves the song unchanged. WAV export requires
 the current backing file, but not unreferenced older revisions.
 
 ### Print a CLAP instrument
@@ -146,9 +146,9 @@ Try this variation: with eight even cuts, choose **Clear grid**, then
 place pads **01, 02, 07, 04** on steps **1, 5, 9, 13**. You have replaced
 the third beat of the first bar with the third beat of the second bar.
 
-To start from an existing clip, select it on the timeline, open Sampler
-and choose **Load selected clip · whole source**. This loads the underlying
-audio file, including material outside the current timeline trim.
+Click an audio clip on the timeline to open Sampler with its trimmed range.
+The original file stays intact. For a printed beat with a saved pattern,
+the same click opens Drums instead.
 
 ### Fit a loop to your tempo
 

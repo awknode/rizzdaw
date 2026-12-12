@@ -4,7 +4,7 @@ use egui::{Align2, Color32, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Ui, Vec
 
 use super::Intents;
 use crate::keymap::{CommandId, shortcut_text};
-use crate::model::{ModelAction, Selection, UiModel};
+use crate::model::{ModelAction, UiModel};
 use crate::theme::{
     self, ACCENT_A, ACCENT_B, BG, DANGER, Icon, RADIUS_CONTROL, RAISED, STROKE, SUCCESS, TEXT,
     TEXT_DIM, WARNING, lerp_color,
@@ -57,7 +57,7 @@ pub struct TransportBar {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppMenu {
     MidiStudio,
-    EditMidi,
+    FollowClip(rizz_core::ClipId),
     Drums,
     MixMap,
     Ideas,
@@ -78,36 +78,12 @@ impl super::RizzUi {
         self.transport.native = true;
     }
     pub fn take_app_menu(&mut self) -> Option<AppMenu> {
-        self.transport.request.take()
-    }
-    /// Native dispatch after `ui` has applied selection intents. ClipView
-    /// does not carry recipes: check only the double-clicked clip against
-    /// the current document. Studio validates the notes before loading.
-    pub fn take_app_menu_for(
-        &mut self,
-        doc: &rizz_core::Document,
-        selection: &Selection,
-    ) -> Option<AppMenu> {
-        let clicked = self.arrange.double_clicked_clip.take();
-        if let Some(menu) = self.take_app_menu() {
-            return Some(menu);
-        }
-        let id = clicked?;
-        if selection.clips != [id] {
-            return None;
-        }
-        let clip = doc.track(selection.track?)?.clip(id)?;
-        let text = clip.passthrough().as_json()?;
-        if text.len() > 1024 * 1024 {
-            return None;
-        }
-        let data: serde_json::Value = serde_json::from_str(text).ok()?;
-        let pattern = data.get("org.rizzdaw.pattern")?.as_object()?;
-        (pattern.len() == 3
-            && pattern.get("version")? == 1
-            && pattern.get("instrument")? == "synth"
-            && pattern.get("midi")?.get("notes")?.is_array())
-        .then_some(AppMenu::EditMidi)
+        // Only the app knows which editor owns the selected clip. Forward
+        // the gesture once, including a re-click on an existing selection.
+        self.transport
+            .request
+            .take()
+            .or(self.arrange.clicked_clip.take().map(AppMenu::FollowClip))
     }
     /// The host keeps this continuation while the verified write is in flight.
     pub fn pending_guard(&self) -> Option<super::dialogs::GuardedAction> {
@@ -422,12 +398,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_double_click_selects_then_edits_only_synth_clips() {
-        use crate::{RizzUi, model::DocumentController};
+    fn native_click_requests_follow_after_selection_even_on_reclick() {
+        use crate::{
+            RizzUi,
+            model::{DocumentController, Selection},
+        };
         use egui_kittest::{Harness, kittest::Queryable};
         use rizz_core::{
-            Clip, ClipId, Document, MediaId, Passthrough, ProjectId, ProjectMeta, Rgb, Ticks,
-            Track, TrackId,
+            Clip, ClipId, Document, MediaId, ProjectId, ProjectMeta, Rgb, Ticks, Track, TrackId,
         };
         use std::sync::Arc;
 
@@ -436,61 +414,45 @@ mod tests {
             model: DocumentController,
             actions: Vec<AppMenu>,
         }
-        for (recipe, expected) in [
-            (None, None),
-            (Some(r#"{"other":"org.rizzdaw.pattern"}"#), None),
-            (
-                Some(
-                    r#"{"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{"version":1,"notes":[],"tone":"Silk","scale":"Major","root":0,"step":240,"bars":1}}}"#,
-                ),
-                Some(AppMenu::EditMidi),
-            ),
-        ] {
-            let id = ClipId::new();
-            let track = TrackId::new();
-            let mut clip = Clip::new(id, MediaId::new(), Ticks(0), Ticks(3840))
-                .unwrap()
-                .with_name("Phrase");
-            if let Some(data) = recipe {
-                clip = clip.with_passthrough(Passthrough::from_json(data));
-            }
-            let lane = Track::new(track, "Track", Rgb::new(70, 80, 90)).with_clip(Arc::new(clip));
-            let doc = Document::new(ProjectMeta::new(ProjectId::new(), "test", "t", "0"))
-                .with_tracks(vec![Arc::new(lane)]);
-            let mut h = Harness::builder()
-                .with_size(egui::vec2(1280., 720.))
-                .with_step_dt(1. / 60.)
-                .with_context_setup(theme::install)
-                .build_ui_state(
-                    |ui, host: &mut Host| {
-                        let shell = host.shell.get_or_insert_with(|| {
-                            let mut shell = RizzUi::new(ui.ctx());
-                            shell.enable_app_menu();
-                            shell
-                        });
-                        shell.ui(ui, &mut host.model);
-                        if let Some(action) =
-                            shell.take_app_menu_for(host.model.document(), &host.model.selection())
-                        {
-                            host.actions.push(action);
-                        }
-                    },
-                    Host {
-                        shell: None,
-                        model: DocumentController::new(Arc::new(doc)),
-                        actions: vec![],
-                    },
-                );
-            h.run_steps(3);
-            h.get_by_label("clip Phrase").click();
-            h.run_steps(2);
-            assert_eq!(h.state().model.selection(), Selection::single(id, track));
-            assert!(h.state().actions.is_empty());
-            h.get_by_label("clip Phrase").click();
-            h.run_steps(3);
-            assert_eq!(h.state().actions, expected.as_slice());
-            assert!(!h.state().model.is_dirty());
-        }
+        let id = ClipId::new();
+        let track = TrackId::new();
+        let clip = Clip::new(id, MediaId::new(), Ticks(0), Ticks(3840))
+            .unwrap()
+            .with_name("Phrase");
+        let lane = Track::new(track, "Track", Rgb::new(70, 80, 90)).with_clip(Arc::new(clip));
+        let doc = Document::new(ProjectMeta::new(ProjectId::new(), "test", "t", "0"))
+            .with_tracks(vec![Arc::new(lane)]);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1280., 720.))
+            .with_step_dt(1. / 60.)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, host: &mut Host| {
+                    let shell = host.shell.get_or_insert_with(|| {
+                        let mut shell = RizzUi::new(ui.ctx());
+                        shell.enable_app_menu();
+                        shell
+                    });
+                    shell.ui(ui, &mut host.model);
+                    if let Some(action) = shell.take_app_menu() {
+                        host.actions.push(action);
+                    }
+                },
+                Host {
+                    shell: None,
+                    model: DocumentController::new(Arc::new(doc)),
+                    actions: vec![],
+                },
+            );
+        h.run_steps(3);
+        h.get_by_label("clip Phrase").click();
+        h.run_steps(2);
+        assert_eq!(h.state().model.selection(), Selection::single(id, track));
+        assert_eq!(h.state().actions, [AppMenu::FollowClip(id)]);
+        h.get_by_label("clip Phrase").click();
+        h.run_steps(3);
+        assert_eq!(h.state().actions, [AppMenu::FollowClip(id); 2]);
+        assert!(!h.state().model.is_dirty());
     }
 
     #[test]

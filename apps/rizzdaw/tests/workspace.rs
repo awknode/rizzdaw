@@ -1,0 +1,137 @@
+//! From real timeline pointer events to a working editor (not just a tab switch).
+use egui::{Modifiers, pos2, vec2};
+use egui_kittest::{Harness, kittest::Queryable};
+use rizz_core::ProjectId;
+use rizz_engine::rack::Rack;
+use rizz_ui::model::UiModel;
+use rizzdaw::RizzApp;
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+struct Song(PathBuf);
+
+impl Song {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("rizz-workspace-{}", ProjectId::new()));
+        std::fs::create_dir(&path).unwrap();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow");
+        let mut doc: Value = serde_json::from_slice(
+            &std::fs::read(source.join("Afterglow-Live.rizz.json")).unwrap(),
+        )
+        .unwrap();
+        for media in doc["project"]["media"].as_array().unwrap() {
+            let name = media["rel_path"].as_str().unwrap();
+            std::fs::copy(source.join(name), path.join(name)).unwrap();
+        }
+        // Keep all three editor types in view, even on a short display. Only
+        // the first instance of the shared WAV carries a drum recipe.
+        let tracks = doc["project"]["tracks"].as_array_mut().unwrap();
+        tracks.swap(3, 1);
+        tracks[0]["clips"][0]["org.rizzdaw.rack"] = json!(Rack::preset("breaks").unwrap());
+        tracks[0]["clips"][0]["name"] = json!("Tagged beat");
+        tracks[0]["clips"][1]["name"] = json!("Plain audio");
+        std::fs::write(
+            path.join("clip.rizz.json"),
+            serde_json::to_vec(&doc).unwrap(),
+        )
+        .unwrap();
+        Self(path)
+    }
+
+    fn open(&self) -> Harness<'_, Option<RizzApp>> {
+        let mut h = Harness::builder()
+            .with_size(vec2(1440., 900.))
+            .build_ui_state(
+                |ui, app: &mut Option<RizzApp>| {
+                    app.get_or_insert_with(|| RizzApp::null_audio(ui.ctx(), &self.0).unwrap())
+                        .ui(ui);
+                },
+                None,
+            );
+        let session = &mut h.state_mut().as_mut().unwrap().session;
+        session.open(&self.0.join("clip.rizz.json")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while session.busy() {
+            assert!(Instant::now() < deadline);
+            session.tick().unwrap();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        h.run_steps(4);
+        h
+    }
+}
+
+impl Drop for Song {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn click_clip(h: &mut Harness<'_, Option<RizzApp>>, label: &str) {
+    // Full-length clips can extend beyond the viewport. Click one beat
+    // inside their visible body, away from the trim/fade/gain handles.
+    let rect = h.get_by_label(&format!("clip {label}")).rect();
+    let at = pos2(rect.left() + 40., rect.center().y);
+    h.hover_at(at);
+    h.step();
+    h.drag_at(at);
+    h.step();
+    h.drop_at(at);
+    h.run_steps(4);
+    let s = &h.state().as_ref().unwrap().session;
+    let selection = s.selection();
+    let [id] = selection.clips.as_slice() else {
+        panic!("expected single selection")
+    };
+    let (t, c) = s.doc().find_clip(*id).unwrap();
+    assert_eq!(s.doc().tracks[t].clips[c].name, label);
+}
+
+#[test]
+fn one_click_routes_by_clip_not_shared_media_and_browsing_is_clean() {
+    let song = Song::new();
+    let mut h = song.open();
+    let original = h.state().as_ref().unwrap().session.document().clone();
+    click_clip(&mut h, "MIDI · Glass keys");
+    h.get_by_label("Update MIDI clip");
+    click_clip(&mut h, "Tagged beat");
+    h.get_by_label("Undo beat");
+    click_clip(&mut h, "Plain audio");
+    h.get_by_label("Detect transients");
+    click_clip(&mut h, "MIDI · Glass keys");
+    h.get_by_label("Update MIDI clip");
+    let s = &h.state().as_ref().unwrap().session;
+    assert!(Arc::ptr_eq(&original, s.document()));
+    assert!(!s.is_dirty());
+    assert_eq!(s.undo_len(), 0);
+}
+
+#[test]
+fn shift_selection_and_drag_do_not_open_an_editor() {
+    let song = Song::new();
+    let mut h = song.open();
+    let label = "clip Tagged beat";
+    h.get_by_label(label).click_modifiers(Modifiers::SHIFT);
+    h.run_steps(4);
+    assert_eq!(
+        h.state().as_ref().unwrap().session.selection().clips.len(),
+        1
+    );
+    assert!(h.query_by_label("Undo beat").is_none());
+    let from = h.get_by_label(label).rect().center();
+    let to = from + vec2(90., 0.);
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    h.hover_at(to);
+    h.step();
+    h.drop_at(to);
+    h.run_steps(4);
+    assert!(h.query_by_label("Undo beat").is_none());
+    assert!(h.state().as_ref().unwrap().session.is_dirty());
+}

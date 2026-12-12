@@ -173,7 +173,7 @@ pub struct ArrangeView {
     marquee: Option<Marquee>,
     /// One-frame candidate. Only the host document can distinguish synth
     /// clips from ordinary audio sharing the same backing media.
-    pub(crate) double_clicked_clip: Option<ClipId>,
+    pub(crate) clicked_clip: Option<ClipId>,
     /// Snap ghost: `(start ticks, lane)` of the primary dragged clip.
     ghost: Option<(i64, usize)>,
 }
@@ -199,7 +199,7 @@ impl Default for ArrangeView {
             grid: GridStep::default(),
             drag: Drag::None,
             marquee: None,
-            double_clicked_clip: None,
+            clicked_clip: None,
             ghost: None,
         }
     }
@@ -428,7 +428,7 @@ impl ArrangeView {
         intents: &mut Intents,
         native: bool,
     ) {
-        self.double_clicked_clip = None;
+        self.clicked_clip = None;
         let doc = model.doc();
         let status = model.engine();
         let rate = status.sample_rate.max(1);
@@ -985,12 +985,8 @@ impl ArrangeView {
                         intents.action(ModelAction::Select(s2));
                     } else {
                         intents.action(ModelAction::Select(Selection::single(clip.id, track.id)));
-                        if native
-                            && mods.is_none()
-                            && body_resp.double_clicked()
-                            && sel.clips == [clip.id]
-                        {
-                            self.double_clicked_clip = Some(clip.id);
+                        if native && mods.is_none() {
+                            self.clicked_clip = Some(clip.id);
                         }
                     }
                 }

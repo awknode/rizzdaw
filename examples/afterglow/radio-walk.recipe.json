@@ -2,7 +2,7 @@
   "version": 1,
   "actions": [
     {"op":"rack","rack":"breaks"},
-    {"op":"audio","file":"Breaks.wav","name":"Kit","repeat":4},
+    {"op":"audio","file":"Breaks.wav","name":"Kit","repeat":4,"rack":"breaks"},
     {"op":"mix","track":"Kit","volume_db":-5},
     {"op":"route","track":"Bass","duck_from":"Kit","duck_db":4},
     {"op":"automate","track":"Lead","lane":"cutoff","points":[
