@@ -207,7 +207,6 @@ impl RizzUi {
 
         // ---- Layout -----------------------------------------------------------
         let dev_tools = self.dev_tools;
-        self.transport.grid = self.arrange.grid;
         egui::Panel::top("rizz-transport")
             .exact_size(transport::HEIGHT)
             .frame(Frame::NONE)
