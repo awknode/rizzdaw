@@ -21,7 +21,7 @@ pub(crate) struct SynthBudget {
 }
 
 impl SynthBudget {
-    fn reserve(&mut self, start: i64, end: i64, count: usize) -> Option<()> {
+    fn available(&mut self, start: i64, end: i64) -> usize {
         for frame in [start, end] {
             let previous = self
                 .lanes
@@ -30,27 +30,17 @@ impl SynthBudget {
                 .map_or(0, |(_, n)| *n);
             self.lanes.insert(frame, previous);
         }
-        if self
+        let peak = self
             .lanes
             .range(start..end)
-            .any(|(_, n)| n + count > PLAN_LANES)
-        {
-            return None;
-        }
-        for (_, n) in self.lanes.range_mut(start..end) {
-            *n += count;
-        }
-        Some(())
+            .map(|(_, n)| *n)
+            .max()
+            .unwrap_or(0);
+        MAX_LANES.min(PLAN_LANES - peak)
     }
 
-    /// Any unrecognised or out-of-budget extension keeps its ordinary media
-    /// source. Never partially accept a corrupt pattern or truncate a chord.
-    pub(crate) fn compile(
-        &mut self,
-        clip: &Clip,
-        map: &ConstantTempoMap,
-        src: i64,
-    ) -> Option<Synth> {
+    /// Validate the entire pattern before applying any voice limits.
+    fn parse(clip: &Clip, map: &ConstantTempoMap, src: i64) -> Option<(i64, Vec<Voice>, usize)> {
         let text = clip.passthrough().as_json()?;
         if text.len() > 1024 * 1024 {
             return None;
@@ -79,7 +69,6 @@ impl SynthBudget {
                 "Chromatic" | "Major" | "Minor" | "Dorian" | "Pentatonic"
             )
             || notes.len() > MAX_NOTES
-            || self.notes + notes.len() > 65536
         {
             return None;
         }
@@ -123,17 +112,38 @@ impl SynthBudget {
             if pitch >= 0.5 || end <= start {
                 continue;
             }
-            let last = end - start - 1;
-            let release_at = (off - start).min(last - i64::from(rate / 200).min(last / 2));
             voices.push(Voice {
                 start,
                 end,
-                release_at,
-                release: (last - release_at).max(1) as f32,
+                release_at: off - start,
+                release: 0., // finalized after lane assignment
                 step: (pitch * (u64::MAX as f64)).round() as u64,
                 gain: 0.16 * velocity as f32 / 127.,
                 wave: wavetable(tone, pitch),
             });
+        }
+        Some((frames, voices, notes.len()))
+    }
+
+    /// Unknown extensions keep ordinary media. A supported pattern that
+    /// would lose held notes instead reports why it needs the media fallback.
+    pub(crate) fn compile(
+        &mut self,
+        clip: &Clip,
+        map: &ConstantTempoMap,
+        src: i64,
+    ) -> Result<Option<Synth>, &'static str> {
+        let Some((frames, mut voices, notes)) = Self::parse(clip, map, src) else {
+            return Ok(None);
+        };
+        if self.notes + notes > 65536 {
+            return Err("plan exceeds 65536 synth notes");
+        }
+        let start = map.ticks_to_samples(clip.start()).get();
+        let end = map.ticks_to_samples(clip.end()).get();
+        let limit = self.available(start, end);
+        if limit == 0 {
+            return Err("plan exceeds 256 concurrent synth lanes");
         }
         voices.sort_by_key(|v| v.start);
         let mut lanes: Vec<Vec<Voice>> = Vec::new();
@@ -143,21 +153,45 @@ impl SynthBudget {
                 .find(|lane| lane.last().is_none_or(|v| v.end <= voice.start))
             {
                 lane.push(voice);
-            } else if lanes.len() < MAX_LANES {
+            } else if lanes.len() < limit {
                 lanes.push(vec![voice]);
+            } else if let Some(lane) = lanes
+                .iter_mut()
+                .filter(|lane| {
+                    lane.last().is_some_and(|v| {
+                        v.start < voice.start && v.start + v.release_at <= voice.start
+                    })
+                })
+                .min_by_key(|lane| lane.last().map(|v| v.end))
+            {
+                // Take the earliest-ending release, never a held note.
+                if let Some(tail) = lane.last_mut() {
+                    tail.end = voice.start;
+                }
+                lane.push(voice);
+            } else if limit < MAX_LANES {
+                return Err("plan exceeds 256 concurrent synth lanes");
             } else {
-                return None;
+                return Err("pattern exceeds 32 simultaneous held synth notes");
             }
         }
-        let start = map.ticks_to_samples(clip.start()).get();
-        let end = map.ticks_to_samples(clip.end()).get();
-        self.reserve(start, end, lanes.len().max(1))?;
-        self.notes += notes.len();
-        Some(Synth {
+        // Fit the same squared envelope to each final interval, including
+        // a short fade to zero for back-to-back notes on a stolen lane.
+        let rate = map.sample_rate();
+        for v in lanes.iter_mut().flatten() {
+            let last = v.end - v.start - 1;
+            v.release_at = v.release_at.min(last - i64::from(rate / 200).min(last / 2));
+            v.release = (last - v.release_at).max(1) as f32;
+        }
+        for (_, n) in self.lanes.range_mut(start..end) {
+            *n += lanes.len().max(1);
+        }
+        self.notes += notes;
+        Ok(Some(Synth {
             frames,
             lanes,
             attack: rate as f32 * 0.006,
-        })
+        }))
     }
 }
 

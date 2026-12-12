@@ -8,7 +8,7 @@ use std::sync::Arc;
 use common::*;
 use rizz_core::engine_api::{EngineCommandSink, TransportCmd};
 use rizz_core::{BuiltinKind, Db, FadeShape, Passthrough, Samples, TempoBpm, Ticks};
-use rizz_engine::Engine;
+use rizz_engine::{CompileIssueKind, Engine};
 use serde_json::{Value, json};
 
 const KEY: &str = "org.rizzdaw.pattern";
@@ -140,6 +140,93 @@ fn tempo_replacement_uses_absolute_endpoints_beyond_proxy_length() {
 }
 
 #[test]
+fn tempo_swap_keeps_sub_tick_loop_phase_and_stop_target() {
+    let mut p = project(pattern("Silk", vec![note(0, BAR, 69, 96)]), 0);
+    p.set_loop(0, BAR);
+    let mut parts = Engine::create(cfg(512)).unwrap();
+    let h = &mut parts.handle;
+    let e = &mut parts.engine;
+    h.submit_plan(Arc::new(p.compile(512))).unwrap();
+    h.transport(TransportCmd::Seek(Ticks(2880))).unwrap();
+    h.transport(TransportCmd::Play).unwrap();
+    callback(e, 512);
+    assert_eq!(e.position_samples(), 72_512);
+
+    p.doc = p.doc.with_tempo(TempoBpm::new(240.).unwrap());
+    h.submit_plan(Arc::new(p.compile(512))).unwrap();
+    let heard = callback(e, 512);
+    assert_eq!(e.position_samples(), 36_768);
+    assert!(heard.iter().any(|s| s.abs() > 0.05));
+    let pass = callback(e, 48_000);
+    assert_eq!(e.position_samples(), 36_768);
+    assert_eq!(callback(e, 48_000), pass);
+    h.transport(TransportCmd::Stop).unwrap();
+    callback(e, 512);
+    assert_eq!(e.position_samples(), 36_000);
+}
+
+#[test]
+fn tempo_swap_last_frame_stays_inside_offset_loop() {
+    let mut p = project(pattern("Silk", vec![note(0, BAR, 69, 96)]), 0);
+    p.set_loop(BEAT, 2 * BEAT);
+    let mut parts = Engine::create(cfg(512)).unwrap();
+    let h = &mut parts.handle;
+    let e = &mut parts.engine;
+    h.submit_plan(Arc::new(p.compile(512))).unwrap();
+    h.transport(TransportCmd::Seek(Ticks(1919))).unwrap();
+    h.transport(TransportCmd::Play).unwrap();
+    callback(e, 24);
+    assert_eq!(e.position_samples(), 47_999);
+    p.doc = p.doc.with_tempo(TempoBpm::new(240.).unwrap());
+    h.submit_plan(Arc::new(p.compile(512))).unwrap();
+    callback(e, 2);
+    assert_eq!(e.position_samples(), 12_001);
+    // A seek outside the loop is intentional. Its rounded tick anchor must
+    // survive slowing down (240 BPM gives 12.5 samples per tick).
+    h.transport(TransportCmd::Seek(Ticks(1921))).unwrap();
+    callback(e, 0);
+    p.doc = p.doc.with_tempo(TempoBpm::new(120.).unwrap());
+    h.submit_plan(Arc::new(p.compile(512))).unwrap();
+    callback(e, 1);
+    assert_eq!(e.position_samples(), 48_026);
+    h.transport(TransportCmd::Stop).unwrap();
+    callback(e, 512);
+    assert_eq!(e.position_samples(), 48_025);
+}
+
+#[test]
+fn growing_releases_do_not_replace_live_notes_with_proxy_on_tempo_swap() {
+    let notes = (48..65)
+        .map(|k| note(0, 120, k, 50))
+        .chain((48..64).map(|k| note(240, 120, k, 50)))
+        .collect();
+    let mut p = project(pattern("Silk", notes), 0);
+    p.doc = p.doc.with_tempo(TempoBpm::new(60.).unwrap());
+    let mut parts = Engine::create(cfg(512)).unwrap();
+    let h = &mut parts.handle;
+    let e = &mut parts.engine;
+    h.submit_plan(Arc::new(p.compile(512))).unwrap();
+    h.transport(TransportCmd::Play).unwrap();
+    let slow = callback(e, 12_000);
+    assert!(slow[..6000].iter().any(|s| s.abs() > 0.05));
+    assert!(slow[10_800..].iter().all(|&s| s == 0.));
+
+    // 100 ms now spans 192 ticks instead of 96. The two chords overlap
+    // only in release. The first chord is fully over by frame 7800.
+    p.doc = p.doc.with_tempo(TempoBpm::new(120.).unwrap());
+    h.submit_plan(Arc::new(p.compile(512))).unwrap();
+    let fast = callback(e, 3000);
+    assert!(fast[1800..].iter().any(|s| s.abs() > 0.05));
+    let offline = render(p.compile(127), 127, 9000).0;
+    assert_eq!(fast, offline[6000..]);
+    let second = (48..64).map(|k| note(240, 120, k, 50)).collect();
+    let reference = render(project(pattern("Silk", second), 0).compile(256), 256, 9000).0;
+    for (&actual, &expected) in fast[1800..].iter().zip(&reference[7800..]) {
+        assert!(approx(actual, expected, 1e-6));
+    }
+}
+
+#[test]
 fn native_trim_clip_gain_fades_device_and_pan_apply_to_synth() {
     let pattern = pattern("Prism", vec![note(0, BAR, 57, 127)]);
     let (original, _) = render(project(pattern.clone(), 0).compile(64), 64, 19_200);
@@ -184,16 +271,42 @@ fn overlap_replaces_media_even_during_rests_and_releases_lanes_at_end() {
     for _ in 0..8 {
         p.add_track(hard_left(track(vec![synth(0)])).with_mute(true));
     }
+    let rejected = synth(1);
+    let id = rejected.id();
     p.add_track(hard_left(track(vec![
         clip(media, 0, BAR),
-        synth(1),
+        rejected,
         synth(BEAT),
     ])));
-    let (l, _) = render(p.compile(512), 512, 48_001);
+    let plan = p.compile(512);
+    assert!(plan.report().warnings.iter().any(|w| {
+        w.kind == CompileIssueKind::SynthBudgetExceeded
+            && w.message.contains(&id.to_string())
+            && w.message.contains("256 concurrent")
+    }));
+    let (l, _) = render(plan, 512, 48_001);
     assert_eq!(l[25], 0.25);
     assert!(l[24_000..24_401].iter().all(|&s| s == 0.));
     assert!(l[24_401..48_000].iter().any(|s| s.abs() > 0.01));
     assert_eq!(l[48_000], 0.25);
+}
+
+#[test]
+fn held_chord_overflow_reports_clip_and_fixed_audio_fallback() {
+    let mut p = Proj::new();
+    let media = p.mono(dc(0.25, 96_000));
+    let data = pattern("Silk", (48..81).map(|k| note(0, BEAT, k, 50)).collect());
+    let c = clip(media, 0, BAR).with_passthrough(Passthrough::from_json(data.to_string()));
+    let id = c.id();
+    p.add_track(hard_left(track(vec![c])));
+    let plan = p.compile(64);
+    assert!(plan.report().warnings.iter().any(|w| {
+        w.kind == CompileIssueKind::SynthBudgetExceeded
+            && w.message.contains(&id.to_string())
+            && w.message.contains("32 simultaneous")
+            && w.message.contains("fixed audio")
+    }));
+    assert_eq!(render(plan, 64, 128).0, vec![0.25; 128]);
 }
 
 #[test]
@@ -213,13 +326,20 @@ fn invalid_unknown_and_oversized_patterns_fall_back_atomically() {
         large.to_string(),
         pattern("Silk", vec![n.clone(), note(1, i64::MAX, 0, 127)]).to_string(),
         pattern("Silk", vec![note(0, 1, 60, 0)]).to_string(),
-        pattern("Silk", vec![n.clone(); 33]).to_string(),
         pattern("Silk", vec![n; 4097]).to_string(),
     ] {
         let mut p = Proj::new();
         let media = p.mono(dc(0.25, 96_000));
         let c = clip(media, 0, BAR).with_passthrough(Passthrough::from_json(data));
         p.add_track(hard_left(track(vec![c])));
-        assert_eq!(render(p.compile(64), 64, 128).0, vec![0.25; 128]);
+        let plan = p.compile(64);
+        assert!(
+            !plan
+                .report()
+                .warnings
+                .iter()
+                .any(|w| w.kind == CompileIssueKind::SynthBudgetExceeded)
+        );
+        assert_eq!(render(plan, 64, 128).0, vec![0.25; 128]);
     }
 }
