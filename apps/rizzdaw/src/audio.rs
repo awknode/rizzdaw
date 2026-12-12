@@ -92,6 +92,7 @@ pub(crate) struct Audio {
     config: EngineConfig,
     backend_status: Arc<EngineStatus>,
     recovery: Recovery,
+    awaiting_play: bool,
     pub null: bool,
     pub meters: HashMap<TrackId, MeterReading>,
     pub master: MeterReading,
@@ -164,6 +165,7 @@ impl Audio {
             config,
             backend_status,
             recovery: Recovery::Ready,
+            awaiting_play: false,
             null,
             meters: HashMap::new(),
             master: MeterReading::default(),
@@ -200,9 +202,12 @@ impl Audio {
     }
 
     pub fn transport(&mut self, cmd: TransportCmd) {
-        if matches!(self.recovery, Recovery::Blocked) && matches!(cmd, TransportCmd::Play) {
-            self.recovery = Recovery::Reset(Instant::now());
-            self.rebuild = true;
+        if matches!(cmd, TransportCmd::Play) {
+            self.awaiting_play = false;
+            if matches!(self.recovery, Recovery::Blocked) {
+                self.recovery = Recovery::Reset(Instant::now());
+                self.rebuild = true;
+            }
         }
         // Flush only *after* this frame's plan (seeks use its tempo map).
         self.pending_transport.push(cmd);
@@ -245,6 +250,11 @@ impl Audio {
             self.handle.status().set_fault_reset(false);
             self.adopt(next);
             self.recovery = Recovery::Drain(start);
+            // A processor that faults even while stopped must not trigger
+            // an unbounded engine/collector creation loop every UI frame.
+            if self.awaiting_play {
+                return Err(self.block("another fault occurred before playback resumed"));
+            }
         }
         Ok(())
     }
@@ -344,6 +354,12 @@ impl Audio {
             for w in &plan.report().warnings {
                 tracing::warn!("{}", w.message);
             }
+            if recovering && crate::plugins::slots(doc).any(|slot| {
+                matches!(slot.kind(), rizz_core::DeviceKind::Clap { instance, .. } if !host.is_missing(*instance))
+                    && plan.device_available(slot.id()) != Some(true)
+            }) {
+                return Err(self.block("a live plugin could not be reactivated"));
+            }
             let plan = Arc::new(plan);
             match self.handle.submit_plan(plan.clone()) {
                 Ok(()) => {
@@ -356,6 +372,7 @@ impl Audio {
                 Err(e) => return Err(format!("Audio plan rejected: {e:?}")),
             }
         }
+        let notify = recovering && !self.pending_transport.contains(&TransportCmd::Play);
         while let Some(&cmd) = self.pending_transport.first() {
             match self.handle.transport(cmd) {
                 Ok(()) => {
@@ -365,7 +382,8 @@ impl Audio {
                 Err(e) => return Err(format!("Transport disconnected: {e:?}")),
             }
         }
-        if recovering {
+        if notify {
+            self.awaiting_play = true;
             return Err("Audio processing failed. Playback stopped and the audio engine was reset. Press Play to resume.".into());
         }
         Ok(())
@@ -604,7 +622,12 @@ mod tests {
             }
             assert!(audio.status().fault_reset);
             let stale = Arc::downgrade(audio.plan.as_ref().unwrap());
-            host.set_param(id, 1, 0.5).unwrap();
+            let gain = match pressure {
+                Some(false) => 0.5,
+                Some(true) => 0.25,
+                None => 0.75,
+            };
+            host.set_param(id, 1, gain).unwrap();
             assert_eq!(host.checked_out_instances(), [id]);
             audio.poll(&doc).unwrap();
             assert!(audio.plan.is_none() && stale.upgrade().is_none());
@@ -619,11 +642,47 @@ mod tests {
             audio.transport(TransportCmd::Play);
             audio.flush(&doc, &host).unwrap();
             let wet = fake.render(512).unwrap();
-            assert!((wet[1023] - 0.5 * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+            assert!((wet[1023] - gain as f32 * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
             drop(audio);
             host.poll();
             assert!(host.checked_out_instances().is_empty());
         }
+    }
+
+    #[test]
+    #[ignore = "build rizz-test-plugin first"]
+    fn pinned_owner_times_out_silent_and_play_retries_after_release() {
+        let mut host = host_with_fixture();
+        let id = host.instantiate("org.rizzdaw.test-plugin").unwrap();
+        let (fake, mut audio) = fake_audio();
+        let doc = wet_doc(&audio, id);
+        audio.flush(&doc, &host).unwrap();
+        let pin = audio.plan.clone();
+        fake.callbacks()
+            .unwrap()
+            .render(&mut [FaultSample(true); 8], 2);
+        audio.poll(&doc).unwrap();
+        host.poll();
+        assert_eq!(host.checked_out_instances(), [id]);
+        audio.recovery = Recovery::Drain(Instant::now() - Duration::from_secs(3));
+        assert!(audio.flush(&doc, &host).unwrap_err().contains("still busy"));
+        assert!(!audio.pending());
+        assert!(audio.status().fault_reset);
+        drop(pin);
+        host.poll();
+        audio.flush(&doc, &host).unwrap();
+        assert_eq!(audio.submissions, 1);
+        assert_eq!(fake.render(1).unwrap(), [0., 0.]);
+        audio.transport(TransportCmd::Play);
+        audio.poll(&doc).unwrap();
+        host.poll();
+        audio.flush(&doc, &host).unwrap();
+        assert_eq!(audio.submissions, 2);
+        assert!(!audio.status().fault_reset);
+        assert!(fake.render(512).unwrap()[1023] > 0.7);
+        drop(audio);
+        host.poll();
+        assert!(host.checked_out_instances().is_empty());
     }
 
     #[test]
