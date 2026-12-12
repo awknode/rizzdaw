@@ -331,7 +331,7 @@ impl Session {
                 && !self.plugins.dirty()
                 && !self.plugins.pending()
             {
-                self.plugins.adopt_collected(&collected);
+                self.plugins.remember_states(&collected);
                 self.editor = DocumentController::new(collected.clone());
                 self.media
                     .load(&collected, self.source.as_deref(), &mut self.audio);

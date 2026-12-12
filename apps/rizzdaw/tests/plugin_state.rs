@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 const NAME: &str = "RizzDAW Test Plugin";
 
-fn fixture() -> (Staging, Session) {
+fn profile() -> (Staging, AppOptions) {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let bin = Path::new(env!("CARGO_BIN_EXE_rizzdaw")).parent().unwrap();
     fs::copy(
@@ -26,13 +26,18 @@ fn fixture() -> (Staging, Session) {
         serde_json::to_vec(&serde_json::json!({"plugin_folders":[dir.path()]})).unwrap(),
     )
     .unwrap();
-    let mut s = Session::new(&AppOptions {
+    let options = AppOptions {
         null_audio: true,
         paths: Some(AppPaths::under(dir.path())),
         scanner: Some(bin.join(format!("rizzdaw-cli{EXE_SUFFIX}"))),
         ..Default::default()
-    })
-    .unwrap();
+    };
+    (dir, options)
+}
+
+fn fixture() -> (Staging, Session) {
+    let (dir, options) = profile();
+    let mut s = Session::new(&options).unwrap();
     settle(&mut s);
     assert!(s.insertable_devices().iter().any(|name| name == NAME));
     (dir, s)
@@ -168,6 +173,102 @@ fn immediate_remove_checkpoints_even_bypassed_edits_for_undo() {
     s.apply(A::Undo).unwrap();
     settle(&mut s);
     assert_eq!(gain(&s, id), 1.);
+}
+
+#[test]
+#[ignore = "build rizzdaw-cli and rizz-test-plugin first"]
+fn autosave_and_quiet_capture_retire_bypassed_edits_without_marking_saved() {
+    let (dir, mut s) = fixture();
+    let (_, id) = insert(&mut s, true);
+    s.save_as(dir.path().join("initial.rizz")).unwrap();
+    settle(&mut s);
+    s.set_plugin_param(id, 1, 0.75).unwrap();
+    s.autosave().unwrap();
+    assert!(s.is_saving());
+    settle(&mut s);
+    assert!(s.is_dirty());
+    let autosaves = rizz_persist::autosave::list_autosaves(
+        &dir.path().join("recovery"),
+        s.document().meta().id,
+    )
+    .unwrap();
+    assert_eq!(autosaves.len(), 1);
+    let saved = open_project(&autosaves[0].path, &NoCodec).unwrap();
+    assert_eq!(
+        saved.document.master().devices(),
+        s.document().master().devices()
+    );
+    assert_eq!(gain(&s, id), 0.75);
+    let entries = s.undo_len();
+    s.set_plugin_param(id, 1, 0.25).unwrap();
+    std::thread::sleep(Duration::from_millis(520));
+    settle(&mut s);
+    assert_eq!(gain(&s, id), 0.25);
+    assert_eq!(s.undo_len(), entries + 1);
+    s.apply(A::Undo).unwrap();
+    settle(&mut s);
+    assert_eq!(gain(&s, id), 0.75);
+}
+
+#[test]
+#[ignore = "build rizzdaw-cli and rizz-test-plugin first"]
+fn paused_generic_slider_drag_is_a_single_edit() {
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
+    use rizz_ui::app_shell::layout::DockTab;
+    use rizzdaw::RizzApp;
+
+    let (dir, options) = profile();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1440., 900.))
+        .build_ui_state(
+            move |ui, app: &mut Option<RizzApp>| {
+                app.get_or_insert_with(|| RizzApp::new(ui.ctx(), options.clone()).unwrap())
+                    .ui(ui);
+            },
+            None,
+        );
+    let app = h.state_mut().as_mut().unwrap();
+    settle(&mut app.session);
+    let (_, id) = insert(&mut app.session, true);
+    app.session.save_as(dir.path().join("drag.rizz")).unwrap();
+    settle(&mut app.session);
+    assert!(!app.session.is_dirty());
+    app.shell.layout.dock_tab = DockTab::Devices;
+    let entries = app.session.undo_len();
+    h.run_steps(3);
+    h.get_by_label("Plugin controls").click();
+    h.run_steps(4);
+    let slider = h
+        .query_all_by_label("Gain")
+        .find(|node| node.accesskit_node().role() == egui::Role::Slider)
+        .expect("generic gain slider")
+        .rect();
+    let start = slider.left_center() + egui::vec2(slider.width() * 0.2, 0.);
+    let end = slider.right_center() - egui::vec2(slider.width() * 0.2, 0.);
+    h.hover_at(start);
+    h.step();
+    h.drag_at(start);
+    h.step();
+    assert!(h.state().as_ref().unwrap().session.is_dirty());
+    std::thread::sleep(Duration::from_millis(520));
+    h.run_steps(3);
+    let s = &mut h.state_mut().as_mut().unwrap().session;
+    settle(s);
+    assert_eq!(s.undo_len(), entries);
+    h.hover_at(end);
+    h.step();
+    h.drop_at(end);
+    h.run_steps(3);
+    let s = &mut h.state_mut().as_mut().unwrap().session;
+    settle(s);
+    assert_eq!(s.undo_len(), entries + 1);
+    assert!(gain(s, id) > 1.);
+    s.apply(A::Undo).unwrap();
+    settle(s);
+    assert_eq!(gain(s, id), 1.);
 }
 
 #[test]

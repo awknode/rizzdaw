@@ -32,6 +32,7 @@ struct Dirty {
     changed: Instant,
     waiting_since: Option<Instant>,
     failed: bool,
+    slider_released: bool,
 }
 
 pub(crate) fn slots(doc: &Document) -> impl Iterator<Item = &DeviceSlot> {
@@ -53,6 +54,7 @@ pub(crate) struct Plugins {
     restarting: BTreeSet<Id>,
     dirty: BTreeMap<Id, Dirty>,
     gestures: BTreeSet<(Id, u32)>,
+    slider_drag: Option<Id>,
     rebuild: bool,
     pub warnings: Vec<String>,
 }
@@ -71,6 +73,7 @@ impl Plugins {
             restarting: BTreeSet::new(),
             dirty: BTreeMap::new(),
             gestures: BTreeSet::new(),
+            slider_drag: None,
             rebuild: false,
             warnings: vec![],
         };
@@ -121,6 +124,9 @@ impl Plugins {
         self.requested.retain(|(instance, _), _| *instance != id);
         self.dirty.remove(&id);
         self.gestures.retain(|(instance, _)| *instance != id);
+        if self.slider_drag == Some(id) {
+            self.slider_drag = None;
+        }
         self.restarting.remove(&id);
         self.host.close_editor(id);
         if self.host.remove_instance(id) == RemoveInstanceResult::PendingRetirement {
@@ -202,12 +208,12 @@ impl Plugins {
         for report in self.host.restore_instances_from_document(ready) {
             self.report(report.instance, report.outcome);
         }
-        self.adopt_collected(ready);
+        self.remember_states(ready);
     }
 
     // Collect replaces the editor document with the serialized snapshot. A
     // metadata refresh is not a reason to retire its still-live processors.
-    pub fn adopt_collected(&mut self, doc: &Document) {
+    pub fn remember_states(&mut self, doc: &Document) {
         for slot in slots(doc) {
             if let DeviceKind::Clap { instance, .. } = slot.kind() {
                 self.live.insert(*instance, slot.kind().clone());
@@ -272,9 +278,30 @@ impl Plugins {
             changed: now,
             waiting_since: None,
             failed: false,
+            slider_released: false,
         });
         revision.changed = now;
         revision.failed = false;
+    }
+
+    // Generic sliders have explicit gesture boundaries independent of the
+    // native editor's CLAP notifications. A pause mid-drag isn't an edit end.
+    pub fn slider_drag(&mut self, active: Option<Id>) {
+        if self.slider_drag != active
+            && let Some(id) = self.slider_drag
+            && let Some(revision) = self.dirty.get_mut(&id)
+        {
+            revision.slider_released = true;
+        }
+        self.slider_drag = active;
+    }
+
+    pub fn requested_value(&self, id: Id, param: u32) -> Option<f64> {
+        self.requested.get(&(id, param)).copied()
+    }
+
+    fn in_gesture(&self) -> bool {
+        self.slider_drag.is_some() || !self.gestures.is_empty()
     }
 
     pub fn poll(&mut self, now: Instant) {
@@ -356,7 +383,7 @@ impl Plugins {
     /// Export directly from the live instance, including changes that have
     /// not crossed the undo debounce. Never render a stale/default blob.
     pub fn capture_export(&self, doc: &Document) -> Result<Document, String> {
-        if self.pending() || !self.gestures.is_empty() {
+        if self.pending() || self.in_gesture() {
             return Err("Plugins are changing. Retry export shortly.".into());
         }
         for slot in slots(doc) {
@@ -397,13 +424,13 @@ impl Plugins {
         mode: Capture,
     ) -> Result<Option<Arc<Document>>, String> {
         let save = mode == Capture::Save;
+        if mode != Capture::Quiet && self.in_gesture() {
+            return Ok(None);
+        }
         if !save && !self.dirty() {
             return Ok(Some(editor.document().clone()));
         }
-        if self.pending()
-            || (self.dirty() && editor.undo_stack().in_gesture())
-            || (mode != Capture::Quiet && !self.gestures.is_empty())
-        {
+        if self.pending() || (self.dirty() && editor.undo_stack().in_gesture()) {
             return Ok(None);
         }
         let due: BTreeSet<_> = self
@@ -412,7 +439,9 @@ impl Plugins {
             .filter_map(|(id, revision)| {
                 (mode != Capture::Quiet
                     || (!revision.failed
-                        && now.saturating_duration_since(revision.changed) >= QUIET
+                        && (revision.slider_released
+                            || now.saturating_duration_since(revision.changed) >= QUIET)
+                        && self.slider_drag != Some(*id)
                         && !self.gestures.iter().any(|(g, _)| g == id)))
                 .then_some(*id)
             })
