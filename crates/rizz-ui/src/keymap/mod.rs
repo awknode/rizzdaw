@@ -38,6 +38,7 @@ pub enum CommandId {
     Duplicate,
     Delete,
     Split,
+    EditSelectedClip,
     NudgeLeft,
     NudgeRight,
     NudgeUp,
@@ -235,6 +236,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         Edit,
         sc(NONE, Key::S),
         "cut razor scissors"
+    ),
+    cmd!(
+        EditSelectedClip,
+        "Open selected clip in Studio",
+        Edit,
+        sc(CTRL, Key::E),
+        "clip piano roll midi notes drums beat steps sampler audio"
     ),
     cmd!(
         NudgeLeft,
@@ -435,6 +443,10 @@ pub fn shortcut_text(id: CommandId) -> Option<String> {
 #[must_use]
 pub fn pressed_commands(ctx: &Context) -> Vec<CommandId> {
     let focused = ctx.memory(|m| m.focused().is_some()) || ctx.egui_wants_keyboard_input();
+    // Opening an editor transfers focus. Keep text fields and host dialogs in control.
+    let editor_blocked = ctx.text_edit_focused()
+        || ctx.any_popup_open()
+        || ctx.memory(|m| m.top_modal_layer().is_some());
     let mut out = Vec::new();
     ctx.input_mut(|i| {
         // Longest modifier sets first, so Ctrl+Shift+S wins over Ctrl+S.
@@ -446,6 +458,9 @@ pub fn pressed_commands(ctx: &Context) -> Vec<CommandId> {
         });
         for c in rows {
             let Some(sc) = c.shortcut else { continue };
+            if c.id == CommandId::EditSelectedClip && editor_blocked {
+                continue;
+            }
             let plain = !sc.modifiers.command && !sc.modifiers.alt && !sc.modifiers.ctrl;
             if plain && focused && sc.logical_key != Key::F12 {
                 continue;
@@ -480,6 +495,26 @@ mod tests {
     }
 
     #[test]
+    fn text_edit_keeps_ctrl_e() {
+        let mut h = egui_kittest::Harness::builder()
+            .with_context_setup(crate::theme::install)
+            .build_ui_state(
+                |ui, state: &mut (String, Vec<CommandId>)| {
+                    state.1.extend(pressed_commands(ui.ctx()));
+                    let name = ui.label("Track name");
+                    ui.text_edit_singleline(&mut state.0)
+                        .labelled_by(name.id)
+                        .request_focus();
+                },
+                (String::new(), vec![]),
+            );
+        h.run_steps(3);
+        h.key_press_modifiers(CTRL, Key::E);
+        h.run_steps(2);
+        assert!(h.state().1.is_empty());
+    }
+
+    #[test]
     fn r_ui_08_bindings() {
         let t = |id| shortcut_text(id).expect("bound");
         assert_eq!(t(CommandId::PlayStop), "Space");
@@ -495,6 +530,7 @@ mod tests {
         assert_eq!(t(CommandId::Duplicate), "Ctrl+D");
         assert_eq!(t(CommandId::Delete), "Delete");
         assert_eq!(t(CommandId::Split), "S");
+        assert_eq!(t(CommandId::EditSelectedClip), "Ctrl+E");
         assert_eq!(t(CommandId::NudgeLeft), "←");
         assert_eq!(t(CommandId::SelectAll), "Ctrl+A");
         assert_eq!(t(CommandId::Save), "Ctrl+S");

@@ -77,6 +77,21 @@ impl super::RizzUi {
     pub fn enable_app_menu(&mut self) {
         self.transport.native = true;
     }
+    pub(super) fn edit_selected_clip(&mut self, model: &dyn UiModel) {
+        use crate::toasts::Kind;
+
+        if !self.transport.native {
+            self.toasts
+                .push(Kind::Info, "Studio is available in the desktop app");
+        } else if let [id] = model.selection().clips.as_slice()
+            && model.doc().find_clip(*id).is_some()
+        {
+            self.transport.request = Some(AppMenu::FollowClip(*id));
+        } else {
+            self.toasts
+                .push(Kind::Info, "Select one clip to open in Studio");
+        }
+    }
     pub fn take_app_menu(&mut self) -> Option<AppMenu> {
         // Only the app knows which editor owns the selected clip. Forward
         // the gesture once, including a re-click on an existing selection.
@@ -396,24 +411,26 @@ fn cpu_meter(ui: &mut Ui, status: &crate::model::EngineStatusSnapshot, flash: bo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_shell::Workspace;
+    use crate::{
+        RizzUi,
+        model::{DocumentController, MockModel, Selection},
+    };
+    use egui::{Key, Modifiers};
+    use egui_kittest::{Harness, kittest::Queryable};
+    use rizz_core::{ClipId, TrackId};
 
-    #[test]
-    fn native_click_requests_follow_after_selection_even_on_reclick() {
-        use crate::{
-            RizzUi,
-            model::{DocumentController, Selection},
-        };
-        use egui_kittest::{Harness, kittest::Queryable};
-        use rizz_core::{
-            Clip, ClipId, Document, MediaId, ProjectId, ProjectMeta, Rgb, Ticks, Track, TrackId,
-        };
+    struct Host {
+        shell: Option<RizzUi>,
+        model: DocumentController,
+        actions: Vec<AppMenu>,
+        workspace: Workspace,
+    }
+
+    fn native_shell() -> (Harness<'static, Host>, ClipId, TrackId) {
+        use rizz_core::{Clip, Document, MediaId, ProjectId, ProjectMeta, Rgb, Ticks, Track};
         use std::sync::Arc;
 
-        struct Host {
-            shell: Option<RizzUi>,
-            model: DocumentController,
-            actions: Vec<AppMenu>,
-        }
         let id = ClipId::new();
         let track = TrackId::new();
         let clip = Clip::new(id, MediaId::new(), Ticks(0), Ticks(3840))
@@ -433,7 +450,7 @@ mod tests {
                         shell.enable_app_menu();
                         shell
                     });
-                    shell.ui(ui, &mut host.model);
+                    shell.ui_in_workspace(ui, &mut host.model, host.workspace);
                     if let Some(action) = shell.take_app_menu() {
                         host.actions.push(action);
                     }
@@ -442,9 +459,16 @@ mod tests {
                     shell: None,
                     model: DocumentController::new(Arc::new(doc)),
                     actions: vec![],
+                    workspace: Workspace::default(),
                 },
             );
         h.run_steps(3);
+        (h, id, track)
+    }
+
+    #[test]
+    fn native_click_requests_follow_after_selection_even_on_reclick() {
+        let (mut h, id, track) = native_shell();
         h.get_by_label("clip Phrase").click();
         h.run_steps(2);
         assert_eq!(h.state().model.selection(), Selection::single(id, track));
@@ -453,6 +477,68 @@ mod tests {
         h.run_steps(3);
         assert_eq!(h.state().actions, [AppMenu::FollowClip(id); 2]);
         assert!(!h.state().model.is_dirty());
+    }
+
+    #[test]
+    fn shortcut_and_palette_follow_selection_once_without_editing() {
+        let (mut h, id, _) = native_shell();
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.run_steps(2);
+        h.key_press_modifiers(Modifiers::COMMAND, Key::E);
+        h.run_steps(2);
+        assert_eq!(h.state().actions, [AppMenu::FollowClip(id)]);
+
+        h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+        h.run_steps(2);
+        h.get_by_label("Command palette search")
+            .type_text("open clip");
+        h.run_steps(2);
+        h.get_by_label("Open selected clip in Studio");
+        h.key_press_modifiers(Modifiers::COMMAND, Key::E);
+        h.run_steps(2);
+        assert_eq!(h.state().actions.len(), 1, "palette owns the keyboard");
+        h.key_press(Key::Enter);
+        h.run_steps(2);
+        assert_eq!(h.state().actions, [AppMenu::FollowClip(id); 2]);
+        assert_eq!(h.state().model.selection().clips, [id]);
+        assert!(!h.state().model.is_dirty());
+    }
+
+    #[test]
+    fn shortcut_respects_workspace_and_selection() {
+        let (mut h, id, track) = native_shell();
+        h.key_press_modifiers(Modifiers::COMMAND, Key::E);
+        h.run_steps(2);
+        let toasts = h.state().shell.as_ref().unwrap().toasts.items();
+        assert_eq!(toasts[0].text, "Select one clip to open in Studio");
+        h.state_mut()
+            .model
+            .apply(ModelAction::Select(Selection::single(id, track)))
+            .unwrap();
+        h.state_mut().workspace.editor_focus = true;
+        h.key_press_modifiers(Modifiers::COMMAND, Key::E);
+        h.run_steps(2);
+        h.state_mut().workspace.editor_focus = false;
+        h.state_mut().workspace.locked = true;
+        h.key_press_modifiers(Modifiers::COMMAND, Key::E);
+        h.run_steps(2);
+        assert!(h.state().actions.is_empty());
+    }
+
+    #[test]
+    fn no_follow_for_demo_multiple_or_stale_clips() {
+        let mut shell = RizzUi::new(&egui::Context::default());
+        let mut model = MockModel::demo(1);
+        let clips = &model.doc().tracks[0].clips;
+        let (first, second) = (clips[0].id, clips[1].id);
+        for clips in [vec![first], vec![first, second], vec![ClipId::new()]] {
+            model
+                .apply(ModelAction::Select(Selection { clips, track: None }))
+                .unwrap();
+            shell.command(CommandId::EditSelectedClip, &mut model);
+            assert_eq!(shell.take_app_menu(), None);
+            shell.enable_app_menu();
+        }
     }
 
     #[test]
