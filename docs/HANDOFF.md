@@ -14,6 +14,10 @@ current branch against [STATUS.md](STATUS.md) and the branch-specific
 evidence before resuming. The instructions below describe the development
 branches; a checkout of this documentation alone does not include their code.
 
+[Wave 3](WAVE3.md) has started on a local snapshot of these inputs. Resume
+T-32, T-33, T-35 and T-36 in their own worktrees. The snapshot commit is
+for development only; do not merge it into `main`.
+
 ## Windows integration queue
 
 Use Windows 10/11 x64, MSVC, Rust 1.100.1, Windows PowerShell and cargo-deny
@@ -97,7 +101,8 @@ diagnostic evidence; it cannot authorize a merge.
 4. **T-31** — distinguish null-timer resynchronizations from engine overruns
    and software-renderer timings from physical GPU measurements.
 
-T-32 (independent review) should run after T-22 merges.
+T-32's first review covers the frozen preview. Recheck findings on the
+integrated T-22 revision and review subsequent changes before closing G-3.
 
 ## Key integration recipes (do not rediscover these)
 

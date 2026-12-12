@@ -1,0 +1,70 @@
+# Wave 3 — prototype review, export and Linux support
+
+Started 2026-12-12. Four parallel worktrees share local development snapshot
+`a728ee8`. Its parent is Wave 2a `4d6f776`. The input files are taken from
+T-34 `913019f`, T-22 `046dbaa`, T-30 `a7d7d3b`, T-31 `4292d40`, L-PRE
+`b76df34` and documentation `57fd9ff`. See [Linux evidence](evidence/linux-integration.md)
+for the prior results and [HANDOFF](HANDOFF.md) for the Windows queue.
+
+The snapshot is a convenience for exercising the new app while the individual
+branches await integration. Use `git diff a728ee8..task/T-35` (substitute
+the task ID) to isolate a builder's work. Once the prerequisite tasks are
+merged and green, rebase only the commits **after** `a728ee8` onto the new
+main in the owning worktree. Do not merge the setup commit or repeat the
+earlier task changes. Verify the rebased diff and rerun the full gate.
+
+## Work packets
+
+### T-32 — independent review (SPEC §11, G-3)
+
+The fresh reviewer owns `docs/evidence/T-32.md`. Trace the audio callback,
+unsafe state sharing and retirement, plugin lifetime, save and recovery
+paths, contract compliance, extension hooks, licensing and originality.
+Record severity, requirement, expected and observed behavior, file and line,
+responsible task and a way to verify each finding. Assign fixes to the
+original builders. Review changes since the input snapshot separately.
+
+### T-33 — visual review and focused polish (SPEC §6.5, G-4)
+
+Owns the UI crate's presentation code and tests except the transport menu,
+plus the T-33 report and captures under `docs/evidence/`. Measure contrast,
+check clipping and keyboard states, and document the eight rubric items.
+Capture 100% and 150% scale, the minimum and large window sizes, and J-1/J-2
+interaction evidence. Keep software rendering results separate from the
+144 Hz reference assessment. Record intentional changes and preserve the
+existing goldens for review. The owner decides G-4.
+
+### T-35 — WAV export (R-ENG-06, R-PLUG-02/04/06)
+
+Owns `apps/rizzdaw/` except `src/audio.rs`, `apps/rizzdaw-cli/`, the UI
+transport menu, and the engine offline renderer if needed. Add GUI export
+options, progress and cancellation. The CLI should render saved CLAP state;
+the GUI should render the current snapshot, including unsaved changes. Use
+the existing CLAP lifetime rules and make unavailable plugins visible to
+the user. Preserve the source and any existing output on failure or cancel.
+
+Verify a real test-plugin gain of 0.5, float and PCM24 WAV output, fixed
+settings determinism and 64/512/4096-frame agreement within 1e-6. Exercise
+failure, cancellation and cleanup. Record results in `docs/evidence/T-35.md`.
+
+### T-36 — Linux host integration (R-PLUG-01/05/06, R-IO-01..03)
+
+Owns `rizz-plugin`, `rizz-plugin-clap`, `rizz-audio-io`, the test plugin,
+`apps/rizzdaw/src/audio.rs`, `docs/linux-development.md` and the T-36 report.
+Verify Linux CLAP discovery, case-sensitive paths, platform GUI negotiation,
+editor close/reopen and generic-control fallback. Check device selection,
+requested versus negotiated settings, loss and reconnect. Check Win32 editor
+and WASAPI behavior on Windows. Hardware observations must be identified
+separately from simulated device tests.
+
+## Integration checks
+
+1. Review each SPEC §10.5 handoff and its own diff. Keep frozen contract
+   changes subject to the CR procedure. Prioritize any data-loss or real-time
+   safety findings before evaluating new capabilities.
+2. Test export against the updated host, including unavailable plugins and
+   live session shutdown. Run the 14 standalone journey tests with `--features gui`
+   and compare the updated shell to the prior Linux captures.
+3. Verify the full Windows gate before every merge and on `main` afterward.
+   Rerun the performance protocol on the reference machine before claiming
+   the budgets. G-3, G-4 and G-5 require their respective evidence and approvals.
