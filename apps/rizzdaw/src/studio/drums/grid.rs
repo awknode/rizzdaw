@@ -1,9 +1,8 @@
+mod paint;
+
 use super::Drums;
-use egui::{
-    Align2, Button, Color32, EventFilter, FontId, Key, Modifiers, Popup, Pos2, Rect, Sense,
-    StrokeKind, Ui, pos2, vec2,
-};
-use rizz_ui::theme::{BG, PANEL, STROKE, SUCCESS, TEXT, TEXT_DIM, TRACK_COLORS, WARNING};
+use egui::{Button, Color32, EventFilter, Key, Modifiers, Popup, Pos2, Rect, Sense, Ui, vec2};
+use rizz_ui::theme::{TEXT_DIM, TRACK_COLORS, WARNING};
 
 pub(super) const COLORS: [Color32; 4] =
     [TRACK_COLORS[9], WARNING, TRACK_COLORS[4], TRACK_COLORS[7]];
@@ -15,21 +14,30 @@ pub(super) const VELOCITIES: [(&str, u8); 3] =
 struct Grid(Rect);
 
 impl Grid {
-    fn cell(&self, row: usize, step: usize) -> Rect {
-        let group = self.0.width() / 4.;
-        let pitch = (group - 6.) / 4.;
-        let x = group * (step / 4) as f32 + pitch * (step % 4) as f32;
+    // Keep the whole slot clickable, including the inset around its keycap.
+    // Only the three gutters separating quarter notes are inert.
+    fn slot(&self, row: usize, step: usize) -> Rect {
+        let gutter = (self.0.width() / 120.).clamp(4., 12.);
+        let pitch = (self.0.width() - 3. * gutter) / 16.;
+        let x = pitch * step as f32 + gutter * (step / 4) as f32;
         let height = self.0.height() / 4.;
         Rect::from_min_size(
             self.0.min + vec2(x, row as f32 * height),
             vec2(pitch, height),
         )
-        .shrink2(vec2(2., (height * 0.07).round()))
+    }
+
+    fn cell(&self, row: usize, step: usize) -> Rect {
+        let slot = self.slot(row, step);
+        slot.shrink2(vec2(2., (slot.height() * 0.06).clamp(2., 5.).round()))
     }
 
     fn at(&self, pos: Pos2) -> Option<(usize, usize)> {
+        if !self.0.contains(pos) {
+            return None;
+        }
         let row = ((pos.y - self.0.top()) * 4. / self.0.height()) as usize;
-        let step = (0..16).find(|&step| self.cell(row, step).contains(pos))?;
+        let step = (0..16).find(|&step| self.slot(row, step).contains(pos))?;
         (row < 4).then_some((row, step))
     }
 }
@@ -42,7 +50,8 @@ impl Drums {
 
     fn step_menu(&mut self, ui: &mut Ui, keyboard: bool) -> bool {
         ui.set_min_width(164.);
-        ui.spacing_mut().interact_size.y = 23.;
+        ui.spacing_mut().interact_size.y = 24.;
+        ui.spacing_mut().item_spacing.y = 2.;
         let current = self.rack.pads[self.row].steps[self.step];
         ui.colored_label(
             COLORS[self.row],
@@ -78,6 +87,30 @@ impl Drums {
             }
         }
         ui.separator();
+        ui.colored_label(TEXT_DIM, "Row");
+        let can_rotate = steps.iter().any(|&v| v != steps[0]);
+        if ui
+            .add_enabled(can_rotate, Button::new("Rotate left 1 step"))
+            .clicked()
+        {
+            steps.rotate_left(1);
+            return true;
+        }
+        if ui
+            .add_enabled(can_rotate, Button::new("Rotate right 1 step"))
+            .clicked()
+        {
+            steps.rotate_right(1);
+            return true;
+        }
+        if ui
+            .add_enabled(steps[..8] != steps[8..], Button::new("Copy 1–8 to 9–16"))
+            .on_hover_text("Repeat the first two beats, replacing the last two including rests")
+            .clicked()
+        {
+            steps.copy_within(..8, 8);
+            return true;
+        }
         if ui
             .add_enabled(
                 steps.iter().step_by(4).any(|&v| v == 0),
@@ -207,77 +240,111 @@ impl Drums {
         );
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
-        let painter = ui.painter();
-        for step in 0..16 {
-            let column = grid.cell(0, step);
-            let x = column.center().x;
-            let live = playing == Some(step);
-            let beat = step % 4 == 0;
-            let ink = if live {
-                SUCCESS
-            } else if beat {
-                TEXT
-            } else {
-                TEXT_DIM
-            };
-            painter.text(
-                pos2(x, rect.top() - HEADER / 2.),
-                Align2::CENTER_CENTER,
-                step + 1,
-                FontId::monospace(13.),
-                ink,
-            );
-            if live {
-                painter.line_segment(
-                    [
-                        pos2(column.left(), rect.top()),
-                        pos2(column.right(), rect.top()),
-                    ],
-                    (3., SUCCESS),
-                );
-            }
-            for (row, &color) in COLORS.iter().enumerate() {
-                let cell = grid.cell(row, step);
-                let velocity = self.rack.pads[row].steps[step];
-                let fill = if velocity > 0 {
-                    color
-                } else if beat {
-                    Color32::from_rgb(53, 60, 76)
-                } else {
-                    STROKE
-                };
-                painter.rect_filled(cell, 6., fill);
-                if velocity > 0 {
-                    painter.text(
-                        cell.center() - vec2(0., 3.),
-                        Align2::CENTER_CENTER,
-                        velocity,
-                        FontId::monospace(13.),
-                        BG,
-                    );
-                    let start = cell.left_bottom() + vec2(6., -4.);
-                    painter.line_segment(
-                        [
-                            start,
-                            start + vec2((cell.width() - 12.) * velocity as f32 / 127., 0.),
-                        ],
-                        (3., PANEL),
-                    );
-                }
-                if (self.row, self.step) == (row, step) {
-                    painter.rect_stroke(
-                        cell.expand(1.),
-                        7.,
-                        (2., if response.has_focus() { TEXT } else { TEXT_DIM }),
-                        StrokeKind::Outside,
-                    );
-                } else if hovered == Some((row, step)) {
-                    painter.rect_stroke(cell, 6., (1.5, TEXT), StrokeKind::Inside);
-                }
-            }
+        grid.paint(
+            ui.painter(),
+            self,
+            playing,
+            response.has_focus(),
+            hovered.filter(|_| ready),
+        );
+        if ready && let Some((row, step)) = hovered {
+            response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_ui_at_pointer(|ui| {
+                    ui.label(format!(
+                        "Pad {} · Step {} · Velocity {}",
+                        row + 1,
+                        step + 1,
+                        self.rack.pads[row].steps[step]
+                    ));
+                    ui.weak("Click to toggle · Right-click for step and row actions");
+                });
         }
         hit
     }
+}
+
+#[test]
+fn full_slots_are_targets_but_beat_gutters_never_toggle() {
+    for size in [vec2(400., 96.), vec2(780., 192.), vec2(1450., 504.)] {
+        let grid = Grid(Rect::from_min_size(egui::pos2(17., 25.), size));
+        for row in 0..4 {
+            for step in 0..16 {
+                let slot = grid.slot(row, step);
+                assert!(slot.width() >= 24. && slot.height() >= 24.);
+                assert_eq!(grid.at(slot.min + vec2(0.5, 0.5)), Some((row, step)));
+                assert_eq!(grid.at(slot.max - vec2(0.5, 0.5)), Some((row, step)));
+            }
+            for step in [3, 7, 11] {
+                assert_eq!(
+                    grid.at(grid.slot(row, step).right_center() + vec2(2., 0.)),
+                    None
+                );
+            }
+        }
+        assert_eq!(grid.at(grid.0.center_bottom()), None);
+    }
+}
+
+#[test]
+fn row_tools_wrap_preserve_velocities_and_undo_in_one_edit() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut drums = Drums::default();
+    drums.rack.pads[0].steps = [121, 0, 48, 0, 0, 0, 0, 81, 0, 0, 0, 0, 0, 0, 0, 127];
+    let original = drums.rack.clone();
+    let mut h = Harness::builder()
+        .with_size(vec2(600., 460.))
+        .with_context_setup(rizz_ui::theme::install)
+        .build_ui_state(
+            |ui, drums: &mut Drums| {
+                let before = drums.rack.clone();
+                drums.grid(ui, Some(0), 120., drums.protected.is_none());
+                let undo = ui.button("Undo beat").clicked();
+                drums.edited(before, ui.input(|i| i.pointer.primary_down()), undo);
+            },
+            drums,
+        );
+    h.run_steps(3);
+    for (action, steps) in [
+        (
+            "Rotate left 1 step",
+            [0, 48, 0, 0, 0, 0, 81, 0, 0, 0, 0, 0, 0, 0, 127, 121],
+        ),
+        (
+            "Rotate right 1 step",
+            [127, 121, 0, 48, 0, 0, 0, 0, 81, 0, 0, 0, 0, 0, 0, 0],
+        ),
+        (
+            "Copy 1–8 to 9–16",
+            [121, 0, 48, 0, 0, 0, 0, 81, 121, 0, 48, 0, 0, 0, 0, 81],
+        ),
+    ] {
+        h.get_by_label("Pad 1 step 1 velocity 121").focus();
+        h.run_steps(2);
+        h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+        h.run_steps(3);
+        h.get_by_label(action).click();
+        h.run_steps(4);
+        let mut expected = original.clone();
+        expected.pads[0].steps = steps;
+        assert_eq!(h.state().rack, expected);
+        assert_eq!(h.state().history.len(), 1);
+        h.get_by_label("Undo beat").click();
+        h.run_steps(3);
+        assert_eq!(h.state().rack, original);
+    }
+    h.get_by_label("Pad 1 step 1 velocity 121").focus();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::F10);
+    h.run_steps(3);
+    h.get_by_label("Rotate left 1 step");
+    h.state_mut().protected = Some("Modal open".into());
+    h.run_steps(3);
+    assert!(h.query_by_label("Rotate left 1 step").is_none());
+    h.key_press(Key::Space);
+    h.run_steps(3);
+    assert_eq!(h.state().rack, original);
+    assert!(h.state().history.is_empty());
 }
 
 #[test]
