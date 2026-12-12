@@ -9,6 +9,8 @@ use rizz_engine::{
 };
 use serde_json::{Value, json};
 
+use crate::agent::{clip_index, track_index};
+
 const KEY: &str = "org.rizzdaw.pattern";
 
 #[cfg(test)]
@@ -55,16 +57,6 @@ pub(crate) fn catalog() -> Vec<Value> {
             "example":{"op":"notes","track":"Lead","notes":[{"start":0,"duration":720,"key":60,"velocity":96}]}
         }),
     ]
-}
-
-fn unique(mut indices: impl Iterator<Item = usize>, kind: &str) -> Result<usize, String> {
-    let index = indices
-        .next()
-        .ok_or_else(|| format!("no matching {kind}"))?;
-    if indices.next().is_some() {
-        return Err(format!("ambiguous {kind}; specify a unique UUID"));
-    }
-    Ok(index)
 }
 
 struct NoMedia;
@@ -171,26 +163,19 @@ pub(crate) fn edit(doc: &Document, action: &Value) -> Result<Document, String> {
     let selector = |key: &str| {
         action[key]
             .as_str()
-            .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| format!("{key} must be a UUID or name"))
     };
-    let name = selector("track")?;
-    let ti = unique(
-        doc.tracks()
-            .iter()
-            .enumerate()
-            .filter_map(|(i, t)| (t.name() == name || t.id().to_string() == name).then_some(i)),
-        "track",
-    )?;
+    let ti = track_index(doc, selector("track")?)?;
     let track = &doc.tracks()[ti];
-    let name = fields.get("clip").map(|_| selector("clip")).transpose()?;
-    let ci = unique(
-        track.clips().iter().enumerate().filter_map(|(i, c)| {
-            name.is_none_or(|n| c.name() == n || c.id().to_string() == n)
-                .then_some(i)
-        }),
-        "clip",
-    )?;
+    let ci = if fields.contains_key("clip") {
+        clip_index(track, selector("clip")?)?
+    } else {
+        match track.clips() {
+            [_] => 0,
+            [] => return Err("no matching clip".into()),
+            _ => return Err("ambiguous clip; specify a unique UUID".into()),
+        }
+    };
     let clip = &track.clips()[ci];
     let rate = match doc.sample_rate_hint() {
         0 => 48_000,

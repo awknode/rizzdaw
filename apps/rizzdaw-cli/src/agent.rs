@@ -1,9 +1,11 @@
 //! Versioned JSON interface. Only document data crosses this boundary; no
-//! media resolution, plugin loading or render-plan compilation.
+//! media resolution or plugin loading. Synth checks compile with no media or plugins.
 
 mod batch;
 mod catalog;
 mod edit;
+
+pub(crate) use edit::{clip_index, track_index};
 
 use std::ffi::OsString;
 use std::fs::File;

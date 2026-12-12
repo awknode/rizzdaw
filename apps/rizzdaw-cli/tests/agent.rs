@@ -219,6 +219,66 @@ fn guarded_batch_preserves_unknowns_and_reopens() {
 }
 
 #[test]
+fn uuid_selectors_never_redirect_midi_to_a_namesake() {
+    let s = Session::new();
+    let mut data = s.data("in.rizz.json");
+    let tracks = &mut data["project"]["tracks"];
+    let track_id = "4B2DA1C0-8863-50CB-81BA-7CAC5BDAD8C8";
+    let clip_id = "93B8A4E9-0392-572F-B595-0006D9A9A24E";
+    tracks[0]["id"] = json!(track_id.to_ascii_lowercase());
+    tracks[0]["clips"][0]["id"] = json!(clip_id.to_ascii_lowercase());
+    let mut sibling = tracks[0]["clips"][0].clone();
+    sibling["id"] = json!(ClipId::new());
+    sibling["name"] = json!(clip_id);
+    tracks[0]["clips"].as_array_mut().unwrap().push(sibling);
+    tracks[1]["name"] = json!(track_id);
+    let missing = ClipId::new().to_string();
+    tracks[0]["clips"][0]["name"] = json!(missing);
+    let source = data.to_string();
+    fs::write(s.0.join("in.rizz.json"), &source).unwrap();
+    for (action, reason) in [
+        (
+            json!({"op":"clip","track":"Lead","clip":clip_id,"gain_db":-3}),
+            "ambiguous clip",
+        ),
+        (
+            json!({"op":"notes","track":"Lead","clip":clip_id,"notes":[]}),
+            "ambiguous clip",
+        ),
+        (
+            json!({"op":"compose","track":track_id,"spec":{"style":"arp"}}),
+            "ambiguous track",
+        ),
+        (
+            json!({"op":"notes","track":"Lead","clip":missing,"notes":[]}),
+            "not found",
+        ),
+    ] {
+        let error = s.apply(json!([action]), false);
+        assert_eq!(error["error"]["index"], 0);
+        assert!(
+            error["error"]["message"].as_str().unwrap().contains(reason),
+            "{error}"
+        );
+    }
+    assert!(!s.0.join("out.rizz").exists());
+    assert_eq!(
+        fs::read_to_string(s.0.join("in.rizz.json")).unwrap(),
+        source
+    );
+
+    // Compact UUIDs identify the original even though its name is misleading.
+    let out = s.apply(
+        json!([{"op":"notes","track":track_id.replace('-', ""),
+        "clip":clip_id.replace('-', ""),"notes":[]}]),
+        true,
+    );
+    let clips = &out["state"]["tracks"][0]["clips"];
+    assert_eq!(clips[0]["midi"]["notes"], json!([]));
+    assert_eq!(clips[1]["midi"]["notes"][0]["key"], 60);
+}
+
+#[test]
 fn indexed_rejections_are_atomic() {
     let s = Session::new();
     let original = fs::read(s.0.join("in.rizz.json")).unwrap();
