@@ -8,5 +8,18 @@ license = "MIT OR Apache-2.0"
 authors.workspace = true
 publish.workspace = true
 
+[features]
+# Exposes `LatencyTestDevice` to other crates' tests (e.g. rizz-engine's
+# latency-compensation tests). Not used by shipped code.
+test-devices = []
+
+[dependencies]
+rizz-core = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+# Enables `test-devices` (LatencyTestDevice) for this crate's integration tests.
+rizz-dsp = { path = ".", features = ["test-devices"] }
+
 [lints]
 workspace = true
