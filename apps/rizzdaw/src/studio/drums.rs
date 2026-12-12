@@ -1,0 +1,143 @@
+//! The only persistent part of the drum editor is the shared rack recipe.
+//! In particular, opening a project or importing JSON never opens audio files.
+mod grid;
+mod panel;
+
+use rizz_engine::rack::{Rack, load_sample};
+use std::{
+    collections::VecDeque,
+    fs::File,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    thread::{self, JoinHandle},
+};
+
+#[derive(Default)]
+pub(super) struct Drums {
+    pub(super) rack: Rack,
+    pub(super) revision: u64,
+    pub(super) protected: Option<String>,
+    history: VecDeque<Rack>,
+    dragging: bool,
+    row: usize,
+    step: usize,
+    sample: Option<Sample>,
+    loading: Option<JoinHandle<Result<Sample, String>>>,
+    load_error: Option<String>,
+}
+
+struct Sample {
+    name: String,
+    rate: u32,
+    frames: Vec<[f32; 2]>,
+}
+
+fn validated(rack: Rack) -> Result<Rack, String> {
+    rack.validate()?;
+    Ok(rack)
+}
+
+fn import(path: &Path) -> Result<Rack, String> {
+    const LIMIT: u64 = 64 * 1024;
+    if !path.is_file() {
+        return Err("Choose a rack JSON file".into());
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > LIMIT {
+        return Err("Rack JSON exceeds 64 KiB".into());
+    }
+    validated(serde_json::from_slice(&bytes).map_err(|e| e.to_string())?)
+}
+
+impl Drums {
+    pub(super) fn restore(&mut self, value: &serde_json::Value) {
+        match serde_json::from_value(value.clone())
+            .map_err(|e| e.to_string())
+            .and_then(validated)
+        {
+            Ok(rack) => self.rack = rack,
+            Err(e) => self.protected = Some(e),
+        }
+    }
+
+    fn export(&self, path: &Path) -> Result<(), String> {
+        self.rack.validate()?;
+        let bytes = serde_json::to_vec_pretty(&self.rack).map_err(|e| e.to_string())?;
+        File::create_new(path)
+            .and_then(|mut file| file.write_all(&bytes))
+            .map_err(|e| format!("Choose a new file name · {e}"))
+    }
+
+    fn load(&mut self, path: PathBuf, rate: u32) {
+        self.load_error = None;
+        match thread::Builder::new()
+            .name("drum-slices".into())
+            .spawn(move || {
+                Ok(Sample {
+                    frames: load_sample(&path, rate)?,
+                    name: path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    rate,
+                })
+            }) {
+            Ok(job) => self.loading = Some(job),
+            Err(e) => self.load_error = Some(e.to_string()),
+        }
+    }
+
+    pub(super) fn poll(&mut self) {
+        if self.loading.as_ref().is_some_and(JoinHandle::is_finished)
+            && let Some(job) = self.loading.take()
+        {
+            match job
+                .join()
+                .unwrap_or_else(|_| Err("Audio worker failed".into()))
+            {
+                Ok(sample) => self.sample = Some(sample),
+                Err(e) => self.load_error = Some(e),
+            }
+        }
+    }
+
+    fn sample(&self, rate: u32) -> Option<&[[f32; 2]]> {
+        self.sample
+            .as_ref()
+            .filter(|s| s.rate == rate)
+            .map(|s| s.frames.as_slice())
+    }
+
+    pub(super) fn render(&self, bpm: f64, rate: u32) -> Result<Vec<[f32; 2]>, String> {
+        if let Some(reason) = &self.protected {
+            return Err(reason.clone());
+        }
+        if self.rack.pads.iter().all(|pad| pad.steps == [0; 16]) {
+            return Err("Turn on a step or choose a groove first".into());
+        }
+        self.rack.render(bpm, rate, self.sample(rate))
+    }
+
+    // One undo for a whole slider drag, not one undo per repaint.
+    fn edited(&mut self, before: Rack, dragging: bool, undo: bool) {
+        if undo && let Some(previous) = self.history.pop_back() {
+            self.rack = previous;
+        }
+        if self.rack != before {
+            if !undo && !self.dragging {
+                if self.history.len() == 64 {
+                    self.history.pop_front();
+                }
+                self.history.push_back(before);
+            }
+            self.revision = self.revision.wrapping_add(1);
+            self.dragging = dragging;
+        } else if !dragging {
+            self.dragging = false;
+        }
+    }
+}

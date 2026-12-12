@@ -1,4 +1,5 @@
 //! Project-scoped creation tools. Nothing in this module runs on the audio thread.
+mod drums;
 mod panel;
 pub(crate) mod pattern;
 mod print;
@@ -23,6 +24,7 @@ use serde_json::{Value, json};
 pub(crate) enum Tab {
     Midi,
     Sampler,
+    Drums,
     Record,
 }
 
@@ -36,6 +38,8 @@ pub(crate) struct Studio {
     replace_draft: Option<pattern::Replacement>,
     pending_midi: Option<pattern::Pending>,
     sampler: Sampler,
+    drums: drums::Drums,
+    rack_revision: u64,
     sampled: bool,
     revisions: (u64, u64, bool),
     preview: Audition,
@@ -101,6 +105,9 @@ impl Studio {
             _ => return Err("Unknown Studio instrument".into()),
         };
         self.midi.restore(&data["midi"])?;
+        if let Some(rack) = data.get("rack") {
+            self.drums.restore(rack);
+        }
         self.sampler.restore(&data["sampler"])
     }
 
@@ -110,7 +117,7 @@ impl Studio {
 
     fn sync(&mut self, session: &mut Session) {
         if self.epoch != Some(session.studio_epoch())
-            || self.revisions == self.revision()
+            || (self.revisions == self.revision() && self.rack_revision == self.drums.revision)
             || self.protected.is_some()
             || session.read_only()
         {
@@ -120,9 +127,14 @@ impl Studio {
             .studio_data()
             .cloned()
             .unwrap_or_else(|| json!({"version":1}));
-        data["midi"] = self.midi.save();
-        data["sampler"] = self.sampler.save();
-        data["instrument"] = json!(if self.sampled { "sampler" } else { "synth" });
+        if session.studio_data().is_none() || self.revisions != self.revision() {
+            data["midi"] = self.midi.save();
+            data["sampler"] = self.sampler.save();
+            data["instrument"] = json!(if self.sampled { "sampler" } else { "synth" });
+        }
+        if self.rack_revision != self.drums.revision && self.drums.protected.is_none() {
+            data["rack"] = json!(self.drums.rack);
+        }
         // A verified background source can become ready without a recipe change.
         if Some(&data) != session.studio_data()
             && let Err(e) = session.set_studio_data(data)
@@ -131,6 +143,7 @@ impl Studio {
             return;
         }
         self.revisions = self.revision();
+        self.rack_revision = self.drums.revision;
     }
 
     fn stop(&mut self) {
@@ -158,6 +171,7 @@ impl Studio {
             }
             Some(Tab::Midi) => self.midi.render(bpm, rate),
             Some(Tab::Sampler) => self.sampler.render(bpm, rate),
+            Some(Tab::Drums) => self.drums.render(bpm, rate),
             _ => Err("Choose a pattern to render".into()),
         }
     }
@@ -237,10 +251,10 @@ impl Studio {
         }
         let rate = session.engine().sample_rate;
         let frames = self.render(session.doc().tempo_bpm, rate)?;
-        let name = if self.tab == Some(Tab::Sampler) {
-            "Slice"
-        } else {
-            "Pattern"
+        let name = match self.tab {
+            Some(Tab::Sampler) => "Slice",
+            Some(Tab::Drums) => "Drums",
+            _ => "Pattern",
         };
         self.printing = Some(print::spawn(
             session.paths.local.join("Prints"),
@@ -397,6 +411,7 @@ impl Studio {
         }
         self.midi.poll(session.doc().tempo_bpm);
         self.sampler.poll();
+        self.drums.poll();
         self.sync(session);
     }
 }
