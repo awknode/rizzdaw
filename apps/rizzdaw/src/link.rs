@@ -106,14 +106,14 @@ impl Link {
                 });
                 return;
             }
-            ui.label("Let a trusted local tool check playback, tempo, sample rate and track count. It can’t edit or record.");
+            ui.label("Let a trusted tool on this computer check playback, tempo, sample rate and track count. It can’t edit or record.");
             egui::Frame::new().fill(PANEL).corner_radius(8).inner_margin(12).show(ui, |ui| {
                 let check = ui.checkbox(&mut dialog.allow, "Allow transport");
                 if std::mem::take(&mut dialog.focus) { check.request_focus(); }
                 ui.label("Also let the tool play, pause, stop and move the playhead. Playback can start without another prompt.");
             });
-            ui.label("Save a new pairing file in the suggested folder. Anyone with the file on this computer can use the link. Keep it private.");
-            ui.label("Ends in 30 minutes, on project change or when you disconnect. You can then delete the file.");
+            ui.label("Save a new file in the suggested folder and select it in your tool. Anyone with the file on this computer can use the link. Keep it private.");
+            ui.label("Access ends in 30 minutes, when you switch projects or when you disconnect. You can then delete the file.");
             if let Some(error) = dialog.error { ui.colored_label(DANGER, error); }
             ui.horizontal_wrapped(|ui| {
                 let label = if dialog.allow { "Start with transport…" } else { "Start · Status only…" };
@@ -155,10 +155,7 @@ impl Link {
         // Modal ownership lags one pass in egui. Include windows/areas drawn
         // in this pass too (e.g. opening Export WAV in the dispatch frame).
         self.paused = !arrangement
-            // Give local keyboard/pointer actions priority, including native
-            // file dialogs which can open and close inside a single pass.
-            || ctx.input(|i| i.events.iter().any(|event| matches!(event,
-                egui::Event::Key {..} | egui::Event::PointerButton {..} | egui::Event::AccessKitActionRequest(_))))
+            || local_action(ctx)
             || session.busy()
             || session.engine().fault_reset
             || matches!(
@@ -176,6 +173,21 @@ impl Link {
         server.poll(session, !self.paused);
         ctx.request_repaint_after(Duration::from_millis(100));
     }
+}
+
+// Give local keyboard/pointer actions priority, including native file
+// dialogs which can open and close inside a single pass.
+fn local_action(ctx: &Context) -> bool {
+    ctx.input(|i| {
+        i.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key { .. }
+                    | egui::Event::PointerButton { .. }
+                    | egui::Event::AccessKitActionRequest(_)
+            )
+        })
+    })
 }
 
 fn pair(session: &Session, allow: bool) -> Result<Option<Server>, &'static str> {
