@@ -11,8 +11,8 @@ shortcuts and native references. Never merge the specialist branches again.
 Do not include `task/T-164-typed`: owner acceptance of CR-draft-T-164 is pending.
 
 Source checkpoint: `origin/preview/foundation` at
-`085c651aa9b652bcb78ef947d8669c810e919ad4`. Verify any later corrections
-with `git log --oneline 085c651..origin/preview/foundation` before merging.
+`14927f9ff9c5f743f96d4e9398416de427864d2e`. Verify any later corrections
+with `git log --oneline 14927f9..origin/preview/foundation` before merging.
 Integration map (in order):
 
 1. `16e4eb8` T-158 review and register, then `bb9b1a8` T-159. Vendor source
@@ -36,6 +36,37 @@ Integration map (in order):
    `05f79de` (prevent unwanted wrapping of the input selector) and `085c651`
    incorporates `7b9d65e` (put the WASAPI counter in the input header). Verify
    the headphone warning stays visible at 1260 × 220 drawer size on Windows.
+8. `a949f8d` adds the hour-long soak evidence. `b95c754` brings in `92db007`
+   (return acquired WASAPI packets on errors; handle empty and silent input).
+   `26378a5` adds `b647348` (reuse title layouts during zoom). `14927f9` adds
+   `f129ab0` (signal device changes without COM inside notification callbacks).
+
+### Linux measurements to compare
+
+- The initial preview passed all 16 journeys, eight probes, factory byte
+  comparison and rendering, and six showcase hashes with zero clipping. Its
+  workspace run exposed the shallow drawer, Linux image differences and slow
+  zoom. The drawer now chooses an explicit layout at narrow widths. Linux
+  shell/spike references are separate from the native ones. Repeated loaded
+  debug runs exceeded the 100 ms p95 ceiling. With lower contention, running
+  the 32-track test back-to-back gave 51.76 ms on T-158 and 120.55 ms before
+  the layout fix. After the fix, `cargo test --locked -p rizz-ui --test
+  arrange_perf -- --nocapture` measured **57.41 ms** p95. Check release
+  performance on the reference machine; this debug check only catches gross
+  regressions.
+- [Null soak](../evidence/T-161-linux.md): 3,600.002 s wall time, only
+  3,209.25 s of audio; 601,735 callbacks at 48 kHz/256. Mean bridge load
+  6.535%, p50/95/99/max 177/558/3,924/139,751.677 µs. **44,027 xrun
+  increments; failed stability budget.** RSS start/peak/end 34,041,856 /
+  35,123,200 / 11,067,392 bytes, 361 readings. Heavy swapping and concurrent
+  builds preclude a leak or hardware conclusion. Use the real fixture below.
+- [Vendor follow-ups](../evidence/T-159-linux.md): Linux mock release and
+  startup policy tests, `x86_64-pc-windows-msvc` CPAL check and Clippy, and
+  archive and offline guards (74 pristine, nine pinned files). T-158 is the
+  independent audit of the earlier source. Its upstream drafts are separate
+  from these local fixes. The worker now owns notification classification;
+  endpoint activation across apartments, discovery cache, error callback
+  behavior and unbounded teardown still require review before sign-off.
 
 ## Build, gate and compare
 
@@ -125,6 +156,15 @@ py -3 tools/audio-matrix.py $song --app $app --minutes 10 --out target/matrix --
   closing each stream. Expect bounded handles, no late callbacks, crash or hang.
   The command-event fix doesn't prove COM apartment safety. Clear the trace
   variable before measuring performance.
+- Inject empty-success and SILENT capture packets, including 24-bit input.
+  Check that only nonempty acquisitions get one matching release, on the
+  acquiring thread, including clock errors. Verify silence on incomplete
+  output and no retry of failed ReleaseBuffer. Check unrelated device removal,
+  rapid default changes and teardown during notification. Trace the worker's
+  endpoint lookup cost. A failed unregister intentionally retains the callback
+  and event to prevent a late call through a dangling pointer. Distinguish
+  this failure from normal shutdown, verify successful unregister quiesces
+  callbacks, and investigate any handle growth on the normal path.
 - Start playback through an external USB interface and unplug that endpoint.
   Verify a loss indication, responsive controls, stopped playback or safe
   fallback and no crash. Reconnect, reselect the device and restart explicitly.
