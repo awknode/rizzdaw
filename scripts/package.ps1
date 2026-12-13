@@ -63,16 +63,33 @@ try {
             $guideDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'docs')
             Copy-Item -LiteralPath 'docs/agent-guide.md','docs/mcp.md','docs/pulse.md','docs/pulse-design.md' -Destination $guideDir.FullName
             Copy-Item -LiteralPath 'docs/link.md','docs/link-design.md' -Destination $guideDir.FullName
+            Copy-Item -LiteralPath 'docs/signal.md','docs/studio.md','docs/flow.md','docs/workspace.md' -Destination $guideDir.FullName
             $tools = New-Item -ItemType Directory -Path (Join-Path $tmp 'scripts')
             Copy-Item -LiteralPath 'scripts/rizz-mcp.py' -Destination $tools.FullName
             $shots = New-Item -ItemType Directory -Path (Join-Path $guideDir.FullName 'screenshots')
-            Copy-Item -LiteralPath 'docs/screenshots/create-filter.png','docs/screenshots/create-roll.png' -Destination $shots.FullName
-            Copy-Item -LiteralPath 'docs/screenshots/pulse-drums.png','docs/screenshots/link-ideas.png' -Destination $shots.FullName
-            Copy-Item -LiteralPath 'docs/screenshots/link-radio.png','docs/screenshots/link-access.png' -Destination $shots.FullName
+            # Ship exactly the screenshots the packaged guides reference, no more.
+            $referenced = @{}
+            foreach ($md in Get-ChildItem -LiteralPath $guideDir.FullName -Filter '*.md') {
+                foreach ($m in [regex]::Matches([IO.File]::ReadAllText($md.FullName), 'screenshots/[A-Za-z0-9-]+\.png')) {
+                    $referenced[$m.Value] = $true
+                }
+            }
+            foreach ($rel in $referenced.Keys) {
+                $src = Join-Path 'docs' $rel.Replace('/', [IO.Path]::DirectorySeparatorChar)
+                if (!(Test-Path -LiteralPath $src)) { throw "Guide references missing screenshot: $rel" }
+                Copy-Item -LiteralPath $src -Destination $shots.FullName
+            }
             $demoDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'examples/afterglow') -Force
             foreach ($file in 'Afterglow-Mix.rizz.json','moonrise.recipe.json','radio-walk.recipe.json','side-street.rack.json','break.wav','sub.wav','chords.wav','glass.wav') {
                 Copy-Item -LiteralPath (Join-Path 'examples/afterglow' $file) -Destination $demoDir.FullName
             }
+            # Night Market: the flagship listening-tour project. Ship the project,
+            # its README and the 38 WAVs; the compose script is a development input.
+            $nightDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'examples/night-market') -Force
+            Copy-Item -LiteralPath 'examples/night-market/Night Market.rizz.json','examples/night-market/README.md' -Destination $nightDir.FullName
+            Copy-Item -Path (Join-Path 'examples/night-market' '*.wav') -Destination $nightDir.FullName
+            $nightWavs = (Get-ChildItem -LiteralPath $nightDir.FullName -Filter '*.wav').Count
+            if ($nightWavs -ne 38) { throw "Night Market package incomplete: $nightWavs of 38 WAVs" }
         }
         [IO.Directory]::Move($tmp, $dest)
         Write-Host "Output: $dest ($triple)"
