@@ -2211,20 +2211,22 @@ fn clip_title(
     size: f32,
     color: egui::Color32,
 ) -> std::sync::Arc<egui::Galley> {
-    let layout = |text| {
-        let mut job = egui::text::LayoutJob::simple_singleline(text, theme::medium(size), color);
-        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
-        painter.layout_job(job)
-    };
-    let galley = layout(label);
-    if galley.elided {
-        let name = galley.text().trim_end_matches(" — media missing");
-        let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
-        if !stem.is_empty() && stem.len() < name.len() {
-            return layout(format!("{} · {}", &name[stem.len()..], stem.trim_end()));
-        }
+    // During a zoom sweep every slot changes width every frame. Keep the
+    // complete title in egui's layout cache and only constrain shortened text.
+    let job = |text| egui::text::LayoutJob::simple_singleline(text, theme::medium(size), color);
+    let full = painter.layout_job(job(label));
+    if full.size().x <= width {
+        return full;
     }
-    galley
+    let name = full.text().trim_end_matches(" — media missing");
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let mut short = if !stem.is_empty() && stem.len() < name.len() {
+        job(format!("{} · {}", &name[stem.len()..], stem.trim_end()))
+    } else {
+        job(full.text().to_owned())
+    };
+    short.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    painter.layout_job(short)
 }
 
 /// Keep names clear of the fade corners and the entire gain *hit box*.
