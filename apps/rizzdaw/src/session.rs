@@ -317,6 +317,10 @@ impl Session {
         // As with track patches, unlink must survive a subsequent save.
         for data in ext.clips.values_mut() {
             data.remove(rizz_ui::model::linked::KEY);
+            // Freeze and thaw move the recipe. Do not resurrect the other
+            // source from the compatibility mirror on save or autosave.
+            data.remove(crate::studio::pattern::KEY);
+            data.remove("org.rizzdaw.freeze");
         }
         // Reached only after the open succeeded and the old editor passed
         // the save/discard guard. Save As never goes through this reset.

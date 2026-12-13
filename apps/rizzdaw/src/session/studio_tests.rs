@@ -185,7 +185,7 @@ fn sections_round_trip_through_history_recovery_and_deletion() {
 fn newer_schema_stays_protected() {
     let root = Staging::new(&std::env::temp_dir()).unwrap();
     let path = root.path().join("future.rizz.json");
-    seed(&path, 2);
+    seed(&path, rizz_persist::SCHEMA_VERSION + 1);
     let mut s = session(root.path());
     s.open(&path).unwrap();
     assert!(s.read_only());
