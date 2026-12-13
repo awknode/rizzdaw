@@ -200,7 +200,9 @@ pub fn browser(ui: &mut Ui, layout: &mut LayoutState, state: &mut DockState, mod
     if items.is_empty() {
         let r = ui.available_rect_before_wrap();
         let (title, hint) = match (layout.browser_tab, q.is_empty()) {
-            (BrowserTab::Plugins, true) => ("No plugins found", "Add CLAP folders in Settings"),
+            (BrowserTab::Plugins, true) => {
+                ("No plugins found", "Add CLAP or VST3 folders in Settings")
+            }
             (BrowserTab::Files, true) => ("No audio files", "Choose a folder with audio"),
             _ => ("No results", "Try a different search"),
         };

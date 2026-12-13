@@ -92,7 +92,9 @@ impl Plugins {
         }
         self.host.configure_scanning(
             ChildScanner::new(&self.scanner),
-            SearchPaths::new().user_folders(folders),
+            SearchPaths::new()
+                .with_vst3_defaults()
+                .user_folders(folders),
             &self.cache,
         );
         if let Err(e) = self.host.start_scan() {
@@ -394,14 +396,19 @@ impl Plugins {
                 ..
             } = slot.kind()
             {
+                let format = if plugin_id.starts_with("vst3:") {
+                    "VST3"
+                } else {
+                    "CLAP"
+                };
                 if self.live.get(instance) != Some(slot.kind()) {
                     return Err(format!(
-                        "Waiting for CLAP plugin {plugin_id}. Retry export shortly."
+                        "Waiting for {format} plugin {plugin_id}. Retry export shortly."
                     ));
                 }
                 if self.failed_restore.contains(instance) || self.host.is_missing(*instance) {
                     return Err(format!(
-                        "Cannot export: CLAP plugin {plugin_id} is missing or its state could not be restored."
+                        "Cannot export: {format} plugin {plugin_id} is missing or its state could not be restored."
                     ));
                 }
             }

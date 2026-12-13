@@ -127,7 +127,7 @@ impl Windows {
                     })
                     .inner
                 });
-                if ui.button("Add CLAP folder…").clicked()
+                if ui.button("Add CLAP or VST3 folder…").clicked()
                     && let Some(dir) = rfd::FileDialog::new().pick_folder()
                 {
                     s.settings.plugin_folders.push(dir);

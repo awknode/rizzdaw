@@ -246,8 +246,9 @@ impl Studio {
                         .is_some_and(|a| a.outputs.as_slice() == [2])
                 }) {
                     count += 1;
+                    let suffix = if p.id.starts_with("vst3:") {" · VST3"} else {""};
                     if ui
-                        .button(format!("Load {} · {}", p.name, p.vendor))
+                        .button(format!("Load {} · {}{suffix}", p.name, p.vendor))
                         .on_hover_text(format!("{}\n{}", p.id, key.path.display()))
                         .clicked()
                     {
@@ -255,7 +256,7 @@ impl Studio {
                     }
                 }
                 if count == 0 {
-                    ui.label("No stereo CLAP instruments found. Scan a plugin folder in Settings.");
+                    ui.label("No stereo CLAP or VST3 instruments found. Scan a plugin folder in Settings.");
                 }
             });
         if let Some((id, name)) = choice {
