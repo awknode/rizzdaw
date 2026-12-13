@@ -35,10 +35,19 @@ does not authenticate this path dependency.
 - T-159, `src/host/wasapi/{device,stream}.rs`: notification callbacks flag
   and wake only. Classify with the stream owner's enumerator. Bind the event
   to callback lifetime and retain the callback if unregister fails. Local.
+- Windows integration, `src/host/wasapi/stream.rs`: close the MMCSS task
+  handle. `boost_current_thread_priority` now returns the
+  `RtPriorityHandle` and a worker-scope guard demotes it on exit; upstream
+  0.18.2 discards it, and since the type has no `Drop` every stream worker
+  leaked one kernel handle (measured natively: exactly one handle per
+  open/close cycle, gone after the fix). `AvRevertMmThreadCharacteristics`
+  is the only close path and runs once per thread at teardown, never in the
+  audio callback. Local; upstream candidate.
 - Packaging: omit the crate's `Cargo.lock`; retain Cargo's `.cargo-ok` marker
   (`{"v":1}` without newline); add this register. All remaining 74 files match.
-- MMCSS is an upstream `realtime` feature selected by the workspace, not a
-  source delta. No dependency or manifest edits inside the crate.
+- MMCSS is an upstream `realtime` feature selected by the workspace; the
+  handle-lifetime correction above is a source delta. No dependency or
+  manifest edits inside the crate.
 
 See [independent review](../../docs/evidence/T-158-cpal-review.md) for hunk map,
 risks and native acceptance criteria; [drafts](../../docs/upstream/cpal/) target

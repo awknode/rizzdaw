@@ -793,12 +793,16 @@ fn run_input(
     let scratch_buffer = unsafe { slice::from_raw_parts_mut(scratch.as_mut_ptr().cast(), bytes) };
 
     #[cfg(feature = "realtime")]
-    if let Err(err) = boost_current_thread_priority(
+    let _mmcss = match boost_current_thread_priority(
         run_ctxt.stream.period_frames,
         run_ctxt.stream.config.sample_rate,
     ) {
-        emit_error(error_callback, err);
-    }
+        Ok(handle) => MmcssDemote(handle),
+        Err(err) => {
+            emit_error(error_callback, err);
+            MmcssDemote(None)
+        }
+    };
 
     loop {
         match process_commands_and_await_signal(&mut run_ctxt, error_callback) {
@@ -829,12 +833,16 @@ fn run_output(
     error_callback: &ErrorCallbackArc,
 ) {
     #[cfg(feature = "realtime")]
-    if let Err(err) = boost_current_thread_priority(
+    let _mmcss = match boost_current_thread_priority(
         run_ctxt.stream.period_frames,
         run_ctxt.stream.config.sample_rate,
     ) {
-        emit_error(error_callback, err);
-    }
+        Ok(handle) => MmcssDemote(handle),
+        Err(err) => {
+            emit_error(error_callback, err);
+            MmcssDemote(None)
+        }
+    };
 
     // The clock frequency is constant for the stream's lifetime.
     let clock_frequency = match unsafe { run_ctxt.stream.audio_clock.GetFrequency() }
@@ -886,14 +894,34 @@ fn run_output(
 fn boost_current_thread_priority(
     period_frames: FrameCount,
     sample_rate: SampleRate,
-) -> Result<(), Error> {
+) -> Result<Option<audio_thread_priority::RtPriorityHandle>, Error> {
     match audio_thread_priority::promote_current_thread_to_real_time(period_frames, sample_rate) {
-        Ok(_) => Ok(()),
+        Ok(handle) => Ok(Some(handle)),
         Err(_) => unsafe {
             let thread_handle = Threading::GetCurrentThread();
             Threading::SetThreadPriority(thread_handle, Threading::THREAD_PRIORITY_TIME_CRITICAL)
-                .context("Failed to promote audio thread to real-time priority")
+                .context("Failed to promote audio thread to real-time priority")?;
+            Ok(None)
         },
+    }
+}
+
+/// Demotes the worker thread on scope exit, which also closes the MMCSS task
+/// handle: `AvSetMmThreadCharacteristicsW` returns one kernel handle per call
+/// and only `AvRevertMmThreadCharacteristics` releases it. `RtPriorityHandle`
+/// has no `Drop` of its own, so without this guard every stream worker thread
+/// leaks one process handle on exit (RizzDAW patch: upstream cpal 0.18.2 has
+/// the same defect; reported as normal-path handle growth in repeated stream
+/// cycles). Runs once per worker thread at teardown, never in the callback.
+#[cfg(feature = "realtime")]
+struct MmcssDemote(Option<audio_thread_priority::RtPriorityHandle>);
+
+#[cfg(feature = "realtime")]
+impl Drop for MmcssDemote {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            let _ = audio_thread_priority::demote_current_thread_from_real_time(handle);
+        }
     }
 }
 

@@ -16,14 +16,14 @@ ARCHIVE = '6f02e8d0327b42d3e2e4ab2119af397344eb9fc54a34bf0ddeaa1277af8681f1'
 UNCHANGED = '461886d16da1c019013f772f2753e77799683de43e0538d5fa8ec5fb75bfa301'
 LOCAL = {
     '.cargo-ok': 'afbf9d0f3560b0fd7795e81c42a0a79ee6b6fc67e064f77826aee642cad28d91',
-    'RIZZDAW-PATCHES.md': '290ff0130fe7bafcf56668d0578e88e92efba8434f563f5005e1e13ce37e266b',
+    'RIZZDAW-PATCHES.md': '9467b3bf965fec77f0565a307e7ec7efbdbd3d05fb9924a69ed76bff03c34164',
     'src/lib.rs': '5fbf1c89e4734856b2b45a2fc05922664582145cc4a719c0fb3bb31bf1ccf6d0',
     'src/capture_start.rs': '1bc67ab1c4b1baac2565405c615aee8d3f382eeaf89aa8ba680c12a01e4d9c0b',
     'src/host/mod.rs': '46b479c71cad99aafa0feea207072a7b43a3789a9f4e3a8c6d07a6404892329a',
     'src/host/wasapi/device.rs': '781aa314d99ad400312e96e77f92088e09d5cbb7b24922a8fc1145d31b43daf5',
     'src/host/wasapi/mod.rs': 'c2aa91518c454f3c29d14ec7656905dfdcf0e8f059ab6accc4a6d19140f10d09',
     'src/host/wasapi/packet.rs': '7d734972511d6f65c4ab1ae585044317c4128921bbc6655db5fdc2b90371ff2e',
-    'src/host/wasapi/stream.rs': 'd852fafd3c46f248fec79fd57639e04b237ca17b77bbd61d0aa929e295fe6fd3',
+    'src/host/wasapi/stream.rs': 'd3595c3e496caeaca90339b571c44a6718a33d820a077449a51e0bd663424f34',
 }
 
 
