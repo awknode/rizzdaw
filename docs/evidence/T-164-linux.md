@@ -94,6 +94,11 @@ for p in sorted(pathlib.Path("examples").rglob("*.rizz.json")):
  print(hashlib.sha256(w.read_bytes()).hexdigest(),p,flush=True)' >target/before.sha
 ```
 
+`git diff --exit-code v0.1.0..HEAD -- examples/afterglow examples/night-market`
+exited 0. The comparison therefore covers original v0.1.0 project content
+from both trees. The comparison CLI was built from `907ba41`; the released
+Windows executable was not run.
+
 ## Limits and Windows follow-up
 
 No full workspace gate, fault injection, journeys, UI runtime, hardware,
