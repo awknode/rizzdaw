@@ -11,7 +11,8 @@ use rizz_audio_io::AudioSettings;
 use rizz_core::{BuiltinKind, Document, ProjectId, ProjectMeta};
 use rizz_persist::autosave::{RecoveryOffer, RecoverySession, format_utc_compact, scan_recovery};
 use rizz_persist::paths::{
-    MediaLocation, relocate_media, resolve_media, with_relative_paths, with_verified_media_paths,
+    MediaLocation, canonical_path, relocate_media, resolve_media, with_relative_paths,
+    with_verified_media_paths,
 };
 use rizz_persist::{
     AutosavePolicy, Extensions, FileFormat, LoadedProject, ParamCodec, SaveOptions,
@@ -241,6 +242,24 @@ pub(crate) struct Saved {
     pub kind: SaveKind,
 }
 
+// For a new file resolve the parent. Do not replace a dangling link.
+fn save_destination(path: &Path) -> std::io::Result<PathBuf> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let Some((dir, name)) = path.parent().zip(path.file_name()) else {
+                return Err(e);
+            };
+            Ok(canonical_path(dir)?.join(name))
+        }
+        Err(e) => Err(e),
+        Ok(_) => canonical_path(path),
+    }
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b || matches!((canonical_path(a), canonical_path(b)), (Ok(x), Ok(y)) if x == y)
+}
+
 // Save As can be called directly, without a file dialog. Never replace an
 // input recording (even if the user picked a symlink or a moved project).
 fn protect_inputs(doc: &Document, target: &Path, source: Option<&Path>) -> Result<(), String> {
@@ -287,7 +306,7 @@ impl Snapshot {
                     }
                 }
             };
-            let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+            let path = canonical_path(&path).map_err(|e| e.to_string())?;
             doc = relocate_media(&doc, media.id(), &path, None);
         }
         save_atomic(target, &doc, &self.ext, &DspCodec, &SaveOptions::default())
@@ -308,12 +327,25 @@ impl Snapshot {
             source,
             locations,
         } = self;
+        let target = if kind == SaveKind::Autosave {
+            target
+        } else {
+            let resolved = save_destination(&target).map_err(|e| e.to_string())?;
+            if source.as_ref() == Some(&target) && resolved != target {
+                return Err("The original project changed or is unavailable. Use Save As.".into());
+            }
+            let target = resolved;
+            if kind == SaveKind::Json && source.as_ref() == Some(&target) {
+                return Err("Export to a different file".into());
+            }
+            target
+        };
         let mut doc = snapshot;
         for (id, path) in locations {
             // The initial playback candidate might have failed its hash
             // check. Leave both original links available in that case.
             if let Some(media) = doc.media().get(&id)
-                && matches!(resolve_media(media, source.as_deref()), MediaLocation::Relative(ref p) | MediaLocation::Absolute(ref p) if p == &path)
+                && matches!(resolve_media(media, source.as_deref()), MediaLocation::Relative(ref p) | MediaLocation::Absolute(ref p) if same_path(p, &path))
             {
                 continue;
             }
