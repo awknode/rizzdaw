@@ -1,0 +1,8 @@
+# Exact blob IDs from 907ba411. Any replacement requires a fresh review.
+510e95e4a4f8239102f2fd2849ee4ec57b23c071 examples/showcase/paper-lanterns/Cellos 16.wav
+070720ad1f0015ec2790b6c2ee5c0182666a9daa examples/showcase/paper-lanterns/Felt 01.wav
+ad5ba4328e05b094443ba71863ee518a0a6302ef examples/showcase/paper-lanterns/Violin I 18.wav
+0507a12159bfacff0252d8ca60130f07dfe6de07 website/media/audio/gravity.mp3
+c712980667ecaa7d2451d7cd1abdf918c14fb2da website/media/audio/neon-cathedral.mp3
+1d633d7bad821731c497bd1aa0e26b1139964012 website/media/audio/paper-lanterns.mp3
+02bd203c715f0823461b5e4fcab074c282e7d8d9 website/media/audio/silt-radio.mp3
