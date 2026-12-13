@@ -202,6 +202,10 @@ use wasm_bindgen::prelude::*;
 pub mod device_description;
 mod error;
 mod host;
+#[cfg(windows)]
+mod capture_start;
+#[cfg(windows)]
+pub use capture_start::wasapi_suppressed_capture_flags;
 pub mod platform;
 mod sample_format;
 mod timestamp;

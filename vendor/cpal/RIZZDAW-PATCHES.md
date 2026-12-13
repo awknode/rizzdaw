@@ -17,13 +17,15 @@ does not authenticate this path dependency.
   logs setup/teardown milestones, not individual COM calls. This addresses the
   [service-thread defect](../../docs/evidence/T-102.md). It does not guarantee
   bounded shutdown, apartment-safe notifications or COM-free activation callbacks.
-- Same two files: suppress capture discontinuity reports until at least
-  `sample_rate / 10` frames precede the packet after each Start. Retains the
-  nonzero position check. Local [startup workaround](../../docs/evidence/windows-clip-view-integration.md);
-  real early losses can be masked. No audio frames intentionally discarded.
+- Same two files plus `src/lib.rs` and `src/capture_start.rs`: T-159 narrows the
+  local [startup workaround](../../docs/evidence/windows-clip-view-integration.md).
+  Count suppressed flags across the process. Report a flagged forward jump
+  between adjacent valid positions even in the first `sample_rate / 10` frames;
+  report every subsequent flag, including at position zero. First-packet and
+  invalid-clock losses remain ambiguous. Local only; requires native verification.
 - `src/host/mod.rs`: allow dead code on `frames_to_duration` (Windows build warning).
 - Packaging: omit the crate's `Cargo.lock`; retain Cargo's `.cargo-ok` marker
-  (`{"v":1}` without newline); add this register. All remaining 76 files match.
+  (`{"v":1}` without newline); add this register. All remaining 75 files match.
 - MMCSS is an upstream `realtime` feature selected by the workspace, not a
   source delta. No dependency or manifest edits inside the crate.
 

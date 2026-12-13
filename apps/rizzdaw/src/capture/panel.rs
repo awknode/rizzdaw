@@ -14,6 +14,13 @@ mod tests;
 const SAVE_SCOPE: &str =
     "Save input and timing settings. Monitoring and extra passes reset on launch.";
 
+#[cfg(windows)]
+fn capture_diagnostics(ui: &mut Ui) {
+    let total = cpal::wasapi_suppressed_capture_flags();
+    ui.small(format!("WASAPI startup flags suppressed: {total} · session"))
+        .on_hover_text("All input streams since launch, including monitoring. A startup flag alone cannot establish whether frames were lost.");
+}
+
 pub(super) fn clock(ms: u64) -> String {
     format!("{:02}:{:02}.{:03}", ms / 60000, ms / 1000 % 60, ms % 1000)
 }
@@ -159,6 +166,8 @@ impl Recorder {
     }
 
     fn input_settings(&mut self, ui: &mut Ui) {
+        #[cfg(windows)]
+        capture_diagnostics(ui);
         let previous = (self.metering() || self.prefs.monitor).then(|| self.prefs.route());
         let input_label = ui
             .horizontal(|ui| {
@@ -506,6 +515,8 @@ impl Recorder {
     }
 
     fn live_status(&mut self, ui: &mut Ui) {
+        #[cfg(windows)]
+        capture_diagnostics(ui);
         ui.horizontal_wrapped(|ui| {
             signal::section(ui, "INPUT PEAKS", signal::AQUA);
             ui.label(signal::hint("−60 to 0 dBFS  ·  6 dB per division"));

@@ -341,12 +341,12 @@ pub struct StreamInner {
     // hardware, deterministically, at any system load). The existing
     // `device_position != 0` guard only covers the very first GetBuffer
     // call, so the transient still surfaces as a spurious xrun on every
-    // stream start. Because a discontinuity is only meaningful relative to
-    // data the client has already captured, xrun reporting is suppressed
-    // until the first 100 ms of audio (sample_rate / 10 frames) has been
-    // delivered after each (re)start; genuine mid-stream overruns after
+    // stream start. During the first 100 ms of delivered audio, count
+    // ambiguous flags but report confirmed forward gaps immediately;
+    // genuine mid-stream overruns after
     // that point are still reported. Worker-thread confined, hence Cell.
     pub capture_frames_since_start: Cell<u64>,
+    pub capture_expected_position: Cell<Option<u64>>,
     // Number of frames of audio data in the underlying buffer allocated by WASAPI.
     pub max_frames_in_buffer: FrameCount,
     // Callback size in frames.
@@ -739,6 +739,7 @@ fn process_commands(run_context: &mut RunContext) -> Result<bool, Error> {
                         .Start()
                         .context("Failed to start audio client")?;
                     run_context.stream.capture_frames_since_start.set(0);
+                    run_context.stream.capture_expected_position.set(None);
                     run_context.stream.playing = true;
                 }
             },
@@ -1010,15 +1011,16 @@ fn process_input(
             }
 
             let flags = flags.assume_init();
-            // The discontinuity flag is undefined on the first GetBuffer after Start,
-            // where device_position is still 0. It is likewise meaningless during
-            // the engine startup transient that follows every (re)start; see the
-            // capture_frames_since_start field documentation.
-            let startup_suppression_frames = u64::from(stream.config.sample_rate) / 10;
             let since_start = stream.capture_frames_since_start.get();
-            if device_position != 0
-                && since_start >= startup_suppression_frames
-                && flags & Audio::AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0
+            let position = (flags & Audio::AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 == 0)
+                .then_some(device_position);
+            let expected = stream.capture_expected_position.replace(
+                position.and_then(|p| p.checked_add(u64::from(frames_available))),
+            );
+            if flags & Audio::AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0
+                && crate::capture_start::report_discontinuity(
+                    since_start, stream.config.sample_rate, expected, position,
+                )
             {
                 let _ = try_emit_error(error_callback, ErrorKind::Xrun.into());
             }
