@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::cache::{CacheEntry, ScanCache};
+use crate::cache::{CacheEntry, ScanCache, descriptor_matches};
 use rizz_core::ids::PluginInstanceId;
 use rizz_core::plugin_api::{
     InstantiateConfig, PluginDescriptor, PluginError, PluginFormat, PluginFormatId, PluginInstance,
@@ -87,7 +87,8 @@ impl PluginRegistry {
     }
 
     /// Replaces the plugin list directly (tests, or in-process scans).
-    pub fn set_plugins(&mut self, plugins: Vec<PluginDescriptor>) {
+    pub fn set_plugins(&mut self, mut plugins: Vec<PluginDescriptor>) {
+        plugins.retain(|d| descriptor_matches(&d.path, d));
         self.plugins = plugins;
     }
 
@@ -139,6 +140,9 @@ impl PluginRegistry {
         desc: &PluginDescriptor,
         instance_id: PluginInstanceId,
     ) -> Result<Box<dyn PluginInstance>, PluginError> {
+        if !descriptor_matches(&desc.path, desc) {
+            return Err(PluginError::Unsupported("Invalid plugin identity".into()));
+        }
         let backend = self
             .format(desc.format)
             .ok_or_else(|| PluginError::NotFound(format!("no backend for {:?}", desc.format)))?;
