@@ -36,7 +36,7 @@ cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
 cargo test --locked -p rizzdaw --test recovery_safety
 cargo test --locked -p rizzdaw --lib audio::soak
 target/debug/rizzdaw --soak examples/afterglow/Afterglow.rizz.json --null-audio --minutes .02 --rate 44100 --buffer 512 --report /tmp/opencode/f161-short.json
-python3 tools/audio-matrix.py examples/afterglow/Afterglow.rizz.json --app target/debug/rizzdaw --null-audio --minutes .01 --out /tmp/opencode/f161-matrix2
+python3 scripts/audio-matrix.py examples/afterglow/Afterglow.rizz.json --app target/debug/rizzdaw --null-audio --minutes .01 --out /tmp/opencode/f161-matrix2
 ```
 
 All above exited 0. An initial foreground matrix hit the tool's 120 s timeout

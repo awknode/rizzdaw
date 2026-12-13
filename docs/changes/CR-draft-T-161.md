@@ -4,7 +4,7 @@
 
 **Reason:** R-PERF-04 needs a repeatable Windows buffer/rate sweep.
 **Old behaviour:** `scripts/` has no unattended audio matrix.
-**New behaviour:** integrator to `git mv tools/audio-matrix.py scripts/audio-matrix.py`;
+**New behaviour:** integrator to `git mv scripts/audio-matrix.py scripts/audio-matrix.py`;
 until then run it in place. It launches the desktop binary once per cell, keeps
 the actual negotiated settings in each JSON and emits one CSV, even if a device
 fails on one configuration. `measured` denotes completion, not a performance pass.

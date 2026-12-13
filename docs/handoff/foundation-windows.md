@@ -135,7 +135,7 @@ $song = 'target/perf-v1/perf.rizz'
 $app = '.\target\release\rizzdaw.exe'
 & $app --soak $song --minutes 10 --rate 48000 --buffer 256 --device default --report target/quiet.json
 & $app --soak $song --minutes 60 --rate 48000 --buffer 256 --device default --report target/hour.json
-py -3 tools/audio-matrix.py $song --app $app --minutes 10 --out target/matrix --device default
+py -3 scripts/audio-matrix.py $song --app $app --minutes 10 --out target/matrix --device default
 ```
 
 1. Confirm the R-PERF-01 fixture has 32 tracks, 256 clips, 97 devices. A
