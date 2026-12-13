@@ -32,6 +32,9 @@ does not authenticate this path dependency.
   incomplete output using the WASAPI silence flag. Handle empty success before
   accessing capture data and use preallocated aligned scratch for silent
   packets. Borrow services rather than cloning per wakeup.
+- T-159, `src/host/wasapi/{device,stream}.rs`: notification callbacks flag
+  and wake only. Classify with the stream owner's enumerator. Bind the event
+  to callback lifetime and retain the callback if unregister fails. Local.
 - Packaging: omit the crate's `Cargo.lock`; retain Cargo's `.cargo-ok` marker
   (`{"v":1}` without newline); add this register. All remaining 74 files match.
 - MMCSS is an upstream `realtime` feature selected by the workspace, not a
