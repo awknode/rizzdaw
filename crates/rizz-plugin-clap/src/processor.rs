@@ -39,6 +39,15 @@ enum Message {
 pub struct InstrumentEvents(Vec<Message>);
 
 impl InstrumentEvents {
+    /// Borrow the scheduled native events in sample order for other backends.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &UnknownEvent> {
+        self.0.iter().map(|event| match event {
+            Message::On(e) => e.as_unknown(),
+            Message::Off(e) => e.as_unknown(),
+            Message::Parameter(e) => e.as_unknown(),
+        })
+    }
+
     /// Allocate once at compilation, never in process.
     #[must_use]
     pub fn with_capacity(capacity: usize) -> Self {
