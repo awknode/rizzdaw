@@ -84,6 +84,32 @@ Both passed. Final 120-frame debug sweep p50/95/99/max: 27.03 / 60.84 /
 performance evidence. This task branch alone lacks the integrated Linux
 references; the targeted snapshot used the preview's reference and target.
 
+## Export collision fixture
+
+The 16 tests ignored by default were run separately with the built plugin,
+CLI, Xvfb and `xwininfo`. In the combined preview 15 passed; the export
+dialog collision test timed out. A focused retry also failed. Temporary
+tracing showed a successful first export but no change from `EXPORTED`
+on the second click. The button's top edge moved from y=669 to 676 as
+the summary re-centered. kittest queues the pointer coordinates at click
+time and delivers the events across frames. `ed57e33` requires two matching
+button rectangles before clicking, inside the original 15 s deadline. The
+exact collision text, PCM24 format, frame count, byte-equality, dirty-state
+and cleanup assertions remain in force. Tracing was removed.
+
+From the preview with `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/foundation CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1`:
+
+```sh
+xvfb-run -a cargo test --locked --workspace --no-fail-fast -- --ignored
+xvfb-run -a cargo test --locked -p rizzdaw --test export -- --ignored --nocapture
+xvfb-run -a cargo test --locked -p rizzdaw --test export dialog_exports -- --ignored --nocapture
+```
+
+The third command reproduced the failure with tracing and passed after
+the test correction. Repeating the first command at `7e2a342` passed all
+16 opt-in tests, including all three export tests. On Windows, repeat the export with the same output
+name, check the warning and compare the original file hash.
+
 ## Native Windows handoff (not run here)
 
 1. Build `cargo build --locked -p rizz-test-plugin -p rizzdaw-cli`, run the
