@@ -687,3 +687,76 @@ fn scanned_clap_gain_after_compressor_matches_half_the_dry_mix() {
     std::fs::write(&plugin, b"changed since scan").unwrap();
     failure(&wet, "Unavailable CLAP");
 }
+
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "../../../crates/rizz-plugin-clap/tests/common/vst_fixture.rs"]
+mod vst_fixture;
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn vst3_scan_container_recall_and_worker_render() {
+    use rizz_core::document::Blob;
+    use rizz_core::edit::{DeviceTarget, EditCommand, apply};
+    use rizz_plugin_clap::host_service::PluginHostService;
+    use vst_fixture::{FX, SYNTH, fixture};
+
+    let temp = TempDir::new("vst3");
+    let dir = &temp.path;
+    let binary = fixture();
+    let scan = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+        .arg("scan-plugins")
+        .env("CLAP_PATH", binary.ancestors().nth(3).unwrap())
+        .env("LOCALAPPDATA", dir)
+        .env("HOME", dir)
+        .env_remove("COMMONPROGRAMFILES")
+        .output()
+        .unwrap();
+    assert_success(&scan);
+    let cache = dir.join("RizzDAW/plugins/clap-cache.json");
+    let mut host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::load(&cache).unwrap());
+    assert_eq!(host.cache().trusted_instrument(SYNTH).unwrap().path, binary);
+    let instance = host.instantiate(FX).unwrap();
+    let mut device = host.processor_for_instance(instance, 48_000, 64).unwrap();
+    host.set_param_normalized(instance, 1, 0.25).unwrap();
+    device
+        .processor
+        .process(&[&[0.], &[0.]], &mut [&mut [0.], &mut [0.]], 1, &[]);
+    drop(device);
+    host.poll();
+    let state = host.capture_state(instance).unwrap().unwrap();
+    drop(host);
+    let dry = dsp_project(dir);
+    let reference = dir.join("reference.wav");
+    assert_success(&render(&dry, &reference, 512, &[]));
+    let (_, left, right) = read_float_wav(&reference);
+    assert!(left.iter().any(|&s| s.abs() > 0.01));
+    let doc = rizz_persist::open_project(&dry, &TestParamCodec)
+        .unwrap()
+        .document;
+    let wet = apply(
+        &doc,
+        &EditCommand::AddDevice {
+            target: DeviceTarget::Track(doc.tracks()[0].id()),
+            index: 2,
+            id: DeviceId::new(),
+            kind: DeviceKind::Clap {
+                instance,
+                plugin_id: FX.into(),
+                plugin_name: "Gain".into(),
+                state: Some(Blob::new(state)),
+            },
+        },
+    )
+    .unwrap();
+    let project = save_project(dir, "vst3.rizz", &wet);
+    let flags = ["--plugin-cache", cache.to_str().unwrap()];
+    for block in [64, 512, 4096] {
+        let out = dir.join(format!("wet-{block}.wav"));
+        assert_success(&render(&project, &out, block, &flags));
+        let (_, l, r) = read_float_wav(&out);
+        assert_eq!((l.len(), r.len()), (96000, 96000));
+        for (sample, dry) in l.iter().chain(&r).zip(left.iter().chain(&right)) {
+            assert!((sample - 0.25 * dry).abs() <= 1e-6);
+        }
+    }
+}

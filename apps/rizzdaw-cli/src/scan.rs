@@ -5,7 +5,7 @@ use std::ffi::OsString;
 
 use rizz_plugin::scan::{EXIT_USAGE, parse_child_args, run_child};
 use rizz_plugin::{
-    ChildScanner, EntryStatus, ScanCache, SearchPaths, find_plugin_files, scan_with_cache,
+    ChildScanner, EntryStatus, ScanCache, SearchPaths, find_hosted_plugin_files, scan_with_cache,
 };
 
 use crate::{EXIT_IO_ERROR, EXIT_OK};
@@ -41,11 +41,12 @@ fn full_scan() -> u8 {
     // Persist absolute binary paths even for a relative CLAP_PATH. A later
     // render may have an entirely different working directory.
     let roots: Vec<_> = SearchPaths::from_env()
+        .with_vst3_defaults()
         .build()
         .into_iter()
         .filter_map(|p| std::path::absolute(p).ok())
         .collect();
-    let files = find_plugin_files(&roots, rizz_plugin_clap::CLAP_EXTENSION);
+    let files = find_hosted_plugin_files(&roots);
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(error) => {
