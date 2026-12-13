@@ -65,6 +65,74 @@ fn legacy_and_examples_preserve_the_entire_snapshot_in_both_formats() {
     }
 }
 
+#[test]
+fn typed_routing_survives_undo_and_reopen_and_rejects_control_feedback() {
+    use rizz_core::{Document, ProjectId, ProjectMeta, Rgb, Track, TrackId, undo::UndoStack};
+    use rizz_engine::arrangement::{MainOutput, MixRouting, Role, validate_graph};
+    let track = |name| Track::new(TrackId::new(), name, Rgb::new(3, 2, 1));
+    let source = track("Source");
+    let group = track("Bus");
+    let room = track("Return");
+    let before = Arc::new(
+        Document::new(ProjectMeta::new(ProjectId::new(), "Mix", "t", "0")).with_tracks(vec![
+            Arc::new(source.clone()),
+            Arc::new(group.clone()),
+            Arc::new(room.clone()),
+        ]),
+    );
+    let patch = MixRouting {
+        output: Some(group.id()),
+        send: Some(room.id()),
+        send_db: -7.,
+        ..Default::default()
+    };
+    let bus = MixRouting {
+        role: Role::Group,
+        ..Default::default()
+    };
+    let fx = MixRouting {
+        role: Role::Room,
+        duck_from: Some(source.id()),
+        duck_db: 6.,
+        ..Default::default()
+    };
+    let with_route = |route: &MixRouting| {
+        Arc::new((*before).clone().with_tracks(vec![
+            Arc::new(route.apply(&source).unwrap()),
+            Arc::new(bus.apply(&group).unwrap()),
+            Arc::new(fx.apply(&room).unwrap()),
+        ]))
+    };
+    let after = with_route(&patch);
+    validate_graph(&after).unwrap();
+    let feedback = MixRouting {
+        duck_from: Some(room.id()),
+        ..patch
+    };
+    assert!(validate_graph(&with_route(&feedback)).is_err());
+    let mut history = UndoStack::new(before.clone());
+    history.push("Patch", after.clone());
+    assert!(Arc::ptr_eq(&history.undo().unwrap(), &before));
+    assert!(Arc::ptr_eq(&history.redo().unwrap(), &after));
+    let bytes = encode(
+        &after,
+        &Extensions::default(),
+        &rizz_persist::NoCodec,
+        FileFormat::Rizz,
+    )
+    .unwrap();
+    let doc = decode_any(&bytes, &rizz_persist::NoCodec).unwrap().document;
+    let read = |id| MixRouting::read(doc.track(id).unwrap()).unwrap();
+    assert_eq!(
+        read(source.id()).main_output(),
+        MainOutput::Group(group.id())
+    );
+    let send = read(source.id()).post_fader().unwrap();
+    assert_eq!((send.bus, send.gain_db), (room.id(), -7.));
+    let control = read(room.id()).sidechain().unwrap();
+    assert_eq!((control.source, control.reduction_db), (source.id(), 6.));
+}
+
 /// Long-running; optionally point RIZZ_T164_BASE at a pre-change CLI.
 #[test]
 #[ignore = "renders the full factory and showcase library"]

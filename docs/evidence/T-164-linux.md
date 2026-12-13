@@ -27,6 +27,7 @@ bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 ca
 bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo clippy --locked -p rizz-persist -p rizz-engine -p rizzdaw-cli --tests --quiet -- -D warnings >target/lint.log 2>&1
 bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo clippy --locked -p rizzdaw --lib --quiet -- -D warnings >target/gui-lint.log 2>&1
 bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo clippy --locked -p rizzdaw --lib --tests --quiet -- -D warnings >target/gui-tests.log 2>&1
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo clippy --locked -p rizzdaw-cli --test typed_projects --quiet -- -D warnings >target/typed-lint.log 2>&1
 bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo fmt -p rizz-persist -p rizz-engine -p rizz-ui -p rizzdaw -p rizzdaw-cli -- --check
 git diff --check
 ```
@@ -35,6 +36,9 @@ git diff --check
   Persistence: 27 passed. CLI: 1 and 14 passed respectively (one long
   comparison ignored by default). Clippy, formatting and whitespace
   passed. Cargo reports existing unused workspace dependencies.
+- Repeated `typed_projects` after adding explicit bus, send, return and
+  sidechain assertions: two passed, long test ignored. Verified control
+  feedback rejection and pointer-identical undo/redo before reloading.
 - Round trips: 20 examples (all Afterglow variants, factory starters and
   full mixes, Night Market, Gravity, Neon Cathedral, Paper Lanterns) and
   four fixtures (synthetic v0 and expected v1, v1 JSON and container).
@@ -65,6 +69,20 @@ identical at blocks 64/512/4096, SHA-256
 The long test compares full WAV bytes at 512 frames, input binary on
 the original vs draft CLI on a re-encoded compressed v2 copy. It resolves
 the media to absolute paths for the temporary copy only.
+At handoff the comparison was still running; the first 14 examples
+through Signal Hill Starter were byte-identical. No final result claimed
+for Silt Radio, Night Market or the three showcases. The separate baseline
+digest run initially hit the CLI's existing-output guard and was restarted
+with explicit removal of the disposable WAV:
+
+```sh
+python3 -c 'import hashlib,subprocess,pathlib
+for p in sorted(pathlib.Path("examples").rglob("*.rizz.json")):
+ w=pathlib.Path("target/base.wav")
+ w.unlink(missing_ok=True)
+ subprocess.run(["target/before","render",p,w,"--rate","48000","--block","512","--pcm24"],check=True)
+ print(hashlib.sha256(w.read_bytes()).hexdigest(),p,flush=True)' >target/before.sha
+```
 
 ## Limits and Windows follow-up
 
