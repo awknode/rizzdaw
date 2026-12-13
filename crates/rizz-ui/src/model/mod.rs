@@ -16,8 +16,11 @@
 //! [`DeviceId`]) so views can construct [`EditCommand`]s directly.
 
 mod controller;
+pub mod folders;
+pub use controller::linked;
 mod mock;
 pub mod peaks;
+pub mod sections;
 pub mod take;
 pub mod visual;
 
@@ -65,6 +68,10 @@ pub struct ClipView {
     pub fade_out: i64,
     /// Fade curve.
     pub fade_shape: FadeShape,
+    /// Plain audio, rather than an editable instrument or drum recipe.
+    pub audio: bool,
+    /// Explicit transition from this predecessor (dormant when separated).
+    pub crossfade_from: Option<ClipId>,
     /// Optional colour override.
     pub color: Option<Color32>,
 }
@@ -96,6 +103,8 @@ pub struct DeviceView {
 /// A track as the UI sees it (a projection of `rizz_core::Track`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackView {
+    /// Arrangement-only folder membership; independent of audio routing.
+    pub folder: Option<folders::Folder>,
     /// Stable track identity; used in [`EditCommand`]s.
     pub id: TrackId,
     /// Track name.
@@ -127,6 +136,8 @@ pub struct DocView {
     pub loop_range: Option<(i64, i64)>,
     /// Whether looping is on.
     pub loop_enabled: bool,
+    /// Ordered arrangement annotations, or a protected unsupported extension.
+    pub cues: Result<Vec<sections::Cue>, &'static str>,
     /// Tracks in display order.
     pub tracks: Vec<TrackView>,
     /// Master fader in dB.
@@ -144,18 +155,25 @@ impl DocView {
             tempo_bpm: 120.0,
             loop_range: None,
             loop_enabled: false,
+            cues: Ok(Vec::new()),
             tracks: Vec::new(),
             master_volume_db: 0.0,
             master_devices: Vec::new(),
         }
     }
 
-    /// The end of the last clip, in ticks.
+    /// The end of the arrangement, including markers beyond the last clip.
     #[must_use]
     pub fn end_ticks(&self) -> i64 {
         self.tracks
             .iter()
             .flat_map(|t| t.clips.iter().map(ClipView::end))
+            .chain(
+                self.cues
+                    .iter()
+                    .flatten()
+                    .map(|c| c.end_ticks.unwrap_or(c.start_ticks)),
+            )
             .max()
             .unwrap_or(0)
     }
@@ -259,6 +277,8 @@ pub struct Activity {
 /// User intent reported by the UI.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModelAction {
+    /// One undoable arrangement organization change.
+    Folder(folders::FolderEdit),
     /// Transport control.
     Transport(TransportCmd),
     /// Set a track fader (dB) by display index. Real models translate the
@@ -284,6 +304,19 @@ pub enum ModelAction {
     // -- Document editing (R-DOC-01/02/03) -----------------------------------
     /// Applies one pure edit command through `rizz_core::edit::apply`.
     Edit(EditCommand),
+    /// A single undoable project annotation edit (CR-002).
+    Cue(sections::CueEdit),
+    /// Pair or unpair isolated audio crossings touching these clips.
+    Crossfade {
+        /// Edited or selected clip IDs.
+        clips: Vec<ClipId>,
+        /// Create pairs when true, remove them otherwise.
+        enabled: bool,
+    },
+    /// Add consecutive copies sharing the selected clip's source.
+    RepeatLinked { clip: ClipId, copies: u8 },
+    /// Stop sharing source edits, retaining the current render.
+    UnlinkClip(ClipId),
     /// Starts an undo gesture: every [`Self::Edit`] until [`Self::EndGesture`]
     /// coalesces into one undo entry labelled with this label (§3.4).
     BeginGesture(String),
@@ -368,6 +401,10 @@ pub trait UiModel {
     /// The current selection (R-DOC-03).
     fn selection(&self) -> Selection {
         Selection::default()
+    }
+    /// Whether source edits propagate for this clip.
+    fn is_linked(&self, _id: ClipId) -> bool {
+        false
     }
     /// Label of the next undo, for the Edit menu ("Undo Move Clip", R-DOC-02).
     fn undo_label(&self) -> Option<String> {

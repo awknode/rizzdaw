@@ -34,6 +34,10 @@ use super::{
 };
 use crate::keymap::CommandId;
 
+mod crossfade;
+
+pub mod linked;
+
 /// Document-backed [`UiModel`] implementation (see module docs).
 #[derive(Debug, Clone)]
 pub struct DocumentController {
@@ -166,9 +170,32 @@ impl DocumentController {
     /// # Errors
     /// Propagates [`EditError`]; the document is unchanged on error.
     pub fn edit(&mut self, cmd: EditCommand) -> Result<(), EditError> {
-        let next = apply(self.undo.current(), &cmd)?;
+        let mut next = apply(self.undo.current(), &cmd)?;
+        // Ordinary copies share the initial backing file, never future edits.
+        if let EditCommand::DuplicateClips { new_ids, .. }
+        | EditCommand::PasteClips { new_ids, .. } = &cmd
+        {
+            linked::detach_copies(&mut next, new_ids);
+        }
         self.undo.push(cmd.label(), next);
         self.after_document_change();
+        Ok(())
+    }
+
+    /// Stage property edits against one immutable snapshot. A failed command
+    /// leaves selection and history intact; a batch projects just once.
+    ///
+    /// # Errors
+    /// Propagates the first invalid edit.
+    pub fn edit_batch(&mut self, commands: &[EditCommand]) -> Result<(), EditError> {
+        if let Some(first) = commands.first() {
+            let mut next = self.document().clone();
+            for command in commands {
+                next = apply(&next, command)?;
+            }
+            self.undo.push(first.label(), next);
+            self.after_document_change();
+        }
         Ok(())
     }
 
@@ -234,6 +261,42 @@ impl DocumentController {
         Ok(true)
     }
 
+    /// Stage opaque track and clip data together, preserving clip identities,
+    /// tie order and selection. Can participate in a host gesture (e.g. paste).
+    ///
+    /// # Errors
+    /// An unknown track or rejected recipe leaves the snapshot untouched.
+    pub fn edit_recipes(
+        &mut self,
+        label: &str,
+        id: TrackId,
+        data: rizz_core::Passthrough,
+        update: impl Fn(&rizz_core::Clip) -> Result<Option<rizz_core::Passthrough>, String>,
+    ) -> Result<bool, String> {
+        let mut tracks = self.document().tracks().to_vec();
+        let track = tracks
+            .iter_mut()
+            .find(|t| t.id() == id)
+            .ok_or("Missing track")?;
+        let mut changed = track.passthrough() != &data;
+        let mut clips = track.clips().to_vec();
+        for clip in &mut clips {
+            if let Some(fields) = update(clip)?
+                && clip.passthrough() != &fields
+            {
+                *clip = Arc::new((**clip).clone().with_passthrough(fields));
+                changed = true;
+            }
+        }
+        if changed {
+            *track = Arc::new((**track).clone().with_clips(clips).with_passthrough(data));
+            let next = Arc::new((**self.document()).clone().with_tracks(tracks));
+            self.undo.push(label, next);
+            self.after_document_change();
+        }
+        Ok(changed)
+    }
+
     fn reproject(&mut self) {
         self.view = project(self.undo.current(), &self.media_order);
     }
@@ -243,16 +306,17 @@ impl DocumentController {
         self.prune_selection();
     }
 
-    /// Drops selection entries that no longer exist in the document.
+    /// Hidden clips must not be accidentally cut/deleted after folding. Keep
+    /// the mixer/device target, which can still be a folded member.
     fn prune_selection(&mut self) {
-        let doc = self.undo.current();
+        let doc = &self.view;
         self.selection.clips.retain(|id| {
-            doc.tracks()
+            doc.tracks
                 .iter()
-                .any(|t| t.clips().iter().any(|c| c.id() == *id))
+                .any(|t| !t.folded() && t.clips.iter().any(|c| c.id == *id))
         });
         if let Some(t) = self.selection.track
-            && !doc.tracks().iter().any(|tr| tr.id() == t)
+            && doc.track_index(t).is_none()
         {
             self.selection.track = None;
         }
@@ -293,8 +357,14 @@ impl DocumentController {
         let Some(contents) = self.clipboard.clone() else {
             return Err("Clipboard is empty".to_owned());
         };
-        let Some(track) = self.paste_target() else {
-            return Err("No track to paste onto".to_owned());
+        let Some(track) = self
+            .view
+            .tracks
+            .iter()
+            .find(|t| !t.folded() && self.selection.track.is_none_or(|id| id == t.id))
+            .map(|t| t.id)
+        else {
+            return Err("Select a visible track to paste onto".to_owned());
         };
         let cmd = EditCommand::paste(track, Ticks(at_ticks.max(0)), contents);
         let new_ids = match &cmd {
@@ -383,36 +453,44 @@ pub fn project(doc: &Document, media_order: &[MediaId]) -> DocView {
         tempo_bpm: doc.tempo().get(),
         loop_range: doc.loop_range().map(|(a, b)| (a.get(), b.get())),
         loop_enabled: doc.loop_enabled(),
+        cues: super::sections::read(doc),
         tracks: doc
             .tracks()
             .iter()
             .map(|t| TrackView {
+                folder: super::folders::read(t),
                 id: t.id(),
                 name: t.name().to_owned(),
                 color: color32(t.color()),
                 clips: t
                     .clips()
                     .iter()
-                    .map(|c| ClipView {
-                        id: c.id(),
-                        media_id: c.media(),
-                        name: if c.name().is_empty() {
-                            // Fall back to the media file name.
-                            doc.media()
-                                .get(&c.media())
-                                .map_or_else(|| "Clip".to_owned(), |m| file_stem(m.path_absolute()))
-                        } else {
-                            c.name().to_owned()
-                        },
-                        start: c.start().get(),
-                        length: c.length().get(),
-                        media: atlas_index(c.media()),
-                        source_offset: c.source_offset().get(),
-                        gain_db: c.gain_db().get(),
-                        fade_in: c.fade_in().get(),
-                        fade_out: c.fade_out().get(),
-                        fade_shape: c.fade_shape(),
-                        color: c.color().map(color32),
+                    .map(|c| {
+                        let (audio, crossfade_from) = crossfade::properties(c);
+                        ClipView {
+                            audio,
+                            crossfade_from,
+                            id: c.id(),
+                            media_id: c.media(),
+                            name: if c.name().is_empty() {
+                                // Fall back to the media file name.
+                                doc.media().get(&c.media()).map_or_else(
+                                    || "Clip".to_owned(),
+                                    |m| file_stem(m.path_absolute()),
+                                )
+                            } else {
+                                c.name().to_owned()
+                            },
+                            start: c.start().get(),
+                            length: c.length().get(),
+                            media: atlas_index(c.media()),
+                            source_offset: c.source_offset().get(),
+                            gain_db: c.gain_db().get(),
+                            fade_in: c.fade_in().get(),
+                            fade_out: c.fade_out().get(),
+                            fade_shape: c.fade_shape(),
+                            color: c.color().map(color32),
+                        }
                     })
                     .collect(),
                 devices: t.devices().iter().map(|d| device(d)).collect(),
@@ -483,6 +561,13 @@ impl UiModel for DocumentController {
     fn selection(&self) -> Selection {
         self.selection.clone()
     }
+    fn is_linked(&self, id: ClipId) -> bool {
+        self.document()
+            .tracks()
+            .iter()
+            .find_map(|t| t.clip(id))
+            .is_some_and(|c| linked::group(c).is_ok_and(|g| g.is_some()))
+    }
 
     fn undo_label(&self) -> Option<String> {
         self.undo.undo_label().map(str::to_owned)
@@ -506,7 +591,21 @@ impl UiModel for DocumentController {
 
     fn apply(&mut self, action: ModelAction) -> ActionResult {
         match action {
+            ModelAction::Folder(edit) => edit.apply(self).map(|()| None),
             ModelAction::Edit(cmd) => self.edit(cmd).map_err(|e| e.to_string()).map(|()| None),
+            ModelAction::Cue(edit) => {
+                if self.undo.in_gesture() {
+                    return Err("Finish the current edit first".into());
+                }
+                if let Some(next) = edit.apply(self.document(), &self.view.cues)? {
+                    self.undo.push(edit.label(), Arc::new(next));
+                    self.after_document_change();
+                }
+                Ok(None)
+            }
+            ModelAction::Crossfade { clips, enabled } => self.crossfade(&clips, enabled),
+            ModelAction::RepeatLinked { clip, copies } => self.repeat_linked(clip, copies),
+            ModelAction::UnlinkClip(id) => self.unlink_clip(id),
             ModelAction::BeginGesture(label) => {
                 self.undo.begin_gesture(label);
                 Ok(None)
@@ -653,11 +752,11 @@ impl UiModel for DocumentController {
                 }
                 CommandId::SelectAll => {
                     let clips = self
-                        .undo
-                        .current()
-                        .tracks()
+                        .view
+                        .tracks
                         .iter()
-                        .flat_map(|t| t.clips().iter().map(|c| c.id()))
+                        .filter(|t| !t.folded())
+                        .flat_map(|t| t.clips.iter().map(|c| c.id))
                         .collect();
                     self.selection = Selection {
                         clips,

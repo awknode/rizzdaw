@@ -64,6 +64,9 @@ fn definitions() -> Vec<Value> {
     let route = json!({"type":["string","null"],"description":"Track UUID or exact unique name; null disconnects"});
     let name = json!({"type":"string","minLength":1,"maxLength":128});
     let tick = json!({"type":"integer","minimum":0,"maximum":LAST_TICK});
+    let clip = json!({"type":"string","description":"Clip UUID or exact unique name within track"});
+    let length = json!({"type":"integer","minimum":1,"maximum":LAST_TICK});
+    let shape = json!({"enum":["equal_power","linear"]});
     let boolean = json!({"type":"boolean"});
     let db = number(-120., 6.);
     let chain = json!({"type":["string","null"],"description":"Track UUID or exact unique name; null for Final Mix"});
@@ -130,13 +133,32 @@ fn definitions() -> Vec<Value> {
             json!({"op":"audio","file":"beat.wav","name":"Beat","start_ticks":0,"repeat":4}),
         ),
         action(
-            "Move, resize, rename or adjust a clip. Moves and resizes must end by tick 1000000000. Fades together must fit the length. Overlaps allowed.",
+            "Move, resize, rename or adjust a clip. Moves preserve source offset. Moves and resizes must end by tick 1000000000. Fades together must fit the new length. Overlaps allowed.",
             &["track", "clip"],
-            json!({"track":track,"clip":{"type":"string","description":"Clip UUID or exact unique name within track"},
-                "name":name,"start_ticks":tick,"length_ticks":{"type":"integer","minimum":1,"maximum":LAST_TICK},
-                "gain_db":number(-120.,24.),"fade_in_ticks":tick,"fade_out_ticks":tick,
-                "fade_shape":{"enum":["equal_power","linear"]},"color":{"type":["string","null"],"format":"#RRGGBB"}}),
-            json!({"op":"clip","track":"Lead","clip":"Hook","gain_db":-2,"fade_in_ticks":60}),
+            json!({"track":track,"clip":clip,"name":name,"start_ticks":tick,"length_ticks":length,
+                "source_offset_frames":{"type":"integer","minimum":0,"description":"Exact first frame at the media's native rate; must be inside the source."},
+                "gain_db":{"type":["number","string"],"minimum":-120.,"maximum":24.,"oneOf":[{"type":"number"},{"const":"-inf"}],"description":"Absolute clip dB or -inf for silence"},
+                "fade_in_ticks":tick,"fade_out_ticks":tick,"fade_shape":shape,"color":{"type":["string","null"],"format":"#RRGGBB"}}),
+            json!({"op":"clip","track":"Lead","clip":"Hook","gain_db":-2.375,"fade_in_ticks":60,"fade_out_ticks":120,"fade_shape":"linear"}),
+        ),
+        action(
+            "Trim one edge by signed ticks (positive = later). Start also adjusts the native-frame source offset; short trims reduce fades from the edited edge first.",
+            &["track", "clip", "edge", "delta_ticks"],
+            json!({"track":track,"clip":clip,"edge":{"enum":["start","end"]},
+                "delta_ticks":{"type":"integer","minimum":-LAST_TICK,"maximum":LAST_TICK}}),
+            json!({"op":"trim","track":"Lead","clip":"Hook","edge":"start","delta_ticks":120}),
+        ),
+        action(
+            "Link consecutive, isolated audio clips for an equal-power crossfade. Supply length_ticks to move the right clip to the requested overlap, or omit to use an existing overlap. Individual fades remain in effect.",
+            &["track", "left", "right"],
+            json!({"track":track,"left":clip,"right":clip,"length_ticks":length}),
+            json!({"op":"crossfade","track":"Beat","left":"Beat 1","right":"Beat 2","length_ticks":120}),
+        ),
+        action(
+            "Remove the incoming crossfade link from this clip, preserving positions and individual fades.",
+            &["track", "clip"],
+            json!({"track":track,"clip":clip}),
+            json!({"op":"uncrossfade","track":"Beat","clip":"Beat 2"}),
         ),
         action(
             "Append a built-in device to the chain",
@@ -167,7 +189,7 @@ pub(super) fn describe() -> Value {
         "selectors":"Track and clip UUIDs must match an ID and cannot also name another item. Use non-UUID names.",
         "limits":{"project_bytes":PROJECT_LIMIT,"recipe_bytes":RECIPE_LIMIT,"actions":ACTION_LIMIT,
             "wav_bytes":WAV_LIMIT,"recipe_audio_bytes":AUDIO_LIMIT},
-        "usage":"plan <project> <recipe|-> previews; apply <project> <recipe|-> <new-project> writes a sibling. New IDs in plans are provisional.",
+        "usage":"overview <project> summarizes arrangement and patterns; inspect <project> includes full notes and rack steps. plan <project> <recipe|-> previews; apply <project> <recipe|-> <new-project> writes a sibling. New IDs in plans are provisional.",
         "semantics":"Actions run in order, all or nothing. Include op and required fields. Omit unchanged fields. Unknown keys rejected. Errors on stderr with zero-based error.index."
     })
 }
@@ -198,10 +220,7 @@ pub(super) fn check(op: &str, value: &Value) -> Result<(), String> {
             continue;
         }
         let valid = match desc["type"].as_str() {
-            Some("number") => value.as_f64().is_some_and(|n| {
-                desc["minimum"].as_f64().is_none_or(|min| n >= min)
-                    && desc["maximum"].as_f64().is_none_or(|max| n <= max)
-            }),
+            Some("number") => in_range(value, desc),
             Some("integer") => value.as_i64().is_some_and(|n| {
                 desc["minimum"].as_i64().is_none_or(|min| n >= min)
                     && desc["maximum"].as_i64().is_none_or(|max| n <= max)
@@ -212,6 +231,8 @@ pub(super) fn check(op: &str, value: &Value) -> Result<(), String> {
             Some("object") => value.is_object(),
             None => desc["type"].as_array().is_some_and(|types| {
                 types.iter().any(|kind| match kind.as_str() {
+                    Some("number") => in_range(value, desc),
+                    Some("string") if key == "gain_db" => value == "-inf",
                     Some("string") => value.is_string(),
                     Some("null") => value.is_null(),
                     Some("object") => value.is_object(),
@@ -225,4 +246,11 @@ pub(super) fn check(op: &str, value: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn in_range(value: &Value, desc: &Value) -> bool {
+    value.as_f64().is_some_and(|n| {
+        desc["minimum"].as_f64().is_none_or(|min| n >= min)
+            && desc["maximum"].as_f64().is_none_or(|max| n <= max)
+    })
 }

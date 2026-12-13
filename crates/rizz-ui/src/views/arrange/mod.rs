@@ -18,6 +18,7 @@
 //! - marquee drag selects, Shift adds; click selects, Shift-click toggles;
 //! - the snap ghost previews the drop position;
 //! - ruler: click seeks, drag sets the loop region;
+//! - overview: click seeks, drag pans, drag a viewport edge or scroll to zoom;
 //! - Ctrl+wheel or pinch zooms at the cursor, the wheel scrolls vertically,
 //!   Shift+wheel horizontally, middle-drag pans with inertia;
 //! - Alt+wheel or dragging a header's bottom edge resizes track height.
@@ -29,9 +30,17 @@
 //! the documented seam that `apps/rizzdaw` (T-22) wires.
 
 mod context;
+pub use context::Stretch;
+use context::crossfade_toggle;
 #[cfg(test)]
 mod context_tests;
+mod edge;
+mod folders;
 mod music;
+mod navigation;
+mod overview;
+mod sections;
+use edge::TrimDrag;
 mod take;
 
 use egui::{
@@ -55,6 +64,16 @@ const TICKS_PER_BAR: f64 = 3840.0;
 pub const HEADER_WIDTH: f32 = 208.0;
 /// Height of the ruler.
 pub const RULER_HEIGHT: f32 = 30.0;
+
+// Share the fixed header width; no control should obscure another hit target.
+fn corner_controls(corner: Rect) -> [Rect; 6] {
+    let mut left = corner.left() + 4.;
+    [58., 28., 28., 24., 20., 32.].map(|width| {
+        let r = Rect::from_min_size(Pos2::new(left, corner.top() + 4.), Vec2::new(width, 22.));
+        left += width + 2.;
+        r
+    })
+}
 /// Clip header strip height.
 const CLIP_HEADER: f32 = 16.0;
 /// Width of the trim edge zones in points.
@@ -114,6 +133,7 @@ enum Drag {
 
 #[derive(Debug, Clone)]
 struct MoveDrag {
+    original_lane: usize,
     /// `(clip, original start)` of every moving clip.
     clips: Vec<(ClipId, i64)>,
     primary: ClipId,
@@ -121,17 +141,6 @@ struct MoveDrag {
     grab_offset: f64,
     /// Whether the primary may change lanes (single-clip drags only).
     vertical: bool,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct TrimDrag {
-    clip: ClipId,
-    edge: TrimEdge,
-    orig_start: i64,
-    orig_len: i64,
-    /// Source offset in frames at `media_rate`.
-    orig_offset: i64,
-    media_rate: u32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -162,9 +171,15 @@ pub struct ArrangeView {
     pub previews: std::sync::Arc<crate::model::visual::ClipPreviews>,
     /// Prefer the audio waveform even for editable musical clips.
     pub waveform_only: bool,
+    /// Native arrangement navigator, persisted in the workspace layout.
+    pub overview_open: bool,
+    overview_drag: Option<overview::Drag>,
     /// Native recorder feedback; never creates a document track or clip.
     pub take: Option<crate::model::take::TakeView>,
     last_take: Option<take::Focus>,
+    reveal: bool,
+    keyboard_selection: Option<Selection>,
+    folder_editor: Option<folders::Editor>,
     zoom_log: f64,
     zoom_target: f64,
     scroll_x: f64,
@@ -177,6 +192,7 @@ pub struct ArrangeView {
     pub track_height: f32,
     fitted: bool,
     loop_drag: Option<f64>,
+    sections: sections::Editor,
     /// Follow the playhead while playing.
     pub follow: bool,
     view_width: f32,
@@ -185,6 +201,8 @@ pub struct ArrangeView {
     pub(crate) shell_modal_open: bool,
     /// Snap-to-grid enabled (Alt disables it while held).
     pub snap: bool,
+    /// Create equal-power transitions when moving or trimming audio onto audio.
+    pub auto_crossfade: bool,
     /// The snapping grid.
     pub grid: GridStep,
     drag: Drag,
@@ -194,6 +212,8 @@ pub struct ArrangeView {
     pub(crate) clicked_clip: Option<ClipId>,
     /// One-frame request to arm recording at a fixed position in the desktop app.
     pub record_here: Option<crate::model::take::TakeTarget>,
+    /// One-frame request to render a new backing file for an audio clip.
+    pub stretch: Option<Stretch>,
     /// Snap ghost: `(start ticks, lane)` of the primary dragged clip.
     ghost: Option<(i64, usize)>,
 }
@@ -204,8 +224,13 @@ impl Default for ArrangeView {
         Self {
             previews: Default::default(),
             waveform_only: false,
+            overview_open: true,
+            overview_drag: None,
             take: None,
             last_take: None,
+            reveal: false,
+            keyboard_selection: None,
+            folder_editor: None,
             zoom_log: z,
             zoom_target: z,
             scroll_x: 0.0,
@@ -217,16 +242,19 @@ impl Default for ArrangeView {
             track_height: 64.0,
             fitted: false,
             loop_drag: None,
+            sections: Default::default(),
             follow: true,
             view_width: 1000.0,
             lane_height: 0.,
             shell_modal_open: false,
             snap: true,
+            auto_crossfade: false,
             grid: GridStep::default(),
             drag: Drag::None,
             marquee: None,
             clicked_clip: None,
             record_here: None,
+            stretch: None,
             ghost: None,
         }
     }
@@ -306,7 +334,7 @@ impl ArrangeView {
 
     /// Fits `0..end_ticks` into `width` points (animated).
     pub fn zoom_to_fit(&mut self, end_ticks: f64, width: f32) {
-        let end = end_ticks.max(8.0 * TICKS_PER_BAR) + 2.0 * TICKS_PER_BAR;
+        let end = overview::fit_span(end_ticks);
         self.anchor = None;
         self.zoom_target = (f64::from(width.max(100.0)) / end).ln();
         self.scroll_x_target = 0.0;
@@ -319,6 +347,7 @@ impl ArrangeView {
             CommandId::ZoomIn => self.zoom_by(0.5f64.exp().ln() * 0.8, anchor),
             CommandId::ZoomOut => self.zoom_by(-0.4, anchor),
             CommandId::ZoomReset => self.zoom_to_fit(end_ticks, self.view_width),
+            CommandId::ToggleAutoCrossfade => self.auto_crossfade = !self.auto_crossfade,
             _ => return false,
         }
         true
@@ -342,11 +371,20 @@ impl ArrangeView {
         id: CommandId,
         model: &dyn UiModel,
     ) -> Result<Option<Vec<ModelAction>>, &'static str> {
+        if id == CommandId::Crossfade {
+            let clips = model.selection().clips;
+            let enabled = crossfade_toggle(model.doc(), &clips)
+                .ok_or("Partially overlap two audio clips on one track and select either one.")?;
+            return Ok(Some(vec![ModelAction::Crossfade { clips, enabled }]));
+        }
         let (dx, dy, label) = match id {
             CommandId::NudgeLeft => (-self.grid.ticks(), 0, "Nudge Clip"),
             CommandId::NudgeRight => (self.grid.ticks(), 0, "Nudge Clip"),
             CommandId::NudgeUp => (0, -1, "Move Clip"),
             CommandId::NudgeDown => (0, 1, "Move Clip"),
+            _ if crate::keymap::spec(id).group == crate::keymap::Group::Navigate => {
+                return navigation::destination(id, model);
+            }
             _ => return Ok(None),
         };
         let sel = model.selection();
@@ -357,8 +395,9 @@ impl ArrangeView {
         // Build the complete gesture before dispatch: a blocked clip must
         // never leave the rest of the group moving on its own.
         let mut actions = Vec::with_capacity(sel.clips.len() + 2);
+        let rows = folders::Rows::new(doc);
         actions.push(ModelAction::BeginGesture(label.to_owned()));
-        for clip in sel.clips {
+        for &clip in &sel.clips {
             let (ti, ci) = doc
                 .find_clip(clip)
                 .ok_or("Selection changed. Reselect clips.")?;
@@ -376,7 +415,7 @@ impl ArrangeView {
                 }
                 None
             } else {
-                let dest = ti.checked_add_signed(dy).and_then(|i| doc.tracks.get(i));
+                let dest = rows.adjacent(ti, dy).and_then(|i| doc.tracks.get(i));
                 let Some(track) = dest else {
                     return Err(if dy < 0 {
                         "Selection reaches the first track."
@@ -391,6 +430,12 @@ impl ArrangeView {
                 dx: Ticks(dx),
                 to_track,
             }));
+        }
+        if self.auto_crossfade {
+            actions.push(ModelAction::Crossfade {
+                clips: sel.clips,
+                enabled: true,
+            });
         }
         actions.push(ModelAction::EndGesture);
         Ok(Some(actions))
@@ -456,22 +501,35 @@ impl ArrangeView {
     ) {
         self.clicked_clip = None;
         self.record_here = None;
+        self.stretch = None;
         let doc = model.doc();
         let status = model.engine();
         let rate = status.sample_rate.max(1);
         let limits = zoom_limits(doc.tempo_bpm, rate);
         let id = ui.scope_id().with("arrange");
+        let clip_rect = ui.clip_rect();
+        let (rect, footer) =
+            overview::layout(rect, native && self.overview_open && !doc.tracks.is_empty());
 
         let ruler = Rect::from_min_max(
             Pos2::new(rect.left() + HEADER_WIDTH, rect.top()),
             Pos2::new(rect.right(), rect.top() + RULER_HEIGHT),
         );
-        let lanes = Rect::from_min_max(Pos2::new(ruler.left(), ruler.bottom()), rect.max);
+        let cue_rows = sections::Rows::new(doc, native, rect.bottom() - ruler.bottom());
+        let lanes = Rect::from_min_max(
+            Pos2::new(ruler.left(), ruler.bottom() + cue_rows.height()),
+            rect.max,
+        );
         let headers = Rect::from_min_max(
             Pos2::new(rect.left(), lanes.top()),
             Pos2::new(lanes.left(), rect.bottom()),
         );
-        let take = take::Focus::resolve(self.take.as_ref().filter(|_| native), doc);
+        let rows = folders::Rows::new(doc);
+        let take =
+            take::Focus::resolve(self.take.as_ref().filter(|_| native), doc).map(|mut focus| {
+                focus.index = rows.take_row(focus.index);
+                focus
+            });
         let shrunk = lanes.width() < self.view_width || lanes.height() < self.lane_height;
         self.view_width = lanes.width();
         if !self.fitted && lanes.width() > 50.0 {
@@ -543,7 +601,7 @@ impl ArrangeView {
 
         // Clamp scroll.
         let extra_row = take.is_some_and(|t| t.target.track.is_none());
-        let content_h = (doc.tracks.len() + usize::from(extra_row)) as f32 * self.track_height;
+        let content_h = (rows.0.len() + usize::from(extra_row)) as f32 * self.track_height;
         let max_y = (content_h - lanes.height() + 48.0).max(0.0);
         // Opening or enlarging Studio can cover the very row that opened it.
         // Reveal it once on shrink; don't fight subsequent manual scrolling.
@@ -553,6 +611,7 @@ impl ArrangeView {
             && lanes.height() > 0.
             && let [id] = model.selection().clips.as_slice()
             && let Some((index, _)) = doc.find_clip(*id)
+            && let Some(index) = rows.row(index)
         {
             let top = index as f32 * self.track_height;
             let spare = (lanes.height() - self.track_height).max(0.);
@@ -572,7 +631,16 @@ impl ArrangeView {
             .clamp(-TICKS_PER_BAR * 0.25, (end - view_ticks * 0.5).max(0.0));
 
         self.step(dt, theme::Theme::reduce_motion(ui.ctx()), limits);
+        self.reveal_selection(ui, model, lanes, &rows);
         self.reveal_take(take, lanes, shrunk);
+        if let Some(footer) = footer {
+            self.overview(ui, footer, model, intents, play_ticks, limits);
+            // Clips and row handles in partially visible lanes must not receive
+            // pointer events through the navigator (including its margins).
+            ui.set_clip_rect(clip_rect.intersect(rect));
+        } else {
+            self.overview_drag = None;
+        }
         if self.is_animating() {
             ui.ctx().request_repaint();
         }
@@ -584,6 +652,7 @@ impl ArrangeView {
         let tick_at = |x: f32| scroll_x + f64::from(x - lanes.left()) / ppt;
         let lane_y = |i: usize| lanes.top() + i as f32 * track_height - scroll_y;
         let lane_at = |y: f32| f64::from((y - lanes.top() + scroll_y) / track_height).floor();
+        let track_at = |y: f32| rows.track(lane_at(y) as usize).map(|i| doc.tracks[i].id);
 
         // ---- Ruler ---------------------------------------------------------
         let ruler_resp = ui.interact(ruler, id.with("ruler"), Sense::click_and_drag());
@@ -630,19 +699,66 @@ impl ArrangeView {
         let p = ui.painter();
         // Header column corner.
         let corner = Rect::from_min_max(rect.min, Pos2::new(lanes.left(), ruler.bottom()));
+        let [_, folder, overview, crossfade, snap, grid] = corner_controls(corner);
         p.rect_filled(corner, 0, PANEL);
-        p.text(
-            Pos2::new(corner.left() + 14.0, corner.center().y),
-            Align2::LEFT_CENTER,
-            format!("TRACKS  {}", doc.tracks.len()),
-            theme::semibold(theme::FONT_SMALL),
-            TEXT_DIM,
-        );
-        // Grid indicator / cycle button in the corner.
-        let grid_rect = Rect::from_center_size(
-            Pos2::new(corner.right() - 30.0, corner.center().y),
-            Vec2::new(44.0, 20.0),
-        );
+        if native {
+            let at = ruler_resp
+                .interact_pointer_pos()
+                .filter(|_| ruler_resp.secondary_clicked())
+                .map(|p| self.snap_tick(tick_at(p.x).max(0.), mods.alt) as i64);
+            self.section_controls(ui, corner, cue_rows, doc, intents, at, play_ticks, &x_of);
+            self.folder_controls(ui, folder, model, intents);
+            self.overview_toggle(ui, overview, intents);
+        } else {
+            p.text(
+                Pos2::new(corner.left() + 14.0, corner.center().y),
+                Align2::LEFT_CENTER,
+                format!("TRACKS  {}", doc.tracks.len()),
+                theme::semibold(theme::FONT_SMALL),
+                TEXT_DIM,
+            );
+        }
+        let p = ui.painter();
+        if native {
+            let r = crossfade;
+            let response = ui.interact(r, id.with("auto_crossfade"), Sense::click());
+            if response.clicked() {
+                self.auto_crossfade = !self.auto_crossfade;
+            }
+            let on = self.auto_crossfade;
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Switch, true, on, "Automatic crossfades")
+            });
+            p.rect(
+                r,
+                4,
+                if on {
+                    ACCENT_A
+                } else if response.hovered() {
+                    STROKE
+                } else {
+                    BG
+                },
+                Stroke::new(1., STROKE),
+                StrokeKind::Inside,
+            );
+            p.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                "XF",
+                theme::semibold(11.),
+                TEXT,
+            );
+            response.on_hover_text("Automatic crossfades · Move or trim two audio clips into a partial overlap on one track to blend them. Otherwise the later clip wins. Right-click either clip to add or remove a transition.");
+        }
+        let grid_rect = if native {
+            grid
+        } else {
+            Rect::from_center_size(
+                Pos2::new(corner.right() - 30.0, corner.center().y),
+                Vec2::new(44.0, 20.0),
+            )
+        };
         let grid_resp = ui.interact(grid_rect, id.with("grid"), Sense::click());
         grid_resp.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, true, "Snap grid setting")
@@ -674,10 +790,14 @@ impl ArrangeView {
             if self.snap { TEXT } else { TEXT_DIM },
         );
         // Snap toggle next to it.
-        let snap_rect = Rect::from_center_size(
-            Pos2::new(corner.right() - 66.0, corner.center().y),
-            Vec2::new(26.0, 20.0),
-        );
+        let snap_rect = if native {
+            snap
+        } else {
+            Rect::from_center_size(
+                Pos2::new(corner.right() - 66.0, corner.center().y),
+                Vec2::new(26.0, 20.0),
+            )
+        };
         let snap_resp = ui.interact(snap_rect, id.with("snap"), Sense::click());
         snap_resp.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, true, "Toggle snap to grid")
@@ -782,8 +902,8 @@ impl ArrangeView {
         }
         let first_track = (self.scroll_y / self.track_height).floor().max(0.0) as usize;
         let visible_tracks =
-            ((lanes.height() / self.track_height).ceil() as usize + 2).min(doc.tracks.len());
-        let track_range = first_track..(first_track + visible_tracks).min(doc.tracks.len());
+            ((lanes.height() / self.track_height).ceil() as usize + 2).min(rows.0.len());
+        let track_range = first_track..(first_track + visible_tracks).min(rows.0.len());
 
         // Alternate 4-bar group shading.
         let group = 4 * line_every.max(1);
@@ -854,8 +974,20 @@ impl ArrangeView {
         let mut text_jobs = Vec::new();
         let secs_per_tick = 60.0 / (doc.tempo_bpm * 960.0);
         let mut drag_started = false;
+        let mut keyboard_clip = None;
+        // Scrolled-off handles must not steal clicks from the ruler, cues or headers.
+        let lane_clip = ui.clip_rect();
+        ui.set_clip_rect(lane_clip.intersect(lanes));
         for i in track_range.clone() {
-            let track = &doc.tracks[i];
+            let track_index = match &rows.0[i] {
+                folders::Row::Track(index) => *index,
+                folders::Row::Group(_, members) => {
+                    let row = Rect::from_x_y_ranges(lanes.x_range(), lane_y(i)..=lane_y(i + 1));
+                    folders::summary(&lp, row, doc, members, &x_of);
+                    continue;
+                }
+            };
+            let track = &doc.tracks[track_index];
             let y0 = lane_y(i) + 2.0;
             let y1 = lane_y(i + 1) - 3.0;
             let alpha = if track.mute { 0.45 } else { 1.0 };
@@ -879,6 +1011,9 @@ impl ArrangeView {
                 let clip_key = |zone: &str| id.with(("clip", clip.id.as_uuid(), zone));
                 let body_resp = ui.interact(body, clip_key("body"), Sense::click_and_drag());
                 let selected = sel.contains(clip.id);
+                if selected && self.keyboard_selection.is_some() {
+                    keyboard_clip = Some(body);
+                }
                 body_resp.widget_info(|| {
                     egui::WidgetInfo::labeled(
                         egui::Role::Canvas,
@@ -892,16 +1027,21 @@ impl ArrangeView {
                         n.set_description(music::description(&p.music));
                     }
                 });
-                let trim_l_rect = Rect::from_min_max(
-                    body.min,
-                    Pos2::new((body.left() + TRIM_W).min(body.right()), body.bottom()),
-                );
-                let trim_r_rect = Rect::from_min_max(
-                    Pos2::new((body.right() - TRIM_W).max(body.left()), body.top()),
-                    body.max,
-                );
+                let grip = (body.width() * 0.25).min(if native { 9. } else { TRIM_W });
+                let trim_l_rect =
+                    Rect::from_min_max(body.min, Pos2::new(body.left() + grip, body.bottom()));
+                let trim_r_rect =
+                    Rect::from_min_max(Pos2::new(body.right() - grip, body.top()), body.max);
                 let trim_l = ui.interact(trim_l_rect, clip_key("trim_l"), Sense::click_and_drag());
                 let trim_r = ui.interact(trim_r_rect, clip_key("trim_r"), Sense::click_and_drag());
+                if native && source.is_none() {
+                    trim_l
+                        .clone()
+                        .on_hover_text("Drag to trim the start · Alt bypasses snap");
+                    trim_r.clone().on_hover_text(
+                        "Drag to trim the end · Shift-drag to repeat · Alt bypasses snap",
+                    );
+                }
                 let fade_in_rect = Rect::from_min_max(
                     body.min,
                     Pos2::new(
@@ -950,7 +1090,7 @@ impl ArrangeView {
                             (&body_resp, "move"),
                             (&gain_r, "adjust gain"),
                             (&trim_l, "trim start"),
-                            (&trim_r, "trim end"),
+                            (&trim_r, "trim end · Shift-drag to repeat"),
                             (&fade_in_r, "fade in"),
                             (&fade_out_r, "fade out"),
                         ],
@@ -1005,6 +1145,7 @@ impl ArrangeView {
                         vec![(clip.id, clip.start)]
                     };
                     self.drag = Drag::Move(MoveDrag {
+                        original_lane: track_index,
                         clips: moving,
                         primary: clip.id,
                         grab_offset: tick_at(pos.x) - clip.start as f64,
@@ -1014,27 +1155,14 @@ impl ArrangeView {
                     drag_started = true;
                 }
                 if (primary_drag(&trim_l) || primary_drag(&trim_r))
-                    && let Some(pos) = ui.input(|inp| inp.pointer.interact_pos())
+                    && let Some(pos) = ui.input(|inp| inp.pointer.press_origin())
                 {
-                    let _ = pos;
                     let edge = if trim_l.drag_started() {
                         TrimEdge::Start
                     } else {
                         TrimEdge::End
                     };
-                    let mrate = clip
-                        .media
-                        .and_then(|m| atlas.media.get(m))
-                        .map_or(rate, |m| m.native_rate);
-                    self.drag = Drag::Trim(TrimDrag {
-                        clip: clip.id,
-                        edge,
-                        orig_start: clip.start,
-                        orig_len: clip.length,
-                        orig_offset: clip.source_offset,
-                        media_rate: mrate,
-                    });
-                    intents.action(ModelAction::BeginGesture("Trim Clip".to_owned()));
+                    self.drag = Drag::Trim(TrimDrag::new(clip, edge, tick_at(pos.x), mods.shift));
                     drag_started = true;
                 }
                 if (primary_drag(&fade_in_r) || primary_drag(&fade_out_r)) && !drag_started {
@@ -1262,6 +1390,23 @@ impl ArrangeView {
                     }
                 }
                 // Gain grip pill at the top centre.
+                if native
+                    && (selected || trim_l.hovered() || trim_r.hovered())
+                    && body.width() >= 20.
+                {
+                    for (x, r) in [(body.left() + 3., &trim_l), (body.right() - 3., &trim_r)] {
+                        let center = Pos2::new(x, body.center().y + 4.);
+                        clip_shapes.push(Shape::Rect(RectShape::filled(
+                            Rect::from_center_size(center, Vec2::new(3., 14.)),
+                            2,
+                            if r.hovered() {
+                                theme::signal::AQUA
+                            } else {
+                                Color32::from_white_alpha(135)
+                            },
+                        )));
+                    }
+                }
                 if show_header && body.width() > 60.0 {
                     clip_shapes.push(Shape::Rect(RectShape::filled(
                         Rect::from_center_size(
@@ -1277,8 +1422,29 @@ impl ArrangeView {
                 }
             }
         }
+        ui.set_clip_rect(lane_clip);
         lp.extend(clip_shapes);
         batch.paint(&lp);
+        // Paint above both waveforms, even if the outgoing clip is obscured.
+        for i in track_range.clone() {
+            let Some(index) = rows.track(i) else { continue };
+            for (_, a, b) in doc.tracks[index].crossings() {
+                if b.crossfade_from != Some(a.id) {
+                    continue;
+                }
+                let area = Rect::from_min_max(
+                    Pos2::new(x_of(b.start as f64), lane_y(i) + CLIP_HEADER + 3.),
+                    Pos2::new(x_of(a.end() as f64), lane_y(i + 1) - 4.),
+                );
+                if !lanes.intersects(area) {
+                    continue;
+                }
+                lp.rect_filled(area, 0, BG.gamma_multiply(0.55));
+                let stroke = Stroke::new(1.5, theme::signal::AQUA);
+                lp.line_segment([area.left_top(), area.right_bottom()], stroke);
+                lp.line_segment([area.left_bottom(), area.right_top()], stroke);
+            }
+        }
         for (head, name, alpha, missing, preview) in text_jobs {
             let tp = lp.with_clip_rect(head.shrink2(Vec2::new(6.0, 0.0)).intersect(lanes));
             let label = if missing {
@@ -1322,7 +1488,7 @@ impl ArrangeView {
             let trigger = menu_trigger.and_then(|(clip, hit)| {
                 let pos = hit.interact_pointer_pos().filter(|p| lanes.contains(*p))?;
                 let at = self.snap_tick(tick_at(pos.x).max(0.), mods.alt) as i64;
-                let track = doc.tracks.get(lane_at(pos.y) as usize).map(|t| t.id);
+                let track = track_at(pos.y);
                 Some(context::Trigger {
                     clip,
                     hit,
@@ -1341,7 +1507,7 @@ impl ArrangeView {
 
         // ---- Active clip drags ---------------------------------------------
         self.update_drag(
-            ui, model, intents, &lanes, &tick_at, &lane_at, &x_of, mods.alt,
+            ui, model, intents, &rows, lanes, &x_of, &tick_at, &lane_at, mods.alt,
         );
 
         // ---- Marquee ---------------------------------------------------------
@@ -1352,10 +1518,7 @@ impl ArrangeView {
                 .input(|inp| inp.pointer.press_origin())
                 .or_else(|| lanes_resp.interact_pointer_pos())
         {
-            let track = sel.track.or_else(|| {
-                let lane_i = lane_at(pos.y);
-                doc.tracks.get(lane_i.max(0.0) as usize).map(|t| t.id)
-            });
+            let track = sel.track.or_else(|| track_at(pos.y));
             let clips = if mods.shift {
                 sel.clips.clone()
             } else {
@@ -1374,7 +1537,11 @@ impl ArrangeView {
                 let rect = Rect::from_two_pos(mq.start, pos);
                 let mut clips = mq.base.clips.clone();
                 if rect.width() > 2.0 || rect.height() > 2.0 {
-                    for (ti, t) in doc.tracks.iter().enumerate() {
+                    for (ti, row) in rows.0.iter().enumerate() {
+                        let folders::Row::Track(index) = row else {
+                            continue;
+                        };
+                        let t = &doc.tracks[*index];
                         let lane = Rect::from_min_max(
                             Pos2::new(lanes.left(), lane_y(ti)),
                             Pos2::new(lanes.right(), lane_y(ti + 1)),
@@ -1415,14 +1582,9 @@ impl ArrangeView {
             && lanes_resp.clicked()
             && self.marquee.is_none()
             && let Some(pos) = lanes_resp.interact_pointer_pos()
-            && !(extra_row && lane_at(pos.y) == doc.tracks.len() as f64)
+            && !(extra_row && lane_at(pos.y) == rows.0.len() as f64)
         {
-            let lane_i = lane_at(pos.y);
-            let track = if lane_i >= 0.0 {
-                doc.tracks.get(lane_i as usize).map(|t| t.id)
-            } else {
-                None
-            };
+            let track = track_at(pos.y);
             if !sel.is_empty() || track.is_some() {
                 intents.action(ModelAction::Select(Selection {
                     clips: Vec::new(),
@@ -1461,11 +1623,10 @@ impl ArrangeView {
         // ---- External / browser file drops (R-UI-02) --------------------------
         self.file_drops(
             ui,
-            model,
             intents,
             &lanes,
             &tick_at,
-            &lane_at,
+            &track_at,
             &lanes_resp,
             mods.alt,
         );
@@ -1501,7 +1662,10 @@ impl ArrangeView {
         }
 
         // ---- Track headers ----------------------------------------------------
-        self.track_headers(ui, headers, model, intents, track_range, &lane_y);
+        if let Some(body) = keyboard_clip {
+            theme::paint_focus_ring(&lp, body, theme::RADIUS_CONTROL);
+        }
+        self.track_headers(ui, headers, model, intents, &rows, track_range, &lane_y);
         if let (Some(focus), Some(take)) = (take, &self.take) {
             let row = Rect::from_min_max(
                 Pos2::new(lanes.left(), lane_y(focus.index)),
@@ -1519,6 +1683,7 @@ impl ArrangeView {
         } else if native && doc.tracks.is_empty() {
             welcome(ui, lanes, intents);
         }
+        ui.set_clip_rect(clip_rect);
     }
 
     /// Per-frame update of an active clip drag; emits incremental edit
@@ -1529,10 +1694,11 @@ impl ArrangeView {
         ui: &mut Ui,
         model: &dyn UiModel,
         intents: &mut Intents,
-        lanes: &Rect,
+        rows: &folders::Rows<'_>,
+        lanes: Rect,
+        x_of: &dyn Fn(f64) -> f32,
         tick_at: &dyn Fn(f32) -> f64,
         lane_at: &dyn Fn(f32) -> f64,
-        x_of: &dyn Fn(f64) -> f32,
         alt: bool,
     ) {
         let released = ui.input(|i| i.pointer.any_released());
@@ -1542,6 +1708,19 @@ impl ArrangeView {
             Drag::None => {}
             Drag::Move(mv) => {
                 if released || pos.is_none() {
+                    if self.auto_crossfade
+                        && mv.clips.iter().any(|&(id, start)| {
+                            doc.find_clip(id).is_some_and(|(ti, ci)| {
+                                doc.tracks[ti].clips[ci].start != start
+                                    || (mv.vertical && ti != mv.original_lane)
+                            })
+                        })
+                    {
+                        intents.action(ModelAction::Crossfade {
+                            clips: mv.clips.iter().map(|c| c.0).collect(),
+                            enabled: true,
+                        });
+                    }
                     self.drag = Drag::None;
                     self.ghost = None;
                     intents.action(ModelAction::EndGesture);
@@ -1551,25 +1730,26 @@ impl ArrangeView {
                     let Some((pti, pci)) = doc.find_clip(mv.primary) else {
                         self.drag = Drag::None;
                         self.ghost = None;
+                        intents.action(ModelAction::EndGesture);
                         return;
                     };
                     let pcur = &doc.tracks[pti].clips[pci];
                     // Current positions shift as edits land, so compute the
                     // correcting delta against the *current* document.
-                    let mut dx = desired as i64 - pcur.start;
+                    let mut dx = (desired.max(0.) as i64) - pcur.start;
                     // Never move any clip before tick 0.
                     for (cid, _) in &mv.clips {
                         if let Some((ti, ci)) = doc.find_clip(*cid) {
-                            let cur = doc.tracks[ti].clips[ci].start;
-                            dx = dx.max(-cur);
+                            let cur = &doc.tracks[ti].clips[ci];
+                            dx = dx.clamp(-cur.start, i64::MAX - cur.end());
                         }
                     }
                     // Vertical target lane for single-clip drags.
                     let target_lane = if mv.vertical {
                         let l = lane_at(pos.y);
-                        let n = doc.tracks.len() as f64;
+                        let n = rows.0.len() as f64;
                         if l >= 0.0 && n > 0.0 {
-                            Some((l.min(n - 1.0).max(0.0)) as usize)
+                            rows.track((l.min(n - 1.0).max(0.0)) as usize)
                         } else {
                             None
                         }
@@ -1599,56 +1779,32 @@ impl ArrangeView {
                             to_track: Some(doc.tracks[l].id),
                         }));
                     }
-                    let lane = target_lane.unwrap_or(pti);
-                    self.ghost = Some((pcur.start + dx, lane));
+                    self.ghost = rows
+                        .row(target_lane.unwrap_or(pti))
+                        .map(|lane| (pcur.start + dx, lane));
                     ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-                    let _ = lanes;
-                    let _ = x_of;
                 }
             }
             Drag::Trim(tr) => {
-                if released || pos.is_none() {
+                if pos.is_none() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     self.drag = Drag::None;
-                    intents.action(ModelAction::EndGesture);
                 } else if let Some(pos) = pos
                     && let Some((ti, ci)) = doc.find_clip(tr.clip)
                 {
                     let cur = &doc.tracks[ti].clips[ci];
-                    // Total desired delta measured from the original geometry,
-                    // then corrected by what has already been emitted.
-                    let target = self.snap_tick(tick_at(pos.x), alt);
-                    let mut total = match tr.edge {
-                        TrimEdge::Start => target as i64 - tr.orig_start,
-                        TrimEdge::End => target as i64 - (tr.orig_start + tr.orig_len),
-                    };
-                    // Clamp so length >= 1 tick, start >= 0, offset >= 0.
-                    match tr.edge {
-                        TrimEdge::End => {
-                            total = total.max(-(tr.orig_len - 1));
-                        }
-                        TrimEdge::Start => {
-                            total = total.min(tr.orig_len - 1);
-                            total = total.max(-tr.orig_start);
-                            let spt = 60.0 * f64::from(tr.media_rate) / (doc.tempo_bpm * 960.0);
-                            let min_delta = -(tr.orig_offset as f64 / spt) as i64;
-                            total = total.max(min_delta);
-                        }
-                    }
-                    // Current state may already differ from orig (previous
-                    // emissions). The incremental delta is what is missing.
-                    let emitted_now = match tr.edge {
-                        TrimEdge::Start => cur.start - tr.orig_start,
-                        TrimEdge::End => cur.length - tr.orig_len,
-                    };
-                    let inc = total - emitted_now;
-                    if inc != 0 {
-                        intents.action(ModelAction::Edit(EditCommand::TrimClip {
-                            clip: tr.clip,
-                            edge: tr.edge,
-                            delta: Ticks(inc),
-                        }));
+                    let target =
+                        self.snap_tick(tick_at(pos.x) - tr.grab_offset, alt).max(0.) as i64;
+                    let change = tr.change(cur, model, target);
+                    if released {
+                        self.drag = Drag::None;
+                        change.commit(cur, self.auto_crossfade, intents);
+                    } else if let Some(row) = rows.row(ti) {
+                        let top = lanes.top() + row as f32 * self.track_height - self.scroll_y + 2.;
+                        change.paint(ui, lanes, top, self.track_height - 5., cur, x_of);
                     }
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+                } else {
+                    self.drag = Drag::None;
                 }
             }
             Drag::Fade(fd) => {
@@ -1705,11 +1861,10 @@ impl ArrangeView {
     fn file_drops(
         &mut self,
         ui: &mut Ui,
-        model: &dyn UiModel,
         intents: &mut Intents,
         lanes: &Rect,
         tick_at: &dyn Fn(f32) -> f64,
-        lane_at: &dyn Fn(f32) -> f64,
+        track_at: &dyn Fn(f32) -> Option<rizz_core::TrackId>,
         lanes_resp: &egui::Response,
         alt: bool,
     ) {
@@ -1748,13 +1903,8 @@ impl ArrangeView {
             );
         }
         let mut emit = |paths| {
-            let lane = lane_at(pos.y);
             // Empty space requests new tracks (R-UI-02).
-            let track = if lane >= 0.0 {
-                model.doc().tracks.get(lane as usize).map(|t| t.id)
-            } else {
-                None
-            };
+            let track = track_at(pos.y);
             intents.action(ModelAction::ImportFiles {
                 paths,
                 track,
@@ -1775,12 +1925,14 @@ impl ArrangeView {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn track_headers(
         &mut self,
         ui: &mut Ui,
         headers: Rect,
         model: &dyn UiModel,
         intents: &mut Intents,
+        rows: &folders::Rows<'_>,
         range: std::ops::Range<usize>,
         lane_y: &dyn Fn(usize) -> f32,
     ) {
@@ -1791,13 +1943,24 @@ impl ArrangeView {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(headers));
         child.set_clip_rect(headers.intersect(ui.clip_rect()));
         for i in range {
-            let t = &doc.tracks[i];
-            let row = Rect::from_min_max(
+            let mut row = Rect::from_min_max(
                 Pos2::new(headers.left(), lane_y(i)),
                 Pos2::new(headers.right(), lane_y(i + 1)),
             );
+            let i = match &rows.0[i] {
+                folders::Row::Track(index) => *index,
+                folders::Row::Group(folder, members) => {
+                    self.folder_header(&mut child, row, folder, members, doc, intents);
+                    continue;
+                }
+            };
+            let t = &doc.tracks[i];
+            if t.folder.is_some() {
+                p.vline(row.left() + 5., row.y_range(), Stroke::new(2., ACCENT_A));
+                row.min.x += 12.;
+            }
             // Row click selects the track (device chain panel target).
-            let row_resp = ui.interact(row, id.with(("row", t.id.as_uuid())), Sense::click());
+            let row_resp = child.interact(row, id.with(("row", t.id.as_uuid())), Sense::click());
             let selected = model.selection().track == Some(t.id);
             row_resp.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::ListItem, true, format!("track {}", t.name))
@@ -1813,7 +1976,7 @@ impl ArrangeView {
             if selected {
                 p.rect_filled(row, 0, Color32::from_white_alpha(5));
             }
-            if row_resp.has_focus() {
+            if row_resp.has_focus() || (selected && self.keyboard_selection.is_some()) {
                 theme::paint_focus_ring(&p, row.shrink(3.0), theme::RADIUS_CONTROL);
             }
             // Bottom edge resizes the track height (R-UI-01).
@@ -1821,7 +1984,7 @@ impl ArrangeView {
                 Pos2::new(row.left(), row.bottom() - 3.0),
                 Pos2::new(row.right(), row.bottom() + 1.0),
             );
-            let edge_resp = ui.interact(edge, id.with(("resize", i)), Sense::drag());
+            let edge_resp = child.interact(edge, id.with(("resize", i)), Sense::drag());
             if edge_resp.hovered() || edge_resp.dragged() {
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
             }

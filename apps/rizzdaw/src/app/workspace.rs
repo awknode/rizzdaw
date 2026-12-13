@@ -70,7 +70,13 @@ impl RizzApp {
             let _ = keymap::pressed_tool(&ctx);
         }
         if !self.studio.visible() {
-            self.arrangement(ui, Workspace::default());
+            self.arrangement(
+                ui,
+                Workspace {
+                    editor_focus: blocked,
+                    ..Workspace::default()
+                },
+            );
             return;
         }
         let focused = exclusive || (!blocked && self.host.owns_keyboard(&ctx));
@@ -110,7 +116,7 @@ impl RizzApp {
         }
         let policy = Workspace {
             replace_dock: docked,
-            editor_focus: focused,
+            editor_focus: focused || blocked,
             locked,
         };
         scoped_keys(&ctx, !focused, || self.arrangement(ui, policy));

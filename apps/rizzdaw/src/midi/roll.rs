@@ -109,6 +109,18 @@ impl Grid {
 }
 
 impl MidiStudio {
+    pub(super) fn keys_ready(&self) -> bool {
+        self.generator.is_none() && self.view.drag.is_none()
+    }
+
+    pub(super) fn play_keys(&mut self, ui: &Ui) {
+        self.keyboard(
+            ui,
+            self.view.low.div_ceil(12).min(9) * 12,
+            self.view.velocity,
+        );
+    }
+
     pub(super) fn focus_notes(&mut self) {
         self.view.selected = None;
         if let Some(n) = self.pattern.notes.iter().min_by_key(|n| n.start) {
@@ -209,11 +221,7 @@ impl MidiStudio {
                 }
                 let status = ui.available_height() >= 208. || !self.message.is_empty();
                 self.canvas(ui, playhead.or(song), status, popup_open);
-                self.keyboard(
-                    ui,
-                    self.view.low.div_ceil(12).min(9) * 12,
-                    self.view.velocity,
-                );
+                self.play_keys(ui);
                 if status {
                     ui.horizontal(|ui| self.status(ui));
                 }

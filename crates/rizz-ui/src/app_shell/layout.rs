@@ -39,6 +39,10 @@ pub struct LayoutState {
     pub browser_width: f32,
     /// Selected browser tab.
     pub browser_tab: BrowserTab,
+    /// Context inspector at the right of the arrangement.
+    pub inspector_open: bool,
+    /// Inspector width in points.
+    pub inspector_width: f32,
     /// Bottom dock visible.
     pub dock_open: bool,
     /// Bottom dock height in points.
@@ -55,6 +59,8 @@ pub struct LayoutState {
     pub track_height: f32,
     /// Show waveforms instead of note and step previews on musical clips.
     pub waveform_only: bool,
+    /// Show the miniature song navigator below the arrangement.
+    pub overview_open: bool,
     /// Appearance settings.
     pub settings: UiSettings,
 }
@@ -65,6 +71,8 @@ impl Default for LayoutState {
             browser_open: true,
             browser_width: 240.0,
             browser_tab: BrowserTab::Files,
+            inspector_open: false,
+            inspector_width: 308.,
             dock_open: true,
             dock_height: 280.0,
             dock_tab: DockTab::Mixer,
@@ -73,6 +81,7 @@ impl Default for LayoutState {
             studio_size: [1040., 420.],
             track_height: 64.0,
             waveform_only: false,
+            overview_open: true,
             settings: UiSettings::default(),
         }
     }
@@ -80,6 +89,8 @@ impl Default for LayoutState {
 
 /// Browser width limits.
 pub const BROWSER_WIDTH: (f32, f32) = (200.0, 420.0);
+/// Inspector width limits.
+pub const INSPECTOR_WIDTH: (f32, f32) = (278., 440.);
 /// Dock height limits.
 pub const DOCK_HEIGHT: (f32, f32) = (220.0, 560.0);
 
@@ -105,6 +116,7 @@ impl LayoutState {
             if v.is_finite() { v.clamp(lo, hi) } else { d }
         };
         self.browser_width = fix(self.browser_width, BROWSER_WIDTH, 240.0);
+        self.inspector_width = fix(self.inspector_width, INSPECTOR_WIDTH, 308.);
         self.dock_height = fix(self.dock_height, DOCK_HEIGHT, 300.0);
         self.studio_fraction = fix(self.studio_fraction, (0.15, 0.8), 0.48);
         self.studio_size[0] = fix(self.studio_size[0], (560., 7680.), 1040.);
@@ -122,12 +134,15 @@ mod tests {
         let l = LayoutState {
             browser_open: false,
             browser_width: 300.0,
+            inspector_open: true,
+            inspector_width: 365.,
             dock_tab: DockTab::Devices,
             dock_height: 412.0,
             studio_floating: true,
             studio_fraction: 0.6,
             studio_size: [950., 340.],
             waveform_only: true,
+            overview_open: false,
             settings: UiSettings {
                 reduce_motion: true,
             },
@@ -144,6 +159,7 @@ mod tests {
         assert_eq!(l.studio_fraction, 0.48);
         assert!(!l.studio_floating);
         assert!(!l.waveform_only);
+        assert!(l.overview_open);
         let bad = LayoutState::from_json(r#"{"studio_fraction":42,"studio_size":[-1,0]}"#);
         assert_eq!(bad.studio_fraction, 0.8);
         assert_eq!(bad.studio_size, [560., 260.]);

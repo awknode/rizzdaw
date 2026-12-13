@@ -49,6 +49,7 @@ impl HostHandlers for RizzHost {
 
     fn declare_extensions(builder: &mut HostExtensions<Self>, _shared: &Self::Shared<'_>) {
         builder
+            .register::<clack_extensions::note_ports::HostNotePorts>()
             .register::<HostParams>()
             .register::<HostLatency>()
             .register::<HostState>()

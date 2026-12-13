@@ -1,7 +1,7 @@
 //! CPAL boundary shared by input, monitor and preview.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -38,11 +38,16 @@ pub(super) fn validate(config: &SupportedStreamConfig) -> Result<(), String> {
 
 pub(super) const TIMEOUT: Option<Duration> = Some(Duration::from_secs(5));
 
+pub(super) struct Diagnostic {
+    pub error: cpal::Error,
+    pub fatal: bool,
+}
+
 // CPAL owns the callback closures. Retain the error consumer until *after*
 // the stream is closed. Even on an error path CPAL may pass us an owned String.
 pub(super) struct Stream {
     pub stream: cpal::Stream,
-    pub errors: Consumer<cpal::Error>,
+    pub errors: Consumer<Diagnostic>,
     pub failed: Arc<AtomicBool>,
 }
 
@@ -102,10 +107,10 @@ impl Stream {
 
     pub fn fault(&mut self) -> Option<String> {
         for _ in 0..self.errors.slots() {
-            if let Ok(error) = self.errors.pop()
-                && error.kind() != ErrorKind::RealtimeDenied
+            if let Ok(report) = self.errors.pop()
+                && report.fatal
             {
-                return Some(error.to_string());
+                return Some(report.error.to_string());
             }
         }
         self.failed
@@ -116,16 +121,27 @@ impl Stream {
 
 pub(super) fn errors(
     failed: Arc<AtomicBool>,
+    output_xruns: Option<Arc<AtomicU64>>,
 ) -> (
     impl FnMut(cpal::Error) + Send + 'static,
-    Consumer<cpal::Error>,
+    Consumer<Diagnostic>,
 ) {
     let (mut tx, rx) = RingBuffer::new(1024);
     let report = move |error: cpal::Error| {
-        if error.kind() != ErrorKind::RealtimeDenied {
+        // CPAL can re-prime playback after an underrun. Only the optional
+        // monitor opts in: lost *input* samples must always end the take.
+        let fatal = match (error.kind(), &output_xruns) {
+            (ErrorKind::RealtimeDenied, _) => false,
+            (ErrorKind::Xrun, Some(total)) => {
+                total.fetch_add(1, Relaxed);
+                false
+            }
+            _ => true,
+        };
+        if fatal {
             failed.store(true, Relaxed);
         }
-        if tx.push(error).is_err() {
+        if tx.push(Diagnostic { error, fatal }).is_err() {
             // CPAL's separate error callback transfers ownership. Under a
             // pathological storm shed excess diagnostics here rather than
             // leak, spin or block. This may free an owned error string ONLY
@@ -139,6 +155,9 @@ pub(super) fn errors(
 pub(super) trait Source: Send + 'static {
     fn next(&mut self) -> Frame;
     fn publish(&mut self) {}
+    fn output_xruns(&self) -> Option<Arc<AtomicU64>> {
+        None
+    }
 }
 
 pub(super) fn finite(value: f32) -> f32 {
@@ -205,7 +224,7 @@ fn playback<T: SizedSample + FromSample<f32>>(
     mut source: impl Source,
 ) -> Result<Stream, String> {
     let failed = Arc::new(AtomicBool::new(false));
-    let (report, errors) = errors(failed.clone());
+    let (report, errors) = errors(failed.clone(), source.output_xruns());
     let channels = usize::from(config.channels);
     let stream = device
         .build_output_stream(

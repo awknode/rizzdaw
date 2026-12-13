@@ -1,7 +1,7 @@
 //! The drum draft belongs to the project, independently of tracks and clips.
 //! Only persist the shared recipe; slice samples are chosen in Studio.
 
-mod studio;
+pub(super) mod studio;
 
 use rizz_engine::rack::Rack;
 use rizz_persist::Extensions;
@@ -47,38 +47,22 @@ pub(super) fn inspect(extensions: &Extensions, view: &mut Value) {
     view["rack"] = Value::Null;
     if let Some(data) = extensions.extensions.get(STUDIO) {
         match saved(data) {
-            Ok(rack) => view["rack"] = json!(rack),
-            Err(message) => view["rack_error"] = json!(message),
-        }
-    }
-    // On inspect, the loader supplies the clip fields by stable ID. Never
-    // copy opaque values or errors containing private paths into the report.
-    if !extensions.clips.is_empty()
-        && let Some(tracks) = view["tracks"].as_array_mut()
-    {
-        for track in tracks {
-            let Some(items) = track["clips"].as_array_mut() else {
-                continue;
-            };
-            for item in items {
-                if let Some(id) = item["id"]
-                    .as_str()
-                    .and_then(|id| id.parse::<rizz_core::ClipId>().ok())
-                    && let Some(value) = extensions
-                        .clips
-                        .get(&id)
-                        .and_then(|fields| fields.get(CLIP))
-                {
-                    inspect_clip(value, item);
-                }
+            Ok(Some(rack)) => {
+                view["rack_summary"] = super::overview::drums(&rack);
+                view["rack"] = json!(rack);
             }
+            Ok(None) => {}
+            Err(message) => view["rack_error"] = json!(message),
         }
     }
 }
 
 pub(super) fn inspect_clip(value: &Value, item: &mut Value) {
     match decode(value) {
-        Ok(rack) => item["rack"] = json!(rack),
+        Ok(rack) => {
+            item["rack_summary"] = super::overview::drums(&rack);
+            item["rack"] = json!(rack);
+        }
         Err(_) => item["rack_error"] = json!("Invalid or unsupported clip rack"),
     }
 }

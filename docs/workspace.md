@@ -37,6 +37,24 @@ put a revised melody there, or **Print audio** to add a revised beat on a
 new track. A split or trimmed clip shows only its portion of the source;
 the piano roll or Drums still opens the full pattern.
 
+## Navigate the arrangement by keyboard
+
+With the arrangement active, press **Alt+Right** to select the first clip,
+then **Ctrl+E** to open it in Studio. Press **Esc** to leave the editor.
+Selection scrolls into view without seeking or editing the song.
+
+| Keys | Selection |
+| --- | --- |
+| Alt+Up / Down | Previous / next track, clearing clip selection |
+| Alt+Page Up / Page Down | First / last track |
+| Alt+Left / Right | Previous / next clip in timeline order on the track, continuing across tracks and skipping empty ones |
+| Alt+Home / End | First / last clip on the selected track |
+
+With only a track selected, start with **Alt+Right** for its first clip or
+**Alt+Left** for its last. A group starts from its last selected clip.
+**Plain arrows move clips**: left/right by a grid step or up/down by a track.
+Use **Ctrl+K** and search for **navigate**, or open **Help → Keyboard Shortcuts**.
+
 ## Change one note
 
 1. Press **Ctrl+O** and open `examples/afterglow/Afterglow-Live.rizz.json`.

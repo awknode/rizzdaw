@@ -2,13 +2,17 @@
 mod automation;
 mod drums;
 mod follow;
+mod live;
+mod live_clap;
 mod panel;
 pub(crate) mod pattern;
 mod print;
+pub(crate) use print::write as write_print;
 mod song_head;
 mod takes;
 #[cfg(test)]
 mod tests;
+mod track_tone;
 
 use std::path::PathBuf;
 use std::thread::JoinHandle;
@@ -43,7 +47,10 @@ pub(crate) struct Studio {
     source: Option<pattern::Source>,
     replace_draft: Option<pattern::Replacement>,
     replace_sample: Option<(PathBuf, u64)>,
-    pending_midi: Option<pattern::Pending>,
+    pending_pattern: Option<pattern::Submission>,
+    live: Option<live::Pass>,
+    instrument_monitor: Option<(rizz_core::PluginInstanceId, [u8; 128])>,
+    track_tone: Option<track_tone::Browser>,
     sampler: Sampler,
     drums: drums::Drums,
     rack_revision: u64,
@@ -114,11 +121,14 @@ impl Studio {
     }
 
     pub fn dialog_open(&self) -> bool {
-        self.replace_draft.is_some() || self.replace_sample.is_some() || self.automation.is_some()
+        self.replace_draft.is_some()
+            || self.replace_sample.is_some()
+            || self.automation.is_some()
+            || self.track_tone.is_some()
     }
 
     pub fn exclusive(&self) -> bool {
-        self.busy() || self.midi.recording() || self.dialog_open()
+        self.busy() || self.live.is_some() || self.midi.recording() || self.dialog_open()
     }
 
     pub fn set_editor_focus(&mut self, focused: bool) {
@@ -132,7 +142,7 @@ impl Studio {
             || matches!(self.take, takes::Destination::Capturing(..))
             || self.printing.is_some()
             || self.importing.is_some()
-            || self.pending_midi.is_some()
+            || self.pending_pattern.is_some()
     }
 
     fn restore(&mut self, data: &Value) -> Result<(), String> {
@@ -210,6 +220,7 @@ impl Studio {
     }
 
     fn stop(&mut self) {
+        self.midi.close_monitor();
         self.timeline = None;
         self.preview.stop();
         self.keys.stop();
@@ -558,12 +569,14 @@ impl Studio {
             self.revisions = self.revision();
         }
         self.preview.poll();
-        self.poll_midi();
+        self.poll_pattern();
         self.keys.poll();
         if self.head().is_none() {
             self.timeline = None;
         }
         self.midi.poll(session.doc().tempo_bpm);
+        self.monitor_instrument(session);
+        self.poll_live(session);
         self.follow.poll(session.doc().tempo_bpm);
         self.poll_parameters(session);
         self.sampler.poll();

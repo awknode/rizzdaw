@@ -71,6 +71,10 @@ impl<'a> ClapPluginProvider<'a> {
 }
 
 impl PluginProvider for ClapPluginProvider<'_> {
+    fn instrument_host(&self) -> Option<&PluginHostService> {
+        Some(self.host)
+    }
+
     fn processor(
         &self,
         slot: &DeviceSlot,

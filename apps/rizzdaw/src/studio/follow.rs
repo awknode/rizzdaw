@@ -54,8 +54,7 @@ impl Sample {
     fn matches(&self, session: &Session, clip: &Clip) -> bool {
         let original = &self.source.0;
         original.id() == clip.id()
-            && original.media() == clip.media()
-            && original.passthrough() == clip.passthrough()
+            && rizz_ui::model::linked::same_source(original, clip)
             && original.source_offset() == clip.source_offset()
             && original.length() == clip.length()
             && session
@@ -94,6 +93,27 @@ pub(super) struct Follow {
 }
 
 impl Follow {
+    fn active_beat(&self) -> Option<&Beat> {
+        self.drums
+            .as_ref()
+            .map(|v| &v.source)
+            .or(self.beat.as_ref())
+    }
+
+    pub(super) fn beat_source(&self) -> Option<&pattern::Source> {
+        self.active_beat().map(|beat| &beat.source)
+    }
+
+    pub(super) fn updated_beat(&mut self, source: pattern::Source, stored: Rack) {
+        // A borrowed grid can be re-rendered without replacing the parked draft.
+        let beat = Beat { source, stored };
+        if let Some(view) = &mut self.drums {
+            view.source = beat;
+        } else {
+            self.beat = Some(beat);
+        }
+    }
+
     pub(super) fn poll(&mut self, bpm: f64) {
         if let Some(view) = &mut self.midi {
             view.midi.poll(bpm);
@@ -316,10 +336,10 @@ impl Studio {
 
     pub(super) fn clean_follow_matches(&self, session: &Session, clip: &Clip) -> bool {
         match self.tab {
-            Some(Tab::Drums) => self.follow.drums.as_ref().is_some_and(|v| {
-                v.source.source.0.id() == clip.id()
-                    && v.source.source.current(session.document()).is_ok()
-                    && v.source.stored == self.drums.rack
+            Some(Tab::Drums) => self.follow.active_beat().is_some_and(|beat| {
+                beat.source.0.id() == clip.id()
+                    && beat.source.current(session.document()).is_ok()
+                    && beat.stored == self.drums.rack
                     && self.rack_revision == self.drums.revision
             }),
             Some(Tab::Sampler) => self.follow.sampler.as_ref().is_some_and(|v| {
@@ -351,12 +371,7 @@ impl Studio {
                 (source, "Stored MIDI", roll_edited)
             }
             Tab::Drums => {
-                let beat = self
-                    .follow
-                    .drums
-                    .as_ref()
-                    .map(|v| &v.source)
-                    .or(self.follow.beat.as_ref())?;
+                let beat = self.follow.active_beat()?;
                 (&beat.source, "Stored beat", beat.stored != self.drums.rack)
             }
             Tab::Sampler => (&sample?.source, "Clip range", !self.borrowed()),
@@ -385,8 +400,11 @@ impl Studio {
                 Tab::Midi if !self.sampled => {
                     "Update MIDI clip applies the full pattern in place. Add MIDI clip creates a new track."
                 }
+                Tab::Drums if !selected => {
+                    "Select the loaded drum clip to update it, or print a new track."
+                }
                 Tab::Drums => {
-                    "The grid shows the full beat. Print audio creates a new track and leaves this beat unchanged."
+                    "Update drum clip applies the full beat in place and keeps trims. Print audio creates a new track."
                 }
                 _ => {
                     "Print audio creates a new track at the cursor and leaves the selected clip unchanged."
@@ -439,6 +457,14 @@ impl Studio {
         else {
             return;
         };
+        if rizz_engine::freeze::is_frozen(track) {
+            self.switch(Some(Tab::Midi));
+            self.status = format!(
+                "{} · Frozen track · Unfreeze to edit stored MIDI",
+                track.name()
+            );
+            return;
+        }
         if let Err(reason) = self.show_clip(session, clip) {
             let label = title(track.name(), clip);
             // Retire a previous borrowed editor (including any in-flight

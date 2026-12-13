@@ -239,6 +239,30 @@ fn damaged_tail_never_enters_review_or_hides_previous_pass() {
 }
 
 #[test]
+fn truncated_clean_stop_is_not_offered_for_import() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let plan = Plan::new(&Preferences::default(), 48000, 120., 0).unwrap();
+    let (mut tx, rx) = RingBuffer::new(2);
+    let mut sink = FileSink::open(dir.path(), &plan, rx).unwrap();
+    tx.push([0.5; 2]).unwrap();
+    tx.push([0.25; 2]).unwrap();
+    sink.drain().unwrap();
+    sink.writer.as_mut().unwrap().flush().unwrap();
+    let path = sink.path.clone();
+    let len = fs::metadata(&path).unwrap().len();
+    File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(len - 1)
+        .unwrap();
+    let error = sink.finish(None, Ok(())).unwrap_err();
+    assert!(error.contains("Cannot verify WAV"), "{error}");
+    assert!(error.contains(&path.display().to_string()));
+    assert!(path.exists());
+}
+
+#[test]
 fn bounded_pass_plans_only() {
     for (bars, extra, valid) in [
         (0, 1, false),

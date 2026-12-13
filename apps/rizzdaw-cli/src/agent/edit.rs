@@ -1,15 +1,17 @@
 //! Control-side edits use core constructors and the engine's patch model.
 
-use rizz_core::{ClipId, Db, Document, Rgb, TempoBpm, Ticks, Track, TrackId};
+use rizz_core::{ClipId, Db, Document, Rgb, Samples, TempoBpm, Ticks, Track, TrackId};
 use rizz_engine::mix::{Patch, Point, Role};
 use rizz_persist::Extensions;
 use serde_json::Value;
 
 use super::catalog;
 
+mod arrangement;
 mod audio;
 mod device;
 
+pub(super) use arrangement::inspect_crossfade;
 pub(super) use audio::AudioInputs;
 
 fn message(error: impl ToString) -> String {
@@ -209,7 +211,8 @@ fn mix(doc: &Document, mut t: Track, a: &Value) -> Result<Track, String> {
     Ok(t)
 }
 
-fn clip(track: &Track, a: &Value) -> Result<Track, String> {
+fn clip(doc: &Document, track: &Track, a: &Value) -> Result<Track, String> {
+    rizz_engine::freeze::ensure_editable(track)?;
     if a.as_object().is_none_or(|m| m.len() <= 3) {
         return Err("clip: supply a change".into());
     }
@@ -248,6 +251,10 @@ fn clip(track: &Track, a: &Value) -> Result<Track, String> {
     if let Some(v) = a.get("gain_db") {
         clip = clip.with_gain_db(level(v)?).map_err(message)?;
     }
+    if let Some(offset) = a["source_offset_frames"].as_i64() {
+        clip = clip.with_source_offset(Samples(offset)).map_err(message)?;
+        arrangement::check_offset(doc, &clip)?;
+    }
     if let Some(v) = a["name"].as_str() {
         if v.parse::<ClipId>().is_ok() {
             return Err("name: choose a clip name distinct from a UUID".into());
@@ -269,7 +276,10 @@ fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String>
     }
     let t = &doc.tracks()[i];
     let updated = match op {
-        "clip" => clip(t, a)?,
+        "clip" => clip(doc, t, a)?,
+        "trim" => return arrangement::trim(doc, t, a),
+        "crossfade" => arrangement::crossfade(doc, t, a)?,
+        "uncrossfade" => arrangement::uncrossfade(t, a)?,
         "mix" => mix(doc, (**t).clone(), a)?,
         "route" | "automate" => {
             let mut patch = Patch::read(t)?;
@@ -313,9 +323,14 @@ pub(super) fn apply(
                 .map_err(message)?;
             Ok(doc.clone().with_master(master.into()))
         }
-        "tempo" => Ok(doc
-            .clone()
-            .with_tempo(TempoBpm::new(a["bpm"].as_f64().ok_or("expected bpm")?).map_err(message)?)),
+        "tempo" => {
+            for track in doc.tracks() {
+                rizz_engine::freeze::ensure_editable(track)?;
+            }
+            Ok(doc.clone().with_tempo(
+                TempoBpm::new(a["bpm"].as_f64().ok_or("expected bpm")?).map_err(message)?,
+            ))
+        }
         "loop" => {
             let enabled = a["enabled"].as_bool().ok_or("expected enabled")?;
             let range = match (a["start_ticks"].as_i64(), a["end_ticks"].as_i64()) {

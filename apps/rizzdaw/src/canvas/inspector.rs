@@ -194,11 +194,7 @@ impl Canvas {
             );
             ui.colored_label(DIM, description);
         }
-        let mut patch = n.patch.clone();
-        let mut commit = false;
-        for route in [Route::Main, Route::Copy, Route::Space] {
-            commit |= picker(ui, g, i, route, &mut patch);
-        }
+        let (mut patch, mut commit) = routes(ui, g, i);
         commit |= automation::editor(
             ui,
             &mut patch,
@@ -294,6 +290,32 @@ fn slider(
     .inner
 }
 
+fn routes(ui: &mut Ui, g: &Graph, i: usize) -> (Patch, bool) {
+    let mut patch = g.nodes[i].patch.clone();
+    let mut commit = false;
+    for route in [Route::Main, Route::Copy, Route::Space] {
+        commit |= picker(ui, g, i, route, &mut patch);
+    }
+    (patch, commit)
+}
+
+/// Snapshot used by the arrangement inspector. Share all route eligibility,
+/// cycle hints and amount controls with the full Mix Map.
+pub(crate) struct Routing(Graph);
+
+impl Routing {
+    pub(crate) fn read(session: &Session) -> Result<Self, String> {
+        Graph::read(session).map(Self)
+    }
+
+    pub(crate) fn show(&self, ui: &mut Ui, track: TrackId) -> Option<Patch> {
+        let i = self.0.find(Some(track))?;
+        ui.spacing_mut().slider_width = (ui.available_width() - 162.).max(54.);
+        let (patch, changed) = routes(ui, &self.0, i);
+        changed.then_some(patch)
+    }
+}
+
 fn picker(ui: &mut Ui, g: &Graph, i: usize, route: Route, patch: &mut Patch) -> bool {
     let (title, off, hint) = match route {
         Route::Main => (
@@ -373,7 +395,7 @@ fn picker(ui: &mut Ui, g: &Graph, i: usize, route: Route, patch: &mut Patch) -> 
                 ui.colored_label(
                     DIM,
                     match route {
-                        Route::Main => "Add a group above first.",
+                        Route::Main => "Add a group in Mix Map first.",
                         Route::Copy => "Add a group, echo or room first.",
                         Route::Space => "Add another track first.",
                     },

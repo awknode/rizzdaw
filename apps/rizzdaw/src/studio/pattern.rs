@@ -1,21 +1,28 @@
-//! Editable synth clips. The recipe travels with the clip, not the backing
+//! Editable synth and drum clips. The recipe travels with the clip, not the backing
 //! media (which may be shared by many duplicates and undo snapshots).
 use super::{MidiStudio, Studio, Tab, cursor, print};
-use crate::Session;
-use rizz_core::{Clip, ClipId, Document, MediaId, Passthrough, Samples, TempoBpm, Ticks, TrackId};
-use rizz_ui::model::UiModel;
+use crate::{Session, midi::Tone, session::track_tone::assigned};
+use rizz_core::{
+    Clip, ClipId, ConstantTempoMap, Document, MediaRef, Passthrough, TempoBpm, Ticks, TimeMap,
+    TrackId,
+};
+use rizz_engine::freeze::ensure_editable;
+use rizz_engine::rack::Rack;
+use rizz_ui::model::{DocumentController, UiModel, linked};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 
-pub(super) const KEY: &str = "org.rizzdaw.pattern";
+pub(crate) const KEY: &str = "org.rizzdaw.pattern";
 const STALE: &str = "MIDI clip changed or removed. Load the selected clip again.";
+const STALE_DRUM: &str = "Open the drum clip from Arrange and keep it selected to update it.";
+const RACK: &str = "org.rizzdaw.rack";
 
 fn fields(clip: &Clip) -> Result<Value, String> {
     let text = clip.passthrough().as_json().ok_or("Not a MIDI clip")?;
     serde_json::from_str(text).map_err(|e| e.to_string())
 }
 
-pub(super) fn restore(midi: &mut MidiStudio, data: &Value) -> Result<(), String> {
+pub(crate) fn restore(midi: &mut MidiStudio, data: &Value) -> Result<(), String> {
     let recipe = &data[KEY];
     if recipe["version"].as_u64() != Some(1)
         || recipe["instrument"] != "synth"
@@ -38,6 +45,17 @@ pub(super) struct Replacement {
 
 pub(crate) type Outcome = Result<Source, String>;
 pub(crate) type Pending = std::sync::mpsc::Receiver<Outcome>;
+
+pub(super) struct Submission {
+    reply: Pending,
+    beat: Option<Rack>,
+}
+
+impl Submission {
+    pub(super) fn midi(reply: Pending) -> Self {
+        Self { reply, beat: None }
+    }
+}
 
 pub(super) fn selected(session: &Session) -> Option<&Arc<Clip>> {
     let selection = session.selection();
@@ -132,6 +150,23 @@ impl Studio {
         session: &mut Session,
         update: bool,
     ) -> Result<(), String> {
+        self.queue_midi(session, update, None)
+    }
+
+    pub(crate) fn add_midi_to_track(
+        &mut self,
+        session: &mut Session,
+        track: TrackId,
+    ) -> Result<(), String> {
+        self.queue_midi(session, false, Some(track))
+    }
+
+    fn queue_midi(
+        &mut self,
+        session: &mut Session,
+        update: bool,
+        target: Option<TrackId>,
+    ) -> Result<(), String> {
         self.check_roll(session)?;
         if self.sampled {
             return Err("Select Synth to add or update a MIDI clip".into());
@@ -151,60 +186,169 @@ impl Studio {
         } else {
             (None, session.engine().sample_rate)
         };
+        let destination = if let Some(src) = &source {
+            Some(src.current(session.document())?.0)
+        } else {
+            target
+        };
+        let voice = destination
+            .map(|id| {
+                ensure_editable(session.document().track(id).ok_or(STALE)?)?;
+                assigned(session.document(), id)
+            })
+            .transpose()?
+            .flatten();
+        let mut midi = self.midi.save();
+        if let Some(tone) = voice {
+            midi["tone"] = json!(tone);
+        }
         let edit = Edit {
             source,
+            target,
+            voice,
             rate,
-            midi: self.midi.save(),
-            length: Ticks(self.midi.length_ticks().into()),
-            at: Ticks(cursor(session)),
+            recipe: Recipe::Midi {
+                midi,
+                length: Ticks(self.midi.length_ticks().into()),
+                at: Ticks(cursor(session)),
+            },
             tempo: session.document().tempo(),
         };
-        self.pending_midi = Some(session.import_midi(edit)?);
+        self.pending_pattern = Some(Submission::midi(session.import_pattern(edit)?));
         self.status = "Rendering MIDI clip…".into();
         Ok(())
     }
 
-    pub(super) fn poll_midi(&mut self) {
+    pub(super) fn drum_target(&self, session: &Session) -> Result<(&Source, u32), &'static str> {
+        if self.tab != Some(Tab::Drums)
+            || self.epoch != Some(session.studio_epoch())
+            || session.read_only()
+            || self.protected.is_some()
+            || self.drums.protected.is_some()
+            || self.exclusive()
+            || session.media.importing()
+        {
+            return Err("Drum clip editing unavailable");
+        }
+        let source = self.follow.beat_source().ok_or(STALE_DRUM)?;
+        if session.selection().clips != [source.0.id()]
+            || source.current(session.document()).is_err()
+        {
+            return Err(STALE_DRUM);
+        }
+        let media = session
+            .document()
+            .media()
+            .get(&source.0.media())
+            .ok_or(STALE_DRUM)?;
+        Ok((source, media.native_rate()))
+    }
+
+    pub(super) fn update_drums(&mut self, session: &mut Session) -> Result<(), String> {
+        let (source, rate) = self.drum_target(session)?;
+        let rack = self.drums.rack.clone();
+        let edit = Edit {
+            source: Some(source.clone()),
+            target: None,
+            voice: None,
+            rate,
+            recipe: Recipe::Beat {
+                rack: rack.clone(),
+                sample: self.drums.update_sample(rate)?,
+            },
+            tempo: session.document().tempo(),
+        };
+        self.pending_pattern = Some(Submission {
+            reply: session.import_pattern(edit)?,
+            beat: Some(rack),
+        });
+        self.status = "Rendering drum clip…".into();
+        Ok(())
+    }
+
+    pub(super) fn poll_pattern(&mut self) {
         use std::sync::mpsc::TryRecvError;
-        let Some(job) = &self.pending_midi else {
+        let Some(job) = &mut self.pending_pattern else {
             return;
         };
-        self.status = match job.try_recv() {
-            Ok(Ok(source)) => {
-                self.source = Some(source);
-                "MIDI clip ready · Update to apply further edits".into()
+        let kind = if job.beat.is_some() { "Drum" } else { "MIDI" };
+        self.status = match job.reply.try_recv() {
+            Ok(Ok(_)) if self.live.is_some() => {
+                self.live = None;
+                "MIDI recorded · Click the new clip to edit it · Draft kept".into()
             }
-            Ok(Err(e)) => format!("MIDI clip unchanged · {e}"),
-            Err(TryRecvError::Disconnected) => "MIDI clip import interrupted".into(),
+            Ok(Ok(source)) => {
+                if let Some(rack) = job.beat.take() {
+                    self.follow.updated_beat(source, rack);
+                } else {
+                    self.source = Some(source);
+                }
+                format!("{kind} clip ready · Update to apply further edits")
+            }
+            Ok(Err(e)) => format!("{kind} clip unchanged · {e}"),
+            Err(TryRecvError::Disconnected) => format!("{kind} clip import interrupted"),
             Err(TryRecvError::Empty) => return,
         };
-        self.pending_midi = None;
+        self.pending_pattern = None;
     }
 }
 
 impl Source {
     pub(super) fn current<'a>(&self, doc: &'a Document) -> Result<(TrackId, &'a Clip), String> {
-        doc.tracks()
+        let (track, clip) = doc
+            .tracks()
             .iter()
-            .find_map(|t| t.clip(self.0.id()).map(|c| (t.id(), c.as_ref())))
-            .filter(|(_, c)| c.media() == self.0.media() && c.passthrough() == self.0.passthrough())
-            .ok_or_else(|| STALE.into())
+            .find_map(|t| t.clip(self.0.id()).map(|c| (t, c.as_ref())))
+            .filter(|(_, c)| linked::same_source(c, &self.0))
+            .ok_or(STALE)?;
+        ensure_editable(track)?;
+        Ok((track.id(), clip))
     }
 }
 
 #[derive(Clone)]
 pub(crate) struct Edit {
     source: Option<Source>,
-    midi: Value,
-    length: Ticks,
-    at: Ticks,
+    recipe: Recipe,
+    target: Option<TrackId>,
+    voice: Option<Tone>,
     tempo: TempoBpm,
     rate: u32,
 }
 
+#[derive(Clone)]
+enum Recipe {
+    Midi {
+        midi: Value,
+        length: Ticks,
+        at: Ticks,
+    },
+    Beat {
+        rack: Rack,
+        sample: Option<Arc<[[f32; 2]]>>,
+    },
+}
+
 impl Edit {
+    pub(super) fn recorded(session: &Session, at: Ticks, midi: Value, length: u32) -> Self {
+        Self {
+            source: None,
+            target: None,
+            voice: None,
+            recipe: Recipe::Midi {
+                at,
+                midi,
+                length: Ticks(length.into()),
+            },
+            tempo: session.document().tempo(),
+            rate: session.engine().sample_rate,
+        }
+    }
+
     pub fn label(&self) -> &'static str {
-        if self.source.is_some() {
+        if matches!(self.recipe, Recipe::Beat { .. }) {
+            "Update drum clip"
+        } else if self.source.is_some() {
             "Update MIDI clip"
         } else {
             "Add MIDI clip"
@@ -213,56 +357,140 @@ impl Edit {
 
     /// Worker only. Always allocate a new path, including on update.
     pub fn render(&self, folder: PathBuf) -> Result<PathBuf, String> {
-        let mut roll = MidiStudio::default();
-        roll.restore(&self.midi)?;
-        let frames = roll.render(self.tempo.get(), self.rate)?;
+        let (name, frames) = match &self.recipe {
+            Recipe::Midi { midi, .. } => {
+                let mut roll = MidiStudio::default();
+                roll.restore(midi)?;
+                ("MIDI", roll.render(self.tempo.get(), self.rate)?)
+            }
+            Recipe::Beat { rack, sample } => (
+                "Drums",
+                rack.render(self.tempo.get(), self.rate, sample.as_deref())?,
+            ),
+        };
+        let folder = std::path::absolute(folder).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-        let path = folder.join(format!("MIDI {}.wav", uuid::Uuid::new_v4()));
+        let path = folder.join(format!("{name} {}.wav", uuid::Uuid::new_v4()));
         print::write(&path, &frames, self.rate).map_err(|e| format!("{}: {e}", path.display()))?;
-        std::path::absolute(path).map_err(|e| e.to_string())
+        Ok(path)
     }
 
     /// Called against the *latest* snapshot after decode. No timeline edit
     /// has been published yet, even when an update fails validation.
-    pub fn build(&self, doc: &Document, media: MediaId) -> Result<(Option<TrackId>, Clip), String> {
+    pub fn update(
+        &self,
+        editor: &mut DocumentController,
+        media: &MediaRef,
+    ) -> Result<Option<(TrackId, ClipId)>, String> {
+        let doc = editor.document();
         if self.tempo != doc.tempo() {
             return Err("Tempo changed while rendering. Try again.".into());
         }
-        let (track, clip, mut data) = if let Some(source) = &self.source {
-            let (track, old) = source.current(doc)?;
-            let data = fields(old)?;
-            let mut original = MidiStudio::default();
-            restore(&mut original, &data)?;
-            let full = Ticks(original.length_ticks().into());
-            let length = if old.length() == full && old.source_offset() == Samples::ZERO {
-                self.length
-            } else {
-                if full != self.length {
-                    return Err(
-                        "Keep the same bar count for a trimmed clip or add a new MIDI clip.".into(),
-                    );
-                }
-                old.length()
-            };
-            let clip = Clip::new(old.id(), media, old.start(), length)
-                .and_then(|c| c.with_source_offset(old.source_offset()))
-                .and_then(|c| c.with_gain_db(old.gain_db()))
-                .and_then(|c| c.with_fades(old.fade_in(), old.fade_out(), old.fade_shape()))
-                .map_err(|e| e.to_string())?
-                .with_color(old.color())
-                .with_name(old.name());
-            (Some(track), clip, data)
-        } else {
-            let clip = Clip::new(ClipId::new(), media, self.at, self.length)
-                .map_err(|e| e.to_string())?
-                .with_name("MIDI · Synth");
-            (None, clip, json!({}))
+        let Some(source) = &self.source else {
+            return Ok(None);
         };
-        data[KEY] = json!({"version":1,"midi":self.midi,"instrument":"synth"});
-        data.sort_all_objects();
-        Ok((
-            track,
-            clip.with_passthrough(Passthrough::from_json(data.to_string())),
-        ))
+        let (track, old) = source.current(doc).map_err(|e| match self.recipe {
+            Recipe::Beat { .. } => STALE_DRUM.to_owned(),
+            _ => e,
+        })?;
+        let id = old.id();
+        let data = fields(old)?;
+        let (key, recipe, lengths) = match &self.recipe {
+            Recipe::Midi { midi, length, .. } => {
+                self.check_voice(doc, track)?;
+                let mut original = MidiStudio::default();
+                restore(&mut original, &data)?;
+                (
+                    KEY,
+                    synth(midi),
+                    (Ticks(original.length_ticks().into()), *length),
+                )
+            }
+            Recipe::Beat { rack, .. } => {
+                if editor.selection().clips != [id]
+                    || !data[RACK].is_object()
+                    || data.get(KEY).is_some()
+                {
+                    return Err(STALE_DRUM.into());
+                }
+                // Updating the fixed-length rack never resizes a timeline instance.
+                (RACK, json!(rack), (old.length(), old.length()))
+            }
+        };
+        editor.replace_linked_source(self.label(), id, media, Some((key, recipe)), lengths)?;
+        // This editor is private until all affected tracks and trims pass.
+        // The fresh media ID identifies exactly the instances just rewritten.
+        let doc = editor.document();
+        let map = ConstantTempoMap::new(self.tempo, self.rate).map_err(|e| e.to_string())?;
+        for lane in doc.tracks() {
+            let mut affected = lane
+                .clips()
+                .iter()
+                .filter(|c| c.media() == media.id())
+                .peekable();
+            if affected.peek().is_none() {
+                continue;
+            }
+            ensure_editable(lane)?;
+            match &self.recipe {
+                Recipe::Midi { midi, .. } => {
+                    if let Some(tone) = assigned(doc, lane.id())?
+                        && midi["tone"] != json!(tone)
+                    {
+                        return Err("Linked track uses a different tone. Unlink first.".into());
+                    }
+                }
+                Recipe::Beat { .. } => {
+                    for clip in affected {
+                        if fields(clip)?.get(KEY).is_some() {
+                            return Err(STALE_DRUM.into());
+                        }
+                        let frames = map.ticks_to_samples(clip.length()).get() as u64;
+                        let offset = clip.source_offset().get() as u64;
+                        if offset >= media.length_frames()
+                            || offset + frames > media.length_frames() + 1
+                        {
+                            return Err("Clip range exceeds the new beat. Trim the clip or print a new track.".into());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Some((track, id)))
     }
+
+    fn check_voice(&self, doc: &Document, track: TrackId) -> Result<(), String> {
+        ensure_editable(doc.track(track).ok_or("MIDI destination was removed")?)?;
+        if assigned(doc, track)? != self.voice {
+            return Err("Track tone changed while rendering. Try again.".into());
+        }
+        Ok(())
+    }
+
+    pub fn new_clip(
+        &self,
+        doc: &Document,
+        media: &MediaRef,
+    ) -> Result<(Option<TrackId>, Clip), String> {
+        let Recipe::Midi { at, length, midi } = &self.recipe else {
+            return Err(STALE_DRUM.into());
+        };
+        if let Some(track) = self.target {
+            self.check_voice(doc, track)?;
+        }
+        let clip = Clip::new(ClipId::new(), media.id(), *at, *length)
+            .map_err(|e| e.to_string())?
+            .with_name("MIDI · Synth");
+        Ok((self.target, attach(clip, json!({}), midi)))
+    }
+}
+
+fn synth(midi: &Value) -> Value {
+    json!({"version":1,"midi":midi,"instrument":"synth"})
+}
+
+pub(crate) fn attach(clip: Clip, mut data: Value, midi: &Value) -> Clip {
+    data[KEY] = synth(midi);
+    data.sort_all_objects();
+    clip.with_passthrough(Passthrough::from_json(data.to_string()))
 }

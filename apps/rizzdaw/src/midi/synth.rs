@@ -44,29 +44,37 @@ impl MidiStudio {
 
     /// Short, self-releasing monitor voice, also rendered off the audio thread.
     pub fn audition(&self, key: u8, velocity: u8, rate: u32) -> Vec<[f32; 2]> {
+        self.generator
+            .as_ref()
+            .map_or(self.pattern.tone, |g| g.tone)
+            .audition(key, velocity, rate)
+    }
+}
+
+impl Tone {
+    pub(crate) fn audition(self, key: u8, velocity: u8, rate: u32) -> Vec<[f32; 2]> {
         if key > 127 || !(1..128).contains(&velocity) || !(8_000..=384_000).contains(&rate) {
             return vec![];
         }
         let gate = rate as usize / 5;
         let mut audio = vec![[0.; 2]; gate + rate as usize / 10];
-        self.generator
-            .as_ref()
-            .map_or(self.pattern.tone, |g| g.tone)
-            .mix(&mut audio, gate, key, velocity, rate);
+        self.mix(&mut audio, gate, key, velocity, rate);
         audio
     }
-}
 
-impl Tone {
+    pub(super) fn partials(self) -> (f64, f64) {
+        match self {
+            Self::Silk => (0.12, 0.04),
+            Self::Prism => (0.5, 0.24),
+            Self::Hollow => (0., 0.42),
+        }
+    }
+
     fn mix(self, out: &mut [[f32; 2]], gate: usize, key: u8, velocity: u8, rate: u32) {
         // Additive partials: no harmonic above Nyquist. Keep the fundamental at A4 = 440 Hz.
         let hz = 440. * 2_f64.powf((key as f64 - 69.) / 12.);
         let step = std::f64::consts::TAU * hz / rate as f64;
-        let (second, third) = match self {
-            Self::Silk => (0.12, 0.04),
-            Self::Prism => (0.5, 0.24),
-            Self::Hollow => (0., 0.42),
-        };
+        let (second, third) = self.partials();
         let gain = 0.16 * velocity as f32 / 127.;
         let attack = rate as f32 * 0.006;
         // Shorten the release at the loop seam, fading inside the gate if needed.

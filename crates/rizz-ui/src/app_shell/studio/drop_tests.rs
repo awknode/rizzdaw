@@ -42,9 +42,14 @@ fn launcher(width: f32) -> Harness<'static, State> {
                 if state.disabled {
                     ui.disable();
                 }
-                state
-                    .samples
-                    .extend(strip(ui, &model, &mut state.intents, None, &mut false));
+                state.samples.extend(strip(
+                    ui,
+                    &model,
+                    &mut state.intents,
+                    None,
+                    &mut false,
+                    false,
+                ));
             },
             State::default(),
         )

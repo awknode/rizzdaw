@@ -178,6 +178,7 @@ pub(crate) fn edit(doc: &Document, action: &Value) -> Result<Document, String> {
     };
     let ti = track_index(doc, selector("track")?)?;
     let track = &doc.tracks()[ti];
+    rizz_engine::freeze::ensure_editable(track)?;
     let ci = if fields.contains_key("clip") {
         clip_index(track, selector("clip")?)?
     } else {

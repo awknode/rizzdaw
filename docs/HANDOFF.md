@@ -3,6 +3,17 @@
 This is the brief for the next development session. Read `AGENTS.md` first,
 then this file, then `docs/STATUS.md`.
 
+## Compose · pending native integration
+
+Use the complete `preview/compose` branch above `v0.1.0`. Run the [Compose
+acceptance session](compose.md#windows-acceptance-session), the check script,
+persistence fault tests, GUI journeys and integration probes in a fresh
+Windows MSVC checkout. Review native GPU changes before accepting any new
+reference. Verify the inspector and overview with a closed folder, linked
+drum updates, freeze, physical MIDI and count-in with a real audio device.
+Keep the released tag intact. The development candidate includes the 0.1.0
+website work; its public download should still point to the released ZIP.
+
 ## Signal — Windows-verified on main · 2026-12-12
 
 **`main` now contains the complete Signal candidate** (Signal UI redesign +

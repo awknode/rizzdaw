@@ -89,6 +89,27 @@ impl Session {
         let snapshot = self.export_snapshot()?;
         let local = std::path::absolute(&self.paths.local).map_err(|e| e.to_string())?;
         let cache = self.host().cache().clone();
+        let mut trust_instruments = false;
+        for slot in crate::plugins::slots(self.document()) {
+            if let rizz_core::DeviceKind::Clap {
+                instance,
+                plugin_id,
+                ..
+            } = slot.kind()
+                && cache
+                    .plugins()
+                    .any(|d| d.is_instrument && d.id == *plugin_id)
+            {
+                if !self.host().is_instrument(*instance)
+                    || !self.host().instrument_authorized(*instance, plugin_id)
+                {
+                    return Err(format!(
+                        "Enable trusted instrument {plugin_id} before exporting"
+                    ));
+                }
+                trust_instruments = true;
+            }
+        }
         let progress = Arc::new(Progress::default());
         let monitor = progress.clone();
         let skip_check = Arc::new(AtomicBool::new(false));
@@ -115,6 +136,7 @@ impl Session {
                     range_bars: None,
                     pcm24: options.pcm24,
                     plugin_cache: Some(plugin_cache),
+                    trust_instruments,
                 };
                 let rendered = args.render(&cli, &monitor).map_err(|e| e.message)?;
                 drop(dir);

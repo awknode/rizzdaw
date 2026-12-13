@@ -2,6 +2,7 @@
 mod automation;
 mod graph;
 mod inspector;
+pub(crate) use inspector::Routing;
 mod map;
 #[cfg(test)]
 mod tests;

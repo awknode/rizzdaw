@@ -222,6 +222,120 @@ fn drag_clip_by_one_bar_with_snap_moves_3840_ticks_one_undo_entry() {
 }
 
 #[test]
+fn auto_crossfade_on_lane_move_is_opt_in_and_one_undo() {
+    for auto in [false, true] {
+        let fx = fixture();
+        let (a, b) = (fx.clip_a, fx.clip_b);
+        let mut h = arrange_harness(fx, 1280., 600.);
+        h.run_steps(2);
+        h.state_mut().view.set_view(0.02, 0.);
+        h.state_mut().view.auto_crossfade = auto;
+        h.run_steps(1);
+        let start = Pos2::new(x_of_tick(11 * BAR, 0.02), lane_center_y(1));
+        let end = Pos2::new(x_of_tick(5 * BAR, 0.02), lane_center_y(0));
+        drag(&mut h, start, &[end]);
+        let mut m = h.into_state().model;
+        assert_eq!(clip_start(&m, b), 4 * BAR);
+        assert_eq!(clip_view(&m, b).crossfade_from, auto.then_some(a));
+        assert_eq!(m.undo_len(), 1);
+        m.apply(ModelAction::Undo).unwrap();
+        assert_eq!(clip_start(&m, b), 10 * BAR);
+        assert_eq!(clip_view(&m, b).crossfade_from, None);
+        m.apply(ModelAction::Redo).unwrap();
+        assert_eq!(clip_view(&m, b).crossfade_from, auto.then_some(a));
+    }
+}
+
+#[test]
+fn auto_crossfade_on_trim_keeps_other_metadata_and_user_fades() {
+    let mut fx = fixture();
+    let a = fx.clip_a;
+    let m = clip_view(&fx.model, a).media_id;
+    let b = ClipId::new();
+    let clip = Clip::new(b, m, Ticks(5 * BAR), Ticks(2 * BAR))
+        .unwrap()
+        .with_fades(Ticks(0), Ticks(120), rizz_core::FadeShape::Linear)
+        .unwrap()
+        .with_passthrough(rizz_core::Passthrough::from_json(r#"{"vendor":42}"#));
+    fx.model
+        .edit(EditCommand::AddClip {
+            track: fx.track0,
+            clip,
+        })
+        .unwrap();
+    let mut h = arrange_harness(fx, 1280., 600.);
+    h.run_steps(2);
+    h.state_mut().view.set_view(0.03, 0.);
+    h.state_mut().view.auto_crossfade = true;
+    h.run_steps(1);
+    let edge = Pos2::new(x_of_tick(5 * BAR, 0.03) - 4., lane_center_y(0));
+    drag(&mut h, edge, &[edge + egui::vec2(115.2, 0.)]);
+    let mut m = h.into_state().model;
+    assert_eq!(clip_view(&m, a).end(), 6 * BAR);
+    assert_eq!(clip_view(&m, b).crossfade_from, Some(a));
+    assert_eq!(clip_view(&m, b).fade_out, 120);
+    let data: serde_json::Value = serde_json::from_str(
+        m.document().tracks()[0].clips()[1]
+            .passthrough()
+            .as_json()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(data["vendor"], 42);
+    assert_eq!(data["org.rizzdaw.crossfade.v1"], a.to_string());
+    m.apply(ModelAction::Undo).unwrap();
+    assert_eq!(clip_view(&m, a).end(), 5 * BAR);
+    assert_eq!(clip_view(&m, b).crossfade_from, None);
+}
+
+#[test]
+fn unsnapped_trim_preserves_grab_distance_and_stops_at_media_end() {
+    let fx = fixture();
+    let a = fx.clip_a;
+    let mut h = arrange_harness(fx, 1280., 600.);
+    h.run_steps(2);
+    h.state_mut().view.set_view(0.05, 0.);
+    h.state_mut().view.snap = false;
+    h.run_steps(1);
+    let left = Pos2::new(x_of_tick(BAR, 0.05) + 4., lane_center_y(0));
+    drag(&mut h, left, &[left + egui::vec2(14., 0.)]);
+    assert_eq!(clip_view(&h.state().model, a).source_offset, 7000);
+    h.state_mut().view.set_view(0.007, 0.);
+    h.run_steps(2);
+    let right = Pos2::new(x_of_tick(5 * BAR, 0.007) - 3., lane_center_y(0));
+    drag(&mut h, right, &[right + egui::vec2(900., 0.)]);
+    let clip = clip_view(&h.state().model, a);
+    assert_eq!(clip.end(), 31 * BAR);
+    assert_eq!(clip.source_offset + 25 * clip.length, 2_880_000);
+}
+
+#[test]
+fn shift_end_drag_repeats_whole_clips_in_one_gesture() {
+    let fx = fixture();
+    let mut h = arrange_harness(fx, 1280., 600.);
+    h.run_steps(2);
+    h.state_mut().view.set_view(0.02, 0.);
+    h.run_steps(1);
+    h.event(egui::Event::ModifiersChanged(Modifiers::SHIFT));
+    let edge = Pos2::new(x_of_tick(5 * BAR, 0.02) - 2., lane_center_y(0));
+    drag(&mut h, edge, &[edge + egui::vec2(614.4, 0.)]);
+    let mut m = h.into_state().model;
+    let clips = &m.doc().tracks[0].clips;
+    assert_eq!(
+        clips.iter().map(|c| c.start).collect::<Vec<_>>(),
+        [BAR, 5 * BAR, 9 * BAR]
+    );
+    assert!(
+        clips
+            .iter()
+            .all(|c| c.length == 4 * BAR && c.media_id == clips[0].media_id)
+    );
+    assert_eq!(m.undo_len(), 1);
+    m.apply(ModelAction::Undo).unwrap();
+    assert_eq!(m.doc().tracks[0].clips.len(), 1);
+}
+
+#[test]
 fn trim_end_edge_shortens_clip_by_one_bar() {
     let fx = fixture();
     let clip = fx.clip_a;

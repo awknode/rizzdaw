@@ -1,0 +1,153 @@
+//! In-process CLAP, including callback allocation guard and real scan cache.
+mod common;
+#[path = "../../rizz-plugin-clap/tests/common/mod.rs"]
+mod fixture;
+
+use common::*;
+use rizz_core::engine_api::{EngineCommandSink, TransportCmd};
+use rizz_core::{DeviceId, DeviceKind, DeviceSlot, Passthrough, PluginInstanceId, Ticks};
+use rizz_engine::{Engine, RenderPlan, compile, plugin_node::ClapPluginProvider, recompile};
+use rizz_plugin::{CacheEntry, EntryStatus, FileKey, ScanCache};
+use rizz_plugin_clap::{host_service::PluginHostService, scan_one};
+use serde_json::json;
+use std::sync::Arc;
+
+const ID: &str = "org.rizzdaw.test-pulse";
+
+fn cache() -> ScanCache {
+    let path = fixture::plugin_path(fixture::Variant::Instrument);
+    let mut cache = ScanCache::new();
+    cache.upsert(CacheEntry {
+        key: FileKey::from_file(&path).unwrap(),
+        status: EntryStatus::Ok {
+            plugins: scan_one(&path).unwrap(),
+        },
+    });
+    cache
+}
+
+#[test]
+fn consent_is_instance_and_file_specific_and_not_project_state() {
+    let id = PluginInstanceId::new();
+    let mut host = PluginHostService::new_with_clap(cache());
+    assert!(host.instantiate_with_id(ID, id).is_err());
+    assert!(
+        host.authorize_instrument(id, "/tmp/untrusted.clap")
+            .is_err()
+    );
+    host.authorize_instrument(id, ID).unwrap();
+    assert!(host.instantiate(ID).is_err());
+    host.clear_instrument_authorizations();
+    assert!(host.instantiate_with_id(ID, id).is_err());
+    host.authorize_instrument(id, ID).unwrap();
+    let mut stale = host.cache().clone();
+    stale.entries[0].key.size += 1;
+    host.adopt_cache(stale);
+    assert!(host.instantiate_with_id(ID, id).is_err());
+    assert!(host.authorize_instrument(id, ID).is_err());
+}
+
+fn project(id: PluginInstanceId) -> Proj {
+    let mut p = Proj::new();
+    let media = p.mono(dc(0.8, 96_000));
+    let pattern = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+        "version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Chromatic",
+        "notes":[{"start":12,"duration":20,"key":64,"velocity":127}]
+    }}});
+    let steps = json!({"org.rizzdaw.live-params":{"version":1,"instance":id,"points":[
+        {"tick":12,"id":73,"value":64.0},{"tick":19,"id":73,"value":32.0}
+    ]}});
+    let c = clip(media, 0, BAR).with_passthrough(Passthrough::from_json(pattern.to_string()));
+    let d = DeviceSlot::new(
+        DeviceId::new(),
+        DeviceKind::Clap {
+            plugin_id: ID.into(),
+            plugin_name: "Pulse".into(),
+            instance: id,
+            state: None,
+        },
+    );
+    p.add_track(
+        hard_left(track(vec![c]))
+            .with_devices(vec![Arc::new(d)])
+            .with_passthrough(Passthrough::from_json(steps.to_string())),
+    );
+    p
+}
+
+fn setup(block: usize) -> (PluginHostService, PluginInstanceId, Proj, RenderPlan) {
+    let mut host = PluginHostService::new_with_clap(cache());
+    let id = PluginInstanceId::new();
+    host.authorize_instrument(id, ID).unwrap();
+    host.instantiate_with_id(ID, id).unwrap();
+    assert_eq!(host.instrument_automation_ids(id), [73, 75]);
+    assert_eq!(host.capture_state(id).unwrap().unwrap(), b"RZP1\x80");
+    let p = project(id);
+    let plan = compile(
+        &p.doc,
+        &p.media,
+        &TestFactory::default(),
+        &ClapPluginProvider::new(&host),
+        cfg(block),
+    )
+    .unwrap();
+    assert!(plan.report().is_clean());
+    (host, id, p, plan)
+}
+
+#[test]
+fn native_score_and_parameter_edges_are_sample_exact() {
+    for block in [64, 127, 512] {
+        let (host, id, _, plan) = setup(block);
+        let (left, right) = render(plan, block, 1024);
+        // 25 samples/tick, seven frames of plugin latency, five-frame tail.
+        assert!(left[..307].iter().all(|v| *v == 0.));
+        assert!(left[307..482].iter().all(|v| *v == 0.5));
+        assert!(left[482..807].iter().all(|v| *v == 0.25));
+        assert!(left[807..812].iter().all(|v| *v == 0.03125));
+        assert!(left[812..].iter().all(|v| *v == 0.));
+        assert!(right.iter().all(|v| *v == 0.));
+        assert_eq!(host.capture_state(id).unwrap().unwrap(), b"RZP1\x20");
+    }
+}
+
+fn callback(engine: &mut Engine, n: usize) -> Vec<f32> {
+    let (mut l, mut r) = (vec![0.; n], vec![0.; n]);
+    assert_no_alloc(|| engine.process_block(&mut [&mut l, &mut r], n));
+    l
+}
+
+#[test]
+fn stopped_keyboard_release_carry_and_loop_chase() {
+    let (host, id, p, plan) = setup(128);
+    let mut parts = Engine::create(cfg(128)).unwrap();
+    let plan = Arc::new(plan);
+    parts.handle.submit_plan(plan.clone()).unwrap();
+    host.set_param(id, 73, 64.).unwrap();
+    host.instrument_note(id, 60, 127).unwrap();
+    let l = callback(&mut parts.engine, 128);
+    assert_eq!(l[7..], [0.5; 121]);
+    let next = recompile(
+        &p.doc,
+        &p.media,
+        &TestFactory::default(),
+        &ClapPluginProvider::new(&host),
+        cfg(128),
+        &plan,
+    )
+    .unwrap();
+    parts.handle.submit_plan(Arc::new(next)).unwrap();
+    assert_eq!(callback(&mut parts.engine, 128), [0.5; 128]);
+    host.instrument_panic(id);
+    assert_eq!(callback(&mut parts.engine, 128)[12..], [0.; 116]);
+    parts
+        .handle
+        .transport(TransportCmd::Seek(Ticks(22)))
+        .unwrap();
+    parts
+        .handle
+        .transport(TransportCmd::SetLoop(Some((Ticks(22), Ticks(24))), true))
+        .unwrap();
+    parts.handle.transport(TransportCmd::Play).unwrap();
+    assert_eq!(callback(&mut parts.engine, 1024)[300..], [0.25; 724]);
+}

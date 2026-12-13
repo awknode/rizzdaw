@@ -146,6 +146,177 @@ fn compact_header_distinguishes_a_borrowed_beat_from_pending_edits() {
     h.get_by_label("Edited draft");
     assert!(h.query_by_label("Return to draft").is_none());
     assert!(h.get_by_label("Print audio").rect().right() < 960.);
+    h.get_by_label("Update drum clip").click();
+    h.run_steps(3);
+    let (studio, session) = h.state_mut();
+    settle(session, studio);
+    assert_eq!(session.undo_label().as_deref(), Some("Update drum clip"));
+    assert_eq!(studio.feedback(session).unwrap().state, "Stored beat");
+}
+
+#[test]
+fn drum_update_keeps_mix_ties_and_native_trim_across_undo_and_collect() {
+    use rizz_core::{Db, FadeShape, Rgb};
+    let (dir, mut session, mut studio, [_, _, beat, _]) = fixture();
+    let track = session.document().tracks()[0].id();
+    let original = session
+        .document()
+        .track(track)
+        .unwrap()
+        .clip(beat)
+        .unwrap()
+        .clone();
+    let old_path = session.media.loaded_paths[&original.media()].clone();
+    let bytes = std::fs::read(&old_path).unwrap();
+    let id = ClipId::new();
+    let mut fields: Value =
+        serde_json::from_str(original.passthrough().as_json().unwrap()).unwrap();
+    fields["extra"] = json!({"unknown":[3,true]});
+    let target = (*original)
+        .clone()
+        .with_id(id)
+        .with_name("Early")
+        .with_color(Some(Rgb::new(30, 60, 90)))
+        .with_fades(Ticks(10), Ticks(40), FadeShape::Linear)
+        .unwrap()
+        .with_passthrough(Passthrough::from_json(fields.to_string()));
+    let covering = target.clone().with_id(ClipId::new());
+    for clip in [target.clone(), covering.clone()] {
+        session
+            .apply(ModelAction::Edit(EditCommand::AddClip { track, clip }))
+            .unwrap();
+    }
+    click(&mut session, &mut studio, id);
+    let rack = Rack::preset("breaks").unwrap();
+    studio.drums.rack = rack.clone();
+    studio.drums.revision += 1;
+    studio.update_drums(&mut session).unwrap();
+    assert!(studio.update_drums(&mut session).is_err());
+    let gain_db = Db::new(-6.).unwrap();
+    session
+        .apply(ModelAction::Edit(EditCommand::SetClipGain {
+            clip: id,
+            gain_db,
+        }))
+        .unwrap();
+    let before = session.document().clone();
+    settle(&mut session, &mut studio);
+    assert_eq!(session.undo_label().as_deref(), Some("Update drum clip"));
+    assert_eq!(session.selection().clips, [id]);
+    let after = session.document().clone();
+    assert_eq!(after.tracks().len(), 1);
+    let updated = after.track(track).unwrap().clip(id).unwrap();
+    assert_eq!(
+        after.track(track).unwrap().clips().last().unwrap().as_ref(),
+        &covering
+    );
+    assert_eq!(after.track(track).unwrap().clip(beat), Some(&original));
+    assert_ne!(updated.media(), original.media());
+    assert_ne!(session.media.loaded_paths[&updated.media()], old_path);
+    assert_eq!(std::fs::read(old_path).unwrap(), bytes);
+    assert_eq!(
+        after.media()[&updated.media()].native_rate(),
+        after.media()[&original.media()].native_rate()
+    );
+    assert_eq!(updated.gain_db(), gain_db);
+    assert_eq!(updated.name(), target.name());
+    assert_eq!(updated.color(), target.color());
+    assert_eq!(updated.start(), target.start());
+    assert_eq!(updated.length(), Ticks(480));
+    assert_eq!(updated.source_offset(), Samples(1000));
+    assert_eq!(updated.fade_in(), Ticks(10));
+    assert_eq!(updated.fade_out(), Ticks(40));
+    assert_eq!(updated.fade_shape(), FadeShape::Linear);
+    fields["org.rizzdaw.rack"] = json!(rack);
+    assert_eq!(
+        serde_json::from_str::<Value>(updated.passthrough().as_json().unwrap()).unwrap(),
+        fields
+    );
+    session.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(session.document(), &before));
+    session
+        .apply(ModelAction::Select(Selection::single(id, track)))
+        .unwrap();
+    assert!(studio.update_drums(&mut session).is_err());
+    session.apply(ModelAction::Redo).unwrap();
+    assert!(Arc::ptr_eq(session.document(), &after));
+    let project = dir.path().join("updated.rizz");
+    session.save(crate::SaveKind::Collect, &project).unwrap();
+    settle(&mut session, &mut studio);
+    std::fs::remove_dir_all(session.paths.local.join("Prints")).unwrap();
+    session.open(&project).unwrap();
+    settle(&mut session, &mut studio);
+    assert!(session.media.missing.is_empty());
+    assert_eq!(
+        session.document().track(track).unwrap().clip(id),
+        Some(updated)
+    );
+    let pcm = session.audio.cache.native(updated.media()).unwrap();
+    assert!(pcm.channel(0).iter().any(|s| s.abs() > 0.05));
+    click(&mut session, &mut studio, id);
+    assert_eq!(studio.drums.rack, rack);
+    assert!(studio.drum_target(&session).is_ok());
+}
+
+#[test]
+fn drum_update_rechecks_selection_tempo_and_recipe_before_publication() {
+    let (_dir, mut session, mut studio, [_, _, beat, other]) = fixture();
+    let track = session.document().tracks()[0].id();
+    studio.switch(Some(Tab::Drums));
+    session
+        .apply(ModelAction::Select(Selection::single(beat, track)))
+        .unwrap();
+    assert!(studio.update_drums(&mut session).is_err()); // selection alone isn't a binding
+    click(&mut session, &mut studio, beat);
+    studio.drums.rack.pads[0].sound = "slice:2".into();
+    assert!(studio.update_drums(&mut session).is_err());
+    studio.drums.rack = Rack::default();
+    studio.drums.revision += 1;
+    let loaded = session.media.loaded_paths.clone();
+    for action in [
+        ModelAction::Select(Selection::single(other, track)),
+        ModelAction::SetTempo(130.),
+    ] {
+        session
+            .apply(ModelAction::Select(Selection::single(beat, track)))
+            .unwrap();
+        studio.update_drums(&mut session).unwrap();
+        session.apply(action).unwrap();
+        let before = session.document().clone();
+        settle(&mut session, &mut studio);
+        assert!(Arc::ptr_eq(&before, session.document()));
+        assert_eq!(session.media.loaded_paths, loaded);
+        assert!(studio.status.contains("unchanged"), "{}", studio.status);
+    }
+    studio.update_drums(&mut session).unwrap();
+    let clip = (**session.document().track(track).unwrap().clip(beat).unwrap())
+        .clone()
+        .with_passthrough(Passthrough::from_json(
+            json!({"org.rizzdaw.rack":Rack::default()}).to_string(),
+        ));
+    session
+        .apply(ModelAction::Edit(EditCommand::DeleteClips {
+            clips: vec![beat],
+        }))
+        .unwrap();
+    session
+        .apply(ModelAction::Edit(EditCommand::AddClip { track, clip }))
+        .unwrap();
+    session
+        .apply(ModelAction::Select(Selection::single(beat, track)))
+        .unwrap();
+    let before = session.document().clone();
+    settle(&mut session, &mut studio);
+    assert!(Arc::ptr_eq(&before, session.document()));
+    assert_eq!(session.media.loaded_paths, loaded);
+    assert!(studio.update_drums(&mut session).is_err());
+    assert_eq!(studio.feedback(&session).unwrap().state, "Source changed");
+    assert_eq!(
+        std::fs::read_dir(session.paths.local.join("Prints"))
+            .unwrap()
+            .count(),
+        0
+    );
 }
 
 #[test]

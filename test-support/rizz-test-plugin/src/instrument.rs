@@ -33,7 +33,21 @@ fn thread_token() -> *const u8 {
 pub struct Main {
     owner: *const u8,
     level: Cell<u8>,
+    // The editor-capable live host queries/saves while processing. Keep the
+    // original strict order checks for the dedicated headless print host.
+    live: Option<std::sync::Arc<std::sync::atomic::AtomicU8>>,
     phase: Cell<Phase>,
+}
+
+impl Main {
+    fn current(&self) -> u8 {
+        if self.phase.get() == Phase::Active
+            && let Some(level) = &self.live
+        {
+            return level.load(std::sync::atomic::Ordering::Relaxed);
+        }
+        self.level.get()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -49,11 +63,13 @@ impl PluginMainThread<'_, ()> for Main {}
 // after activation must fail even if the audio happens to sound correct.
 impl PluginStateImpl for Main {
     fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
-        if thread_token() != self.owner || self.phase.get() != Phase::Deactivated {
+        if thread_token() != self.owner
+            || (self.live.is_none() && self.phase.get() != Phase::Deactivated)
+        {
             return Err(PluginError::Message("unexpected pulse save"));
         }
         output.write_all(b"RZP1")?;
-        output.write_all(&[self.level.get()])?;
+        output.write_all(&[self.current()])?;
         Ok(())
     }
 
@@ -98,8 +114,11 @@ impl DefaultPluginFactory for Pulse {
         Ok(())
     }
 
-    fn new_main_thread<'a>(_: HostMainThreadHandle<'a>, _: &'a ()) -> Result<Main, PluginError> {
+    fn new_main_thread<'a>(host: HostMainThreadHandle<'a>, _: &'a ()) -> Result<Main, PluginError> {
         Ok(Main {
+            live: host
+                .get_extension::<clack_extensions::gui::HostGui>()
+                .map(|_| std::sync::Arc::new(std::sync::atomic::AtomicU8::new(128))),
             owner: thread_token(),
             level: Cell::new(128),
             phase: Cell::new(Phase::Fresh),
@@ -151,7 +170,8 @@ impl PluginMainThreadParams for Main {
     }
 
     fn get_info(&self, index: u32, info: &mut ParamInfoWriter) {
-        if thread_token() != self.owner || self.phase.get() != Phase::Fresh {
+        if thread_token() != self.owner || (self.live.is_none() && self.phase.get() != Phase::Fresh)
+        {
             return;
         }
         let auto = ParamInfoFlags::IS_AUTOMATABLE;
@@ -176,11 +196,12 @@ impl PluginMainThreadParams for Main {
     }
 
     fn get_value(&self, id: ClapId) -> Option<f64> {
-        if thread_token() != self.owner || self.phase.get() != Phase::Fresh {
+        if thread_token() != self.owner || (self.live.is_none() && self.phase.get() != Phase::Fresh)
+        {
             return None;
         }
         match id.get() {
-            LEVEL => Some(f64::from(self.level.get())),
+            LEVEL => Some(f64::from(self.current())),
             74..=77 => Some(128.),
             _ => None,
         }
@@ -220,6 +241,7 @@ impl PluginTailImpl for Gate {
 
 #[derive(Default)]
 pub struct Gate {
+    live: Option<std::sync::Arc<std::sync::atomic::AtomicU8>>,
     gain: f32,
     voices: [Option<(Pckn, f32)>; 16],
     release: u32,
@@ -285,7 +307,11 @@ impl<'a> PluginAudioProcessor<'a, (), Main> for Gate {
         _: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
         main.phase.set(Phase::Active);
+        if let Some(level) = &main.live {
+            level.store(main.level.get(), std::sync::atomic::Ordering::Relaxed);
+        }
         Ok(Self {
+            live: main.live.clone(),
             gain: f32::from(main.level.get()) / 128.,
             ..Self::default()
         })
@@ -325,6 +351,9 @@ impl<'a> PluginAudioProcessor<'a, (), Main> for Gate {
                         return Err(PluginError::Message("unexpected pulse parameter"));
                     }
                     self.gain = param.value() as f32 / 128.;
+                    if let Some(level) = &self.live {
+                        level.store(param.value() as u8, std::sync::atomic::Ordering::Relaxed);
+                    }
                 } else {
                     saw_note = true;
                     self.event(event)?;

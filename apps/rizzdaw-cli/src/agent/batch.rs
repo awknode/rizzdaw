@@ -121,9 +121,13 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         // trims and tempo changes can change overlapping voice reservations.
         match action.value["op"].as_str() {
             Some("compose" | "notes") => timing_change = None,
-            Some("tempo") => timing_change = Some(index),
+            Some("tempo" | "trim") => timing_change = Some(index),
+            Some("crossfade") if action.value.get("length_ticks").is_some() => {
+                timing_change = Some(index)
+            }
             Some("clip")
                 if action.value.get("start_ticks").is_some()
+                    || action.value.get("source_offset_frames").is_some()
                     || action.value.get("length_ticks").is_some() =>
             {
                 timing_change = Some(index)

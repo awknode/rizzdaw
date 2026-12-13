@@ -200,6 +200,18 @@ impl RizzUi {
 
     /// Draw the shell alongside an editor hosted by the native application.
     pub fn ui_in_workspace(&mut self, ui: &mut Ui, model: &mut dyn UiModel, workspace: Workspace) {
+        self.ui_with_inspector(ui, model, workspace, |_, _| {});
+    }
+
+    /// Native workspace, with a selection inspector supplied by the host.
+    /// The shell owns layout, keyboard focus and dispatch like the other docks.
+    pub fn ui_with_inspector(
+        &mut self,
+        ui: &mut Ui,
+        model: &mut dyn UiModel,
+        workspace: Workspace,
+        inspector: impl FnOnce(&mut Ui, &mut Intents),
+    ) {
         if workspace.locked {
             ui.disable();
         }
@@ -225,6 +237,7 @@ impl RizzUi {
             }
         } else if !workspace.editor_focus
             && !workspace.locked
+            && !self.arrange.editing_folder()
             && !ctx.text_edit_focused()
             && !ctx.any_popup_open()
             && !egui::Popup::is_any_open(&ctx)
@@ -256,6 +269,7 @@ impl RizzUi {
                 &mut intents,
                 self.active_studio,
                 &mut waveform_only,
+                self.layout.inspector_open,
             );
             // A View popup can outlive the frame that opened it.
             if !workspace.locked && !modal_open {
@@ -299,6 +313,25 @@ impl RizzUi {
             .show_separator_line(false)
             .show(ui, |ui| self.status_line(ui, model, &mut intents));
 
+        if native && self.layout.inspector_open {
+            let (min, max) = layout::INSPECTOR_WIDTH;
+            let panel = egui::Panel::right("rizz-inspector")
+                .frame(Frame::NONE.fill(theme::BG))
+                .resizable(true)
+                .default_size(self.layout.inspector_width)
+                .size_range(min..=max)
+                .show(ui, |ui| {
+                    ui.take_available_width();
+                    if modal_open {
+                        ui.disable();
+                    }
+                    inspector(ui, &mut intents);
+                });
+            let width = panel.response.rect.width();
+            if width >= min && ctx.input(|i| i.pointer.primary_down()) {
+                self.layout.inspector_width = width.min(max);
+            }
+        }
         if !workspace.replace_dock {
             let mut dock_open = self.layout.dock_open;
             let dock = egui::Panel::bottom("rizz-dock")
@@ -345,6 +378,7 @@ impl RizzUi {
         egui::CentralPanel::no_frame().show(ui, |ui| {
             central = ui.max_rect();
             self.arrange.waveform_only = self.layout.waveform_only;
+            self.arrange.overview_open = self.layout.overview_open;
             self.arrange.shell_modal_open = modal_open;
             self.arrange
                 .show_workspace(ui, central, model, &mut intents, self.transport.native);
@@ -362,7 +396,7 @@ impl RizzUi {
             let mut entries = palette::entries(&model.recent_files(), &model.insertable_devices());
             if !self.transport.native {
                 entries.retain(
-                    |e| !matches!(e.item, PaletteItem::Command(id) if id == CommandId::EditSelectedClip || studio::tool(id).is_some()),
+                    |e| !matches!(e.item, PaletteItem::Command(id) if matches!(id, CommandId::EditSelectedClip | CommandId::ToggleOverview | CommandId::ToggleInspector) || studio::tool(id).is_some()),
                 );
             }
             if !self.dev_tools {
@@ -513,6 +547,8 @@ impl RizzUi {
             CommandId::CommandPalette => self.palette.toggle(),
             CommandId::ToggleBottomDock => self.layout.dock_open = !self.layout.dock_open,
             CommandId::ToggleBrowser => self.layout.browser_open = !self.layout.browser_open,
+            CommandId::ToggleOverview => self.layout.overview_open = !self.layout.overview_open,
+            CommandId::ToggleInspector => self.layout.inspector_open = !self.layout.inspector_open,
             CommandId::ShowMixer => {
                 self.layout.dock_open = true;
                 self.layout.dock_tab = DockTab::Mixer;
@@ -585,6 +621,8 @@ impl RizzUi {
                         let r = model.apply(a);
                         self.report(r);
                     }
+                    self.arrange.request_reveal();
+                    self.ctx.request_repaint();
                 } else {
                     let r = model.apply(ModelAction::Command(other));
                     self.report(r);
@@ -702,7 +740,14 @@ fn menus(
             |ui| {
                 ui.set_min_width(240.0);
                 for c in COMMANDS.iter().filter(|c| c.group == g) {
-                    if !native && matches!(c.id, CommandId::AgentLink | CommandId::EditSelectedClip)
+                    if !native
+                        && matches!(
+                            c.id,
+                            CommandId::AgentLink
+                                | CommandId::EditSelectedClip
+                                | CommandId::ToggleOverview
+                                | CommandId::ToggleInspector
+                        )
                     {
                         continue;
                     }

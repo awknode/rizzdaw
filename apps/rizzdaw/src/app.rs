@@ -2,6 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+mod inspector;
 mod library;
 mod previews;
 mod sample_drop;
@@ -211,11 +212,21 @@ impl RizzApp {
         if !workspace.locked {
             self.windows.audio_banner(ui, &mut self.session);
         }
-        self.shell.ui_in_workspace(ui, &mut self.session, workspace);
+        self.inspect_workspace(ui, workspace);
         self.session.settings.layout = self.shell.layout.clone();
         if workspace.locked {
             self.shell.arrange.record_here = None;
+            self.shell.arrange.stretch = None;
             return;
+        }
+        if let Some(request) = self.shell.arrange.stretch.take() {
+            match self.session.stretch(request) {
+                Ok(()) => self
+                    .shell
+                    .toasts_mut()
+                    .push(Kind::Info, "Rendering audio clip…"),
+                Err(e) => self.windows.error = Some(e),
+            }
         }
         if let Some(target) = self.shell.arrange.record_here.take() {
             self.files.stop();

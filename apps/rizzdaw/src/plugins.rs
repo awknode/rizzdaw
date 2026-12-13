@@ -198,6 +198,7 @@ impl Plugins {
     }
 
     pub fn load(&mut self, doc: &Document) {
+        self.host.clear_instrument_authorizations();
         for id in self.live.keys().copied().collect::<Vec<_>>() {
             self.remove(id);
         }

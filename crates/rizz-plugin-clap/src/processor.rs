@@ -8,16 +8,103 @@
 //! queue; if it is full they are dropped and counted.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use clack_host::events::UnknownEvent;
-use clack_host::events::event_types::ParamValueEvent;
-use clack_host::events::io::{OutputEventBuffer, TryPushError};
+use clack_host::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEvent};
+use clack_host::events::io::{InputEventBuffer, OutputEventBuffer, TryPushError};
 use clack_host::events::spaces::CoreEventSpace;
 use clack_host::prelude::*;
 use rizz_core::plugin_api::{ParamEvent, PluginParamChange, PluginProcessor};
 
 use crate::host::RizzHost;
+
+// Desired key states, not an unbounded MIDI FIFO: even if UI and RT fall out
+// of step, losing a release (and hence a stuck note) is impossible.
+pub(crate) struct Keyboard(pub [AtomicU8; 128]);
+
+impl Keyboard {
+    pub(crate) fn new() -> Self {
+        Self(std::array::from_fn(|_| AtomicU8::new(0)))
+    }
+}
+
+enum Message {
+    Parameter(ParamValueEvent),
+    On(NoteOnEvent),
+    Off(NoteOffEvent),
+}
+
+/// Fixed-capacity scratch, populated in sample order by the plan scheduler.
+pub struct InstrumentEvents(Vec<Message>);
+
+impl InstrumentEvents {
+    /// Allocate once at compilation, never in process.
+    #[must_use]
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self(Vec::with_capacity(capacity))
+    }
+
+    /// Begin a new process block.
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// Remaining event slots.
+    #[must_use]
+    pub fn remaining(&self) -> usize {
+        self.0.capacity() - self.0.len()
+    }
+
+    /// Queue a native note event (zero velocity means note-off).
+    pub fn note(&mut self, at: u32, id: u32, key: u8, velocity: u8) {
+        if self.remaining() == 0 {
+            return;
+        }
+        let address = Pckn::new(0u16, 0u16, u16::from(key), id);
+        self.0.push(if velocity == 0 {
+            Message::Off(NoteOffEvent::new(at, address, 0.0))
+        } else {
+            Message::On(NoteOnEvent::new(at, address, f64::from(velocity) / 127.))
+        });
+    }
+
+    /// Queue a global parameter step (plain units).
+    pub fn parameter(&mut self, at: u32, id: u32, value: f64) {
+        if self.remaining() > 0
+            && value.is_finite()
+            && let Some(id) = ClapId::from_raw(id)
+        {
+            self.0.push(Message::Parameter(ParamValueEvent::new(
+                at,
+                id,
+                Pckn::match_all(),
+                value,
+            )));
+        }
+    }
+}
+
+// Queued UI edits always precede the timeline, even at offset zero.
+struct EventList<'a>(&'a [ParamValueEvent], &'a [Message]);
+
+impl InputEventBuffer for EventList<'_> {
+    fn len(&self) -> u32 {
+        (self.0.len() + self.1.len()) as u32
+    }
+
+    fn get(&self, index: u32) -> Option<&UnknownEvent> {
+        let i = index as usize;
+        if let Some(param) = self.0.get(i) {
+            return Some(param.as_unknown());
+        }
+        Some(match self.1.get(i - self.0.len())? {
+            Message::On(e) => e.as_unknown(),
+            Message::Off(e) => e.as_unknown(),
+            Message::Parameter(e) => e.as_unknown(),
+        })
+    }
+}
 
 /// Maximum number of parameter events delivered per block (host queue plus
 /// the block's events). Queued edits carry over; excess caller-supplied
@@ -142,14 +229,14 @@ impl ClapProcessor {
         offset: usize,
         n: usize,
         events: &[ParamEvent],
-        first_chunk: bool,
+        timeline: &[Message],
     ) {
         // 1. Events: queued host changes (offset 0, first chunk only), then the
         //    block's events for this chunk. Capacity is preallocated.
         self.events.clear();
         // Snapshot once and borrow the FIFO prefix. A pop here would tell
         // the UI the edit was applied *before* the plugin had even seen it.
-        let queued = if first_chunk {
+        let queued = if offset == 0 {
             let n = self.from_host.slots().min(MAX_EVENTS_PER_BLOCK);
             self.from_host.read_chunk(n).ok()
         } else {
@@ -214,7 +301,7 @@ impl ClapProcessor {
                                 ),
                             }
                         }));
-                let list: &[ParamValueEvent] = ev_list.as_slice();
+                let list = EventList(ev_list, timeline);
                 let input_events = InputEvents::from_buffer(&list);
                 let mut rt_out = RtOutputEvents {
                     to_host,
@@ -254,6 +341,14 @@ impl ClapProcessor {
             self.stats.errors.fetch_add(1, Ordering::Relaxed);
         }
     }
+
+    pub(crate) fn play(&mut self, l: &mut [f32], r: &mut [f32], events: &InstrumentEvents) {
+        let n = l.len().min(r.len()).min(self.max_block);
+        if n > 0 {
+            self.process_chunk(&[], &mut [l, r], 0, n, &[], &events.0);
+            self.stats.blocks.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 fn push_event(list: &mut Vec<ParamValueEvent>, stats: &ProcessorStats, at: u32, e: ParamEvent) {
@@ -289,7 +384,7 @@ impl PluginProcessor for ClapProcessor {
             if n == 0 {
                 break;
             }
-            self.process_chunk(inputs, outputs, offset, n, events, first);
+            self.process_chunk(inputs, outputs, offset, n, events, &[]);
             offset += n;
             first = false;
         }

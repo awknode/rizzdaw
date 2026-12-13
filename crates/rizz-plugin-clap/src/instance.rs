@@ -185,6 +185,7 @@ pub struct ClapInstance {
     plugin_id: String,
     path: PathBuf,
     layout: AudioPortLayout,
+    pub(crate) keyboard: Option<Arc<crate::processor::Keyboard>>,
     latency: Cell<u32>,
     deactivate_pending: bool,
     changes: RefCell<Vec<PluginParamChange>>,
@@ -254,6 +255,7 @@ impl ClapInstance {
             plugin_id: plugin_id.to_string(),
             path: path.to_path_buf(),
             layout,
+            keyboard: None,
             latency: Cell::new(0),
             deactivate_pending: false,
             changes: RefCell::new(Vec::new()),
@@ -278,6 +280,67 @@ impl ClapInstance {
     #[must_use]
     pub fn audio_port_layout(&self) -> &AudioPortLayout {
         &self.layout
+    }
+
+    pub(crate) fn automatable(&self) -> Vec<u32> {
+        let Some(params) = self.exts.params else {
+            return Vec::new();
+        };
+        let mut inst = self.instance.borrow_mut();
+        let handle = inst.plugin_handle();
+        let count = params.count(&handle);
+        if count > crate::MAX_INSTRUMENT_PARAMETERS {
+            return Vec::new();
+        }
+        let mut buf = ParamInfoBuffer::new();
+        let excluded =
+            ParamInfoFlags::IS_HIDDEN | ParamInfoFlags::IS_READONLY | ParamInfoFlags::IS_BYPASS;
+        (0..count)
+            .filter_map(|i| {
+                let info = params.get_info(&handle, i, &mut buf)?;
+                (info.flags.contains(ParamInfoFlags::IS_AUTOMATABLE)
+                    && !info.flags.intersects(excluded))
+                .then_some(info.id.get())
+            })
+            .collect()
+    }
+
+    pub(crate) fn enable_instrument(&mut self) -> Result<(), PluginError> {
+        use clack_extensions::note_ports::{NoteDialect, NotePortInfoBuffer, PluginNotePorts};
+        let handle = self.instance.get_mut().plugin_handle();
+        let mut info = NotePortInfoBuffer::new();
+        if !self.layout.inputs.is_empty()
+            || self.layout.outputs != [2]
+            || !handle
+                .get_extension::<PluginNotePorts>()
+                .is_some_and(|ports| {
+                    ports.count(&handle, true) > 0
+                        && ports
+                            .get(&handle, 0, true, &mut info)
+                            .is_some_and(|p| p.supported_dialects.supports(NoteDialect::Clap))
+                })
+        {
+            return Err(PluginError::Unsupported(
+                "Expected a stereo instrument with native CLAP notes on port 0".into(),
+            ));
+        }
+        self.keyboard
+            .get_or_insert_with(|| Arc::new(crate::processor::Keyboard::new()));
+        Ok(())
+    }
+
+    pub(crate) fn take_processor(&mut self) -> Result<ClapProcessor, PluginError> {
+        let active = self.active.as_mut().ok_or(PluginError::NotActivated)?;
+        let parts = active.parts.take().ok_or(PluginError::ProcessorTaken)?;
+        Ok(ClapProcessor::new(
+            parts.audio,
+            &self.layout.inputs,
+            &self.layout.outputs,
+            active.max_block,
+            parts.from_host,
+            parts.to_host,
+            self.stats.clone(),
+        ))
     }
 
     /// Whether the instance is active.
@@ -537,6 +600,9 @@ impl PluginInstance for ClapInstance {
         }
         // Ports may only be read while inactive; refresh them now.
         self.layout = probe_layout(self.instance.get_mut(), self.exts.audio_ports);
+        if self.keyboard.is_some() {
+            self.enable_instrument()?;
+        }
         let config = PluginAudioConfiguration {
             sample_rate: f64::from(sample_rate),
             min_frames_count: 1,
@@ -585,17 +651,7 @@ impl PluginInstance for ClapInstance {
     }
 
     fn audio_processor(&mut self) -> Result<Box<dyn PluginProcessor>, PluginError> {
-        let active = self.active.as_mut().ok_or(PluginError::NotActivated)?;
-        let parts = active.parts.take().ok_or(PluginError::ProcessorTaken)?;
-        Ok(Box::new(ClapProcessor::new(
-            parts.audio,
-            &self.layout.inputs,
-            &self.layout.outputs,
-            active.max_block,
-            parts.from_host,
-            parts.to_host,
-            self.stats.clone(),
-        )))
+        Ok(Box::new(self.take_processor()?))
     }
 
     fn params(&self) -> Vec<PluginParamInfo> {

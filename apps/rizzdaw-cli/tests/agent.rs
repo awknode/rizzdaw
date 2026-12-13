@@ -132,7 +132,8 @@ fn discovery_and_examples_form_a_real_plan() {
     );
     let mut examples = vec![];
     for op in [
-        "mix", "bus", "route", "automate", "tempo", "master", "loop", "clip", "insert", "device",
+        "mix", "bus", "route", "automate", "tempo", "master", "loop", "clip", "trim", "insert",
+        "device",
     ] {
         let spec = actions.iter().find(|a| a["op"] == op).unwrap();
         assert!(spec["description"].is_string() && spec["fields"].is_object());
@@ -149,6 +150,154 @@ fn discovery_and_examples_form_a_real_plan() {
         8000.
     );
     assert_eq!(fs::read_dir(&s.0).unwrap().count(), 1);
+}
+
+#[test]
+fn trims_use_native_frames_and_preserve_the_full_midi_pattern() {
+    let s = Session::new();
+    let mut data = s.data("in.rizz.json");
+    data["project"]["media"][0]["rate"] = json!(44100);
+    fs::write(s.0.join("in.rizz.json"), data.to_string()).unwrap();
+    let before = s.call(&["overview", "in.rizz.json"], "", true);
+    assert!(before.get("media").is_none());
+    assert!(before["tracks"][0]["clips"][0].get("midi").is_none());
+    assert!(before["tracks"][1]["overview"]["start_ticks"].is_null());
+    let recipe = json!({"version":1,"revision":before["revision"],"actions":[
+        {"op":"clip","track":"Lead","clip":"Hook","source_offset_frames":17,"gain_db":-2.375,"fade_in_ticks":240,"fade_out_ticks":120,"fade_shape":"linear"},
+        {"op":"trim","track":"Lead","clip":"Hook","edge":"start","delta_ticks":960},
+        {"op":"trim","track":"Lead","clip":"Hook","edge":"end","delta_ticks":-2580}
+    ]}).to_string();
+    let plan = s.call(&["plan", "in.rizz.json", "-"], &recipe, true);
+    let applied = s.call(&["apply", "in.rizz.json", "-", "out.rizz"], &recipe, true);
+    assert_eq!(applied["state"], plan["state"]);
+    let view = s.call(&["overview", "out.rizz"], "", true);
+    let c = &view["tracks"][0]["clips"][0];
+    assert_eq!(c["start_ticks"], 960);
+    assert_eq!(c["source_offset_frames"], 22067);
+    assert_eq!(c["gain_db"], -2.375);
+    assert_eq!(c["fade_in_ticks"], 240);
+    assert_eq!(c["fade_out_ticks"], 60);
+    assert_eq!(c["fade_shape"], "linear");
+    assert_eq!(view["overview"]["end_ticks"], 1260);
+    assert_eq!(view["overview"]["note_count"], 1);
+    assert_eq!(c["midi_summary"]["lowest_key"], 60);
+    assert_eq!(c["midi_summary"]["tone"], "Silk");
+    let muted = s.call(
+        &["plan", "out.rizz", "-"],
+        r#"{"version":1,"actions":[{"op":"clip","track":"Lead","clip":"Hook","gain_db":"-inf"}]}"#,
+        true,
+    );
+    assert_eq!(muted["state"]["tracks"][0]["clips"][0]["gain_db"], "-inf");
+}
+
+fn beat_pair(s: &Session) -> Value {
+    let mut data = s.data("in.rizz.json");
+    let track = &mut data["project"]["tracks"][0];
+    track["name"] = json!("Beat");
+    let clips = track["clips"].as_array_mut().unwrap();
+    clips[0]
+        .as_object_mut()
+        .unwrap()
+        .remove("org.rizzdaw.pattern");
+    clips[0]["name"] = json!("Beat 1");
+    let mut second = clips[0].clone();
+    second["name"] = json!("Beat 2");
+    second["id"] = json!(ClipId::new());
+    second["start_ticks"] = json!(3840);
+    second["fade_in_ticks"] = json!(10);
+    second["org.rizzdaw.rack"] = json!(rizz_engine::rack::Rack::preset("house").unwrap());
+    clips.push(second);
+    data
+}
+
+#[test]
+fn crossfade_examples_link_by_identity_and_unlink_without_moving_or_losing_metadata() {
+    let s = Session::new();
+    let data = beat_pair(&s);
+    fs::write(s.0.join("in.rizz.json"), data.to_string()).unwrap();
+    let catalog = s.call(&["actions"], "", true);
+    let example = |op| {
+        &catalog["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["op"] == op)
+            .unwrap()["example"]
+    };
+    let recipe = json!({"version":1,"actions":[example("crossfade")]}).to_string();
+    let plan = s.call(&["plan", "in.rizz.json", "-"], &recipe, true);
+    let out = s.call(
+        &["apply", "in.rizz.json", "-", "linked.rizz.json"],
+        &recipe,
+        true,
+    );
+    assert_eq!(out["state"], plan["state"]);
+    let saved = s.data("linked.rizz.json");
+    let clips = &saved["project"]["tracks"][0]["clips"];
+    assert_eq!(clips[1]["org.rizzdaw.crossfade.v1"], clips[0]["id"]);
+    assert_eq!(clips[1]["start_ticks"], 3720);
+    assert_eq!(clips[1]["fade_in_ticks"], 10);
+    assert_eq!(clips[1]["future"], "retained");
+    let view = s.call(&["overview", "linked.rizz.json"], "", true);
+    let track = &view["tracks"][0];
+    assert_eq!(track["clips"][1]["crossfade_from"], clips[0]["id"]);
+    assert_eq!(track["overview"]["overlap_count"], 1);
+    assert_eq!(track["overview"]["rack_clips"], 1);
+    assert_eq!(track["clips"][1]["rack_summary"]["pads"][0]["hit_count"], 4);
+    assert_eq!(view["overview"]["bars"], 2);
+    assert_eq!(view["overview"]["rack_hit_count"], 15);
+    let unlink = json!({"version":1,"actions":[example("uncrossfade")]}).to_string();
+    s.call(
+        &["apply", "linked.rizz.json", "-", "back.rizz.json"],
+        &unlink,
+        true,
+    );
+    let mut expected = data;
+    expected["project"]["tracks"][0]["clips"][1]["start_ticks"] = json!(3720);
+    assert_eq!(s.data("back.rizz.json"), expected);
+}
+
+#[test]
+fn invalid_crossings_fail_at_the_action_without_publication() {
+    let s = Session::new();
+    let pair = beat_pair(&s);
+    let link = json!({"op":"crossfade","track":"Beat","left":"Beat 1","right":"Beat 2","length_ticks":120});
+    let reject = |data: &Value, action: &Value| {
+        fs::write(s.0.join("in.rizz.json"), data.to_string()).unwrap();
+        let result = s.apply(json!([{"op":"master","volume_db":-1},action]), false);
+        assert_eq!(result["error"]["index"], 1);
+        assert!(!s.0.join("out.rizz").exists());
+    };
+    for (field, value) in [
+        ("left", json!("Beat 2")),
+        ("length_ticks", json!(3840)),
+        ("length_ticks", json!(0)),
+    ] {
+        let mut bad = link.clone();
+        bad[field] = value;
+        reject(&pair, &bad);
+    }
+    for (key, value) in [
+        ("org.rizzdaw.pattern", json!({})),
+        ("org.rizzdaw.crossfade.v1", json!(ClipId::new())),
+        ("start_ticks", json!(3841)),
+        ("source_offset_frames", json!(191999)),
+    ] {
+        let mut bad = pair.clone();
+        bad["project"]["tracks"][0]["clips"][1][key] = value;
+        reject(&bad, &link);
+    }
+    let mut overlap = pair.clone();
+    let clips = overlap["project"]["tracks"][0]["clips"]
+        .as_array_mut()
+        .unwrap();
+    clips[1]["start_ticks"] = json!(3720);
+    let mut third = clips[1].clone();
+    third["id"] = json!(ClipId::new());
+    third["name"] = json!("Beat 3");
+    third["start_ticks"] = json!(3800);
+    clips.push(third);
+    reject(&overlap, &link);
 }
 
 #[test]
@@ -364,6 +513,12 @@ fn indexed_rejections_are_atomic() {
         json!({"op":"loop","enabled":true}),
         json!({"op":"tempo","bpm":1000}),
         json!({"op":"clip","track":"Lead","clip":"Hook","fade_in_ticks":3000,"fade_out_ticks":2000}),
+        json!({"op":"clip","track":"Lead","clip":"Hook","gain_db":24.0000001}),
+        json!({"op":"clip","track":"Lead","clip":"Hook","source_offset_frames":192000}),
+        json!({"op":"trim","track":"Lead","clip":"Hook","edge":"start","delta_ticks":-1}),
+        json!({"op":"trim","track":"Lead","clip":"Hook","edge":"end","delta_ticks":-3840}),
+        json!({"op":"trim","track":"Lead","clip":"Hook","edge":"end","delta_ticks":1000000000}),
+        json!({"op":"uncrossfade","track":"Lead","clip":"Hook"}),
         json!({"op":"insert","track":null,"type":"builtin.filter","params":{"mode":1.5}}),
         json!({"op":"insert","track":"Lead","type":"builtin.filter","params":{"unknown":1}}),
         json!({"op":"device","track":null,"device":"missing","enabled":true}),

@@ -61,8 +61,14 @@ impl Recorder {
     }
 
     fn refresh(&mut self) {
-        let inputs =
-            device::host().and_then(|host| host.input_devices().map_err(|e| e.to_string()));
+        self.default_input = None;
+        let inputs = device::host().and_then(|host| {
+            self.default_input = host
+                .default_input_device()
+                .and_then(|device| device.description().ok())
+                .map(|description| format!("System default · {}", description.name()));
+            host.input_devices().map_err(|e| e.to_string())
+        });
         self.devices = Some(match inputs {
             Ok(inputs) => inputs
                 .filter_map(|device| {
@@ -79,6 +85,30 @@ impl Recorder {
                 Vec::new()
             }
         });
+    }
+
+    fn input_name(&self) -> &str {
+        match &self.prefs.device {
+            None => self
+                .default_input
+                .as_deref()
+                .unwrap_or("System default input"),
+            Some(id) => self
+                .devices
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .find(|(key, _)| key == id)
+                .map_or("Missing input", |(_, name)| name),
+        }
+    }
+
+    fn missing_input(&self) -> bool {
+        self.prefs.device.as_ref().is_some_and(|id| {
+            self.devices
+                .as_ref()
+                .is_some_and(|devices| !devices.iter().any(|(key, _)| key == id))
+        })
     }
 
     fn input_settings(&mut self, ui: &mut Ui) {
@@ -109,26 +139,33 @@ impl Recorder {
                 self.refresh();
             }
             let devices = self.devices.as_deref().unwrap_or_default();
-            let label = match &self.prefs.device {
-                None => signal::field("System default input"),
-                Some(id) => devices.iter().find(|(key, _)| key == id).map_or_else(
-                    || signal::field("Missing input").color(color::WARNING),
-                    |(_, name)| signal::field(name),
-                ),
+            let mut label = signal::field(self.input_name());
+            let hint = if self.missing_input() {
+                label = label.color(color::WARNING);
+                "Refresh or choose another input".to_owned()
+            } else {
+                label.text().to_owned()
             };
             egui::ComboBox::from_id_salt("take-input")
                 .width(ui.available_width())
                 .truncate()
                 .selected_text(label)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.prefs.device, None, "System default input");
+                    ui.selectable_value(
+                        &mut self.prefs.device,
+                        None,
+                        self.default_input
+                            .as_deref()
+                            .unwrap_or("System default input"),
+                    );
                     for (id, name) in devices {
                         ui.selectable_value(&mut self.prefs.device, Some(id.clone()), name)
                             .on_hover_text(format!("{name}\n{id}"));
                     }
                 })
                 .response
-                .labelled_by(input_label);
+                .labelled_by(input_label)
+                .on_hover_text(hint);
         });
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.prefs.stereo, false, "Mono");
@@ -279,7 +316,8 @@ impl Recorder {
         let counting = active && !recording && !stopping && beats > 0;
         let rate = self.live.rate.load(Relaxed);
         let controls = |ui: &mut Ui| {
-            let ready = !active && self.finished.is_none() && !self.timing.open;
+            let missing = self.missing_input();
+            let ready = !active && self.finished.is_none() && !self.timing.open && !missing;
             if ui
                 .add_enabled(
                     ready,
@@ -291,11 +329,20 @@ impl Recorder {
                     .min_size(vec2(108., 32.)),
                 )
                 .on_hover_text("Open the selected input and start the take")
+                .on_disabled_hover_text(if missing {
+                    "Refresh or choose another input"
+                } else {
+                    "Finish the current operation first"
+                })
                 .clicked()
             {
                 self.start(folder.to_owned(), bpm, at_ticks);
             }
-            let action = if counting { "Cancel" } else { "Stop" };
+            let action = if active && !recording && !stopping {
+                "Cancel"
+            } else {
+                "Stop"
+            };
             if ui
                 .add_enabled(
                     active && !stopping,
@@ -314,6 +361,8 @@ impl Recorder {
                 ("COUNT-IN", color::WARNING)
             } else if ready {
                 ("READY", color::SUCCESS)
+            } else if !active && missing && !self.timing.open {
+                ("CHECK INPUT", color::WARNING)
             } else if !active {
                 (
                     if self.timing.open {
@@ -340,6 +389,9 @@ impl Recorder {
                 clock(ms)
             };
             ui.label(signal::value(readout).size(color::FONT_DISPLAY));
+            if counting && (self.prefs.click.volume == 0 || self.live.monitor_muted.load(Relaxed)) {
+                signal::tag(ui, "VISUAL ONLY", color::WARNING);
+            }
             ui.separator();
             if !active {
                 ui.label(signal::value(format!("Start  ·  {}", position(at_ticks))));
@@ -371,20 +423,23 @@ impl Recorder {
         ui.horizontal_wrapped(|ui| {
             signal::section(ui, "INPUT PEAKS", signal::AQUA);
             ui.label(signal::hint("−60 to 0 dBFS  ·  6 dB per division"));
-            let name = self
-                .prefs
-                .device
-                .as_ref()
-                .and_then(|id| self.devices.as_ref()?.iter().find(|(key, _)| key == id));
-            signal::summary(
-                ui,
-                name.map_or("System default input", |(_, name)| name.as_str()),
-            );
+            signal::summary(ui, self.input_name());
         });
         self.meters(ui);
         if self.live.monitor_muted.load(Relaxed) {
-            ui.colored_label(color::WARNING, "Monitor / click output interrupted");
+            ui.colored_label(color::WARNING, "Monitor / click output interrupted")
+                .on_hover_text(self.live.output_error.get().map_or("", String::as_str));
         } else {
+            if self.live.rate_mismatch.load(Relaxed) {
+                ui.colored_label(color::WARNING, "Monitor off · Match input/output rates");
+            }
+            let xruns = self.live.output_xruns.load(Relaxed);
+            if xruns != 0 {
+                ui.colored_label(
+                    color::WARNING,
+                    format!("Output gaps: {xruns} · Follow the visual count"),
+                );
+            }
             let under = self.live.monitor_underruns.load(Relaxed);
             let over = self.live.monitor_overruns.load(Relaxed);
             if under > 0 || over > 0 {

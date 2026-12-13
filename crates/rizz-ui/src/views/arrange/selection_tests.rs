@@ -7,7 +7,7 @@ use rizz_core::{Clip, MediaId, MediaRef, Rgb, TrackId};
 use std::sync::Arc;
 
 /// Three clips, one per lane. Start with a clean undo history.
-fn fixture(starts: [i64; 3]) -> (DocumentController, [ClipId; 3]) {
+pub(super) fn fixture(starts: [i64; 3]) -> (DocumentController, [ClipId; 3]) {
     let mut builder = DocumentController::empty();
     let media_id = MediaId::new();
     let media = MediaRef::new(
@@ -46,6 +46,114 @@ fn select(model: &mut DocumentController, clips: &[ClipId]) {
             track,
         }))
         .unwrap();
+}
+
+#[test]
+fn navigation_is_stable_across_ties_empty_lanes_and_group_selections() {
+    use CommandId::*;
+    let (mut model, [a, b, c]) = fixture([960, 960, 0]);
+    let first = model.doc().tracks[0].id;
+    let empty = model.doc().tracks[1].id;
+    let last = model.doc().tracks[2].id;
+    model
+        .edit(EditCommand::MoveClip {
+            clip: b,
+            dx: Ticks(0),
+            to_track: Some(first),
+        })
+        .unwrap();
+    let mut model = DocumentController::new(model.document().clone());
+    let original = model.document().clone();
+    let mut shell = RizzUi::new(&Context::default());
+    let row = |track| Selection {
+        clips: vec![],
+        track: Some(track),
+    };
+    for (key, expected) in [
+        (PreviousClip, Selection::single(c, last)),
+        (NextClip, Selection::single(c, last)),
+        (PreviousClip, Selection::single(b, first)),
+        (FirstClip, Selection::single(a, first)),
+        (PreviousClip, Selection::single(a, first)),
+        (NextClip, Selection::single(b, first)),
+        (NextTrack, row(empty)),
+        (LastClip, row(empty)),
+        (PreviousClip, Selection::single(b, first)),
+        (NextClip, Selection::single(c, last)),
+        (PreviousTrack, row(empty)),
+        (NextClip, Selection::single(c, last)),
+        (FirstTrack, row(first)),
+        (LastClip, Selection::single(b, first)),
+        (LastTrack, row(last)),
+    ] {
+        shell.command(key, &mut model);
+        assert_eq!(model.selection(), expected, "{key:?}");
+    }
+    select(&mut model, &[a, c]);
+    shell.command(PreviousTrack, &mut model);
+    assert_eq!(model.selection(), row(empty));
+    assert_eq!(model.undo_len(), 0);
+    assert!(model.unhandled.is_empty());
+    assert!(Arc::ptr_eq(&original, model.document()));
+}
+
+#[test]
+fn navigation_keys_reveal_both_axes_and_keep_edits_separate() {
+    use crate::app_shell::Workspace;
+    use egui::Key;
+    use egui_kittest::{Harness, kittest::Queryable};
+    let (model, [a, _, c]) = fixture([0, 960, 100_000]);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1100., 600.))
+        .build_ui_state(
+            |ui, (shell, model, workspace)| {
+                let shell = shell.get_or_insert_with(|| {
+                    let mut shell = RizzUi::new(ui.ctx());
+                    shell.enable_app_menu();
+                    shell.arrange.track_height = 200.;
+                    shell.arrange.set_view(0.1, 0.);
+                    shell
+                });
+                shell.ui_in_workspace(ui, model, *workspace);
+            },
+            (None::<RizzUi>, model, Workspace::default()),
+        );
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::ALT, Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().1.selection().clips, [a]);
+    h.key_press_modifiers(Modifiers::ALT, Key::PageDown);
+    h.run_steps(3);
+    assert!(h.state().1.selection().clips.is_empty());
+    let view = &h.state().0.as_ref().unwrap().arrange;
+    assert!(view.scroll_y > 0. && view.scroll_y <= 400.);
+    assert_eq!(view.scroll_ticks(), 0.);
+    h.key_press_modifiers(Modifiers::ALT, Key::Home);
+    h.run_steps(3);
+    let view = &h.state().0.as_ref().unwrap().arrange;
+    assert!(view.scroll_ticks() > 0. && view.scroll_ticks() <= 100_000.);
+    assert!(view.scroll_ticks() + f64::from(view.view_width) / view.px_per_tick() >= 100_960.);
+    h.get_by_label("Track 3 of 3: Lane, clip 1 of 1: take, tick 100000");
+    assert_eq!(h.state().1.selection().clips, [c]);
+    assert_eq!(h.state().1.undo_len(), 0);
+    assert!(h.state().1.unhandled.is_empty());
+    h.key_press(Key::ArrowRight);
+    h.run_steps(3);
+    assert_eq!(h.state().1.doc().tracks[2].clips[0].start, 100_960);
+    assert_eq!(h.state().1.undo_len(), 1);
+    for (locked, editor_focus, modal) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        h.state_mut().2.locked = locked;
+        h.state_mut().2.editor_focus = editor_focus;
+        h.state_mut().0.as_mut().unwrap().show_shortcuts = modal;
+        h.key_press_modifiers(Modifiers::ALT, Key::ArrowLeft);
+        h.run_steps(3);
+        assert_eq!(h.state().1.selection().clips, [c]);
+        assert_eq!(h.state().1.undo_len(), 1);
+    }
 }
 
 #[test]

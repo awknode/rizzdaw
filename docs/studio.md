@@ -269,7 +269,8 @@ shows **Null audio**, restart with an audio device before recording.
    Open **Record** (**Alt+4**) to prepare a new track. Check the destination
    and start marker on the timeline. To layer audio instead, right-click the
    spot on an existing track and choose **Overdub here**. Choose a device,
-   or **Refresh** to pick up a new input.
+   or **Refresh** to pick up a new input. If a saved input is missing,
+   reconnect it and refresh, or choose another input to enable Record.
    Choose **Mono** and the channel for a microphone. **Stereo** uses the
    selected channel and its neighbor.
 2. Set **Punch** to **2** bars and **Passes** to **1**. At 120 BPM you'll
@@ -279,17 +280,20 @@ shows **Null audio**, restart with an audio device before recording.
 3. Choose **Count-in → 1 bar** or **2 bars** for a lead-in. Beat one has a
    higher click. Set **Click volume** to zero for a visual count, or enable
    **During take** to keep the click going. **Cancel** during the countdown
-   abandons the take. The click is routed to the monitor; use headphones
+   abandons the take. The click uses the default output even with input
+   monitoring off; use headphones
    to keep it from bleeding into a microphone.
 
 ![Record audio counting down one bar before capture with the input level shown](screenshots/timeline-count.png)
 
-*Use the count to get ready. The click isn't added to the WAV. If your
-output device interrupts the count, try a visual count with **Click volume**
-at zero and monitoring off.*
+*The click isn't mixed into the WAV. After an output gap, follow the visual
+count: the click can skip missed beats. If output is unavailable, the count
+continues visually and recording still starts on time according to the input
+clock. Choose **Cancel** during the count if you need to retry.*
 
 4. Use headphones for **Monitor this take**. The default output and input
-   must run at the same rate. If you already hear the input through an
+   must run at the same rate for monitoring. Different rates disable monitoring
+   for this take; the click can still play. If you already hear the input through an
    interface's direct monitor, leave software monitoring off. **Save input
    preferences** remembers the input settings; monitoring resets to off.
 5. Enable **Play along** if you want backing audio.

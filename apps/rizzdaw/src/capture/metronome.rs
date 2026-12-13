@@ -1,6 +1,6 @@
 //! Count-in and take each have an absolute beat grid starting at zero. This
 //! keeps the take length independent of the selected pre-roll and offset.
-use rizz_core::{ConstantTempoMap, Ticks, TimeMap, time::PPQ};
+use rizz_core::{ConstantTempoMap, Samples, Ticks, TimeMap, time::PPQ};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -117,6 +117,34 @@ impl Click {
             phase: [0.; 2],
             tail: 0,
         }
+    }
+
+    /// A playback underrun can leave us behind input. Skip missed strikes
+    /// in constant time, never replay one or advance the capture clock.
+    pub fn catch_up(&mut self, received: u64, input_rate: u32) {
+        let frame = received.saturating_mul(u64::from(self.map.sample_rate()))
+            / u64::from(input_rate.max(1));
+        if self.frame == 0 || frame <= self.frame {
+            return;
+        }
+        self.frame = frame;
+        self.tail = 0;
+        if frame <= self.next_beat || frame >= self.end {
+            return;
+        }
+        let (origin, beats) = if frame < self.count_frames {
+            (0, 0)
+        } else {
+            (self.count_frames, self.count_beats)
+        };
+        let elapsed = frame - origin;
+        let mut beat = self.map.samples_to_ticks(Samples(elapsed as i64)).0 / PPQ;
+        // Inverse conversion rounds to ticks; check the actual sample too.
+        if endpoint(self.map, beat) < elapsed {
+            beat = beat.saturating_add(1);
+        }
+        self.beat = beats.saturating_add(beat);
+        self.next_beat = origin.saturating_add(endpoint(self.map, beat));
     }
 
     pub fn next(&mut self) -> f32 {

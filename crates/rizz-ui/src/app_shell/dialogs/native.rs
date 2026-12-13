@@ -90,6 +90,12 @@ pub(super) fn show(ctx: &Context) -> bool {
 fn timeline(ui: &mut Ui) {
     section(ui, "Arrangement keys · Transport");
     group(ui, Group::Transport);
+    section(ui, "Navigate · Select without moving");
+    group(ui, Group::Navigate);
+    hint(
+        ui,
+        "Track keys clear clip selection. Previous and next clip cross tracks, skipping empty tracks. Plain arrows move selected clips.",
+    );
     section(ui, "Edit clips");
     group(ui, Group::Edit);
     section(ui, "View");
@@ -110,7 +116,10 @@ fn workspace(ui: &mut Ui) {
     row(ui, "Toggle focused drum step", "Space");
     row(ui, "Open drum step menu", "Shift+F10");
     row(ui, "Erase a piano roll note", "Alt+click");
-    hint(ui, "Click a track header to return to arrangement keys.");
+    hint(
+        ui,
+        "Press Esc to leave Studio or click a track header to return to arrangement keys.",
+    );
 
     section(ui, "Files & gestures");
     hint(
@@ -209,7 +218,16 @@ mod tests {
         let preview = h.get_by_label("Preview / stop draft").rect();
         assert!(song.right() < preview.left());
         assert!(preview.right() < h.get_by_label("Ctrl+Space").rect().left());
-        for id in TOOLS.into_iter().chain([CommandId::EditSelectedClip]) {
+        for id in TOOLS
+            .into_iter()
+            .chain([CommandId::EditSelectedClip])
+            .chain(
+                COMMANDS
+                    .iter()
+                    .filter(|row| row.group == Group::Navigate)
+                    .map(|row| row.id),
+            )
+        {
             if let Some(keys) = keymap::shortcut_text(id) {
                 let label = h.get_by_label(keymap::spec(id).label).rect();
                 let cap = h.get_by_label(&keys).rect();

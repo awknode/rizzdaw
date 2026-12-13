@@ -8,6 +8,7 @@ use rizz_ui::{
 
 mod controls;
 mod destination;
+mod freeze;
 #[cfg(test)]
 mod tests;
 use controls::{AQUA, LILAC, LOCKED, action, badge, choice};
@@ -72,6 +73,10 @@ impl Studio {
         }
         if self.automation.is_some() {
             self.parameter_editor(&ctx, session);
+            return;
+        }
+        if self.track_tone.is_some() {
+            self.tone_browser(&ctx, session);
             return;
         }
         if let Some((path, _)) = &self.replace_sample {
@@ -145,7 +150,7 @@ impl Studio {
                             WARNING,
                             "Read-only project · Editing, printing and recording disabled",
                         );
-                    } else if !self.dialog_open() {
+                    } else if !self.dialog_open() && self.live.is_none() {
                         let bpm = session.doc().tempo_bpm;
                         let head = self.head();
                         let song = self.song_head(session);
@@ -456,6 +461,12 @@ impl Studio {
         {
             return;
         }
+        if self.tab == Some(Tab::Midi) && !self.sampled {
+            self.live_controls(ui, session);
+            if self.live.is_some() {
+                return;
+            }
+        }
         if ui.available_width() < 840. && self.feedback(session).is_none() {
             let label = self.source_label(session);
             ui.add(Label::new(&label).truncate()).on_hover_text(label);
@@ -468,13 +479,20 @@ impl Studio {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
                     let width = ui.available_width();
-                    let synth = self.tab == Some(Tab::Midi) && !self.sampled;
-                    let spacious = width >= if synth { 1190. } else { 970. };
+                    let (wide, output_width) = match self.tab {
+                        Some(Tab::Midi) if !self.sampled => (1480., 416.),
+                        Some(Tab::Drums) => (1080., 256.),
+                        _ => (970., 198.),
+                    };
+                    let spacious = width >= wide;
                     controls::style(ui, width < 1100.);
                     if spacious {
                         signal::section(ui, "SOURCE", TEXT_DIM);
                     }
                     self.sources(ui, session);
+                    if self.tab != Some(Tab::Midi) || self.sampled {
+                        self.freeze_control(ui, session);
+                    }
                     if ui.available_size_before_wrap().x < 226. {
                         ui.end_row();
                     } else {
@@ -484,7 +502,7 @@ impl Studio {
                         signal::section(ui, "AUDITION", AQUA);
                     }
                     self.audition_controls(ui, session, spacious);
-                    if ui.available_size_before_wrap().x < if synth { 416. } else { 198. } {
+                    if ui.available_size_before_wrap().x < output_width {
                         ui.end_row();
                     } else {
                         ui.separator();
@@ -500,6 +518,9 @@ impl Studio {
                                 "Update edits in place"
                             }
                             Some(Tab::Midi) if !self.sampled => "Add to a new track",
+                            Some(Tab::Drums) if self.drum_target(session).is_ok() => {
+                                "Update edits in place"
+                            }
                             _ => "Print to a new track",
                         };
                         ui.add(Label::new(RichText::new(hint).color(TEXT_DIM)).truncate());
@@ -612,7 +633,32 @@ impl Studio {
     fn commit_controls(&mut self, ui: &mut Ui, session: &mut Session, icons: bool) {
         let available = !self.exclusive();
         let synth = self.tab == Some(Tab::Midi) && !self.sampled;
+        let drum_update = self.drum_target(session);
+        let can_update_beat = drum_update.is_ok();
+        if self.tab == Some(Tab::Drums) {
+            let hint = drum_update.err().unwrap_or(
+                "Apply this beat to the selected drum clip in place, keeping its trims and mix.",
+            );
+            if tip(
+                ui.add_enabled(
+                    can_update_beat,
+                    action(
+                        "Update drum clip",
+                        icons.then_some(Icon::Check),
+                        can_update_beat.then_some(LILAC),
+                    ),
+                ),
+                hint,
+            )
+            .on_disabled_hover_text(hint)
+            .clicked()
+                && let Err(e) = self.update_drums(session)
+            {
+                self.status = e;
+            }
+        }
         if synth {
+            self.tone_button(ui, session);
             let update = self.can_update(session);
             if tip(ui.add_enabled(available, action("Add MIDI clip", icons.then_some(Icon::Plus), (!update).then_some(LILAC))),
                 "Add an editable synth pattern on a new track at the cursor. The original clip stays unchanged.")
@@ -653,7 +699,7 @@ impl Studio {
                 action(
                     "Print audio",
                     icons.then_some(Icon::FileAudio),
-                    (!synth).then_some(LILAC),
+                    (!synth && !can_update_beat).then_some(LILAC),
                 ),
             ),
             "Print audio to a new track at the cursor. The selected clip stays unchanged.",
@@ -666,6 +712,9 @@ impl Studio {
         }
         if self.tab == Some(Tab::Midi) {
             ui.add_enabled_ui(available && self.discovery.is_none(), |ui| {
+                if self.sampled {
+                    ui.menu_button("Live CLAP…", |ui| self.live_menu(ui, session));
+                }
                 ui.menu_button("Print CLAP…", |ui| self.clap_menu(ui, session));
             })
             .response

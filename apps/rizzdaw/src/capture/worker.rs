@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use cpal::traits::{DeviceTrait, HostTrait};
 use hound::{WavSpec, WavWriter};
 use rizz_core::{ConstantTempoMap, Samples, TempoBpm, Ticks, TimeMap, time::TICKS_PER_BAR};
-use rtrb::{Consumer, RingBuffer};
+use rtrb::{Consumer, Producer, RingBuffer};
 
 use super::input::{Monitor, Tap, microphone};
 use super::{
@@ -58,6 +58,63 @@ struct Plan {
     spec: WavSpec,
 }
 
+// Field order matters: retain both queue ends through speaker shutdown,
+// including when setup fails before the producer can move into the Tap.
+#[derive(Default)]
+struct Output {
+    speaker: Option<device::Playing>,
+    send: Option<Producer<Frame>>,
+    retired: Option<Consumer<Consumer<Frame>>>,
+}
+
+impl Output {
+    fn open(
+        &mut self,
+        prefs: &Preferences,
+        live: &Arc<Live>,
+        bpm: f64,
+        plan: &Plan,
+    ) -> Result<(), String> {
+        if !prefs.monitor && !prefs.click.audible() {
+            return Ok(());
+        }
+        let rate = plan.spec.sample_rate;
+        let (speaker, format) = device::output()?;
+        let queue = if prefs.monitor && format.sample_rate() == rate {
+            let (tx, rx) = RingBuffer::new(rate as usize / 10);
+            self.send = Some(tx);
+            Some(rx)
+        } else {
+            if prefs.monitor {
+                live.rate_mismatch.store(true, Relaxed);
+                if !prefs.click.audible() {
+                    return Ok(());
+                }
+            }
+            None
+        };
+        let click = if prefs.click.audible() {
+            let map = TempoBpm::new(bpm)
+                .and_then(|tempo| ConstantTempoMap::new(tempo, format.sample_rate()))
+                .map_err(|e| e.to_string())?;
+            Some(Click::new(&prefs.click, map, plan.bars))
+        } else {
+            None
+        };
+        let (source, retired) = Monitor::new(queue, click, live.clone(), rate as usize / 100);
+        self.retired = Some(retired);
+        self.speaker = Some(device::speaker(&speaker, format, source)?.play()?);
+        Ok(())
+    }
+
+    fn check(&mut self, live: &Live) {
+        if let Some(error) = self.speaker.as_mut().and_then(device::Playing::fault) {
+            live.mute_output(error);
+            self.speaker = None;
+        }
+    }
+}
+
 pub(super) fn record(
     folder: PathBuf,
     prefs: Preferences,
@@ -75,42 +132,21 @@ pub(super) fn record(
     let (disk, consumer) = RingBuffer::new(rate as usize * 2);
     // Declared before both stream handles: retained through both joins, even
     // if setup fails or a supervisor closes its own stream first.
-    let _monitor_retired;
-    let (send, mut output) = if prefs.monitor || prefs.click.audible() {
-        let (speaker, format) = device::output()?;
-        let (tx, rx) = if prefs.monitor {
-            if format.sample_rate() != rate {
-                return Err(
-                    "Monitor needs matching input/output rates. Match them or disable monitoring."
-                        .into(),
-                );
-            }
-            let (tx, rx) = RingBuffer::new(rate as usize / 10);
-            (Some(tx), Some(rx))
-        } else {
-            (None, None)
-        };
-        let click = if prefs.click.audible() {
-            let map = TempoBpm::new(bpm)
-                .and_then(|tempo| ConstantTempoMap::new(tempo, format.sample_rate()))
-                .map_err(|e| e.to_string())?;
-            Some(Click::new(&prefs.click, map, plan.bars))
-        } else {
-            None
-        };
-        let (source, retired) = Monitor::new(rx, click, live.clone(), rate as usize / 100);
-        _monitor_retired = retired;
-        (tx, Some(device::speaker(&speaker, format, source)?.play()?))
-    } else {
-        (None, None)
-    };
+    let mut output = Output::default();
+    if let Err(error) = output.open(&prefs, &live, bpm, &plan) {
+        live.mute_output(error);
+        output = Output::default();
+    }
+    if live.stop.load(Relaxed) {
+        return Err("Recording cancelled".into());
+    }
     // Open before handing the producer to CPAL. The consumer then outlives
     // the input stream on every exit, including a failed play or spawn.
     let mut sink = FileSink::open(&folder, &plan, consumer)?;
     let tap = Tap {
         live: live.clone(),
         disk,
-        monitor: send,
+        monitor: output.send.take(),
         first: usize::from(prefs.channel),
         stereo: prefs.stereo,
         count_in: plan.count_in,
@@ -134,16 +170,7 @@ pub(super) fn record(
             fault = Some(format!("Input interrupted: {error}"));
             break;
         }
-        if let Some(speaker) = &mut output
-            && let Some(error) = speaker.fault()
-        {
-            live.monitor_muted.store(true, Relaxed);
-            if prefs.click.audible() && prefs.click.count_bars != 0 && live.cancel_pending() {
-                fault = Some(format!("Count-in interrupted: {error}"));
-                break;
-            }
-            output = None;
-        }
+        output.check(&live);
         // Pre-roll and project-zero trim consume input without filling disk.
         let current = live.received.load(Relaxed);
         if current != received {
@@ -166,6 +193,7 @@ pub(super) fn record(
     live.cancel_pending();
     live.stop.store(true, Relaxed);
     drop(stream);
+    output.check(&live);
     drop(output);
     let fault = completion_fault(&live, fault);
     sink.finish(fault, write)
@@ -254,12 +282,10 @@ impl FileSink {
                 passes: self.lengths.len().max(1),
                 status,
             };
-            if interrupted {
-                // Check the header and that the final frame is really on disk,
-                // without loading a potentially hours-long take into memory.
-                verify_tail(&saved)
-                    .map_err(|e| format!("Cannot verify WAV {}: {e}", self.path.display()))?;
-            }
+            // Verify clean closes too, before review or auto-import. The
+            // writer's sample count alone can't prove the file is readable.
+            verify_tail(&saved)
+                .map_err(|e| format!("Cannot verify WAV {}: {e}", self.path.display()))?;
             self.files.push(saved);
         }
         Ok(())

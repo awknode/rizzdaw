@@ -106,6 +106,11 @@ fn browser_search_owns_text_edits_until_blur() {
     assert_eq!(h.get_by_label(search).value().as_deref(), Some("kick"));
     tool(&mut h, Key::Num4);
     assert!(!h.state().as_ref().unwrap().studio.visible());
+    tool(&mut h, Key::ArrowRight);
+    assert_eq!(
+        h.state().as_ref().unwrap().session.selection(),
+        Selection::default()
+    );
     chord(&mut h, Key::Z);
     assert_eq!(h.get_by_label(search).value().unwrap_or_default(), "");
     assert_eq!(h.state().as_ref().unwrap().session.undo_len(), history);
@@ -122,12 +127,21 @@ fn browser_search_owns_text_edits_until_blur() {
 
     h.key_press(Key::Enter);
     h.run_steps(3);
+    tool(&mut h, Key::ArrowRight);
+    assert_eq!(
+        h.state().as_ref().unwrap().session.selection(),
+        Selection::single(id, track)
+    );
+    assert!(!h.state().as_ref().unwrap().studio.visible());
     chord(&mut h, Key::A);
     assert_eq!(h.state().as_ref().unwrap().session.selection().clips, [id]);
     chord(&mut h, Key::Z);
     let session = &h.state().as_ref().unwrap().session;
     assert_eq!(session.undo_len(), history - 1);
     assert_eq!(session.document().tracks()[0].clips()[0].start(), Ticks(0));
+    h.state_mut().as_mut().unwrap().windows.error = Some("Test modal".into());
+    tool(&mut h, Key::PageDown);
+    assert_eq!(h.state().as_ref().unwrap().session.selection().clips, [id]);
 }
 
 #[test]

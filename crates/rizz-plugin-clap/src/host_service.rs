@@ -314,14 +314,33 @@ struct ProcessorRelease {
 /// RT wrapper whose `Drop` reports processor retirement to the UI thread.
 /// The drop itself is performed by the engine's collector (or by the caller
 /// for a plan that was never submitted), never in `process`.
-struct ManagedProcessor {
+pub struct ManagedProcessor {
     // `Option` lets `Drop` explicitly retire the inner processor *before*
     // notifying the UI thread. Otherwise the notification could win a race
     // against the final field drop on the collector thread.
-    inner: Option<Box<dyn PluginProcessor>>,
+    inner: Option<crate::ClapProcessor>,
+    keyboard: Option<Arc<crate::processor::Keyboard>>,
     instance: PluginInstanceId,
     checkout: u64,
     releases: mpsc::Sender<ProcessorRelease>,
+}
+
+impl ManagedProcessor {
+    /// Current keyboard velocity, zero for a released key.
+    #[must_use]
+    pub fn velocity(&self, key: usize) -> u8 {
+        self.keyboard
+            .as_ref()
+            .and_then(|keys| keys.0.get(key))
+            .map_or(0, |k| k.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Process one bounded stereo instrument block, events in sample order.
+    pub fn play(&mut self, l: &mut [f32], r: &mut [f32], events: &crate::InstrumentEvents) {
+        if let Some(inner) = &mut self.inner {
+            inner.play(l, r, events);
+        }
+    }
 }
 
 impl PluginProcessor for ManagedProcessor {
@@ -388,6 +407,7 @@ impl HostedInstance {
 /// The app-facing plugin host. It is deliberately `!Send`: keep it on the UI
 /// thread for the lifetime of every plugin instance.
 pub struct PluginHostService {
+    approvals: HashMap<PluginInstanceId, (String, rizz_plugin::FileKey)>,
     registry: PluginRegistry,
     cache: ScanCache,
     scan_service: Option<ScanService>,
@@ -422,6 +442,7 @@ impl PluginHostService {
     pub fn new(registry: PluginRegistry, cache: ScanCache) -> Self {
         let (release_tx, release_rx) = mpsc::channel();
         Self {
+            approvals: HashMap::new(),
             registry,
             cache,
             scan_service: None,
@@ -596,6 +617,94 @@ impl PluginHostService {
         Ok(())
     }
 
+    /// Bind explicit session consent to one instance, plugin ID and local file.
+    ///
+    /// # Errors
+    /// No unique, current, supported local instrument in the scan cache.
+    pub fn authorize_instrument(
+        &mut self,
+        instance: PluginInstanceId,
+        plugin_id: &str,
+    ) -> Result<(), String> {
+        let key = self.cache.trusted_instrument(plugin_id)?;
+        self.approvals
+            .insert(instance, (plugin_id.to_owned(), key.clone()));
+        Ok(())
+    }
+
+    /// Forget all consent when replacing a project (even for reused UUIDs).
+    pub fn clear_instrument_authorizations(&mut self) {
+        self.approvals.clear();
+    }
+
+    /// Check consent again before exporting a snapshot to a worker.
+    #[must_use]
+    pub fn instrument_authorized(&self, instance: PluginInstanceId, id: &str) -> bool {
+        self.approvals.get(&instance).is_some_and(|(name, key)| {
+            name == id && self.cache.trusted_instrument(id).is_ok_and(|k| k == key)
+        })
+    }
+
+    /// Whether this is a live native CLAP instrument (not a placeholder).
+    #[must_use]
+    pub fn is_instrument(&self, instance: PluginInstanceId) -> bool {
+        self.instances
+            .borrow()
+            .get(&instance)
+            .and_then(HostedInstance::real)
+            .is_some_and(|p| p.keyboard.is_some())
+    }
+
+    /// Visible, writable global controls that the instrument permits to be automated.
+    #[must_use]
+    pub fn instrument_automation_ids(&self, instance: PluginInstanceId) -> Vec<u32> {
+        self.instances
+            .borrow()
+            .get(&instance)
+            .and_then(HostedInstance::real)
+            .filter(|p| p.keyboard.is_some())
+            .map(ClapInstance::automatable)
+            .unwrap_or_default()
+    }
+
+    /// Update the live keyboard. Velocity zero releases a note.
+    ///
+    /// # Errors
+    /// Missing instrument or invalid MIDI bytes.
+    pub fn instrument_note(
+        &self,
+        instance: PluginInstanceId,
+        key: u8,
+        velocity: u8,
+    ) -> Result<(), String> {
+        let instances = self.instances.borrow();
+        let keyboard = instances
+            .get(&instance)
+            .and_then(HostedInstance::real)
+            .and_then(|p| p.keyboard.as_ref())
+            .ok_or("Instrument unavailable")?;
+        if key >= 128 || velocity >= 128 {
+            return Err("Invalid MIDI key or velocity".into());
+        }
+        keyboard.0[key as usize].store(velocity, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Release all live keys, without interrupting the score.
+    pub fn instrument_panic(&self, instance: PluginInstanceId) {
+        if let Some(keyboard) = self
+            .instances
+            .borrow()
+            .get(&instance)
+            .and_then(HostedInstance::real)
+            .and_then(|p| p.keyboard.as_ref())
+        {
+            for k in &keyboard.0 {
+                k.store(0, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+
     fn create_instance(
         &self,
         plugin_id: &str,
@@ -605,18 +714,30 @@ impl PluginHostService {
             .registry
             .find(PluginFormatId::Clap, plugin_id)
             .ok_or_else(|| PluginError::NotFound(plugin_id.to_owned()))?;
-        if !desc.is_effect || !desc.is_supported_phase1() {
+        if desc.is_instrument {
+            if !self.instrument_authorized(instance_id, plugin_id)
+                || !self
+                    .approvals
+                    .get(&instance_id)
+                    .is_some_and(|(_, key)| key.path == desc.path)
+            {
+                return Err(PluginError::Unsupported("Enable this trusted instrument for this session first (--trust-instruments in CLI render)".into()));
+            }
+        } else if !desc.is_effect || !desc.is_supported_phase1() {
             return Err(PluginError::Unsupported(
                 "not a stereo effect with one stereo input and one stereo output".into(),
             ));
         }
-        let instance = ClapFormat::new().instantiate_clap(
+        let mut instance = ClapFormat::new().instantiate_clap(
             plugin_id,
             &InstantiateConfig {
                 instance_id,
                 path: desc.path.clone(),
             },
         )?;
+        if desc.is_instrument {
+            instance.enable_instrument()?;
+        }
         // The project format stores opaque plugin state, not a parameter
         // snapshot. Never insert a live effect whose edits we cannot save.
         if !instance.supports_state() {
@@ -792,6 +913,25 @@ impl PluginHostService {
         sample_rate: u32,
         max_block: usize,
     ) -> Result<HostedPluginDevice, PluginHostError> {
+        let (processor, latency_samples) =
+            self.checkout_processor(instance_id, sample_rate, max_block)?;
+        Ok(HostedPluginDevice {
+            instance: instance_id,
+            processor,
+            latency_samples,
+        })
+    }
+
+    /// Typed checkout retains the native event interface for instrument nodes.
+    ///
+    /// # Errors
+    /// Same as [`Self::processor_for_instance`].
+    pub fn checkout_processor(
+        &self,
+        instance_id: PluginInstanceId,
+        sample_rate: u32,
+        max_block: usize,
+    ) -> Result<(Box<ManagedProcessor>, u32), PluginHostError> {
         if sample_rate == 0 || max_block == 0 || max_block > u32::MAX as usize {
             return Err(PluginHostError::InvalidActivationConfig {
                 sample_rate,
@@ -832,21 +972,21 @@ impl PluginHostService {
             instance.activate(sample_rate, max_block as u32)?;
             *active_config = Some(wanted);
         }
-        let processor = instance.audio_processor()?;
+        let processor = instance.take_processor()?;
         let latency = instance.latency_samples();
         let checkout = self.next_checkout.get();
         self.next_checkout.set(checkout.wrapping_add(1).max(1));
         *checkout_slot = Some(checkout);
-        Ok(HostedPluginDevice {
-            instance: instance_id,
-            processor: Box::new(ManagedProcessor {
+        Ok((
+            Box::new(ManagedProcessor {
                 inner: Some(processor),
+                keyboard: instance.keyboard.clone(),
                 instance: instance_id,
                 checkout,
                 releases: self.release_tx.clone(),
             }),
-            latency_samples: latency,
-        })
+            latency,
+        ))
     }
 
     /// Asks the instance to deactivate/reactivate, normally in response to

@@ -38,12 +38,23 @@ pub enum CommandId {
     Duplicate,
     Delete,
     Split,
+    Consolidate,
     EditSelectedClip,
     NudgeLeft,
     NudgeRight,
     NudgeUp,
     NudgeDown,
+    Crossfade,
+    ToggleAutoCrossfade,
     SelectAll,
+    PreviousTrack,
+    NextTrack,
+    FirstTrack,
+    LastTrack,
+    PreviousClip,
+    NextClip,
+    FirstClip,
+    LastClip,
     // File
     NewProject,
     OpenProject,
@@ -54,11 +65,13 @@ pub enum CommandId {
     CommandPalette,
     ToggleBottomDock,
     ToggleBrowser,
+    ToggleInspector,
     ShowMixer,
     ShowDevices,
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    ToggleOverview,
     ToggleReduceMotion,
     // Help / developer
     ShowShortcuts,
@@ -72,6 +85,7 @@ pub enum CommandId {
 #[allow(missing_docs)]
 pub enum Group {
     Transport,
+    Navigate,
     Edit,
     File,
     View,
@@ -84,6 +98,7 @@ impl Group {
     pub fn label(self) -> &'static str {
         match self {
             Self::Transport => "Transport",
+            Self::Navigate => "Navigate",
             Self::Edit => "Edit",
             Self::File => "File",
             Self::View => "View",
@@ -224,6 +239,20 @@ pub const COMMANDS: &[CommandSpec] = &[
         sc(NONE, Key::End),
         "finish"
     ),
+    cmd!(
+        Crossfade,
+        "Toggle Crossfade on Selection",
+        Edit,
+        None,
+        "audio blend overlap"
+    ),
+    cmd!(
+        ToggleAutoCrossfade,
+        "Toggle Automatic Crossfades",
+        Edit,
+        None,
+        "audio blend overlap"
+    ),
     cmd!(Undo, "Undo", Edit, sc(CTRL, Key::Z), "revert back"),
     cmd!(Redo, "Redo", Edit, sc(CTRL, Key::Y), "again forward"),
     cmd!(Copy, "Copy", Edit, sc(CTRL, Key::C), "clipboard"),
@@ -249,6 +278,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         Edit,
         sc(NONE, Key::S),
         "cut razor scissors"
+    ),
+    cmd!(
+        Consolidate,
+        "Consolidate clips",
+        Edit,
+        sc(CTRL, Key::J),
+        "merge join glue combine selected midi notes audio region"
     ),
     cmd!(
         EditSelectedClip,
@@ -291,6 +327,62 @@ pub const COMMANDS: &[CommandSpec] = &[
         Edit,
         sc(CTRL, Key::A),
         "everything"
+    ),
+    cmd!(
+        PreviousTrack,
+        "Select Previous Track",
+        Navigate,
+        sc(ALT, Key::ArrowUp),
+        "navigate arrangement lane above"
+    ),
+    cmd!(
+        NextTrack,
+        "Select Next Track",
+        Navigate,
+        sc(ALT, Key::ArrowDown),
+        "navigate arrangement lane below"
+    ),
+    cmd!(
+        FirstTrack,
+        "Select First Track",
+        Navigate,
+        sc(ALT, Key::PageUp),
+        "navigate arrangement top lane"
+    ),
+    cmd!(
+        LastTrack,
+        "Select Last Track",
+        Navigate,
+        sc(ALT, Key::PageDown),
+        "navigate arrangement bottom lane"
+    ),
+    cmd!(
+        PreviousClip,
+        "Select Previous Clip",
+        Navigate,
+        sc(ALT, Key::ArrowLeft),
+        "navigate arrangement earlier"
+    ),
+    cmd!(
+        NextClip,
+        "Select Next Clip",
+        Navigate,
+        sc(ALT, Key::ArrowRight),
+        "navigate arrangement later"
+    ),
+    cmd!(
+        FirstClip,
+        "Select First Clip on Track",
+        Navigate,
+        sc(ALT, Key::Home),
+        "navigate arrangement start"
+    ),
+    cmd!(
+        LastClip,
+        "Select Last Clip on Track",
+        Navigate,
+        sc(ALT, Key::End),
+        "navigate arrangement end"
     ),
     cmd!(
         NewProject,
@@ -350,6 +442,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         "files sidebar panel"
     ),
     cmd!(ShowMixer, "Show Mixer", View, None, "channels faders"),
+    cmd!(
+        ToggleInspector,
+        "Toggle Inspector",
+        View,
+        sc(NONE, Key::I),
+        "clip track properties position duration trim fades gain pan routing panel"
+    ),
     cmd!(ShowDevices, "Show Devices", View, None, "chain effects"),
     cmd!(
         ZoomIn,
@@ -365,6 +464,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         sc(CTRL, Key::Num0),
         "reset timeline"
+    ),
+    cmd!(
+        ToggleOverview,
+        "Toggle Arrangement Overview",
+        View,
+        None,
+        "timeline navigator minimap pan zoom"
     ),
     cmd!(
         ToggleReduceMotion,
@@ -507,15 +613,43 @@ pub fn pressed_commands(ctx: &Context) -> Vec<CommandId> {
     let focused = ctx.memory(|m| m.focused().is_some()) || ctx.egui_wants_keyboard_input();
     // Opening an editor transfers focus. Keep text fields and host dialogs in control.
     let editing_text = ctx.text_edit_focused();
-    let editor_blocked =
-        editing_text || ctx.any_popup_open() || ctx.memory(|m| m.top_modal_layer().is_some());
+    let editor_blocked = editing_text
+        || ctx.any_popup_open()
+        || egui::Popup::is_any_open(ctx)
+        || ctx.memory(|m| m.top_modal_layer().is_some());
     let mut out = Vec::new();
     out.extend(pressed_tool(ctx));
     ctx.input_mut(|i| {
+        // egui's consume_shortcut accepts additional Alt/Shift. Never let a
+        // blocked or unbound navigation chord fall through to a destructive
+        // nudge (or Home/End seek). Keep repeated presses in input order.
+        if !focused && !editor_blocked && i.focused && !i.pointer.any_down() {
+            i.events.retain(|event| {
+                let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                if let Some(c) = COMMANDS.iter().find(|c| {
+                    navigation_key(c)
+                        && c.shortcut.is_some_and(|sc| {
+                            sc.logical_key == *key && modifiers.matches_exact(sc.modifiers)
+                        })
+                }) {
+                    out.push(c.id);
+                    return false;
+                }
+                true
+            });
+        }
         // Longest modifier sets first, so Ctrl+Shift+S wins over Ctrl+S.
         let mut rows: Vec<&CommandSpec> = COMMANDS
             .iter()
-            .filter(|c| c.shortcut.is_some() && !is_tool(c.id))
+            .filter(|c| c.shortcut.is_some() && !is_tool(c.id) && !navigation_key(c))
             .collect();
         rows.sort_by_key(|c| {
             let m = c.shortcut.map(|s| s.modifiers).unwrap_or_default();
@@ -523,7 +657,9 @@ pub fn pressed_commands(ctx: &Context) -> Vec<CommandId> {
         });
         for c in rows {
             let Some(sc) = c.shortcut else { continue };
-            if c.id == CommandId::EditSelectedClip && editor_blocked {
+            if matches!(c.id, CommandId::EditSelectedClip | CommandId::Consolidate)
+                && editor_blocked
+            {
                 continue;
             }
             if c.id == CommandId::ZoomIn && editing_text {
@@ -542,6 +678,15 @@ pub fn pressed_commands(ctx: &Context) -> Vec<CommandId> {
         }
     });
     out
+}
+
+fn navigation_key(c: &CommandSpec) -> bool {
+    use CommandId::*;
+    c.group == Group::Navigate
+        || matches!(
+            c.id,
+            NudgeLeft | NudgeRight | NudgeUp | NudgeDown | GoToStart | GoToEnd
+        )
 }
 
 #[cfg(test)]
@@ -593,6 +738,46 @@ mod tests {
     }
 
     #[test]
+    fn navigation_chords_are_exact_and_never_fall_back_to_nudge_or_seek() {
+        let ctx = Context::default();
+        let keys = [
+            (ALT, Key::ArrowRight),
+            (ALT, Key::ArrowDown),
+            (ALT, Key::ArrowRight),
+            (ALT | Modifiers::SHIFT, Key::ArrowLeft),
+            (ALT | CTRL, Key::ArrowUp),
+            (ALT | Modifiers::SHIFT, Key::End),
+        ];
+        ctx.input_mut(|i| {
+            i.focused = true;
+            for (modifiers, key) in keys {
+                i.events.push(egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                });
+            }
+        });
+        use CommandId::*;
+        assert_eq!(pressed_commands(&ctx), [NextClip, NextTrack, NextClip]);
+        assert_eq!(ctx.input(|i| i.events.len()), 3);
+        ctx.memory_mut(|m| m.request_focus(egui::Id::unique("fader")));
+        ctx.input_mut(|i| {
+            i.events.push(egui::Event::Key {
+                key: Key::ArrowLeft,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: ALT,
+            })
+        });
+        assert!(pressed_commands(&ctx).is_empty());
+        assert_eq!(ctx.input(|i| i.events.len()), 4);
+    }
+
+    #[test]
     fn zoom_in_consumes_plus_and_equals_once_per_frame() {
         let ctx = Context::default();
         for keys in [
@@ -634,6 +819,9 @@ mod tests {
         h.run_steps(3);
         for (modifiers, key) in [
             (ALT, Key::Num3),
+            (ALT, Key::ArrowRight),
+            (ALT, Key::Home),
+            (ALT, Key::PageUp),
             (CTRL, Key::E),
             (CTRL, Key::Equals),
             (CTRL, Key::Plus),
@@ -669,6 +857,14 @@ mod tests {
         assert_eq!(t(CommandId::MixMap), "Alt+5");
         assert_eq!(t(CommandId::Ideas), "Alt+6");
         assert_eq!(t(CommandId::NudgeLeft), "←");
+        assert_eq!(t(CommandId::NextClip), "Alt+→");
+        assert_eq!(t(CommandId::PreviousClip), "Alt+←");
+        assert_eq!(t(CommandId::NextTrack), "Alt+↓");
+        assert_eq!(t(CommandId::PreviousTrack), "Alt+↑");
+        assert_eq!(t(CommandId::FirstTrack), "Alt+PageUp");
+        assert_eq!(t(CommandId::LastTrack), "Alt+PageDown");
+        assert_eq!(t(CommandId::FirstClip), "Alt+Home");
+        assert_eq!(t(CommandId::LastClip), "Alt+End");
         assert_eq!(t(CommandId::SelectAll), "Ctrl+A");
         assert_eq!(t(CommandId::Save), "Ctrl+S");
         assert_eq!(t(CommandId::SaveAs), "Ctrl+Shift+S");

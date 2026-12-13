@@ -17,6 +17,67 @@ fn patch(s: &Session, index: usize) -> Patch {
 }
 
 #[test]
+fn folders_save_reopen_ungroup_without_rerouting_or_submitting_a_plan() {
+    use rizz_ui::model::folders::FolderEdit;
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut s = session(root.path());
+    let path = root.path().join("folders.rizz");
+    let a = s.add_mix_bus(Role::Group).unwrap();
+    let b = s.add_mix_bus(Role::Echo).unwrap();
+    let c = s.add_mix_bus(Role::Group).unwrap();
+    let routing = Patch {
+        role: Role::Group,
+        output: Some(c),
+        send: Some(b),
+        ..Default::default()
+    };
+    s.set_mix_patch(a, routing.clone()).unwrap();
+    s.tick().unwrap();
+    let plans = s.plan_submissions();
+    let before = s.document().clone();
+    let set = ModelAction::Folder(FolderEdit::Set {
+        previous: None,
+        name: "Parts".into(),
+        tracks: vec![a, c],
+    });
+    s.apply(set.clone()).unwrap();
+    s.apply(ModelAction::Folder(FolderEdit::Toggle("Parts".into())))
+        .unwrap();
+    s.tick().unwrap();
+    assert_eq!(s.plan_submissions(), plans);
+    assert_eq!(patch(&s, 0), routing);
+    assert!(Arc::ptr_eq(&before.tracks()[1], &s.document().tracks()[1]));
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(!s.doc().tracks[0].folded());
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(&before, s.document()));
+    s.apply(ModelAction::Redo).unwrap();
+    s.apply(ModelAction::Redo).unwrap();
+    s.save_as(&path).unwrap();
+    s.finish_save().unwrap();
+    s.open(&path).unwrap();
+    assert_eq!(
+        s.doc()
+            .tracks
+            .iter()
+            .map(|t| (t.id, t.folded()))
+            .collect::<Vec<_>>(),
+        [(a, true), (b, false), (c, true)]
+    );
+    assert_eq!(patch(&s, 0), routing);
+    assert!(s.apply(set).is_err());
+    assert!(!s.is_dirty());
+    s.apply(ModelAction::Folder(FolderEdit::Ungroup("Parts".into())))
+        .unwrap();
+    assert!(s.is_dirty());
+    s.save_as(&path).unwrap();
+    s.finish_save().unwrap();
+    s.open(&path).unwrap();
+    assert!(s.doc().tracks.iter().all(|t| t.folder.is_none()));
+    assert_eq!(patch(&s, 0), routing);
+}
+
+#[test]
 fn atomic_history_rebuilds_on_metadata_and_rejects_bad_edits() {
     let root = Staging::new(&std::env::temp_dir()).unwrap();
     let mut s = session(root.path());

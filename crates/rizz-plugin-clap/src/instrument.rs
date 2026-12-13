@@ -86,7 +86,7 @@ impl Write for StateWriter {
     }
 }
 
-// Advertise note support only here, not on the live effects host.
+// Headless print hosts share the live host's native CLAP note dialect.
 struct PrintHost;
 
 impl HostHandlers for PrintHost {

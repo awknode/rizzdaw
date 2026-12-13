@@ -1,5 +1,8 @@
 use super::*;
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
 
 #[test]
 fn wide_drawer_paints_settings_and_history_above_footer() {
@@ -67,17 +70,40 @@ fn narrow_multi_pass_keeps_backing_warning_above_settings() {
 }
 
 #[test]
+fn missing_saved_input_blocks_record_until_reselected_or_refreshed() {
+    let mut recorder = Recorder::default();
+    recorder.devices = Some(Vec::new());
+    recorder.prefs.device = Some("mic".into());
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(vec2(1260., 220.))
+        .build_ui_state(
+            |ui, r: &mut Recorder| r.ui(ui, Path::new("."), 120., 0),
+            recorder,
+        );
+    h.run_steps(3);
+    h.get_by_label("CHECK INPUT");
+    assert!(h.get_by_label("Record").accesskit_node().is_disabled());
+    h.state_mut().devices = Some(vec![("mic".into(), "Mic".into())]);
+    h.run_steps(3);
+    h.get_by_label("READY");
+    assert!(!h.get_by_label("Record").accesskit_node().is_disabled());
+}
+
+#[test]
 fn count_in_can_be_cancelled_before_first_frame() {
     let mut r = Recorder::default();
     r.devices = Some(Vec::new());
     r.worker = Some(std::thread::spawn(|| Err(String::new())));
     r.live.beats_left.store(4, Relaxed);
+    r.live.mute_output("Output unavailable".into());
     let mut h = Harness::builder()
         .with_context_setup(rizz_ui::theme::install)
         .with_size(vec2(1260., 190.))
         .build_ui_state(|ui, r: &mut Recorder| r.ui(ui, Path::new("."), 120., 0), r);
     h.run_steps(3);
     h.get_by_label("4 beats");
+    h.get_by_label("VISUAL ONLY");
     h.get_by_label("Cancel").click();
     h.run_steps(3);
     h.get_by_label("FINALIZING");

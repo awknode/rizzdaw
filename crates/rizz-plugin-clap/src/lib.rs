@@ -39,7 +39,7 @@ pub use instrument::{
     MAX_INSTRUMENT_CHANGES, MAX_INSTRUMENT_PARAMETERS, MAX_INSTRUMENT_STATE_BYTES,
     instrument_parameters, render_instrument, render_instrument_with_state,
 };
-pub use processor::{ClapProcessor, MAX_EVENTS_PER_BLOCK, ProcessorStats};
+pub use processor::{ClapProcessor, InstrumentEvents, MAX_EVENTS_PER_BLOCK, ProcessorStats};
 
 /// File extension of CLAP plugins.
 pub const CLAP_EXTENSION: &str = "clap";

@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod consolidate;
 mod generate;
 mod input;
 mod roll;
@@ -43,7 +44,7 @@ enum Scale {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-enum Tone {
+pub(crate) enum Tone {
     Silk,
     Prism,
     Hollow,
@@ -168,6 +169,10 @@ pub struct MidiStudio {
 }
 
 impl MidiStudio {
+    pub(crate) fn tone(&self) -> Tone {
+        self.pattern.tone
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }

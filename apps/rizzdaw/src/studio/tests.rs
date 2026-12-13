@@ -1,3 +1,7 @@
+mod consolidate;
+mod freeze;
+mod track_tone;
+
 use super::*;
 use crate::{AppOptions, AppPaths, RizzApp};
 use egui_kittest::{Harness, kittest::Queryable};
@@ -150,6 +154,159 @@ fn midi_clip_collect_reopen_playback_and_independent_draft() {
     studio.load_midi(&s).unwrap();
     studio.confirm_load(&s).unwrap();
     assert_eq!(studio.midi.save(), second);
+}
+
+#[test]
+fn midi_linked_update_is_atomic_and_unlink_survives_reopen() {
+    let case = Case::new();
+    let mut s = Session::new(&case.options()).unwrap();
+    let mut studio = Studio::default();
+    settle(&mut s, &mut studio);
+    studio.switch(Some(Tab::Midi));
+    note(&mut studio, 60);
+    studio.submit_midi(&mut s, false).unwrap();
+    settle(&mut s, &mut studio);
+    let id = s.selection().clips[0];
+    let track = s.selection().track.unwrap();
+    let original = clip(&s, id);
+    s.apply(ModelAction::RepeatLinked {
+        clip: id,
+        copies: 1,
+    })
+    .unwrap();
+    let peer = s.document().track(track).unwrap().clips()[1].id();
+    let independent = ClipId::new();
+    s.apply(ModelAction::Edit(EditCommand::DuplicateClips {
+        clips: vec![peer],
+        new_ids: vec![independent],
+    }))
+    .unwrap();
+    assert!(!s.is_linked(independent));
+    assert!(studio.can_update(&s));
+    let revision = note(&mut studio, 69);
+    studio.submit_midi(&mut s, true).unwrap();
+    s.apply(ModelAction::Edit(EditCommand::TrimClip {
+        clip: peer,
+        edge: TrimEdge::Start,
+        delta: Ticks(480),
+    }))
+    .unwrap();
+    let before = s.document().clone();
+    settle(&mut s, &mut studio);
+    let updated = clip(&s, peer);
+    assert_eq!(updated.start(), Ticks(4320));
+    assert_eq!(updated.length(), Ticks(3360));
+    assert_eq!(
+        updated.source_offset(),
+        before
+            .track(track)
+            .unwrap()
+            .clip(peer)
+            .unwrap()
+            .source_offset()
+    );
+    assert_ne!(updated.media(), original.media());
+    assert_eq!(updated.media(), clip(&s, id).media());
+    assert_eq!(clip(&s, independent).media(), original.media());
+    assert_eq!(s.document().media().len(), before.media().len() + 1);
+    let data: Value = serde_json::from_str(updated.passthrough().as_json().unwrap()).unwrap();
+    assert_eq!(data[pattern::KEY]["midi"], revision);
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(&before, s.document()));
+    s.apply(ModelAction::Redo).unwrap();
+    let path = case.0.join("linked.rizz");
+    s.save_as(&path).unwrap();
+    settle(&mut s, &mut studio);
+    s.open(&path).unwrap();
+    settle(&mut s, &mut studio);
+    assert!(s.is_linked(id) && s.is_linked(peer));
+    s.apply(ModelAction::UnlinkClip(peer)).unwrap();
+    s.save_as(&path).unwrap();
+    settle(&mut s, &mut studio);
+    s.open(&path).unwrap();
+    assert!(!s.is_linked(id) && !s.is_linked(peer));
+    assert_eq!(clip(&s, peer).media(), updated.media());
+}
+
+#[test]
+fn linked_midi_keeps_one_source_after_freezing_at_a_new_tempo() {
+    let case = Case::new();
+    let mut s = Session::new(&case.options()).unwrap();
+    let mut studio = Studio::default();
+    settle(&mut s, &mut studio);
+    studio.switch(Some(Tab::Midi));
+    note(&mut studio, 60);
+    studio.submit_midi(&mut s, false).unwrap();
+    settle(&mut s, &mut studio);
+    let id = s.selection().clips[0];
+    let track = s.selection().track.unwrap();
+    s.apply(ModelAction::RepeatLinked {
+        clip: id,
+        copies: 1,
+    })
+    .unwrap();
+    let peer = s.document().track(track).unwrap().clips()[1].id();
+    s.apply(ModelAction::SetTempo(150.)).unwrap();
+    s.set_frozen(track, true).unwrap();
+    settle(&mut s, &mut studio);
+    assert!(studio.add_midi_to_track(&mut s, track).is_err());
+    s.set_frozen(track, false).unwrap();
+    select(&mut s, id);
+    let thawed = clip(&s, id).media();
+    assert_eq!(clip(&s, peer).media(), thawed);
+    studio.follow_clip(&mut s);
+    note(&mut studio, 67);
+    studio.submit_midi(&mut s, true).unwrap();
+    settle(&mut s, &mut studio);
+    assert_ne!(clip(&s, peer).media(), thawed, "{}", studio.status);
+    assert_eq!(clip(&s, id).media(), clip(&s, peer).media());
+}
+
+#[test]
+fn drum_linked_update_keeps_peer_trim_and_undo_restores_both() {
+    let case = Case::new();
+    let mut s = Session::new(&case.options()).unwrap();
+    let mut studio = Studio::default();
+    settle(&mut s, &mut studio);
+    studio.switch(Some(Tab::Drums));
+    studio.drums.rack = rizz_engine::rack::Rack::preset("house").unwrap();
+    studio.drums.revision += 1;
+    studio.print(&s).unwrap();
+    settle(&mut s, &mut studio);
+    let id = s.selection().clips[0];
+    let track = s.selection().track.unwrap();
+    studio.follow_clip(&mut s);
+    s.apply(ModelAction::RepeatLinked {
+        clip: id,
+        copies: 1,
+    })
+    .unwrap();
+    let peer = s.document().track(track).unwrap().clips()[1].id();
+    s.apply(ModelAction::Edit(EditCommand::TrimClip {
+        clip: peer,
+        edge: TrimEdge::Start,
+        delta: Ticks(480),
+    }))
+    .unwrap();
+    select(&mut s, id);
+    let old = clip(&s, peer);
+    let before = s.document().clone();
+    let rack = rizz_engine::rack::Rack::preset("breaks").unwrap();
+    studio.drums.rack = rack.clone();
+    studio.drums.revision += 1;
+    studio.update_drums(&mut s).unwrap();
+    settle(&mut s, &mut studio);
+    let updated = clip(&s, peer);
+    assert_ne!(updated.media(), old.media(), "{}", studio.status);
+    assert_eq!(updated.media(), clip(&s, id).media());
+    assert_eq!(updated.length(), Ticks(3360));
+    assert_eq!(updated.source_offset(), old.source_offset());
+    assert!(s.media.loaded_paths[&updated.media()].is_file());
+    let data: Value = serde_json::from_str(updated.passthrough().as_json().unwrap()).unwrap();
+    assert_eq!(data["org.rizzdaw.rack"], json!(rack));
+    assert!(studio.drum_target(&s).is_ok());
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(s.document(), &before));
 }
 
 #[test]

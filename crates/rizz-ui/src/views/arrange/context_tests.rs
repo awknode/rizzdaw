@@ -18,6 +18,7 @@ struct Host {
     model: DocumentController,
     requests: Vec<AppMenu>,
     arms: Vec<TakeTarget>,
+    renders: Vec<Stretch>,
     locked: bool,
 }
 
@@ -90,12 +91,14 @@ fn fixture(fill_start: i64) -> (Harness<'static, Host>, [ClipId; 2]) {
                     host.requests.push(request);
                 }
                 host.arms.extend(shell.arrange.record_here);
+                host.renders.extend(shell.arrange.stretch);
             },
             Host {
                 shell: None,
                 model,
                 requests: vec![],
                 arms: vec![],
+                renders: vec![],
                 locked: false,
             },
         );
@@ -117,6 +120,142 @@ fn right_click(h: &mut Harness<'_, Host>, pos: Pos2, modifiers: egui::Modifiers)
     }
     h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
     h.run_steps(6);
+}
+
+#[test]
+fn sections_from_ruler_jump_loop_edit_and_undo() {
+    let (mut h, _) = setup();
+    let pos = h.state().shell.as_ref().unwrap().last_central_rect.min
+        + Vec2::new(HEADER_WIDTH + 54., 14.);
+    right_click(&mut h, pos, egui::Modifiers::NONE);
+    h.get_by_label("Add at 1.2.000");
+    h.get_by_label("Add section").click();
+    h.run_steps(5);
+    h.get_by_label("Color 3").click();
+    h.run_steps(3);
+    h.get_by_label("Apply").click();
+    h.run_steps(5);
+    let first = &h.state().model.doc().cues.as_ref().unwrap()[0];
+    assert_eq!(first.color, 2);
+    assert_eq!((first.start_ticks, first.end_ticks), (960, Some(16320)));
+    h.get_by_label("Section Section 1").click();
+    h.run_steps(5);
+    assert_eq!(h.state().model.playhead_ticks(), 960);
+    assert_eq!(h.state().model.undo_len(), 1);
+    h.get_by_label("Sections and markers").click();
+    h.run_steps(5);
+    h.get_by_label("Loop section").click();
+    h.run_steps(5);
+    assert_eq!(h.state().model.doc().loop_range, Some((960, 16320)));
+    assert!(h.state().model.doc().loop_enabled);
+    h.get_by_label("Section Section 1").click_secondary();
+    h.run_steps(5);
+    h.get_by_label("Delete").click();
+    h.run_steps(5);
+    assert_eq!(h.state().model.undo_len(), 3);
+    assert_eq!(h.state().model.doc().cues, Ok(vec![]));
+    h.state_mut().model.apply(ModelAction::Undo).unwrap();
+    h.run_steps(3);
+    h.get_by_label("Section Section 1");
+}
+
+#[test]
+fn sections_marker_can_jump_without_modifying_the_loop() {
+    let (mut h, _) = setup();
+    let pos = h.state().shell.as_ref().unwrap().last_central_rect.min
+        + Vec2::new(HEADER_WIDTH + 54., 14.);
+    right_click(&mut h, pos, egui::Modifiers::ALT);
+    h.get_by_label("Add marker").click();
+    h.run_steps(5);
+    h.get_by_label("Apply").click();
+    h.run_steps(5);
+    h.get_by_label("Marker Marker 1").click();
+    h.run_steps(5);
+    assert_eq!(h.state().model.playhead_ticks(), 1080);
+    assert_eq!(h.state().model.doc().loop_range, None);
+    assert_eq!(h.state().model.undo_len(), 1);
+}
+
+#[test]
+fn native_crossfade_switch_and_manual_action_work_independently() {
+    let (mut h, ids) = fixture(3780);
+    assert!(!h.state().shell.as_ref().unwrap().arrange.auto_crossfade);
+    h.get_by_label("Automatic crossfades").click();
+    h.run_steps(3);
+    assert!(h.state().shell.as_ref().unwrap().arrange.auto_crossfade);
+    assert_eq!(h.state().model.undo_len(), 0);
+    h.get_by_label("clip Keys").click_secondary();
+    h.run_steps(5);
+    h.get_by_label("Crossfade overlap").click();
+    h.run_steps(5);
+    assert_eq!(
+        h.state().model.doc().tracks[0].clips[1].crossfade_from,
+        Some(ids[0])
+    );
+    h.get_by_label("clip Keys").click_secondary();
+    h.run_steps(5);
+    h.get_by_label("Remove crossfade").click();
+    h.run_steps(5);
+    assert_eq!(
+        h.state().model.doc().tracks[0].clips[1].crossfade_from,
+        None
+    );
+    assert_eq!(h.state().model.undo_len(), 2);
+}
+
+#[test]
+fn stretch_audio_only_submits_once_and_cancel_discards_settings() {
+    let (mut h, ids) = setup();
+    h.get_by_label("clip Fill").click_secondary();
+    h.run_steps(5);
+    assert!(h.query_by_label("Stretch & pitch…").is_none());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    for action in ["Cancel", "Render clip"] {
+        h.get_by_label("clip Keys").click_secondary();
+        h.run_steps(5);
+        for item in ["Stretch & pitch…", "150%", "+7", action] {
+            h.get_by_label(item).click();
+            h.run_steps(5);
+        }
+        assert!(h.query_by_label("Render clip").is_none());
+    }
+    assert_eq!(
+        h.state().renders,
+        [Stretch {
+            clip: ids[0],
+            percent: 150,
+            semitones: 7
+        }]
+    );
+    assert_eq!(h.state().model.undo_len(), 0);
+}
+
+#[test]
+fn linked_menu_repeats_and_unlinks_an_audio_clip() {
+    let (mut h, [id, _]) = setup();
+    let pos = h.get_by_label("clip Keys").rect().center();
+    right_click(&mut h, pos, egui::Modifiers::NONE);
+    h.get_by_label("Repeat linked…").click();
+    h.run_steps(5);
+    h.get_by_label("Add 3 copies").click();
+    h.run_steps(5);
+    let model = &h.state().model;
+    assert_eq!(model.undo_len(), 1);
+    let copies: Vec<_> = model.doc().tracks[0]
+        .clips
+        .iter()
+        .filter(|c| model.is_linked(c.id))
+        .map(|c| c.start)
+        .collect();
+    assert_eq!(copies, [0, 3840, 7680, 11520]);
+    right_click(&mut h, pos, egui::Modifiers::NONE);
+    h.get_by_label("Unlink clip").click();
+    h.run_steps(5);
+    assert!(!h.state().model.is_linked(id));
+    assert_eq!(h.state().model.undo_len(), 2);
+    h.state_mut().model.apply(ModelAction::Undo).unwrap();
+    assert!(h.state().model.is_linked(id));
 }
 
 #[test]
@@ -258,6 +397,11 @@ fn narrow_grip_preserves_group_until_editor_action_and_blocks_shortcuts() {
     h.get_by_label("clip Fill").click_secondary();
     h.run_steps(4);
     h.get_by_label("2 clips selected");
+    h.get_by_label("Consolidate clips");
+    assert_eq!(
+        crate::keymap::shortcut_text(CommandId::Consolidate).as_deref(),
+        Some("Ctrl+J")
+    );
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::D);
     h.key_press(egui::Key::Delete);
     h.run_steps(4);
@@ -291,6 +435,7 @@ fn group_delete_undo_and_stale_selection() {
     h.get_by_label("clip Keys").click_secondary();
     h.run_steps(4);
     h.get_by_label("Open in Sampler");
+    assert!(h.query_by_label("Consolidate clips").is_none());
     let track = h.state().model.doc().tracks[0].id;
     h.state_mut()
         .model

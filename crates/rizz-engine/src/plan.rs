@@ -196,6 +196,7 @@ impl<T> RtCell<T> {
 
 /// A device's processing implementation.
 pub(crate) enum DeviceProc {
+    Instrument(Box<crate::instrument::Player>),
     Builtin(Box<dyn Processor>),
     Plugin(Box<dyn PluginProcessor>),
 }
@@ -228,6 +229,7 @@ impl DeviceSig {
 
 /// Immutable per-device description.
 pub(crate) struct DeviceInfo {
+    pub(crate) score: Option<Box<crate::instrument::Score>>,
     pub(crate) id: DeviceId,
     pub(crate) sig: DeviceSig,
     pub(crate) enabled: bool,
@@ -254,8 +256,9 @@ pub(crate) enum ClipSource {
 
 /// A clip scheduled in engine samples (R-ENG-01, R-ENG-02).
 pub(crate) struct ClipSched {
-    #[allow(dead_code)]
     pub(crate) id: ClipId,
+    /// Blend with the preceding clip for this many frames; zero = latest wins.
+    pub(crate) crossfade: i64,
     /// Absolute start sample.
     pub(crate) start: i64,
     /// Length in samples (after clamping to the source).
@@ -267,6 +270,43 @@ pub(crate) struct ClipSched {
     pub(crate) shape: FadeShape,
     pub(crate) gain: f32,
     pub(crate) source: ClipSource,
+}
+
+/// Only an explicitly paired, isolated crossing of two audio clips may mix.
+/// The transition follows the actual audible overlap, including source clamps.
+fn crossfade_frames(
+    left: &rizz_core::Clip,
+    right: &rizz_core::Clip,
+    next: Option<Ticks>,
+    a: &ClipSched,
+    b: &ClipSched,
+) -> i64 {
+    if a.id != left.id()
+        || left.start() >= right.start()
+        || left.end() <= right.start()
+        || left.end() >= right.end()
+        || next.is_some_and(|t| t < left.end())
+        || !matches!(a.source, ClipSource::Media(_))
+        || !matches!(b.source, ClipSource::Media(_))
+    {
+        return 0;
+    }
+    let from = right
+        .passthrough()
+        .as_json()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        .and_then(|v| {
+            v.get("org.rizzdaw.crossfade.v1")?
+                .as_str()?
+                .parse::<ClipId>()
+                .ok()
+        });
+    let length = a.start + a.len - b.start;
+    if from == Some(a.id) && length > 0 && length < b.len {
+        length
+    } else {
+        0
+    }
 }
 
 impl ClipSched {
@@ -731,15 +771,72 @@ impl Compiler<'_> {
         }
         let mut tracks = Vec::with_capacity(doc.tracks().len());
         let mut track_rts = Vec::with_capacity(doc.tracks().len());
+        let mut note_budget = 65536;
+        let mut has_score = false;
         for route in &graph.routes {
             let t = &doc.tracks()[route.document_index];
+            let (mut devices, device_rts) = self.devices(t.devices())?;
+            if devices.iter().skip(1).any(|d| d.score.is_some()) {
+                self.report.error(
+                    CompileIssueKind::Validation,
+                    "CLAP instrument must be the first track device".into(),
+                );
+                return Err(self.report);
+            }
+            has_score |= devices.first().is_some_and(|d| d.score.is_some());
+            let mut score = None;
+            if let Some(first) = devices.first_mut()
+                && first.enabled
+                && let Some(s) = &mut first.score
+            {
+                if let DeviceSig::Plugin { instance, .. } = first.sig
+                    && let Some(host) = self.plugins.instrument_host()
+                {
+                    s.steps(t, host, instance, &time_map);
+                }
+                score = Some(s);
+            }
             let mut clips = Vec::with_capacity(t.clips().len());
-            for c in t.clips() {
-                if let Some(s) = self.schedule_clip(doc, &time_map, c) {
+            let mut earlier_end = Ticks::ZERO;
+            for (i, c) in t.clips().iter().enumerate() {
+                if i >= 2 {
+                    earlier_end = earlier_end.max(t.clips()[i - 2].end());
+                }
+                if let Some(s) = score.as_mut()
+                    && let Some(mref) = doc.media().get(&c.media())
+                {
+                    let src = rescale(c.source_offset().get(), cfg.sample_rate, mref.native_rate());
+                    match s.pattern(c, &time_map, src, &mut note_budget) {
+                        Ok(true) => continue,
+                        Ok(false) => (),
+                        Err(reason) => {
+                            self.report
+                                .error(CompileIssueKind::Validation, reason.into());
+                            return Err(self.report);
+                        }
+                    }
+                }
+                if let Some(mut s) = self.schedule_clip(doc, &time_map, c) {
+                    // Check adjacency on the document, not the filtered list:
+                    // an unavailable layer must never redirect a crossfade.
+                    if i > 0
+                        && earlier_end <= c.start()
+                        && let Some(prev) = clips.last()
+                    {
+                        s.crossfade = crossfade_frames(
+                            &t.clips()[i - 1],
+                            c,
+                            t.clips().get(i + 1).map(|n| n.start()),
+                            prev,
+                            &s,
+                        );
+                    }
                     clips.push(s);
                 }
             }
-            let (devices, device_rts) = self.devices(t.devices())?;
+            if let Some(s) = score {
+                s.finish();
+            }
             let latency: u32 = devices.iter().map(|d| d.latency).sum();
             let mix = ParamBlock::from_descs(TRACK_MIX_PARAMS);
             mix.set(MIX_VOLUME_SLOT, volume_param(t.volume_db().get()));
@@ -806,13 +903,21 @@ impl Compiler<'_> {
         // added so an edit can automate audio still in the device chains.
         let history_len = tracks.iter().map(|t| t.departure).max().unwrap_or(0);
         self.reserve_delay(history_len as u64)?;
-        let position_count = if history_len > 0 || track_rts.iter().any(|rt| rt.channel.is_some()) {
-            cfg.max_block
-        } else {
-            0
-        };
+        let position_count =
+            if has_score || history_len > 0 || track_rts.iter().any(|rt| rt.channel.is_some()) {
+                cfg.max_block
+            } else {
+                0
+            };
 
         let (mdevices, mdevice_rts) = self.devices(doc.master().devices())?;
+        if mdevices.iter().any(|d| d.score.is_some()) {
+            self.report.error(
+                CompileIssueKind::Validation,
+                "CLAP instrument cannot be a master device".into(),
+            );
+            return Err(self.report);
+        }
         let mmix = ParamBlock::from_descs(MASTER_MIX_PARAMS);
         mmix.set(
             MIX_VOLUME_SLOT,
@@ -1060,6 +1165,7 @@ impl Compiler<'_> {
         }
         Some(ClipSched {
             id: c.id(),
+            crossfade: 0,
             start,
             len,
             src: src as usize,
@@ -1100,6 +1206,13 @@ impl Compiler<'_> {
     fn device(&mut self, slot: &DeviceSlot) -> Result<(DeviceInfo, DeviceRt), CompileReport> {
         let cfg = self.config;
         let sig = DeviceSig::of(slot.kind());
+        let instrument_host = match sig {
+            DeviceSig::Plugin { instance, .. } => self
+                .plugins
+                .instrument_host()
+                .filter(|host| host.is_instrument(instance)),
+            _ => None,
+        };
         let carried = self.previous.and_then(|p| {
             let d = p.device(slot.id())?;
             (d.has_instance
@@ -1146,10 +1259,35 @@ impl Compiler<'_> {
                     plugin_id,
                     instance,
                     ..
-                } => match self.plugins.checkout(slot, cfg.sample_rate, cfg.max_block) {
-                    Ok(pd) => (
-                        Some(DeviceProc::Plugin(pd.processor)),
-                        pd.latency_samples,
+                } => match if let Some(host) = instrument_host {
+                    host.checkout_processor(*instance, cfg.sample_rate, cfg.max_block)
+                        .map(|(p, latency)| {
+                            (
+                                DeviceProc::Instrument(Box::new(crate::instrument::Player::new(
+                                    p,
+                                    cfg.sample_rate,
+                                ))),
+                                latency,
+                            )
+                        })
+                        .map_err(|e| {
+                            if matches!(
+                                e,
+                                rizz_plugin_clap::host_service::PluginHostError::ProcessorBusy(_)
+                            ) {
+                                PluginCheckoutError::Busy(e.to_string())
+                            } else {
+                                PluginCheckoutError::Unavailable(e.to_string())
+                            }
+                        })
+                } else {
+                    self.plugins
+                        .checkout(slot, cfg.sample_rate, cfg.max_block)
+                        .map(|pd| (DeviceProc::Plugin(pd.processor), pd.latency_samples))
+                } {
+                    Ok((processor, latency)) => (
+                        Some(processor),
+                        latency,
                         &[][..],
                         Arc::new(ParamBlock::new(0)),
                         true,
@@ -1183,6 +1321,7 @@ impl Compiler<'_> {
         self.reserve_delay(2 * u64::from(latency))?;
         Ok((
             DeviceInfo {
+                score: (has_instance && instrument_host.is_some()).then(Box::default),
                 id: slot.id(),
                 sig,
                 enabled: slot.enabled(),

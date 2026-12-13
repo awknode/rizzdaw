@@ -1,5 +1,9 @@
 //! Asynchronous project decode and ordered, transactional timeline drops.
 
+mod consolidate;
+mod freeze;
+mod stretch;
+
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,6 +26,19 @@ struct Decoded {
     bins: Vec<PeakBin>,
     name: String,
     warnings: Vec<String>,
+    generated: Unpublished,
+}
+
+// Only for fresh, exclusively created WAVs. A failed decode, rejected
+// transaction or editor reset can drop the worker's result without publishing.
+struct Unpublished(Option<PathBuf>);
+
+impl Drop for Unpublished {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 fn decode(
@@ -71,6 +88,7 @@ fn decode(
         name,
         bins,
         warnings: output.warnings.iter().map(ToString::to_string).collect(),
+        generated: Unpublished(None),
     })
 }
 
@@ -87,7 +105,10 @@ enum DropAt {
         at: i64,
         source: ImportSource,
     },
-    Midi(pattern::Edit, std::sync::mpsc::SyncSender<pattern::Outcome>),
+    Pattern(pattern::Edit, std::sync::mpsc::SyncSender<pattern::Outcome>),
+    Stretch(stretch::Edit),
+    Consolidate(Arc<consolidate::Plan>),
+    Freeze(Arc<Document>, TrackId),
 }
 
 type Jobs = Vec<(PathBuf, Option<Arc<MediaRef>>)>;
@@ -180,12 +201,26 @@ impl Media {
         );
     }
 
-    pub fn import_midi(
+    pub fn import_pattern(
         &mut self,
         edit: pattern::Edit,
         folder: PathBuf,
         audio: &Audio,
     ) -> Result<pattern::Pending, String> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let snapshot = edit.clone();
+        self.render_import(DropAt::Pattern(edit, tx), audio, move || {
+            snapshot.render(folder)
+        })?;
+        Ok(rx)
+    }
+
+    fn render_import(
+        &mut self,
+        drop: DropAt,
+        audio: &Audio,
+        render: impl FnOnce() -> Result<PathBuf, String> + Send + 'static,
+    ) -> Result<(), String> {
         if self.importing() {
             return Err("Finish the pending import first".into());
         }
@@ -196,25 +231,26 @@ impl Media {
             cache: None,
         };
         let cache = audio.cache.clone();
-        let snapshot = edit.clone();
         let worker = thread::Builder::new()
-            .name("midi-clip".into())
+            .name("render-clip".into())
             .spawn(move || {
-                let result = snapshot.render(folder).and_then(|path| {
-                    decode(&path, None, options, &cache)
-                        .map_err(|e| format!("{}: {e}", path.display()))
+                let result = render().and_then(|path| {
+                    let wav = Unpublished(Some(path.clone()));
+                    let mut file = decode(&path, None, options, &cache)
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
+                    file.generated = wav;
+                    Ok(file)
                 });
                 vec![result.map_err(|e| (None, e))]
             })
             .map_err(|e| e.to_string())?;
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
         self.loading.push_back(Batch {
-            drop: Some(DropAt::Midi(edit, tx)),
+            drop: Some(drop),
             locate: false,
             count: 1,
             worker,
         });
-        Ok(rx)
+        Ok(())
     }
 
     fn spawn(&mut self, jobs: Jobs, drop: Option<DropAt>, audio: &Audio) {
@@ -291,12 +327,21 @@ impl Media {
             };
             let mut results = batch.worker.join().map_err(|_| "Decode worker stopped")?;
             let mut ready = vec![];
-            if let Some(DropAt::Midi(edit, reply)) = batch.drop {
+            if let Some(DropAt::Freeze(snapshot, id)) = batch.drop {
+                match freeze::finish(editor, audio, &snapshot, id, results) {
+                    Ok(files) => {
+                        audio.rebuild = true;
+                        self.notices
+                            .push("Track frozen · Unfreeze in Studio to edit MIDI".into());
+                        ready = files;
+                    }
+                    Err(e) => self.notices.push(format!("Freeze cancelled · {e}")),
+                }
+            } else if let Some(DropAt::Pattern(edit, reply)) = batch.drop {
                 let outcome = match results.pop() {
-                    Some(Ok(mut file)) => {
-                        let outcome = insert_midi(editor, &edit, &file.media);
+                    Some(Ok(file)) => {
+                        let outcome = insert_pattern(editor, &edit, &file.media);
                         if outcome.is_ok() {
-                            self.notices.append(&mut file.warnings);
                             ready.push(file);
                         } else {
                             // This generated ID never entered the document or undo stack.
@@ -305,14 +350,23 @@ impl Media {
                         outcome
                     }
                     Some(Err((_, message))) => Err(message),
-                    None => Err("No MIDI backing audio returned".into()),
+                    None => Err("No backing audio returned".into()),
                 };
                 let _ = reply.try_send(outcome);
             } else {
                 for result in results {
                     match result {
-                        Ok(mut d) => {
-                            self.notices.append(&mut d.warnings);
+                        Ok(d) => {
+                            let commit = match &batch.drop {
+                                Some(DropAt::Consolidate(plan)) => plan.commit(editor, &d.media),
+                                Some(DropAt::Stretch(edit)) => edit.commit(editor, &d.media),
+                                _ => Ok(()),
+                            };
+                            if let Err(reason) = commit {
+                                audio.cache.evict(d.media.id());
+                                self.notices.push(reason);
+                                continue;
+                            }
                             ready.push(d);
                         }
                         Err((id, message)) => {
@@ -323,11 +377,19 @@ impl Media {
                 }
                 if let Some(DropAt::Audio { track, at, source }) = batch.drop
                     && !ready.is_empty()
+                    && let Err(error) = insert(editor, track, at, &ready, &source)
                 {
-                    insert(editor, track, at, &ready, &source)?;
+                    for file in ready {
+                        audio.cache.evict(file.media.id());
+                    }
+                    return Err(error);
                 }
             }
-            for d in ready {
+            // All paths reaching here are committed. Undo and redo now own
+            // both the previous media and these new, immutable backing files.
+            for mut d in ready {
+                d.generated.0 = None;
+                self.notices.append(&mut d.warnings);
                 self.loaded_paths
                     .insert(d.media.id(), PathBuf::from(d.media.path_absolute()));
                 if batch.locate {
@@ -362,53 +424,37 @@ fn add_track(next: &mut DocumentController, name: String) -> Result<TrackId, Str
     Ok(id)
 }
 
-fn insert_midi(
+fn insert_pattern(
     editor: &mut DocumentController,
     edit: &pattern::Edit,
     media: &MediaRef,
 ) -> pattern::Outcome {
-    let (target, clip) = edit.build(editor.document(), media.id())?;
-    let id = clip.id();
     let mut next = editor.clone();
-    next.apply(ModelAction::BeginGesture(edit.label().into()))?;
-    let mut replacements = vec![clip];
-    let track = if let Some(track) = target {
-        // AddClip sorts after ties. Reinsert the rest of this tie group too,
-        // so updating a covered clip does not bring it to the foreground.
-        let original = editor.document().track(track).ok_or("Missing MIDI track")?;
-        let start = replacements[0].start();
-        replacements.extend(
-            original
-                .clips()
-                .iter()
-                .skip_while(|c| c.id() != id)
-                .skip(1)
-                .take_while(|c| c.start() == start)
-                .map(|c| (**c).clone()),
-        );
-        next.edit(EditCommand::DeleteClips {
-            clips: replacements.iter().map(Clip::id).collect(),
+    let (track, id) = if let Some(updated) = edit.update(&mut next, media)? {
+        updated
+    } else {
+        let (target, clip) = edit.new_clip(next.document(), media)?;
+        let id = clip.id();
+        next.apply(ModelAction::BeginGesture(edit.label().into()))?;
+        let track = match target {
+            Some(id) => id,
+            None => add_track(&mut next, "MIDI · Synth".into())?,
+        };
+        next.edit(EditCommand::AddMedia {
+            media: media.clone(),
         })
         .map_err(|e| e.to_string())?;
-        track
-    } else {
-        add_track(&mut next, "MIDI · Synth".into())?
-    };
-    next.edit(EditCommand::AddMedia {
-        media: media.clone(),
-    })
-    .map_err(|e| e.to_string())?;
-    for clip in replacements {
         next.edit(EditCommand::AddClip { track, clip })
             .map_err(|e| e.to_string())?;
-    }
-    next.apply(ModelAction::EndGesture)?;
+        next.apply(ModelAction::EndGesture)?;
+        (track, id)
+    };
     next.apply(ModelAction::Select(Selection::single(id, track)))?;
     let committed = next
         .document()
         .track(track)
         .and_then(|t| t.clip(id))
-        .ok_or("Missing MIDI clip")?
+        .ok_or("Missing clip")?
         .clone();
     *editor = next;
     Ok(pattern::Source(committed))
@@ -451,6 +497,9 @@ fn insert(
         let media = &file.media;
         let label = matches!(source, ImportSource::Take).then(|| take_name(&next, target));
         let track = if let Some(id) = target {
+            rizz_engine::freeze::ensure_editable(
+                next.document().track(id).ok_or("Missing track")?,
+            )?;
             id
         } else {
             add_track(

@@ -37,7 +37,7 @@ fn number(value: &Value, min: f64, max: f64) -> bool {
     value.as_f64().is_some_and(|n| (min..=max).contains(&n))
 }
 
-fn midi(m: &Value) -> bool {
+pub(in crate::agent) fn midi(m: &Value) -> bool {
     if !fields(m, 7) || m["version"] != 1 || !integer(&m["bars"], 1, 16) {
         return false;
     }

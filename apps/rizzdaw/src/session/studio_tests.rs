@@ -131,6 +131,57 @@ fn draft_survives_undo_recovery_export_and_collect() {
 }
 
 #[test]
+fn sections_round_trip_through_history_recovery_and_deletion() {
+    use rizz_ui::model::sections::{Cue, CueEdit};
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let original = root.path().join("original.rizz.json");
+    let path = root.path().join("sections.rizz");
+    seed(&original, 1);
+    let mut s = session(root.path());
+    s.open(&original).unwrap();
+    let marker = Cue {
+        label: "Pickup".into(),
+        start_ticks: 960,
+        end_ticks: None,
+        color: 4,
+    };
+    let section = Cue {
+        label: "Opening".into(),
+        start_ticks: 0,
+        end_ticks: Some(15360),
+        color: 2,
+    };
+    for cue in [&marker, &section] {
+        s.apply(ModelAction::Cue(CueEdit::Add(cue.clone())))
+            .unwrap();
+    }
+    assert!(s.is_dirty());
+    s.autosave().unwrap();
+    s.finish_save().unwrap();
+    drop(s);
+    let mut s = session(root.path());
+    s.restore_recovery().unwrap();
+    let expected = Ok(vec![section.clone(), marker.clone()]);
+    assert_eq!(s.doc().cues, expected);
+    s.save_as(&path).unwrap();
+    s.finish_save().unwrap();
+    s.open(&path).unwrap();
+    check(&path, &json!({"draft":"old"}));
+    assert_eq!(s.doc().cues, expected);
+    s.apply(ModelAction::Cue(CueEdit::Delete(marker))).unwrap();
+    s.apply(ModelAction::Undo).unwrap();
+    assert_eq!(s.doc().cues, expected);
+    assert!(!s.is_dirty());
+    s.apply(ModelAction::Redo).unwrap();
+    s.apply(ModelAction::Cue(CueEdit::Delete(section))).unwrap();
+    s.save_as(&path).unwrap();
+    s.finish_save().unwrap();
+    s.open(&path).unwrap();
+    assert_eq!(s.doc().cues, Ok(vec![]));
+    check(&path, &json!({"draft":"old"}));
+}
+
+#[test]
 fn newer_schema_stays_protected() {
     let root = Staging::new(&std::env::temp_dir()).unwrap();
     let path = root.path().join("future.rizz.json");

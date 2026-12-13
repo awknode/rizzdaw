@@ -5,6 +5,23 @@ use crate::model::take::TakeTarget;
 use crate::model::visual::Music;
 use egui::{Popup, Response, RichText};
 
+pub(super) fn crossfade_toggle(doc: &crate::model::DocView, ids: &[ClipId]) -> Option<bool> {
+    doc.tracks
+        .iter()
+        .flat_map(|t| t.crossings())
+        .filter(|(_, a, b)| ids.contains(&a.id) || ids.contains(&b.id))
+        .map(|(_, a, b)| b.crossfade_from != Some(a.id))
+        .reduce(|a, b| a || b)
+}
+
+/// Independent duration and pitch, relative to the current audio clip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stretch {
+    pub clip: ClipId,
+    pub percent: u16,
+    pub semitones: i8,
+}
+
 pub(super) struct Trigger {
     pub clip: Option<ClipId>,
     pub hit: Response,
@@ -16,6 +33,7 @@ struct Target {
     clip: Option<ClipId>,
     take: TakeTarget,
     selection: Selection,
+    stretch: Option<Stretch>,
 }
 
 impl ArrangeView {
@@ -49,7 +67,7 @@ impl ArrangeView {
             return;
         }
         let doc = model.doc();
-        let (target, popup) = if let Some(Trigger { clip, hit, take }) = &trigger {
+        let (mut target, popup) = if let Some(Trigger { clip, hit, take }) = &trigger {
             let mut selection = model.selection();
             if let Some(clip) = clip
                 && !selection.contains(*clip)
@@ -64,6 +82,7 @@ impl ArrangeView {
                 clip: *clip,
                 take: *take,
                 selection,
+                stretch: None,
             };
             ctx.data_mut(|d| d.insert_temp(id, target.clone()));
             (target, Popup::context_menu(hit))
@@ -101,6 +120,9 @@ impl ArrangeView {
             Popup::close_id(ctx, id);
             return;
         }
+        // Keep the popup open for the inline render controls. Other actions
+        // explicitly close it on activation.
+        let popup = popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         popup.id(id).show(|ui| {
             ui.set_width(238.);
             ui.spacing_mut().interact_size.y = 26.;
@@ -128,6 +150,16 @@ impl ArrangeView {
             ui.add(egui::Label::new(theme::signal::title(name)).truncate())
                 .on_hover_text(name);
             let count = target.selection.clips.len();
+            let audio = !self.previews.contains_key(&clip.id);
+            if let Some(settings) = &mut target.stretch {
+                if !available || !audio {
+                    ui.close();
+                    return;
+                }
+                self.stretch_controls(ui, settings);
+                ctx.data_mut(|d| d.insert_temp(id, target.clone()));
+                return;
+            }
             let editor = egui::Button::image_and_text(icon.image(15., ACCENT_A), open);
             if item(
                 ui,
@@ -145,12 +177,35 @@ impl ArrangeView {
                 self.clicked_clip = Some(clip.id);
                 ui.close();
             }
+            if audio
+                && count == 1
+                && ui
+                    .add_enabled(available, egui::Button::new("Stretch & pitch…"))
+                    .on_disabled_hover_text("Waiting for clip media")
+                    .clicked()
+            {
+                target.stretch = Some(Stretch {
+                    clip: clip.id,
+                    percent: 100,
+                    semitones: 0,
+                });
+                ctx.data_mut(|d| d.insert_temp(id, target.clone()));
+            }
             // A take may completely cover the phrase it was layered over.
             // Let the user address either clip without moving the top one.
             let overlaps = |other: &&crate::model::ClipView| {
                 other.start < clip.end() && clip.start < other.end()
             };
             if track.clips.iter().filter(overlaps).nth(1).is_some() {
+                let enabled = crossfade_toggle(doc, &target.selection.clips);
+                let label = if enabled == Some(false) { "Remove crossfade" } else { "Crossfade overlap" };
+                if item(ui,egui::Button::new(label),label,enabled.is_some(),Some(CommandId::Crossfade))
+                    .on_hover_text("Toggle equal-power transitions at selected clips' overlapping edges")
+                    .on_disabled_hover_text("Partially overlap two audio clips. Stacked takes and three-way overlaps stay separate.")
+                    .clicked() {
+                    intents.command(CommandId::Crossfade);
+                    ui.close();
+                }
                 ui.menu_button("Open layer…", |ui| {
                     ui.set_width(260.);
                     ui.weak("Overlapping clips on this track");
@@ -189,16 +244,50 @@ impl ArrangeView {
             ui.separator();
             if count > 1 {
                 ui.label(RichText::new(format!("{count} clips selected")).color(TEXT_DIM));
+            } else {
+                let id = clip.id;
+                if ui
+                    .button("Linked copy")
+                    .on_hover_text("Share the source, but keep trims, fades and gain independent.")
+                    .clicked()
+                {
+                    intents.action(ModelAction::RepeatLinked {
+                        clip: id,
+                        copies: 1,
+                    });
+                    ui.close();
+                }
+                ui.menu_button("Repeat linked…", |ui| {
+                    for copies in [2, 3, 4, 7, 8, 15] {
+                        if ui.button(format!("Add {copies} copies")).clicked() {
+                            intents.action(ModelAction::RepeatLinked { clip: id, copies });
+                            ui.close_kind(egui::UiKind::Menu);
+                        }
+                    }
+                });
+                if model.is_linked(id)
+                    && ui
+                        .button("Unlink clip")
+                        .on_hover_text("Keep this version and stop sharing source edits")
+                        .clicked()
+                {
+                    intents.action(ModelAction::UnlinkClip(id));
+                    ui.close();
+                }
             }
             use CommandId::*;
             for (cmd, label) in [
                 (LoopSelection, "Loop selection"),
                 (Duplicate, "Duplicate"),
                 (Split, "Split at playhead"),
+                (Consolidate, "Consolidate clips"),
                 (Copy, "Copy"),
                 (Cut, "Cut"),
                 (Delete, "Delete"),
             ] {
+                if cmd == Consolidate && count < 2 {
+                    continue;
+                }
                 if cmd == Copy || cmd == Delete {
                     ui.separator();
                 }
@@ -211,13 +300,54 @@ impl ArrangeView {
                     }
                     _ => egui::Button::new(label),
                 };
-                if item(ui, button, label, cmd != Split || split, Some(cmd))
-                    .on_disabled_hover_text("Move the playhead inside a selected clip")
-                    .clicked()
-                {
+                let response = item(ui, button, label, cmd != Split || split, Some(cmd))
+                    .on_disabled_hover_text("Move the playhead inside a selected clip");
+                let response = if cmd == Consolidate {
+                    response.on_hover_text("Join clips on one track. Keep matching synth notes editable or render audio to a new file, including gaps. Undo restores the originals.")
+                } else {
+                    response
+                };
+                if response.clicked() {
                     intents.command(cmd);
                     ui.close();
                 }
+            }
+        });
+    }
+
+    fn stretch_controls(&mut self, ui: &mut Ui, settings: &mut Stretch) {
+        ui.label("Stretch & pitch");
+        ui.weak("Render a new file. Keep the original.");
+        ui.separator();
+        ui.spacing_mut().slider_width = 224.;
+        let duration = ui.label(format!("Duration · {}%", settings.percent));
+        ui.add(egui::Slider::new(&mut settings.percent, 50..=200).show_value(false))
+            .labelled_by(duration.id);
+        ui.horizontal(|ui| {
+            for value in [50, 75, 100, 150, 200] {
+                ui.selectable_value(&mut settings.percent, value, format!("{value}%"));
+            }
+        });
+        let pitch = ui.label(format!("Pitch · {:+} semitones", settings.semitones));
+        ui.add(egui::Slider::new(&mut settings.semitones, -12..=12).show_value(false))
+            .labelled_by(pitch.id);
+        ui.horizontal(|ui| {
+            for value in [-12, -7, 0, 7, 12] {
+                ui.selectable_value(&mut settings.semitones, value, format!("{value:+}"));
+            }
+        });
+        ui.separator();
+        ui.horizontal(|ui| {
+            let changed = settings.percent != 100 || settings.semitones != 0;
+            if ui
+                .add_enabled(changed, egui::Button::new("Render clip"))
+                .clicked()
+            {
+                self.stretch = Some(*settings);
+                ui.close();
+            }
+            if ui.button("Cancel").clicked() {
+                ui.close();
             }
         });
     }

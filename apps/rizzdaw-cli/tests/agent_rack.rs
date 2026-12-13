@@ -100,8 +100,13 @@ fn audio_associates_only_explicit_validated_recipes_with_each_repeat() {
         {"op":"audio","file":"beat.wav","name":"Pattern","repeat":2,"rack":"breaks"},
         {"op":"audio","file":"beat.wav","name":"Slices","rack":custom}
     ]));
-    song.call(&["apply", INPUT, RECIPE, "beat.rizz.json"], true);
+    let plan = song.call(&["plan", INPUT, RECIPE], true);
+    let saved = song.call(&["apply", INPUT, RECIPE, "beat.rizz.json"], true);
     let view = song.call(&["inspect", "beat.rizz.json"], true);
+    assert_eq!(view["tracks"], saved["state"]["tracks"]);
+    assert_eq!(view["overview"], plan["state"]["overview"]);
+    assert_eq!(view["rack_summary"]["hit_count"], 15);
+    assert_eq!(plan["state"]["tracks"][1]["overview"]["rack_clips"], 2);
     assert_eq!(view["rack"], json!(Rack::preset("house").unwrap()));
     let tracks = &view["tracks"];
     assert!(tracks[0]["clips"][0].get("rack").is_none());
@@ -119,6 +124,7 @@ fn audio_associates_only_explicit_validated_recipes_with_each_repeat() {
     song.write("bad.rizz.json", &bad);
     let view = song.call(&["inspect", "bad.rizz.json"], true);
     assert!(view["tracks"][2]["clips"][0]["rack_error"].is_string());
+    assert_eq!(view["tracks"][2]["overview"]["rack_clips"], 0);
     assert!(!view.to_string().contains("private.wav"));
     custom["version"] = json!(2);
     for rack in [Value::Null, json!("private.wav"), custom] {

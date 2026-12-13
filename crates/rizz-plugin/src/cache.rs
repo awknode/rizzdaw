@@ -151,6 +151,53 @@ impl Default for ScanCache {
 }
 
 impl ScanCache {
+    /// Resolve a unique instrument solely from successful local scanner results.
+    /// Recheck both the descriptor's provenance and the file fingerprint before
+    /// each load. A project supplies an ID only, never a filesystem path.
+    ///
+    /// # Errors
+    /// Missing, ambiguous, redirected or changed binaries need a fresh scan.
+    pub fn trusted_instrument(&self, id: &str) -> Result<&FileKey, String> {
+        let mut matches = self.entries.iter().flat_map(|entry| {
+            let descriptors = match &entry.status {
+                EntryStatus::Ok { plugins } => plugins.as_slice(),
+                _ => &[],
+            };
+            descriptors
+                .iter()
+                .filter(move |d| d.id == id)
+                .map(move |d| (&entry.key, d))
+        });
+        let (key, descriptor) = matches
+            .next()
+            .ok_or("Instrument not in the local scan cache")?;
+        if matches.next().is_some() {
+            return Err(
+                "Ambiguous instrument ID; remove duplicate installations and rescan".into(),
+            );
+        }
+        if !descriptor.is_instrument
+            || !descriptor
+                .audio_ports
+                .as_ref()
+                .is_some_and(|p| p.inputs.is_empty() && p.outputs == [2])
+        {
+            return Err("Expected a stereo CLAP instrument with no audio inputs".into());
+        }
+        let path = &key.path;
+        if descriptor.path != *path
+            || !path.is_absolute()
+            || !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("clap"))
+            || !path.is_file()
+            || !FileKey::from_file(path).is_ok_and(|current| current == *key)
+        {
+            return Err("Instrument cache entry changed or invalid; rescan plugins".into());
+        }
+        Ok(key)
+    }
+
     /// Empty cache.
     #[must_use]
     pub fn new() -> Self {

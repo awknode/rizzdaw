@@ -83,6 +83,11 @@ pub enum PluginCheckoutError {
 /// Implementations own the main-thread `PluginInstance`s; the engine only
 /// ever holds the `PluginProcessor`.
 pub trait PluginProvider {
+    /// Optional native note support, borrowed only during compilation.
+    fn instrument_host(&self) -> Option<&rizz_plugin_clap::host_service::PluginHostService> {
+        None
+    }
+
     /// Returns an activated processor for `slot` at `sample_rate` /
     /// `max_block`.
     ///

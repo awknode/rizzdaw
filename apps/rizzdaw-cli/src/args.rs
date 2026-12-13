@@ -71,6 +71,7 @@ fn parse_render(args: &[OsString]) -> Result<RenderArgs, String> {
     let mut range_bars = None;
     let mut pcm24 = false;
     let mut plugin_cache = None;
+    let mut trust_instruments = false;
     let mut i = 0;
     let mut options = true;
     while i < args.len() {
@@ -88,6 +89,8 @@ fn parse_render(args: &[OsString]) -> Result<RenderArgs, String> {
             range_bars = Some(parse_positive_f64(&value, "--range")?);
         } else if options && is_flag(arg, "--pcm24") {
             pcm24 = true;
+        } else if options && is_flag(arg, "--trust-instruments") {
+            trust_instruments = true;
         } else if options && is_flag(arg, "--plugin-cache") {
             plugin_cache = Some(take_value(args, &mut i, "--plugin-cache")?.into());
         } else if options && arg.to_string_lossy().starts_with('-') {
@@ -111,6 +114,7 @@ fn parse_render(args: &[OsString]) -> Result<RenderArgs, String> {
         range_bars,
         pcm24,
         plugin_cache,
+        trust_instruments,
     })
 }
 
@@ -189,6 +193,7 @@ mod tests {
                 range_bars: Some(2.5),
                 pcm24: true,
                 plugin_cache: None,
+                trust_instruments: false,
             })
         );
         assert!(

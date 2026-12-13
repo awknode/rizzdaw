@@ -9,6 +9,7 @@ use std::{
     fs::File,
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
     thread::{self, JoinHandle},
 };
 
@@ -29,7 +30,7 @@ pub(super) struct Drums {
 struct Sample {
     name: String,
     rate: u32,
-    frames: Vec<[f32; 2]>,
+    frames: Arc<[[f32; 2]]>,
 }
 
 fn validated(rack: Rack) -> Result<Rack, String> {
@@ -77,7 +78,7 @@ impl Drums {
             .name("drum-slices".into())
             .spawn(move || {
                 Ok(Sample {
-                    frames: load_sample(&path, rate)?,
+                    frames: load_sample(&path, rate)?.into(),
                     name: path
                         .file_name()
                         .unwrap_or_default()
@@ -109,7 +110,31 @@ impl Drums {
         self.sample
             .as_ref()
             .filter(|s| s.rate == rate)
-            .map(|s| s.frames.as_slice())
+            .map(|s| s.frames.as_ref())
+    }
+
+    pub(super) fn update_sample(&self, rate: u32) -> Result<Option<Arc<[[f32; 2]]>>, String> {
+        self.rack.validate()?;
+        if self.rack.pads.iter().all(|pad| pad.steps == [0; 16]) {
+            return Err("Turn on a step or choose a groove first".into());
+        }
+        if !self
+            .rack
+            .pads
+            .iter()
+            .any(|p| p.steps != [0; 16] && p.sound.starts_with("slice:"))
+        {
+            return Ok(None);
+        }
+        if self.loading.is_some() || self.load_error.is_some() {
+            return Err("Finish loading slice audio before updating".into());
+        }
+        let sample = self
+            .sample
+            .as_ref()
+            .filter(|s| s.rate == rate)
+            .ok_or("Load slice audio at the clip's original rate, or print a new track")?;
+        Ok(Some(sample.frames.clone()))
     }
 
     pub(super) fn render(&self, bpm: f64, rate: u32) -> Result<Vec<[f32; 2]>, String> {

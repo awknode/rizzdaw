@@ -9,6 +9,10 @@ project from the app or the command line.
 
 [Build and run](#build-and-run) · [First beat](#make-a-beat) · [Studio](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [MCP setup](docs/mcp.md) · [Shortcuts](#keyboard-controls)
 
+> **[Compose development preview](docs/compose.md)** · Edit linked beats,
+> record MIDI, play a live instrument and organize a song with folders and sections.
+> The [published Windows download](https://github.com/mojomast/rizzdaw/releases/tag/v0.1.0) is version 0.1.0.
+
 > **[Signal](docs/signal.md) is verified on main.** Timeline Takes, Studio Flow, Clip View, Sessions,
 > Workspace and the Signal redesign are integrated and verified on native
 > Windows — see the [integration evidence](docs/evidence/windows-signal-integration.md).

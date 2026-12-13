@@ -13,6 +13,14 @@ const MAX_NOTES: usize = 4096;
 const MAX_LANES: usize = 32;
 const PLAN_LANES: usize = 256;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Note {
+    pub start: i64,
+    pub off: i64,
+    pub key: u8,
+    pub velocity: u8,
+}
+
 #[derive(Default)]
 pub(crate) struct SynthBudget {
     notes: usize,
@@ -40,7 +48,11 @@ impl SynthBudget {
     }
 
     /// Validate the entire pattern before applying any voice limits.
-    fn parse(clip: &Clip, map: &ConstantTempoMap, src: i64) -> Option<(i64, Vec<Voice>, usize)> {
+    pub(crate) fn parse(
+        clip: &Clip,
+        map: &ConstantTempoMap,
+        src: i64,
+    ) -> Option<(i64, Vec<Note>, usize)> {
         let text = clip.passthrough().as_json()?;
         if text.len() > 1024 * 1024 {
             return None;
@@ -78,7 +90,6 @@ impl SynthBudget {
             "Hollow" => 2,
             _ => return None,
         };
-        let rate = map.sample_rate();
         // A trim is a sample offset. Recover the original tick anchor for
         // rounding, but retain the exact offset (including sub-tick trims).
         let origin = clip.start().get() - map.samples_to_ticks(Samples(src)).get();
@@ -107,22 +118,14 @@ impl SynthBudget {
             }
             let start = frame(on)?;
             let off = frame(on + duration)?;
-            let end = frames.min(off.saturating_add(i64::from(rate / 10)));
-            let pitch = 440. * 2_f64.powf((key as f64 - 69.) / 12.) / f64::from(rate);
-            if pitch >= 0.5 || end <= start {
-                continue;
-            }
-            voices.push(Voice {
+            voices.push(Note {
                 start,
-                end,
-                release_at: off - start,
-                release: 0., // finalized after lane assignment
-                step: (pitch * (u64::MAX as f64)).round() as u64,
-                gain: 0.16 * velocity as f32 / 127.,
-                wave: wavetable(tone, pitch),
+                off,
+                key: key as u8,
+                velocity: velocity as u8,
             });
         }
-        Some((frames, voices, notes.len()))
+        Some((frames, voices, tone))
     }
 
     /// Unknown extensions keep ordinary media. A supported pattern that
@@ -133,9 +136,10 @@ impl SynthBudget {
         map: &ConstantTempoMap,
         src: i64,
     ) -> Result<Option<Synth>, &'static str> {
-        let Some((frames, mut voices, notes)) = Self::parse(clip, map, src) else {
+        let Some((frames, pattern, tone)) = Self::parse(clip, map, src) else {
             return Ok(None);
         };
+        let notes = pattern.len();
         if self.notes + notes > 65536 {
             return Err("plan exceeds 65536 synth notes");
         }
@@ -144,6 +148,30 @@ impl SynthBudget {
         let limit = self.available(start, end);
         if limit == 0 {
             return Err("plan exceeds 256 concurrent synth lanes");
+        }
+        let rate = map.sample_rate();
+        let mut voices = Vec::with_capacity(notes);
+        for Note {
+            start,
+            off,
+            key,
+            velocity,
+        } in pattern
+        {
+            let end = frames.min(off.saturating_add(i64::from(rate / 10)));
+            let pitch = 440. * 2_f64.powf((key as f64 - 69.) / 12.) / f64::from(rate);
+            if pitch >= 0.5 || end <= start {
+                continue;
+            }
+            voices.push(Voice {
+                start,
+                end,
+                release_at: off - start,
+                release: 0.,
+                step: (pitch * (u64::MAX as f64)).round() as u64,
+                gain: 0.16 * velocity as f32 / 127.,
+                wave: wavetable(tone, pitch),
+            });
         }
         voices.sort_by_key(|v| v.start);
         let mut lanes: Vec<Vec<Voice>> = Vec::new();
@@ -177,7 +205,6 @@ impl SynthBudget {
         }
         // Fit the same squared envelope to each final interval, including
         // a short fade to zero for back-to-back notes on a stolen lane.
-        let rate = map.sample_rate();
         for v in lanes.iter_mut().flatten() {
             let last = v.end - v.start - 1;
             v.release_at = v.release_at.min(last - i64::from(rate / 200).min(last / 2));

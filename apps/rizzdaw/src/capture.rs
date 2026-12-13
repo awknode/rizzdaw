@@ -2,6 +2,7 @@
 
 mod device;
 mod input;
+pub(crate) mod keyboard;
 mod metronome;
 mod panel;
 mod preview;
@@ -141,6 +142,9 @@ struct Live {
     failed: Arc<AtomicBool>,
     overflow: AtomicBool,
     monitor_muted: AtomicBool,
+    rate_mismatch: AtomicBool,
+    output_xruns: Arc<AtomicU64>,
+    output_error: std::sync::OnceLock<String>,
     monitor_overruns: AtomicU64,
     monitor_underruns: AtomicU64,
     peaks: [AtomicU32; 2],
@@ -149,6 +153,13 @@ struct Live {
 }
 
 impl Live {
+    // Worker only. The input frame clock is authoritative, even if the
+    // optional output cannot open or disappears during the lead-in.
+    fn mute_output(&self, error: String) {
+        self.monitor_muted.store(true, Relaxed);
+        let _ = self.output_error.set(error);
+    }
+
     fn begin_take(&self) -> bool {
         !self.failed.load(Relaxed)
             && self
@@ -187,6 +198,7 @@ impl Live {
 pub struct Recorder {
     prefs: Preferences,
     devices: Option<Vec<(String, String)>>,
+    default_input: Option<String>,
     live: Arc<Live>,
     trace: progress::Trace,
     worker: Option<JoinHandle<Result<Batch, String>>>,
@@ -202,6 +214,7 @@ impl Default for Recorder {
         Self {
             prefs: Preferences::load(),
             devices: None,
+            default_input: None,
             live: Arc::default(),
             trace: progress::Trace::default(),
             worker: None,
@@ -245,7 +258,18 @@ impl Recorder {
         });
         self.prefs.monitor = false;
         self.notice = match &result {
-            Ok((path, ticks)) => format!("Saved at {}  ·  {}", position(*ticks), path.display()),
+            Ok((path, ticks)) => {
+                let saved = format!("Saved at {}  ·  {}", position(*ticks), path.display());
+                if let Some(error) = self.live.output_error.get() {
+                    format!("Output interrupted · {saved} · {error}")
+                } else if self.live.rate_mismatch.load(Relaxed) {
+                    format!("Monitor off · Match input/output rates · {saved}")
+                } else if self.live.output_xruns.load(Relaxed) > 0 {
+                    format!("Output had gaps · {saved}")
+                } else {
+                    saved
+                }
+            }
             Err(message) => message.clone(),
         };
         self.finished = Some(result);

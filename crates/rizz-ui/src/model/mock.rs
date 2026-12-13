@@ -96,6 +96,7 @@ impl MockModel {
             tempo_bpm: 120.0,
             loop_range: Some((8 * BAR, 16 * BAR)),
             loop_enabled: true,
+            cues: Ok(Vec::new()),
             tracks: Vec::new(),
             master_volume_db: 0.0,
             master_devices: vec![DeviceView {
@@ -136,11 +137,14 @@ impl MockModel {
                     fade_in: 0,
                     fade_out: 0,
                     fade_shape: FadeShape::EqualPower,
+                    audio: true,
+                    crossfade_from: None,
                     color: None,
                 });
                 pos += len_bars * BAR + [0, 0, BAR, 2 * BAR][(rng.next_f32() * 4.0) as usize % 4];
             }
             doc.tracks.push(TrackView {
+                folder: None,
                 id: TrackId::new(),
                 name,
                 color: track_color(t),
@@ -377,6 +381,11 @@ impl UiModel for MockModel {
                 self.selection = sel;
             }
             ModelAction::Edit(_)
+            | ModelAction::Cue(_)
+            | ModelAction::Folder(_)
+            | ModelAction::Crossfade { .. }
+            | ModelAction::RepeatLinked { .. }
+            | ModelAction::UnlinkClip(_)
             | ModelAction::BeginGesture(_)
             | ModelAction::EndGesture
             | ModelAction::Undo

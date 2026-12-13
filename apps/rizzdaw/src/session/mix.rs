@@ -9,7 +9,7 @@ use rizz_engine::mix::{Patch, Role, validate_graph};
 mod tests;
 
 impl Session {
-    fn commit_mix(
+    pub(super) fn commit_mix(
         &mut self,
         label: &str,
         add: Option<(TrackId, String, Rgb)>,

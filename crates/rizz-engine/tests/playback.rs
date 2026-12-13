@@ -55,6 +55,51 @@ fn overlapping_clips_latest_wins() {
     assert_eq!(l[95_999], 0.5);
 }
 
+#[test]
+fn explicit_crossfade_blends_stereo_at_absolute_frames_across_blocks() {
+    let mut p = Proj::new();
+    let a = p.add_media(vec![dc(0.5, 96_000), dc(0., 96_000)]);
+    let b = p.add_media(vec![dc(0., 96_000), dc(-0.25, 96_000)]);
+    let left = clip(a, 0, 2 * BEAT);
+    let pair = serde_json::json!({"org.rizzdaw.crossfade.v1":left.id().to_string()});
+    let right = clip(b, BEAT, 2 * BEAT)
+        .with_passthrough(rizz_core::Passthrough::from_json(pair.to_string()));
+    p.add_track(track(vec![left, right]));
+    let (l, r) = render(p.compile(512), 333, 60_000);
+    assert_eq!((l.clone(), r.clone()), render(p.compile(128), 128, 60_000));
+    assert!(approx(l[24_000], 0.5 * CENTRE, 1e-6));
+    assert_eq!(r[24_000], 0.);
+    assert!(approx(l[36_000], 0.25, 1e-6));
+    assert!(approx(r[36_000], -0.125, 1e-6));
+    assert_eq!(l[48_000], 0.);
+    assert!(approx(r[48_000], -0.25 * CENTRE, 1e-6));
+}
+
+#[test]
+fn stale_or_ambiguous_pair_does_not_blend() {
+    for third in [false, true] {
+        let mut p = Proj::new();
+        let a = p.mono(dc(0.5, 96_000));
+        let b = p.mono(dc(0.25, 96_000));
+        let left = clip(a, 0, 2 * BEAT);
+        let from = if third {
+            left.id()
+        } else {
+            rizz_core::ClipId::new()
+        };
+        let pair = serde_json::json!({"org.rizzdaw.crossfade.v1":from.to_string()});
+        let right = clip(b, BEAT, 2 * BEAT)
+            .with_passthrough(rizz_core::Passthrough::from_json(pair.to_string()));
+        let mut clips = vec![left, right];
+        if third {
+            clips.push(clip(a, BEAT + 480, BEAT));
+        }
+        p.add_track(hard_left(track(clips)));
+        let (l, _) = render(p.compile(512), 512, 32_000);
+        assert_eq!(l[24_000], 0.25);
+    }
+}
+
 /// Mono → both channels; stereo L→L, R→R; >2 channels: 1 and 2 only, with
 /// a warning.
 #[test]

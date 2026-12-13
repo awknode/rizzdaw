@@ -50,6 +50,23 @@ fn restore(args: &RenderArgs, doc: &Document) -> Result<PluginHostService> {
         });
     }
     let mut host = PluginHostService::new_with_clap(cache);
+    if args.trust_instruments {
+        for track in doc.tracks() {
+            if let Some(slot) = track.devices().first()
+                && let DeviceKind::Clap {
+                    instance,
+                    plugin_id,
+                    ..
+                } = slot.kind()
+                && host
+                    .cache()
+                    .plugins()
+                    .any(|d| d.is_instrument && d.id == *plugin_id)
+            {
+                host.authorize_instrument(*instance, plugin_id)?;
+            }
+        }
+    }
     for report in host.restore_instances_from_document(doc) {
         let name = host.instance_plugin_id(report.instance).unwrap_or_default();
         match report.outcome {

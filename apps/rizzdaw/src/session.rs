@@ -21,7 +21,10 @@ use std::time::{Duration, Instant};
 
 const STUDIO: &str = "org.rizzdaw.studio";
 
+mod freeze;
+mod live_params;
 mod mix;
+pub(crate) mod track_tone;
 
 #[cfg(test)]
 mod studio_tests;
@@ -208,17 +211,36 @@ impl Session {
         self.studio_epoch
     }
 
-    pub(crate) fn import_midi(
+    pub(crate) fn import_pattern(
         &mut self,
         edit: crate::studio::pattern::Edit,
     ) -> Result<crate::studio::pattern::Pending, String> {
         if self.read_only || self.waiting.is_some() || self.editor.undo_stack().in_gesture() {
-            return Err(
-                "Cannot edit MIDI clips while the project is locked or being edited".into(),
-            );
+            return Err("Cannot edit clips while the project is locked or being edited".into());
         }
         self.media
-            .import_midi(edit, self.paths.local.join("Prints"), &self.audio)
+            .import_pattern(edit, self.paths.local.join("Prints"), &self.audio)
+    }
+
+    pub(crate) fn stretch(
+        &mut self,
+        request: rizz_ui::views::arrange::Stretch,
+    ) -> Result<(), String> {
+        if self.read_only
+            || self.waiting.is_some()
+            || self.is_saving()
+            || self.editor.undo_stack().in_gesture()
+        {
+            return Err(
+                "Finish editing or saving and use a writable project to stretch audio.".into(),
+            );
+        }
+        self.media.stretch(
+            request,
+            self.editor.document(),
+            self.paths.local.join("Prints"),
+            &self.audio,
+        )
     }
 
     /// The host interprets and versions this opaque project payload.
@@ -289,6 +311,11 @@ impl Session {
         // legacy entry would resurrect a cleared patch on the next save.
         for data in ext.tracks.values_mut() {
             data.remove("org.rizzdaw.mix");
+            data.remove(track_tone::KEY);
+        }
+        // As with track patches, unlink must survive a subsequent save.
+        for data in ext.clips.values_mut() {
+            data.remove(rizz_ui::model::linked::KEY);
         }
         // Reached only after the open succeeded and the old editor passed
         // the save/discard guard. Save As never goes through this reset.
@@ -746,6 +773,9 @@ impl UiModel for Session {
     fn selection(&self) -> Selection {
         self.editor.selection()
     }
+    fn is_linked(&self, id: rizz_core::ClipId) -> bool {
+        self.editor.is_linked(id)
+    }
     fn can_undo(&self) -> bool {
         self.plugins.dirty() || self.editor.can_undo()
     }
@@ -882,12 +912,20 @@ impl Session {
         {
             return Err("Wait for pending plugin edits to finish".into());
         }
+        if let A::Command(CommandId::Consolidate) = action {
+            self.media
+                .consolidate(&self.editor, self.paths.local.join("Prints"), &self.audio)?;
+            return Ok(None);
+        }
         if let A::ImportFiles {
             paths,
             track,
             at_ticks,
         } = action
         {
+            if let Some(track) = track.and_then(|id| self.document().track(id)) {
+                rizz_engine::freeze::ensure_editable(track)?;
+            }
             self.media
                 .import(paths, track, at_ticks, source, &self.audio);
             return Ok(None);
@@ -910,8 +948,39 @@ impl Session {
 }
 
 impl Session {
+    /// Inspector edits use the same compiler path as individual clip edits,
+    /// but can't partially apply or merge with another editor's drag.
+    pub(crate) fn edit_clip_properties(&mut self, commands: &[EditCommand]) -> Result<(), String> {
+        if self.read_only {
+            return Err(rizz_persist::project::READ_ONLY_BANNER.into());
+        }
+        if self.waiting.is_some() || self.editor.undo_stack().in_gesture() {
+            return Err("Finish the pending edit first".into());
+        }
+        if !commands.iter().all(|cmd| {
+            matches!(
+                cmd,
+                EditCommand::MoveClip { .. }
+                    | EditCommand::TrimClip { .. }
+                    | EditCommand::SetClipGain { .. }
+                    | EditCommand::SetFade { .. }
+            )
+        }) {
+            return Err("Expected clip property edits".into());
+        }
+        for command in commands {
+            self.check_frozen(&ModelAction::Edit(command.clone()))?;
+        }
+        self.editor
+            .edit_batch(commands)
+            .map_err(|e| e.to_string())?;
+        self.audio.rebuild |= !commands.is_empty();
+        Ok(())
+    }
+
     fn apply_editor(&mut self, action: ModelAction) -> ActionResult {
         use ModelAction as A;
+        self.check_frozen(&action)?;
         let old = self.document().clone();
         if let A::Edit(EditCommand::RemoveTrack { track }) = &action {
             self.check_mix_removal(*track)?;
@@ -919,11 +988,12 @@ impl Session {
         if let A::Edit(EditCommand::AddDevice { kind, .. }) = &action {
             self.plugins.prepare_insert(kind)?;
         }
-        let result = self.editor.apply(action.clone()).inspect_err(|_| {
+        let result = track_tone::apply(&mut self.editor, &action).inspect_err(|_| {
             // A rejected AddDevice must not leave an unreferenced instance.
             self.plugins.reconcile(&old);
         })?;
         if !Arc::ptr_eq(&old, self.document())
+            && !matches!(action, A::Folder(_))
             && !matches!(action,A::Edit(ref cmd) if self.audio.fast_edit(cmd))
         {
             self.audio.rebuild = true;

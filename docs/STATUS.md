@@ -1,5 +1,13 @@
 # RizzDAW — implementation status
 
+## Compose · development candidate
+
+`preview/compose` combines the proposed 0.1.1 recording and keyboard fixes,
+0.2 arrangement tools and 0.3 instrument workflows. Read the [Compose guide](compose.md)
+for the editing, monitoring and plugin limits. Native Windows integration
+is pending. See the [Linux integration results](evidence/compose-linux.md).
+The published Windows release remains v0.1.0.
+
 ## Signal — Windows-verified on main · 2026-12-12
 
 The complete consolidated candidate (Signal UI redesign, Studio Flow,

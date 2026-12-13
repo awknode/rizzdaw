@@ -4,6 +4,7 @@
 mod batch;
 mod catalog;
 mod edit;
+mod overview;
 mod rack;
 
 pub(crate) use edit::{clip_index, track_index};
@@ -108,21 +109,42 @@ fn state(doc: &Document, extensions: &Extensions) -> Result<Value> {
             let item = &mut row["clips"][j];
             item["name"] = json!(clip.name());
             item["color"] = json!(clip.color());
+            item["end_ticks"] = json!(
+                clip.start()
+                    .get()
+                    .checked_add(clip.length().get())
+                    .ok_or_else(|| Failure::project("clip end overflow"))?
+            );
             item["fade_in_ticks"] = json!(clip.fade_in().get());
             item["fade_out_ticks"] = json!(clip.fade_out().get());
             item["fade_shape"] = json!(clip.fade_shape());
             if let Some(raw) = clip.passthrough().as_json() {
                 let mut extra: Value = serde_json::from_str(raw).map_err(Failure::project)?;
-                if let Some(pattern) = extra
-                    .get_mut("org.rizzdaw.pattern")
-                    .and_then(Value::as_object_mut)
-                {
-                    item["instrument"] = pattern.remove("instrument").unwrap_or_default();
-                    item["midi"] = pattern.remove("midi").unwrap_or_default();
+                edit::inspect_crossfade(&extra, item);
+                // The snapshot, unlike the loader's side map, includes clips
+                // attached or edited earlier in this same recipe.
+                if let Some(value) = extra.get(rack::CLIP) {
+                    rack::inspect_clip(value, item);
+                }
+                if let Some(pattern) = extra.get_mut("org.rizzdaw.pattern") {
+                    if pattern.as_object().is_some_and(|p| p.len() == 3)
+                        && pattern["version"] == 1
+                        && pattern["instrument"] == "synth"
+                        && rack::studio::midi(&pattern["midi"])
+                    {
+                        item["midi_summary"] = overview::midi(&pattern["midi"]);
+                    } else {
+                        item["midi_error"] = json!("Invalid or unsupported synth pattern");
+                    }
+                    if let Some(fields) = pattern.as_object_mut() {
+                        item["instrument"] = fields.remove("instrument").unwrap_or_default();
+                        item["midi"] = fields.remove("midi").unwrap_or_default();
+                    }
                 }
             }
         }
     }
+    overview::summarize(&mut view);
     Ok(view)
 }
 
@@ -145,6 +167,7 @@ pub(super) fn run(args: &[OsString]) -> Option<u8> {
     let (command, rest) = args.split_first()?;
     let response = match (command.to_str()?, rest) {
         ("inspect", [source]) => inspect(Path::new(source)),
+        ("overview", [source]) => inspect(Path::new(source)).map(overview::compact),
         ("actions", []) => Ok(catalog::describe()),
         ("plan", [source, recipe]) => batch::execute(Path::new(source), Path::new(recipe), None),
         ("apply", [source, recipe, target]) => batch::execute(
@@ -152,9 +175,9 @@ pub(super) fn run(args: &[OsString]) -> Option<u8> {
             Path::new(recipe),
             Some(Path::new(target)),
         ),
-        ("actions" | "inspect" | "plan" | "apply", _) => Err(Failure::new(
+        ("actions" | "inspect" | "overview" | "plan" | "apply", _) => Err(Failure::new(
             "usage",
-            "expected actions | inspect <project> | plan <project> <recipe|-> | apply <project> <recipe|-> <new-project>",
+            "expected actions | inspect <project> | overview <project> | plan <project> <recipe|-> | apply <project> <recipe|-> <new-project>",
             EXIT_USAGE,
         )),
         _ => return None,

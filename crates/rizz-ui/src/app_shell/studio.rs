@@ -131,6 +131,7 @@ pub(super) fn strip(
     intents: &mut Intents,
     active_studio: Option<CommandId>,
     waveform_only: &mut bool,
+    inspector_open: bool,
 ) -> Option<PathBuf> {
     let mut sample = None;
     egui::Panel::top("studio-strip")
@@ -148,6 +149,25 @@ pub(super) fn strip(
                     ui.add_space(if width < 900. { 4. } else { 12. });
                     if ui.available_width() >= 32. {
                         preview_button(ui, waveform_only);
+                    }
+                    if ui.available_width() >= 48. {
+                        let button = if ui.available_width() >= 128. {
+                            Button::new("Inspector").with_icon(Icon::SlidersHorizontal)
+                        } else {
+                            Button::icon(Icon::SlidersHorizontal, "Inspector")
+                        };
+                        if ui
+                            .add(
+                                button
+                                    .selected(inspector_open)
+                                    .accent(AQUA)
+                                    .shortcut(keymap::shortcut_text(CommandId::ToggleInspector))
+                                    .tooltip("Inspect the selected clips or track"),
+                            )
+                            .clicked()
+                        {
+                            intents.command(CommandId::ToggleInspector);
+                        }
                     }
                     if ui.available_width() >= 72. {
                         ui.label(RichText::new("CLIPS").font(theme::mono(12.)).color(AQUA));
@@ -365,7 +385,7 @@ mod tests {
                 .with_context_setup(theme::install)
                 .build_ui_state(
                     move |ui, (intents, mode)| {
-                        strip(ui, &model, intents, Some(CommandId::Drums), mode);
+                        strip(ui, &model, intents, Some(CommandId::Drums), mode, false);
                     },
                     (Intents::default(), false),
                 );

@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use cpal::traits::DeviceTrait;
 use cpal::{Device, FromSample, SizedSample};
@@ -126,7 +126,7 @@ where
     f32: FromSample<T>,
 {
     let failed = tap.live.failed.clone();
-    let (report, errors) = device::errors(failed.clone());
+    let (report, errors) = device::errors(failed.clone(), None);
     let channels = usize::from(config.channels);
     let stream = device
         .build_input_stream(
@@ -152,6 +152,7 @@ pub(super) struct Monitor {
     live: Arc<Live>,
     target: usize,
     primed: bool,
+    xruns: u64,
 }
 
 impl Monitor {
@@ -170,6 +171,7 @@ impl Monitor {
                 live,
                 target,
                 primed: false,
+                xruns: 0,
             },
             retired,
         )
@@ -187,15 +189,27 @@ impl Drop for Monitor {
 }
 
 impl device::Source for Monitor {
+    fn output_xruns(&self) -> Option<Arc<AtomicU64>> {
+        Some(self.live.output_xruns.clone())
+    }
+
     fn next(&mut self) -> Frame {
+        let received = self.live.received.load(Relaxed);
         if self.live.stop.load(Relaxed)
             || self.live.failed.load(Relaxed)
             || self.live.monitor_muted.load(Relaxed)
-            || self.live.received.load(Relaxed) == 0
+            || received == 0
         {
             return [0.0; 2];
         }
         // Neither monitor priming nor queue catch-up changes the click clock.
+        let xruns = self.live.output_xruns.load(Relaxed);
+        if xruns != self.xruns {
+            self.xruns = xruns;
+            if let Some(click) = self.click.as_mut() {
+                click.catch_up(received, self.live.rate.load(Relaxed));
+            }
+        }
         let click = self.click.as_mut().map_or(0., Click::next);
         self.input().map(|sample| sample + click)
     }

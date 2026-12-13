@@ -83,6 +83,55 @@ fn count_only_click_at_output_rate_stays_silent_before_input_and_after_count() {
 }
 
 #[test]
+fn speaker_xrun_rejoins_count_and_take_but_input_xrun_stops_capture() {
+    use device::Source;
+    let live = Arc::new(Live::default());
+    live.rate.store(44100, Relaxed);
+    let map = ConstantTempoMap::new(TempoBpm::new(120.).unwrap(), 48000).unwrap();
+    let settings = Settings {
+        count_bars: 1,
+        through_take: true,
+        volume: 100,
+    };
+    let click = Click::new(&settings, map, 1);
+    let (mut monitor, _retired) = input::Monitor::new(None, Some(click), live.clone(), 480);
+    let failed = Arc::new(AtomicBool::default());
+    let (mut output, mut reports) = device::errors(failed.clone(), monitor.output_xruns());
+    let (mut input, mut faults) = device::errors(live.failed.clone(), None);
+    let xrun = || cpal::Error::new(cpal::ErrorKind::Xrun);
+    live.received.store(128, Relaxed);
+    let mut audio = [0f32; 481];
+    assert_no_alloc(|| {
+        assert_eq!(monitor.next(), [0.25; 2]);
+        // Output was starved until 10 ms before beat four.
+        live.received.store(65709, Relaxed);
+        output(xrun());
+        device::render(&mut monitor, &mut audio, 1);
+        assert!(audio[..480].iter().all(|&v| v == 0.));
+        assert_eq!(audio[480], 0.15);
+        // Second gap ends exactly on the first post-count beat.
+        live.received.store(88200, Relaxed);
+        output(xrun());
+        assert_eq!(monitor.next(), [0.25; 2]);
+        assert!(!failed.load(Relaxed));
+        assert!(live.begin_take());
+        live.received.store(132300, Relaxed);
+        output(xrun());
+        assert_eq!(monitor.next(), [0.15; 2]);
+        output(cpal::Error::new(cpal::ErrorKind::DeviceNotAvailable));
+        assert!(failed.load(Relaxed));
+        assert!(!live.failed.load(Relaxed));
+        input(xrun());
+    });
+    assert!(live.failed.load(Relaxed));
+    assert!(faults.pop().unwrap().fatal);
+    for _ in 0..3 {
+        assert!(!reports.pop().unwrap().fatal);
+    }
+    assert!(reports.pop().unwrap().fatal);
+}
+
+#[test]
 fn panel_fits_with_long_names_and_error() {
     let mut recorder = Recorder::default();
     recorder.prefs = Preferences {
@@ -141,7 +190,7 @@ fn compact_record_keeps_review_actions_and_live_stop_in_view() {
 fn errors_retire_off_rt_and_stop_capture() {
     assert!(alloc_guard::is_installed());
     let live = Live::default();
-    let (mut report, mut retired) = device::errors(live.failed.clone());
+    let (mut report, mut retired) = device::errors(live.failed.clone(), None);
     let error =
         cpal::Error::with_message(cpal::ErrorKind::DeviceNotAvailable, "unplugged".to_string());
     assert_no_alloc(|| report(cpal::Error::new(cpal::ErrorKind::RealtimeDenied)));
@@ -149,13 +198,13 @@ fn errors_retire_off_rt_and_stop_capture() {
     assert_no_alloc(|| report(error));
     assert!(live.failed.load(Relaxed));
     retired.pop().unwrap();
-    assert_eq!(retired.pop().unwrap().message(), Some("unplugged"));
+    assert_eq!(retired.pop().unwrap().error.message(), Some("unplugged"));
 }
 
 #[test]
 fn stalled_error_consumer_bounds_memory_and_forces_shutdown() {
     let live = Live::default();
-    let (mut report, retired) = device::errors(live.failed.clone());
+    let (mut report, retired) = device::errors(live.failed.clone(), None);
     // Allocation guards also count deallocations. Every owned diagnostic
     // must be reclaimed, including overflow in the CPAL error-only path.
     let messages: Vec<_> = (0..4096)
@@ -192,6 +241,46 @@ fn monitoring_is_never_rearmed_by_preferences() {
     assert!(!restored.monitor);
     assert_eq!(restored.extra_passes, 0);
     assert_eq!(restored.offset_ms, -9);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn count_and_punch_finish_even_without_a_playback_device() {
+    let config = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/alsa-input-only.conf");
+    if std::env::var("ALSA_CONFIG_PATH").as_deref() != Ok(config) {
+        assert!(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .env("ALSA_CONFIG_PATH", config)
+                .args([
+                    "--exact",
+                    "capture::tests::count_and_punch_finish_even_without_a_playback_device"
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let live = Arc::new(Live::default());
+    let prefs = Preferences {
+        bars: 1,
+        monitor: true,
+        click: Settings {
+            count_bars: 1,
+            through_take: true,
+            volume: 50,
+        },
+        ..Default::default()
+    };
+    let batch = worker::record(dir.path().to_owned(), prefs, live.clone(), 240., 3840).unwrap();
+    assert!(live.monitor_muted.load(Relaxed));
+    assert!(live.output_error.get().is_some());
+    let (wav, ticks) = batch.delivery().unwrap();
+    assert_eq!(ticks, 3840);
+    let reader = hound::WavReader::open(wav).unwrap();
+    assert_eq!(reader.duration(), reader.spec().sample_rate);
+    assert!(live.received.load(Relaxed) >= 2 * u64::from(reader.duration()));
 }
 
 #[test]

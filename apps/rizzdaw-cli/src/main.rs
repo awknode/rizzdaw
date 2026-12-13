@@ -43,6 +43,7 @@ USAGE:
     rizzdaw-cli validate <project.rizz>
     rizzdaw-cli info <project.rizz>
     rizzdaw-cli inspect <project.rizz>
+    rizzdaw-cli overview <project.rizz>
     rizzdaw-cli actions
     rizzdaw-cli plan <project.rizz> <recipe.json|->
     rizzdaw-cli apply <project.rizz> <recipe.json|-> <new-project.rizz>
@@ -76,6 +77,8 @@ RENDER:
     --pcm24     Write 24-bit PCM with deterministic TPDF dither instead of
                 32-bit float WAV
 
+    --trust-instruments
+                Allow native CLAP instruments from the local scan cache for this render
     --plugin-cache FILE
                 Use this trusted scan cache (absolute path) instead of the default one.
                 CLAP effects run native code. Only use a cache you trust.
@@ -94,6 +97,7 @@ INFO:
 RECIPES (v1 JSON on stdout, errors on stderr; no media or plugin access):
     actions   List operations, fields, limits and examples.
     inspect   Show revision, IDs, routing, automation, clips and MIDI.
+    overview  Show arrangement, note ranges and drum hits without event lists.
     plan      Preview a batch without writing. Use - to read stdin.
     apply     Write a new .rizz or .rizz.json beside the source (requires
               hard links). Never replaces an existing file.

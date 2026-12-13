@@ -56,7 +56,7 @@ pub(crate) fn clear_sources(rt: &mut RtState, n: usize) {
 
 /// Writes clip audio for a representable timeline segment into the track
 /// buffers at `offset` (R-ENG-01, R-ENG-02). Later clips in sort order
-/// overwrite earlier ones ("latest wins").
+/// overwrite earlier ones ("latest wins") except for explicit crossfades.
 pub(crate) fn render_clips(
     plan: &RenderPlan,
     rt: &mut RtState,
@@ -91,9 +91,22 @@ pub(crate) fn render_clips(
                         ch_l
                     };
                     for (i, (left, right)) in l.iter_mut().zip(r).enumerate() {
-                        let g = c.gain_at(k + i as i64);
-                        *left = ch_l.get(src + i).copied().unwrap_or(0.0) * g;
-                        *right = ch_r.get(src + i).copied().unwrap_or(0.0) * g;
+                        let frame = k + i as i64;
+                        let g = c.gain_at(frame);
+                        let x = ch_l.get(src + i).copied().unwrap_or(0.0) * g;
+                        let y = ch_r.get(src + i).copied().unwrap_or(0.0) * g;
+                        if frame < c.crossfade {
+                            // The outgoing source, including gain and its own fades,
+                            // is already in this track's buffer. No RT scratch needed.
+                            let phase = frame as f64 / c.crossfade as f64;
+                            let (incoming, outgoing) =
+                                (phase * std::f64::consts::FRAC_PI_2).sin_cos();
+                            *left = *left * outgoing as f32 + x * incoming as f32;
+                            *right = *right * outgoing as f32 + y * incoming as f32;
+                        } else {
+                            *left = x;
+                            *right = y;
+                        }
                     }
                 }
                 ClipSource::Synth(synth) => {
@@ -109,12 +122,36 @@ pub(crate) fn render_clips(
 }
 
 /// Runs one device chain in place (R-ENG-03, R-DSP-04, R-RT-03).
-fn run_chain(infos: &[DeviceInfo], rts: &mut [DeviceRt], l: &mut [f32], r: &mut [f32]) {
+fn run_chain(
+    infos: &[DeviceInfo],
+    rts: &mut [DeviceRt],
+    l: &mut [f32],
+    r: &mut [f32],
+    positions: &[i64],
+) -> bool {
+    let mut monitor = false;
     let n = l.len();
     for (info, d) in infos.iter().zip(rts.iter_mut()) {
+        if let (Some(DeviceProc::Instrument(player)), Some(score)) = (&mut d.proc, &info.score) {
+            let (a, b) = (&mut d.in_l[..n], &mut d.in_r[..n]);
+            monitor |= player.play(score, positions, info.enabled, a, b);
+            let bad = scrub(a, b);
+            if bad > 0 {
+                info.nonfinite.fetch_add(bad, Ordering::Relaxed);
+            }
+            if info.enabled {
+                for (x, y) in l.iter_mut().zip(a) {
+                    *x += *y;
+                }
+                for (x, y) in r.iter_mut().zip(b) {
+                    *x += *y;
+                }
+            }
+            continue;
+        }
         d.bypass.process(info.enabled, l, r, |l, r| {
             match &mut d.proc {
-                None => {}
+                None | Some(DeviceProc::Instrument(_)) => {}
                 Some(DeviceProc::Builtin(p)) => p.process(l, r, n, &info.params),
                 Some(DeviceProc::Plugin(p)) => {
                     d.in_l[..n].copy_from_slice(l);
@@ -130,6 +167,7 @@ fn run_chain(infos: &[DeviceInfo], rts: &mut [DeviceRt], l: &mut [f32], r: &mut 
             }
         });
     }
+    monitor
 }
 
 /// The master buffers are free until the final sum. Borrow the predecessor
@@ -163,6 +201,8 @@ pub(crate) fn process_graph(
     meters: &mut rtrb::Producer<MeterFrame>,
 ) {
     let master = &mut rt.master;
+    let mut monitor = false;
+    let positions = rt.positions.get(..n).unwrap_or_default();
     // The schedule guarantees all incoming edges point into `done`.
     for (i, info) in plan.tracks.iter().enumerate() {
         let (done, rest) = rt.tracks.split_at_mut(i);
@@ -180,7 +220,7 @@ pub(crate) fn process_graph(
                 *dest += src * input.gain;
             }
         }
-        run_chain(&info.devices, &mut t.devices, l, r);
+        monitor |= run_chain(&info.devices, &mut t.devices, l, r, positions);
         if let Some(channel) = &mut t.channel {
             let side = t
                 .side
@@ -213,14 +253,15 @@ pub(crate) fn process_graph(
     }
 
     let (l, r) = (&mut master.l[..n], &mut master.r[..n]);
-    run_chain(&plan.master.devices, &mut master.devices, l, r);
+    run_chain(&plan.master.devices, &mut master.devices, l, r, positions);
     master
         .vol
         .set_target(volume_to_linear(plan.master.mix.get(MIX_VOLUME_SLOT)));
     // One ramp after all storage (including master devices) covers both
     // dry and wet audio and silences the stopped suffix of a partial block.
-    for ((sl, sr), gain) in l.iter_mut().zip(r.iter_mut()).zip(tgain) {
-        let v = master.vol.next_value() * gain;
+    for (i, ((sl, sr), gain)) in l.iter_mut().zip(r.iter_mut()).zip(tgain).enumerate() {
+        let stopped_monitor = monitor && positions.get(i) == Some(&-1);
+        let v = master.vol.next_value() * if stopped_monitor { 1. } else { *gain };
         *sl *= v;
         *sr *= v;
         if let Some(m) = master.meter.push(*sl, *sr) {

@@ -31,6 +31,8 @@ pub struct RenderArgs {
     pub pcm24: bool,
     /// Caller-selected scan cache, never read from project fields.
     pub plugin_cache: Option<PathBuf>,
+    /// Explicit consent to host locally scanned instruments for this render only.
+    pub trust_instruments: bool,
 }
 
 const CANCELLED: u8 = 101;
@@ -139,6 +141,9 @@ impl RenderArgs {
         }
         if let Some(bars) = self.range_bars {
             command.arg("--range").arg(bars.to_string());
+        }
+        if self.trust_instruments {
+            command.arg("--trust-instruments");
         }
         if let Some(cache) = &self.plugin_cache {
             command.arg("--plugin-cache").arg(cache);

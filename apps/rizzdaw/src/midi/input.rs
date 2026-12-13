@@ -1,5 +1,6 @@
 //! MIDI driver callback -> bounded SPSC -> application update. Only the UI owns a take.
-use super::{MAX_NOTES, MidiStudio, Note, Pattern};
+use super::{BAR, MAX_BARS, MAX_NOTES, MidiStudio, Note, Pattern};
+use crate::capture::keyboard::{Message, Monitor, Wheels};
 use midir::{Ignore, MidiInput, MidiInputConnection};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
@@ -24,7 +25,8 @@ struct Event {
 
 enum Packet {
     Key(Event),
-    Release(u8, Instant),
+    Control(u8, u8, u8, Instant),
+    Bend(u8, i16),
     Reset(Instant),
     Overflow(Instant),
 }
@@ -48,8 +50,15 @@ impl Writer {
                 key: *k,
                 velocity: if *status < 0x90 { 0 } else { *v },
             }),
-            [status @ 0xb0..=0xbf, 120 | 123, 0..=127] => {
-                Packet::Release(status & 15, self.timestamp(micros, now))
+            // MIDI 1.0 Tables 1 and 3: bend is LSB first, centred on 0x2000.
+            [
+                status @ 0xb0..=0xbf,
+                cc @ (1 | 64 | 120 | 121 | 123..=127),
+                v @ 0..=127,
+            ] => Packet::Control(status & 15, *cc, *v, self.timestamp(micros, now)),
+            [status @ 0xe0..=0xef, lo @ 0..=127, hi @ 0..=127] => {
+                self.timestamp(micros, now);
+                Packet::Bend(status & 15, i16::from(*hi) * 128 + i16::from(*lo) - 8192)
             }
             [0xff] => Packet::Reset(self.timestamp(micros, now)),
             _ => return,
@@ -134,12 +143,149 @@ pub(super) struct Input {
     device: Option<Device>,
     ports: Vec<(String, String)>,
     take: Option<Take>,
+    // A linear take never edits the roll, even transiently during autosave.
+    linear: Option<Pattern>,
+    failed: Option<String>,
+    monitor: Option<Monitor>,
+    plugin_keys: Option<BTreeMap<(u8, u8), u8>>,
+    wheels: [Wheels; 17],
+    pedal: [bool; 17],
+    sounding: BTreeMap<(u8, u8), bool>, // true while physically down
     pub(super) keyboard: bool,
     computer_keys: [Option<u8>; 13],
     last_ui: Option<Instant>,
 }
 
 impl MidiStudio {
+    pub(crate) fn monitoring(&self) -> bool {
+        self.input.monitor.is_some() || self.input.plugin_keys.is_some()
+    }
+
+    pub(crate) fn use_instrument(&mut self) {
+        self.close_monitor();
+        self.input.plugin_keys = Some(BTreeMap::new());
+    }
+
+    pub(crate) fn plugin_keys(&self) -> Option<[u8; 128]> {
+        let mut keys = [0u8; 128];
+        for (&(_, key), &velocity) in self.input.plugin_keys.as_ref()? {
+            keys[key as usize] = keys[key as usize].max(velocity);
+        }
+        Some(keys)
+    }
+
+    pub(crate) fn open_monitor(&mut self) -> Result<(), String> {
+        if !self.monitoring() {
+            self.input.monitor = Some(Monitor::open(self.input.wheels)?);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn close_monitor(&mut self) {
+        self.input.monitor = None;
+        self.input.plugin_keys = None;
+    }
+
+    fn disconnect_monitor(&mut self) {
+        self.close_monitor();
+        self.input.wheels.fill(Wheels::default());
+        self.input.pedal.fill(false);
+        self.input.sounding.clear();
+    }
+
+    fn send(&mut self, msg: Message) {
+        if let Some(keys) = &mut self.input.plugin_keys {
+            match msg {
+                Message::On(ch, key, v, _) => {
+                    keys.insert((ch, key), v);
+                }
+                Message::Off(ch, key) => {
+                    keys.remove(&(ch, key));
+                }
+                Message::Silence(ch) => keys.retain(|(channel, _), _| *channel != ch),
+                Message::Wheels(..) => (),
+            }
+            return;
+        }
+        if let Some(monitor) = &mut self.input.monitor
+            && !monitor.send(msg)
+        {
+            self.monitor_failed("output queue full");
+        }
+    }
+
+    fn monitor_failed(&mut self, reason: &str) {
+        self.close_monitor();
+        self.message = format!("MIDI monitor stopped: {reason} · Check default output");
+        if self.input.linear.is_some() {
+            self.input.failed = Some(self.message.clone());
+        }
+    }
+
+    pub(crate) fn live_ready(&self) -> bool {
+        self.keys_ready() && (self.input.keyboard || self.input.device.is_some())
+    }
+
+    pub(crate) fn begin_linear(&mut self, bpm: f64) -> Result<(), String> {
+        if self.recording() || !self.live_ready() {
+            return Err("Select MIDI input or enable Keys A–K first".into());
+        }
+        self.release_computer(Instant::now());
+        self.start(Instant::now(), bpm, 0);
+        if !self.recording() {
+            return Err(self.message.clone());
+        }
+        self.input.failed = None;
+        self.input.linear = Some(Pattern {
+            notes: Vec::new(),
+            ..self.pattern.clone()
+        });
+        Ok(())
+    }
+
+    pub(crate) fn linear_done(&self) -> bool {
+        self.input.failed.is_some()
+            || self
+                .input
+                .take
+                .as_ref()
+                .is_none_or(|t| t.position(Instant::now()) >= f64::from(MAX_BARS * BAR))
+    }
+
+    pub(crate) fn end_linear(&mut self) -> Result<(serde_json::Value, u32), String> {
+        self.stop(Instant::now());
+        self.close_monitor();
+        self.release_computer(Instant::now());
+        let pattern = self.input.linear.take().ok_or("No MIDI take")?;
+        if let Some(reason) = self.input.failed.take() {
+            return Err(reason);
+        }
+        if pattern.notes.is_empty() {
+            return Err("No notes played".into());
+        }
+        let data = serde_json::to_value(&pattern).map_err(|e| e.to_string())?;
+        Ok((data, pattern.bars * BAR))
+    }
+
+    pub(crate) fn live_keys(&mut self, ui: &mut egui::Ui) {
+        self.play_keys(ui);
+        let tick = self
+            .input
+            .take
+            .as_ref()
+            .map_or(0, |t| t.position(Instant::now()) as u32);
+        ui.label(format!(
+            "Bar {} / 16 · {} sounding · Sustain {}",
+            (tick / BAR + 1).min(MAX_BARS),
+            self.input.sounding.len(),
+            if self.input.pedal.contains(&true) {
+                "on"
+            } else {
+                "off"
+            }
+        ));
+    }
+
     /// Relinquish typing and finish an in-flight edit without ending a hardware take.
     pub fn set_editor_focus(&mut self, focused: bool) {
         self.editor_inactive = !focused;
@@ -156,6 +302,9 @@ impl MidiStudio {
     /// Drain at most one queue capacity per update, including when the roll isn't visible.
     pub fn poll(&mut self, bpm: f64) {
         self.drain_cut();
+        if let Some(e) = self.input.monitor.as_mut().and_then(Monitor::fault) {
+            self.monitor_failed(&e);
+        }
         self.advance(Instant::now(), bpm);
     }
 
@@ -186,7 +335,11 @@ impl MidiStudio {
                     self.reset(t, "MIDI system reset");
                     ok = false;
                 }
-                Packet::Release(channel, time) => self.release_channel(channel, time),
+                Packet::Control(ch, cc, value, time) => self.control(ch, cc, value, time),
+                Packet::Bend(ch, bend) => {
+                    self.input.wheels[ch as usize].bend = bend;
+                    self.publish_wheels(ch);
+                }
                 Packet::Key(event) => self.event(event),
             }
         }
@@ -194,17 +347,51 @@ impl MidiStudio {
         ok
     }
 
-    fn release_channel(&mut self, channel: u8, time: Instant) {
-        let Some(take) = &mut self.input.take else {
-            return;
-        };
-        let off = take.position(time).round() as u64;
-        let released: Vec<_> = take
-            .held
-            .extract_if((channel, 0)..=(channel, 127), |_, _| true)
+    fn publish_wheels(&mut self, channel: u8) {
+        self.send(Message::Wheels(
+            channel,
+            self.input.wheels[channel as usize],
+        ));
+    }
+
+    fn control(&mut self, channel: u8, cc: u8, value: u8, time: Instant) {
+        let i = channel as usize;
+        match cc {
+            1 => {
+                self.input.wheels[i].modulation = value;
+                self.publish_wheels(channel);
+                return;
+            }
+            121 => {
+                self.input.wheels[i] = Wheels::default();
+                self.publish_wheels(channel);
+                self.input.pedal[i] = false;
+            }
+            64 => {
+                self.input.pedal[i] = value >= 64;
+                if self.input.pedal[i] {
+                    return;
+                }
+            }
+            120 => self.send(Message::Silence(channel)),
+            _ => (),
+        }
+        let keys: Vec<_> = self
+            .input
+            .sounding
+            .range((channel, 0)..=(channel, 127))
+            .filter_map(|(&(_, key), &down)| (!down || !matches!(cc, 64 | 121)).then_some(key))
             .collect();
-        for ((_, key), (on, velocity)) in released {
-            self.gate(key, velocity, on, off);
+        for key in keys {
+            if cc == 120 {
+                self.input.sounding.remove(&(channel, key));
+            }
+            self.event(Event {
+                channel,
+                key,
+                velocity: 0,
+                time,
+            });
         }
     }
 
@@ -245,14 +432,34 @@ impl MidiStudio {
     }
 
     fn event(&mut self, e: Event) {
+        let id = (e.channel, e.key);
+        if e.velocity == 0
+            && self.input.pedal[e.channel as usize]
+            && let Some(down) = self.input.sounding.get_mut(&id)
+        {
+            *down = false;
+            return;
+        }
+        if self.input.sounding.remove(&id).is_some() {
+            self.send(Message::Off(e.channel, e.key));
+        }
         if e.velocity > 0 {
-            self.trigger(e.key, e.velocity);
+            self.input.sounding.insert(id, true);
+            if self.monitoring() {
+                self.send(Message::On(
+                    e.channel,
+                    e.key,
+                    e.velocity,
+                    self.pattern.tone.partials(),
+                ));
+            } else if self.input.linear.is_none() {
+                self.trigger(e.key, e.velocity);
+            }
         }
         let Some(take) = &mut self.input.take else {
             return;
         };
         let tick = take.position(e.time).round() as u64;
-        let id = (e.channel, e.key);
         let previous = take.held.remove(&id);
         if e.velocity > 0 {
             take.held.insert(id, (tick, e.velocity));
@@ -264,6 +471,24 @@ impl MidiStudio {
 
     // One loop at most per held key; split a wrapped gate into two editable segments.
     fn gate(&mut self, key: u8, velocity: u8, on: u64, off: u64) {
+        if let Some(pattern) = &mut self.input.linear {
+            let end = u64::from(MAX_BARS * BAR);
+            if on >= end {
+                return;
+            }
+            if pattern.notes.len() >= MAX_NOTES {
+                self.input.failed = Some("MIDI take full (4096 notes)".into());
+                return;
+            }
+            let duration = off.min(end).saturating_sub(on).max(1) as u32;
+            pattern.notes.push(Note {
+                start: on as u32,
+                duration,
+                key,
+                velocity,
+            });
+            return;
+        }
         let len = self.length_ticks();
         let start = (on % len as u64) as u32;
         let duration = off.saturating_sub(on).clamp(1, len as u64) as u32;
@@ -300,7 +525,17 @@ impl MidiStudio {
             for ((_, key), (on, velocity)) in take.held {
                 self.gate(key, velocity, on, off);
             }
-            self.checkpoint(take.before);
+            if let Some(pattern) = &mut self.input.linear {
+                let end = pattern
+                    .notes
+                    .iter()
+                    .map(|n| n.start + n.duration)
+                    .max()
+                    .unwrap_or(0);
+                pattern.bars = end.div_ceil(BAR).max(1);
+            } else {
+                self.checkpoint(take.before);
+            }
         }
     }
 
@@ -312,6 +547,10 @@ impl MidiStudio {
 
     fn reset(&mut self, time: Instant, why: &str) {
         self.finish(time);
+        if self.input.linear.is_some() {
+            self.input.failed = Some(why.into());
+        }
+        self.disconnect_monitor();
         self.triggers.clear();
         self.input.computer_keys.fill(None);
         self.message = why.into();
@@ -412,6 +651,7 @@ impl MidiStudio {
             )
             .map_err(|e| e.to_string())?;
         device.connection = Some(connection);
+        self.disconnect_monitor();
         self.input.device = Some(device);
         self.message.clear();
         Ok(())
@@ -474,6 +714,7 @@ impl MidiStudio {
                 .selected_text(name)
                 .show_ui(ui, |ui| {
                     if ui.button("Disconnect").clicked() {
+                        self.disconnect_monitor();
                         self.input.device = None;
                         self.triggers.clear();
                     }
@@ -558,6 +799,91 @@ mod tests {
         let mut studio = MidiStudio::default();
         studio.input.device = Some(device);
         (studio, writer)
+    }
+
+    #[test]
+    fn linear_take_preserves_draft_retrigger_and_per_channel_pedal() {
+        let (mut studio, mut writer) = connected();
+        let before = studio.save();
+        studio.begin_linear(120.).unwrap();
+        let t = studio.input.take.as_ref().unwrap().epoch;
+        for (ms, msg) in [
+            (0, [0x90, 60, 85]),
+            (0, [0x91, 60, 77]),
+            (0, [0xb0, 64, 64]),
+            (125, [0x90, 60, 0]),
+            (125, [0x81, 60, 60]),
+            (250, [0x90, 60, 100]),
+            (375, [0x80, 60, 0]),
+            (500, [0xb0, 64, 63]),
+            (4500, [0x91, 64, 90]),
+            (4625, [0xb1, 64, 127]),
+            (4625, [0x81, 64, 0]),
+            (4750, [0xb1, 121, 0]),
+        ] {
+            writer.receive(ms * 1000, &msg, t + Duration::from_millis(ms));
+        }
+        studio.poll(120.);
+        assert_eq!(studio.save(), before);
+        let (take, length) = studio.end_linear().unwrap();
+        assert_eq!(studio.save(), before);
+        assert_eq!(studio.revision(), 0);
+        assert_eq!(length, 11520);
+        studio.restore(&take).unwrap();
+        assert_eq!(
+            studio.notes(),
+            [
+                (0, 240, 60, 77),
+                (0, 480, 60, 85),
+                (480, 480, 60, 100),
+                (8640, 480, 64, 90)
+            ]
+        );
+    }
+
+    #[test]
+    fn wheels_decode_both_bytes_and_reset_only_their_channel() {
+        let (mut studio, mut writer) = connected();
+        let t = Instant::now();
+        for msg in [
+            [0xe0, 127, 127],
+            [0xe1, 0, 0],
+            [0xe2, 0, 64],
+            [0xb0, 1, 111],
+            [0xb1, 1, 89],
+            [0xe0, 0, 128],
+        ] {
+            writer.receive(0, &msg, t);
+        }
+        studio.poll(120.);
+        let w = studio.input.wheels;
+        assert_eq!((w[0].bend, w[1].bend, w[2].bend), (8191, -8192, 0));
+        assert_eq!((w[0].modulation, w[1].modulation), (111, 89));
+        writer.receive(0, &[0xb1, 121, 0], t);
+        studio.poll(120.);
+        let w = studio.input.wheels;
+        assert_eq!((w[0].bend, w[1].bend, w[1].modulation), (8191, 0, 0));
+    }
+
+    #[test]
+    fn linear_does_not_wrap_or_publish_an_empty_or_overflowed_take() {
+        let (mut studio, mut writer) = connected();
+        studio.begin_linear(120.).unwrap();
+        assert!(studio.end_linear().is_err());
+        studio.begin_linear(120.).unwrap();
+        studio.gate(60, 86, 61200, 63000);
+        studio.gate(70, 86, 61440, 63000);
+        let (take, length) = studio.end_linear().unwrap();
+        assert_eq!(length, 61440);
+        assert_eq!(take["notes"].as_array().unwrap().len(), 1);
+        assert_eq!(take["notes"][0]["duration"], 240);
+        studio.begin_linear(120.).unwrap();
+        let t = Instant::now();
+        for _ in 0..=CAPACITY {
+            writer.receive(0, &[0x90, 60, 100], t);
+        }
+        assert!(studio.end_linear().unwrap_err().contains("overflow"));
+        assert!(studio.notes().is_empty());
     }
 
     #[test]
