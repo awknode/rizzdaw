@@ -49,13 +49,41 @@ fn rack_field() -> Value {
             "items":{"type":"integer","minimum":0,"maximum":127},
             "description":"Sixteenth-note velocities; 0 is a rest."}
     }});
+    let mut extended = pad.clone();
+    let p = extended["properties"].as_object_mut().unwrap();
+    let page = |lo: i32, hi: i32| json!({"type":"array","minItems":16,"maxItems":16,"items":{"type":"integer","minimum":lo,"maximum":hi}});
+    p.insert(
+        "extra".into(),
+        json!({"type":"array","minItems":3,"maxItems":3,"items":page(0,127)}),
+    );
+    p.insert("expression".into(),json!({"type":"array","minItems":4,"maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"probability":page(0,100),"ratchets":page(1,4),"shift":page(-45,45),"pitch":page(-12,12),"pan":page(-100,100)}}}));
+    for (key, lo, hi) in [
+        ("cycle", 0, 64),
+        ("pitch", -12, 12),
+        ("pan", -100, 100),
+        ("attack_ms", 0, 200),
+        ("decay_ms", 0, 2000),
+    ] {
+        p.insert(
+            key.into(),
+            json!({"type":"integer","minimum":lo,"maximum":hi}),
+        );
+    }
+    for key in ["mute", "solo"] {
+        p.insert(key.into(), json!({"type":"boolean"}));
+    }
     json!({"type":["string","object"],"oneOf":[
         {"type":"string","enum":["pulse","breaks","house","empty"]},
         {"type":"object","additionalProperties":false,"required":["version","swing","pads"],
             "properties":{"version":{"type":"integer","const":1},
                 "swing":{"type":"integer","minimum":0,"maximum":60,
                     "description":"Delay odd zero-based steps by this percentage of a sixteenth."},
-                "pads":{"type":"array","minItems":4,"maxItems":4,"items":pad}}}
+                "pads":{"type":"array","minItems":4,"maxItems":4,"items":pad}}},
+        {"type":"object","additionalProperties":false,"required":["version","length","swing","pads"],
+        "properties":{"version":{"const":2},"length":{"enum":[16,32,64]},"swing":{"type":"integer","minimum":0,"maximum":60},
+        "humanize":{"type":"integer","minimum":0,"maximum":100},"seed":{"type":"integer","minimum":0,"maximum":4294967295u64},
+        "groove":{"enum":["straight","shuffle","push","pocket"]},
+        "pads":{"type":"array","minItems":4,"maxItems":16,"items":extended}}}
     ]})
 }
 

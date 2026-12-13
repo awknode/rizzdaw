@@ -1,8 +1,10 @@
 //! Independent CPAL streams for audio takes and rendered previews.
 
 mod device;
+mod guide;
 mod input;
 pub(crate) mod keyboard;
+mod meter;
 mod metronome;
 mod panel;
 mod preview;
@@ -14,6 +16,7 @@ mod worker;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use guide::Backing;
 pub(crate) use panel::position;
 pub use preview::Audition;
 
@@ -90,6 +93,10 @@ struct Preferences {
     bars: u16, // zero = manual stop
     #[serde(skip)]
     extra_passes: u16, // session only; don't silently re-arm multi-pass
+    #[serde(skip)]
+    punch: Option<(i64, i64)>, // timeline in/out, latched at Record
+    #[serde(skip)]
+    backing: Option<Backing>, // immutable snapshot for this invocation only
     click: metronome::Settings,
     #[serde(skip)]
     monitor: bool,
@@ -134,6 +141,7 @@ struct Live {
     armed: AtomicBool,
     phase: AtomicU8,
     received: AtomicU64,
+    packet: AtomicU64,
     beats_left: AtomicU8,
     first_capture_ns: AtomicU64,
     discontinuity: AtomicBool,
@@ -197,12 +205,17 @@ impl Live {
 /// UI-thread controller. Only the worker touches take files and input streams.
 pub struct Recorder {
     prefs: Preferences,
+    routes: meter::Routes,
+    probe: Option<meter::Probe>,
     devices: Option<Vec<(String, String)>>,
     default_input: Option<String>,
     live: Arc<Live>,
     trace: progress::Trace,
     worker: Option<JoinHandle<Result<Batch, String>>>,
     finished: Option<Take>,
+    // Only a successful writer delivery may attach companion passes. A later
+    // Session Takes action must never inherit the previous recording's lane.
+    companions: Vec<PathBuf>,
     review: review::Review,
     timing: timing::Timing,
     notice: String,
@@ -213,12 +226,15 @@ impl Default for Recorder {
     fn default() -> Self {
         Self {
             prefs: Preferences::load(),
+            routes: Default::default(),
+            probe: None,
             devices: None,
             default_input: None,
             live: Arc::default(),
             trace: progress::Trace::default(),
             worker: None,
             finished: None,
+            companions: Vec::new(),
             review: review::Review::default(),
             timing: timing::Timing::default(),
             notice: String::new(),
@@ -229,9 +245,10 @@ impl Default for Recorder {
 
 impl Recorder {
     fn start(&mut self, folder: PathBuf, bpm: f64, at_ticks: i64) {
-        if self.active() || self.finished.is_some() {
+        if self.active() || self.finished.is_some() || self.timing.testing() {
             return;
         }
+        self.stop_meter();
         self.review.stop();
         self.notice.clear();
         self.levels = [0.0; 2];
@@ -250,8 +267,17 @@ impl Recorder {
 
     fn finish(&mut self, batch: Result<Batch, String>) {
         self.trace = progress::Trace::default();
+        self.companions.clear();
         let result = batch.and_then(|b| {
             let delivery = b.delivery();
+            if let Ok((_, at)) = &delivery {
+                self.companions = b
+                    .files
+                    .iter()
+                    .filter(|file| file.status == TakeStatus::Saved && file.ticks == *at)
+                    .map(|file| file.path.clone())
+                    .collect();
+            }
             self.review
                 .remember(b.files, delivery.as_ref().ok().map(|(path, _)| path));
             delivery
@@ -277,6 +303,8 @@ impl Recorder {
 
     /// Call each UI frame, even when the recording window is hidden.
     pub fn poll(&mut self) {
+        self.timing.update();
+        self.poll_meter();
         self.review.poll(&mut self.notice);
         if self.worker.as_ref().is_some_and(JoinHandle::is_finished)
             && let Some(worker) = self.worker.take()
@@ -294,7 +322,7 @@ impl Recorder {
         self.worker.is_some()
     }
 
-    /// Take running, excluding count-in (not sample-locked to playback).
+    /// Take running, excluding count-in.
     pub fn recording(&self) -> bool {
         self.active()
             && self.live.phase.load(std::sync::atomic::Ordering::Acquire) == TAKING
@@ -303,6 +331,8 @@ impl Recorder {
     }
 
     pub fn stop(&mut self) {
+        self.timing.cancel();
+        self.stop_meter();
         self.review.stop();
         self.live.cancel_pending();
         self.live.stop.store(true, Relaxed);
@@ -310,6 +340,15 @@ impl Recorder {
 
     pub fn take_finished(&mut self) -> Option<Result<(PathBuf, i64), String>> {
         self.finished.take()
+    }
+
+    pub(crate) fn completed_passes(&mut self, last: &std::path::Path) -> Vec<PathBuf> {
+        let paths = std::mem::take(&mut self.companions);
+        if paths.last().is_some_and(|p| p == last) {
+            paths
+        } else {
+            vec![last.to_owned()]
+        }
     }
 }
 

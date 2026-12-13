@@ -105,6 +105,7 @@ fn fixture() -> Fixture {
 struct ArrangeApp {
     view: ArrangeView,
     model: DocumentController,
+    audition: Option<(ClipId, i64)>,
 }
 
 fn arrange_harness(fx: Fixture, w: f32, h: f32) -> Harness<'static, ArrangeApp> {
@@ -120,6 +121,9 @@ fn arrange_harness(fx: Fixture, w: f32, h: f32) -> Harness<'static, ArrangeApp> 
                 let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, ui.max_rect().size());
                 let mut intents = Intents::default();
                 s.view.show(ui, rect, &s.model, &mut intents);
+                if let Some(request) = s.view.audition.take() {
+                    s.audition = Some(request);
+                }
                 for a in intents.actions {
                     s.model.apply(a).ok();
                 }
@@ -127,6 +131,7 @@ fn arrange_harness(fx: Fixture, w: f32, h: f32) -> Harness<'static, ArrangeApp> 
             ArrangeApp {
                 view: ArrangeView::default(),
                 model: fx.model,
+                audition: None,
             },
         )
 }
@@ -178,6 +183,48 @@ fn clip_start(model: &DocumentController, clip: ClipId) -> i64 {
 fn clip_view(model: &DocumentController, clip: ClipId) -> rizz_ui::model::ClipView {
     let (ti, ci) = model.doc().find_clip(clip).unwrap();
     model.doc().tracks[ti].clips[ci].clone()
+}
+
+#[test]
+fn comp_reverse_drag_commits_once_and_folded_lanes_keep_the_mix() {
+    let mut fx = fixture();
+    let media = clip_view(&fx.model, fx.clip_a).media_id;
+    let second = ClipId::new();
+    fx.model
+        .edit(EditCommand::AddClip {
+            track: fx.track0,
+            clip: Clip::new(second, media, Ticks(BAR), Ticks(4 * BAR)).unwrap(),
+        })
+        .unwrap();
+    let first = fx.clip_a;
+    let before = fx.model.document().clone();
+    let mut h = arrange_harness(fx, 1200., 480.);
+    h.state_mut().view.set_view(0.04, 0.);
+    h.run_steps(3);
+    let at = |lane, tick| Pos2::new(x_of_tick(tick, 0.04), lane_center_y(lane));
+    click(&mut h, at(1, 2 * BAR));
+    assert_eq!(h.state().audition, Some((first, 2 * BAR)));
+    assert!(Arc::ptr_eq(h.state().model.document(), &before));
+    drag(&mut h, at(1, 4 * BAR), &[at(1, 3 * BAR), at(1, 2 * BAR)]);
+    let after = h.state().model.document().clone();
+    let clips = after.tracks()[0].clips();
+    assert_eq!(clips.len(), 3);
+    assert_eq!(
+        (clips[2].start(), clips[2].length()),
+        (Ticks(2 * BAR), Ticks(2 * BAR))
+    );
+    assert_eq!(clips[2].source_offset().get(), 96_000);
+    click(&mut h, at(0, 3 * BAR));
+    h.run_steps(2);
+    assert!(Arc::ptr_eq(h.state().model.document(), &after));
+    click(&mut h, at(0, 3 * BAR));
+    h.run_steps(2);
+    click(&mut h, Pos2::new(170., lane_center_y(2) - 9.));
+    assert_eq!(h.state().model.document().tracks()[0].clips().len(), 2);
+    h.state_mut().model.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(h.state().model.document(), &after));
+    h.state_mut().model.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(h.state().model.document(), &before));
 }
 
 // ---- The T-20 acceptance test -------------------------------------------------

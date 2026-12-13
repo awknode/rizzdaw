@@ -63,6 +63,43 @@ fn tools_launch_from_arrangement_and_focused_editor_without_recording() {
 }
 
 #[test]
+fn header_arm_switches_one_shot_target_without_editing_or_opening_input() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = workspace(&dir);
+    let app = h.state_mut().as_mut().unwrap();
+    let ids = [TrackId::new(), TrackId::new()];
+    for (id, name) in ids.into_iter().zip(["Vocal", "Guitar"]) {
+        app.session
+            .apply(ModelAction::Edit(EditCommand::AddTrack {
+                id,
+                name: name.into(),
+                color: Rgb::new(100, 180, 240),
+                index: None,
+            }))
+            .unwrap();
+    }
+    let history = app.session.undo_len();
+    h.run_steps(4);
+    for (id, name) in ids.into_iter().zip(["Vocal", "Guitar"]) {
+        h.get_by_label(&format!("Arm track {name}")).click();
+        h.run_steps(4);
+        let app = h.state().as_ref().unwrap();
+        assert_eq!(
+            app.studio.take_view(&app.session).unwrap().target.track,
+            Some(id)
+        );
+        assert!(app.studio.input_peaks().is_none());
+        assert!(app.studio.record_panel_open());
+    }
+    h.get_by_label("Disarm track Guitar").click();
+    h.run_steps(4);
+    let app = h.state().as_ref().unwrap();
+    assert!(!app.studio.record_panel_open());
+    assert!(app.studio.take_view(&app.session).is_none());
+    assert_eq!(app.session.undo_len(), history);
+}
+
+#[test]
 fn browser_search_owns_text_edits_until_blur() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let mut h = workspace(&dir);

@@ -60,6 +60,7 @@ fn recording_controls_clear_the_take_footer() {
 
 impl Studio {
     pub fn ui(&mut self, root: &mut Ui, session: &mut Session) {
+        self.drums.drop_target = None;
         if self.epoch != Some(session.studio_epoch()) {
             root.label("Finishing previous Studio job…");
             root.ctx()
@@ -710,6 +711,14 @@ impl Studio {
         {
             self.status = e;
         }
+        if self.tab == Some(Tab::Drums) && ui.add_enabled(available && !session.busy(),Button::new("Print stems"))
+            .on_hover_text("Give every active pad a separate track and mixer channel at the cursor. Undo removes the whole group.").clicked() {
+            match self.drums.update_sample(session.engine().sample_rate)
+                .and_then(|sample|session.drum_stems(&self.drums.rack,cursor(session),sample)) {
+                Ok(n)=>{self.status.clear();session.notices.push(format!("Printing {n} pad tracks…"));}
+                Err(e)=>self.status=e,
+            }
+        }
         if self.tab == Some(Tab::Midi) {
             ui.add_enabled_ui(available && self.discovery.is_none(), |ui| {
                 if self.sampled {
@@ -730,7 +739,8 @@ impl Studio {
             ui.add_enabled_ui(!self.busy(), |ui| {
                 self.destination_picker(ui, session);
                 if !session.audio.null {
-                    let hint = "Play arrangement on capture start · approximate timing, no latency compensation";
+                    self.recorder.punch_options(ui, session.doc().loop_range);
+                    let hint = "Pre-render the arrangement with built-in effects (CLAP bypassed). Count-in plays the lead-in; each pass repeats on the default output. Hardware latency still applies.";
                     let backing = ui.checkbox(&mut self.backing, "Play along");
                     tip(backing, hint);
                 }
@@ -751,11 +761,12 @@ impl Studio {
             );
         } else {
             let target = self.take_target(session);
-            let valid = target
-                .track
-                .is_none_or(|id| session.document().track(id).is_some());
+            let valid = target.track.is_none_or(|id| Self::can_overdub(session, id));
             if !valid {
-                ui.colored_label(WARNING, "That track was removed. Choose a new destination.");
+                ui.colored_label(
+                    WARNING,
+                    "Track removed or frozen. Choose a new destination.",
+                );
             }
             if active
                 && ui.is_enabled()
@@ -766,10 +777,24 @@ impl Studio {
             {
                 self.recorder.stop();
             }
-            ui.add_enabled_ui(active || (valid && !self.busy() && !session.busy()), |ui| {
+            let enabled = valid && !self.busy() && !session.busy();
+            self.guard_meter(session, enabled && ui.is_enabled());
+            let playing = self.backing && session.engine().playing;
+            if playing && !active {
+                ui.colored_label(WARNING, "Stop playback before recording with Play along.");
+            }
+            ui.add_enabled_ui(active || (enabled && !playing), |ui| {
+                let backing = (self.backing && !active).then(|| crate::capture::Backing {
+                    doc: session.document().clone(),
+                    cache: session.audio.cache.clone(),
+                    rate: session.audio.rate(),
+                });
                 self.recorder
-                    .ui(ui, &folder, session.doc().tempo_bpm, target.at);
+                    .timeline_ui(ui, &folder, session.doc().tempo_bpm, target.at, backing);
             });
+            if self.recorder.metering() && self.meter_selection.is_none() {
+                self.meter_selection = Some(session.selection());
+            }
             if !active && self.recorder.active() {
                 self.latch_take(session, target);
             }

@@ -9,19 +9,22 @@ use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait};
 use hound::{WavSpec, WavWriter};
-use rizz_core::{ConstantTempoMap, Samples, TempoBpm, Ticks, TimeMap, time::TICKS_PER_BAR};
+use rizz_core::{ConstantTempoMap, Samples, TempoBpm, Ticks, TimeMap};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use super::input::{Monitor, Tap, microphone};
 use super::{
-    Batch, CANCELLED, Frame, Live, MAX_BARS, MAX_PASSES, Preferences, Saved, TakeStatus, device,
-    metronome::{Click, CountIn},
+    Batch, CANCELLED, Frame, Live, Preferences, Saved, TakeStatus, device,
+    guide::Guide,
+    metronome::{Click, CountIn, Window},
 };
 
 #[cfg(test)]
 mod tests;
 
-fn input(prefs: &Preferences) -> Result<(cpal::Device, cpal::SupportedStreamConfig), String> {
+pub(super) fn input(
+    prefs: &Preferences,
+) -> Result<(cpal::Device, cpal::SupportedStreamConfig), String> {
     let host = device::host()?;
     let device = match &prefs.device {
         None => host.default_input_device(),
@@ -49,6 +52,8 @@ fn input(prefs: &Preferences) -> Result<(cpal::Device, cpal::SupportedStreamConf
 }
 
 struct Plan {
+    at: i64,
+    window: Window,
     ticks: i64,
     count_in: CountIn,
     skip: u64,
@@ -65,6 +70,8 @@ struct Output {
     speaker: Option<device::Playing>,
     send: Option<Producer<Frame>>,
     retired: Option<Consumer<Consumer<Frame>>>,
+    // Last owner drops only after the callback has been joined.
+    guide: Option<Arc<Guide>>,
 }
 
 impl Output {
@@ -75,7 +82,7 @@ impl Output {
         bpm: f64,
         plan: &Plan,
     ) -> Result<(), String> {
-        if !prefs.monitor && !prefs.click.audible() {
+        if !prefs.monitor && !prefs.click.audible() && prefs.backing.is_none() {
             return Ok(());
         }
         let rate = plan.spec.sample_rate;
@@ -87,21 +94,32 @@ impl Output {
         } else {
             if prefs.monitor {
                 live.rate_mismatch.store(true, Relaxed);
-                if !prefs.click.audible() {
+                if !prefs.click.audible() && prefs.backing.is_none() {
                     return Ok(());
                 }
             }
             None
         };
-        let click = if prefs.click.audible() {
+        let click = if prefs.click.audible() || prefs.backing.is_some() {
             let map = TempoBpm::new(bpm)
                 .and_then(|tempo| ConstantTempoMap::new(tempo, format.sample_rate()))
                 .map_err(|e| e.to_string())?;
-            Some(Click::new(&prefs.click, map, plan.bars))
+            self.guide = prefs
+                .backing
+                .as_ref()
+                .map(|backing| backing.render(plan.at, plan.window, map, &prefs.click, live))
+                .transpose()?
+                .map(Arc::new);
+            let mut click = Click::new(&prefs.click, map, plan.bars);
+            if prefs.punch.is_some() {
+                click.punch(plan.window);
+            }
+            Some(click)
         } else {
             None
         };
-        let (source, retired) = Monitor::new(queue, click, live.clone(), rate as usize / 100);
+        let (mut source, retired) = Monitor::new(queue, click, live.clone(), rate as usize / 100);
+        source.guide = self.guide.clone();
         self.retired = Some(retired);
         self.speaker = Some(device::speaker(&speaker, format, source)?.play()?);
         Ok(())
@@ -126,7 +144,7 @@ pub(super) fn record(
     let rate = config.sample_rate();
     let plan = Plan::new(&prefs, rate, bpm, at)?;
     live.rate.store(rate, Relaxed);
-    if prefs.bars == 0 {
+    if plan.lengths.is_empty() {
         live.riff_limit.store(plan.frames, Relaxed);
     }
     let (disk, consumer) = RingBuffer::new(rate as usize * 2);
@@ -134,6 +152,9 @@ pub(super) fn record(
     // if setup fails or a supervisor closes its own stream first.
     let mut output = Output::default();
     if let Err(error) = output.open(&prefs, &live, bpm, &plan) {
+        if prefs.backing.is_some() {
+            return Err(format!("Play along unavailable: {error}"));
+        }
         live.mute_output(error);
         output = Output::default();
     }
@@ -392,33 +413,43 @@ impl Plan {
             .and_then(|t| ConstantTempoMap::new(t, rate))
             .map_err(|e| e.to_string())?;
         let offset = (f64::from(prefs.offset_ms) * f64::from(rate) / 1000.0).round() as i64;
+        let window = Window::new(prefs)?;
+        let at = prefs.punch.map_or(at.max(0), |(a, _)| a);
         let start = map
             .ticks_to_samples(Ticks(at.max(0)))
             .0
             .saturating_add(offset);
-        let ticks = map.samples_to_ticks(Samples(start.max(0))).0;
-        // If compensation crosses project zero, trim just the excess.
-        let skip = start.min(0).unsigned_abs();
+        let mut count_in = CountIn::new(map, prefs.click.count_bars);
+        let (ticks, skip) = if prefs.punch.is_some() {
+            // Anchor BOTH punch edges. A negative offset waits for late
+            // input; a positive one takes earlier samples from the pre-roll.
+            count_in.advance(offset.max(0) as u64)?;
+            (at, offset.min(0).unsigned_abs())
+        } else {
+            // If compensation crosses project zero, trim just the excess.
+            (
+                map.samples_to_ticks(Samples(start.max(0))).0,
+                start.min(0).unsigned_abs(),
+            )
+        };
         let channels = if prefs.stereo { 2 } else { 1 };
         let limit = (u64::from(u32::MAX) - 128) / (4 * u64::from(channels));
-        if prefs.extra_passes >= MAX_PASSES || (prefs.bars == 0 && prefs.extra_passes != 0) {
-            return Err("Choose 1–8 passes and a fixed length for multiple passes".into());
-        }
-        let passes = prefs.extra_passes + 1;
-        if prefs.bars > MAX_BARS / passes {
-            return Err("Reduce passes or punch length to 128 bars total".into());
-        }
-        let bars = prefs.bars * passes;
+        let bars = if prefs.punch.is_some() {
+            0
+        } else {
+            prefs.bars * window.passes
+        };
         let mut lengths = Vec::new();
-        let frames = if bars == 0 {
+        let frames = if window.length == 0 {
             limit
         } else {
             let mut previous = 0;
-            for pass in 1..=passes {
+            for pass in 1..=window.passes {
                 // Absolute endpoints match the click grid even at fractional BPM.
-                let end = map
-                    .ticks_to_samples(Ticks(i64::from(prefs.bars * pass) * TICKS_PER_BAR))
-                    .0 as u64;
+                let end = window.endpoint(map, pass);
+                if end <= previous {
+                    return Err("Choose a longer punch range closer to project start".into());
+                }
                 if end > limit {
                     return Err("Punch too long for WAV; reduce bars".into());
                 }
@@ -428,8 +459,10 @@ impl Plan {
             previous
         };
         Ok(Self {
+            at,
+            window,
             ticks,
-            count_in: CountIn::new(map, prefs.click.count_bars),
+            count_in,
             skip,
             frames,
             lengths,

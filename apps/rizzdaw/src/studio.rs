@@ -1,4 +1,5 @@
 //! Project-scoped creation tools. Nothing in this module runs on the audio thread.
+mod arm;
 mod automation;
 mod drums;
 mod follow;
@@ -25,7 +26,7 @@ use crate::{
     sampler::Sampler,
 };
 use rizz_core::{ConstantTempoMap, Samples, TimeMap};
-use rizz_ui::model::{ModelAction, TransportCmd, UiModel};
+use rizz_ui::model::{ModelAction, UiModel};
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -61,9 +62,9 @@ pub(crate) struct Studio {
     repeating: bool,
     timeline: Option<Preview>,
     recorder: Recorder,
+    meter_selection: Option<rizz_ui::model::Selection>,
     take: takes::Destination,
     backing: bool,
-    started_backing: bool,
     last_take: Option<PathBuf>,
     printing: Option<JoinHandle<print::Output>>,
     discovery: Option<automation::Worker>,
@@ -435,6 +436,10 @@ impl Studio {
     ) {
         // Only a writer started by Record owns a latched destination. Review
         // can also deliver a file, but Use always imports to a new track.
+        let from_writer = take && matches!(self.take, takes::Destination::Capturing(..));
+        if take {
+            self.recorder.select_input_for(None);
+        }
         let track = if take
             && let takes::Destination::Capturing(target, _) = std::mem::take(&mut self.take)
         {
@@ -458,8 +463,11 @@ impl Studio {
         }
         if take {
             self.last_take = Some(path.clone());
-            if track.is_some_and(|id| session.document().track(id).is_none()) {
-                self.status = format!("Overdub track removed · File kept at {}", path.display());
+            if track.is_some_and(|id| !Self::can_overdub(session, id)) {
+                self.status = format!(
+                    "Overdub track removed or frozen · File kept at {}",
+                    path.display()
+                );
                 session.notices.push(self.status.clone());
                 return;
             }
@@ -473,6 +481,9 @@ impl Studio {
         }
         let import = if let Some(rack) = beat {
             session.import_beat(path.clone(), at_ticks, rack)
+        } else if from_writer {
+            let passes = self.recorder.completed_passes(&path);
+            session.import_passes(passes, track, at_ticks)
         } else if take {
             session.import_take(path.clone(), track, at_ticks)
         } else {
@@ -505,7 +516,6 @@ impl Studio {
         if changed {
             // External project replacement (e.g. recovery) must never transfer
             // a pending capture, preview or draft to the new editor.
-            self.started_backing = false;
             self.stop();
             if self.recorder.active() {
                 self.recorder.stop();
@@ -515,10 +525,6 @@ impl Studio {
             self.poll_take(session);
         }
         if let Some(result) = self.recorder.take_finished() {
-            if self.started_backing {
-                session.audio.transport(TransportCmd::Stop);
-                self.started_backing = false;
-            }
             self.finished(session, result, true);
         }
         if self.printing.as_ref().is_some_and(JoinHandle::is_finished)

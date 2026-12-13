@@ -1,6 +1,7 @@
-//! Session metadata only. Evicting a row never touches the WAV or a clip.
+//! Session review and opt-in recovery. Eviction never touches WAVs or clips.
+mod recovery;
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 
 use egui::{Button, ComboBox, TextEdit, Ui};
@@ -46,6 +47,7 @@ type Prepared = Result<(Vec<Frame>, u32), String>;
 
 #[derive(Default)]
 pub(super) struct Review {
+    browser: recovery::Browser,
     entries: VecDeque<Entry>,
     number: u64,
     selected: usize,
@@ -56,6 +58,10 @@ pub(super) struct Review {
 }
 
 impl Review {
+    pub fn recovering(&self) -> bool {
+        self.browser.open
+    }
+
     pub fn remember(&mut self, files: Vec<Saved>, delivered: Option<&PathBuf>) {
         for saved in files {
             self.number += 1;
@@ -88,6 +94,11 @@ impl Review {
     // Studio polls once before drawing each frame, including when hidden.
     // Don't let a late load start a preview after leaving the Record panel.
     pub fn poll(&mut self, notice: &mut String) {
+        if let Some(saved) = self.browser.poll() {
+            *notice = format!("Recovered copy ready for review · {}", saved.path.display());
+            self.remember(vec![saved], None);
+            self.entries[0].label = "Recovered copy".into();
+        }
         if !std::mem::take(&mut self.visible) {
             self.stop();
         }
@@ -139,7 +150,20 @@ impl Review {
         Ok((s.path.clone(), s.ticks))
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, notice: &mut String) -> Option<Take> {
+    pub fn ui(&mut self, ui: &mut Ui, notice: &mut String, folder: &Path, at: i64) -> Option<Take> {
+        let delivery = if self.recovering() {
+            None
+        } else {
+            self.session(ui, notice)
+        };
+        self.browser.ui(ui, folder, at);
+        if self.recovering() {
+            self.stop();
+        }
+        delivery
+    }
+
+    fn session(&mut self, ui: &mut Ui, notice: &mut String) -> Option<Take> {
         let current = self.selected;
         let takes = ui
             .horizontal_wrapped(|ui| {
@@ -229,7 +253,7 @@ impl Review {
                     *notice = e;
                 }
                 ui.add(signal::primary("Add as new track", signal::LILAC))
-                    .on_hover_text("Import at the original recording tick")
+                    .on_hover_text("Import at the position shown below")
                     .clicked()
                     .then(|| self.deliver())
             })

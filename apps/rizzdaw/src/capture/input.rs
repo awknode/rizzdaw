@@ -7,6 +7,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use super::{
     Frame, Live, device,
+    guide::Guide,
     metronome::{Click, CountIn},
 };
 
@@ -51,6 +52,7 @@ impl Tap {
             live.first_capture_ns.store(capture_ns, Relaxed);
         }
         self.previous = Some((capture_ns, frames));
+        live.packet.store(frames as u64, Relaxed);
         let base = live.received.fetch_add(frames as u64, Relaxed);
         if base <= self.count_in.frames {
             live.beats_left.store(
@@ -146,6 +148,7 @@ where
 }
 
 pub(super) struct Monitor {
+    pub guide: Option<Arc<Guide>>,
     click: Option<Click>,
     queue: Option<Consumer<Frame>>,
     retire: Producer<Consumer<Frame>>,
@@ -165,6 +168,7 @@ impl Monitor {
         let (retire, retired) = RingBuffer::new(1);
         (
             Self {
+                guide: None,
                 queue,
                 click,
                 retire,
@@ -210,8 +214,31 @@ impl device::Source for Monitor {
                 click.catch_up(received, self.live.rate.load(Relaxed));
             }
         }
-        let click = self.click.as_mut().map_or(0., Click::next);
-        self.input().map(|sample| sample + click)
+        let [left, right] = self.input();
+        let Some(clock) = self.click.as_mut() else {
+            return [left, right];
+        };
+        let [a, b] = if let Some(guide) = &self.guide {
+            // Separate devices can drift without reporting xruns. Coast
+            // across packet jitter, but never let the guide run unbounded
+            // ahead of the input, or replay missed passages after a stall.
+            let rate = self.live.rate.load(Relaxed).max(1);
+            let output_rate = u64::from(clock.rate());
+            let convert = |n: u64| n.saturating_mul(output_rate) / u64::from(rate);
+            let slack = output_rate / 100;
+            let base = received.saturating_sub(self.live.packet.load(Relaxed));
+            if clock.frame() > convert(received).saturating_add(slack) {
+                return [left, right];
+            }
+            if clock.frame().saturating_add(slack) < convert(base) {
+                clock.catch_up(base, rate);
+            }
+            guide.sample(clock.frame())
+        } else {
+            [0.; 2]
+        };
+        let click = clock.next();
+        [left + a + click, right + b + click]
     }
 }
 

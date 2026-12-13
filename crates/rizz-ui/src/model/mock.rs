@@ -144,6 +144,7 @@ impl MockModel {
                 pos += len_bars * BAR + [0, 0, BAR, 2 * BAR][(rng.next_f32() * 4.0) as usize % 4];
             }
             doc.tracks.push(TrackView {
+                comps: Vec::new(),
                 folder: None,
                 id: TrackId::new(),
                 name,
@@ -383,6 +384,7 @@ impl UiModel for MockModel {
             ModelAction::Edit(_)
             | ModelAction::Cue(_)
             | ModelAction::Folder(_)
+            | ModelAction::Comp(_)
             | ModelAction::Crossfade { .. }
             | ModelAction::RepeatLinked { .. }
             | ModelAction::UnlinkClip(_)

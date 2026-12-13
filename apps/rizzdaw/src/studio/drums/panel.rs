@@ -74,6 +74,7 @@ impl Drums {
         focused: bool,
     ) -> Option<usize> {
         let before = self.rack.clone();
+        self.clamp_selection();
         // Keep a usable step target even at the floating window's smallest size.
         ui.set_min_width(680.);
         let width = ui.available_width();
@@ -135,12 +136,12 @@ impl Drums {
                 self.velocity(ui, single_strip);
                 if !separate_sample {
                     ui.separator();
-                    self.slices(ui, rate);
+                    self.slices(ui, rate, status);
                 }
             });
         });
         if separate_sample {
-            ui.horizontal(|ui| self.slices(ui, rate));
+            ui.horizontal(|ui| self.slices(ui, rate, status));
         }
         self.edited(before, ui.input(|i| i.pointer.primary_down()), undo);
         hit
@@ -184,13 +185,17 @@ impl Drums {
             .rack
             .pads
             .iter()
-            .flat_map(|p| p.steps)
+            .flat_map(|p| (0..self.rack.bars() as usize).flat_map(|i| *p.page(i)))
             .filter(|&v| v > 0)
             .count();
         ui.horizontal(|ui| {
             ui.label(RichText::new("Build a beat").size(20.).strong());
             ui.separator();
-            ui.monospace(format!("4 BEATS   /   16 STEPS   /   {hits} HITS"));
+            ui.monospace(format!(
+                "{} PADS   /   {} STEPS   /   {hits} HITS",
+                self.rack.pads.len(),
+                self.rack.steps()
+            ));
             if ui.available_width() >= 640. {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.colored_label(TEXT_DIM, KEYS);
@@ -215,11 +220,17 @@ impl Drums {
                 .clicked()
             {
                 match Rack::preset(&name.to_ascii_lowercase()) {
-                    Ok(rack) => self.rack = rack,
+                    Ok(rack) => {
+                        self.rack = rack;
+                        self.clamp_selection();
+                    }
                     Err(e) => *status = e,
                 }
             }
         }
+        ui.menu_button("Rhythm", |ui| self.rhythm(ui, status))
+            .response
+            .on_hover_text("Length, pad banks, groove, expression, fill and variation");
         ui.separator();
         ui.colored_label(TEXT_DIM, "Swing");
         ui.add(Slider::new(&mut self.rack.swing, 0..=60).suffix("%"))
@@ -228,7 +239,11 @@ impl Drums {
         let actions = |ui: &mut Ui| {
             if ui
                 .add_enabled(
-                    self.rack.pads.iter().any(|pad| pad.steps != [0; 16]),
+                    self.rack.pads.iter().any(|pad| {
+                        pad.steps != [0; 16]
+                            || pad.extra != [[0; 16]; 3]
+                            || pad.expression != [rizz_engine::rack::Expression::default(); 4]
+                    }),
                     control("Clear steps"),
                 )
                 .on_hover_text("Keep sounds, levels and swing")
@@ -236,7 +251,7 @@ impl Drums {
                 .clicked()
             {
                 for pad in &mut self.rack.pads {
-                    pad.steps.fill(0);
+                    pad.clear();
                 }
             }
             ui.add_enabled(!self.history.is_empty(), control("Undo beat"))
@@ -270,21 +285,26 @@ impl Drums {
         let play = (width * 0.2).round();
         let level = (width * 0.3).round().max(72.);
         let voice = width - play - level - 16.;
-        let mut x = ui.next_widget_position().x + 4.;
-        for (size, text) in [(play, "PLAY"), (voice, "SOUND"), (level, "LEVEL")] {
-            ui.painter().text(
-                egui::pos2(x + size / 2., ui.next_widget_position().y + HEADER / 2.),
-                Align2::CENTER_CENTER,
-                text,
-                FontId::monospace(11.),
-                TEXT_DIM,
-            );
-            x += size + 4.;
+        if self.rack.steps() > 16 || self.rack.pads.len() > 4 {
+            self.pages(ui, width);
+        } else {
+            let mut x = ui.next_widget_position().x + 4.;
+            for (size, text) in [(play, "PLAY"), (voice, "SOUND"), (level, "LEVEL")] {
+                ui.painter().text(
+                    egui::pos2(x + size / 2., ui.next_widget_position().y + HEADER / 2.),
+                    Align2::CENTER_CENTER,
+                    text,
+                    FontId::monospace(11.),
+                    TEXT_DIM,
+                );
+                x += size + 4.;
+            }
+            ui.add_space(HEADER);
         }
-        ui.add_space(HEADER);
-        for (index, pad) in self.rack.pads.iter_mut().enumerate() {
+        let bank = self.bank();
+        for (index, pad) in self.rack.pads.iter_mut().enumerate().skip(bank).take(4) {
             let bounds = Rect::from_min_size(ui.next_widget_position(), vec2(width, row));
-            let color = COLORS[index];
+            let color = COLORS[index % 4];
             let surface = bounds.shrink2(vec2(0., (row * 0.07).round()));
             let fill = if self.row == index {
                 theme::lerp_color(RAISED, color, 0.14)
@@ -298,7 +318,15 @@ impl Drums {
                 ui.spacing_mut().interact_size.y = (row * 0.65).clamp(24., 36.);
                 let number = index + 1;
                 let sound = sound_name(&pad.sound);
-                let label = RichText::new(number.to_string()).strong().color(BG);
+                let label = RichText::new(if pad.mute {
+                    format!("M{number}")
+                } else if pad.solo {
+                    format!("S{number}")
+                } else {
+                    number.to_string()
+                })
+                .strong()
+                .color(BG);
                 if ui
                     .add_sized(
                         [play, (surface.height() - 6.).clamp(24., 56.)],
@@ -307,10 +335,14 @@ impl Drums {
                             .fill(color),
                     )
                     .accessible_name(format!("Audition pad {number}: {sound}"))
-                    .on_hover_text(format!("Audition {sound} · {number} with grid focused"))
+                    .on_hover_text(format!(
+                        "Audition {sound} · {} with grid focused",
+                        index % 4 + 1
+                    ))
                     .clicked()
                 {
                     hit = Some(index);
+                    self.row = index;
                 }
                 ComboBox::from_id_salt(("drum_voice", index))
                     .width(voice)
@@ -364,7 +396,7 @@ impl Drums {
             (width * 0.18).clamp(100., 300.)
         };
         ui.colored_label(
-            COLORS[self.row],
+            COLORS[self.row % 4],
             if shared {
                 format!("Pad {} · {:02}", self.row + 1, self.step + 1)
             } else {
@@ -379,7 +411,7 @@ impl Drums {
         .on_hover_text(KEYS);
         ui.separator();
         ui.label("Velocity");
-        let velocity = &mut pad.steps[self.step];
+        let velocity = &mut pad.page_mut(self.step / 16)[self.step % 16];
         ui.add(Slider::new(velocity, 0..=127))
             .accessible_name(format!(
                 "Velocity for pad {} step {}",
@@ -407,9 +439,12 @@ impl Drums {
         }
     }
 
-    fn slices(&mut self, ui: &mut Ui, rate: u32) {
+    fn slices(&mut self, ui: &mut Ui, rate: u32, status: &mut String) {
         if ui
-            .add_enabled(self.loading.is_none(), control("Load slice audio…"))
+            .add_enabled(
+                self.loading.is_none() && self.pad_job.is_none(),
+                control("Load slice audio…"),
+            )
             .on_hover_text("One shared file up to 16 MiB · choose a Slice in any sound menu")
             .clicked()
             && let Some(path) = rfd::FileDialog::new()
@@ -418,7 +453,30 @@ impl Drums {
         {
             self.load(path, rate);
         }
-        let (color, info) = if let Some(e) = &self.load_error {
+        if let Some(sample) = &self.sample
+            && self.loading.is_none()
+            && self.pad_job.is_none()
+            && sample.frames.len() <= 131_071 * 16
+            && ui
+                .add(control("Save bank…"))
+                .on_hover_text(
+                    "Export all 16 slices as one stereo WAV for reloading with this rack",
+                )
+                .clicked()
+            && let Some(mut path) = rfd::FileDialog::new()
+                .add_filter("Wave audio", &["wav"])
+                .set_file_name("pad-bank.wav")
+                .save_file()
+        {
+            path.set_extension("wav");
+            *status = match crate::studio::write_print(&path, &sample.frames, sample.rate) {
+                Ok(()) => format!("Pad bank saved · {}", path.display()),
+                Err(e) => format!("Could not save bank · {e}"),
+            };
+        }
+        let (color, info) = if self.pad_job.is_some() {
+            (TEXT_DIM, "Preparing pad…".to_owned())
+        } else if let Some(e) = &self.load_error {
             (WARNING, format!("Audio unchanged · {e}"))
         } else if self.loading.is_some() {
             (TEXT_DIM, "Preparing 16 slices…".to_owned())
@@ -437,7 +495,7 @@ impl Drums {
         } else {
             (
                 TEXT_DIM,
-                "Pick Slice 1–16 in Sound · Reload audio after reopening".to_owned(),
+                "Drop a WAV on a drum row or load 16 slices".to_owned(),
             )
         };
         ui.add(Label::new(RichText::new(&info).color(color)).truncate())
@@ -451,6 +509,54 @@ fn sound_name(sound: &str) -> String {
         first.make_ascii_uppercase();
     }
     label
+}
+
+#[test]
+fn rhythm_menu_pages_and_undo_work_beyond_the_first_bank() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(vec2(960., 590.))
+        .build_ui_state(
+            |ui, drums: &mut Drums| {
+                drums.sequencer(ui, &mut String::new(), 48000, None, true);
+            },
+            Drums::default(),
+        );
+    h.run_steps(3);
+    h.get_by_label("Rhythm").click();
+    h.run_steps(3);
+    h.get_by_label("Pad count").set_value_accesskit(5.);
+    h.run_steps(3);
+    h.get_by_label("32 steps").click();
+    h.run_steps(3);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    h.get_by_label("Pads 1–4 ›").click();
+    h.run_steps(3);
+    h.get_by_label("Bar 1/2 ›").click();
+    h.run_steps(3);
+    h.get_by_label("Pad 5 step 17 velocity 0").focus();
+    h.run_steps(2);
+    h.key_press(Key::Space);
+    h.run_steps(3);
+    h.get_by_label("Pad 5 step 17 velocity 100");
+    h.get_by_label("Rhythm").click();
+    h.run_steps(3);
+    h.get_by_label("Step ratchets").set_value_accesskit(3.);
+    h.run_steps(3);
+    assert_eq!(h.state().rack.pads[4].expression[1].ratchets[0], 3);
+    let before = h.state().rack.clone();
+    h.get_by_label("Fill lane").click();
+    h.run_steps(3);
+    assert_eq!(h.state().rack.pads[4].page(1)[15], 119);
+    assert_eq!(h.state().render(120., 8000).unwrap().len(), 32000);
+    h.get_by_label("Undo beat").click();
+    h.run_steps(3);
+    assert_eq!(h.state().rack, before);
+    h.get_by_label("Pulse").click();
+    h.run_steps(3);
+    h.get_by_label("Pad 4 step 16 velocity 0");
 }
 
 #[test]

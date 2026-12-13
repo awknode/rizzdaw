@@ -56,11 +56,15 @@ impl Studio {
                     ui.weak("Overdub · keep existing clips");
                 }
                 for (i, track) in session.doc().tracks.iter().enumerate() {
-                    ui.selectable_value(
-                        &mut chosen.track,
-                        Some(track.id),
-                        format!("{} · {}", i + 1, track.name),
-                    );
+                    ui.add_enabled_ui(Self::can_overdub(session, track.id), |ui| {
+                        ui.selectable_value(
+                            &mut chosen.track,
+                            Some(track.id),
+                            format!("{} · {}", i + 1, track.name),
+                        );
+                    })
+                    .response
+                    .on_disabled_hover_text("Unfreeze this track to record");
                 }
             })
             .response

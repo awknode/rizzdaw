@@ -38,14 +38,19 @@ impl Studio {
             _ => return None,
         };
         let map = ConstantTempoMap::new(doc.tempo(), engine.sample_rate).ok()?;
-        project(
+        let tick = project(
             tab,
             clip,
             doc.media().get(&clip.media())?,
             &map,
             engine.position_samples,
             self.midi.length_ticks(),
-        )
+        )?;
+        if tab == Tab::Drums {
+            tick.checked_mul(self.drums.rack.bars())
+        } else {
+            Some(tick)
+        }
     }
 }
 

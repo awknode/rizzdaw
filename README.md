@@ -9,8 +9,9 @@ project from the app or the command line.
 
 [Build and run](#build-and-run) · [First beat](#make-a-beat) · [Studio](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [MCP setup](docs/mcp.md) · [Shortcuts](#keyboard-controls)
 
-> **[Compose development preview](docs/compose.md)** · Edit linked beats,
-> record MIDI, play a live instrument and organize a song with folders and sections.
+> **[Performance development preview](docs/performance.md)** · Build a four-bar beat,
+> print pads to separate mixer channels, record several passes and pick the best phrases.
+> Includes the [Compose editing and instrument tools](docs/compose.md).
 > The [published Windows download](https://github.com/mojomast/rizzdaw/releases/tag/v0.1.0) is version 0.1.0.
 
 > **[Signal](docs/signal.md) is verified on main.** Timeline Takes, Studio Flow, Clip View, Sessions,
@@ -33,6 +34,8 @@ included. No plugins required.
 |---|---|
 | Hear a finished arrangement | Open [Afterglow Mix](#follow-a-sound) and press **Space**. |
 | Edit what you hear | Read notes, drum steps and waveforms directly on the timeline. [Click a clip](docs/workspace.md) to open its editor below. |
+| Make a drum groove | Press **Alt+2** → **Import JSON…** and open [Glass Ferry](examples/glass-ferry.json). Try **Rhythm** and [print the stems](docs/performance.md#make-a-four-bar-beat). |
+| Combine takes | Set a loop, press **Alt+4**, enable **Punch loop range** and set two passes. [Drag across a waveform](docs/performance.md#pick-the-best-phrases) to keep a phrase. |
 | Layer a performance | Press **Alt+4** for a new track, or right-click a lane and choose **Overdub here**. Check the start marker and press [Record](docs/studio.md#record-a-take). |
 | Write something together | Build [Radio Walk](docs/link.md), a four-bar song with an editable drum grid, bass ducking and a moving filter. |
 | Shape a sound | Select a track, open **Ideas**, and compare changes before you apply one. |

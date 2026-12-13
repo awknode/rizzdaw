@@ -79,6 +79,28 @@ pub fn align_wavs(reference: &Path, recorded: &Path) -> Result<Alignment, Error>
     measure(rate, a, b)
 }
 
+/// Worker-only equivalent for a live probe. Keep captured audio in memory.
+/// As with WAV input, analyze at most the first two seconds of each signal.
+pub fn align_mono(rate: u32, reference: &[f32], recorded: &[f32]) -> Result<Alignment, Error> {
+    if !(8000..=MAX_RATE).contains(&rate) {
+        return Err(Error::UnsupportedRate);
+    }
+    let samples = |input: &[f32]| {
+        input
+            .iter()
+            .take(SECONDS * rate as usize)
+            .map(|&v| {
+                if v.is_finite() && v.abs() <= 16. {
+                    Ok(f64::from(v))
+                } else {
+                    Err(Error::InvalidSample)
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()
+    };
+    measure(rate, samples(reference)?, samples(recorded)?)
+}
+
 // A deliberately narrow RIFF reader: cap all header chunks at 64 KiB total,
 // avoid full-file decoding and never drop damaged packets (changes the lag).
 fn read_wav(path: &Path) -> Result<(u32, Vec<f64>), Error> {

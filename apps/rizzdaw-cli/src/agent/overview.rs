@@ -18,12 +18,15 @@ pub(super) fn drums(rack: &Rack) -> Value {
         .pads
         .iter()
         .map(|pad| {
-            let count = pad.steps.iter().filter(|&&v| v != 0).count();
+            let count = (0..rack.bars())
+                .flat_map(|i| pad.page(i as usize))
+                .filter(|&&v| v != 0)
+                .count();
             hits += count;
             json!({"sound":pad.sound, "hit_count":count})
         })
         .collect();
-    json!({"swing":rack.swing, "hit_count":hits, "pads":pads})
+    json!({"swing":rack.swing, "hit_count":hits, "pads":pads,"steps":rack.steps(),"bars":rack.bars()})
 }
 
 pub(super) fn summarize(view: &mut Value) {

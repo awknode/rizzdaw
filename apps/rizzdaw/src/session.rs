@@ -852,6 +852,26 @@ impl Session {
         .map(|_| ())
     }
 
+    pub(crate) fn import_passes(
+        &mut self,
+        paths: Vec<PathBuf>,
+        track: Option<rizz_core::TrackId>,
+        at_ticks: i64,
+    ) -> Result<(), String> {
+        if paths.is_empty() || paths.len() > 8 {
+            return Err("Expected one to eight recorded passes".into());
+        }
+        self.apply_with_source(
+            ModelAction::ImportFiles {
+                paths,
+                track,
+                at_ticks,
+            },
+            crate::media::ImportSource::Take,
+        )
+        .map(|_| ())
+    }
+
     pub(crate) fn import_take(
         &mut self,
         path: PathBuf,

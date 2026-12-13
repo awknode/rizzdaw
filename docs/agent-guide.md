@@ -109,7 +109,8 @@ For example, send the following request to an agent with CLI access:
 | Move a control over time | Mix Map → Automation | `automate` |
 | Add and adjust built-in effects | Devices | `insert`, `device` |
 
-`rack` accepts a preset name or a complete four-pad object. It changes
+`rack` accepts a preset name, a v1 four-pad object or a [v2 pattern with
+4–16 pads and up to 64 steps](performance.md#render-the-same-pattern-from-the-cli). It changes
 the draft, so use `beat` and `audio` as well if you need sound in the mix.
 Sample paths are never part of a drum draft. `audio` uses a WAV beside
 the project and accepts a bare filename. Set tempo before attaching audio.

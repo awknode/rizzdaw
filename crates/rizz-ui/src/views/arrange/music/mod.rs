@@ -45,6 +45,14 @@ pub(super) fn paint(shapes: &mut Vec<Shape>, preview: &ClipPreview, canvas: Canv
     };
     match preview.music.as_ref() {
         Music::Beat { steps, swing } => plot.steps(steps, *swing, preview.span / 16.),
+        Music::Rhythm { rows, swing } => {
+            if let Some(row) = rows.first().filter(|r| matches!(r.len(), 16 | 32 | 64))
+                && rows.len() <= 16
+                && rows.iter().all(|r| r.len() == row.len())
+            {
+                plot.steps(rows, *swing, preview.span / row.len() as f64);
+            }
+        }
         Music::Roll { notes, .. } => plot.roll(notes),
     }
 }
@@ -74,15 +82,15 @@ impl Plot<'_> {
         )
     }
 
-    fn steps(&mut self, steps: &[[u8; 16]; 4], swing: u8, step: f64) {
+    fn steps(&mut self, steps: &[impl AsRef<[u8]>], swing: u8, step: f64) {
         let area = self.canvas.wave;
-        let row = area.height() / 4.;
+        let row = area.height() / steps.len() as f32;
         let width = (step * self.canvas.ppt) as f32;
         let tiny = width < 5.;
         // Quarter bands and a recessed gutter stay readable even when a
         // whole bar is just 38 points and empty individual wells would blur.
         if width >= 1.5 {
-            for beat in 0..4 {
+            for beat in 0..(steps[0].as_ref().len() / 4) as i32 {
                 let at = |n| self.x(f64::from(n * 4) * step).round();
                 let (x, right) = (at(beat), at(beat + 1));
                 if beat % 2 == 0 {
@@ -97,8 +105,9 @@ impl Plot<'_> {
                 }
             }
         }
-        let height = (row - (row * 0.21).clamp(1.5, 4.)).min(24.);
+        let height = (row - (row * 0.21).clamp(1.5, 4.)).clamp(1., 24.);
         for (index, pad) in steps.iter().enumerate() {
+            let pad = pad.as_ref();
             let center = area.top() + (index as f32 + 0.5) * row;
             let bottom = center + height * 0.5;
             if tiny {

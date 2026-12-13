@@ -22,7 +22,7 @@ pub(super) enum Destination {
 fn valid(session: &Session, target: TakeTarget) -> bool {
     target
         .track
-        .is_none_or(|id| session.document().track(id).is_some())
+        .is_none_or(|id| Studio::can_overdub(session, id))
 }
 
 impl Studio {
@@ -41,12 +41,13 @@ impl Studio {
             self.reset_take();
             session
                 .notices
-                .push("Overdub track removed · Choose another track".into());
+                .push("Overdub track removed or frozen · Choose another track".into());
             return;
         }
         self.switch(Some(Tab::Record));
         if let Some(mut target) = target {
             target.at = target.at.max(0);
+            self.recorder.select_input_for(target.track);
             self.take = Destination::Ready(Some(target));
             if !session.engine().playing {
                 session
@@ -58,6 +59,7 @@ impl Studio {
 
     pub(super) fn reset_take(&mut self) {
         if !self.busy() {
+            self.recorder.select_input_for(None);
             self.take = if self.record_panel_open() {
                 Destination::Ready(None)
             } else {
@@ -67,7 +69,7 @@ impl Studio {
     }
 
     pub(super) fn take_target(&self, session: &Session) -> TakeTarget {
-        match self.take {
+        let mut target = match self.take {
             Destination::Ready(Some(target))
             | Destination::Capturing(target, _)
             | Destination::Importing(target) => target,
@@ -75,7 +77,13 @@ impl Studio {
                 track: None,
                 at: cursor(session),
             },
+        };
+        if matches!(self.take, Destination::Ready(_) | Destination::Idle)
+            && let Some(start) = self.recorder.punch_start(session.doc().loop_range)
+        {
+            target.at = start;
         }
+        target
     }
 
     /// Use precisely the tick handed to the writer, not a second cursor read.
@@ -88,27 +96,13 @@ impl Studio {
     }
 
     pub(super) fn poll_take(&mut self, session: &mut Session) {
-        match self.take {
-            Destination::Ready(Some(target)) if !valid(session, target) => {
-                self.reset_take();
-                session
-                    .notices
-                    .push("Overdub track removed · Recording reset to new track".into());
-            }
-            Destination::Capturing(target, _)
-                if self.recorder.recording()
-                    && self.backing
-                    && !self.started_backing
-                    && !session.engine().playing =>
-            {
-                // The playhead may have moved since arming, including during count-in.
-                session
-                    .audio
-                    .transport(TransportCmd::Seek(Ticks(target.at)));
-                session.audio.transport(TransportCmd::Play);
-                self.started_backing = true;
-            }
-            _ => {}
+        if let Destination::Ready(Some(target)) = self.take
+            && !valid(session, target)
+        {
+            self.reset_take();
+            session
+                .notices
+                .push("Overdub track removed or frozen · Recording reset to new track".into());
         }
     }
 

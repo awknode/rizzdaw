@@ -29,6 +29,8 @@
 //! [`ModelAction::ImportFiles`]. The view cannot decode audio; the action is
 //! the documented seam that `apps/rizzdaw` (T-22) wires.
 
+mod arm;
+mod comp;
 mod context;
 pub use context::Stretch;
 use context::crossfade_toggle;
@@ -176,6 +178,18 @@ pub struct ArrangeView {
     overview_drag: Option<overview::Drag>,
     /// Native recorder feedback; never creates a document track or clip.
     pub take: Option<crate::model::take::TakeView>,
+    /// One-frame host request: audition a take starting at a project tick.
+    pub audition: Option<(ClipId, i64)>,
+    /// Host preview in progress, for the lane's Stop button.
+    pub auditioning: Option<ClipId>,
+    folded_takes: std::collections::HashSet<ClipId>,
+    comp_drag: Option<(ClipId, f64)>,
+    /// The desktop host supports arming one recording destination at a time.
+    pub show_arm: bool,
+    /// One-frame request to toggle the destination by stable track ID.
+    pub toggle_arm: Option<rizz_core::TrackId>,
+    /// Linear input peaks for the current take, including explicit level checks.
+    pub input_peaks: Option<[f32; 2]>,
     last_take: Option<take::Focus>,
     reveal: bool,
     keyboard_selection: Option<Selection>,
@@ -227,6 +241,13 @@ impl Default for ArrangeView {
             overview_open: true,
             overview_drag: None,
             take: None,
+            audition: None,
+            auditioning: None,
+            folded_takes: Default::default(),
+            comp_drag: None,
+            show_arm: false,
+            toggle_arm: None,
+            input_peaks: None,
             last_take: None,
             reveal: false,
             keyboard_selection: None,
@@ -500,6 +521,7 @@ impl ArrangeView {
         native: bool,
     ) {
         self.clicked_clip = None;
+        self.audition = None;
         self.record_here = None;
         self.stretch = None;
         let doc = model.doc();
@@ -524,7 +546,7 @@ impl ArrangeView {
             Pos2::new(rect.left(), lanes.top()),
             Pos2::new(lanes.left(), rect.bottom()),
         );
-        let rows = folders::Rows::new(doc);
+        let rows = folders::Rows::new(doc).with_passes(doc, &self.folded_takes);
         let take =
             take::Focus::resolve(self.take.as_ref().filter(|_| native), doc).map(|mut focus| {
                 focus.index = rows.take_row(focus.index);
@@ -972,14 +994,36 @@ impl ArrangeView {
         let mut batch = WaveformBatch::new(id.value(), atlas.clone());
         let mut clip_shapes = Vec::with_capacity(512);
         let mut text_jobs = Vec::new();
+        let previews = self.previews.clone();
         let secs_per_tick = 60.0 / (doc.tempo_bpm * 960.0);
         let mut drag_started = false;
         let mut keyboard_clip = None;
         // Scrolled-off handles must not steal clicks from the ruler, cues or headers.
         let lane_clip = ui.clip_rect();
         ui.set_clip_rect(lane_clip.intersect(lanes));
+        let comp = comp::Canvas {
+            lanes,
+            x_of: &x_of,
+            tick_at: &tick_at,
+            atlas: &atlas,
+            samples_scale: secs_per_tick / ppt,
+        };
         for i in track_range.clone() {
+            let row = Rect::from_x_y_ranges(lanes.x_range(), lane_y(i) + 2.0..=lane_y(i + 1) - 3.0);
             let track_index = match &rows.0[i] {
+                folders::Row::Pass(index, stack, pass) => {
+                    self.take_lane(
+                        ui,
+                        row,
+                        &doc.tracks[*index],
+                        stack,
+                        *pass,
+                        &comp,
+                        &mut batch,
+                        intents,
+                    );
+                    continue;
+                }
                 folders::Row::Track(index) => *index,
                 folders::Row::Group(_, members) => {
                     let row = Rect::from_x_y_ranges(lanes.x_range(), lane_y(i)..=lane_y(i + 1));
@@ -991,7 +1035,19 @@ impl ArrangeView {
             let y0 = lane_y(i) + 2.0;
             let y1 = lane_y(i + 1) - 3.0;
             let alpha = if track.mute { 0.45 } else { 1.0 };
-            for clip in &track.clips {
+            let mut stacks = track.comps.iter().peekable();
+            for (ci, clip) in track.clips.iter().enumerate() {
+                if let Some(stack) = stacks.peek()
+                    && ci >= stack.sources.start
+                {
+                    if ci == stack.sources.start {
+                        self.comp_summary(ui, row, track, stack, &comp, &mut batch);
+                    }
+                    if ci + 1 == stack.overlays.end {
+                        stacks.next();
+                    }
+                    continue;
+                }
                 let x0 = x_of(clip.start as f64);
                 let x1 = x_of(clip.end() as f64);
                 if x1 < lanes.left() - 2.0 || x0 > lanes.right() + 2.0 {
@@ -1000,7 +1056,7 @@ impl ArrangeView {
                 let color = clip.color.unwrap_or(track.color);
                 let body = Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1.max(x0 + 1.0), y1));
                 let source = if native && clip.media.is_some_and(|m| m < atlas.media.len()) {
-                    self.previews.get(&clip.id)
+                    previews.get(&clip.id)
                 } else {
                     None
                 };
@@ -1948,6 +2004,10 @@ impl ArrangeView {
                 Pos2::new(headers.right(), lane_y(i + 1)),
             );
             let i = match &rows.0[i] {
+                folders::Row::Pass(index, stack, pass) => {
+                    self.take_header(&mut child, row, &doc.tracks[*index], stack, *pass, intents);
+                    continue;
+                }
                 folders::Row::Track(index) => *index,
                 folders::Row::Group(folder, members) => {
                     self.folder_header(&mut child, row, folder, members, doc, intents);
@@ -2018,9 +2078,16 @@ impl ArrangeView {
             } else {
                 row.top() + 18.0
             };
+            let armed = self
+                .take
+                .as_ref()
+                .is_some_and(|take| take.target.track == Some(t.id));
             let name_rect = Rect::from_min_max(
                 Pos2::new(row.left() + 14.0, name_y - 9.0),
-                Pos2::new(row.right() - 64.0, name_y + 9.0),
+                Pos2::new(
+                    row.right() - if self.show_arm { 92. } else { 64. },
+                    name_y + 9.0,
+                ),
             );
             super::track_title(
                 &child,
@@ -2032,6 +2099,10 @@ impl ArrangeView {
                 if t.mute { TEXT_DIM } else { TEXT },
             );
             let btn = Vec2::new(24.0, 20.0);
+            if self.show_arm {
+                let rect = Rect::from_center_size(Pos2::new(row.right() - 74., name_y), btn);
+                self.arm_button(&mut child, t, rect, armed);
+            }
             let m_rect = Rect::from_center_size(Pos2::new(row.right() - 46.0, name_y), btn);
             let s_rect = Rect::from_center_size(Pos2::new(row.right() - 18.0, name_y), btn);
             if child
@@ -2066,6 +2137,10 @@ impl ArrangeView {
                     Vec2::new(row.width() - 32.0, 7.0),
                 );
                 if mr.bottom() < row.bottom() - 2.0 {
+                    if armed && let Some(peaks) = self.input_peaks {
+                        arm::input_meter(&mut child, t, mr, peaks);
+                        continue;
+                    }
                     child.put(
                         mr,
                         StereoMeter::new(

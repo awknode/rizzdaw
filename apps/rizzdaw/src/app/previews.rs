@@ -121,11 +121,43 @@ fn decode(text: &str) -> Option<Source> {
     }
     let recipe = fields.get("org.rizzdaw.rack")?;
     let pads = recipe.get("pads")?.as_array()?;
-    if pads.len() != 4 || !pads.iter().all(Value::is_object) {
+    if !(4..=16).contains(&pads.len()) || !pads.iter().all(Value::is_object) {
         return None;
     }
     let rack = Rack::deserialize(recipe).ok()?;
     rack.validate().ok()?;
+    if rack.version == 2 {
+        let rows = rack
+            .pads
+            .iter()
+            .enumerate()
+            .map(|(index, pad)| {
+                let enabled = rack.active(index);
+                let cycle = if pad.cycle == 0 {
+                    rack.steps()
+                } else {
+                    usize::from(pad.cycle)
+                };
+                (0..rack.steps())
+                    .map(|step| {
+                        let step = step % cycle;
+                        if enabled {
+                            pad.page(step / 16)[step % 16]
+                        } else {
+                            0
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        return Some(Source {
+            music: Arc::new(Music::Rhythm {
+                rows,
+                swing: rack.swing,
+            }),
+            roll_ticks: None,
+        });
+    }
     Some(Source {
         music: Arc::new(Music::Beat {
             steps: std::array::from_fn(|i| rack.pads[i].steps),

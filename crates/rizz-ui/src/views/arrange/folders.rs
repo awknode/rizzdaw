@@ -14,6 +14,7 @@ mod tests;
 
 pub(super) enum Row<'a> {
     Track(usize),
+    Pass(usize, &'a crate::model::comp::Stack, usize),
     Group(&'a Folder, Vec<usize>),
 }
 
@@ -41,6 +42,27 @@ impl<'a> Rows<'a> {
                 }
             } else {
                 rows.push(Row::Track(i));
+            }
+        }
+        Self(rows)
+    }
+
+    pub fn with_passes(self, doc: &'a DocView, hidden: &HashSet<ClipId>) -> Self {
+        if !doc.tracks.iter().any(|t| !t.comps.is_empty()) {
+            return self;
+        }
+        let mut rows = Vec::new();
+        for row in self.0 {
+            if let Row::Track(index) = row {
+                let track = &doc.tracks[index];
+                rows.push(row);
+                for stack in &track.comps {
+                    if !hidden.contains(&track.clips[stack.sources.start].id) {
+                        rows.extend(stack.sources.clone().map(|i| Row::Pass(index, stack, i)));
+                    }
+                }
+            } else {
+                rows.push(row);
             }
         }
         Self(rows)

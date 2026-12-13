@@ -12,6 +12,11 @@ pub(in super::super) fn description(music: &Music) -> String {
             notes.len(),
             if notes.len() == 1 { "note" } else { "notes" }
         ),
+        Music::Rhythm { rows, swing } => format!(
+            "Drums · {} pads × {} steps · {swing}% swing\nClick to open in Studio",
+            rows.len(),
+            rows.first().map_or(0, Vec::len)
+        ),
         Music::Beat { steps, swing } => {
             let hits = steps.iter().flatten().filter(|&&v| v > 0).count();
             let unit = if hits == 1 { "hit" } else { "hits" };
@@ -95,7 +100,7 @@ pub(in super::super) fn badge(
             mark(5., 5., 3., ink);
             mark(8., 2., 4., ink);
         }
-        Music::Beat { .. } => {
+        Music::Beat { .. } | Music::Rhythm { .. } => {
             for row in 0..3 {
                 for col in 0..3 {
                     let lit = matches!((row, col), (0, 0 | 2) | (1, 1) | (2, 0));

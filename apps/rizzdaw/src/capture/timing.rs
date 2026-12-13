@@ -1,13 +1,15 @@
-//! Read-only file comparison; only an explicit button press returns an offset.
+//! File comparison or an opt-in loopback test. Only a click applies an offset.
+mod probe;
 
 use std::path::PathBuf;
+use std::sync::{Arc, atomic::Ordering::Relaxed};
 use std::thread::JoinHandle;
 
 use egui::{Button, Label, Ui};
 use rizz_engine::alignment::{Alignment, align_wavs};
 use rizz_ui::theme::tokens::{SUCCESS, WARNING};
 
-use super::MAX_OFFSET_MS;
+use super::{Live, MAX_OFFSET_MS, Preferences};
 
 type Report = Result<Alignment, String>;
 
@@ -17,6 +19,11 @@ pub(super) struct Timing {
     files: [Option<PathBuf>; 2],
     worker: Option<JoinHandle<Report>>,
     report: Option<Report>,
+    route: Option<probe::Route>,
+    confirmed: bool,
+    live: Option<Arc<Live>>,
+    cancelled: bool,
+    visible: bool,
 }
 
 impl Timing {
@@ -41,22 +48,89 @@ impl Timing {
         if self.worker.as_ref().is_some_and(JoinHandle::is_finished)
             && let Some(worker) = self.worker.take()
         {
+            self.live = None;
             self.report = Some(
                 worker
                     .join()
                     .unwrap_or_else(|_| Err("Timing check failed.".into())),
             );
+            if self.cancelled {
+                self.report = None;
+                self.cancelled = false;
+            }
         }
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, current: i32) -> Option<i32> {
+    pub fn cancel(&mut self) {
+        self.confirmed = false;
+        if let Some(live) = &self.live {
+            live.stop.store(true, Relaxed);
+            self.cancelled = true;
+        }
+    }
+
+    pub fn update(&mut self) {
+        if !std::mem::take(&mut self.visible) {
+            self.cancel();
+        }
+        self.poll();
+    }
+
+    pub fn testing(&self) -> bool {
+        self.live.is_some()
+    }
+
+    pub fn ui(&mut self, ui: &mut Ui, prefs: &Preferences, input: &str) -> Option<i32> {
+        let current = prefs.offset_ms;
+        self.visible = true;
         self.poll();
         ui.horizontal(|ui| {
             ui.strong("RECORD TIMING");
-            if ui.button("Back to input").clicked() {
+            if ui
+                .add_enabled(!self.testing(), Button::new("Back to input"))
+                .clicked()
+            {
                 self.open = false;
+                self.confirmed = false;
+                if self.route.take().is_some() {
+                    self.report = None;
+                }
             }
         });
+        if self.route.is_some() {
+            self.loopback(ui, prefs, input);
+        } else {
+            self.files_ui(ui, prefs);
+        }
+        if self.worker.is_some() {
+            if self.testing() {
+                if ui.button("Cancel test").clicked() {
+                    self.cancel();
+                }
+            } else {
+                ui.label("Comparing WAVs…");
+            }
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(33));
+        }
+        self.suggestion(ui, current)
+    }
+
+    fn files_ui(&mut self, ui: &mut Ui, prefs: &Preferences) {
+        if ui
+            .add_enabled(
+                self.worker.is_none(),
+                Button::new("Set up automatic loopback test"),
+            )
+            .clicked()
+        {
+            self.report = None;
+            match probe::Route::prepare(prefs) {
+                Ok(route) => self.route = Some(route),
+                Err(error) => self.report = Some(Err(error)),
+            }
+            return;
+        }
         ui.label("Compare one sharp sound with a recording of that same sound. Use a zero-offset take and keep the leading silence.");
         ui.small("Same start and sample rate · first 2 seconds · no clock sync");
         ui.add_space(4.);
@@ -93,11 +167,60 @@ impl Timing {
                 self.measure();
             }
         });
-        if self.worker.is_some() {
-            ui.label("Comparing WAVs…");
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(33));
+    }
+
+    fn loopback(&mut self, ui: &mut Ui, prefs: &Preferences, input: &str) {
+        let Some(route) = self.route.as_ref() else {
+            return;
+        };
+        if !route.matches(prefs) {
+            self.cancel();
+            self.report = None;
+            ui.colored_label(WARNING, "Input changed. Go back and set up the test again.");
+            return;
         }
+        ui.label(format!(
+            "Default output · {} → {input} · channel {}",
+            route.name,
+            prefs.channel + 1
+        ));
+        ui.small("Two quiet bursts · 3 s in memory · no monitoring. Estimates fixed recording click delay only.");
+        if self.testing() {
+            ui.label(if self.cancelled {
+                "Stopping…"
+            } else {
+                "Measuring loopback…"
+            });
+            return;
+        }
+        ui.colored_label(WARNING, "Use a wired or digital loopback. Turn down speakers and disable direct monitoring to avoid feedback.");
+        ui.checkbox(
+            &mut self.confirmed,
+            "I checked this loopback route and levels",
+        );
+        if ui
+            .add_enabled(self.confirmed, Button::new("Play cues and measure"))
+            .clicked()
+        {
+            let route = route.clone();
+            self.report = None;
+            self.confirmed = false;
+            let live = Arc::<Live>::default();
+            let shared = live.clone();
+            match std::thread::Builder::new()
+                .name("loopback-test".into())
+                .spawn(move || route.run(shared))
+            {
+                Ok(job) => {
+                    self.live = Some(live);
+                    self.worker = Some(job);
+                }
+                Err(e) => self.report = Some(Err(e.to_string())),
+            }
+        }
+    }
+
+    fn suggestion(&mut self, ui: &mut Ui, current: i32) -> Option<i32> {
         let result = match self.report.as_ref()? {
             Ok(result) => *result,
             Err(error) => {
@@ -135,6 +258,8 @@ impl Timing {
         ui.small("Existing takes stay put. Audio before project start will be trimmed.");
         if ui.button("Use correction").clicked() {
             self.open = false;
+            self.route = None;
+            self.confirmed = false;
             self.report = None;
             return Some(offset);
         }
@@ -148,6 +273,33 @@ mod tests {
     use crate::capture::Recorder;
     use egui_kittest::{Harness, kittest::Queryable};
     use std::path::Path;
+
+    #[test]
+    fn hidden_probe_cancels_and_discards_late_advice() {
+        let mut recorder = Recorder::default();
+        let live = Arc::<Live>::default();
+        recorder.timing.live = Some(live.clone());
+        recorder.timing.worker = Some(std::thread::spawn(|| {
+            Ok(Alignment {
+                lag_frames: 480,
+                sample_rate: 48000,
+                confidence: 1.,
+                inverted: false,
+            })
+        }));
+        recorder.start(PathBuf::new(), 120., 0);
+        assert!(!recorder.active());
+        recorder.poll();
+        assert!(live.stop.load(Relaxed));
+        let start = std::time::Instant::now();
+        while recorder.timing.testing() {
+            assert!(start.elapsed().as_secs() < 5);
+            recorder.poll();
+            std::thread::yield_now();
+        }
+        assert!(recorder.timing.report.is_none());
+        assert!(recorder.take_finished().is_none());
+    }
 
     #[test]
     fn worker_reads_a_pair_without_changing_the_manual_offset() {

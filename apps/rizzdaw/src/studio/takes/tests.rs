@@ -107,7 +107,7 @@ fn cursor_take_then_overdub_keeps_original_and_undo_restores_both_snapshots() {
 }
 
 #[test]
-fn multi_pass_uses_last_once_and_review_never_inherits_an_overdub() {
+fn multi_pass_stacks_all_complete_lanes_and_review_never_inherits_an_overdub() {
     let (dir, mut s, mut studio) = setup();
     let first = wav(dir.path(), "Take-1.wav");
     let last = wav(dir.path(), "Take-2.wav");
@@ -118,6 +118,14 @@ fn multi_pass_uses_last_once_and_review_never_inherits_an_overdub() {
     settle(&mut s, &mut studio);
     assert_eq!(studio.last_take, Some(last));
     assert_eq!(s.doc().tracks.len(), tracks + 1);
+    let lanes = &s.doc().tracks[tracks].clips;
+    assert_eq!(lanes.len(), 2);
+    assert_ne!(lanes[0].media_id, lanes[1].media_id);
+    assert_eq!(lanes[0].start, lanes[1].start);
+    assert_eq!(s.selection().clips, vec![lanes[1].id]);
+    s.apply(ModelAction::Undo).unwrap();
+    assert_eq!(s.doc().tracks.len(), tracks);
+    s.apply(ModelAction::Redo).unwrap();
     let target = TakeTarget {
         track: Some(s.doc().tracks[tracks].id),
         at: 960,
@@ -126,7 +134,7 @@ fn multi_pass_uses_last_once_and_review_never_inherits_an_overdub() {
     studio.finished(&mut s, Ok((first, 0)), true);
     settle(&mut s, &mut studio);
     assert_eq!(s.doc().tracks.len(), tracks + 2);
-    assert_eq!(s.doc().tracks[tracks].clips.len(), 1);
+    assert_eq!(s.doc().tracks[tracks].clips.len(), 2);
     assert_eq!(s.doc().tracks[tracks + 1].clips[0].start, 0);
 }
 

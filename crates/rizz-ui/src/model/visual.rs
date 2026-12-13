@@ -12,8 +12,19 @@ pub struct NoteMark {
 /// Validated source data, shared when a clip moves or is trimmed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Music {
-    Roll { notes: Vec<NoteMark>, tone: String },
-    Beat { steps: [[u8; 16]; 4], swing: u8 },
+    Roll {
+        notes: Vec<NoteMark>,
+        tone: String,
+    },
+    Beat {
+        steps: [[u8; 16]; 4],
+        swing: u8,
+    },
+    /// Bounded multi-bar preview. Each row spans the full pattern after cycling.
+    Rhythm {
+        rows: Vec<Vec<u8>>,
+        swing: u8,
+    },
 }
 /// Geometry needed to project one clip at the current project tempo.
 #[derive(Clone, Debug, PartialEq)]

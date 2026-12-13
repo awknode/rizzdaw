@@ -16,6 +16,7 @@
 //! [`DeviceId`]) so views can construct [`EditCommand`]s directly.
 
 mod controller;
+pub use controller::comp;
 pub mod folders;
 pub use controller::linked;
 mod mock;
@@ -103,6 +104,8 @@ pub struct DeviceView {
 /// A track as the UI sees it (a projection of `rizz_core::Track`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackView {
+    /// Equal-span audio passes and their active regions, in timeline order.
+    pub comps: Vec<comp::Stack>,
     /// Arrangement-only folder membership; independent of audio routing.
     pub folder: Option<folders::Folder>,
     /// Stable track identity; used in [`EditCommand`]s.
@@ -277,6 +280,8 @@ pub struct Activity {
 /// User intent reported by the UI.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModelAction {
+    /// Select a region from a take, or return a stack to its latest pass.
+    Comp(comp::Edit),
     /// One undoable arrangement organization change.
     Folder(folders::FolderEdit),
     /// Transport control.

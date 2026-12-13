@@ -1,13 +1,19 @@
-//! One-bar drum patterns. Prepare PCM on the control thread, never in process_block.
+//! Drum patterns. Prepare PCM on the control thread, never in process_block.
 
 use std::{f32::consts::TAU, path::Path};
 
 use rizz_core::TempoBpm;
 use serde::{Deserialize, Serialize};
 
+mod rhythm;
+pub use rhythm::{Expression, Groove};
 #[cfg(test)]
 mod tests;
 mod wav;
+
+fn is_default<T: PartialEq + Default>(value: &T) -> bool {
+    value == &T::default()
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -16,6 +22,15 @@ pub struct Rack {
     /// Delay odd zero-based steps by this percentage of one sixteenth.
     pub swing: u8,
     pub pads: Vec<Pad>,
+    /// Zero only for legacy one-bar recipes.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub length: u8,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub seed: u32,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub humanize: u8,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub groove: Groove,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -25,6 +40,25 @@ pub struct Pad {
     pub gain_db: f32,
     /// MIDI-style velocity; zero is a rest.
     pub steps: [u8; 16],
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub extra: [[u8; 16]; 3],
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub expression: [Expression; 4],
+    /// Zero follows pattern length. Otherwise repeat the first N cells.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub cycle: u8,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub mute: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub solo: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub pitch: i8,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub pan: i8,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub attack_ms: u16,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub decay_ms: u16,
 }
 
 fn pad(sound: &str, steps: [u8; 16]) -> Pad {
@@ -32,6 +66,15 @@ fn pad(sound: &str, steps: [u8; 16]) -> Pad {
         sound: sound.into(),
         gain_db: 0.0,
         steps,
+        extra: Default::default(),
+        expression: Default::default(),
+        cycle: 0,
+        mute: false,
+        solo: false,
+        pitch: 0,
+        pan: 0,
+        attack_ms: 0,
+        decay_ms: 0,
     }
 }
 
@@ -39,6 +82,10 @@ impl Default for Rack {
     fn default() -> Self {
         Self {
             version: 1,
+            length: 0,
+            seed: 0,
+            groove: Groove::Straight,
+            humanize: 0,
             swing: 18,
             pads: vec![
                 pad(
@@ -101,17 +148,40 @@ impl Rack {
         };
         Ok(Self {
             version: 1,
+            length: 0,
+            seed: 0,
+            groove: Groove::Straight,
+            humanize: 0,
             swing,
             pads: pads.into(),
         })
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        if self.version != 1 || self.pads.len() != 4 || self.swing > 60 {
-            return Err("Expected rack version 1, four pads and swing 0–60".into());
+        let valid_format = match self.version {
+            1 => {
+                self.length == 0
+                    && self.pads.len() == 4
+                    && self.seed == 0
+                    && self.humanize == 0
+                    && self.groove == Groove::Straight
+            }
+            2 => matches!(self.length, 16 | 32 | 64) && (4..=16).contains(&self.pads.len()),
+            _ => false,
+        };
+        if !valid_format {
+            return Err(
+                "Expected rack v1 with four pads or v2 with 4–16 pads and length 16, 32 or 64"
+                    .into(),
+            );
+        }
+        if self.swing > 60 || self.humanize > 100 {
+            return Err("Expected swing 0–60 and humanization 0–100".into());
         }
         for (i, pad) in self.pads.iter().enumerate() {
             let number = i + 1;
+            pad.validate_controls(self)
+                .map_err(|e| format!("Pad {number}: {e}"))?;
             if !(-60.0..=6.0).contains(&pad.gain_db) || pad.steps.iter().any(|&v| v > 127) {
                 return Err(format!(
                     "Pad {number}: expected gain −60 to +6 dB and velocities 0–127"
@@ -130,7 +200,7 @@ impl Rack {
         Ok(())
     }
 
-    /// Render one 4/4 bar. The optional stereo sample must already be at `rate`.
+    /// Render the complete pattern. The optional stereo sample must already be at `rate`.
     pub fn render(
         &self,
         bpm: f64,
@@ -141,6 +211,9 @@ impl Rack {
         check_rate(rate)?;
         TempoBpm::new(bpm).map_err(|e| e.to_string())?;
         let step_frames = 15.0 * f64::from(rate) / bpm;
+        if self.version == 2 {
+            return self.render_pattern(step_frames, rate, sample);
+        }
         let mut bar = vec![[0.0; 2]; (16.0 * step_frames).round() as usize];
         for pad in &self.pads {
             if pad.steps == [0; 16] {
@@ -174,7 +247,7 @@ impl Rack {
     ) -> Result<Vec<[f32; 2]>, String> {
         self.validate()?;
         check_rate(rate)?;
-        let pad = self.pads.get(index).ok_or("Pad index must be 0–3")?;
+        let pad = self.pads.get(index).ok_or("Pad index outside this rack")?;
         let voice = Voice::new(pad, rate, sample)?;
         let mut out = vec![[0.0; 2]; voice.len];
         voice.mix(&mut out, 127);
@@ -193,6 +266,7 @@ struct Voice<'a> {
     pad: &'a Pad,
     rate: f32,
     len: usize,
+    speed: f32,
     slice: Option<&'a [[f32; 2]]>,
 }
 
@@ -217,10 +291,16 @@ impl<'a> Voice<'a> {
             };
             (rate * seconds).round() as usize
         };
+        let speed = 2.0f32.powf(f32::from(pad.pitch) / 12.0);
+        let mut len = (len as f32 / speed).ceil() as usize;
+        if pad.decay_ms != 0 {
+            len = len.min(((pad.attack_ms + pad.decay_ms) as f32 * rate / 1000.).round() as usize);
+        }
         Ok(Self {
             pad,
             rate,
             len,
+            speed,
             slice,
         })
     }
@@ -228,6 +308,11 @@ impl<'a> Voice<'a> {
     fn mix(&self, out: &mut [[f32; 2]], velocity: u8) {
         let strength = f32::from(velocity) / 127.0;
         let gain = strength * 10.0f32.powf(self.pad.gain_db / 20.0);
+        let pan = f32::from(self.pad.pan) / 100.;
+        let left = gain * (1. - pan.max(0.));
+        let right = gain * (1. + pan.min(0.));
+        let attack = f32::from(self.pad.attack_ms) * self.rate / 1000.;
+        let decay_frames = f32::from(self.pad.decay_ms) * self.rate / 1000.;
         let len = self.len.min(out.len());
         // Short ramps also de-click arbitrary slice boundaries and tails cut by the bar.
         let fade = (len / 3).min((self.rate * 0.002) as usize);
@@ -241,7 +326,15 @@ impl<'a> Voice<'a> {
         let mut prev = 0.0;
         for (i, dst) in out[..len].iter_mut().enumerate() {
             let frame = if let Some(region) = self.slice {
-                region[i]
+                if self.speed == 1. {
+                    region[i]
+                } else {
+                    let position = i as f32 * self.speed;
+                    let index = (position as usize).min(region.len() - 1);
+                    let a = region[index];
+                    let b = region[(index + 1).min(region.len() - 1)];
+                    std::array::from_fn(|c| a[c] + (b[c] - a[c]) * position.fract())
+                }
             } else {
                 seed ^= seed << 13;
                 seed ^= seed >> 17;
@@ -249,7 +342,7 @@ impl<'a> Voice<'a> {
                 let noise = seed as i32 as f32 / 2147483648.0;
                 let bright = noise - prev;
                 prev = noise;
-                let t = i as f32 / self.rate;
+                let t = i as f32 * self.speed / self.rate;
                 let wave = |hz: f32| (TAU * hz * t).sin();
                 let decay = |seconds: f32| (-t / seconds).exp();
                 let mono = match self.pad.sound.as_str() {
@@ -284,8 +377,15 @@ impl<'a> Voice<'a> {
             } else {
                 i.min(len - 1 - i).min(fade) as f32 / fade as f32
             };
-            dst[0] += frame[0] * gain * edge;
-            dst[1] += frame[1] * gain * edge;
+            let envelope = if (i as f32) < attack {
+                i as f32 / attack
+            } else if decay_frames > 0. {
+                1. - (i as f32 - attack) / decay_frames
+            } else {
+                1.
+            };
+            dst[0] += frame[0] * left * edge * envelope;
+            dst[1] += frame[1] * right * edge * envelope;
         }
     }
 }
@@ -320,7 +420,7 @@ fn check_levels(frames: &[[f32; 2]]) -> Result<(), String> {
     Ok(())
 }
 
-/// Decode a user-selected sample for all four pads. Paths are never part of a rack.
+/// Decode a user-selected sample shared by all pads. Paths are never part of a rack.
 pub fn load_sample(path: &Path, rate: u32) -> Result<Vec<[f32; 2]>, String> {
     check_rate(rate)?;
     let meta = path.metadata().map_err(|e| e.to_string())?;

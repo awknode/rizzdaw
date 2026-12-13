@@ -13,7 +13,8 @@ impl Grid {
     ) {
         for step in 0..16 {
             let downbeat = step % 4 == 0;
-            let live = playing == Some(step);
+            let absolute = drums.step / 16 * 16 + step;
+            let live = playing == Some(absolute);
             let column = self.slot(0, step).union(self.slot(3, step));
             let header = Rect::from_center_size(
                 column.center_top() - vec2(0., HEADER / 2.),
@@ -46,18 +47,39 @@ impl Grid {
                 },
             );
 
-            for (row, &color) in COLORS.iter().enumerate() {
-                let cell = self.cell(row, step);
-                let velocity = drums.rack.pads[row].steps[step];
+            for (offset, &color) in COLORS.iter().enumerate() {
+                let row = drums.bank() + offset;
+                let Some(pad) = drums.rack.pads.get(row) else {
+                    break;
+                };
+                let cell = self.cell(offset, step);
+                let velocity = pad.page(absolute / 16)[step];
                 if velocity > 0 {
                     hit(painter, cell, color, velocity);
+                    let expr = &pad.expression[absolute / 16];
+                    if expr.ratchets[step] > 1
+                        || expr.probability[step] != 100
+                        || expr.shift[step] != 0
+                    {
+                        for i in 0..expr.ratchets[step] {
+                            painter.circle_filled(
+                                cell.left_top() + vec2(5. + 4. * f32::from(i), 4.),
+                                1.5,
+                                BG,
+                            );
+                        }
+                    }
                 } else if downbeat {
                     painter.rect_filled(cell, 6., lerp_color(STROKE, TEXT_DIM, 0.18));
                     painter.circle_filled(cell.center(), 2., TEXT_DIM);
                 } else {
                     painter.rect_filled(cell, 6., STROKE);
                 }
-                if (drums.row, drums.step) == (row, step) {
+                if !drums.rack.audible(row) || (pad.cycle > 0 && absolute >= usize::from(pad.cycle))
+                {
+                    painter.rect_filled(cell, 6., Color32::from_black_alpha(145));
+                }
+                if (drums.row, drums.step) == (row, absolute) {
                     painter.rect_stroke(cell, 6., (2., BG), StrokeKind::Inside);
                     painter.rect_stroke(
                         cell,
@@ -65,7 +87,7 @@ impl Grid {
                         (if focused { 2. } else { 1. }, TEXT),
                         StrokeKind::Outside,
                     );
-                } else if hovered == Some((row, step)) {
+                } else if hovered == Some((row, absolute)) {
                     painter.rect_stroke(cell, 6., (1.5, TEXT), StrokeKind::Inside);
                 }
             }

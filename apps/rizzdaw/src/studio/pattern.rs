@@ -413,8 +413,11 @@ impl Edit {
                 {
                     return Err(STALE_DRUM.into());
                 }
-                // Updating the fixed-length rack never resizes a timeline instance.
-                (RACK, json!(rack), (old.length(), old.length()))
+                let previous: Rack =
+                    serde_json::from_value(data[RACK].clone()).map_err(|_| STALE_DRUM)?;
+                previous.validate()?;
+                let full = |r: &Rack| Ticks(i64::from(r.bars()) * rizz_core::time::TICKS_PER_BAR);
+                (RACK, json!(rack), (full(&previous), full(rack)))
             }
         };
         editor.replace_linked_source(self.label(), id, media, Some((key, recipe)), lengths)?;

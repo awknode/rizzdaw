@@ -33,6 +33,52 @@ pub(crate) fn position(ticks: i64) -> String {
 }
 
 impl Recorder {
+    /// Snapshot the arrangement only for the Record button. Neither project
+    /// audio nor a device handle is retained by idle recording preferences.
+    pub(crate) fn timeline_ui(
+        &mut self,
+        ui: &mut Ui,
+        folder: &Path,
+        bpm: f64,
+        at: i64,
+        backing: Option<super::Backing>,
+    ) {
+        self.prefs.backing = backing;
+        self.ui(ui, folder, bpm, at);
+        self.prefs.backing = None;
+    }
+
+    pub(crate) fn punch_start(&self, range: Option<(i64, i64)>) -> Option<i64> {
+        self.prefs
+            .punch
+            .filter(|&p| Some(p) == range)
+            .map(|(start, _)| start)
+    }
+
+    pub(crate) fn punch_options(&mut self, ui: &mut Ui, range: Option<(i64, i64)>) {
+        let range =
+            range.filter(|&(a, b)| a >= 0 && b > a && b - a <= i64::from(MAX_BARS) * TICKS_PER_BAR);
+        let mut enabled = self.prefs.punch.is_some();
+        ui.add_enabled(range.is_some(), egui::Checkbox::new(&mut enabled, "Punch loop range"))
+            .on_disabled_hover_text("Set a timeline loop range of up to 128 bars first")
+            .on_hover_text("Use the loop edges for punch in and out. Set Passes to repeat; Play along includes the count-in as pre-roll.");
+        if !self.active() {
+            self.prefs.punch = if enabled { range } else { None };
+            self.prefs.extra_passes = self.prefs.extra_passes.min(self.max_passes() - 1);
+        }
+    }
+
+    fn max_passes(&self) -> u16 {
+        let length = self
+            .prefs
+            .punch
+            .map_or(i64::from(self.prefs.bars) * TICKS_PER_BAR, |(a, b)| b - a);
+        (i64::from(MAX_BARS) * TICKS_PER_BAR)
+            .checked_div(length)
+            .unwrap_or(1)
+            .clamp(1, i64::from(MAX_PASSES)) as u16
+    }
+
     #[cfg(test)]
     pub(crate) fn simulate_passes(&mut self, path: &Path) {
         self.devices = Some(Vec::new());
@@ -61,6 +107,7 @@ impl Recorder {
     }
 
     fn refresh(&mut self) {
+        self.stop_meter();
         self.default_input = None;
         let inputs = device::host().and_then(|host| {
             self.default_input = host
@@ -112,6 +159,7 @@ impl Recorder {
     }
 
     fn input_settings(&mut self, ui: &mut Ui) {
+        let previous = (self.metering() || self.prefs.monitor).then(|| self.prefs.route());
         let input_label = ui
             .horizontal(|ui| {
                 let title = signal::section(ui, "INPUT", signal::AQUA);
@@ -179,6 +227,13 @@ impl Recorder {
                 ui.label(signal::value(format!("+ {}", channel + 1)));
             }
         });
+        if previous.is_some_and(|route| route != self.prefs.route()) {
+            self.stop_meter();
+            self.prefs.monitor = false;
+        }
+        if self.metering() {
+            self.meters(ui);
+        }
         ui.horizontal_wrapped(|ui| {
             let monitor = ui.checkbox(&mut self.prefs.monitor, signal::field("Monitor this take"));
             ui.ctx().accesskit_node_builder(monitor.id, |n| {
@@ -197,9 +252,10 @@ impl Recorder {
             signal::section(ui, "TIMING", signal::AQUA);
             if ui
                 .button(signal::field("Check timing").color(signal::AQUA))
-                .on_hover_text("Compare two WAVs to estimate an offset for future takes")
+                .on_hover_text("Test a loopback or compare two WAVs for future takes")
                 .clicked()
             {
+                self.stop_meter();
                 self.timing.open = true;
             }
             let label = ui.label(signal::field("Offset"));
@@ -212,26 +268,31 @@ impl Recorder {
             .on_hover_text("Negative shifts earlier. Audio before project start is trimmed.");
         });
         ui.horizontal_wrapped(|ui| {
-            let punch = ui.label(signal::field("Punch"));
-            let unit = bar_suffix(self.prefs.bars);
-            ui.add(
-                DragValue::new(&mut self.prefs.bars)
-                    .range(0..=MAX_BARS)
-                    .suffix(unit),
-            )
-            .labelled_by(punch.id);
-            ui.label(signal::hint("0 = manual"));
-            let max = MAX_BARS
-                .checked_div(self.prefs.bars)
-                .unwrap_or(1)
-                .min(MAX_PASSES);
+            if let Some((a, b)) = self.prefs.punch {
+                ui.label(signal::value(format!(
+                    "In: {}  →  Out: {}",
+                    position(a),
+                    position(b)
+                )));
+            } else {
+                let punch = ui.label(signal::field("Punch"));
+                let unit = bar_suffix(self.prefs.bars);
+                ui.add(
+                    DragValue::new(&mut self.prefs.bars)
+                        .range(0..=MAX_BARS)
+                        .suffix(unit),
+                )
+                .labelled_by(punch.id);
+                ui.label(signal::hint("0 = manual"));
+            }
+            let max = self.max_passes();
             let mut passes = (self.prefs.extra_passes + 1).min(max);
-            let label = ui.label(signal::field("Passes")).on_hover_text(
-                "Choose 1–64 bars for multiple passes · up to 8 passes and 128 bars total",
-            );
+            let label = ui
+                .label(signal::field("Passes"))
+                .on_hover_text("One WAV per pass · up to 8 passes and 128 bars total");
             ui.add_enabled(max > 1, DragValue::new(&mut passes).range(1..=max))
                 .labelled_by(label.id)
-                .on_disabled_hover_text("Set a punch length of 1–64 bars first");
+                .on_disabled_hover_text("Set a punch length or loop range of up to 64 bars first");
             self.prefs.extra_passes = passes - 1;
         });
         let click = &mut self.prefs.click;
@@ -250,21 +311,26 @@ impl Recorder {
             ui.checkbox(&mut click.through_take, "During take")
                 .on_hover_text("Also works without a count-in. Click is not mixed into the WAV.");
         });
-        ui.label(signal::hint(
-            "Negative offsets shift earlier. Audio before bar 1 is trimmed.",
-        ));
+        ui.label(signal::hint(if self.prefs.punch.is_some() {
+            "Offset adjusts input timing inside fixed edges. Positive offsets need count-in."
+        } else {
+            "Negative offsets shift earlier. Audio before bar 1 is trimmed."
+        }));
     }
 
     fn meters(&mut self, ui: &mut Ui) {
-        for (i, meter) in self
-            .live
-            .peaks
+        let peaks = self
+            .probe
+            .as_ref()
+            .map_or(&self.live.peaks, |probe| &probe.peaks.values);
+        for (i, meter) in peaks
             .iter()
             .enumerate()
             .take(if self.prefs.stereo { 2 } else { 1 })
         {
             let peak = f32::from_bits(meter.swap(0, Relaxed));
-            self.levels[i] = if self.active() && !self.live.stop.load(Relaxed) {
+            self.levels[i] = if self.metering() || (self.active() && !self.live.stop.load(Relaxed))
+            {
                 peak.max(self.levels[i] * 0.85)
             } else {
                 0.0
@@ -317,7 +383,11 @@ impl Recorder {
         let rate = self.live.rate.load(Relaxed);
         let controls = |ui: &mut Ui| {
             let missing = self.missing_input();
-            let ready = !active && self.finished.is_none() && !self.timing.open && !missing;
+            let ready = !active
+                && self.finished.is_none()
+                && !self.timing.open
+                && !missing
+                && !self.review.recovering();
             if ui
                 .add_enabled(
                     ready,
@@ -359,8 +429,12 @@ impl Recorder {
                 ("RECORDING", color::DANGER)
             } else if counting {
                 ("COUNT-IN", color::WARNING)
+            } else if self.metering() {
+                ("METERING", color::WARNING)
             } else if ready {
                 ("READY", color::SUCCESS)
+            } else if !active && self.review.recovering() {
+                ("RECOVERY", color::TEXT_DIM)
             } else if !active && missing && !self.timing.open {
                 ("CHECK INPUT", color::WARNING)
             } else if !active {
@@ -388,7 +462,11 @@ impl Recorder {
             } else {
                 clock(ms)
             };
-            ui.label(signal::value(readout).size(color::FONT_DISPLAY));
+            if active {
+                ui.label(signal::value(readout).size(color::FONT_DISPLAY));
+            } else {
+                self.meter_button(ui, ready);
+            }
             if counting && (self.prefs.click.volume == 0 || self.live.monitor_muted.load(Relaxed)) {
                 signal::tag(ui, "VISUAL ONLY", color::WARNING);
             }
@@ -402,18 +480,26 @@ impl Recorder {
             }
             let bars = self.prefs.bars;
             let unit = bar_suffix(bars);
-            if self.prefs.extra_passes > 0 {
-                let passes = 1 + self.prefs.extra_passes;
+            let passes = 1 + self.prefs.extra_passes;
+            if let Some((_, end)) = self.prefs.punch {
+                ui.label(signal::value(format!("Out  ·  {}", position(end))));
+            } else if passes > 1 {
                 ui.label(signal::value(format!("{passes} × {bars}{unit}")))
                     .on_hover_text("Consecutive passes · one WAV per pass");
-                ui.label(
-                    signal::hint("Last full pass imports · Backing does not restart or sync")
-                        .color(color::WARNING),
-                );
             } else if bars > 0 {
                 ui.label(signal::value(format!("Punch  ·  {bars}{unit}")));
             } else {
                 ui.label(signal::hint("Manual stop"));
+            }
+            if passes > 1 {
+                if active {
+                    ui.label(signal::value(format!(
+                        "Pass {} / {passes}",
+                        self.trace.pass + 1
+                    )));
+                } else {
+                    ui.label(signal::hint(format!("{passes} passes · one WAV per pass")));
+                }
             }
         };
         ui.horizontal_wrapped(controls);
@@ -459,7 +545,8 @@ impl Recorder {
 
     fn routing(&mut self, ui: &mut Ui) {
         if self.timing.open {
-            if let Some(offset) = self.timing.ui(ui, self.prefs.offset_ms) {
+            let input = self.input_name().to_owned();
+            if let Some(offset) = self.timing.ui(ui, &self.prefs, &input) {
                 self.prefs.offset_ms = offset;
                 self.notice = format!(
                     "Offset {offset:+} ms for future takes. Save input preferences to keep it."
@@ -472,9 +559,17 @@ impl Recorder {
         }
     }
 
-    fn history(&mut self, ui: &mut Ui) {
+    fn history(&mut self, ui: &mut Ui, folder: &Path, at: i64) {
+        if self.timing.testing() {
+            self.review.stop();
+            ui.label(signal::hint("Take preview paused during loopback test"));
+            return;
+        }
         if self.finished.is_none() {
-            self.finished = self.review.ui(ui, &mut self.notice);
+            self.finished = self.review.ui(ui, &mut self.notice, folder, at);
+            if self.finished.is_some() {
+                self.stop_meter();
+            }
         }
     }
 
@@ -513,7 +608,7 @@ impl Recorder {
             ui.columns(3, |cols| {
                 scroll("take-input-options").show(&mut cols[0], |ui| self.input_settings(ui));
                 scroll("take-timing-options").show(&mut cols[1], |ui| self.timing_settings(ui));
-                scroll("take-history").show(&mut cols[2], |ui| self.history(ui));
+                scroll("take-history").show(&mut cols[2], |ui| self.history(ui, folder, at_ticks));
             });
         } else if ui.available_width() >= 760. {
             ui.columns(2, |cols| {
@@ -523,12 +618,12 @@ impl Recorder {
                     "take-settings"
                 };
                 scroll(id).show(&mut cols[0], |ui| self.routing(ui));
-                scroll("take-history").show(&mut cols[1], |ui| self.history(ui));
+                scroll("take-history").show(&mut cols[1], |ui| self.history(ui, folder, at_ticks));
             });
         } else {
             scroll("take-stack").show(ui, |ui| {
                 self.routing(ui);
-                self.history(ui);
+                self.history(ui, folder, at_ticks);
             });
         }
         ui.horizontal(|ui| {

@@ -1,7 +1,9 @@
 //! The only persistent part of the drum editor is the shared rack recipe.
 //! In particular, opening a project or importing JSON never opens audio files.
+mod drop_pad;
 mod grid;
 mod panel;
+mod rhythm;
 
 use rizz_engine::rack::{Rack, load_sample};
 use std::{
@@ -18,13 +20,21 @@ pub(super) struct Drums {
     pub(super) rack: Rack,
     pub(super) revision: u64,
     pub(super) protected: Option<String>,
-    history: VecDeque<Rack>,
+    history: VecDeque<BeatUndo>,
     dragging: bool,
     row: usize,
     step: usize,
     sample: Option<Sample>,
     loading: Option<JoinHandle<Result<Sample, String>>>,
     load_error: Option<String>,
+    pub(super) drop_target: Option<(egui::Rect, usize)>,
+    pad_job: Option<drop_pad::Job>,
+}
+
+struct BeatUndo {
+    rack: Rack,
+    // Only a bank change needs to retain audio. Ordinary step edits cost no PCM.
+    bank: Option<Option<Sample>>,
 }
 
 struct Sample {
@@ -66,13 +76,18 @@ impl Drums {
 
     fn export(&self, path: &Path) -> Result<(), String> {
         self.rack.validate()?;
-        let bytes = serde_json::to_vec_pretty(&self.rack).map_err(|e| e.to_string())?;
+        let bytes = if self.rack.version == 1 {
+            serde_json::to_vec_pretty(&self.rack)
+        } else {
+            serde_json::to_vec(&self.rack)
+        }
+        .map_err(|e| e.to_string())?;
         File::create_new(path)
             .and_then(|mut file| file.write_all(&bytes))
             .map_err(|e| format!("Choose a new file name · {e}"))
     }
 
-    fn load(&mut self, path: PathBuf, rate: u32) {
+    pub(super) fn load(&mut self, path: PathBuf, rate: u32) {
         self.load_error = None;
         match thread::Builder::new()
             .name("drum-slices".into())
@@ -93,6 +108,7 @@ impl Drums {
     }
 
     pub(super) fn poll(&mut self) {
+        self.poll_pad();
         if self.loading.as_ref().is_some_and(JoinHandle::is_finished)
             && let Some(job) = self.loading.take()
         {
@@ -100,7 +116,7 @@ impl Drums {
                 .join()
                 .unwrap_or_else(|_| Err("Audio worker failed".into()))
             {
-                Ok(sample) => self.sample = Some(sample),
+                Ok(sample) => self.replace_bank(sample, None),
                 Err(e) => self.load_error = Some(e),
             }
         }
@@ -114,15 +130,19 @@ impl Drums {
     }
 
     pub(super) fn update_sample(&self, rate: u32) -> Result<Option<Arc<[[f32; 2]]>>, String> {
+        if self.pad_job.is_some() {
+            return Err("Wait for the pad to finish loading".into());
+        }
         self.rack.validate()?;
-        if self.rack.pads.iter().all(|pad| pad.steps == [0; 16]) {
+        if !(0..self.rack.pads.len()).any(|i| self.rack.active(i)) {
             return Err("Turn on a step or choose a groove first".into());
         }
         if !self
             .rack
             .pads
             .iter()
-            .any(|p| p.steps != [0; 16] && p.sound.starts_with("slice:"))
+            .enumerate()
+            .any(|(i, p)| p.sound.starts_with("slice:") && self.rack.active(i))
         {
             return Ok(None);
         }
@@ -138,26 +158,68 @@ impl Drums {
     }
 
     pub(super) fn render(&self, bpm: f64, rate: u32) -> Result<Vec<[f32; 2]>, String> {
+        if self.pad_job.is_some() {
+            return Err("Wait for the pad to finish loading".into());
+        }
         if let Some(reason) = &self.protected {
             return Err(reason.clone());
         }
-        if self.rack.pads.iter().all(|pad| pad.steps == [0; 16]) {
+        if !(0..self.rack.pads.len()).any(|i| self.rack.active(i)) {
             return Err("Turn on a step or choose a groove first".into());
         }
         self.rack.render(bpm, rate, self.sample(rate))
     }
 
+    fn replace_bank(&mut self, sample: Sample, assignment: Option<(usize, usize)>) {
+        let previous = self.sample.replace(sample);
+        self.remember(BeatUndo {
+            rack: self.rack.clone(),
+            bank: Some(previous),
+        });
+        if let Some((row, slot)) = assignment {
+            self.rack.pads[row].sound = format!("slice:{}", slot + 1);
+            self.revision = self.revision.wrapping_add(1);
+        }
+        self.dragging = false;
+        self.load_error = None;
+    }
+
+    fn remember(&mut self, entry: BeatUndo) {
+        self.history.push_back(entry);
+        // Cap retained bank audio independently of the 64-edit limit. Drop
+        // entire old entries so Undo never pairs a recipe with a newer bank.
+        let mut frames = 0;
+        let keep = self
+            .history
+            .iter()
+            .rev()
+            .take(64)
+            .take_while(|e| {
+                if let Some(Some(sample)) = &e.bank {
+                    frames += sample.frames.len();
+                }
+                frames <= 12_000_000
+            })
+            .count();
+        self.history.drain(..self.history.len() - keep);
+    }
+
     // One undo for a whole slider drag, not one undo per repaint.
     fn edited(&mut self, before: Rack, dragging: bool, undo: bool) {
         if undo && let Some(previous) = self.history.pop_back() {
-            self.rack = previous;
+            self.rack = previous.rack;
+            if let Some(bank) = previous.bank {
+                self.sample = bank;
+                self.load_error = None;
+            }
         }
+        self.clamp_selection();
         if self.rack != before {
             if !undo && !self.dragging {
-                if self.history.len() == 64 {
-                    self.history.pop_front();
-                }
-                self.history.push_back(before);
+                self.remember(BeatUndo {
+                    rack: before,
+                    bank: None,
+                });
             }
             self.revision = self.revision.wrapping_add(1);
             self.dragging = dragging;

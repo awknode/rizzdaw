@@ -1,7 +1,10 @@
 //! A paint-only target: the waveform and controls keep their own gestures.
 use super::{Kind, RizzApp, Tab};
 use egui::{DragAndDrop, FontId, Rect, Stroke, StrokeKind, Ui, vec2};
-use rizz_ui::{model::FileDragPayload, theme};
+use rizz_ui::{
+    model::{FileDragPayload, UiModel},
+    theme,
+};
 use std::path::{Path, PathBuf};
 
 #[cfg(test)]
@@ -29,7 +32,8 @@ impl RizzApp {
     /// workspace dialogs and source decoding. Use the original clipped bounds,
     /// not the remaining space below the editor or a competing hover widget.
     pub(super) fn sample_drop(&mut self, ui: &mut Ui, blocked: bool) {
-        if self.studio.active_tab() != Some(Tab::Sampler) {
+        let drums = self.studio.active_tab() == Some(Tab::Drums);
+        if !drums && self.studio.active_tab() != Some(Tab::Sampler) {
             return;
         }
         let rect = ui.clip_rect().intersect(ui.max_rect());
@@ -58,6 +62,19 @@ impl RizzApp {
         {
             return;
         }
+        let target = if drums {
+            self.studio.pad_target()
+        } else {
+            None
+        };
+        let rect = target.map_or(rect, |(area, _)| area.intersect(rect));
+        let hint = if let Some((_, row)) = target {
+            format!("Drop WAV on pad {}", row + 1)
+        } else if drums {
+            "Drop on a drum row".into()
+        } else {
+            "Drop WAV into Sampler".into()
+        };
         let candidate = match (dropped.as_slice(), browser.as_deref()) {
             ([file], None) => wav(file.path()),
             ([], Some(file)) => wav(Path::new(&file.path)),
@@ -66,16 +83,24 @@ impl RizzApp {
                     [file] => file.path.as_deref().and_then(|path| wav(path).err()),
                     _ => Some(MULTIPLE),
                 });
-                overlay(ui, rect, reason);
+                overlay(ui, rect, reason, &hint);
                 return;
             }
             _ => Err(MULTIPLE),
         };
         if !released && dropped.is_empty() {
-            overlay(ui, rect, candidate.err());
+            overlay(ui, rect, candidate.err(), &hint);
             return;
         }
         match candidate {
+            Ok(path) if drums => {
+                if let Some((_, row)) = target {
+                    self.studio
+                        .load_pad(path.to_owned(), self.session.engine().sample_rate, row);
+                } else {
+                    self.shell.toasts_mut().push(Kind::Info, hint);
+                }
+            }
             Ok(path) => self.load_sampler(path.to_owned()),
             Err(reason) => self.shell.toasts_mut().push(Kind::Info, reason),
         }
@@ -90,7 +115,7 @@ fn wav(path: &Path) -> Result<&Path, &'static str> {
         .ok_or(UNSUPPORTED)
 }
 
-fn overlay(ui: &Ui, rect: Rect, reason: Option<&str>) {
+fn overlay(ui: &Ui, rect: Rect, reason: Option<&str>, hint: &str) {
     let painter = ui.painter_at(rect);
     let accent = if reason.is_some() {
         theme::WARNING
@@ -106,7 +131,7 @@ fn overlay(ui: &Ui, rect: Rect, reason: Option<&str>) {
         StrokeKind::Inside,
     );
     let text = painter.layout(
-        reason.unwrap_or("Drop WAV into Sampler").into(),
+        reason.unwrap_or(hint).into(),
         FontId::proportional(15.),
         accent,
         (rect.width() - 40.).max(1.),

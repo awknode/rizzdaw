@@ -3,9 +3,9 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
-use rizz_core::{ConstantTempoMap, Samples, TempoBpm, Ticks, TimeMap, time::TICKS_PER_BAR};
+use rizz_core::{ConstantTempoMap, Samples, TempoBpm, Ticks, TimeMap};
 
-use super::{Live, Preferences, Recorder};
+use super::{Live, Preferences, Recorder, metronome::Window};
 
 #[cfg(test)]
 mod tests;
@@ -41,8 +41,8 @@ pub(super) struct Trace {
     tempo: TempoBpm,
     offset_ms: i32,
     stereo: bool,
-    bars: u16,
-    extra_passes: u16,
+    window: Window,
+    pub(super) pass: u16,
     total: u64,
     pass_start: u64,
     bin_frames: u64,
@@ -55,10 +55,13 @@ impl Trace {
         Self {
             at: at.max(0),
             tempo: TempoBpm::new(bpm).unwrap_or_default(),
-            offset_ms: prefs.offset_ms,
+            offset_ms: if prefs.punch.is_some() {
+                0
+            } else {
+                prefs.offset_ms
+            },
             stereo: prefs.stereo,
-            bars: prefs.bars,
-            extra_passes: prefs.extra_passes,
+            window: Window::new(prefs).unwrap_or_default(),
             ..Self::default()
         }
     }
@@ -92,12 +95,15 @@ impl Trace {
         };
         // As in FileSink, rotate only on the first frame *after* the
         // absolute endpoint. Rounding one pass then multiplying can drift.
-        let pass_start = (1..=self.extra_passes)
-            .map(|pass| Ticks(i64::from(pass) * i64::from(self.bars) * TICKS_PER_BAR))
-            .map(|end| map.ticks_to_samples(end).0 as u64)
-            .take_while(|&end| end < total)
-            .last()
-            .unwrap_or(0);
+        let mut pass_start = 0;
+        for pass in 1..self.window.passes {
+            let end = self.window.endpoint(map, pass);
+            if end >= total {
+                break;
+            }
+            self.pass = pass;
+            pass_start = end;
+        }
         if self.pass_start != pass_start {
             self.pass_start = pass_start;
             self.bins.clear();

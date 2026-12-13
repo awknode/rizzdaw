@@ -1,7 +1,55 @@
-//! Count-in and take each have an absolute beat grid starting at zero. This
-//! keeps the take length independent of the selected pre-roll and offset.
-use rizz_core::{ConstantTempoMap, Samples, Ticks, TimeMap, time::PPQ};
+//! Count-in and take use separate absolute grids. An explicit punch loops
+//! the timeline beat phase too, including ranges shorter than one beat.
+use rizz_core::{
+    ConstantTempoMap, Samples, Ticks, TimeMap,
+    time::{PPQ, TICKS_PER_BAR},
+};
 use serde::{Deserialize, Serialize};
+
+use super::{MAX_BARS, MAX_PASSES, Preferences};
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Window {
+    pub start: i64,
+    pub length: i64,
+    pub passes: u16,
+}
+
+impl Window {
+    pub fn new(prefs: &Preferences) -> Result<Self, String> {
+        let (start, length) = match prefs.punch {
+            Some((a, b)) if a >= 0 && b > a => (a, b - a),
+            Some(_) => return Err("Choose a valid loop range".into()),
+            None => (0, i64::from(prefs.bars) * TICKS_PER_BAR),
+        };
+        if prefs.extra_passes >= MAX_PASSES || (length == 0 && prefs.extra_passes != 0) {
+            return Err("Choose 1–8 passes and a fixed length for multiple passes".into());
+        }
+        let passes = prefs.extra_passes + 1;
+        if length > i64::from(MAX_BARS) * TICKS_PER_BAR / i64::from(passes)
+            || start.checked_add(length * i64::from(passes)).is_none()
+        {
+            return Err("Reduce passes or punch length to 128 bars total".into());
+        }
+        Ok(Self {
+            start,
+            length,
+            passes,
+        })
+    }
+
+    pub fn endpoint(self, map: ConstantTempoMap, pass: u16) -> u64 {
+        self.elapsed(map, i64::from(pass) * self.length)
+    }
+
+    fn elapsed(self, map: ConstantTempoMap, ticks: i64) -> u64 {
+        let first = map.ticks_to_samples(Ticks(self.start)).0;
+        let end = map
+            .ticks_to_samples(Ticks(self.start.saturating_add(ticks)))
+            .0;
+        end.saturating_sub(first).max(0) as u64
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -51,6 +99,17 @@ impl CountIn {
     pub fn beats_left(&self, frame: u64) -> u8 {
         self.ends.iter().filter(|&&end| frame < end).count() as u8
     }
+
+    pub fn advance(&mut self, frames: u64) -> Result<(), String> {
+        self.frames = self
+            .frames
+            .checked_sub(frames)
+            .ok_or("Positive punch offset needs a longer count-in")?;
+        for end in &mut self.ends {
+            *end = (*end).min(self.frames);
+        }
+        Ok(())
+    }
 }
 
 /// A decaying sinusoid. Compute rotations once on the writer thread, then
@@ -87,6 +146,7 @@ pub(super) struct Click {
     tone: Tone,
     phase: [f32; 2],
     tail: u32,
+    window: Option<Window>,
 }
 
 impl Click {
@@ -116,7 +176,72 @@ impl Click {
             tone: accent,
             phase: [0.; 2],
             tail: 0,
+            window: None,
         }
+    }
+
+    pub fn punch(&mut self, window: Window) {
+        self.window = Some(window);
+        if self.end > self.count_frames {
+            self.end = self
+                .count_frames
+                .saturating_add(window.endpoint(self.map, window.passes));
+        }
+        self.schedule_punch(0, window);
+    }
+
+    /// First timeline beat at or after `from`. Bounded by eight passes even
+    /// after a dropout, or if the selection contains no beat at all.
+    fn schedule_punch(&mut self, from: u64, window: Window) {
+        self.next_beat = u64::MAX;
+        if from >= self.end {
+            return;
+        }
+        if from < self.count_frames {
+            for beat in
+                (window.start.div_euclid(PPQ) - self.count_beats)..=window.start.div_euclid(PPQ)
+            {
+                let before = window.start.saturating_sub(beat.saturating_mul(PPQ));
+                let distance = self.map.ticks_to_samples(Ticks(before)).0 as u64;
+                if let Some(frame) = self.count_frames.checked_sub(distance)
+                    && frame >= from
+                    && frame < self.count_frames
+                {
+                    self.beat = beat;
+                    self.next_beat = frame;
+                    return;
+                }
+            }
+        }
+        let elapsed = from.saturating_sub(self.count_frames);
+        for pass in 0..window.passes {
+            let base = window.endpoint(self.map, pass);
+            if elapsed >= window.endpoint(self.map, pass + 1) {
+                continue;
+            }
+            let local = elapsed.saturating_sub(base);
+            let estimate = self.map.samples_to_ticks(Samples(local as i64)).0;
+            let first = window.start.saturating_add(estimate) / PPQ;
+            for beat in first..=first.saturating_add(1) {
+                let tick = beat.saturating_mul(PPQ).saturating_sub(window.start);
+                if (0..window.length).contains(&tick) {
+                    let frame = window.elapsed(self.map, i64::from(pass) * window.length + tick);
+                    if frame >= elapsed {
+                        self.beat = beat;
+                        self.next_beat = self.count_frames.saturating_add(frame);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn frame(&self) -> u64 {
+        self.frame
+    }
+
+    pub fn rate(&self) -> u32 {
+        self.map.sample_rate()
     }
 
     /// A playback underrun can leave us behind input. Skip missed strikes
@@ -130,6 +255,10 @@ impl Click {
         self.frame = frame;
         self.tail = 0;
         if frame <= self.next_beat || frame >= self.end {
+            return;
+        }
+        if let Some(window) = self.window {
+            self.schedule_punch(frame, window);
             return;
         }
         let (origin, beats) = if frame < self.count_frames {
@@ -149,6 +278,7 @@ impl Click {
 
     pub fn next(&mut self) -> f32 {
         if self.frame >= self.end {
+            self.frame = self.frame.saturating_add(1);
             return 0.;
         }
         if self.frame == self.next_beat {
@@ -159,15 +289,19 @@ impl Click {
             };
             self.phase = [self.tone.gain, 0.];
             self.tail = self.map.sample_rate() / 50;
-            self.beat = self.beat.saturating_add(1);
-            self.next_beat = if self.beat <= self.count_beats {
-                endpoint(self.map, self.beat)
+            if let Some(window) = self.window {
+                self.schedule_punch(self.frame.saturating_add(1), window);
             } else {
-                self.count_frames.saturating_add(endpoint(
-                    self.map,
-                    self.beat.saturating_sub(self.count_beats),
-                ))
-            };
+                self.beat = self.beat.saturating_add(1);
+                self.next_beat = if self.beat <= self.count_beats {
+                    endpoint(self.map, self.beat)
+                } else {
+                    self.count_frames.saturating_add(endpoint(
+                        self.map,
+                        self.beat.saturating_sub(self.count_beats),
+                    ))
+                };
+            }
         }
         self.frame = self.frame.saturating_add(1);
         if self.tail == 0 {

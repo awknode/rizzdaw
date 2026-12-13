@@ -44,7 +44,7 @@ impl Grid {
 
 impl Drums {
     fn toggle(&mut self) {
-        let velocity = &mut self.rack.pads[self.row].steps[self.step];
+        let velocity = &mut self.rack.pads[self.row].page_mut(self.step / 16)[self.step % 16];
         *velocity = if *velocity == 0 { REGULAR } else { 0 };
     }
 
@@ -52,9 +52,10 @@ impl Drums {
         ui.set_min_width(164.);
         ui.spacing_mut().interact_size.y = 24.;
         ui.spacing_mut().item_spacing.y = 2.;
-        let current = self.rack.pads[self.row].steps[self.step];
+        let page = self.step / 16;
+        let current = self.rack.pads[self.row].page(page)[self.step % 16];
         ui.colored_label(
-            COLORS[self.row],
+            COLORS[self.row % 4],
             format!(
                 "Pad {}  ·  Step {:02}  ·  {}",
                 self.row + 1,
@@ -76,24 +77,32 @@ impl Drums {
         }
         ui.separator();
         ui.colored_label(TEXT_DIM, "Velocity");
-        let steps = &mut self.rack.pads[self.row].steps;
+        let pad = &mut self.rack.pads[self.row];
+        let mut expr = pad.expression[page];
+        let steps = pad.page_mut(page);
         for (label, value) in VELOCITIES {
             if ui
                 .add(Button::new(format!("{label} · {value}")).selected(current == value))
                 .clicked()
             {
-                steps[self.step] = value;
+                steps[self.step % 16] = value;
                 return true;
             }
         }
         ui.separator();
-        ui.colored_label(TEXT_DIM, "Row");
-        let can_rotate = steps.iter().any(|&v| v != steps[0]);
+        ui.colored_label(TEXT_DIM, "Row · this bar");
+        let can_rotate = steps.iter().any(|&v| v != steps[0]) || expr != Default::default();
         if ui
             .add_enabled(can_rotate, Button::new("Rotate left 1 step"))
             .clicked()
         {
             steps.rotate_left(1);
+            expr.probability.rotate_left(1);
+            expr.ratchets.rotate_left(1);
+            expr.shift.rotate_left(1);
+            expr.pitch.rotate_left(1);
+            expr.pan.rotate_left(1);
+            pad.expression[page] = expr;
             return true;
         }
         if ui
@@ -101,14 +110,29 @@ impl Drums {
             .clicked()
         {
             steps.rotate_right(1);
+            expr.probability.rotate_right(1);
+            expr.ratchets.rotate_right(1);
+            expr.shift.rotate_right(1);
+            expr.pitch.rotate_right(1);
+            expr.pan.rotate_right(1);
+            pad.expression[page] = expr;
             return true;
         }
         if ui
-            .add_enabled(steps[..8] != steps[8..], Button::new("Copy 1–8 to 9–16"))
+            .add_enabled(
+                steps[..8] != steps[8..] || expr != Default::default(),
+                Button::new("Copy 1–8 to 9–16"),
+            )
             .on_hover_text("Repeat the first two beats, replacing the last two including rests")
             .clicked()
         {
             steps.copy_within(..8, 8);
+            expr.probability.copy_within(..8, 8);
+            expr.ratchets.copy_within(..8, 8);
+            expr.shift.copy_within(..8, 8);
+            expr.pitch.copy_within(..8, 8);
+            expr.pan.copy_within(..8, 8);
+            pad.expression[page] = expr;
             return true;
         }
         if ui
@@ -127,12 +151,17 @@ impl Drums {
             return true;
         }
         if ui
-            .add_enabled(steps.iter().any(|&v| v > 0), Button::new("Clear row"))
+            .add_enabled(
+                steps.iter().any(|&v| v > 0) || expr != Default::default(),
+                Button::new("Clear row"),
+            )
             .clicked()
         {
             steps.fill(0);
+            pad.expression[page] = Default::default();
             return true;
         }
+        ui.menu_button("Expression…", |ui| self.expression(ui));
         false
     }
 
@@ -140,15 +169,21 @@ impl Drums {
         ui.input(|i| {
             for (key, delta) in [(Key::ArrowLeft, -1), (Key::ArrowRight, 1)] {
                 if i.key_pressed(key) {
-                    self.step = self.step.saturating_add_signed(delta).min(15);
+                    self.step = self
+                        .step
+                        .saturating_add_signed(delta)
+                        .min(self.rack.steps() - 1);
                 }
             }
             for (key, delta) in [(Key::ArrowUp, -1), (Key::ArrowDown, 1)] {
                 if i.key_pressed(key) {
-                    self.row = self.row.saturating_add_signed(delta).min(3);
+                    self.row = self
+                        .row
+                        .saturating_add_signed(delta)
+                        .min(self.rack.pads.len() - 1);
                 }
             }
-            let v = &mut self.rack.pads[self.row].steps[self.step];
+            let v = &mut self.rack.pads[self.row].page_mut(self.step / 16)[self.step % 16];
             if i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals) {
                 *v = (*v + 8).min(127);
             } else if i.key_pressed(Key::Minus) {
@@ -169,7 +204,22 @@ impl Drums {
         ui.add_space(HEADER);
         let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
         let grid = Grid(rect);
-        let hovered = response.hover_pos().and_then(|p| grid.at(p));
+        if let Some(pos) = ui.ctx().pointer_hover_pos().filter(|p| rect.contains(*p)) {
+            let height = rect.height() / 4.;
+            let row = (((pos.y - rect.top()) / height) as usize).min(3);
+            if self.bank() + row < self.rack.pads.len() {
+                let top = rect.top() + row as f32 * height;
+                self.drop_target = Some((
+                    Rect::from_x_y_ranges(rect.x_range(), top..=top + height),
+                    self.bank() + row,
+                ));
+            }
+        }
+        let hovered = response
+            .hover_pos()
+            .and_then(|p| grid.at(p))
+            .map(|(r, s)| (self.bank() + r, self.step / 16 * 16 + s))
+            .filter(|&(r, _)| r < self.rack.pads.len());
         let popup_id = Popup::default_response_id(&response);
         let enabled = focused && ui.is_enabled() && !ui.ctx().text_edit_focused();
         let menu_open = Popup::is_id_open(ui.ctx(), popup_id);
@@ -203,7 +253,7 @@ impl Drums {
         } else if (menu_open || secondary || keyboard)
             && let Some(result) = Popup::menu(&response)
                 .open_memory((secondary || keyboard).then_some(egui::SetOpenCommand::Bool(true)))
-                .at_position(grid.cell(self.row, self.step).left_bottom())
+                .at_position(grid.cell(self.row % 4, self.step % 16).left_bottom())
                 .show(|ui| self.step_menu(ui, keyboard))
         {
             if result.inner {
@@ -230,13 +280,15 @@ impl Drums {
                 [Key::Num1, Key::Num2, Key::Num3, Key::Num4]
                     .iter()
                     .position(|&k| i.key_pressed(k))
+                    .map(|r| self.bank() + r)
+                    .filter(|&r| r < self.rack.pads.len())
             });
         }
         let label = format!(
             "Pad {} step {} velocity {}",
             self.row + 1,
             self.step + 1,
-            self.rack.pads[self.row].steps[self.step]
+            self.rack.pads[self.row].page(self.step / 16)[self.step % 16]
         );
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
@@ -255,8 +307,22 @@ impl Drums {
                         "Pad {} · Step {} · Velocity {}",
                         row + 1,
                         step + 1,
-                        self.rack.pads[row].steps[step]
+                        self.rack.pads[row].page(step / 16)[step % 16]
                     ));
+                    let pad = &self.rack.pads[row];
+                    let expr = &pad.expression[step / 16];
+                    ui.label(format!(
+                        "{}% chance · ×{} · {:+}% timing",
+                        expr.probability[step % 16],
+                        expr.ratchets[step % 16],
+                        expr.shift[step % 16]
+                    ));
+                    if pad.cycle != 0 && step >= usize::from(pad.cycle) {
+                        ui.weak(format!(
+                            "Outside cycle · plays step {} instead",
+                            step % usize::from(pad.cycle) + 1
+                        ));
+                    }
                     ui.weak("Click to toggle · Right-click for step and row actions");
                 });
         }

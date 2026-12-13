@@ -34,6 +34,7 @@ use super::{
 };
 use crate::keymap::CommandId;
 
+pub mod comp;
 mod crossfade;
 
 pub mod linked;
@@ -458,6 +459,7 @@ pub fn project(doc: &Document, media_order: &[MediaId]) -> DocView {
             .tracks()
             .iter()
             .map(|t| TrackView {
+                comps: comp::stacks(t),
                 folder: super::folders::read(t),
                 id: t.id(),
                 name: t.name().to_owned(),
@@ -591,6 +593,7 @@ impl UiModel for DocumentController {
 
     fn apply(&mut self, action: ModelAction) -> ActionResult {
         match action {
+            ModelAction::Comp(edit) => self.comp(edit),
             ModelAction::Folder(edit) => edit.apply(self).map(|()| None),
             ModelAction::Edit(cmd) => self.edit(cmd).map_err(|e| e.to_string()).map(|()| None),
             ModelAction::Cue(edit) => {

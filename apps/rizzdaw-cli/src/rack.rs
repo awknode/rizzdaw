@@ -1,4 +1,4 @@
-//! Render a single bar from the same rack JSON used by Studio.
+//! Render the full pattern or an individual pad from Studio's rack JSON.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
@@ -42,7 +42,7 @@ fn usage(message: impl ToString) -> Failure {
 fn beat(args: &[OsString]) -> Result<Value, Failure> {
     let [source, destination, options @ ..] = args else {
         return Err(usage(
-            "Expected beat <preset|rack.json|-> <new.wav> [--bpm N] [--sample path]",
+            "Expected beat <preset|rack.json|-> <new.wav> [--bpm N] [--sample path] [--pad N]",
         ));
     };
     let output = Path::new(destination);
@@ -55,6 +55,7 @@ fn beat(args: &[OsString]) -> Result<Value, Failure> {
     }
     let mut tempo = None;
     let mut sample_path = None;
+    let mut pad = None;
     for option in options.chunks(2) {
         let [key, value] = option else {
             return Err(usage("Missing option value"));
@@ -68,9 +69,19 @@ fn beat(args: &[OsString]) -> Result<Value, Failure> {
                 tempo = Some(TempoBpm::new(bpm).map_err(usage)?);
             }
             Some("--sample") if sample_path.is_none() => sample_path = Some(Path::new(value)),
+            Some("--pad") if pad.is_none() => {
+                pad = Some(
+                    value
+                        .to_str()
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .and_then(|v| v.checked_sub(1))
+                        .filter(|i| *i < 16)
+                        .ok_or_else(|| usage("Choose a pad from 1 to 16"))?,
+                );
+            }
             _ => {
                 return Err(usage(
-                    "Unknown or duplicate option; expected --bpm N or --sample path",
+                    "Unknown or duplicate option; expected --bpm N, --sample path or --pad N",
                 ));
             }
         }
@@ -78,6 +89,11 @@ fn beat(args: &[OsString]) -> Result<Value, Failure> {
     let bpm = tempo.unwrap_or_default().get();
     let rack = read_rack(source)?;
     rack.validate().map_err(usage)?;
+    let rack = if let Some(i) = pad {
+        rack.stem(i).map_err(usage)?
+    } else {
+        rack
+    };
     let sample = sample_path
         .map(|path| load_sample(path, RATE))
         .transpose()

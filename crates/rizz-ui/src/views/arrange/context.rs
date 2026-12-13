@@ -139,7 +139,7 @@ impl ArrangeView {
             let available = clip.media.is_some_and(|m| m < model.peaks().media.len());
             let (open, icon) = match self.previews.get(&clip.id).map(|p| p.music.as_ref()) {
                 Some(Music::Roll { .. }) => ("Open in Piano Roll", Icon::Music),
-                Some(Music::Beat { .. }) => ("Open in Drums", Icon::Activity),
+                Some(Music::Beat { .. } | Music::Rhythm { .. }) => ("Open in Drums", Icon::Activity),
                 None => ("Open in Sampler", Icon::AudioWaveform),
             };
             let name = if clip.name.is_empty() {

@@ -5,6 +5,46 @@ use egui_kittest::{
 };
 
 #[test]
+fn loop_range_opts_into_repetition_without_overwriting_the_saved_bar_count() {
+    let mut recorder = Recorder::default();
+    recorder.devices = Some(Vec::new());
+    recorder.prefs = Default::default();
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(vec2(1260., 330.))
+        .build_ui_state(
+            |ui, (r, range): &mut (Recorder, Option<(i64, i64)>)| {
+                r.punch_options(ui, *range);
+                let at = r.punch_start(*range).unwrap_or(0);
+                r.ui(ui, Path::new("."), 120., at);
+            },
+            (recorder, None),
+        );
+    h.run_steps(3);
+    assert!(
+        h.get_by_label("Punch loop range")
+            .accesskit_node()
+            .is_disabled()
+    );
+    h.state_mut().1 = Some((480, 2180));
+    h.run_steps(3);
+    h.get_by_label("Punch loop range").click();
+    h.run_steps(3);
+    h.get_by_label("Start  ·  Bar 1 · Beat 1 + 480/960");
+    h.get_by_label("Out  ·  Bar 1 · Beat 3 + 260/960");
+    assert_eq!(h.state().0.max_passes(), 8);
+    h.state_mut().0.prefs.extra_passes = 7;
+    h.state_mut().1 = Some((0, 200000));
+    h.run_steps(3);
+    assert_eq!(h.state().0.prefs.extra_passes, 1);
+    h.state_mut().1 = None;
+    h.run_steps(3);
+    h.get_by_label("Manual stop");
+    assert_eq!(h.state().0.prefs.punch, None);
+    assert_eq!(h.state().0.prefs.extra_passes, 0);
+}
+
+#[test]
 fn wide_drawer_paints_settings_and_history_above_footer() {
     for size in [vec2(1260., 220.), vec2(1420., 280.), vec2(1900., 480.)] {
         let mut recorder = Recorder::default();
@@ -23,7 +63,7 @@ fn wide_drawer_paints_settings_and_history_above_footer() {
         for label in [
             "Record",
             "Start  ·  Bar 2 · Beat 2 + 480/960",
-            "Last full pass imports · Backing does not restart or sync",
+            "2 passes · one WAV per pass",
             "Save input preferences",
             "During take",
             "Check timing",
@@ -49,7 +89,7 @@ fn wide_drawer_paints_settings_and_history_above_footer() {
 }
 
 #[test]
-fn narrow_multi_pass_keeps_backing_warning_above_settings() {
+fn narrow_multi_pass_keeps_pass_summary_above_settings() {
     let mut recorder = Recorder::default();
     recorder.simulate_passes(Path::new("Take.wav"));
     recorder.take_finished().unwrap().unwrap();
@@ -63,7 +103,7 @@ fn narrow_multi_pass_keeps_backing_warning_above_settings() {
     h.run_steps(3);
     let input = h.get_by_label("Save input preferences").rect();
     assert!(h.output().shapes.iter().any(|item| {
-        matches!(&item.shape, egui::Shape::Text(text) if text.galley.text()=="Last full pass imports · Backing does not restart or sync"
+        matches!(&item.shape, egui::Shape::Text(text) if text.galley.text()=="2 passes · one WAV per pass"
             && !text.galley.elided && item.clip_rect.contains_rect(text.visual_bounding_rect())
             && text.visual_bounding_rect().bottom() < input.top())
     }));

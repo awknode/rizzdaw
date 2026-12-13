@@ -2,6 +2,120 @@ use super::*;
 use rizz_engine::alloc_guard::{self, assert_no_alloc};
 
 #[test]
+fn fractional_range_obeys_both_punch_edges_even_across_callback_boundaries() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    for offset_ms in [-10, 10] {
+        let prefs = Preferences {
+            punch: Some((480, 2180)),
+            extra_passes: 3,
+            offset_ms,
+            click: crate::capture::metronome::Settings {
+                count_bars: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let plan = Plan::new(&prefs, 44100, 137.5, 9000).unwrap();
+        // 20 1/22 frames per tick. Round absolute edges, then subtract.
+        assert_eq!(plan.ticks, 480);
+        assert_eq!(plan.lengths, [34077, 34077, 34078, 34077]);
+        let live = Arc::new(Live::default());
+        live.rate.store(44100, Relaxed);
+        live.armed.store(true, Relaxed);
+        let (disk, queue) = RingBuffer::new(140000);
+        let sink = FileSink::open(dir.path(), &plan, queue).unwrap();
+        let mut tap = Tap {
+            live: live.clone(),
+            disk,
+            monitor: None,
+            first: 0,
+            stereo: false,
+            count_in: plan.count_in,
+            skip: plan.skip,
+            remaining: plan.frames,
+            previous: None,
+        };
+        let input: Vec<f32> = (0..215000).map(|i| i as f32).collect();
+        assert_no_alloc(|| {
+            for (i, block) in input.chunks(371).enumerate() {
+                tap.capture(block, 1, i as u64 * 371 * 1_000_000_000 / 44100);
+            }
+        });
+        assert!(live.stop.load(Relaxed));
+        let batch = sink.finish(completion_fault(&live, None), Ok(())).unwrap();
+        assert_eq!(batch.files.len(), 4);
+        let mut next = if offset_ms < 0 { 77416 } else { 76534 };
+        for file in &batch.files {
+            assert_eq!((file.ticks, file.status), (480, TakeStatus::Saved));
+            let mut wav = hound::WavReader::open(&file.path).unwrap();
+            for value in wav.samples::<f32>() {
+                assert_eq!(value.unwrap(), next as f32);
+                next += 1;
+            }
+        }
+        assert_eq!(next, if offset_ms < 0 { 213725 } else { 212843 });
+    }
+}
+
+#[test]
+fn punch_does_not_accept_reversed_or_unbounded_ranges_or_invent_missing_preroll() {
+    for punch in [(2, 2), (4, 3), (-1, 20), (0, 491521), (1, i64::MAX)] {
+        let prefs = Preferences {
+            punch: Some(punch),
+            ..Default::default()
+        };
+        assert!(Plan::new(&prefs, 48000, 120., 0).is_err());
+    }
+    let prefs = Preferences {
+        punch: Some((0, 960)),
+        offset_ms: 25,
+        ..Default::default()
+    };
+    assert!(Plan::new(&prefs, 48000, 120., 0).is_err_and(|e| e.contains("count-in")));
+}
+
+#[test]
+fn fractional_loop_click_repeats_timeline_beats_not_an_invented_downbeat() {
+    let map = ConstantTempoMap::new(TempoBpm::new(137.5).unwrap(), 44100).unwrap();
+    let mut settings = crate::capture::metronome::Settings {
+        through_take: true,
+        volume: 100,
+        ..Default::default()
+    };
+    let mut click = Click::new(&settings, map, 0);
+    let window = Window {
+        start: 480,
+        length: 1700,
+        passes: 4,
+    };
+    click.punch(window);
+    let mut hits = [0; 8];
+    let mut count = 0;
+    assert_no_alloc(|| {
+        for i in 0..137000 {
+            let sample = click.next();
+            if sample == 0.15 || sample == 0.25 {
+                assert_eq!(sample, 0.15);
+                hits[count] = i;
+                count += 1;
+            }
+        }
+    });
+    assert_eq!(
+        hits,
+        [9622, 28865, 43699, 62943, 77776, 97020, 111853, 131097]
+    );
+    settings.count_bars = 1;
+    let mut click = Click::new(&settings, map, 0);
+    click.punch(window);
+    assert_no_alloc(|| {
+        click.next();
+        click.catch_up(76975 + 77776, 44100);
+        assert_eq!(click.next(), 0.15);
+    });
+}
+
+#[test]
 fn count_in_gates_host_and_wav_even_when_stop_races_boundary() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     for cancel in [true, false] {

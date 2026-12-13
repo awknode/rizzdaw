@@ -314,16 +314,15 @@ snap setting. Hold **Alt** while right-clicking to bypass snap. Choose
 
 ![Recording a second layer at bar 3 over Carbon break. The live trace grows to the right; the input meter is below.](screenshots/timeline-overdub.png)
 
-The original clips stay in the song. Where they
-overlap the new take, both play through the same track controls and effects.
-Check your levels: adding another layer can make the track louder. To keep
-the performances independently mixable, choose **New track** instead.
+The original clips stay in the song. On one track the later audio clip
+normally wins the overlap. To hear both performances together, choose
+**New track** and mix them independently.
 Right-click an overlapping clip and choose **Open layer…** to access a
 covered clip. Use **Ctrl+Z** in the arrangement to undo the addition.
 After the take, the next recording defaults to a new track again.
 
-Placement uses the chosen timeline tick and a manual offset. Starting the
-input stream and starting playback aren't sample-locked. Test your interface
+Placement uses the chosen timeline tick and a recording offset. Separate
+input and output devices can drift. Test your interface
 before overdubbing and check the first transient against the grid.
 
 ![Afterglow with a recorded take and a one-bar sampler print below the original tracks](screenshots/studio-prints.png)
@@ -331,6 +330,9 @@ before overdubbing and check the first transient against the grid.
 *Mute the recording to hear just the sliced version against the song.*
 
 ### Check the timing of a recording
+
+With a wired or digital loopback, you can [measure two cues directly](performance.md#measure-a-fixed-delay).
+To compare existing recordings instead, follow the steps below.
 
 Use two WAVs at the same sample rate. Choose a reference with one distinct
 sound in the first two seconds, then record the same cue at **Offset 0 ms**.
@@ -362,14 +364,16 @@ separate check over a longer recording.
 Choose **Punch** in bars and set **Passes** to 2–8 for multiple takes.
 Setting Punch to zero selects a single recording with manual stop. You can
 record up to 128 bars total. One count-in precedes the whole run. The
-input continues while the writer starts each new WAV. Backing playback
-doesn't restart or synchronize at pass boundaries.
+input continues while the writer starts each new WAV. **Play along**
+repeats a pre-rendered guide with built-in effects, bypassing CLAP. To
+record between specific loop edges, choose [Punch loop range](performance.md#record-a-passage).
 
 ![Two passes listed under Session takes, with the second selected and its preview and add controls below](screenshots/timeline-passes.png)
 
 *Each pass has its own WAV. The session label helps you remember which one to keep.*
 
-After a successful run, the last complete pass is added to the timeline.
+After a successful run, complete passes share one track. The last one plays
+until you [pick regions from the other takes](performance.md#pick-the-best-phrases).
 In **Session takes**, pick another take, give it a short label and preview its first ten seconds.
 **Add as new track** puts it at the original recording position. Mute one
 of the two tracks to compare them. The latest 64 takes and their labels
@@ -378,7 +382,8 @@ are listed for the current session; the WAVs remain on disk afterward.
 **Interrupted?** Check **Session takes** before recording again. Look for
 completed passes and any **Partial** WAV. A pass stopped early can appear
 as **Short**. Preview the take, then use **Add as new track** if it's worth
-keeping. If nothing appears, check the reported path and **Takes folder**.
+keeping. If nothing appears, try **Recover takes…** in the recording panel,
+then check the reported path and **Takes folder**.
 
 ## Export your song
 

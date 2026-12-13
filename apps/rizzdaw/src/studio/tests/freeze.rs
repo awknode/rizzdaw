@@ -32,6 +32,41 @@ fn render(s: &Session) -> Vec<f32> {
 }
 
 #[test]
+fn arm_meter_releases_when_selection_changes_without_retargeting() {
+    let (_case, mut s, mut studio) = setup();
+    let track = s.selection().track.unwrap();
+    studio.toggle_arm(&mut s, track);
+    // Exercise only the guard. The null driver stays installed and no stream opens.
+    s.audio.null = false;
+    studio.recorder.simulate_meter();
+    studio.meter_selection = Some(s.selection());
+    studio.guard_meter(&s, true);
+    assert!(studio.recorder.metering());
+    s.apply(ModelAction::Select(Default::default())).unwrap();
+    studio.guard_meter(&s, true);
+    assert!(!studio.recorder.metering());
+    assert_eq!(studio.take_target(&s).track, Some(track));
+    s.audio.null = true;
+}
+
+#[test]
+fn arm_rejects_removed_and_frozen_tracks_and_drops_invalidated_destination() {
+    let (_case, mut s, mut studio) = setup();
+    let track = s.selection().track.unwrap();
+    studio.toggle_arm(&mut s, rizz_core::TrackId::new());
+    assert!(!studio.record_panel_open());
+    studio.toggle_arm(&mut s, track);
+    assert_eq!(studio.take_target(&s).track, Some(track));
+    s.set_frozen(track, true).unwrap();
+    settle(&mut s, &mut studio);
+    assert!(is_frozen(s.document().track(track).unwrap()));
+    assert_eq!(studio.take_target(&s).track, None);
+    studio.toggle_arm(&mut s, track);
+    assert_eq!(studio.take_target(&s).track, None);
+    assert!(studio.input_peaks().is_none());
+}
+
+#[test]
 fn freeze_multiple_clips_history_collect_and_offline_recovery() {
     let (case, mut s, mut studio) = setup();
     let id = s.selection().clips[0];

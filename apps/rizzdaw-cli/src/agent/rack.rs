@@ -16,15 +16,15 @@ fn decode(value: &Value) -> Result<Rack, String> {
     // and check the gain before narrowing it to the engine's f32.
     let pads = value["pads"]
         .as_array()
-        .ok_or("Expected a rack v1 object")?;
-    if pads.len() != 4
+        .ok_or("Expected a drum rack object")?;
+    if !(4..=16).contains(&pads.len())
         || pads.iter().any(|p| {
             !p["gain_db"]
                 .as_f64()
                 .is_some_and(|v| (-60.0..=6.0).contains(&v))
         })
     {
-        return Err("Expected four pad objects with gain_db from -60 to 6".into());
+        return Err("Expected 4–16 pad objects with gain_db from -60 to 6".into());
     }
     let rack = Rack::deserialize(value).map_err(|e| e.to_string())?;
     rack.validate()?;

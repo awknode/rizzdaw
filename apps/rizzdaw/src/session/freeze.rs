@@ -49,6 +49,7 @@ impl Session {
             Ok(())
         };
         match action {
+            A::Comp(edit) => sources(&[edit.take]),
             A::Crossfade { clips, .. } => sources(clips),
             A::UnlinkClip(clip) | A::RepeatLinked { clip, .. } => sources(&[*clip]),
             A::Edit(

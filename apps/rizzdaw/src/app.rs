@@ -2,6 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+mod comp;
 mod inspector;
 mod library;
 mod previews;
@@ -39,6 +40,7 @@ pub struct RizzApp {
     ideas: Option<Coach>,
     after_save: Option<GuardedAction>,
     files: library::Library,
+    takes: comp::Preview,
 }
 
 impl RizzApp {
@@ -63,6 +65,7 @@ impl RizzApp {
             windows: Windows::default(),
             after_save: None,
             files,
+            takes: Default::default(),
         })
     }
 
@@ -108,6 +111,11 @@ impl RizzApp {
             self.after_save = None;
         }
         self.studio.poll(&mut self.session);
+        self.shell.arrange.auditioning = self.takes.poll(
+            &ctx,
+            &self.session,
+            self.in_arrangement() && !self.studio.record_panel_open(),
+        );
         if self.in_arrangement()
             && !self.session.is_saving()
             && let Some(action) = self.after_save.take()
@@ -143,6 +151,10 @@ impl RizzApp {
         } else {
             self.workspace(ui);
         }
+        self.studio.guard_meter(
+            &self.session,
+            self.in_arrangement() && ctx.input(|i| i.focused),
+        );
         if map_was_open != self.canvas.visible()
             || ideas_were_open != self.ideas.is_some()
             || link_was_open != self.link.dialog_open()
@@ -200,6 +212,8 @@ impl RizzApp {
         let guard = self.shell.pending_guard();
         self.shell.arrange.previews = self.previews.get(self.session.document());
         self.shell.arrange.take = self.studio.take_view(&self.session);
+        self.shell.arrange.show_arm = true;
+        self.shell.arrange.input_peaks = self.studio.input_peaks();
         self.shell.active_studio = self.studio.active_tab().map(|tab| match tab {
             Tab::Midi => CommandId::MidiStudio,
             Tab::Drums => CommandId::Drums,
@@ -215,7 +229,9 @@ impl RizzApp {
         self.inspect_workspace(ui, workspace);
         self.session.settings.layout = self.shell.layout.clone();
         if workspace.locked {
+            self.shell.arrange.audition = None;
             self.shell.arrange.record_here = None;
+            self.shell.arrange.toggle_arm = None;
             self.shell.arrange.stretch = None;
             return;
         }
@@ -227,6 +243,23 @@ impl RizzApp {
                     .push(Kind::Info, "Rendering audio clip…"),
                 Err(e) => self.windows.error = Some(e),
             }
+        }
+        if let Some((id, at)) = self.shell.arrange.audition.take() {
+            self.files.stop();
+            if self.studio.record_panel_open() {
+                self.shell
+                    .toasts_mut()
+                    .push(Kind::Info, "Close Record to audition takes");
+            } else if let Err(error) = self.takes.toggle(&self.session, id, at) {
+                self.shell.toasts_mut().push(Kind::Info, error);
+            }
+            ctx.request_repaint();
+        }
+        if let Some(track) = self.shell.arrange.toggle_arm.take() {
+            self.files.stop();
+            self.studio.toggle_arm(&mut self.session, track);
+            self.host.focus();
+            ctx.request_repaint();
         }
         if let Some(target) = self.shell.arrange.record_here.take() {
             self.files.stop();

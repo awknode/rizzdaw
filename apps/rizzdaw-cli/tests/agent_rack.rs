@@ -133,6 +133,47 @@ fn audio_associates_only_explicit_validated_recipes_with_each_repeat() {
 }
 
 #[test]
+fn multi_bar_rack_and_pad_output_preserve_page_two() {
+    let song = Song::new();
+    let mut rack = Rack::preset("empty").unwrap();
+    rack.resize(7, 32).unwrap();
+    rack.pads[6].page_mut(1)[8] = 103;
+    let data = json!(rack);
+    song.write("rhythm.json", &data);
+    let render = song.call(
+        &[
+            "beat",
+            "rhythm.json",
+            "pad.wav",
+            "--pad",
+            "7",
+            "--bpm",
+            "120",
+        ],
+        true,
+    );
+    assert_eq!(render["frames"], 192_000);
+    let mut wav = hound::WavReader::open(song.0.join("pad.wav")).unwrap();
+    assert!(
+        wav.samples::<f32>()
+            .skip(192_000)
+            .any(|v| v.unwrap().abs() > 0.001)
+    );
+    song.recipe(json!([{"op":"rack","rack":data}]));
+    song.call(&["apply", INPUT, RECIPE, OUTPUT], true);
+    let saved = song.call(&["inspect", OUTPUT], true);
+    assert_eq!(saved["rack"], data);
+    assert_eq!(saved["rack_summary"]["hit_count"], 1);
+    let invalid = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+        .current_dir(&song.0)
+        .args(["beat", "rhythm.json", "invalid.wav", "--pad", "8"])
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+    assert!(!song.0.join("invalid.wav").exists());
+}
+
+#[test]
 fn catalog_example_creates_native_studio_and_roundtrips_without_audio() {
     let song = Song::new();
     let before = song.data(INPUT);

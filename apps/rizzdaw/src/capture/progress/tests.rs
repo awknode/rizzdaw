@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn delayed_poll_rotates_to_correct_range_pass_and_does_not_shift_offset_twice() {
+    let prefs = Preferences {
+        punch: Some((480, 2180)),
+        extra_passes: 3,
+        offset_ms: -50,
+        ..Default::default()
+    };
+    let mut trace = Trace::new(&prefs, 137.5, 480);
+    let live = Live::default();
+    live.rate.store(44100, Relaxed);
+    live.frames.store(102232, Relaxed);
+    trace.sample(&live);
+    assert_eq!(trace.pass, 2);
+    assert_eq!(trace.timing(44100, 137.5), (0, 1700));
+    live.frames.store(102233, Relaxed);
+    trace.sample(&live);
+    assert_eq!(trace.pass, 3);
+    assert_eq!(trace.timing(44100, 137.5), (0, 0));
+}
+
+#[test]
 fn poll_follows_captured_frames_through_count_in_stop_and_finish() {
     let mut recorder = Recorder::default();
     recorder.trace.stereo = true;

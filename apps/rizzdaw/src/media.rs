@@ -2,6 +2,7 @@
 
 mod consolidate;
 mod freeze;
+mod stems;
 mod stretch;
 
 use std::collections::VecDeque;
@@ -96,6 +97,7 @@ fn decode(
 pub(crate) enum ImportSource {
     File,
     Beat(Box<Rack>),
+    Stems(Vec<Rack>, rizz_core::TempoBpm),
     Take,
 }
 
@@ -193,7 +195,7 @@ impl Media {
         source: ImportSource,
         audio: &Audio,
     ) {
-        let track = track.filter(|_| files.len() == 1);
+        let track = track.filter(|_| files.len() == 1 || matches!(source, ImportSource::Take));
         self.spawn(
             files.into_iter().map(|p| (p, None)).collect(),
             Some(DropAt::Audio { track, at, source }),
@@ -375,6 +377,21 @@ impl Media {
                         }
                     }
                 }
+                if matches!(
+                    &batch.drop,
+                    Some(DropAt::Audio {
+                        source: ImportSource::Take | ImportSource::Stems(..),
+                        ..
+                    })
+                ) && ready.len() != batch.count
+                {
+                    for file in ready {
+                        audio.cache.evict(file.media.id());
+                    }
+                    self.notices
+                        .push("Group import cancelled · No tracks changed".into());
+                    continue;
+                }
                 if let Some(DropAt::Audio { track, at, source }) = batch.drop
                     && !ready.is_empty()
                     && let Err(error) = insert(editor, track, at, &ready, &source)
@@ -487,16 +504,25 @@ fn insert(
 ) -> Result<(), String> {
     let mut next = editor.clone();
     let action = match source {
+        ImportSource::Stems(racks, tempo) => {
+            if *tempo != next.document().tempo() || racks.len() != files.len() {
+                return Err("Tempo or pad count changed. Print stems again.".into());
+            }
+            "Print drum stems"
+        }
+        ImportSource::Take if files.len() > 1 => "Record take lanes",
         ImportSource::Take if target.is_some() => "Overdub",
         ImportSource::Take => "Record take",
         _ => "Import Audio",
     };
     next.apply(ModelAction::BeginGesture(action.into()))?;
     let mut selection = Selection::default();
-    for file in files {
+    let mut destination = target;
+    let mut pass_length = None;
+    for (index, file) in files.iter().enumerate() {
         let media = &file.media;
         let label = matches!(source, ImportSource::Take).then(|| take_name(&next, target));
-        let track = if let Some(id) = target {
+        let track = if let Some(id) = destination {
             rizz_engine::freeze::ensure_editable(
                 next.document().track(id).ok_or("Missing track")?,
             )?;
@@ -509,16 +535,32 @@ fn insert(
         };
         let map = ConstantTempoMap::new(next.document().tempo(), media.native_rate())
             .map_err(|e| e.to_string())?;
-        let length = map
+        let mut length = map
             .samples_to_ticks(Samples(media.length_frames() as i64))
             .max(Ticks(1));
+        if matches!(source, ImportSource::Take) && files.len() > 1 {
+            // Independent frame rounding can differ by one tick. Never attach
+            // truncated passes to a group or create a partial edit.
+            destination = Some(track);
+            let group = *pass_length.get_or_insert(length);
+            if group.get().abs_diff(length.get()) > 1 {
+                return Err("Take lengths differ · WAV files retained".into());
+            }
+            length = group;
+            selection.clips.clear();
+        }
         let id = ClipId::new();
         let mut clip =
             Clip::new(id, media.id(), Ticks(at.max(0)), length).map_err(|e| e.to_string())?;
         if let Some(label) = label {
             clip = clip.with_name(label);
         }
-        if let ImportSource::Beat(rack) = source {
+        let recipe = match source {
+            ImportSource::Beat(rack) => Some(rack.as_ref()),
+            ImportSource::Stems(racks, _) => racks.get(index),
+            _ => None,
+        };
+        if let Some(rack) = recipe {
             let data = serde_json::json!({"org.rizzdaw.rack": rack});
             clip = clip.with_passthrough(Passthrough::from_json(data.to_string()));
         }

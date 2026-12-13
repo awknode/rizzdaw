@@ -1,6 +1,14 @@
 # RizzDAW — implementation status
 
-## Compose · development candidate
+## Performance · development candidate
+
+`preview/performance` includes Compose, the proposed 0.4 Rhythm tools and 0.5
+Performance workflows. Try the [illustrated guide](performance.md) and
+[Glass Ferry](../examples/glass-ferry.json). See the [Linux integration results
+and Windows checklist](evidence/performance-linux.md). The published Windows
+release is still v0.1.0. Native Windows integration is deferred.
+
+## Compose · included in Performance
 
 `preview/compose` combines the proposed 0.1.1 recording and keyboard fixes,
 0.2 arrangement tools and 0.3 instrument workflows. Read the [Compose guide](compose.md)
