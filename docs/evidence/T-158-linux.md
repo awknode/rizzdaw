@@ -4,7 +4,8 @@ Reviewed `907ba411b34edb2d7afb7e3c6fac6278559e1f66` (`origin/site/inspire` at
 branch creation). [Findings and source citations](T-158-cpal-review.md).
 Commands below use Bash from the worktree root unless `cd` is shown. Start
 each block in a new shell. Python 3.13.5, rustfmt 1.11.0-stable. No Cargo
-builds or tests, Windows gate, native instrumentation or device checks run.
+builds or tests during the initial audit. See the subsequent Linux run below.
+No Windows gate, native instrumentation or device checks run.
 
 ## Provenance and exact diff
 
@@ -119,6 +120,38 @@ unit test execution, publication, PR or push. Patch SHA-256:
 Workspace `git diff --check 907ba411b34edb2d7afb7e3c6fac6278559e1f66` exited
 0. `HOME=/tmp/opencode/f158/pwsh-home DOTNET_CLI_HOME=/tmp/opencode/f158/pwsh-home /tmp/opencode/rizz-pwsh/pwsh -NoProfile -File scripts/cleanroom-check.ps1`
 exited 0 (1,621 files scanned).
+
+## Subsequent isolated Linux run at `16e4eb8`
+
+The first driver created a self-referential target symlink. Its results are
+invalid. After correcting that directory, in the Linux `bash /tmp/opencode/rd-env`
+environment with `CARGO_BUILD_JOBS=1`, `CARGO_TARGET_DIR=$PWD/target`,
+`CARGO_PROFILE_RELEASE_DEBUG=0`, `RUST_TEST_THREADS=1` and the standalone
+Inspire journeys lock:
+
+```sh
+cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
+xvfb-run -a bash scripts/check-linux.sh
+xvfb-run -a cargo test --manifest-path tests/journeys/Cargo.toml --features gui --locked -- --nocapture
+cli="$CARGO_TARGET_DIR/debug/rizzdaw-cli"
+for p in link mcp create pulse mix-map live-midi afterglow sound; do python3 -B scripts/check-$p.py --cli "$cli"; done
+python3 -B examples/factory/generate.py "$cli" --check --render
+cargo build --locked --release -p rizzdaw-cli
+python3 /tmp/opencode/foundation-showcase.py "$CARGO_TARGET_DIR/release/rizzdaw-cli"
+```
+
+Gate exit 1. Formatting, strict Clippy, persistence with fault injection,
+dependency policy and cleanroom passed. Workspace tests failed nine shell
+comparisons against Windows references (before T-163) and `arrange_perf`
+(117.14 ms p95 under load). Re-running the same debug executable directly
+with `--nocapture` measured 51.76 ms p95 under lower load, below 100 ms.
+
+Both builds, 16 journeys, all eight probes and factory generation, byte
+comparison and rendering passed. Local driver equivalent to T-163's
+`tools/check-renders.py`: `render PROJECT OUT --pcm24 --rate 48000 --block N`
+then `analyze OUT`, N=512 and 4096. Six complete WAV hashes matched the
+Inspire references, zero clipped samples. Gravity −16.06 LUFS / −1.60 dBFS,
+Neon Cathedral −15.77 / −1.63, Paper Lanterns −16.98 / −1.60.
 
 ## Windows acceptance still required
 
