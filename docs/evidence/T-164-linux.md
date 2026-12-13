@@ -57,6 +57,14 @@ git diff --check
 
 ## Render checks
 
+`examples/glass-ferry.json` is a drum rack rather than a project container.
+Ran `beat examples/glass-ferry.json <fresh.wav> --bpm 110` and the same with
+`--pad 1` under both `target/before` and `target/debug/rizzdaw-cli` and
+compared WAV SHA-256 using Python `hashlib`. Both versions produced
+`50bccfd985138f18f053e28e5b4030747708dcc7f8a1d8452522821c88e1cf07`
+for the full rack and `67a5b3240938d163c731eff5480c6a1829b65025bfae1e0ac6c98f6622f7b986`
+for pad 1.
+
 ```sh
 python3 scripts/check-afterglow.py --cli target/before
 python3 scripts/check-afterglow.py
