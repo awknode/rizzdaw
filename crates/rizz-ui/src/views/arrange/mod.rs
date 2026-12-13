@@ -13,6 +13,7 @@
 //! - drag the top corners to fade in/out;
 //! - drag the top-centre grip vertically for clip gain;
 //! - `S` splits at the playhead, Ctrl+click splits at the mouse;
+//! - Ctrl+drag a clip body to copy its audio range to the sampler;
 //! - in the desktop app, right-click any clip or grip for clip and selection actions;
 //! - right-click in the lanes to arm recording at that position (Alt bypasses snap);
 //! - marquee drag selects, Shift adds; click selects, Shift-click toggles;
@@ -1166,7 +1167,10 @@ impl ArrangeView {
                 }
 
                 // --- Drag starts.
-                if primary_drag(&body_resp)
+                if native && primary_drag(&body_resp) && mods.ctrl {
+                    body_resp.dnd_set_drag_payload(clip.id);
+                    drag_started = true;
+                } else if primary_drag(&body_resp)
                     && let Some(pos) = ui
                         .input(|inp| inp.pointer.press_origin())
                         .or_else(|| body_resp.interact_pointer_pos())

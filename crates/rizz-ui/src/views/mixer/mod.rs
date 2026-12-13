@@ -6,16 +6,24 @@
 //! does not touch undo state. Continuous fader/pan drags are wrapped in one
 //! gesture edge pair so the consumer can create exactly one undo entry.
 
-use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+#[cfg(test)]
+mod interaction;
+mod levels;
+mod routing;
+
+use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
+pub use routing::{Bus, Route, RoutingEdit};
+use std::collections::HashMap;
 
 use rizz_core::edit::{EditCommand, TrackMix};
 use rizz_core::ids::TrackId;
 
-use super::{EditEvent, GestureTracker, StereoMeterData, core_db, stereo_meter};
+use super::{EditEvent, GestureTracker, StereoMeterData, core_db};
+use crate::theme::Icon;
 use crate::theme::{
     self, ACCENT_A, RADIUS_PANEL, RAISED, STROKE, TEXT, TEXT_DIM, WARNING, lerp_color,
 };
-use crate::widgets::meter::Orientation;
+use crate::widgets::tabs::segmented;
 use crate::widgets::{Button, DoubleClick, Fader, Knob};
 
 /// One track strip as the mixer sees it.
@@ -71,6 +79,8 @@ pub enum MixerAction {
     /// Select a track strip. T-22 maps this to the application's canonical
     /// selection; the mixer does not own selection state.
     SelectTrack(TrackId),
+    /// Clear the track selection to target the master.
+    SelectMaster,
 }
 
 impl From<EditEvent> for MixerAction {
@@ -83,11 +93,17 @@ impl From<EditEvent> for MixerAction {
     }
 }
 
-/// Stateful mixer component. The state is only gesture bookkeeping; all data
-/// remains outside the view.
+/// Width and meter state are keyed by identity, independent of track order.
 #[derive(Debug, Default)]
 pub struct MixerView {
     gestures: GestureTracker,
+    widths: HashMap<TrackId, f32>,
+    expanded: bool,
+    levels: HashMap<Option<TrackId>, levels::Levels>,
+    pub(crate) reduction: HashMap<Option<TrackId>, f32>,
+    pub(crate) routes: Option<HashMap<TrackId, Route>>,
+    pub(crate) routing_edit: Option<RoutingEdit>,
+    selected: Option<TrackId>,
 }
 
 impl MixerView {
@@ -97,65 +113,102 @@ impl MixerView {
         Self::default()
     }
 
+    pub(crate) fn toolbar(&mut self, ui: &mut Ui, full: &mut bool) {
+        ui.spacing_mut().item_spacing.x = 6.;
+        let label = if *full { "Dock mixer" } else { "Full mixer" };
+        if ui
+            .add(
+                Button::new(label)
+                    .with_icon(Icon::PanelBottom)
+                    .min_size(vec2(0., 26.)),
+            )
+            .clicked()
+        {
+            *full = !*full;
+        }
+        if ui.available_width() > 168.
+            && segmented(
+                ui,
+                "strip-size",
+                &mut self.expanded,
+                &[(false, "Narrow"), (true, "Expanded")],
+            )
+        {
+            self.widths.clear();
+        }
+        if self.routes.is_some() && ui.available_width() > 100. {
+            ui.menu_button("+ Return", |ui| {
+                for (label, bus) in [("Room return", Bus::Room), ("Echo return", Bus::Echo)] {
+                    if ui.button(label).clicked() {
+                        self.routing_edit = Some(RoutingEdit::Add(bus));
+                        ui.close();
+                    }
+                }
+            });
+        }
+        if ui.available_width() > 106.
+            && ui
+                .button("Clear peaks")
+                .on_hover_text(
+                    "Reset all held levels and clip lights; keep the engine clipping count",
+                )
+                .clicked()
+        {
+            self.levels.clear();
+        }
+    }
+
     /// Draws the complete mixer, including horizontal scrolling.
     ///
     /// The returned actions are in input order. Consumers should forward
     /// gesture edges to the undo stack and apply every [`EditCommand`] both to
     /// the document and (for fast parameter/mix paths) to the engine adapter.
     pub fn show(&mut self, ui: &mut Ui, data: &MixerData) -> Vec<MixerAction> {
-        self.show_inner(ui, data, false)
-    }
-
-    /// Match the persisted dock height, including the 220 pt compact layout.
-    pub(crate) fn show_fitted(&mut self, ui: &mut Ui, data: &MixerData) -> Vec<MixerAction> {
-        self.show_inner(ui, data, true)
-    }
-
-    fn show_inner(&mut self, ui: &mut Ui, data: &MixerData, fit: bool) -> Vec<MixerAction> {
         let mut out = Vec::new();
-        if data.tracks.is_empty() {
-            crate::toasts::empty_state(
-                ui,
-                ui.available_rect_before_wrap(),
-                theme::Icon::SlidersHorizontal,
-                "No tracks yet",
-                "Import audio to create a channel strip",
-            );
-            return out;
-        }
-        // 220 pt dock - 52 pt tab row - 8 pt bottom inset = 160 pt strip.
-        let avail_h = (ui.available_height() - 8.0).max(if fit { 160.0 } else { 180.0 });
-        // Full pan ends at y=98. Allow 64 pt for the fader, 22 for
-        // its value, and 34 for M/S before using the normal layout.
-        let compact = fit && avail_h < 98.0 + 64.0 + 22.0 + 34.0;
-        let strip_h = if compact {
-            avail_h
+        let ids: std::collections::HashSet<_> = data.tracks.iter().map(|t| t.track_id).collect();
+        self.widths.retain(|id, _| ids.contains(id));
+        self.levels
+            .retain(|id, _| id.is_none_or(|id| ids.contains(&id)));
+        let selected = data.tracks.iter().find(|t| t.selected).map(|t| t.track_id);
+        let reveal = self.selected != selected;
+        self.selected = selected;
+        let strip_h = (ui.available_height() - 8.).max(160.);
+        let master_w = if ui.available_width() > 640. {
+            144.
         } else {
-            avail_h.clamp(190.0, 460.0)
+            110.
         };
-        // Keep the master strip pinned at the right edge. Track strips scroll
-        // horizontally; the master bus is a persistent mix control rather than
-        // just another track at the end of a potentially long scrollable list.
-        const MASTER_SLOT_W: f32 = 112.0;
-        let scroll_w = (ui.available_width() - MASTER_SLOT_W - 34.0).max(140.0);
+        let scroll_w = (ui.available_width() - master_w - 36.).max(80.);
         ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
             ui.add_space(12.0);
-            ui.allocate_ui(Vec2::new(scroll_w, avail_h), |ui| {
+            ui.allocate_ui(vec2(scroll_w, strip_h), |ui| {
+                if data.tracks.is_empty() {
+                    crate::toasts::empty_state(
+                        ui,
+                        ui.max_rect(),
+                        Icon::SlidersHorizontal,
+                        "No tracks yet",
+                        "Import audio to create a channel strip",
+                    );
+                    return;
+                }
                 egui::ScrollArea::horizontal()
+                    .id_salt("mixer-bank")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.horizontal_top(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.spacing_mut().item_spacing.x = 0.;
                             for strip in &data.tracks {
-                                self.strip(ui, strip, strip_h, compact, fit, &mut out);
+                                ui.push_id(strip.track_id, |ui| {
+                                    self.strip(ui, strip, strip_h, data, reveal, &mut out);
+                                });
                             }
-                            ui.add_space(6.0);
                         });
                     });
             });
-            ui.add_space(10.0);
-            self.master_strip(ui, &data.master, strip_h, &mut out);
             ui.add_space(12.0);
+            self.master_strip(ui, &data.master, vec2(master_w, strip_h), &mut out);
         });
         out
     }
@@ -165,12 +218,39 @@ impl MixerView {
         ui: &mut Ui,
         data: &MixerStripData,
         height: f32,
-        compact: bool,
-        fit: bool,
+        bank: &MixerData,
+        reveal: bool,
         out: &mut Vec<MixerAction>,
     ) {
-        let w = 86.0;
+        let w = self
+            .widths
+            .get(&data.track_id)
+            .copied()
+            .unwrap_or(if self.expanded { 148. } else { 90. });
         let (rect, frame_response) = ui.allocate_exact_size(Vec2::new(w, height), Sense::click());
+        if reveal && data.selected {
+            frame_response.scroll_to_me(None);
+        }
+        let (grip, drag) = ui.allocate_exact_size(vec2(8., height), Sense::click_and_drag());
+        let drag = drag
+            .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+            .on_hover_text("Drag to resize this channel · double-click to restore");
+        if drag.double_clicked() {
+            self.widths.remove(&data.track_id);
+        } else if drag.dragged() {
+            self.widths
+                .insert(data.track_id, (w + drag.drag_delta().x).clamp(86., 210.));
+        }
+        let tint = if drag.hovered() || drag.dragged() {
+            theme::ACCENT_B
+        } else {
+            STROKE
+        };
+        ui.painter().vline(
+            grip.center().x,
+            grip.center().y - 16. ..=grip.center().y + 16.,
+            Stroke::new(2., tint),
+        );
         frame_response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::ListItem, true, format!("Channel {}", data.name))
         });
@@ -184,14 +264,21 @@ impl MixerView {
             rect,
             data.name.as_str(),
             data.color,
-            false,
+            self.routes
+                .as_ref()
+                .and_then(|routes| routes.get(&data.track_id))
+                .map_or(Icon::AudioWaveform, |r| r.bus.icon()),
             data.selected,
-            fit.then_some(&frame_response),
+            &frame_response,
         );
         if frame_response.has_focus() {
             theme::paint_focus_ring(ui.painter(), rect, RADIUS_PANEL);
         }
-        let mut y = rect.top() + if compact { 24.0 } else { 28.0 };
+        let mut y = rect.top() + 25.;
+        if let Some(routes) = &self.routes {
+            y += routing::send(ui, rect, data, bank, routes, &mut self.routing_edit);
+        }
+        let compact = height < 260. || w < 110.;
 
         // Pan knob: double-click resets it through the shared Knob widget.
         let mut pan = data.pan;
@@ -202,7 +289,7 @@ impl MixerView {
         };
         let kr = Rect::from_min_size(Pos2::new(rect.center().x - size.x * 0.5, y), size);
         let knob = Knob::new(&mut pan, -1.0..=1.0, format!("{} pan", data.name));
-        let knob = if fit { knob.caption("Pan") } else { knob };
+        let knob = knob.caption("Pan");
         let pan_response = ui.put(
             kr,
             knob.default_value(0.0)
@@ -223,12 +310,12 @@ impl MixerView {
         y = kr.bottom() + 4.0;
 
         // Fader + meter.
-        let bottom_reserved = 34.0;
+        let bottom_reserved = if height >= 236. { 55. } else { 34. };
         let fader_h =
             (rect.bottom() - bottom_reserved - y - 22.0).max(if compact { 48.0 } else { 64.0 });
         let mut volume = data.volume_db;
         let fr = Rect::from_min_size(
-            Pos2::new(rect.left() + 2.0, y),
+            Pos2::new(rect.left() + 4.0 + (w - 86.) * 0.24, y),
             Vec2::new(52.0, fader_h + 22.0),
         );
         let fader_response = ui.put(
@@ -247,18 +334,13 @@ impl MixerView {
             .command(&mut edits, &fader_response, "Track Volume", volume_cmd);
         out.extend(edits.into_iter().map(MixerAction::from));
 
-        let mr = Rect::from_min_size(
-            Pos2::new(rect.right() - 27.0, y + 4.0),
-            Vec2::new(14.0, fader_h - 6.0),
-        );
-        let mut meter_ui = ui.new_child(egui::UiBuilder::new().max_rect(mr));
-        stereo_meter(
-            &mut meter_ui,
-            ("mixer-strip-meter", data.track_id.as_uuid()),
+        self.meter(
+            ui,
+            Some(data.track_id),
+            &data.name,
             data.meter,
-            format!("{} level", data.name),
-            mr.size(),
-            Orientation::Vertical,
+            rect,
+            fr,
             !data.mute,
         );
 
@@ -302,25 +384,32 @@ impl MixerView {
         &mut self,
         ui: &mut Ui,
         data: &MasterStripData,
-        height: f32,
+        size: Vec2,
         out: &mut Vec<MixerAction>,
     ) {
-        let w = 100.0;
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, height), Sense::hover());
-        paint_strip_frame(ui, rect, "Master", ACCENT_A, true, false, None);
-        let mut y = rect.top() + 32.0;
-        // A small caption makes the master strip visually distinct even at a glance.
-        ui.painter().text(
-            Pos2::new(rect.center().x, y),
-            Align2::CENTER_CENTER,
-            "MASTER",
-            theme::semibold(9.0),
-            TEXT_DIM,
+        let (rect, row) = ui.allocate_exact_size(size, Sense::click());
+        row.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::Role::ListItem,
+                true,
+                self.selected.is_none(),
+                "Master output",
+            )
+        });
+        if row.clicked() {
+            out.push(MixerAction::SelectMaster);
+        }
+        paint_strip_frame(
+            ui,
+            rect,
+            "Master",
+            ACCENT_A,
+            Icon::Headphones,
+            self.selected.is_none(),
+            &row,
         );
-        y += 22.0;
-
-        let bottom_reserved = 10.0;
-        let fader_h = rect.bottom() - bottom_reserved - y - 22.0;
+        let y = rect.top() + 32.;
+        let fader_h = rect.bottom() - y - if size.y >= 236. { 100. } else { 60. };
         let mut volume = data.volume_db;
         let fr = Rect::from_min_size(
             Pos2::new(rect.left() + 8.0, y),
@@ -336,20 +425,7 @@ impl MixerView {
             .command(&mut edits, &response, "Master Volume", cmd);
         out.extend(edits.into_iter().map(MixerAction::from));
 
-        let mr = Rect::from_min_size(
-            Pos2::new(rect.right() - 31.0, y + 4.0),
-            Vec2::new(16.0, fader_h - 6.0),
-        );
-        let mut meter_ui = ui.new_child(egui::UiBuilder::new().max_rect(mr));
-        stereo_meter(
-            &mut meter_ui,
-            "mixer-master-meter",
-            data.meter,
-            "Master level",
-            mr.size(),
-            Orientation::Vertical,
-            true,
-        );
+        self.meter(ui, None, "Master", data.meter, rect, fr, true);
     }
 }
 
@@ -370,20 +446,33 @@ fn paint_strip_frame(
     rect: Rect,
     name: &str,
     color: Color32,
-    master: bool,
+    icon: Icon,
     selected: bool,
-    live_row: Option<&egui::Response>,
+    row: &egui::Response,
 ) {
+    let master = icon == Icon::Headphones;
     let p = ui.painter();
     let stroke = if selected {
         lerp_color(ACCENT_A, theme::ACCENT_B, 0.35)
+    } else if row.hovered() {
+        lerp_color(STROKE, color, 0.6)
     } else {
         STROKE
     };
     p.rect(
         rect,
         RADIUS_PANEL,
-        RAISED,
+        lerp_color(
+            RAISED,
+            color,
+            if master {
+                0.12
+            } else if selected {
+                0.09
+            } else {
+                0.025
+            },
+        ),
         Stroke::new(1.0, stroke),
         StrokeKind::Inside,
     );
@@ -404,20 +493,21 @@ fn paint_strip_frame(
     } else {
         p.rect_filled(bar, 1, color);
     }
-    let center = Pos2::new(rect.center().x, rect.top() + 14.0);
+    let center = Pos2::new(rect.left() + 15., rect.top() + 14.0);
+    icon.paint(
+        ui,
+        Rect::from_center_size(center, Vec2::splat(14.)),
+        14.,
+        lerp_color(color, TEXT, 0.32),
+    );
     let font = theme::medium(theme::FONT_SMALL + 1.0);
     let ink = if master {
         TEXT
     } else {
         lerp_color(TEXT, color, 0.08)
     };
-    if let Some(row) = live_row {
-        let slot = Rect::from_center_size(center, Vec2::new(rect.width() - 16.0, 18.0));
-        super::track_title(ui, row, slot, Align2::CENTER_CENTER, name, font, ink);
-    } else {
-        p.with_clip_rect(rect.shrink(4.0))
-            .text(center, Align2::CENTER_CENTER, name, font, ink);
-    }
+    let slot = Rect::from_min_size(rect.min + vec2(26., 5.), vec2(rect.width() - 32., 18.));
+    super::track_title(ui, row, slot, Align2::LEFT_CENTER, name, font, ink);
 }
 
 #[cfg(test)]

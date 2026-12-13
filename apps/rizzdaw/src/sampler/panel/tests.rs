@@ -2,6 +2,41 @@ use super::Sampler;
 use egui_kittest::{Harness, kittest::Queryable};
 
 #[test]
+fn sampler_keyboard_maps_all_octaves_and_persists_layer_edits() {
+    let size = egui::vec2(960., 210.);
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(size)
+        .build_ui_state(
+            |ui, s: &mut Sampler| s.ui(ui, 120., None),
+            Sampler::default(),
+        );
+    h.get_by_label("Keys + layers").click();
+    h.run();
+    assert!(h.get_by_label("B4\n71").rect().bottom() <= size.y);
+    h.get_by_label("Chromatic").click();
+    h.run();
+    h.get_by_label("Oct −").click();
+    h.run();
+    h.get_by_label("C3\n48").click();
+    h.run();
+    assert_eq!(h.state_mut().take_triggers(), [(48, 110)]);
+    assert_eq!(h.state().audition(48, 110, 48000).len(), 24000);
+    h.get_by_label("Duplicate").click();
+    h.run();
+    h.get_by_label("Ping-pong").click();
+    h.run();
+    let saved = h.state().save();
+    assert_eq!(saved["layers"][1]["zone"]["bounce"], true);
+    let mut recalled = Sampler::default();
+    recalled.restore(&saved).unwrap();
+    assert_eq!(recalled.save(), saved);
+    h.get_by_label("Remove layer").click();
+    h.run();
+    assert_eq!(h.state().save(), saved["layers"][0]);
+}
+
+#[test]
 fn halve_targets_selected_slice_not_cursor_and_stops_at_capacity() {
     let mut sampler = Sampler::default();
     sampler.patch.selected = 2;

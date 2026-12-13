@@ -48,7 +48,7 @@ fn validated(rack: Rack) -> Result<Rack, String> {
     Ok(rack)
 }
 
-fn import(path: &Path) -> Result<Rack, String> {
+pub(crate) fn import(path: &Path) -> Result<Rack, String> {
     const LIMIT: u64 = 64 * 1024;
     if !path.is_file() {
         return Err("Choose a rack JSON file".into());
@@ -63,7 +63,52 @@ fn import(path: &Path) -> Result<Rack, String> {
     validated(serde_json::from_slice(&bytes).map_err(|e| e.to_string())?)
 }
 
+impl super::Studio {
+    pub(crate) fn load_kit(&mut self, session: &crate::Session, path: &Path) -> Result<(), String> {
+        if session.read_only()
+            || self.epoch != Some(session.studio_epoch())
+            || self.protected.is_some()
+            || self.exclusive()
+            || self.drums.protected.is_some()
+            || self.drums.dragging
+            || self.drums.loading.is_some()
+            || self.drums.pad_job.is_some()
+        {
+            return Err("Finish the current edit and use a writable project to import kits".into());
+        }
+        let rack = import(path)?;
+        self.switch(Some(super::Tab::Drums));
+        let before = std::mem::replace(&mut self.drums.rack, rack);
+        self.drums.edited(before, false, false);
+        self.status = "Kit imported · Undo beat to restore · Slice audio is separate".into();
+        Ok(())
+    }
+}
+
 impl Drums {
+    pub(super) fn replace_slices(
+        &mut self,
+        rack: Rack,
+        frames: Vec<[f32; 2]>,
+        rate: u32,
+    ) -> Result<(), String> {
+        if self.protected.is_some() || self.loading.is_some() || self.pad_job.is_some() {
+            return Err("Drum rack protected or loading".into());
+        }
+        self.replace_bank(
+            Sample {
+                name: "Sampler slices".into(),
+                frames: frames.into(),
+                rate,
+            },
+            None,
+        );
+        self.rack = rack;
+        self.revision = self.revision.wrapping_add(1);
+        self.clamp_selection();
+        Ok(())
+    }
+
     pub(super) fn restore(&mut self, value: &serde_json::Value) {
         match serde_json::from_value(value.clone())
             .map_err(|e| e.to_string())

@@ -118,6 +118,8 @@ pub(crate) struct Settings {
     pub plugin_folders: Vec<PathBuf>,
     pub recent: Vec<PathBuf>,
     pub browser_dir: Option<PathBuf>,
+    pub sound_favorites: Vec<String>,
+    pub sound_recent: Vec<String>,
 }
 
 impl Default for Settings {
@@ -129,6 +131,8 @@ impl Default for Settings {
             plugin_folders: Vec::new(),
             recent: Vec::new(),
             browser_dir: None,
+            sound_favorites: Vec::new(),
+            sound_recent: Vec::new(),
         }
     }
 }
@@ -170,6 +174,10 @@ fn write_json(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
 
 pub(crate) struct DspCodec;
 impl ParamCodec for DspCodec {
+    fn models_number(&self, ty: &str, key: &str) -> bool {
+        BuiltinKind::from_type_str(ty)
+            .is_some_and(|kind| rizz_dsp::builtin_params(kind).iter().any(|d| d.key == key))
+    }
     fn choices(&self, ty: &str, key: &str) -> Option<&'static [&'static str]> {
         let desc = rizz_dsp::builtin_params(BuiltinKind::from_type_str(ty)?)
             .iter()

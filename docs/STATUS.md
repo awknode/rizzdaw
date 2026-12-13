@@ -1,6 +1,13 @@
 # RizzDAW — implementation status
 
-## Performance · development candidate
+## Inspire · development candidate
+
+`preview/inspire` builds on Performance with the [0.6 Sound](sound.md) and
+[0.7 Inspire](inspire.md) workflows. The public release remains v0.1.0.
+Native Windows acceptance is pending for the combined preview. Read the
+[Inspire Linux verification and remaining checks](evidence/inspire-linux.md).
+
+## Performance · included in Inspire
 
 `preview/performance` includes Compose, the proposed 0.4 Rhythm tools and 0.5
 Performance workflows. Try the [illustrated guide](performance.md) and

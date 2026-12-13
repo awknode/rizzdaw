@@ -9,7 +9,7 @@ mod generate;
 mod input;
 mod roll;
 mod smf;
-mod synth;
+pub(crate) mod synth;
 #[cfg(test)]
 mod tests;
 
@@ -43,12 +43,7 @@ enum Scale {
     Pentatonic,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Tone {
-    Silk,
-    Prism,
-    Hollow,
-}
+pub(crate) use rizz_engine::inspire::Tone;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,7 +65,7 @@ impl Default for Pattern {
             step: 240,
             root: 0,
             scale: Scale::Chromatic,
-            tone: Tone::Silk,
+            tone: Tone::SILK,
             notes: vec![],
         }
     }
@@ -169,6 +164,12 @@ pub struct MidiStudio {
 }
 
 impl MidiStudio {
+    pub(crate) fn set_tone(&mut self, tone: Tone) {
+        let before = self.pattern.clone();
+        self.pattern.tone = tone;
+        self.checkpoint(before);
+    }
+
     pub(crate) fn tone(&self) -> Tone {
         self.pattern.tone
     }

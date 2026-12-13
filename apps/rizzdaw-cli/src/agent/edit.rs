@@ -304,7 +304,7 @@ pub(super) fn apply(
     extensions: &mut Extensions,
 ) -> Result<Document, String> {
     let op = text(a, "op")?;
-    if matches!(op, "compose" | "notes") {
+    if matches!(op, "compose" | "notes" | "tone") {
         return crate::studio::edit(doc, a);
     }
     catalog::check(op, a)?;

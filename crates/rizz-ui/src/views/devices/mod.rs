@@ -6,7 +6,10 @@
 //! redesign and lets T-22 route edits through document/undo/ParamBlock paths.
 
 mod data;
+mod equalizer;
 mod param_knob;
+mod sound;
+pub use equalizer::set_equalizer_spectrum;
 mod visuals;
 
 use egui::{Align2, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo};
@@ -52,6 +55,8 @@ pub enum DeviceChainAction {
     /// The user opened the presets menu item. Preset browsing is a T-22/app
     /// responsibility in Wave 2; the view deliberately emits a placeholder.
     ShowPresets(DeviceId),
+    /// Copy the native settings, assigning a new identity on paste.
+    Copy(DeviceId),
 }
 
 impl From<EditEvent> for DeviceChainAction {
@@ -149,14 +154,18 @@ impl DeviceChainView {
                         );
                         egui::Popup::menu(&r).show(|ui| {
                             ui.set_min_width(170.0);
-                            for entry in &data.available_devices {
-                                if ui.button(&entry.name).clicked() {
-                                    out.push(DeviceChainAction::Command(
-                                        entry.add_command(data.target, index),
-                                    ));
-                                    ui.close();
-                                }
-                            }
+                            egui::ScrollArea::vertical()
+                                .max_height(320.)
+                                .show(ui, |ui| {
+                                    for entry in &data.available_devices {
+                                        if ui.button(&entry.name).clicked() {
+                                            out.push(DeviceChainAction::Command(
+                                                entry.add_command(data.target, index),
+                                            ));
+                                            ui.close();
+                                        }
+                                    }
+                                });
                             if data.available_devices.is_empty() {
                                 ui.label("No devices available");
                             }
@@ -197,6 +206,7 @@ impl DeviceChainView {
                 let device = &chain.devices[index];
                 let kind = BuiltinKind::from_type_str(&device.type_id);
                 match kind {
+                    Some(BuiltinKind::Equalizer) => equalizer::show(ui, device, &mut body_actions),
                     Some(BuiltinKind::Filter) => {
                         let settings = filter_settings(&device.params);
                         let rect =
@@ -250,6 +260,15 @@ impl DeviceChainView {
                                 self.param_rows(ui, device, 3, &mut body_actions);
                             });
                         });
+                    }
+                    Some(k) if k != BuiltinKind::GainPan => {
+                        let page = sound::panel(ui, device, k, width - 26.);
+                        let mut controls = device.clone();
+                        controls.params = page
+                            .into_iter()
+                            .filter_map(|i| device.params.get(i).cloned())
+                            .collect();
+                        self.param_rows(ui, &controls, 8, &mut body_actions);
                     }
                     _ => {
                         if device.params.is_empty() {
@@ -439,6 +458,8 @@ fn card_width(device: &DeviceCardData) -> f32 {
         Some(BuiltinKind::Filter) => 350.0,
         Some(BuiltinKind::Compressor) => 420.0,
         Some(BuiltinKind::GainPan) => 330.0,
+        Some(BuiltinKind::Equalizer) => 600.,
+        Some(_) => (device.params.len().clamp(5, 7) as f32 * 68.) + 32.,
         None if device.params.is_empty() => 250.0,
         None => 350.0,
     }
@@ -457,7 +478,15 @@ fn device_menu(
                 .min_size(Vec2::splat(24.0)),
         );
         egui::Popup::menu(&r).show(|ui| {
-            if ui.button("Presets…").clicked() {
+            if BuiltinKind::from_type_str(&device.type_id).is_some()
+                && ui.button("Copy effect").clicked()
+            {
+                out.push(DeviceChainAction::Copy(device.id));
+                ui.close();
+            }
+            if let Some(kind) = BuiltinKind::from_type_str(&device.type_id) {
+                sound::presets(ui, kind, device, out);
+            } else if ui.button("Plugin controls…").clicked() {
                 out.push(DeviceChainAction::ShowPresets(device.id));
                 ui.close();
             }

@@ -14,6 +14,8 @@ use rizzdaw_cli::{Progress, RenderArgs, Rendered, Staging};
 
 use crate::Session;
 
+mod mastering;
+
 #[derive(Clone, Copy)]
 pub struct WavOptions {
     pub rate: u32,
@@ -85,6 +87,31 @@ impl Session {
             return Err("Choose a new filename ending in .wav".into());
         }
         let output = std::path::absolute(output).map_err(|e| e.to_string())?;
+        let render = self.prepare_render(options)?;
+        let progress = Arc::new(Progress::default());
+        let monitor = progress.clone();
+        let skip_check = Arc::new(AtomicBool::new(false));
+        let skip = skip_check.clone();
+        let worker = thread::Builder::new()
+            .name("rizz-export".into())
+            .spawn(move || {
+                let rendered = render(output.clone(), &monitor)?;
+                let check = check_levels(&output, &skip);
+                Ok(Completed { rendered, check })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(WavExport {
+            progress,
+            skip_check,
+            worker: Some(worker),
+        })
+    }
+
+    // Preview and direct export use the same snapshot, authorization and child process.
+    fn prepare_render(
+        &self,
+        options: WavOptions,
+    ) -> Result<impl FnOnce(PathBuf, &Progress) -> Result<Rendered, String> + use<>, String> {
         let cli = std::path::absolute(&self.plugins.scanner).map_err(|e| e.to_string())?;
         let snapshot = self.export_snapshot()?;
         let local = std::path::absolute(&self.paths.local).map_err(|e| e.to_string())?;
@@ -110,44 +137,29 @@ impl Session {
                 trust_instruments = true;
             }
         }
-        let progress = Arc::new(Progress::default());
-        let monitor = progress.clone();
-        let skip_check = Arc::new(AtomicBool::new(false));
-        let skip = skip_check.clone();
-        let worker = thread::Builder::new()
-            .name("rizz-export".into())
-            .spawn(move || {
-                // Keep private project/plugin data in the profile, even if the
-                // user exports to a removable or shared destination.
-                std::fs::create_dir_all(&local).map_err(|e| e.to_string())?;
-                let dir = Staging::new(&local).map_err(|e| e.to_string())?;
-                let project = dir.path().join("snapshot.rizz");
-                let plugin_cache = dir.path().join("clap-cache.json");
-                snapshot.write_export(&project)?;
-                cache.save(&plugin_cache).map_err(|e| e.to_string())?;
-                if monitor.cancelled() {
-                    return Err("Export cancelled".into());
-                }
-                let args = RenderArgs {
-                    project,
-                    output,
-                    rate: Some(options.rate),
-                    block: options.block,
-                    range_bars: None,
-                    pcm24: options.pcm24,
-                    plugin_cache: Some(plugin_cache),
-                    trust_instruments,
-                };
-                let rendered = args.render(&cli, &monitor).map_err(|e| e.message)?;
-                drop(dir);
-                let check = check_levels(&args.output, &skip);
-                Ok(Completed { rendered, check })
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(WavExport {
-            progress,
-            skip_check,
-            worker: Some(worker),
+        Ok(move |output, monitor: &Progress| {
+            // Keep private project/plugin data in the profile, even if the
+            // user exports to a removable or shared destination.
+            std::fs::create_dir_all(&local).map_err(|e| e.to_string())?;
+            let dir = Staging::new(&local).map_err(|e| e.to_string())?;
+            let project = dir.path().join("snapshot.rizz");
+            let plugin_cache = dir.path().join("clap-cache.json");
+            snapshot.write_export(&project)?;
+            cache.save(&plugin_cache).map_err(|e| e.to_string())?;
+            if monitor.cancelled() {
+                return Err("Export cancelled".into());
+            }
+            let args = RenderArgs {
+                project,
+                output,
+                rate: Some(options.rate),
+                block: options.block,
+                range_bars: None,
+                pcm24: options.pcm24,
+                plugin_cache: Some(plugin_cache),
+                trust_instruments,
+            };
+            args.render(&cli, monitor).map_err(|e| e.message)
         })
     }
 }
@@ -197,6 +209,7 @@ pub(crate) struct ExportDialog {
     options: WavOptions,
     job: Option<WavExport>,
     status: Option<Outcome>,
+    mastering: Option<mastering::Workspace>,
 }
 
 enum Outcome {
@@ -244,6 +257,13 @@ impl ExportDialog {
             }
         }
         egui::Modal::new(egui::Id::unique("export-wav")).show(ctx, |ui| {
+            if let Some(workspace) = &mut self.mastering {
+                if workspace.show(ui, session, &mut self.path, &mut self.options) {
+                    self.mastering = None;
+                    ctx.request_discard("return to direct export");
+                }
+                return;
+            }
             ui.set_width((ctx.content_rect().width() - 48.).clamp(300., 536.));
             ui.spacing_mut().item_spacing.y = 5.;
             ui.horizontal(|ui| {
@@ -302,6 +322,17 @@ impl ExportDialog {
                         }
                         ctx.request_repaint();
                     }
+                    if ui
+                        .button("Mastering…")
+                        .on_hover_text(
+                            "Render a private preview, compare a reference and normalize",
+                        )
+                        .clicked()
+                    {
+                        self.status = None;
+                        self.mastering = Some(mastering::Workspace::default());
+                        ctx.request_discard("open mastering");
+                    }
                     if ui.button("Close").clicked() {
                         self.open = false;
                     }
@@ -311,39 +342,7 @@ impl ExportDialog {
     }
 
     fn controls(&mut self, ui: &mut egui::Ui, engine_rate: u32) {
-        let label = ui
-            .horizontal_wrapped(|ui| {
-                let label = signal::section(ui, "DESTINATION", LILAC);
-                ui.label(signal::hint(
-                    "Choose a new file. Existing files are never replaced.",
-                ));
-                label
-            })
-            .inner;
-        ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.path)
-                    .hint_text("New WAV file")
-                    .desired_width(ui.available_width() - 96.),
-            )
-            .labelled_by(label.id);
-            if ui.button("Browse…").clicked()
-                && let Some(mut path) = rfd::FileDialog::new()
-                    .add_filter("WAV audio", &["wav"])
-                    .set_file_name(
-                        PathBuf::from(&self.path)
-                            .file_name()
-                            .and_then(|p| p.to_str())
-                            .unwrap_or("Mix.wav"),
-                    )
-                    .save_file()
-            {
-                if path.extension().is_none() {
-                    path.set_extension("wav");
-                }
-                self.path = path.to_string_lossy().into_owned();
-            }
-        });
+        destination(ui, &mut self.path);
         ui.add_space(4.);
         ui.horizontal_wrapped(|ui| {
             signal::section(ui, "RENDER SETTINGS", LILAC);
@@ -372,11 +371,51 @@ impl ExportDialog {
             }
             ui.label(signal::hint("frames"));
         });
-        setting(ui, "Format", |ui| {
-            ui.radio_value(&mut self.options.pcm24, false, "Float32");
-            ui.radio_value(&mut self.options.pcm24, true, "PCM24 · TPDF dither");
-        });
+        format_controls(ui, &mut self.options.pcm24);
     }
+}
+
+fn destination(ui: &mut egui::Ui, path_text: &mut String) {
+    let label = ui
+        .horizontal_wrapped(|ui| {
+            let label = signal::section(ui, "DESTINATION", LILAC);
+            ui.label(signal::hint(
+                "Choose a new file. Existing files are never replaced.",
+            ));
+            label
+        })
+        .inner;
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(path_text)
+                .hint_text("New WAV file")
+                .desired_width(ui.available_width() - 96.),
+        )
+        .labelled_by(label.id);
+        if ui.button("Browse…").clicked()
+            && let Some(mut path) = rfd::FileDialog::new()
+                .add_filter("WAV audio", &["wav"])
+                .set_file_name(
+                    PathBuf::from(&*path_text)
+                        .file_name()
+                        .and_then(|p| p.to_str())
+                        .unwrap_or("Mix.wav"),
+                )
+                .save_file()
+        {
+            if path.extension().is_none() {
+                path.set_extension("wav");
+            }
+            *path_text = path.to_string_lossy().into_owned();
+        }
+    });
+}
+
+fn format_controls(ui: &mut egui::Ui, pcm24: &mut bool) {
+    setting(ui, "Format", |ui| {
+        ui.radio_value(pcm24, false, "Float32");
+        ui.radio_value(pcm24, true, "PCM24 · TPDF dither");
+    });
 }
 
 fn setting(ui: &mut egui::Ui, label: &str, choices: impl FnOnce(&mut egui::Ui)) {

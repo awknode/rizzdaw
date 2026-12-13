@@ -26,11 +26,28 @@
 //! output, provided parameter targets change only at the same block
 //! boundaries.
 
+#[cfg(test)]
+#[path = "../tests/common/alloc_guard.rs"]
+mod alloc_guard;
+pub mod chains;
+pub mod chorus;
 mod compressor;
+pub mod de_esser;
+pub mod delay;
+pub mod distortion;
+pub mod equalizer;
 mod filter;
+pub mod flanger;
 mod gain_pan;
+pub mod gate;
+pub mod imager;
 mod latency;
+pub mod limiter;
 pub mod meter;
+pub mod multiband;
+pub mod phaser;
+pub mod reverb;
+pub mod saturation;
 mod smoother;
 mod util;
 
@@ -57,6 +74,19 @@ pub fn builtin_params(kind: BuiltinKind) -> &'static [ParamDesc] {
         BuiltinKind::GainPan => gain_pan_params(),
         BuiltinKind::Filter => filter_params(),
         BuiltinKind::Compressor => compressor_params(),
+        BuiltinKind::Equalizer => equalizer::params(),
+        BuiltinKind::Reverb => reverb::params(),
+        BuiltinKind::Delay => delay::params(),
+        BuiltinKind::Chorus => chorus::params(),
+        BuiltinKind::Flanger => flanger::params(),
+        BuiltinKind::Phaser => phaser::params(),
+        BuiltinKind::Saturation => saturation::params(),
+        BuiltinKind::Distortion => distortion::params(),
+        BuiltinKind::Multiband => multiband::params(),
+        BuiltinKind::Gate => gate::params(),
+        BuiltinKind::DeEsser => de_esser::params(),
+        BuiltinKind::Limiter => limiter::params(),
+        BuiltinKind::Imager => imager::params(),
     }
 }
 
@@ -68,6 +98,19 @@ pub fn create_builtin(kind: BuiltinKind) -> Box<dyn Processor> {
         BuiltinKind::GainPan => Box::new(GainPan::new()),
         BuiltinKind::Filter => Box::new(Filter::new()),
         BuiltinKind::Compressor => Box::new(Compressor::new()),
+        BuiltinKind::Equalizer => equalizer::create(),
+        BuiltinKind::Reverb => reverb::create(),
+        BuiltinKind::Delay => delay::create(),
+        BuiltinKind::Chorus => chorus::create(),
+        BuiltinKind::Flanger => flanger::create(),
+        BuiltinKind::Phaser => phaser::create(),
+        BuiltinKind::Saturation => saturation::create(),
+        BuiltinKind::Distortion => distortion::create(),
+        BuiltinKind::Multiband => multiband::create(),
+        BuiltinKind::Gate => gate::create(),
+        BuiltinKind::DeEsser => de_esser::create(),
+        BuiltinKind::Limiter => limiter::create(),
+        BuiltinKind::Imager => imager::create(),
     }
 }
 
@@ -77,11 +120,7 @@ mod tests {
 
     #[test]
     fn all_descriptor_tables_are_valid() {
-        for kind in [
-            BuiltinKind::GainPan,
-            BuiltinKind::Filter,
-            BuiltinKind::Compressor,
-        ] {
+        for kind in BuiltinKind::ALL {
             let descs = builtin_params(kind);
             assert!(!descs.is_empty());
             for d in descs {

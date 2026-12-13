@@ -12,21 +12,22 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::capture::Audition;
-use rizz_ui::app_shell::docks::LibraryView;
+use crate::{midi::MidiStudio, studio::pattern};
+use rizz_ui::app_shell::docks::{LibraryView, SoundKind, Wave};
+
+type Job<T> = Box<dyn FnOnce(&AtomicBool) -> Result<T, String> + Send>;
 
 /// One worker and at most one pending replacement. Even a completed result
 /// is stale if a stop/replacement was requested before the UI collected it.
 struct Latest<T> {
-    work: fn(&Path, &AtomicBool) -> Result<T, String>,
     running: Option<JoinHandle<Result<T, String>>>,
     cancelled: Arc<AtomicBool>,
-    pending: Option<PathBuf>,
+    pending: Option<Job<T>>,
 }
 
 impl<T: Send + 'static> Latest<T> {
-    fn new(work: fn(&Path, &AtomicBool) -> Result<T, String>) -> Self {
+    fn new() -> Self {
         Self {
-            work,
             running: None,
             cancelled: Arc::default(),
             pending: None,
@@ -38,9 +39,9 @@ impl<T: Send + 'static> Latest<T> {
         self.cancelled.store(true, Relaxed);
     }
 
-    fn request(&mut self, path: PathBuf) {
+    fn request(&mut self, job: Job<T>) {
         self.cancel();
-        self.pending = Some(path);
+        self.pending = Some(job);
     }
 
     fn poll(&mut self) -> Option<Result<T, String>> {
@@ -55,14 +56,13 @@ impl<T: Send + 'static> Latest<T> {
             }
         }
         if self.running.is_none()
-            && let Some(path) = self.pending.take()
+            && let Some(work) = self.pending.take()
         {
             self.cancelled = Arc::default();
             let cancel = self.cancelled.clone();
-            let work = self.work;
             match std::thread::Builder::new()
                 .name("sample-library".into())
-                .spawn(move || work(&path, &cancel))
+                .spawn(move || work(&cancel))
             {
                 Ok(handle) => self.running = Some(handle),
                 Err(error) => return Some(Err(error.to_string())),
@@ -84,12 +84,62 @@ const MAX_SECONDS: usize = 6;
 struct Audio {
     frames: Vec<[f32; 2]>,
     rate: u32,
+    repeat: bool,
+    wave: Wave,
 }
 
-fn decode(path: &Path, cancel: &AtomicBool) -> Result<Audio, String> {
+impl Audio {
+    fn new(frames: Vec<[f32; 2]>, rate: u32, repeat: bool, title: String) -> Self {
+        let peaks = frames
+            .chunks(frames.len().div_ceil(160).max(1))
+            .map(|chunk| {
+                chunk
+                    .iter()
+                    .flatten()
+                    .fold(0f32, |peak, v| peak.max(v.abs()))
+            })
+            .collect();
+        let wave = Wave {
+            title,
+            peaks,
+            frames: frames.len(),
+            seconds: frames.len() as f32 / rate as f32,
+        };
+        Self {
+            frames,
+            rate,
+            repeat,
+            wave,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Recipe {
+    title: String,
+    midi: bool,
+    rack: bool,
+    looped: bool,
+    sync_from: Option<f64>,
+    tempo: f64,
+}
+
+fn decode(path: &Path, cancel: &AtomicBool, recipe: Recipe) -> Result<Audio, String> {
     let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() || meta.len() > MAX_BYTES {
         return Err("Preview requires a regular file up to 8 MiB".into());
+    }
+    if recipe.rack {
+        let rate = 24000;
+        let frames = crate::studio::read_kit(path)?.render(recipe.tempo, rate, None)?;
+        return Ok(Audio::new(frames, rate, false, recipe.title));
+    }
+    if recipe.midi {
+        let mut roll = MidiStudio::default();
+        roll.import_path(path)?;
+        let rate = 24000;
+        let frames = roll.render(recipe.tempo, rate)?;
+        return Ok(Audio::new(frames, rate, false, recipe.title));
     }
     let mut packets = 0;
     let audio = rizz_media::decode_file_with_progress(path, &mut |_| {
@@ -113,13 +163,21 @@ fn decode(path: &Path, cancel: &AtomicBool) -> Result<Audio, String> {
     } else {
         left
     };
-    let frames = left
+    if recipe.looped && left.len() > rate as usize * 24 {
+        return Err("Use loops up to 24 seconds for preview".into());
+    }
+    let mut frames = left
         .iter()
         .zip(right)
-        .take(rate as usize * MAX_SECONDS)
+        .take(rate as usize * if recipe.looped { 24 } else { MAX_SECONDS })
         .map(|(&l, &r)| [l * 0.5, r * 0.5])
         .collect();
-    Ok(Audio { frames, rate })
+    let mut title = recipe.title;
+    if let Some(source) = recipe.sync_from {
+        frames = crate::sampler::fit_loop(frames, rate, source / recipe.tempo)?;
+        title = format!("{} BPM · {title}", recipe.tempo);
+    }
+    Ok(Audio::new(frames, rate, recipe.looped, title))
 }
 
 pub(super) struct Library {
@@ -127,36 +185,60 @@ pub(super) struct Library {
     scan: Latest<index::Index>,
     decode: Latest<Audio>,
     player: Audition,
+    silent: bool,
+    midi: Option<pattern::Pending>,
 }
 
 impl Library {
     pub fn new(root: Option<&Path>) -> Self {
         let mut library = Self {
-            view: LibraryView::default(),
-            scan: Latest::new(index::scan),
-            decode: Latest::new(decode),
+            view: LibraryView {
+                sync: true,
+                tempo: 120.,
+                ..Default::default()
+            },
+            scan: Latest::new(),
+            decode: Latest::new(),
             player: Audition::default(),
+            silent: false,
+            midi: None,
         };
-        if let Some(root) = root {
-            library.refresh(root);
-        }
+        library.refresh(root);
         library
     }
 
-    pub fn refresh(&mut self, root: &Path) {
+    pub fn refresh(&mut self, root: Option<&Path>) {
         self.stop();
-        self.view.folder = Some(root.to_string_lossy().into_owned().into());
+        self.view.wave = None;
+        self.view.folder = root.map(|p| p.to_string_lossy().into_owned().into());
         self.view.samples = Arc::default();
         self.view.status = "Indexing…".into();
-        self.scan.request(root.into());
+        let user = root.map(Path::to_owned);
+        self.scan.request(Box::new(move |cancel| {
+            index::combined(user.as_deref(), cancel)
+        }));
     }
 
-    pub fn preview(&mut self, path: String, null_audio: bool) {
+    pub fn preview(&mut self, path: String, silent: bool) {
         self.stop();
-        if null_audio {
-            return;
+        self.view.wave = None;
+        self.silent = silent;
+        let mut recipe = Recipe {
+            tempo: self.view.tempo,
+            ..Default::default()
+        };
+        if let Some(item) = self.view.samples.iter().find(|s| s.path == path) {
+            recipe.title = item.name.clone();
+            recipe.midi = item.kind == SoundKind::Midi;
+            recipe.rack = item.kind == SoundKind::Rack;
+            recipe.looped = item.category == "Loops";
+            if self.view.sync && recipe.looped {
+                recipe.sync_from = item.bpm;
+            }
         }
-        self.decode.request(PathBuf::from(&path));
+        let file = PathBuf::from(&path);
+        self.decode
+            .request(Box::new(move |cancel| decode(&file, cancel, recipe)));
         self.view.preview = Some(path.into());
         self.view.loading = true;
     }
@@ -166,6 +248,45 @@ impl Library {
         self.player.stop();
         self.view.preview = None;
         self.view.loading = false;
+        self.view.progress = 0.;
+    }
+
+    pub fn remember(&mut self, path: &str) {
+        let recent = Arc::make_mut(&mut self.view.recent);
+        recent.retain(|p| p != path);
+        recent.insert(0, path.to_owned());
+        recent.truncate(64);
+    }
+
+    pub fn favorite(&mut self, path: String) {
+        let favorites = Arc::make_mut(&mut self.view.favorites);
+        if let Some(i) = favorites.iter().position(|p| *p == path) {
+            favorites.remove(i);
+        } else {
+            favorites.push(path);
+        }
+    }
+
+    pub fn add_midi(
+        &mut self,
+        session: &mut crate::Session,
+        path: &str,
+        at: i64,
+    ) -> Result<(), String> {
+        if self.midi.is_some() || session.media.importing() || session.is_saving() {
+            return Err("Finish saving or importing first".into());
+        }
+        let mut roll = MidiStudio::default();
+        roll.import_path(Path::new(path))?;
+        let edit = pattern::Edit::recorded(
+            session,
+            rizz_core::Ticks(at),
+            roll.save(),
+            roll.length_ticks(),
+        );
+        self.midi = Some(session.import_pattern(edit)?);
+        self.remember(path);
+        Ok(())
     }
 
     pub fn poll(
@@ -175,8 +296,16 @@ impl Library {
         visible: bool,
     ) -> Result<(), String> {
         self.view.null_audio = null_audio;
-        if null_audio || !visible {
+        if (null_audio && !self.silent) || !visible {
             self.stop();
+        }
+        if let Some(reply) = self.midi.take() {
+            match reply.try_recv() {
+                Ok(Ok(_)) => ctx.request_repaint(),
+                Ok(Err(e)) => return Err(e),
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.midi = Some(reply),
+                Err(_) => return Err("MIDI import interrupted".into()),
+            }
         }
         if let Some(result) = self.scan.poll() {
             ctx.request_repaint();
@@ -184,9 +313,9 @@ impl Library {
                 Ok(index) => {
                     self.view.samples = Arc::new(index.samples);
                     self.view.status = if index.partial {
-                        format!("{} samples · partial index", self.view.samples.len())
+                        format!("{} files · partial index", self.view.samples.len())
                     } else {
-                        String::new()
+                        index.notice
                     };
                 }
                 Err(error) => self.view.status = error,
@@ -195,18 +324,29 @@ impl Library {
         self.player.poll();
         if let Some(result) = self.decode.poll() {
             self.view.loading = false;
-            if let Err(error) =
-                result.and_then(|audio| self.player.play(audio.frames, audio.rate, false))
-            {
+            ctx.request_repaint();
+            if let Err(error) = result.and_then(|audio| {
+                self.view.wave = Some(Arc::new(audio.wave));
+                if self.silent {
+                    return Ok(());
+                }
+                self.player.play(audio.frames, audio.rate, audio.repeat)
+            }) {
                 self.stop();
                 return Err(format!("Preview: {error}"));
             }
+        }
+        if let Some(wave) = &self.view.wave
+            && let Some(pos) = self.player.position()
+        {
+            self.view.progress = pos as f32 / wave.frames.max(1) as f32;
         }
         if self.view.preview.is_some() && !self.view.loading && self.player.position().is_none() {
             self.view.preview = None;
             ctx.request_repaint();
         }
         if self.scan.running.is_some()
+            || self.midi.is_some()
             || self.decode.running.is_some()
             || self.view.preview.is_some()
         {

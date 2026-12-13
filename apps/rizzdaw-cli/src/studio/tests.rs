@@ -75,10 +75,19 @@ fn replacement_survives_rizz_and_sounds_at_the_requested_tick_without_decoding()
 
 #[test]
 fn examples_play_and_compose_matches_shared_generator_at_the_clip_length() {
-    let doc = project(&pattern());
+    let mut sounding = pattern();
+    sounding[KEY]["midi"]["notes"] = json!([{"start":0,"duration":240,"key":60,"velocity":100}]);
+    let doc = project(&sounding);
     for entry in catalog() {
         let edited = edit(&doc, &entry["example"]).unwrap();
         assert!(render(&edited).iter().any(|s| s.abs() > 0.01));
+        if entry["op"] == "tone" {
+            assert_eq!(
+                extra(&edited)[KEY]["midi"]["notes"],
+                sounding[KEY]["midi"]["notes"]
+            );
+            assert_ne!(render(&edited), render(&doc));
+        }
     }
     for style in ["chords", "arp", "bass"] {
         let mut spec = json!({"style":style,"root":47,"scale":"minor","swing":57,"tone":"Hollow","progression":[4,1]});

@@ -17,6 +17,9 @@ fn parameters(slot: DeviceSlot, changes: &Value) -> Result<DeviceSlot, String> {
         return Err("params: supply at least one parameter".into());
     }
     for (key, value) in fields {
+        if *kind == BuiltinKind::Delay && key == "bpm" {
+            return Err("Delay sync follows project tempo; use tempo".into());
+        }
         let (_, p) = rizz_core::params::find_param(descs, key)
             .ok_or_else(|| format!("unknown parameter {key:?} for {}", kind.type_str()))?;
         let n = value

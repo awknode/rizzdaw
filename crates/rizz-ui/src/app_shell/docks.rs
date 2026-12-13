@@ -19,11 +19,13 @@ use crate::views::devices::{
     CompressorLiveData, DeviceCardData, DeviceChainAction, DeviceChainData, DeviceChainView,
     DevicePickerEntry,
 };
-use crate::views::mixer::{MasterStripData, MixerAction, MixerData, MixerStripData, MixerView};
+use crate::views::mixer::{
+    MasterStripData, MixerAction, MixerData, MixerStripData, MixerView, Route, RoutingEdit,
+};
 use crate::widgets::tabs::segmented;
 
 mod library;
-pub use library::{LibraryView, Sample};
+pub use library::{LibraryView, Sample, SoundKind, Wave};
 
 /// Non-document information supplied by the host application each frame.
 #[derive(Debug)]
@@ -36,9 +38,16 @@ pub struct DockInput {
 
 #[derive(Debug)]
 pub enum DockAction {
+    Chain(ChainAction),
     ChooseFolder,
     RefreshFolder,
     Preview(String),
+    InspectSound(String),
+    Favorite(String),
+    SyncLoops(bool),
+    AddMidi(String),
+    LoadKit(String),
+    OpenSong(String),
     StopPreview,
     AddSample(String),
     LoadSampler(String),
@@ -47,7 +56,41 @@ pub enum DockAction {
     PluginControls,
 }
 
+#[derive(Debug)]
+pub enum ChainAction {
+    Factory(&'static str),
+    Copy(Option<DeviceId>),
+    Paste,
+    Load,
+    Save,
+}
+
 impl super::RizzUi {
+    /// Only decode routing extensions when the immutable snapshot changes.
+    pub fn project_mixer_routes(
+        &mut self,
+        doc: &std::sync::Arc<rizz_core::Document>,
+        read: impl Fn(&rizz_core::Track) -> Option<Route>,
+    ) {
+        if self.docks.routed.as_ptr() != std::sync::Arc::as_ptr(doc) {
+            self.docks.mixer_view.routes = Some(
+                doc.tracks()
+                    .iter()
+                    .filter_map(|t| Some((t.id(), read(t)?)))
+                    .collect(),
+            );
+            self.docks.routed = std::sync::Arc::downgrade(doc);
+        }
+    }
+
+    pub fn take_mixer_edit(&mut self) -> Option<RoutingEdit> {
+        self.docks.mixer_view.routing_edit.take()
+    }
+
+    /// Same guard and continuation as a project from the palette.
+    pub fn open_song(&mut self, path: String, model: &mut dyn UiModel) {
+        self.guard(super::GuardedAction::OpenRecent(path), model);
+    }
     pub fn project_docks(&mut self, input: DockInput) {
         self.docks.live = Some(input);
     }
@@ -70,8 +113,10 @@ impl super::RizzUi {
 pub struct DockState {
     /// Browser search query.
     pub search: String,
-    results: library::Results,
+    pub(super) results: library::Results,
     mixer_view: MixerView,
+    routed: std::sync::Weak<rizz_core::Document>,
+    pub(super) full_mixer: bool,
     device_view: DeviceChainView,
     live: Option<DockInput>,
     compressor_readings: std::collections::HashMap<DeviceId, CompressorLiveData>,
@@ -128,7 +173,11 @@ pub fn browser(ui: &mut Ui, layout: &mut LayoutState, state: &mut DockState, mod
         return;
     }
     let q = state.search.to_lowercase();
-    let devices = model.insertable_devices().into_iter().take(3).collect();
+    let devices = model
+        .insertable_devices()
+        .into_iter()
+        .take(BuiltinKind::ALL.len())
+        .collect();
     let (items, icon): (Vec<String>, Icon) = match layout.browser_tab {
         BrowserTab::Files => (
             FILES.iter().map(|s| (*s).to_owned()).collect(),
@@ -302,7 +351,7 @@ pub fn bottom_dock(
     intents: &mut Intents,
 ) {
     let rect = ui.max_rect();
-    if state.live.is_some() {
+    if state.live.is_some() || layout.dock_tab == DockTab::Mixer {
         // Keep the user's dock height through empty → populated projections.
         // Shrinking to content leaves the fader readout underneath M/S.
         ui.take_available_height();
@@ -324,6 +373,11 @@ pub fn bottom_dock(
             &[(DockTab::Mixer, "Mixer"), (DockTab::Devices, "Devices")],
         );
         ui.add_space(8.0);
+        if layout.dock_tab == DockTab::Mixer {
+            state.mixer_view.toolbar(ui, &mut state.full_mixer);
+        } else {
+            state.full_mixer = false;
+        }
         if layout.dock_tab == DockTab::Devices
             && let Some(input) = &state.live
         {
@@ -348,6 +402,43 @@ pub fn bottom_dock(
                 });
             ui.ctx()
                 .accesskit_node_builder(owner.response.id, |n| n.set_label("Device chain target"));
+            ui.menu_button("FX chains", |ui| {
+                ui.label("Append factory effects");
+                for entries in rizz_dsp::chains::FACTORY.chunk_by(|a, b| a.0 == b.0) {
+                    ui.menu_button(entries[0].0, |ui| {
+                        for &(_, name, stages) in entries {
+                            if ui
+                                .button(name)
+                                .on_hover_text(
+                                    stages
+                                        .iter()
+                                        .map(|s| s.0.label())
+                                        .collect::<Vec<_>>()
+                                        .join(" → "),
+                                )
+                                .clicked()
+                            {
+                                state
+                                    .actions
+                                    .push(DockAction::Chain(ChainAction::Factory(name)));
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+                ui.separator();
+                for (label, action) in [
+                    ("Copy chain", ChainAction::Copy(None)),
+                    ("Paste effects", ChainAction::Paste),
+                    ("Save chain…", ChainAction::Save),
+                    ("Load chain…", ChainAction::Load),
+                ] {
+                    if ui.button(label).clicked() {
+                        state.actions.push(DockAction::Chain(action));
+                        ui.close();
+                    }
+                }
+            });
             if ui.button("Plugin controls").clicked() {
                 state.actions.push(DockAction::PluginControls);
             }
@@ -462,13 +553,31 @@ fn mixer_panel(ui: &mut Ui, state: &mut DockState, model: &dyn UiModel, intents:
         },
     };
 
-    let actions = if state.live.is_some() {
-        state.mixer_view.show_fitted(ui, &data)
-    } else {
-        state.mixer_view.show(ui, &data)
-    };
+    let reduction = &mut state.mixer_view.reduction;
+    reduction.clear();
+    for (channel, devices) in doc
+        .tracks
+        .iter()
+        .map(|t| (Some(t.id), &t.devices))
+        .chain([(None, &doc.master_devices)])
+    {
+        let max = devices
+            .iter()
+            .filter(|d| d.enabled)
+            .filter_map(|d| state.compressor_readings.get(&d.id))
+            .map(|r| r.gain_reduction_db)
+            .filter(|v| v.is_finite() && *v >= 0.)
+            .reduce(f32::max);
+        if let Some(db) = max {
+            reduction.insert(channel, db);
+        }
+    }
+    let actions = state.mixer_view.show(ui, &data);
     for action in actions {
         match action {
+            MixerAction::SelectMaster => {
+                intents.action(ModelAction::Select(crate::model::Selection::default()))
+            }
             MixerAction::SelectTrack(track) => {
                 intents.action(ModelAction::Select(crate::model::Selection {
                     track: Some(track),
@@ -507,12 +616,7 @@ fn device_chain_panel(
             devices: devices
                 .iter()
                 .filter_map(|d| {
-                    let kind = match d.kind_label.as_str() {
-                        "Gain/Pan" => BuiltinKind::GainPan,
-                        "Filter" => BuiltinKind::Filter,
-                        "Compressor" => BuiltinKind::Compressor,
-                        _ => return None,
-                    };
+                    let kind = BuiltinKind::from_label(&d.kind_label)?;
                     let mut card = DeviceCardData::builtin(d.id, kind, &d.params);
                     card.enabled = d.enabled;
                     if let Some(reading) = state.compressor_readings.get(&d.id) {
@@ -521,14 +625,10 @@ fn device_chain_panel(
                     Some(card)
                 })
                 .collect(),
-            available_devices: [
-                BuiltinKind::GainPan,
-                BuiltinKind::Filter,
-                BuiltinKind::Compressor,
-            ]
-            .into_iter()
-            .map(DevicePickerEntry::builtin)
-            .collect(),
+            available_devices: BuiltinKind::ALL
+                .into_iter()
+                .map(DevicePickerEntry::builtin)
+                .collect(),
         };
         &projection
     };
@@ -540,6 +640,9 @@ fn device_chain_panel(
             }
             DeviceChainAction::EndGesture => intents.action(ModelAction::EndGesture),
             DeviceChainAction::ShowPresets(id) => state.actions.push(DockAction::Presets(id)),
+            DeviceChainAction::Copy(id) => state
+                .actions
+                .push(DockAction::Chain(ChainAction::Copy(Some(id)))),
         }
     }
 }

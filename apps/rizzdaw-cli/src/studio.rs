@@ -10,6 +10,7 @@ use rizz_engine::{
 use serde_json::{Value, json};
 
 use crate::agent::{clip_index, track_index};
+use rizz_engine::inspire::Tone;
 
 const KEY: &str = "org.rizzdaw.pattern";
 
@@ -17,6 +18,8 @@ const KEY: &str = "org.rizzdaw.pattern";
 mod tests;
 
 pub(crate) fn catalog() -> Vec<Value> {
+    let presets = Tone::presets().map(Tone::name).collect::<Vec<_>>();
+    let tone = json!({"oneOf":[{"enum":presets},{"type":"object","required":["preset","patch"],"additionalProperties":false,"properties":{"preset":{"enum":&presets[3..]},"patch":{"type":"object","description":"Inspire parameter overrides; see docs/inspire-synth.md"}}}]});
     let track = json!({"type":"string","description":"Track UUID or exact unique name"});
     let clip = json!({"type":"string","description":"Clip UUID or exact unique name; optional on a single-clip track"});
     vec![
@@ -32,12 +35,19 @@ pub(crate) fn catalog() -> Vec<Value> {
                     "scale":{"enum":["major","minor"],"default":"major"},
                     "bars":{"type":"integer","minimum":1,"maximum":16,"description":"Defaults to and must match the existing pattern"},
                     "swing":{"type":"integer","minimum":0,"maximum":60,"default":0,"description":"Offbeat delay as a percentage of an eighth note"},
-                    "tone":{"enum":["Silk","Prism","Hollow"],"default":"Silk"},
+                    "tone":tone,
                     "progression":{"type":"array","minItems":1,"default":[1,5,6,4],"description":"Repeating scale degrees, one per bar",
                         "items":{"type":"integer","minimum":1,"maximum":7}}
                 }
             }},
             "example":{"op":"compose","track":"Lead","spec":{"style":"arp","scale":"minor","root":60,"swing":15}}
+        }),
+        json!({
+            "op":"tone",
+            "description":"Change one live MIDI clip's synth sound. Preserves notes and timing. Unlink a shared track first.",
+            "required":["track","tone"],
+            "fields":{"track":track,"clip":clip,"tone":tone},
+            "example":{"op":"tone","track":"Lead","tone":{"preset":"Nova","patch":{"cutoff":58,"unison":3}}}
         }),
         json!({
             "op":"notes",
@@ -164,7 +174,8 @@ pub(crate) fn edit(doc: &Document, action: &Value) -> Result<Document, String> {
     let payload = match action["op"].as_str() {
         Some("compose") => "spec",
         Some("notes") => "notes",
-        _ => return Err("expected compose or notes".into()),
+        Some("tone") => "tone",
+        _ => return Err("expected compose, tone or notes".into()),
     };
     for key in fields.keys() {
         if !["op", "track", "clip", payload].contains(&key.as_str()) {
@@ -196,19 +207,32 @@ pub(crate) fn edit(doc: &Document, action: &Value) -> Result<Document, String> {
         .map_err(|e| e.to_string())?;
     let midi = &mut data[KEY]["midi"];
     let bars = midi["bars"].as_u64().ok_or("missing MIDI bar count")?;
+    let track_data: Value = serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))
+        .map_err(|e| e.to_string())?;
+    let linked = track_data.get("org.rizzdaw.instrument");
     if payload == "spec" {
         let mut spec = action["spec"]
             .as_object()
             .ok_or("spec must be an object")?
             .clone();
         spec.entry("bars").or_insert(json!(bars));
+        if linked.is_some() {
+            spec.entry("tone").or_insert(midi["tone"].clone());
+        }
         let pattern = rizz_engine::compose::generate(&Value::Object(spec))?;
         if pattern["bars"] != bars {
             return Err(format!("keep the current pattern length of {bars} bars"));
         }
         *midi = pattern;
+    } else if payload == "tone" {
+        midi["tone"] = json!(
+            serde_json::from_value::<Tone>(action["tone"].clone()).map_err(|e| e.to_string())?
+        );
     } else {
         midi["notes"] = action["notes"].clone();
+    }
+    if payload != "notes" && linked.is_some_and(|v| v["tone"] != midi["tone"]) {
+        return Err("Unlink the shared track voice before changing clip tone".into());
     }
     validate_notes(&midi["notes"], bars, rate)?;
     let replacement = Arc::new(

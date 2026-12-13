@@ -160,7 +160,18 @@ impl Studio {
                                 self.midi.set_editor_focus(self.editor_focus);
                                 self.midi.ui_with_song(ui, bpm, head, song);
                             }
-                            Some(Tab::Sampler) => self.sampler.ui(ui, bpm, head.or(song)),
+                            Some(Tab::Sampler) => {
+                                self.sampler.ui(ui, bpm, head.or(song));
+                                let drop = self.sampler.timeline_drop.take();
+                                let drums = self.sampler.take_drum_request();
+                                if (drop.is_some() || drums) && self.exclusive() {
+                                    self.status = "Wait for Studio to finish".into();
+                                } else if let Some(id) = drop {
+                                    self.status = self.add_sampler_clip(session, id).err().unwrap_or_default();
+                                } else if drums {
+                                    self.status = self.slice_to_drums(session.engine().sample_rate).err().unwrap_or_else(|| "Sampler slices · Print to keep audio · Undo restores prior rack".into());
+                                }
+                            }
                             Some(Tab::Drums) => self.drum_editor(ui, session, head.or(song)),
                             Some(Tab::Record) => self.capture(ui, session),
                             None => {}

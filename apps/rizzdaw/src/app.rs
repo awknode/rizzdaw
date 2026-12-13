@@ -5,6 +5,7 @@ use std::time::Instant;
 mod comp;
 mod inspector;
 mod library;
+mod mixer;
 mod previews;
 mod sample_drop;
 mod workspace;
@@ -41,6 +42,7 @@ pub struct RizzApp {
     after_save: Option<GuardedAction>,
     files: library::Library,
     takes: comp::Preview,
+    fx_copy: Option<rizzdaw_cli::chains::Chain>,
 }
 
 impl RizzApp {
@@ -50,7 +52,9 @@ impl RizzApp {
         shell.dev_tools |= options.dev_gallery;
         shell.show_gallery = options.dev_gallery;
         shell.enable_app_menu();
-        let files = library::Library::new(session.settings.browser_dir.as_deref());
+        let mut files = library::Library::new(session.settings.browser_dir.as_deref());
+        files.view.favorites = session.settings.sound_favorites.clone().into();
+        files.view.recent = session.settings.sound_recent.clone().into();
         let mut studio = Studio::default();
         studio.poll(&mut session);
         Ok(Self {
@@ -66,6 +70,7 @@ impl RizzApp {
             after_save: None,
             files,
             takes: Default::default(),
+            fx_copy: None,
         })
     }
 
@@ -171,6 +176,8 @@ impl RizzApp {
             ctx.request_repaint();
         }
         let browsing = self.in_arrangement()
+            && !self.studio.record_panel_open()
+            && !self.shell.unsaved_dialog_open()
             && self.shell.layout.browser_open
             && self.shell.layout.browser_tab == BrowserTab::Files;
         if let Err(error) = self.files.poll(&ctx, self.session.audio.null, browsing) {
@@ -221,12 +228,25 @@ impl RizzApp {
             Tab::Record => CommandId::Record,
         });
         self.files.view.null_audio = self.session.audio.null;
+        let tempo = self.session.document().tempo().get();
+        if self.files.view.tempo != tempo {
+            self.files.stop();
+            self.files.view.tempo = tempo;
+        }
+        self.shell
+            .project_mixer_routes(self.session.document(), mixer::read);
         self.shell
             .project_docks(dock_input(&self.session, self.files.view.clone()));
         if !workspace.locked {
             self.windows.audio_banner(ui, &mut self.session);
         }
         self.inspect_workspace(ui, workspace);
+        if let Some(edit) = self.shell.take_mixer_edit()
+            && !workspace.locked
+            && let Err(error) = mixer::apply(&mut self.session, edit)
+        {
+            self.shell.toasts_mut().push(Kind::Error, error);
+        }
         self.session.settings.layout = self.shell.layout.clone();
         if workspace.locked {
             self.shell.arrange.audition = None;
@@ -290,7 +310,15 @@ impl RizzApp {
                         self.session.open_confirmed(&path)?;
                     }
                 }
-                ModelAction::OpenRecent(path) => self.session.open_confirmed(Path::new(&path))?,
+                ModelAction::OpenRecent(path) => {
+                    self.files.stop();
+                    self.session.open_confirmed(Path::new(&path))?;
+                    self.files.remember(&path);
+                    self.session
+                        .settings
+                        .sound_recent
+                        .clone_from(&self.files.view.recent);
+                }
                 ModelAction::Command(CommandId::Save | CommandId::SaveAs) => {
                     let path = if matches!(action, ModelAction::Command(CommandId::Save)) {
                         self.session.save_target().map(Path::to_owned)
@@ -325,39 +353,73 @@ impl RizzApp {
                 DockAction::ChooseFolder => {
                     self.files.stop();
                     if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                        self.files.refresh(&dir);
+                        self.files.refresh(Some(&dir));
                         self.session.settings.browser_dir = Some(dir);
                     }
                 }
                 DockAction::RefreshFolder => {
-                    if let Some(dir) = &self.session.settings.browser_dir {
-                        self.files.refresh(dir);
-                    }
+                    self.files
+                        .refresh(self.session.settings.browser_dir.as_deref());
                 }
-                DockAction::Preview(path) => self.files.preview(path, self.session.audio.null),
+                DockAction::Favorite(path) => {
+                    self.files.favorite(path);
+                    self.session
+                        .settings
+                        .sound_favorites
+                        .clone_from(&self.files.view.favorites);
+                }
+                DockAction::SyncLoops(enabled) => {
+                    self.files.stop();
+                    self.files.view.sync = enabled;
+                }
+                DockAction::OpenSong(path) => {
+                    self.files.stop();
+                    self.shell.open_song(path, &mut self.session);
+                }
+                DockAction::LoadKit(path) => {
+                    self.files.stop();
+                    self.studio.load_kit(&self.session, Path::new(&path))?;
+                    self.host.focus();
+                    self.files.remember(&path);
+                }
+                DockAction::Preview(path) | DockAction::InspectSound(path) => {
+                    self.files.remember(&path);
+                    self.files.preview(path, self.session.audio.null);
+                }
                 DockAction::StopPreview => self.files.stop(),
-                DockAction::LoadSampler(path) => self.load_sampler(path.into()),
-                DockAction::AddSample(path) => {
+                DockAction::LoadSampler(path) => {
+                    self.files.remember(&path);
+                    self.load_sampler(path.into());
+                }
+                DockAction::AddSample(ref path) | DockAction::AddMidi(ref path) => {
                     self.files.stop();
                     let engine = self.session.engine();
                     let map =
                         ConstantTempoMap::new(self.session.document().tempo(), engine.sample_rate)
                             .map_err(|e| e.to_string())?;
-                    self.session.apply(ModelAction::ImportFiles {
-                        paths: vec![path.into()],
-                        track: self.session.selection().track,
-                        at_ticks: map
-                            .samples_to_ticks(Samples(engine.position_samples))
-                            .get()
-                            .max(0),
-                    })?;
+                    let at_ticks = map
+                        .samples_to_ticks(Samples(engine.position_samples))
+                        .get()
+                        .max(0);
+                    if matches!(action, DockAction::AddMidi(_)) {
+                        self.files.add_midi(&mut self.session, path, at_ticks)?;
+                    } else {
+                        self.session.apply(ModelAction::ImportFiles {
+                            paths: vec![path.into()],
+                            track: self.session.selection().track,
+                            at_ticks,
+                        })?;
+                        self.files.remember(path);
+                    }
                 }
+                DockAction::Chain(cmd) => self.session.fx_chain(cmd, &mut self.fx_copy)?,
                 DockAction::PluginControls => self.windows.plugins = true,
-                DockAction::Presets(_) => self
-                    .shell
-                    .toasts_mut()
-                    .push(Kind::Info, "Device presets are not available yet"),
+                DockAction::Presets(_) => self.windows.plugins = true,
             }
+            self.session
+                .settings
+                .sound_recent
+                .clone_from(&self.files.view.recent);
         }
         if let Some(action) = self.shell.take_app_menu() {
             match action {
@@ -463,11 +525,13 @@ fn dock_input(model: &Session, files: LibraryView) -> DockInput {
             (DeviceTarget::Master, "Master", doc.master().devices())
         };
     let plan = model.audio.plan.as_deref();
-    let mut available_devices = vec![
-        DevicePickerEntry::builtin(BuiltinKind::GainPan),
-        DevicePickerEntry::builtin(BuiltinKind::Filter),
-        DevicePickerEntry::builtin(BuiltinKind::Compressor),
-    ];
+    // Keep the original three devices and scanned plugins at the top of
+    // the insertion menu. The sidebar lists every native effect by name.
+    let mut available_devices: Vec<_> = BuiltinKind::ALL
+        .into_iter()
+        .take(3)
+        .map(DevicePickerEntry::builtin)
+        .collect();
     let mut plugins = Vec::new();
     for p in model.host().registry().plugins() {
         plugins.push((p.name.clone(), p.is_supported_phase1()));
@@ -475,6 +539,12 @@ fn dock_input(model: &Session, files: LibraryView) -> DockInput {
             available_devices.push(DevicePickerEntry::clap(&p.id, &p.name));
         }
     }
+    available_devices.extend(
+        BuiltinKind::ALL
+            .into_iter()
+            .skip(3)
+            .map(DevicePickerEntry::builtin),
+    );
     let devices = slots
         .iter()
         .map(|slot| {

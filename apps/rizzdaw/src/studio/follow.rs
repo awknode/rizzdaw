@@ -231,6 +231,42 @@ fn audio_range<'a>(
 }
 
 impl Studio {
+    /// Copy the range from the current document, never from selection or
+    /// untrusted drag data. The sampler worker verifies the bytes again.
+    pub(super) fn add_sampler_clip(
+        &mut self,
+        session: &Session,
+        id: rizz_core::ClipId,
+    ) -> Result<(), String> {
+        let doc = session.document();
+        let clip = doc
+            .tracks()
+            .iter()
+            .find_map(|t| t.clip(id))
+            .ok_or("Clip no longer available")?;
+        let (path, start, length) = audio_range(session, clip)?;
+        let media = &doc.media()[&clip.media()];
+        self.sampler.add_layer(
+            path.clone(),
+            Some(crate::sampler::ClipSource {
+                range: start..start.saturating_add(length),
+                hash: media.content_hash().as_str().to_owned(),
+                rate: media.native_rate(),
+            }),
+        )
+    }
+
+    pub(super) fn slice_to_drums(&mut self, rate: u32) -> Result<(), String> {
+        if self.follow.drums.is_some() {
+            return Err("Return Drums to its project draft first".into());
+        }
+        let (rack, frames) = self.sampler.drum_bank(rate)?;
+        self.drums.replace_slices(rack, frames, rate)?;
+        self.follow.beat = None;
+        self.switch(Some(Tab::Drums));
+        Ok(())
+    }
+
     // A decode can finish either during Studio::poll or inside Sampler::ui.
     // Acknowledge only the initial install, never a later user edit.
     pub(super) fn sync_follow(&mut self) {

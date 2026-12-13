@@ -1,7 +1,10 @@
-use super::{Patch, STEPS, Sampler};
+use super::{Audio, Patch, STEPS, Sampler};
 use rizz_core::{ConstantTempoMap, TempoBpm, Ticks, TimeMap};
+use rizz_engine::rack::Rack;
 
 const MAX_OUTPUT: usize = 12_000_000;
+/// Key + mask of matching layers. Different velocity splits advance separately.
+pub(super) type Rotation = std::collections::HashMap<(u8, u8), usize>;
 const BAR: u32 = Ticks::BAR.get() as u32;
 pub(super) const STEP: u32 = BAR / STEPS as u32;
 
@@ -27,7 +30,17 @@ struct Voice<'a> {
     rate: u32,
 }
 
-impl Voice<'_> {
+impl<'a> Voice<'a> {
+    fn slice(p: &'a Patch, audio: &'a Audio, slice: usize, transpose: f64, rate: u32) -> Self {
+        Self {
+            frames: &audio.frames[p.edges[slice]..p.edges[slice + 1]],
+            patch: p,
+            speed: 2f64.powf((f64::from(p.pitch) + transpose) / 12.) * f64::from(p.source.rate())
+                / f64::from(rate),
+            rate,
+        }
+    }
+
     fn length(&self) -> usize {
         (self.frames.len() as f64 / self.speed).round().max(1.) as usize
     }
@@ -48,18 +61,27 @@ impl Voice<'_> {
         let attack = ramp(p.attack_ms);
         let release = ramp(p.release_ms);
         let n = self.frames.len();
-        let at = |i: usize| self.frames[if p.reverse { n - 1 - i } else { i }];
+        let start = n * usize::from(p.zone.window[0]) / 100;
+        let end = (n * usize::from(p.zone.window[1])).div_ceil(100);
+        let width = end - start;
+        let at = |i: usize| {
+            let i = if !repeat {
+                i.min(n - 1)
+            } else if i < end {
+                i
+            } else if p.zone.bounce && width > 1 {
+                let phase = (i - start) % (2 * (width - 1));
+                end - 1 - phase.abs_diff(width - 1)
+            } else {
+                start + (i - start) % width
+            };
+            self.frames[if p.reverse { n - 1 - i } else { i }]
+        };
         for (j, dst) in out[..len].iter_mut().enumerate() {
-            let x = (j as f64 * self.speed) % n as f64;
+            let x = j as f64 * self.speed;
             let i = x as usize;
             let a = at(i);
-            let b = at(if i + 1 < n {
-                i + 1
-            } else if repeat {
-                0
-            } else {
-                i
-            });
+            let b = at(i + 1);
             let frac = x.fract() as f32;
             let tail = (len - 1 - j) as f32;
             let envelope = if (j as f32) < attack {
@@ -100,36 +122,52 @@ impl Sampler {
             })
     }
 
-    fn voice(&self, key: u8, rate: u32) -> Option<Voice<'_>> {
-        let p = &self.patch;
-        let offset = i16::from(key) - i16::from(p.root);
-        let slice = if p.pitched {
-            p.selected
-        } else {
-            usize::try_from(offset).ok()?
-        };
-        if slice >= p.count() || key > 127 {
-            return None;
+    fn voices(&self, key: u8, vel: u8, rate: u32, rotation: &mut Rotation) -> Vec<Voice<'_>> {
+        let mut masks = [0u8; 5];
+        for i in 0..=self.others.len() {
+            let p = self.layer(i).0;
+            if p.zone.accepts(key, vel)
+                && (p.pitched || (p.root..p.root + p.count() as u8).contains(&key))
+            {
+                masks[p.zone.group as usize] |= 1 << i;
+            }
         }
-        let pitch = f64::from(p.pitch) + if p.pitched { f64::from(offset) } else { 0. };
-        Some(Voice {
-            frames: &self.audio.as_ref()?.frames[p.edges[slice]..p.edges[slice + 1]],
-            patch: p,
-            speed: 2f64.powf(pitch / 12.) * f64::from(p.source.rate()) / f64::from(rate),
-            rate,
-        })
+        let mut selected = masks[0];
+        for mut mask in masks[1..].iter().copied().filter(|&m| m != 0) {
+            let cursor = rotation.entry((key, mask)).or_default();
+            let n = mask.count_ones() as usize;
+            for _ in 0..*cursor % n {
+                mask &= mask - 1;
+            }
+            selected |= 1 << mask.trailing_zeros();
+            *cursor = (*cursor + 1) % n;
+        }
+        (0..=self.others.len())
+            .filter(|i| selected & (1 << i) != 0)
+            .filter_map(|i| {
+                let (p, audio) = self.layer(i);
+                let offset = i16::from(key) - i16::from(p.root);
+                let (slice, transpose) = if p.pitched {
+                    (p.selected, f64::from(offset))
+                } else {
+                    (offset as usize, 0.)
+                };
+                Some(Voice::slice(p, audio?, slice, transpose, rate))
+            })
+            .collect()
     }
 
     /// One-shot preview; invalid, offline and unmapped requests return no audio.
     pub fn audition(&self, key: u8, velocity: u8, rate: u32) -> Vec<[f32; 2]> {
-        if !(1..=127).contains(&velocity) || clock(120., rate).is_err() {
+        if self.audio.is_none() || !(1..=127).contains(&velocity) || clock(120., rate).is_err() {
             return Vec::new();
         }
-        let Some(voice) = self.voice(key, rate) else {
-            return Vec::new();
-        };
-        let mut out = vec![[0.; 2]; voice.length().min(rate as usize * 10)];
-        voice.mix(&mut out, velocity, false);
+        let voices = self.voices(key, velocity, rate, &mut self.rotation.borrow_mut());
+        let len = voices.iter().map(Voice::length).max().unwrap_or(0);
+        let mut out = vec![[0.; 2]; len.min(rate as usize * 10)];
+        for voice in voices {
+            voice.mix(&mut out, velocity, false);
+        }
         out
     }
 
@@ -140,11 +178,15 @@ impl Sampler {
         let map = clock(bpm, rate)?;
         let p = &self.patch;
         if !p.beat {
-            if p.fit_steps.is_some() {
+            if p.fit_steps.is_some() || p.stretch.is_some() {
                 let frames = self.fit.ready(p, bpm)?;
-                let length = map
-                    .ticks_to_samples(Ticks(self.length_ticks().into()))
-                    .get() as usize;
+                let length = if p.stretch.is_some() {
+                    (frames.len() as f64 * f64::from(rate) / f64::from(p.source.rate())).round()
+                        as usize
+                } else {
+                    map.ticks_to_samples(Ticks(self.length_ticks().into()))
+                        .get() as usize
+                };
                 let mut out = buffer(length)?;
                 // WSOLA already includes pitch. Adapt the cached native PCM to
                 // the exact project frame count, then apply normal region controls.
@@ -157,8 +199,13 @@ impl Sampler {
                 .mix(&mut out, 127, false);
                 return Ok(out);
             }
-            let key = p.root + if p.pitched { 0 } else { p.selected as u8 };
-            let voice = self.voice(key, rate).ok_or("No slice selected")?;
+            let voice = Voice::slice(
+                p,
+                self.audio.as_ref().ok_or("No slice selected")?,
+                p.selected,
+                0.,
+                rate,
+            );
             let mut out = buffer(voice.length())?;
             voice.mix(&mut out, 127, false);
             return Ok(out);
@@ -166,18 +213,16 @@ impl Sampler {
         if p.steps.iter().all(Option::is_none) {
             return Err("Choose a pad and place a hit on the grid".into());
         }
-        let mut end = map.ticks_to_samples(Ticks::BAR).get() as usize;
-        let mut out = buffer(end)?;
+        let mut notes = Vec::new();
+        let mut end = BAR;
         for (i, step) in p.steps.iter().enumerate().rev() {
             if let Some(pad) = step {
-                let start = map.ticks_to_samples(Ticks(i as i64 * STEP as i64)).get() as usize;
-                if let Some(voice) = self.voice(p.root + pad, rate) {
-                    voice.mix(&mut out[start..end], 127, p.sustain);
-                }
+                let start = i as u32 * STEP;
+                notes.push((start, end - start, p.root + pad, 127));
                 end = start;
             }
         }
-        Ok(out)
+        self.render_notes(&notes, BAR, bpm, rate)
     }
 
     /// Polyphonic, gated MIDI notes (absolute start, duration, key, velocity).
@@ -197,28 +242,72 @@ impl Sampler {
         }
         let mut out = buffer(frame(length_ticks))?;
         let mut budget = MAX_OUTPUT * 3;
-        for &(start, duration, key, vel) in notes {
+        let mut rotation = Rotation::new();
+        let mut sorted = notes.to_vec();
+        sorted.sort_by_key(|note| note.0);
+        for (start, duration, key, vel) in sorted {
             if duration == 0 || key > 127 || vel > 127 {
                 return Err("Invalid MIDI note".into());
             }
             if start >= length_ticks || vel == 0 {
                 continue;
             }
-            let Some(voice) = self.voice(key, rate) else {
-                continue;
-            };
-            let gate =
-                &mut out[frame(start)..frame(start.saturating_add(duration).min(length_ticks))];
-            let cost = if self.patch.sustain {
-                gate.len()
-            } else {
-                voice.length().min(gate.len())
-            };
-            budget = budget
-                .checked_sub(cost)
-                .ok_or("Sampler polyphony budget exceeded")?;
-            voice.mix(gate, vel, self.patch.sustain);
+            for voice in self.voices(key, vel, rate, &mut rotation) {
+                let gate =
+                    &mut out[frame(start)..frame(start.saturating_add(duration).min(length_ticks))];
+                let cost = if voice.patch.sustain {
+                    gate.len()
+                } else {
+                    voice.length().min(gate.len())
+                };
+                budget = budget
+                    .checked_sub(cost)
+                    .ok_or("Sampler polyphony budget exceeded")?;
+                voice.mix(gate, vel, voice.patch.sustain);
+            }
         }
         Ok(out)
+    }
+
+    pub(crate) fn take_drum_request(&mut self) -> bool {
+        std::mem::take(&mut self.drum_request)
+    }
+
+    /// Pad the unequal native slices into sixteen equal rack slots at engine rate.
+    pub(crate) fn drum_bank(&self, rate: u32) -> Result<(Rack, Vec<[f32; 2]>), String> {
+        clock(120., rate)?;
+        let p = &self.patch;
+        let audio = self.audio.as_ref().ok_or("Sampler offline")?;
+        let voices: Vec<_> = (0..p.count())
+            .map(|i| Voice::slice(p, audio, i, 0., rate))
+            .collect();
+        let width = voices.iter().map(Voice::length).max().unwrap_or(1);
+        if width > 131_071 {
+            return Err("Trim the longest slice to 131,071 output frames or less".into());
+        }
+        let mut bank = vec![[0.; 2]; width * 16];
+        let mut rack = Rack::preset("empty")?;
+        rack.version = 2;
+        rack.length = 16;
+        rack.pads.resize(p.count().max(4), rack.pads[0].clone());
+        for (i, voice) in voices.iter().enumerate() {
+            let pad = &mut rack.pads[i];
+            pad.sound = format!("slice:{}", i + 1);
+            if !p.pitched && p.steps.iter().any(Option::is_some) {
+                for (slot, hit) in pad.steps.iter_mut().zip(p.steps) {
+                    if hit == Some(i as u8) {
+                        *slot = 127;
+                    }
+                }
+            } else {
+                pad.steps[i * 16 / p.count()] = 127;
+            }
+            voice.mix(&mut bank[i * width..(i + 1) * width], 127, false);
+        }
+        if !bank.iter().flatten().all(|x| x.abs() <= 32.) {
+            return Err("Reduce slice gain before sending to Drums".into());
+        }
+        rack.validate()?;
+        Ok((rack, bank))
     }
 }

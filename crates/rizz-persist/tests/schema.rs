@@ -247,7 +247,9 @@ fn schema_rejects_invalid_documents() {
         ),
         (
             "device type",
-            Box::new(|v| v["project"]["tracks"][0]["devices"][0]["type"] = json!("builtin.reverb")),
+            Box::new(|v| {
+                v["project"]["tracks"][0]["devices"][0]["type"] = json!("builtin.future_effect")
+            }),
         ),
         (
             "clap without id",

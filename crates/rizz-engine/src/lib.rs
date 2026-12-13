@@ -26,6 +26,7 @@ mod config;
 mod engine;
 pub mod freeze;
 mod handle;
+pub mod inspire;
 mod instrument;
 pub mod mix;
 mod null_io;

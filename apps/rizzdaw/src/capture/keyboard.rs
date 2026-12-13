@@ -1,6 +1,7 @@
 //! Persistent default-output synth monitor. Only small Copy messages cross
 //! into the callback; the controller retains the producer through teardown.
 use super::device;
+use rizz_engine::inspire::{Tone, Voice as Native};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::f64::consts::{PI, TAU};
 
@@ -12,13 +13,37 @@ pub(crate) struct Wheels {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Message {
-    On(u8, u8, u8, (f64, f64)),
+    On(u8, u8, u8, Sound),
     Off(u8, u8),
     Wheels(u8, Wheels),
     Silence(u8),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Sound {
+    partials: (f64, f64),
+    native: Option<Native>,
+    release: u64,
+}
+
+impl Message {
+    pub fn on(ch: u8, key: u8, v: u8, tone: Tone, bpm: f64, monitor: Option<&Monitor>) -> Self {
+        let rate = monitor.map_or(48000, |m| m.rate);
+        Self::On(
+            ch,
+            key,
+            v,
+            Sound {
+                partials: tone.partials().unwrap_or_default(),
+                native: Native::prepare(tone, key, v, rate, bpm),
+                release: tone.release_frames(rate) as u64,
+            },
+        )
+    }
+}
+
 pub(crate) struct Monitor {
+    rate: u32,
     stream: device::Playing,
     tx: Producer<Message>,
 }
@@ -27,9 +52,10 @@ impl Monitor {
     pub fn open(wheels: [Wheels; 17]) -> Result<Self, String> {
         let (output, config) = device::output()?;
         let (tx, rx) = RingBuffer::new(1024);
-        let synth = Synth::new(rx, config.sample_rate(), wheels);
+        let rate = config.sample_rate();
+        let synth = Synth::new(rx, rate, wheels);
         let stream = device::speaker(&output, config, synth)?.play()?;
-        Ok(Self { stream, tx })
+        Ok(Self { stream, tx, rate })
     }
 
     pub fn send(&mut self, msg: Message) -> bool {
@@ -51,6 +77,12 @@ struct Voice {
     gain: f32,
     envelope: f32,
     released: bool,
+    native: Option<Native>,
+    age: u64,
+    off: Option<u64>,
+    tail: u64,
+    offset: f64,
+    bend: f64,
 }
 
 struct Synth {
@@ -76,7 +108,7 @@ impl Synth {
 
     fn apply(&mut self, msg: Message) {
         match msg {
-            Message::On(channel, key, velocity, partials) => {
+            Message::On(channel, key, velocity, sound) => {
                 self.serial = self.serial.wrapping_add(1);
                 if let Some(v) = self
                     .voices
@@ -86,7 +118,9 @@ impl Synth {
                     *v = Voice {
                         id: (channel, key),
                         serial: self.serial,
-                        partials,
+                        partials: sound.partials,
+                        native: sound.native,
+                        tail: sound.release,
                         gain: 0.13 * f32::from(velocity) / 127.,
                         ..Voice::default()
                     };
@@ -96,6 +130,7 @@ impl Synth {
                 for v in &mut self.voices {
                     if v.id == (channel, key) {
                         v.released = true;
+                        v.off.get_or_insert(v.age);
                     }
                 }
             }
@@ -133,6 +168,7 @@ impl Synth {
             let modulation = 0.5 * vibrato * f64::from(w.modulation) / 127.;
             let pitch = f64::from(v.id.1) - 69. + bend + modulation;
             v.step = TAU * 440. * (pitch / 12.).exp2() / self.rate;
+            v.bend = ((bend + modulation) / 12.).exp2() - 1.;
         }
     }
 }
@@ -146,6 +182,18 @@ impl device::Source for Synth {
         let mut sample = 0.;
         for v in &mut self.voices {
             if v.serial == 0 {
+                continue;
+            }
+            if let Some(voice) = &v.native {
+                let elapsed = v.age - v.off.unwrap_or(v.age);
+                if elapsed >= v.tail {
+                    *v = Voice::default();
+                    continue;
+                }
+                let fall = 1. - elapsed as f32 / v.tail as f32;
+                sample += voice.at(v.age, v.off, v.offset) * fall * fall;
+                v.age = v.age.saturating_add(1);
+                v.offset += v.bend;
                 continue;
             }
             if v.released {
@@ -190,7 +238,9 @@ fn live_monitor_holds_chords_and_tracks_per_channel_wheels_without_allocation() 
         audio.iter().any(|x| x.abs() > 0.01)
     };
     for ch in [0, 1] {
-        tx.push(Message::On(ch, 69, 100, (0., 0.))).ok().unwrap();
+        tx.push(Message::on(ch, 69, 100, Tone::SILK, 120., None))
+            .ok()
+            .unwrap();
     }
     for _ in 0..5 {
         assert!(run(&mut synth));

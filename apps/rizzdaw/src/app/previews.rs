@@ -178,7 +178,7 @@ fn roll(pattern: &Value) -> Option<Source> {
     }
     let midi = &pattern["midi"];
     let bars = midi.get("bars")?.as_u64()?;
-    let tone = midi.get("tone")?.as_str()?;
+    let tone = crate::midi::Tone::deserialize(midi.get("tone")?).ok()?;
     let list = midi.get("notes")?.as_array()?;
     if midi.as_object()?.len() != 7
         || midi["version"] != 1
@@ -192,7 +192,6 @@ fn roll(pattern: &Value) -> Option<Source> {
             midi.get("scale")?.as_str()?,
             "Chromatic" | "Major" | "Minor" | "Dorian" | "Pentatonic"
         )
-        || !matches!(tone, "Silk" | "Prism" | "Hollow")
         || list.len() > MAX_NOTES
     {
         return None;
@@ -223,7 +222,7 @@ fn roll(pattern: &Value) -> Option<Source> {
     Some(Source {
         music: Arc::new(Music::Roll {
             notes,
-            tone: tone.into(),
+            tone: format!("{tone:?}"),
         }),
         roll_ticks: Some(ticks as u32),
     })
