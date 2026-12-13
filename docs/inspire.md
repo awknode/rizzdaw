@@ -7,6 +7,10 @@ This development branch brings together [Performance](performance.md),
 
 ## Try a song
 
+The [studio sessions](../examples/showcase/README.md) feature the new
+synth patches and effects. Open the session JSON next to its own audio files.
+Use **Collect and Save** to keep your own edit and media together.
+
 Open **Files** and explore the [sound browser](inspire-browser.md). The
 [factory pack](../examples/factory/README.md) includes 200 one-shots, 20
 loops, 20 editable drum kits, 50 MIDI phrases, ten starter projects and

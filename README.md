@@ -24,6 +24,12 @@ project from the app or the command line.
 
 ## Start with a song
 
+**[Inspire sessions](examples/showcase/README.md)** · Open the project JSON in
+its folder with an Inspire build. Try [Gravity](examples/showcase/gravity/README.md)
+for bass and drums, [Neon Cathedral](examples/showcase/neon-cathedral/README.md)
+for synthwave, or [Paper Lanterns](examples/showcase/paper-lanterns/README.md)
+for a chamber score.
+
 **[Night Market](examples/night-market/README.md)** · 56 seconds, 120 BPM, F♯ minor.
 Open `examples/night-market/Night Market.rizz.json`, press **Space** and listen
 for the three-note call at bar 5. Click **Lantern call** to edit the melody,

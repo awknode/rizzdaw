@@ -1,8 +1,8 @@
 # RizzDAW website
 
 The site includes the RizzDAW 0.1.0 feature catalog and ten tutorials, a
-separate illustrated tour of the Inspire development preview, seven playable
-demos and three downloadable packs. The Windows download stays pinned to v0.1.0.
+separate illustrated tour of the Inspire development preview, ten playable
+demos and six downloadable packs. The Windows download stays pinned to v0.1.0.
 Everything is served locally. No analytics, external scripts or runtime service.
 
 ## Preview
@@ -24,6 +24,11 @@ The header, FAQ, release dialog and page templates live in `build.py`.
 `content/preview.json` supplies the feature tour, screenshot captions, exercises
 and source guide links for `inspire.html`. `content/songs.json` comes from the
 factory render script. See [AUDIO.md](AUDIO.md) before adding new songs.
+`content/showcase.json` supplies the session notes, screenshot descriptions
+and seek targets on `showcase.html`. `content/masters.json` records the tempo,
+track count and playback duration from rendering the three projects. Run
+`python3 website/check_showcase.py --cli target/debug/rizzdaw-cli` at the
+repository root after building the site to check the packed sessions.
 `content/night-market.json` adds the featured lesson, song metadata and playback
 cues in seconds. To illustrate a step, give it a PNG basename under `image`,
 an `alt` description and a `caption` explaining what to check. The publishing
@@ -61,7 +66,7 @@ the Get RizzDAW dialog on both desktop and mobile.
 
 ## Assets
 
-Original artwork: waveform mark, signal field, social preview and four covers.
+Original artwork: waveform mark, signal field, social preview and ten covers.
 Self-hosted fonts: Manrope ExtraBold from Google Fonts, Inter and JetBrains Mono
 from the desktop assets, subset as WOFF2. The corresponding SIL OFL texts are
 in `media/fonts/`.

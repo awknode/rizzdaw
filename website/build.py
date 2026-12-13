@@ -27,11 +27,14 @@ GUIDES = [SESSION] + json.loads((ROOT/'content/guides.json').read_text(encoding=
 FEATURES = json.loads((ROOT/'content/features.json').read_text(encoding='utf8'))
 PREVIEW = json.loads((ROOT/'content/preview.json').read_text(encoding='utf8'))
 SONGS = json.loads((ROOT/'content/songs.json').read_text(encoding='utf8'))
+NOTES = json.loads((ROOT/'content/showcase.json').read_text(encoding='utf8'))
+MASTERS = json.loads((ROOT/'content/masters.json').read_text(encoding='utf8'))
 BRANCH = f'{GIT}/tree/preview/inspire'
 DOCS = f'{GIT}/blob/preview/inspire/docs'
 STYLES = {'silt-radio':'Dusty hip hop', 'rose-quartz':'Deep house', 'signal-hill':'Liquid breaks'}
 KEYS = {'Dm':'D minor', 'Ab':'A♭ major', 'Em':'E minor'}
 TRACKS = [
+    *((s['slug'], s['name'], s['seconds'], NOTES[s['slug']]['key'], s['bpm']) for s in MASTERS),
     ('night-market', 'Night Market', SESSION['seconds'], SESSION['key'], SESSION['bpm']),
     *((s['slug'], s['name'], s['seconds'], KEYS[s['key']], s['bpm']) for s in SONGS),
     ('afterglow', 'Afterglow', 8, 'A minor', 120),
@@ -96,7 +99,7 @@ def publish(file, title, description, body):
 <title>{escape(title)}</title><meta name="description" content="{escape(description)}"><meta name="theme-color" content="#090a0c">
 <link rel="canonical" href="{url}"><meta property="og:url" content="{url}"><meta property="og:title" content="{escape(title)}"><meta property="og:description" content="{escape(description)}"><meta property="og:image" content="{HOST}/media/share.jpg"><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="mark.svg"><link rel="preload" href="media/fonts/display.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="site.css?v=inspire"><script src="site.js?v=inspire" defer></script></head>
+<link rel="stylesheet" href="site.css?v=showcase"><script src="site.js?v=showcase" defer></script></head>
 <body class="{'reading' if home else 'landing'}"><a class="skip" href="#main">Skip to content</a>
 <header><div class="wrap top">{logo}<nav id="nav" aria-label="Main">{links}</nav><div class="actions"><a class="repo" aria-label="GitHub repository" href="{GIT}">{icon('github')}</a><a href="{home}#get" class="btn compact" data-get>{icon('download')} Get RizzDAW</a><button class="hamburger" aria-label="Toggle navigation" aria-expanded="false" aria-controls="nav">{icon('menu')}{icon('close')}</button></div></div></header>
 <main id="main">{body}</main>
@@ -120,16 +123,29 @@ def player():
     items = ''
     for slug,name,duration,key,bpm in TRACKS:
         levels = json.loads((ROOT/f'media/audio/{slug}.json').read_text())
-        pack = 'factory' if slug in STYLES else 'night-market' if slug=='night-market' else 'afterglow'
-        items+=f'<button data-track="{slug}" data-duration="{duration}" data-meta="{bpm} BPM · {escape(key)}" data-peaks="{json.dumps(levels)}" data-pack="{pack}">{name}</button>'
+        if slug in NOTES:
+            pack, url, label, download = slug, f'showcase.html#{slug}', f'Inside {name}', 'Project ZIP · Preview'
+        elif slug in STYLES:
+            pack, url, label, download = 'factory', f'inspire.html#{slug}', 'Explore the Inspire preview', 'Factory ZIP · Preview'
+        elif slug == 'night-market':
+            pack, url, label, download = slug, 'night-market.html', 'Explore Night Market', 'Download project'
+        else:
+            pack, url, label, download = 'afterglow', 'open-afterglow.html', 'Explore Afterglow', 'Afterglow project pack'
+        items+=f'<button data-track="{slug}" data-duration="{duration}" data-meta="{bpm:g} BPM · {escape(key)}" data-peaks="{json.dumps(levels)}" data-pack="{pack}" data-guide="{url}" data-label="{escape(label)}" data-download="{download}">{escape(name)}</button>'
+    slug, name, duration, key, bpm = TRACKS[0]
+    covers = ''.join(f'''<button data-preview="{item['slug']}" aria-pressed="false">
+        <img src="media/{item['slug']}.webp" width="62" height="62" alt="">
+        <span><strong>{escape(item['name'])}</strong><small>{escape(NOTES[item['slug']]['style'])} · {clock(item['seconds'])}</small></span>
+        {icon('play')}{icon('pause')}</button>''' for item in MASTERS)
     return f'''<section class="player" aria-label="Listen to music made in RizzDAW" id="listen">
-      <div class="track"><img id="cover" src="media/night-market.webp" alt="" width="60" height="60"><div><button id="select" aria-expanded="false" aria-controls="tracks"><span>Night Market</span>{icon('more')}</button><div class="metadata">{SESSION['bpm']} BPM · {escape(SESSION['key'])}</div></div><div hidden id="tracks">{items}</div></div>
+      <div class="track"><img id="cover" src="media/{slug}.webp" alt="" width="60" height="60"><div><button id="select" aria-expanded="false" aria-controls="tracks"><span>{escape(name)}</span>{icon('more')}</button><div class="metadata">{bpm:g} BPM · {escape(key)}</div></div><div hidden id="tracks">{items}</div></div>
       <div class="controls"><button id="prev" aria-label="Previous demo">{icon('next')}</button><button id="play" aria-label="Play demo">{icon('play')}{icon('pause')}</button><button id="next" aria-label="Next demo">{icon('next')}</button></div>
-      <div class="scrub"><canvas aria-hidden="true"></canvas><input id="seek" type="range" min="0" max="{SESSION['seconds']}" step="0.01" value="0" aria-label="Seek in demo"></div>
-      <span class="counter"><span id="time">0:00</span> / <span id="duration">{clock(SESSION['seconds'])}</span></span>
+      <div class="scrub"><canvas aria-hidden="true"></canvas><input id="seek" type="range" min="0" max="{duration}" step="0.01" value="0" aria-label="Seek in demo"></div>
+      <span class="counter"><span id="time">0:00</span> / <span id="duration">{clock(duration)}</span></span>
       <div class="loud"><button aria-label="Mute" id="mute">{icon('volume')}{icon('mute')}</button><input aria-label="Volume" id="level" type="range" min="0" max="1" value="0.75" step="0.01"></div>
-      <audio preload="none" src="media/audio/night-market.mp3"></audio><span id="error" role="status"></span></section>
-      <div class="session-links"><a id="walkthrough" href="night-market.html">Explore Night Market {icon('arrow')}</a><a id="pack" download href="media/audio/night-market.zip">Download project {icon('download')}</a></div>'''
+      <audio preload="none" src="media/audio/{slug}.mp3"></audio><span id="error" role="status"></span></section>
+      <div class="session-links"><a id="walkthrough" href="showcase.html#{slug}">Inside {escape(name)} {icon('arrow')}</a><a id="pack" download href="media/audio/{slug}.zip">Project ZIP · Preview {icon('download')}</a></div>
+      <div class="singles" role="group" aria-label="Play a showcase track">{covers}</div>'''
 
 
 def features():
@@ -186,11 +202,22 @@ def tutorials():
 
 def project_pack(folder):
     """Include the editable source and its audio, never local build/cache files."""
-    src = ROOT.parent/'examples'/folder
+    src = ROOT.parent/'examples'
+    if folder in NOTES:
+        src = src/'showcase'
+    src = src/folder
     files = sorted(p for p in src.rglob('*') if p.suffix.lower() in
                    {'.rizz', '.json', '.mid', '.wav', '.md', '.py', '.txt'}
                    and not any(part.startswith('.') for part in p.relative_to(src).parts))
-    if folder == 'factory':
+    if folder in NOTES:
+        # Only the score, its referenced audio and the song notes travel with the ZIP.
+        project, = src.glob('*.rizz.json')
+        media = json.loads(project.read_text(encoding='utf8'))['project']['media']
+        needed = {src/m['rel_path'] for m in media}
+        if not needed.issubset(files):
+            raise ValueError(f'Unresolved project media: {needed.difference(files)}')
+        files = [project, src/'README.md', *sorted(needed)]
+    elif folder == 'factory':
         files = [p for p in files if p.suffix != '.py']
         catalog = json.loads((src/'catalog.json').read_text(encoding='utf8'))
         if len(catalog) != 303 or any(src/item['path'] not in files for item in catalog):
@@ -207,6 +234,10 @@ def project_pack(folder):
             data = p.read_bytes()
             if p.suffix == '.md' and folder == 'factory':
                 data = data.split(b'## Rebuild or verify')[0]+f'Generator and rebuild instructions: {BRANCH}/examples/factory\n'.encode()
+            elif p.suffix == '.md' and folder in NOTES:
+                data = data.split(b'\n## Rebuild')[0].split(b'\n## Regenerate')[0]
+                data += b'\nOriginal music, arrangements, patches and sounds: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).\n'
+                data += f'\n[Generator source and instructions]({GIT}/tree/site/inspire/examples/showcase/{folder})\n'.encode()
             elif p.suffix == '.md':
                 data = data.replace(b'](../../docs/screenshots/',
                                     f'](https://raw.githubusercontent.com/mojomast/rizzdaw/refs/tags/{TAG}/docs/screenshots/'.encode())
@@ -218,11 +249,43 @@ def preview_links():
     return ''.join(f'<a href="inspire.html#{p["slug"]}">{escape(p["topic"])}</a>' for p in PREVIEW) + '<a href="inspire.html#agents">Agent tools</a>'
 
 
+def showcase_page():
+    cards, links = '', ''
+    for index, song in enumerate(MASTERS, 1):
+        slug, name = song['slug'], escape(song['name'])
+        info = NOTES[slug]
+        links += f'<a href="#{slug}">{name}</a>'
+        cues = ''
+        for seconds, caption in info['cues']:
+            if not 0 <= seconds < song['seconds']:
+                raise ValueError(f'Invalid cue in {name}')
+            cues += f'''<button class="cue" aria-pressed="false" data-at="{seconds}">{icon('play')}{icon('pause')}<time>{clock(seconds)}</time> {escape(caption)}</button>'''
+        size = (OUT/f'media/audio/{slug}.zip').stat().st_size/1_000_000
+        cards += f'''<article class="single" id="{slug}">
+          <img src="media/{slug}.webp" width="840" height="840" alt="">
+          <div><div class="eyebrow">0{index} / {escape(info['style'])}</div><h2>{name}</h2>
+          <div class="metadata">{song['bpm']:g} BPM · {escape(info['key'])} · {song['tracks']} tracks · {clock(song['seconds'])}</div>
+          <p>{escape(info['intro'])}</p><audio controls preload="none" aria-label="Play {name}" src="media/audio/{slug}.mp3"></audio>
+          <div class="chapters">{cues}</div><span role="status"></span>
+          <details><summary>Inside the session<span></span></summary><p>{escape(info['session'])}</p>{picture(info)}</details>
+          <div class="ctas"><a class="btn secondary" download href="media/audio/{slug}.zip">{icon('download')} Project ZIP · {size:.1f} MB</a>
+          <a class="text-link" download href="media/audio/{slug}.mp3">MP3 {icon('download')}</a></div></div></article>'''
+    publish('showcase.html', 'Gravity, Neon Cathedral & Paper Lanterns — RizzDAW sessions',
+        'Play three original productions, jump to key moments and download the editable Inspire sessions.',f'''
+      <div class="wrap tour showcase"><div class="tour-head"><a class="back" href="./#listen">{icon('arrow')} All demos</a>
+      <div class="eyebrow">Made with RizzDAW / Inspire preview</div><h1>Three studio sessions</h1>
+      <p class="intro">Follow a sliding bass line, a soaring synth melody and a quiet piano theme. Play each piece from the start or jump to a moment in the mix.</p>
+      <p class="status">For editing, extract the whole ZIP and open the .rizz.json file in an <a href="{BRANCH}#build-and-run">Inspire source build</a>. These sessions need newer instruments and effects than the Windows v{VERSION} download.</p>
+      <div class="topics">{links}</div></div>{cards}
+      <div class="tour-end"><h2>Make your own version</h2><p>The original music and sounds are CC0. Keep the WAVs beside the project and use Collect and Save to start your own edit.</p>
+      <div class="ctas"><a class="text-link" href="inspire.html#synth">Explore the instruments {icon('arrow')}</a><a class="text-link" href="inspire.html#songs">More editable songs {icon('arrow')}</a></div></div></div>''')
+
+
 def preview_section():
     return f'''<section id="new" class="block wrap"><div class="spotlight"><div>
     <div class="eyebrow">What’s new · Development preview</div><h2>Meet Inspire</h2>
     <p class="intro">Play 104 new synth presets, build a beat from your own samples and piece together a vocal from multiple takes. Explore three new songs you can edit track by track.</p>
-    <div class="ctas"><a class="btn" href="inspire.html">Tour the preview {icon('arrow')}</a><a class="text-link" href="inspire.html#songs">Hear the songs {icon('play')}</a></div>
+    <div class="ctas"><a class="btn" href="inspire.html">Tour the preview {icon('arrow')}</a><a class="text-link" href="showcase.html">Hear the songs {icon('play')}</a></div>
     <p class="status">Preview through 0.7 · Source only. The Windows ZIP is v{VERSION}.</p></div>
     {picture(PREVIEW[0])}</div><div class="topics">{preview_links()}</div></section>'''
 
@@ -265,7 +328,7 @@ def preview_page():
     <div class="eyebrow">What’s new · 0.1.1 to 0.7</div><h1>Inside Inspire</h1>
     <p class="intro">From recording the first phrase to comparing a master, follow the changes since v{VERSION}. Select any screenshot to see the controls at full size.</p>
     <p class="status">Development preview · Captured on Linux. Windows verification is pending. The <a href="./#get">v{VERSION} download</a> predates these features.</p>
-    <div class="ctas"><a href="#songs" class="btn">Listen to the songs {icon('down')}</a><a class="btn secondary" href="{BRANCH}">Preview source {icon('github')}</a></div>
+    <div class="ctas"><a href="showcase.html" class="btn">Listen to the new sessions {icon('play')}</a><a class="btn secondary" href="{BRANCH}">Preview source {icon('github')}</a></div>
     <div class="topics">{preview_links()}</div></div>
     <section class="sessions" id="songs"><div class="eyebrow">Factory sessions</div><h2>Three songs to take apart</h2>
     <p class="intro">Each song has seven tracks and 28 bars. Listen for the melody turning upside down at bar 13, then open the full mix and change the notes in Lead or Answer.</p>
@@ -289,10 +352,11 @@ def build():
     (OUT/'screens').mkdir(exist_ok=True)
     for f in ('mark.svg','site.css','site.js'): shutil.copy(ROOT/f,OUT)
     shutil.copytree(ROOT/'media',OUT/'media',dirs_exist_ok=True)
-    for folder in ('afterglow','night-market','factory'):
+    for folder in ('afterglow','night-market','factory',*NOTES):
         project_pack(folder)
     shutil.copy(ROOT.parent/'examples/glass-ferry.json',OUT/'media/audio')
     preview_page()
+    showcase_page()
     faq=''.join(f'<details><summary>{q}<span></span></summary><p>{a}</p></details>' for q,a in FAQ)
     publish('index.html','RizzDAW — Free, open-source music production','Compose, record and mix in RizzDAW, a free, open-source digital audio workstation for Windows and Linux. Hear the demos and learn with editable projects.',f'''
     <div id="overview"><div class="wrap"><div class="hero"><div class="art" aria-hidden="true"><img src="media/signal.webp" alt="" fetchpriority="high"></div>
@@ -300,14 +364,14 @@ def build():
     <h1>RizzDAW</h1><p>A free, open-source digital audio workstation for Windows and Linux.</p>
     <div class="ctas">{windows_button()}<a class="btn secondary" href="#features">Explore features {icon('down')}</a></div>
     <div class="platforms">{PACKAGE_INFO} <a href="{BUILD}">Linux build guide {icon('up')}</a></div></div></div>
-    <div class="listen-caption"><span><img src="mark.svg" width="19" height="19" alt=""> Made with RizzDAW</span><a href="inspire.html#songs">New songs {icon('arrow')}</a></div>
+    <div class="listen-caption"><span><img src="mark.svg" width="19" height="19" alt=""> Made with RizzDAW</span><a href="showcase.html">Studio sessions {icon('arrow')}</a></div>
     {player()}</div></div>
     {preview_section()}
     <section id="features" class="block wrap"><div class="eyebrow">Features · Windows release {TAG}</div><h2>Inside RizzDAW</h2>{features()}</section>
     <section id="tutorials" class="block wrap"><div class="eyebrow">Tutorials · {TAG}</div><h2>Learn by making music</h2><p class="intro">Start with a guided tour of Night Market, or pick a skill below. Each lesson includes a project you can open and screenshots you can enlarge.</p><div class="lessons">{tutorials()}</div></section>
     <section id="faq" class="block wrap"><div><div class="eyebrow">FAQ</div><h2>Questions?</h2></div><div>{faq}</div></section>
     <section id="get" class="wrap end"><div class="eyebrow">{PACKAGE_INFO}</div><h2>Get RizzDAW {VERSION}</h2><p>Includes the app, command-line tools, illustrated guides and two editable projects.<br>Extract the entire folder and run <strong>rizzdaw.exe</strong>.</p>{download_links()}<div class="release-links"><a href="{RELEASE}">Release notes</a><a href="{SOURCE_ZIP}">Source ZIP</a><a href="{BUILD}">Linux build guide</a></div></section>''')
-    urls=['','inspire.html']+[x['slug']+'.html' for x in GUIDES]
+    urls=['','inspire.html','showcase.html']+[x['slug']+'.html' for x in GUIDES]
     (OUT/'sitemap.xml').write_text('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+''.join(f'<url><loc>{HOST}/{u}</loc></url>' for u in urls)+'</urlset>')
     (OUT/'robots.txt').write_text('User-agent: *\nAllow: /\nSitemap: '+HOST+'/sitemap.xml\n')
 

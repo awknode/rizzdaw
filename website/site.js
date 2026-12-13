@@ -121,15 +121,35 @@ if ($('#overview')) {
   setupPlayer();
 } else if ($('.tour')) {
   $('nav a[href$="#new"]').classList.add('on');
-  const songs = all('.record audio');
-  for (const song of songs) song.onplay = () => {
+  const songs = all('.tour audio');
+  function solo(song) {
     for (const other of songs) if (other !== song) other.pause();
-  };
+  }
+  for (const song of songs) song.onplay = () => { if (!song.paused) solo(song); };
+  for (const section of all('.single')) {
+    const audio = section.querySelector('audio');
+    const cues = [...section.querySelectorAll('[data-at]')];
+    const status = section.querySelector('[role=status]');
+    const refresh = () => {
+      const current = cues.findLast(cue => audio.currentTime >= Number(cue.dataset.at));
+      cues.forEach(cue => cue.setAttribute('aria-pressed', !audio.paused && cue === current));
+    };
+    for (const event of ['play','pause','timeupdate']) audio.addEventListener(event,refresh);
+    for (const cue of cues) cue.onclick = async () => {
+      if (cue.getAttribute('aria-pressed') === 'true') return audio.pause();
+      status.textContent = '';
+      solo(audio);
+      audio.currentTime = Number(cue.dataset.at);
+      try { await audio.play(); }
+      catch (error) { if (error.name !== 'AbortError') status.textContent = 'Playback unavailable. Try the MP3 link.'; }
+    };
+  }
 } else $('nav a[href$="#tutorials"]').classList.add('on');
 
 function setupPlayer() {
   const audio = $('audio'), canvas = $('canvas'), ctx = canvas.getContext('2d');
   const tracks = all('[data-track]'), seek = $('#seek'), volume = $('#level');
+  const singles = all('[data-preview]');
   let index = 0, peaks, raf, pending;
   const time = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2,'0')}`;
   function draw() {
@@ -162,6 +182,10 @@ function setupPlayer() {
     if (!audio.paused) raf=requestAnimationFrame(update);
   }
   function playing() {
+    for (const button of singles) {
+      const current = button.dataset.preview === tracks[index].dataset.track;
+      button.setAttribute('aria-pressed', current && !audio.paused);
+    }
     $('#play').classList.toggle('playing', !audio.paused);
     $('#play').setAttribute('aria-label',audio.paused?'Play demo':'Pause demo');
     cancelAnimationFrame(raf);
@@ -180,12 +204,7 @@ function setupPlayer() {
     seek.max = option.dataset.duration;
     $('#duration').textContent = time(Number(seek.max));
     $('.metadata').textContent = option.dataset.meta;
-    const {pack,track} = option.dataset;
-    const [guide,label,download] = {
-      'night-market':['night-market.html','Explore Night Market','Download project'],
-      afterglow:['open-afterglow.html','Explore Afterglow','Afterglow project pack'],
-      factory:[`inspire.html#${track}`,'Explore the Inspire preview','Factory ZIP · Preview']
-    }[pack];
+    const {pack,guide,label,download} = option.dataset;
     $('#pack').href = `media/audio/${pack}.zip`;
     $('#pack').firstChild.textContent = `${download} `;
     $('#walkthrough').href = guide;
@@ -207,6 +226,12 @@ function setupPlayer() {
     if (open) tracks[index].focus({preventScroll:true});
   }
   $('#select').onclick = () => list($('#tracks').hidden);
+  for (const button of singles) button.onclick = () => {
+    const i = tracks.findIndex(track => track.dataset.track === button.dataset.preview);
+    if (i !== index) choose(i,true);
+    else if (audio.paused) play();
+    else audio.pause();
+  };
   tracks.forEach((option,i) => option.onclick=()=>{list(false);$('#select').focus();choose(i,true);});
   document.addEventListener('click',e=>{if (!e.target.closest('.track')) list(false);});
   $('.track').onkeydown=e=>{if(e.key==='Escape'){list(false);$('#select').focus();}};

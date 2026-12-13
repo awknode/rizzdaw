@@ -37,9 +37,22 @@ def prepare(cli, project, name, slug):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cli', default='rizzdaw-cli')
-    parser.add_argument('--factory', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--factory', action='store_true')
+    mode.add_argument('--showcase', action='store_true')
     args = parser.parse_args()
-    if args.factory:
+    if args.showcase:
+        songs = []
+        for name in ['Gravity', 'Neon Cathedral', 'Paper Lanterns']:
+            slug = name.lower().replace(' ', '-')
+            project = ROOT.parent/f'examples/showcase/{slug}/{name}.rizz.json'
+            data = json.loads(project.read_text(encoding='utf8'))['project']
+            subprocess.run([args.cli, 'validate', project], check=True)
+            seconds = prepare(args.cli, project, name, slug)
+            songs.append(dict(slug=slug, name=name, seconds=round(seconds, 4),
+                              bpm=data['tempo_bpm'], tracks=len(data['tracks'])))
+        (ROOT/'content/masters.json').write_text(json.dumps(songs, indent=2)+'\n', encoding='utf8')
+    elif args.factory:
         folder = ROOT.parent/'examples/factory'
         songs = []
         for entry in json.loads((folder/'catalog.json').read_text(encoding='utf8')):
