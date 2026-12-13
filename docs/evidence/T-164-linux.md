@@ -77,11 +77,13 @@ identical at blocks 64/512/4096, SHA-256
 The long test compares full WAV bytes at 512 frames, input binary on
 the original vs draft CLI on a re-encoded compressed v2 copy. It resolves
 the media to absolute paths for the temporary copy only.
-At handoff the comparison was still running; the first 14 examples
-through Signal Hill Starter were byte-identical. No final result claimed
-for Silt Radio, Night Market or the three showcases. The separate baseline
-digest run initially hit the CLI's existing-output guard and was restarted
-with explicit removal of the disposable WAV:
+**20/20 example projects rendered byte-identically**, including all three
+showcases. The long comparison passed (1 test, 5177.38 s). It started at
+`cc96d1a`, before the separate backing-warning integration; the Afterglow
+probe also passed after that integration. The separate baseline digest run
+completed all 20 with five clip-to-media length clamp warnings. It initially
+hit the CLI's existing-output guard and was restarted with explicit removal
+of the disposable WAV:
 
 ```sh
 python3 -c 'import hashlib,subprocess,pathlib
