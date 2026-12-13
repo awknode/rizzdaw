@@ -1,0 +1,96 @@
+# T-164 · Typed arrangement draft · Linux
+
+2026-12-13, isolated `task/T-164-typed`, input `907ba41`. **Proposed —
+needs owner acceptance.** See [contract request](../changes/CR-draft-T-164.md).
+The experimental writer emits schema 2, including for autosaves. Work on
+copies. No public core change; the typed projections still use CR-002
+snapshot storage. The branch is the isolation boundary.
+
+## Commands and observations
+
+From the `f164` root, offline debug profile, one Cargo job. Before editing
+product code, retained a CLI built from the input for comparison:
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo build --locked -p rizzdaw-cli
+cp target/debug/rizzdaw-cli target/before
+```
+
+Focused checks (some repeated during development):
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo test --locked -p rizz-engine --test synth --test mixing
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo test --locked -p rizz-engine --test routing --test routing_time --test patch_persistence --test synth --quiet 2>target/engine.err
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo test --locked -p rizz-persist --test migration --test schema --test format --test passthrough --quiet 2>target/persist.err
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo test --locked -p rizzdaw-cli --test typed_projects --quiet
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo test --locked -p rizzdaw-cli --test new_song --test typed_projects --test agent --quiet 2>target/cli.err
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo clippy --locked -p rizz-persist -p rizz-engine -p rizzdaw-cli --tests --quiet -- -D warnings >target/lint.log 2>&1
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo clippy --locked -p rizzdaw --lib --quiet -- -D warnings >target/gui-lint.log 2>&1
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo clippy --locked -p rizzdaw --lib --tests --quiet -- -D warnings >target/gui-tests.log 2>&1
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo fmt -p rizz-persist -p rizz-engine -p rizz-ui -p rizzdaw -p rizzdaw-cli -- --check
+git diff --check
+```
+
+- Engine: 28 and 29 passed respectively (13 synth tests in both runs).
+  Persistence: 27 passed. CLI: 1 and 14 passed respectively (one long
+  comparison ignored by default). Clippy, formatting and whitespace
+  passed. Cargo reports existing unused workspace dependencies.
+- Round trips: 20 examples (all Afterglow variants, factory starters and
+  full mixes, Night Market, Gravity, Neon Cathedral, Paper Lanterns) and
+  four fixtures (synthetic v0 and expected v1, v1 JSON and container).
+  Both formats reloaded with equal snapshots, extension mirrors and
+  warnings, writing from the snapshot alone. The legacy fixtures lack
+  playable source assets; they are migration checks only.
+- A new CLI song had no warnings after relocation. Editing a note changed
+  rendered audio and emitted a stale warning. Tone, tempo, invalid/missing
+  keys and gain-only edits exercised the binding on open and re-save.
+  A missing key is unverified, even if the audio happens to match.
+- Initial `--test synth --test mix` failed (no `mix` target; corrected to
+  `mixing`). The first migration test compared entire raw device objects
+  after re-encoding and failed on normal enum token/default canonicalization.
+  It now compares the full raw migration and checks the relevant opaque
+  fields and media after re-encoding. The corrected runs above passed.
+
+## Render checks
+
+```sh
+python3 scripts/check-afterglow.py --cli target/before
+python3 scripts/check-afterglow.py
+RIZZ_T164_BASE=$PWD/target/before bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo test --locked -p rizzdaw-cli --test typed_projects -- --ignored --nocapture >target/compare.log 2>&1
+```
+
+Both Afterglow probes passed: 384000 stereo frames, PCM24 at 48 kHz,
+identical at blocks 64/512/4096, SHA-256
+`90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af`.
+The long test compares full WAV bytes at 512 frames, input binary on
+the original vs draft CLI on a re-encoded compressed v2 copy. It resolves
+the media to absolute paths for the temporary copy only.
+
+## Limits and Windows follow-up
+
+No full workspace gate, fault injection, journeys, UI runtime, hardware,
+plugin listening or Windows verification in this task. Hash provenance
+covers native MIDI source renders, not a third-party instrument's output,
+post-FX audio or proof of sonic equivalence. Legacy WAVs are never
+automatically certified. Existing audio hash verification still applies.
+
+On Windows x64 MSVC, build and retain a separate `907ba41` CLI, then from
+the draft checkout run:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
+cargo test --locked -p rizz-persist --features fault-injection
+cargo test --manifest-path tests/journeys/Cargo.toml --features gui --locked
+$env:RIZZ_T164_BASE = 'C:\T164\before\rizzdaw-cli.exe'
+cargo test --locked -p rizzdaw-cli --test typed_projects -- --ignored --nocapture
+python scripts/check-afterglow.py
+python scripts/check-mix-map.py
+python scripts/check-live-midi.py
+python scripts/check-create.py
+```
+
+In a disposable project check the stale warning on desktop open and
+recovery, then Update MIDI, save and reopen. Exercise freeze/thaw across
+save, undo/redo linked clips, buses/sends/ducking, comp/revert and Collect
+and Save. Verify source paths, missing-media handling, plugin fallback and
+read-only behavior with a newer schema. Retain originals for rollback.
