@@ -17,7 +17,7 @@ use rizzdaw_cli::Staging;
 use serde::{Deserialize, Serialize};
 
 pub const CHILD: &str = "--instrument-print";
-const STALE: &str = "Instrument changed or missing. Rescan CLAP plugins and try again.";
+const STALE: &str = "Instrument changed or missing. Rescan plugins and try again.";
 const MAX_JOB: u64 = 256 * 1024;
 const MAX_TABLE: u64 = 4 * 1024 * 1024;
 
@@ -51,10 +51,14 @@ pub(crate) fn candidates(cache: &ScanCache) -> impl Iterator<Item = (&FileKey, &
                     && !d.id.contains('\0')
                     && key.path.is_absolute()
                     && key.path == d.path
-                    && key
-                        .path
-                        .extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case("clap"))
+                    && if d.id.starts_with("vst3:") {
+                        rizz_plugin::is_vst3_binary(&key.path)
+                            && d.features.iter().any(|f| f == "vst3")
+                    } else {
+                        key.path
+                            .extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("clap"))
+                    }
                     && d.audio_ports.as_ref().is_some_and(|ports| {
                         ports.inputs.is_empty() && matches!(ports.outputs.as_slice(), [1 | 2])
                     })
@@ -143,6 +147,9 @@ fn create(dir: &Path, name: &str) -> Result<BufWriter<File>, String> {
 
 impl Job {
     fn verified(&self, cache: &ScanCache) -> Result<PathBuf, String> {
+        if self.id.starts_with("vst3:") && cache.trusted_instrument(&self.id)? != &self.key {
+            return Err(STALE.into());
+        }
         let (key, descriptor) = candidates(cache)
             .find(|(k, d)| **k == self.key && d.id == self.id)
             .ok_or(STALE)?;
@@ -294,14 +301,14 @@ impl Job {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("Could not launch CLAP print: {e}"))?;
+            .map_err(|e| format!("Could not launch instrument print: {e}"))?;
         let deadline = Instant::now() + Duration::from_secs(40);
         loop {
             match child.try_wait() {
                 Ok(Some(status)) if status.success() => break,
                 Ok(Some(status)) => {
                     return Err(read_text(&dir.join("error.txt"), 2048)
-                        .unwrap_or_else(|_| format!("CLAP instrument process failed ({status})")));
+                        .unwrap_or_else(|_| format!("Instrument process failed ({status})")));
                 }
                 Ok(None) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(20))
@@ -309,7 +316,7 @@ impl Job {
                 _ => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err("CLAP instrument stopped responding".into());
+                    return Err("Instrument stopped responding".into());
                 }
             }
         }
@@ -329,7 +336,7 @@ impl Job {
             || n < min
             || n - min > u64::from(self.rate) * 10
         {
-            return Err("Invalid CLAP print length".into());
+            return Err("Invalid instrument print length".into());
         }
         let mut input = BufReader::new(File::open(path).map_err(|e| e.to_string())?);
         let mut frames = Vec::new();

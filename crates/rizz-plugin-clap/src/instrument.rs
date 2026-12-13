@@ -33,7 +33,8 @@ pub use parameters::{
 
 const BLOCK: usize = 512;
 const TIMEOUT: Duration = Duration::from_secs(30);
-const TIMEOUT_ERROR: &str = "CLAP instrument render timed out";
+const TIMEOUT_ERROR: &str = "Instrument render timed out";
+mod vst_print;
 const MAX_FRAMES: usize = 32_000_000;
 
 /// Maximum opaque CLAP state size in either direction for a single print.
@@ -225,6 +226,9 @@ impl InstrumentSequence<'_> {
         let (length, bpm, rate) = (self.length_ticks, self.bpm, self.rate);
         worker(path, plugin_id, move |path, id, deadline| {
             let score = Score::new(&notes, length, bpm, rate, &changes)?;
+            if id.as_bytes().starts_with(b"vst3:") {
+                return vst_print::render(path, id, patch, score, deadline);
+            }
             score.render(Prepared::open(path, id, patch)?, deadline)
         })
     }
@@ -239,24 +243,24 @@ fn worker<T: Send + 'static>(
     + std::panic::UnwindSafe,
 ) -> Result<T, String> {
     if !path.is_absolute() || plugin_id.trim().is_empty() || plugin_id.len() > 4096 {
-        return Err("Expected a trusted absolute CLAP path and plugin ID".into());
+        return Err("Expected a trusted absolute module path and plugin ID".into());
     }
-    let id = CString::new(plugin_id).map_err(|_| "Invalid CLAP plugin ID")?;
+    let id = CString::new(plugin_id).map_err(|_| "Invalid plugin ID")?;
     let path = path.to_owned();
     let deadline = Instant::now() + TIMEOUT;
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::Builder::new()
-        .name("clap-print".into())
+        .name("instrument-print".into())
         .spawn(move || {
             let result = std::panic::catch_unwind(|| task(&path, &id, deadline))
-                .unwrap_or_else(|_| Err("CLAP instrument render panicked".into()));
+                .unwrap_or_else(|_| Err("Instrument render panicked".into()));
             let _ = tx.send(result);
         })
-        .map_err(|e| format!("Could not start CLAP worker: {e}"))?;
+        .map_err(|e| format!("Could not start instrument worker: {e}"))?;
     rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
         .map_err(|e| match e {
             mpsc::RecvTimeoutError::Timeout => TIMEOUT_ERROR,
-            mpsc::RecvTimeoutError::Disconnected => "CLAP instrument worker stopped",
+            mpsc::RecvTimeoutError::Disconnected => "Instrument worker stopped",
         })?
 }
 

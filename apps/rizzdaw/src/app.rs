@@ -571,9 +571,14 @@ fn dock_input(model: &Session, files: LibraryView) -> DockInput {
         .collect();
     let mut plugins = Vec::new();
     for p in model.host().registry().plugins() {
-        plugins.push((p.name.clone(), p.is_supported_phase1()));
+        let name = if p.id.starts_with("vst3:") {
+            format!("{} · VST3", p.name)
+        } else {
+            p.name.clone()
+        };
+        plugins.push((name.clone(), p.is_supported_phase1()));
         if p.is_supported_phase1() {
-            available_devices.push(DevicePickerEntry::clap(&p.id, &p.name));
+            available_devices.push(DevicePickerEntry::clap(&p.id, &name));
         }
     }
     available_devices.extend(

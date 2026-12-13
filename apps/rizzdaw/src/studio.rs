@@ -216,7 +216,7 @@ impl Studio {
                     .ok_or("Invalid Studio data")?
                     .remove(print::PATCH);
             }
-            _ => return Err("CLAP patch slot changed or busy".into()),
+            _ => return Err("Instrument patch slot changed or busy".into()),
         }
         session.set_studio_data(data)
     }
@@ -425,7 +425,7 @@ impl Studio {
             rate,
             cursor(session),
         )?);
-        self.status = "Printing CLAP instrument…".into();
+        self.status = "Printing instrument…".into();
         Ok(())
     }
 
@@ -475,7 +475,7 @@ impl Studio {
         }
         if let Some(patch) = patch {
             let notice = match self.update_patch(session, Some(patch)) {
-                Ok(()) => "CLAP patch remembered · Save the project to keep it".into(),
+                Ok(()) => "Instrument patch remembered · Save the project to keep it".into(),
                 Err(e) => format!("Patch not remembered: {e}"),
             };
             session.notices.push(notice);
