@@ -23,8 +23,31 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
-use crate::paths::same_path;
-use rizz_core::plugin_api::PluginDescriptor;
+use crate::paths::{has_extension, same_path};
+use rizz_core::plugin_api::{PluginDescriptor, PluginFormatId};
+
+/// Both formats use the legacy `Clap` carrier. Bind the reserved namespace
+/// and feature to the probed module, never to a path supplied by the plugin.
+pub(crate) fn descriptor_matches(path: &Path, d: &PluginDescriptor) -> bool {
+    if d.format != PluginFormatId::Clap || d.path != path {
+        return false;
+    }
+    if has_extension(path, "clap") {
+        return !d
+            .id
+            .get(..5)
+            .is_some_and(|s| s.eq_ignore_ascii_case("vst3:"))
+            && !d.features.iter().any(|f| f.eq_ignore_ascii_case("vst3"));
+    }
+    crate::vst3::binary_path(path)
+        && d.features.iter().any(|f| f == "vst3")
+        && d.id.strip_prefix("vst3:").is_some_and(|uid| {
+            uid.len() == 32
+                && uid
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+}
 
 /// Current cache format version.
 pub const CACHE_FORMAT_VERSION: u32 = 1;
@@ -125,6 +148,32 @@ pub struct CacheEntry {
 }
 
 impl CacheEntry {
+    fn validate(&mut self) {
+        if let EntryStatus::Ok { plugins } = &self.status
+            && !plugins
+                .iter()
+                .all(|d| descriptor_matches(&self.key.path, d))
+        {
+            self.status = EntryStatus::Failed {
+                reason: "Descriptor path, format or reserved VST3 identity does not match module"
+                    .into(),
+                retry: false,
+            };
+        }
+    }
+
+    /// A successful scan of this exact absolute binary with no redirects,
+    /// cross-format descriptors or changes since scanning. Performs file I/O.
+    #[must_use]
+    pub fn is_current(&self) -> bool {
+        let path = &self.key.path;
+        matches!(&self.status, EntryStatus::Ok { plugins } if !plugins.is_empty()
+            && plugins.iter().all(|d| descriptor_matches(path, d)))
+            && path.is_absolute()
+            && path.is_file()
+            && FileKey::from_file(path).is_ok_and(|current| current == self.key)
+    }
+
     /// Whether this entry is a failure.
     #[must_use]
     pub fn is_failed(&self) -> bool {
@@ -166,9 +215,9 @@ impl ScanCache {
             descriptors
                 .iter()
                 .filter(move |d| d.id == id)
-                .map(move |d| (&entry.key, d))
+                .map(move |d| (entry, d))
         });
-        let (key, descriptor) = matches
+        let (entry, descriptor) = matches
             .next()
             .ok_or("Instrument not in the local scan cache")?;
         if matches.next().is_some() {
@@ -182,20 +231,12 @@ impl ScanCache {
                 .as_ref()
                 .is_some_and(|p| p.inputs.is_empty() && p.outputs == [2])
         {
-            return Err("Expected a stereo CLAP instrument with no audio inputs".into());
+            return Err("Expected a stereo instrument with no audio inputs".into());
         }
-        let path = &key.path;
-        if descriptor.path != *path
-            || !path.is_absolute()
-            || !path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("clap"))
-            || !path.is_file()
-            || !FileKey::from_file(path).is_ok_and(|current| current == *key)
-        {
+        if !entry.is_current() {
             return Err("Instrument cache entry changed or invalid; rescan plugins".into());
         }
-        Ok(key)
+        Ok(&entry.key)
     }
 
     /// Empty cache.
@@ -232,7 +273,7 @@ impl ScanCache {
     /// # Errors
     /// [`CacheError::Corrupt`] or [`CacheError::UnsupportedVersion`].
     pub fn from_json(json: &str, path_for_errors: &Path) -> Result<Self, CacheError> {
-        let cache: Self = serde_json::from_str(json).map_err(|e| CacheError::Corrupt {
+        let mut cache: Self = serde_json::from_str(json).map_err(|e| CacheError::Corrupt {
             path: path_for_errors.to_path_buf(),
             message: e.to_string(),
         })?;
@@ -241,6 +282,10 @@ impl ScanCache {
                 path: path_for_errors.to_path_buf(),
                 version: cache.format_version,
             });
+        }
+        // Older CLAP-only caches predate the reserved VST3 namespace.
+        for entry in &mut cache.entries {
+            entry.validate();
         }
         Ok(cache)
     }
@@ -310,7 +355,8 @@ impl ScanCache {
     }
 
     /// Inserts or replaces the entry for `entry.key.path`.
-    pub fn upsert(&mut self, entry: CacheEntry) {
+    pub fn upsert(&mut self, mut entry: CacheEntry) {
+        entry.validate();
         if let Some(e) = self
             .entries
             .iter_mut()
@@ -358,8 +404,12 @@ impl ScanCache {
     /// All plugins from successful entries, in entry order.
     pub fn plugins(&self) -> impl Iterator<Item = &PluginDescriptor> {
         self.entries.iter().flat_map(|e| match &e.status {
-            EntryStatus::Ok { plugins } => plugins.as_slice(),
-            EntryStatus::Failed { .. } => &[],
+            EntryStatus::Ok { plugins }
+                if plugins.iter().all(|d| descriptor_matches(&e.key.path, d)) =>
+            {
+                plugins.as_slice()
+            }
+            _ => &[],
         })
     }
 
@@ -396,6 +446,38 @@ mod tests {
             size,
             mtime_ns,
         }
+    }
+
+    #[test]
+    fn legacy_clap_cache_cannot_claim_vst3_identity_or_redirect_modules() {
+        let mut tagged = desc("org.vendor.effect", "tagged.clap");
+        tagged.features.push("vst3".into());
+        let mut legacy = ScanCache::new();
+        for (file, plugin) in [
+            ("real.clap", desc("org.vendor.real", "real.clap")),
+            ("tagged.clap", tagged),
+            (
+                "spoof.clap",
+                desc("vst3:0123456789abcdef0123456789abcdef", "spoof.clap"),
+            ),
+            (
+                "redirect.clap",
+                desc("org.vendor.redirect", "unrelated.clap"),
+            ),
+            ("invalid.vst3", desc("org.vendor.effect", "invalid.vst3")),
+        ] {
+            legacy.entries.push(CacheEntry {
+                key: key(file, 1, 2),
+                status: EntryStatus::Ok {
+                    plugins: vec![plugin],
+                },
+            });
+        }
+        assert_eq!(legacy.plugins().count(), 1);
+        let json = serde_json::to_string(&legacy).unwrap();
+        let cache = ScanCache::from_json(&json, Path::new(CLAP_CACHE_FILE_NAME)).unwrap();
+        assert_eq!(cache.failed().count(), 4);
+        assert_eq!(cache.plugins().next().unwrap().id, "org.vendor.real");
     }
 
     #[test]

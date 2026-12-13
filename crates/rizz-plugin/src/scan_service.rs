@@ -17,7 +17,7 @@ use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 
 use crate::cache::{CacheEntry, EntryStatus, FileKey, ScanCache};
-use crate::paths::find_plugin_files;
+use crate::paths::{find_hosted_plugin_files, find_plugin_files};
 use crate::scan::{ChildScanner, ScanSummary};
 
 /// Progress of the active scan.
@@ -80,7 +80,7 @@ struct ActiveScan {
 /// [`ScanServiceEvent::Finished`].
 pub struct ScanService {
     scanner: ChildScanner,
-    extension: String,
+    extension: Option<String>,
     cache_path: Option<PathBuf>,
     active: Option<ActiveScan>,
 }
@@ -102,7 +102,19 @@ impl ScanService {
     pub fn new(scanner: ChildScanner, extension: impl Into<String>) -> Self {
         Self {
             scanner,
-            extension: extension.into(),
+            extension: Some(extension.into()),
+            cache_path: None,
+            active: None,
+        }
+    }
+
+    /// Scans CLAP and VST3 together so each pass retains both formats in the
+    /// shared cache. Only the supplied roots are searched.
+    #[must_use]
+    pub fn for_hosted_plugins(scanner: ChildScanner) -> Self {
+        Self {
+            scanner,
+            extension: None,
             cache_path: None,
             active: None,
         }
@@ -223,13 +235,16 @@ impl Drop for ScanService {
 fn scan_worker(
     scanner: ChildScanner,
     roots: Vec<PathBuf>,
-    extension: String,
+    extension: Option<String>,
     mut cache: ScanCache,
     cache_path: Option<PathBuf>,
     tx: mpsc::Sender<ScanServiceEvent>,
     cancel: Arc<AtomicBool>,
 ) {
-    let files = find_plugin_files(&roots, &extension);
+    let files = match extension {
+        Some(ext) => find_plugin_files(&roots, &ext),
+        None => find_hosted_plugin_files(&roots),
+    };
     let total = files.len();
     let mut summary = ScanSummary {
         files: total,
@@ -299,6 +314,40 @@ fn send_progress(tx: &mpsc::Sender<ScanServiceEvent>, completed: usize, total: u
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn hosted_worker_scans_only_explicit_roots_and_reuses_both_formats() {
+        let root = crate::paths::tests::temp_dir("worker");
+        let clap = root.join("a.clap");
+        let bundle = root.join("b.vst3");
+        let binary = crate::vst3::module(&bundle).unwrap();
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        for path in [&clap, &binary, &root.join("not-selected.vst3")] {
+            std::fs::write(path, b"fixture").unwrap();
+        }
+        let mut worker = ScanService::for_hosted_plugins(ChildScanner::new(root.join("missing")));
+        let mut cache = ScanCache::new();
+        for expected in [(2, 0), (0, 2)] {
+            worker
+                .start(&[clap.clone(), bundle.clone()], cache)
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            cache = loop {
+                if let Some(ScanServiceEvent::Finished { cache, summary, .. }) = worker.poll().pop()
+                {
+                    assert_eq!((summary.probed, summary.cached), expected);
+                    assert_eq!((summary.files, summary.failed), (2, 2));
+                    break cache;
+                }
+                assert!(Instant::now() < deadline && worker.is_running());
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert!(cache.entry_for_path(&binary).is_some());
+            assert!(cache.entry_for_path(&clap).is_some());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn cannot_start_two_scans() {

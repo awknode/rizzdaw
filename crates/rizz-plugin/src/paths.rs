@@ -1,10 +1,12 @@
-//! CLAP search paths and plugin file discovery (R-PLUG-01).
+//! CLAP and VST3 search paths and plugin file discovery (R-PLUG-01).
 //!
-//! Search order: platform folders (CLAP `entry.h`), `CLAP_PATH`, then the
+//! Search order: platform folders, `CLAP_PATH`, then the
 //! user-added folders from Settings. Keep the first occurrence of each path.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+
+use crate::vst3;
 
 /// Maximum folder depth below a search root that is scanned for plugin files
 /// (R-PLUG-01). A file directly inside a root is at depth 0.
@@ -19,6 +21,7 @@ pub struct SearchPaths {
     linux_defaults: Vec<PathBuf>,
     common_program_files: Option<PathBuf>,
     local_app_data: Option<PathBuf>,
+    vst3_defaults: Vec<PathBuf>,
     clap_path: Option<OsString>,
     user_folders: Vec<PathBuf>,
 }
@@ -30,7 +33,7 @@ impl SearchPaths {
         Self::default()
     }
 
-    /// Native defaults plus the process `CLAP_PATH`. An unset or relative
+    /// Native CLAP defaults plus the process `CLAP_PATH`. An unset or relative
     /// `HOME` must not cause us to probe a `.clap` in the working directory.
     #[must_use]
     pub fn from_env() -> Self {
@@ -44,6 +47,14 @@ impl SearchPaths {
             clap_path: std::env::var_os("CLAP_PATH"),
             ..Self::default()
         }
+    }
+
+    /// Also include native VST3 user, system and application folders. Separate
+    /// from `from_env` so a CLAP-only caller keeps its existing search scope.
+    #[must_use]
+    pub fn with_vst3_defaults(mut self) -> Self {
+        self.vst3_defaults = vst3::defaults();
+        self
     }
 
     /// Sets `%COMMONPROGRAMFILES%`.
@@ -112,6 +123,9 @@ impl SearchPaths {
         {
             push(l.join("Programs").join("Common").join("CLAP"));
         }
+        for root in &self.vst3_defaults {
+            push(root.clone());
+        }
         if let Some(cp) = &self.clap_path {
             for p in std::env::split_paths(cp) {
                 push(p);
@@ -140,13 +154,7 @@ fn linux_defaults(home: Option<PathBuf>) -> Vec<PathBuf> {
 pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     #[cfg(windows)]
     {
-        let key = |p: &Path| {
-            p.to_string_lossy()
-                .replace('/', "\\")
-                .trim_end_matches('\\')
-                .to_lowercase()
-        };
-        key(a) == key(b)
+        windows_key(a) == windows_key(b)
     }
     #[cfg(not(windows))]
     {
@@ -154,7 +162,15 @@ pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
-fn has_extension(path: &Path, ext: &str) -> bool {
+#[cfg(windows)]
+fn windows_key(p: &Path) -> String {
+    p.to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
+}
+
+pub(crate) fn has_extension(path: &Path, ext: &str) -> bool {
     path.extension()
         .and_then(OsStr::to_str)
         .is_some_and(|e| e.eq_ignore_ascii_case(ext))
@@ -164,56 +180,108 @@ fn has_extension(path: &Path, ext: &str) -> bool {
 /// recursing at most [`MAX_SCAN_DEPTH`] folders deep (R-PLUG-01).
 ///
 /// - A root that is itself a matching file is returned as is.
-/// - On Linux only files are loadable; elsewhere a matching *directory*
+/// - `"vst3"` resolves bundles to the native binary (even for a bundle root).
+/// - For other extensions on Linux only files are loadable; elsewhere a matching *directory*
 ///   (a macOS-style bundle) is returned and not entered.
 /// - Symbolic-link directories are not followed (avoids cycles).
 /// - Unreadable folders are skipped silently. Missing roots are ignored.
 /// - Ignore non-UTF-8 paths on Linux: they cannot cross the JSON child/cache
 ///   boundary and would prevent the entire scan from being saved.
 ///
-/// The result is sorted and de-duplicated.
+/// The result is sorted and de-duplicated. VST3 preserves root priority,
+/// sorting within each root.
 #[must_use]
 pub fn find_plugin_files(roots: &[PathBuf], ext: &str) -> Vec<PathBuf> {
+    discover(roots, Some(ext))
+}
+
+/// Discover both CLAP and VST3 in one walk. Absolute paths bind the cache to
+/// the same binary even if a subsequent render runs in a different directory.
+#[must_use]
+pub fn find_hosted_plugin_files(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let roots: Vec<_> = roots
+        .iter()
+        .filter_map(|root| std::path::absolute(root).ok())
+        .collect();
+    discover(&roots, None)
+}
+
+fn discover(roots: &[PathBuf], ext: Option<&str>) -> Vec<PathBuf> {
     let mut out = Vec::new();
+    let preserve_priority = ext.is_none_or(|e| e.eq_ignore_ascii_case("vst3"));
     for root in roots {
+        let start = out.len();
         let Ok(meta) = std::fs::metadata(root) else {
             continue;
         };
-        if meta.is_file() {
-            if has_extension(root, ext) {
-                out.push(root.clone());
-            }
+        if meta.is_dir() && has_extension(root, "vst3") {
+            add_bundle(root, ext, &mut out);
         } else if meta.is_dir() {
             walk(root, 0, ext, &mut out);
+        } else if meta.is_file() && matches_file(root, ext) {
+            out.push(root.clone());
+        }
+        if preserve_priority {
+            out[start..].sort();
         }
     }
-    #[cfg(target_os = "linux")]
     out.retain(|p| p.to_str().is_some());
-    out.sort();
-    out.dedup_by(|a, b| same_path(a, b));
+    if !preserve_priority {
+        out.sort();
+    }
+    let mut seen = std::collections::HashSet::new();
+    #[cfg(windows)]
+    out.retain(|p| seen.insert(windows_key(p)));
+    #[cfg(not(windows))]
+    out.retain(|p| seen.insert(p.clone()));
     out
 }
 
-fn walk(dir: &Path, depth: usize, ext: &str, out: &mut Vec<PathBuf>) {
+fn add_bundle(bundle: &Path, ext: Option<&str>, out: &mut Vec<PathBuf>) {
+    if ext.is_none_or(|e| e.eq_ignore_ascii_case("vst3"))
+        && let Some(binary) = vst3::module(bundle)
+        && binary.is_file()
+    {
+        out.push(binary);
+    }
+}
+
+fn matches_file(path: &Path, ext: Option<&str>) -> bool {
+    match ext {
+        Some(e) if !e.eq_ignore_ascii_case("vst3") => has_extension(path, e),
+        _ => (ext.is_none() && has_extension(path, "clap")) || vst3::binary_path(path),
+    }
+}
+
+fn walk(dir: &Path, depth: usize, ext: Option<&str>, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
         let Ok(ft) = entry.file_type() else { continue };
-        if ft.is_symlink() {
-            // Follow symlinked files, never symlinked folders.
-            if std::fs::metadata(&path).is_ok_and(|m| m.is_file()) && has_extension(&path, ext) {
-                out.push(path);
+        if ft.is_dir() {
+            #[cfg(windows)]
+            {
+                // Directory junctions can also form cycles (FILE_ATTRIBUTE_REPARSE_POINT).
+                use std::os::windows::fs::MetadataExt;
+                if !entry
+                    .metadata()
+                    .is_ok_and(|m| m.file_attributes() & 0x400 == 0)
+                {
+                    continue;
+                }
             }
-            continue;
-        }
-        if has_extension(&path, ext)
-            && (ft.is_file() || (!cfg!(target_os = "linux") && ft.is_dir()))
+            if has_extension(&path, "vst3") {
+                add_bundle(&path, ext, out);
+            } else if !cfg!(target_os = "linux") && has_extension(&path, ext.unwrap_or("clap")) {
+                out.push(path);
+            } else if depth < MAX_SCAN_DEPTH {
+                walk(&path, depth + 1, ext, out);
+            }
+        } else if matches_file(&path, ext) && (ft.is_file() || (ft.is_symlink() && path.is_file()))
         {
             out.push(path);
-        } else if ft.is_dir() && depth < MAX_SCAN_DEPTH {
-            walk(&path, depth + 1, ext, out);
         }
     }
 }
