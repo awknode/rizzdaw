@@ -83,7 +83,7 @@ fn count_only_click_at_output_rate_stays_silent_before_input_and_after_count() {
 }
 
 #[test]
-fn speaker_xrun_rejoins_count_and_take_but_input_xrun_stops_capture() {
+fn speaker_xrun_rejoins_count_and_take_but_unrecoverable_clients_stop() {
     use device::Source;
     let live = Arc::new(Live::default());
     live.rate.store(44100, Relaxed);
@@ -232,6 +232,7 @@ fn stalled_error_consumer_bounds_memory_and_forces_shutdown() {
 fn monitoring_is_never_rearmed_by_preferences() {
     let prefs = Preferences {
         monitor: true,
+        strict: true,
         extra_passes: 4,
         offset_ms: -9,
         ..Default::default()
@@ -239,6 +240,8 @@ fn monitoring_is_never_rearmed_by_preferences() {
     let restored: Preferences =
         serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
     assert!(!restored.monitor);
+    assert!(restored.strict);
+    assert!(!serde_json::from_str::<Preferences>("{}").unwrap().strict);
     assert_eq!(restored.extra_passes, 0);
     assert_eq!(restored.offset_ms, -9);
 }

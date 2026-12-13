@@ -95,6 +95,7 @@ impl Recorder {
                 pass,
                 passes: 2,
                 status: super::TakeStatus::Saved,
+                part: Default::default(),
                 spec: hound::WavSpec {
                     channels: 1,
                     sample_rate: 48000,
@@ -316,6 +317,8 @@ impl Recorder {
         } else {
             "Negative offsets shift earlier. Audio before bar 1 is trimmed."
         }));
+        ui.checkbox(&mut self.prefs.strict, "Stop on input loss")
+            .on_hover_text("Strict mode keeps only the uninterrupted prefix. Otherwise known gaps become silence and uncertain timing starts a new segment.");
     }
 
     fn meters(&mut self, ui: &mut Ui) {
@@ -506,6 +509,17 @@ impl Recorder {
     }
 
     fn live_status(&mut self, ui: &mut Ui) {
+        if let Some(warning) = self.live.warning() {
+            ui.colored_label(color::WARNING, warning);
+        }
+        if let Some(seconds) = self.live.riff_remaining() {
+            ui.label(signal::value(format!(
+                "WAV remaining {:02}:{:02}:{:02} · continues automatically",
+                seconds / 3600,
+                seconds / 60 % 60,
+                seconds % 60
+            )));
+        }
         ui.horizontal_wrapped(|ui| {
             signal::section(ui, "INPUT PEAKS", signal::AQUA);
             ui.label(signal::hint("−60 to 0 dBFS  ·  6 dB per division"));
@@ -534,12 +548,6 @@ impl Recorder {
                     format!("Monitor: {under} gaps, {over} frames skipped"),
                 );
             }
-        }
-        if let Some(seconds) = self.live.riff_warning() {
-            ui.colored_label(
-                color::WARNING,
-                format!("RIFF size limit in {seconds} s · stop and start a new take"),
-            );
         }
     }
 
