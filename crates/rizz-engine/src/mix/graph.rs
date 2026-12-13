@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rizz_core::Document;
 
 use super::{Patch, Role};
+use crate::arrangement::MainOutput;
 
 pub(crate) struct Graph {
     /// Topological order. All edge indices refer to this array, not the document.
@@ -60,15 +61,16 @@ impl Graph {
                 }
                 target
             };
-            let output = p
-                .output
-                .and_then(|id| resolve(id, "output", "using Final Mix"));
+            let output = match p.main_output() {
+                MainOutput::Master => None,
+                MainOutput::Group(id) => resolve(id, "output", "using Final Mix"),
+            };
             let send = p
-                .send
-                .and_then(|id| resolve(id, "send target", "send disabled"));
+                .post_fader()
+                .and_then(|s| resolve(s.bus, "send target", "send disabled"));
             let side = p
-                .duck_from
-                .and_then(|id| resolve(id, "sidechain source", "ducking disabled"));
+                .sidechain()
+                .and_then(|s| resolve(s.source, "sidechain source", "ducking disabled"));
             if output.is_some_and(|j| roles[j] != Role::Group) {
                 return Err(format!("{name}: choose a group or Final Mix for output"));
             }

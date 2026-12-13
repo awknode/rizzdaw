@@ -33,17 +33,25 @@ pub(crate) struct Run {
 
 // Bind to both ids. Copy/paste, splitting or unrelated metadata must never
 // cause a normal clip to be deleted by Revert.
-fn origin(c: &Clip) -> Option<ClipId> {
-    let fields: Value = serde_json::from_str(c.passthrough().as_json()?).ok()?;
-    let marker = fields.get(KEY)?.as_array()?;
-    if marker.len() != 2 || marker[0].as_str()?.parse::<ClipId>().ok()? != c.id() {
-        return None;
+struct CompRegion {
+    take: ClipId,
+    span: Range<i64>,
+}
+
+impl CompRegion {
+    fn read(c: &Clip) -> Option<Self> {
+        let mut data: Value = serde_json::from_str(c.passthrough().as_json()?).ok()?;
+        let [overlay, take]: [ClipId; 2] =
+            serde_json::from_value(data.get_mut(KEY)?.take()).ok()?;
+        (overlay == c.id()).then_some(Self {
+            take,
+            span: c.start().get()..c.end().get(),
+        })
     }
-    marker[1].as_str()?.parse().ok()
 }
 
 fn source(c: &Clip) -> bool {
-    crossfade::properties(c) == (true, None) && origin(c).is_none()
+    crossfade::properties(c) == (true, None) && CompRegion::read(c).is_none()
 }
 
 pub(super) fn stacks(track: &Track) -> Vec<Stack> {
@@ -72,11 +80,16 @@ pub(super) fn stacks(track: &Track) -> Vec<Stack> {
         // Later, unrelated overlaps would obscure the result. Leave such
         // stacks as ordinary clips rather than claiming or deleting them.
         while let Some(c) = clips.get(j).filter(|c| c.start().get() < end) {
-            let Some(id) = origin(c) else { break };
-            let Some(take) = (start..i - 1).find(|&t| clips[t].id() == id) else {
+            let Some(region) = CompRegion::read(c) else {
                 break;
             };
-            if c.media() != clips[take].media() || c.start().get() < cursor || c.end().get() > end {
+            let Some(take) = (start..i - 1).find(|&t| clips[t].id() == region.take) else {
+                break;
+            };
+            if c.media() != clips[take].media()
+                || region.span.start < cursor
+                || region.span.end > end
+            {
                 break;
             }
             if cursor < c.start().get() {
@@ -85,10 +98,10 @@ pub(super) fn stacks(track: &Track) -> Vec<Stack> {
                     span: cursor..c.start().get(),
                 });
             }
-            cursor = c.end().get();
+            cursor = region.span.end;
             runs.push(Run {
                 take,
-                span: c.start().get()..cursor,
+                span: region.span,
             });
             j += 1;
         }

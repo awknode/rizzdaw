@@ -5,12 +5,11 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use crate::arrangement::MidiPattern;
 use crate::inspire::{Tone, Voice as Native};
 use rizz_core::time::TICKS_PER_BAR;
 use rizz_core::{Clip, ConstantTempoMap, Samples, Ticks, TimeMap};
-use serde_json::Value;
 
-const MAX_NOTES: usize = 4096;
 const MAX_LANES: usize = 32;
 const PLAN_LANES: usize = 256;
 
@@ -54,41 +53,15 @@ impl SynthBudget {
         map: &ConstantTempoMap,
         src: i64,
     ) -> Option<(i64, Vec<Note>, Tone)> {
-        let text = clip.passthrough().as_json()?;
-        if text.len() > 1024 * 1024 {
-            return None;
-        }
-        let data: Value = serde_json::from_str(text).ok()?;
-        let wrapper = data.get("org.rizzdaw.pattern")?.as_object()?;
-        if wrapper.len() != 3
-            || wrapper.get("version")?.as_u64()? != 1
-            || wrapper.get("instrument")?.as_str()? != "synth"
-        {
-            return None;
-        }
-        let midi = wrapper.get("midi")?.as_object()?;
-        let bars = midi.get("bars")?.as_u64()?;
-        let notes = midi.get("notes")?.as_array()?;
-        if midi.len() != 7
-            || midi.get("version")?.as_u64()? != 1
-            || !(1..=16).contains(&bars)
-            || midi.get("root")?.as_u64()? >= 12
-            || !matches!(
-                midi.get("step")?.as_u64()?,
-                960 | 480 | 320 | 240 | 160 | 120
-            )
-            || !matches!(
-                midi.get("scale")?.as_str()?,
-                "Chromatic" | "Major" | "Minor" | "Dorian" | "Pentatonic"
-            )
-            || notes.len() > MAX_NOTES
-        {
-            return None;
-        }
-        let tone = serde_json::from_value(midi.get("tone")?.clone()).ok()?;
+        let MidiPattern {
+            notes, tone, bars, ..
+        } = MidiPattern::read(clip)?;
         // A trim is a sample offset. Recover the original tick anchor for
         // rounding, but retain the exact offset (including sub-tick trims).
-        let origin = clip.start().get() - map.samples_to_ticks(Samples(src)).get();
+        let origin = clip
+            .start()
+            .get()
+            .checked_sub(map.samples_to_ticks(Samples(src)).get())?;
         let base = map.ticks_to_samples(Ticks(origin)).get();
         let frame = |tick| {
             let absolute = origin.checked_add(tick)?;
@@ -96,29 +69,15 @@ impl SynthBudget {
                 .get()
                 .checked_sub(base)
         };
-        let ticks = bars as i64 * TICKS_PER_BAR;
+        let ticks = i64::from(bars) * TICKS_PER_BAR;
         let frames = frame(ticks)?;
         let mut voices = Vec::with_capacity(notes.len());
         for note in notes {
-            let on = note.get("start")?.as_i64()?;
-            let duration = note.get("duration")?.as_i64()?;
-            let key = note.get("key")?.as_u64()?;
-            let velocity = note.get("velocity")?.as_u64()?;
-            if note.as_object()?.len() != 4
-                || !(0..ticks).contains(&on)
-                || !(1..=ticks - on).contains(&duration)
-                || key >= 128
-                || !(1..=127).contains(&velocity)
-            {
-                return None;
-            }
-            let start = frame(on)?;
-            let off = frame(on + duration)?;
             voices.push(Note {
-                start,
-                off,
-                key: key as u8,
-                velocity: velocity as u8,
+                start: frame(note.start)?,
+                off: frame(note.start + note.duration)?,
+                key: note.key,
+                velocity: note.velocity,
             });
         }
         Some((frames, voices, tone))
