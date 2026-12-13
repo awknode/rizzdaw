@@ -63,3 +63,23 @@ empty success, SILENT, 24-bit conversion,
 invalid clock, device removal between acquisition and release, and specific
 ReleaseBuffer failures with a Windows test double. A Linux closure test does
 not execute COM calls or measure teardown latency.
+
+### Default endpoint notification follow-up
+
+T-158 finding 3: callbacks now only set atomic reason bits and wake the worker.
+The worker consumes coalesced reasons and classifies the change with its own
+enumerator. A removal alone with a valid default is ignored; a default change
+with a valid replacement invalidates the stream. Endpoint lookup failure
+still reports unavailable. The callback owns the event through a shared
+signal object, including on registration failure. Failed unregister retains
+one callback reference and its event until process exit: a deliberate leak
+on this failure path given that registration itself doesn't AddRef. Check
+handle counts under normal and injected failures separately.
+
+Re-ran the packet section's MSVC-target `check` and `clippy` commands on
+Linux, both exit 0. No native timing results. The owner-thread endpoint
+lookup is outside processing a packet but can still stall the stream on
+device churn. Test unrelated device removal, default/no-default transitions,
+concurrent drop, failed SetEvent and registration rollback. Verify quiescence
+after successful unregister. This does not resolve endpoint activation across
+apartments, the shared device-discovery cache or unbounded teardown.
