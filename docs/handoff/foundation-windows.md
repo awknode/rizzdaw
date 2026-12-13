@@ -11,8 +11,8 @@ shortcuts and native references. Never merge the specialist branches again.
 Do not include `task/T-164-typed`: owner acceptance of CR-draft-T-164 is pending.
 
 Source checkpoint: `origin/preview/foundation` at
-`295fd7c2e9af910ca6ee98c21ac602be624ee3e2`. Verify any later corrections
-with `git log --oneline 295fd7c..origin/preview/foundation` before merging.
+`085c651aa9b652bcb78ef947d8669c810e919ad4`. Verify any later corrections
+with `git log --oneline 085c651..origin/preview/foundation` before merging.
 Integration map (in order):
 
 1. `16e4eb8` T-158 review and register, then `bb9b1a8` T-159. Vendor source
@@ -32,6 +32,10 @@ Integration map (in order):
    the proposed data-model branch.
 6. `3085497` incorporates `ddbb069` (abort mixed-endpoint measurements even
    at an unchanged rate); `295fd7c` incorporates the initial null matrix report.
+7. `c0d79fc` updates integrated Linux-only references. `ce45023` incorporates
+   `05f79de` (prevent unwanted wrapping of the input selector) and `085c651`
+   incorporates `7b9d65e` (put the WASAPI counter in the input header). Verify
+   the headphone warning stays visible at 1260 × 220 drawer size on Windows.
 
 ## Build, gate and compare
 
@@ -178,7 +182,10 @@ py -3 tools/audio-matrix.py $song --app $app --minutes 10 --out target/matrix --
   units and numbered labels: `t15_empty_main_1280x720`, `t15_empty_main_2560x1440`,
   `t15_demo_main_1280x720`, `t15_demo_main_2560x1440`, `t15_palette_1280x720`,
   `t15_shortcuts_1280x720`, `t15_unsaved_dialog_1280x720`, `t21_devices_dock_1280x720`.
-  Compare each visually before any native rebaseline. No gallery change expected.
+  The shared CPU indicator also affects `t15a_spike_mid_zoom_1280x720`,
+  `t15a_spike_zoomed_in_2560x1440` and `t15a_spike_zoomed_out_2560x1440`.
+  All eleven changed on Linux. Compare each visually before any native
+  rebaseline. No gallery change expected.
 - Record commands, actual formats, device IDs, screenshots, irregularities and
   untested items locally. Re-run the full gate after fixes. Hold integration for
   failed checks, lost data, deadlocks, stream lifetime violations or unexplained
