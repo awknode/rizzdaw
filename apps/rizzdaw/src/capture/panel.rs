@@ -17,8 +17,8 @@ const SAVE_SCOPE: &str =
 #[cfg(windows)]
 fn capture_diagnostics(ui: &mut Ui) {
     let total = cpal::wasapi_suppressed_capture_flags();
-    ui.small(format!("WASAPI startup flags suppressed: {total} · session"))
-        .on_hover_text("All input streams since launch, including monitoring. A startup flag alone cannot establish whether frames were lost.");
+    ui.add(Label::new(signal::hint(format!("Start flags: {total}"))).truncate())
+        .on_hover_text(format!("Suppressed WASAPI startup flags: {total}. All inputs since launch, including monitoring. A startup flag alone cannot establish whether frames were lost."));
 }
 
 pub(super) fn clock(ms: u64) -> String {
@@ -167,8 +167,6 @@ impl Recorder {
     }
 
     fn input_settings(&mut self, ui: &mut Ui) {
-        #[cfg(windows)]
-        capture_diagnostics(ui);
         let previous = (self.metering() || self.prefs.monitor).then(|| self.prefs.route());
         let input_label = ui
             .horizontal(|ui| {
@@ -185,6 +183,10 @@ impl Recorder {
                         },
                     );
                 }
+                // Share the header; an extra line would hide the headphone
+                // warning in a shallow recording drawer on Windows.
+                #[cfg(windows)]
+                capture_diagnostics(ui);
                 title.id
             })
             .inner;
