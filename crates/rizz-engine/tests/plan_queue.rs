@@ -210,6 +210,42 @@ fn seek_and_play_wait_for_staged_tempo_under_pressure() {
 }
 
 #[test]
+fn loop_override_expires_in_submission_order_even_when_staged() {
+    for pressure in [false, true] {
+        for after in [false, true] {
+            let mut c = cfg(1);
+            c.retire_queue_capacity = 1;
+            let parts = Engine::create(c).unwrap();
+            let (mut e, mut h, mut retired) = (parts.engine, parts.handle, parts.retired);
+            let p = Proj::new();
+            h.submit_plan(Arc::new(p.compile(1))).unwrap();
+            frame(&mut e);
+            let cmd = TransportCmd::SetLoop(Some((Ticks(0), Ticks(1))), true);
+            if !after {
+                h.transport(cmd).unwrap();
+            }
+            for _ in 0..if pressure { 3 } else { 1 } {
+                h.submit_plan(Arc::new(p.compile(1))).unwrap();
+            }
+            if after {
+                h.transport(cmd).unwrap();
+            }
+            h.transport(TransportCmd::Play).unwrap();
+            if pressure {
+                frame(&mut e);
+                assert!(e.has_held_plan());
+                assert_eq!(retired.drain(), 1);
+            }
+            for _ in 0..26 {
+                frame(&mut e);
+            }
+            // One tick at 48 kHz and 120 bpm = 25 samples.
+            assert_eq!(e.position_samples(), if after { 1 } else { 26 });
+        }
+    }
+}
+
+#[test]
 fn fault_discards_failed_owners_and_requires_a_complete_replacement() {
     for pressure in [false, true] {
         let mut c = cfg(1);

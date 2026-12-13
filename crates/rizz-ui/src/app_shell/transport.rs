@@ -303,14 +303,10 @@ impl TransportBar {
                     {
                         intents.command(CommandId::CommandPalette);
                     }
-                    if self.native {
-                        // Reserve the CPU meter and gap before sizing the trace.
-                        // A fixed trace used to paint the meter over tempo at 1024 px.
-                        if ui.available_width() >= 190. {
-                            ui.scope(|ui| self.visualizer(ui, model));
-                        }
-                    } else {
-                        self.visualizer(ui, model);
+                    // Isolate the plot's layout and leave room for the load
+                    // readout also in the compact/demo shell.
+                    if ui.available_width() >= 190. {
+                        ui.scope(|ui| self.visualizer(ui, model));
                     }
                     let time = ui.input(|i| i.time);
                     if self.xruns < status.xrun_count {
@@ -321,7 +317,7 @@ impl TransportBar {
                     if flash {
                         ui.ctx().request_repaint();
                     }
-                    if !self.native || ui.available_width() >= 86. {
+                    if ui.available_width() >= 86. {
                         cpu_meter(ui, &status, flash);
                     }
                 });
@@ -336,11 +332,7 @@ impl TransportBar {
         } else {
             220.0
         };
-        let w = if self.native {
-            (ui.available_width() - 94.).clamp(96., w)
-        } else {
-            w
-        };
+        let w = (ui.available_width() - 94.).clamp(96., w);
         self.scope.clear();
         model.scope(&mut self.scope);
         // Only the UI thread consumes the master's mono samples. The
@@ -381,7 +373,7 @@ fn cpu_meter(ui: &mut Ui, status: &crate::model::EngineStatusSnapshot, flash: bo
     resp.widget_info(|| WidgetInfo::slider(true, f64::from(load), "Audio engine load"));
     let p = ui.painter();
     p.text(
-        Pos2::new(rect.left(), rect.top() + 2.0),
+        Pos2::new(rect.left() + 3.0, rect.top() + 2.0),
         Align2::LEFT_TOP,
         "CPU",
         theme::medium(10.0),

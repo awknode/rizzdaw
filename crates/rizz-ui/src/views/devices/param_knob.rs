@@ -198,12 +198,11 @@ impl Widget for ParamKnob<'_> {
 pub fn format_param_value(desc: &ParamDesc, value: f32) -> String {
     if desc.is_discrete() {
         let i = desc.clamp(value).round().clamp(0.0, desc.max) as usize;
-        return desc
-            .choices
-            .get(i)
-            .copied()
-            .unwrap_or("unknown")
-            .replace('_', " ");
+        return match desc.choices.get(i).copied().unwrap_or("unknown") {
+            "db_12" => "12 dB/oct".into(),
+            "db_24" => "24 dB/oct".into(),
+            choice => choice.replace('_', " "),
+        };
     }
     match desc.unit {
         ParamUnit::Db => format!("{value:+.1} dB").replace('-', "−"),
@@ -265,5 +264,11 @@ mod tests {
         let d = rizz_dsp::filter_params()[0];
         assert_eq!(format_param_value(&d, 4.0), "peak");
         assert_eq!(format_param_value(&d, 1.0), "high pass");
+        let slope = rizz_dsp::filter_params()
+            .iter()
+            .find(|d| d.key == "slope")
+            .unwrap();
+        assert_eq!(format_param_value(slope, 0.0), "12 dB/oct");
+        assert_eq!(format_param_value(slope, 1.0), "24 dB/oct");
     }
 }

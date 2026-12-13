@@ -8,6 +8,34 @@ use std::sync::Arc;
 use rizz_core::Document;
 use rizz_core::document::MediaRef;
 
+/// Resolve links before computing relative paths. `canonicalize` returns
+/// verbatim drive and UNC paths on Windows, unlike the file picker. Never
+/// mix the two spellings when comparing roots or writing project paths.
+///
+/// # Errors
+/// The path cannot be resolved.
+pub fn canonical_path(path: &Path) -> std::io::Result<PathBuf> {
+    let path = path.canonicalize()?;
+    #[cfg(windows)]
+    if let Some(text) = path.to_str() {
+        return Ok(windows_path(text));
+    }
+    Ok(path)
+}
+
+#[cfg(any(windows, test))]
+fn windows_path(text: &str) -> PathBuf {
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{share}"));
+    }
+    if let Some(drive) = text.strip_prefix(r"\\?\")
+        && drive.as_bytes().get(1..3) == Some(b":\\")
+    {
+        return drive.into();
+    }
+    text.into()
+}
+
 /// Folder containing `project_file` (or `.` if it has none).
 #[must_use]
 pub fn project_dir(project_file: &Path) -> PathBuf {
@@ -240,7 +268,7 @@ pub fn with_verified_media_paths(doc: &Document, source: Option<&Path>) -> Docum
     for media in doc.media().values() {
         if let Ok(MediaLocation::Relative(path) | MediaLocation::Absolute(path)) =
             resolve_verified_media(media, source)
-            && let Ok(path) = std::path::absolute(path)
+            && let Ok(path) = canonical_path(&path)
             && path.to_str().is_some()
         {
             out = relocate_media(&out, media.id(), &path, source);
@@ -272,6 +300,19 @@ pub fn relocate_media(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_drive_and_unc_roots_match_picker_paths() {
+        assert_eq!(
+            windows_path(r"\\?\C:\set\a.wav"),
+            Path::new(r"C:\set\a.wav")
+        );
+        assert_eq!(
+            windows_path(r"\\?\UNC\host\share\song.rizz"),
+            Path::new(r"\\host\share\song.rizz")
+        );
+        assert_eq!(windows_path(r"\\host\share"), Path::new(r"\\host\share"));
+    }
 
     #[test]
     fn relative_paths() {

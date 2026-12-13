@@ -1522,10 +1522,7 @@ impl ArrangeView {
                     music::badge(&tp, &p.music, head, lanes, &mut title, alpha);
                 }
                 if let Some(slot) = title {
-                    let mut job =
-                        egui::text::LayoutJob::simple_singleline(label, theme::medium(11.), TEXT);
-                    job.wrap = egui::text::TextWrapping::truncate_at_width(slot.width());
-                    let galley = tp.layout_job(job);
+                    let galley = clip_title(&tp, label, slot.width(), 11., TEXT);
                     tp.with_clip_rect(slot).galley(
                         Pos2::new(slot.left(), head.center().y - galley.size().y * 0.5),
                         galley,
@@ -1535,13 +1532,16 @@ impl ArrangeView {
                 continue;
             }
             let x = head.left().max(lanes.left()) + 6.0;
-            tp.text(
-                Pos2::new(x, head.center().y),
-                Align2::LEFT_CENTER,
-                label,
-                theme::medium(10.5),
-                TEXT.gamma_multiply(alpha),
-            );
+            let color = TEXT.gamma_multiply(alpha);
+            let room = head.right().min(lanes.right()) - x - 6.;
+            if room > 0. {
+                let galley = clip_title(&tp, label, room, 10.5, color);
+                tp.galley(
+                    Pos2::new(x, head.center().y - galley.size().y * 0.5),
+                    galley,
+                    color,
+                );
+            }
         }
 
         if native && lanes_resp.secondary_clicked() && ui.rect_contains_pointer(lanes) {
@@ -2204,6 +2204,30 @@ impl ArrangeView {
             TEXT_DIM,
         );
     }
+}
+
+// Numbered variations must remain distinguishable at narrow zoom levels.
+fn clip_title(
+    painter: &egui::Painter,
+    label: String,
+    width: f32,
+    size: f32,
+    color: egui::Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let layout = |text| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text, theme::medium(size), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+        painter.layout_job(job)
+    };
+    let galley = layout(label);
+    if galley.elided {
+        let name = galley.text().trim_end_matches(" — media missing");
+        let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+        if !stem.is_empty() && stem.len() < name.len() {
+            return layout(format!("{} · {}", &name[stem.len()..], stem.trim_end()));
+        }
+    }
+    galley
 }
 
 /// Keep names clear of the fade corners and the entire gain *hit box*.

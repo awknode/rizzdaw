@@ -267,7 +267,8 @@ impl Media {
             jobs.into_iter()
                 .map(|(path, media)| {
                     let id = media.as_ref().map(|m| m.id());
-                    let path = std::path::absolute(&path).unwrap_or(path);
+                    let path = rizz_persist::paths::canonical_path(&path)
+                        .map_err(|e| (id, format!("{}: {e}", path.display())))?;
                     // Publish buffers only after identity verification. In particular
                     // a changed file must not be picked up by an unrelated edit.
                     let options = ImportOptions {

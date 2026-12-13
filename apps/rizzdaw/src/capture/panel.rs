@@ -188,13 +188,16 @@ impl Recorder {
                 title.id
             })
             .inner;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .button("Refresh")
                 .on_hover_text("Rescan audio inputs")
                 .clicked()
             {
                 self.refresh();
+            }
+            if ui.available_width() < 235. {
+                ui.end_row();
             }
             let devices = self.devices.as_deref().unwrap_or_default();
             let mut label = signal::field(self.input_name());
@@ -209,6 +212,8 @@ impl Recorder {
                 .truncate()
                 .selected_text(label)
                 .show_ui(ui, |ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                    ui.set_max_width(ui.ctx().content_rect().width().min(440.) - 32.);
                     ui.selectable_value(
                         &mut self.prefs.device,
                         None,
