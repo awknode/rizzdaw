@@ -1,0 +1,4102 @@
+{
+  "app_version": "0.1.0",
+  "project": {
+    "id": "1f46ec1b-5a0f-56cc-8fec-2a9961c537c3",
+    "title": "Paper Lanterns",
+    "created_utc": "2026-12-13T00:00:00Z",
+    "modified_utc": "2026-12-13T00:00:00Z",
+    "tempo_bpm": 72,
+    "ppq": 960,
+    "sample_rate_hint": 48000,
+    "extensions": {
+      "org.rizzdaw.sections": {
+        "version": 1,
+        "cues": [
+          {
+            "label": "First fold",
+            "color": 0,
+            "start_ticks": 0,
+            "end_ticks": 15360
+          },
+          {
+            "label": "A single flame",
+            "color": 1,
+            "start_ticks": 15360,
+            "end_ticks": 30720
+          },
+          {
+            "label": "The crossing",
+            "color": 2,
+            "start_ticks": 30720,
+            "end_ticks": 53760
+          },
+          {
+            "label": "Reflections",
+            "color": 3,
+            "start_ticks": 53760,
+            "end_ticks": 69120
+          },
+          {
+            "label": "Updraft",
+            "color": 4,
+            "start_ticks": 69120,
+            "end_ticks": 84480
+          },
+          {
+            "label": "Hundreds",
+            "color": 5,
+            "start_ticks": 84480,
+            "end_ticks": 107520
+          },
+          {
+            "label": "Drifting",
+            "color": 6,
+            "start_ticks": 107520,
+            "end_ticks": 122880
+          },
+          {
+            "label": "Daybreak",
+            "color": 7,
+            "start_ticks": 122880,
+            "end_ticks": 138240
+          }
+        ]
+      }
+    },
+    "loop": {
+      "start_ticks": 0,
+      "end_ticks": 15360,
+      "enabled": false
+    },
+    "tracks": [
+      {
+        "id": "da87c7cc-282e-536f-8df0-02332181abda",
+        "name": "Felt piano",
+        "kind": "audio",
+        "clips": [
+          {
+            "id": "28df4f29-4467-56f0-9e05-666ffbca8017",
+            "media": "1f44d670-44ea-581f-9009-b99e1cab70bd",
+            "name": "First fold",
+            "source_offset_frames": 0,
+            "start_ticks": 0,
+            "length_ticks": 15360,
+            "color": "#FFC782",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "bc94c517-3cd6-5741-9d6c-33b47b968e8f",
+            "media": "1f44d670-44ea-581f-9009-b99e1cab70bd",
+            "name": "A single flame",
+            "source_offset_frames": 294000,
+            "start_ticks": 15360,
+            "length_ticks": 15360,
+            "color": "#FFC782",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "b87994e1-77ee-5c6d-872a-c45fb83ed84f",
+            "media": "1f44d670-44ea-581f-9009-b99e1cab70bd",
+            "name": "The crossing",
+            "source_offset_frames": 588000,
+            "start_ticks": 30720,
+            "length_ticks": 23040,
+            "color": "#FFC782",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "c09de7b7-a2b3-518c-b27c-6c1a3eb8bd48",
+            "media": "1f44d670-44ea-581f-9009-b99e1cab70bd",
+            "name": "Reflections",
+            "source_offset_frames": 1029000,
+            "start_ticks": 53760,
+            "length_ticks": 15360,
+            "color": "#FFC782",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "00938d89-2d01-5286-aeb3-08787d94de69",
+            "media": "1f44d670-44ea-581f-9009-b99e1cab70bd",
+            "name": "Updraft",
+            "source_offset_frames": 1323000,
+            "start_ticks": 69120,
+            "length_ticks": 15360,
+            "color": "#FFC782",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "1541e1cb-7d5e-5d8d-9393-9daba2b82ff8",
+            "media": "1f44d670-44ea-581f-9009-b99e1cab70bd",
+            "name": "Hundreds",
+            "source_offset_frames": 1617000,
+            "start_ticks": 84480,
+            "length_ticks": 23040,
+            "color": "#FFC782",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "e8682413-688d-5642-b2c3-7eaa94ab7ad7",
+            "media": "1f44d670-44ea-581f-9009-b99e1cab70bd",
+            "name": "Drifting",
+            "source_offset_frames": 2058000,
+            "start_ticks": 107520,
+            "length_ticks": 15360,
+            "color": "#FFC782",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "29003dad-e6ec-5f92-a042-7b42fd457b4b",
+            "media": "1f44d670-44ea-581f-9009-b99e1cab70bd",
+            "name": "Daybreak",
+            "source_offset_frames": 2352000,
+            "start_ticks": 122880,
+            "length_ticks": 15360,
+            "color": "#FFC782",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          }
+        ],
+        "devices": [],
+        "color": "#FFC782",
+        "mute": false,
+        "solo": false,
+        "volume_db": -1,
+        "pan": -0.07,
+        "org.rizzdaw.mix": {
+          "version": 1,
+          "role": "Track",
+          "output": null,
+          "send": "497b9b58-1e89-5a40-b12b-c3f1dac0e069",
+          "send_db": -5,
+          "duck_from": null,
+          "duck_db": 9,
+          "position": null,
+          "pan": [],
+          "volume": [
+            {
+              "tick": 0,
+              "value": 1
+            },
+            {
+              "tick": 15360,
+              "value": 0
+            },
+            {
+              "tick": 49920,
+              "value": 0
+            },
+            {
+              "tick": 53760,
+              "value": 2
+            },
+            {
+              "tick": 65280,
+              "value": 0
+            },
+            {
+              "tick": 107520,
+              "value": 0
+            },
+            {
+              "tick": 122880,
+              "value": 1
+            }
+          ]
+        }
+      },
+      {
+        "id": "f34acd77-063b-5411-8812-08f4b1c80abc",
+        "name": "Velvet \u00b7 resonance",
+        "kind": "audio",
+        "clips": [
+          {
+            "id": "75a77415-6df1-5800-8664-f354598062e2",
+            "media": "ba365d05-7a9c-543a-b87d-f372bd6a5b66",
+            "name": "First fold",
+            "source_offset_frames": 0,
+            "start_ticks": 0,
+            "length_ticks": 15360,
+            "color": "#F6A553",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 4,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Velvet Felt",
+                  "patch": {
+                    "a": "Sine",
+                    "b": "Triangle",
+                    "interval": 12,
+                    "blend": 12,
+                    "unison": 2,
+                    "detune": 2,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 30,
+                    "resonance": 3,
+                    "attack": 16,
+                    "decay": 930,
+                    "sustain": 7,
+                    "release": 340,
+                    "rise": 16,
+                    "fall": 930,
+                    "lfo": 7,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 3,
+                    "ring": 0,
+                    "chorus": 7,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 192,
+                    "duration": 3610,
+                    "key": 50,
+                    "velocity": 52
+                  },
+                  {
+                    "start": 250,
+                    "duration": 3610,
+                    "key": 57,
+                    "velocity": 55
+                  },
+                  {
+                    "start": 636,
+                    "duration": 2391,
+                    "key": 69,
+                    "velocity": 63
+                  },
+                  {
+                    "start": 1473,
+                    "duration": 1354,
+                    "key": 77,
+                    "velocity": 74
+                  },
+                  {
+                    "start": 2499,
+                    "duration": 1056,
+                    "key": 76,
+                    "velocity": 61
+                  },
+                  {
+                    "start": 3174,
+                    "duration": 839,
+                    "key": 72,
+                    "velocity": 48
+                  },
+                  {
+                    "start": 3941,
+                    "duration": 3429,
+                    "key": 46,
+                    "velocity": 57
+                  },
+                  {
+                    "start": 3982,
+                    "duration": 3429,
+                    "key": 53,
+                    "velocity": 61
+                  },
+                  {
+                    "start": 4030,
+                    "duration": 3429,
+                    "key": 74,
+                    "velocity": 57
+                  },
+                  {
+                    "start": 5662,
+                    "duration": 1805,
+                    "key": 69,
+                    "velocity": 42
+                  },
+                  {
+                    "start": 6760,
+                    "duration": 1318,
+                    "key": 65,
+                    "velocity": 42
+                  },
+                  {
+                    "start": 7802,
+                    "duration": 3447,
+                    "key": 43,
+                    "velocity": 47
+                  },
+                  {
+                    "start": 7857,
+                    "duration": 3447,
+                    "key": 50,
+                    "velocity": 48
+                  },
+                  {
+                    "start": 8486,
+                    "duration": 2436,
+                    "key": 58,
+                    "velocity": 46
+                  },
+                  {
+                    "start": 9222,
+                    "duration": 1444,
+                    "key": 69,
+                    "velocity": 62
+                  },
+                  {
+                    "start": 10350,
+                    "duration": 1029,
+                    "key": 67,
+                    "velocity": 49
+                  },
+                  {
+                    "start": 10976,
+                    "duration": 650,
+                    "key": 62,
+                    "velocity": 45
+                  },
+                  {
+                    "start": 11578,
+                    "duration": 3429,
+                    "key": 45,
+                    "velocity": 45
+                  },
+                  {
+                    "start": 11607,
+                    "duration": 3429,
+                    "key": 52,
+                    "velocity": 47
+                  },
+                  {
+                    "start": 12114,
+                    "duration": 1354,
+                    "key": 62,
+                    "velocity": 54
+                  },
+                  {
+                    "start": 12168,
+                    "duration": 1354,
+                    "key": 64,
+                    "velocity": 52
+                  },
+                  {
+                    "start": 13649,
+                    "duration": 1534,
+                    "key": 61,
+                    "velocity": 49
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "96c6eda3-50fb-5472-a282-4442dfd5be92",
+            "media": "ebb76eb7-dc96-5506-be73-be799533884f",
+            "name": "A single flame",
+            "source_offset_frames": 0,
+            "start_ticks": 15360,
+            "length_ticks": 15360,
+            "color": "#F6A553",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 4,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Velvet Felt",
+                  "patch": {
+                    "a": "Sine",
+                    "b": "Triangle",
+                    "interval": 12,
+                    "blend": 12,
+                    "unison": 2,
+                    "detune": 2,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 30,
+                    "resonance": 3,
+                    "attack": 16,
+                    "decay": 930,
+                    "sustain": 7,
+                    "release": 340,
+                    "rise": 16,
+                    "fall": 930,
+                    "lfo": 7,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 3,
+                    "ring": 0,
+                    "chorus": 7,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 59,
+                    "duration": 3610,
+                    "key": 38,
+                    "velocity": 60
+                  },
+                  {
+                    "start": 90,
+                    "duration": 3610,
+                    "key": 45,
+                    "velocity": 60
+                  },
+                  {
+                    "start": 1023,
+                    "duration": 1805,
+                    "key": 64,
+                    "velocity": 42
+                  },
+                  {
+                    "start": 1055,
+                    "duration": 1805,
+                    "key": 69,
+                    "velocity": 45
+                  },
+                  {
+                    "start": 3147,
+                    "duration": 1083,
+                    "key": 65,
+                    "velocity": 43
+                  },
+                  {
+                    "start": 3893,
+                    "duration": 3700,
+                    "key": 46,
+                    "velocity": 57
+                  },
+                  {
+                    "start": 3931,
+                    "duration": 3700,
+                    "key": 53,
+                    "velocity": 57
+                  },
+                  {
+                    "start": 5913,
+                    "duration": 1534,
+                    "key": 72,
+                    "velocity": 58
+                  },
+                  {
+                    "start": 6704,
+                    "duration": 1624,
+                    "key": 69,
+                    "velocity": 48
+                  },
+                  {
+                    "start": 7750,
+                    "duration": 3068,
+                    "key": 48,
+                    "velocity": 51
+                  },
+                  {
+                    "start": 7786,
+                    "duration": 3068,
+                    "key": 53,
+                    "velocity": 48
+                  },
+                  {
+                    "start": 9011,
+                    "duration": 2076,
+                    "key": 60,
+                    "velocity": 44
+                  },
+                  {
+                    "start": 9044,
+                    "duration": 2076,
+                    "key": 69,
+                    "velocity": 46
+                  },
+                  {
+                    "start": 10553,
+                    "duration": 902,
+                    "key": 67,
+                    "velocity": 42
+                  },
+                  {
+                    "start": 11576,
+                    "duration": 3158,
+                    "key": 48,
+                    "velocity": 46
+                  },
+                  {
+                    "start": 11614,
+                    "duration": 3158,
+                    "key": 55,
+                    "velocity": 50
+                  },
+                  {
+                    "start": 12329,
+                    "duration": 1444,
+                    "key": 64,
+                    "velocity": 51
+                  },
+                  {
+                    "start": 13744,
+                    "duration": 1354,
+                    "key": 67,
+                    "velocity": 54
+                  },
+                  {
+                    "start": 14340,
+                    "duration": 950,
+                    "key": 72,
+                    "velocity": 57
+                  },
+                  {
+                    "start": 14904,
+                    "duration": 386,
+                    "key": 74,
+                    "velocity": 54
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "d15637e5-cb20-56c5-8fd9-06025c19f937",
+            "media": "5b1ae8bb-fa7d-5a5d-b1cd-6a9127eee70c",
+            "name": "The crossing",
+            "source_offset_frames": 0,
+            "start_ticks": 30720,
+            "length_ticks": 23040,
+            "color": "#F6A553",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 6,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Velvet Felt",
+                  "patch": {
+                    "a": "Sine",
+                    "b": "Triangle",
+                    "interval": 12,
+                    "blend": 12,
+                    "unison": 2,
+                    "detune": 2,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 30,
+                    "resonance": 3,
+                    "attack": 16,
+                    "decay": 930,
+                    "sustain": 7,
+                    "release": 340,
+                    "rise": 16,
+                    "fall": 930,
+                    "lfo": 7,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 3,
+                    "ring": 0,
+                    "chorus": 7,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 0,
+                    "duration": 3429,
+                    "key": 45,
+                    "velocity": 61
+                  },
+                  {
+                    "start": 17,
+                    "duration": 3429,
+                    "key": 53,
+                    "velocity": 61
+                  },
+                  {
+                    "start": 50,
+                    "duration": 3429,
+                    "key": 60,
+                    "velocity": 63
+                  },
+                  {
+                    "start": 2361,
+                    "duration": 1173,
+                    "key": 67,
+                    "velocity": 46
+                  },
+                  {
+                    "start": 3827,
+                    "duration": 3339,
+                    "key": 46,
+                    "velocity": 61
+                  },
+                  {
+                    "start": 3864,
+                    "duration": 3339,
+                    "key": 53,
+                    "velocity": 57
+                  },
+                  {
+                    "start": 5283,
+                    "duration": 1985,
+                    "key": 60,
+                    "velocity": 57
+                  },
+                  {
+                    "start": 5332,
+                    "duration": 1985,
+                    "key": 69,
+                    "velocity": 54
+                  },
+                  {
+                    "start": 7718,
+                    "duration": 3610,
+                    "key": 43,
+                    "velocity": 60
+                  },
+                  {
+                    "start": 7760,
+                    "duration": 3610,
+                    "key": 50,
+                    "velocity": 64
+                  },
+                  {
+                    "start": 8607,
+                    "duration": 1805,
+                    "key": 58,
+                    "velocity": 49
+                  },
+                  {
+                    "start": 9947,
+                    "duration": 1083,
+                    "key": 69,
+                    "velocity": 59
+                  },
+                  {
+                    "start": 10893,
+                    "duration": 1083,
+                    "key": 67,
+                    "velocity": 47
+                  },
+                  {
+                    "start": 11450,
+                    "duration": 3610,
+                    "key": 41,
+                    "velocity": 66
+                  },
+                  {
+                    "start": 11485,
+                    "duration": 3610,
+                    "key": 48,
+                    "velocity": 66
+                  },
+                  {
+                    "start": 11968,
+                    "duration": 2346,
+                    "key": 62,
+                    "velocity": 55
+                  },
+                  {
+                    "start": 13482,
+                    "duration": 1354,
+                    "key": 76,
+                    "velocity": 63
+                  },
+                  {
+                    "start": 15389,
+                    "duration": 3339,
+                    "key": 40,
+                    "velocity": 57
+                  },
+                  {
+                    "start": 15435,
+                    "duration": 3339,
+                    "key": 46,
+                    "velocity": 58
+                  },
+                  {
+                    "start": 16231,
+                    "duration": 2076,
+                    "key": 55,
+                    "velocity": 50
+                  },
+                  {
+                    "start": 16270,
+                    "duration": 2076,
+                    "key": 62,
+                    "velocity": 47
+                  },
+                  {
+                    "start": 18090,
+                    "duration": 902,
+                    "key": 69,
+                    "velocity": 51
+                  },
+                  {
+                    "start": 19229,
+                    "duration": 2707,
+                    "key": 45,
+                    "velocity": 54
+                  },
+                  {
+                    "start": 19285,
+                    "duration": 2707,
+                    "key": 52,
+                    "velocity": 54
+                  },
+                  {
+                    "start": 19342,
+                    "duration": 2707,
+                    "key": 55,
+                    "velocity": 53
+                  },
+                  {
+                    "start": 20594,
+                    "duration": 677,
+                    "key": 62,
+                    "velocity": 47
+                  },
+                  {
+                    "start": 21418,
+                    "duration": 866,
+                    "key": 61,
+                    "velocity": 46
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "e0e54c1a-0677-558a-b43f-6f6f335ceef9",
+            "media": "ebaf5dab-a6a5-5fc2-ad95-b8358c0c80df",
+            "name": "Reflections",
+            "source_offset_frames": 0,
+            "start_ticks": 53760,
+            "length_ticks": 15360,
+            "color": "#F6A553",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 4,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Velvet Felt",
+                  "patch": {
+                    "a": "Sine",
+                    "b": "Triangle",
+                    "interval": 12,
+                    "blend": 12,
+                    "unison": 2,
+                    "detune": 2,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 30,
+                    "resonance": 3,
+                    "attack": 16,
+                    "decay": 930,
+                    "sustain": 7,
+                    "release": 340,
+                    "rise": 16,
+                    "fall": 930,
+                    "lfo": 7,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 3,
+                    "ring": 0,
+                    "chorus": 7,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 305,
+                    "duration": 3790,
+                    "key": 46,
+                    "velocity": 46
+                  },
+                  {
+                    "start": 357,
+                    "duration": 3790,
+                    "key": 53,
+                    "velocity": 44
+                  },
+                  {
+                    "start": 896,
+                    "duration": 2707,
+                    "key": 57,
+                    "velocity": 45
+                  },
+                  {
+                    "start": 1603,
+                    "duration": 1263,
+                    "key": 65,
+                    "velocity": 58
+                  },
+                  {
+                    "start": 2504,
+                    "duration": 1056,
+                    "key": 64,
+                    "velocity": 48
+                  },
+                  {
+                    "start": 3204,
+                    "duration": 1137,
+                    "key": 60,
+                    "velocity": 42
+                  },
+                  {
+                    "start": 3883,
+                    "duration": 2166,
+                    "key": 45,
+                    "velocity": 51
+                  },
+                  {
+                    "start": 3912,
+                    "duration": 2166,
+                    "key": 53,
+                    "velocity": 54
+                  },
+                  {
+                    "start": 3969,
+                    "duration": 2166,
+                    "key": 62,
+                    "velocity": 50
+                  },
+                  {
+                    "start": 6165,
+                    "duration": 1624,
+                    "key": 60,
+                    "velocity": 50
+                  },
+                  {
+                    "start": 6202,
+                    "duration": 1624,
+                    "key": 67,
+                    "velocity": 47
+                  },
+                  {
+                    "start": 7758,
+                    "duration": 3249,
+                    "key": 47,
+                    "velocity": 53
+                  },
+                  {
+                    "start": 7802,
+                    "duration": 3249,
+                    "key": 55,
+                    "velocity": 54
+                  },
+                  {
+                    "start": 8903,
+                    "duration": 2166,
+                    "key": 62,
+                    "velocity": 54
+                  },
+                  {
+                    "start": 9416,
+                    "duration": 1083,
+                    "key": 69,
+                    "velocity": 59
+                  },
+                  {
+                    "start": 10244,
+                    "duration": 1083,
+                    "key": 71,
+                    "velocity": 52
+                  },
+                  {
+                    "start": 10987,
+                    "duration": 1056,
+                    "key": 76,
+                    "velocity": 59
+                  },
+                  {
+                    "start": 11520,
+                    "duration": 1669,
+                    "key": 46,
+                    "velocity": 53
+                  },
+                  {
+                    "start": 11557,
+                    "duration": 1669,
+                    "key": 55,
+                    "velocity": 56
+                  },
+                  {
+                    "start": 11607,
+                    "duration": 1669,
+                    "key": 74,
+                    "velocity": 56
+                  },
+                  {
+                    "start": 13457,
+                    "duration": 1833,
+                    "key": 45,
+                    "velocity": 53
+                  },
+                  {
+                    "start": 13507,
+                    "duration": 1783,
+                    "key": 52,
+                    "velocity": 53
+                  },
+                  {
+                    "start": 14678,
+                    "duration": 612,
+                    "key": 64,
+                    "velocity": 45
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "0f3116c9-61c9-5f9a-ac45-a07eb39e0c26",
+            "media": "126f580e-11d3-5bdb-ad29-d1ecee727b22",
+            "name": "Updraft",
+            "source_offset_frames": 0,
+            "start_ticks": 69120,
+            "length_ticks": 15360,
+            "color": "#F6A553",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 4,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Velvet Felt",
+                  "patch": {
+                    "a": "Sine",
+                    "b": "Triangle",
+                    "interval": 12,
+                    "blend": 12,
+                    "unison": 2,
+                    "detune": 2,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 30,
+                    "resonance": 3,
+                    "attack": 16,
+                    "decay": 930,
+                    "sustain": 7,
+                    "release": 340,
+                    "rise": 16,
+                    "fall": 930,
+                    "lfo": 7,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 3,
+                    "ring": 0,
+                    "chorus": 7,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 0,
+                    "duration": 3249,
+                    "key": 50,
+                    "velocity": 61
+                  },
+                  {
+                    "start": 2,
+                    "duration": 3249,
+                    "key": 65,
+                    "velocity": 61
+                  },
+                  {
+                    "start": 722,
+                    "duration": 1444,
+                    "key": 69,
+                    "velocity": 56
+                  },
+                  {
+                    "start": 2149,
+                    "duration": 1354,
+                    "key": 76,
+                    "velocity": 60
+                  },
+                  {
+                    "start": 2762,
+                    "duration": 1083,
+                    "key": 74,
+                    "velocity": 51
+                  },
+                  {
+                    "start": 3298,
+                    "duration": 587,
+                    "key": 69,
+                    "velocity": 49
+                  },
+                  {
+                    "start": 3758,
+                    "duration": 3158,
+                    "key": 52,
+                    "velocity": 63
+                  },
+                  {
+                    "start": 3798,
+                    "duration": 3158,
+                    "key": 55,
+                    "velocity": 62
+                  },
+                  {
+                    "start": 3846,
+                    "duration": 3158,
+                    "key": 72,
+                    "velocity": 63
+                  },
+                  {
+                    "start": 5240,
+                    "duration": 1110,
+                    "key": 74,
+                    "velocity": 59
+                  },
+                  {
+                    "start": 5996,
+                    "duration": 1083,
+                    "key": 76,
+                    "velocity": 61
+                  },
+                  {
+                    "start": 7229,
+                    "duration": 541,
+                    "key": 72,
+                    "velocity": 52
+                  },
+                  {
+                    "start": 7621,
+                    "duration": 3519,
+                    "key": 41,
+                    "velocity": 68
+                  },
+                  {
+                    "start": 7675,
+                    "duration": 3519,
+                    "key": 48,
+                    "velocity": 71
+                  },
+                  {
+                    "start": 7730,
+                    "duration": 3519,
+                    "key": 69,
+                    "velocity": 69
+                  },
+                  {
+                    "start": 8684,
+                    "duration": 1534,
+                    "key": 67,
+                    "velocity": 45
+                  },
+                  {
+                    "start": 9933,
+                    "duration": 1083,
+                    "key": 65,
+                    "velocity": 47
+                  },
+                  {
+                    "start": 11446,
+                    "duration": 3294,
+                    "key": 49,
+                    "velocity": 67
+                  },
+                  {
+                    "start": 11495,
+                    "duration": 3294,
+                    "key": 55,
+                    "velocity": 65
+                  },
+                  {
+                    "start": 11534,
+                    "duration": 3294,
+                    "key": 57,
+                    "velocity": 66
+                  },
+                  {
+                    "start": 12903,
+                    "duration": 1985,
+                    "key": 64,
+                    "velocity": 54
+                  },
+                  {
+                    "start": 14652,
+                    "duration": 638,
+                    "key": 69,
+                    "velocity": 63
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "893526fd-9d5a-5846-ad2b-9a7782295788",
+            "media": "87b2651a-f52d-5a55-b564-572158ad3630",
+            "name": "Hundreds",
+            "source_offset_frames": 0,
+            "start_ticks": 84480,
+            "length_ticks": 23040,
+            "color": "#F6A553",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 6,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Velvet Felt",
+                  "patch": {
+                    "a": "Sine",
+                    "b": "Triangle",
+                    "interval": 12,
+                    "blend": 12,
+                    "unison": 2,
+                    "detune": 2,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 30,
+                    "resonance": 3,
+                    "attack": 16,
+                    "decay": 930,
+                    "sustain": 7,
+                    "release": 340,
+                    "rise": 16,
+                    "fall": 930,
+                    "lfo": 7,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 3,
+                    "ring": 0,
+                    "chorus": 7,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 0,
+                    "duration": 3519,
+                    "key": 38,
+                    "velocity": 81
+                  },
+                  {
+                    "start": 0,
+                    "duration": 3519,
+                    "key": 45,
+                    "velocity": 82
+                  },
+                  {
+                    "start": 0,
+                    "duration": 3519,
+                    "key": 50,
+                    "velocity": 81
+                  },
+                  {
+                    "start": 1002,
+                    "duration": 2256,
+                    "key": 65,
+                    "velocity": 62
+                  },
+                  {
+                    "start": 2346,
+                    "duration": 1624,
+                    "key": 69,
+                    "velocity": 60
+                  },
+                  {
+                    "start": 3813,
+                    "duration": 3519,
+                    "key": 34,
+                    "velocity": 77
+                  },
+                  {
+                    "start": 3867,
+                    "duration": 3519,
+                    "key": 41,
+                    "velocity": 77
+                  },
+                  {
+                    "start": 3922,
+                    "duration": 3519,
+                    "key": 46,
+                    "velocity": 78
+                  },
+                  {
+                    "start": 5272,
+                    "duration": 2256,
+                    "key": 57,
+                    "velocity": 59
+                  },
+                  {
+                    "start": 5323,
+                    "duration": 2256,
+                    "key": 62,
+                    "velocity": 59
+                  },
+                  {
+                    "start": 7193,
+                    "duration": 1354,
+                    "key": 72,
+                    "velocity": 66
+                  },
+                  {
+                    "start": 7653,
+                    "duration": 3610,
+                    "key": 33,
+                    "velocity": 77
+                  },
+                  {
+                    "start": 7711,
+                    "duration": 3610,
+                    "key": 41,
+                    "velocity": 75
+                  },
+                  {
+                    "start": 7771,
+                    "duration": 3610,
+                    "key": 48,
+                    "velocity": 75
+                  },
+                  {
+                    "start": 8849,
+                    "duration": 2256,
+                    "key": 57,
+                    "velocity": 56
+                  },
+                  {
+                    "start": 10118,
+                    "duration": 1173,
+                    "key": 67,
+                    "velocity": 56
+                  },
+                  {
+                    "start": 11448,
+                    "duration": 3429,
+                    "key": 31,
+                    "velocity": 82
+                  },
+                  {
+                    "start": 11496,
+                    "duration": 3429,
+                    "key": 38,
+                    "velocity": 79
+                  },
+                  {
+                    "start": 11538,
+                    "duration": 3429,
+                    "key": 43,
+                    "velocity": 79
+                  },
+                  {
+                    "start": 12943,
+                    "duration": 1895,
+                    "key": 59,
+                    "velocity": 68
+                  },
+                  {
+                    "start": 12997,
+                    "duration": 1895,
+                    "key": 65,
+                    "velocity": 67
+                  },
+                  {
+                    "start": 14386,
+                    "duration": 1011,
+                    "key": 74,
+                    "velocity": 74
+                  },
+                  {
+                    "start": 15283,
+                    "duration": 3610,
+                    "key": 34,
+                    "velocity": 84
+                  },
+                  {
+                    "start": 15334,
+                    "duration": 3610,
+                    "key": 41,
+                    "velocity": 83
+                  },
+                  {
+                    "start": 15368,
+                    "duration": 3610,
+                    "key": 46,
+                    "velocity": 83
+                  },
+                  {
+                    "start": 16563,
+                    "duration": 2048,
+                    "key": 62,
+                    "velocity": 70
+                  },
+                  {
+                    "start": 16621,
+                    "duration": 2048,
+                    "key": 69,
+                    "velocity": 73
+                  },
+                  {
+                    "start": 17789,
+                    "duration": 1308,
+                    "key": 77,
+                    "velocity": 69
+                  },
+                  {
+                    "start": 19247,
+                    "duration": 3068,
+                    "key": 33,
+                    "velocity": 74
+                  },
+                  {
+                    "start": 19275,
+                    "duration": 3068,
+                    "key": 40,
+                    "velocity": 73
+                  },
+                  {
+                    "start": 19311,
+                    "duration": 3068,
+                    "key": 45,
+                    "velocity": 73
+                  },
+                  {
+                    "start": 19979,
+                    "duration": 1173,
+                    "key": 64,
+                    "velocity": 61
+                  },
+                  {
+                    "start": 20038,
+                    "duration": 1173,
+                    "key": 74,
+                    "velocity": 60
+                  },
+                  {
+                    "start": 21395,
+                    "duration": 993,
+                    "key": 73,
+                    "velocity": 56
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "b1261d1c-31b2-580b-8b29-7ea464242de9",
+            "media": "70c376ab-e7c3-5b03-aa21-3bcc911aaa26",
+            "name": "Drifting",
+            "source_offset_frames": 0,
+            "start_ticks": 107520,
+            "length_ticks": 15360,
+            "color": "#F6A553",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 4,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Velvet Felt",
+                  "patch": {
+                    "a": "Sine",
+                    "b": "Triangle",
+                    "interval": 12,
+                    "blend": 12,
+                    "unison": 2,
+                    "detune": 2,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 30,
+                    "resonance": 3,
+                    "attack": 16,
+                    "decay": 930,
+                    "sustain": 7,
+                    "release": 340,
+                    "rise": 16,
+                    "fall": 930,
+                    "lfo": 7,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 3,
+                    "ring": 0,
+                    "chorus": 7,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 241,
+                    "duration": 3564,
+                    "key": 46,
+                    "velocity": 57
+                  },
+                  {
+                    "start": 300,
+                    "duration": 3564,
+                    "key": 53,
+                    "velocity": 57
+                  },
+                  {
+                    "start": 342,
+                    "duration": 3564,
+                    "key": 69,
+                    "velocity": 58
+                  },
+                  {
+                    "start": 1655,
+                    "duration": 1444,
+                    "key": 77,
+                    "velocity": 67
+                  },
+                  {
+                    "start": 2669,
+                    "duration": 1011,
+                    "key": 76,
+                    "velocity": 53
+                  },
+                  {
+                    "start": 3349,
+                    "duration": 993,
+                    "key": 72,
+                    "velocity": 46
+                  },
+                  {
+                    "start": 4021,
+                    "duration": 3384,
+                    "key": 48,
+                    "velocity": 56
+                  },
+                  {
+                    "start": 4072,
+                    "duration": 3384,
+                    "key": 55,
+                    "velocity": 59
+                  },
+                  {
+                    "start": 4131,
+                    "duration": 3384,
+                    "key": 74,
+                    "velocity": 59
+                  },
+                  {
+                    "start": 6153,
+                    "duration": 1624,
+                    "key": 64,
+                    "velocity": 47
+                  },
+                  {
+                    "start": 7729,
+                    "duration": 7129,
+                    "key": 38,
+                    "velocity": 58
+                  },
+                  {
+                    "start": 7758,
+                    "duration": 7129,
+                    "key": 45,
+                    "velocity": 58
+                  },
+                  {
+                    "start": 8951,
+                    "duration": 2256,
+                    "key": 64,
+                    "velocity": 51
+                  },
+                  {
+                    "start": 9002,
+                    "duration": 2256,
+                    "key": 69,
+                    "velocity": 49
+                  },
+                  {
+                    "start": 10165,
+                    "duration": 1263,
+                    "key": 66,
+                    "velocity": 55
+                  },
+                  {
+                    "start": 11768,
+                    "duration": 3204,
+                    "key": 50,
+                    "velocity": 46
+                  },
+                  {
+                    "start": 11796,
+                    "duration": 3204,
+                    "key": 55,
+                    "velocity": 47
+                  },
+                  {
+                    "start": 11847,
+                    "duration": 3204,
+                    "key": 70,
+                    "velocity": 48
+                  },
+                  {
+                    "start": 13962,
+                    "duration": 1083,
+                    "key": 69,
+                    "velocity": 42
+                  },
+                  {
+                    "start": 14693,
+                    "duration": 597,
+                    "key": 67,
+                    "velocity": 36
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "1041c756-2dd0-5d32-b91f-b687f51773f4",
+            "media": "5577f4f6-e592-55c1-84a4-22f10ae2e2c9",
+            "name": "Daybreak",
+            "source_offset_frames": 0,
+            "start_ticks": 122880,
+            "length_ticks": 15360,
+            "color": "#F6A553",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 4,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Velvet Felt",
+                  "patch": {
+                    "a": "Sine",
+                    "b": "Triangle",
+                    "interval": 12,
+                    "blend": 12,
+                    "unison": 2,
+                    "detune": 2,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 30,
+                    "resonance": 3,
+                    "attack": 16,
+                    "decay": 930,
+                    "sustain": 7,
+                    "release": 340,
+                    "rise": 16,
+                    "fall": 930,
+                    "lfo": 7,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 3,
+                    "ring": 0,
+                    "chorus": 7,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 299,
+                    "duration": 5505,
+                    "key": 38,
+                    "velocity": 50
+                  },
+                  {
+                    "start": 349,
+                    "duration": 5505,
+                    "key": 45,
+                    "velocity": 49
+                  },
+                  {
+                    "start": 393,
+                    "duration": 5505,
+                    "key": 50,
+                    "velocity": 49
+                  },
+                  {
+                    "start": 1186,
+                    "duration": 3564,
+                    "key": 69,
+                    "velocity": 47
+                  },
+                  {
+                    "start": 2470,
+                    "duration": 2527,
+                    "key": 78,
+                    "velocity": 52
+                  },
+                  {
+                    "start": 3575,
+                    "duration": 2473,
+                    "key": 76,
+                    "velocity": 46
+                  },
+                  {
+                    "start": 5158,
+                    "duration": 2527,
+                    "key": 71,
+                    "velocity": 39
+                  },
+                  {
+                    "start": 6534,
+                    "duration": 4241,
+                    "key": 74,
+                    "velocity": 44
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "devices": [],
+        "color": "#F6A553",
+        "mute": false,
+        "solo": false,
+        "volume_db": -10,
+        "pan": 0.14,
+        "org.rizzdaw.mix": {
+          "version": 1,
+          "role": "Track",
+          "output": null,
+          "send": "497b9b58-1e89-5a40-b12b-c3f1dac0e069",
+          "send_db": -4,
+          "duck_from": null,
+          "duck_db": 9,
+          "position": null,
+          "pan": [],
+          "volume": []
+        }
+      },
+      {
+        "id": "3bde3ffb-c919-5dd0-aa10-645242cd1afc",
+        "name": "Violins I",
+        "kind": "audio",
+        "clips": [
+          {
+            "id": "c550df60-d299-56a2-8f44-bb0abbff20e3",
+            "media": "516b4abc-80e9-5e13-ac29-767266667166",
+            "name": "Violins I",
+            "source_offset_frames": 0,
+            "start_ticks": 26880,
+            "length_ticks": 3840,
+            "color": "#FC8A91",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "ebc427ad-65b7-5406-a82e-af47dc31bf49",
+            "media": "516b4abc-80e9-5e13-ac29-767266667166",
+            "name": "The crossing",
+            "source_offset_frames": 73500,
+            "start_ticks": 30720,
+            "length_ticks": 23040,
+            "color": "#FC8A91",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "3da6e46c-609d-524e-9f13-e549e0f615ae",
+            "media": "5c3a7d94-3db7-5a67-aecd-d64d26693a4d",
+            "name": "Violins I",
+            "source_offset_frames": 0,
+            "start_ticks": 65280,
+            "length_ticks": 3840,
+            "color": "#FC8A91",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "0f241582-c505-5775-bcee-844ce1059711",
+            "media": "5c3a7d94-3db7-5a67-aecd-d64d26693a4d",
+            "name": "Updraft",
+            "source_offset_frames": 73500,
+            "start_ticks": 69120,
+            "length_ticks": 15360,
+            "color": "#FC8A91",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "8d6a235b-26b8-5afb-b201-4d33e7e3f28f",
+            "media": "5c3a7d94-3db7-5a67-aecd-d64d26693a4d",
+            "name": "Hundreds",
+            "source_offset_frames": 367500,
+            "start_ticks": 84480,
+            "length_ticks": 23040,
+            "color": "#FC8A91",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "5f44903a-c185-56df-bfca-fbe2505473ea",
+            "media": "5c3a7d94-3db7-5a67-aecd-d64d26693a4d",
+            "name": "Drifting",
+            "source_offset_frames": 808500,
+            "start_ticks": 107520,
+            "length_ticks": 15360,
+            "color": "#FC8A91",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "7cef142b-1d85-591b-95eb-0a5f954a3d86",
+            "media": "5c3a7d94-3db7-5a67-aecd-d64d26693a4d",
+            "name": "Daybreak",
+            "source_offset_frames": 1102500,
+            "start_ticks": 122880,
+            "length_ticks": 3840,
+            "color": "#FC8A91",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          }
+        ],
+        "devices": [],
+        "color": "#FC8A91",
+        "mute": false,
+        "solo": false,
+        "volume_db": -1,
+        "pan": -0.39,
+        "org.rizzdaw.mix": {
+          "version": 1,
+          "role": "Track",
+          "output": null,
+          "send": "497b9b58-1e89-5a40-b12b-c3f1dac0e069",
+          "send_db": -4,
+          "duck_from": null,
+          "duck_db": 9,
+          "position": null,
+          "pan": [],
+          "volume": [
+            {
+              "tick": 30720,
+              "value": 0
+            },
+            {
+              "tick": 49920,
+              "value": -2
+            },
+            {
+              "tick": 65280,
+              "value": -2
+            },
+            {
+              "tick": 84480,
+              "value": 1
+            },
+            {
+              "tick": 99840,
+              "value": 1
+            },
+            {
+              "tick": 107520,
+              "value": -1
+            }
+          ]
+        }
+      },
+      {
+        "id": "620513c7-fa95-5217-9719-329371a22583",
+        "name": "Violins II",
+        "kind": "audio",
+        "clips": [
+          {
+            "id": "d7f51f5a-d039-5e3c-b6b8-5cd974ea35e8",
+            "media": "22262e24-4501-5dfa-b941-b597b4b32fc6",
+            "name": "Violins II",
+            "source_offset_frames": 0,
+            "start_ticks": 19200,
+            "length_ticks": 11520,
+            "color": "#EF83B6",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "c1ec7639-bd86-5109-be1b-95b6262ed93a",
+            "media": "22262e24-4501-5dfa-b941-b597b4b32fc6",
+            "name": "The crossing",
+            "source_offset_frames": 180000,
+            "start_ticks": 30720,
+            "length_ticks": 23040,
+            "color": "#EF83B6",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "609ca709-3890-56dc-b120-f75b6bfb6292",
+            "media": "d7c168a8-e361-5280-82c8-c8c35a3fb5d4",
+            "name": "Violins II",
+            "source_offset_frames": 0,
+            "start_ticks": 61440,
+            "length_ticks": 7680,
+            "color": "#EF83B6",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "149df70e-549a-5f35-aea1-c86c73b55aae",
+            "media": "d7c168a8-e361-5280-82c8-c8c35a3fb5d4",
+            "name": "Updraft",
+            "source_offset_frames": 120000,
+            "start_ticks": 69120,
+            "length_ticks": 15360,
+            "color": "#EF83B6",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "b406aeaf-c90b-5226-807a-68d2fc769400",
+            "media": "d7c168a8-e361-5280-82c8-c8c35a3fb5d4",
+            "name": "Hundreds",
+            "source_offset_frames": 360000,
+            "start_ticks": 84480,
+            "length_ticks": 23040,
+            "color": "#EF83B6",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "4a1241e5-9621-5c2d-921b-fc838154fbc1",
+            "media": "d7c168a8-e361-5280-82c8-c8c35a3fb5d4",
+            "name": "Drifting",
+            "source_offset_frames": 720000,
+            "start_ticks": 107520,
+            "length_ticks": 11520,
+            "color": "#EF83B6",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          }
+        ],
+        "devices": [],
+        "color": "#EF83B6",
+        "mute": false,
+        "solo": false,
+        "volume_db": -4,
+        "pan": 0.38,
+        "org.rizzdaw.mix": {
+          "version": 1,
+          "role": "Track",
+          "output": null,
+          "send": "497b9b58-1e89-5a40-b12b-c3f1dac0e069",
+          "send_db": -4,
+          "duck_from": null,
+          "duck_db": 9,
+          "position": null,
+          "pan": [],
+          "volume": [
+            {
+              "tick": 30720,
+              "value": -1
+            },
+            {
+              "tick": 49920,
+              "value": -2
+            },
+            {
+              "tick": 69120,
+              "value": 0
+            },
+            {
+              "tick": 103680,
+              "value": 0
+            },
+            {
+              "tick": 111360,
+              "value": -2
+            }
+          ]
+        }
+      },
+      {
+        "id": "1c252c40-dce1-577b-a406-329b731bd984",
+        "name": "Violas",
+        "kind": "audio",
+        "clips": [
+          {
+            "id": "3009aedf-8516-5739-9e94-3cbe33162d53",
+            "media": "6a2febcf-fcf5-59da-91b5-eccb69d1ed6b",
+            "name": "A single flame",
+            "source_offset_frames": 0,
+            "start_ticks": 15360,
+            "length_ticks": 15360,
+            "color": "#C18CDE",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "43238af8-f153-5f02-b202-add79d2d7ee9",
+            "media": "6a2febcf-fcf5-59da-91b5-eccb69d1ed6b",
+            "name": "The crossing",
+            "source_offset_frames": 216000,
+            "start_ticks": 30720,
+            "length_ticks": 23040,
+            "color": "#C18CDE",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "95470596-34c0-5187-b202-f6ba3ef4ff7b",
+            "media": "6d1492a7-835a-594a-b0ac-1729f3d068f4",
+            "name": "Violas",
+            "source_offset_frames": 0,
+            "start_ticks": 61440,
+            "length_ticks": 7680,
+            "color": "#C18CDE",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "270e7a49-241c-58a2-96e2-5b2f5e5027a9",
+            "media": "6d1492a7-835a-594a-b0ac-1729f3d068f4",
+            "name": "Updraft",
+            "source_offset_frames": 108000,
+            "start_ticks": 69120,
+            "length_ticks": 15360,
+            "color": "#C18CDE",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "8849d644-85a2-5507-9c79-7d699627e4fe",
+            "media": "6d1492a7-835a-594a-b0ac-1729f3d068f4",
+            "name": "Hundreds",
+            "source_offset_frames": 324000,
+            "start_ticks": 84480,
+            "length_ticks": 23040,
+            "color": "#C18CDE",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "29b88bfc-4a1f-5da2-b361-3e6ea54d11fe",
+            "media": "6d1492a7-835a-594a-b0ac-1729f3d068f4",
+            "name": "Drifting",
+            "source_offset_frames": 648000,
+            "start_ticks": 107520,
+            "length_ticks": 15360,
+            "color": "#C18CDE",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "cc770914-6d94-59d1-ba9b-ae9d90440ae3",
+            "media": "6d1492a7-835a-594a-b0ac-1729f3d068f4",
+            "name": "Daybreak",
+            "source_offset_frames": 864000,
+            "start_ticks": 122880,
+            "length_ticks": 7680,
+            "color": "#C18CDE",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          }
+        ],
+        "devices": [],
+        "color": "#C18CDE",
+        "mute": false,
+        "solo": false,
+        "volume_db": -4,
+        "pan": -0.16,
+        "org.rizzdaw.mix": {
+          "version": 1,
+          "role": "Track",
+          "output": null,
+          "send": "497b9b58-1e89-5a40-b12b-c3f1dac0e069",
+          "send_db": -5,
+          "duck_from": null,
+          "duck_db": 9,
+          "position": null,
+          "pan": [],
+          "volume": []
+        }
+      },
+      {
+        "id": "08ff1635-0c62-5d69-9887-66dc13591977",
+        "name": "Cellos",
+        "kind": "audio",
+        "clips": [
+          {
+            "id": "edd77b4c-52d4-58b6-8981-667be3aef1d1",
+            "media": "690684a2-5032-5d40-be83-44a87e065c1c",
+            "name": "Cellos",
+            "source_offset_frames": 0,
+            "start_ticks": 3840,
+            "length_ticks": 11520,
+            "color": "#8CA7FF",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "2e2ea7eb-6439-5f48-aedd-1d044878be3f",
+            "media": "690684a2-5032-5d40-be83-44a87e065c1c",
+            "name": "A single flame",
+            "source_offset_frames": 192000,
+            "start_ticks": 15360,
+            "length_ticks": 15360,
+            "color": "#8CA7FF",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "9bfa8c36-8faa-55cc-90f1-b49fd7bbfdc5",
+            "media": "690684a2-5032-5d40-be83-44a87e065c1c",
+            "name": "The crossing",
+            "source_offset_frames": 448000,
+            "start_ticks": 30720,
+            "length_ticks": 23040,
+            "color": "#8CA7FF",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "1f529fa8-e151-5df5-be1c-2a9cdec0beed",
+            "media": "377d6091-ea45-5069-9321-91a19e0dda98",
+            "name": "Cellos",
+            "source_offset_frames": 0,
+            "start_ticks": 57600,
+            "length_ticks": 11520,
+            "color": "#8CA7FF",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "2c303f27-4e01-5885-b4f8-e390b8cb66c4",
+            "media": "377d6091-ea45-5069-9321-91a19e0dda98",
+            "name": "Updraft",
+            "source_offset_frames": 192000,
+            "start_ticks": 69120,
+            "length_ticks": 15360,
+            "color": "#8CA7FF",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "e8e2d505-d8d2-5a1f-8211-0533dfe3d644",
+            "media": "377d6091-ea45-5069-9321-91a19e0dda98",
+            "name": "Hundreds",
+            "source_offset_frames": 448000,
+            "start_ticks": 84480,
+            "length_ticks": 23040,
+            "color": "#8CA7FF",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "2a89801f-d9b6-5b96-99cc-e9cf4a1a49e6",
+            "media": "377d6091-ea45-5069-9321-91a19e0dda98",
+            "name": "Drifting",
+            "source_offset_frames": 832000,
+            "start_ticks": 107520,
+            "length_ticks": 15360,
+            "color": "#8CA7FF",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          },
+          {
+            "id": "3d3c2871-f0e9-560f-affd-2de4c22548ce",
+            "media": "377d6091-ea45-5069-9321-91a19e0dda98",
+            "name": "Daybreak",
+            "source_offset_frames": 1088000,
+            "start_ticks": 122880,
+            "length_ticks": 7680,
+            "color": "#8CA7FF",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0
+          }
+        ],
+        "devices": [],
+        "color": "#8CA7FF",
+        "mute": false,
+        "solo": false,
+        "volume_db": -2,
+        "pan": 0.23,
+        "org.rizzdaw.mix": {
+          "version": 1,
+          "role": "Track",
+          "output": null,
+          "send": "497b9b58-1e89-5a40-b12b-c3f1dac0e069",
+          "send_db": -6,
+          "duck_from": null,
+          "duck_db": 9,
+          "position": null,
+          "pan": [],
+          "volume": [
+            {
+              "tick": 7680,
+              "value": -1
+            },
+            {
+              "tick": 15360,
+              "value": 2
+            },
+            {
+              "tick": 26880,
+              "value": 1
+            },
+            {
+              "tick": 30720,
+              "value": -1
+            },
+            {
+              "tick": 57600,
+              "value": 1
+            },
+            {
+              "tick": 72960,
+              "value": 0
+            },
+            {
+              "tick": 107520,
+              "value": -1
+            }
+          ]
+        }
+      },
+      {
+        "id": "0600e78b-fec5-5161-8088-42bcb2f56677",
+        "name": "Ember \u00b7 reed",
+        "kind": "audio",
+        "clips": [
+          {
+            "id": "e9156e51-903a-55ac-8801-c32f158420fc",
+            "media": "02d72f59-8383-5c74-9fa8-f58606ef5aee",
+            "name": "A single flame",
+            "source_offset_frames": 0,
+            "start_ticks": 15360,
+            "length_ticks": 15360,
+            "color": "#68DDCB",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 4,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Ember Glow",
+                  "patch": {
+                    "a": "Reed",
+                    "b": "Sine",
+                    "interval": 0,
+                    "blend": 45,
+                    "unison": 2,
+                    "detune": 6,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 31,
+                    "resonance": 3,
+                    "attack": 163,
+                    "decay": 710,
+                    "sustain": 63,
+                    "release": 262,
+                    "rise": 163,
+                    "fall": 710,
+                    "lfo": 49,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 3,
+                    "ring": 0,
+                    "chorus": 12,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 0,
+                    "duration": 902,
+                    "key": 57,
+                    "velocity": 68
+                  },
+                  {
+                    "start": 915,
+                    "duration": 1354,
+                    "key": 65,
+                    "velocity": 77
+                  },
+                  {
+                    "start": 2365,
+                    "duration": 677,
+                    "key": 64,
+                    "velocity": 68
+                  },
+                  {
+                    "start": 3075,
+                    "duration": 677,
+                    "key": 60,
+                    "velocity": 59
+                  },
+                  {
+                    "start": 3796,
+                    "duration": 2030,
+                    "key": 62,
+                    "velocity": 68
+                  },
+                  {
+                    "start": 5957,
+                    "duration": 677,
+                    "key": 60,
+                    "velocity": 58
+                  },
+                  {
+                    "start": 6671,
+                    "duration": 902,
+                    "key": 58,
+                    "velocity": 54
+                  },
+                  {
+                    "start": 7604,
+                    "duration": 1354,
+                    "key": 57,
+                    "velocity": 65
+                  },
+                  {
+                    "start": 9054,
+                    "duration": 451,
+                    "key": 55,
+                    "velocity": 61
+                  },
+                  {
+                    "start": 9529,
+                    "duration": 902,
+                    "key": 53,
+                    "velocity": 58
+                  },
+                  {
+                    "start": 10480,
+                    "duration": 902,
+                    "key": 50,
+                    "velocity": 49
+                  },
+                  {
+                    "start": 11428,
+                    "duration": 1354,
+                    "key": 52,
+                    "velocity": 57
+                  },
+                  {
+                    "start": 12866,
+                    "duration": 451,
+                    "key": 55,
+                    "velocity": 54
+                  },
+                  {
+                    "start": 13332,
+                    "duration": 902,
+                    "key": 60,
+                    "velocity": 62
+                  },
+                  {
+                    "start": 14273,
+                    "duration": 902,
+                    "key": 58,
+                    "velocity": 59
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "b8811b16-69ad-504c-8b04-32203c27bfb3",
+            "media": "7a5b5a44-e35f-593c-879e-dd4d7d42d960",
+            "name": "The crossing",
+            "source_offset_frames": 0,
+            "start_ticks": 30720,
+            "length_ticks": 23040,
+            "color": "#68DDCB",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 6,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Ember Glow",
+                  "patch": {
+                    "a": "Reed",
+                    "b": "Sine",
+                    "interval": 0,
+                    "blend": 45,
+                    "unison": 2,
+                    "detune": 6,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 31,
+                    "resonance": 3,
+                    "attack": 163,
+                    "decay": 710,
+                    "sustain": 63,
+                    "release": 262,
+                    "rise": 163,
+                    "fall": 710,
+                    "lfo": 49,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 3,
+                    "ring": 0,
+                    "chorus": 12,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 0,
+                    "duration": 677,
+                    "key": 72,
+                    "velocity": 61
+                  },
+                  {
+                    "start": 625,
+                    "duration": 1354,
+                    "key": 81,
+                    "velocity": 72
+                  },
+                  {
+                    "start": 2018,
+                    "duration": 677,
+                    "key": 79,
+                    "velocity": 66
+                  },
+                  {
+                    "start": 2794,
+                    "duration": 902,
+                    "key": 76,
+                    "velocity": 62
+                  },
+                  {
+                    "start": 3718,
+                    "duration": 2256,
+                    "key": 77,
+                    "velocity": 68
+                  },
+                  {
+                    "start": 6100,
+                    "duration": 451,
+                    "key": 74,
+                    "velocity": 58
+                  },
+                  {
+                    "start": 6576,
+                    "duration": 902,
+                    "key": 72,
+                    "velocity": 54
+                  },
+                  {
+                    "start": 7539,
+                    "duration": 902,
+                    "key": 70,
+                    "velocity": 58
+                  },
+                  {
+                    "start": 8498,
+                    "duration": 1354,
+                    "key": 79,
+                    "velocity": 70
+                  },
+                  {
+                    "start": 9958,
+                    "duration": 451,
+                    "key": 77,
+                    "velocity": 64
+                  },
+                  {
+                    "start": 10418,
+                    "duration": 902,
+                    "key": 74,
+                    "velocity": 61
+                  },
+                  {
+                    "start": 11372,
+                    "duration": 1354,
+                    "key": 76,
+                    "velocity": 69
+                  },
+                  {
+                    "start": 12832,
+                    "duration": 451,
+                    "key": 77,
+                    "velocity": 68
+                  },
+                  {
+                    "start": 13282,
+                    "duration": 902,
+                    "key": 81,
+                    "velocity": 72
+                  },
+                  {
+                    "start": 14236,
+                    "duration": 902,
+                    "key": 79,
+                    "velocity": 67
+                  },
+                  {
+                    "start": 15193,
+                    "duration": 677,
+                    "key": 77,
+                    "velocity": 64
+                  },
+                  {
+                    "start": 15934,
+                    "duration": 1579,
+                    "key": 76,
+                    "velocity": 62
+                  },
+                  {
+                    "start": 17677,
+                    "duration": 1354,
+                    "key": 74,
+                    "velocity": 58
+                  },
+                  {
+                    "start": 19141,
+                    "duration": 902,
+                    "key": 70,
+                    "velocity": 61
+                  },
+                  {
+                    "start": 20140,
+                    "duration": 1805,
+                    "key": 69,
+                    "velocity": 48
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "7258cba3-7e28-571d-9e8c-8b7a68a78f9e",
+            "media": "18bff3b4-20ab-5421-968c-06b06190a568",
+            "name": "Updraft",
+            "source_offset_frames": 0,
+            "start_ticks": 69120,
+            "length_ticks": 15360,
+            "color": "#68DDCB",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 4,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Ember Glow",
+                  "patch": {
+                    "a": "Reed",
+                    "b": "Sine",
+                    "interval": 0,
+                    "blend": 45,
+                    "unison": 2,
+                    "detune": 6,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 31,
+                    "resonance": 3,
+                    "attack": 163,
+                    "decay": 710,
+                    "sustain": 63,
+                    "release": 262,
+                    "rise": 163,
+                    "fall": 710,
+                    "lfo": 49,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 3,
+                    "ring": 0,
+                    "chorus": 12,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 0,
+                    "duration": 1354,
+                    "key": 77,
+                    "velocity": 66
+                  },
+                  {
+                    "start": 1303,
+                    "duration": 451,
+                    "key": 76,
+                    "velocity": 58
+                  },
+                  {
+                    "start": 1785,
+                    "duration": 902,
+                    "key": 72,
+                    "velocity": 61
+                  },
+                  {
+                    "start": 2724,
+                    "duration": 902,
+                    "key": 74,
+                    "velocity": 63
+                  },
+                  {
+                    "start": 3687,
+                    "duration": 1354,
+                    "key": 79,
+                    "velocity": 69
+                  },
+                  {
+                    "start": 5121,
+                    "duration": 902,
+                    "key": 76,
+                    "velocity": 63
+                  },
+                  {
+                    "start": 6062,
+                    "duration": 451,
+                    "key": 74,
+                    "velocity": 60
+                  },
+                  {
+                    "start": 6554,
+                    "duration": 902,
+                    "key": 72,
+                    "velocity": 59
+                  },
+                  {
+                    "start": 7514,
+                    "duration": 677,
+                    "key": 69,
+                    "velocity": 57
+                  },
+                  {
+                    "start": 8228,
+                    "duration": 677,
+                    "key": 72,
+                    "velocity": 65
+                  },
+                  {
+                    "start": 8944,
+                    "duration": 902,
+                    "key": 77,
+                    "velocity": 69
+                  },
+                  {
+                    "start": 9887,
+                    "duration": 1354,
+                    "key": 79,
+                    "velocity": 71
+                  },
+                  {
+                    "start": 11313,
+                    "duration": 1498,
+                    "key": 81,
+                    "velocity": 77
+                  },
+                  {
+                    "start": 12928,
+                    "duration": 605,
+                    "key": 79,
+                    "velocity": 71
+                  },
+                  {
+                    "start": 13548,
+                    "duration": 605,
+                    "key": 76,
+                    "velocity": 69
+                  },
+                  {
+                    "start": 14238,
+                    "duration": 902,
+                    "key": 81,
+                    "velocity": 79
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "85c5a1c4-fc41-5b24-ba12-dcccf8ae71fa",
+            "media": "14e85258-6460-52c3-a116-a53977106fd6",
+            "name": "Hundreds",
+            "source_offset_frames": 0,
+            "start_ticks": 84480,
+            "length_ticks": 23040,
+            "color": "#68DDCB",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 6,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Ember Glow",
+                  "patch": {
+                    "a": "Reed",
+                    "b": "Sine",
+                    "interval": 0,
+                    "blend": 45,
+                    "unison": 2,
+                    "detune": 6,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 31,
+                    "resonance": 3,
+                    "attack": 163,
+                    "decay": 710,
+                    "sustain": 63,
+                    "release": 262,
+                    "rise": 163,
+                    "fall": 710,
+                    "lfo": 49,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 3,
+                    "ring": 0,
+                    "chorus": 12,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 0,
+                    "duration": 1354,
+                    "key": 74,
+                    "velocity": 87
+                  },
+                  {
+                    "start": 1293,
+                    "duration": 451,
+                    "key": 72,
+                    "velocity": 81
+                  },
+                  {
+                    "start": 1757,
+                    "duration": 902,
+                    "key": 69,
+                    "velocity": 83
+                  },
+                  {
+                    "start": 2761,
+                    "duration": 902,
+                    "key": 65,
+                    "velocity": 78
+                  },
+                  {
+                    "start": 3708,
+                    "duration": 677,
+                    "key": 69,
+                    "velocity": 78
+                  },
+                  {
+                    "start": 4420,
+                    "duration": 1354,
+                    "key": 77,
+                    "velocity": 91
+                  },
+                  {
+                    "start": 5868,
+                    "duration": 677,
+                    "key": 76,
+                    "velocity": 85
+                  },
+                  {
+                    "start": 6588,
+                    "duration": 902,
+                    "key": 72,
+                    "velocity": 82
+                  },
+                  {
+                    "start": 7554,
+                    "duration": 1354,
+                    "key": 74,
+                    "velocity": 86
+                  },
+                  {
+                    "start": 8972,
+                    "duration": 451,
+                    "key": 72,
+                    "velocity": 83
+                  },
+                  {
+                    "start": 9434,
+                    "duration": 1128,
+                    "key": 69,
+                    "velocity": 79
+                  },
+                  {
+                    "start": 10644,
+                    "duration": 677,
+                    "key": 67,
+                    "velocity": 73
+                  },
+                  {
+                    "start": 11376,
+                    "duration": 1354,
+                    "key": 71,
+                    "velocity": 85
+                  },
+                  {
+                    "start": 12782,
+                    "duration": 451,
+                    "key": 69,
+                    "velocity": 79
+                  },
+                  {
+                    "start": 13279,
+                    "duration": 902,
+                    "key": 67,
+                    "velocity": 84
+                  },
+                  {
+                    "start": 14240,
+                    "duration": 902,
+                    "key": 74,
+                    "velocity": 87
+                  },
+                  {
+                    "start": 15181,
+                    "duration": 1669,
+                    "key": 77,
+                    "velocity": 94
+                  },
+                  {
+                    "start": 17008,
+                    "duration": 587,
+                    "key": 76,
+                    "velocity": 87
+                  },
+                  {
+                    "start": 17645,
+                    "duration": 677,
+                    "key": 74,
+                    "velocity": 86
+                  },
+                  {
+                    "start": 18377,
+                    "duration": 677,
+                    "key": 72,
+                    "velocity": 79
+                  },
+                  {
+                    "start": 19137,
+                    "duration": 1354,
+                    "key": 69,
+                    "velocity": 77
+                  },
+                  {
+                    "start": 20619,
+                    "duration": 451,
+                    "key": 67,
+                    "velocity": 68
+                  },
+                  {
+                    "start": 21083,
+                    "duration": 1173,
+                    "key": 64,
+                    "velocity": 56
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "devices": [],
+        "color": "#68DDCB",
+        "mute": false,
+        "solo": false,
+        "volume_db": -11,
+        "pan": 0.08,
+        "org.rizzdaw.mix": {
+          "version": 1,
+          "role": "Track",
+          "output": null,
+          "send": "497b9b58-1e89-5a40-b12b-c3f1dac0e069",
+          "send_db": -3,
+          "duck_from": null,
+          "duck_db": 9,
+          "position": null,
+          "pan": [],
+          "volume": [
+            {
+              "tick": 15360,
+              "value": 0
+            },
+            {
+              "tick": 49920,
+              "value": -2
+            },
+            {
+              "tick": 69120,
+              "value": -1
+            },
+            {
+              "tick": 84480,
+              "value": 2
+            },
+            {
+              "tick": 103680,
+              "value": 0
+            }
+          ]
+        }
+      },
+      {
+        "id": "daabfe16-d694-583f-9574-0e06269cbab4",
+        "name": "Ember \u00b7 basses",
+        "kind": "audio",
+        "clips": [
+          {
+            "id": "280e7da9-d748-55b0-a016-7f124b0fbbb9",
+            "media": "97d13332-8d68-5bd6-9bc2-8eed12a97971",
+            "name": "The crossing",
+            "source_offset_frames": 0,
+            "start_ticks": 30720,
+            "length_ticks": 23040,
+            "color": "#68C3DA",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 6,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Ember Smoke",
+                  "patch": {
+                    "a": "Triangle",
+                    "b": "Saw",
+                    "interval": 0,
+                    "blend": 24,
+                    "unison": 2,
+                    "detune": 3,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 37,
+                    "resonance": 3,
+                    "attack": 265,
+                    "decay": 1090,
+                    "sustain": 81,
+                    "release": 525,
+                    "rise": 704,
+                    "fall": 1090,
+                    "lfo": 12,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 11,
+                    "ring": 0,
+                    "chorus": 7,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 0,
+                    "duration": 3339,
+                    "key": 45,
+                    "velocity": 65
+                  },
+                  {
+                    "start": 3705,
+                    "duration": 3339,
+                    "key": 46,
+                    "velocity": 68
+                  },
+                  {
+                    "start": 7557,
+                    "duration": 3429,
+                    "key": 43,
+                    "velocity": 72
+                  },
+                  {
+                    "start": 11411,
+                    "duration": 3339,
+                    "key": 41,
+                    "velocity": 72
+                  },
+                  {
+                    "start": 15198,
+                    "duration": 3357,
+                    "key": 40,
+                    "velocity": 65
+                  },
+                  {
+                    "start": 19138,
+                    "duration": 2662,
+                    "key": 45,
+                    "velocity": 58
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "6810cfff-2448-524b-a970-220bc4d3289b",
+            "media": "2b294acb-f2b7-5704-9af5-14e337f85947",
+            "name": "Updraft",
+            "source_offset_frames": 0,
+            "start_ticks": 69120,
+            "length_ticks": 15360,
+            "color": "#68C3DA",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 4,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Ember Smoke",
+                  "patch": {
+                    "a": "Triangle",
+                    "b": "Saw",
+                    "interval": 0,
+                    "blend": 24,
+                    "unison": 2,
+                    "detune": 3,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 37,
+                    "resonance": 3,
+                    "attack": 265,
+                    "decay": 1090,
+                    "sustain": 81,
+                    "release": 525,
+                    "rise": 704,
+                    "fall": 1090,
+                    "lfo": 12,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 11,
+                    "ring": 0,
+                    "chorus": 7,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 0,
+                    "duration": 3339,
+                    "key": 45,
+                    "velocity": 60
+                  },
+                  {
+                    "start": 3652,
+                    "duration": 3429,
+                    "key": 40,
+                    "velocity": 66
+                  },
+                  {
+                    "start": 7491,
+                    "duration": 3339,
+                    "key": 41,
+                    "velocity": 75
+                  },
+                  {
+                    "start": 11308,
+                    "duration": 3429,
+                    "key": 37,
+                    "velocity": 78
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "b176c459-3735-5e73-b491-ac5b6ee9b969",
+            "media": "ba67e42a-ee13-5133-a028-57c166ee5a2f",
+            "name": "Hundreds",
+            "source_offset_frames": 0,
+            "start_ticks": 84480,
+            "length_ticks": 23040,
+            "color": "#68C3DA",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 6,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Ember Smoke",
+                  "patch": {
+                    "a": "Triangle",
+                    "b": "Saw",
+                    "interval": 0,
+                    "blend": 24,
+                    "unison": 2,
+                    "detune": 3,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 37,
+                    "resonance": 3,
+                    "attack": 265,
+                    "decay": 1090,
+                    "sustain": 81,
+                    "release": 525,
+                    "rise": 704,
+                    "fall": 1090,
+                    "lfo": 12,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 11,
+                    "ring": 0,
+                    "chorus": 7,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 0,
+                    "duration": 3429,
+                    "key": 38,
+                    "velocity": 93
+                  },
+                  {
+                    "start": 3722,
+                    "duration": 3249,
+                    "key": 34,
+                    "velocity": 97
+                  },
+                  {
+                    "start": 7536,
+                    "duration": 3429,
+                    "key": 33,
+                    "velocity": 93
+                  },
+                  {
+                    "start": 11364,
+                    "duration": 3429,
+                    "key": 31,
+                    "velocity": 98
+                  },
+                  {
+                    "start": 15173,
+                    "duration": 3366,
+                    "key": 34,
+                    "velocity": 99
+                  },
+                  {
+                    "start": 19097,
+                    "duration": 2915,
+                    "key": 33,
+                    "velocity": 86
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "10ddd6ac-b336-5e3e-ae47-650c921253f3",
+            "media": "28411567-c9f2-5c06-974f-2ebe777fed3e",
+            "name": "Drifting",
+            "source_offset_frames": 0,
+            "start_ticks": 107520,
+            "length_ticks": 23040,
+            "color": "#68C3DA",
+            "fade_in_ticks": 0,
+            "fade_out_ticks": 0,
+            "fade_shape": "linear",
+            "gain_db": 0,
+            "org.rizzdaw.pattern": {
+              "version": 1,
+              "instrument": "synth",
+              "midi": {
+                "version": 1,
+                "bars": 6,
+                "step": 240,
+                "root": 2,
+                "scale": "Minor",
+                "tone": {
+                  "preset": "Ember Smoke",
+                  "patch": {
+                    "a": "Triangle",
+                    "b": "Saw",
+                    "interval": 0,
+                    "blend": 24,
+                    "unison": 2,
+                    "detune": 3,
+                    "sub": 0,
+                    "noise": 0,
+                    "filter": "Low",
+                    "cutoff": 37,
+                    "resonance": 3,
+                    "attack": 265,
+                    "decay": 1090,
+                    "sustain": 81,
+                    "release": 525,
+                    "rise": 704,
+                    "fall": 1090,
+                    "lfo": 12,
+                    "matrix": [
+                      {
+                        "source": "Envelope",
+                        "target": "Cutoff",
+                        "depth": 17
+                      },
+                      {
+                        "source": "Velocity",
+                        "target": "Cutoff",
+                        "depth": 22
+                      },
+                      {
+                        "source": "Lfo",
+                        "target": "Phase",
+                        "depth": 3
+                      },
+                      {
+                        "source": "Envelope",
+                        "target": "Blend",
+                        "depth": 8
+                      }
+                    ],
+                    "arp": "Off",
+                    "division": 2,
+                    "gate": 100,
+                    "drive": 11,
+                    "ring": 0,
+                    "chorus": 7,
+                    "brightness": 0,
+                    "motion": 0,
+                    "body": 0,
+                    "space": 0
+                  }
+                },
+                "notes": [
+                  {
+                    "start": 6,
+                    "duration": 3158,
+                    "key": 34,
+                    "velocity": 62
+                  },
+                  {
+                    "start": 3807,
+                    "duration": 3339,
+                    "key": 36,
+                    "velocity": 61
+                  },
+                  {
+                    "start": 7693,
+                    "duration": 5920,
+                    "key": 38,
+                    "velocity": 64
+                  },
+                  {
+                    "start": 15352,
+                    "duration": 4332,
+                    "key": 38,
+                    "velocity": 46
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "devices": [],
+        "color": "#68C3DA",
+        "mute": false,
+        "solo": false,
+        "volume_db": -2,
+        "pan": 0.02,
+        "org.rizzdaw.mix": {
+          "version": 1,
+          "role": "Track",
+          "output": null,
+          "send": "497b9b58-1e89-5a40-b12b-c3f1dac0e069",
+          "send_db": -11,
+          "duck_from": null,
+          "duck_db": 9,
+          "position": null,
+          "pan": [],
+          "volume": [
+            {
+              "tick": 30720,
+              "value": 0
+            },
+            {
+              "tick": 80640,
+              "value": 0
+            },
+            {
+              "tick": 84480,
+              "value": 1
+            },
+            {
+              "tick": 103680,
+              "value": 1
+            },
+            {
+              "tick": 115200,
+              "value": 0
+            },
+            {
+              "tick": 126720,
+              "value": -4
+            }
+          ]
+        }
+      },
+      {
+        "id": "497b9b58-1e89-5a40-b12b-c3f1dac0e069",
+        "name": "Concert hall",
+        "kind": "audio",
+        "clips": [],
+        "devices": [
+          {
+            "id": "5f43e8ed-5c8a-570f-9734-0e25bbe3a90f",
+            "type": "builtin.reverb",
+            "enabled": true,
+            "params": {
+              "mode": "hall",
+              "size": 71,
+              "predelay_ms": 26,
+              "damping": 42,
+              "width": 99,
+              "decay_ms": 3280,
+              "mix": 100
+            }
+          }
+        ],
+        "color": "#BCBEDE",
+        "mute": false,
+        "solo": false,
+        "volume_db": 0,
+        "pan": 0,
+        "org.rizzdaw.mix": {
+          "version": 1,
+          "role": "Group",
+          "output": null,
+          "send": null,
+          "send_db": -12,
+          "duck_from": null,
+          "duck_db": 9,
+          "position": null,
+          "pan": [],
+          "volume": []
+        }
+      }
+    ],
+    "media": [
+      {
+        "abs_path": "Basses 09.wav",
+        "blake3": "814f90a77c2abd79d3eb0b11a13c9134333ebfeb4d8b785e6c1fd17300108bce",
+        "channels": 1,
+        "frames": 160064,
+        "id": "97d13332-8d68-5bd6-9bc2-8eed12a97971",
+        "rate": 8000,
+        "rel_path": "Basses 09.wav"
+      },
+      {
+        "abs_path": "Basses 19.wav",
+        "blake3": "3c710cd50a81f46819a501352c92589122be05966a01b6e22f12cd9fd223fec4",
+        "channels": 1,
+        "frames": 106731,
+        "id": "2b294acb-f2b7-5704-9af5-14e337f85947",
+        "rate": 8000,
+        "rel_path": "Basses 19.wav"
+      },
+      {
+        "abs_path": "Basses 23.wav",
+        "blake3": "eb2d5eac33f40887c69d57afb889f59b4567aa0b7e8c97594a7e10b349ad4f29",
+        "channels": 1,
+        "frames": 160064,
+        "id": "ba67e42a-ee13-5133-a028-57c166ee5a2f",
+        "rate": 8000,
+        "rel_path": "Basses 23.wav"
+      },
+      {
+        "abs_path": "Basses 29.wav",
+        "blake3": "9a2a3b44f048107cbc5fd0d5f8245634585a1d4dc6264902af2a505e65a7d870",
+        "channels": 1,
+        "frames": 160064,
+        "id": "28411567-c9f2-5c06-974f-2ebe777fed3e",
+        "rate": 8000,
+        "rel_path": "Basses 29.wav"
+      },
+      {
+        "abs_path": "Cellos 02.wav",
+        "blake3": "17ef3a1bb80f5e634154cb18f2b915e014c9767cedbe28a044bff5f0d9e5fe78",
+        "channels": 1,
+        "frames": 832064,
+        "id": "690684a2-5032-5d40-be83-44a87e065c1c",
+        "rate": 19200,
+        "rel_path": "Cellos 02.wav"
+      },
+      {
+        "abs_path": "Cellos 16.wav",
+        "blake3": "4d3493301589713333bb699467ace907a7c7a4a5b5215c2d4bd2c82010b5ec6f",
+        "channels": 1,
+        "frames": 1216064,
+        "id": "377d6091-ea45-5069-9321-91a19e0dda98",
+        "rate": 19200,
+        "rel_path": "Cellos 16.wav"
+      },
+      {
+        "abs_path": "Felt 01.wav",
+        "blake3": "9cc78b824a870699ef044c2ec3df163ab2f067cb96e3982402201b9498ba2298",
+        "channels": 1,
+        "frames": 2646064,
+        "id": "1f44d670-44ea-581f-9009-b99e1cab70bd",
+        "rate": 22050,
+        "rel_path": "Felt 01.wav"
+      },
+      {
+        "abs_path": "Reed 05.wav",
+        "blake3": "e6a1132fe370adda6db64013dcf3dd52d8f0d8c9d9530a4b6442e7a31d30f164",
+        "channels": 1,
+        "frames": 106731,
+        "id": "02d72f59-8383-5c74-9fa8-f58606ef5aee",
+        "rate": 8000,
+        "rel_path": "Reed 05.wav"
+      },
+      {
+        "abs_path": "Reed 09.wav",
+        "blake3": "c85a7c5648ecd52e1972a537ee0259cde28209a829182bd223a7f15e846ca902",
+        "channels": 1,
+        "frames": 160064,
+        "id": "7a5b5a44-e35f-593c-879e-dd4d7d42d960",
+        "rate": 8000,
+        "rel_path": "Reed 09.wav"
+      },
+      {
+        "abs_path": "Reed 19.wav",
+        "blake3": "4b5e6ad032bbdfb45629c9010f3816b431a8b9bf6c1c563dc911e9d31f770d1b",
+        "channels": 1,
+        "frames": 106731,
+        "id": "18bff3b4-20ab-5421-968c-06b06190a568",
+        "rate": 8000,
+        "rel_path": "Reed 19.wav"
+      },
+      {
+        "abs_path": "Reed 23.wav",
+        "blake3": "acf351b9573a9397cdc16b075f32c401b69b9c49d9efca7890a327a35d24e651",
+        "channels": 1,
+        "frames": 160064,
+        "id": "14e85258-6460-52c3-a116-a53977106fd6",
+        "rate": 8000,
+        "rel_path": "Reed 23.wav"
+      },
+      {
+        "abs_path": "Velvet 01.wav",
+        "blake3": "c71e1565b7b67a75eb2e85d9fd8fd8e63261b23e9a8f475a4a8089ce921d7264",
+        "channels": 1,
+        "frames": 106731,
+        "id": "ba365d05-7a9c-543a-b87d-f372bd6a5b66",
+        "rate": 8000,
+        "rel_path": "Velvet 01.wav"
+      },
+      {
+        "abs_path": "Velvet 05.wav",
+        "blake3": "70066825fe68e1ecfbf45a79bda50736ee166a70cd8ee8b1f36b2a9fe5ffd783",
+        "channels": 1,
+        "frames": 106731,
+        "id": "ebb76eb7-dc96-5506-be73-be799533884f",
+        "rate": 8000,
+        "rel_path": "Velvet 05.wav"
+      },
+      {
+        "abs_path": "Velvet 09.wav",
+        "blake3": "a35a4dde31e409ec3087ec5a310e6837ab9d4750ef786aad7ae37c051a47b628",
+        "channels": 1,
+        "frames": 160064,
+        "id": "5b1ae8bb-fa7d-5a5d-b1cd-6a9127eee70c",
+        "rate": 8000,
+        "rel_path": "Velvet 09.wav"
+      },
+      {
+        "abs_path": "Velvet 15.wav",
+        "blake3": "0117646b7e5168070367ba4d00f5fdcc03050abd439ca4cacd772a6b53c59116",
+        "channels": 1,
+        "frames": 106731,
+        "id": "ebaf5dab-a6a5-5fc2-ad95-b8358c0c80df",
+        "rate": 8000,
+        "rel_path": "Velvet 15.wav"
+      },
+      {
+        "abs_path": "Velvet 19.wav",
+        "blake3": "05cd7e74a31658d236d37240b6a4a22704e32398c860e6de055f38ef533c2553",
+        "channels": 1,
+        "frames": 106731,
+        "id": "126f580e-11d3-5bdb-ad29-d1ecee727b22",
+        "rate": 8000,
+        "rel_path": "Velvet 19.wav"
+      },
+      {
+        "abs_path": "Velvet 23.wav",
+        "blake3": "b966b774d4df1f4f72728a9ff53aade1ebe997656f58828b426113d2c78d86ba",
+        "channels": 1,
+        "frames": 160064,
+        "id": "87b2651a-f52d-5a55-b564-572158ad3630",
+        "rate": 8000,
+        "rel_path": "Velvet 23.wav"
+      },
+      {
+        "abs_path": "Velvet 29.wav",
+        "blake3": "415a04c4943b9922f6d697de0b3c26aec869facc8adade7884287dcae4a209ae",
+        "channels": 1,
+        "frames": 106731,
+        "id": "70c376ab-e7c3-5b03-aa21-3bcc911aaa26",
+        "rate": 8000,
+        "rel_path": "Velvet 29.wav"
+      },
+      {
+        "abs_path": "Velvet 33.wav",
+        "blake3": "f4e06250b406b4784db7ecc8a6fc226dec529840f8271b2aa85129a498101deb",
+        "channels": 1,
+        "frames": 106731,
+        "id": "5577f4f6-e592-55c1-84a4-22f10ae2e2c9",
+        "rate": 8000,
+        "rel_path": "Velvet 33.wav"
+      },
+      {
+        "abs_path": "Violas 05.wav",
+        "blake3": "0499e9486bd77a6fdbebbce9e974035c0aa358308f378f27f17473f19456e658",
+        "channels": 1,
+        "frames": 540064,
+        "id": "6a2febcf-fcf5-59da-91b5-eccb69d1ed6b",
+        "rate": 16200,
+        "rel_path": "Violas 05.wav"
+      },
+      {
+        "abs_path": "Violas 17.wav",
+        "blake3": "70ba96b2d1c6e1de320ce85057761f1bdd9305a906212f62db290b2ad81f8615",
+        "channels": 1,
+        "frames": 972064,
+        "id": "6d1492a7-835a-594a-b0ac-1729f3d068f4",
+        "rate": 16200,
+        "rel_path": "Violas 17.wav"
+      },
+      {
+        "abs_path": "Violin I 08.wav",
+        "blake3": "d7f268bb0d0b548dc9d5ee1b7babdc2c7836a2d597e4fbd5976b63921f558afa",
+        "channels": 1,
+        "frames": 514564,
+        "id": "516b4abc-80e9-5e13-ac29-767266667166",
+        "rate": 22050,
+        "rel_path": "Violin I 08.wav"
+      },
+      {
+        "abs_path": "Violin I 18.wav",
+        "blake3": "ee1d8fdcb1ad3d37c0acc4d8793c8f680635477f8c9a9959b77e73cd2b930f3d",
+        "channels": 1,
+        "frames": 1176064,
+        "id": "5c3a7d94-3db7-5a67-aecd-d64d26693a4d",
+        "rate": 22050,
+        "rel_path": "Violin I 18.wav"
+      },
+      {
+        "abs_path": "Violin II 06.wav",
+        "blake3": "5475d6744027502b18ee6e5e98baea6d648f28c4459d7681b489271baa8b1078",
+        "channels": 1,
+        "frames": 540064,
+        "id": "22262e24-4501-5dfa-b941-b597b4b32fc6",
+        "rate": 18000,
+        "rel_path": "Violin II 06.wav"
+      },
+      {
+        "abs_path": "Violin II 17.wav",
+        "blake3": "dd6938eb49fbfdc00f86db8677d7975bc994916da284dc7929c5a9f90e98a174",
+        "channels": 1,
+        "frames": 900064,
+        "id": "d7c168a8-e361-5280-82c8-c8c35a3fb5d4",
+        "rate": 18000,
+        "rel_path": "Violin II 17.wav"
+      }
+    ],
+    "master": {
+      "volume_db": 0,
+      "devices": [
+        {
+          "id": "6b1a18f4-d84f-56ec-b9d7-78e3178c3aba",
+          "type": "builtin.compressor",
+          "enabled": true,
+          "params": {
+            "threshold_db": -11,
+            "ratio": 1.45,
+            "attack_ms": 37,
+            "release_ms": 235
+          }
+        },
+        {
+          "id": "e4027632-2f1c-5e83-a882-92618284d0e4",
+          "type": "builtin.limiter",
+          "enabled": true,
+          "params": {
+            "drive_db": 5.5,
+            "ceiling_db": -1.6,
+            "release_ms": 160
+          }
+        }
+      ]
+    }
+  },
+  "rizz": "project",
+  "schema_version": 1
+}
