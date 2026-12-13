@@ -55,6 +55,16 @@ including editor lifecycle, engine and backend fault recovery, input layout,
 WAV export, CLAP restart and pending-edit persistence. Only tests and docs
 changed since the confirmed product build.
 
+Repeated the standard gate after that test correction at `7e2a342`:
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/foundation CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 xvfb-run -a bash scripts/check-linux.sh
+```
+
+Exit 0. Formatting, strict workspace Clippy, 1,087 default tests, 76
+persistence tests with fault injection, dependency checks and cleanroom all
+passed. The 16 opt-in tests above were counted separately.
+
 ## Render evidence
 
 The release CLI produced the same complete PCM24 WAV hashes as the Inspire

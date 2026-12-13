@@ -45,7 +45,8 @@ Integration map (in order):
    boundary between an abbreviated and a complete label.
 10. `7e2a342` adds the `ed57e33` test correction: click the export button
     after the summary has recentered. All 16 Linux opt-in tests passed
-    separately. Repeat `cargo test --locked -p rizzdaw --test export -- --ignored`
+    separately, and the full Linux gate passed again at `7e2a342`.
+    Repeat `cargo test --locked -p rizzdaw --test export -- --ignored`
     with the native debug CLI and test plugin present. Verify that a second
     export to the same destination warns and preserves the first WAV.
 
