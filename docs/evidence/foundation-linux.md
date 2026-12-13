@@ -16,6 +16,24 @@ the latter so they can fast-forward without rewriting published commits.
 `git merge-tree --write-tree bd82e67 cc137bb`. The Windows changes are
 preserved. T-164 was synchronized independently and remains excluded.
 
+## Confirmed post-Inspire run at `1758a78`
+
+Repeated the full build, Linux gate, journeys, release CLI, probes, factory
+and showcase command block below with the same isolated target and settings.
+Every command exited 0. Formatting, strict Clippy, dependency policy and
+cleanroom passed. **1,089 workspace tests passed**, with 16 ignored by
+default. Both newly integrated `app::save_path_tests` passed: project saves
+normalize JSON suffixes to the container extension and JSON exports keep
+the debug extension. The separate persistence fault run passed 76 tests.
+At `160a332`, repeating the opt-in command below also passed all 16 tests,
+including the collision and plugin retirement regressions.
+
+All 16 GUI journeys and eight probes passed. Factory byte comparison and
+rendering succeeded. Afterglow matched at 64/512/4096, and all six showcase
+hashes and measured levels exactly matched the table below, with zero
+clipped samples. Changes through `160a332` after this run's source checkpoint
+were documentation only.
+
 ## Standalone runs before synchronization
 
 Each branch passed all 16 GUI journeys, all eight integration probes,

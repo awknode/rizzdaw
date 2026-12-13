@@ -59,9 +59,10 @@ Integration map (in order):
 
 ### Linux measurements to compare
 
-- [Confirmed Linux run at `36353f2`](../evidence/foundation-linux.md):
-  full gate passed, 1,087 workspace tests passed with 16 ignored by default,
-  76 persistence tests with fault injection passed, 16 GUI journeys and
+- [Confirmed Linux run at `1758a78`](../evidence/foundation-linux.md):
+  full gate passed, 1,089 workspace tests passed including both Windows
+  save-path regressions. The 16 opt-in tests passed separately at `160a332`.
+  All 76 persistence tests with fault injection, 16 GUI journeys and
   eight probes passed. Factory comparison and renders passed; all six
   showcase WAVs matched the hashes linked above with zero clipped samples.
 - The initial preview passed all 16 journeys, eight probes, factory byte
