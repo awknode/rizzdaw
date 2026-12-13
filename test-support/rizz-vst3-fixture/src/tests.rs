@@ -1,0 +1,313 @@
+//! Miniature host. Exercise the vtables returned by the exported factory.
+use super::*;
+use std::cell::Cell;
+use std::mem::zeroed;
+
+fn instance(index: i32) -> ComPtr<IComponent> {
+    unsafe {
+        let factory = ComPtr::from_raw(GetPluginFactory()).unwrap();
+        let mut info: PClassInfo = zeroed();
+        assert_eq!(factory.getClassInfo(index, &mut info), kResultOk);
+        let mut raw = null_mut();
+        assert_eq!(
+            factory.createInstance(info.cid.as_ptr(), IComponent_iid.as_ptr(), &mut raw),
+            kResultOk
+        );
+        let component = ComPtr::<IComponent>::from_raw(raw.cast()).unwrap();
+        assert_eq!(component.initialize(null_mut()), kResultOk);
+        component
+    }
+}
+
+#[test]
+fn factory_bus_and_parameter_contracts() {
+    unsafe {
+        let factory = ComPtr::from_raw(GetPluginFactory())
+            .unwrap()
+            .cast::<IPluginFactory2>()
+            .unwrap();
+        assert_eq!(factory.countClasses(), 2);
+        let mut info: PClassInfo2 = zeroed();
+        assert_ne!(factory.getClassInfo2(2, &mut info), kResultOk);
+        for (index, category, title, id) in
+            [(0, "Fx", "Gain", 1), (1, "Instrument|Synth", "Level", 2)]
+        {
+            assert_eq!(factory.getClassInfo2(index, &mut info), kResultOk);
+            assert_eq!(info.category, ascii("Audio Module Class"));
+            assert_eq!(info.subCategories, ascii(category));
+            let mut bad = std::ptr::dangling_mut();
+            assert_eq!(
+                factory.createInstance(info.cid.as_ptr(), IBStream_iid.as_ptr(), &mut bad),
+                kNoInterface
+            );
+            assert!(bad.is_null());
+            let c = instance(index);
+            assert_eq!(c.getBusCount(AUDIO, INPUT), 1 - index);
+            assert_eq!(c.getBusCount(EVENT, INPUT), index);
+            assert_eq!(c.getBusCount(AUDIO, OUTPUT), 1);
+            assert_eq!(c.getBusCount(EVENT, OUTPUT), 0);
+            let mut bus: BusInfo = zeroed();
+            assert_eq!(c.getBusInfo(AUDIO, OUTPUT, 0, &mut bus), kResultOk);
+            assert_eq!(bus.channelCount, 2);
+            let p = c.cast::<IAudioProcessor>().unwrap();
+            assert_ne!(p.canProcessSampleSize(1), kResultOk);
+            assert_eq!(
+                p.setBusArrangements(&mut 3, 1 - index, &mut 3, 1),
+                kResultOk
+            );
+            assert_ne!(
+                p.setBusArrangements(&mut 3, 1 - index, &mut 1, 1),
+                kResultOk
+            );
+            let ctrl = c.cast::<IEditController>().unwrap();
+            let mut param: ParameterInfo = zeroed();
+            assert_eq!(ctrl.getParameterCount(), 1);
+            assert_eq!(ctrl.getParameterInfo(0, &mut param), kResultOk);
+            assert_eq!(param.title, wide(title));
+            assert_eq!(param.id, id);
+            assert_eq!(param.defaultNormalizedValue, 0.5);
+            assert_eq!(param.flags, ParameterInfo_::ParameterFlags_::kCanAutomate);
+            assert_eq!(ctrl.getParamNormalized(id), 0.5);
+            assert_ne!(ctrl.setParamNormalized(id, f64::NAN), kResultOk);
+            assert_ne!(ctrl.setParamNormalized(99, 0.25), kResultOk);
+            assert_eq!(ctrl.getParamNormalized(id), 0.5);
+            assert!(ctrl.createView(null_mut()).is_null());
+            assert_eq!(c.terminate(), kResultOk);
+        }
+    }
+}
+
+struct Stream(Cell<[u8; 12]>);
+impl Class for Stream {
+    type Interfaces = (IBStream,);
+}
+impl IBStreamTrait for Stream {
+    unsafe fn read(&self, buf: *mut c_void, n: i32, count: *mut i32) -> tresult {
+        if n != 12 {
+            return kResultFalse;
+        }
+        unsafe {
+            buf.cast::<[u8; 12]>().write(self.0.get());
+            count.write(n);
+        }
+        kResultOk
+    }
+    unsafe fn write(&self, buf: *mut c_void, n: i32, count: *mut i32) -> tresult {
+        if n != 12 {
+            return kResultFalse;
+        }
+        unsafe {
+            self.0.set(buf.cast::<[u8; 12]>().read());
+            count.write(n);
+        }
+        kResultOk
+    }
+    unsafe fn seek(&self, _: i64, _: i32, _: *mut i64) -> tresult {
+        kNotImplemented
+    }
+    unsafe fn tell(&self, _: *mut i64) -> tresult {
+        kNotImplemented
+    }
+}
+
+#[test]
+fn component_and_controller_state_round_trip_and_reject_wrong_class() {
+    unsafe {
+        let stream = ComWrapper::new(Stream(Cell::new([0; 12])));
+        let ptr = stream.as_com_ref::<IBStream>().unwrap().as_ptr();
+        for (index, id, tag) in [(0, 1, b"RFG1"), (1, 2, b"RFS1")] {
+            let c = instance(index);
+            let ctrl = c.cast::<IEditController>().unwrap();
+            assert_ne!(c.setState(ptr), kResultOk);
+            assert_eq!(ctrl.getParamNormalized(id), 0.5);
+            assert_eq!(ctrl.setParamNormalized(id, 0.375), kResultOk);
+            assert_eq!(c.getState(ptr), kResultOk);
+            assert_eq!(&stream.0.get()[..4], tag);
+            assert_eq!(ctrl.setParamNormalized(id, 0.0), kResultOk);
+            assert_eq!(ctrl.setComponentState(ptr), kResultOk);
+            assert_eq!(ctrl.getParamNormalized(id), 0.375);
+            assert_eq!(ctrl.getState(ptr), kResultOk);
+            let other = instance(index);
+            assert_eq!(other.setState(ptr), kResultOk);
+            assert_eq!(
+                other
+                    .cast::<IEditController>()
+                    .unwrap()
+                    .getParamNormalized(id),
+                0.375
+            );
+            assert_eq!(other.terminate(), kResultOk);
+            assert_eq!(c.terminate(), kResultOk);
+        }
+    }
+}
+
+struct Queue(u32, &'static [(i32, f64)]);
+impl Class for Queue {
+    type Interfaces = (IParamValueQueue,);
+}
+impl IParamValueQueueTrait for Queue {
+    unsafe fn getParameterId(&self) -> u32 {
+        self.0
+    }
+    unsafe fn getPointCount(&self) -> i32 {
+        self.1.len() as i32
+    }
+    unsafe fn getPoint(&self, i: i32, offset: *mut i32, value: *mut f64) -> tresult {
+        let Some(&(frame, v)) = self.1.get(i as usize) else {
+            return kResultFalse;
+        };
+        unsafe {
+            offset.write(frame);
+            value.write(v);
+        }
+        kResultOk
+    }
+    unsafe fn addPoint(&self, _: i32, _: f64, _: *mut i32) -> tresult {
+        kNotImplemented
+    }
+}
+
+struct Changes(ComPtr<IParamValueQueue>);
+impl Class for Changes {
+    type Interfaces = (IParameterChanges,);
+}
+impl IParameterChangesTrait for Changes {
+    unsafe fn getParameterCount(&self) -> i32 {
+        1
+    }
+    unsafe fn getParameterData(&self, i: i32) -> *mut IParamValueQueue {
+        if i == 0 { self.0.as_ptr() } else { null_mut() }
+    }
+    unsafe fn addParameterData(&self, _: *const ParamID, _: *mut i32) -> *mut IParamValueQueue {
+        null_mut()
+    }
+}
+
+fn changes(id: u32, points: &'static [(i32, f64)]) -> ComPtr<IParameterChanges> {
+    let queue = ComWrapper::new(Queue(id, points)).to_com_ptr().unwrap();
+    ComWrapper::new(Changes(queue)).to_com_ptr().unwrap()
+}
+
+fn bus(channels: &mut [*mut f32; 2]) -> AudioBusBuffers {
+    AudioBusBuffers {
+        numChannels: 2,
+        silenceFlags: 0,
+        __field0: AudioBusBuffers__type0 {
+            channelBuffers32: channels.as_mut_ptr(),
+        },
+    }
+}
+
+#[test]
+fn in_place_gain_handles_ramps_steps_and_empty_flush() {
+    unsafe {
+        let c = instance(0);
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        let ctrl = c.cast::<IEditController>().unwrap();
+        let flush = changes(1, &[(0, 0.0)]);
+        let mut data: ProcessData = zeroed();
+        data.inputParameterChanges = flush.as_ptr();
+        assert_eq!(p.process(&mut data), kResultOk);
+        assert_eq!(ctrl.getParamNormalized(1), 0.0);
+        let points = changes(1, &[(3, 1.0), (4, 0.25), (5, f64::NAN)]);
+        let mut left = [1.0; 6];
+        let mut right = [-0.5; 6];
+        let mut buffers = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut input = bus(&mut buffers);
+        let mut output = bus(&mut buffers);
+        data.numSamples = 6;
+        data.numInputs = 1;
+        data.inputs = &mut input;
+        data.numOutputs = 1;
+        data.outputs = &mut output;
+        data.inputParameterChanges = points.as_ptr();
+        assert_eq!(p.process(&mut data), kResultOk);
+        assert_eq!(left, [0.25, 0.5, 0.75, 1.0, 0.25, 0.25]);
+        assert_eq!(right, [-0.125, -0.25, -0.375, -0.5, -0.125, -0.125]);
+        assert_eq!(ctrl.getParamNormalized(1), 0.25);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+struct Events(Vec<Event>);
+impl Class for Events {
+    type Interfaces = (IEventList,);
+}
+impl IEventListTrait for Events {
+    unsafe fn getEventCount(&self) -> i32 {
+        self.0.len() as i32
+    }
+    unsafe fn getEvent(&self, i: i32, e: *mut Event) -> tresult {
+        let Some(event) = self.0.get(i as usize) else {
+            return kResultFalse;
+        };
+        unsafe {
+            e.write(*event);
+        }
+        kResultOk
+    }
+    unsafe fn addEvent(&self, _: *mut Event) -> tresult {
+        kNotImplemented
+    }
+}
+
+#[test]
+fn synth_holds_across_blocks_and_releases_at_matching_offset() {
+    unsafe {
+        let c = instance(1);
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        let mut on: Event = zeroed();
+        on.sampleOffset = 1;
+        on.__field0.noteOn = NoteOnEvent {
+            pitch: 64,
+            velocity: 0.75,
+            noteId: 5,
+            ..zeroed()
+        };
+        let off = |sample, id| Event {
+            r#type: 1,
+            sampleOffset: sample,
+            __field0: Event__type0 {
+                noteOff: NoteOffEvent {
+                    pitch: 64,
+                    noteId: id,
+                    ..zeroed()
+                },
+            },
+            ..zeroed()
+        };
+        let start = ComWrapper::new(Events(vec![on, off(3, 4)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let stop = ComWrapper::new(Events(vec![off(2, 5)]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let points = changes(2, &[(1, 0.5), (2, 1.0)]);
+        let mut left = [9.0; 4];
+        let mut right = [9.0; 4];
+        let mut buffers = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut output = bus(&mut buffers);
+        let mut data = ProcessData {
+            numSamples: 4,
+            numOutputs: 1,
+            outputs: &mut output,
+            inputEvents: start.as_ptr(),
+            inputParameterChanges: points.as_ptr(),
+            ..zeroed()
+        };
+        assert_eq!(p.process(&mut data), kResultOk);
+        assert_eq!(left, [0.0, 0.375, 0.75, 0.75]);
+        assert_eq!(right, left);
+        data.inputParameterChanges = null_mut();
+        data.inputEvents = stop.as_ptr();
+        assert_eq!(p.process(&mut data), kResultOk);
+        assert_eq!(left, [0.75, 0.75, 0.0, 0.0]);
+        assert_eq!(right, left);
+        data.inputEvents = null_mut();
+        assert_eq!(p.process(&mut data), kResultOk);
+        assert_eq!(left, [0.0; 4]);
+        assert_eq!(output.silenceFlags, 3);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
