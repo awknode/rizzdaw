@@ -177,6 +177,31 @@ fn immediate_remove_checkpoints_even_bypassed_edits_for_undo() {
 
 #[test]
 #[ignore = "build rizzdaw-cli and rizz-test-plugin first"]
+fn remove_during_overflow_preserves_last_edit_through_undo_and_reopen() {
+    let (dir, mut s) = fixture();
+    let (device, id) = insert(&mut s, true);
+    for _ in 0..1025 {
+        s.set_plugin_param(id, 1, 0.75).unwrap();
+    }
+    s.apply(A::Edit(E::RemoveDevice { device })).unwrap();
+    // A final slider update can arrive while retirement is in flight.
+    s.set_plugin_param(id, 1, 0.125).unwrap();
+    settle(&mut s);
+    assert!(s.document().master().devices().is_empty());
+    s.apply(A::Undo).unwrap();
+    settle(&mut s);
+    assert_eq!(gain(&s, id), 0.125);
+    let path = dir.path().join("restored.rizz");
+    s.save_as(&path).unwrap();
+    settle(&mut s);
+    s.open(&path).unwrap();
+    settle(&mut s);
+    assert_eq!(gain(&s, id), 0.125);
+    assert!(!s.document().master().devices()[0].enabled());
+}
+
+#[test]
+#[ignore = "build rizzdaw-cli and rizz-test-plugin first"]
 fn autosave_and_quiet_capture_retire_bypassed_edits_without_marking_saved() {
     let (dir, mut s) = fixture();
     let (_, id) = insert(&mut s, true);
