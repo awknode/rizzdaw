@@ -45,3 +45,29 @@ matching requests. Xrun counter changes for ascending buffers: 44.1 kHz
 15/5/3/3, 48 kHz 13/3/3/0. Single 44.1 kHz smoke run: 51,712 frames,
 2 increments, 7.57% mean load. Endpoint changes at the same rate now also
 invalidate a run; repeat on Windows with two physical outputs.
+
+## One hour on the null driver
+
+```sh
+bash /tmp/opencode/rd-env target/debug/rizzdaw --soak examples/afterglow/Afterglow.rizz.json --null-audio --minutes 60 --rate 48000 --buffer 256 --report /tmp/opencode/f161-hour.json
+```
+
+Exit 0 after 3,600.002 s, debug implementation from `5047186` (before the
+later same-rate physical endpoint change guard). Report SHA-256
+`0a05bc7f5f1399d734b379893535a20d0805b8a9803c2b01aded9bf2961f78dc`.
+The 361 readings of `/proc/self/status` VmRSS include the start and end:
+
+| Elapsed min | 0 | 5 | 10 | 20 | 30 | 40 | 50 | 60 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| RSS bytes | 34,041,856 | 35,049,472 | 10,928,128 | 10,805,248 | 11,894,784 | 10,690,560 | 10,842,112 | 11,067,392 |
+
+Peak 35,123,200 bytes; net change −22,974,464 bytes. No sustained RSS
+increase evident. The drop during concurrent builds and heavy swap activity
+is compatible with page eviction. RSS does not prove absence of leaks.
+The report includes 601,735 stereo F32 callbacks × 256 = 154,044,160 frames
+at 48,000 Hz. p50/p95/p99/max: 177 / 558 / 3,924 / 139,751.677 µs. Mean
+bridge load 6.535%. **44,027 xrun increments** in 39,511 observation groups.
+Verified the histogram total against frame count and the sum of event deltas
+against the xrun counter. Only 3,209.25 seconds of audio advanced in an hour:
+the null timer resynchronizes on missed deadlines. This run fails the xrun
+budget; repeat the prescribed fixture on a quiet Windows device.
