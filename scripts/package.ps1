@@ -87,9 +87,9 @@ try {
             $factory = @(git ls-files -- examples/factory)
             if ($LASTEXITCODE -ne 0 -or $factory -notcontains 'examples/factory/catalog.json') { throw 'Missing factory catalog' }
             foreach ($rel in $factory) {
-                $dest = Join-Path $tmp $rel
-                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
-                Copy-Item -LiteralPath $rel -Destination $dest
+                $entry = Join-Path $tmp $rel
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($entry))
+                Copy-Item -LiteralPath $rel -Destination $entry
             }
             foreach ($file in 'Afterglow-Mix.rizz.json','moonrise.recipe.json','radio-walk.recipe.json','side-street.rack.json','break.wav','sub.wav','chords.wav','glass.wav') {
                 Copy-Item -LiteralPath (Join-Path 'examples/afterglow' $file) -Destination $demoDir.FullName
