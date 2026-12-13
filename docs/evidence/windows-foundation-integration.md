@@ -74,6 +74,15 @@ T-162 fixes; nothing unexpected anywhere:
 8 reference images updated (palette+shortcuts share one test); Linux
 references untouched; no threshold or test changes.
 
+CORRECTION (found in the final gate rerun): the first gate actually had TEN
+snapshot failures, not seven. The three T-15a `spike_snapshots` tests use
+separate Windows reference files that were overlooked in the first review
+and re-baseline. Their diffs were verified identically confined to the
+CPU-indicator region (same pixel count 1096 and same fractional position in
+both 2560x1440 images; visually inspected for mid_zoom) and re-baselined in
+a follow-up commit; all three pass afterward. The integrator miscount is
+recorded here rather than edited away.
+
 ## WASAPI/CPAL native verification — the headline findings
 
 ### Defect found and fixed: MMCSS task handle leak (upstream cpal defect)
@@ -260,10 +269,82 @@ Verified interactively on the release build with real hardware endpoints
 
 - **60-minute soak: deferred per owner direction during the integration
   session** — the 10-minute run is clean; memory drift question stays open.
-- Audio matrix: running at reduced 2 minutes/cell (8 cells); full results
-  appended below when complete.
+- Audio matrix COMPLETE at reduced 2 minutes/cell (`target/matrix/summary.csv`):
+
+  All 8 cells measured, exit 0, **zero xruns in every cell**, no failed or
+  unsupported cells. Every request negotiates the Windows shared-mode 10 ms
+  period (441 frames at 44.1 kHz, 480 at 48 kHz) regardless of the requested
+  128/256/512/1024 — the coercion is uniform and reported accurately in
+  `actual` fields, which is itself evidence that format reporting is honest.
+  Per-cell engine load 7.98-9.69% (mean callback time / period), p99
+  1,485-1,820 us, max 2,380-3,104 us. Engine load scales mildly with the
+  requested (not actual) buffer because the render graph work per callback
+  is fixed by the actual period; the spread is scheduling noise.
+
+  | request | actual | xruns | load% | p99 us | max us |
+  |---|---|---|---|---|---|
+  | 44100/128 | 44100/441 | 0 | 8.41 | 1548 | 2956 |
+  | 44100/256 | 44100/441 | 0 | 7.98 | 1485 | 2736 |
+  | 44100/512 | 44100/441 | 0 | 8.68 | 1597 | 2865 |
+  | 44100/1024 | 44100/441 | 0 | 8.63 | 1575 | 2839 |
+  | 48000/128 | 48000/480 | 0 | 8.40 | 1557 | 2381 |
+  | 48000/256 | 48000/480 | 0 | 8.88 | 1594 | 2927 |
+  | 48000/512 | 48000/480 | 0 | 9.06 | 1614 | 3104 |
+  | 48000/1024 | 48000/480 | 0 | 9.69 | 1820 | 3047 |
+
+  Buffer-request path verified in source: the backend passes
+  `BufferSize::Fixed` clamped to the device-advertised range into cpal
+  (crates/rizz-audio-io/src/cpal_backend.rs:236-250) with a correct
+  fallback chain; the uniform 10 ms outcome is therefore the Windows
+  shared-mode engine period, not an app negotiation failure — consistent
+  with documented WASAPI shared-mode behavior where the audio engine's
+  periodicity is fixed by the system. The `actual` fields report the
+  coerced format honestly, which the matrix table demonstrates.
+
+  The matrix ran on the default endpoint (NVIDIA HDMI). Named-endpoint run
+  coverage: the 10-minute acceptance ran the default endpoint and the
+  bogus-device rejection is verified; Realtek speakers verified manually in
+  short probes (same 480 coercion).
 - 256-frame endpoint sign-off: requires a USB-class interface; not present.
 
+
+## Compatibility
+
+- Showcase render hashes: investigated in depth above — analytical
+  equivalence established (loudness/peak identical, LSB-scale PCM
+  divergence explained); exact-hash match is per-machine only.
+- v0.1.0 project compatibility: covered by the migration regression tests
+  (`crates/rizz-persist/tests/migration.rs`, incl. the v0 bad-migration
+  error cases and the schema-conformant migration fixture) — all pass in
+  the gate on native Windows.
+- Block-size invariance: verified directly — Windows 512- and 4096-frame
+  renders are byte-identical per song; the same holds for docker-Linux
+  (both hashes equal within platform). The render pipeline is deterministic
+  per machine and independent of block size; only the cross-toolchain FP
+  LSB effect separates platforms.
+- Direct `.rizz` binary open/save round-trip verified in the save-chain
+  test; `.rizz.json` debug export correctly treated as non-adoptable.
+
+## About screen credit
+
+Per owner request the About screen credits `SLOPTIMUS PRIME`. Verified
+visually on the release build: Help > About RizzDAW shows
+`(c) 2026 SLOPTIMUS PRIME` in the PROJECT section alongside the existing
+contributors/license lines (screenshot: `windows-about-credit.png`).
+UIA inspection confirms the text node; the `(c)` glyph is the copyright
+symbol.
+
+## Final gate
+
+First rerun exposed two non-defects: a rustfmt nit in the new regression
+test (fixed) and Windows paging-file exhaustion during parallel test
+compilation — caused by a stale 16 GB docker-desktop WSL VM left over from
+the Linux reference renders, freed before rerun. Neither is a product or
+integration defect. Second full rerun after the fmt fix, WSL memory cleanup and the spike
+re-baseline: **ALL PASSED** — fmt PASS, clippy PASS, test PASS, test-fault
+PASS, deny PASS, cleanroom PASS, including all 12 GPU snapshot tests (9
+shell/demo/devices + 3 spike). This is the authoritative gate for the
+integration branch as pushed.
 
 ## Known limitations and owner decisions
 
