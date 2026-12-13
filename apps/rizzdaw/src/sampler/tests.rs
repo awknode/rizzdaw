@@ -90,6 +90,22 @@ fn stale_worker_and_invalid_fits_cannot_play() {
 }
 
 #[test]
+fn free_stretch_uses_original_duration_across_tuning_and_tempo_changes() {
+    let mut s = Sampler::default();
+    s.patch.beat = false;
+    s.patch.stretch = Some(150);
+    s.patch.pitch = 12.;
+    let saved = s.save();
+    s.restore(&saved).unwrap();
+    prepare(&mut s, 120.);
+    assert_eq!(s.render(91., 48000).unwrap().len(), 18_000);
+    assert_eq!(s.audition(60, 127, 48000).len(), 6_000);
+    let mut bad = saved;
+    bad["fit_steps"] = 3.into();
+    assert!(s.restore(&bad).is_err());
+}
+
+#[test]
 fn fit_panel_with_project_theme_fits_920_by_480() {
     let ctx = egui::Context::default();
     rizz_ui::theme::install(&ctx);
@@ -585,4 +601,161 @@ fn invalid_data_and_outsize_renders_are_rejected() {
         s.render_notes(&[(0, 480, 250, 127)], 960, 120., 48000)
             .is_err()
     );
+}
+
+#[test]
+fn layer_splits_stack_and_rotate_in_time_order_even_after_focus_change() {
+    let mut s = ramp();
+    s.patch.pitched = true;
+    s.patch.zone.keys = [48, 72];
+    s.patch.zone.velocity = [64, 127];
+    s.patch.zone.group = 1;
+    let mut second = s.patch.clone();
+    second.selected = 1;
+    s.others.push(Layer {
+        patch: second,
+        audio: s.audio.clone(),
+    });
+    let mut soft = s.patch.clone();
+    soft.zone.velocity = [1, 63];
+    soft.zone.group = 0;
+    soft.reverse = true;
+    s.others.push(Layer {
+        patch: soft,
+        audio: s.audio.clone(),
+    });
+    assert!(s.audition(73, 127, 48000).is_empty());
+    assert_eq!(s.audition(60, 127, 48000)[0][0], 10.);
+    assert!((s.audition(60, 63, 48000)[0][0] - 17. * 63. / 127.).abs() < 1e-5);
+    assert_eq!(s.audition(72, 127, 48000).len(), 4);
+    assert!((s.audition(60, 64, 48000)[0][0] - 18. * 64. / 127.).abs() < 1e-5);
+    s.select_layer(1);
+    let notes = [(480, 120, 60, 127), (0, 120, 60, 127), (960, 120, 60, 127)];
+    for _ in 0..2 {
+        let out = s.render_notes(&notes, 1200, 120., 48000).unwrap();
+        assert_eq!([out[0][0], out[12000][0], out[24000][0]], [10., 18., 10.]);
+    }
+    s.patch.beat = true;
+    s.patch.steps[0] = Some(0);
+    s.patch.steps[1] = Some(0);
+    let grid = s.render(120., 48000).unwrap();
+    assert_eq!([grid[0][0], grid[6000][0]], [10., 18.]);
+    s.patch.zone.group = 0;
+    assert_eq!(s.audition(60, 127, 48000)[0], [28., -28.]);
+}
+
+#[test]
+fn loop_window_repeats_after_intro_and_bounces_without_doubled_endpoints() {
+    let mut s = ramp();
+    s.patch.zone.window = [25, 75];
+    s.patch.sustain = true;
+    let phrase = |s: &Sampler| {
+        let out = s.render_notes(&[(0, 2, 60, 127)], 4, 120., 48000).unwrap();
+        assert!(out[50..].iter().all(|x| *x == [0.; 2]));
+        out[..12].iter().map(|x| x[0] as i32).collect::<Vec<_>>()
+    };
+    assert_eq!(phrase(&s), [10, 11, 12, 13, 14, 15, 12, 13, 14, 15, 12, 13]);
+    s.patch.zone.bounce = true;
+    s.patch.reverse = true;
+    assert_eq!(phrase(&s), [17, 16, 15, 14, 13, 12, 13, 14, 15, 14, 13, 12]);
+    s.patch.edges[1] = 11;
+    assert_eq!(phrase(&s), [10; 12]);
+}
+
+#[test]
+fn detects_steady_pitch_after_trim_with_anti_phase_stereo_but_not_silence() {
+    for (rate, hz, key) in [
+        (8000, 110., 45),
+        (44100, 440., 69),
+        (48000, 261.6256, 60),
+        (192000, 880., 81),
+    ] {
+        let mut frames = vec![[0.; 2]; rate as usize];
+        for (i, x) in frames[rate as usize / 2..].iter_mut().enumerate() {
+            let y = (std::f32::consts::TAU * hz * i as f32 / rate as f32).sin();
+            *x = [y, -y];
+        }
+        let a = Audio::new(frames, rate);
+        let (note, estimate) = a.pitch(rate as usize / 2, rate as usize, rate).unwrap();
+        assert_eq!(note, key);
+        assert!((estimate - hz).abs() < 2., "{estimate}");
+        assert!(a.pitch(0, rate as usize / 2, rate).is_none());
+    }
+}
+
+#[test]
+fn sampler_bank_recall_is_all_or_nothing_and_preserves_external_identity() {
+    let path = clip_wav();
+    let mut s = Sampler::default();
+    let demo = s.save();
+    let clip = |hash: String| {
+        Some(ClipSource {
+            range: 2205..2646,
+            rate: 44100,
+            hash,
+        })
+    };
+    s.add_layer(path.clone(), clip("a".repeat(64))).unwrap();
+    finish(&mut s);
+    assert_eq!(s.save(), demo);
+    s.add_layer(
+        path.clone(),
+        clip(rizz_media::hash_file(&path).unwrap().to_string()),
+    )
+    .unwrap();
+    finish(&mut s);
+    s.patch.zone.velocity = [65, 127];
+    assert_eq!(s.render(120., 44100).unwrap(), vec![[0.75, -0.75]; 441]);
+    s.select_layer(0);
+    let saved = s.save();
+    assert_eq!(saved["layers"][0], demo);
+    assert_eq!(saved["layers"][1]["edges"], serde_json::json!([2205, 2646]));
+    for (key, bad) in [
+        ("keys", serde_json::json!([127, 1])),
+        ("velocity", serde_json::json!([0, 64])),
+        ("window", serde_json::json!([80, 80])),
+        ("group", serde_json::json!(5)),
+    ] {
+        let mut invalid = saved.clone();
+        invalid["layers"][1]["zone"][key] = bad;
+        assert!(s.restore(&invalid).is_err());
+        assert_eq!(s.save(), saved);
+    }
+    let mut invalid = saved.clone();
+    invalid["active"] = 2.into();
+    assert!(s.restore(&invalid).is_err());
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::write(&path, b"different").unwrap();
+    s.restore(&saved).unwrap();
+    finish(&mut s);
+    assert_eq!(s.save(), saved);
+    assert!(s.render(120., 48000).is_err());
+    assert!(s.audition(60, 1, 48000).is_empty());
+    std::fs::write(&path, bytes).unwrap();
+    s.load(path.clone());
+    finish(&mut s);
+    assert_eq!(s.save(), saved);
+    assert!(s.render(120., 48000).is_ok());
+    s.select_layer(1);
+    s.remove_layer();
+    assert_eq!(s.save(), demo);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn sampler_drum_slots_preserve_unequal_slices_stereo_and_grid() {
+    let mut s = ramp();
+    s.patch.reverse = true;
+    s.patch.steps[1] = Some(1);
+    let (rack, pcm) = s.drum_bank(48000).unwrap();
+    assert_eq!(rack.pads.len(), 4);
+    assert_eq!(rack.pads[1].sound, "slice:2");
+    assert_eq!(rack.pads[1].steps[1], 127);
+    assert_eq!(pcm.len(), 128);
+    assert_eq!(pcm[0], [17., -17.]);
+    assert_eq!(pcm[8], [21., -21.]);
+    assert_eq!(pcm[11], [18., -18.]);
+    assert!(pcm[12..].iter().all(|f| *f == [0.; 2]));
+    s.patch.edges = vec![0, 96000];
+    assert!(s.drum_bank(192000).is_err());
 }

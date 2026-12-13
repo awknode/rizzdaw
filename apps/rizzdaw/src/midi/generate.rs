@@ -102,7 +102,7 @@ impl Generator {
                         .width(86.)
                         .selected_text(format!("{:?}", self.tone))
                         .show_ui(ui, |ui| {
-                            for tone in [Tone::Silk, Tone::Prism, Tone::Hollow] {
+                            for tone in Tone::presets() {
                                 ui.selectable_value(&mut self.tone, tone, format!("{tone:?}"));
                             }
                         })

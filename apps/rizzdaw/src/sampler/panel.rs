@@ -3,6 +3,7 @@ use rizz_ui::theme::signal::{self, AQUA, LILAC};
 use rizz_ui::theme::{self, BG, PANEL, RAISED, STROKE, SUCCESS, TEXT, TEXT_DIM, WARNING};
 
 use super::{PADS, STEPS, Sampler, render::STEP};
+mod keyboard;
 
 #[cfg(test)]
 mod tests;
@@ -38,14 +39,36 @@ impl Sampler {
             // mustn't move the tabs or the waveform under the pointer.
             let gap = ui.spacing().item_spacing.y;
             let row = ui.spacing().interact_size.y + gap;
-            let reserve = if compact {
+            let reserve = if self.keys {
+                (if compact { 3. } else { 5. }) * row + pad_height + gap
+            } else if compact {
                 pad_height + 3. * row + gap
             } else {
                 pad_height + step_height + 6. * row + 2. * gap
             };
             let height = (ui.available_height() - reserve).clamp(44., 280.);
             self.waveform(ui, bpm, playhead, height);
-            if compact {
+            if self.keys {
+                self.keyboard(ui, pad_height);
+                if !compact {
+                    self.controls(ui);
+                }
+                let p = &self.patch;
+                if !p.beat
+                    && (p.fit_steps.is_some() || p.stretch.is_some())
+                    && let Some(audio) = &self.audio
+                {
+                    match self.fit.prepare(audio, p, bpm) {
+                        Ok(false) => ui
+                            .ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(16)),
+                        Err(reason) => {
+                            ui.colored_label(WARNING, reason);
+                        }
+                        Ok(true) => {}
+                    }
+                }
+            } else if compact {
                 self.pads(ui, pad_height);
                 self.output(ui, bpm, true);
                 ui.push_id(self.tools, |ui| match self.tools {
@@ -64,6 +87,7 @@ impl Sampler {
             }
         });
         if self.patch != before {
+            self.rotation.get_mut().clear();
             self.revision = self.revision.wrapping_add(1);
         }
     }
@@ -93,6 +117,8 @@ impl Sampler {
             if self.audio.is_none() {
                 return;
             }
+            ui.toggle_value(&mut self.keys, "Keys + layers")
+                .on_hover_text("Play chromatically, add sources, split velocity and set gate loops. Ctrl-drag a timeline clip onto the waveform to add a layer.");
             if self.worker.is_some() {
                 ui.spinner();
                 ui.label(signal::hint("Decoding…"));
@@ -178,7 +204,9 @@ impl Sampler {
             ui.colored_label(WARNING, &self.message);
         }
         // Never identify the previous patch as the clip being decoded.
-        if let Some(path) = self.source_path() {
+        if !self.clip_offline
+            && let Some(path) = (0..=self.others.len()).find_map(|i| self.layer(i).0.source.path())
+        {
             ui.horizontal(|ui| {
                 ui.label(signal::field("Saved source"));
                 signal::summary(ui, &path.display().to_string());
@@ -262,6 +290,7 @@ impl Sampler {
                 .clicked()
             {
                 p.beat = false;
+                p.stretch = None;
                 p.fit_steps = if active {
                     None
                 } else {
@@ -285,6 +314,15 @@ impl Sampler {
                 if ui.add(drag).labelled_by(label).changed() {
                     *steps = (target * 4.).round() as u8;
                 }
+            }
+            let free = !p.beat && p.stretch.is_some();
+            if ui.selectable_label(free, "Stretch").on_hover_text("Region duration as % of original, independent of pitch and tempo").clicked() {
+                p.beat = false;
+                p.fit_steps = None;
+                p.stretch = (!free).then_some(100);
+            }
+            if !p.beat && let Some(percent) = &mut p.stretch {
+                field(ui, "Duration", DragValue::new(percent).range(25..=400).suffix("%"));
             }
         });
     }
@@ -336,7 +374,13 @@ impl Sampler {
         if !r.dragged_by(primary) {
             self.dragging = None;
         }
-        r.on_hover_cursor(egui::CursorIcon::Crosshair).on_hover_text("Click to select and position the cut cursor. Double-click to split. Drag a handle to trim.");
+        let hovering = r.dnd_hover_payload::<rizz_core::ClipId>().is_some();
+        // A release consumes the drag payload even if its downcast fails.
+        // Leave browser WAV releases for the Studio-wide drop handler.
+        if hovering && let Some(id) = r.dnd_release_payload::<rizz_core::ClipId>() {
+            self.timeline_drop = Some(*id);
+        }
+        r.on_hover_cursor(egui::CursorIcon::Crosshair).on_hover_text("Click to select and position the cut cursor. Double-click to split. Drag a handle to trim. Ctrl-drag a timeline clip here to add its audio as a layer.");
         let paint = ui.painter_at(rect);
         paint.rect_filled(rect, 6, BG);
         let left = x(p.edges[p.selected]);
@@ -392,7 +436,10 @@ impl Sampler {
         if !p.beat
             && let Some(t) = playhead
         {
-            let ratio = 2f64.powf(p.pitch as f64 / 12.);
+            let ratio = p.stretch.map_or_else(
+                || 2f64.powf(p.pitch as f64 / 12.),
+                |percent| 100. / f64::from(percent),
+            );
             let span = p.edges[p.selected + 1] - p.edges[p.selected];
             let offset = match p.fit_steps {
                 Some(steps) => f64::from(t) * span as f64 / f64::from(u32::from(steps) * STEP),
@@ -406,6 +453,16 @@ impl Sampler {
                     (2., SUCCESS),
                 );
             }
+        }
+        if hovering {
+            paint.rect_filled(rect, 6, BG.gamma_multiply(0.85));
+            paint.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "Add timeline range as a layer",
+                FontId::proportional(15.),
+                AQUA,
+            );
         }
     }
 
@@ -540,7 +597,7 @@ impl Sampler {
             ui.separator();
             // Prepare fitted audio even when the Timing tools are hidden.
             if !p.beat
-                && p.fit_steps.is_some()
+                && (p.fit_steps.is_some() || p.stretch.is_some())
                 && let Some(audio) = &self.audio
             {
                 match self.fit.prepare(audio, p, bpm) {
@@ -725,7 +782,11 @@ impl Sampler {
                 p.edges = vec![0, p.source.frames()];
                 p.prune();
             }
-            ui.label(signal::hint("Drag edges · Double-click to cut"));
+            if ui.add_enabled(self.worker.is_none(), Button::new("Slice to Drums"))
+                .on_hover_text("Replace the drum draft and session bank with these slices. Undo in Drums restores the previous rack.")
+                .clicked() {
+                self.drum_request = true;
+            }
         });
     }
 }

@@ -1,0 +1,23 @@
+[
+  {
+    "slug": "gravity",
+    "name": "Gravity",
+    "seconds": 113.3333,
+    "bpm": 144,
+    "tracks": 12
+  },
+  {
+    "slug": "neon-cathedral",
+    "name": "Neon Cathedral",
+    "seconds": 134.4,
+    "bpm": 100,
+    "tracks": 11
+  },
+  {
+    "slug": "paper-lanterns",
+    "name": "Paper Lanterns",
+    "seconds": 120.0,
+    "bpm": 72,
+    "tracks": 9
+  }
+]

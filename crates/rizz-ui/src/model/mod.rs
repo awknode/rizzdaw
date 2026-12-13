@@ -395,11 +395,10 @@ pub trait UiModel {
     }
     /// Devices and plugins that can be inserted (R-UI-05).
     fn insertable_devices(&self) -> Vec<String> {
-        vec![
-            "Gain/Pan".to_owned(),
-            "Filter".to_owned(),
-            "Compressor".to_owned(),
-        ]
+        rizz_core::BuiltinKind::ALL
+            .iter()
+            .map(|k| k.label().to_owned())
+            .collect()
     }
 
     // -- Editing state (T-20); defaults keep Wave-1 implementors working -----

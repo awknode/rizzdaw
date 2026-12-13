@@ -140,6 +140,7 @@ impl Take {
 
 #[derive(Default)]
 pub(super) struct Input {
+    bpm: f64,
     device: Option<Device>,
     ports: Vec<(String, String)>,
     take: Option<Take>,
@@ -154,6 +155,16 @@ pub(super) struct Input {
     pub(super) keyboard: bool,
     computer_keys: [Option<u8>; 13],
     last_ui: Option<Instant>,
+}
+
+impl Input {
+    pub(super) fn tempo(&self) -> f64 {
+        if (20.0..=999.).contains(&self.bpm) {
+            self.bpm
+        } else {
+            120.
+        }
+    }
 }
 
 impl MidiStudio {
@@ -301,6 +312,7 @@ impl MidiStudio {
 
     /// Drain at most one queue capacity per update, including when the roll isn't visible.
     pub fn poll(&mut self, bpm: f64) {
+        self.input.bpm = bpm;
         self.drain_cut();
         if let Some(e) = self.input.monitor.as_mut().and_then(Monitor::fault) {
             self.monitor_failed(&e);
@@ -446,11 +458,13 @@ impl MidiStudio {
         if e.velocity > 0 {
             self.input.sounding.insert(id, true);
             if self.monitoring() {
-                self.send(Message::On(
+                self.send(Message::on(
                     e.channel,
                     e.key,
                     e.velocity,
-                    self.pattern.tone.partials(),
+                    self.pattern.tone,
+                    self.input.tempo(),
+                    self.input.monitor.as_ref(),
                 ));
             } else if self.input.linear.is_none() {
                 self.trigger(e.key, e.velocity);

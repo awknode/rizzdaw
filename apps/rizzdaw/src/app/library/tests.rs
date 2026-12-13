@@ -3,6 +3,191 @@ use rizzdaw_cli::Staging;
 use std::fs;
 
 #[test]
+fn catalog_preserves_metadata_and_ignores_bad_entries() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let root = dir.path().join("factory");
+    fs::create_dir(&root).unwrap();
+    let mut rows = vec![];
+    for (category, file) in [
+        ("Samples", "hit.wav"),
+        ("Loops", "beat.wav"),
+        ("Kits", "kit.json"),
+        ("MIDI", "song.mid"),
+        ("Templates", "start.rizz"),
+        ("Songs", "song.rizz.json"),
+        ("Samples", "../escape.wav"),
+    ] {
+        fs::write(root.join(file), []).unwrap();
+        rows.push(serde_json::json!({"path":file,"category":category,"name":"Velvet", "tags":"warm dusk", "bpm":120, "key":"Am"}));
+    }
+    rows.push(serde_json::json!({"malformed":true}));
+    fs::write(
+        root.join("catalog.json"),
+        serde_json::to_vec(&rows).unwrap(),
+    )
+    .unwrap();
+    let mut found = index::Index::default();
+    found.catalog(&root, &AtomicBool::default()).unwrap();
+    assert!(found.partial);
+    assert_eq!(found.samples.len(), 6);
+    assert!(found.samples.iter().all(|s| s.factory
+        && s.tags == "warm dusk"
+        && s.bpm == Some(120.)
+        && s.key == "Am"
+        && s.name == "Velvet"));
+    assert_eq!(found.samples[3].kind, SoundKind::Midi);
+    assert_eq!(found.samples[4].kind, SoundKind::Project);
+}
+
+#[test]
+fn user_loop_metadata_and_preview_fit_complete_not_truncated_cycles() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("Loops")).unwrap();
+    let path = root.join("Loops/Glow_90bpm_Dm.wav");
+    let mut writer = hound::WavWriter::create(
+        &path,
+        hound::WavSpec {
+            sample_rate: 8000,
+            channels: 1,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .unwrap();
+    for _ in 0..64000 {
+        writer.write_sample(8192i16).unwrap();
+    }
+    writer.finalize().unwrap();
+    let cancel = AtomicBool::default();
+    let found = index::scan(root, &cancel).unwrap();
+    let sample = &found.samples[0];
+    assert_eq!(sample.category, "Loops");
+    assert_eq!(sample.key, "Dm");
+    assert_eq!(sample.bpm, Some(90.));
+    let audio = decode(
+        &path,
+        &cancel,
+        Recipe {
+            looped: true,
+            tempo: 120.,
+            sync_from: sample.bpm,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(audio.repeat);
+    assert_eq!(audio.frames.len(), 48000);
+    assert_eq!(audio.wave.seconds, 6.);
+    assert_eq!(audio.wave.peaks[0], 0.125);
+    assert!(crate::sampler::fit_loop(vec![[0.; 2]; 8000], 8000, 5.).is_err());
+}
+
+#[test]
+fn kit_file_previews_then_loads_into_studio() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let path = dir.path().join("Glass.json");
+    let rack = rizz_engine::rack::Rack::preset("house").unwrap();
+    fs::write(&path, serde_json::to_vec(&rack).unwrap()).unwrap();
+    let cancel = AtomicBool::default();
+    let found = index::scan(dir.path(), &cancel).unwrap();
+    assert_eq!(found.samples[0].kind, SoundKind::Rack);
+    assert_eq!(found.samples[0].category, "Kits");
+    let preview = decode(
+        &path,
+        &cancel,
+        Recipe {
+            rack: true,
+            tempo: 120.,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(preview.wave.peaks.iter().any(|p| *p > 0.));
+    let mut app = crate::RizzApp::null_audio(&egui::Context::default(), dir.path()).unwrap();
+    app.studio.load_kit(&app.session, &path).unwrap();
+    app.studio.poll(&mut app.session);
+    assert_eq!(app.studio.active_tab(), Some(crate::studio::Tab::Drums));
+    assert_eq!(
+        app.session.studio_data().unwrap()["rack"],
+        serde_json::to_value(rack).unwrap()
+    );
+}
+
+#[test]
+fn browser_keyboard_midi_track_and_dirty_project_guard() {
+    use crate::RizzApp;
+    use egui_kittest::{Harness, kittest::Queryable};
+    use rizz_ui::model::UiModel;
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let root = dir.path().join("sounds");
+    fs::create_dir(&root).unwrap();
+    // One quarter note at 96 PPQ, followed by End of Track.
+    fs::write(
+        root.join("Notes.mid"),
+        b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x0c\0\x90\x3c\x64\x60\x80\x3c\0\0\xff\x2f\0",
+    )
+    .unwrap();
+    fs::write(root.join("Start.rizz"), []).unwrap();
+    fs::write(
+        dir.path().join("settings.json"),
+        serde_json::json!({"browser_dir":root}).to_string(),
+    )
+    .unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 850.))
+        .build_ui_state(
+            |ui, app: &mut Option<RizzApp>| {
+                app.get_or_insert_with(|| RizzApp::null_audio(ui.ctx(), dir.path()).unwrap())
+                    .ui(ui);
+            },
+            None,
+        );
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while h.query_by_label("Notes.mid").is_none() {
+        assert!(std::time::Instant::now() < deadline);
+        h.step();
+    }
+    h.get_by_label("Favorite Notes.mid").click();
+    h.run_steps(3);
+    h.get_by_label("Notes.mid").focus();
+    h.run_steps(3);
+    h.key_press(egui::Key::Space);
+    h.run_steps(3);
+    while h.state().as_ref().unwrap().files.view.wave.is_none() {
+        assert!(std::time::Instant::now() < deadline);
+        h.step();
+    }
+    let app = h.state().as_ref().unwrap();
+    assert_eq!(app.session.settings.sound_favorites.len(), 1);
+    assert_eq!(app.session.settings.sound_recent.len(), 1);
+    assert!(!app.session.engine().playing);
+    assert!(!app.session.is_dirty());
+    h.get_by_label("Add Notes.mid as MIDI track").click();
+    h.run_steps(3);
+    // The pending render already makes the session dirty; wait for commit.
+    while h.state().as_ref().unwrap().files.midi.is_some() {
+        assert!(std::time::Instant::now() < deadline);
+        h.step();
+    }
+    let app = h.state().as_ref().unwrap();
+    assert_eq!(app.session.undo_len(), 1);
+    assert_eq!(
+        app.session.document().tracks()[0].clips()[0].length().get(),
+        3840
+    );
+    let before = app.session.document().clone();
+    h.get_by_label("Open Start.rizz").click();
+    h.run_steps(4);
+    assert!(h.state().as_ref().unwrap().shell.unsaved_dialog_open());
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+    let app = h.state().as_ref().unwrap();
+    assert!(!app.shell.unsaved_dialog_open());
+    assert!(Arc::ptr_eq(&before, app.session.document()));
+}
+
+#[test]
 fn recursive_scan_ignores_links_and_caps_depth() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let root = dir.path();
@@ -51,12 +236,15 @@ fn completed_scan_cannot_replace_newer_folder() {
     let ctx = egui::Context::default();
     library.poll(&ctx, true, true).unwrap();
     wait(&library.scan);
-    library.refresh(&next);
+    library.refresh(Some(&next));
     library.poll(&ctx, true, true).unwrap();
     assert!(library.view.samples.is_empty());
     wait(&library.scan);
     library.poll(&ctx, true, true).unwrap();
-    assert_eq!(library.view.samples.len(), 1);
+    assert_eq!(
+        library.view.samples.iter().filter(|s| !s.factory).count(),
+        1
+    );
     assert!(library.view.samples[0].path.ends_with("new.wav"));
 }
 
@@ -78,15 +266,19 @@ fn preview_boundaries_stop_and_null_audio() {
         writer.write_sample(16384i16).unwrap();
     }
     writer.finalize().unwrap();
-    let audio = decode(&path, &AtomicBool::default()).unwrap();
+    let audio = decode(&path, &AtomicBool::default(), Recipe::default()).unwrap();
     assert_eq!(audio.frames.len(), 48000);
     assert_eq!(audio.frames[0], [0.25; 2]);
-    assert!(decode(&path, &AtomicBool::new(true)).is_err());
+    assert!(decode(&path, &AtomicBool::new(true), Recipe::default()).is_err());
     let mut library = Library::new(None);
     let ctx = egui::Context::default();
     let name = path.to_str().unwrap().to_owned();
     library.preview(name.clone(), true);
-    assert!(library.decode.pending.is_none());
+    library.poll(&ctx, true, true).unwrap();
+    wait(&library.decode);
+    library.poll(&ctx, true, true).unwrap();
+    assert_eq!(library.view.wave.as_ref().unwrap().peaks[0], 0.25);
+    assert!(library.player.position().is_none());
     for null in [false, true] {
         library.preview(name.clone(), false);
         library.poll(&ctx, false, true).unwrap();
@@ -103,7 +295,7 @@ fn preview_boundaries_stop_and_null_audio() {
         .set_len(8 * 1024 * 1024 + 1)
         .unwrap();
     assert!(
-        decode(&path, &AtomicBool::default())
+        decode(&path, &AtomicBool::default(), Recipe::default())
             .err()
             .unwrap()
             .contains("8 MiB")

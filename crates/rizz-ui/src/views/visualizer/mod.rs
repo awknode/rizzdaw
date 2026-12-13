@@ -340,7 +340,16 @@ impl Visualizer {
     ) -> Vec<VisualizerAction> {
         let dt = ui.input(|i| i.stable_dt).min(0.1);
         let playing = input.playing;
+        let rate = input.sample_rate;
         let frame = self.update(input, dt);
+        let db = if !playing {
+            &[][..]
+        } else if frame.mode == VisualizerMode::Oscilloscope {
+            self.analyzer.analyze(&self.ordered)
+        } else {
+            self.analyzer.spectrum_db()
+        };
+        super::devices::set_equalizer_spectrum(ui.ctx(), rate, db);
         let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
         let name = match frame.mode {
             VisualizerMode::Oscilloscope => "Oscilloscope",

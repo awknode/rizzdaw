@@ -48,7 +48,7 @@ pub(in crate::agent) fn midi(m: &Value) -> bool {
             m["scale"].as_str(),
             Some("Chromatic" | "Major" | "Minor" | "Dorian" | "Pentatonic")
         )
-        && matches!(m["tone"].as_str(), Some("Silk" | "Prism" | "Hollow"))
+        && serde_json::from_value::<rizz_engine::inspire::Tone>(m["tone"].clone()).is_ok()
         && m["notes"].as_array().is_some_and(|notes| {
             notes.len() <= 4096
                 && notes.iter().all(|n| {

@@ -58,6 +58,7 @@ impl DeviceCardData {
     pub fn builtin(id: DeviceId, kind: BuiltinKind, values: &[(String, f32)]) -> Self {
         let params = rizz_dsp::builtin_params(kind)
             .iter()
+            .filter(|p| kind != BuiltinKind::Delay || p.key != "bpm")
             .map(|desc| {
                 let value = values
                     .iter()
@@ -68,8 +69,7 @@ impl DeviceCardData {
             .collect();
         let title = match kind {
             BuiltinKind::GainPan => "Gain / Pan",
-            BuiltinKind::Filter => "Filter",
-            BuiltinKind::Compressor => "Compressor",
+            kind => kind.label(),
         }
         .to_owned();
         Self {
@@ -127,8 +127,7 @@ impl DevicePickerEntry {
     pub fn builtin(kind: BuiltinKind) -> Self {
         let name = match kind {
             BuiltinKind::GainPan => "Gain / Pan",
-            BuiltinKind::Filter => "Filter",
-            BuiltinKind::Compressor => "Compressor",
+            kind => kind.label(),
         }
         .to_owned();
         Self {

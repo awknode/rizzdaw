@@ -1,6 +1,8 @@
 # Player audio and project download
 
-The player opens with [Night Market](../examples/night-market/README.md).
+The player opens with [Gravity](../examples/showcase/gravity/README.md).
+The first three entries have individual session ZIPs. Select
+[Night Market](../examples/night-market/README.md) for the guided tutorial.
 To render the session again, run `python3 website/encode_session.py --cli
 target/debug/rizzdaw-cli` from the repository root with FFmpeg on `PATH`.
 This uses the complete native stereo PCM24 export, creates a 224 kb/s MP3
@@ -90,9 +92,49 @@ for name in ('afterglow', 'radio-walk', 'moonrise'):
 PY
 ```
 
-## Package the two editable sessions
+## Factory sessions · Inspire preview
 
-`build.py` generates both archives from the example directories and adds
+Run `python3 website/encode_session.py --factory --cli target/debug/rizzdaw-cli`
+from the repository root. It renders each Songs entry in the factory catalog
+to stereo PCM24 at 48 kHz, analyzes the result, then encodes at 224 kb/s
+and measures duration and waveform peaks from the MP3. The three new covers
+use the waveform bins as contour lines.
+
+| Session | Time | Tempo | Key |
+| --- | --- | --- | --- |
+| Silt Radio | 1:20 | 84 | D minor |
+| Rose Quartz | 0:56 | 120 | A♭ major |
+| Signal Hill | 0:40 | 168 | E minor |
+
+The projects, sounds, catalog and MIDI are from the [CC0 factory
+collection](../examples/factory/README.md). The web pack excludes generator
+scripts. Keep the project media together and open with a preview build.
+
+## Studio sessions · Inspire preview
+
+Gravity, Neon Cathedral and Paper Lanterns are separate compositions in
+`examples/showcase`. Each project contains its own media references. No
+plug-in folder, factory library or code execution is needed to play them.
+The mastering devices are in the project; the website applies no additional
+processing beyond MP3 encoding. From the repository root:
+
+```sh
+python3 website/encode_session.py --showcase --cli target/debug/rizzdaw-cli
+python3 website/build.py
+python3 website/check_showcase.py --cli target/debug/rizzdaw-cli
+```
+
+The encoder writes the player waveforms and measured durations. Update
+`content/showcase.json` when musical cues change. The independent ZIP check
+opens each project in a temporary directory, looks for missing media, checks
+the MIDI voices and enabled processors, compares PCM24 renders at 512 and
+4096 frames and compares the decoded MP3 and render downmixed at 2 kHz.
+The original score sources stay in Git; only the project, media, notes and
+license files go into each web download.
+
+## Package the downloads
+
+`build.py` generates the archives from the example directories and adds
 both licenses. Keep each folder intact when extracting. The example commands
 in the guides are intended for a source checkout.
 
@@ -100,4 +142,5 @@ in the guides are intended for a source checkout.
 python3 website/build.py
 unzip -t website/dist/media/audio/night-market.zip
 unzip -t website/dist/media/audio/afterglow.zip
+unzip -t website/dist/media/audio/factory.zip
 ```

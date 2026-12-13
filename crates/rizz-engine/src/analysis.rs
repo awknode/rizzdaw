@@ -34,6 +34,19 @@ pub fn analyze<S: Into<f64>, E: std::fmt::Display>(
     pcm_bits: Option<u16>,
     samples: impl Iterator<Item = Result<S, E>>,
 ) -> Result<Analysis, String> {
+    analyze_with_hops(sample_rate, channels, pcm_bits, samples, |_, _| {})
+}
+
+/// As [`analyze`], also reporting each complete 100 ms hop's end frame
+/// (exclusive) and sum of squared K-weighted samples across channels. These
+/// are ungated so callers can build momentary and short-term histories.
+pub fn analyze_with_hops<S: Into<f64>, E: std::fmt::Display>(
+    sample_rate: u32,
+    channels: u16,
+    pcm_bits: Option<u16>,
+    samples: impl Iterator<Item = Result<S, E>>,
+    mut hop: impl FnMut(u64, f64),
+) -> Result<Analysis, String> {
     if !matches!(channels, 1 | 2) {
         return Err("Choose a mono or stereo WAV.".into());
     }
@@ -74,7 +87,9 @@ pub fn analyze<S: Into<f64>, E: std::fmt::Display>(
         if channel == usize::from(channels) {
             cross += frame[0] * frame[1];
             frames += 1;
-            loudness.push(&frame[..channel], frames);
+            if let Some(energy) = loudness.push(&frame[..channel], frames) {
+                hop(frames, energy);
+            }
             channel = 0;
         }
     }

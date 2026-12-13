@@ -1,0 +1,145 @@
+use super::*;
+use egui::Event;
+use egui_kittest::{Harness, kittest::Queryable};
+
+struct Console {
+    view: MixerView,
+    data: MixerData,
+    full: bool,
+    actions: Vec<MixerAction>,
+}
+
+fn console() -> Harness<'static, Console> {
+    let tracks = (1..=10)
+        .map(|n| MixerStripData {
+            track_id: TrackId::from_u128(n),
+            name: format!("Part {n}"),
+            color: theme::track_color(n as usize),
+            volume_db: 0.,
+            pan: 0.,
+            mute: false,
+            solo: false,
+            meter: StereoMeterData::default(),
+            selected: false,
+        })
+        .collect();
+    let state = Console {
+        view: MixerView::default(),
+        data: MixerData {
+            tracks,
+            master: MasterStripData {
+                volume_db: 0.,
+                meter: StereoMeterData::default(),
+            },
+        },
+        full: false,
+        actions: vec![],
+    };
+    let mut h = Harness::builder()
+        .with_size(vec2(900., 480.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, c: &mut Console| {
+                ui.horizontal(|ui| c.view.toolbar(ui, &mut c.full));
+                c.actions.extend(c.view.show(ui, &c.data));
+            },
+            state,
+        );
+    h.run_steps(4);
+    h
+}
+
+fn pointer(h: &mut Harness<'_, Console>, pos: Pos2, pressed: bool) {
+    h.event(Event::PointerMoved(pos));
+    h.event(Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    });
+    h.run_steps(2);
+}
+
+#[test]
+fn resize_follows_identity_and_preset_restores_bank_without_moving_master() {
+    let mut h = console();
+    let master = h.get_by_label("Master volume").rect();
+    let initial = h.get_by_label("Channel Part 1").rect();
+    let grip = initial.right_center() + vec2(4., 0.);
+    pointer(&mut h, grip, true);
+    let end = grip + vec2(44., 0.);
+    h.event(Event::PointerMoved(end));
+    h.run_steps(3);
+    pointer(&mut h, end, false);
+    h.state_mut().data.tracks.swap(0, 1);
+    h.run_steps(3);
+    assert_eq!(
+        h.get_by_label("Channel Part 1").rect().width(),
+        initial.width() + 44.
+    );
+    assert_eq!(
+        h.get_by_label("Channel Part 2").rect().width(),
+        initial.width()
+    );
+    h.get_by_label("Expanded").click();
+    h.run_steps(3);
+    assert_eq!(h.get_by_label("Channel Part 1").rect().width(), 148.);
+    assert_eq!(h.get_by_label("Channel Part 2").rect().width(), 148.);
+    assert_eq!(h.get_by_label("Master volume").rect(), master);
+    assert!(h.state().actions.is_empty());
+}
+
+#[test]
+fn shell_full_mixer_replaces_and_restores_the_arrangement() {
+    let mut h = Harness::builder()
+        .with_size(vec2(1280., 720.))
+        .with_context_setup(theme::install)
+        .build_ui_state(
+            |ui, (shell, model): &mut (Option<crate::RizzUi>, crate::model::MockModel)| {
+                let shell = shell.get_or_insert_with(|| crate::RizzUi::new(ui.ctx()));
+                shell.project_compressor_readings(model.compressor_readings());
+                shell.ui(ui, model);
+            },
+            (None, crate::model::MockModel::demo(4)),
+        );
+    h.run_steps(4);
+    let docked = h.get_by_label("Master volume").rect();
+    h.get_by_label("Full mixer").click();
+    h.run_steps(4);
+    assert!(h.get_by_label("Master volume").rect().height() > docked.height() + 140.);
+    assert!(h.query_by_label("track Kick").is_none());
+    h.get_by_label("Expanded").click();
+    h.run_steps(3);
+    assert!(
+        h.output()
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="GR 3.2"))
+    );
+    h.get_by_label("Dock mixer").click();
+    h.run_steps(4);
+    h.get_by_label("track Kick");
+    assert_eq!(h.get_by_label("Master volume").rect(), docked);
+}
+
+#[test]
+fn clip_latch_survives_silence_and_can_be_cleared_individually() {
+    let mut h = console();
+    h.state_mut().data.master.meter.peak_r = 1.;
+    h.state_mut().data.tracks[0].meter.peak_l = 2.;
+    h.run_steps(2);
+    h.state_mut().data.master.meter.peak_r = 0.;
+    h.state_mut().data.tracks[0].meter.peak_l = 0.;
+    h.run_steps(4);
+    let clipped = |h: &Harness<'_, Console>| {
+        h.output().shapes.iter().filter(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().starts_with("CLIP  "))).count()
+    };
+    assert_eq!(clipped(&h), 2);
+    h.get_by_label("Clear Master peak").click();
+    h.run_steps(3);
+    assert_eq!(clipped(&h), 1);
+    h.get_by_label("Clear peaks").click();
+    h.run_steps(3);
+    assert_eq!(clipped(&h), 0);
+    assert!(h.state().actions.is_empty());
+}

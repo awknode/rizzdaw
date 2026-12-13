@@ -2,6 +2,8 @@
 //! send only prepared PCM to the audio side. Poll from the host UI update.
 
 mod fit;
+mod layers;
+pub(crate) use fit::fit_loop;
 mod panel;
 mod render;
 mod source;
@@ -11,6 +13,7 @@ mod tests;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+use layers::{Bank, Layer, Zone};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use source::{Audio, Source};
@@ -34,6 +37,9 @@ struct Patch {
     /// Sixteenth notes for the fitted region. Absent means natural playback.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fit_steps: Option<u8>,
+    /// Free duration as a percentage of the original (untuned) selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stretch: Option<u16>,
     reverse: bool,
     gain_db: f32,
     attack_ms: f32,
@@ -41,6 +47,8 @@ struct Patch {
     sustain: bool,
     beat: bool,
     steps: [Option<u8>; STEPS],
+    #[serde(default, skip_serializing_if = "Zone::plain")]
+    zone: Zone,
 }
 
 impl Patch {
@@ -55,6 +63,7 @@ impl Patch {
             pitch: 0.0,
             source_bpm: None,
             fit_steps: None,
+            stretch: None,
             reverse: false,
             gain_db: 0.0,
             attack_ms: 0.0,
@@ -62,12 +71,14 @@ impl Patch {
             sustain: false,
             beat: false,
             steps: [None; STEPS],
+            zone: Zone::default(),
         }
     }
 
     fn valid(&self) -> bool {
         self.version == 1
             && self.source.valid()
+            && self.zone.valid()
             && (2..=PADS + 1).contains(&self.edges.len())
             && self
                 .edges
@@ -77,6 +88,9 @@ impl Patch {
             && self.root <= 112
             && (-24.0..=24.0).contains(&self.pitch)
             && self.fit_steps.is_none_or(|steps| (1..=64).contains(&steps))
+            && self
+                .stretch
+                .is_none_or(|pct| self.fit_steps.is_none() && (25..=400).contains(&pct))
             && self
                 .source_bpm
                 .is_none_or(|bpm| (20.0..=999.0).contains(&bpm))
@@ -148,32 +162,59 @@ struct Request {
 
 enum Target {
     Sample,
-    Restore(Patch),
+    Restore(Bank),
     Clip(std::ops::Range<usize>),
+    Add(Option<ClipSource>),
+}
+
+pub(crate) struct ClipSource {
+    pub range: std::ops::Range<usize>,
+    pub hash: String,
+    pub rate: u32,
+}
+
+struct Loaded {
+    layers: Vec<Layer>,
+    active: usize,
+    append: bool,
 }
 
 impl Target {
-    fn decode(self, path: &Path) -> Result<(Patch, Audio), String> {
-        let verify = match &self {
-            Target::Restore(patch) => Some(&patch.source),
+    fn decode(self, path: &Path) -> Result<Loaded, String> {
+        if let Target::Restore(bank) = self {
+            return bank.decode();
+        }
+        let (source, audio) = source::decode(path, None)?;
+        let append = matches!(self, Target::Add(_));
+        let range = match self {
+            Target::Clip(range) => Some(range),
+            Target::Add(Some(clip)) => {
+                if !matches!(&source, Source::File {hash, rate, ..} if *hash == clip.hash && *rate == clip.rate)
+                {
+                    return Err("Timeline audio changed · reload the project media".into());
+                }
+                Some(clip.range)
+            }
             _ => None,
         };
-        let (source, audio) = source::decode(path, verify)?;
-        let patch = match self {
-            Target::Sample => Patch::new(source),
-            Target::Restore(patch) => patch,
-            Target::Clip(range) => {
-                let end = range.end.min(source.frames());
-                if range.start >= end {
-                    return Err("Clip has no audio in the requested range".into());
-                }
-                let mut patch = Patch::new(source);
-                patch.edges = vec![range.start, end];
-                patch.release_ms = 0.;
-                patch
+        let mut patch = Patch::new(source);
+        patch.pitched = append;
+        if let Some(range) = range {
+            let end = range.end.min(patch.source.frames());
+            if range.start >= end {
+                return Err("Clip has no audio in the requested range".into());
             }
-        };
-        Ok((patch, audio))
+            patch.edges = vec![range.start, end];
+            patch.release_ms = 0.;
+        }
+        Ok(Loaded {
+            layers: vec![Layer {
+                patch,
+                audio: Some(audio),
+            }],
+            active: 0,
+            append,
+        })
     }
 }
 
@@ -184,7 +225,15 @@ pub struct Sampler {
     patch: Patch,
     audio: Option<Audio>,
     fit: fit::Cache,
-    worker: Option<Receiver<Result<(Patch, Audio), String>>>,
+    worker: Option<Receiver<Result<Loaded, String>>>,
+    others: Vec<Layer>,
+    active: usize,
+    keys: bool,
+    octave: u8,
+    velocity: u8,
+    rotation: std::cell::RefCell<render::Rotation>,
+    drum_request: bool,
+    pub(crate) timeline_drop: Option<rizz_core::ClipId>,
     clip_offline: bool,
     discard: bool,
     pending: Option<Request>,
@@ -212,6 +261,14 @@ impl Default for Sampler {
             audio: Some(Audio::demo()),
             fit: fit::Cache::default(),
             worker: None,
+            others: Vec::new(),
+            active: 0,
+            keys: false,
+            octave: 5,
+            velocity: 110,
+            rotation: Default::default(),
+            drum_request: false,
+            timeline_drop: None,
             clip_offline: false,
             discard: false,
             pending: None,
@@ -246,10 +303,18 @@ impl Sampler {
         std::mem::take(&mut self.triggers)
     }
     pub fn save(&self) -> Value {
-        serde_json::json!(self.patch)
+        if self.others.is_empty() {
+            serde_json::json!(self.patch)
+        } else {
+            serde_json::json!(self.bank())
+        }
     }
 
     fn install(&mut self, patch: Patch, audio: Option<Audio>) {
+        self.others.clear();
+        self.active = 0;
+        self.rotation.get_mut().clear();
+        self.drum_request = false;
         self.clip_offline = false;
         self.triggers.clear();
         self.message.clear();
@@ -269,29 +334,33 @@ impl Sampler {
     /// Invalid recipes fail atomically. External sources start offline;
     /// `poll` enables rendering only after successful identity verification.
     pub fn restore(&mut self, data: &Value) -> Result<(), String> {
-        let patch = Patch::deserialize(data).map_err(|e| format!("Invalid sampler data: {e}"))?;
-        if !patch.valid() {
-            return Err("Invalid sampler version, source or controls".into());
-        }
+        let bank = Bank::parse(data)?;
         self.pending = None;
         self.discard = self.worker.is_some();
-        if let Some(path) = patch.source.path() {
+        if let Some(path) = bank.layers.iter().find_map(|p| p.source.path()) {
             let request = Request {
                 path: path.to_owned(),
-                target: Target::Restore(patch.clone()),
+                target: Target::Restore(bank.clone()),
             };
-            self.install(patch, None);
+            self.install_layers(bank.offline());
             self.request(request);
         } else {
-            self.install(patch, Some(Audio::demo()));
+            self.install_layers(bank.decode()?);
         }
         Ok(())
     }
 
     /// Replace on success only. Loading the same offline source retries verification.
     pub fn load(&mut self, path: PathBuf) {
-        let target = if self.audio.is_none() && self.source_path() == Some(path.as_path()) {
-            Target::Restore(self.patch.clone())
+        let target = if self.audio.is_none()
+            && !self.clip_offline
+            && self
+                .bank()
+                .layers
+                .iter()
+                .any(|p| p.source.path() == Some(path.as_path()))
+        {
+            Target::Restore(self.bank())
         } else {
             Target::Sample
         };
@@ -363,7 +432,7 @@ impl Sampler {
         }
         match result {
             Err(e) => self.message = e,
-            Ok((patch, audio)) => self.install(patch, Some(audio)),
+            Ok(loaded) => self.install_layers(loaded),
         }
     }
 }

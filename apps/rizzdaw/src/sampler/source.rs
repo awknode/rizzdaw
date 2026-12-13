@@ -125,6 +125,7 @@ pub(super) fn decode(path: &Path, expected: Option<&Source>) -> Decoded {
     Ok((source, audio))
 }
 
+#[derive(Clone)]
 pub(super) struct Audio {
     pub frames: std::sync::Arc<Vec<[f32; 2]>>,
     pub peaks: Vec<(f32, f32)>,
@@ -207,6 +208,63 @@ impl Audio {
         }
         cuts.sort_unstable();
         cuts
+    }
+
+    /// Bounded monophonic estimate on demand. Average down to ~8 kHz and
+    /// correlate both channels independently so anti-phase notes survive.
+    pub fn pitch(&self, start: usize, end: usize, rate: u32) -> Option<(u8, f32)> {
+        let stride = rate as usize / 8000;
+        let hz = rate as f32 / stride as f32;
+        let sample = self.frames.get(start..end)?;
+        let input = sample
+            .chunks_exact(stride)
+            .take(1500)
+            .map(|chunk| {
+                let mut frame = [0.; 2];
+                for x in chunk {
+                    for ch in 0..2 {
+                        frame[ch] += x[ch] / stride as f32;
+                    }
+                }
+                frame
+            })
+            .collect::<Vec<_>>();
+        if input.len() < 240 {
+            return None;
+        }
+        let max = (hz / 34.) as usize;
+        let min = (hz / 1550.) as usize;
+        let mut signal = input;
+        for ch in 0..2 {
+            let mean = signal.iter().map(|x| x[ch]).sum::<f32>() / signal.len() as f32;
+            for x in &mut signal {
+                x[ch] -= mean;
+            }
+        }
+        let score = |lag: usize| {
+            let mut dot = 0.;
+            let mut energy = 0.;
+            for (a, b) in signal.iter().zip(&signal[lag..]) {
+                for ch in 0..2 {
+                    dot += a[ch] * b[ch];
+                    energy += a[ch] * a[ch] + b[ch] * b[ch];
+                }
+            }
+            2. * dot / (energy + 1e-6)
+        };
+        let mut a = score(min - 1);
+        let mut b = score(min);
+        for lag in min..max.min(signal.len() / 3) {
+            let c = score(lag + 1);
+            if b > 0.80 && a < b && b >= c {
+                let fraction = 0.5 * (a - c) / (a - 2. * b + c);
+                let frequency = hz / (lag as f32 + fraction);
+                let key = (69. + 12. * (frequency / 440.).log2()).round() as u8;
+                return (key <= 112).then_some((key, frequency));
+            }
+            (a, b) = (b, c);
+        }
+        None
     }
 }
 

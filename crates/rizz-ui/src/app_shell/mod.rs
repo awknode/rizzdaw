@@ -237,6 +237,7 @@ impl RizzUi {
             }
         } else if !workspace.editor_focus
             && !workspace.locked
+            && !self.docks.results.owns_activation(&ctx)
             && !self.arrange.editing_folder()
             && !ctx.text_edit_focused()
             && !ctx.any_popup_open()
@@ -313,7 +314,11 @@ impl RizzUi {
             .show_separator_line(false)
             .show(ui, |ui| self.status_line(ui, model, &mut intents));
 
-        if native && self.layout.inspector_open {
+        self.docks.full_mixer &= self.layout.dock_open
+            && self.layout.dock_tab == DockTab::Mixer
+            && !workspace.replace_dock;
+        let full_mixer = self.docks.full_mixer;
+        if native && self.layout.inspector_open && !full_mixer {
             let (min, max) = layout::INSPECTOR_WIDTH;
             let panel = egui::Panel::right("rizz-inspector")
                 .frame(Frame::NONE.fill(theme::BG))
@@ -332,7 +337,7 @@ impl RizzUi {
                 self.layout.inspector_width = width.min(max);
             }
         }
-        if !workspace.replace_dock {
+        if !workspace.replace_dock && !full_mixer {
             let mut dock_open = self.layout.dock_open;
             let dock = egui::Panel::bottom("rizz-dock")
                 .frame(Frame::NONE)
@@ -351,31 +356,37 @@ impl RizzUi {
                 }
             }
         }
-        let mut browser_open = self.layout.browser_open;
-        let browser = egui::Panel::left("rizz-browser")
-            .frame(Frame::NONE)
-            .resizable(true)
-            .show_separator_line(false)
-            .default_size(self.layout.browser_width)
-            .size_range(BROWSER_WIDTH.0..=BROWSER_WIDTH.1)
-            .show_collapsible(ui, &mut browser_open, |ui| {
-                docks::browser(ui, &mut self.layout, &mut self.docks, model);
-                let r = ui.max_rect();
-                ui.painter().vline(
-                    theme::snap(ui.painter(), r.right() - 0.5),
-                    r.y_range(),
-                    Stroke::new(1.0, STROKE),
-                );
-            });
-        self.layout.browser_open = browser_open;
-        if let Some(r) = browser {
-            let w = r.response.rect.width();
-            if w >= BROWSER_WIDTH.0 && ctx.input(|i| i.pointer.primary_down()) {
-                self.layout.browser_width = w;
+        if !full_mixer {
+            let mut browser_open = self.layout.browser_open;
+            let browser = egui::Panel::left("rizz-browser")
+                .frame(Frame::NONE)
+                .resizable(true)
+                .show_separator_line(false)
+                .default_size(self.layout.browser_width)
+                .size_range(BROWSER_WIDTH.0..=BROWSER_WIDTH.1)
+                .show_collapsible(ui, &mut browser_open, |ui| {
+                    docks::browser(ui, &mut self.layout, &mut self.docks, model);
+                    let r = ui.max_rect();
+                    ui.painter().vline(
+                        theme::snap(ui.painter(), r.right() - 0.5),
+                        r.y_range(),
+                        Stroke::new(1.0, STROKE),
+                    );
+                });
+            self.layout.browser_open = browser_open;
+            if let Some(r) = browser {
+                let w = r.response.rect.width();
+                if w >= BROWSER_WIDTH.0 && ctx.input(|i| i.pointer.primary_down()) {
+                    self.layout.browser_width = w;
+                }
             }
         }
         let mut central = Rect::NOTHING;
         egui::CentralPanel::no_frame().show(ui, |ui| {
+            if full_mixer {
+                docks::bottom_dock(ui, &mut self.layout, &mut self.docks, model, &mut intents);
+                return;
+            }
             central = ui.max_rect();
             self.arrange.waveform_only = self.layout.waveform_only;
             self.arrange.overview_open = self.layout.overview_open;
@@ -545,6 +556,7 @@ impl RizzUi {
         match c {
             CommandId::EditSelectedClip => self.edit_selected_clip(model),
             CommandId::CommandPalette => self.palette.toggle(),
+            CommandId::ToggleBottomDock if self.docks.full_mixer => self.docks.full_mixer = false,
             CommandId::ToggleBottomDock => self.layout.dock_open = !self.layout.dock_open,
             CommandId::ToggleBrowser => self.layout.browser_open = !self.layout.browser_open,
             CommandId::ToggleOverview => self.layout.overview_open = !self.layout.overview_open,

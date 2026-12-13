@@ -12,15 +12,14 @@ pub(super) const WAV_LIMIT: u64 = 16 << 20;
 pub(super) const AUDIO_LIMIT: u64 = 64 << 20;
 static DEFINITIONS: LazyLock<Vec<Value>> = LazyLock::new(definitions);
 
-const BUILTINS: [BuiltinKind; 3] = [
-    BuiltinKind::GainPan,
-    BuiltinKind::Filter,
-    BuiltinKind::Compressor,
-];
+const BUILTINS: [BuiltinKind; BuiltinKind::ALL.len()] = BuiltinKind::ALL;
 
 fn parameters(kind: BuiltinKind) -> Value {
     let mut table = json!({});
     for p in rizz_dsp::builtin_params(kind) {
+        if kind == BuiltinKind::Delay && p.key == "bpm" {
+            continue;
+        }
         table[p.key] = json!({"unit":format!("{:?}",p.unit),"minimum":p.min,
             "maximum":p.max,"default":p.default,"choices":p.choices});
     }

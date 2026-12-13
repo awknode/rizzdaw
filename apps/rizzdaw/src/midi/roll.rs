@@ -249,7 +249,7 @@ impl MidiStudio {
                 .width(84.)
                 .selected_text(format!("{:?}", self.pattern.tone))
                 .show_ui(ui, |ui| {
-                    for tone in [Tone::Silk, Tone::Prism, Tone::Hollow] {
+                    for tone in Tone::presets() {
                         if ui
                             .selectable_value(&mut self.pattern.tone, tone, format!("{tone:?}"))
                             .clicked()

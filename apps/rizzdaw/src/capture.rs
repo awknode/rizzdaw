@@ -1,5 +1,6 @@
 //! Independent CPAL streams for audio takes and rendered previews.
 
+pub(crate) mod comparison;
 mod device;
 mod guide;
 mod input;

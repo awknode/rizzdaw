@@ -120,7 +120,7 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         // MIDI edits already validate the whole arrangement. Later moves,
         // trims and tempo changes can change overlapping voice reservations.
         match action.value["op"].as_str() {
-            Some("compose" | "notes") => timing_change = None,
+            Some("compose" | "notes" | "tone") => timing_change = None,
             Some("tempo" | "trim") => timing_change = Some(index),
             Some("crossfade") if action.value.get("length_ticks").is_some() => {
                 timing_change = Some(index)

@@ -483,7 +483,7 @@ fn preset_unknown_fields_and_errors() {
     for bad in [
         &br#"{"rizz":"project","schema_version":1,"device_type":"clap","name":"x"}"#[..],
         br#"{"rizz":"preset","schema_version":9,"device_type":"builtin.filter","name":"x"}"#,
-        br#"{"rizz":"preset","schema_version":1,"device_type":"builtin.reverb","name":"x"}"#,
+        br#"{"rizz":"preset","schema_version":1,"device_type":"builtin.future_effect","name":"x"}"#,
         br#"{"rizz":"preset","schema_version":1,"device_type":"clap","name":"x"}"#,
         b"nope",
     ] {

@@ -35,7 +35,8 @@ pub(crate) const EXIT_USAGE: u8 = 64;
 const HELP: &str = r##"RizzDAW headless tools
 
 USAGE:
-    rizzdaw-cli beat <pulse|breaks|house|empty|rack.json|-> <new.wav> [--bpm N] [--sample audio]
+    rizzdaw-cli beat <pulse|breaks|house|empty|rack.json|-> <new.wav> [--bpm N] [--sample audio] [--pad N]
+    rizzdaw-cli chains ["Factory name" ["Track name"]]
     rizzdaw-cli analyze <audio.wav>
     rizzdaw-cli align <reference.wav> <recorded.wav>
     rizzdaw-cli new-song <new-folder> [--bars N] [--bpm N] [--root N] [--scale major|minor] [--swing N]
@@ -52,7 +53,8 @@ USAGE:
     rizzdaw-cli --version
 
 RHYTHM AND ANALYSIS:
-    beat prints one bar of the Studio drum rack. Use - for a rack on stdin.
+    beat prints the complete Studio drum rack. Use - for a rack on stdin.
+    chains lists native settings or emits a plan/apply recipe (default: master).
     analyze reads a WAV and reports measured audio levels as JSON.
     align compares the first two seconds of same-rate WAVs (8–192 kHz).
     Use one distinct hit and a common start. Positive lag means late;
@@ -127,6 +129,27 @@ fn run() -> u8 {
     let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     match argv.first().and_then(|s| s.to_str()) {
         Some("beat") => return rack::run(&argv[1..]),
+        Some("chains") => {
+            if argv.len() == 1 {
+                let items: Vec<_> = rizz_dsp::chains::FACTORY
+                    .iter()
+                    .map(|(group, name, _)| serde_json::json!({"group":group,"name":name}))
+                    .collect();
+                println!("{}", serde_json::json!({"version":1,"chains":items}));
+                return EXIT_OK;
+            }
+            if argv.len() <= 3
+                && argv.iter().all(|v| v.to_str().is_some())
+                && let Some(name) = argv[1].to_str()
+                && let Ok(recipe) = rizzdaw_cli::chains::Chain::factory(name)
+                    .and_then(|chain| chain.recipe(argv.get(2).and_then(|v| v.to_str())))
+            {
+                println!("{recipe}");
+                return EXIT_OK;
+            }
+            eprintln!("Use chains to list available factory names");
+            return EXIT_USAGE;
+        }
         Some("analyze") => return analyze::run(&argv[1..]),
         Some("align") => return alignment::run(&argv[1..]),
         _ => {}

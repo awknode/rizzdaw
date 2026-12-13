@@ -15,31 +15,80 @@ const DRAG_HINT: &str = "Drag to Arrange or Sampler";
 const NO_AUDIO: &str = "Preview disabled under null audio";
 const ADD_HINT: &str = "Add at playhead on selected track";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoundKind {
+    Audio,
+    Midi,
+    Rack,
+    Project,
+}
+
 #[derive(Debug)]
 pub struct Sample {
     pub path: String,
-    name: String,
-    directory: String,
-    key: String,
+    pub name: String,
+    pub kind: SoundKind,
+    pub category: String,
+    pub factory: bool,
+    pub bpm: Option<f64>,
+    pub key: String,
+    pub tags: String,
+    pub directory: String,
+    search: String,
 }
 
 impl Sample {
     /// Constructed on the index worker. Keep the exact path for import.
     pub fn new(path: String, relative: &str) -> Self {
-        let (directory, name) = relative
-            .rsplit_once(std::path::MAIN_SEPARATOR)
-            .unwrap_or(("", relative));
+        let (directory, name) = relative.rsplit_once(['/', '\\']).unwrap_or(("", relative));
         Self {
             path,
             name: name.into(),
             directory: directory.into(),
-            key: normalize(relative),
+            search: normalize(relative),
+            kind: SoundKind::Audio,
+            category: "Samples".into(),
+            factory: false,
+            bpm: None,
+            key: String::new(),
+            tags: String::new(),
         }
+    }
+
+    pub fn index_metadata(&mut self) {
+        self.search.push_str(&normalize(&format!(
+            " {} {} {} {}",
+            self.name,
+            self.category,
+            self.summary(),
+            if self.factory { "factory" } else { "user" }
+        )));
+    }
+
+    fn summary(&self) -> String {
+        let mut parts = vec![];
+        if let Some(bpm) = self.bpm {
+            parts.push(format!("{bpm} BPM"));
+        }
+        for field in [&self.key, &self.tags, &self.directory] {
+            if !field.is_empty() {
+                parts.push(field.clone());
+            }
+        }
+        parts.join(" · ")
     }
 }
 
 fn normalize(text: &str) -> String {
     text.replace('\\', "/").to_lowercase()
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct Wave {
+    pub title: String,
+    pub peaks: Vec<f32>,
+    pub frames: usize,
+    pub seconds: f32,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -50,16 +99,54 @@ pub struct LibraryView {
     pub preview: Option<Arc<str>>,
     pub loading: bool,
     pub null_audio: bool,
+    pub favorites: Arc<Vec<String>>,
+    pub recent: Arc<Vec<String>>,
+    pub sync: bool,
+    pub tempo: f64,
+    pub wave: Option<Arc<Wave>>,
+    pub progress: f32,
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Results {
+pub(in crate::app_shell) struct Results {
     index: Weak<Vec<Sample>>,
     query: String,
     rows: Vec<usize>,
+    category: usize,
+    shelf: usize,
+    favorites: Weak<Vec<String>>,
+    recent: Weak<Vec<String>>,
+    focus: Option<egui::Id>,
 }
 
+const CATEGORIES: [&str; 7] = [
+    "All types",
+    "Samples",
+    "Loops",
+    "Kits",
+    "MIDI",
+    "Templates",
+    "Songs",
+];
+const SHELVES: [&str; 5] = ["All files", "Factory", "User", "Favorites", "Recent"];
+
 impl Results {
+    pub(in crate::app_shell) fn owns_activation(&self, ctx: &egui::Context) -> bool {
+        self.focus.is_some()
+            && self.focus == ctx.memory(|m| m.focused())
+            && ctx.input(|i| {
+                [
+                    egui::Key::Space,
+                    egui::Key::Enter,
+                    egui::Key::Tab,
+                    egui::Key::ArrowUp,
+                    egui::Key::ArrowDown,
+                ]
+                .iter()
+                .any(|k| i.key_pressed(*k))
+            })
+    }
+
     fn update(&mut self, samples: &Arc<Vec<Sample>>, query: &str) -> bool {
         if self.query == query && self.index.ptr_eq(&Arc::downgrade(samples)) {
             return false;
@@ -69,11 +156,35 @@ impl Results {
         let normalized = normalize(query);
         let terms: Vec<_> = normalized.split_whitespace().collect();
         self.rows.clear();
-        self.rows.extend(
-            samples.iter().enumerate().filter_map(|(i, sample)| {
-                terms.iter().all(|&t| sample.key.contains(t)).then_some(i)
-            }),
-        );
+        self.rows
+            .extend(samples.iter().enumerate().filter_map(|(i, sample)| {
+                let shelf = match self.shelf {
+                    1 => sample.factory,
+                    2 => !sample.factory,
+                    3 => self
+                        .favorites
+                        .upgrade()
+                        .is_some_and(|v| v.contains(&sample.path)),
+                    4 => self
+                        .recent
+                        .upgrade()
+                        .is_some_and(|v| v.contains(&sample.path)),
+                    _ => true,
+                };
+                (shelf
+                    && (self.category == 0 || sample.category == CATEGORIES[self.category])
+                    && terms.iter().all(|&t| match t.strip_prefix("key:") {
+                        Some(key) => key == normalize(&sample.key),
+                        None => sample.search.contains(t),
+                    }))
+                .then_some(i)
+            }));
+        if self.shelf == 4
+            && let Some(recent) = self.recent.upgrade()
+        {
+            self.rows
+                .sort_by_key(|&i| recent.iter().position(|p| p == &samples[i].path));
+        }
         true
     }
 
@@ -85,10 +196,15 @@ impl Results {
         actions: &mut Vec<DockAction>,
     ) {
         let popup = egui::Popup::is_any_open(ui.ctx());
+        self.focus = ui.memory(|m| m.focused()).filter(|&id| {
+            ui.ctx()
+                .read_response(id)
+                .is_some_and(|r| ui.max_rect().contains(r.rect.center()))
+        });
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
             ui.add_space(8.);
-            let choose = if view.folder.is_some() && ui.available_width() < 232. {
+            let choose = if ui.available_width() < 232. {
                 "Folder…"
             } else {
                 "Choose folder…"
@@ -98,49 +214,62 @@ impl Results {
                     Button::new(choose)
                         .with_icon(Icon::FolderOpen)
                         .icon_tint(AQUA)
-                        .tooltip(
-                            "Search a folder and its subfolders for WAV, FLAC, MP3 and OGG files",
-                        ),
+                        .tooltip("Search a folder and its subfolders for audio, MIDI and projects"),
                 )
                 .clicked()
                 && !popup
             {
                 actions.push(DockAction::ChooseFolder);
             }
-            if view.folder.is_some()
-                && ui
-                    .add(
-                        Button::new("Refresh")
-                            .kind(ButtonKind::Ghost)
-                            .tooltip("Scan this folder again"),
-                    )
-                    .clicked()
+            if ui
+                .add(
+                    Button::new("Refresh")
+                        .kind(ButtonKind::Ghost)
+                        .tooltip("Scan factory and user files again"),
+                )
+                .clicked()
                 && !popup
             {
                 actions.push(DockAction::RefreshFolder);
             }
         });
-        let Some(folder) = &view.folder else {
-            if ui.available_height() >= 126. {
-                egui::Frame::NONE.inner_margin(12).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 6.;
-                    ui.horizontal(|ui| { signal::section(ui, "SAMPLE LIBRARY", AQUA); });
-                    ui.label(signal::field("Choose a folder to browse its sounds."));
-                    ui.label(signal::hint("WAV, FLAC, MP3 and OGG"));
-                    if ui.available_height() >= 110. {
-                        ui.add_space(6.);
-                        ui.separator();
-                        ui.add_space(6.);
-                        ui.label(signal::kicker("QUICK TIP", signal::LILAC));
-                        ui.label(signal::hint("Drag a file to the timeline to add a clip, or to Sampler to slice it first."));
-                    }
+        let folder = view.folder.as_deref().unwrap_or("Factory");
+        let before = (self.shelf, self.category);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            ui.add_space(6.);
+            let width = (ui.available_width() - 12.) / 2.;
+            for (name, index, options) in [
+                ("Collection", &mut self.shelf, SHELVES.as_slice()),
+                ("Category", &mut self.category, CATEGORIES.as_slice()),
+            ] {
+                let response = egui::ComboBox::from_id_salt(name)
+                    .width(width)
+                    .selected_text(options[*index])
+                    .show_ui(ui, |ui| {
+                        for (i, label) in options.iter().enumerate() {
+                            ui.selectable_value(index, i, *label);
+                        }
+                    })
+                    .response;
+                ui.ctx().accesskit_node_builder(response.id, |n| {
+                    n.set_label(format!("{name}: {}", options[*index]))
                 });
             }
-            return;
-        };
+        });
+        let favorites = Arc::downgrade(&view.favorites);
+        let recent = Arc::downgrade(&view.recent);
+        if before != (self.shelf, self.category)
+            || (self.shelf == 3 && !self.favorites.ptr_eq(&favorites))
+            || (self.shelf == 4 && !self.recent.ptr_eq(&recent))
+        {
+            self.index = Weak::new();
+        }
+        self.favorites = favorites;
+        self.recent = recent;
         let changed = self.update(&view.samples, query);
         let status = if view.status.is_empty() {
-            format!("{} / {} samples", self.rows.len(), view.samples.len())
+            format!("{} / {} files", self.rows.len(), view.samples.len())
         } else {
             view.status.clone()
         };
@@ -154,13 +283,45 @@ impl Results {
                     .unwrap_or(folder);
                 let width = (ui.available_width() - 115.).max(36.);
                 ui.add_sized([width, 20.], Label::new(signal::field(name)).truncate())
-                    .on_hover_text(folder.as_ref());
+                    .on_hover_text(folder);
             }
             ui.add(Label::new(signal::hint(&status)).truncate())
                 .on_hover_text(format!(
-                    "{folder}\n{status}\nSearch by filename or folder. Spaces combine terms."
+                    "{folder}\n{status}\nSearch names, tags, BPM or key:Am. Spaces combine terms."
                 ));
         });
+        if let Some(wave) = &view.wave {
+            let (area, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::hover());
+            let label = format!("{} · {:.2} s", wave.title, wave.seconds);
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Image, true, format!("Waveform: {label}"))
+            });
+            let area = area.shrink2(vec2(8., 1.));
+            ui.painter().rect_filled(area, 4., theme::RAISED);
+            let step = area.width() / wave.peaks.len().max(1) as f32;
+            for (i, peak) in wave.peaks.iter().enumerate() {
+                let x = area.left() + (i as f32 + 0.5) * step;
+                let h = (peak * 14.).clamp(0.5, 14.);
+                ui.painter().vline(
+                    x,
+                    area.center().y - h..=area.center().y + h,
+                    (step.max(1.), AQUA),
+                );
+            }
+            if view.preview.is_some() {
+                ui.painter().vline(
+                    area.left() + view.progress * area.width(),
+                    area.y_range(),
+                    (2., TEXT),
+                );
+            }
+            ui.horizontal(|ui| {
+                ui.add_space(8.);
+                ui.add(Label::new(signal::hint(&label)).truncate())
+                    .on_hover_text(label);
+            });
+        }
         if let Some(path) = &view.preview {
             ui.horizontal(|ui| {
                 ui.add_space(8.);
@@ -190,9 +351,9 @@ impl Results {
         if self.rows.is_empty() {
             // Keep scan progress and errors visible instead of reporting a false negative.
             let guidance = if !view.samples.is_empty() {
-                "No matching samples. Try fewer words or clear Search."
+                "No matching files. Try fewer words or reset the filters."
             } else if view.status.is_empty() {
-                "No samples here. Choose a folder with WAV, FLAC, MP3 or OGG files."
+                "Choose a folder with audio, MIDI or RizzDAW projects."
             } else {
                 return;
             };
@@ -203,8 +364,24 @@ impl Results {
         }
         ui.horizontal(|ui| {
             ui.add_space(8.);
-            ui.add(Label::new(RichText::new(DRAG_HINT).small().color(AQUA)).truncate())
-                .on_hover_text("Right-click a sample for preview, Sampler and arrangement actions");
+            let mut sync = view.sync;
+            if ui
+                .checkbox(&mut sync, "Sync loops")
+                .on_hover_text(
+                    "Preview tagged loops at project tempo. Add and drag use the original.",
+                )
+                .changed()
+            {
+                actions.push(DockAction::SyncLoops(sync));
+            }
+            ui.add(
+                Label::new(
+                    RichText::new(format!("{} BPM", view.tempo))
+                        .small()
+                        .color(AQUA),
+                )
+                .truncate(),
+            );
         });
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("samples")
@@ -276,24 +453,39 @@ impl Sample {
         let (row, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
         let container = ui.interact(row, ui.scope_id().with("menu"), Sense::hover());
-        let compact = row.width() < 236.;
-        let wide = row.width() >= 312.;
+        let compact = row.width() < 306.;
+        let wide = row.width() >= 370.;
         let mut add = row.shrink2(vec2(6., 6.));
         add.min.x = add.right() - if wide { 76. } else { 28. };
         let mut sampler = add;
         sampler.max.x = add.left() - 4.;
         sampler.min.x = sampler.right() - if compact { 28. } else { 84. };
         let mut main = row;
-        main.max.x = sampler.left() - 4.;
+        main.max.x = if self.kind == SoundKind::Audio {
+            sampler.left()
+        } else {
+            add.left()
+        } - 4.;
+        let fav = egui::Rect::from_center_size(main.left_center() + vec2(14., 0.), vec2(26., 26.));
+        main.min.x += 28.;
         let response = ui.interact(main, ui.scope_id().with("sample"), Sense::click_and_drag());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &self.name));
-        if !popup && response.drag_started_by(egui::PointerButton::Primary) {
+        if self.kind == SoundKind::Audio
+            && !popup
+            && response.drag_started_by(egui::PointerButton::Primary)
+        {
             response.dnd_set_drag_payload(FileDragPayload {
                 path: self.path.clone(),
             });
         }
-        if !popup && response.clicked() && !view.null_audio {
-            actions.push(self.preview_action(active));
+        if !popup && response.clicked() {
+            actions.push(if self.kind == SoundKind::Project {
+                DockAction::OpenSong(self.path.clone())
+            } else if view.null_audio {
+                DockAction::InspectSound(self.path.clone())
+            } else {
+                self.preview_action(active)
+            });
         }
         let highlighted =
             container.context_menu_opened() || response.hovered() || response.dragged();
@@ -313,16 +505,36 @@ impl Sample {
         } else {
             TEXT_DIM
         };
-        let grip = egui::Rect::from_center_size(
+        let favorite = view.favorites.contains(&self.path);
+        let label = format!(
+            "{} {}",
+            if favorite { "Unfavorite" } else { "Favorite" },
+            self.name
+        );
+        if ui
+            .put(
+                fav,
+                Button::icon(Icon::Sparkles, label.clone())
+                    .icon_tint(if favorite { theme::WARNING } else { TEXT_DIM })
+                    .tooltip(label),
+            )
+            .clicked()
+            && !popup
+        {
+            actions.push(DockAction::Favorite(self.path.clone()));
+        }
+        let icon = egui::Rect::from_center_size(
             main.left_center() + vec2(10., 0.),
             egui::Vec2::splat(14.),
         );
-        Icon::GripVertical.paint(ui, grip, 14., TEXT_DIM);
-        let icon = grip.translate(vec2(16., 0.));
         if active {
             ui.painter().rect_filled(icon.shrink(2.), 2., tint);
         } else {
-            (if view.null_audio {
+            (if self.kind == SoundKind::Project {
+                Icon::FolderOpen
+            } else if matches!(self.kind, SoundKind::Midi | SoundKind::Rack) {
+                Icon::Music
+            } else if view.null_audio {
                 Icon::FileAudio
             } else {
                 Icon::Play
@@ -330,33 +542,74 @@ impl Sample {
             .paint(ui, icon, 14., tint);
         }
         let painter = ui.painter().with_clip_rect(main);
-        let origin = main.left_center() + vec2(40., 0.);
-        let nested = !self.directory.is_empty();
+        let origin = main.left_center() + vec2(22., 0.);
+        let summary = self.summary();
         painter.text(
-            origin - egui::vec2(0., if nested { 8. } else { 0. }),
+            origin - egui::vec2(0., 8.),
             Align2::LEFT_CENTER,
             &self.name,
             theme::body(theme::FONT_BODY),
             if active { AQUA } else { TEXT },
         );
-        if nested {
+        {
             painter.text(
                 origin + egui::vec2(0., 9.),
                 Align2::LEFT_CENTER,
-                &self.directory,
+                if summary.is_empty() {
+                    &self.category
+                } else {
+                    &summary
+                },
                 theme::body(11.),
                 TEXT_DIM,
             );
         }
-        let hint = if view.null_audio {
-            NO_AUDIO
+        let hint = if self.kind == SoundKind::Project {
+            "Open project"
+        } else if view.null_audio {
+            "Show waveform · null audio"
         } else {
-            "Click to preview or stop"
+            "Click, Enter or Space to preview or stop"
         };
+        let source = if self.factory { "Factory" } else { "User" };
+        let detail = format!("{source} · {} · {summary}", self.category);
+        ui.ctx().accesskit_node_builder(response.id, |n| {
+            n.set_description(format!("{detail}. {hint}"))
+        });
+        if self.kind != SoundKind::Audio {
+            response.on_hover_text(format!("{detail}\n{}\n{hint}", self.path));
+            let (icon, title, action) = if self.kind == SoundKind::Rack {
+                (
+                    Icon::Music,
+                    format!("Load {} in Drums", self.name),
+                    DockAction::LoadKit(self.path.clone()),
+                )
+            } else if self.kind == SoundKind::Midi {
+                (
+                    Icon::Plus,
+                    format!("Add {} as MIDI track", self.name),
+                    DockAction::AddMidi(self.path.clone()),
+                )
+            } else {
+                (
+                    Icon::FolderOpen,
+                    format!("Open {}", self.name),
+                    DockAction::OpenSong(self.path.clone()),
+                )
+            };
+            if ui
+                .put(add, Button::icon(icon, title.clone()).tooltip(title))
+                .clicked()
+                && !popup
+            {
+                actions.push(action);
+            }
+            return;
+        }
         response
             .on_hover_cursor(egui::CursorIcon::Grab)
             .on_hover_text(format!(
-                "{}\n{hint} · {DRAG_HINT}\nRight-click for actions",
+                "{detail}\n{}\n{hint} · {DRAG_HINT}\nRight-click for actions",
                 self.path
             ));
         let label = format!("Load {} in Sampler", self.name);
@@ -383,7 +636,8 @@ impl Sample {
                 .with_icon(Icon::Plus)
                 .full_name(format!("Add {} to arrangement", self.name))
         } else {
-            Button::icon(Icon::Plus, "+").kind(ButtonKind::Secondary)
+            Button::icon(Icon::Plus, format!("Add {} to arrangement", self.name))
+                .kind(ButtonKind::Secondary)
         };
         if ui
             .put(add, add_button.icon_tint(lilac).tooltip(ADD_HINT))
@@ -566,12 +820,16 @@ mod tests {
                 (Results::default(), vec![]),
             );
         h.run_steps(2);
-        for label in ["Kick.WAV", "Load Kick.WAV in Sampler", "+"] {
+        for label in [
+            "Kick.WAV",
+            "Load Kick.WAV in Sampler",
+            "Add Kick.WAV to arrangement",
+        ] {
             h.get_by_label(label).click();
             h.run_steps(2);
         }
         assert!(
-            matches!(h.state().1.as_slice(), [DockAction::LoadSampler(a), DockAction::AddSample(b)] if a == "folder/Kick.WAV" && a == b)
+            matches!(h.state().1.as_slice(), [DockAction::InspectSound(p), DockAction::LoadSampler(a), DockAction::AddSample(b)] if a == "folder/Kick.WAV" && a == b && a == p)
         );
     }
 
@@ -590,5 +848,40 @@ mod tests {
         assert!(results.rows.is_empty());
         assert!(results.update(&samples, "kick"));
         assert_eq!(results.rows, [0, 1]);
+    }
+
+    #[test]
+    fn combined_filters_follow_favorites_and_recent_order() {
+        let mut h = browser();
+        let mut item = Sample::new("factory/03.wav".into(), "03.wav");
+        item.category = "Loops".into();
+        item.name = "Coast".into();
+        item.key = "Am".into();
+        item.bpm = Some(119.);
+        item.tags = "wooden dusk".into();
+        item.factory = true;
+        item.index_metadata();
+        let b = h.state_mut();
+        b.view.samples = Arc::new(vec![item, Sample::new("beat.wav".into(), "Beat.wav")]);
+        b.results.update(&b.view.samples, "wooden 119 key:am");
+        assert_eq!(b.results.rows, [0]);
+        b.results.update(&b.view.samples, "key:A");
+        assert!(b.results.rows.is_empty());
+        b.view.recent = Arc::new(vec!["beat.wav".into(), "factory/03.wav".into()]);
+        b.results.shelf = 4;
+        h.run_steps(2);
+        assert_eq!(h.state().results.rows, [1, 0]);
+        h.get_by_label("Favorite Coast").click();
+        h.run_steps(2);
+        assert!(
+            matches!(h.state().actions.as_slice(),[DockAction::Favorite(p)] if p == "factory/03.wav")
+        );
+        h.state_mut().results.shelf = 3;
+        h.state_mut().view.favorites = Arc::new(vec!["factory/03.wav".into()]);
+        h.run_steps(2);
+        assert_eq!(h.state().results.rows, [0]);
+        h.state_mut().view.favorites = Arc::default();
+        h.run_steps(2);
+        assert!(h.state().results.rows.is_empty());
     }
 }

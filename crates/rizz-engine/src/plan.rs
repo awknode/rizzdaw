@@ -775,7 +775,7 @@ impl Compiler<'_> {
         let mut has_score = false;
         for route in &graph.routes {
             let t = &doc.tracks()[route.document_index];
-            let (mut devices, device_rts) = self.devices(t.devices())?;
+            let (mut devices, device_rts) = self.devices(t.devices(), doc.tempo().get() as f32)?;
             if devices.iter().skip(1).any(|d| d.score.is_some()) {
                 self.report.error(
                     CompileIssueKind::Validation,
@@ -910,7 +910,8 @@ impl Compiler<'_> {
                 0
             };
 
-        let (mdevices, mdevice_rts) = self.devices(doc.master().devices())?;
+        let (mdevices, mdevice_rts) =
+            self.devices(doc.master().devices(), doc.tempo().get() as f32)?;
         if mdevices.iter().any(|d| d.score.is_some()) {
             self.report.error(
                 CompileIssueKind::Validation,
@@ -1192,18 +1193,34 @@ impl Compiler<'_> {
     fn devices(
         &mut self,
         slots: &[Arc<DeviceSlot>],
+        bpm: f32,
     ) -> Result<(Vec<DeviceInfo>, Vec<DeviceRt>), CompileReport> {
         let mut infos = Vec::with_capacity(slots.len());
         let mut rts = Vec::with_capacity(slots.len());
         for slot in slots {
-            let (info, rt) = self.device(slot)?;
+            let (info, rt) = self.device(slot, bpm)?;
             infos.push(info);
             rts.push(rt);
         }
         Ok((infos, rts))
     }
 
-    fn device(&mut self, slot: &DeviceSlot) -> Result<(DeviceInfo, DeviceRt), CompileReport> {
+    fn device(
+        &mut self,
+        slot: &DeviceSlot,
+        bpm: f32,
+    ) -> Result<(DeviceInfo, DeviceRt), CompileReport> {
+        // Time belongs to this immutable plan. Set it on the draft before
+        // comparing against a carried block, never mutate the live block.
+        let draft_params_for = |descs: &[ParamDesc]| {
+            let block = ParamBlock::from_values(descs, slot.params());
+            if matches!(slot.kind(), DeviceKind::Builtin(BuiltinKind::Delay))
+                && let Some(i) = descs.iter().position(|d| d.key == "bpm")
+            {
+                block.set(i, bpm);
+            }
+            block
+        };
         let cfg = self.config;
         let sig = DeviceSig::of(slot.kind());
         let instrument_host = match sig {
@@ -1223,7 +1240,7 @@ impl Compiler<'_> {
         });
 
         let (proc, latency, descs, params, has_instance) = if let Some(prev) = carried {
-            let draft = ParamBlock::from_values(prev.descs, slot.params());
+            let draft = draft_params_for(prev.descs);
             (
                 None,
                 prev.latency,
@@ -1238,7 +1255,7 @@ impl Compiler<'_> {
                         p.set_sample_rate(cfg.sample_rate, cfg.max_block);
                         let descs = p.params();
                         let latency = p.latency_samples();
-                        let block = Arc::new(ParamBlock::from_values(descs, slot.params()));
+                        let block = Arc::new(draft_params_for(descs));
                         (Some(DeviceProc::Builtin(p)), latency, descs, block, true)
                     }
                     Err(why) => {

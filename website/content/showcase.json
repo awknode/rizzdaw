@@ -1,0 +1,29 @@
+{
+  "gravity": {
+    "key": "F♯ minor",
+    "style": "Modern trap",
+    "intro": "A bell answers a low reed over a half‑time snare. Listen for the bass sliding up an octave after the first drop, then for the burst of nine hi‑hat strokes when the beat returns.",
+    "session": "Solo Subspace 808 and 808 Bends together. The first plays the bass notes as editable MIDI. The second fills the rests with short audio clips that bend continuously between pitches. Both dip under the kick. Try muting Bends for one pass through bars 9–16.",
+    "cues": [[13.3,"808 drop"],[60,"Breakdown"],[78,"Hat roll"]],
+    "image": "showcase-gravity.png",
+    "alt": "Gravity arrangement with separate Subspace 808, bass bend, kick and snare tracks"
+  },
+  "neon-cathedral": {
+    "key": "F♯ minor",
+    "style": "Cinematic synthwave",
+    "intro": "The bells introduce three notes: F♯, C♯, D. An octave bass starts pulsing beneath them. When the Nova lead takes over, the same figure becomes the chorus. Listen for the one‑beat silence before the reprise.",
+    "session": "Open Spire at bar 21 to edit the theme. Lattice turns held notes into a moving Mosaic arpeggio. Solo Thunder and bypass the gate to hear the full plate reverb behind the snare, then switch the gate back on to shorten the tail.",
+    "cues": [[9.6,"Octave bass"],[48,"Nova theme"],[93.6,"Tom fill and reprise"]],
+    "image": "showcase-neon-cathedral.png",
+    "alt": "Neon Cathedral with the Spire lead above Vault, Vector, Lattice and the drum tracks"
+  },
+  "paper-lanterns": {
+    "key": "D minor → D major",
+    "style": "Chamber score",
+    "intro": "The piano opens with five notes. The cellos take them down an octave, then two violin lines pass the tune between them. At the end, two notes change and the melody settles into D major.",
+    "session": "The piano and string sections use original synthesized audio, with small variations in bow pressure, tuning and timing. Three editable MIDI parts add Velvet and Ember voices. Mute the MIDI layers, then bring them back one by one to hear the extra attack and low harmony.",
+    "cues": [[13.3,"Cello entrance"],[73.3,"High strings"],[106.6,"Daybreak"]],
+    "image": "showcase-paper-lanterns.png",
+    "alt": "Paper Lanterns with piano, first and second violins, violas and cellos in the arrangement"
+  }
+}

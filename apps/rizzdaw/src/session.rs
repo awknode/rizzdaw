@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 const STUDIO: &str = "org.rizzdaw.studio";
 
 mod freeze;
+mod fx;
 mod live_params;
 mod mix;
 pub(crate) mod track_tone;
@@ -698,11 +699,9 @@ impl Session {
     }
 
     fn insert(&self, name: &str) -> Result<EditCommand, String> {
-        let kind = match name {
-            "Filter" => DeviceKind::Builtin(BuiltinKind::Filter),
-            "Compressor" => DeviceKind::Builtin(BuiltinKind::Compressor),
-            "Gain/Pan" => DeviceKind::Builtin(BuiltinKind::GainPan),
-            _ => {
+        let kind = match BuiltinKind::from_label(name) {
+            Some(kind) => DeviceKind::Builtin(kind),
+            None => {
                 let plugin = self
                     .host()
                     .registry()

@@ -104,7 +104,7 @@ def verify(cli, folder):
     examples['notes']['track'] = 'Bass'
     call('beat', 'pulse', starter / examples['audio']['file'], '--bpm', str(examples['tempo']['bpm']))
     order = ('mix', 'bus', 'route', 'automate', 'tempo', 'master', 'loop', 'clip',
-             'trim', 'insert', 'device', 'compose', 'notes', 'audio', 'rack',
+             'trim', 'insert', 'device', 'compose', 'notes', 'tone', 'audio', 'rack',
              'crossfade', 'uncrossfade')
     check(set(order) == set(examples), 'Exercise every published recipe action')
     batch = {'version': 1, 'revision': current['revision'], 'actions': [examples[k] for k in order]}
