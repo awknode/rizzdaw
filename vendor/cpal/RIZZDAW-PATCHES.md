@@ -27,8 +27,13 @@ does not authenticate this path dependency.
 - T-159, `src/host/wasapi/stream.rs`: share ownership of the command event
   between builder/handle and worker. Failed startup drops both owners; a
   surviving handle can safely signal after worker exit. Local; not upstream.
+- T-159, `src/host/wasapi/{mod,stream,packet}.rs`: return acquired buffers
+  once on the owner thread, including timestamp errors and unwinds. Discard
+  incomplete output using the WASAPI silence flag. Handle empty success before
+  accessing capture data and use preallocated aligned scratch for silent
+  packets. Borrow services rather than cloning per wakeup.
 - Packaging: omit the crate's `Cargo.lock`; retain Cargo's `.cargo-ok` marker
-  (`{"v":1}` without newline); add this register. All remaining 75 files match.
+  (`{"v":1}` without newline); add this register. All remaining 74 files match.
 - MMCSS is an upstream `realtime` feature selected by the workspace, not a
   source delta. No dependency or manifest edits inside the crate.
 

@@ -35,3 +35,31 @@ shared RAII ownership of the command event. The last owner closes it after
 the last wait/signal, including failed construction and self-drop. Verify
 with Get-Process HandleCount under repeated rejected opens. This addresses
 the command-event part of findings 4/5 only; other teardown risks remain.
+
+### Packet lifetime follow-up
+
+Guard nonempty acquired packets until ReleaseBuffer. On timestamp failure
+or callback unwind, return the input frames or submit silent output. Never
+retry a failed release. Treat successful zero-frame input as empty, not as
+an initialized packet. SILENT uses an aligned, preallocated scratch buffer;
+borrow the COM service on each wake. This addresses the inherited packet
+paths identified in T-158. Invalid timestamp semantics still need native
+tests: the device position is excluded from gap inference, but CPAL's public
+timestamp has no validity bit.
+
+```sh
+printf '#[path="%s/vendor/cpal/src/host/wasapi/packet.rs"] mod packet;' "$PWD" | bash /tmp/opencode/rd-env rustc --edition=2021 --test - -o /tmp/opencode/f159-packet
+/tmp/opencode/f159-packet
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR="$PWD/target" CARGO_BUILD_JOBS=1 cargo check --locked -p cpal --target x86_64-pc-windows-msvc
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR="$PWD/target" CARGO_BUILD_JOBS=1 cargo clippy --locked -p cpal --target x86_64-pc-windows-msvc -- -D warnings
+python3 tools/check-cpal.py
+python3 tools/check-cpal.py --crate /tmp/opencode/f158.crate
+```
+
+Two mock-release tests passed (failed release, early error and unwind); MSVC
+target check and Clippy passed. The revised manifest verified 74 pristine
+files and nine local pins with and without the crate archive. Exercise actual
+empty success, SILENT, 24-bit conversion,
+invalid clock, device removal between acquisition and release, and specific
+ReleaseBuffer failures with a Windows test double. A Linux closure test does
+not execute COM calls or measure teardown latency.

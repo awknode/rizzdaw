@@ -16,6 +16,7 @@ pub use self::stream::Stream;
 use crate::{traits::HostTrait, Error, ErrorKind};
 
 mod device;
+mod packet;
 mod stream;
 
 /// The WASAPI host, the default windows host type.
