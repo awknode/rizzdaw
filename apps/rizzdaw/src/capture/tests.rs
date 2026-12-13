@@ -83,7 +83,7 @@ fn count_only_click_at_output_rate_stays_silent_before_input_and_after_count() {
 }
 
 #[test]
-fn speaker_xrun_rejoins_count_and_take_but_input_xrun_stops_capture() {
+fn speaker_xrun_rejoins_count_and_take_but_unrecoverable_clients_stop() {
     use device::Source;
     let live = Arc::new(Live::default());
     live.rate.store(44100, Relaxed);
@@ -232,6 +232,7 @@ fn stalled_error_consumer_bounds_memory_and_forces_shutdown() {
 fn monitoring_is_never_rearmed_by_preferences() {
     let prefs = Preferences {
         monitor: true,
+        strict: true,
         extra_passes: 4,
         offset_ms: -9,
         ..Default::default()
@@ -239,6 +240,8 @@ fn monitoring_is_never_rearmed_by_preferences() {
     let restored: Preferences =
         serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
     assert!(!restored.monitor);
+    assert!(restored.strict);
+    assert!(!serde_json::from_str::<Preferences>("{}").unwrap().strict);
     assert_eq!(restored.extra_passes, 0);
     assert_eq!(restored.offset_ms, -9);
 }
@@ -276,11 +279,49 @@ fn count_and_punch_finish_even_without_a_playback_device() {
     let batch = worker::record(dir.path().to_owned(), prefs, live.clone(), 240., 3840).unwrap();
     assert!(live.monitor_muted.load(Relaxed));
     assert!(live.output_error.get().is_some());
-    let (wav, ticks) = batch.delivery().unwrap();
-    assert_eq!(ticks, 3840);
-    let reader = hound::WavReader::open(wav).unwrap();
-    assert_eq!(reader.duration(), reader.spec().sample_rate);
-    assert!(live.received.load(Relaxed) >= 2 * u64::from(reader.duration()));
+    assert!(batch.fault.is_none());
+    check_virtual_punch(batch.delivery(), &live, dir.path(), 1);
+}
+
+// The unpaced ALSA null device may report host scheduling gaps. In that
+// case require timestamped segments, never a silently shortened WAV.
+#[cfg(target_os = "linux")]
+fn check_virtual_punch(result: Take, live: &Live, dir: &std::path::Path, channels: u16) {
+    let rate = live.rate.load(Relaxed);
+    assert_eq!(live.frames.load(Relaxed), u64::from(rate));
+    assert!(live.received.load(Relaxed) >= 2 * u64::from(rate));
+    if let Ok((wav, ticks)) = result {
+        assert_eq!(ticks, 3840);
+        let reader = hound::WavReader::open(wav).unwrap();
+        assert_eq!(reader.spec().channels, channels);
+        assert_eq!(reader.duration(), reader.spec().sample_rate);
+        return;
+    }
+    assert!(result.unwrap_err().contains("segments saved"));
+    assert!(live.split.load(Relaxed));
+    let manifest = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "json"))
+        .unwrap();
+    let entries: Vec<serde_json::Value> =
+        serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
+    let mut end = 0;
+    let mut anchored = false;
+    for entry in entries {
+        let offset = entry["part"]["offset"].as_u64().unwrap();
+        assert!(offset >= end);
+        let anchor = entry["part"]["capture_ns"].is_u64();
+        assert!(anchor || (offset == 0 && end == 0));
+        anchored |= anchor;
+        let reader = hound::WavReader::open(dir.join(entry["wav"].as_str().unwrap())).unwrap();
+        assert_eq!(reader.spec().channels, channels);
+        assert_eq!(reader.spec().sample_rate, rate);
+        assert_eq!(entry["frames"], reader.duration());
+        end = offset + u64::from(reader.duration());
+    }
+    assert!(anchored);
+    assert_eq!(end, u64::from(rate));
 }
 
 #[test]
@@ -331,13 +372,8 @@ fn alsa_null_capture_and_preview() {
         recorder.poll();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    let (wav, ticks) = recorder.take_finished().unwrap().unwrap();
-    assert_eq!(ticks, 3840);
-    let reader = hound::WavReader::open(wav).unwrap();
-    assert_eq!(reader.spec().channels, 2);
-    assert_eq!(reader.duration(), reader.spec().sample_rate);
+    check_virtual_punch(recorder.take_finished().unwrap(), &recorder.live, &dir, 2);
     assert!(recorder.take_finished().is_none());
-    drop(reader);
     std::fs::remove_dir_all(dir).unwrap();
     let mut preview = Audition::default();
     preview.play(vec![[0.25, 0.5]; 4410], 44100, true).unwrap();

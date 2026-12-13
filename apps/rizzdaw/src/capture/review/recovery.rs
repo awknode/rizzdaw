@@ -144,6 +144,7 @@ impl Candidate {
             spec: self.spec,
             pass: 1,
             passes: 1,
+            part: Default::default(),
             status: if self.interrupted {
                 TakeStatus::Partial
             } else {

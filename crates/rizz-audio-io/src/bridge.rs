@@ -15,6 +15,7 @@ use crate::renderer::AudioRenderer;
 /// chunks of at most `max_block` frames into the scratch buffers and convert
 /// into the device buffer.
 pub struct Bridge {
+    pub(crate) timing: Option<std::sync::Arc<crate::CallbackTiming>>,
     renderer: Box<dyn AudioRenderer>,
     left: Vec<f32>,
     right: Vec<f32>,
@@ -28,6 +29,7 @@ impl Bridge {
     #[must_use]
     pub fn new(renderer: Box<dyn AudioRenderer>) -> Self {
         Self {
+            timing: None,
             renderer,
             left: Vec::new(),
             right: Vec::new(),
@@ -80,6 +82,7 @@ impl Bridge {
             return;
         }
         let total = out.len() / channels;
+        let start = self.timing.as_ref().map(|_| std::time::Instant::now());
         let mut done = 0;
         while done < total {
             let n = self.max_block.min(total - done);
@@ -89,10 +92,14 @@ impl Bridge {
             done += n;
         }
         fill_silence(&mut out[total * channels..]);
+        if let (Some(start), Some(timing)) = (start, &self.timing) {
+            timing.record(total, start.elapsed());
+        }
     }
 
     /// Renders `frames` frames and discards them (Null driver). Allocation-free.
     pub fn render_discard(&mut self, frames: usize) {
+        let start = self.timing.as_ref().map(|_| std::time::Instant::now());
         if self.max_block == 0 {
             return;
         }
@@ -101,6 +108,9 @@ impl Bridge {
             let n = self.max_block.min(frames - done);
             self.render_chunk(n);
             done += n;
+        }
+        if let (Some(start), Some(timing)) = (start, &self.timing) {
+            timing.record(frames, start.elapsed());
         }
     }
 }

@@ -1,0 +1,94 @@
+# Foundation · consolidated Linux verification
+
+Tested `36353f23577fa34c62ddf1a8b25dda55bbd9bf77` on `preview/foundation`,
+based on `907ba411b34edb2d7afb7e3c6fac6278559e1f66`. This includes T-158
+through T-163. The proposed T-164 writer is outside this stack. Changes
+through `460914f` after the tested commit were documentation only.
+
+## Gate and integrations
+
+The confirmed run exited 0 for every command below. Worktree-specific
+target, two Cargo jobs, one Rust test thread, Xvfb and Vulkan. The local
+environment wrapper provided Rust, Linux libraries, Python and `pwsh`,
+offline dependencies, `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`
+and `WGPU_BACKEND=vulkan`. The standalone journeys lock was seeded from
+the Inspire worktree. Release artifacts used the preview's own storage
+at `/tmp/opencode/foundation-release` via `release` under this target.
+
+```sh
+export CARGO_TARGET_DIR=/dev/shm/foundation CARGO_BUILD_JOBS=2
+export RUST_TEST_THREADS=1 CARGO_PROFILE_RELEASE_DEBUG=0
+cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
+xvfb-run -a bash scripts/check-linux.sh
+xvfb-run -a cargo test --manifest-path tests/journeys/Cargo.toml --features gui --locked -- --nocapture
+cargo build --locked --release -p rizzdaw-cli
+cli="$CARGO_TARGET_DIR/release/rizzdaw-cli"
+for p in link mcp create pulse mix-map live-midi afterglow sound; do
+    python3 -B scripts/check-$p.py --cli "$cli"
+done
+python3 -B examples/factory/generate.py "$cli" --check --render
+python3 tools/check-renders.py "$cli"
+```
+
+| Check | Result |
+| --- | --- |
+| Formatting, locked workspace Clippy with all targets and `-D warnings` | Passed |
+| Locked workspace tests, `--no-fail-fast` | 1,087 passed, 0 failed, 16 ignored by default |
+| `cargo test --locked -p rizz-persist --features fault-injection` | 76 passed, 0 failed |
+| Dependency policy and cleanroom | Passed |
+| GUI journeys | 16/16 passed, including interrupted save and autosave |
+| CLI integration probes | 8/8 passed |
+| Factory | Byte comparison and render checks passed |
+
+## Additional fixture run
+
+With the debug CLI and plugin built, Xvfb and `xwininfo` available:
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/foundation CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 xvfb-run -a cargo test --locked --workspace --no-fail-fast -- --ignored
+```
+
+First run: 15 passed and the export collision fixture timed out. The first
+visible button was still moving as the dialog recentered. [T-162](T-162-linux.md)
+records the failure and the corrected targeting. At `7e2a342` all 16 passed,
+including editor lifecycle, engine and backend fault recovery, input layout,
+WAV export, CLAP restart and pending-edit persistence. Only tests and docs
+changed since the confirmed product build.
+
+Repeated the standard gate after that test correction at `7e2a342`:
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/foundation CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 xvfb-run -a bash scripts/check-linux.sh
+```
+
+Exit 0. Formatting, strict workspace Clippy, 1,087 default tests, 76
+persistence tests with fault injection, dependency checks and cleanroom all
+passed. The 16 opt-in tests above were counted separately.
+
+## Render evidence
+
+The release CLI produced the same complete PCM24 WAV hashes as the Inspire
+references at both 512 and 4096 frames, 48 kHz. Zero clipped samples in all
+six showcase files. Afterglow also matched at 64 frames.
+
+| Project | Frames | LUFS / dBFS | SHA-256 |
+| --- | ---: | --- | --- |
+| Gravity | 5,440,000 | −16.06 / −1.60 | `93e029c363475802a369b23d022549441f8c8fdfb9773355b44ddba0874bfb27` |
+| Neon Cathedral | 6,451,200 | −15.77 / −1.63 | `0740e2755f8a11ffe2888d5453b1c6f7cc5d4d69ef5c299cf8b1b00e115d2156` |
+| Paper Lanterns | 5,760,000 | −16.98 / −1.60 | `1704522f2a1b34092c3eea9660d5b086475d224cf98fd6741ee0fc0bf5892344` |
+| Afterglow | 384,000 | Hash probe | `90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af` |
+
+## Failures and scope
+
+The initial integrated gate failed on the short recording drawer, Linux
+shell and spike images and the debug arrange sweep. The drawer layout and
+title caching were corrected and Linux references reviewed separately from
+Windows. At `14927f9` the sole remaining gate failure was 220 pixels on
+the large demo. The wrap correction restored the two complete labels;
+the existing image passed. See [T-162](T-162-linux.md) for timings and
+the targeted retest. All comparisons used the original tolerances.
+
+The [one-hour null measurement](T-161-linux.md) exceeded the xrun budget.
+This gate does not establish real-time stability, native driver behavior,
+audible quality or Windows acceptance. Follow the [Windows handoff](../handoff/foundation-windows.md)
+for the hardware and native integration checks.

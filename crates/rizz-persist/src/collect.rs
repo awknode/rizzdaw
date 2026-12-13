@@ -210,7 +210,8 @@ pub fn collect_and_save(
             &std::io::Error::other("expected a local media folder"),
         ));
     }
-    let media_dir_abs = std::path::absolute(&media_dir).map_err(|e| io_err(&media_dir, &e))?;
+    let media_dir_abs =
+        crate::paths::canonical_path(&media_dir).map_err(|e| io_err(&media_dir, &e))?;
     let folder_name = format!("{} Media", project_name(project_file));
 
     let mut out = doc.clone();

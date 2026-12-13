@@ -18,7 +18,8 @@ use crate::plan::RenderPlan;
 /// `ScopeQueue` consumers. Use from one non-real-time thread.
 pub struct EngineHandle {
     plans: Producer<Arc<RenderPlan>>,
-    cmds: Producer<TransportCmd>,
+    cmds: Producer<(u64, TransportCmd)>,
+    submitted: u64,
     status: Arc<EngineStatus>,
     meters: Consumer<MeterFrame>,
     scope: Consumer<ScopeSample>,
@@ -35,7 +36,7 @@ impl std::fmt::Debug for EngineHandle {
 impl EngineHandle {
     pub(crate) fn new(
         plans: Producer<Arc<RenderPlan>>,
-        cmds: Producer<TransportCmd>,
+        cmds: Producer<(u64, TransportCmd)>,
         status: Arc<EngineStatus>,
         meters: Consumer<MeterFrame>,
         scope: Consumer<ScopeSample>,
@@ -43,6 +44,7 @@ impl EngineHandle {
         Self {
             plans,
             cmds,
+            submitted: 0,
             status,
             meters,
             scope,
@@ -89,7 +91,10 @@ impl EngineCommandSink for EngineHandle {
             return Err(SinkError::Disconnected);
         }
         match self.plans.push(plan) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.submitted = self.submitted.wrapping_add(1);
+                Ok(())
+            }
             // The rejected plan is dropped here, on the caller's thread.
             Err(PushError::Full(_)) => Err(SinkError::QueueFull),
         }
@@ -99,7 +104,9 @@ impl EngineCommandSink for EngineHandle {
         if self.cmds.is_abandoned() {
             return Err(SinkError::Disconnected);
         }
-        self.cmds.push(cmd).map_err(|_| SinkError::QueueFull)
+        self.cmds
+            .push((self.submitted, cmd))
+            .map_err(|_| SinkError::QueueFull)
     }
 }
 

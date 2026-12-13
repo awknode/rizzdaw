@@ -194,6 +194,20 @@ impl Session {
             notices,
             requests: vec![],
         };
+        use crate::RecoveryPolicy;
+        match options.recovery {
+            RecoveryPolicy::Ask => {}
+            RecoveryPolicy::Defer => s.recovery.clear(),
+            RecoveryPolicy::Restore if !s.recovery.is_empty() => {
+                s.restore_recovery()?;
+                return Ok(s);
+            }
+            RecoveryPolicy::Restore => {}
+            RecoveryPolicy::Discard => {
+                s.discard_recovery()?;
+                s.recovery.clear(); // defer unrelated offers, never batch-delete
+            }
+        }
         if s.recovery.is_empty()
             && let Some(path) = &options.project
         {
@@ -351,7 +365,8 @@ impl Session {
         if self.is_saving() {
             return Err("Please wait for saving to finish".into());
         }
-        let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+        let path = rizz_persist::paths::canonical_path(path)
+            .map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
         let origin_hash = rizz_persist::paths::hash_file(&path)
             .map_err(|e| format!("Cannot verify {}: {e}", path.display()))?;
         let loaded = project::load(&path)?;
@@ -439,6 +454,13 @@ impl Session {
             return Err("Finish saving or importing first".into());
         }
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+        // Retain an existing origin so the worker can detect replacement
+        // by a symlink before checking the original generation.
+        let path = if self.source.as_ref() == Some(&path) {
+            path
+        } else {
+            rizz_persist::paths::canonical_path(&path).unwrap_or(path)
+        };
         if kind == SaveKind::Json && self.source.as_ref() == Some(&path) {
             return Err("Export to a different file".into());
         }
@@ -567,7 +589,8 @@ impl Session {
             }
         }
         if saved.kind != SaveKind::Autosave {
-            self.notices.push(format!("Saved {}", saved.path.display()));
+            let name = saved.path.file_name().unwrap_or_default().to_string_lossy();
+            self.notices.push(format!("Saved {name}"));
         }
         Ok(())
     }

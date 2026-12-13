@@ -180,6 +180,12 @@ pub struct AudioIo {
 }
 
 impl AudioIo {
+    /// Install instrumentation between callbacks. A busy bridge must be retried
+    /// by the caller; do not hold it while allocating the histogram.
+    pub fn try_measure(&self, timing: Arc<crate::CallbackTiming>) -> bool {
+        self.slot.try_with(|b| b.timing = Some(timing)).is_some()
+    }
+
     /// Creates a controller in the `Null` state with the Null driver
     /// running. Call [`AudioIo::open`] to start a device.
     #[must_use]

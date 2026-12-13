@@ -121,16 +121,15 @@ impl Stream {
 
 pub(super) fn errors(
     failed: Arc<AtomicBool>,
-    output_xruns: Option<Arc<AtomicU64>>,
+    recoverable_xruns: Option<Arc<AtomicU64>>,
 ) -> (
     impl FnMut(cpal::Error) + Send + 'static,
     Consumer<Diagnostic>,
 ) {
     let (mut tx, rx) = RingBuffer::new(1024);
     let report = move |error: cpal::Error| {
-        // CPAL can re-prime playback after an underrun. Only the optional
-        // monitor opts in: lost *input* samples must always end the take.
-        let fatal = match (error.kind(), &output_xruns) {
+        // Only clients with a recovery policy opt in. Probes remain strict.
+        let fatal = match (error.kind(), &recoverable_xruns) {
             (ErrorKind::RealtimeDenied, _) => false,
             (ErrorKind::Xrun, Some(total)) => {
                 total.fetch_add(1, Relaxed);

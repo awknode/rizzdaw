@@ -225,9 +225,15 @@ fn dialog_exports_resampled_pcm24_and_reports_a_collision() {
         h.run_steps(2);
     }
     let path = case.0.join("Mix.wav");
+    // Publishing replaces the progress bar with a taller, recentered summary.
+    // kittest queues pointer coordinates, so target the settled button.
+    let mut previous = None;
     until(|| {
         h.step();
-        h.query_by_label("Start export").is_some()
+        let current = h.query_by_label("Start export").map(|node| node.rect());
+        let stable = current.is_some() && current == previous;
+        previous = current;
+        stable
     });
     let reader = hound::WavReader::open(&path).unwrap();
     assert_eq!(reader.duration(), 44_100);

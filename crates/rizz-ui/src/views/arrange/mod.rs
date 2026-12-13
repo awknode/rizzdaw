@@ -170,6 +170,8 @@ struct Marquee {
 /// Arrange view state: zoom, scroll, editing interaction state.
 #[derive(Debug, Clone)]
 pub struct ArrangeView {
+    /// A scripted launch or explicit project should open directly on the lanes.
+    pub skip_welcome: bool,
     /// Editable sources projected by the native host, keyed by stable clip ID.
     pub previews: std::sync::Arc<crate::model::visual::ClipPreviews>,
     /// Prefer the audio waveform even for editable musical clips.
@@ -239,6 +241,7 @@ impl Default for ArrangeView {
         Self {
             previews: Default::default(),
             waveform_only: false,
+            skip_welcome: false,
             overview_open: true,
             overview_drag: None,
             take: None,
@@ -1519,10 +1522,7 @@ impl ArrangeView {
                     music::badge(&tp, &p.music, head, lanes, &mut title, alpha);
                 }
                 if let Some(slot) = title {
-                    let mut job =
-                        egui::text::LayoutJob::simple_singleline(label, theme::medium(11.), TEXT);
-                    job.wrap = egui::text::TextWrapping::truncate_at_width(slot.width());
-                    let galley = tp.layout_job(job);
+                    let galley = clip_title(&tp, label, slot.width(), 11., TEXT);
                     tp.with_clip_rect(slot).galley(
                         Pos2::new(slot.left(), head.center().y - galley.size().y * 0.5),
                         galley,
@@ -1532,13 +1532,16 @@ impl ArrangeView {
                 continue;
             }
             let x = head.left().max(lanes.left()) + 6.0;
-            tp.text(
-                Pos2::new(x, head.center().y),
-                Align2::LEFT_CENTER,
-                label,
-                theme::medium(10.5),
-                TEXT.gamma_multiply(alpha),
-            );
+            let color = TEXT.gamma_multiply(alpha);
+            let room = head.right().min(lanes.right()) - x - 6.;
+            if room > 0. {
+                let galley = clip_title(&tp, label, room, 10.5, color);
+                tp.galley(
+                    Pos2::new(x, head.center().y - galley.size().y * 0.5),
+                    galley,
+                    color,
+                );
+            }
         }
 
         if native && lanes_resp.secondary_clicked() && ui.rect_contains_pointer(lanes) {
@@ -1740,7 +1743,7 @@ impl ArrangeView {
                 x_of(focus.target.at as f64),
                 x_of(focus.tail),
             );
-        } else if native && doc.tracks.is_empty() {
+        } else if native && doc.tracks.is_empty() && !self.skip_welcome {
             welcome(ui, lanes, intents);
         }
         ui.set_clip_rect(clip_rect);
@@ -2201,6 +2204,42 @@ impl ArrangeView {
             TEXT_DIM,
         );
     }
+}
+
+// Numbered variations must remain distinguishable at narrow zoom levels.
+fn clip_title(
+    painter: &egui::Painter,
+    label: String,
+    width: f32,
+    size: f32,
+    color: egui::Color32,
+) -> std::sync::Arc<egui::Galley> {
+    // During a zoom sweep every slot changes width every frame. Keep the
+    // complete title in egui's layout cache and only constrain shortened text.
+    let job = |text| egui::text::LayoutJob::simple_singleline(text, theme::medium(size), color);
+    let full = painter.layout_job(job(label));
+    if full.size().x <= width {
+        return full;
+    }
+    // The reported size is rounded. At the boundary egui's precise cursor
+    // and wrap allowance can still fit the whole title (e.g. "Drums 12").
+    if full.size().x - width <= 1.0 {
+        let mut exact = job(full.text().to_owned());
+        exact.wrap = egui::text::TextWrapping::truncate_at_width(width);
+        let fitted = painter.layout_job(exact);
+        if !fitted.elided {
+            return fitted;
+        }
+    }
+    let name = full.text().trim_end_matches(" — media missing");
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let mut short = if !stem.is_empty() && stem.len() < name.len() {
+        job(format!("{} · {}", &name[stem.len()..], stem.trim_end()))
+    } else {
+        job(full.text().to_owned())
+    };
+    short.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    painter.layout_job(short)
 }
 
 /// Keep names clear of the fade corners and the entire gain *hit box*.

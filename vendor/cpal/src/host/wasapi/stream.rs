@@ -1,10 +1,9 @@
 use std::{
     cell::Cell,
-    mem,
     ops::ControlFlow,
     ptr, slice,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU8, Ordering},
         mpsc::{channel, Receiver, Sender},
         Arc,
     },
@@ -44,30 +43,30 @@ pub(crate) fn com_trace(token: usize, action: &str) {
     }
 }
 
-/// Returns the current default audio endpoint for `flow`, or `None` if none exists.
-///
-/// Used by `OnDeviceStateChanged` and `OnDeviceRemoved` to cover the edge case where the
-/// default device becomes unavailable with no replacement: in that situation Windows does
-/// not fire `OnDefaultDeviceChanged`, so these callbacks must signal the run loop instead.
-/// When a replacement *does* exist this returns `Some` and we skip signalling, letting
-/// `OnDefaultDeviceChanged` fire as the sole notifier and avoiding a double wakeup.
-fn get_current_default(flow: Audio::EDataFlow) -> Option<Audio::IMMDevice> {
-    super::device::current_default_endpoint(flow)
+const DEFAULT_CHANGED: u8 = 1;
+const CHECK_AVAILABILITY: u8 = 2;
+
+struct NotificationSignal {
+    event: SendEventHandle,
+    pending: AtomicU8,
 }
 
-/// Fires a Windows auto-reset event when the system default audio device changes.
-pub(crate) struct DefaultDeviceMonitor {
+impl NotificationSignal {
+    fn notify(&self, reason: u8) {
+        self.pending.fetch_or(reason, Ordering::Release);
+        // SAFETY: the callback retains this event. On failure the worker can
+        // still observe the reason on its next audio or command wakeup.
+        let _ = unsafe { Threading::SetEvent(self.event.0) };
+    }
+}
+
+/// Created, queried and unregistered on the stream owner thread only.
+struct DefaultDeviceMonitor {
+    flow: Audio::EDataFlow,
     enumerator: Audio::IMMDeviceEnumerator,
     client: Audio::IMMNotificationClient,
-    event: Foundation::HANDLE,
-    pub(crate) pending_device_changed: Arc<AtomicBool>,
+    signal: Arc<NotificationSignal>,
 }
-
-// SAFETY: `IMMDeviceEnumerator` and `IMMNotificationClient` are COM objects used only for
-// register/unregister (in new/drop) and `SetEvent` (from the Windows notification thread).
-// All of these are thread-safe operations on Windows.
-unsafe impl Send for DefaultDeviceMonitor {}
-unsafe impl Sync for DefaultDeviceMonitor {}
 
 impl DefaultDeviceMonitor {
     /// Creates a monitor whose COM objects live on the calling thread.
@@ -89,11 +88,13 @@ impl DefaultDeviceMonitor {
         let event =
             unsafe { Threading::CreateEventW(None, false, false, None).map_err(Error::from)? };
 
-        let pending_device_changed = Arc::new(AtomicBool::new(false));
+        let signal = Arc::new(NotificationSignal {
+            event: SendEventHandle(event),
+            pending: AtomicU8::new(0),
+        });
         let client: Audio::IMMNotificationClient = DefaultDeviceNotificationImpl {
             flow,
-            event,
-            pending_device_changed: pending_device_changed.clone(),
+            signal: signal.clone(),
         }
         .into();
 
@@ -104,34 +105,44 @@ impl DefaultDeviceMonitor {
         }
 
         Ok(Self {
+            flow,
             enumerator,
             client,
-            event,
-            pending_device_changed,
+            signal,
         })
+    }
+
+    fn take_change(&self) -> Option<Error> {
+        let reasons = self.signal.pending.swap(0, Ordering::Acquire);
+        if reasons == 0 {
+            return None;
+        }
+        // SAFETY: use our own enumerator, never the process-wide cache or a
+        // notification thread. A removal alone may be for an unrelated device.
+        let current = unsafe {
+            self.enumerator
+                .GetDefaultAudioEndpoint(self.flow, Audio::eConsole)
+        };
+        match current {
+            Err(_) => Some(ErrorKind::DeviceNotAvailable.into()),
+            Ok(_) if reasons & DEFAULT_CHANGED != 0 => Some(ErrorKind::StreamInvalidated.into()),
+            Ok(_) => None,
+        }
     }
 }
 
 impl Drop for DefaultDeviceMonitor {
     fn drop(&mut self) {
-        // Ensure COM is initialised on this thread before making COM calls. Drop can run on
-        // any thread (e.g. the audio run thread), which may not have called CoInitialize.
-        crate::host::com::com_initialized();
+        // Registration does not own a COM reference. If unregister fails we
+        // cannot safely free the callback OR its event. Retain a reference
+        // for process lifetime rather than risk a late call into freed memory.
         unsafe {
-            // Synchronous: waits for any in-progress IMMNotificationClient callback to finish
-            // before returning. Notification callbacks must not invoke the user error callback:
-            // if the user dropped the Stream in response, this call would deadlock waiting for
-            // the in-progress callback. Instead, callbacks set `pending_device_changed` and
-            // the audio thread delivers the error on its next iteration.
-            //
-            // Only close the event handle on success; if unregister fails the callback may
-            // still hold a reference and could later call SetEvent on a closed/reused handle.
             if self
                 .enumerator
                 .UnregisterEndpointNotificationCallback(&self.client)
-                .is_ok()
+                .is_err()
             {
-                let _ = Foundation::CloseHandle(self.event);
+                std::mem::forget(self.client.clone());
             }
         }
     }
@@ -140,8 +151,7 @@ impl Drop for DefaultDeviceMonitor {
 #[windows::core::implement(Audio::IMMNotificationClient)]
 struct DefaultDeviceNotificationImpl {
     flow: Audio::EDataFlow,
-    event: Foundation::HANDLE,
-    pending_device_changed: Arc<AtomicBool>,
+    signal: Arc<NotificationSignal>,
 }
 
 impl Audio::IMMNotificationClient_Impl for DefaultDeviceNotificationImpl_Impl {
@@ -152,13 +162,7 @@ impl Audio::IMMNotificationClient_Impl for DefaultDeviceNotificationImpl_Impl {
         _pwstrdefaultdeviceid: &windows::core::PCWSTR,
     ) -> windows::core::Result<()> {
         if flow == self.flow && role == Audio::eConsole {
-            // SAFETY: event handle is valid for the lifetime of DefaultDeviceMonitor, which
-            // outlives all uses of this HANDLE copy.
-            unsafe {
-                if Threading::SetEvent(self.event).is_err() {
-                    self.pending_device_changed.store(true, Ordering::Relaxed);
-                }
-            }
+            self.signal.notify(DEFAULT_CHANGED);
         }
         Ok(())
     }
@@ -172,19 +176,11 @@ impl Audio::IMMNotificationClient_Impl for DefaultDeviceNotificationImpl_Impl {
         // collection but produces no audio. `OnDeviceRemoved` does *not* fire for this state.
         // `DEVICE_STATE_NOTPRESENT`: hardware absent; endpoint may persist as a ghost record.
         // `DEVICE_STATE_DISABLED`: device was manually disabled by the user.
-        //
-        // Only signal when there is no replacement default; if one exists `OnDefaultDeviceChanged`
-        // will fire instead, avoiding a double wakeup.
         let is_unavailable = dwnewstate == Audio::DEVICE_STATE_DISABLED
             || dwnewstate == Audio::DEVICE_STATE_NOTPRESENT
             || dwnewstate == Audio::DEVICE_STATE_UNPLUGGED;
-        if is_unavailable && get_current_default(self.flow).is_none() {
-            // SAFETY: event handle is valid for the lifetime of DefaultDeviceMonitor.
-            unsafe {
-                if Threading::SetEvent(self.event).is_err() {
-                    self.pending_device_changed.store(true, Ordering::Relaxed);
-                }
-            }
+        if is_unavailable {
+            self.signal.notify(CHECK_AVAILABILITY);
         }
         Ok(())
     }
@@ -194,16 +190,7 @@ impl Audio::IMMNotificationClient_Impl for DefaultDeviceNotificationImpl_Impl {
     }
 
     fn OnDeviceRemoved(&self, _pwstrdeviceid: &windows::core::PCWSTR) -> windows::core::Result<()> {
-        // Only signal when there is no replacement default; if one exists `OnDefaultDeviceChanged`
-        // will fire instead, avoiding a double wakeup.
-        if get_current_default(self.flow).is_none() {
-            // SAFETY: event handle is valid for the lifetime of DefaultDeviceMonitor.
-            unsafe {
-                if Threading::SetEvent(self.event).is_err() {
-                    self.pending_device_changed.store(true, Ordering::Relaxed);
-                }
-            }
-        }
+        self.signal.notify(CHECK_AVAILABILITY);
         Ok(())
     }
 
@@ -230,7 +217,7 @@ pub struct Stream {
 
     // This event is signalled after a new entry is added to `commands`, so that the `run()`
     // method can be notified.
-    pending_scheduled_event: Foundation::HANDLE,
+    pending_scheduled_event: Arc<SendEventHandle>,
 
     // Callback size in frames.
     period_frames: FrameCount,
@@ -275,31 +262,14 @@ struct RunContext {
 
     commands: Receiver<Command>,
 
-    // Set by a device-change notification callback when SetEvent fails.
-    pending_device_changed: Option<Arc<AtomicBool>>,
-
-    // Set when this stream tracks the default device, rather than a pinned one.
-    default_device_flow: Option<Audio::EDataFlow>,
-
-    // Owned here so the worker thread closes it on exit in a self-join case.
-    pending_scheduled_event: Foundation::HANDLE,
+    // Keep the event alive through the last wait, including self-drop.
+    _command_event: Arc<SendEventHandle>,
 
     // Present for default-device streams. Owned by the worker thread so that the
     // notification client is unregistered and the enumerator released on the same
     // thread that created them.
-    _default_device_monitor: Option<DefaultDeviceMonitor>,
+    monitor: Option<DefaultDeviceMonitor>,
 }
-
-impl Drop for RunContext {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = Foundation::CloseHandle(self.pending_scheduled_event);
-        }
-    }
-}
-
-// Once we start running the eventloop, the RunContext will not be moved.
-unsafe impl Send for RunContext {}
 
 pub enum Command {
     PlayStream,
@@ -314,7 +284,18 @@ pub enum Command {
 /// COM interfaces they carry no thread affinity.
 struct SendEventHandle(Foundation::HANDLE);
 unsafe impl Send for SendEventHandle {}
+// SAFETY: concurrent signaling and waiting are supported. Both owners keep
+// a strong reference across the syscall, so the handle cannot be recycled.
+unsafe impl Sync for SendEventHandle {}
 
+impl Drop for SendEventHandle {
+    fn drop(&mut self) {
+        // SAFETY: this wrapper is the single owner of a CreateEvent handle.
+        unsafe {
+            let _ = Foundation::CloseHandle(self.0);
+        }
+    }
+}
 
 pub enum AudioClientFlow {
     Render {
@@ -341,12 +322,12 @@ pub struct StreamInner {
     // hardware, deterministically, at any system load). The existing
     // `device_position != 0` guard only covers the very first GetBuffer
     // call, so the transient still surfaces as a spurious xrun on every
-    // stream start. Because a discontinuity is only meaningful relative to
-    // data the client has already captured, xrun reporting is suppressed
-    // until the first 100 ms of audio (sample_rate / 10 frames) has been
-    // delivered after each (re)start; genuine mid-stream overruns after
+    // stream start. During the first 100 ms of delivered audio, count
+    // ambiguous flags but report confirmed forward gaps immediately;
+    // genuine mid-stream overruns after
     // that point are still reported. Worker-thread confined, hence Cell.
     pub capture_frames_since_start: Cell<u64>,
+    pub capture_expected_position: Cell<Option<u64>>,
     // Number of frames of audio data in the underlying buffer allocated by WASAPI.
     pub max_frames_in_buffer: FrameCount,
     // Callback size in frames.
@@ -383,7 +364,8 @@ impl Stream {
         let pending_scheduled_event = unsafe {
             Threading::CreateEventA(None, false, false, windows::core::PCSTR(ptr::null()))
         }
-        .expect("cpal: could not create input stream event");
+        .map_err(Error::from)?;
+        let pending_scheduled_event = Arc::new(SendEventHandle(pending_scheduled_event));
         let (tx, rx) = channel();
         let (init_tx, init_rx) = channel();
 
@@ -399,7 +381,7 @@ impl Stream {
         let mut latch = Latch::new();
         let waiter = latch.waiter();
 
-        let worker_event = SendEventHandle(pending_scheduled_event);
+        let worker_event = Arc::clone(&pending_scheduled_event);
         let thread = thread::Builder::new()
             .name("cpal_wasapi_in".to_owned())
             .spawn(move || {
@@ -455,19 +437,14 @@ impl Stream {
 
                 let mut handles = vec![pending_scheduled_event, stream_inner.event];
                 if let Some(ref monitor) = monitor {
-                    handles.push(monitor.event);
+                    handles.push(monitor.signal.event.0);
                 }
-                let pending_device_changed = monitor
-                    .as_ref()
-                    .map(|m| m.pending_device_changed.clone());
                 let run_context = RunContext {
                     handles,
                     stream: stream_inner,
                     commands: rx,
-                    pending_device_changed,
-                    default_device_flow,
-                    pending_scheduled_event,
-                    _default_device_monitor: monitor,
+                    _command_event: worker_event,
+                    monitor,
                 };
 
                 waiter.wait();
@@ -525,7 +502,8 @@ impl Stream {
         let pending_scheduled_event = unsafe {
             Threading::CreateEventA(None, false, false, windows::core::PCSTR(ptr::null()))
         }
-        .expect("cpal: could not create output stream event");
+        .map_err(Error::from)?;
+        let pending_scheduled_event = Arc::new(SendEventHandle(pending_scheduled_event));
         let (tx, rx) = channel();
         let (init_tx, init_rx) = channel();
 
@@ -541,7 +519,7 @@ impl Stream {
         let mut latch = Latch::new();
         let waiter = latch.waiter();
 
-        let worker_event = SendEventHandle(pending_scheduled_event);
+        let worker_event = Arc::clone(&pending_scheduled_event);
         let thread = thread::Builder::new()
             .name("cpal_wasapi_out".to_owned())
             .spawn(move || {
@@ -592,19 +570,14 @@ impl Stream {
 
                 let mut handles = vec![pending_scheduled_event, stream_inner.event];
                 if let Some(ref monitor) = monitor {
-                    handles.push(monitor.event);
+                    handles.push(monitor.signal.event.0);
                 }
-                let pending_device_changed = monitor
-                    .as_ref()
-                    .map(|m| m.pending_device_changed.clone());
                 let run_context = RunContext {
                     handles,
                     stream: stream_inner,
                     commands: rx,
-                    pending_device_changed,
-                    default_device_flow,
-                    pending_scheduled_event,
-                    _default_device_monitor: monitor,
+                    _command_event: worker_event,
+                    monitor,
                 };
 
                 waiter.wait();
@@ -661,8 +634,7 @@ impl Stream {
         };
         self.commands.send(command).map_err(|_| invalidated())?;
         unsafe {
-            // The worker thread may have already closed this handle on exit.
-            Threading::SetEvent(self.pending_scheduled_event).map_err(|_| invalidated())?;
+            Threading::SetEvent(self.pending_scheduled_event.0).map_err(|_| invalidated())?;
         }
         Ok(())
     }
@@ -676,9 +648,8 @@ impl Drop for Stream {
         let _ = self.push_command(Command::Terminate);
         if let Some(handle) = self.thread.take() {
             // Prevent self-join: Terminate was sent; the thread exits after the current callback
-            // returns. pending_scheduled_event is closed by RunContext::drop on the worker thread,
-            // covering both the self-join case (where we cannot join here) and the normal case
-            // (where the thread exits and drops RunContext before join() returns).
+            // returns. The last owner closes the command event after both
+            // signaling and waiting have finished, regardless of exit order.
             if handle.thread().id() != std::thread::current().id() {
                 let _ = handle.join();
             }
@@ -739,6 +710,7 @@ fn process_commands(run_context: &mut RunContext) -> Result<bool, Error> {
                         .Start()
                         .context("Failed to start audio client")?;
                     run_context.stream.capture_frames_since_start.set(0);
+                    run_context.stream.capture_expected_position.set(None);
                     run_context.stream.playing = true;
                 }
             },
@@ -806,22 +778,31 @@ fn run_input(
     data_callback: &mut dyn FnMut(&Data, &InputCallbackInfo),
     error_callback: &ErrorCallbackArc,
 ) {
+    // Allocate before promotion and before starting capture. Align for all
+    // WASAPI formats. SILENT packets need not supply usable sample bytes.
+    let stream = &run_ctxt.stream;
+    let Some(bytes) =
+        (stream.max_frames_in_buffer as usize).checked_mul(stream.bytes_per_frame as usize)
+    else {
+        emit_error(error_callback, ErrorKind::InvalidInput.into());
+        return;
+    };
+    let mut scratch = vec![0u64; bytes.div_ceil(size_of::<u64>())];
+    // SAFETY: initialized storage at least `bytes` long; scratch isn't used
+    // elsewhere while this slice is live.
+    let scratch_buffer = unsafe { slice::from_raw_parts_mut(scratch.as_mut_ptr().cast(), bytes) };
+
     #[cfg(feature = "realtime")]
-    if let Err(err) = boost_current_thread_priority(
+    let _mmcss = match boost_current_thread_priority(
         run_ctxt.stream.period_frames,
         run_ctxt.stream.config.sample_rate,
     ) {
-        emit_error(error_callback, err);
-    }
-
-    let stream = &run_ctxt.stream;
-    let scratch_len = if stream.sample_format == SampleFormat::I24 {
-        stream.max_frames_in_buffer as usize * stream.bytes_per_frame as usize / size_of::<i32>()
-    } else {
-        // The scratch buffer won't be used in this case.
-        0 // Vec::with_capacity(0) does not allocate.
+        Ok(handle) => MmcssDemote(handle),
+        Err(err) => {
+            emit_error(error_callback, err);
+            MmcssDemote(None)
+        }
     };
-    let mut scratch_buffer = vec![0; scratch_len].into_boxed_slice();
 
     loop {
         match process_commands_and_await_signal(&mut run_ctxt, error_callback) {
@@ -830,7 +811,7 @@ fn run_input(
             ControlFlow::Continue(true) => {}
         }
         let capture_client = match run_ctxt.stream.client_flow {
-            AudioClientFlow::Capture { ref capture_client } => capture_client.clone(),
+            AudioClientFlow::Capture { ref capture_client } => capture_client,
             _ => unreachable!(),
         };
         if let Err(err) = process_input(
@@ -838,7 +819,7 @@ fn run_input(
             capture_client,
             data_callback,
             error_callback,
-            &mut scratch_buffer,
+            scratch_buffer,
         ) {
             emit_error(error_callback, err);
             break;
@@ -852,12 +833,16 @@ fn run_output(
     error_callback: &ErrorCallbackArc,
 ) {
     #[cfg(feature = "realtime")]
-    if let Err(err) = boost_current_thread_priority(
+    let _mmcss = match boost_current_thread_priority(
         run_ctxt.stream.period_frames,
         run_ctxt.stream.config.sample_rate,
     ) {
-        emit_error(error_callback, err);
-    }
+        Ok(handle) => MmcssDemote(handle),
+        Err(err) => {
+            emit_error(error_callback, err);
+            MmcssDemote(None)
+        }
+    };
 
     // The clock frequency is constant for the stream's lifetime.
     let clock_frequency = match unsafe { run_ctxt.stream.audio_clock.GetFrequency() }
@@ -888,7 +873,7 @@ fn run_output(
             ControlFlow::Continue(true) => {}
         }
         let render_client = match run_ctxt.stream.client_flow {
-            AudioClientFlow::Render { ref render_client } => render_client.clone(),
+            AudioClientFlow::Render { ref render_client } => render_client,
             _ => unreachable!(),
         };
         if let Err(err) = process_output(
@@ -909,22 +894,34 @@ fn run_output(
 fn boost_current_thread_priority(
     period_frames: FrameCount,
     sample_rate: SampleRate,
-) -> Result<(), Error> {
+) -> Result<Option<audio_thread_priority::RtPriorityHandle>, Error> {
     match audio_thread_priority::promote_current_thread_to_real_time(period_frames, sample_rate) {
-        Ok(_) => Ok(()),
+        Ok(handle) => Ok(Some(handle)),
         Err(_) => unsafe {
             let thread_handle = Threading::GetCurrentThread();
             Threading::SetThreadPriority(thread_handle, Threading::THREAD_PRIORITY_TIME_CRITICAL)
-                .context("Failed to promote audio thread to real-time priority")
+                .context("Failed to promote audio thread to real-time priority")?;
+            Ok(None)
         },
     }
 }
 
-// WASAPI never rebinds the IAudioClient, so report what's actually true instead of DeviceChanged.
-fn default_device_change_error(flow: Option<Audio::EDataFlow>) -> Error {
-    match flow.and_then(get_current_default) {
-        None => ErrorKind::DeviceNotAvailable.into(),
-        Some(_) => ErrorKind::StreamInvalidated.into(),
+/// Demotes the worker thread on scope exit, which also closes the MMCSS task
+/// handle: `AvSetMmThreadCharacteristicsW` returns one kernel handle per call
+/// and only `AvRevertMmThreadCharacteristics` releases it. `RtPriorityHandle`
+/// has no `Drop` of its own, so without this guard every stream worker thread
+/// leaks one process handle on exit (RizzDAW patch: upstream cpal 0.18.2 has
+/// the same defect; reported as normal-path handle growth in repeated stream
+/// cycles). Runs once per worker thread at teardown, never in the callback.
+#[cfg(feature = "realtime")]
+struct MmcssDemote(Option<audio_thread_priority::RtPriorityHandle>);
+
+#[cfg(feature = "realtime")]
+impl Drop for MmcssDemote {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            let _ = audio_thread_priority::demote_current_thread_from_real_time(handle);
+        }
     }
 }
 
@@ -942,13 +939,12 @@ fn process_commands_and_await_signal(
         }
     };
 
-    if let Some(ref flag) = run_context.pending_device_changed {
-        if flag.swap(false, Ordering::Relaxed) {
-            emit_error(
-                error_callback,
-                default_device_change_error(run_context.default_device_flow),
-            );
-        }
+    if let Some(change) = run_context
+        .monitor
+        .as_ref()
+        .and_then(DefaultDeviceMonitor::take_change)
+    {
+        emit_error(error_callback, change);
     }
 
     // Wait for any of the handles to be signalled.
@@ -965,10 +961,7 @@ fn process_commands_and_await_signal(
     // Continue(true)  = audio event fired, proceed to process audio this iteration.
     // Continue(false) = command or device-change event, loop around and wait again.
     if handle_idx >= 2 {
-        emit_error(
-            error_callback,
-            default_device_change_error(run_context.default_device_flow),
-        );
+        // Read coalesced reasons exactly once at the top of the next turn.
         return ControlFlow::Continue(false);
     }
     ControlFlow::Continue(handle_idx != 0)
@@ -977,16 +970,16 @@ fn process_commands_and_await_signal(
 // The loop for processing pending input data.
 fn process_input(
     stream: &StreamInner,
-    capture_client: Audio::IAudioCaptureClient,
+    capture_client: &Audio::IAudioCaptureClient,
     data_callback: &mut dyn FnMut(&Data, &InputCallbackInfo),
     error_callback: &ErrorCallbackArc,
-    scratch_buffer: &mut [i32],
+    scratch_buffer: &mut [u8],
 ) -> Result<(), Error> {
     unsafe {
         // Get the available data in the shared buffer.
-        let mut buffer: *mut u8 = ptr::null_mut();
-        let mut flags = mem::MaybeUninit::uninit();
         loop {
+            let mut buffer: *mut u8 = ptr::null_mut();
+            let mut flags = 0;
             let mut frames_available = match capture_client.GetNextPacketSize() {
                 Ok(0) => return Ok(()),
                 Ok(f) => f,
@@ -994,31 +987,33 @@ fn process_input(
             };
             let mut qpc_position: u64 = 0;
             let mut device_position: u64 = 0;
-            let result = capture_client.GetBuffer(
+            capture_client.GetBuffer(
                 &mut buffer,
                 &mut frames_available,
-                flags.as_mut_ptr(),
+                &mut flags,
                 Some(&mut device_position),
                 Some(&mut qpc_position),
-            );
-
-            match result {
-                // TODO: Can this happen?
-                Err(e) if e.code() == Audio::AUDCLNT_S_BUFFER_EMPTY => continue,
-                Err(e) => return Err(Error::from(e)),
-                Ok(_) => (),
+            )?;
+            // AUDCLNT_S_BUFFER_EMPTY is a success HRESULT. There is no
+            // acquired packet and the other out-parameters may be untouched.
+            if frames_available == 0 {
+                return Ok(());
             }
-
-            let flags = flags.assume_init();
-            // The discontinuity flag is undefined on the first GetBuffer after Start,
-            // where device_position is still 0. It is likewise meaningless during
-            // the engine startup transient that follows every (re)start; see the
-            // capture_frames_since_start field documentation.
-            let startup_suppression_frames = u64::from(stream.config.sample_rate) / 10;
+            let packet =
+                super::packet::Packet::new(|_| capture_client.ReleaseBuffer(frames_available));
             let since_start = stream.capture_frames_since_start.get();
-            if device_position != 0
-                && since_start >= startup_suppression_frames
-                && flags & Audio::AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0
+            let position = (flags & Audio::AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 == 0)
+                .then_some(device_position);
+            let expected = stream
+                .capture_expected_position
+                .replace(position.and_then(|p| p.checked_add(u64::from(frames_available))));
+            if flags & Audio::AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0
+                && crate::capture_start::report_discontinuity(
+                    since_start,
+                    stream.config.sample_rate,
+                    expected,
+                    position,
+                )
             {
                 let _ = try_emit_error(error_callback, ErrorKind::Xrun.into());
             }
@@ -1026,15 +1021,26 @@ fn process_input(
                 .capture_frames_since_start
                 .set(since_start.saturating_add(u64::from(frames_available)));
 
-            debug_assert!(!buffer.is_null());
-
-            let byte_count = frames_available as usize * stream.bytes_per_frame as usize;
-            let data = if stream.sample_format == SampleFormat::I24 {
+            let byte_count = (frames_available as usize)
+                .checked_mul(stream.bytes_per_frame as usize)
+                .ok_or(ErrorKind::BackendError)?;
+            let scratch = scratch_buffer
+                .get_mut(..byte_count)
+                .ok_or(ErrorKind::BackendError)?;
+            let data = if flags & Audio::AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
+                fill_equilibrium(scratch, stream.sample_format);
+                scratch.as_mut_ptr().cast()
+            } else if buffer.is_null() {
+                return Err(ErrorKind::BackendError.into());
+            } else if stream.sample_format == SampleFormat::I24 {
                 // WASAPI stores i24 in the upper bits
                 let source_data =
                     slice::from_raw_parts(buffer.cast(), byte_count / size_of::<i32>());
                 // use a scratch buffer since the capture buffer isn't meant to be written
-                let dst = &mut scratch_buffer[..source_data.len()];
+                let dst = slice::from_raw_parts_mut(
+                    scratch.as_mut_ptr().cast::<i32>(),
+                    source_data.len(),
+                );
                 dst.copy_from_slice(source_data);
                 for sample in dst.iter_mut() {
                     // On signed integers, >> is an arithmetic shift,
@@ -1056,8 +1062,8 @@ fn process_input(
             data_callback(&data, &info);
 
             // Release the buffer.
-            capture_client
-                .ReleaseBuffer(frames_available)
+            packet
+                .finish()
                 .context("Failed to release capture buffer")?;
         }
     }
@@ -1066,7 +1072,7 @@ fn process_input(
 // The loop for writing output data.
 fn process_output(
     stream: &StreamInner,
-    render_client: Audio::IAudioRenderClient,
+    render_client: &Audio::IAudioRenderClient,
     data_callback: &mut dyn FnMut(&mut Data, &OutputCallbackInfo),
     clock_frequency: u64,
     frames_written: &mut u64,
@@ -1079,8 +1085,17 @@ fn process_output(
 
     unsafe {
         let buffer = render_client.GetBuffer(frames_available)?;
-
-        debug_assert!(!buffer.is_null());
+        let packet = super::packet::Packet::new(|completed| {
+            let flags = if completed {
+                0
+            } else {
+                Audio::AUDCLNT_BUFFERFLAGS_SILENT.0 as u32
+            };
+            render_client.ReleaseBuffer(frames_available, flags)
+        });
+        if buffer.is_null() {
+            return Err(ErrorKind::BackendError.into());
+        }
 
         let byte_count = frames_available as usize * stream.bytes_per_frame as usize;
         let buffer_slice = std::slice::from_raw_parts_mut(buffer, byte_count);
@@ -1106,7 +1121,7 @@ fn process_output(
             }
         }
 
-        render_client.ReleaseBuffer(frames_available, 0)?;
+        packet.finish()?;
 
         *frames_written += frames_available as u64;
     }

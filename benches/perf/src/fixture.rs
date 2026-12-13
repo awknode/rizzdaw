@@ -55,6 +55,9 @@ fn slot(id: u128, kind: BuiltinKind) -> Arc<DeviceSlot> {
             .with("threshold_db", -24.0)
             .with("ratio", 4.0),
         GainPan => ParamValues::new().with("gain_db", -1.0).with("pan", 0.1),
+        // The fixture builds only the three kinds above; the Inspire device
+        // catalog extended BuiltinKind beyond this match.
+        _ => unreachable!("perf fixture uses only filter, compressor and gain-pan"),
     };
     Arc::new(
         DeviceSlot::new(DeviceId::from_u128(id), DeviceKind::Builtin(kind)).with_params(params),

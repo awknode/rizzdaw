@@ -23,6 +23,7 @@ use rizz_plugin_clap::host_service::PluginHostService;
 use rizz_ui::model::{Banner, EngineStatusSnapshot, MeterReading, TransportCmd};
 
 const MAX_BLOCK: usize = 4096;
+pub mod soak;
 const RESET_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy)]

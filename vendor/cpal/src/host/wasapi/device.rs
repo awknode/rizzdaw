@@ -1019,6 +1019,7 @@ impl Device {
                 event,
                 playing: false,
                 capture_frames_since_start: std::cell::Cell::new(0),
+                capture_expected_position: std::cell::Cell::new(None),
                 max_frames_in_buffer,
                 period_frames,
                 bytes_per_frame: waveformatex.nBlockAlign,
@@ -1125,6 +1126,7 @@ impl Device {
                 event,
                 playing: false,
                 capture_frames_since_start: std::cell::Cell::new(0),
+                capture_expected_position: std::cell::Cell::new(None),
                 max_frames_in_buffer,
                 period_frames,
                 bytes_per_frame: waveformatex.nBlockAlign,
@@ -1244,11 +1246,8 @@ static ENUMERATOR: OnceLock<Enumerator> = OnceLock::new();
 
 /// Returns the current default audio endpoint for `flow`, or `None` if none exists.
 ///
-/// Shared by [`Device::immdevice`] and the stream-side `get_current_default` helper to
-/// avoid duplicating the `GetDefaultAudioEndpoint` call.
-pub(super) fn current_default_endpoint(flow: Audio::EDataFlow) -> Option<Audio::IMMDevice> {
-    // Ensure COM is initialised on this thread — callers include notification callbacks on
-    // threads that may not have called CoInitialize themselves.
+/// Device resolution only. Stream notification handling uses its own enumerator.
+fn current_default_endpoint(flow: Audio::EDataFlow) -> Option<Audio::IMMDevice> {
     com::com_initialized();
     // SAFETY: `get_enumerator()` is a thread-safe singleton initialised at first use.
     unsafe {

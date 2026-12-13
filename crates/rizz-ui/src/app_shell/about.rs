@@ -162,8 +162,8 @@ pub(super) fn show(ctx: &Context) -> bool {
             (
                 0.,
                 "PROJECT",
-                "© 2026 RizzDAW contributors",
-                env!("CARGO_PKG_LICENSE"),
+                "© 2026 SLOPTIMUS PRIME",
+                concat!("RizzDAW contributors  ·  ", env!("CARGO_PKG_LICENSE")),
             ),
             (
                 rect.width() * 0.46,

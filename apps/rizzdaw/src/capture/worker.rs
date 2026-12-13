@@ -12,9 +12,9 @@ use hound::{WavSpec, WavWriter};
 use rizz_core::{ConstantTempoMap, Samples, TempoBpm, Ticks, TimeMap};
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use super::input::{Monitor, Tap, microphone};
+use super::input::{Event, Monitor, Tap, microphone};
 use super::{
-    Batch, CANCELLED, Frame, Live, Preferences, Saved, TakeStatus, device,
+    Batch, CANCELLED, Frame, Live, Part, Preferences, Saved, TakeStatus, device,
     guide::Guide,
     metronome::{Click, CountIn, Window},
 };
@@ -61,6 +61,8 @@ struct Plan {
     lengths: Vec<u32>,
     bars: u16,
     spec: WavSpec,
+    limit: u32,
+    map: ConstantTempoMap,
 }
 
 // Field order matters: retain both queue ends through speaker shutdown,
@@ -144,9 +146,8 @@ pub(super) fn record(
     let rate = config.sample_rate();
     let plan = Plan::new(&prefs, rate, bpm, at)?;
     live.rate.store(rate, Relaxed);
-    if plan.lengths.is_empty() {
-        live.riff_limit.store(plan.frames, Relaxed);
-    }
+    live.strict.store(prefs.strict, Relaxed);
+    live.riff_limit.store(u64::from(plan.limit), Relaxed);
     let (disk, consumer) = RingBuffer::new(rate as usize * 2);
     // Declared before both stream handles: retained through both joins, even
     // if setup fails or a supervisor closes its own stream first.
@@ -187,6 +188,11 @@ pub(super) fn record(
     let mut fault = None;
     let mut write = Ok(());
     while !live.stop.load(Relaxed) {
+        if prefs.strict && live.input_xruns.load(Relaxed) != 0 {
+            // A faulted device may not send a following data packet.
+            live.loss(live.frames.load(Relaxed), true);
+            break;
+        }
         if let Some(error) = stream.fault() {
             fault = Some(format!("Input interrupted: {error}"));
             break;
@@ -200,6 +206,10 @@ pub(super) fn record(
         }
         if !sink.disk.is_empty() {
             write = sink.drain();
+            live.riff_limit.store(
+                sink.part_start.saturating_add(u64::from(plan.limit)),
+                Relaxed,
+            );
             if write.is_err() {
                 break;
             }
@@ -216,24 +226,21 @@ pub(super) fn record(
     drop(stream);
     output.check(&live);
     drop(output);
+    sink.total = live.frames.load(Relaxed);
     let fault = completion_fault(&live, fault);
     sink.finish(fault, write)
 }
 
 fn completion_fault(live: &Live, mut fault: Option<String>) -> Option<String> {
-    if live.overflow.load(Relaxed) {
-        fault = Some("Recording buffer overflow".into());
+    if live.input_xruns.load(Relaxed) > 0 {
+        live.loss(live.frames.load(Relaxed), true);
+        fault = Some("Input interrupted before a new timestamp arrived".into());
     } else if live.discontinuity.load(Relaxed) {
-        fault = Some("Input timestamp gap".into());
+        fault = Some("Recording stopped on input loss".into());
     } else if live.failed.load(Relaxed) && fault.is_none() {
         fault = Some("Input stream interrupted".into());
     } else if live.phase.load(Relaxed) == CANCELLED && fault.is_none() {
         fault = Some("Recording cancelled".into());
-    } else if fault.is_none()
-        && live.riff_limit.load(Relaxed) != 0
-        && live.frames.load(Relaxed) >= live.riff_limit.load(Relaxed)
-    {
-        fault = Some("Recording stopped at the RIFF size limit".into());
     }
     fault
 }
@@ -241,7 +248,16 @@ fn completion_fault(live: &Live, mut fault: Option<String>) -> Option<String> {
 struct FileSink {
     path: PathBuf,
     writer: Option<WavWriter<BufWriter<File>>>,
-    disk: Consumer<Frame>,
+    disk: Consumer<Event>,
+    cursor: u64,
+    total: u64,
+    part_start: u64,
+    pass_start: u64,
+    pass: usize,
+    part: Part,
+    map: ConstantTempoMap,
+    spec: WavSpec,
+    limit: u32,
     checkpoint: Instant,
     ticks: i64,
     lengths: Vec<u32>,
@@ -249,13 +265,22 @@ struct FileSink {
 }
 
 impl FileSink {
-    fn open(folder: &Path, plan: &Plan, disk: Consumer<Frame>) -> Result<Self, String> {
+    fn open(folder: &Path, plan: &Plan, disk: Consumer<Event>) -> Result<Self, String> {
         fs::create_dir_all(folder)
             .map_err(|e| format!("Cannot create {}: {e}", folder.display()))?;
         let mut sink = Self {
             path: folder.to_owned(),
             writer: None,
             disk,
+            cursor: 0,
+            total: 0,
+            part_start: 0,
+            pass_start: 0,
+            pass: 0,
+            part: Part::default(),
+            map: plan.map,
+            spec: plan.spec,
+            limit: plan.limit,
             checkpoint: Instant::now(),
             ticks: plan.ticks,
             lengths: plan.lengths.clone(),
@@ -288,20 +313,25 @@ impl FileSink {
         if frames == 0 {
             let _ = fs::remove_file(&self.path);
         } else {
-            let status = match self.lengths.get(self.files.len()) {
-                Some(&end) if frames == end => TakeStatus::Saved,
+            let status = match self.lengths.get(self.pass) {
+                Some(&end) if self.cursor - self.pass_start == u64::from(end) => TakeStatus::Saved,
                 _ if interrupted => TakeStatus::Partial,
                 Some(_) => TakeStatus::Short,
                 None => TakeStatus::Saved,
             };
             let saved = Saved {
                 path: self.path.clone(),
-                ticks: self.ticks,
+                ticks: self.ticks.saturating_add(
+                    self.map
+                        .samples_to_ticks(Samples(self.part.offset as i64))
+                        .0,
+                ),
                 frames,
                 spec,
-                pass: self.files.len() + 1,
+                pass: self.pass + 1,
                 passes: self.lengths.len().max(1),
                 status,
+                part: std::mem::take(&mut self.part),
             };
             // Verify clean closes too, before review or auto-import. The
             // writer's sample count alone can't prove the file is readable.
@@ -319,39 +349,89 @@ impl FileSink {
 
     fn write(&mut self) -> Result<(), String> {
         // Bounded snapshot, so a fast producer cannot prevent fault checks.
-        let mut writer = self.writer.as_mut().ok_or("No take writer")?;
-        let mut end = self.lengths.get(self.files.len()).copied();
         for _ in 0..self.disk.slots() {
-            if let Ok([left, right]) = self.disk.pop() {
-                // Rotate only when the first sample of the next pass arrives.
-                // A stop exactly on a boundary creates no empty trailing WAV.
-                if end == Some(writer.duration()) {
-                    let spec = writer.spec();
-                    self.close(false)?;
-                    end = Some(
-                        *self
-                            .lengths
-                            .get(self.files.len())
-                            .ok_or("Pass limit reached")?,
-                    );
-                    let folder = self
-                        .path
-                        .parent()
-                        .ok_or("Missing take directory")?
-                        .to_owned();
-                    self.begin(&folder, spec)?;
-                    writer = self.writer.as_mut().ok_or("No take writer")?;
+            match self.disk.pop() {
+                Ok(Event::Audio(at, sample)) => {
+                    self.fill_to(at)?;
+                    self.frame(sample, false)?;
                 }
-                writer.write_sample(left).map_err(|e| e.to_string())?;
-                if writer.spec().channels == 2 {
-                    writer.write_sample(right).map_err(|e| e.to_string())?;
+                Ok(Event::Anchor {
+                    before,
+                    after,
+                    capture_ns,
+                }) => {
+                    self.fill_to(before)?;
+                    self.close(true)?;
+                    self.cursor = after;
+                    self.part.capture_ns = Some(capture_ns);
                 }
+                Err(_) => break,
             }
         }
-        if self.checkpoint.elapsed() >= Duration::from_secs(1) {
+        if self.checkpoint.elapsed() >= Duration::from_secs(1)
+            && let Some(writer) = &mut self.writer
+        {
             writer.flush().map_err(|e| e.to_string())?;
             self.checkpoint = Instant::now();
         }
+        Ok(())
+    }
+
+    fn fill_to(&mut self, at: u64) -> Result<(), String> {
+        if at < self.cursor {
+            return Err("Out-of-order recording event".into());
+        }
+        while self.cursor < at {
+            self.frame([0.; 2], true)?;
+        }
+        Ok(())
+    }
+
+    fn frame(&mut self, [left, right]: Frame, silence: bool) -> Result<(), String> {
+        // Rotate on demand, including *inside* a filled range. Never create
+        // an empty trailing file when Stop lands exactly on an edge.
+        while let Some(&length) = self.lengths.get(self.pass) {
+            let end = self.pass_start + u64::from(length);
+            if self.cursor < end {
+                break;
+            }
+            self.close(false)?;
+            self.pass_start = end;
+            self.pass += 1;
+            if self.pass == self.lengths.len() {
+                return Err("Pass limit reached".into());
+            }
+        }
+        if self
+            .writer
+            .as_ref()
+            .is_some_and(|w| w.duration() == self.limit)
+        {
+            self.close(false)?;
+        }
+        if self.writer.is_none() {
+            self.part_start = self.cursor;
+            self.part.offset = self.cursor - self.pass_start;
+            let folder = self
+                .path
+                .parent()
+                .ok_or("Missing take directory")?
+                .to_owned();
+            self.begin(&folder, self.spec)?;
+        }
+        let writer = self.writer.as_mut().ok_or("No take writer")?;
+        if silence {
+            let at = writer.duration();
+            match self.part.silence.last_mut() {
+                Some((first, n)) if *first + *n == at => *n += 1,
+                _ => self.part.silence.push((at, 1)),
+            }
+        }
+        writer.write_sample(left).map_err(|e| e.to_string())?;
+        if self.spec.channels == 2 {
+            writer.write_sample(right).map_err(|e| e.to_string())?;
+        }
+        self.cursor += 1;
         Ok(())
     }
 
@@ -360,7 +440,12 @@ impl FileSink {
         mut fault: Option<String>,
         write: Result<(), String>,
     ) -> Result<Batch, String> {
-        if let Err(error) = write.and_then(|()| self.drain()) {
+        // Only after the input thread joins can the final length establish
+        // a trailing overflow with no following audio event.
+        if let Err(error) = write
+            .and_then(|()| self.drain())
+            .and_then(|()| self.fill_to(self.total.max(self.cursor)))
+        {
             // Never offer a possibly corrupt write for import.
             if let Some(writer) = self.writer.take() {
                 let _ = writer.finalize();
@@ -383,6 +468,32 @@ impl FileSink {
         }
         if self.files.is_empty() {
             return Err(fault.unwrap_or_else(|| "No frames recorded".into()));
+        }
+        if self.files.iter().any(|s| {
+            s.part.offset != 0 || s.part.capture_ns.is_some() || !s.part.silence.is_empty()
+        }) {
+            let path = self.files[0].path.with_extension("take.json");
+            let entries: Vec<_> = self
+                .files
+                .iter()
+                .map(|s| {
+                    serde_json::json!({
+                        "wav": s.path.file_name().and_then(|name| name.to_str()), "pass": s.pass, "tick": s.ticks,
+                        "rate": s.spec.sample_rate, "frames": s.frames, "part": s.part
+                    })
+                })
+                .collect();
+            if let Err(e) = File::create_new(&path).and_then(|file| {
+                serde_json::to_writer_pretty(&file, &entries).map_err(std::io::Error::other)?;
+                file.sync_all()
+            }) {
+                let warning =
+                    format!("Cannot save take positions: {e} · Review WAVs in Session Takes");
+                fault = Some(match fault {
+                    Some(reason) => format!("{reason} · {warning}"),
+                    None => warning,
+                });
+            }
         }
         Ok(Batch {
             files: self.files,
@@ -441,7 +552,7 @@ impl Plan {
         };
         let mut lengths = Vec::new();
         let frames = if window.length == 0 {
-            limit
+            u64::MAX
         } else {
             let mut previous = 0;
             for pass in 1..=window.passes {
@@ -449,9 +560,6 @@ impl Plan {
                 let end = window.endpoint(map, pass);
                 if end <= previous {
                     return Err("Choose a longer punch range closer to project start".into());
-                }
-                if end > limit {
-                    return Err("Punch too long for WAV; reduce bars".into());
                 }
                 lengths.push((end - previous) as u32);
                 previous = end;
@@ -465,6 +573,8 @@ impl Plan {
             count_in,
             skip,
             frames,
+            map,
+            limit: limit as u32,
             lengths,
             bars,
             spec: WavSpec {

@@ -6,6 +6,15 @@ use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_set
 use rizz_ui::app_shell::spike::SpikeShell;
 use rizz_ui::model::{MockModel, ModelAction, TransportCmd, UiModel};
 
+fn references() -> egui_kittest::SnapshotOptions {
+    let options = egui_kittest::SnapshotOptions::new();
+    if cfg!(target_os = "linux") {
+        options.output_path("tests/linux-references")
+    } else {
+        options
+    }
+}
+
 /// wgpu device creation and teardown are serialized: running several
 /// software-adapter devices concurrently crashed intermittently on Windows.
 fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -51,7 +60,7 @@ fn spike_zoomed_out_2560x1440() {
     let _gpu = gpu_lock();
     let mut h = harness(2560.0, 1440.0, demo_state());
     h.run_steps(4);
-    h.snapshot("t15a_spike_zoomed_out_2560x1440");
+    h.snapshot_options("t15a_spike_zoomed_out_2560x1440", &references());
 }
 
 #[test]
@@ -63,7 +72,7 @@ fn spike_zoomed_in_2560x1440() {
     s.shell.arrange.track_height = 120.0;
     let mut h = harness(2560.0, 1440.0, s);
     h.run_steps(4);
-    h.snapshot("t15a_spike_zoomed_in_2560x1440");
+    h.snapshot_options("t15a_spike_zoomed_in_2560x1440", &references());
 }
 
 #[test]
@@ -73,5 +82,5 @@ fn spike_mid_zoom_1280x720() {
     s.shell.arrange.set_view(0.05, 0.0);
     let mut h = harness(1280.0, 720.0, s);
     h.run_steps(4);
-    h.snapshot("t15a_spike_mid_zoom_1280x720");
+    h.snapshot_options("t15a_spike_mid_zoom_1280x720", &references());
 }
