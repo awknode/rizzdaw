@@ -47,6 +47,7 @@ pub struct TransportBar {
     scope: Vec<f32>,
     visualizer: Visualizer,
     bpm_edit: Option<f64>,
+    pub(super) take_tick: Option<i64>,
     pub(super) native: bool,
     pub(super) request: Option<AppMenu>,
     xruns: u64,
@@ -218,12 +219,19 @@ impl TransportBar {
                 ui.add_space(12.0);
 
                 // Clock.
-                let ticks = samples_to_ticks(
-                    status.position_samples,
-                    doc.tempo_bpm,
-                    status.sample_rate.max(1),
-                );
-                let secs = status.position_samples as f64 / f64::from(status.sample_rate.max(1));
+                let (ticks, secs) = if let Some(tick) = self.take_tick {
+                    let ticks = tick as f64;
+                    (ticks, ticks * 60. / (960. * doc.tempo_bpm))
+                } else {
+                    (
+                        samples_to_ticks(
+                            status.position_samples,
+                            doc.tempo_bpm,
+                            status.sample_rate,
+                        ),
+                        status.position_samples as f64 / f64::from(status.sample_rate.max(1)),
+                    )
+                };
                 let (clock, resp) = ui.allocate_exact_size(Vec2::new(148.0, 40.0), Sense::hover());
                 let bbt = format_bbt(ticks);
                 resp.widget_info(|| {
@@ -546,6 +554,37 @@ mod tests {
             shell.command(CommandId::EditSelectedClip, &mut model);
             assert_eq!(shell.take_app_menu(), None);
             shell.enable_app_menu();
+        }
+    }
+
+    #[test]
+    fn punch_clock_follows_current_pass_without_moving_transport() {
+        use crate::model::take::{TakeTarget, TakeView};
+        let (mut h, _, track) = native_shell();
+        for (phase, length, expected) in [
+            ("Ready", 0, None),
+            ("Count-in", 0, None),
+            ("Recording", 960, Some(4800)),
+            ("Recording", 3840, Some(7680)),
+            ("Recording", 120, Some(3960)),
+            ("Finalizing", 240, Some(4080)),
+            ("Importing", 0, None),
+        ] {
+            h.state_mut().shell.as_mut().unwrap().arrange.take = Some(TakeView {
+                phase,
+                length,
+                peaks: Default::default(),
+                target: TakeTarget {
+                    track: Some(track),
+                    at: 3840,
+                },
+            });
+            h.run_steps(2);
+            assert_eq!(
+                h.state().shell.as_ref().unwrap().transport.take_tick,
+                expected
+            );
+            assert_eq!(h.state().model.engine().position_samples, 0);
         }
     }
 
