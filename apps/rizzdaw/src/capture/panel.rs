@@ -178,16 +178,16 @@ impl Recorder {
                 title.id
             })
             .inner;
-        ui.horizontal_wrapped(|ui| {
+        // Use a single unwrapped row when the column is wide enough. A
+        // full-width combo in a wrapping row can spill by a fractional pixel
+        // and push the headphone warning out of shallow drawers.
+        let input_row = |ui: &mut Ui| {
             if ui
                 .button("Refresh")
                 .on_hover_text("Rescan audio inputs")
                 .clicked()
             {
                 self.refresh();
-            }
-            if ui.available_width() < 235. {
-                ui.end_row();
             }
             let devices = self.devices.as_deref().unwrap_or_default();
             let mut label = signal::field(self.input_name());
@@ -219,7 +219,12 @@ impl Recorder {
                 .response
                 .labelled_by(input_label)
                 .on_hover_text(hint);
-        });
+        };
+        if ui.available_width() < 330. {
+            ui.vertical(input_row);
+        } else {
+            ui.horizontal(input_row);
+        }
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.prefs.stereo, false, "Mono");
             ui.selectable_value(&mut self.prefs.stereo, true, "Stereo");
