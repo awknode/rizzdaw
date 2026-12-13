@@ -131,6 +131,28 @@ fn missing_saved_input_blocks_record_until_reselected_or_refreshed() {
 }
 
 #[test]
+fn remaining_wav_time_and_input_loss_do_not_block_record_controls() {
+    let mut r = Recorder::default();
+    r.devices = Some(Vec::new());
+    r.worker = Some(std::thread::spawn(|| Err(String::new())));
+    r.live.rate.store(48000, Relaxed);
+    r.live.riff_limit.store(536870895, Relaxed);
+    r.live.frames.store(536870895 - 48000 * 3661, Relaxed);
+    assert!(r.live.begin_take());
+    assert!(r.live.loss(24000, false));
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(vec2(1260., 260.))
+        .build_ui_state(|ui, r: &mut Recorder| r.ui(ui, Path::new("."), 120., 0), r);
+    h.run_steps(3);
+    h.get_by_label("WAV remaining 01:01:01 · continues automatically");
+    h.get_by_label("Input loss at take frame 24000 · missing audio replaced by silence");
+    h.get_by_label("Stop").click();
+    h.run_steps(3);
+    assert!(h.state().live.stop.load(Relaxed));
+}
+
+#[test]
 fn count_in_can_be_cancelled_before_first_frame() {
     let mut r = Recorder::default();
     r.devices = Some(Vec::new());

@@ -13,7 +13,7 @@ use rtrb::RingBuffer;
 use super::Report;
 use crate::capture::{
     Frame, Live, Preferences, device,
-    input::{Tap, microphone},
+    input::{Event, Tap, microphone},
 };
 
 #[derive(Clone)]
@@ -74,7 +74,8 @@ impl Route {
         let reference = cues(rate);
         let len = reference.len();
         live.rate.store(rate, Relaxed);
-        let (disk, mut samples) = RingBuffer::new(len);
+        live.strict.store(true, Relaxed);
+        let (disk, mut samples) = RingBuffer::new(len + 32);
         let tap = Tap {
             live: live.clone(),
             disk,
@@ -114,12 +115,17 @@ impl Route {
         if failed.load(Relaxed)
             || live.failed.load(Relaxed)
             || live.discontinuity.load(Relaxed)
+            || live.input_xruns.load(Relaxed) > 0
             || live.overflow.load(Relaxed)
             || samples.slots() != len
         {
             return Err("Incomplete loopback test. Check for audio gaps and retry.".into());
         }
-        let captured: Vec<_> = std::iter::from_fn(|| samples.pop().ok().map(|f| f[0])).collect();
+        let captured: Vec<_> = std::iter::from_fn(|| match samples.pop() {
+            Ok(Event::Audio(_, frame)) => Some(frame[0]),
+            _ => None,
+        })
+        .collect();
         compare(rate, &reference, &captured)
     }
 }

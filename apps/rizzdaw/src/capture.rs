@@ -50,6 +50,16 @@ struct Saved {
     pass: usize,
     passes: usize,
     status: TakeStatus,
+    part: Part,
+}
+
+/// Offsets are in native input frames. Silence ranges are local to a WAV;
+/// the anchor is relative to the start of its pass, before tick rounding.
+#[derive(Clone, Default, Debug, Serialize)]
+struct Part {
+    offset: u64,
+    capture_ns: Option<u64>,
+    silence: Vec<(u32, u32)>,
 }
 
 #[derive(Debug)]
@@ -63,6 +73,19 @@ impl Batch {
     fn delivery(&self) -> Take {
         if let Some(reason) = &self.fault {
             return Err(reason.clone());
+        }
+        // Never stack pieces of a split take as simultaneous pass lanes.
+        // In particular, decoding a multi-GiB take automatically can exhaust
+        // memory. Keep the ordered WAVs and their native positions for review.
+        if self
+            .files
+            .iter()
+            .any(|s| s.part.capture_ns.is_some() || s.part.offset != 0)
+        {
+            return Err(format!(
+                "{} WAV segments saved · Review positions in Session Takes before adding",
+                self.files.len()
+            ));
         }
         let saved = self
             .files
@@ -90,6 +113,7 @@ struct Preferences {
     device: Option<String>,
     channel: u16, // zero-based first input
     stereo: bool,
+    strict: bool,
     offset_ms: i32,
     bars: u16, // zero = manual stop
     #[serde(skip)]
@@ -146,6 +170,11 @@ struct Live {
     beats_left: AtomicU8,
     first_capture_ns: AtomicU64,
     discontinuity: AtomicBool,
+    input_xruns: Arc<AtomicU64>,
+    count_loss: AtomicBool,
+    first_loss: AtomicU64, // one-based to distinguish a gap at frame zero
+    split: AtomicBool,
+    strict: AtomicBool,
     riff_limit: AtomicU64,
     stop: AtomicBool,
     failed: Arc<AtomicBool>,
@@ -190,7 +219,39 @@ impl Live {
             .is_ok()
     }
 
-    fn riff_warning(&self) -> Option<u64> {
+    fn loss(&self, at: u64, unknown: bool) -> bool {
+        let _ = self
+            .first_loss
+            .compare_exchange(0, at.saturating_add(1), Relaxed, Relaxed);
+        if unknown {
+            self.split.store(true, Relaxed);
+        }
+        if self.strict.load(Relaxed) {
+            self.discontinuity.store(true, Relaxed);
+            self.stop.store(true, Relaxed);
+            return false;
+        }
+        true
+    }
+
+    fn warning(&self) -> Option<String> {
+        let Some(frame) = self.first_loss.load(Relaxed).checked_sub(1) else {
+            return self
+                .count_loss
+                .load(Relaxed)
+                .then(|| "Input gap during count-in · check timing".into());
+        };
+        let action = if self.discontinuity.load(Relaxed) {
+            "stopped"
+        } else if self.split.load(Relaxed) {
+            "check segment timing"
+        } else {
+            "missing audio replaced by silence"
+        };
+        Some(format!("Input loss at take frame {frame} · {action}"))
+    }
+
+    fn riff_remaining(&self) -> Option<u64> {
         let limit = self.riff_limit.load(Relaxed);
         let rate = u64::from(self.rate.load(Relaxed));
         if limit == 0 || rate == 0 {
@@ -199,7 +260,7 @@ impl Live {
         let seconds = limit
             .saturating_sub(self.frames.load(Relaxed))
             .div_ceil(rate);
-        (seconds <= 60).then_some(seconds)
+        Some(seconds)
     }
 }
 
@@ -299,6 +360,9 @@ impl Recorder {
             }
             Err(message) => message.clone(),
         };
+        if let Some(warning) = self.live.warning() {
+            self.notice = format!("{warning}  ·  {}", self.notice);
+        }
         self.finished = Some(result);
     }
 

@@ -100,6 +100,59 @@ fn header_arm_switches_one_shot_target_without_editing_or_opening_input() {
 }
 
 #[test]
+fn overdub_here_latches_clicked_track_and_beat_without_opening_input() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = workspace(&dir);
+    let app = h.state_mut().as_mut().unwrap();
+    let track = TrackId::new();
+    let media = MediaId::new();
+    let hash = Blake3Hex::new("0".repeat(64)).unwrap();
+    for edit in [
+        EditCommand::AddTrack {
+            id: track,
+            name: "Guitar".into(),
+            color: Rgb::new(100, 180, 240),
+            index: None,
+        },
+        EditCommand::AddMedia {
+            media: MediaRef::new(media, "guitar.wav", hash, 1, 48000, 96000).unwrap(),
+        },
+        EditCommand::AddClip {
+            track,
+            clip: Clip::new(ClipId::new(), media, Ticks(0), Ticks(3840))
+                .unwrap()
+                .with_name("Verse"),
+        },
+    ] {
+        app.session.apply(ModelAction::Edit(edit)).unwrap();
+    }
+    let history = app.session.undo_len();
+    app.shell.arrange.set_view(0.05, 0.);
+    h.run_steps(4);
+    let pos = h.get_by_label("clip Verse").rect().left_center() + vec2(48., 0.);
+    h.event(Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(1);
+    }
+    h.run_steps(6);
+    h.get_by_label("Overdub here").click();
+    h.run_steps(4);
+    let app = h.state().as_ref().unwrap();
+    let view = app.studio.take_view(&app.session).unwrap();
+    assert_eq!(view.phase, "Ready");
+    assert_eq!(view.target.track, Some(track));
+    assert_eq!(view.target.at, 960);
+    assert!(app.studio.input_peaks().is_none());
+    assert_eq!(app.session.undo_len(), history);
+}
+
+#[test]
 fn browser_search_owns_text_edits_until_blur() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let mut h = workspace(&dir);

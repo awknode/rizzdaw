@@ -1,6 +1,193 @@
 use super::*;
 use rizz_engine::alloc_guard::{self, assert_no_alloc};
 
+fn samples(files: &[Saved]) -> Vec<f32> {
+    files
+        .iter()
+        .flat_map(|s| {
+            hound::WavReader::open(&s.path)
+                .unwrap()
+                .into_samples::<f32>()
+                .map(Result::unwrap)
+        })
+        .collect()
+}
+
+fn fixture(folder: &Path, plan: Plan, capacity: usize) -> (Tap, FileSink) {
+    let live = Arc::new(Live::default());
+    live.armed.store(true, Relaxed);
+    live.rate.store(plan.spec.sample_rate, Relaxed);
+    let (disk, queue) = RingBuffer::new(capacity);
+    let sink = FileSink::open(folder, &plan, queue).unwrap();
+    let tap = Tap {
+        live,
+        disk,
+        monitor: None,
+        first: 0,
+        stereo: plan.spec.channels == 2,
+        count_in: plan.count_in,
+        skip: plan.skip,
+        remaining: plan.frames,
+        previous: None,
+    };
+    (tap, sink)
+}
+
+fn finish(tap: Tap, mut sink: FileSink) -> Result<Batch, String> {
+    sink.total = tap.live.frames.load(Relaxed);
+    sink.finish(completion_fault(&tap.live, None), Ok(()))
+}
+
+#[test]
+fn overflow_fills_middle_and_tail_across_riff_without_sliding_stereo_audio() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let prefs = Preferences {
+        stereo: true,
+        ..Default::default()
+    };
+    let mut plan = Plan::new(&prefs, 48000, 120., 960).unwrap();
+    plan.limit = 3;
+    let (mut tap, mut sink) = fixture(dir.path(), plan, 2);
+    assert_no_alloc(|| tap.capture(&[1., -1., 2., -2., 3., -3., 4., -4.], 2, 0));
+    assert!(!tap.live.stop.load(Relaxed));
+    assert!(tap.live.warning().unwrap().contains("frame 2"));
+    sink.drain().unwrap();
+    assert_no_alloc(|| tap.capture(&[5., -5., 6., -6., 7., -7., 8., -8., 9., -9.], 2, 83333));
+    let batch = finish(tap, sink).unwrap();
+    assert!(batch.fault.is_none());
+    assert_eq!(batch.files.len(), 3);
+    assert_eq!(
+        samples(&batch.files),
+        [
+            1., -1., 2., -2., 0., 0., 0., 0., 5., -5., 6., -6., 0., 0., 0., 0., 0., 0.
+        ]
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(batch.files[0].path.with_extension("take.json")).unwrap())
+            .unwrap();
+    assert_eq!(report[0]["part"]["silence"], serde_json::json!([[2, 1]]));
+    assert_eq!(report[1]["part"]["silence"], serde_json::json!([[0, 1]]));
+    assert_eq!(report[2]["part"]["silence"], serde_json::json!([[0, 3]]));
+    assert_eq!(report[2]["part"]["offset"], 6);
+}
+
+#[test]
+fn count_off_one_two_lost_startup_and_crossing_gate_keep_exact_punch_edges() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    for (count_bars, lead) in [(0, 0), (1, 96000), (2, 192000)] {
+        let mut prefs = Preferences {
+            punch: Some((3840, 7680)),
+            ..Default::default()
+        };
+        prefs.click.count_bars = count_bars;
+        for missing in [0, 3] {
+            let plan = Plan::new(&prefs, 48000, 120., 0).unwrap();
+            assert_eq!(plan.count_in.frames, lead as u64);
+            let (mut tap, sink) = fixture(dir.path(), plan, 96100);
+            let start = if missing == 0 { 0 } else { lead + missing };
+            let data: Vec<_> = (start..lead + 96001).map(|n| n as f32).collect();
+            assert_no_alloc(|| tap.packet(&data, 1, 123, Some(start as u64)));
+            assert!(tap.live.stop.load(Relaxed));
+            let batch = finish(tap, sink).unwrap();
+            assert_eq!(batch.delivery().unwrap().1, 3840);
+            assert_eq!(batch.files[0].frames, 96000);
+            if missing > 0 {
+                assert_eq!(batch.files[0].part.silence, [(0, 3)]);
+            }
+            for (i, v) in samples(&batch.files).into_iter().enumerate() {
+                assert_eq!(v, if i < missing { 0. } else { (lead + i) as f32 });
+            }
+        }
+    }
+}
+
+#[test]
+fn count_in_only_xrun_warns_but_does_not_mark_clean_wav_as_split() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut prefs = Preferences::default();
+    prefs.click.count_bars = 1;
+    let plan = Plan::new(&prefs, 48000, 120., 960).unwrap();
+    let (mut tap, sink) = fixture(dir.path(), plan, 64);
+    let lead = vec![1f32; 95952];
+    assert_no_alloc(|| {
+        tap.capture(&[1f32; 24], 1, 0);
+        tap.live.input_xruns.store(1, Relaxed);
+        tap.capture(&lead, 1, 1_000_000);
+        tap.capture(&[2f32; 3], 1, 2_000_000_000);
+    });
+    assert!(tap.live.warning().is_some());
+    let batch = finish(tap, sink).unwrap();
+    assert_eq!(batch.delivery().unwrap().1, 960);
+    assert_eq!(samples(&batch.files), [2.; 3]);
+}
+
+#[test]
+fn exact_dropout_straddles_pass_boundary_without_moving_following_impulse() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let prefs = Preferences {
+        punch: Some((960, 961)),
+        extra_passes: 1,
+        ..Default::default()
+    };
+    let plan = Plan::new(&prefs, 48000, 120., 0).unwrap();
+    assert_eq!(plan.lengths, [25, 25]);
+    let (mut tap, mut sink) = fixture(dir.path(), plan, 23);
+    assert_no_alloc(|| tap.capture(&[1f32; 28], 1, 0));
+    sink.drain().unwrap();
+    assert_no_alloc(|| tap.capture(&[2f32; 30], 1, 583333));
+    assert!(tap.live.stop.load(Relaxed));
+    let batch = finish(tap, sink).unwrap();
+    assert!(batch.delivery().is_ok());
+    assert_eq!(batch.files.len(), 2);
+    assert_eq!(batch.files[0].part.silence, [(23, 2)]);
+    assert_eq!(batch.files[1].part.silence, [(0, 3)]);
+    assert_eq!(
+        samples(&batch.files),
+        [&[1.; 23][..], &[0.; 5], &[2.; 22]].concat()
+    );
+}
+
+#[test]
+fn startup_and_mid_take_xrun_use_packet_anchor_or_stop_in_strict_mode() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    for startup in [false, true] {
+        for strict in [false, true] {
+            let plan = Plan::new(&Preferences::default(), 48000, 120., 3840).unwrap();
+            let (mut tap, sink) = fixture(dir.path(), plan, 64);
+            tap.live.strict.store(strict, Relaxed);
+            let (mut report, _retired) =
+                device::errors(tap.live.failed.clone(), Some(tap.live.input_xruns.clone()));
+            assert_no_alloc(|| {
+                if !startup {
+                    tap.capture(&[1f32; 24], 1, 1000000);
+                }
+                report(cpal::Error::new(cpal::ErrorKind::Xrun));
+                tap.capture(&[2f32; 12], 1, 3500000);
+            });
+            assert_eq!(tap.live.stop.load(Relaxed), strict);
+            assert!(tap.live.warning().is_some());
+            let result = finish(tap, sink);
+            if startup && strict {
+                assert!(result.unwrap_err().contains("input loss"));
+                continue;
+            }
+            let batch = result.unwrap();
+            assert!(batch.delivery().is_err());
+            if strict {
+                assert_eq!(samples(&batch.files), [1.; 24]);
+                assert_eq!(batch.files[0].status, TakeStatus::Partial);
+            } else {
+                let last = batch.files.last().unwrap();
+                assert_eq!(last.part.capture_ns, Some(3500000));
+                assert_eq!(last.part.offset, if startup { 0 } else { 120 });
+                assert_eq!(last.ticks, if startup { 3840 } else { 3845 });
+                assert_eq!(samples(std::slice::from_ref(last)), [2.; 12]);
+                assert_eq!(batch.files.len(), if startup { 1 } else { 2 });
+            }
+        }
+    }
+}
+
 #[test]
 fn fractional_range_obeys_both_punch_edges_even_across_callback_boundaries() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
@@ -131,7 +318,7 @@ fn count_in_gates_host_and_wav_even_when_stop_races_boundary() {
         let live = recorder.live.clone();
         live.rate.store(8000, Relaxed);
         live.armed.store(true, Relaxed);
-        let (disk, rx) = RingBuffer::new(16000);
+        let (disk, rx) = RingBuffer::new(16032);
         let sink = FileSink::open(dir.path(), &plan, rx).unwrap();
         let path = sink.path.clone();
         // A worker handle exists until poll; advance the data callbacks by hand.
@@ -219,7 +406,7 @@ fn passes_share_one_clock_count_in_and_trim() {
         (76975, 441, 230924, 3)
     );
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
-    let (disk, rx) = RingBuffer::new(230924);
+    let (disk, rx) = RingBuffer::new(230956);
     let sink = FileSink::open(dir.path(), &plan, rx).unwrap();
     let live = Arc::new(Live::default());
     live.armed.store(true, Relaxed);
@@ -275,12 +462,12 @@ fn early_stop_or_fault_keeps_previous_pass_and_any_partial_wav() {
         let (mut tx, rx) = RingBuffer::new(8000);
         let mut sink = FileSink::open(dir.path(), &plan, rx).unwrap();
         let first = sink.path.clone();
-        for _ in 0..8000 {
-            tx.push([1.; 2]).unwrap();
+        for i in 0..8000 {
+            tx.push(Event::Audio(i, [1.; 2])).unwrap();
         }
         sink.drain().unwrap();
-        for _ in 0..tail {
-            tx.push([0.5; 2]).unwrap();
+        for i in 0..tail {
+            tx.push(Event::Audio(8000 + i, [0.5; 2])).unwrap();
         }
         let live = Live::default();
         live.stop.store(true, Relaxed);
@@ -330,8 +517,8 @@ fn damaged_tail_never_enters_review_or_hides_previous_pass() {
         let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
         let (mut tx, rx) = RingBuffer::new(8001);
         let mut sink = FileSink::open(dir.path(), &plan, rx).unwrap();
-        for _ in 0..8001 {
-            tx.push([0.25; 2]).unwrap();
+        for i in 0..8001 {
+            tx.push(Event::Audio(i, [0.25; 2])).unwrap();
         }
         sink.drain().unwrap();
         let write = if fail_write {
@@ -358,8 +545,8 @@ fn truncated_clean_stop_is_not_offered_for_import() {
     let plan = Plan::new(&Preferences::default(), 48000, 120., 0).unwrap();
     let (mut tx, rx) = RingBuffer::new(2);
     let mut sink = FileSink::open(dir.path(), &plan, rx).unwrap();
-    tx.push([0.5; 2]).unwrap();
-    tx.push([0.25; 2]).unwrap();
+    tx.push(Event::Audio(0, [0.5; 2])).unwrap();
+    tx.push(Event::Audio(1, [0.25; 2])).unwrap();
     sink.drain().unwrap();
     sink.writer.as_mut().unwrap().flush().unwrap();
     let path = sink.path.clone();
@@ -398,20 +585,22 @@ fn bounded_pass_plans_only() {
         stereo: true,
         ..Default::default()
     };
-    assert!(Plan::new(&prefs, 384000, 20., 0).is_err_and(|e| e.contains("WAV")));
+    let plan = Plan::new(&prefs, 384000, 20., 0).unwrap();
+    assert_eq!(plan.frames, 589824000);
+    assert_eq!(plan.limit, 536870895);
 }
 
 #[test]
-fn manual_limit_and_time_gap_report_recoverable_files() {
+fn manual_limit_rotates_and_timestamp_gap_splits_without_splicing() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
-    let plan = Plan::new(&Preferences::default(), 48000, 120., 0).unwrap();
+    let mut plan = Plan::new(&Preferences::default(), 48000, 120., 0).unwrap();
+    assert_eq!(plan.limit, 1073741791);
+    plan.limit = 3;
     for gap in [false, true] {
         let live = Arc::new(Live::default());
         live.rate.store(48000, Relaxed);
-        live.riff_limit.store(plan.frames, Relaxed);
-        assert_eq!(live.riff_warning(), None);
         live.riff_limit.store(3, Relaxed);
-        assert_eq!(live.riff_warning(), Some(1));
+        assert_eq!(live.riff_remaining(), Some(1));
         let (disk, rx) = RingBuffer::new(8);
         let sink = FileSink::open(dir.path(), &plan, rx).unwrap();
         let path = sink.path.clone();
@@ -423,7 +612,7 @@ fn manual_limit_and_time_gap_report_recoverable_files() {
             stereo: false,
             count_in: CountIn::default(),
             skip: 0,
-            remaining: 3,
+            remaining: plan.frames,
             previous: None,
         };
         assert_no_alloc(|| tap.capture(&[1.0f32], 1, 0));
@@ -432,17 +621,16 @@ fn manual_limit_and_time_gap_report_recoverable_files() {
         assert_no_alloc(|| tap.capture(&[0.25f32; 2], 1, 100));
         assert_eq!(live.phase.load(Relaxed), super::super::TAKING);
         assert_no_alloc(|| tap.capture(&[0.5f32; 2], 1, if gap { 200_000_000 } else { 41767 }));
-        assert!(live.stop.load(Relaxed));
+        assert!(!live.stop.load(Relaxed));
         assert_no_alloc(|| drop(tap));
         let batch = sink.finish(completion_fault(&live, None), Ok(())).unwrap();
-        assert_eq!(batch.files[0].status, TakeStatus::Partial);
-        let error = batch.delivery().unwrap_err();
-        assert!(error.contains(if gap {
-            "timestamp gap"
-        } else {
-            "RIFF size limit"
-        }));
-        assert!(error.contains(&path.display().to_string()));
+        assert!(batch.fault.is_none());
+        assert_eq!(batch.files.len(), 2);
+        assert!(batch.delivery().unwrap_err().contains("segments"));
+        assert_eq!(batch.files[1].part.offset, if gap { 9600 } else { 3 });
+        assert_eq!(batch.files[1].ticks, if gap { 384 } else { 0 });
+        assert_eq!(batch.files[1].part.capture_ns, gap.then_some(200_000_000));
+        assert_eq!(samples(&batch.files), [0.25, 0.25, 0.5, 0.5]);
         let reader = hound::WavReader::open(path).unwrap();
         assert_eq!(reader.duration(), if gap { 2 } else { 3 });
     }
@@ -459,6 +647,7 @@ fn stereo_punch_monitor_and_overflow_preserve_prefix() {
     let plan = Plan::new(&prefs, 48000, 120.0, 0).unwrap();
     for overflow in [false, true] {
         let live = Arc::new(Live::default());
+        live.strict.store(true, Relaxed);
         live.armed.store(true, Relaxed);
         live.rate.store(48000, Relaxed);
         let (disk, rx) = RingBuffer::new(2);
