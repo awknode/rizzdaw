@@ -59,6 +59,31 @@ bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/tmp/opencode/f162target CARGO_BU
 Cargo warned about existing unused workspace dependencies. The focused
 checks do not include workspace Clippy, the Windows gate or GPU tests.
 
+## Follow-ups in the integrated preview
+
+`05f79de` explicitly chooses horizontal or vertical input layout. The original
+wrapping layout pushed the headphone warning below the short drawer. The
+combined preview's `wide_drawer_paints_settings_and_history_above_footer`
+then passed. `b647348` reuses complete clip titles across zoom steps; the
+previous width-dependent layout took 120.55 ms p95 in a lower-contention
+debug run vs 51.76 ms for the T-158 fixture. Reuse brought it to 57.41 ms,
+but the 2560×1440 demo comparison failed by 220 pixels. Inspection showed
+two `Drums 12` labels shortened even though the complete titles fit. At
+the one-point rounding boundary `a558e95` delegates to egui's actual wrap
+decision. No test threshold or reference was changed to fix this.
+
+From `preview/foundation` at `36353f2`:
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/foundation RUST_TEST_THREADS=1 xvfb-run -a cargo test --locked -p rizz-ui --test shell snapshot_demo_main_window_2560x1440
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/foundation cargo test --locked -p rizz-ui --test arrange_perf -- --nocapture
+```
+
+Both passed. Final 120-frame debug sweep p50/95/99/max: 27.03 / 60.84 /
+90.91 / 102.63 ms. The assertion is p95 <100 ms. This is not release-mode
+performance evidence. This task branch alone lacks the integrated Linux
+references; the targeted snapshot used the preview's reference and target.
+
 ## Native Windows handoff (not run here)
 
 1. Build `cargo build --locked -p rizz-test-plugin -p rizzdaw-cli`, run the
