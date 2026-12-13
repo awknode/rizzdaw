@@ -7,7 +7,7 @@
     "minutes": 5,
     "image": "learn-sessionfit.png",
     "alt": "Four audio tracks in Afterglow. Glass keys fills the fourth lane from bar 1 to the start of bar 5.",
-    "needs": "The RizzDAW Workspace desktop app and the Afterglow project pack. Extract the whole folder so the projects can find their WAV files.",
+    "needs": "The RizzDAW desktop app and the Afterglow project pack. Extract the whole folder so the projects can find their WAV files.",
     "steps": [
       {
         "title": "Open the recorded version",

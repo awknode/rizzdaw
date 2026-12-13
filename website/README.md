@@ -1,6 +1,6 @@
 # RizzDAW website
 
-The site is a static build of the Signal preview feature catalog, ten tutorials,
+The site is a static build of the RizzDAW 0.1.0 feature catalog, ten tutorials,
 native screenshots, an original audio player and two downloadable project packs.
 Everything is served locally. No analytics, external scripts or runtime service.
 
@@ -22,7 +22,7 @@ cues in seconds. To illustrate a step, give it a PNG basename under `image`,
 an `alt` description and a `caption` explaining what to check. The publishing
 script reads original dimensions and includes only referenced screenshots in
 a clean build. Build in a clean checkout to avoid including local sample files.
-The source for each step is the desktop preview and its user guides. See
+The source for each step is the desktop application and its user guides. See
 [AUDIO.md](AUDIO.md) for rendering the songs and reproducing the archive.
 
 ## Hosting on daw.rizz.click
@@ -45,12 +45,13 @@ after verifying that no other project uses it.
 
 ## Publishing 0.1.0
 
-The site currently labels the binaries **coming soon** and links to the
-GitHub releases page. When the release is published, verify both downloads
-and their checksums, update the release notice, dialog, FAQ and end section
-in `build.py`, then rebuild and deploy. Update the `SRC` branch reference
-when the documented features ship from `main`. Review the Windows recording
-note in `content/features.json` against the release verification evidence.
+The site links to the `v0.1.0` source archive, versioned build instructions
+and Windows verification report. The packaging report documents a local
+Windows build; the public tag currently provides only source archives.
+Before adding a binary, download the public asset and verify its checksum
+against the packaging evidence. Update the release dialog, FAQ and homepage
+in `build.py`, rebuild and verify both the homepage and a tutorial on mobile.
+For future releases, change `VERSION` and review all version-specific copy.
 
 ## Assets
 

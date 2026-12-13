@@ -68,7 +68,7 @@
   {
     "slug": "record",
     "title": "Record & compare takes",
-    "intro": "Watch a take grow on the timeline. Record onto a new track or right-click a track and choose Overdub here to add a layer at that spot. Windows verification of these new controls is pending.",
+    "intro": "Watch a take grow on the timeline. Record onto a new track or right-click a track and choose Overdub here to add a layer at that spot. Check timing with a short test take before layering a performance.",
     "image": "timeline-passes.png",
     "alt": "Take 1 occupies its own lane. The Record audio panel shows the second of two two-bar passes, with controls to preview or add it as a track.",
     "features": [

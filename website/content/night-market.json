@@ -9,7 +9,7 @@
   "intro": "A three-note call travels through a 28-bar song. Hear it in context, open the notes behind it and change its answer. No plugins or controller needed.",
   "image": "night-market.png",
   "alt": "Night Market playing in RizzDAW. Note bars, four rows of drum hits and audio waveforms share the timeline above the mixer.",
-  "needs": "Extract the whole Night Market folder. Open Night Market.rizz.json in the Signal preview and save a copy with Ctrl+Shift+S. Choose Musical in the View menu to see notes on Lanterns, drum steps on Night bus and waveforms on Glass canopy. The Listen buttons here play the original mix.",
+  "needs": "Extract the whole Night Market folder. Open Night Market.rizz.json in RizzDAW 0.1.0 and save a copy with Ctrl+Shift+S. Choose Musical in the View menu to see notes on Lanterns, drum steps on Night bus and waveforms on Glass canopy. The Listen buttons here play the original mix.",
   "steps": [
     {
       "title": "First light · find the glass",
