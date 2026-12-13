@@ -194,6 +194,20 @@ impl Session {
             notices,
             requests: vec![],
         };
+        use crate::RecoveryPolicy;
+        match options.recovery {
+            RecoveryPolicy::Ask => {}
+            RecoveryPolicy::Defer => s.recovery.clear(),
+            RecoveryPolicy::Restore if !s.recovery.is_empty() => {
+                s.restore_recovery()?;
+                return Ok(s);
+            }
+            RecoveryPolicy::Restore => {}
+            RecoveryPolicy::Discard => {
+                s.discard_recovery()?;
+                s.recovery.clear(); // defer unrelated offers, never batch-delete
+            }
+        }
         if s.recovery.is_empty()
             && let Some(path) = &options.project
         {

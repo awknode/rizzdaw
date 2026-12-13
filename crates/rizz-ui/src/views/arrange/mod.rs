@@ -170,6 +170,8 @@ struct Marquee {
 /// Arrange view state: zoom, scroll, editing interaction state.
 #[derive(Debug, Clone)]
 pub struct ArrangeView {
+    /// A scripted launch or explicit project should open directly on the lanes.
+    pub skip_welcome: bool,
     /// Editable sources projected by the native host, keyed by stable clip ID.
     pub previews: std::sync::Arc<crate::model::visual::ClipPreviews>,
     /// Prefer the audio waveform even for editable musical clips.
@@ -239,6 +241,7 @@ impl Default for ArrangeView {
         Self {
             previews: Default::default(),
             waveform_only: false,
+            skip_welcome: false,
             overview_open: true,
             overview_drag: None,
             take: None,
@@ -1740,7 +1743,7 @@ impl ArrangeView {
                 x_of(focus.target.at as f64),
                 x_of(focus.tail),
             );
-        } else if native && doc.tracks.is_empty() {
+        } else if native && doc.tracks.is_empty() && !self.skip_welcome {
             welcome(ui, lanes, intents);
         }
         ui.set_clip_rect(clip_rect);

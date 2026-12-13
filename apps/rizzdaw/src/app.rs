@@ -51,6 +51,7 @@ impl RizzApp {
         let mut shell = RizzUi::with_layout(ctx, session.settings.layout.clone());
         shell.dev_tools |= options.dev_gallery;
         shell.show_gallery = options.dev_gallery;
+        shell.arrange.skip_welcome = options.no_start_dialog || options.project.is_some();
         shell.enable_app_menu();
         let mut files = library::Library::new(session.settings.browser_dir.as_deref());
         files.view.favorites = session.settings.sound_favorites.clone().into();

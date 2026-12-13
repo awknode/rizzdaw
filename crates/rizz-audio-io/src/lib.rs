@@ -37,6 +37,8 @@ mod io;
 mod null;
 mod renderer;
 mod settings;
+mod timing;
+pub use timing::CallbackTiming;
 
 pub use backend::{
     AudioBackend, BackendStream, DeviceInfo, DeviceState, STANDARD_RATES, StreamCallbacks,

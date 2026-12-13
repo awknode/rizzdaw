@@ -70,6 +70,38 @@ fn autosave(s: &mut Session, tempo: f64) {
 }
 
 #[test]
+fn scripted_start_can_defer_recover_or_discard() {
+    use rizzdaw::RecoveryPolicy::*;
+    let p = Profile::new();
+    let song = p.project("song.rizz");
+    let mut s = p.session();
+    s.open(&song).unwrap();
+    let id = s.document().meta().id;
+    autosave(&mut s, 151.);
+    drop(s);
+    let start = |recovery| {
+        Session::new(&AppOptions {
+            recovery,
+            project: Some(song.clone()),
+            null_audio: true,
+            paths: Some(AppPaths::under(&p.0)),
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    assert!(start(Ask).recovery_path().is_some());
+    let deferred = start(Defer);
+    assert!(deferred.recovery_path().is_none());
+    assert_eq!(deferred.document().meta().id, id);
+    assert_ne!(deferred.document().tempo().get(), 151.);
+    drop(deferred);
+    assert_eq!(start(Restore).document().tempo().get(), 151.);
+    assert!(start(Ask).recovery_path().is_some());
+    assert_eq!(start(Discard).document().meta().id, id);
+    assert!(p.session().recovery_path().is_none());
+}
+
+#[test]
 fn same_id_concurrent_editors_cannot_clean_or_discard_one_another() {
     let p = Profile::new();
     let song = p.project("song.rizz");
