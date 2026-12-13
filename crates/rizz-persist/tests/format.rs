@@ -32,7 +32,7 @@ fn rizz_round_trip_sample() {
     assert_eq!(*loaded.document, doc);
     assert!(loaded.extensions.is_empty());
     assert!(!loaded.read_only);
-    assert_eq!(loaded.source_schema_version, 1);
+    assert_eq!(loaded.source_schema_version, 2);
     assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
 }
 
@@ -48,7 +48,7 @@ fn json_debug_round_trip_and_open_accepts_both() {
     // The debug export is plain, pretty UTF-8 JSON.
     let text = std::fs::read_to_string(&json_path).unwrap();
     assert!(text.starts_with("{\n"));
-    assert!(text.contains("\"schema_version\": 1"));
+    assert!(text.contains("\"schema_version\": 2"));
     assert!(container::has_magic(&std::fs::read(&rizz_path).unwrap()));
     for p in [&json_path, &rizz_path] {
         let loaded = open_project(p, &TestCodec).unwrap();
@@ -64,7 +64,7 @@ fn json_debug_round_trip_and_open_accepts_both() {
 fn json_field_names_match_spec() {
     let v = sample_json();
     assert_eq!(v["rizz"], "project");
-    assert_eq!(v["schema_version"], 1);
+    assert_eq!(v["schema_version"], 2);
     assert_eq!(v["app_version"], "0.1.0");
     let p = &v["project"];
     assert_eq!(p["id"], "5a5a0000-0000-4000-8000-000000000028");
@@ -423,13 +423,13 @@ fn unknown_fields_of_deleted_entities_are_dropped() {
 fn newer_schema_opens_read_only() {
     let dir = TempDir::new("newer");
     let mut v = sample_json();
-    v["schema_version"] = json!(2);
+    v["schema_version"] = json!(3);
     v["project"]["new_v2_thing"] = json!({"x": 1});
     let bytes = container::encode(&serde_json::to_vec(&v).unwrap()).unwrap();
     let loaded = decode_rizz(&bytes, &TestCodec).unwrap();
     assert!(loaded.read_only);
-    assert_eq!(loaded.source_schema_version, 2);
-    assert_eq!(loaded.extensions.newer_schema, Some(2));
+    assert_eq!(loaded.source_schema_version, 3);
+    assert_eq!(loaded.extensions.newer_schema, Some(3));
     assert_eq!(loaded.document.tracks(), sample_document().tracks());
     assert_eq!(
         READ_ONLY_BANNER,
@@ -471,7 +471,7 @@ fn newer_schema_opens_read_only() {
         decode_json(&serde_json::to_vec(&v).unwrap(), &TestCodec).unwrap_err(),
         PersistError::UnsupportedNewerSchema {
             found: 3,
-            supported: 1
+            supported: 2
         }
     );
 }

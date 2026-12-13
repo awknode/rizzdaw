@@ -28,7 +28,7 @@ use crate::error::{LoadWarning, PersistError};
 mod passthrough;
 
 /// The JSON `schema_version` this build writes (R-FILE-04).
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 /// Device type string for CLAP plugins (§5.2).
 pub const CLAP_TYPE: &str = "clap";
 

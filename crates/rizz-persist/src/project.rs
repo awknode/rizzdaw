@@ -58,7 +58,7 @@ pub struct LoadedProject {
 /// The read-only banner text (R-FILE-04).
 pub const READ_ONLY_BANNER: &str = "Created with a newer RizzDAW; saving is disabled.";
 
-/// Serializes a document to its v1 JSON value.
+/// Serializes a document to its current JSON value.
 ///
 /// # Errors
 /// See [`to_dto`].

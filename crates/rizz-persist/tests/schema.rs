@@ -1,4 +1,4 @@
-//! Checks `docs/schema/rizz-project-v1.schema.json` against what the writer
+//! Checks the project and preset schemas against what the writer
 //! produces, using a small in-test validator for the JSON Schema keywords
 //! the schema uses (`pattern`/`format` are not evaluated).
 
@@ -14,7 +14,14 @@ fn load_schema(name: &str) -> Value {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../docs/schema")
         .join(name);
-    serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()
+    let mut schema: Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+    if name == "rizz-project-v2.schema.json" {
+        let reference = &mut schema["properties"]["project"]["$ref"];
+        assert_eq!(*reference, "rizz-project-v1.schema.json#/$defs/project");
+        *reference = json!("#/$defs/project");
+        schema["$defs"] = load_schema("rizz-project-v1.schema.json")["$defs"].take();
+    }
+    schema
 }
 
 fn resolve<'a>(root: &'a Value, r: &str) -> &'a Value {
@@ -199,9 +206,10 @@ fn sample() -> Value {
 
 #[test]
 fn writer_output_conforms_to_schema() {
-    let schema = load_schema("rizz-project-v1.schema.json");
+    let schema = load_schema("rizz-project-v2.schema.json");
     assert_eq!(errors(&schema, &sample()), Vec::<String>::new());
     // The migration fixture's expected output conforms too.
+    let schema = load_schema("rizz-project-v1.schema.json");
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/projects/v0-synthetic.expected-v1.json");
     if let Ok(bytes) = std::fs::read(p) {
@@ -212,11 +220,11 @@ fn writer_output_conforms_to_schema() {
 
 #[test]
 fn schema_rejects_invalid_documents() {
-    let schema = load_schema("rizz-project-v1.schema.json");
+    let schema = load_schema("rizz-project-v2.schema.json");
     type Mutation = Box<dyn Fn(&mut Value)>;
     let cases: Vec<(&str, Mutation)> = vec![
         ("root tag", Box::new(|v| v["rizz"] = json!("preset"))),
-        ("version", Box::new(|v| v["schema_version"] = json!(2))),
+        ("version", Box::new(|v| v["schema_version"] = json!(3))),
         (
             "tempo",
             Box::new(|v| v["project"]["tempo_bpm"] = json!(1000)),

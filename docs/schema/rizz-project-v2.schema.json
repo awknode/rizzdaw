@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rizzdaw.invalid/schema/rizz-project-v2.schema.json",
+  "title": "RizzDAW project, draft schema_version 2 (T-164)",
+  "description": "Same project body as v1. Recognize clip org.rizzdaw.pattern, org.rizzdaw.freeze, org.rizzdaw.comp.v1 and track org.rizzdaw.mix in place. Unsupported revisions remain opaque. Media org.rizzdaw.render-key.v1 is an optional lowercase BLAKE3 hex string; absence means unknown backing provenance. See CR-draft-T-164 for semantic validation.",
+  "type": "object",
+  "required": ["rizz", "schema_version", "app_version", "project"],
+  "properties": {
+    "rizz": { "const": "project" },
+    "schema_version": { "const": 2 },
+    "app_version": { "type": "string" },
+    "project": { "$ref": "rizz-project-v1.schema.json#/$defs/project" }
+  }
+}

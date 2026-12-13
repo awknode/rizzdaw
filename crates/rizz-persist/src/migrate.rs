@@ -62,7 +62,24 @@ pub enum MigrationError {
 pub type Step = fn(Value) -> Result<Value, MigrationError>;
 
 /// Ordered steps: `(from_version, step)`.
-pub const STEPS: &[(u32, Step)] = &[(0, v0_to_v1)];
+pub const STEPS: &[(u32, Step)] = &[(0, v0_to_v1), (1, v1_to_v2)];
+
+/// T-164 promotes namespaced fields in place. Do not deserialize/rewrite
+/// extensions here: that would drop unsupported revisions and unknown keys.
+/// In particular a missing render key stays unknown, never assumed fresh.
+fn v1_to_v2(mut root: Value) -> Result<Value, MigrationError> {
+    if detect_version(&root) != Some(1)
+        || root.get("rizz").and_then(Value::as_str) != Some("project")
+        || !root.get("project").is_some_and(Value::is_object)
+    {
+        return Err(MigrationError::BadInput {
+            from: 1,
+            reason: "expected a schema v1 project".into(),
+        });
+    }
+    root["schema_version"] = json!(2);
+    Ok(root)
+}
 
 /// Detects the schema version of a JSON root: `schema_version` for v1+, or
 /// the synthetic v0 shape (`"format": "rizzdaw-project", "version": 0`).

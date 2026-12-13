@@ -1,4 +1,4 @@
-//! Versioned on-disk DTOs for `schema_version` 1 (SPEC §5.2, R-FILE-01).
+//! Shared on-disk DTOs for `schema_version` 1 and draft 2 (SPEC §5.2).
 //!
 //! These structs mirror the JSON exactly and are deliberately separate from
 //! the `rizz-core` document types, so the file schema stays stable while the
@@ -47,7 +47,7 @@ fn default_true() -> bool {
 pub struct ProjectFileV1 {
     /// Always `"project"`.
     pub rizz: String,
-    /// Written as 1; newer files are read best-effort, read-only.
+    /// Written as SCHEMA_VERSION; newer files are read best-effort, read-only.
     pub schema_version: u32,
     /// Version of RizzDAW that wrote the file.
     pub app_version: String,
