@@ -45,7 +45,11 @@ nav a.on:after{content:'';position:absolute;bottom:6px;left:0;right:0;height:2px
 .release-note:hover{border-color:var(--accent)}.release-note span{background:var(--accent);height:7px;width:7px;border-radius:50%;box-shadow:0 0 12px #ff622baa}
 .hero h1{font-size:clamp(90px,9.2vw,136px);letter-spacing:-.06em;line-height:1.15;margin:13px 0 18px -.045em}
 .hero p{font-size:clamp(19px,1.62vw,24px);line-height:1.52;max-width:21em;letter-spacing:-.031em;color:#bbbcc3;text-wrap:balance}
-.ctas{gap:14px;margin-top:34px}
+.ctas{gap:14px;margin-top:34px;flex-wrap:wrap}
+.platforms,.release-links{display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;color:var(--dim);font-size:13px;margin-top:16px}
+.platforms a{display:inline-flex;align-items:center;gap:5px}.release-links{justify-content:center;font-size:14px}
+.platforms a,.release-links a,#release p a{text-decoration:underline;text-underline-offset:4px}.platforms a:hover,.release-links a:hover,#release p a:hover{color:white}
+@media(max-width:490px){.hero .ctas .btn{width:100%}.platforms{justify-content:center;text-align:center}}
 .listen-caption{position:relative;margin-bottom:15px}.listen-caption span,.eyebrow{text-transform:uppercase;font-size:12px;letter-spacing:.115em;display:flex;align-items:center;gap:10px}
 .listen-caption span{color:#c4c4ca}.listen-caption a{color:var(--dim);font-size:13px;display:flex;gap:7px;align-items:center}.listen-caption a:hover,.text-link:hover{color:white}
 .player{border-radius:15px;position:relative;border:1px solid #ffffff1c;padding:21px 26px;background:linear-gradient(110deg,#17181c,#111216);gap:clamp(16px,2.3vw,34px);box-shadow:0 10px 50px #0002}
@@ -69,7 +73,7 @@ nav a.on:after{content:'';position:absolute;bottom:6px;left:0;right:0;height:2px
 .lessons{margin-top:42px}.lesson{display:flex;gap:28px;align-items:center;padding:24px 10px;border-top:1px solid var(--line);line-height:1.35}.num,.topic,.duration{font-size:14px;color:var(--dim)}.topic{width:15%;color:var(--accent)}.lesson strong{flex:1;font-weight:600;font-size:19px;letter-spacing:-.035em}.duration{display:flex;align-items:center;gap:7px}.lesson:hover{color:var(--accent);background:#ffffff04}.lesson>.i{transition:transform .2s}.lesson:hover>.i{transform:translateX(6px)}
 #faq{display:grid;grid-template-columns:40% 60%}details{border-bottom:1px solid var(--line)}summary{list-style:none;display:flex;align-items:center;justify-content:space-between;font-size:18px;letter-spacing:-.03em;padding:22px 0;font-weight:600;gap:25px}summary::-webkit-details-marker{display:none}summary span:before{content:'+';font-size:24px;color:var(--accent);font-weight:400}details[open] summary span:before{content:'−'}details p{padding:0 34px 25px 0}details a,.text-link{color:var(--accent)}details a:hover{text-decoration:underline}
 .end{text-align:center;padding:96px 0;background:radial-gradient(ellipse at bottom,#f5491518,transparent 65%)}.end p{margin:16px 0 24px}
-.downloads{display:flex;align-items:center;flex-wrap:wrap;gap:16px 24px}.end .downloads{justify-content:center;margin-bottom:22px}.end .eyebrow{justify-content:center}.end>.text-link{color:var(--dim)}.end>.text-link:hover{color:white}
+.downloads{display:flex;align-items:center;flex-wrap:wrap;gap:16px 24px}.end .downloads{justify-content:center;margin-bottom:22px}.end .eyebrow{justify-content:center;text-wrap:balance}
 #release .downloads{align-items:flex-start;flex-direction:column}#release .btn{max-width:100%;white-space:normal;text-align:center}#release .eyebrow{padding-right:32px}
 footer{border-top:1px solid var(--line)}.foot{padding:34px 0;gap:32px;flex-wrap:wrap}.footlinks{gap:22px}.footlinks .i{width:14px}small{color:var(--dim);font-size:13px}
 dialog{border:1px solid #ffffff24;background:#141518;border-radius:18px;padding:38px;width:min(92vw,480px);color:white;max-height:90dvh}dialog[open]{animation:reveal .25s ease}dialog::backdrop{background:#030407d9;backdrop-filter:blur(8px)}body:has(dialog[open]){overflow:hidden}dialog h2{font-size:36px}dialog h3{font-size:21px}dialog p{margin:14px 0 21px;font-size:15px}hr{border:0;border-bottom:1px solid var(--line);margin:26px 0}

@@ -45,13 +45,12 @@ after verifying that no other project uses it.
 
 ## Publishing 0.1.0
 
-The site links to the `v0.1.0` source archive, versioned build instructions
-and Windows verification report. The packaging report documents a local
-Windows build; the public tag currently provides only source archives.
-Before adding a binary, download the public asset and verify its checksum
-against the packaging evidence. Update the release dialog, FAQ and homepage
-in `build.py`, rebuild and verify both the homepage and a tutorial on mobile.
-For future releases, change `VERSION` and review all version-specific copy.
+The site links directly to the official `v0.1.0` Windows x64 ZIP and
+`SHA256SUMS.txt` on GitHub Releases. Linux users build from the tagged source.
+For a new version, verify the public ZIP against both the published checksum
+and the packaging evidence. Update `VERSION`, `PACKAGE_INFO`, platform links
+and release copy in `build.py`, then rebuild and verify the homepage and
+the Get RizzDAW dialog on both desktop and mobile.
 
 ## Assets
 

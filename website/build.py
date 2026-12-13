@@ -15,6 +15,10 @@ VERSION = '0.1.0'
 TAG = f'v{VERSION}'
 SRC = f'{GIT}/tree/{TAG}'
 RELEASE = f'{GIT}/releases/tag/{TAG}'
+ASSETS = f'{GIT}/releases/download/{TAG}'
+WINDOWS_ZIP = f'{ASSETS}/rizzdaw-{VERSION}-windows-x64.zip'
+CHECKSUMS = f'{ASSETS}/SHA256SUMS.txt'
+PACKAGE_INFO = 'Windows 10/11 x64 · Portable ZIP · 34 MB'
 SOURCE_ZIP = f'{GIT}/archive/refs/tags/{TAG}.zip'
 BUILD = f'{GIT}/blob/{TAG}/README.md#build-and-run'
 SESSION = json.loads((ROOT/'content/night-market.json').read_text(encoding='utf8'))
@@ -28,7 +32,8 @@ TRACKS = [
 ]
 FAQ = [
     ('Is RizzDAW free?', f'Yes. RizzDAW is open source under your choice of the MIT or Apache 2.0 license. You can read, build and modify the <a href="{SRC}">source code</a>.'),
-    (f'Where can I download RizzDAW {VERSION}?', f'Download the <a href="{SOURCE_ZIP}">source ZIP</a>, extract it and follow the <a href="{BUILD}">build instructions</a> from the extracted folder. The <a href="{RELEASE}">{TAG} release page</a> currently lists source archives only. There is no public Windows or Linux app download yet.'),
+    (f'How do I install RizzDAW {VERSION}?', f'<a href="{WINDOWS_ZIP}">Download the Windows x64 ZIP</a>, extract the entire folder and run <strong>rizzdaw.exe</strong>. Keep rizzdaw-cli.exe beside it for export and plugin scanning. No installer or administrator access is needed. The app is unsigned, so Windows may show a warning. See the <a href="{RELEASE}">release notes</a> for instructions on verifying the <a href="{CHECKSUMS}">SHA-256 checksum</a>.'),
+    ('Can I use RizzDAW on Linux?', f'Yes. Linux x86-64 users can <a href="{SOURCE_ZIP}">download the source</a> and follow the <a href="{BUILD}">build instructions</a>. The prebuilt ZIP is for Windows only.'),
     ('Which systems are supported?', f'RizzDAW targets Windows 10 and 11 x64 and Linux x86-64. You’ll need a working GPU driver. Version {VERSION} passed the native Windows 11 checks. See the <a href="{SRC}/docs/evidence/windows-signal-integration.md">Windows test report</a> and <a href="{SRC}/docs/linux-development.md">Linux setup guide</a>.'),
     ('Can I use my own samples and plugins?', 'Import WAV, FLAC, MP3 or Ogg audio and play slices with the sampler. Scan trusted CLAP effects for the mix, or print MIDI notes through a compatible CLAP instrument to a new audio track.'),
     ('Do I need an AI agent to make music?', f'No. All of the music tools run locally. If you choose to connect an agent, it can propose edits to a saved project and create a new version. Live playback control requires a separate opt-in. Read the <a href="{SRC}/docs/agent-guide.md">agent guide</a>.'),
@@ -88,11 +93,12 @@ def publish(file, title, description, body):
 <main id="main">{body}</main>
 <footer><div class="wrap foot">{logo}<div class="footlinks"><a href="{SRC}/docs/agent-guide.md">Agent guide {icon('up')}</a><a href="{GIT}/issues">Report an issue {icon('up')}</a><a href="{GIT}">GitHub {icon('up')}</a></div><small>MIT / Apache 2.0</small></div></footer>
 <dialog id="zoom" aria-label="Screenshot viewer"><div class="zoom-bar"><button class="close-dialog" aria-label="Close screenshot">{icon('close')}</button><button id="size" aria-pressed="false">Actual size</button><span id="image-count"></span><button id="earlier" aria-label="Previous screenshot">{icon('arrow')}</button><button id="later" aria-label="Next screenshot">{icon('arrow')}</button></div><div class="viewport" tabindex="0" role="region" aria-label="Screenshot"><img alt=""></div><p id="image-caption" aria-live="polite"></p></dialog>
-<dialog id="release" aria-labelledby="release-title"><button class="close-dialog" aria-label="Close">{icon('close')}</button><div class="eyebrow">Source release</div><h2 id="release-title">RizzDAW {VERSION}</h2>
-<p>Build the desktop app and command-line tools for Windows or Linux. The ZIP contains source code, guides and example projects. It requires Rust and your platform’s build tools.</p>
+<dialog id="release" aria-labelledby="release-title"><button class="close-dialog" aria-label="Close">{icon('close')}</button><div class="eyebrow">Windows release</div><h2 id="release-title">RizzDAW {VERSION}</h2>
+<p>{PACKAGE_INFO}</p>
 {download_links()}
-<hr><h3>What’s in {VERSION}</h3><p>Record straight onto the timeline, layer an overdub or edit a beat in the new drum grid. Open Night Market to explore a complete song, track by track.</p>
-<a class="text-link" href="{RELEASE}">View {TAG} on GitHub {icon('up')}</a></dialog>
+<hr><h3>Play your first song</h3><p>Extract the whole folder and run <strong>rizzdaw.exe</strong>. Choose File → Open Project, open <strong>Night Market.rizz.json</strong> in examples/night-market and press Space.</p>
+<p>The app is unsigned. Windows may show a warning. The <a href="{RELEASE}">release notes</a> explain how to verify your download.</p>
+<a class="text-link" href="{BUILD}">Build from source on Linux {icon('up')}</a></dialog>
 </body></html>'''
     (OUT/file).write_text(html,encoding='utf8')
 
@@ -140,9 +146,13 @@ def lesson_step(number, step):
     return f'''<li id="step-{number}"><h2><a href="#step-{number}">{escape(step['title'])}</a></h2><p>{escape(step['text'])}</p>{cue}{art}</li>'''
 
 
+def windows_button():
+    return f'<a class="btn" href="{WINDOWS_ZIP}">{icon("download")} Download for Windows</a>'
+
+
 def download_links():
-    return f'''<div class="downloads"><a class="btn" href="{SOURCE_ZIP}">{icon('download')} Download source ZIP</a>
-    <a class="text-link" href="{BUILD}">Build instructions {icon('up')}</a></div>'''
+    return f'''<div class="downloads">{windows_button()}
+    <a class="text-link" href="{CHECKSUMS}">SHA-256 checksum {icon('down')}</a></div>'''
 
 
 def tutorials():
@@ -198,15 +208,16 @@ def build():
     faq=''.join(f'<details><summary>{q}<span></span></summary><p>{a}</p></details>' for q,a in FAQ)
     publish('index.html','RizzDAW — Free, open-source music production','Compose, record and mix in RizzDAW, a free, open-source digital audio workstation for Windows and Linux. Hear the demos and learn with editable projects.',f'''
     <div id="overview"><div class="wrap"><div class="hero"><div class="art" aria-hidden="true"><img src="media/signal.webp" alt="" fetchpriority="high"></div>
-    <div class="copy"><a href="#get" class="release-note" data-get><span></span>{TAG} · Source release {icon('up')}</a>
+    <div class="copy"><a href="{RELEASE}" class="release-note"><span></span>{TAG} · Release notes {icon('up')}</a>
     <h1>RizzDAW</h1><p>A free, open-source digital audio workstation for Windows and Linux.</p>
-    <div class="ctas"><a class="btn" href="#features">Explore features {icon('down')}</a><a class="btn secondary" href="{SRC}">{icon('github')} View source</a></div></div></div>
+    <div class="ctas">{windows_button()}<a class="btn secondary" href="#features">Explore features {icon('down')}</a></div>
+    <div class="platforms">{PACKAGE_INFO} <a href="{BUILD}">Linux build guide {icon('up')}</a></div></div></div>
     <div class="listen-caption"><span><img src="mark.svg" width="19" height="19" alt=""> Made with RizzDAW</span><a href="#tutorials">Tutorials {icon('down')}</a></div>
     {player()}</div></div>
     <section id="features" class="block wrap"><div class="eyebrow">Features</div><h2>Inside RizzDAW</h2>{features()}</section>
     <section id="tutorials" class="block wrap"><div class="eyebrow">Tutorials</div><h2>Learn by making music</h2><p class="intro">Start with a guided tour of Night Market, or pick a skill below. Each lesson includes a project you can open and screenshots you can enlarge.</p><div class="lessons">{tutorials()}</div></section>
     <section id="faq" class="block wrap"><div><div class="eyebrow">FAQ</div><h2>Questions?</h2></div><div>{faq}</div></section>
-    <section id="get" class="wrap end"><div class="eyebrow">First Windows-verified release</div><h2>Get RizzDAW {VERSION}</h2><p>Download the source and build it on Windows or Linux with Rust.<br>Prebuilt apps aren’t available on GitHub yet.</p>{download_links()}<a class="text-link" href="{RELEASE}">View {TAG} on GitHub {icon('up')}</a></section>''')
+    <section id="get" class="wrap end"><div class="eyebrow">{PACKAGE_INFO}</div><h2>Get RizzDAW {VERSION}</h2><p>Includes the app, command-line tools, illustrated guides and two editable projects.<br>Extract the entire folder and run <strong>rizzdaw.exe</strong>.</p>{download_links()}<div class="release-links"><a href="{RELEASE}">Release notes</a><a href="{SOURCE_ZIP}">Source ZIP</a><a href="{BUILD}">Linux build guide</a></div></section>''')
     urls=['']+[x['slug']+'.html' for x in GUIDES]
     (OUT/'sitemap.xml').write_text('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+''.join(f'<url><loc>{HOST}/{u}</loc></url>' for u in urls)+'</urlset>')
     (OUT/'robots.txt').write_text('User-agent: *\nAllow: /\nSitemap: '+HOST+'/sitemap.xml\n')
