@@ -141,7 +141,8 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
     let warnings: Vec<_> = loaded
         .warnings
         .iter()
-        .filter(|w| !matches!(w, LoadWarning::Validation(_)))
+        .filter(|w| !matches!(w, LoadWarning::Validation(_) | LoadWarning::Backing { .. }))
+        .chain(&rizz_persist::backing::warnings(&doc))
         .map(crate::project::describe_load_warning)
         .chain(validate(&doc).iter().map(ToString::to_string))
         .collect();

@@ -27,6 +27,7 @@
 //! ```
 
 pub mod autosave;
+pub mod backing;
 pub mod collect;
 pub mod container;
 pub mod dto;

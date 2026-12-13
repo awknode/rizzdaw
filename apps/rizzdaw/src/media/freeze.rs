@@ -128,6 +128,17 @@ impl Media {
                         };
                         let mut file = decode(&path, None, options, &cache)?;
                         file.generated = generated;
+                        let mut data: serde_json::Value = serde_json::from_str(
+                            clip.passthrough()
+                                .as_json()
+                                .ok_or("Missing freeze recipe")?,
+                        )
+                        .map_err(|e| e.to_string())?;
+                        file.media = rizz_persist::backing::rendered(
+                            &file.media,
+                            snapshot.tempo(),
+                            data[pattern::KEY].take(),
+                        )?;
                         if let Some(key) = key {
                             linked.insert(key, file.media.clone());
                         }

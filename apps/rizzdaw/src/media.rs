@@ -446,6 +446,7 @@ fn insert_pattern(
     edit: &pattern::Edit,
     media: &MediaRef,
 ) -> pattern::Outcome {
+    let media = &edit.rendered_media(media)?;
     let mut next = editor.clone();
     let (track, id) = if let Some(updated) = edit.update(&mut next, media)? {
         updated

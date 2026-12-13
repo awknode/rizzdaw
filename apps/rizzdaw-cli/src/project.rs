@@ -49,6 +49,9 @@ fn load_project(project: &Path) -> Result<LoadedProject, u8> {
 
 pub(crate) fn describe_load_warning(warning: &LoadWarning) -> String {
     match warning {
+        LoadWarning::Backing { clip, unverified } => {
+            rizz_persist::backing::message(*clip, *unverified)
+        }
         LoadWarning::NonFiniteParam { device, key } => {
             format!("non-finite parameter {key:?} on device {device} was ignored")
         }

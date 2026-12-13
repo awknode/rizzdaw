@@ -330,6 +330,15 @@ enum Recipe {
 }
 
 impl Edit {
+    pub(crate) fn rendered_media(&self, media: &MediaRef) -> Result<MediaRef, String> {
+        match &self.recipe {
+            Recipe::Midi { midi, .. } => {
+                rizz_persist::backing::rendered(media, self.tempo, synth(midi))
+            }
+            Recipe::Beat { .. } => Ok(media.clone()),
+        }
+    }
+
     pub(crate) fn recorded(session: &Session, at: Ticks, midi: Value, length: u32) -> Self {
         Self {
             source: None,

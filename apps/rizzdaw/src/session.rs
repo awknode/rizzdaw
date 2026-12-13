@@ -340,6 +340,27 @@ impl Session {
         Ok(())
     }
 
+    fn backing_notices(&mut self, warnings: &[rizz_persist::LoadWarning]) {
+        for missing in [false, true] {
+            let mut clips = warnings.iter().filter_map(|w| match w {
+                rizz_persist::LoadWarning::Backing { clip, unverified }
+                    if *unverified == missing =>
+                {
+                    Some(*clip)
+                }
+                _ => None,
+            });
+            if let Some(first) = clips.next() {
+                let mut message = rizz_persist::backing::message(first, missing);
+                let more = clips.count();
+                if more > 0 {
+                    message.push_str(&format!(" (+{more} more)"));
+                }
+                self.notices.push(message);
+            }
+        }
+    }
+
     pub fn open(&mut self, path: impl AsRef<Path>) -> Result<(), String> {
         if self.is_dirty() {
             return Err("Save or discard edits before opening another project".into());
@@ -363,6 +384,7 @@ impl Session {
             false,
             loaded.read_only,
         )?;
+        self.backing_notices(&loaded.warnings);
         self.editor_recovery.origin_hash = Some(origin_hash);
         Ok(())
     }
@@ -402,6 +424,7 @@ impl Session {
             true,
             loaded.read_only,
         )?;
+        self.backing_notices(&loaded.warnings);
         self.editor_recovery.restored = self.recovery.pop();
         self.recovery.clear(); // other candidates remain on disk for next launch
         Ok(())

@@ -166,12 +166,14 @@ pub fn decode_json_value(
         }
         Err(e) => return Err(e),
     };
+    let mut warnings = decoded.warnings;
+    warnings.extend(crate::backing::warnings(&decoded.document));
     Ok(LoadedProject {
         document: Arc::new(decoded.document),
         extensions: decoded.extensions,
         source_schema_version: version,
         read_only,
-        warnings: decoded.warnings,
+        warnings,
     })
 }
 

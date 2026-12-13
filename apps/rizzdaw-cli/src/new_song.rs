@@ -176,7 +176,14 @@ fn write_song(
             .with_media(Arc::new(source));
         backing(&solo, frames, new_file(&path)?)?;
         let hash = rizz_media::to_hex(&rizz_media::hash_file(&path)?);
-        doc = doc.with_media(Arc::new(media(hash)?.with_path_relative(Some(name))));
+        let mut data: Value =
+            serde_json::from_str(clip.passthrough().as_json().ok_or("Missing recipe")?)?;
+        let file = rizz_persist::backing::rendered(
+            &media(hash)?.with_path_relative(Some(name)),
+            draft.tempo(),
+            data["org.rizzdaw.pattern"].take(),
+        )?;
+        doc = doc.with_media(Arc::new(file));
     }
     let project = folder.join("Song.rizz");
     let bytes = encode_rizz(&doc, &Extensions::default(), &NoCodec)?;

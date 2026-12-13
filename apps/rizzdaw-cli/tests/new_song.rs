@@ -115,7 +115,11 @@ fn portable_song_matches_its_backings_and_responds_to_note_edits() {
         let copy = (**doc).clone().with_tracks(tracks);
         let bytes = encode_rizz(&copy, &loaded.extensions, &NoCodec).unwrap();
         fs::write(dir.join("Copy.rizz"), bytes).unwrap();
-        cli(&dir, &["render", "Copy.rizz", output], true);
+        let response = cli(&dir, &["render", "Copy.rizz", output], true);
+        assert_eq!(
+            String::from_utf8_lossy(&response.stderr).contains("compatibility WAV is stale"),
+            !same
+        );
         assert_eq!(
             live == fs::read(dir.join(output)).unwrap(),
             same,
@@ -123,6 +127,50 @@ fn portable_song_matches_its_backings_and_responds_to_note_edits() {
         );
     }
     assert_eq!(original, fs::read(dir.join("Song.rizz")).unwrap());
+}
+
+#[test]
+fn instrument_tempo_and_provenance_are_checked_without_restamping_on_save() {
+    use rizz_persist::{LoadWarning, decode_json, decode_rizz, project::to_json_value};
+    let temp = Temp::new();
+    cli(&temp.0, &["new-song", "Song", "--bars", "1"], true);
+    let loaded = open_project(&temp.0.join("Song/Song.rizz"), &NoCodec).unwrap();
+    let original = to_json_value(&loaded.document, &loaded.extensions, &NoCodec).unwrap();
+    let key = "org.rizzdaw.render-key.v1";
+    for (change, expected, missing) in [
+        ("tone", 1, false),
+        ("tempo", 3, false),
+        ("malformed", 1, false),
+        ("missing", 1, true),
+        ("gain", 0, false),
+    ] {
+        let mut data = original.clone();
+        let project = &mut data["project"];
+        let media = &mut project["media"][0];
+        assert_eq!(media[key].as_str().unwrap().len(), 64);
+        match change {
+            "tone" => {
+                project["tracks"][0]["clips"][0]["org.rizzdaw.pattern"]["midi"]["tone"] =
+                    "Hollow".into()
+            }
+            "tempo" => project["tempo_bpm"] = 137.into(),
+            "malformed" => media[key] = false.into(),
+            "missing" => {
+                media.as_object_mut().unwrap().remove(key);
+            }
+            _ => project["tracks"][0]["clips"][0]["gain_db"] = (-3).into(),
+        }
+        let edited = decode_json(&serde_json::to_vec(&data).unwrap(), &NoCodec).unwrap();
+        assert_eq!(edited.warnings.len(), expected, "{change}");
+        assert!(edited.warnings.iter().all(
+            |w| matches!(w, LoadWarning::Backing { unverified, .. } if *unverified == missing)
+        ));
+        let bytes = encode_rizz(&edited.document, &edited.extensions, &NoCodec).unwrap();
+        assert_eq!(
+            decode_rizz(&bytes, &NoCodec).unwrap().warnings,
+            edited.warnings
+        );
+    }
 }
 
 #[test]

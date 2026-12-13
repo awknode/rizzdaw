@@ -68,6 +68,13 @@ pub enum PersistError {
 /// Non-fatal findings while loading (shown to the user; the document opens).
 #[derive(Debug, Clone, PartialEq)]
 pub enum LoadWarning {
+    /// A compatibility WAV has missing or mismatched pattern provenance.
+    Backing {
+        /// The source clip, which may share media with a different pattern.
+        clip: rizz_core::ClipId,
+        /// Legacy media with no key, rather than a known mismatch.
+        unverified: bool,
+    },
     /// A parameter value was non-finite (or overflowed f32) and was dropped;
     /// consumers fall back to the descriptor default (decision T-12/4).
     NonFiniteParam {
