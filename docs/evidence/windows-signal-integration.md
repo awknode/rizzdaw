@@ -214,3 +214,40 @@ passed on first run.
   (verified: process starts with valid window handle).
 - Integration branch `integration/windows-signal` is pushed as a recoverable
   checkpoint.
+
+## 0.1.0 release packaging (same day, authorized)
+
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1`
+run on main after the merge. The packaging recipe was extended (integrator
+change, committed) to ship the Night Market flagship project — project file,
+README and all 38 WAVs, count-verified by the script — plus the
+signal/studio/flow/workspace guides, and to derive the shipped screenshots
+from the packaged guides' actual references (a missing reference now fails
+the packaging build).
+
+Package: `target/rizzdaw-0.1.0-windows-x64` (99 files, 65 MB unpacked) and
+`target/rizzdaw-0.1.0-windows-x64.zip` (34 MB, sha256
+`93E8E29080AE0E4171F2B6A0F30E532BC9798F54D1BCDB1F9A7D4BC1F87C37FD`):
+
+- `rizzdaw.exe` + `rizzdaw-cli.exe` (release profile, optimized)
+- `THIRD_PARTY_LICENSES.md` (6088 lines; includes vendored cpal 0.18.2,
+  audio_thread_priority 0.35.1, Inter/JetBrains Mono/Lucide asset licenses)
+- LICENSE-MIT, LICENSE-APACHE
+- 10 guides + 35 referenced screenshots, `scripts/rizz-mcp.py`
+- `examples/afterglow` and `examples/night-market` with all media
+
+Verification actually performed on the packaged artifacts:
+
+- `check-afterglow.py --cli target/package-rizzdaw/rizzdaw-cli.exe`:
+  byte-identical render, sha256 `90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af`
+  — same as the workspace build and the previous cycle.
+- Copied to a path with spaces (`C:/Windows/Temp/rizzdaw 0.1.0 test/package copy`):
+  CLI validates both example projects `valid`; renders Night Market to
+  2688000 frames at 48000 Hz — exactly matching the GUI export.
+- Packaged GUI launched from the spaced path with Night Market: all nine
+  tracks, clip miniatures and mixer render correctly in release mode.
+- Zip integrity: 100 entries, zero corrupt, contents verified.
+- Mandatory gate re-run and ALL PASSED after the package.ps1 change.
+
+Not done (not authorized as part of packaging): publishing a GitHub release,
+code-signing the binaries, building an installer.
