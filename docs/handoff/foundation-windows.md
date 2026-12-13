@@ -11,8 +11,8 @@ shortcuts and native references. Never merge the specialist branches again.
 Do not include `task/T-164-typed`: owner acceptance of CR-draft-T-164 is pending.
 
 Source checkpoint: `origin/preview/foundation` at
-`14927f9ff9c5f743f96d4e9398416de427864d2e`. Verify any later corrections
-with `git log --oneline 14927f9..origin/preview/foundation` before merging.
+`36353f23577fa34c62ddf1a8b25dda55bbd9bf77`. Verify any later corrections
+with `git log --oneline 36353f2..origin/preview/foundation` before merging.
 Integration map (in order):
 
 1. `16e4eb8` T-158 review and register, then `bb9b1a8` T-159. Vendor source
@@ -40,6 +40,9 @@ Integration map (in order):
    (return acquired WASAPI packets on errors; handle empty and silent input).
    `26378a5` adds `b647348` (reuse title layouts during zoom). `14927f9` adds
    `f129ab0` (signal device changes without COM inside notification callbacks).
+9. `36353f2` adds `a558e95` to resolve a rounding case in the cached clip
+   title layout. Verify fully visible `Drums 12` remains readable at the
+   boundary between an abbreviated and a complete label.
 
 ### Linux measurements to compare
 
@@ -51,7 +54,9 @@ Integration map (in order):
   debug runs exceeded the 100 ms p95 ceiling. With lower contention, running
   the 32-track test back-to-back gave 51.76 ms on T-158 and 120.55 ms before
   the layout fix. After the fix, `cargo test --locked -p rizz-ui --test
-  arrange_perf -- --nocapture` measured **57.41 ms** p95. Check release
+  arrange_perf -- --nocapture` measured 57.41 ms p95. The 2560×1440 demo
+  still differed by 220 pixels. After the rounding correction the same image
+  passed against its existing reference and p95 was **60.84 ms**. Check release
   performance on the reference machine; this debug check only catches gross
   regressions.
 - [Null soak](../evidence/T-161-linux.md): 3,600.002 s wall time, only
