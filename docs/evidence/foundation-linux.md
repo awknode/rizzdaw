@@ -5,7 +5,39 @@ based on `907ba411b34edb2d7afb7e3c6fac6278559e1f66`. This includes T-158
 through T-163. The proposed T-164 writer is outside this stack. Changes
 through `460914f` after the tested commit were documentation only.
 
-## Gate and integrations
+## Synchronization with Windows Inspire
+
+Windows subsequently integrated Inspire at `bd82e67`. For each task, a
+detached `git rebase --onto bd82e67 907ba411` reproduced the same Git tree
+as a normal merge of `bd82e67` into the published tip. The branches use
+the latter so they can fast-forward without rewriting published commits.
+`1758a78` combines the six synchronized branches. Its tree is
+`7bdf7d4d264c70a8542bd593f65d883bc54210b7`, exactly the result of
+`git merge-tree --write-tree bd82e67 cc137bb`. The Windows changes are
+preserved. T-164 was synchronized independently and remains excluded.
+
+## Standalone runs before synchronization
+
+Each branch passed all 16 GUI journeys, all eight integration probes,
+factory comparison/rendering and all six showcase comparisons, including
+the T-161 retry described in its evidence. Each passed formatting, strict
+Clippy, persistence fault injection, dependency policy and cleanroom.
+The workspace gate includes platform images and did not pass everywhere:
+
+| Task | Gate on the original Inspire base |
+| --- | --- |
+| [T-158](T-158-linux.md) | Nine shell comparisons and a loaded debug arrange sweep; sweep passed separately |
+| [T-159](T-159-linux.md) | Nine shell comparisons |
+| [T-160](T-160-linux.md) | Nine shell comparisons |
+| [T-161](T-161-linux.md) | Nine shell comparisons |
+| [T-162](T-162-linux.md) | Nine shell comparisons and three spike comparisons |
+| [T-163](T-163-linux.md) | Passed with the Linux references |
+| T-164, separate branch | Nine shell comparisons |
+
+Only T-163 carried separate Linux references on its own. The combined
+preview uses those plus the reviewed integrated UI changes.
+
+## Gate and integrations before synchronization
 
 The confirmed run exited 0 for every command below. Worktree-specific
 target, two Cargo jobs, one Rust test thread, Xvfb and Vulkan. The local

@@ -3,16 +3,19 @@
 ## Verify ancestry first
 
 Use the local MSVC reference machine and a clean worktree. Fetch `origin`.
-Check `git merge-base --is-ancestor 907ba411 origin/main` before integrating.
-If absent, finish the Inspire integration first. Start from its verified
-successor on main, then merge the **one** reviewed `origin/preview/foundation`
-candidate below. Preserve newer Windows fixes, verification history, save paths,
-shortcuts and native references. Never merge the specialist branches again.
+Inspire landed on `main` at `bd82e67ed7f9c95be422caf4b76b87889e945e6f`.
+Check `git merge-base --is-ancestor bd82e67 origin/main` and verify that
+the same commit is an ancestor of `origin/preview/foundation`. Start from
+the current verified main and integrate **one** `origin/preview/foundation`
+candidate. If you already merged `cc137bb`, compare your working tree to
+the new candidate before proceeding. `1758a78` is tree-identical to merging
+`cc137bb` into `bd82e67`. Preserve subsequent Windows changes and native
+references. Never merge the specialist branches again.
 Do not include `task/T-164-typed`: owner acceptance of CR-draft-T-164 is pending.
 
 Source checkpoint: `origin/preview/foundation` at
-`36353f23577fa34c62ddf1a8b25dda55bbd9bf77`. Verify any later corrections
-with `git log --oneline 36353f2..origin/preview/foundation` before merging.
+`1758a78217a72fbd3da8efc7a0422d908ce9f823`. Verify any later corrections
+with `git log --oneline 1758a78..origin/preview/foundation` before merging.
 Integration map (in order):
 
 1. `16e4eb8` T-158 review and register, then `bb9b1a8` T-159. Vendor source
@@ -49,6 +52,10 @@ Integration map (in order):
     Repeat `cargo test --locked -p rizzdaw --test export -- --ignored`
     with the native debug CLI and test plugin present. Verify that a second
     export to the same destination warns and preserves the first WAV.
+11. `1758a78` incorporates Windows Inspire. In `apps/rizzdaw/src/app.rs`
+    the sole diff from `bd82e67` is the line setting `skip_welcome`. The
+    save-path helpers and tests, Windows images, evidence, packaging and
+    status all come from `bd82e67`.
 
 ### Linux measurements to compare
 
@@ -227,7 +234,11 @@ py -3 tools/audio-matrix.py $song --app $app --minutes 10 --out target/matrix --
   Open via each alias, save, export debug JSON, Save As and Collect. Reopen via
   the other alias and the real directory. Check media hashes, relative paths,
   no `\\?\` strings in saved paths, no missing media or unexpected dirty state.
-  Repeat with a file symlink. Check `.rizz.json` remains JSON after Ctrl+S.
+  Repeat with a file symlink. Open a `.rizz.json` source and press Ctrl+S:
+  expect a project-save prompt suggesting the stem with `.rizz`. Confirm
+  the source JSON stays intact, a typed `.rizz.json` or `.json` project
+  name normalizes to `.rizz`, and subsequent Ctrl+S uses the adopted
+  container. Explicit Export JSON must still produce readable JSON.
 - Inspect 1280×720 at 100%, then repeat at 125% and 150%, including a larger
   screen at the same logical dimensions. Resize through tight widths, enable
   F12, open Record at minimum drawer height, browse a long endpoint list,
