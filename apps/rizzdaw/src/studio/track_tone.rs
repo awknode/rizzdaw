@@ -7,47 +7,60 @@ use rizz_ui::{
     model::UiModel,
     theme::{WARNING, signal},
 };
+mod design;
 
 pub(super) struct Browser {
-    track: TrackId,
+    track: Option<TrackId>,
     choice: Tone,
-    notice: String,
+    pub(super) notice: String,
+    page: usize,
 }
 
 enum Action {
     Audition,
     Set(Option<Tone>),
     Add,
+    Draft,
 }
 
 impl Browser {
     fn ui(&mut self, ui: &mut Ui, session: &Session, draft: Tone) -> Option<Action> {
-        ui.set_width((ui.ctx().content_rect().width() - 48.).clamp(260., 420.));
-        ui.heading("Track tone");
+        ui.horizontal(|ui| {
+            ui.heading("Inspire");
+            ui.label(signal::field("Track tone  /  Piano roll"));
+        });
         let tracks = &session.doc().tracks;
         let previous = self.track;
-        let caption = session.doc().track_index(self.track).map_or_else(
-            || "Missing destination".to_owned(),
-            |i| format!("{} · {}", i + 1, tracks[i].name),
-        );
-        let label = ui.label(signal::field("Destination"));
-        ComboBox::from_id_salt("tone_destination")
-            .width(ui.available_width())
-            .truncate()
-            .selected_text(&caption)
-            .show_ui(ui, |ui| {
-                for (i, track) in tracks.iter().enumerate() {
-                    ui.selectable_value(
-                        &mut self.track,
-                        track.id,
-                        format!("{} · {}", i + 1, track.name),
-                    );
-                }
-            })
-            .response
-            .labelled_by(label.id)
-            .on_hover_text(caption);
-        let voice = assigned(session.document(), self.track);
+        let caption = self
+            .track
+            .and_then(|id| session.doc().track_index(id))
+            .map_or_else(
+                || "Piano roll only".to_owned(),
+                |i| format!("{} · {}", i + 1, tracks[i].name),
+            );
+        ui.horizontal_wrapped(|ui| {
+            let label = ui.label(signal::field("Destination"));
+            ComboBox::from_id_salt("tone_destination")
+                .width(220.)
+                .truncate()
+                .selected_text(&caption)
+                .show_ui(ui, |ui| {
+                    for (i, track) in tracks.iter().enumerate() {
+                        ui.selectable_value(
+                            &mut self.track,
+                            Some(track.id),
+                            format!("{} · {}", i + 1, track.name),
+                        );
+                    }
+                })
+                .response
+                .labelled_by(label.id)
+                .on_hover_text(caption);
+        });
+        let voice = self
+            .track
+            .ok_or_else(|| "Design a sound for your first MIDI clip".to_owned())
+            .and_then(|id| assigned(session.document(), id));
         if previous != self.track {
             self.choice = voice.as_ref().ok().copied().flatten().unwrap_or(draft);
             self.notice.clear();
@@ -59,32 +72,23 @@ impl Browser {
         };
         ui.strong(current);
         ui.separator();
-        ui.label(signal::field("Select a preset to audition"));
-        let mut action = None;
-        for (tone, description) in [
-            (Tone::Silk, "Soft · smooth fundamental"),
-            (Tone::Prism, "Bright · rich harmonics"),
-            (Tone::Hollow, "Reedy · odd harmonics"),
-        ] {
-            ui.horizontal(|ui| {
-                if ui
-                    .add_sized(
-                        [88., 26.],
-                        Button::selectable(self.choice == tone, format!("{tone:?}")),
-                    )
-                    .clicked()
-                {
-                    self.choice = tone;
-                    action = Some(Action::Audition);
-                }
-                ui.label(description);
-            });
-        }
+        let mut action = design::editor(
+            ui,
+            &mut self.choice,
+            &mut self.page,
+            session.doc().tempo_bpm,
+        )
+        .then_some(Action::Audition);
         if !self.notice.is_empty() {
             ui.colored_label(WARNING, &self.notice);
         }
-        ui.label("Apply to all existing and new synth MIDI clips. Audio and the piano roll draft stay unchanged.");
+        ui.label(
+            "Apply links every synth clip on this track. Use in piano roll edits only the draft.",
+        );
         ui.horizontal_wrapped(|ui| {
+            if ui.button("Use in piano roll").clicked() {
+                action = Some(Action::Draft);
+            }
             if ui
                 .add_enabled(voice.is_ok(), Button::new("Apply track tone"))
                 .clicked()
@@ -128,12 +132,12 @@ impl Studio {
             || "Track tone…".to_owned(),
             |tone| format!("Track: {tone:?}…"),
         );
-        if ui.add_enabled(!self.exclusive() && target.is_some(), Button::new(caption))
+        if ui.add_enabled(!self.exclusive(), Button::new(caption))
             .on_hover_text("Audition native presets, share a tone or add the draft to an existing track. Shared tones override the draft voice in Arrange.")
-            .on_disabled_hover_text("Finish editing or add a track first")
-            .clicked() && let Some(track) = target {
+            .on_disabled_hover_text("Finish editing first")
+            .clicked() {
             self.stop();
-            self.track_tone = Some(Browser { track, choice: voice.unwrap_or(self.midi.tone()), notice: String::new() });
+            self.track_tone = Some(Browser { track:target, choice: voice.unwrap_or(self.midi.tone()), notice: String::new(),page:0 });
         }
     }
 
@@ -141,34 +145,60 @@ impl Studio {
         let Some(mut browser) = self.track_tone.take() else {
             return;
         };
-        let modal = Modal::new(egui::Id::unique("native_track_tone"))
-            .show(ctx, |ui| browser.ui(ui, session, self.midi.tone()));
+        let modal = Modal::new(egui::Id::unique("native_track_tone")).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 64.).clamp(260., 720.));
+            if ctx.content_rect().height() >= 550. && browser.choice.patch().is_none() {
+                return browser.ui(ui, session, self.midi.tone());
+            }
+            egui::ScrollArea::vertical()
+                .max_height((ctx.content_rect().height() - 64.).max(160.))
+                .show(ui, |ui| browser.ui(ui, session, self.midi.tone()))
+                .inner
+        });
         if modal.should_close() {
             self.keys.stop();
             return;
         }
         match modal.inner {
+            Some(Action::Draft) => {
+                self.midi.set_tone(browser.choice);
+                self.keys.stop();
+                return;
+            }
             Some(Action::Audition) => {
                 let rate = session.engine().sample_rate;
                 browser.notice = if session.audio.null {
                     "Null audio · audition muted".into()
                 } else {
                     self.keys
-                        .play(browser.choice.audition(60, 105, rate), rate, false)
+                        .play(
+                            crate::midi::synth::audition(
+                                browser.choice,
+                                60,
+                                105,
+                                rate,
+                                session.doc().tempo_bpm,
+                            ),
+                            rate,
+                            false,
+                        )
                         .err()
                         .unwrap_or_default()
                 };
             }
             Some(Action::Set(voice)) => {
+                let Some(destination) = browser.track else {
+                    return;
+                };
                 // Only rebase a still-current source; never revive a stale edit.
                 let bound = self.source.as_ref().and_then(|src| {
                     let (track, clip) = src.current(session.document()).ok()?;
-                    (track == browser.track).then_some(clip.id())
+                    (track == destination).then_some(clip.id())
                 });
-                match session.set_track_tone(browser.track, voice) {
+                match session.set_track_tone(destination, voice) {
                     Ok(()) => {
                         if let Some(clip) =
-                            bound.and_then(|id| session.document().track(browser.track)?.clip(id))
+                            bound.and_then(|id| session.document().track(destination)?.clip(id))
                         {
                             self.source = Some(pattern::Source(clip.clone()));
                         }
@@ -180,7 +210,11 @@ impl Studio {
                     Err(e) => browser.notice = e,
                 }
             }
-            Some(Action::Add) => match self.add_midi_to_track(session, browser.track) {
+            Some(Action::Add) => match browser
+                .track
+                .ok_or_else(|| "Missing destination".to_string())
+                .and_then(|id| self.add_midi_to_track(session, id))
+            {
                 Ok(()) => return,
                 Err(e) => browser.notice = e,
             },

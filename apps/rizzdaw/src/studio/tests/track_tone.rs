@@ -48,12 +48,12 @@ fn shared_voice_changes_playback_and_survives_undo_collect_reopen_and_update() {
     .unwrap();
     let original = s.document().clone();
     let silk = render(&s);
-    s.set_track_tone(track, Some(Tone::Prism)).unwrap();
+    s.set_track_tone(track, Some(Tone::PRISM)).unwrap();
     let prism = render(&s);
     assert_ne!(prism, silk);
     assert_eq!(s.undo_label().as_deref(), Some("Set track tone"));
     let after = s.document().clone();
-    s.set_track_tone(track, Some(Tone::Prism)).unwrap();
+    s.set_track_tone(track, Some(Tone::PRISM)).unwrap();
     assert!(Arc::ptr_eq(&after, s.document()));
     s.apply(ModelAction::Undo).unwrap();
     assert!(Arc::ptr_eq(&original, s.document()));
@@ -72,7 +72,7 @@ fn shared_voice_changes_playback_and_survives_undo_collect_reopen_and_update() {
     s.open(&path).unwrap();
     settle(&mut s, &mut studio);
     assert_eq!(render(&s), prism);
-    assert_eq!(assigned(s.document(), track), Ok(Some(Tone::Prism)));
+    assert_eq!(assigned(s.document(), track), Ok(Some(Tone::PRISM)));
     studio.switch(Some(Tab::Midi));
     let mut draft = note(&mut studio, 72);
     let before = s.document().clone();
@@ -125,7 +125,7 @@ fn mixed_content_preserves_metadata_and_future_recipe_rejects_whole_edit() {
         .unwrap();
     }
     let before = s.document().clone();
-    assert!(s.set_track_tone(track, Some(Tone::Hollow)).is_err());
+    assert!(s.set_track_tone(track, Some(Tone::HOLLOW)).is_err());
     assert!(Arc::ptr_eq(s.document(), &before));
     s.apply(ModelAction::Undo).unwrap();
     let ids: Vec<_> = s
@@ -136,7 +136,7 @@ fn mixed_content_preserves_metadata_and_future_recipe_rejects_whole_edit() {
         .iter()
         .map(|c| c.id())
         .collect();
-    s.set_track_tone(track, Some(Tone::Hollow)).unwrap();
+    s.set_track_tone(track, Some(Tone::HOLLOW)).unwrap();
     let clips = s.document().track(track).unwrap().clips();
     assert!(clips.iter().map(|c| c.id()).eq(ids));
     assert_eq!(data(&clips[1]), audio);
@@ -154,7 +154,7 @@ fn mixed_content_preserves_metadata_and_future_recipe_rejects_whole_edit() {
 fn move_and_paste_inherit_with_one_history_step_and_missing_target_never_redirects() {
     let case = Case::new();
     let (mut s, mut studio, track, first) = start(&case);
-    s.set_track_tone(track, Some(Tone::Hollow)).unwrap();
+    s.set_track_tone(track, Some(Tone::HOLLOW)).unwrap();
     studio.submit_midi(&mut s, false).unwrap();
     settle(&mut s, &mut studio);
     let other = s.selection().clips[0];
@@ -213,10 +213,47 @@ fn browser_auditions_without_edits_then_applies_and_adds() {
         "Prism"
     );
     assert!(h.state().0.can_update(&h.state().1));
-    h.get_by_label("Add MIDI to this track").click();
+    let add = h.get_by_label("Add MIDI to this track");
+    let rect = add.rect();
+    add.click();
     h.run_steps(4);
     let (studio, s) = h.state_mut();
+    assert!(
+        studio.track_tone.is_none(),
+        "{rect:?} {:?}",
+        studio.track_tone.as_ref().map(|t| &t.notice)
+    );
     settle(s, studio);
     assert_eq!(s.document().track(track).unwrap().clips().len(), 2);
     assert_eq!(studio.midi.save(), draft);
+}
+
+#[test]
+fn inspire_bank_to_draft_and_native_print() {
+    let case = Case::new();
+    let (s, studio, _, _) = start(&case);
+    let before = s.document().clone();
+    let mut h = Harness::builder()
+        .with_context_setup(rizz_ui::theme::install)
+        .with_size(egui::vec2(1280., 720.))
+        .build_ui_state(
+            |ui, (studio, s): &mut (Studio, Session)| studio.ui(ui, s),
+            (studio, s),
+        );
+    h.run_steps(4);
+    for label in [
+        "Track tone…",
+        "Mosaic",
+        "Mod matrix",
+        "Oscillators",
+        "Use in piano roll",
+    ] {
+        h.get_by_label(label).click();
+        h.run_steps(5);
+    }
+    let (studio, s) = h.state_mut();
+    assert!(Arc::ptr_eq(&before, s.document()));
+    assert_eq!(studio.midi.save()["tone"], "Mosaic");
+    let audio = studio.midi.render(120., 48000).unwrap();
+    assert!(audio.iter().any(|s| s[0].abs() > 0.01));
 }

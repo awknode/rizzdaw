@@ -1,0 +1,2426 @@
+[
+  {
+    "path": "samples/Silt Radio Kick.wav",
+    "name": "Silt Radio Kick",
+    "tags": "dusty hip hop one-shot kick",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Sub Kick.wav",
+    "name": "Silt Radio Sub Kick",
+    "tags": "dusty hip hop one-shot sub kick",
+    "bpm": 0,
+    "key": "D",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Snare.wav",
+    "name": "Silt Radio Snare",
+    "tags": "dusty hip hop one-shot snare",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Clap.wav",
+    "name": "Silt Radio Clap",
+    "tags": "dusty hip hop one-shot clap",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Rim.wav",
+    "name": "Silt Radio Rim",
+    "tags": "dusty hip hop one-shot rim",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Closed Hat.wav",
+    "name": "Silt Radio Closed Hat",
+    "tags": "dusty hip hop one-shot closed hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Open Hat.wav",
+    "name": "Silt Radio Open Hat",
+    "tags": "dusty hip hop one-shot open hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Shaker.wav",
+    "name": "Silt Radio Shaker",
+    "tags": "dusty hip hop one-shot shaker",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Ride.wav",
+    "name": "Silt Radio Ride",
+    "tags": "dusty hip hop one-shot ride",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Tom.wav",
+    "name": "Silt Radio Tom",
+    "tags": "dusty hip hop one-shot tom",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Conga.wav",
+    "name": "Silt Radio Conga",
+    "tags": "dusty hip hop one-shot conga",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Clave.wav",
+    "name": "Silt Radio Clave",
+    "tags": "dusty hip hop one-shot clave",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Block.wav",
+    "name": "Silt Radio Block",
+    "tags": "dusty hip hop one-shot block",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Bell.wav",
+    "name": "Silt Radio Bell",
+    "tags": "dusty hip hop one-shot bell",
+    "bpm": 0,
+    "key": "D",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Pluck.wav",
+    "name": "Silt Radio Pluck",
+    "tags": "dusty hip hop one-shot pluck",
+    "bpm": 0,
+    "key": "D",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Bass.wav",
+    "name": "Silt Radio Bass",
+    "tags": "dusty hip hop one-shot bass",
+    "bpm": 0,
+    "key": "D",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Keys.wav",
+    "name": "Silt Radio Keys",
+    "tags": "dusty hip hop one-shot keys",
+    "bpm": 0,
+    "key": "D",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Chord.wav",
+    "name": "Silt Radio Chord",
+    "tags": "dusty hip hop one-shot chord",
+    "bpm": 0,
+    "key": "Dm",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Laser.wav",
+    "name": "Silt Radio Laser",
+    "tags": "dusty hip hop one-shot laser",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Silt Radio Swell.wav",
+    "name": "Silt Radio Swell",
+    "tags": "dusty hip hop one-shot swell",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "kits/Silt Radio Pocket.rack.json",
+    "name": "Silt Radio Pocket",
+    "tags": "dusty hip hop drums pocket 2 bars",
+    "bpm": 84,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "kits/Silt Radio Lift.rack.json",
+    "name": "Silt Radio Lift",
+    "tags": "dusty hip hop drums pocket 2 bars",
+    "bpm": 84,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "midi/Silt Radio Bass.mid",
+    "name": "Silt Radio Bass",
+    "tags": "dusty hip hop minor bass 4 bars",
+    "bpm": 84,
+    "key": "Dm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Silt Radio Chords.mid",
+    "name": "Silt Radio Chords",
+    "tags": "dusty hip hop minor chords 4 bars",
+    "bpm": 84,
+    "key": "Dm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Silt Radio Lead.mid",
+    "name": "Silt Radio Lead",
+    "tags": "dusty hip hop minor lead 4 bars",
+    "bpm": 84,
+    "key": "Dm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Silt Radio Arp.mid",
+    "name": "Silt Radio Arp",
+    "tags": "dusty hip hop minor arp 4 bars",
+    "bpm": 84,
+    "key": "Dm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Silt Radio Answer.mid",
+    "name": "Silt Radio Answer",
+    "tags": "dusty hip hop minor answer 4 bars",
+    "bpm": 84,
+    "key": "Dm",
+    "category": "MIDI"
+  },
+  {
+    "path": "sessions/Silt Radio/Silt Radio Marbles 84 Dm.wav",
+    "name": "Silt Radio Marbles",
+    "tags": "dusty hip hop mallet arp 4 bars",
+    "bpm": 84,
+    "key": "Dm",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Silt Radio/Silt Radio Skins 84 Dm.wav",
+    "name": "Silt Radio Skins",
+    "tags": "dusty hip hop tuned percussion 2 bars",
+    "bpm": 84,
+    "key": "Dm",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Silt Radio/Silt Radio - Starter.rizz.json",
+    "name": "Silt Radio Starter",
+    "tags": "dusty hip hop editable drums bass chords lead 4 bars",
+    "bpm": 84,
+    "key": "Dm",
+    "category": "Templates"
+  },
+  {
+    "path": "sessions/Silt Radio/Silt Radio - Full Mix.rizz.json",
+    "name": "Silt Radio Full Mix",
+    "tags": "dusty hip hop editable demo arrangement 28 bars",
+    "bpm": 84,
+    "key": "Dm",
+    "category": "Songs"
+  },
+  {
+    "path": "samples/Rose Quartz Kick.wav",
+    "name": "Rose Quartz Kick",
+    "tags": "deep house one-shot kick",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Sub Kick.wav",
+    "name": "Rose Quartz Sub Kick",
+    "tags": "deep house one-shot sub kick",
+    "bpm": 0,
+    "key": "Ab",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Snare.wav",
+    "name": "Rose Quartz Snare",
+    "tags": "deep house one-shot snare",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Clap.wav",
+    "name": "Rose Quartz Clap",
+    "tags": "deep house one-shot clap",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Rim.wav",
+    "name": "Rose Quartz Rim",
+    "tags": "deep house one-shot rim",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Closed Hat.wav",
+    "name": "Rose Quartz Closed Hat",
+    "tags": "deep house one-shot closed hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Open Hat.wav",
+    "name": "Rose Quartz Open Hat",
+    "tags": "deep house one-shot open hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Shaker.wav",
+    "name": "Rose Quartz Shaker",
+    "tags": "deep house one-shot shaker",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Ride.wav",
+    "name": "Rose Quartz Ride",
+    "tags": "deep house one-shot ride",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Tom.wav",
+    "name": "Rose Quartz Tom",
+    "tags": "deep house one-shot tom",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Conga.wav",
+    "name": "Rose Quartz Conga",
+    "tags": "deep house one-shot conga",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Clave.wav",
+    "name": "Rose Quartz Clave",
+    "tags": "deep house one-shot clave",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Block.wav",
+    "name": "Rose Quartz Block",
+    "tags": "deep house one-shot block",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Bell.wav",
+    "name": "Rose Quartz Bell",
+    "tags": "deep house one-shot bell",
+    "bpm": 0,
+    "key": "Ab",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Pluck.wav",
+    "name": "Rose Quartz Pluck",
+    "tags": "deep house one-shot pluck",
+    "bpm": 0,
+    "key": "Ab",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Bass.wav",
+    "name": "Rose Quartz Bass",
+    "tags": "deep house one-shot bass",
+    "bpm": 0,
+    "key": "Ab",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Keys.wav",
+    "name": "Rose Quartz Keys",
+    "tags": "deep house one-shot keys",
+    "bpm": 0,
+    "key": "Ab",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Chord.wav",
+    "name": "Rose Quartz Chord",
+    "tags": "deep house one-shot chord",
+    "bpm": 0,
+    "key": "Ab",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Laser.wav",
+    "name": "Rose Quartz Laser",
+    "tags": "deep house one-shot laser",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Rose Quartz Swell.wav",
+    "name": "Rose Quartz Swell",
+    "tags": "deep house one-shot swell",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "kits/Rose Quartz Pocket.rack.json",
+    "name": "Rose Quartz Pocket",
+    "tags": "deep house drums straight 2 bars",
+    "bpm": 120,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "kits/Rose Quartz Lift.rack.json",
+    "name": "Rose Quartz Lift",
+    "tags": "deep house drums straight 2 bars",
+    "bpm": 120,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "midi/Rose Quartz Bass.mid",
+    "name": "Rose Quartz Bass",
+    "tags": "deep house major bass 4 bars",
+    "bpm": 120,
+    "key": "Ab",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Rose Quartz Chords.mid",
+    "name": "Rose Quartz Chords",
+    "tags": "deep house major chords 4 bars",
+    "bpm": 120,
+    "key": "Ab",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Rose Quartz Lead.mid",
+    "name": "Rose Quartz Lead",
+    "tags": "deep house major lead 4 bars",
+    "bpm": 120,
+    "key": "Ab",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Rose Quartz Arp.mid",
+    "name": "Rose Quartz Arp",
+    "tags": "deep house major arp 4 bars",
+    "bpm": 120,
+    "key": "Ab",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Rose Quartz Answer.mid",
+    "name": "Rose Quartz Answer",
+    "tags": "deep house major answer 4 bars",
+    "bpm": 120,
+    "key": "Ab",
+    "category": "MIDI"
+  },
+  {
+    "path": "sessions/Rose Quartz/Rose Quartz Marbles 120 Ab.wav",
+    "name": "Rose Quartz Marbles",
+    "tags": "deep house mallet arp 4 bars",
+    "bpm": 120,
+    "key": "Ab",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Rose Quartz/Rose Quartz Skins 120 Ab.wav",
+    "name": "Rose Quartz Skins",
+    "tags": "deep house tuned percussion 2 bars",
+    "bpm": 120,
+    "key": "Ab",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Rose Quartz/Rose Quartz - Starter.rizz.json",
+    "name": "Rose Quartz Starter",
+    "tags": "deep house editable drums bass chords lead 4 bars",
+    "bpm": 120,
+    "key": "Ab",
+    "category": "Templates"
+  },
+  {
+    "path": "sessions/Rose Quartz/Rose Quartz - Full Mix.rizz.json",
+    "name": "Rose Quartz Full Mix",
+    "tags": "deep house editable demo arrangement 28 bars",
+    "bpm": 120,
+    "key": "Ab",
+    "category": "Songs"
+  },
+  {
+    "path": "samples/Signal Hill Kick.wav",
+    "name": "Signal Hill Kick",
+    "tags": "liquid breaks one-shot kick",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Sub Kick.wav",
+    "name": "Signal Hill Sub Kick",
+    "tags": "liquid breaks one-shot sub kick",
+    "bpm": 0,
+    "key": "E",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Snare.wav",
+    "name": "Signal Hill Snare",
+    "tags": "liquid breaks one-shot snare",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Clap.wav",
+    "name": "Signal Hill Clap",
+    "tags": "liquid breaks one-shot clap",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Rim.wav",
+    "name": "Signal Hill Rim",
+    "tags": "liquid breaks one-shot rim",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Closed Hat.wav",
+    "name": "Signal Hill Closed Hat",
+    "tags": "liquid breaks one-shot closed hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Open Hat.wav",
+    "name": "Signal Hill Open Hat",
+    "tags": "liquid breaks one-shot open hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Shaker.wav",
+    "name": "Signal Hill Shaker",
+    "tags": "liquid breaks one-shot shaker",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Ride.wav",
+    "name": "Signal Hill Ride",
+    "tags": "liquid breaks one-shot ride",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Tom.wav",
+    "name": "Signal Hill Tom",
+    "tags": "liquid breaks one-shot tom",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Conga.wav",
+    "name": "Signal Hill Conga",
+    "tags": "liquid breaks one-shot conga",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Clave.wav",
+    "name": "Signal Hill Clave",
+    "tags": "liquid breaks one-shot clave",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Block.wav",
+    "name": "Signal Hill Block",
+    "tags": "liquid breaks one-shot block",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Bell.wav",
+    "name": "Signal Hill Bell",
+    "tags": "liquid breaks one-shot bell",
+    "bpm": 0,
+    "key": "E",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Pluck.wav",
+    "name": "Signal Hill Pluck",
+    "tags": "liquid breaks one-shot pluck",
+    "bpm": 0,
+    "key": "E",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Bass.wav",
+    "name": "Signal Hill Bass",
+    "tags": "liquid breaks one-shot bass",
+    "bpm": 0,
+    "key": "E",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Keys.wav",
+    "name": "Signal Hill Keys",
+    "tags": "liquid breaks one-shot keys",
+    "bpm": 0,
+    "key": "E",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Chord.wav",
+    "name": "Signal Hill Chord",
+    "tags": "liquid breaks one-shot chord",
+    "bpm": 0,
+    "key": "Em",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Laser.wav",
+    "name": "Signal Hill Laser",
+    "tags": "liquid breaks one-shot laser",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Signal Hill Swell.wav",
+    "name": "Signal Hill Swell",
+    "tags": "liquid breaks one-shot swell",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "kits/Signal Hill Pocket.rack.json",
+    "name": "Signal Hill Pocket",
+    "tags": "liquid breaks drums push 2 bars",
+    "bpm": 168,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "kits/Signal Hill Lift.rack.json",
+    "name": "Signal Hill Lift",
+    "tags": "liquid breaks drums push 2 bars",
+    "bpm": 168,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "midi/Signal Hill Bass.mid",
+    "name": "Signal Hill Bass",
+    "tags": "liquid breaks minor bass 4 bars",
+    "bpm": 168,
+    "key": "Em",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Signal Hill Chords.mid",
+    "name": "Signal Hill Chords",
+    "tags": "liquid breaks minor chords 4 bars",
+    "bpm": 168,
+    "key": "Em",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Signal Hill Lead.mid",
+    "name": "Signal Hill Lead",
+    "tags": "liquid breaks minor lead 4 bars",
+    "bpm": 168,
+    "key": "Em",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Signal Hill Arp.mid",
+    "name": "Signal Hill Arp",
+    "tags": "liquid breaks minor arp 4 bars",
+    "bpm": 168,
+    "key": "Em",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Signal Hill Answer.mid",
+    "name": "Signal Hill Answer",
+    "tags": "liquid breaks minor answer 4 bars",
+    "bpm": 168,
+    "key": "Em",
+    "category": "MIDI"
+  },
+  {
+    "path": "sessions/Signal Hill/Signal Hill Marbles 168 Em.wav",
+    "name": "Signal Hill Marbles",
+    "tags": "liquid breaks mallet arp 4 bars",
+    "bpm": 168,
+    "key": "Em",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Signal Hill/Signal Hill Skins 168 Em.wav",
+    "name": "Signal Hill Skins",
+    "tags": "liquid breaks tuned percussion 2 bars",
+    "bpm": 168,
+    "key": "Em",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Signal Hill/Signal Hill - Starter.rizz.json",
+    "name": "Signal Hill Starter",
+    "tags": "liquid breaks editable drums bass chords lead 4 bars",
+    "bpm": 168,
+    "key": "Em",
+    "category": "Templates"
+  },
+  {
+    "path": "sessions/Signal Hill/Signal Hill - Full Mix.rizz.json",
+    "name": "Signal Hill Full Mix",
+    "tags": "liquid breaks editable demo arrangement 28 bars",
+    "bpm": 168,
+    "key": "Em",
+    "category": "Songs"
+  },
+  {
+    "path": "samples/Cinder Kick.wav",
+    "name": "Cinder Kick",
+    "tags": "half time trap one-shot kick",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Sub Kick.wav",
+    "name": "Cinder Sub Kick",
+    "tags": "half time trap one-shot sub kick",
+    "bpm": 0,
+    "key": "G",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Snare.wav",
+    "name": "Cinder Snare",
+    "tags": "half time trap one-shot snare",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Clap.wav",
+    "name": "Cinder Clap",
+    "tags": "half time trap one-shot clap",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Rim.wav",
+    "name": "Cinder Rim",
+    "tags": "half time trap one-shot rim",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Closed Hat.wav",
+    "name": "Cinder Closed Hat",
+    "tags": "half time trap one-shot closed hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Open Hat.wav",
+    "name": "Cinder Open Hat",
+    "tags": "half time trap one-shot open hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Shaker.wav",
+    "name": "Cinder Shaker",
+    "tags": "half time trap one-shot shaker",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Ride.wav",
+    "name": "Cinder Ride",
+    "tags": "half time trap one-shot ride",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Tom.wav",
+    "name": "Cinder Tom",
+    "tags": "half time trap one-shot tom",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Conga.wav",
+    "name": "Cinder Conga",
+    "tags": "half time trap one-shot conga",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Clave.wav",
+    "name": "Cinder Clave",
+    "tags": "half time trap one-shot clave",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Block.wav",
+    "name": "Cinder Block",
+    "tags": "half time trap one-shot block",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Bell.wav",
+    "name": "Cinder Bell",
+    "tags": "half time trap one-shot bell",
+    "bpm": 0,
+    "key": "G",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Pluck.wav",
+    "name": "Cinder Pluck",
+    "tags": "half time trap one-shot pluck",
+    "bpm": 0,
+    "key": "G",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Bass.wav",
+    "name": "Cinder Bass",
+    "tags": "half time trap one-shot bass",
+    "bpm": 0,
+    "key": "G",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Keys.wav",
+    "name": "Cinder Keys",
+    "tags": "half time trap one-shot keys",
+    "bpm": 0,
+    "key": "G",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Chord.wav",
+    "name": "Cinder Chord",
+    "tags": "half time trap one-shot chord",
+    "bpm": 0,
+    "key": "Gm",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Laser.wav",
+    "name": "Cinder Laser",
+    "tags": "half time trap one-shot laser",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Cinder Swell.wav",
+    "name": "Cinder Swell",
+    "tags": "half time trap one-shot swell",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "kits/Cinder Pocket.rack.json",
+    "name": "Cinder Pocket",
+    "tags": "half time trap drums straight 2 bars",
+    "bpm": 144,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "kits/Cinder Lift.rack.json",
+    "name": "Cinder Lift",
+    "tags": "half time trap drums straight 2 bars",
+    "bpm": 144,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "midi/Cinder Bass.mid",
+    "name": "Cinder Bass",
+    "tags": "half time trap minor bass 4 bars",
+    "bpm": 144,
+    "key": "Gm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Cinder Chords.mid",
+    "name": "Cinder Chords",
+    "tags": "half time trap minor chords 4 bars",
+    "bpm": 144,
+    "key": "Gm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Cinder Lead.mid",
+    "name": "Cinder Lead",
+    "tags": "half time trap minor lead 4 bars",
+    "bpm": 144,
+    "key": "Gm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Cinder Arp.mid",
+    "name": "Cinder Arp",
+    "tags": "half time trap minor arp 4 bars",
+    "bpm": 144,
+    "key": "Gm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Cinder Answer.mid",
+    "name": "Cinder Answer",
+    "tags": "half time trap minor answer 4 bars",
+    "bpm": 144,
+    "key": "Gm",
+    "category": "MIDI"
+  },
+  {
+    "path": "sessions/Cinder/Cinder Marbles 144 Gm.wav",
+    "name": "Cinder Marbles",
+    "tags": "half time trap mallet arp 4 bars",
+    "bpm": 144,
+    "key": "Gm",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Cinder/Cinder Skins 144 Gm.wav",
+    "name": "Cinder Skins",
+    "tags": "half time trap tuned percussion 2 bars",
+    "bpm": 144,
+    "key": "Gm",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Cinder/Cinder - Starter.rizz.json",
+    "name": "Cinder Starter",
+    "tags": "half time trap editable drums bass chords lead 4 bars",
+    "bpm": 144,
+    "key": "Gm",
+    "category": "Templates"
+  },
+  {
+    "path": "samples/Hammock Kick.wav",
+    "name": "Hammock Kick",
+    "tags": "island pop one-shot kick",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Sub Kick.wav",
+    "name": "Hammock Sub Kick",
+    "tags": "island pop one-shot sub kick",
+    "bpm": 0,
+    "key": "F",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Snare.wav",
+    "name": "Hammock Snare",
+    "tags": "island pop one-shot snare",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Clap.wav",
+    "name": "Hammock Clap",
+    "tags": "island pop one-shot clap",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Rim.wav",
+    "name": "Hammock Rim",
+    "tags": "island pop one-shot rim",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Closed Hat.wav",
+    "name": "Hammock Closed Hat",
+    "tags": "island pop one-shot closed hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Open Hat.wav",
+    "name": "Hammock Open Hat",
+    "tags": "island pop one-shot open hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Shaker.wav",
+    "name": "Hammock Shaker",
+    "tags": "island pop one-shot shaker",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Ride.wav",
+    "name": "Hammock Ride",
+    "tags": "island pop one-shot ride",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Tom.wav",
+    "name": "Hammock Tom",
+    "tags": "island pop one-shot tom",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Conga.wav",
+    "name": "Hammock Conga",
+    "tags": "island pop one-shot conga",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Clave.wav",
+    "name": "Hammock Clave",
+    "tags": "island pop one-shot clave",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Block.wav",
+    "name": "Hammock Block",
+    "tags": "island pop one-shot block",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Bell.wav",
+    "name": "Hammock Bell",
+    "tags": "island pop one-shot bell",
+    "bpm": 0,
+    "key": "F",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Pluck.wav",
+    "name": "Hammock Pluck",
+    "tags": "island pop one-shot pluck",
+    "bpm": 0,
+    "key": "F",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Bass.wav",
+    "name": "Hammock Bass",
+    "tags": "island pop one-shot bass",
+    "bpm": 0,
+    "key": "F",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Keys.wav",
+    "name": "Hammock Keys",
+    "tags": "island pop one-shot keys",
+    "bpm": 0,
+    "key": "F",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Chord.wav",
+    "name": "Hammock Chord",
+    "tags": "island pop one-shot chord",
+    "bpm": 0,
+    "key": "F",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Laser.wav",
+    "name": "Hammock Laser",
+    "tags": "island pop one-shot laser",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Hammock Swell.wav",
+    "name": "Hammock Swell",
+    "tags": "island pop one-shot swell",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "kits/Hammock Pocket.rack.json",
+    "name": "Hammock Pocket",
+    "tags": "island pop drums pocket 2 bars",
+    "bpm": 96,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "kits/Hammock Lift.rack.json",
+    "name": "Hammock Lift",
+    "tags": "island pop drums pocket 2 bars",
+    "bpm": 96,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "midi/Hammock Bass.mid",
+    "name": "Hammock Bass",
+    "tags": "island pop major bass 4 bars",
+    "bpm": 96,
+    "key": "F",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Hammock Chords.mid",
+    "name": "Hammock Chords",
+    "tags": "island pop major chords 4 bars",
+    "bpm": 96,
+    "key": "F",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Hammock Lead.mid",
+    "name": "Hammock Lead",
+    "tags": "island pop major lead 4 bars",
+    "bpm": 96,
+    "key": "F",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Hammock Arp.mid",
+    "name": "Hammock Arp",
+    "tags": "island pop major arp 4 bars",
+    "bpm": 96,
+    "key": "F",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Hammock Answer.mid",
+    "name": "Hammock Answer",
+    "tags": "island pop major answer 4 bars",
+    "bpm": 96,
+    "key": "F",
+    "category": "MIDI"
+  },
+  {
+    "path": "sessions/Hammock/Hammock Marbles 96 F.wav",
+    "name": "Hammock Marbles",
+    "tags": "island pop mallet arp 4 bars",
+    "bpm": 96,
+    "key": "F",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Hammock/Hammock Skins 96 F.wav",
+    "name": "Hammock Skins",
+    "tags": "island pop tuned percussion 2 bars",
+    "bpm": 96,
+    "key": "F",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Hammock/Hammock - Starter.rizz.json",
+    "name": "Hammock Starter",
+    "tags": "island pop editable drums bass chords lead 4 bars",
+    "bpm": 96,
+    "key": "F",
+    "category": "Templates"
+  },
+  {
+    "path": "samples/Polar Light Kick.wav",
+    "name": "Polar Light Kick",
+    "tags": "ambient downtempo one-shot kick",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Sub Kick.wav",
+    "name": "Polar Light Sub Kick",
+    "tags": "ambient downtempo one-shot sub kick",
+    "bpm": 0,
+    "key": "A",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Snare.wav",
+    "name": "Polar Light Snare",
+    "tags": "ambient downtempo one-shot snare",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Clap.wav",
+    "name": "Polar Light Clap",
+    "tags": "ambient downtempo one-shot clap",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Rim.wav",
+    "name": "Polar Light Rim",
+    "tags": "ambient downtempo one-shot rim",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Closed Hat.wav",
+    "name": "Polar Light Closed Hat",
+    "tags": "ambient downtempo one-shot closed hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Open Hat.wav",
+    "name": "Polar Light Open Hat",
+    "tags": "ambient downtempo one-shot open hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Shaker.wav",
+    "name": "Polar Light Shaker",
+    "tags": "ambient downtempo one-shot shaker",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Ride.wav",
+    "name": "Polar Light Ride",
+    "tags": "ambient downtempo one-shot ride",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Tom.wav",
+    "name": "Polar Light Tom",
+    "tags": "ambient downtempo one-shot tom",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Conga.wav",
+    "name": "Polar Light Conga",
+    "tags": "ambient downtempo one-shot conga",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Clave.wav",
+    "name": "Polar Light Clave",
+    "tags": "ambient downtempo one-shot clave",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Block.wav",
+    "name": "Polar Light Block",
+    "tags": "ambient downtempo one-shot block",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Bell.wav",
+    "name": "Polar Light Bell",
+    "tags": "ambient downtempo one-shot bell",
+    "bpm": 0,
+    "key": "A",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Pluck.wav",
+    "name": "Polar Light Pluck",
+    "tags": "ambient downtempo one-shot pluck",
+    "bpm": 0,
+    "key": "A",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Bass.wav",
+    "name": "Polar Light Bass",
+    "tags": "ambient downtempo one-shot bass",
+    "bpm": 0,
+    "key": "A",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Keys.wav",
+    "name": "Polar Light Keys",
+    "tags": "ambient downtempo one-shot keys",
+    "bpm": 0,
+    "key": "A",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Chord.wav",
+    "name": "Polar Light Chord",
+    "tags": "ambient downtempo one-shot chord",
+    "bpm": 0,
+    "key": "Am",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Laser.wav",
+    "name": "Polar Light Laser",
+    "tags": "ambient downtempo one-shot laser",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Polar Light Swell.wav",
+    "name": "Polar Light Swell",
+    "tags": "ambient downtempo one-shot swell",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "kits/Polar Light Pocket.rack.json",
+    "name": "Polar Light Pocket",
+    "tags": "ambient downtempo drums straight 2 bars",
+    "bpm": 75,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "kits/Polar Light Lift.rack.json",
+    "name": "Polar Light Lift",
+    "tags": "ambient downtempo drums straight 2 bars",
+    "bpm": 75,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "midi/Polar Light Bass.mid",
+    "name": "Polar Light Bass",
+    "tags": "ambient downtempo minor bass 4 bars",
+    "bpm": 75,
+    "key": "Am",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Polar Light Chords.mid",
+    "name": "Polar Light Chords",
+    "tags": "ambient downtempo minor chords 4 bars",
+    "bpm": 75,
+    "key": "Am",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Polar Light Lead.mid",
+    "name": "Polar Light Lead",
+    "tags": "ambient downtempo minor lead 4 bars",
+    "bpm": 75,
+    "key": "Am",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Polar Light Arp.mid",
+    "name": "Polar Light Arp",
+    "tags": "ambient downtempo minor arp 4 bars",
+    "bpm": 75,
+    "key": "Am",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Polar Light Answer.mid",
+    "name": "Polar Light Answer",
+    "tags": "ambient downtempo minor answer 4 bars",
+    "bpm": 75,
+    "key": "Am",
+    "category": "MIDI"
+  },
+  {
+    "path": "sessions/Polar Light/Polar Light Marbles 75 Am.wav",
+    "name": "Polar Light Marbles",
+    "tags": "ambient downtempo mallet arp 4 bars",
+    "bpm": 75,
+    "key": "Am",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Polar Light/Polar Light Skins 75 Am.wav",
+    "name": "Polar Light Skins",
+    "tags": "ambient downtempo tuned percussion 2 bars",
+    "bpm": 75,
+    "key": "Am",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Polar Light/Polar Light - Starter.rizz.json",
+    "name": "Polar Light Starter",
+    "tags": "ambient downtempo editable drums bass chords lead 4 bars",
+    "bpm": 75,
+    "key": "Am",
+    "category": "Templates"
+  },
+  {
+    "path": "samples/Gold Wire Kick.wav",
+    "name": "Gold Wire Kick",
+    "tags": "disco funk one-shot kick",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Sub Kick.wav",
+    "name": "Gold Wire Sub Kick",
+    "tags": "disco funk one-shot sub kick",
+    "bpm": 0,
+    "key": "Bb",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Snare.wav",
+    "name": "Gold Wire Snare",
+    "tags": "disco funk one-shot snare",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Clap.wav",
+    "name": "Gold Wire Clap",
+    "tags": "disco funk one-shot clap",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Rim.wav",
+    "name": "Gold Wire Rim",
+    "tags": "disco funk one-shot rim",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Closed Hat.wav",
+    "name": "Gold Wire Closed Hat",
+    "tags": "disco funk one-shot closed hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Open Hat.wav",
+    "name": "Gold Wire Open Hat",
+    "tags": "disco funk one-shot open hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Shaker.wav",
+    "name": "Gold Wire Shaker",
+    "tags": "disco funk one-shot shaker",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Ride.wav",
+    "name": "Gold Wire Ride",
+    "tags": "disco funk one-shot ride",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Tom.wav",
+    "name": "Gold Wire Tom",
+    "tags": "disco funk one-shot tom",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Conga.wav",
+    "name": "Gold Wire Conga",
+    "tags": "disco funk one-shot conga",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Clave.wav",
+    "name": "Gold Wire Clave",
+    "tags": "disco funk one-shot clave",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Block.wav",
+    "name": "Gold Wire Block",
+    "tags": "disco funk one-shot block",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Bell.wav",
+    "name": "Gold Wire Bell",
+    "tags": "disco funk one-shot bell",
+    "bpm": 0,
+    "key": "Bb",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Pluck.wav",
+    "name": "Gold Wire Pluck",
+    "tags": "disco funk one-shot pluck",
+    "bpm": 0,
+    "key": "Bb",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Bass.wav",
+    "name": "Gold Wire Bass",
+    "tags": "disco funk one-shot bass",
+    "bpm": 0,
+    "key": "Bb",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Keys.wav",
+    "name": "Gold Wire Keys",
+    "tags": "disco funk one-shot keys",
+    "bpm": 0,
+    "key": "Bb",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Chord.wav",
+    "name": "Gold Wire Chord",
+    "tags": "disco funk one-shot chord",
+    "bpm": 0,
+    "key": "Bb",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Laser.wav",
+    "name": "Gold Wire Laser",
+    "tags": "disco funk one-shot laser",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Gold Wire Swell.wav",
+    "name": "Gold Wire Swell",
+    "tags": "disco funk one-shot swell",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "kits/Gold Wire Pocket.rack.json",
+    "name": "Gold Wire Pocket",
+    "tags": "disco funk drums push 2 bars",
+    "bpm": 112,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "kits/Gold Wire Lift.rack.json",
+    "name": "Gold Wire Lift",
+    "tags": "disco funk drums push 2 bars",
+    "bpm": 112,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "midi/Gold Wire Bass.mid",
+    "name": "Gold Wire Bass",
+    "tags": "disco funk major bass 4 bars",
+    "bpm": 112,
+    "key": "Bb",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Gold Wire Chords.mid",
+    "name": "Gold Wire Chords",
+    "tags": "disco funk major chords 4 bars",
+    "bpm": 112,
+    "key": "Bb",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Gold Wire Lead.mid",
+    "name": "Gold Wire Lead",
+    "tags": "disco funk major lead 4 bars",
+    "bpm": 112,
+    "key": "Bb",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Gold Wire Arp.mid",
+    "name": "Gold Wire Arp",
+    "tags": "disco funk major arp 4 bars",
+    "bpm": 112,
+    "key": "Bb",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Gold Wire Answer.mid",
+    "name": "Gold Wire Answer",
+    "tags": "disco funk major answer 4 bars",
+    "bpm": 112,
+    "key": "Bb",
+    "category": "MIDI"
+  },
+  {
+    "path": "sessions/Gold Wire/Gold Wire Marbles 112 Bb.wav",
+    "name": "Gold Wire Marbles",
+    "tags": "disco funk mallet arp 4 bars",
+    "bpm": 112,
+    "key": "Bb",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Gold Wire/Gold Wire Skins 112 Bb.wav",
+    "name": "Gold Wire Skins",
+    "tags": "disco funk tuned percussion 2 bars",
+    "bpm": 112,
+    "key": "Bb",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Gold Wire/Gold Wire - Starter.rizz.json",
+    "name": "Gold Wire Starter",
+    "tags": "disco funk editable drums bass chords lead 4 bars",
+    "bpm": 112,
+    "key": "Bb",
+    "category": "Templates"
+  },
+  {
+    "path": "samples/Blue Finch Kick.wav",
+    "name": "Blue Finch Kick",
+    "tags": "soul swing one-shot kick",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Sub Kick.wav",
+    "name": "Blue Finch Sub Kick",
+    "tags": "soul swing one-shot sub kick",
+    "bpm": 0,
+    "key": "Eb",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Snare.wav",
+    "name": "Blue Finch Snare",
+    "tags": "soul swing one-shot snare",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Clap.wav",
+    "name": "Blue Finch Clap",
+    "tags": "soul swing one-shot clap",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Rim.wav",
+    "name": "Blue Finch Rim",
+    "tags": "soul swing one-shot rim",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Closed Hat.wav",
+    "name": "Blue Finch Closed Hat",
+    "tags": "soul swing one-shot closed hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Open Hat.wav",
+    "name": "Blue Finch Open Hat",
+    "tags": "soul swing one-shot open hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Shaker.wav",
+    "name": "Blue Finch Shaker",
+    "tags": "soul swing one-shot shaker",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Ride.wav",
+    "name": "Blue Finch Ride",
+    "tags": "soul swing one-shot ride",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Tom.wav",
+    "name": "Blue Finch Tom",
+    "tags": "soul swing one-shot tom",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Conga.wav",
+    "name": "Blue Finch Conga",
+    "tags": "soul swing one-shot conga",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Clave.wav",
+    "name": "Blue Finch Clave",
+    "tags": "soul swing one-shot clave",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Block.wav",
+    "name": "Blue Finch Block",
+    "tags": "soul swing one-shot block",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Bell.wav",
+    "name": "Blue Finch Bell",
+    "tags": "soul swing one-shot bell",
+    "bpm": 0,
+    "key": "Eb",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Pluck.wav",
+    "name": "Blue Finch Pluck",
+    "tags": "soul swing one-shot pluck",
+    "bpm": 0,
+    "key": "Eb",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Bass.wav",
+    "name": "Blue Finch Bass",
+    "tags": "soul swing one-shot bass",
+    "bpm": 0,
+    "key": "Eb",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Keys.wav",
+    "name": "Blue Finch Keys",
+    "tags": "soul swing one-shot keys",
+    "bpm": 0,
+    "key": "Eb",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Chord.wav",
+    "name": "Blue Finch Chord",
+    "tags": "soul swing one-shot chord",
+    "bpm": 0,
+    "key": "Eb",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Laser.wav",
+    "name": "Blue Finch Laser",
+    "tags": "soul swing one-shot laser",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Blue Finch Swell.wav",
+    "name": "Blue Finch Swell",
+    "tags": "soul swing one-shot swell",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "kits/Blue Finch Pocket.rack.json",
+    "name": "Blue Finch Pocket",
+    "tags": "soul swing drums shuffle 2 bars",
+    "bpm": 90,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "kits/Blue Finch Lift.rack.json",
+    "name": "Blue Finch Lift",
+    "tags": "soul swing drums shuffle 2 bars",
+    "bpm": 90,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "midi/Blue Finch Bass.mid",
+    "name": "Blue Finch Bass",
+    "tags": "soul swing major bass 4 bars",
+    "bpm": 90,
+    "key": "Eb",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Blue Finch Chords.mid",
+    "name": "Blue Finch Chords",
+    "tags": "soul swing major chords 4 bars",
+    "bpm": 90,
+    "key": "Eb",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Blue Finch Lead.mid",
+    "name": "Blue Finch Lead",
+    "tags": "soul swing major lead 4 bars",
+    "bpm": 90,
+    "key": "Eb",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Blue Finch Arp.mid",
+    "name": "Blue Finch Arp",
+    "tags": "soul swing major arp 4 bars",
+    "bpm": 90,
+    "key": "Eb",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Blue Finch Answer.mid",
+    "name": "Blue Finch Answer",
+    "tags": "soul swing major answer 4 bars",
+    "bpm": 90,
+    "key": "Eb",
+    "category": "MIDI"
+  },
+  {
+    "path": "sessions/Blue Finch/Blue Finch Marbles 90 Eb.wav",
+    "name": "Blue Finch Marbles",
+    "tags": "soul swing mallet arp 4 bars",
+    "bpm": 90,
+    "key": "Eb",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Blue Finch/Blue Finch Skins 90 Eb.wav",
+    "name": "Blue Finch Skins",
+    "tags": "soul swing tuned percussion 2 bars",
+    "bpm": 90,
+    "key": "Eb",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Blue Finch/Blue Finch - Starter.rizz.json",
+    "name": "Blue Finch Starter",
+    "tags": "soul swing editable drums bass chords lead 4 bars",
+    "bpm": 90,
+    "key": "Eb",
+    "category": "Templates"
+  },
+  {
+    "path": "samples/Lift Shaft Kick.wav",
+    "name": "Lift Shaft Kick",
+    "tags": "techno one-shot kick",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Sub Kick.wav",
+    "name": "Lift Shaft Sub Kick",
+    "tags": "techno one-shot sub kick",
+    "bpm": 0,
+    "key": "C",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Snare.wav",
+    "name": "Lift Shaft Snare",
+    "tags": "techno one-shot snare",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Clap.wav",
+    "name": "Lift Shaft Clap",
+    "tags": "techno one-shot clap",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Rim.wav",
+    "name": "Lift Shaft Rim",
+    "tags": "techno one-shot rim",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Closed Hat.wav",
+    "name": "Lift Shaft Closed Hat",
+    "tags": "techno one-shot closed hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Open Hat.wav",
+    "name": "Lift Shaft Open Hat",
+    "tags": "techno one-shot open hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Shaker.wav",
+    "name": "Lift Shaft Shaker",
+    "tags": "techno one-shot shaker",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Ride.wav",
+    "name": "Lift Shaft Ride",
+    "tags": "techno one-shot ride",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Tom.wav",
+    "name": "Lift Shaft Tom",
+    "tags": "techno one-shot tom",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Conga.wav",
+    "name": "Lift Shaft Conga",
+    "tags": "techno one-shot conga",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Clave.wav",
+    "name": "Lift Shaft Clave",
+    "tags": "techno one-shot clave",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Block.wav",
+    "name": "Lift Shaft Block",
+    "tags": "techno one-shot block",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Bell.wav",
+    "name": "Lift Shaft Bell",
+    "tags": "techno one-shot bell",
+    "bpm": 0,
+    "key": "C",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Pluck.wav",
+    "name": "Lift Shaft Pluck",
+    "tags": "techno one-shot pluck",
+    "bpm": 0,
+    "key": "C",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Bass.wav",
+    "name": "Lift Shaft Bass",
+    "tags": "techno one-shot bass",
+    "bpm": 0,
+    "key": "C",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Keys.wav",
+    "name": "Lift Shaft Keys",
+    "tags": "techno one-shot keys",
+    "bpm": 0,
+    "key": "C",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Chord.wav",
+    "name": "Lift Shaft Chord",
+    "tags": "techno one-shot chord",
+    "bpm": 0,
+    "key": "Cm",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Laser.wav",
+    "name": "Lift Shaft Laser",
+    "tags": "techno one-shot laser",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Lift Shaft Swell.wav",
+    "name": "Lift Shaft Swell",
+    "tags": "techno one-shot swell",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "kits/Lift Shaft Pocket.rack.json",
+    "name": "Lift Shaft Pocket",
+    "tags": "techno drums straight 2 bars",
+    "bpm": 135,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "kits/Lift Shaft Lift.rack.json",
+    "name": "Lift Shaft Lift",
+    "tags": "techno drums straight 2 bars",
+    "bpm": 135,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "midi/Lift Shaft Bass.mid",
+    "name": "Lift Shaft Bass",
+    "tags": "techno minor bass 4 bars",
+    "bpm": 135,
+    "key": "Cm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Lift Shaft Chords.mid",
+    "name": "Lift Shaft Chords",
+    "tags": "techno minor chords 4 bars",
+    "bpm": 135,
+    "key": "Cm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Lift Shaft Lead.mid",
+    "name": "Lift Shaft Lead",
+    "tags": "techno minor lead 4 bars",
+    "bpm": 135,
+    "key": "Cm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Lift Shaft Arp.mid",
+    "name": "Lift Shaft Arp",
+    "tags": "techno minor arp 4 bars",
+    "bpm": 135,
+    "key": "Cm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Lift Shaft Answer.mid",
+    "name": "Lift Shaft Answer",
+    "tags": "techno minor answer 4 bars",
+    "bpm": 135,
+    "key": "Cm",
+    "category": "MIDI"
+  },
+  {
+    "path": "sessions/Lift Shaft/Lift Shaft Marbles 135 Cm.wav",
+    "name": "Lift Shaft Marbles",
+    "tags": "techno mallet arp 4 bars",
+    "bpm": 135,
+    "key": "Cm",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Lift Shaft/Lift Shaft Skins 135 Cm.wav",
+    "name": "Lift Shaft Skins",
+    "tags": "techno tuned percussion 2 bars",
+    "bpm": 135,
+    "key": "Cm",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Lift Shaft/Lift Shaft - Starter.rizz.json",
+    "name": "Lift Shaft Starter",
+    "tags": "techno editable drums bass chords lead 4 bars",
+    "bpm": 135,
+    "key": "Cm",
+    "category": "Templates"
+  },
+  {
+    "path": "samples/Kite String Kick.wav",
+    "name": "Kite String Kick",
+    "tags": "garage one-shot kick",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Sub Kick.wav",
+    "name": "Kite String Sub Kick",
+    "tags": "garage one-shot sub kick",
+    "bpm": 0,
+    "key": "B",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Snare.wav",
+    "name": "Kite String Snare",
+    "tags": "garage one-shot snare",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Clap.wav",
+    "name": "Kite String Clap",
+    "tags": "garage one-shot clap",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Rim.wav",
+    "name": "Kite String Rim",
+    "tags": "garage one-shot rim",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Closed Hat.wav",
+    "name": "Kite String Closed Hat",
+    "tags": "garage one-shot closed hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Open Hat.wav",
+    "name": "Kite String Open Hat",
+    "tags": "garage one-shot open hat",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Shaker.wav",
+    "name": "Kite String Shaker",
+    "tags": "garage one-shot shaker",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Ride.wav",
+    "name": "Kite String Ride",
+    "tags": "garage one-shot ride",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Tom.wav",
+    "name": "Kite String Tom",
+    "tags": "garage one-shot tom",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Conga.wav",
+    "name": "Kite String Conga",
+    "tags": "garage one-shot conga",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Clave.wav",
+    "name": "Kite String Clave",
+    "tags": "garage one-shot clave",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Block.wav",
+    "name": "Kite String Block",
+    "tags": "garage one-shot block",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Bell.wav",
+    "name": "Kite String Bell",
+    "tags": "garage one-shot bell",
+    "bpm": 0,
+    "key": "B",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Pluck.wav",
+    "name": "Kite String Pluck",
+    "tags": "garage one-shot pluck",
+    "bpm": 0,
+    "key": "B",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Bass.wav",
+    "name": "Kite String Bass",
+    "tags": "garage one-shot bass",
+    "bpm": 0,
+    "key": "B",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Keys.wav",
+    "name": "Kite String Keys",
+    "tags": "garage one-shot keys",
+    "bpm": 0,
+    "key": "B",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Chord.wav",
+    "name": "Kite String Chord",
+    "tags": "garage one-shot chord",
+    "bpm": 0,
+    "key": "Bm",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Laser.wav",
+    "name": "Kite String Laser",
+    "tags": "garage one-shot laser",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "samples/Kite String Swell.wav",
+    "name": "Kite String Swell",
+    "tags": "garage one-shot swell",
+    "bpm": 0,
+    "key": "",
+    "category": "Samples"
+  },
+  {
+    "path": "kits/Kite String Pocket.rack.json",
+    "name": "Kite String Pocket",
+    "tags": "garage drums shuffle 2 bars",
+    "bpm": 128,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "kits/Kite String Lift.rack.json",
+    "name": "Kite String Lift",
+    "tags": "garage drums shuffle 2 bars",
+    "bpm": 128,
+    "key": "",
+    "category": "Kits"
+  },
+  {
+    "path": "midi/Kite String Bass.mid",
+    "name": "Kite String Bass",
+    "tags": "garage minor bass 4 bars",
+    "bpm": 128,
+    "key": "Bm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Kite String Chords.mid",
+    "name": "Kite String Chords",
+    "tags": "garage minor chords 4 bars",
+    "bpm": 128,
+    "key": "Bm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Kite String Lead.mid",
+    "name": "Kite String Lead",
+    "tags": "garage minor lead 4 bars",
+    "bpm": 128,
+    "key": "Bm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Kite String Arp.mid",
+    "name": "Kite String Arp",
+    "tags": "garage minor arp 4 bars",
+    "bpm": 128,
+    "key": "Bm",
+    "category": "MIDI"
+  },
+  {
+    "path": "midi/Kite String Answer.mid",
+    "name": "Kite String Answer",
+    "tags": "garage minor answer 4 bars",
+    "bpm": 128,
+    "key": "Bm",
+    "category": "MIDI"
+  },
+  {
+    "path": "sessions/Kite String/Kite String Marbles 128 Bm.wav",
+    "name": "Kite String Marbles",
+    "tags": "garage mallet arp 4 bars",
+    "bpm": 128,
+    "key": "Bm",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Kite String/Kite String Skins 128 Bm.wav",
+    "name": "Kite String Skins",
+    "tags": "garage tuned percussion 2 bars",
+    "bpm": 128,
+    "key": "Bm",
+    "category": "Loops"
+  },
+  {
+    "path": "sessions/Kite String/Kite String - Starter.rizz.json",
+    "name": "Kite String Starter",
+    "tags": "garage editable drums bass chords lead 4 bars",
+    "bpm": 128,
+    "key": "Bm",
+    "category": "Templates"
+  }
+]

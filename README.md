@@ -9,7 +9,9 @@ project from the app or the command line.
 
 [Build and run](#build-and-run) · [First beat](#make-a-beat) · [Studio](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [MCP setup](docs/mcp.md) · [Shortcuts](#keyboard-controls)
 
-> **[Performance development preview](docs/performance.md)** · Build a four-bar beat,
+> **[Inspire development preview](docs/inspire.md)** · Explore the [factory library](examples/factory/README.md),
+> play layered samples, mix with [native effects](docs/sound.md) and [master a render](docs/mastering.md).
+> Includes [Performance](docs/performance.md): build a four-bar beat,
 > print pads to separate mixer channels, record several passes and pick the best phrases.
 > Includes the [Compose editing and instrument tools](docs/compose.md).
 > The [published Windows download](https://github.com/mojomast/rizzdaw/releases/tag/v0.1.0) is version 0.1.0.
@@ -21,6 +23,12 @@ project from the app or the command line.
 > [the Studio workflow](docs/flow.md).
 
 ## Start with a song
+
+**[Inspire sessions](examples/showcase/README.md)** · Open the project JSON in
+its folder with an Inspire build. Try [Gravity](examples/showcase/gravity/README.md)
+for bass and drums, [Neon Cathedral](examples/showcase/neon-cathedral/README.md)
+for synthwave, or [Paper Lanterns](examples/showcase/paper-lanterns/README.md)
+for a chamber score.
 
 **[Night Market](examples/night-market/README.md)** · 56 seconds, 120 BPM, F♯ minor.
 Open `examples/night-market/Night Market.rizz.json`, press **Space** and listen

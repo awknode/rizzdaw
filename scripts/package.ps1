@@ -64,6 +64,8 @@ try {
             Copy-Item -LiteralPath 'docs/agent-guide.md','docs/mcp.md','docs/pulse.md','docs/pulse-design.md' -Destination $guideDir.FullName
             Copy-Item -LiteralPath 'docs/link.md','docs/link-design.md' -Destination $guideDir.FullName
             Copy-Item -LiteralPath 'docs/signal.md','docs/studio.md','docs/flow.md','docs/workspace.md' -Destination $guideDir.FullName
+            Copy-Item -LiteralPath 'docs/compose.md','docs/performance.md','docs/sound.md','docs/inspire.md' -Destination $guideDir.FullName
+            Copy-Item -Path 'docs/sound-*.md','docs/inspire-*.md','docs/mastering.md' -Destination $guideDir.FullName
             $tools = New-Item -ItemType Directory -Path (Join-Path $tmp 'scripts')
             Copy-Item -LiteralPath 'scripts/rizz-mcp.py' -Destination $tools.FullName
             $shots = New-Item -ItemType Directory -Path (Join-Path $guideDir.FullName 'screenshots')
@@ -80,6 +82,15 @@ try {
                 Copy-Item -LiteralPath $src -Destination $shots.FullName
             }
             $demoDir = New-Item -ItemType Directory -Path (Join-Path $tmp 'examples/afterglow') -Force
+            Copy-Item -LiteralPath 'examples/glass-ferry.json' -Destination (Join-Path $tmp 'examples')
+            # Include the curated catalog, not local renders or cache files.
+            $factory = @(git ls-files -- examples/factory)
+            if ($LASTEXITCODE -ne 0 -or $factory -notcontains 'examples/factory/catalog.json') { throw 'Missing factory catalog' }
+            foreach ($rel in $factory) {
+                $entry = Join-Path $tmp $rel
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($entry))
+                Copy-Item -LiteralPath $rel -Destination $entry
+            }
             foreach ($file in 'Afterglow-Mix.rizz.json','moonrise.recipe.json','radio-walk.recipe.json','side-street.rack.json','break.wav','sub.wav','chords.wav','glass.wav') {
                 Copy-Item -LiteralPath (Join-Path 'examples/afterglow' $file) -Destination $demoDir.FullName
             }

@@ -1,8 +1,9 @@
 use std::fs;
-use std::path::Path;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use rizz_ui::app_shell::docks::Sample;
+use rizz_ui::app_shell::docks::{Sample, SoundKind};
 
 const MAX_DEPTH: usize = 12;
 const MAX_FILES: usize = 10_000;
@@ -13,6 +14,112 @@ pub(super) struct Index {
     pub samples: Vec<Sample>,
     pub partial: bool,
     visited: usize,
+    pub notice: String,
+}
+
+#[derive(serde::Deserialize)]
+struct Row {
+    path: String,
+    name: String,
+    tags: String,
+    bpm: Option<f64>,
+    key: Option<String>,
+    category: String,
+}
+
+fn factory_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let bin = exe.parent()?;
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()?
+        .parent()?
+        .join("examples/factory");
+    [
+        bin.join("examples/factory"),
+        bin.join("factory"),
+        bin.join("../examples/factory"),
+        repo,
+    ]
+    .into_iter()
+    .find(|dir| dir.join("catalog.json").is_file())
+}
+
+pub(super) fn combined(user: Option<&Path>, cancel: &AtomicBool) -> Result<Index, String> {
+    let mut index = Index::default();
+    if let Some(root) = factory_root()
+        && let Err(e) = index.catalog(&root, cancel)
+    {
+        index.notice = format!("Factory: {e}");
+    }
+    if let Some(root) = user {
+        match scan(root, cancel) {
+            Ok(mut user) => {
+                index.partial |= user.partial;
+                user.samples.append(&mut index.samples);
+                index.samples = user.samples;
+            }
+            Err(e) => index.notice = e,
+        }
+    }
+    Ok(index)
+}
+
+fn kind(relative: &str) -> Option<SoundKind> {
+    let lower = relative.to_lowercase();
+    match lower.rsplit_once('.')?.1 {
+        "wav" | "flac" | "mp3" | "ogg" => Some(SoundKind::Audio),
+        "mid" | "midi" => Some(SoundKind::Midi),
+        "rizz" | "json" => Some(SoundKind::Project),
+        _ => None,
+    }
+}
+
+fn user_item(path: &str, relative: &str) -> Option<Sample> {
+    let mut sample = Sample::new(path.to_owned(), relative);
+    sample.kind = kind(relative)?;
+    if relative.to_lowercase().ends_with(".json")
+        && !relative.to_lowercase().ends_with(".rizz.json")
+        && crate::studio::read_kit(Path::new(path)).is_ok()
+    {
+        sample.kind = SoundKind::Rack;
+    }
+    let parts: Vec<_> = relative
+        .split(|c: char| !c.is_alphanumeric() && c != '#')
+        .collect();
+    let has = |tag| parts.iter().any(|p| p.eq_ignore_ascii_case(tag));
+    sample.category = match sample.kind {
+        SoundKind::Rack => "Kits",
+        _ if has("kit") || has("kits") => "Kits",
+        SoundKind::Midi => "MIDI",
+        SoundKind::Audio if has("loop") || has("loops") => "Loops",
+        SoundKind::Audio => "Samples",
+        SoundKind::Project if has("template") || has("templates") => "Templates",
+        SoundKind::Project
+            if relative.to_lowercase().ends_with(".json") && !has("rizz") && !has("songs") =>
+        {
+            return None;
+        }
+        SoundKind::Project => "Songs",
+    }
+    .into();
+    for token in parts {
+        let lower = token.to_lowercase();
+        if let Ok(bpm) = lower.trim_end_matches("bpm").parse::<u16>()
+            && (20..=999).contains(&bpm)
+        {
+            sample.bpm = Some(f64::from(bpm));
+        }
+        if matches!(lower.as_bytes().first(), Some(b'a'..=b'g'))
+            && matches!(
+                &lower[1..],
+                "" | "m" | "#" | "#m" | "b" | "bm" | "min" | "maj"
+            )
+        {
+            sample.key = token.into();
+        }
+    }
+    sample.index_metadata();
+    Some(sample)
 }
 
 pub(super) fn scan(root: &Path, cancel: &AtomicBool) -> Result<Index, String> {
@@ -26,6 +133,80 @@ pub(super) fn scan(root: &Path, cancel: &AtomicBool) -> Result<Index, String> {
 }
 
 impl Index {
+    pub(super) fn catalog(&mut self, root: &Path, cancel: &AtomicBool) -> Result<(), String> {
+        let path = root.join("catalog.json");
+        if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 4_194_304) {
+            return Err("Invalid catalog".into());
+        }
+        let file = fs::File::open(path).map_err(|e| e.to_string())?;
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_reader(file.take(4_194_304)).map_err(|e| e.to_string())?;
+        let mut seen = std::collections::HashSet::new();
+        for row in rows {
+            if cancel.load(Relaxed) {
+                return Err("Cancelled".into());
+            }
+            if self.samples.len() >= MAX_FILES {
+                self.partial = true;
+                break;
+            }
+            let Some(sample) = serde_json::from_value(row)
+                .ok()
+                .and_then(|row| Self::item(root, row))
+            else {
+                self.partial = true;
+                continue;
+            };
+            if seen.insert(sample.path.clone()) {
+                self.samples.push(sample);
+            }
+        }
+        Ok(())
+    }
+
+    fn item(root: &Path, row: Row) -> Option<Sample> {
+        let kind = kind(&row.path)?;
+        if !matches!(
+            (row.category.as_str(), kind),
+            ("Samples" | "Loops", SoundKind::Audio)
+                | ("Kits", _)
+                | ("MIDI", SoundKind::Midi)
+                | ("Templates" | "Songs", SoundKind::Project)
+        ) {
+            return None;
+        }
+        let mut path = root.to_owned();
+        for part in row.path.split(['/', '\\']) {
+            if matches!(part, "" | "." | "..") || part.contains(':') {
+                return None;
+            }
+            path.push(part);
+            if fs::symlink_metadata(&path).ok()?.is_symlink() {
+                return None;
+            }
+        }
+        if !path.is_file() || row.name.trim().is_empty() {
+            return None;
+        }
+        let mut sample = Sample::new(path.to_str()?.to_owned(), &row.path);
+        sample.factory = true;
+        sample.kind = if row.category == "Kits"
+            && row.path.to_lowercase().ends_with(".json")
+            && !row.path.to_lowercase().ends_with(".rizz.json")
+        {
+            SoundKind::Rack
+        } else {
+            kind
+        };
+        sample.name = row.name;
+        sample.tags = row.tags;
+        sample.category = row.category;
+        sample.bpm = row.bpm.filter(|b| (20.0..=999.0).contains(b));
+        sample.key = row.key.unwrap_or_default();
+        sample.index_metadata();
+        Some(sample)
+    }
+
     fn visit(
         &mut self,
         root: &Path,
@@ -62,16 +243,7 @@ impl Index {
                 } else {
                     self.partial = true;
                 }
-            } else if kind.is_file()
-                && entry
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| {
-                        ["wav", "flac", "ogg", "mp3"]
-                            .iter()
-                            .any(|format| ext.eq_ignore_ascii_case(format))
-                    })
-            {
+            } else if kind.is_file() {
                 let Some(path) = entry.to_str() else {
                     self.partial = true;
                     continue;
@@ -81,7 +253,9 @@ impl Index {
                     .ok()
                     .and_then(Path::to_str)
                     .unwrap_or(path);
-                self.samples.push(Sample::new(path.to_owned(), relative));
+                if let Some(item) = user_item(path, relative) {
+                    self.samples.push(item);
+                }
             }
         }
         Ok(())

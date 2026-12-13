@@ -98,9 +98,14 @@ For example, send the following request to an agent with CLI access:
 
 ## Action map
 
+`rizzdaw-cli chains` lists 30 [native FX chains](sound.md). Add a factory
+name to emit ready-to-plan inserts, followed by a track name if the target
+is not the master. Use `actions` to discover individual processor controls.
+
 | Goal | Desktop | Recipe operations |
 |---|---|---|
 | Write or replace a phrase | MIDI Studio → Generate, piano roll | `compose`, `notes` |
+| Assign a [native patch](inspire-synth.md) | MIDI → Track tone… | `tone` |
 | Change the arrangement | Timeline, transport | `clip`, `tempo`, `loop` |
 | Bring in a WAV beside the song | Import audio | `audio` |
 | Set the editable drum draft | Drums | `rack` |

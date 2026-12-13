@@ -420,26 +420,113 @@ pub enum BuiltinKind {
     Filter,
     /// Compressor.
     Compressor,
+    /// Eight-band parametric equalizer.
+    Equalizer,
+    /// Algorithmic space.
+    Reverb,
+    /// Stereo echo.
+    Delay,
+    /// Modulated ensemble.
+    Chorus,
+    /// Modulated comb filter.
+    Flanger,
+    /// Swept phase cancellation.
+    Phaser,
+    /// Harmonic coloration.
+    Saturation,
+    /// Waveshaping.
+    Distortion,
+    /// Three-band dynamics.
+    Multiband,
+    /// Noise gate.
+    Gate,
+    /// Sibilance control.
+    DeEsser,
+    /// Lookahead peak limiting.
+    Limiter,
+    /// Stereo image control.
+    Imager,
 }
 
 impl BuiltinKind {
-    /// Persisted device type string (§5.2): `builtin.gain_pan`, `builtin.filter`,
-    /// `builtin.compressor`.
+    /// Device menu order, shared by the host and recipe catalog.
+    pub const ALL: [Self; 16] = [
+        Self::GainPan,
+        Self::Filter,
+        Self::Compressor,
+        Self::Equalizer,
+        Self::Reverb,
+        Self::Delay,
+        Self::Chorus,
+        Self::Flanger,
+        Self::Phaser,
+        Self::Saturation,
+        Self::Distortion,
+        Self::Multiband,
+        Self::Gate,
+        Self::DeEsser,
+        Self::Limiter,
+        Self::Imager,
+    ];
+
+    /// Human-readable picker label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::GainPan => "Gain/Pan",
+            Self::Filter => "Filter",
+            Self::Compressor => "Compressor",
+            Self::Equalizer => "Equalizer",
+            Self::Reverb => "Reverb",
+            Self::Delay => "Delay",
+            Self::Chorus => "Chorus",
+            Self::Flanger => "Flanger",
+            Self::Phaser => "Phaser",
+            Self::Saturation => "Saturation",
+            Self::Distortion => "Distortion",
+            Self::Multiband => "Multiband",
+            Self::Gate => "Noise Gate",
+            Self::DeEsser => "De-Esser",
+            Self::Limiter => "Limiter",
+            Self::Imager => "Stereo Imager",
+        }
+    }
+
+    /// Resolve a palette name or stable identifier.
+    pub fn from_label(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| {
+            k.label().eq_ignore_ascii_case(name)
+                || k.type_str() == name
+                || k.type_str().strip_prefix("builtin.") == Some(name)
+        })
+    }
+
+    /// Persisted device type string (§5.2).
     #[must_use]
     pub const fn type_str(self) -> &'static str {
         match self {
             Self::GainPan => "builtin.gain_pan",
             Self::Filter => "builtin.filter",
             Self::Compressor => "builtin.compressor",
+            Self::Equalizer => "builtin.equalizer",
+            Self::Reverb => "builtin.reverb",
+            Self::Delay => "builtin.delay",
+            Self::Chorus => "builtin.chorus",
+            Self::Flanger => "builtin.flanger",
+            Self::Phaser => "builtin.phaser",
+            Self::Saturation => "builtin.saturation",
+            Self::Distortion => "builtin.distortion",
+            Self::Multiband => "builtin.multiband",
+            Self::Gate => "builtin.gate",
+            Self::DeEsser => "builtin.de_esser",
+            Self::Limiter => "builtin.limiter",
+            Self::Imager => "builtin.imager",
         }
     }
 
     /// Inverse of [`Self::type_str`].
     #[must_use]
     pub fn from_type_str(s: &str) -> Option<Self> {
-        [Self::GainPan, Self::Filter, Self::Compressor]
-            .into_iter()
-            .find(|k| k.type_str() == s)
+        Self::ALL.into_iter().find(|k| k.type_str() == s)
     }
 }
 

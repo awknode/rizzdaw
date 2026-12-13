@@ -2,6 +2,7 @@
 mod arm;
 mod automation;
 mod drums;
+pub(crate) use drums::import as read_kit;
 mod follow;
 mod live;
 mod live_clap;

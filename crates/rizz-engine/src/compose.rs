@@ -8,7 +8,7 @@ const EIGHTH: u32 = BAR / 8;
 /// Produce Studio v1 pattern JSON, without a clip/extension wrapper.
 /// `style` is required: `chords`, `arp` or `bass`. Optional fields:
 /// `root` (MIDI 24..=84, default 60), `scale` (major by default, or minor),
-/// `tone` (Silk by default, Prism or Hollow), `bars` (1..=16, default 4),
+/// `tone` (Silk by default, or any [`crate::inspire::Tone`]), `bars` (1..=16, default 4),
 /// `progression` (repeating scale degrees 1..=7, default [1,5,6,4]) and
 /// `swing` (delay offbeats by 0..=60 percent of an eighth, default 0).
 /// Sustained chords start on the bar and have no offbeats to swing.
@@ -38,11 +38,12 @@ pub fn generate(spec: &Value) -> Result<Value, String> {
         Some(Some("minor")) => ("Minor", [0, 2, 3, 5, 7, 8, 10]),
         _ => return Err("scale must be major or minor".into()),
     };
-    let tone = match fields.get("tone").map(Value::as_str) {
-        None => "Silk",
-        Some(Some(tone @ ("Silk" | "Prism" | "Hollow"))) => tone,
-        _ => return Err("tone must be Silk, Prism or Hollow".into()),
-    };
+    let tone = fields
+        .get("tone")
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()
+        .map_err(|e| format!("tone: {e}"))?
+        .unwrap_or(crate::inspire::Tone::SILK);
     let default = json!([1, 5, 6, 4]);
     let progression = fields
         .get("progression")

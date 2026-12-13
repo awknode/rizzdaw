@@ -32,6 +32,76 @@ fn project(data: Value, start: i64) -> Proj {
 }
 
 #[test]
+fn inspire_native_seeks_and_prints_share_the_same_samples() {
+    use rizz_engine::inspire::Tone;
+    let tone: Tone = serde_json::from_value(
+        json!({"preset":"Mosaic","patch":{"noise":31,"drive":72,"unison":5,"chorus":43}}),
+    )
+    .unwrap();
+    assert!(tone.modified());
+    let mut data = pattern("Silk", vec![note(0, BEAT, 64, 108)]);
+    data[KEY]["midi"]["tone"] = json!(tone);
+    let p = project(data, 0);
+    let reference = render(p.compile(512), 512, 31000).0;
+    assert!(reference.iter().any(|v| v.abs() > 0.03));
+    assert_eq!(reference, render(p.compile(71), 71, 31000).0);
+    let mut parts = Engine::create(cfg(512)).unwrap();
+    parts.handle.submit_plan(Arc::new(p.compile(512))).unwrap();
+    parts.handle.transport(TransportCmd::Play).unwrap();
+    callback(&mut parts.engine, 512);
+    parts
+        .handle
+        .transport(TransportCmd::Seek(Ticks(575)))
+        .unwrap();
+    assert_eq!(callback(&mut parts.engine, 512), reference[14375..14887]);
+    let map = rizz_core::ConstantTempoMap::new(p.doc.tempo(), 48000).unwrap();
+    let frozen =
+        rizz_engine::freeze::render_native(&p.doc.tracks()[0].clips()[0], &map, 96000).unwrap();
+    assert!(reference.iter().zip(&frozen).all(|(&v, f)| f == &[v, v]));
+}
+
+#[test]
+fn inspire_factory_scores_are_audibly_distinct_and_bounded() {
+    use rizz_engine::inspire::{BANKS, Tone, Voice};
+    use std::collections::HashSet;
+    let mut names = HashSet::new();
+    let mut signals = HashSet::new();
+    for tone in Tone::presets() {
+        assert!(names.insert(tone.name()));
+        assert_eq!(serde_json::from_value::<Tone>(json!(tone)).unwrap(), tone);
+        let Some(p) = tone.patch() else { continue };
+        assert!(tone.edited(p).is_some());
+        let v = Voice::prepare(tone, 60, 110, 48000, 120.).unwrap();
+        let mut audio = [0f32; 1024];
+        assert_no_alloc(|| {
+            for (i, value) in audio.iter_mut().enumerate() {
+                *value = v.at(i as u64 * 47, None, 0.);
+            }
+        });
+        assert!(audio.iter().all(|s| s.abs() < 1.), "{tone:?}");
+        assert!(audio.iter().any(|s| s.abs() > 0.005), "{tone:?}");
+        assert!(
+            signals.insert(audio.map(|s| (s * 1000.) as i16)),
+            "{tone:?}"
+        );
+    }
+    assert_eq!(signals.len(), 104);
+    for bank in &BANKS[1..] {
+        assert_eq!(Tone::presets().filter(|p| p.bank() == *bank).count(), 13);
+    }
+    for patch in [
+        json!({"unison":0}),
+        json!({"filter":"oops"}),
+        json!({"lfo":0}),
+        json!({"matrix":[]}),
+        json!({"division":0}),
+        json!({"unknown":42}),
+    ] {
+        assert!(serde_json::from_value::<Tone>(json!({"preset":"Nova","patch":patch})).is_err());
+    }
+}
+
+#[test]
 fn studio_partials_attack_and_release_over_silent_backing() {
     for (tone, b, c) in [
         ("Silk", 0.12, 0.04),

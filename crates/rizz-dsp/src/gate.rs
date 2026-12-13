@@ -1,0 +1,119 @@
+//! Stereo-linked downward gate with hysteresis and a retriggerable hold.
+
+use rizz_core::params::{
+    ParamDesc,
+    ParamUnit::{Db, Ms},
+};
+use rizz_core::processor::Processor;
+
+use crate::db_to_lin;
+use crate::multiband::dynamics::{Effect, Pole, control, device};
+use crate::util::ramp_samples;
+
+static PARAMS: [ParamDesc; 6] = [
+    control("threshold_db", "Threshold", Db, -90., 0., -42.),
+    control("attack_ms", "Attack", Ms, 0.1, 100., 2.),
+    control("hold_ms", "Hold", Ms, 0., 1000., 50.),
+    control("release_ms", "Release", Ms, 5., 2000., 120.),
+    control("range_db", "Range", Db, 0., 100., 80.),
+    control("hysteresis_db", "Hysteresis", Db, 0., 24., 6.),
+];
+
+/// Stable gate controls. Range and hysteresis are positive depths in dB.
+#[must_use]
+pub fn params() -> &'static [ParamDesc] {
+    &PARAMS
+}
+
+/// Creates a closed gate (non-RT).
+#[must_use]
+pub fn create() -> Box<dyn Processor> {
+    device::<Gate, 6>(&PARAMS)
+}
+
+#[derive(Default)]
+struct Gate {
+    open: bool,
+    below: u32,
+    mix: f64,
+    attack: Pole,
+    release: Pole,
+}
+
+impl Effect<6> for Gate {
+    fn frame(
+        &mut self,
+        [l, r]: [f64; 2],
+        [threshold, attack, hold, release, range, hysteresis]: [f32; 6],
+        sr: u32,
+    ) -> [f64; 2] {
+        let trigger = if self.open {
+            threshold - hysteresis
+        } else {
+            threshold
+        };
+        if l.abs().max(r.abs()) >= f64::from(db_to_lin(trigger)) {
+            self.open = true;
+            self.below = 0;
+        } else if self.open {
+            if self.below >= ramp_samples(hold, sr) {
+                self.open = false;
+            } else {
+                self.below += 1;
+            }
+        }
+        if self.open {
+            self.mix += self.attack.step(attack, sr) * (1. - self.mix);
+        } else {
+            self.mix *= 1. - self.release.step(release, sr);
+            if self.mix < 1e-30 {
+                self.mix = 0.;
+            }
+        }
+        let floor = f64::from(db_to_lin(-range));
+        let gain = floor + (1. - floor) * self.mix;
+        [l * gain, r * gain]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_core::processor::ParamBlock;
+
+    #[test]
+    fn linked_threshold_hysteresis_and_retriggerable_hold() {
+        let mut proc = create();
+        proc.set_sample_rate(48000, 2048);
+        let p = ParamBlock::from_descs(params());
+        p.set(0, -20.);
+        p.set(1, 1.);
+        p.set(2, 10.);
+        p.set(3, 5.);
+        p.set(4, 20.);
+        // The left channel stays below both thresholds. Right starts in
+        // the hysteresis gap, opens, then resets the hold within that gap.
+        let mut l = [0.01; 2048];
+        let mut r = [0.; 2048];
+        r[..64].fill(0.08);
+        r[64..544].fill(-0.2);
+        r[900] = 0.08;
+        proc.process(&mut l, &mut r, 2048, &p);
+        assert!((l[63] - 0.001).abs() < 1e-7);
+        assert!((l[111] - 0.006689).abs() < 1e-6); // 1 ms attack
+        assert!((r[111] + 20. * l[111]).abs() < 1e-6);
+        assert!((l[1380] - 0.01).abs() < 1e-7); // 480 more held frames
+        assert!(l[1381] < 0.00999);
+        assert!((l[1620] - 0.004311).abs() < 1e-6); // 5 ms release
+    }
+
+    #[test]
+    fn zero_hold_releases_immediately() {
+        let p = ParamBlock::from_descs(params());
+        p.set(2, 0.);
+        let mut l = [0.1, 0.001];
+        let mut r = [0.; 2];
+        create().process(&mut l, &mut r, 2, &p);
+        assert!(l[1] / 0.001 < l[0] / 0.1);
+    }
+}

@@ -1,6 +1,7 @@
 //! Shared non-RT supervisor for CLI and GUI exports (T-35). A fresh process
 //! owns the offline CLAP instances. Only the parent can publish its WAV.
 
+pub mod chains;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -10,6 +11,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use rizz_core::{Document, MediaId};
+
+pub mod wav;
 
 /// Media required for WAV export, including the current backing WAV of each
 /// live MIDI clip. Older revisions may still be in the pool for undo.

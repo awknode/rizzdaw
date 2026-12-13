@@ -21,6 +21,10 @@ impl MidiStudio {
         let Some(path) = dialog().pick_file() else {
             return Ok(());
         };
+        self.import_path(&path)
+    }
+
+    pub(crate) fn import_path(&mut self, path: &std::path::Path) -> Result<(), String> {
         let mut bytes = vec![];
         File::open(path)
             .and_then(|f| f.take(MAX_BYTES + 1).read_to_end(&mut bytes))

@@ -330,7 +330,7 @@ enum Recipe {
 }
 
 impl Edit {
-    pub(super) fn recorded(session: &Session, at: Ticks, midi: Value, length: u32) -> Self {
+    pub(crate) fn recorded(session: &Session, at: Ticks, midi: Value, length: u32) -> Self {
         Self {
             source: None,
             target: None,

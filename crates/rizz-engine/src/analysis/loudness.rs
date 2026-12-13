@@ -71,7 +71,7 @@ impl Meter {
         }
     }
 
-    pub fn push(&mut self, frame: &[f64], frames: u64) {
+    pub fn push(&mut self, frame: &[f64], frames: u64) -> Option<f64> {
         let slot = self.hops as usize % 4;
         for (&x, [shelf, hp]) in frame.iter().zip(&mut self.filters) {
             let y = hp.apply(shelf.apply(x));
@@ -90,7 +90,9 @@ impl Meter {
             }
             self.energy[oldest] = 0.;
             self.start[oldest] = frames;
+            return Some(self.energy[slot]);
         }
+        None
     }
 
     pub fn integrated(self) -> Option<f64> {

@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use crate::inspire::{Tone, Voice as Native};
 use rizz_core::time::TICKS_PER_BAR;
 use rizz_core::{Clip, ConstantTempoMap, Samples, Ticks, TimeMap};
 use serde_json::Value;
@@ -52,7 +53,7 @@ impl SynthBudget {
         clip: &Clip,
         map: &ConstantTempoMap,
         src: i64,
-    ) -> Option<(i64, Vec<Note>, usize)> {
+    ) -> Option<(i64, Vec<Note>, Tone)> {
         let text = clip.passthrough().as_json()?;
         if text.len() > 1024 * 1024 {
             return None;
@@ -84,12 +85,7 @@ impl SynthBudget {
         {
             return None;
         }
-        let tone = match midi.get("tone")?.as_str()? {
-            "Silk" => 0,
-            "Prism" => 1,
-            "Hollow" => 2,
-            _ => return None,
-        };
+        let tone = serde_json::from_value(midi.get("tone")?.clone()).ok()?;
         // A trim is a sample offset. Recover the original tick anchor for
         // rounding, but retain the exact offset (including sub-tick trims).
         let origin = clip.start().get() - map.samples_to_ticks(Samples(src)).get();
@@ -158,7 +154,7 @@ impl SynthBudget {
             velocity,
         } in pattern
         {
-            let end = frames.min(off.saturating_add(i64::from(rate / 10)));
+            let end = frames.min(off.saturating_add(tone.release_frames(rate) as i64));
             let pitch = 440. * 2_f64.powf((key as f64 - 69.) / 12.) / f64::from(rate);
             if pitch >= 0.5 || end <= start {
                 continue;
@@ -170,7 +166,8 @@ impl SynthBudget {
                 release: 0.,
                 step: (pitch * (u64::MAX as f64)).round() as u64,
                 gain: 0.16 * velocity as f32 / 127.,
-                wave: wavetable(tone, pitch),
+                wave: wavetable(tone.classic_index().unwrap_or(0), pitch),
+                native: Native::prepare(tone, key, velocity, rate, map.tempo().get()),
             });
         }
         voices.sort_by_key(|v| v.start);
@@ -250,12 +247,20 @@ struct Voice {
     gain: f32,
     step: u64,
     wave: &'static Wave,
+    native: Option<Native>,
 }
 
 impl Voice {
     fn mix(&self, first: i64, out: &mut [f32], attack: f32) {
         let age = first - self.start;
         let last = self.end - self.start - 1;
+        if let Some(native) = &self.native {
+            for (sample, i) in out.iter_mut().zip(age..) {
+                let fall = ((last - i) as f32 / self.release).min(1.);
+                *sample += native.at(i as u64, Some(self.release_at as u64), 0.) * fall * fall;
+            }
+            return;
+        }
         // Fixed-point turns: reconstruct the phase at any age exactly as if
         // we'd played continuously. The upper BITS index a cycle + guard point.
         let mut phase = self.step.wrapping_mul(age as u64);

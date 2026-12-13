@@ -413,7 +413,10 @@ impl DocumentController {
             "Gain/Pan" | "GainPan" | "gain_pan" => DeviceKind::Builtin(BuiltinKind::GainPan),
             "Filter" | "filter" => DeviceKind::Builtin(BuiltinKind::Filter),
             "Compressor" | "compressor" => DeviceKind::Builtin(BuiltinKind::Compressor),
-            other => return Err(format!("Unknown device “{other}”")),
+            other => DeviceKind::Builtin(
+                BuiltinKind::from_label(other)
+                    .ok_or_else(|| format!("Unknown device “{other}”"))?,
+            ),
         };
         let doc = self.undo.current().clone();
         let Some(track) = self.paste_target() else {
@@ -511,9 +514,7 @@ pub fn project(doc: &Document, media_order: &[MediaId]) -> DocView {
 #[must_use]
 pub fn kind_label(kind: &DeviceKind) -> String {
     match kind {
-        DeviceKind::Builtin(BuiltinKind::GainPan) => "Gain/Pan".to_owned(),
-        DeviceKind::Builtin(BuiltinKind::Filter) => "Filter".to_owned(),
-        DeviceKind::Builtin(BuiltinKind::Compressor) => "Compressor".to_owned(),
+        DeviceKind::Builtin(kind) => kind.label().to_owned(),
         DeviceKind::Clap { plugin_name, .. } => plugin_name.clone(),
     }
 }

@@ -24,6 +24,10 @@ use crate::{EXIT_INVALID_PROJECT, EXIT_IO_ERROR, EXIT_MISSING_MEDIA, EXIT_OK};
 pub struct BuiltinParamCodec;
 
 impl ParamCodec for BuiltinParamCodec {
+    fn models_number(&self, ty: &str, key: &str) -> bool {
+        BuiltinKind::from_type_str(ty)
+            .is_some_and(|kind| rizz_dsp::builtin_params(kind).iter().any(|d| d.key == key))
+    }
     fn choices(&self, device_type: &str, key: &str) -> Option<&'static [&'static str]> {
         let kind = BuiltinKind::from_type_str(device_type)?;
         let desc = rizz_dsp::builtin_params(kind)

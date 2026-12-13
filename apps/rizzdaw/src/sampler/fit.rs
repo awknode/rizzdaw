@@ -42,6 +42,21 @@ fn target_limits(rate: u32, pitched: usize) -> Option<std::ops::RangeInclusive<u
         .then(|| min.max(pitched.div_ceil(4))..=max.min(pitched * 4))
 }
 
+/// Browser worker: use the same pitch-preserving fit and limits as Sampler.
+pub(crate) fn fit_loop(frames: Vec<Frame>, rate: u32, ratio: f64) -> Result<Vec<Frame>, String> {
+    let target = (frames.len() as f64 * ratio).round() as usize;
+    if !(8000..=192000).contains(&rate)
+        || !target_limits(rate, frames.len()).is_some_and(|limits| limits.contains(&target))
+    {
+        return Err("Sync requires 80 ms–24 s and ¼–4× duration. Disable Sync to preview.".into());
+    }
+    Ok(if target == frames.len() {
+        frames
+    } else {
+        stretch(&frames, target, rate as usize / 50)
+    })
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct Recipe {
     generation: u64,
@@ -54,22 +69,28 @@ struct Recipe {
 
 impl Recipe {
     fn new(generation: u64, p: &Patch, bpm: f64) -> Result<Self, String> {
-        let steps = p.fit_steps.ok_or("Choose a duration")?;
         let rate = p.source.rate();
         let map = clock(bpm, rate)?;
-        let ticks = Ticks(i64::from(STEP) * i64::from(steps));
+        let target = if let Some(percent) = p.stretch {
+            let span = p.edges[p.selected + 1] - p.edges[p.selected];
+            (span * usize::from(percent) + 50) / 100
+        } else {
+            let steps = p.fit_steps.ok_or("Choose a duration")?;
+            let ticks = Ticks(i64::from(STEP) * i64::from(steps));
+            map.ticks_to_samples(ticks).get() as usize
+        };
         let recipe = Self {
             generation,
             rate,
             pitch: p.pitch,
             start: p.edges[p.selected],
             end: p.edges[p.selected + 1],
-            target: map.ticks_to_samples(ticks).get() as usize,
+            target,
         };
         let pitched = pitched_len(recipe.end - recipe.start, p.pitch);
         let limits = target_limits(rate, pitched).ok_or("Use 80 ms–24 s")?;
         if !limits.contains(&recipe.target) {
-            return Err("Adjust beats or pitch".into());
+            return Err("Adjust duration or pitch · ¼–4× tuned length, 80 ms–24 s".into());
         }
         Ok(recipe)
     }

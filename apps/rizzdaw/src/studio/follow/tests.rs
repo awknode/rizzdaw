@@ -77,6 +77,37 @@ fn click(session: &mut Session, studio: &mut Studio, id: ClipId) {
     studio.follow_clip(session);
 }
 
+#[test]
+fn sampler_timeline_layer_uses_native_range_and_slices_land_on_playable_drums() {
+    let (_dir, mut session, mut studio, ids) = fixture();
+    studio.switch(Some(Tab::Sampler));
+    let before = studio.sampler.save();
+    let selection = session.selection().clone();
+    studio.add_sampler_clip(&session, ids[3]).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while studio.sampler.loading() {
+        assert!(Instant::now() < deadline);
+        studio.poll(&mut session);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let saved = studio.sampler.save();
+    assert_eq!(saved["layers"][0], before);
+    assert_eq!(saved["layers"][1]["edges"], json!([1000, 13000]));
+    assert_eq!(session.selection().clips, selection.clips);
+    studio.slice_to_drums(48000).unwrap();
+    assert_eq!(studio.tab, Some(Tab::Drums));
+    assert_eq!(studio.drums.rack.pads[0].sound, "slice:1");
+    assert!(
+        studio
+            .render(120., 48000)
+            .unwrap()
+            .iter()
+            .any(|f| f[0].abs() > 0.001)
+    );
+    studio.sync(&mut session);
+    assert_eq!(session.studio_data().unwrap()["sampler"], saved);
+}
+
 fn duplicate(session: &mut Session, id: ClipId) -> ClipId {
     let copy = ClipId::new();
     session

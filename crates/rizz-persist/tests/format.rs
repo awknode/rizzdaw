@@ -324,7 +324,7 @@ fn invariant_violations_are_refused() {
         assert!(decode_json(&serde_json::to_vec(&v).unwrap(), &TestCodec).is_err());
     }
     let mut v = sample_json();
-    v["project"]["tracks"][0]["devices"][0]["type"] = json!("builtin.reverb");
+    v["project"]["tracks"][0]["devices"][0]["type"] = json!("builtin.future_effect");
     assert!(matches!(
         decode_json(&serde_json::to_vec(&v).unwrap(), &TestCodec),
         Err(PersistError::InvalidValue(_))
