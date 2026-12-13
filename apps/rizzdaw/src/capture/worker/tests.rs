@@ -102,6 +102,26 @@ fn count_off_one_two_lost_startup_and_crossing_gate_keep_exact_punch_edges() {
 }
 
 #[test]
+fn count_in_only_xrun_warns_but_does_not_mark_clean_wav_as_split() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut prefs = Preferences::default();
+    prefs.click.count_bars = 1;
+    let plan = Plan::new(&prefs, 48000, 120., 960).unwrap();
+    let (mut tap, sink) = fixture(dir.path(), plan, 64);
+    let lead = vec![1f32; 95952];
+    assert_no_alloc(|| {
+        tap.capture(&[1f32; 24], 1, 0);
+        tap.live.input_xruns.store(1, Relaxed);
+        tap.capture(&lead, 1, 1_000_000);
+        tap.capture(&[2f32; 3], 1, 2_000_000_000);
+    });
+    assert!(tap.live.warning().is_some());
+    let batch = finish(tap, sink).unwrap();
+    assert_eq!(batch.delivery().unwrap().1, 960);
+    assert_eq!(samples(&batch.files), [2.; 3]);
+}
+
+#[test]
 fn exact_dropout_straddles_pass_boundary_without_moving_following_impulse() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let prefs = Preferences {

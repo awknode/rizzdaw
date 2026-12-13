@@ -91,12 +91,15 @@ impl Tap {
         let mut base = live.received.load(Relaxed);
         let mut cursor = live.frames.load(Relaxed);
         if unknown || missing > 0 {
-            if !live.loss(cursor, unknown) {
+            let preroll = self.count_in.frames.saturating_sub(base);
+            let count_only = missing < preroll;
+            if count_only && !live.strict.load(Relaxed) {
+                live.count_loss.store(true, Relaxed);
+            } else if !live.loss(cursor, unknown) {
                 return;
             }
             // Advance through the gate in constant time. Count-in and trim
             // precede frame zero, even when the first packet reports loss.
-            let preroll = self.count_in.frames.saturating_sub(base);
             let in_take = missing.saturating_sub(preroll);
             if base <= self.count_in.frames && in_take > 0 && !live.begin_take() {
                 live.stop.store(true, Relaxed);
@@ -105,7 +108,10 @@ impl Tap {
             let gap = in_take.saturating_sub(self.skip).min(self.remaining);
             self.skip = self.skip.saturating_sub(in_take);
             let after = cursor.saturating_add(gap);
+            // A gap wholly within the count-in has no preceding take
+            // segment to close. Keep its warning, not a false WAV anchor.
             if unknown
+                && !count_only
                 && self
                     .disk
                     .push(Event::Anchor {

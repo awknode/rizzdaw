@@ -171,6 +171,7 @@ struct Live {
     first_capture_ns: AtomicU64,
     discontinuity: AtomicBool,
     input_xruns: Arc<AtomicU64>,
+    count_loss: AtomicBool,
     first_loss: AtomicU64, // one-based to distinguish a gap at frame zero
     split: AtomicBool,
     strict: AtomicBool,
@@ -234,7 +235,12 @@ impl Live {
     }
 
     fn warning(&self) -> Option<String> {
-        let frame = self.first_loss.load(Relaxed).checked_sub(1)?;
+        let Some(frame) = self.first_loss.load(Relaxed).checked_sub(1) else {
+            return self
+                .count_loss
+                .load(Relaxed)
+                .then(|| "Input gap during count-in · check timing".into());
+        };
         let action = if self.discontinuity.load(Relaxed) {
             "stopped"
         } else if self.split.load(Relaxed) {
