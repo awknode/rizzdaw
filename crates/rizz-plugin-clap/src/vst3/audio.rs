@@ -239,6 +239,8 @@ impl VstProcessor {
         }
     }
 
+    pub(crate) const PRINT_EVENT_LIMIT: usize = BLOCK_EVENTS;
+
     pub(crate) fn play(&mut self, l: &mut [f32], r: &mut [f32], events: &InstrumentEvents) {
         let frames = l.len().min(r.len());
         self.render(&[], &mut [l, r], frames, &[], Some(events));
@@ -334,8 +336,8 @@ impl VstProcessor {
             let mut input = stereo(&mut ins);
             let mut output = stereo(&mut outs);
             let mut data = ProcessData {
-                processMode: ProcessModes_::kRealtime as i32,
-                symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
+                processMode: ProcessModes_::kRealtime as _,
+                symbolicSampleSize: SymbolicSampleSizes_::kSample32 as _,
                 numSamples: n as i32,
                 numInputs: i32::from(!self.instrument),
                 numOutputs: 1,

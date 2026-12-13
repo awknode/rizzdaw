@@ -30,8 +30,10 @@ mod host;
 pub mod host_service;
 mod instance;
 mod instrument;
+mod native;
 pub mod param_ui;
 mod processor;
+mod vst3;
 
 pub use instance::{CHANGE_QUEUE_CAPACITY, ClapInstance, PARAM_QUEUE_CAPACITY};
 pub use instrument::{
@@ -63,6 +65,9 @@ pub const FEATURE_AUDIO_EFFECT: &str = "audio-effect";
 /// [`PluginError::LoadFailed`] if the file is not a loadable CLAP binary or
 /// has no plugin factory.
 pub fn scan_one(path: &Path) -> Result<Vec<PluginDescriptor>, PluginError> {
+    if rizz_plugin::is_vst3_binary(path) {
+        return vst3::scan_one(path);
+    }
     let entry = instance::load_entry(path)?;
     let factory = entry
         .get_plugin_factory()
@@ -76,6 +81,11 @@ pub fn scan_one(path: &Path) -> Result<Vec<PluginDescriptor>, PluginError> {
         let Some(id) = d.id().and_then(|s| s.to_str().ok()) else {
             continue;
         };
+        if id.starts_with("vst3:") {
+            return Err(PluginError::Unsupported(
+                "Reserved VST3 identifier in CLAP module".into(),
+            ));
+        }
         let features: Vec<String> = d
             .features()
             .map(|f| f.to_string_lossy().into_owned())
@@ -141,7 +151,7 @@ impl PluginFormat for ClapFormat {
     /// Files that fail are skipped. **Not crash-isolated**: the app uses
     /// [`rizz_plugin::ChildScanner`] instead; this is for tools and tests.
     fn scan(&self, paths: &[PathBuf]) -> Vec<PluginDescriptor> {
-        rizz_plugin::find_plugin_files(paths, CLAP_EXTENSION)
+        rizz_plugin::find_hosted_plugin_files(paths)
             .iter()
             .filter_map(|p| scan_one(p).ok())
             .flatten()
@@ -153,6 +163,12 @@ impl PluginFormat for ClapFormat {
         plugin_id: &str,
         cfg: &InstantiateConfig,
     ) -> Result<Box<dyn PluginInstance>, PluginError> {
+        if plugin_id.starts_with("vst3:") {
+            if !rizz_plugin::is_vst3_binary(&cfg.path) {
+                return Err(PluginError::Unsupported("Invalid VST3 module path".into()));
+            }
+            return Ok(Box::new(vst3::VstInstance::load(&cfg.path, plugin_id)?));
+        }
         Ok(Box::new(self.instantiate_clap(plugin_id, cfg)?))
     }
 }
