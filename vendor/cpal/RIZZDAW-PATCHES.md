@@ -24,6 +24,9 @@ does not authenticate this path dependency.
   report every subsequent flag, including at position zero. First-packet and
   invalid-clock losses remain ambiguous. Local only; requires native verification.
 - `src/host/mod.rs`: allow dead code on `frames_to_duration` (Windows build warning).
+- T-159, `src/host/wasapi/stream.rs`: share ownership of the command event
+  between builder/handle and worker. Failed startup drops both owners; a
+  surviving handle can safely signal after worker exit. Local; not upstream.
 - Packaging: omit the crate's `Cargo.lock`; retain Cargo's `.cargo-ok` marker
   (`{"v":1}` without newline); add this register. All remaining 75 files match.
 - MMCSS is an upstream `realtime` feature selected by the workspace, not a

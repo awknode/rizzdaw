@@ -30,4 +30,8 @@ and seven pinned files. No native execution. Separately verify a slow and
 a fast endpoint, restart counters, true packet loss inside and outside the
 window, loaded recording, strict mode, diagnostics visibility, teardown,
 device invalidation and a wired alignment reference. See also T-158's
-independent findings; this change does not close its other review items.
+independent findings. Follow-up: repeated the cross-check after introducing
+shared RAII ownership of the command event. The last owner closes it after
+the last wait/signal, including failed construction and self-drop. Verify
+with Get-Process HandleCount under repeated rejected opens. This addresses
+the command-event part of findings 4/5 only; other teardown risks remain.

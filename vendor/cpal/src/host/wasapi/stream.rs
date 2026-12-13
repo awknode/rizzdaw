@@ -230,7 +230,7 @@ pub struct Stream {
 
     // This event is signalled after a new entry is added to `commands`, so that the `run()`
     // method can be notified.
-    pending_scheduled_event: Foundation::HANDLE,
+    pending_scheduled_event: Arc<SendEventHandle>,
 
     // Callback size in frames.
     period_frames: FrameCount,
@@ -281,21 +281,13 @@ struct RunContext {
     // Set when this stream tracks the default device, rather than a pinned one.
     default_device_flow: Option<Audio::EDataFlow>,
 
-    // Owned here so the worker thread closes it on exit in a self-join case.
-    pending_scheduled_event: Foundation::HANDLE,
+    // Keep the event alive through the last wait, including self-drop.
+    _command_event: Arc<SendEventHandle>,
 
     // Present for default-device streams. Owned by the worker thread so that the
     // notification client is unregistered and the enumerator released on the same
     // thread that created them.
     _default_device_monitor: Option<DefaultDeviceMonitor>,
-}
-
-impl Drop for RunContext {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = Foundation::CloseHandle(self.pending_scheduled_event);
-        }
-    }
 }
 
 // Once we start running the eventloop, the RunContext will not be moved.
@@ -314,6 +306,18 @@ pub enum Command {
 /// COM interfaces they carry no thread affinity.
 struct SendEventHandle(Foundation::HANDLE);
 unsafe impl Send for SendEventHandle {}
+// SAFETY: concurrent signaling and waiting are supported. Both owners keep
+// a strong reference across the syscall, so the handle cannot be recycled.
+unsafe impl Sync for SendEventHandle {}
+
+impl Drop for SendEventHandle {
+    fn drop(&mut self) {
+        // SAFETY: this wrapper is the single owner of a CreateEvent handle.
+        unsafe {
+            let _ = Foundation::CloseHandle(self.0);
+        }
+    }
+}
 
 
 pub enum AudioClientFlow {
@@ -383,7 +387,8 @@ impl Stream {
         let pending_scheduled_event = unsafe {
             Threading::CreateEventA(None, false, false, windows::core::PCSTR(ptr::null()))
         }
-        .expect("cpal: could not create input stream event");
+        .map_err(Error::from)?;
+        let pending_scheduled_event = Arc::new(SendEventHandle(pending_scheduled_event));
         let (tx, rx) = channel();
         let (init_tx, init_rx) = channel();
 
@@ -399,7 +404,7 @@ impl Stream {
         let mut latch = Latch::new();
         let waiter = latch.waiter();
 
-        let worker_event = SendEventHandle(pending_scheduled_event);
+        let worker_event = Arc::clone(&pending_scheduled_event);
         let thread = thread::Builder::new()
             .name("cpal_wasapi_in".to_owned())
             .spawn(move || {
@@ -466,7 +471,7 @@ impl Stream {
                     commands: rx,
                     pending_device_changed,
                     default_device_flow,
-                    pending_scheduled_event,
+                    _command_event: worker_event,
                     _default_device_monitor: monitor,
                 };
 
@@ -525,7 +530,8 @@ impl Stream {
         let pending_scheduled_event = unsafe {
             Threading::CreateEventA(None, false, false, windows::core::PCSTR(ptr::null()))
         }
-        .expect("cpal: could not create output stream event");
+        .map_err(Error::from)?;
+        let pending_scheduled_event = Arc::new(SendEventHandle(pending_scheduled_event));
         let (tx, rx) = channel();
         let (init_tx, init_rx) = channel();
 
@@ -541,7 +547,7 @@ impl Stream {
         let mut latch = Latch::new();
         let waiter = latch.waiter();
 
-        let worker_event = SendEventHandle(pending_scheduled_event);
+        let worker_event = Arc::clone(&pending_scheduled_event);
         let thread = thread::Builder::new()
             .name("cpal_wasapi_out".to_owned())
             .spawn(move || {
@@ -603,7 +609,7 @@ impl Stream {
                     commands: rx,
                     pending_device_changed,
                     default_device_flow,
-                    pending_scheduled_event,
+                    _command_event: worker_event,
                     _default_device_monitor: monitor,
                 };
 
@@ -661,8 +667,7 @@ impl Stream {
         };
         self.commands.send(command).map_err(|_| invalidated())?;
         unsafe {
-            // The worker thread may have already closed this handle on exit.
-            Threading::SetEvent(self.pending_scheduled_event).map_err(|_| invalidated())?;
+            Threading::SetEvent(self.pending_scheduled_event.0).map_err(|_| invalidated())?;
         }
         Ok(())
     }
@@ -676,9 +681,8 @@ impl Drop for Stream {
         let _ = self.push_command(Command::Terminate);
         if let Some(handle) = self.thread.take() {
             // Prevent self-join: Terminate was sent; the thread exits after the current callback
-            // returns. pending_scheduled_event is closed by RunContext::drop on the worker thread,
-            // covering both the self-join case (where we cannot join here) and the normal case
-            // (where the thread exits and drops RunContext before join() returns).
+            // returns. The last owner closes the command event after both
+            // signaling and waiting have finished, regardless of exit order.
             if handle.thread().id() != std::thread::current().id() {
                 let _ = handle.join();
             }
