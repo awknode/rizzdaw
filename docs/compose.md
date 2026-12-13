@@ -1,7 +1,8 @@
 # Compose · arrange and play
 
-These instructions cover the development branch. The portable 0.1.0 download
-predates Compose. Save a copy of an existing song before trying the new tools.
+These workflows ship in the v0.7.0 Windows release. Projects saved with them
+do not open in the older 0.1.0 download; keep a copy of anything shared with
+someone still on 0.1.0.
 
 ## Shape an arrangement
 

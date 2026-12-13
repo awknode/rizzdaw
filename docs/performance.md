@@ -1,7 +1,7 @@
 # Performance · from a groove to a finished take
 
 Development preview for the 0.4 Rhythm and 0.5 Performance milestones. It
-includes [Compose](compose.md). The public Windows download is still 0.1.0.
+includes [Compose](compose.md). These workflows ship in the v0.7.0 Windows release.
 
 ## Make a four-bar beat
 

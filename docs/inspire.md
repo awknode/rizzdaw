@@ -1,7 +1,8 @@
 # Inspire · start from a sound
 
-This development branch brings together [Performance](performance.md),
-[Sound](sound.md) and the 0.7 instrument and library work.
+Shipping in the v0.7.0 Windows release, this brings together
+[Performance](performance.md), [Sound](sound.md) and the 0.7 instrument and
+library work.
 
 ![Browsing the factory pack while playing Afterglow Live in the channel mixer](screenshots/inspire-mixer.png)
 
