@@ -326,7 +326,9 @@ impl RizzApp {
                     } else {
                         None
                     };
-                    if let Some(path) = path.or_else(|| save_dialog(false)) {
+                    if let Some(path) = path.or_else(|| {
+                        save_dialog(false, save_dialog_default(self.session.project_path()))
+                    }) {
                         self.session.save_as(path)?;
                         self.after_save = guard.clone();
                     }
@@ -464,7 +466,9 @@ impl RizzApp {
                 }
                 AppMenu::Collect | AppMenu::Export => {
                     let json = matches!(action, AppMenu::Export);
-                    if let Some(path) = save_dialog(json) {
+                    if let Some(path) =
+                        save_dialog(json, save_dialog_default(self.session.project_path()))
+                    {
                         self.session.save(
                             if json {
                                 SaveKind::Json
@@ -496,20 +500,52 @@ impl eframe::App for RizzApp {
     }
 }
 
-fn save_dialog(json: bool) -> Option<PathBuf> {
+fn save_dialog(json: bool, default: Option<String>) -> Option<PathBuf> {
     let ext = if json { "rizz.json" } else { "rizz" };
+    let name = default.unwrap_or_else(|| "Untitled".into());
     rfd::FileDialog::new()
         .set_title(if json { "Export JSON" } else { "Save project" })
-        .set_file_name(format!("Untitled.{ext}"))
+        .set_file_name(format!("{name}.{ext}"))
         .add_filter("RizzDAW", &[ext])
         .save_file()
-        .map(|p| {
-            if p.extension().is_some() {
-                p
-            } else {
-                p.with_extension(ext)
-            }
-        })
+        .map(|p| project_save_path(p, ext, json))
+}
+
+/// Suggests the current file stem when re-saving an opened project.
+fn save_dialog_default(source: Option<&Path>) -> Option<String> {
+    let stem = source?.file_stem()?.to_string_lossy().into_owned();
+    // A `.rizz.json` source reports `x.rizz` as its stem; suggest `x` instead.
+    Some(stem.strip_suffix(".rizz").unwrap_or(&stem).to_owned())
+}
+
+/// Keeps the container format and the file extension in agreement: a project
+/// save is always the compressed `.rizz` container, so a typed `.json` suffix
+/// (the debug-export extension) is rewritten instead of mislabelling the
+/// bytes and producing a source that Ctrl+S can never adopt.
+fn project_save_path(path: PathBuf, ext: &str, json: bool) -> PathBuf {
+    if json {
+        return if path.extension().is_some() {
+            path
+        } else {
+            path.with_extension(ext)
+        };
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = name
+        .strip_suffix(".rizz.json")
+        .or_else(|| name.strip_suffix(".json"));
+    let path = match stem {
+        Some(stem) => path.with_file_name(format!("{stem}.rizz")),
+        None => path,
+    };
+    if path.extension().is_some() {
+        path
+    } else {
+        path.with_extension(ext)
+    }
 }
 
 fn dock_input(model: &Session, files: LibraryView) -> DockInput {
@@ -606,6 +642,32 @@ fn dock_input(model: &Session, files: LibraryView) -> DockInput {
         files,
         plugins,
         master_latency: plan.map_or(0, |p| p.master_latency()),
+    }
+}
+
+#[cfg(test)]
+mod save_path_tests {
+    use super::project_save_path;
+    use std::path::PathBuf;
+
+    fn save(name: &str) -> PathBuf {
+        project_save_path(PathBuf::from("songs").join(name), "rizz", false)
+    }
+
+    #[test]
+    fn project_save_rewrites_json_suffix_to_container_extension() {
+        assert_eq!(save("take.rizz.json"), PathBuf::from("songs/take.rizz"));
+        assert_eq!(save("take.json"), PathBuf::from("songs/take.rizz"));
+        assert_eq!(save("take"), PathBuf::from("songs/take.rizz"));
+        assert_eq!(save("take.rizz"), PathBuf::from("songs/take.rizz"));
+    }
+
+    #[test]
+    fn json_export_keeps_the_debug_extension() {
+        let p = project_save_path(PathBuf::from("songs/dump"), "rizz.json", true);
+        assert_eq!(p, PathBuf::from("songs/dump.rizz.json"));
+        let explicit = project_save_path(PathBuf::from("songs/dump.rizz.json"), "rizz.json", true);
+        assert_eq!(explicit, PathBuf::from("songs/dump.rizz.json"));
     }
 }
 
