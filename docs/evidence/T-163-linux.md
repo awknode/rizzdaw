@@ -31,3 +31,24 @@ intermediate commits. See [assets policy](../assets-policy.md).
 regenerate before review; patch equivalence alone cannot demonstrate that a
 change wasn't later reverted. No deletion commands. Validate Python launcher,
 checkout line endings and native snapshots on Windows.
+
+## Isolated integration run at `0e74b81`
+
+In the `rd-env` environment, with `CARGO_TARGET_DIR=$PWD/target`, three
+build jobs, `RUST_TEST_THREADS=1` and the standalone Inspire journeys lock:
+
+```sh
+cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
+xvfb-run -a bash scripts/check-linux.sh
+xvfb-run -a cargo test --manifest-path tests/journeys/Cargo.toml --features gui --locked -- --nocapture
+cargo build --locked --release -p rizzdaw-cli
+cli="$CARGO_TARGET_DIR/release/rizzdaw-cli"
+for p in link mcp create pulse mix-map live-midi afterglow sound; do python3 -B scripts/check-$p.py --cli "$cli"; done
+python3 -B examples/factory/generate.py "$cli" --check --render
+python3 tools/check-renders.py "$cli"
+```
+
+All exited 0, including the workspace gate with Linux images, formatting,
+strict Clippy, persistence faults, dependency policy, cleanroom, builds,
+16 journeys, eight probes, factory byte/render checks and six 48 kHz PCM24
+showcase hashes (512/4096), unchanged levels and zero clipping.
