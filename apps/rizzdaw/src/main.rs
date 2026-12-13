@@ -25,6 +25,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             rizz_plugin_clap::scan_one,
         ));
     }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--soak")) {
+        return rizzdaw::soak::run(std::env::args_os().skip(2));
+    }
     let mut options = AppOptions::default();
     let mut mix_map = false;
     for arg in std::env::args_os().skip(1) {
@@ -33,6 +36,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some("--dev-gallery") => options.dev_gallery = true,
             Some("--mix-map") => mix_map = true,
             Some("--help" | "-h") => {
+                println!(
+                    "rizzdaw --soak PROJECT --report NEW.json [--minutes 10] [--rate 48000] [--buffer 256] [--device default | --null-audio]"
+                );
                 println!("rizzdaw [--null-audio] [--dev-gallery] [--mix-map] [project.rizz]");
                 return Ok(());
             }

@@ -18,6 +18,7 @@ mod studio;
 mod windows;
 
 pub use app::RizzApp;
+pub use audio::soak;
 pub use export::{WavExport, WavOptions};
 pub use project::{AppPaths, SaveKind};
 pub use session::Session;
