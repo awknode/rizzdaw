@@ -10,6 +10,9 @@ candidate below. Preserve newer Windows fixes, verification history, save paths,
 shortcuts and native references. Never merge the specialist branches again.
 Do not include `task/T-164-typed`: owner acceptance of CR-draft-T-164 is pending.
 
+Source checkpoint: `origin/preview/foundation` at
+`295fd7c2e9af910ca6ee98c21ac602be624ee3e2`. Verify any later corrections
+with `git log --oneline 295fd7c..origin/preview/foundation` before merging.
 Integration map (in order):
 
 1. `16e4eb8` T-158 review and register, then `bb9b1a8` T-159. Vendor source
@@ -27,6 +30,8 @@ Integration map (in order):
 5. `06eb2748819ed952065379924e9d39944a3315df` T-163 hygiene merge. No project
    schema bump in this stack. T-164's migration experiments belong solely to
    the proposed data-model branch.
+6. `3085497` incorporates `ddbb069` (abort mixed-endpoint measurements even
+   at an unchanged rate); `295fd7c` incorporates the initial null matrix report.
 
 ## Build, gate and compare
 
