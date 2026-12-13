@@ -40,6 +40,21 @@ python3 tools/check-renders.py "$cli"
 | CLI integration probes | 8/8 passed |
 | Factory | Byte comparison and render checks passed |
 
+## Additional fixture run
+
+With the debug CLI and plugin built, Xvfb and `xwininfo` available:
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/foundation CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 xvfb-run -a cargo test --locked --workspace --no-fail-fast -- --ignored
+```
+
+First run: 15 passed and the export collision fixture timed out. The first
+visible button was still moving as the dialog recentered. [T-162](T-162-linux.md)
+records the failure and the corrected targeting. At `7e2a342` all 16 passed,
+including editor lifecycle, engine and backend fault recovery, input layout,
+WAV export, CLAP restart and pending-edit persistence. Only tests and docs
+changed since the confirmed product build.
+
 ## Render evidence
 
 The release CLI produced the same complete PCM24 WAV hashes as the Inspire

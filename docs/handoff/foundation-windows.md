@@ -43,6 +43,11 @@ Integration map (in order):
 9. `36353f2` adds `a558e95` to resolve a rounding case in the cached clip
    title layout. Verify fully visible `Drums 12` remains readable at the
    boundary between an abbreviated and a complete label.
+10. `7e2a342` adds the `ed57e33` test correction: click the export button
+    after the summary has recentered. All 16 Linux opt-in tests passed
+    separately. Repeat `cargo test --locked -p rizzdaw --test export -- --ignored`
+    with the native debug CLI and test plugin present. Verify that a second
+    export to the same destination warns and preserves the first WAV.
 
 ### Linux measurements to compare
 
