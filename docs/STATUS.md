@@ -7,20 +7,25 @@
 Native Windows acceptance is pending for the combined preview. Read the
 [Inspire Linux verification and remaining checks](evidence/inspire-linux.md).
 
-## Performance · included in Inspire
+## Performance — Windows-verified, included in Inspire
 
 `preview/performance` includes Compose, the proposed 0.4 Rhythm tools and 0.5
 Performance workflows. Try the [illustrated guide](performance.md) and
-[Glass Ferry](../examples/glass-ferry.json). See the [Linux integration results
-and Windows checklist](evidence/performance-linux.md). The published Windows
-release is still v0.1.0. Native Windows integration is deferred.
+[Glass Ferry](../examples/glass-ferry.json). See the
+[Windows integration evidence](evidence/windows-performance-integration.md)
+(gate, probes, journeys, interactive recording/punch/comping verification,
+screenshots, honest unverified list) and the
+[Linux integration results](evidence/performance-linux.md). The published
+Windows release is still v0.1.0. One defect found and fixed during Windows
+integration: `.rizz.json` save-path normalization (regression-tested).
 
 ## Compose · included in Performance
 
 `preview/compose` combines the proposed 0.1.1 recording and keyboard fixes,
 0.2 arrangement tools and 0.3 instrument workflows. Read the [Compose guide](compose.md)
-for the editing, monitoring and plugin limits. Native Windows integration
-is pending. See the [Linux integration results](evidence/compose-linux.md).
+for the editing, monitoring and plugin limits. Windows verification of these
+workflows rides along with the Performance integration above.
+See the [Linux integration results](evidence/compose-linux.md).
 The published Windows release remains v0.1.0.
 
 ## Signal — Windows-verified on main · 2026-12-12
