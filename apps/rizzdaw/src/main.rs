@@ -32,6 +32,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut mix_map = false;
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {
+            Some("--no-start-dialog") => options.no_start_dialog = true,
+            Some(s) if s.starts_with("--recovery=") => {
+                use rizzdaw::RecoveryPolicy::*;
+                options.recovery = match &s[11..] {
+                    "ask" => Ask,
+                    "restore" => Restore,
+                    "defer" => Defer,
+                    "discard" => Discard,
+                    _ => return Err("Use --recovery=ask|restore|defer|discard".into()),
+                };
+            }
             Some("--null-audio") => options.null_audio = true,
             Some("--dev-gallery") => options.dev_gallery = true,
             Some("--mix-map") => mix_map = true,
@@ -39,7 +50,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!(
                     "rizzdaw --soak PROJECT --report NEW.json [--minutes 10] [--rate 48000] [--buffer 256] [--device default | --null-audio]"
                 );
-                println!("rizzdaw [--null-audio] [--dev-gallery] [--mix-map] [project.rizz]");
+                println!(
+                    "rizzdaw [--null-audio] [--dev-gallery] [--mix-map] [--no-start-dialog] [--recovery=ask|restore|defer|discard] [project.rizz]"
+                );
+                println!(
+                    "restore/discard act on the newest recovery offer, even if unrelated to the project argument. Use defer for automation."
+                );
                 return Ok(());
             }
             Some(s) if s.starts_with('-') => return Err(format!("Unknown option: {s}").into()),
