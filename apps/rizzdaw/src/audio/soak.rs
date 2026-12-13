@@ -225,6 +225,9 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ResultOf<()> {
         if status.fault_reset
             || !status.playing
             || last_change.elapsed() > Duration::from_secs(3)
+            // A default-device switch can complete in one poll, leaving a
+            // running stream at the same rate but a different physical device.
+            || audio.io.try_event().is_some()
             || (!o.null && !matches!(audio.io.state(), IoState::Running { .. }))
             || audio.replacements.try_recv().is_ok()
         {
