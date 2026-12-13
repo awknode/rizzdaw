@@ -2218,6 +2218,16 @@ fn clip_title(
     if full.size().x <= width {
         return full;
     }
+    // The reported size is rounded. At the boundary egui's precise cursor
+    // and wrap allowance can still fit the whole title (e.g. "Drums 12").
+    if full.size().x - width <= 1.0 {
+        let mut exact = job(full.text().to_owned());
+        exact.wrap = egui::text::TextWrapping::truncate_at_width(width);
+        let fitted = painter.layout_job(exact);
+        if !fitted.elided {
+            return fitted;
+        }
+    }
     let name = full.text().trim_end_matches(" — media missing");
     let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
     let mut short = if !stem.is_empty() && stem.len() < name.len() {
