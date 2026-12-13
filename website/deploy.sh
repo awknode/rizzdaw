@@ -15,6 +15,8 @@ enabled=/etc/nginx/sites-enabled/$domain
 marker='# Managed by RizzDAW website/deploy.sh'
 [[ -s dist/index.html && -s dist/media/audio/afterglow.zip && -s dist/site.css && -s dist/site.js ]]
 [[ -s dist/night-market.html && -s dist/media/audio/night-market.zip && -s dist/media/audio/night-market.mp3 ]]
+[[ -s dist/inspire.html && -s dist/media/audio/factory.zip ]]
+grep -Fq "<link rel=\"canonical\" href=\"https://$domain/\">" dist/index.html || { echo 'Rebuild with python3 website/build.py for the HTTPS domain.' >&2; exit 1; }
 if [[ -L dist || -n $(find dist ! -type d ! -type f -print -quit) ]]; then
     echo 'Expected a static site containing only regular files.' >&2; exit 1
 fi

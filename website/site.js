@@ -119,6 +119,12 @@ if ($('#overview')) {
   window.addEventListener('scroll', highlight, {passive:true});
   highlight();
   setupPlayer();
+} else if ($('.tour')) {
+  $('nav a[href$="#new"]').classList.add('on');
+  const songs = all('.record audio');
+  for (const song of songs) song.onplay = () => {
+    for (const other of songs) if (other !== song) other.pause();
+  };
 } else $('nav a[href$="#tutorials"]').classList.add('on');
 
 function setupPlayer() {
@@ -174,11 +180,16 @@ function setupPlayer() {
     seek.max = option.dataset.duration;
     $('#duration').textContent = time(Number(seek.max));
     $('.metadata').textContent = option.dataset.meta;
-    const featured = option.dataset.track === 'night-market';
-    $('#pack').href = `media/audio/${featured ? 'night-market' : 'afterglow'}.zip`;
-    $('#pack').firstChild.textContent = featured ? 'Download project ' : 'Afterglow project pack ';
-    $('#walkthrough').href = featured ? 'night-market.html' : 'open-afterglow.html';
-    $('#walkthrough').firstChild.textContent = featured ? 'Explore Night Market ' : 'Explore Afterglow ';
+    const {pack,track} = option.dataset;
+    const [guide,label,download] = {
+      'night-market':['night-market.html','Explore Night Market','Download project'],
+      afterglow:['open-afterglow.html','Explore Afterglow','Afterglow project pack'],
+      factory:[`inspire.html#${track}`,'Explore the Inspire preview','Factory ZIP · Preview']
+    }[pack];
+    $('#pack').href = `media/audio/${pack}.zip`;
+    $('#pack').firstChild.textContent = `${download} `;
+    $('#walkthrough').href = guide;
+    $('#walkthrough').firstChild.textContent = `${label} `;
     peaks = JSON.parse(option.dataset.peaks);
     tracks.forEach(t => t.setAttribute('aria-current', t === option));
     $('#cover').src=`media/${option.dataset.track}.webp`;

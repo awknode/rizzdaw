@@ -1,7 +1,8 @@
 # RizzDAW website
 
-The site is a static build of the RizzDAW 0.1.0 feature catalog, ten tutorials,
-native screenshots, an original audio player and two downloadable project packs.
+The site includes the RizzDAW 0.1.0 feature catalog and ten tutorials, a
+separate illustrated tour of the Inspire development preview, seven playable
+demos and three downloadable packs. The Windows download stays pinned to v0.1.0.
 Everything is served locally. No analytics, external scripts or runtime service.
 
 ## Preview
@@ -15,8 +16,14 @@ python3 -m http.server --bind 127.0.0.1 --directory dist 4188
 ```
 
 Use Python 3.10+ and open `http://127.0.0.1:4188/`. Publish **only** `dist/`.
+For the temporary subdirectory site, use `python3 build.py --base-url
+http://daw.rizz.click/rizzdaw/` for matching metadata and sitemap URLs.
+Rebuild without that option for the permanent HTTPS site.
 The header, FAQ, release dialog and page templates live in `build.py`.
 `content/features.json` and `content/guides.json` supply the catalog and tutorials.
+`content/preview.json` supplies the feature tour, screenshot captions, exercises
+and source guide links for `inspire.html`. `content/songs.json` comes from the
+factory render script. See [AUDIO.md](AUDIO.md) before adding new songs.
 `content/night-market.json` adds the featured lesson, song metadata and playback
 cues in seconds. To illustrate a step, give it a PNG basename under `image`,
 an `alt` description and a `caption` explaining what to check. The publishing

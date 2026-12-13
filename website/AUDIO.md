@@ -90,9 +90,27 @@ for name in ('afterglow', 'radio-walk', 'moonrise'):
 PY
 ```
 
-## Package the two editable sessions
+## Factory sessions · Inspire preview
 
-`build.py` generates both archives from the example directories and adds
+Run `python3 website/encode_session.py --factory --cli target/debug/rizzdaw-cli`
+from the repository root. It renders each Songs entry in the factory catalog
+to stereo PCM24 at 48 kHz, analyzes the result, then encodes at 224 kb/s
+and measures duration and waveform peaks from the MP3. The three new covers
+use the waveform bins as contour lines.
+
+| Session | Time | Tempo | Key |
+| --- | --- | --- | --- |
+| Silt Radio | 1:20 | 84 | D minor |
+| Rose Quartz | 0:56 | 120 | A♭ major |
+| Signal Hill | 0:40 | 168 | E minor |
+
+The projects, sounds, catalog and MIDI are from the [CC0 factory
+collection](../examples/factory/README.md). The web pack excludes generator
+scripts. Keep the project media together and open with a preview build.
+
+## Package the three downloads
+
+`build.py` generates the archives from the example directories and adds
 both licenses. Keep each folder intact when extracting. The example commands
 in the guides are intended for a source checkout.
 
@@ -100,4 +118,5 @@ in the guides are intended for a source checkout.
 python3 website/build.py
 unzip -t website/dist/media/audio/night-market.zip
 unzip -t website/dist/media/audio/afterglow.zip
+unzip -t website/dist/media/audio/factory.zip
 ```
