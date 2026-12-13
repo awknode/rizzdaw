@@ -1,13 +1,26 @@
 # RizzDAW — implementation status
 
-## Inspire · development candidate
+## v0.7.0 — Windows-verified release on main · 2026-12-13
 
-`preview/inspire` builds on Performance with the [0.6 Sound](sound.md) and
-[0.7 Inspire](inspire.md) workflows. The public release remains v0.1.0.
-Native Windows acceptance is pending for the combined preview. Read the
-[Inspire Linux verification and remaining checks](evidence/inspire-linux.md).
+`main` carries Inspire plus the Foundation hardening pass, verified on native
+Windows/MSVC and released as **v0.7.0**. The 0.6 Sound and 0.7 Inspire
+workflows — instrument tracks, the sound browser, the mixer and the mastering
+dialog — ride on the verified Compose/Performance base. Foundation contributes
+the WASAPI/CPAL correctness campaign: an upstream-cpal MMCSS task-handle leak
+found and fixed, spec-exact punch recording measured on real hardware
+(384,000 frames per pass at 4 bars/120 bpm/48 kHz), a zero-xrun ten-minute
+performance acceptance and an eight-cell audio matrix, recovery-mode and
+unicode-path verification, and a full cross-platform render investigation.
+Read the
+[Windows Foundation integration evidence](evidence/windows-foundation-integration.md)
+and the [Inspire Linux verification](evidence/inspire-linux.md).
+Deferred/environment-limited items are listed honestly in the evidence:
+the 60-minute soak, a 256-frame endpoint sign-off (needs USB-class hardware),
+USB unplug testing, symlink paths and display-scaling inspection. Exact
+cross-platform render hashes are machine-dependent at the least-significant
+bit; the render-hash policy awaits an owner decision.
 
-## Performance — Windows-verified, included in Inspire
+## Performance — Windows-verified, included in v0.7.0
 
 `preview/performance` includes Compose, the proposed 0.4 Rhythm tools and 0.5
 Performance workflows. Try the [illustrated guide](performance.md) and
@@ -15,18 +28,17 @@ Performance workflows. Try the [illustrated guide](performance.md) and
 [Windows integration evidence](evidence/windows-performance-integration.md)
 (gate, probes, journeys, interactive recording/punch/comping verification,
 screenshots, honest unverified list) and the
-[Linux integration results](evidence/performance-linux.md). The published
-Windows release is still v0.1.0. One defect found and fixed during Windows
-integration: `.rizz.json` save-path normalization (regression-tested).
+[Linux integration results](evidence/performance-linux.md). One defect found
+and fixed during Windows integration: `.rizz.json` save-path normalization
+(regression-tested).
 
-## Compose · included in Performance
+## Compose · included in v0.7.0
 
 `preview/compose` combines the proposed 0.1.1 recording and keyboard fixes,
 0.2 arrangement tools and 0.3 instrument workflows. Read the [Compose guide](compose.md)
 for the editing, monitoring and plugin limits. Windows verification of these
 workflows rides along with the Performance integration above.
 See the [Linux integration results](evidence/compose-linux.md).
-The published Windows release remains v0.1.0.
 
 ## Signal — Windows-verified on main · 2026-12-12
 
