@@ -192,6 +192,9 @@ fn wasapi_drop_without_close_is_clean() {
         }
         sleep(Duration::from_millis(500));
         let after = handle_count();
-        eprintln!("{variant}: baseline {baseline}, after 50 cycles {after} (delta {})", after - baseline);
+        eprintln!(
+            "{variant}: baseline {baseline}, after 50 cycles {after} (delta {})",
+            after - baseline
+        );
     }
 }
