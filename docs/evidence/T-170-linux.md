@@ -38,12 +38,16 @@ bash /tmp/opencode/rd-env cargo test --locked -p rizz-plugin
 bash /tmp/opencode/rd-env cargo test --locked -p rizz-plugin-clap --test vst3 -- --test-threads=1
 bash /tmp/opencode/rd-env cargo test --locked -p rizz-engine --test live_instrument
 bash /tmp/opencode/rd-env cargo test --locked -p rizzdaw-cli --test cli vst3_scan_container_recall_and_worker_render
+bash /tmp/opencode/rd-env cargo test --locked -p rizzdaw --test instrument_print
 bash /tmp/opencode/rd-env cargo deny --offline check licenses bans advisories
 bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/tmp/opencode/vst-msvc cargo clippy --locked -p rizz-plugin-clap -p rizz-plugin --all-targets --target x86_64-pc-windows-msvc -- -D warnings
 ```
 
 All passed: 22 scanner/cache tests, three native VST3 integration tests,
-four engine tests and the CLI test. The synth → gain chain produced the
+four engine tests, the CLI test and two desktop print-worker tests. The
+desktop child rejected the effect class as an instrument, wrote a patch and
+produced exactly 25 silent and 75 automated stereo frames for the synth.
+The synth → gain chain produced the
 specified 0.25 left-only signal at frames 300..800 at blocks 64/127/512;
 the CLI rescanned a bundle, reopened a `.rizz` with non-default state and
 matched 0.25 × the dry mix over both channels for 96,000 frames at each of
@@ -59,6 +63,28 @@ The temporary harness placed the example in a native bundle, scanned and
 instantiated class `6e33225254224a00aa69301af318797d` with a separate
 controller, set parameter 0 to 0.25 and asserted exact ±0.25 stereo output
 for 128 frames of ±1 at 48 kHz. Passed. No example code or binary shipped.
+After `150b432` moved latency measurement after activation and removed a
+redundant processor state reload during split controller initialization,
+the independent gain check, all three VST3 integration tests and
+Windows-target strict Clippy passed again. On that source,
+`cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`,
+`git diff --check 3f91b69` and `python3 tools/check-assets.py --base origin/main` passed.
+
+## Workspace checks
+
+`bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/rizz-vst RUST_TEST_THREADS=1 xvfb-run -a bash scripts/check-linux.sh`
+first caught an intermediate `&&ComPtr<IEditController>` type error during
+the split-controller change. `150b432` uses the borrowed controller interface.
+The first run passed formatting, Clippy, persistence fault injection,
+dependency policy and cleanroom; its workspace test compilation failed.
+
+The complete rerun at `150b4328dbdaa9d83677ba431e9edf560b96cc8e` with the
+proposed Cargo patch **passed** (exit 0). Formatting, strict workspace
+Clippy, workspace tests, persistence fault injection, cargo-deny and
+cleanroom each returned 0. The workspace reported **1,107 passed, 0 failed,
+16 ignored** (excluding filtered child reruns). The separate persistence
+run with fault injection enabled reported **76 passed, 0 failed**. These
+counts describe Linux only; the ignored tests are not counted as passes.
 
 ## Limits
 
