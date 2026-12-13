@@ -115,3 +115,26 @@ idle input and undo history; Studio tests cover actual WAV import/undo.
    consecutive on the input grid. Repeat stopping exactly on the boundary.
    The Linux fixtures lower the file cap; they do not exercise a real 4 GiB
    write, long-duration throughput, hardware drift or native UI rendering.
+
+## Isolated integration run at `08cc9ab`
+
+In the `rd-env` environment, with `CARGO_TARGET_DIR=$PWD/target`, three
+build jobs, `RUST_TEST_THREADS=1` and the standalone Inspire journeys lock:
+
+```sh
+cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
+xvfb-run -a bash scripts/check-linux.sh
+xvfb-run -a cargo test --manifest-path tests/journeys/Cargo.toml --features gui --locked -- --nocapture
+cargo build --locked --release -p rizzdaw-cli
+cli="$CARGO_TARGET_DIR/release/rizzdaw-cli"
+for p in link mcp create pulse mix-map live-midi afterglow sound; do python3 -B scripts/check-$p.py --cli "$cli"; done
+python3 -B examples/factory/generate.py "$cli" --check --render
+python3 /tmp/opencode/foundation-showcase.py "$cli"
+```
+
+Gate exit 1: nine shell tests compared Linux output to Windows images
+before T-163. No other failures: formatting, strict Clippy, persistence
+faults, dependency policy, cleanroom, builds, 16 journeys, eight probes
+and factory byte/render checks passed. The local driver equivalent to
+T-163's `tools/check-renders.py` verified all six 48 kHz PCM24 showcase
+hashes (512/4096), unchanged levels and zero clipping.
