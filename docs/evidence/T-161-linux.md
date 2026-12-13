@@ -71,3 +71,37 @@ Verified the histogram total against frame count and the sum of event deltas
 against the xrun counter. Only 3,209.25 seconds of audio advanced in an hour:
 the null timer resynchronizes on missed deadlines. This run fails the xrun
 budget; repeat the prescribed fixture on a quiet Windows device.
+
+## Isolated integration checks
+
+Linux build/gate at `c203eec`, continuation at `4b9d59d` after the
+endpoint guard. The original local runner was interrupted when edited;
+the continuation used the same worktree and its own existing target.
+The initial build/gate predates the guard; see preview for combined tests.
+Commands below show the expanded checks in the `rd-env` environment above,
+`RUST_TEST_THREADS=1`, `CARGO_TARGET_DIR=$PWD/target`. Journeys used the
+standalone lock from the Inspire worktree.
+
+```sh
+cargo build --locked -p rizzdaw -p rizzdaw-cli -p rizz-test-plugin
+xvfb-run -a bash scripts/check-linux.sh
+xvfb-run -a cargo test --manifest-path tests/journeys/Cargo.toml --features gui --locked -- --nocapture
+cli="$CARGO_TARGET_DIR/debug/rizzdaw-cli"
+for p in link mcp create pulse mix-map live-midi afterglow sound; do python3 -B scripts/check-$p.py --cli "$cli"; done
+python3 -B examples/factory/generate.py "$cli" --check --render
+cargo build --locked --release -p rizzdaw-cli
+python3 /tmp/opencode/foundation-showcase.py "$CARGO_TARGET_DIR/release/rizzdaw-cli"
+```
+
+Builds, all eight probes and byte comparison of regenerated factory content
+passed. Gate exit 1: formatting, strict Clippy, persistence faults, dependency
+policy and cleanroom passed; nine shell tests compared Linux output against
+the native Windows images before T-163. Journey J7 initially failed while
+the running executable was relocated to make disk space. Repeating the same
+journeys command with a stable target passed 16/16.
+
+The local showcase driver (equivalent to T-163's `tools/check-renders.py`)
+ran `render PROJECT OUT --pcm24 --rate 48000 --block N` then `analyze OUT`
+for N=512 and 4096. All six full WAV hashes matched the Inspire references,
+zero clipped samples. Both blocks: Gravity −16.06 LUFS / −1.60 dBFS, Neon
+Cathedral −15.77 / −1.63, Paper Lanterns −16.98 / −1.60.
