@@ -1,6 +1,5 @@
 use std::{
     cell::Cell,
-    mem,
     ops::ControlFlow,
     ptr, slice,
     sync::{
@@ -319,7 +318,6 @@ impl Drop for SendEventHandle {
     }
 }
 
-
 pub enum AudioClientFlow {
     Render {
         render_client: Audio::IAudioRenderClient,
@@ -462,9 +460,8 @@ impl Stream {
                 if let Some(ref monitor) = monitor {
                     handles.push(monitor.event);
                 }
-                let pending_device_changed = monitor
-                    .as_ref()
-                    .map(|m| m.pending_device_changed.clone());
+                let pending_device_changed =
+                    monitor.as_ref().map(|m| m.pending_device_changed.clone());
                 let run_context = RunContext {
                     handles,
                     stream: stream_inner,
@@ -600,9 +597,8 @@ impl Stream {
                 if let Some(ref monitor) = monitor {
                     handles.push(monitor.event);
                 }
-                let pending_device_changed = monitor
-                    .as_ref()
-                    .map(|m| m.pending_device_changed.clone());
+                let pending_device_changed =
+                    monitor.as_ref().map(|m| m.pending_device_changed.clone());
                 let run_context = RunContext {
                     handles,
                     stream: stream_inner,
@@ -811,6 +807,20 @@ fn run_input(
     data_callback: &mut dyn FnMut(&Data, &InputCallbackInfo),
     error_callback: &ErrorCallbackArc,
 ) {
+    // Allocate before promotion and before starting capture. Align for all
+    // WASAPI formats. SILENT packets need not supply usable sample bytes.
+    let stream = &run_ctxt.stream;
+    let Some(bytes) =
+        (stream.max_frames_in_buffer as usize).checked_mul(stream.bytes_per_frame as usize)
+    else {
+        emit_error(error_callback, ErrorKind::InvalidInput.into());
+        return;
+    };
+    let mut scratch = vec![0u64; bytes.div_ceil(size_of::<u64>())];
+    // SAFETY: initialized storage at least `bytes` long; scratch isn't used
+    // elsewhere while this slice is live.
+    let scratch_buffer = unsafe { slice::from_raw_parts_mut(scratch.as_mut_ptr().cast(), bytes) };
+
     #[cfg(feature = "realtime")]
     if let Err(err) = boost_current_thread_priority(
         run_ctxt.stream.period_frames,
@@ -819,15 +829,6 @@ fn run_input(
         emit_error(error_callback, err);
     }
 
-    let stream = &run_ctxt.stream;
-    let scratch_len = if stream.sample_format == SampleFormat::I24 {
-        stream.max_frames_in_buffer as usize * stream.bytes_per_frame as usize / size_of::<i32>()
-    } else {
-        // The scratch buffer won't be used in this case.
-        0 // Vec::with_capacity(0) does not allocate.
-    };
-    let mut scratch_buffer = vec![0; scratch_len].into_boxed_slice();
-
     loop {
         match process_commands_and_await_signal(&mut run_ctxt, error_callback) {
             ControlFlow::Break(()) => break,
@@ -835,7 +836,7 @@ fn run_input(
             ControlFlow::Continue(true) => {}
         }
         let capture_client = match run_ctxt.stream.client_flow {
-            AudioClientFlow::Capture { ref capture_client } => capture_client.clone(),
+            AudioClientFlow::Capture { ref capture_client } => capture_client,
             _ => unreachable!(),
         };
         if let Err(err) = process_input(
@@ -843,7 +844,7 @@ fn run_input(
             capture_client,
             data_callback,
             error_callback,
-            &mut scratch_buffer,
+            scratch_buffer,
         ) {
             emit_error(error_callback, err);
             break;
@@ -893,7 +894,7 @@ fn run_output(
             ControlFlow::Continue(true) => {}
         }
         let render_client = match run_ctxt.stream.client_flow {
-            AudioClientFlow::Render { ref render_client } => render_client.clone(),
+            AudioClientFlow::Render { ref render_client } => render_client,
             _ => unreachable!(),
         };
         if let Err(err) = process_output(
@@ -982,16 +983,16 @@ fn process_commands_and_await_signal(
 // The loop for processing pending input data.
 fn process_input(
     stream: &StreamInner,
-    capture_client: Audio::IAudioCaptureClient,
+    capture_client: &Audio::IAudioCaptureClient,
     data_callback: &mut dyn FnMut(&Data, &InputCallbackInfo),
     error_callback: &ErrorCallbackArc,
-    scratch_buffer: &mut [i32],
+    scratch_buffer: &mut [u8],
 ) -> Result<(), Error> {
     unsafe {
         // Get the available data in the shared buffer.
-        let mut buffer: *mut u8 = ptr::null_mut();
-        let mut flags = mem::MaybeUninit::uninit();
         loop {
+            let mut buffer: *mut u8 = ptr::null_mut();
+            let mut flags = 0;
             let mut frames_available = match capture_client.GetNextPacketSize() {
                 Ok(0) => return Ok(()),
                 Ok(f) => f,
@@ -999,31 +1000,32 @@ fn process_input(
             };
             let mut qpc_position: u64 = 0;
             let mut device_position: u64 = 0;
-            let result = capture_client.GetBuffer(
+            capture_client.GetBuffer(
                 &mut buffer,
                 &mut frames_available,
-                flags.as_mut_ptr(),
+                &mut flags,
                 Some(&mut device_position),
                 Some(&mut qpc_position),
-            );
-
-            match result {
-                // TODO: Can this happen?
-                Err(e) if e.code() == Audio::AUDCLNT_S_BUFFER_EMPTY => continue,
-                Err(e) => return Err(Error::from(e)),
-                Ok(_) => (),
+            )?;
+            // AUDCLNT_S_BUFFER_EMPTY is a success HRESULT. There is no
+            // acquired packet and the other out-parameters may be untouched.
+            if frames_available == 0 {
+                return Ok(());
             }
-
-            let flags = flags.assume_init();
+            let packet =
+                super::packet::Packet::new(|_| capture_client.ReleaseBuffer(frames_available));
             let since_start = stream.capture_frames_since_start.get();
             let position = (flags & Audio::AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 == 0)
                 .then_some(device_position);
-            let expected = stream.capture_expected_position.replace(
-                position.and_then(|p| p.checked_add(u64::from(frames_available))),
-            );
+            let expected = stream
+                .capture_expected_position
+                .replace(position.and_then(|p| p.checked_add(u64::from(frames_available))));
             if flags & Audio::AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0
                 && crate::capture_start::report_discontinuity(
-                    since_start, stream.config.sample_rate, expected, position,
+                    since_start,
+                    stream.config.sample_rate,
+                    expected,
+                    position,
                 )
             {
                 let _ = try_emit_error(error_callback, ErrorKind::Xrun.into());
@@ -1032,15 +1034,26 @@ fn process_input(
                 .capture_frames_since_start
                 .set(since_start.saturating_add(u64::from(frames_available)));
 
-            debug_assert!(!buffer.is_null());
-
-            let byte_count = frames_available as usize * stream.bytes_per_frame as usize;
-            let data = if stream.sample_format == SampleFormat::I24 {
+            let byte_count = (frames_available as usize)
+                .checked_mul(stream.bytes_per_frame as usize)
+                .ok_or(ErrorKind::BackendError)?;
+            let scratch = scratch_buffer
+                .get_mut(..byte_count)
+                .ok_or(ErrorKind::BackendError)?;
+            let data = if flags & Audio::AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
+                fill_equilibrium(scratch, stream.sample_format);
+                scratch.as_mut_ptr().cast()
+            } else if buffer.is_null() {
+                return Err(ErrorKind::BackendError.into());
+            } else if stream.sample_format == SampleFormat::I24 {
                 // WASAPI stores i24 in the upper bits
                 let source_data =
                     slice::from_raw_parts(buffer.cast(), byte_count / size_of::<i32>());
                 // use a scratch buffer since the capture buffer isn't meant to be written
-                let dst = &mut scratch_buffer[..source_data.len()];
+                let dst = slice::from_raw_parts_mut(
+                    scratch.as_mut_ptr().cast::<i32>(),
+                    source_data.len(),
+                );
                 dst.copy_from_slice(source_data);
                 for sample in dst.iter_mut() {
                     // On signed integers, >> is an arithmetic shift,
@@ -1062,8 +1075,8 @@ fn process_input(
             data_callback(&data, &info);
 
             // Release the buffer.
-            capture_client
-                .ReleaseBuffer(frames_available)
+            packet
+                .finish()
                 .context("Failed to release capture buffer")?;
         }
     }
@@ -1072,7 +1085,7 @@ fn process_input(
 // The loop for writing output data.
 fn process_output(
     stream: &StreamInner,
-    render_client: Audio::IAudioRenderClient,
+    render_client: &Audio::IAudioRenderClient,
     data_callback: &mut dyn FnMut(&mut Data, &OutputCallbackInfo),
     clock_frequency: u64,
     frames_written: &mut u64,
@@ -1085,8 +1098,17 @@ fn process_output(
 
     unsafe {
         let buffer = render_client.GetBuffer(frames_available)?;
-
-        debug_assert!(!buffer.is_null());
+        let packet = super::packet::Packet::new(|completed| {
+            let flags = if completed {
+                0
+            } else {
+                Audio::AUDCLNT_BUFFERFLAGS_SILENT.0 as u32
+            };
+            render_client.ReleaseBuffer(frames_available, flags)
+        });
+        if buffer.is_null() {
+            return Err(ErrorKind::BackendError.into());
+        }
 
         let byte_count = frames_available as usize * stream.bytes_per_frame as usize;
         let buffer_slice = std::slice::from_raw_parts_mut(buffer, byte_count);
@@ -1112,7 +1134,7 @@ fn process_output(
             }
         }
 
-        render_client.ReleaseBuffer(frames_available, 0)?;
+        packet.finish()?;
 
         *frames_written += frames_available as u64;
     }
