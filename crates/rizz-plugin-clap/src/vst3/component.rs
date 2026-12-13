@@ -240,8 +240,6 @@ impl Component {
                     "VST3 setupProcessing failed".into(),
                 ));
             }
-            let latency = self.processor.getLatencySamples();
-            let tail = self.processor.getTailSamples();
             for (media, dir, enabled) in [
                 (AUDIO, INPUT, !instrument),
                 (AUDIO, OUTPUT, true),
@@ -273,7 +271,11 @@ impl Component {
                 self.disable_buses();
                 return Err(PluginError::ActivateFailed("VST3 setActive failed".into()));
             }
-            Ok((latency, tail))
+            // A plugin may finalize its delay line only in setActive(true).
+            Ok((
+                self.processor.getLatencySamples(),
+                self.processor.getTailSamples(),
+            ))
         }
     }
 

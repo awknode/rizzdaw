@@ -238,6 +238,20 @@ pub(super) fn save(
     encode(&data, editor.as_deref())
 }
 
+pub(super) fn sync_controller(
+    component: &IComponent,
+    controller: &IEditController,
+) -> Result<(), PluginError> {
+    // SAFETY: main-thread initialization. The component owns its defaults;
+    // the second stream starts at zero for the controller's independent read.
+    if let Some(data) = transfer(None, true, |s| unsafe { borrowed(component).getState(s) })? {
+        transfer(Some(&data), true, |s| unsafe {
+            borrowed(controller).setComponentState(s)
+        })?;
+    }
+    Ok(())
+}
+
 pub(super) fn load(
     component: &IComponent,
     controller: Option<&IEditController>,

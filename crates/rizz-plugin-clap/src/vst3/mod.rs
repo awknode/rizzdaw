@@ -162,12 +162,12 @@ impl VstInstance {
             })?;
             // SAFETY: handler retained through controller disconnection.
             unsafe { controller.setComponentHandler(callback.as_ptr()) };
-            if component.split() {
-                // Synchronize the independent controller from initial DSP
-                // state using the same streams as project restore.
-                if let Ok(initial) = state::save(component.component(), None) {
-                    state::load(component.component(), component.controller(), &initial)?;
-                }
+            if component.split()
+                && let Some(edit) = component.controller()
+            {
+                // Only the independent controller needs the initial snapshot.
+                // Calling setState on the component here can reset a preset.
+                state::sync_controller(component.component(), edit)?;
             }
         }
         Ok(Self {
