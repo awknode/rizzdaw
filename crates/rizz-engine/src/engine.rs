@@ -73,7 +73,7 @@ struct Transport {
     pending_seek: Option<Ticks>,
     pending_play: bool,
     reset_mix: bool,
-    pending_loop: Option<(Option<(Ticks, Ticks)>, bool)>,
+    pending_loop: Option<(u64, TransportCmd)>,
 }
 
 impl Transport {
@@ -162,21 +162,21 @@ impl Transport {
         }
     }
 
-    fn resume_pending(&mut self, plan: &RenderPlan) {
-        if let Some((range, enabled)) = self.pending_loop.take() {
-            self.apply(TransportCmd::SetLoop(range, enabled), Some(plan));
+    fn resume_pending(&mut self, plan: &RenderPlan, installed: u64) {
+        if let Some((order, cmd)) = self.pending_loop.take() {
+            self.apply(order, cmd, Some(plan), installed);
         }
         if let Some(t) = self.pending_seek.take() {
-            self.apply(TransportCmd::Seek(t), Some(plan));
+            self.seek_samples(plan.time_map().ticks_to_samples(t).get());
         }
         if std::mem::take(&mut self.pending_play) {
-            self.apply(TransportCmd::Play, Some(plan));
+            self.apply(installed, TransportCmd::Play, Some(plan), installed);
         }
     }
 
     /// Commands for a blocked plan stay in musical time. Do not leave them
     /// in the queue: Stop must still reach the audible graph under pressure.
-    fn apply(&mut self, cmd: TransportCmd, plan: Option<&RenderPlan>) {
+    fn apply(&mut self, order: u64, cmd: TransportCmd, plan: Option<&RenderPlan>, installed: u64) {
         match cmd {
             TransportCmd::Play if plan.is_none() => self.pending_play = true,
             TransportCmd::Play => {
@@ -203,8 +203,11 @@ impl Transport {
                 Some(p) => self.seek_samples(p.time_map().ticks_to_samples(t).get()),
                 None => self.pending_seek = Some(t),
             },
-            TransportCmd::SetLoop(range, enabled) if plan.is_none() => {
-                self.pending_loop = Some((range, enabled));
+            // Loop overrides expire at the next successful install, even
+            // if both queues drain in one block or retirement stalls.
+            TransportCmd::SetLoop(..) if order < installed => {}
+            TransportCmd::SetLoop(..) if plan.is_none() => {
+                self.pending_loop = Some((order, cmd));
             }
             TransportCmd::SetLoop(range, enabled) => {
                 self.loop_override = Some((range, enabled));
@@ -284,7 +287,12 @@ impl Transport {
 pub struct Engine {
     cfg: EngineConfig,
     plans: Consumer<Arc<RenderPlan>>,
-    cmds: Consumer<TransportCmd>,
+    cmds: Consumer<(u64, TransportCmd)>,
+    // Count the same successful submissions as EngineHandle. Compilation
+    // generations need not reflect submission order.
+    consumed: u64,
+    staged_order: u64,
+    installed: u64,
     retire: Producer<Arc<RenderPlan>>,
     meters: Producer<MeterFrame>,
     scope: Producer<f32>,
@@ -346,6 +354,9 @@ impl Engine {
             cfg,
             plans: plan_rx,
             cmds: cmd_rx,
+            consumed: 0,
+            staged_order: 0,
+            installed: 0,
             retire: retire_tx,
             meters: meter_tx,
             scope: scope_tx,
@@ -518,6 +529,10 @@ impl Engine {
                 unsafe { carry_devices(prev, prev.rt_mut(), next, next.rt_mut(), false) };
             }
             let Ok(next) = self.plans.pop() else { break };
+            self.consumed = self.consumed.wrapping_add(1);
+            if claimed {
+                self.staged_order = self.consumed;
+            }
             if !claimed {
                 self.retire_plan(next);
             } else if let Some(skipped) = self.staged.replace(next) {
@@ -551,6 +566,7 @@ impl Engine {
             unsafe { hand_over(old, old.rt_mut(), next, rt) };
         }
         self.transport.install_plan(self.active.as_deref(), next);
+        self.installed = self.staged_order;
         std::mem::swap(&mut self.active, &mut self.staged);
         if let Some(old) = self.staged.take() {
             self.retire_plan(old);
@@ -566,11 +582,13 @@ impl Engine {
         // 2. Transport commands.
         let plan = self.active.as_deref().filter(|_| ready && !self.faulted);
         if let Some(plan) = plan {
-            self.transport.resume_pending(plan);
+            self.transport.resume_pending(plan, self.installed);
         }
         for _ in 0..commands {
-            let Ok(cmd) = self.cmds.pop() else { break };
-            self.transport.apply(cmd, plan);
+            let Ok((order, cmd)) = self.cmds.pop() else {
+                break;
+            };
+            self.transport.apply(order, cmd, plan, self.installed);
         }
         // 3. Never-stall fallback (R-RT-03).
         if self.faulted || self.active.is_none() {

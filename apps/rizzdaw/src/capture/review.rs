@@ -20,6 +20,12 @@ struct Entry {
 
 impl Entry {
     fn status(&self) -> &'static str {
+        if self.saved.part.capture_ns.is_some() {
+            return "Check timing";
+        }
+        if !self.saved.part.silence.is_empty() {
+            return "Input loss";
+        }
         match self.saved.status {
             TakeStatus::Saved => "Saved",
             TakeStatus::Short => "Short",
@@ -177,8 +183,8 @@ impl Review {
                 if let Some(entry) = self.entries.get(current) {
                     ui.label(signal::value(entry.duration()));
                     let color = match entry.saved.status {
-                        TakeStatus::Saved => theme::SUCCESS,
-                        TakeStatus::Short | TakeStatus::Partial => theme::WARNING,
+                        TakeStatus::Saved if entry.status() == "Saved" => theme::SUCCESS,
+                        _ => theme::WARNING,
                     };
                     signal::tag(ui, entry.status(), color);
                 }
@@ -274,6 +280,18 @@ impl Review {
             .color(theme::TEXT_DIM),
         )
         .on_hover_text(saved.path.display().to_string());
+        if saved.part.capture_ns.is_some() || saved.part.offset != 0 {
+            ui.colored_label(
+                theme::WARNING,
+                format!("Segment at +{} frames · verify timing", saved.part.offset),
+            );
+        }
+        for &(start, frames) in &saved.part.silence {
+            ui.colored_label(
+                theme::WARNING,
+                format!("Silence at WAV frame {start} · {frames} missing"),
+            );
+        }
         delivery
     }
 }
@@ -327,6 +345,7 @@ mod tests {
             pass: 1,
             passes: 1,
             status: TakeStatus::Saved,
+            part: Default::default(),
             spec: hound::WavSpec {
                 channels: 1,
                 sample_rate: 8000,

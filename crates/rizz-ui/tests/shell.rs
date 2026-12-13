@@ -83,12 +83,21 @@ fn gallery_harness(w: f32, h: f32, wgpu: bool) -> Harness<'static, GalleryState>
 
 // ---- Snapshots ---------------------------------------------------------------
 
+fn references() -> egui_kittest::SnapshotOptions {
+    let options = egui_kittest::SnapshotOptions::new();
+    if cfg!(target_os = "linux") {
+        options.output_path("tests/linux-references")
+    } else {
+        options
+    }
+}
+
 #[test]
 fn snapshot_gallery_1280x720() {
     let _gpu = gpu_lock();
     let mut h = gallery_harness(1280.0, 720.0, true);
     h.run_steps(3);
-    h.snapshot("t15_gallery_1280x720");
+    h.snapshot_options("t15_gallery_1280x720", &references());
 }
 
 #[test]
@@ -96,7 +105,7 @@ fn snapshot_gallery_2560x1440() {
     let _gpu = gpu_lock();
     let mut h = gallery_harness(2560.0, 1440.0, true);
     h.run_steps(3);
-    h.snapshot("t15_gallery_2560x1440");
+    h.snapshot_options("t15_gallery_2560x1440", &references());
 }
 
 #[test]
@@ -104,7 +113,7 @@ fn snapshot_empty_main_window_1280x720() {
     let _gpu = gpu_lock();
     let mut h = shell_harness(1280.0, 720.0, MockModel::empty(), true);
     h.run_steps(3);
-    h.snapshot("t15_empty_main_1280x720");
+    h.snapshot_options("t15_empty_main_1280x720", &references());
 }
 
 #[test]
@@ -112,7 +121,7 @@ fn snapshot_empty_main_window_2560x1440() {
     let _gpu = gpu_lock();
     let mut h = shell_harness(2560.0, 1440.0, MockModel::empty(), true);
     h.run_steps(3);
-    h.snapshot("t15_empty_main_2560x1440");
+    h.snapshot_options("t15_empty_main_2560x1440", &references());
 }
 
 #[test]
@@ -120,7 +129,7 @@ fn snapshot_demo_main_window_1280x720() {
     let _gpu = gpu_lock();
     let mut h = shell_harness(1280.0, 720.0, MockModel::demo(32), true);
     h.run_steps(3);
-    h.snapshot("t15_demo_main_1280x720");
+    h.snapshot_options("t15_demo_main_1280x720", &references());
 }
 
 #[test]
@@ -128,7 +137,7 @@ fn snapshot_demo_main_window_2560x1440() {
     let _gpu = gpu_lock();
     let mut h = shell_harness(2560.0, 1440.0, MockModel::demo(32), true);
     h.run_steps(3);
-    h.snapshot("t15_demo_main_2560x1440");
+    h.snapshot_options("t15_demo_main_2560x1440", &references());
 }
 
 #[test]
@@ -149,7 +158,7 @@ fn snapshot_devices_dock_1280x720() {
         .expect("bottom Devices tab");
     tab.click();
     h.run_steps(4);
-    h.snapshot("t21_devices_dock_1280x720");
+    h.snapshot_options("t21_devices_dock_1280x720", &references());
 }
 
 #[test]
@@ -161,12 +170,12 @@ fn snapshot_palette_and_shortcuts() {
     h.run_steps(2);
     h.get_by_label("Command palette search").type_text("zo");
     h.run_steps(3);
-    h.snapshot("t15_palette_1280x720");
+    h.snapshot_options("t15_palette_1280x720", &references());
     h.key_press(Key::Escape);
     h.run_steps(2);
     h.state_mut().rizz.as_mut().expect("ui").show_shortcuts = true;
     h.run_steps(3);
-    h.snapshot("t15_shortcuts_1280x720");
+    h.snapshot_options("t15_shortcuts_1280x720", &references());
 }
 
 #[test]
@@ -178,7 +187,7 @@ fn snapshot_unsaved_dialog() {
     h.run_steps(2);
     h.key_press_modifiers(Modifiers::COMMAND, Key::N);
     h.run_steps(3);
-    h.snapshot("t15_unsaved_dialog_1280x720");
+    h.snapshot_options("t15_unsaved_dialog_1280x720", &references());
 }
 
 // ---- Keyboard navigation -------------------------------------------------------

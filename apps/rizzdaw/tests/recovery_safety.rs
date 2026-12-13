@@ -70,6 +70,38 @@ fn autosave(s: &mut Session, tempo: f64) {
 }
 
 #[test]
+fn scripted_start_can_defer_recover_or_discard() {
+    use rizzdaw::RecoveryPolicy::*;
+    let p = Profile::new();
+    let song = p.project("song.rizz");
+    let mut s = p.session();
+    s.open(&song).unwrap();
+    let id = s.document().meta().id;
+    autosave(&mut s, 151.);
+    drop(s);
+    let start = |recovery| {
+        Session::new(&AppOptions {
+            recovery,
+            project: Some(song.clone()),
+            null_audio: true,
+            paths: Some(AppPaths::under(&p.0)),
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    assert!(start(Ask).recovery_path().is_some());
+    let deferred = start(Defer);
+    assert!(deferred.recovery_path().is_none());
+    assert_eq!(deferred.document().meta().id, id);
+    assert_ne!(deferred.document().tempo().get(), 151.);
+    drop(deferred);
+    assert_eq!(start(Restore).document().tempo().get(), 151.);
+    assert!(start(Ask).recovery_path().is_some());
+    assert_eq!(start(Discard).document().meta().id, id);
+    assert!(p.session().recovery_path().is_none());
+}
+
+#[test]
 fn same_id_concurrent_editors_cannot_clean_or_discard_one_another() {
     let p = Profile::new();
     let song = p.project("song.rizz");
@@ -246,6 +278,67 @@ fn check_media(song: &Path, expected: &Path) {
         resolve_verified_media(media, Some(song)),
         Ok(MediaLocation::Relative(_))
     ));
+}
+
+#[test]
+fn canonical_project_and_media_paths_survive_save_and_collect() {
+    let p = Profile::new();
+    let real = p.0.join("real");
+    fs::create_dir(&real).unwrap();
+    let alias = real.join("..").join("real");
+    let mut s = p.session();
+    import(&mut s, &alias.join("take.wav"));
+    settle(&mut s).unwrap();
+    let media = s.document().media().values().next().unwrap();
+    assert_eq!(Path::new(media.path_absolute()), real.join("take.wav"));
+    for (kind, file, rel) in [
+        (SaveKind::Project, "song.rizz", "take.wav"),
+        (SaveKind::Collect, "copy.rizz", "copy Media/take.wav"),
+    ] {
+        s.save(kind, alias.join(file)).unwrap();
+        settle(&mut s).unwrap();
+        assert_eq!(s.save_target().unwrap(), real.join(file));
+        s.open(alias.join(file)).unwrap();
+        settle(&mut s).unwrap();
+        assert_eq!(s.project_path().unwrap(), real.join(file));
+        let media = s.document().media().values().next().unwrap();
+        assert_eq!(media.path_relative(), Some(rel));
+        assert_eq!(Path::new(media.path_absolute()), real.join(rel));
+        assert!(!media.path_absolute().starts_with(r"\\?\"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn project_symlink_preserves_origin_guard_and_media_identity() {
+    use std::os::unix::fs::symlink;
+    let p = Profile::new();
+    let dir = p.0.join("nested");
+    fs::create_dir(&dir).unwrap();
+    let alias = p.0.join("alias");
+    symlink(&dir, &alias).unwrap();
+    let mut s = p.session();
+    import(&mut s, &alias.join("take.wav"));
+    settle(&mut s).unwrap();
+    let song = dir.join("song.rizz");
+    s.save_as(alias.join("song.rizz")).unwrap();
+    settle(&mut s).unwrap();
+    assert_eq!(s.save_target().unwrap(), song);
+    let link = p.0.join("link.rizz");
+    symlink(&song, &link).unwrap();
+    s.open(&link).unwrap();
+    settle(&mut s).unwrap();
+    assert_eq!(s.save_target().unwrap(), song);
+    assert!(s.save(SaveKind::Json, &link).is_err());
+    s.apply(ModelAction::SetTempo(150.)).unwrap();
+    s.save_as(&link).unwrap();
+    settle(&mut s).unwrap();
+    assert!(link.is_symlink());
+    check_media(&song, &dir.join("take.wav"));
+    fs::write(&song, b"another editor").unwrap();
+    s.save_as(&link).unwrap();
+    assert!(settle(&mut s).unwrap_err().contains("original project"));
+    assert_eq!(fs::read(&song).unwrap(), b"another editor");
 }
 
 #[test]

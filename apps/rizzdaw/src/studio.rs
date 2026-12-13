@@ -504,8 +504,8 @@ impl Studio {
                         at: at_ticks,
                     });
                 }
-                self.status = format!("Importing {}", path.display());
-                self.importing = Some(path);
+                self.status = "Importing audio…".into();
+                self.importing = Some(rizz_persist::paths::canonical_path(&path).unwrap_or(path));
             }
             Err(e) => self.status = format!("Import failed: {e} · File kept at {}", path.display()),
         }

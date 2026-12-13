@@ -18,12 +18,24 @@ mod studio;
 mod windows;
 
 pub use app::RizzApp;
+pub use audio::soak;
 pub use export::{WavExport, WavOptions};
 pub use project::{AppPaths, SaveKind};
 pub use session::Session;
 
+#[derive(Default, Debug, Clone, Copy)]
+pub enum RecoveryPolicy {
+    #[default]
+    Ask,
+    Defer,
+    Restore,
+    Discard,
+}
+
 #[derive(Default, Debug, Clone)]
 pub struct AppOptions {
+    pub recovery: RecoveryPolicy,
+    pub no_start_dialog: bool,
     pub null_audio: bool,
     pub dev_gallery: bool,
     pub project: Option<std::path::PathBuf>,

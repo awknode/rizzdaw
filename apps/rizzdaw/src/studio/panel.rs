@@ -450,13 +450,6 @@ impl Studio {
                     && matches!(verb, "Added new track" | "Added overdub")
                 {
                     badge(ui, verb, SUCCESS);
-                    let file = std::path::Path::new(path)
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or(path);
-                    let available = (ui.available_width() - 96.).clamp(40., 330.);
-                    ui.add_sized([available, 20.], Label::new(signal::hint(file)).truncate())
-                        .on_hover_text(path);
                     if ui.button("Copy path").on_hover_text(path).clicked() {
                         ui.ctx().copy_text(path.to_owned());
                     }

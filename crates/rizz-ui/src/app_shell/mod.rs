@@ -250,6 +250,12 @@ impl RizzUi {
         // ---- Layout -----------------------------------------------------------
         let dev_tools = self.dev_tools;
         let native = self.transport.native;
+        // Backing playback is independent of the engine. Display the same
+        // pass-relative input clock as the take ghost without seeking audio.
+        self.transport.take_tick = self.arrange.take.as_ref().and_then(|take| {
+            matches!(take.phase, "Recording" | "Finalizing")
+                .then(|| take.target.at.saturating_add(take.length))
+        });
         let mut waveform_only = self.layout.waveform_only;
         egui::Panel::top("rizz-transport")
             .exact_size(transport::HEIGHT)

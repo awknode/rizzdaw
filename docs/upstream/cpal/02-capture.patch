@@ -1,0 +1,55 @@
+diff --git a/src/host/wasapi/stream.rs b/src/host/wasapi/stream.rs
+index 1566c12300878422d2d2f82e5e461b0b59304726..8e6ebc37d1dc19b72108a63f13554ef3cae0843f 100644
+--- a/src/host/wasapi/stream.rs
++++ b/src/host/wasapi/stream.rs
+@@ -872,6 +872,24 @@ fn detect_xrun(first_packet: &mut bool, flags: u32) -> bool {
+     discontinuity && !is_first
+ }
+
++#[cfg(test)]
++mod capture_tests {
++    use super::*;
++
++    #[test]
++    fn suppress_only_the_first_packet_after_each_start() {
++        let gap = Audio::AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32;
++        let silent = Audio::AUDCLNT_BUFFERFLAGS_SILENT.0 as u32;
++        let mut first_packet = true;
++        assert!(!detect_xrun(&mut first_packet, gap));
++        assert!(detect_xrun(&mut first_packet, gap));
++        assert!(!detect_xrun(&mut first_packet, silent));
++        first_packet = true;
++        assert!(!detect_xrun(&mut first_packet, silent));
++        assert!(detect_xrun(&mut first_packet, silent | gap));
++    }
++}
++
+ // The loop for processing pending input data.
+ fn process_input(
+     stream: &StreamInner,
+@@ -891,19 +909,18 @@ fn process_input(
+                 Err(err) => return Err(Error::from(err)),
+             };
+             let mut qpc_position: u64 = 0;
+-            let result = capture_client.GetBuffer(
++            capture_client.GetBuffer(
+                 &mut buffer,
+                 &mut frames_available,
+                 flags.as_mut_ptr(),
+                 None,
+                 Some(&mut qpc_position),
+-            );
++            )?;
+
+-            match result {
+-                // TODO: Can this happen?
+-                Err(e) if e.code() == Audio::AUDCLNT_S_BUFFER_EMPTY => continue,
+-                Err(e) => return Err(Error::from(e)),
+-                Ok(_) => (),
++            // AUDCLNT_S_BUFFER_EMPTY is a success code. No packet was acquired:
++            // don't read its outputs or consume the first-packet exception.
++            if frames_available == 0 {
++                return Ok(());
+             }
+
+             let xrun = detect_xrun(first_packet, flags.assume_init());

@@ -14,6 +14,13 @@ mod tests;
 const SAVE_SCOPE: &str =
     "Save input and timing settings. Monitoring and extra passes reset on launch.";
 
+#[cfg(windows)]
+fn capture_diagnostics(ui: &mut Ui) {
+    let total = cpal::wasapi_suppressed_capture_flags();
+    ui.add(Label::new(signal::hint(format!("Start flags: {total}"))).truncate())
+        .on_hover_text(format!("Suppressed WASAPI startup flags: {total}. All inputs since launch, including monitoring. A startup flag alone cannot establish whether frames were lost."));
+}
+
 pub(super) fn clock(ms: u64) -> String {
     format!("{:02}:{:02}.{:03}", ms / 60000, ms / 1000 % 60, ms % 1000)
 }
@@ -95,6 +102,7 @@ impl Recorder {
                 pass,
                 passes: 2,
                 status: super::TakeStatus::Saved,
+                part: Default::default(),
                 spec: hound::WavSpec {
                     channels: 1,
                     sample_rate: 48000,
@@ -175,10 +183,17 @@ impl Recorder {
                         },
                     );
                 }
+                // Share the header; an extra line would hide the headphone
+                // warning in a shallow recording drawer on Windows.
+                #[cfg(windows)]
+                capture_diagnostics(ui);
                 title.id
             })
             .inner;
-        ui.horizontal(|ui| {
+        // Use a single unwrapped row when the column is wide enough. A
+        // full-width combo in a wrapping row can spill by a fractional pixel
+        // and push the headphone warning out of shallow drawers.
+        let input_row = |ui: &mut Ui| {
             if ui
                 .button("Refresh")
                 .on_hover_text("Rescan audio inputs")
@@ -199,6 +214,8 @@ impl Recorder {
                 .truncate()
                 .selected_text(label)
                 .show_ui(ui, |ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                    ui.set_max_width(ui.ctx().content_rect().width().min(440.) - 32.);
                     ui.selectable_value(
                         &mut self.prefs.device,
                         None,
@@ -214,7 +231,12 @@ impl Recorder {
                 .response
                 .labelled_by(input_label)
                 .on_hover_text(hint);
-        });
+        };
+        if ui.available_width() < 330. {
+            ui.vertical(input_row);
+        } else {
+            ui.horizontal(input_row);
+        }
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.prefs.stereo, false, "Mono");
             ui.selectable_value(&mut self.prefs.stereo, true, "Stereo");
@@ -316,6 +338,8 @@ impl Recorder {
         } else {
             "Negative offsets shift earlier. Audio before bar 1 is trimmed."
         }));
+        ui.checkbox(&mut self.prefs.strict, "Stop on input loss")
+            .on_hover_text("Strict mode keeps only the uninterrupted prefix. Otherwise known gaps become silence and uncertain timing starts a new segment.");
     }
 
     fn meters(&mut self, ui: &mut Ui) {
@@ -506,6 +530,19 @@ impl Recorder {
     }
 
     fn live_status(&mut self, ui: &mut Ui) {
+        #[cfg(windows)]
+        capture_diagnostics(ui);
+        if let Some(warning) = self.live.warning() {
+            ui.colored_label(color::WARNING, warning);
+        }
+        if let Some(seconds) = self.live.riff_remaining() {
+            ui.label(signal::value(format!(
+                "WAV remaining {:02}:{:02}:{:02} · continues automatically",
+                seconds / 3600,
+                seconds / 60 % 60,
+                seconds % 60
+            )));
+        }
         ui.horizontal_wrapped(|ui| {
             signal::section(ui, "INPUT PEAKS", signal::AQUA);
             ui.label(signal::hint("−60 to 0 dBFS  ·  6 dB per division"));
@@ -534,12 +571,6 @@ impl Recorder {
                     format!("Monitor: {under} gaps, {over} frames skipped"),
                 );
             }
-        }
-        if let Some(seconds) = self.live.riff_warning() {
-            ui.colored_label(
-                color::WARNING,
-                format!("RIFF size limit in {seconds} s · stop and start a new take"),
-            );
         }
     }
 

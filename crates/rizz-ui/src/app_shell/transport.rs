@@ -47,6 +47,7 @@ pub struct TransportBar {
     scope: Vec<f32>,
     visualizer: Visualizer,
     bpm_edit: Option<f64>,
+    pub(super) take_tick: Option<i64>,
     pub(super) native: bool,
     pub(super) request: Option<AppMenu>,
     xruns: u64,
@@ -218,12 +219,19 @@ impl TransportBar {
                 ui.add_space(12.0);
 
                 // Clock.
-                let ticks = samples_to_ticks(
-                    status.position_samples,
-                    doc.tempo_bpm,
-                    status.sample_rate.max(1),
-                );
-                let secs = status.position_samples as f64 / f64::from(status.sample_rate.max(1));
+                let (ticks, secs) = if let Some(tick) = self.take_tick {
+                    let ticks = tick as f64;
+                    (ticks, ticks * 60. / (960. * doc.tempo_bpm))
+                } else {
+                    (
+                        samples_to_ticks(
+                            status.position_samples,
+                            doc.tempo_bpm,
+                            status.sample_rate,
+                        ),
+                        status.position_samples as f64 / f64::from(status.sample_rate.max(1)),
+                    )
+                };
                 let (clock, resp) = ui.allocate_exact_size(Vec2::new(148.0, 40.0), Sense::hover());
                 let bbt = format_bbt(ticks);
                 resp.widget_info(|| {
@@ -295,14 +303,10 @@ impl TransportBar {
                     {
                         intents.command(CommandId::CommandPalette);
                     }
-                    if self.native {
-                        // Reserve the CPU meter and gap before sizing the trace.
-                        // A fixed trace used to paint the meter over tempo at 1024 px.
-                        if ui.available_width() >= 190. {
-                            ui.scope(|ui| self.visualizer(ui, model));
-                        }
-                    } else {
-                        self.visualizer(ui, model);
+                    // Isolate the plot's layout and leave room for the load
+                    // readout also in the compact/demo shell.
+                    if ui.available_width() >= 190. {
+                        ui.scope(|ui| self.visualizer(ui, model));
                     }
                     let time = ui.input(|i| i.time);
                     if self.xruns < status.xrun_count {
@@ -313,7 +317,7 @@ impl TransportBar {
                     if flash {
                         ui.ctx().request_repaint();
                     }
-                    if !self.native || ui.available_width() >= 86. {
+                    if ui.available_width() >= 86. {
                         cpu_meter(ui, &status, flash);
                     }
                 });
@@ -328,11 +332,7 @@ impl TransportBar {
         } else {
             220.0
         };
-        let w = if self.native {
-            (ui.available_width() - 94.).clamp(96., w)
-        } else {
-            w
-        };
+        let w = (ui.available_width() - 94.).clamp(96., w);
         self.scope.clear();
         model.scope(&mut self.scope);
         // Only the UI thread consumes the master's mono samples. The
@@ -373,7 +373,7 @@ fn cpu_meter(ui: &mut Ui, status: &crate::model::EngineStatusSnapshot, flash: bo
     resp.widget_info(|| WidgetInfo::slider(true, f64::from(load), "Audio engine load"));
     let p = ui.painter();
     p.text(
-        Pos2::new(rect.left(), rect.top() + 2.0),
+        Pos2::new(rect.left() + 3.0, rect.top() + 2.0),
         Align2::LEFT_TOP,
         "CPU",
         theme::medium(10.0),
@@ -546,6 +546,37 @@ mod tests {
             shell.command(CommandId::EditSelectedClip, &mut model);
             assert_eq!(shell.take_app_menu(), None);
             shell.enable_app_menu();
+        }
+    }
+
+    #[test]
+    fn punch_clock_follows_current_pass_without_moving_transport() {
+        use crate::model::take::{TakeTarget, TakeView};
+        let (mut h, _, track) = native_shell();
+        for (phase, length, expected) in [
+            ("Ready", 0, None),
+            ("Count-in", 0, None),
+            ("Recording", 960, Some(4800)),
+            ("Recording", 3840, Some(7680)),
+            ("Recording", 120, Some(3960)),
+            ("Finalizing", 240, Some(4080)),
+            ("Importing", 0, None),
+        ] {
+            h.state_mut().shell.as_mut().unwrap().arrange.take = Some(TakeView {
+                phase,
+                length,
+                peaks: Default::default(),
+                target: TakeTarget {
+                    track: Some(track),
+                    at: 3840,
+                },
+            });
+            h.run_steps(2);
+            assert_eq!(
+                h.state().shell.as_ref().unwrap().transport.take_tick,
+                expected
+            );
+            assert_eq!(h.state().model.engine().position_samples, 0);
         }
     }
 
