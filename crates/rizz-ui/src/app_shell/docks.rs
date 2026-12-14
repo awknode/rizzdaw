@@ -126,7 +126,10 @@ impl super::RizzUi {
             let state = &mut self.docks.mixer_window;
             state.detached = true;
             state.initial_pending = true;
-            state.restore_passes = RESTORE_PASSES;
+            state.restore = Some(Restore {
+                launch: true,
+                ..Default::default()
+            });
         }
         self.docks.full_mixer = false;
         self.layout.dock_open = true;
@@ -153,7 +156,6 @@ impl super::RizzUi {
         let project = model.doc().title.clone();
         let state = &mut self.docks.mixer_window;
         let size = std::mem::take(&mut state.initial_pending).then(|| {
-            state.restore_launch = true;
             state
                 .plan([0.; 2])
                 .inner_size
@@ -269,7 +271,7 @@ impl super::RizzUi {
             state.displays = displays;
             state.absolute_placement = absolute_placement;
             if state.detached && !state.initial_pending {
-                state.restore_passes = RESTORE_PASSES;
+                state.restore.get_or_insert_default();
             }
         }
     }
@@ -292,7 +294,14 @@ pub struct DockState {
 }
 
 const GEOMETRY_DEBOUNCE: Duration = Duration::from_millis(350);
-const RESTORE_PASSES: u8 = 4;
+
+#[derive(Debug, Default)]
+struct Restore {
+    launch: bool,
+    corrections: u8,
+    dpi_waits: u8,
+    flag_waits: u8,
+}
 
 /// Window placement and input state for the detached mixer viewport.
 #[derive(Debug, Default)]
@@ -303,8 +312,7 @@ pub(super) struct MixerWindowState {
     root_display: Option<usize>,
     absolute_placement: bool,
     initial_pending: bool,
-    restore_passes: u8,
-    restore_launch: bool,
+    restore: Option<Restore>,
     dirty_since: Option<Instant>,
     prefs_dirty: bool,
     gesture_window: Option<bool>, // detached at BeginGesture
@@ -337,7 +345,12 @@ impl MixerWindowState {
         }
         let abnormal = info.maximized == Some(true) || info.fullscreen == Some(true);
         let placement = if abnormal {
-            self.restore_launch = false;
+            if self.restore.as_ref().is_some_and(|r| r.flag_waits > 0) {
+                self.restore = None;
+            }
+            if let Some(restore) = &mut self.restore {
+                restore.launch = false;
+            }
             let mut saved = self.prefs.placement(panel);
             saved.maximized = info.maximized.unwrap_or(false);
             saved.fullscreen = info.fullscreen.unwrap_or(false);
@@ -351,22 +364,13 @@ impl MixerWindowState {
             let Some((captured, decorations)) = capture_placement(&normal, self.monitors()) else {
                 return;
             };
-            if self.restore_passes > 0 && !info.close_requested() {
-                let launch = self.restore_launch;
-                let plan = self.plan(decorations);
-                if Self::correct(ctx, info, &plan) {
-                    self.restore_passes -= 1;
-                    ctx.request_repaint();
+            if let Some(mut restore) = self.restore.take() {
+                if info.close_requested() {
                     return;
                 }
-                self.restore_passes = 0;
-                self.restore_launch = false;
-                if launch && (plan.fullscreen || plan.maximized) {
-                    ctx.send_viewport_cmd(if plan.fullscreen {
-                        ViewportCommand::Fullscreen(true)
-                    } else {
-                        ViewportCommand::Maximized(true)
-                    });
+                if restore.pending(ctx, info, &self.plan(decorations)) {
+                    self.restore = Some(restore);
+                    ctx.request_repaint_after(Duration::from_millis(16));
                     return;
                 }
             }
@@ -386,17 +390,61 @@ impl MixerWindowState {
             }
         }
     }
+}
+
+impl Restore {
+    const WAIT_LIMIT: u8 = 12;
+
+    // Even the last correction gets an observation pass. Don't replace the
+    // saved normal rect while waiting for a maximize/fullscreen acknowledgement.
+    fn pending(
+        &mut self,
+        ctx: &egui::Context,
+        info: &egui::ViewportInfo,
+        plan: &WindowPlan,
+    ) -> bool {
+        if self.flag_waits > 0 {
+            self.flag_waits += 1;
+            return self.flag_waits <= Self::WAIT_LIMIT;
+        }
+        if self.correct(ctx, info, plan) {
+            return true;
+        }
+        if !self.launch || !(plan.fullscreen || plan.maximized) {
+            return false;
+        }
+        self.flag_waits = 1;
+        ctx.send_viewport_cmd(if plan.fullscreen {
+            ViewportCommand::Fullscreen(true)
+        } else {
+            ViewportCommand::Maximized(true)
+        });
+        true
+    }
 
     // A move can itself change DPI. Wait for the receiving monitor's actual
     // scale and decorations before sizing and then maximizing the window.
-    fn correct(ctx: &egui::Context, info: &egui::ViewportInfo, plan: &WindowPlan) -> bool {
+    fn correct(
+        &mut self,
+        ctx: &egui::Context,
+        info: &egui::ViewportInfo,
+        plan: &WindowPlan,
+    ) -> bool {
+        // Reserve the last command for size even if the compositor refuses moves.
+        if self.corrections >= 4 {
+            return false;
+        }
         if let (Some(pos), Some(outer)) = (plan.position, info.outer_rect) {
             let target = plan.receiver_position(pos, ctx.pixels_per_point());
-            if outer.min.distance(target) > 1.5 {
+            if outer.min.distance(target) > 1.5 && self.corrections < 3 {
+                self.corrections += 1;
                 ctx.send_viewport_cmd(ViewportCommand::OuterPosition(target));
                 return true;
             }
-            if (info.native_pixels_per_point.unwrap_or(1.) - plan.target_scale).abs() > 0.01 {
+            if (info.native_pixels_per_point.unwrap_or(1.) - plan.target_scale).abs() > 0.01
+                && self.dpi_waits < Self::WAIT_LIMIT
+            {
+                self.dpi_waits += 1;
                 return true;
             }
         }
@@ -409,6 +457,7 @@ impl MixerWindowState {
             .length()
             > 1.5
         {
+            self.corrections += 1;
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
             return true;
         }
@@ -993,6 +1042,82 @@ fn device_chain_panel(
             DeviceChainAction::Copy(id) => state
                 .actions
                 .push(DockAction::Chain(ChainAction::Copy(Some(id)))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+    use crate::app_shell::detached::PanelPlacement;
+
+    #[test]
+    fn delayed_dpi_and_timeout_still_size_then_maximize_and_keep_normal_rect() {
+        for timeout in [false, true] {
+            let ctx = egui::Context::default();
+            let panel = DetachablePanel::Mixer;
+            let saved = PanelPlacement {
+                monitor_name: Some("Side".into()),
+                origin: Some([0., 0.]),
+                inner_size: [800., 400.],
+                maximized: !timeout,
+                fullscreen: timeout,
+                ..Default::default()
+            };
+            let mut state = MixerWindowState {
+                absolute_placement: true,
+                displays: vec![Display {
+                    name: saved.monitor_name.clone(),
+                    bounds: [1920., 0., 1920., 1080.],
+                    work: [1920., 0., 1920., 1040.],
+                    scale: 1.5,
+                }],
+                restore: Some(Restore {
+                    launch: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            state.prefs.set_placement(panel, saved.clone());
+            let mut resized = false;
+            let mut flagged = None;
+            for frame in 0..30 {
+                let scale = if frame < 9 || timeout { 1. } else { 1.5 };
+                let x = if frame < 3 { 0. } else { 1920. / scale };
+                let acknowledged = flagged.is_some_and(|sent: i32| frame >= sent + 3);
+                let size = if resized && !timeout && !acknowledged {
+                    [800., 400.]
+                } else {
+                    [1200., 600.]
+                };
+                let rect = Rect::from_min_size(Pos2::new(x, 0.), Vec2::from(size));
+                let mut raw = egui::RawInput::default();
+                let info = raw.viewports.entry(egui::ViewportId::ROOT).or_default();
+                info.native_pixels_per_point = Some(scale);
+                info.inner_rect = Some(rect);
+                info.outer_rect = Some(rect);
+                info.maximized = Some(acknowledged && !timeout);
+                info.fullscreen = Some(acknowledged && timeout);
+                let info = info.clone();
+                let out = ctx.run_ui(raw, |_| state.observe(&ctx, &info));
+                for cmd in &out.viewport_output[&egui::ViewportId::ROOT].commands {
+                    match cmd {
+                        ViewportCommand::InnerSize(v) => {
+                            assert!(flagged.is_none() && frame >= 9);
+                            assert_eq!(*v, Vec2::new(800., 400.));
+                            resized = true;
+                        }
+                        ViewportCommand::Maximized(true) | ViewportCommand::Fullscreen(true) => {
+                            assert!(resized && flagged.is_none());
+                            assert_eq!(matches!(cmd, ViewportCommand::Fullscreen(true)), timeout);
+                            flagged = Some(frame);
+                        }
+                        _ => {}
+                    }
+                }
+                assert_eq!(state.prefs.placement(panel), saved);
+            }
+            assert!(flagged.is_some() && state.restore.is_none());
         }
     }
 }
