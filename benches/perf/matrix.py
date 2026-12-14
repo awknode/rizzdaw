@@ -25,11 +25,27 @@ def require(condition, reason):
 
 def check_fault(case, plan, starved, late):
     # None = absent capability. Fault-only vectors do not qualify normal runs.
+    require(case in CASES or case in ("slow-reader", "late-worker"), "unknown fault")
     expected = {"retire-full": (1, None, None), "slow-reader": (0, BLOCK, None),
                 "late-worker": (0, None, 1)}.get(case, (0, None, None))
     actual = (plan, starved, late)
     require(all(x is None or type(x) is int for x in actual) and actual == expected,
             f"{case}: expected fault counters {expected}, got {actual}")
+
+
+def check_delayed_completion(case, counters, live, offline_error, offline_frames):
+    """Three mono blocks, one missing contribution in block 2, recovery in 3.
+
+    This contract vector is separate from actual serial measurements. Future
+    adapters must inject a terminal offline failure, not just a short delay.
+    """
+    require(case in ("slow-reader", "late-worker"), "expected a delayed completion")
+    check_fault(case, *counters)
+    # Independent 1/8 bed. Target contributes 1/8, 2/8, 3/8. Do not fill
+    # block 2 from old audio or accept the late block 2 as block 3.
+    expected = [0.25]*BLOCK + [0.125]*BLOCK + [0.5]*BLOCK
+    require(list(live) == expected, "stale, missing or double-processed contribution")
+    require(offline_error is True and offline_frames == 0, "published incomplete export")
 
 
 def check_audio(case, pcm):

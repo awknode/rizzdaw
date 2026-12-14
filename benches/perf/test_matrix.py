@@ -20,6 +20,19 @@ def runs(case="near-dense"):
 
 
 class Comparison(unittest.TestCase):
+    def test_injected_delay_vectors(self):
+        for case, counters in (("late-worker", (0, None, 1)), ("slow-reader", (0, 256, None))):
+            audio = [0.25]*256 + [0.125]*256 + [0.5]*256
+            matrix.check_delayed_completion(case, counters, audio, True, 0)
+            for i, value in ((256, 0.), (511, 0.25), (512, 0.375), (767, 0.875)):
+                mutated = audio.copy()
+                mutated[i] = value
+                with self.assertRaises(ValueError):
+                    matrix.check_delayed_completion(case, counters, mutated, True, 0)
+            for error, frames in ((False, 0), (True, 256)):
+                with self.assertRaises(ValueError):
+                    matrix.check_delayed_completion(case, counters, audio, error, frames)
+
     def test_repeatable_wrong_audio_cannot_override_schedule(self):
         import struct
         # Deterministic silence, shifted first impulse and quiet wrong channel.
