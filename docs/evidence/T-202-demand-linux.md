@@ -13,8 +13,8 @@ pages each, the sixth one and the final two none. Pumping after `Busy` exposed
 **960 missing source frames** at sample 480, `failed: true`, zero queue
 pressure and zero recoveries. The regression now requires successful pumps.
 
-The worker visits all spans for the next plan block (within the existing
-lookahead), including a wrapped loop head, before filling spare slots with
+The worker visits all spans for the next plan block, including a wrapped
+loop head, before filling spare slots with
 near then farther prefetch. Only speculative capacity overflow is skipped.
 Actual read errors still surface. Offline demand is entirely mandatory.
 No change to callback code, queues, lease retirement or page limits.
@@ -47,10 +47,42 @@ git diff --check f997ce1
 4. Exit 0.
 5. Exit 0.
 
+## Large live blocks · follow-up review
+
+Base `0ff9657`, red `803581a`, fix `66ad1b7`. A 32,768-frame plan playing
+one generated 96,000-frame WAV lost **16,384 frames** on the first callback
+with a 32-page pool. A six-page pool incorrectly accepted the same prime.
+Both prime and refill had capped mandatory demand at two pages of timeline.
+
+The worker now uses `max(max_block, 2 * PAGE_FRAMES)` for both live paths,
+requiring the entire plan block. Offline still requests exactly its segment.
+Page and queue limits and callback code are unchanged.
+
+- With 32 pool pages, allocation-guarded blocks at samples 0, 32,768 and
+  123 (seek and refill) matched the hard-left fixture sample for sample.
+  No missing frames, pressure, recovery or failure.
+- With six pages, three live slots cannot cover four pages: prime returned
+  `Busy`. Retrying the same plan with eight pages succeeded. Advancing one
+  frame then required five slots. Refill reported `Busy` and published four
+  pages; only the last frame was silent. The sticky failure and one missing
+  frame were observed, with eight leases, 524,288 PCM bytes and no pending I/O.
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo test --locked -p rizz-engine --test stream_source live_large_block
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo test --locked -p rizz-engine --test stream_source --test rt_safety
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo clippy --locked -p rizz-engine --all-targets -- -D warnings
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo fmt -p rizz-engine -- --check
+git diff --check 0ff9657
+```
+
+First command: exit 101, both regressions failed before the fix. Remaining
+commands: exit 0, 10 stream and 19 RT tests passed, two RSS probes ignored.
+The same four pre-existing unused workspace dependency warnings appeared.
+
 **Not run:** Windows workspace gate (`powershell` unavailable), app/CLI,
 RSS probes and hardware checks. **Risk / next:** manually pumped Linux tests
-do not measure worker scheduling under device load. Slow refills, oversized
-callbacks and excessive immediate demand can still starve. Repeat integrated
+do not measure worker scheduling under device load. Slow refills, callbacks
+larger than the prepared window and excessive demand can still starve. Repeat integrated
 device checks before rollout. **Contract changes / dependencies:** none.
 
 **Clean-room attestation:** I did not access forbidden sources (§0.2).
