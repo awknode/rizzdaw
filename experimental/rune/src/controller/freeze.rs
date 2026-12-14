@@ -378,8 +378,8 @@ mod tests {
         assert_ne!(clips[0].media(), clips[1].media());
         let media = &frozen.media()[&clips[0].media()];
         assert_eq!(
-            dir.0.join(media.path_relative().unwrap()),
-            Path::new(media.path_absolute())
+            fs::canonicalize(dir.0.join(media.path_relative().unwrap()))?,
+            fs::canonicalize(media.path_absolute())?
         );
         let pcm = ctl.native_audio(media.id()).unwrap();
         assert!(pcm.channel(0).iter().any(|v| v.abs() > 0.001));
