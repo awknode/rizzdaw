@@ -1,6 +1,8 @@
 //! Offline, single-pass mono/stereo measurements. Never called from the engine callback.
 
+pub mod key;
 mod loudness;
+pub mod lowend;
 pub mod review;
 pub mod rhythm;
 pub mod spectral;
