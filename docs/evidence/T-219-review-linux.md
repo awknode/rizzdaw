@@ -22,3 +22,12 @@ TemporaryDirectory under `/tmp/opencode`, cleaned; existing `target/` untouched.
 - `~/.rustup/toolchains/1.92.0-x86_64-unknown-linux-gnu/bin/rustc --edition 2024 --test apps/rizzdaw-cli/src/listen.rs -o <tmp>/t` then `<tmp>/t` → 3 passed.
 - `python3 -B -` inline probes: `jsonschema.Draft202012Validator.check_schema` passed; isolated bar accepted, extra beat field and `none` with numeric rate rejected. NumPy results above.
 - `python3 -B -` with extracted design Python block in temporary cwd → exit 1, 11/11 FileNotFoundError (no CLI there); verifies fixture invocation only. No Cargo builds per review scope; no end-to-end descriptor, journey or Windows verification.
+
+## Recheck · 7ec8803
+
+**Approve A1.** The revised gate precedes peak picking, uses ungated spectral history and removes the fixture's false initial kick. The 35-frame shoulder covers the bounded event chain (4+10+20+1) and the dip windows (−10…−1 mean, 0…+12 minimum), with full Hann support. Changing-pattern scoring and unavailable sub evidence are explicit.
+
+`python3 -B -` in a cleaned `/tmp/opencode` TemporaryDirectory → exit 0. Draft 2020-12 schema check passed. Ran the revised `test_duck`, `test_kick_shoulders` and `test_depth_and_band_separation` against an independent NumPy `measure` using the specified PCM16 rounding and absolute centres, not a CLI build:
+
+- Eight kicks within 5 ms, eight dips 5.8748–5.9569 dB. Both 35-frame-shouldered bar-2 cuts exactly matched the four corresponding full-source events and dips. Full downbeat and late-hit fixtures yielded 7/8 and 11/12 defined dips respectively, null only at the expected source edge.
+- Both 150–2000 and 200–2000 Hz readings gave P90−P10 18.9197 dB and peak-to-trough 19.9069 dB. The 172 Hz separation exceeded 10 dB. No remaining review blocker; engine and CLI integration still require execution.
