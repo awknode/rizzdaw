@@ -13,7 +13,11 @@ pub(super) const WAV_LIMIT: u64 = 16 << 20;
 pub(super) const AUDIO_LIMIT: u64 = 64 << 20;
 static DEFINITIONS: LazyLock<Vec<Value>> = LazyLock::new(definitions);
 
-const BUILTINS: [BuiltinKind; BuiltinKind::ALL.len()] = BuiltinKind::ALL;
+fn builtin_types() -> Vec<&'static str> {
+    rizz_dsp::available_builtins()
+        .map(BuiltinKind::type_str)
+        .collect()
+}
 
 fn parameters(kind: BuiltinKind) -> Value {
     let mut table = json!({});
@@ -193,7 +197,7 @@ fn definitions() -> Vec<Value> {
         action(
             "Append a built-in device to the chain",
             &["track", "type"],
-            json!({"track":chain,"type":{"enum":BUILTINS.map(BuiltinKind::type_str)},"enabled":boolean,"params":params}),
+            json!({"track":chain,"type":{"enum":builtin_types()},"enabled":boolean,"params":params}),
             json!({"op":"insert","track":"Lead","type":"builtin.filter","params":{"mode":"high_pass","freq_hz":80}}),
         ),
         action(
@@ -209,7 +213,7 @@ pub(super) fn describe() -> Value {
     let mut actions = DEFINITIONS.clone();
     actions.extend(crate::studio::catalog());
     let mut builtins = json!({});
-    for kind in BUILTINS {
+    for kind in rizz_dsp::available_builtins() {
         builtins[kind.type_str()] = parameters(kind);
     }
     json!({

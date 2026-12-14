@@ -150,7 +150,7 @@ impl rizz_engine::adapters::ProcessorFactory for ApprovedPatch {
         kind: rizz_core::BuiltinKind,
         _: &rizz_core::DeviceSlot,
     ) -> Result<Box<dyn rizz_core::processor::Processor>, String> {
-        Ok(rizz_dsp::create_builtin(kind))
+        rizz_dsp::create_builtin(kind).map_err(str::to_owned)
     }
 
     fn forge_patch(

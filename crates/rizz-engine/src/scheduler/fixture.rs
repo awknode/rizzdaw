@@ -30,7 +30,7 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
         let DeviceSig::Builtin(kind) = d.sig else {
             return Err("hosted device");
         };
-        let mut p = rizz_dsp::create_builtin(kind);
+        let mut p = rizz_dsp::create_builtin(kind)?;
         p.set_sample_rate(sr, n);
         if !d.has_instance || d.score.is_some() || p.latency_samples() != d.latency {
             return Err("unsupported device");

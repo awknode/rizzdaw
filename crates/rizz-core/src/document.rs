@@ -446,11 +446,28 @@ pub enum BuiltinKind {
     Limiter,
     /// Stereo image control.
     Imager,
+    /// Three-band upward and downward compression.
+    Squash,
+    /// Oversampled waveshaping.
+    Shaper,
+    /// Bit-depth and sample-rate reduction.
+    Crush,
+    /// Transport and envelope driven filter.
+    AutoFilter,
+    /// Beat-synchronous gain shaping.
+    Pump,
+    /// Single-sideband frequency shifting and ring modulation.
+    FreqShift,
+    /// Attack and sustain shaping.
+    Transient,
+    /// Vowel resonator bank.
+    Formant,
 }
 
 impl BuiltinKind {
-    /// Device menu order, shared by the host and recipe catalog.
-    pub const ALL: [Self; 16] = [
+    /// All wire identities in menu order, including reserved CR-016 kinds.
+    /// Hosts filter by processor availability before offering an insert.
+    pub const ALL: [Self; 24] = [
         Self::GainPan,
         Self::Filter,
         Self::Compressor,
@@ -467,6 +484,14 @@ impl BuiltinKind {
         Self::DeEsser,
         Self::Limiter,
         Self::Imager,
+        Self::Squash,
+        Self::Shaper,
+        Self::Crush,
+        Self::AutoFilter,
+        Self::Pump,
+        Self::FreqShift,
+        Self::Transient,
+        Self::Formant,
     ];
 
     /// Human-readable picker label.
@@ -488,6 +513,14 @@ impl BuiltinKind {
             Self::DeEsser => "De-Esser",
             Self::Limiter => "Limiter",
             Self::Imager => "Stereo Imager",
+            Self::Squash => "Squash",
+            Self::Shaper => "Shaper",
+            Self::Crush => "Crush",
+            Self::AutoFilter => "Auto Filter",
+            Self::Pump => "Pump",
+            Self::FreqShift => "Frequency Shifter",
+            Self::Transient => "Transient",
+            Self::Formant => "Formant",
         }
     }
 
@@ -520,6 +553,14 @@ impl BuiltinKind {
             Self::DeEsser => "builtin.de_esser",
             Self::Limiter => "builtin.limiter",
             Self::Imager => "builtin.imager",
+            Self::Squash => "builtin.squash",
+            Self::Shaper => "builtin.shaper",
+            Self::Crush => "builtin.crush",
+            Self::AutoFilter => "builtin.auto_filter",
+            Self::Pump => "builtin.pump",
+            Self::FreqShift => "builtin.freq_shift",
+            Self::Transient => "builtin.transient",
+            Self::Formant => "builtin.formant",
         }
     }
 
@@ -1509,6 +1550,49 @@ mod tests {
                 .is_err()
         );
         assert!(d.with_loop(None, false).is_ok());
+    }
+
+    #[test]
+    fn builtin_wire_identity_order_and_labels_are_unambiguous() {
+        let tokens = [
+            "gain_pan",
+            "filter",
+            "compressor",
+            "equalizer",
+            "reverb",
+            "delay",
+            "chorus",
+            "flanger",
+            "phaser",
+            "saturation",
+            "distortion",
+            "multiband",
+            "gate",
+            "de_esser",
+            "limiter",
+            "imager",
+            "squash",
+            "shaper",
+            "crush",
+            "auto_filter",
+            "pump",
+            "freq_shift",
+            "transient",
+            "formant",
+        ];
+        assert_eq!(BuiltinKind::ALL.len(), tokens.len());
+        for (kind, token) in BuiltinKind::ALL.into_iter().zip(tokens) {
+            let ty = format!("builtin.{token}");
+            assert_eq!(serde_json::to_value(kind).unwrap(), token);
+            assert_eq!(kind.type_str(), ty);
+            assert_eq!(BuiltinKind::from_type_str(&ty), Some(kind));
+            for name in [kind.label(), &ty, token] {
+                assert_eq!(BuiltinKind::from_label(name), Some(kind));
+            }
+        }
+        assert_eq!(BuiltinKind::AutoFilter.label(), "Auto Filter");
+        assert_eq!(BuiltinKind::FreqShift.label(), "Frequency Shifter");
+        assert_eq!(BuiltinKind::from_type_str("builtin.unknown"), None);
     }
 
     #[test]

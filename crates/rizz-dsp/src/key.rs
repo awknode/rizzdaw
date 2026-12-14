@@ -138,7 +138,7 @@ mod tests {
     #[test]
     fn right_key_controls_both_channels() {
         for kind in [Compressor, Gate] {
-            let mut device = create_builtin(kind);
+            let mut device = create_builtin(kind).unwrap();
             let base = if kind == Compressor { 8 } else { 6 };
             let p = ParamBlock::from_descs(device.params());
             for (d, name) in device.params()[base..]
@@ -191,7 +191,7 @@ mod tests {
         let bass = tone(10.);
         let treble = tone(2000.);
         for kind in [Compressor, Gate] {
-            let mut device = create_builtin(kind);
+            let mut device = create_builtin(kind).unwrap();
             let p = ParamBlock::from_descs(device.params());
             let base = p.len() - 3;
             p.set(0, -20.);

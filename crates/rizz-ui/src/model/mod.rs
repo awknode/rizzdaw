@@ -395,8 +395,7 @@ pub trait UiModel {
     }
     /// Devices and plugins that can be inserted (R-UI-05).
     fn insertable_devices(&self) -> Vec<String> {
-        rizz_core::BuiltinKind::ALL
-            .iter()
+        rizz_dsp::available_builtins()
             .map(|k| k.label().to_owned())
             .collect()
     }

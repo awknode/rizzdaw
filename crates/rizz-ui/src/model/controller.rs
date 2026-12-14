@@ -470,6 +470,7 @@ impl DocumentController {
             "Compressor" | "compressor" => DeviceKind::Builtin(BuiltinKind::Compressor),
             other => DeviceKind::Builtin(
                 BuiltinKind::from_label(other)
+                    .filter(|&kind| !rizz_dsp::builtin_params(kind).is_empty())
                     .ok_or_else(|| format!("Unknown device “{other}”"))?,
             ),
         };

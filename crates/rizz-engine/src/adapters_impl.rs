@@ -47,7 +47,7 @@ impl ProcessorFactory for DspProcessorFactory {
                 ));
             }
         }
-        Ok(rizz_dsp::create_builtin(kind))
+        rizz_dsp::create_builtin(kind).map_err(str::to_owned)
     }
 }
 
