@@ -1,5 +1,16 @@
 //! CR-013 track modulation. Decode on the original track, prune follower
 //! dependencies before scheduling, then compile with the final PDC layout.
+//!
+//! Host sequence: resolve on original owners, then [`Resolved::expand`] on
+//! actual strips. Union all candidate edges with validated audio dependencies
+//! for [`cycles`], prune, then rebuild order, solo dependencies and PDC. Use
+//! only surviving taps. Delay the earlier path externally; a key's latency in
+//! [`Resolved::compile`] is identity metadata, not an audio delay line.
+//! Feed [`Plan::push`] once per aligned frame. Use real delayed transport
+//! stamps for [`Plan::write`] across wraps. Feed private blocks fresh Flow or
+//! manual bases; pass Forge its offset unfinalized. Preserve history on wraps.
+//! Prepare exact seeks by replaying *all* state from origin off callback;
+//! revision-check at install, skip transfer and retire displaced storage off RT.
 use rizz_core::{DeviceId, DeviceKind, Passthrough, Track, TrackId, params::ParamDesc};
 use rizz_dsp::motion::{
     division::{Division, Feel},
@@ -301,7 +312,7 @@ pub fn cycles(audio: &[(TrackId, TrackId)], followers: &[Dependency]) -> BTreeSe
     }
     followers
         .iter()
-        .filter_map(|&(id, a, b)| (component[&a] == component[&b]).then_some(id))
+        .filter_map(|&(id, a, b)| (id.0 == a || component[&a] == component[&b]).then_some(id))
         .collect()
 }
 
@@ -511,6 +522,29 @@ impl Owner<'_> {
     }
 }
 impl Resolved {
+    /// Resolve each macro to its actual enabled consumers before scheduling.
+    /// Empty fanout (e.g. no playable rack layers) disables that assignment
+    /// for *all* source types, so an unused control cannot keep a tap alive.
+    /// Return the owner strip for ordinary device and Forge destinations.
+    pub fn expand(
+        &mut self,
+        mut consumers: impl FnMut(Destination) -> Vec<TrackId>,
+    ) -> Vec<Dependency> {
+        let mut edges = BTreeSet::new();
+        for s in &mut self.live {
+            s.links.retain(|link| {
+                let nodes = consumers(link.dest);
+                if let Source::Follower(key, ..) = s.source {
+                    edges.extend(nodes.iter().map(|&node| ((self.owner, s.slot), key, node)));
+                }
+                !nodes.is_empty()
+            });
+        }
+        self.live.retain(|s| !s.links.is_empty());
+        edges.into_iter().collect()
+    }
+    /// Non-mutating edge query for validation or after pruning. Use `expand`
+    /// first when any destination may have no consumers in the lowered graph.
     pub fn dependencies(
         &self,
         mut consumers: impl FnMut(Destination) -> Vec<TrackId>,
@@ -541,7 +575,7 @@ use rizz_dsp::{
     forge::Seed,
     motion::{
         follower::Follower,
-        lfo::{Clock, Lfo, LfoParams, Modulator, Origin, Rate},
+        lfo::{Clock, Frame, Lfo, LfoParams, Modulator, Origin, Rate},
         random::random,
         steps::{Position, steps as step_value},
     },
@@ -618,7 +652,12 @@ pub struct Plan {
 pub const MAX_LAG: usize = 65535;
 impl Resolved {
     /// `taps` in callback order, paired with their compiled key path latency.
-    /// `max_lag` includes any within-block readback needed by strip-major renders.
+    /// Allocate H = `max_lag` + 1 per active source. For each destination add
+    /// its compensated lag to the greatest possible number of subsequent pushes
+    /// before its read (e.g. N−1 for an N-frame strip-major batch). Take the
+    /// maximum with checked arithmetic; reject overflow or `> MAX_LAG` before
+    /// scheduling. At read time pass the actual sum, including batch readback.
+    /// Out-of-history and mismatched-stamp reads return `None` (no override).
     pub fn compile(
         self,
         rate: u32,
@@ -751,7 +790,12 @@ impl State {
             Source::Lfo(d, ..) => Lfo::value(
                 Clock {
                     tick: pos(*d, 0.).tick,
-                    frame: None,
+                    // V4 also compares half-cycles and phase-shifted edges to
+                    // their rounded frames. Continuous waves retain the tick.
+                    frame: Some(Frame {
+                        absolute: at,
+                        sample_rate: rate,
+                    }),
                     pattern: None,
                     bpm,
                     voice_start: 0,
@@ -819,13 +863,24 @@ impl Plan {
         }
         live.then(|| out.dest.compose(base, offset))
     }
-    /// Ordinary swap only. Focused followers own heap buffers; leave retired
-    /// storage in `old`. Changed ring capacities preserve their shared suffix.
+    /// Ordinary swap into a fresh plan with unchanged key routing. Equal key
+    /// ID and latency do not prove path identity; if routing can change use
+    /// [`Self::transfer_matching`] with host-precomputed continuity decisions.
     pub fn transfer(&mut self, old: &mut Self) {
+        self.transfer_matching(old, |_| true);
+    }
+    /// Return false for each rerouted or uncertain key, even at equal latency.
+    /// Use only bounded RT-safe lookups here. Focus buffers stay on their
+    /// respective plans for invalidated keys. Matched equal-size rings swap;
+    /// resizing copies the shared suffix, so budget swap time accordingly.
+    pub fn transfer_matching(&mut self, old: &mut Self, same_path: impl Fn(TrackId) -> bool) {
         if (self.owner, self.rate) != (old.owner, old.rate) {
             return;
         }
         for s in &mut self.states {
+            if matches!(s.config, Source::Follower(key,..) if !same_path(key)) {
+                continue;
+            }
             let Some(prev) = old.states.iter_mut().find(|p| {
                 s.slot == p.slot && s.config == p.config && s.tap.map(|t| t.1) == p.tap.map(|t| t.1)
             }) else {
@@ -837,7 +892,13 @@ impl Plan {
                 std::mem::swap(&mut s.cursor, &mut prev.cursor)
             } else {
                 s.cursor = s.history.len() - 1;
-                for (lag, sample) in s.history.iter_mut().rev().enumerate() {
+                for (lag, sample) in s
+                    .history
+                    .iter_mut()
+                    .rev()
+                    .take(prev.history.len())
+                    .enumerate()
+                {
                     *sample = prev.get(lag).unwrap_or(EMPTY)
                 }
             }
@@ -996,6 +1057,36 @@ mod tests {
             assert_eq!(p.write(1, 1, 6856, 400.), None);
         });
     }
+    #[test]
+    fn resize_and_reroute() {
+        let key = TrackId::from_u128(2);
+        let mut v = payload();
+        v["modulators"][0]["source"] = follower(key);
+        let build = |lag| {
+            resolve(&track(), v.clone(), &[key])
+                .compile(48000, 120., lag, &[(key, 64)])
+                .unwrap()
+        };
+        let (mut a, mut b, mut c, mut d) = (build(2), build(5), build(1), build(1));
+        crate::alloc_guard::assert_no_alloc(|| {
+            for t in 0..480 {
+                a.push(t, &[[1.; 2]]);
+            }
+            b.transfer(&mut a);
+            assert_eq!(b.write(0, 3, 476, 200.), None);
+            assert!(plain(b.write(0, 2, 477, 200.)) > 1900.);
+            b.push(0, &[[0.; 2]]);
+            c.transfer(&mut b);
+            assert_eq!(c.write(0, 2, 478, 200.), None);
+            assert!(plain(c.write(0, 1, 479, 200.)) > 1900.);
+            assert!(plain(c.write(0, 0, 0, 200.)) > 1900.);
+            d.transfer_matching(&mut c, |k| k != key);
+            assert_eq!(d.write(0, 0, 0, 200.), None);
+            d.push(1, &[[0.; 2]]);
+            assert!((plain(d.write(0, 0, 1, 200.)) - 20.).abs() < 0.02);
+        });
+    }
+
     #[test]
     fn key_order_and_transfer() {
         let [a, b] = [2, 3].map(TrackId::from_u128);
@@ -1307,6 +1398,10 @@ mod tests {
         let t = track();
         assert_eq!(resolve(&t, v.clone(), &[]).active(), 0);
         let mut resolved = resolve(&t, v, &[b]);
+        assert_eq!(cycles(&[], &[((a, 3), a, c)]), BTreeSet::from([(a, 3)]));
+        let mut empty = resolve(&t, payload(), &[]);
+        assert!(empty.expand(|_| vec![]).is_empty());
+        assert_eq!(empty.active(), 0);
         let deps = resolved.dependencies(|_| vec![a, c]);
         assert_eq!(deps.len(), 2);
         let disabled = cycles(&[(c, b)], &deps);
