@@ -180,16 +180,18 @@ mod tests {
 
     #[test]
     fn steps_decimal_swing_fractional_boundaries() {
-        for (swing, division, odd_start) in [
-            (0.1_f32, 480_u32, 528.0_f64),
-            (0.2, 480, 576.0),
-            (0.3, 480, 624.0),
-            (0.4, 480, 672.0),
-            (0.55, 480, 744.0),
-            (0.58, 480, 758.4),
-            (0.6, 480, 768.0),
-            (0.3, 960, 1248.0),
-            (0.55, 960, 1488.0),
+        // Use independent signed positions. Subtracting 960 from rounded
+        // 758.4 gives the predecessor of -201.6, one tick ULP too early.
+        for (swing, division, odd_start, prior_start) in [
+            (0.1_f32, 480_u32, 528.0_f64, -432.0_f64),
+            (0.2, 480, 576.0, -384.0),
+            (0.3, 480, 624.0, -336.0),
+            (0.4, 480, 672.0, -288.0),
+            (0.55, 480, 744.0, -216.0),
+            (0.58, 480, 758.4, -201.6),
+            (0.6, 480, 768.0, -192.0),
+            (0.3, 960, 1248.0, -672.0),
+            (0.55, 960, 1488.0, -432.0),
         ] {
             let sample = |tick| {
                 steps(
@@ -202,15 +204,14 @@ mod tests {
                     },
                 )
             };
-            let pair = 2.0 * f64::from(division);
             assert_eq!(sample(odd_start.next_down()), -1.0, "{swing} {division}");
             assert_eq!(sample(odd_start), 1.0, "{swing} {division}");
             assert_eq!(
-                sample((odd_start - pair).next_down()),
+                sample(prior_start.next_down()),
                 -1.0,
                 "negative {swing} {division}"
             );
-            assert_eq!(sample(odd_start - pair), 1.0, "negative {swing} {division}");
+            assert_eq!(sample(prior_start), 1.0, "negative {swing} {division}");
         }
     }
 
