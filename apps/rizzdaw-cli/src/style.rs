@@ -339,6 +339,9 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
                 .map_err(|e| format!("{role}.source.rack: {e}"))?;
             drum.validate()
                 .map_err(|e| format!("{role}.source.rack: {e}"))?;
+            if drum.pads.iter().any(|p| p.sound.starts_with("slice:")) {
+                return Err(format!("{role}.source.rack: slice pads require a sample"));
+            }
             actions.push(json!({"op":"rack","rack":rack}));
         }
     }

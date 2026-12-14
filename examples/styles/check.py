@@ -1,6 +1,7 @@
 """Standalone schema checks. Pass a wired CLI path for the real song test."""
 import copy
 import json
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -16,7 +17,41 @@ PACK = HERE / 'minimal'
 CLI = sys.argv.pop() if len(sys.argv) == 2 else None
 
 
+def rack_track(role, sound):
+    pads = [dict(sound=s, gain_db=-6, steps=[v] + [0] * 15)
+            for s, v in [(sound, 96), ('hat', 0), ('perc', 0), ('clap', 0)]]
+    rack = dict(version=2, length=16, swing=0, pads=pads)
+    return dict(role=role, source=dict(rack=rack), chain=[], mix=dict(gain_db=-6, pan=0))
+
+
 class StyleTests(unittest.TestCase):
+    def assertRejected(self, root, pack, reason):
+        (root / 'style.json').write_text(json.dumps(pack))
+        for args in [('--check', root), ('--generate', root, '--seed', '7')]:
+            result = subprocess.run([CLI, 'style', *args], capture_output=True)
+            self.assertEqual(result.returncode, 64, result.stderr)
+            error = json.loads(result.stdout)['error']
+            self.assertEqual(error['code'], 'invalid_style')
+            self.assertIn(reason, error['message'])
+
+    @unittest.skipUnless(CLI, 'pass a wired rizzdaw-cli path')
+    def test_rack(self):
+        pack = json.loads((PACK / 'style.json').read_bytes())
+        pack['tracks'] = [rack_track('kick', 'slice:1')]
+        pack['sections'] = [dict(name='Probe', bars=1, energy=1, active=['kick'], variations=[0])]
+        pack['mix'].update(buses=[], ducks=[])
+        pack['agent'] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertRejected(root, pack, 'slice')
+            pack['tracks'] = [rack_track('kick', 'kick')]
+            (root / 'style.json').write_text(json.dumps(pack))
+            run(CLI, 'style', '--check', root)
+            song = build(CLI, root, 7, root / 'rack')
+            clip = json.loads(song.read_bytes())['project']['tracks'][0]['clips'][0]
+            self.assertEqual(clip['org.rizzdaw.rack'], pack['tracks'][0]['source']['rack'])
+            self.assertAudible(song, root / 'rack.wav')
+
     def test_schema(self):
         schema = json.loads((HERE.parents[1] / 'docs/schema/style.schema.json').read_bytes())
         jsonschema.Draft202012Validator.check_schema(schema)
@@ -56,14 +91,16 @@ class StyleTests(unittest.TestCase):
             root = Path(tmp)
             a, b = (build(CLI, PACK, 7, root / name) for name in ['a', 'b'])
             self.assertEqual(a.read_bytes(), b.read_bytes())
-            wav = root / 'mix.wav'
-            run(CLI, 'render', a, wav, '--pcm24')
-            with wave.open(str(wav)) as f:
-                self.assertEqual(f.getsampwidth(), 3)
-                pcm = f.readframes(f.getnframes())
-            peak = max(abs(int.from_bytes(pcm[i:i+3], 'little', signed=True))
-                       for i in range(0, len(pcm), 3))
-            self.assertTrue(1000 < peak < 8388607, peak)
+            self.assertAudible(a, root / 'mix.wav')
+
+    def assertAudible(self, song, wav):
+        run(CLI, 'render', song, wav, '--pcm24')
+        with wave.open(str(wav)) as f:
+            self.assertEqual(f.getsampwidth(), 3)
+            pcm = f.readframes(f.getnframes())
+        peak = max(abs(int.from_bytes(pcm[i:i+3], 'little', signed=True))
+                   for i in range(0, len(pcm), 3))
+        self.assertTrue(1000 < peak < 8388607, peak)
 
 
 if __name__ == '__main__':
