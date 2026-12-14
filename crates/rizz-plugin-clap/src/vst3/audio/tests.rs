@@ -17,6 +17,8 @@ struct Probe {
     buses: Cell<(i32, i32)>,
     context: Cell<Option<vst3::Steinberg::Vst::ProcessContext>>,
     last_ppq: Cell<f64>,
+    remap_at_start: Option<Arc<Controls>>,
+    remap_in_process: Option<Arc<Controls>>,
 }
 
 impl Class for Probe {
@@ -168,6 +170,9 @@ fn complete_tables_restore_every_pointer_and_silence_flag() {
 impl IAudioProcessorTrait for Probe {
     unsafe fn setProcessing(&self, state: u8) -> tresult {
         let counter = if state == 1 {
+            if let Some(controls) = &self.remap_at_start {
+                controls.invalidate_parameters();
+            }
             &self.starts
         } else {
             &self.stops
@@ -286,6 +291,9 @@ impl IAudioProcessorTrait for Probe {
                     *out.add(i) = src * gain[i];
                 }
             }
+        }
+        if let Some(controls) = &self.remap_in_process {
+            controls.invalidate_parameters();
         }
         self.result.get()
     }
@@ -455,6 +463,36 @@ fn dense_scheduler_block_keeps_last_release() {
     assert_eq!(probe.events.get(), 4096);
     assert_eq!(l, [1., 0.]);
     assert!(!controls.pending());
+}
+
+#[test]
+fn remap_at_processing_start_skips_native_audio() {
+    remap_during_checkout(true);
+}
+
+#[test]
+fn remap_in_process_discards_uncommitted_output_and_feedback() {
+    remap_during_checkout(false);
+}
+
+fn remap_during_checkout(at_start: bool) {
+    let controls = Controls::new(&[10]);
+    let probe = ComWrapper::new(Probe {
+        remap_at_start: at_start.then(|| controls.clone()),
+        remap_in_process: (!at_start).then(|| controls.clone()),
+        ..Probe::default()
+    });
+    controls.set(10, 0.5).unwrap();
+    let mut p = checkout(&probe, &controls, false);
+    let mut out = [1.; 7];
+    p.process(&[&[1.; 7]], &mut [&mut out], 7, &[]);
+    assert_eq!(probe.calls.get(), u32::from(!at_start));
+    assert_eq!(out, [0.; 7]);
+    assert!(controls.pending());
+    assert!(controls.take_changes().is_empty());
+    assert!(!controls.parameters_valid());
+    drop(p);
+    assert_eq!(probe.stops.get(), 1);
 }
 
 #[test]
