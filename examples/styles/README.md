@@ -16,6 +16,8 @@ The last command needs Python `jsonschema`. Omit the CLI argument for offline sc
 
 ## Authoring
 
+Budget long arrangements with four-bar racks. Set `length` to 64 and each pad's `cycle` to 16 for a repeating one-bar grid (or write all four bars with `extra`). Each print needs one clip action per placement, restarting at section boundaries. In the 16/8/16/8/8/8-bar test, three such tracks take 48 clip actions instead of 192. Three compose tracks add 36 actions across those sections, leaving room for the rack drafts, routing and mix within one 128-action recipe.
+
 Copy `minimal/style.json` and edit against `docs/schema/style.schema.json`. Each role names one track. Section bars are 4/4. Try seed 8: the second section starts on a different degree. The generator chooses `(seed + section index) mod variations.length` (wrapping u64), rotating all active progressions left by that many **selected** steps. Energy scales clip gain from −6 to 0 dB. Swing 56 places the second eighth at 56% of the beat; half/double-time are descriptive, not tempo multipliers. Keys describe the palette; compose roots and scales specify actual pitches.
 
 * Replace a source with `{"sample":"Tap.wav"}` for a sibling one-shot each bar, or `{"rack": ...}` with a complete v2 drum rack for a repeating 16/32/64-step print. `beat` prints racks and the rack op sets the Studio draft (last rack wins). Embedded rack data remains per clip. Rack swing comes from the rack itself.

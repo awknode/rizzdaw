@@ -55,6 +55,38 @@ class StyleTests(unittest.TestCase):
             self.assertAudible(song, root / 'rack.wav')
 
     @unittest.skipUnless(CLI, 'pass a wired rizzdaw-cli path')
+    def test_arrangement_budget(self):
+        pack = json.loads((PACK / 'style.json').read_bytes())
+        pack['tracks'].append(dict(copy.deepcopy(pack['tracks'][1]), role='sub'))
+        drums = [rack_track(role, sound) for role, sound in
+                 [('kick', 'kick'), ('snare', 'snare'), ('hats', 'hat')]]
+        pack['tracks'].extend(drums)
+        roles = [t['role'] for t in pack['tracks']]
+        pack['sections'] = [dict(name=f'Test {i}', bars=bars, energy=i / 6,
+                                 active=roles, variations=[0])
+                            for i, bars in enumerate([16, 8, 16, 8, 8, 8], 1)]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertRejected(root, pack, '128 actions')
+            for track in drums:
+                rack = track['source']['rack']
+                rack['length'] = 64
+                for pad in rack['pads']:
+                    pad['cycle'] = 16
+            (root / 'style.json').write_text(json.dumps(pack))
+            plan = json.loads(run(CLI, 'style', '--generate', root, '--seed', '7'))
+            self.assertEqual(plan['bars'], 64)
+            self.assertLessEqual(len(plan['recipe']['actions']), 128)
+            self.assertEqual(len(plan['clips']), 48 + 18)
+            song = build(CLI, root, 7, root / 'budget')
+            project = json.loads(song.read_bytes())['project']
+            tracks = {t['name']: t for t in project['tracks']}
+            for role in roles:
+                clips = tracks[role]['clips']
+                self.assertEqual(len(clips), 16 if role in ('kick', 'snare', 'hats') else 6)
+                self.assertEqual(sum(c['length_ticks'] for c in clips), 64 * 3840)
+
+    @unittest.skipUnless(CLI, 'pass a wired rizzdaw-cli path')
     def test_reserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             for path, value in RESERVED:
