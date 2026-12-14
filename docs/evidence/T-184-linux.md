@@ -1,12 +1,35 @@
 # T-184 · H1 callback measurement — Linux
 
 Base `87327959d0398a707e6cd34f948da75589afded9`, red `743e7d6`,
-candidate `041b8b25450d086c52eff7cbce83cc8df06f3094`. Independent review
-pending. The 128 → 480 → 256 fake-device run has three callbacks, 864 frames,
+initial candidate `041b8b25450d086c52eff7cbce83cc8df06f3094`, review fixes
+`fc72817`. The 128 → 480 → 256 fake-device run has three callbacks, 864 frames,
 min/max 128/480, last 256, **no fixed size**. The old `actual.buffer` alone
 could not distinguish this from a fixed 256 stream. The new `actual.fixed_buffer`
 is null for mixed, empty, interrupted, zero-size or overflowing measurements.
 Check `actual.null` independently: a fixed null timer is not hardware.
+
+## Review fixes · fc72817
+
+- `callback_frames.skipped` counts busy-slot silence separately on device and
+  null drivers. A forced 480-frame collision during installation followed by a
+  measured 256 yields `[256,1]`, one skip and **no fixed size**. Only rendered
+  callbacks contribute frames/service. Engine baseline reads now run inside
+  installation's exclusive slot. Skip counts start at the bind-time atomic load;
+  asynchronous backend xruns use their own baseline load through shutdown.
+- A fatal device report after the last poll is sticky on the generation retained
+  by the probe. The regression checks interrupted status after drop; the soak
+  final guard rejects the report. Clones replayed after open failure, rejected
+  negotiation, play failure and controller drop returned silence, with no xrun,
+  timing or fatal contamination. Callbacks activate at play and retire before
+  stream teardown. These tests use forced ordering, not hardware scheduling.
+- Same Cargo prefix as below: `cargo test --locked -p rizz-audio-io --lib`
+  before edits: 21 passed, exit 0. `cargo test --locked -p rizz-audio-io`
+  after edits: **59 passed, 0 failed, 1 ignored** (31 state machine), exit 0.
+  `bash /tmp/opencode/rd-env rustfmt --edition 2024 --check crates/rizz-audio-io/src/lib.rs crates/rizz-audio-io/tests/state_machine.rs apps/rizzdaw/src/audio/soak.rs`
+  and `git diff --check` exited 0. New state-machine fixture SHA-256:
+  `937d55de8e6eedb945d1c3ba848574ae65a2f745b64e527fd1d5b3575ca37a06`.
+  Desktop verification remains with the integrator. The release overhead
+  numbers below are for the initial candidate only; not rerun after review.
 
 ## What is measured
 
