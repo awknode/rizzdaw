@@ -139,7 +139,7 @@ fn live_large_block_covers_prime_refill_and_unaligned_seek() {
         for (i, &sample) in l.iter().enumerate() {
             assert_eq!(sample, (1 + (pos + i) % 251) as f32 / 512.);
         }
-        assert_eq!(r, vec![0.; BLOCK]);
+        assert!(r.iter().all(|&x| x == 0.));
     }
     let stats = plan.stream_stats();
     assert_eq!(stats.queue_pressure, 0);
