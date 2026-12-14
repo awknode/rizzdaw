@@ -63,3 +63,50 @@ out.
   builder log was not independently re-executed.
 
 I did not access forbidden sources (§0.2).
+
+---
+
+# T-257 · K1 independent Linux re-review · d61e7fe..395bb16
+
+**Approve — both prior findings resolved; no blocking findings.** HEAD
+`395bb1677838daf0b12b0fd4747552fa48a9bfba` (`task/T-257-nl-k1`, clean
+status). Only `crates/rizz-engine/src/music/scale.rs` changed since
+`d61e7fe`.
+
+## Findings resolved
+
+1. **Key overwrite protection fixed.** `ProjectKey::apply`
+   (`scale.rs:295-312`) now parses any existing `org.rizzdaw.key` through
+   `from_value` before inserting, so malformed/v2/future/extra-field keys
+   are rejected and the input document is left unchanged (mutation occurs
+   only on the returned clone after validation). Valid v1 keys can still be
+   replaced, and unrelated envelope fields/extensions are preserved. Tests
+   cover fresh insert, valid replacement, seven corrupt key values
+   (including v2, bad root/scale/extra/missing field, null, array),
+   immutability on rejection, and non-object `extensions`.
+2. **Detection normalization fixed.** `detect_key` (`scale.rs:174-221`)
+   rejects non-finite input, divides all bins by the maximum absolute
+   magnitude (returning empty when zero), then centers and correlates.
+   Normalized entries are bounded by 1, so mean/energy/covariance cannot
+   overflow; positive scalar multiples are invariant, equal/nonzero
+   histograms still return empty, and `f64::MAX` scores remain finite.
+   Added test covers 1e-250/1e250 factors on C-major and D-major runs,
+   score equality to 1e-12, `f64::MAX` weights, flat `f64::MAX`, and
+   NaN/±Inf bins.
+
+## Verified by inspection
+
+- Prior scale tables, degree wrapping/snap bounds, Krumhansl-Kessler
+  profiles/citation, and typed versioned `ProjectKey` remain unchanged and
+  valid; no new dependencies, no `rizz-core` contract edit, no audio-thread
+  path, no persistence dependency.
+- `/tmp/opencode/nl1-8894eaf/T-257-fix.log`: 8 `music::scale::` tests
+  passed (`test result: ok. 8 passed; 0 failed; 86 filtered out`), clippy
+  `-D warnings` finished, `EXIT:0`.
+- `git diff --check d82a5c6..HEAD` → clean (exit 0); independent
+  `python3 -B` stdin probe reproduced normalized ranking/score invariance
+  at 1e-250/1e250 and finite C-major ranking for `f64::MAX` bins.
+- Did not run Cargo builds, tests, clippy or rustfmt; builder log not
+  independently re-executed.
+
+I did not access forbidden sources (§0.2).
