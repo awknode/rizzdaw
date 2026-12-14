@@ -927,6 +927,106 @@ mod mix_tests {
     use rizzdaw_cli::Staging;
 
     #[test]
+    fn root_error_blocks_focused_mixer_keys_and_fader_from_first_pass() {
+        use egui::{Context, Event, Key, Modifiers, RawInput, Rect, ViewportId, pos2, vec2};
+        use rizz_ui::app_shell::detached::DetachablePanel::Mixer;
+        use std::{cell::RefCell, rc::Rc};
+
+        let dir = Staging::new(&std::env::temp_dir()).unwrap();
+        let ctx = Context::default();
+        ctx.set_embed_viewports(false);
+        let mut app = RizzApp::null_audio(&ctx, dir.path()).unwrap();
+        app.command(CommandId::ToggleMixerWindow);
+        app.session
+            .apply(ModelAction::SetMasterVolume(-4.))
+            .unwrap();
+        let queue = Rc::new(RefCell::new(Vec::new()));
+        let events = queue.clone();
+        Context::set_immediate_viewport_renderer(move |ctx, viewport| {
+            assert_eq!(viewport.ids.this, Mixer.id());
+            let mut raw = RawInput {
+                viewport_id: Mixer.id(),
+                screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1440., 360.))),
+                focused: true,
+                events: events.take(),
+                ..Default::default()
+            };
+            let info = raw.viewports.entry(Mixer.id()).or_default();
+            info.parent = Some(ViewportId::ROOT);
+            info.focused = Some(true);
+            let mut draw = viewport.viewport_ui_cb;
+            let _ = ctx.run_ui(raw, |ui| {
+                assert!(ui.input(|i| i.focused && i.viewport().focused == Some(true)));
+                draw(ui);
+            });
+        });
+        let frame = |app: &mut RizzApp, events| {
+            queue.replace(events);
+            let raw = RawInput {
+                focused: false,
+                screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1440., 900.))),
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(raw, |ui| app.ui(ui));
+            assert!(queue.borrow().is_empty());
+        };
+        let keys = || {
+            [(Key::Z, Modifiers::COMMAND), (Key::Space, Modifiers::NONE)]
+                .into_iter()
+                .flat_map(|(key, modifiers)| {
+                    [true, false].map(|pressed| Event::Key {
+                        key,
+                        physical_key: None,
+                        modifiers,
+                        pressed,
+                        repeat: false,
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        let drag = |app: &mut RizzApp| {
+            // Master fader, 1440-point native viewport. Repeat the identical
+            // gesture after dismissal so a miss cannot satisfy the negative case.
+            let start = pos2(1318., 110.);
+            let end = start + vec2(0., 32.);
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            frame(app, vec![Event::PointerMoved(start)]);
+            frame(app, vec![button(start, true)]);
+            frame(app, vec![Event::PointerMoved(end)]);
+            frame(app, vec![button(end, false)]);
+        };
+        frame(&mut app, vec![]);
+        let depth = app.session.undo_len();
+        app.windows.error = Some("Test host error".into());
+        frame(&mut app, keys());
+        drag(&mut app);
+        assert_eq!(app.session.undo_len(), depth);
+        assert_eq!(app.session.doc().master_volume_db, -4.);
+        assert!(!app.session.engine().playing);
+        app.windows.error = None;
+        for _ in 0..3 {
+            frame(&mut app, vec![]);
+        }
+        frame(&mut app, keys());
+        assert_eq!(app.session.undo_len(), depth - 1);
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        while !app.session.engine().playing {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(3));
+            frame(&mut app, vec![]);
+        }
+        let original = app.session.doc().master_volume_db;
+        drag(&mut app);
+        assert_ne!(app.session.doc().master_volume_db, original);
+        assert_eq!(app.session.undo_len(), depth);
+    }
+
+    #[test]
     fn project_menu_opens_production_library_and_keeps_history_clean() {
         let dir = Staging::new(&std::env::temp_dir()).unwrap();
         let mut h = Harness::builder()
