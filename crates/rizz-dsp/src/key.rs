@@ -1,5 +1,110 @@
 //! External detector inputs for built-in devices.
 
+use crate::{
+    LogSmoother,
+    util::{ramp_samples, read_param},
+};
+use rizz_core::params::ParamDesc;
+use rizz_core::{
+    BuiltinKind,
+    processor::{ParamBlock, Processor},
+};
+
+/// Native devices implementing the CR-015 override.
+#[must_use]
+pub fn supports_key(kind: BuiltinKind) -> bool {
+    matches!(kind, BuiltinKind::Compressor | BuiltinKind::Gate)
+}
+
+/// Read-only stereo control signal aligned to this processing span.
+#[derive(Clone, Copy)]
+pub struct StereoKey<'a> {
+    /// Left input.
+    pub left: &'a [f32],
+    /// Right input.
+    pub right: &'a [f32],
+}
+
+impl<'a> From<(&'a [f32], &'a [f32])> for StereoKey<'a> {
+    fn from((left, right): (&'a [f32], &'a [f32])) -> Self {
+        Self { left, right }
+    }
+}
+
+/// Typed implementation behind both core entry points. No retained borrows.
+pub trait KeyedProcessor: Processor {
+    /// Process in place; absent keys use the internal detector.
+    fn process_keyed(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        frames: usize,
+        params: &ParamBlock,
+        key: Option<StereoKey<'_>>,
+    );
+}
+
+/// First-order high-pass, independent channel memories before stereo linking.
+#[derive(Debug, Default)]
+pub(crate) struct KeyFilter {
+    cutoff: Option<LogSmoother>,
+    hz: f32,
+    norm: f64,
+    state: [f64; 2],
+}
+
+impl KeyFilter {
+    pub fn select<'a>(
+        &mut self,
+        key: Option<StereoKey<'a>>,
+        params: &ParamBlock,
+        descs: &[ParamDesc],
+        base: usize,
+        sr: u32,
+    ) -> Option<StereoKey<'a>> {
+        let key = key.filter(|_| read_param(params, descs, base) >= 0.5);
+        if key.is_some() && read_param(params, descs, base + 1) >= 0.5 {
+            let hz = read_param(params, descs, base + 2);
+            self.cutoff
+                .get_or_insert_with(|| {
+                    LogSmoother::new(hz, ramp_samples(descs[base + 2].smoothing_ms, sr))
+                })
+                .set_target(hz);
+        } else {
+            *self = Self::default();
+        }
+        key
+    }
+
+    pub fn peak(&mut self, key: StereoKey<'_>, i: usize, sr: u32) -> f32 {
+        let mut frame = [key.left, key.right].map(|channel| {
+            channel
+                .get(i)
+                .copied()
+                .filter(|x| x.is_finite())
+                .unwrap_or_default()
+        });
+        if let Some(cutoff) = &mut self.cutoff {
+            let hz = cutoff.next_value();
+            if hz != self.hz {
+                self.hz = hz;
+                let g = (std::f64::consts::PI * (f64::from(hz) / f64::from(sr)).min(0.48)).tan();
+                self.norm = 1. / (1. + g);
+            }
+            for (x, state) in frame.iter_mut().zip(&mut self.state) {
+                let delta = f64::from(*x) - *state;
+                let hp = self.norm * delta;
+                *state += 2. * (delta - hp);
+                if state.abs() < 1e-30 {
+                    *state = 0.;
+                }
+                *x = hp as f32;
+            }
+        }
+        frame[0].abs().max(frame[1].abs())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{alloc_guard::assert_no_alloc, create_builtin};
