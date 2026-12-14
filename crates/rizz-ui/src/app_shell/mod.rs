@@ -72,6 +72,8 @@ pub struct Workspace {
     pub replace_dock: bool,
     /// Another editor owns shortcuts; the shell still accepts pointer input.
     pub editor_focus: bool,
+    /// A root dialog may own input before egui has installed its modal layer.
+    pub host_blocked: bool,
     /// A take, worker or nested dialog requires a read-only backdrop.
     pub locked: bool,
 }
@@ -404,7 +406,12 @@ impl RizzUi {
         self.layout.track_height = self.arrange.track_height;
         self.last_central_rect = central;
 
-        self.show_mixer_window(&ctx, model, &mut intents, modal_open || workspace.locked);
+        self.show_mixer_window(
+            &ctx,
+            model,
+            &mut intents,
+            modal_open || workspace.host_blocked || workspace.locked,
+        );
 
         // Disabled widgets alone cannot guard raw drops or deferred actions.
         if workspace.locked {
