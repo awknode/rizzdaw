@@ -60,6 +60,16 @@ pub trait ProcessorFactory {
     /// compile warning is reported.
     fn create(&self, kind: BuiltinKind, slot: &DeviceSlot) -> Result<Box<dyn Processor>, String>;
 
+    /// Track identity for Crush's deterministic jitter. Master uses `None`.
+    /// Existing custom factories retain control of admission and creation.
+    fn create_crush(
+        &self,
+        slot: &DeviceSlot,
+        _owner: Option<rizz_core::TrackId>,
+    ) -> Result<Box<dyn Processor>, String> {
+        self.create(BuiltinKind::Crush, slot)
+    }
+
     /// Allow a native processor to receive the transport timeline. Custom
     /// factories still control all device creation unless they opt in.
     fn create_clocked(&self, _kind: BuiltinKind) -> Option<rizz_dsp::clocked::Effect> {
