@@ -2,8 +2,20 @@
 
 Base `ff01ac7`, red `90c25a1` (new transport-only negotiation refusal;
 red inferred from old parser, not executed separately), candidate `53411fd`.
-Builder inspection only; **test execution and independent review pending**.
-See [wire draft and A3 examples](../changes/CR-draft-T-189.md).
+Builder inspection and integrator verification. See [wire contract and A3 examples](../changes/CR-009.md).
+
+## Integrated verification
+
+From the complete `core` worktree at `6ef5a8f` and again at `fe60e21` source,
+`bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/core CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo test --locked -p rizzdaw --lib link::`
+passed 13 tests, 0 failed, 0 ignored. The second run took 21.27 s on the
+shared VM. It includes the two independent review repairs: a snapshot UUID
+and exact selection comparison bind subsequent pages to the same generation;
+write-side EOF is required for the new proposal frames before UI dispatch.
+Regression tests cover a changed selection on page two and a second packet
+after a complete line. A real loopback client and UI harness verified reject,
+accept, replay, one undo, redo and reopening at −3 dB. Existing v1 playback
+clients retain the original framing. MCP and audible preview belong to A3.
 
 ## Design and compatibility
 

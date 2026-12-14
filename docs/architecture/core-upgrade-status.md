@@ -22,7 +22,7 @@ Each task branch is `task/<number>-<ID>`. Column **Owner** identifies the assign
 | P2 | task/T-186-P2 | VST3 | P1 | active | — | — | — | — | P4 before rollout |
 | P3 | task/T-187-P3 | CLAP | P1 | active | — | — | — | — | P4 before rollout |
 | Q2 | task/T-188-Q2 | Load | Q1 | harness accepted | `07f2fc5` | worst-pair and raw evidence rules revised | 5 Rust before review and 9 comparator passed | [130 exploratory runs](../evidence/T-188-linux.md), sparse paired median +98.01% | unqualified; 19 extra deep misses in losing pairs |
-| A2 | task/T-189-A2 | Proposals | A1 | active | — | — | — | — | wire review |
+| A2 | task/T-189-A2 | Proposals | A1 | accepted opt-in | `53411fd` + `fe60e21` | snapshot and framing fixed | [13 Link tests passed](../evidence/T-189-linux.md) | 21.27 s debug suite | A3 for audition and bridge |
 | L2 | task/T-190-L2 | Range | L1 Q1 | revision | `807eea5` | engine fault and synth fallback findings | 17 CLI, 13 analysis passed | 23975 frames exact; two tracks 3.94–4.60 s debug | refusal retest |
 | I2 | task/T-191-I2 | Ownership | I1 | offline model | `9262a8a` + `cebd2d8` | staged ownership, generation and active privacy | 8 model tests | [640 cases](../evidence/T-191-linux.md) | live exception requires decision |
 | H2 | task/T-192-H2 | Periods | H1 | partial | `350db5e` + `c039447` | default multiple and endpoint ID lifetime fixed | 68 audio I/O before review; 4 periods + MSVC-target Clippy after | [native protocol](../evidence/T-192-linux.md) | Windows hardware |

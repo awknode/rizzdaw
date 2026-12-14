@@ -40,3 +40,4 @@ Each `CR-nnn.md` must contain these sections:
 | CR-006 | Shared application clip gain (T-182) | accepted for core preview |
 | CR-007 | Bounded main-only layout policy (T-179) | accepted for adapter development |
 | CR-008 | Opt-in verified native WAV pages (T-185) | accepted for bounded experiments |
+| CR-009 | Redacted selection and local gain approval (T-189) | accepted for opt-in Link preview |
