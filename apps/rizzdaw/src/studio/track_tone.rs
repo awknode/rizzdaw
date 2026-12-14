@@ -170,20 +170,19 @@ impl Studio {
                 browser.notice = if session.audio.null {
                     "Null audio · audition muted".into()
                 } else {
-                    self.keys
-                        .play(
-                            crate::midi::synth::audition(
-                                browser.choice,
-                                60,
-                                105,
-                                rate,
-                                session.doc().tempo_bpm,
-                            ),
+                    self.play_keys(
+                        crate::midi::synth::audition(
+                            browser.choice,
+                            60,
+                            105,
                             rate,
-                            false,
-                        )
-                        .err()
-                        .unwrap_or_default()
+                            session.doc().tempo_bpm,
+                        ),
+                        rate,
+                        false,
+                    )
+                    .err()
+                    .unwrap_or_default()
                 };
             }
             Some(Action::Set(voice)) => {

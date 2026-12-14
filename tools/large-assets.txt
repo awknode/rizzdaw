@@ -6,3 +6,5 @@ ad5ba4328e05b094443ba71863ee518a0a6302ef examples/showcase/paper-lanterns/Violin
 c712980667ecaa7d2451d7cd1abdf918c14fb2da website/media/audio/neon-cathedral.mp3
 1d633d7bad821731c497bd1aa0e26b1139964012 website/media/audio/paper-lanterns.mp3
 02bd203c715f0823461b5e4fcab074c282e7d8d9 website/media/audio/silt-radio.mp3
+# Owner-approved original Windows 0.8.3 evidence from bce461b. See docs/assets-policy.md.
+3c30a88f54f315d99845b555ef397b91786f4eb6 docs/evidence/acceptance-gui-arrange.png

@@ -240,6 +240,163 @@ fn validate_and_info_commands() {
 }
 
 #[test]
+fn verified_paged_export_matches_resident_and_refuses_changed_input() {
+    let temp = TempDir::new("paged-export");
+    let project = dsp_project(&temp.path);
+    let run = |name: &str, setting: &str, block: &str, rate: &str| {
+        let path = temp.path.join(name);
+        let out = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+            .env("RIZZ_PAGED_EXPORT", setting)
+            .arg("render")
+            .arg(&project)
+            .arg(&path)
+            .args(["--range", "1", "--block", block, "--rate", rate])
+            .output()
+            .unwrap();
+        (path, out)
+    };
+    for block in ["64", "256", "480", "512", "4096"] {
+        let (resident, output) = run(&format!("resident-{block}.wav"), "0", block, "48000");
+        assert_success(&output);
+        assert!(!stderr(&output).contains("paged export:"));
+        let (paged, output) = run(&format!("paged-{block}.wav"), "1", block, "48000");
+        assert_success(&output);
+        assert!(
+            stderr(&output).contains("paged export: verified WAV"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(
+            std::fs::read(paged).unwrap() == std::fs::read(resident).unwrap(),
+            "block {block}"
+        );
+    }
+    let (reference, output) = run("reference.wav", "0", "512", "44100");
+    assert_success(&output);
+    let (converted, output) = run("converted.wav", "1", "512", "44100");
+    assert_success(&output);
+    assert!(stderr(&output).contains("paged export: resident fallback"));
+    assert!(std::fs::read(converted).unwrap() == std::fs::read(reference).unwrap());
+    let source = temp.path.join("dsp-media.wav");
+    let mut bytes = std::fs::read(&source).unwrap();
+    let i = bytes.len() - 4;
+    bytes[i] ^= 1;
+    std::fs::write(source, bytes).unwrap();
+    let (path, output) = run("changed.wav", "1", "512", "48000");
+    assert_eq!(output.status.code(), Some(4));
+    assert!(!path.exists());
+    let (path, output) = run("changed-rate.wav", "1", "512", "44100");
+    assert_eq!(output.status.code(), Some(4));
+    assert!(!path.exists());
+    no_staging(&temp.path);
+}
+
+// Hash the fixture *after* damage: identity alone cannot prove completeness.
+fn fallback_refusal(bytes: &[u8], channels: u16, rate: u32, frames: u64, message: &str) {
+    let temp = TempDir::new("fallback");
+    let path = temp.path.join("input.wav");
+    std::fs::write(&path, bytes).unwrap();
+    let id = MediaId::new();
+    let media = MediaRef::new(
+        id,
+        path.to_string_lossy().into_owned(),
+        rizz_media::to_hex(&blake3::hash(bytes)),
+        channels,
+        rate,
+        frames,
+    )
+    .unwrap();
+    let clip = Clip::new(ClipId::new(), id, Ticks(0), Ticks(10)).unwrap();
+    let doc = project_with_clip("fallback", media, id, clip, vec![]);
+    let project = save_project(&temp.path, "fixture.rizz", &doc);
+    let out = temp.path.join("mix.wav");
+    let output = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+        .env("RIZZ_PAGED_EXPORT", "1")
+        .arg("render")
+        .arg(project)
+        .arg(&out)
+        .args(["--rate", "44100"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4), "{}", stderr(&output));
+    assert!(stderr(&output).contains(message), "{}", stderr(&output));
+    assert!(!out.exists());
+    no_staging(&temp.path);
+}
+
+#[test]
+fn paged_fallback_short_wav_matches_resident_and_reports_once() {
+    let temp = TempDir::new("short");
+    let (media, id, _) = write_media(&temp.path, "short.wav", vec![0.25; 8192], 48000);
+    let clip = Clip::new(ClipId::new(), id, Ticks(0), Ticks(320)).unwrap();
+    let doc = project_with_clip("short", media, id, clip, vec![]);
+    let project = save_project(&temp.path, "short.rizz", &doc);
+    let run = |mode: &str| {
+        let out = temp.path.join(format!("short-{mode}.wav"));
+        let output = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+            .env("RIZZ_PAGED_EXPORT", mode)
+            .arg("render")
+            .arg(&project)
+            .arg(&out)
+            .args(["--rate", "48000"])
+            .output()
+            .unwrap();
+        assert_success(&output);
+        (std::fs::read(out).unwrap(), stderr(&output))
+    };
+    let (resident, _) = run("0");
+    let (paged, diagnostics) = run("1");
+    assert!(resident == paged);
+    assert!(diagnostics.starts_with("paged export: resident fallback (Short: 1"));
+    assert_eq!(diagnostics.matches("resident fallback").count(), 1);
+}
+
+#[test]
+fn paged_fallback_rejects_mismatched_project_geometry() {
+    let wav = rizz_fixtures::wav_bytes(&[vec![0.5; 1024]], 48000, rizz_fixtures::WavFormat::Int16)
+        .unwrap();
+    for (channels, rate, frames) in [
+        (1, 48000, 512),
+        (1, 48000, 2048),
+        (1, 96000, 1024),
+        (2, 48000, 1024),
+    ] {
+        fallback_refusal(&wav, channels, rate, frames, "metadata");
+    }
+}
+
+#[test]
+fn paged_fallback_rejects_early_eof_after_rate_selection() {
+    let mut wav =
+        rizz_fixtures::wav_bytes(&[vec![0.5; 4096]], 48000, rizz_fixtures::WavFormat::Int16)
+            .unwrap();
+    wav.truncate(wav.len() - 512);
+    let len = (wav.len() - 8) as u32;
+    wav[4..8].copy_from_slice(&len.to_le_bytes());
+    fallback_refusal(&wav, 1, 48000, 4096, "incomplete");
+}
+
+#[test]
+fn paged_fallback_rejects_nonfinite_tail_outside_clip() {
+    let mut samples = vec![0.5; 1024];
+    samples[1023] = f32::NAN;
+    let wav =
+        rizz_fixtures::wav_bytes(&[samples], 48000, rizz_fixtures::WavFormat::Float32).unwrap();
+    fallback_refusal(&wav, 1, 48000, 1024, "non-finite");
+}
+
+#[test]
+fn paged_fallback_refuses_unsupported_channels_explicitly() {
+    let wav = rizz_fixtures::wav_bytes(
+        &vec![vec![0.5; 1024]; 3],
+        48000,
+        rizz_fixtures::WavFormat::Int16,
+    )
+    .unwrap();
+    fallback_refusal(&wav, 3, 48000, 1024, "unsupported");
+}
+
+#[test]
 fn render_is_sample_accurate_block_independent_and_deterministic_with_real_dsp() {
     let temp = TempDir::new("render-equivalence");
     let project = dsp_project(&temp.path);
@@ -503,6 +660,80 @@ fn scan_plugins_child_protocol_and_cached_parent_scan() {
 }
 
 #[test]
+fn scan_plugins_preserves_gui_quarantine_without_reporting_or_retrying_it() {
+    use rizz_plugin::{CacheEntry, EntryStatus, FileKey, ProbeOutcome, ScanCache, scan_with_cache};
+
+    let temp = TempDir::new("shared-cache");
+    let gui = temp.path.join("gui-only");
+    let cli = temp.path.join("cli");
+    std::fs::create_dir(&gui).unwrap();
+    std::fs::create_dir(&cli).unwrap();
+    let cache_path = temp.path.join("RizzDAW/plugins/clap-cache.json");
+    let locked = gui.join("locked.clap");
+    let pending = gui.join("pending.vst3");
+    let removed = gui.join("removed.clap");
+    let changed = gui.join("changed.clap");
+    let stale = gui.join("stale.clap");
+    let visible = cli.join("visible.clap");
+    let mut before = ScanCache::new();
+    for path in [&locked, &pending, &removed, &changed, &stale, &visible] {
+        std::fs::write(path, b"invalid module").unwrap();
+        before.upsert(CacheEntry {
+            key: FileKey::from_file(path).unwrap(),
+            status: if path == &stale {
+                EntryStatus::Ok { plugins: vec![] }
+            } else {
+                EntryStatus::Failed {
+                    reason: "previous timeout".into(),
+                    retry: false,
+                }
+            },
+        });
+    }
+    assert!(before.mark_retry(&pending));
+    assert!(before.mark_retry(&visible));
+    before.save(&cache_path).unwrap();
+    std::fs::remove_file(&removed).unwrap();
+    std::fs::write(&changed, b"replacement").unwrap();
+    std::fs::write(&stale, b"replacement").unwrap();
+
+    let scan = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+        .arg("scan-plugins")
+        .env("HOME", &temp.path)
+        .env("COMMONPROGRAMFILES", &temp.path)
+        .env("LOCALAPPDATA", &temp.path)
+        .env("CLAP_PATH", &cli)
+        .output()
+        .unwrap();
+    assert_success(&scan);
+    let mut after = ScanCache::load(&cache_path).unwrap();
+    for path in [&locked, &pending] {
+        assert_eq!(after.entry_for_path(path), before.entry_for_path(path));
+    }
+    for path in [&removed, &changed, &stale] {
+        assert!(after.entry_for_path(path).is_none());
+    }
+    assert!(!after.needs_probe(&FileKey::from_file(&visible).unwrap()));
+    assert!(stderr(&scan).contains("visible.clap"));
+    assert!(!stderr(&scan).contains("gui-only"));
+    assert!(!stderr(&scan).contains("previous timeout"));
+    // System roots may contribute other failures on developer machines.
+    let failed = format!("failed={}", after.failed().count() - 2);
+    assert!(stdout(&scan).split_whitespace().any(|s| s == failed));
+
+    let summary = scan_with_cache(
+        &[locked, pending.clone()],
+        &mut after,
+        |path| {
+            assert_eq!(path, pending, "only explicit Retry can lift quarantine");
+            ProbeOutcome::Failed("retried".into())
+        },
+        |_, _, _| {},
+    );
+    assert_eq!((summary.probed, summary.cached), (1, 1));
+}
+
+#[test]
 fn help_documents_commands_and_exit_codes() {
     let help = cli(&[OsStr::new("--help")]);
     assert_success(&help);
@@ -700,6 +931,98 @@ fn scanned_clap_gain_after_compressor_matches_half_the_dry_mix() {
     failure(&path_id, "Unavailable CLAP");
     std::fs::write(&plugin, b"changed since scan").unwrap();
     failure(&wet, "Unavailable CLAP");
+}
+
+#[path = "../../../crates/rizz-plugin-clap/tests/common/mod.rs"]
+mod clap_fixture;
+
+fn check_clap_process_failure(paged: bool) {
+    use rizz_core::{Passthrough, PluginInstanceId};
+    use rizz_plugin::{CacheEntry, EntryStatus, FileKey, ScanCache};
+    use serde_json::json;
+
+    let temp = TempDir::new("clap-process");
+    let dir = &temp.path;
+    let path = clap_fixture::plugin_path(clap_fixture::Variant::Instrument);
+    let cache_path = dir.join("plugins.json");
+    let mut cache = ScanCache::new();
+    cache.upsert(CacheEntry {
+        key: FileKey::from_file(&path).unwrap(),
+        status: EntryStatus::Ok {
+            plugins: rizz_plugin_clap::scan_one(&path).unwrap(),
+        },
+    });
+    cache.save(&cache_path).unwrap();
+
+    // A separate silent audio track exercises the actual paged driver even
+    // when the instrument replaces its own backing clip with a live score.
+    let (media, id, _) = write_media(dir, "silent.wav", vec![0.; 96_000], 48_000);
+    let clip = || Clip::new(ClipId::new(), id, Ticks::ZERO, Ticks(3840)).unwrap();
+    let base = project_with_clip("pulse", media, id, clip(), vec![]);
+    let pulse = DeviceSlot::new(
+        DeviceId::new(),
+        DeviceKind::Clap {
+            plugin_id: "org.rizzdaw.test-pulse".into(),
+            plugin_name: "Pulse".into(),
+            instance: PluginInstanceId::new(),
+            state: None,
+        },
+    );
+    let track =
+        Track::new(TrackId::new(), "Pulse", Rgb::new(1, 2, 3)).with_devices(vec![Arc::new(pulse)]);
+    // Pulse accepts 16 voices and returns a CLAP process error on the 17th.
+    // Start after several good blocks so partial output must be discarded.
+    for voices in [16, 17] {
+        let notes: Vec<_> = (60..60 + voices)
+            .map(|key| json!({"start": 240, "duration": 960, "key": key, "velocity": 4}))
+            .collect();
+        let data = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+            "version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Chromatic",
+            "notes":notes
+        }}});
+        let score = clip().with_passthrough(Passthrough::from_json(data.to_string()));
+        let doc = base
+            .clone()
+            .with_track(Arc::new(track.clone().with_clip(Arc::new(score))));
+        let project = save_project(dir, "pulse.rizz", &doc);
+        let out = dir.join(format!("voices-{voices}.wav"));
+        let result = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+            .env("RIZZ_PAGED_EXPORT", if paged { "1" } else { "0" })
+            .arg("render")
+            .arg(project)
+            .arg(&out)
+            .args([
+                "--range",
+                "1",
+                "--block",
+                "512",
+                "--trust-instruments",
+                "--plugin-cache",
+            ])
+            .arg(&cache_path)
+            .output()
+            .unwrap();
+        let log = stderr(&result);
+        assert_eq!(log.contains("paged export: verified WAV"), paged, "{log}");
+        if voices == 16 {
+            assert_success(&result);
+            assert!(read_float_wav(&out).1.iter().any(|v| v.abs() > 0.1));
+        } else {
+            assert_eq!(result.status.code(), Some(4), "{log}");
+            assert!(!out.exists());
+        }
+        no_staging(dir);
+    }
+}
+
+#[test]
+fn resident_clap_process_failure_prevents_publication() {
+    check_clap_process_failure(false);
+}
+
+#[test]
+fn paged_clap_process_failure_prevents_publication() {
+    check_clap_process_failure(true);
 }
 
 #[cfg(any(windows, target_os = "linux"))]

@@ -61,6 +61,26 @@ to `127.0.0.1` on the paired port, without authenticating the listener. Each
 live tool call opens one connection with a two-second I/O deadline and one
 UTF-8 JSON line each way (16,384 bytes including the newline).
 
+## Architecture preview: review permissions
+
+The standard stdio bridge currently exposes neither desktop gain proposals
+nor project range review. Use the [saved-project CLI](agent-guide.md#review-a-saved-range-architecture-preview)
+for native range reports. File write permission and playback control do
+not authorize proposals, instrument loading or review rendering.
+
+Version 1 pairings allow status and optional playback only. The desktop
+rejects negotiation, selection, proposal and receipt requests even when the
+client has transport permission. Proposal support requires a fresh v2
+pairing with mutual authentication on every connection. That transport is
+pending implementation. Prototype users will need to pair again. Keep v1
+credentials private; there is no automatic upgrade or downgrade.
+
+For contributors, the [local decision and audition journey](evidence/T-195-journey-linux.md)
+uses a test-only server. `tools/test_link_proposals.py` uses synthetic
+credentials and `tools/test_workshop_review.py` exercises a fake workshop. The
+[activation draft](changes/CR-draft-T-195.md) tracks the listener identity
+requirement. Keep those fixtures separate from real pairing files.
+
 ## Measure or make a beat
 
 Call `rizz_wavs` with `{}` to list workshop WAV filenames. Pass one to

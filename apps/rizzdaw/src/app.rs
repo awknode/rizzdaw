@@ -105,12 +105,25 @@ impl RizzApp {
         self.windows.export.open(&self.session);
     }
 
+    fn stop_for_comparison(&mut self) {
+        // Includes pending browser decodes and a draining take player.
+        self.files.stop();
+        self.takes = Default::default();
+        if self.in_arrangement() {
+            self.studio.stop_for_comparison();
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if ctx.input(|i| i.viewport().close_requested()) {
             self.link.disconnect();
         }
         self.link.banner(ui, &mut self.session);
+        if self.link.preparing_preview() {
+            // A new local preview action later in this pass takes priority.
+            self.stop_for_comparison();
+        }
         let was_available = self.link_available();
         if let Err(e) = self.session.begin_frame() {
             self.windows.error = Some(e);
@@ -157,6 +170,8 @@ impl RizzApp {
         } else {
             self.workspace(ui);
         }
+        self.studio
+            .resume_audition(&mut self.session, || self.link.cancel_preview());
         self.studio.guard_meter(
             &self.session,
             self.in_arrangement() && ctx.input(|i| i.focused),
@@ -267,6 +282,7 @@ impl RizzApp {
             }
         }
         if let Some((id, at)) = self.shell.arrange.audition.take() {
+            self.link.cancel_preview();
             self.files.stop();
             if self.studio.record_panel_open() {
                 self.shell
@@ -387,6 +403,7 @@ impl RizzApp {
                     self.files.remember(&path);
                 }
                 DockAction::Preview(path) | DockAction::InspectSound(path) => {
+                    self.link.cancel_preview();
                     self.files.remember(&path);
                     self.files.preview(path, self.session.audio.null);
                 }

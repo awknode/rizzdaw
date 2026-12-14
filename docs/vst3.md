@@ -58,4 +58,3 @@ of live processors.
   buses are not yet routable. Plugins whose main bus cannot do stereo, or
   with unsound topologies, stay disabled, and the scanner cache migrates
   automatically so previously rejected plugins are reconsidered.
-

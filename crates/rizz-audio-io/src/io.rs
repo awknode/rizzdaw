@@ -36,6 +36,7 @@
 //! re-prepared at the new rate when `RateChanged` is delivered.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender};
@@ -179,11 +180,49 @@ pub struct AudioIo {
     last_check: Option<Instant>,
 }
 
+impl Drop for AudioIo {
+    fn drop(&mut self) {
+        self.close_stream();
+    }
+}
+
 impl AudioIo {
     /// Install instrumentation between callbacks. A busy bridge must be retried
-    /// by the caller; do not hold it while allocating the histogram.
+    /// by the caller; allocate a fresh probe before attempting installation.
+    /// A previously installed probe cannot be reused. Reopening even at the
+    /// same rate interrupts the measurement; the next driver needs a new one.
     pub fn try_measure(&self, timing: Arc<crate::CallbackTiming>) -> bool {
-        self.slot.try_with(|b| b.timing = Some(timing)).is_some()
+        self.try_measure_with_baseline(timing, || ()).is_some()
+    }
+
+    /// On the control thread, take the baseline while the render slot is still
+    /// held. Only read atomics here. Backend events race independently: their
+    /// boundary is the baseline counter load, not a particular engine call.
+    pub fn try_measure_with_baseline<T>(
+        &self,
+        timing: Arc<crate::CallbackTiming>,
+        baseline: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let signals = self
+            .signals
+            .as_ref()
+            .or_else(|| self.null.as_ref().map(|n| &n.signals))?;
+        self.slot
+            .try_with(|b| {
+                if !timing.bind(
+                    b.generation,
+                    b.sample_rate(),
+                    self.null.is_some(),
+                    signals.clone(),
+                ) {
+                    return None;
+                }
+                if let Some(old) = b.timing.replace(timing) {
+                    old.interrupt();
+                }
+                Some(baseline())
+            })
+            .flatten()
     }
 
     /// Creates a controller in the `Null` state with the Null driver
@@ -351,6 +390,7 @@ impl AudioIo {
     pub fn try_reprepare(&mut self) -> bool {
         self.slot
             .try_with(|bridge| {
+                bridge.next_generation();
                 bridge.prepare(bridge.sample_rate(), bridge.max_block());
                 // Acknowledge the old backend fault before releasing the slot;
                 // a fault from the next invocation must stay observable.
@@ -519,7 +559,10 @@ impl AudioIo {
         }
         let max_block = fmt.buffer_size.max(request.buffer_size).max(1);
         let old_rate = self.prepare_renderer(fmt.sample_rate, max_block);
+        // Attempts start inert, including unsupported formats and open errors.
+        signals.active.store(true, Ordering::Release);
         if let Err(e) = stream.play() {
+            signals.active.store(false, Ordering::Release);
             drop(stream);
             // A failed play after a rate change must not leave a 44.1 kHz
             // renderer on a 48 kHz null clock, or announce a phantom change.
@@ -552,6 +595,7 @@ impl AudioIo {
     fn prepare_renderer(&mut self, rate: u32, block: u32) -> u32 {
         let block = block as usize;
         self.slot.with_exclusive(|b| {
+            b.next_generation();
             let old = b.sample_rate();
             if (old, b.max_block()) != (rate, block) {
                 b.prepare(rate, block);
@@ -565,11 +609,12 @@ impl AudioIo {
             return;
         }
         let (rate, block) = self.last_format;
-        let prepared_rate = self.slot.with_exclusive(|b| b.sample_rate());
-        if prepared_rate == 0 {
-            self.slot
-                .with_exclusive(|b| b.prepare(rate, block as usize));
-        }
+        self.slot.with_exclusive(|b| {
+            b.next_generation();
+            if b.sample_rate() == 0 {
+                b.prepare(rate, block as usize);
+            }
+        });
         self.null = Some(NullDriver::start(
             Arc::clone(&self.slot),
             Arc::clone(&self.status),
@@ -581,10 +626,12 @@ impl AudioIo {
     /// Drops the stream on this (non-real-time) thread and invalidates its
     /// pending faults (R-IO-02).
     fn close_stream(&mut self) {
+        if let Some(signals) = self.signals.take() {
+            signals.active.store(false, Ordering::Release);
+        }
         if let Some(stream) = self.stream.take() {
             drop(stream);
         }
-        self.signals = None;
         self.opened_device_rate = None;
     }
 

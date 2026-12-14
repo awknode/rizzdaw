@@ -5,6 +5,7 @@ use rizz_ui::model::{ModelAction, TransportCmd, UiModel};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::proposals;
 use crate::Session;
 
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
@@ -47,14 +48,21 @@ pub(super) fn busy() -> Value {
     )
 }
 
-pub(super) struct Command {
+pub(super) enum Command {
+    Playback(Playback),
+    Proposal(proposals::Request),
+}
+
+pub(super) struct Playback {
     action: Action,
     transport: Option<TransportCmd>,
 }
 
 impl Command {
     pub fn parse(bytes: &[u8], secret: &str, allow: bool) -> Result<Self, Value> {
-        let r: Request = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+        let Ok(r) = serde_json::from_slice::<Request>(bytes) else {
+            return proposals::Request::parse(bytes, secret).map(Self::Proposal);
+        };
         if r.version != 1 {
             return Err(invalid());
         }
@@ -73,12 +81,14 @@ impl Command {
         if transport.is_some() && !allow {
             return Err(error("transport_denied", "This link is status only."));
         }
-        Ok(Self {
+        Ok(Self::Playback(Playback {
             action: r.action,
             transport,
-        })
+        }))
     }
+}
 
+impl Playback {
     /// Use one observed snapshot for both the reply and the pause target.
     pub fn execute(&self, s: &mut Session, allow: bool) -> Value {
         let engine = s.engine();

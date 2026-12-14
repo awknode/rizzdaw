@@ -1,0 +1,225 @@
+{
+  "schema": 1,
+  "baseline": "87da6e94bf246d8e5ff5f61d02a2d9e7199bbaee",
+  "cumulative_preview": "7c30ea7dfc82c018089f2a7e16f2ac80af53e074",
+  "max_builders": 6,
+  "first_dispatch": [
+    "P1",
+    "I1",
+    "Q1",
+    "A1",
+    "L1",
+    "H1"
+  ],
+  "rules": [
+    "IDs are local planning labels. Allocate real task numbers at dispatch.",
+    "Requires means accepted on the selected base. Check prerequisites, file leases and contract approval before wiring.",
+    "Only the integrator updates shared paths. A repeated scope is exclusive. See README.md for path leases.",
+    "Use first available slots in order, skipping blocked cards. Defer conditional extensions P5 and Q3 until their decisions.",
+    "Read verification.md and README.md with every card. This is data, not an auto-merge instruction."
+  ],
+  "cards": [
+    {
+      "id": "P1",
+      "packet": "plugins.md",
+      "requires": [],
+      "scope": "policy",
+      "outcome": "Layout contract and original plugin fixtures"
+    },
+    {
+      "id": "I1",
+      "packet": "engine.md",
+      "requires": [],
+      "scope": "index",
+      "outcome": "Sparse interval query and serial equivalence"
+    },
+    {
+      "id": "Q1",
+      "packet": "verification.md",
+      "requires": [],
+      "scope": "parity",
+      "outcome": "Capture baseline and prove independent PCM checks"
+    },
+    {
+      "id": "A1",
+      "packet": "agent.md",
+      "requires": [],
+      "scope": "edit",
+      "outcome": "Shared gain semantics and parity table"
+    },
+    {
+      "id": "L1",
+      "packet": "agent.md",
+      "requires": [],
+      "scope": "analysis",
+      "outcome": "Offline report and calibrated synthetic cases"
+    },
+    {
+      "id": "H1",
+      "packet": "verification.md",
+      "requires": [],
+      "scope": "telemetry",
+      "outcome": "Observed frame histogram and mixed-period tests"
+    },
+    {
+      "id": "M1",
+      "packet": "engine.md",
+      "requires": [],
+      "scope": "reader",
+      "outcome": "Bounded PCM page reader and fault model"
+    },
+    {
+      "id": "P2",
+      "packet": "plugins.md",
+      "requires": [
+        "P1"
+      ],
+      "scope": "vst3",
+      "outcome": "VST3 host and print adapters"
+    },
+    {
+      "id": "P3",
+      "packet": "plugins.md",
+      "requires": [
+        "P1"
+      ],
+      "scope": "clap",
+      "outcome": "CLAP host and print adapters"
+    },
+    {
+      "id": "Q2",
+      "packet": "verification.md",
+      "requires": [
+        "Q1"
+      ],
+      "scope": "bench",
+      "outcome": "Performance fixtures and paired comparisons"
+    },
+    {
+      "id": "A2",
+      "packet": "agent.md",
+      "requires": [
+        "A1"
+      ],
+      "scope": "proposals",
+      "outcome": "Revision-safe desktop proposal state machine"
+    },
+    {
+      "id": "L2",
+      "packet": "agent.md",
+      "requires": [
+        "L1",
+        "Q1"
+      ],
+      "scope": "review",
+      "outcome": "CLI range review and native-only preflight"
+    },
+    {
+      "id": "I2",
+      "packet": "engine.md",
+      "requires": [
+        "I1"
+      ],
+      "scope": "ownership",
+      "outcome": "Worker state machine and contract review"
+    },
+    {
+      "id": "H2",
+      "packet": "verification.md",
+      "requires": [
+        "H1"
+      ],
+      "scope": "devices",
+      "outcome": "Windows backend capability and real device evidence"
+    },
+    {
+      "id": "P4",
+      "packet": "plugins.md",
+      "requires": [
+        "P2",
+        "P3"
+      ],
+      "scope": "catalog",
+      "outcome": "Cache, catalog, trust and per-format compatibility matrix"
+    },
+    {
+      "id": "M2",
+      "packet": "engine.md",
+      "requires": [
+        "M1",
+        "I1",
+        "Q1"
+      ],
+      "scope": "stream",
+      "outcome": "Streamed playback and lossless offline integration"
+    },
+    {
+      "id": "A3",
+      "packet": "agent.md",
+      "requires": [
+        "A2",
+        "L2"
+      ],
+      "scope": "bridge",
+      "outcome": "Human audition and proposal bridge"
+    },
+    {
+      "id": "I3",
+      "packet": "engine.md",
+      "requires": [
+        "I2",
+        "Q1",
+        "Q2"
+      ],
+      "scope": "workers",
+      "outcome": "Offline worker experiment"
+    },
+    {
+      "id": "M3",
+      "packet": "engine.md",
+      "requires": [
+        "M2"
+      ],
+      "scope": "stretch",
+      "outcome": "Range editing, print and collect parity"
+    },
+    {
+      "id": "L3",
+      "packet": "agent.md",
+      "requires": [
+        "L2",
+        "A3"
+      ],
+      "scope": "bridge",
+      "outcome": "Opt-in analysis bridge and bounded cache"
+    },
+    {
+      "id": "I4",
+      "packet": "engine.md",
+      "requires": [
+        "I3",
+        "H1"
+      ],
+      "scope": "workers",
+      "outcome": "Live scheduling and fault recovery"
+    },
+    {
+      "id": "P5",
+      "packet": "plugins.md",
+      "requires": [
+        "P4"
+      ],
+      "scope": "routes",
+      "outcome": "External key and secondary return design then pilot"
+    },
+    {
+      "id": "Q3",
+      "packet": "verification.md",
+      "requires": [
+        "Q1"
+      ],
+      "scope": "math",
+      "outcome": "Conditional portable math experiment"
+    }
+  ]
+}

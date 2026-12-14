@@ -70,12 +70,12 @@ pub(crate) fn render_clips(
         }
     }
     for (info, trt) in plan.tracks.iter().zip(&mut rt.tracks) {
-        for c in &info.clips {
+        info.clip_index.visit(&info.clips, &segment, |c| {
             let a = segment.start.max(c.start);
             // The compiler bounds len by both end - start and frames - src.
             let b = segment.end.min(c.start + c.len);
             if a >= b {
-                continue;
+                return;
             }
             let k = a - c.start;
             let src = c.src + k as usize;
@@ -83,6 +83,29 @@ pub(crate) fn render_clips(
             let limit = first + (b - a) as usize;
             let l = &mut trt.l[first..limit];
             let r = &mut trt.r[first..limit];
+            let write = |l: &mut [f32],
+                         r: &mut [f32],
+                         k: i64,
+                         src: usize,
+                         (ch_l, ch_r): (&[f32], &[f32])| {
+                for (i, (left, right)) in l.iter_mut().zip(r).enumerate() {
+                    let frame = k + i as i64;
+                    let g = c.gain_at(frame);
+                    let x = ch_l.get(src + i).copied().unwrap_or(0.0) * g;
+                    let y = ch_r.get(src + i).copied().unwrap_or(0.0) * g;
+                    if frame < c.crossfade {
+                        // The outgoing source, including gain and its own fades,
+                        // is already in this track's buffer. No RT scratch needed.
+                        let phase = frame as f64 / c.crossfade as f64;
+                        let (incoming, outgoing) = (phase * std::f64::consts::FRAC_PI_2).sin_cos();
+                        *left = *left * outgoing as f32 + x * incoming as f32;
+                        *right = *right * outgoing as f32 + y * incoming as f32;
+                    } else {
+                        *left = x;
+                        *right = y;
+                    }
+                }
+            };
             match &c.source {
                 ClipSource::Media(buf) => {
                     let ch_l = buf.channel(0);
@@ -91,23 +114,33 @@ pub(crate) fn render_clips(
                     } else {
                         ch_l
                     };
-                    for (i, (left, right)) in l.iter_mut().zip(r).enumerate() {
-                        let frame = k + i as i64;
-                        let g = c.gain_at(frame);
-                        let x = ch_l.get(src + i).copied().unwrap_or(0.0) * g;
-                        let y = ch_r.get(src + i).copied().unwrap_or(0.0) * g;
-                        if frame < c.crossfade {
-                            // The outgoing source, including gain and its own fades,
-                            // is already in this track's buffer. No RT scratch needed.
-                            let phase = frame as f64 / c.crossfade as f64;
-                            let (incoming, outgoing) =
-                                (phase * std::f64::consts::FRAC_PI_2).sin_cos();
-                            *left = *left * outgoing as f32 + x * incoming as f32;
-                            *right = *right * outgoing as f32 + y * incoming as f32;
-                        } else {
-                            *left = x;
-                            *right = y;
-                        }
+                    write(l, r, k, src, (ch_l, ch_r));
+                }
+                ClipSource::Paged(id, _) => {
+                    use rizz_media::stream::PAGE_FRAMES;
+                    if rt.stream.is_none()
+                        && let Some(counters) = &plan.stream
+                    {
+                        counters.unprepared(l.len());
+                    }
+                    let mut i = 0;
+                    while i < l.len() {
+                        let at = (src + i) % PAGE_FRAMES;
+                        let n = (PAGE_FRAMES - at).min(l.len() - i);
+                        let page = rt
+                            .stream
+                            .as_deref_mut()
+                            .and_then(|s| s.page(*id, (src + i) / PAGE_FRAMES, n));
+                        // A missing page is a zero source, not a skipped layer.
+                        let channels = page.map_or((&[][..], &[][..]), |p| p.stereo());
+                        write(
+                            &mut l[i..i + n],
+                            &mut r[i..i + n],
+                            k + i as i64,
+                            at,
+                            channels,
+                        );
+                        i += n;
                     }
                 }
                 ClipSource::Synth(synth) => {
@@ -118,7 +151,7 @@ pub(crate) fn render_clips(
                     }
                 }
             }
-        }
+        });
     }
 }
 

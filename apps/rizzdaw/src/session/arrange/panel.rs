@@ -112,8 +112,10 @@ impl Draft {
         });
         ui.horizontal_wrapped(|ui| {
             if ui.button(format!("Slip {:+} ticks",self.delta)).on_hover_text("Positive offsets read later audio without moving the clip. Uses the raw offset.").clicked() { *intent=Some(Intent::Clips(Change::Slip(self.delta))); }
-            ui.add(DragValue::new(&mut self.gain).speed(0.1).range(-96.0..=24.0).suffix(" dB"));
+            use rizzdaw_cli::clip_gain::ClipGain;
+            ui.add(DragValue::new(&mut self.gain).speed(0.1).range(ClipGain::MIN_DB..=ClipGain::MAX_DB).suffix(" dB"));
             if ui.button("Set gain").clicked() && let Some(db)=Db::new(self.gain) { *intent=Some(Intent::Clips(Change::Gain(db))); }
+            if ui.button("Silence clips").clicked() { *intent=Some(Intent::Clips(Change::Gain(Db::NEG_INF))); }
             if ui.button("Silence").clicked() { *intent=Some(Intent::Clips(Change::Gain(Db::NEG_INF))); }
         });
         ui.horizontal_wrapped(|ui| {

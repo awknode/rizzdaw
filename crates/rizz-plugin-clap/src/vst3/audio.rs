@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use clack_host::events::spaces::CoreEventSpace;
 use rizz_core::plugin_api::{ParamEvent, PluginError, PluginParamChange, PluginProcessor};
+use rizz_plugin::layout::{Direction, Disposition, Plan};
 use vst3::Steinberg::Vst::Event_::EventTypes_::{kNoteOffEvent, kNoteOnEvent};
 use vst3::Steinberg::Vst::{
     AudioBusBuffers, AudioBusBuffers__type0, Event, Event__type0, IAudioProcessor,
@@ -47,6 +48,8 @@ pub(crate) struct Controls {
     ids: Vec<u32>,
     ui: Mutex<UiQueues>,
     failed: AtomicBool,
+    suspended: AtomicBool,
+    invalid_parameters: AtomicBool,
 }
 
 impl Controls {
@@ -67,6 +70,8 @@ impl Controls {
                 }),
             }),
             failed: AtomicBool::new(false),
+            suspended: AtomicBool::new(false),
+            invalid_parameters: AtomicBool::new(false),
         })
     }
 
@@ -76,6 +81,7 @@ impl Controls {
 
     /// VST3 parameters use normalized values throughout, including automation.
     pub(crate) fn set(&self, id: u32, value: f64) -> Result<(), PluginError> {
+        self.check_parameters()?;
         if !(0.0..=1.0).contains(&value) || self.ids.binary_search(&id).is_err() {
             return Err(PluginError::Other("Invalid VST3 parameter or value".into()));
         }
@@ -97,6 +103,34 @@ impl Controls {
 
     pub(crate) fn failed(&self) -> bool {
         self.failed.load(Ordering::Acquire)
+    }
+
+    pub(super) fn suspend(&self, value: bool) {
+        self.suspended.store(value, Ordering::Release);
+    }
+
+    pub(super) fn suspended(&self) -> bool {
+        self.suspended.load(Ordering::Acquire)
+    }
+
+    // The retained editor handler and the checked-out processor share this
+    // ID generation. An ordinary restart cannot safely retarget queued edits.
+    pub(super) fn invalidate_parameters(&self) {
+        self.suspend(true);
+        self.invalid_parameters.store(true, Ordering::Release);
+    }
+
+    pub(super) fn parameters_valid(&self) -> bool {
+        !self.invalid_parameters.load(Ordering::Acquire)
+    }
+
+    pub(super) fn check_parameters(&self) -> Result<(), PluginError> {
+        if !self.parameters_valid() {
+            return Err(PluginError::Unsupported(
+                "VST3 parameter IDs changed or unreadable; re-instantiate the plugin".into(),
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -191,20 +225,129 @@ impl IEventListTrait for Notes {
     }
 }
 
+/// Each physical bus has a slot. Inactive slots have zero channels in
+/// production; the opt-in P2 adapter supplies an array of null pointers.
+/// Rebind before each call: native code has mutable access to both tables.
+struct Side {
+    buses: Vec<AudioBusBuffers>,
+    channels: Vec<Vec<*mut f32>>,
+    main: bool,
+}
+
+impl Side {
+    fn new(plan: &Plan<'_>, dir: Direction) -> Self {
+        let channels: Vec<_> = plan
+            .ports(dir)
+            .map(|(_, port, action)| {
+                debug_assert!(matches!(
+                    action,
+                    Disposition::Main | Disposition::Deactivate
+                ));
+                vec![null_mut(); port.channels as usize]
+            })
+            .collect();
+        Self::from_channels(channels, plan.main(dir).is_some())
+    }
+
+    fn production(count: usize, main: bool) -> Self {
+        let channels = (0..count)
+            .map(|i| {
+                if main && i == 0 {
+                    vec![null_mut(); 2]
+                } else {
+                    Vec::new()
+                }
+            })
+            .collect();
+        Self::from_channels(channels, main)
+    }
+
+    fn from_channels(channels: Vec<Vec<*mut f32>>, main: bool) -> Self {
+        let buses = channels
+            .iter()
+            .map(|c| AudioBusBuffers {
+                numChannels: c.len() as i32,
+                silenceFlags: 0,
+                __field0: AudioBusBuffers__type0 {
+                    channelBuffers32: null_mut(),
+                },
+            })
+            .collect();
+        Self {
+            buses,
+            channels,
+            main,
+        }
+    }
+
+    fn bind(&mut self, samples: &mut [Vec<f32>; 2]) -> *mut AudioBusBuffers {
+        for (i, (bus, ptrs)) in self.buses.iter_mut().zip(&mut self.channels).enumerate() {
+            bus.numChannels = ptrs.len() as i32;
+            if ptrs.is_empty() {
+                // CR-006: reset even if native code overwrote an inactive slot.
+                bus.__field0.channelBuffers32 = null_mut();
+                bus.silenceFlags = 0;
+                continue;
+            }
+            bus.__field0.channelBuffers32 = ptrs.as_mut_ptr();
+            if self.main && i == 0 {
+                for (channel, buffer) in ptrs.iter_mut().zip(samples.iter_mut()) {
+                    *channel = buffer.as_mut_ptr();
+                }
+                bus.silenceFlags = 0;
+            } else {
+                // ivstaudioprocessor.h: only inactive sample addresses may
+                // be null. The array itself still has numChannels entries.
+                ptrs.fill(null_mut());
+                bus.silenceFlags = u64::MAX >> (64 - ptrs.len());
+            }
+        }
+        if self.buses.is_empty() {
+            null_mut()
+        } else {
+            self.buses.as_mut_ptr()
+        }
+    }
+}
+
+pub(super) struct Tables {
+    inputs: Side,
+    outputs: Side,
+    block: usize,
+}
+
+impl Tables {
+    /// Counts include every inactive bus, including instrument inputs.
+    pub(super) fn production(counts: [usize; 2], instrument: bool, block: usize) -> Self {
+        Self {
+            inputs: Side::production(counts[0], !instrument),
+            outputs: Side::production(counts[1], true),
+            block,
+        }
+    }
+
+    pub(super) fn counts(&self) -> [usize; 2] {
+        [self.inputs.buses.len(), self.outputs.buses.len()]
+    }
+
+    pub(super) fn new(plan: &Plan<'_>, block: usize) -> Self {
+        Self {
+            inputs: Side::new(plan, Direction::Input),
+            outputs: Side::new(plan, Direction::Output),
+            block,
+        }
+    }
+}
+
 pub(crate) struct VstProcessor {
     processor: *mut IAudioProcessor,
     controls: Arc<Controls>,
     queues: Option<AudioQueues>,
     started: bool,
     instrument: bool,
+    tables: Tables,
     input: [Vec<f32>; 2],
     output: [Vec<f32>; 2],
-    // One entry per audio bus, active or not, as Steinberg requires: bus
-    // buffer indices always match IComponent::getBusInfo indices. Entries
-    // past index 0 belong to deactivated auxiliary buses and permanently
-    // carry zero channels; only entry 0 is rewritten per block. CR-006.
-    in_entries: Vec<AudioBusBuffers>,
-    out_entries: Vec<AudioBusBuffers>,
     automation: ComWrapper<Changes>,
     feedback: ComWrapper<Changes>,
     notes: ComWrapper<Notes>,
@@ -216,43 +359,34 @@ pub(crate) struct VstProcessor {
 // shared with the controller, and are accessed on just the processing thread.
 unsafe impl Send for VstProcessor {}
 
-fn bus_entries(count: usize) -> Vec<AudioBusBuffers> {
-    // SAFETY: zero is a valid inactive AudioBusBuffers: no channels, no
-    // silence flags, null channel pointers. Entry 0 is rewritten per block.
-    (0..count).map(|_| unsafe { std::mem::zeroed() }).collect()
-}
-
 impl VstProcessor {
     /// The UI must retain the active component and plugin library, and not
     /// allow another checkout or deactivation, until this processor retires.
-    /// `buses` is the total audio bus counts (input, output) the processor
-    /// must describe in every ProcessData, including inactive buses.
-    pub(crate) fn new(
+    pub(super) fn new(
         processor: *mut IAudioProcessor,
         controls: Arc<Controls>,
-        max_block: usize,
-        instrument: bool,
-        buses: (usize, usize),
+        tables: Tables,
     ) -> Self {
+        let max_block = tables.block;
+        let instrument = !tables.inputs.main;
         let queues = controls.ui().available.take();
+        let [inputs, outputs] = tables.counts();
         let valid = queues.is_some()
             && !processor.is_null()
-            && (1..=i32::MAX as usize).contains(&max_block)
-            && buses.0 <= rizz_core::plugin_api::MAX_HOST_BUSES
-            && buses.1 <= rizz_core::plugin_api::MAX_HOST_BUSES
-            && buses.1 >= 1;
+            && inputs <= rizz_plugin::layout::MAX_PORTS
+            && (instrument || inputs != 0)
+            && (1..=rizz_plugin::layout::MAX_PORTS).contains(&outputs)
+            && (1..=i32::MAX as usize).contains(&max_block);
         controls.failed.store(!valid, Ordering::Release);
         let size = if valid { max_block } else { 0 };
-        let (in_count, out_count) = if valid { buses } else { (0, 1) };
         Self {
             processor,
             queues,
             started: false,
             instrument,
+            tables,
             input: std::array::from_fn(|_| vec![0.0; if instrument { 0 } else { size }]),
             output: std::array::from_fn(|_| vec![0.0; size]),
-            in_entries: bus_entries(in_count),
-            out_entries: bus_entries(out_count),
             automation: Changes::new(&controls.ids, BLOCK_EVENTS + PARAM_QUEUE_CAPACITY, false),
             feedback: Changes::new(&controls.ids, CHANGE_QUEUE_CAPACITY, true),
             notes: Notes::new(instrument),
@@ -303,7 +437,7 @@ impl VstProcessor {
         let mut offset = 0;
         while offset < frames {
             let n = (frames - offset).min(self.output[0].len());
-            if n == 0 || self.controls.failed() {
+            if n == 0 || self.controls.failed() || self.controls.suspended() {
                 for dst in outputs.iter_mut() {
                     dst[offset..frames].fill(0.0);
                 }
@@ -378,36 +512,14 @@ impl VstProcessor {
             for dst in &mut self.output {
                 dst[..n].fill(0.0);
             }
-            // Steinberg: "The host prepares AudioBusBuffers for each
-            // input/output bus, regardless of the bus activation state."
-            // Entries for deactivated aux buses keep zero channels; entry 0
-            // is the active stereo main bus. The channel-pointer arrays are
-            // stack borrows valid for the synchronous process call only.
-            // Only effects feed a main input bus; every instrument input
-            // bus is inactive and keeps its zero-channel entry.
-            let mut ins = self.input.each_mut().map(Vec::as_mut_ptr);
-            let mut outs = self.output.each_mut().map(Vec::as_mut_ptr);
-            if !self.instrument
-                && let Some(main) = self.in_entries.first_mut()
-            {
-                *main = stereo(&mut ins);
-            }
-            if let Some(main) = self.out_entries.first_mut() {
-                *main = stereo(&mut outs);
-            }
-            let input_count = self.in_entries.len();
             let mut data = ProcessData {
                 processMode: ProcessModes_::kRealtime as _,
                 symbolicSampleSize: SymbolicSampleSizes_::kSample32 as _,
                 numSamples: n as i32,
-                numInputs: input_count as i32,
-                numOutputs: self.out_entries.len() as i32,
-                inputs: if input_count == 0 {
-                    null_mut()
-                } else {
-                    self.in_entries.as_mut_ptr()
-                },
-                outputs: self.out_entries.as_mut_ptr(),
+                numInputs: self.tables.inputs.buses.len() as i32,
+                numOutputs: self.tables.outputs.buses.len() as i32,
+                inputs: self.tables.inputs.bind(&mut self.input),
+                outputs: self.tables.outputs.bind(&mut self.output),
                 inputParameterChanges: self
                     .automation
                     .as_com_ref::<IParameterChanges>()
@@ -435,8 +547,17 @@ impl VstProcessor {
                     let result = p.setProcessing(1);
                     self.started = result == kResultOk || result == kNotImplemented;
                 }
-                self.started && p.process(&mut data) == kResultOk
+                // The plugin can invalidate the checkout in setProcessing.
+                self.started && !self.controls.suspended() && p.process(&mut data) == kResultOk
             });
+            // A synchronous restart notification inside process also invalidates
+            // this chunk. Leave the edit batch uncommitted and discard feedback.
+            if self.controls.suspended() {
+                for dst in outputs.iter_mut() {
+                    dst[offset..frames].fill(0.0);
+                }
+                break;
+            }
             if ok {
                 if let Some(batch) = edits {
                     batch.commit_all();
@@ -445,15 +566,12 @@ impl VstProcessor {
             } else {
                 self.controls.failed.store(true, Ordering::Release);
             }
-            // Silence flags belong to the main output bus entry the plugin
-            // just wrote through ProcessData.
-            let silence = self.out_entries.first().map_or(0, |e| e.silenceFlags);
             for (ch, dst) in outputs.iter_mut().enumerate() {
                 let dst = &mut dst[offset..end];
                 if let Some(src) = self
                     .output
                     .get(ch)
-                    .filter(|_| ok && silence & (1 << ch) == 0)
+                    .filter(|_| ok && self.tables.outputs.buses[0].silenceFlags & (1 << ch) == 0)
                 {
                     dst.copy_from_slice(&src[..n]);
                 } else {
@@ -462,16 +580,6 @@ impl VstProcessor {
             }
             offset = end;
         }
-    }
-}
-
-fn stereo(channels: &mut [*mut f32; 2]) -> AudioBusBuffers {
-    AudioBusBuffers {
-        numChannels: 2,
-        silenceFlags: 0,
-        __field0: AudioBusBuffers__type0 {
-            channelBuffers32: channels.as_mut_ptr(),
-        },
     }
 }
 

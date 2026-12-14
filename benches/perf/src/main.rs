@@ -2,6 +2,7 @@
 
 mod engine;
 mod fixture;
+mod matrix;
 #[cfg(feature = "ui")]
 mod playback;
 mod render;
@@ -15,6 +16,9 @@ use anyhow::{Result, bail};
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.as_slice() {
+        [cmd, case, mode] if cmd == "matrix" => {
+            matrix::run(&case.to_string_lossy(), &mode.to_string_lossy())
+        }
         #[cfg(feature = "ui")]
         [cmd, dir] if cmd == "ui" => ui::run(Some(Path::new(dir))),
         #[cfg(feature = "ui")]
@@ -26,7 +30,7 @@ fn main() -> Result<()> {
             engine::run(Path::new(dir), seconds.to_string_lossy().parse()?)
         }
         _ => bail!(
-            "usage: rizz-perf generate NEW_DIR | render DIR CLI | engine DIR [SECONDS]\nwith --features ui: ui DIR | shell"
+            "usage: rizz-perf generate NEW_DIR | render DIR CLI | engine DIR [SECONDS] | matrix CASE scan|index (via matrix.py)\nwith --features ui: ui DIR | shell"
         ),
     }
 }

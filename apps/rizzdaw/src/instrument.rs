@@ -59,9 +59,12 @@ pub(crate) fn candidates(cache: &ScanCache) -> impl Iterator<Item = (&FileKey, &
                             .extension()
                             .is_some_and(|e| e.eq_ignore_ascii_case("clap"))
                     }
-                    && d.audio_ports
-                        .as_ref()
-                        .is_some_and(|ports| ports.is_host_instrument())
+                    && d.audio_ports.as_ref().is_some_and(|ports| {
+                        ports.is_host_instrument()
+                            || (!d.id.starts_with("vst3:")
+                                && ports.inputs.is_empty()
+                                && ports.outputs == [1])
+                    })
             })
             .map(move |d| (key, d))
     })

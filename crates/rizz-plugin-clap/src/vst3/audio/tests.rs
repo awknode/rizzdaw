@@ -1,6 +1,7 @@
 //! Exercise the actual COM boundary with a synchronous processor double.
 
 use super::*;
+use rizz_plugin::layout::{Inventory, Kind, Policy, Port, Precision, Role};
 use vst3::Steinberg::Vst::{IParamValueQueueTrait, IParameterChangesTrait, ProcessSetup};
 
 #[derive(Default)]
@@ -13,11 +14,11 @@ struct Probe {
     gain: Cell<f32>,
     voice: Cell<(i32, i16, f32)>,
     events: Cell<i32>,
-    // Total audio bus counts the double represents (input, output). Effects
-    // default to one stereo input; instruments to none. CR-006.
     buses: Cell<(i32, i32)>,
     context: Cell<Option<vst3::Steinberg::Vst::ProcessContext>>,
     last_ppq: Cell<f64>,
+    remap_at_start: Option<Arc<Controls>>,
+    remap_in_process: Option<Arc<Controls>>,
 }
 
 impl Class for Probe {
@@ -32,25 +33,146 @@ impl Probe {
 
 fn checkout(probe: &ComWrapper<Probe>, controls: &Arc<Controls>, instrument: bool) -> VstProcessor {
     let processor = probe.as_com_ref::<IAudioProcessor>().unwrap();
-    let buses = probe.buses.get();
-    let buses = if buses == (0, 0) {
-        (i32::from(!instrument), 1)
-    } else {
-        buses
-    };
-    probe.buses.set(buses);
-    VstProcessor::new(
-        processor.as_ptr(),
-        controls.clone(),
-        4,
+    probe.buses.set((i32::from(!instrument), 1));
+    let inventory = Inventory::capture(
+        i64::from(!instrument),
+        1,
         instrument,
-        (buses.0 as usize, buses.1 as usize),
+        Precision::F32,
+        |_, _| {
+            Ok::<_, ()>(Port {
+                channels: 2,
+                role: Role::Main,
+                id: None,
+                default_active: true,
+            })
+        },
     )
+    .unwrap();
+    let kind = if instrument {
+        Kind::Instrument
+    } else {
+        Kind::Effect
+    };
+    let plan = inventory.plan(kind, Policy::Strict, 4).unwrap();
+    VstProcessor::new(processor.as_ptr(), controls.clone(), Tables::new(&plan, 4))
+}
+
+#[test]
+fn production_tables_cover_every_physical_slot_and_reset_between_chunks() {
+    for (instrument, counts) in [(false, (32, 32)), (true, (0, 32)), (true, (32, 32))] {
+        let probe = Probe::load();
+        probe.buses.set(counts);
+        probe.gain.set(0.5);
+        let controls = Controls::new(&[]);
+        let processor = probe.as_com_ref::<IAudioProcessor>().unwrap();
+        let tables = Tables::production([counts.0 as usize, counts.1 as usize], instrument, 4);
+        let mut p = VstProcessor::new(processor.as_ptr(), controls.clone(), tables);
+        let (mut l, mut r) = ([0.; 9], [0.; 9]);
+        if instrument {
+            let mut notes = InstrumentEvents::with_capacity(1);
+            notes.note(0, 1, 60, 127);
+            p.play(&mut l, &mut r, &notes, None);
+            assert_eq!(r, [0.5; 9]);
+        } else {
+            p.process(&[&[1.; 9], &[-1.; 9]], &mut [&mut l, &mut r], 9, &[]);
+            assert_eq!(r, [-0.5; 9]);
+        }
+        assert_eq!(l, [0.5; 9]);
+        assert_eq!(probe.calls.get(), 3);
+        assert!(!controls.failed());
+    }
+}
+
+#[test]
+fn suspension_preserves_pending_edits_and_skips_native_processing() {
+    let probe = Probe::load();
+    let controls = Controls::new(&[10]);
+    let mut p = checkout(&probe, &controls, false);
+    let mut out = [1.; 9];
+    p.process(&[], &mut [&mut out], 1, &[]);
+    controls.set(10, 1.).unwrap();
+    controls.suspend(true);
+    p.process(&[&[1.; 9]], &mut [&mut out], 9, &[]);
+    assert_eq!(out, [0.; 9]);
+    assert_eq!(probe.calls.get(), 1);
+    assert!(controls.pending());
+    drop(p);
+    controls.suspend(false);
+    let mut p = checkout(&probe, &controls, false);
+    p.process(&[&[1.; 9]], &mut [&mut out], 9, &[]);
+    assert_eq!(out, [1.; 9]);
+    assert!(!controls.pending());
+}
+
+#[test]
+fn complete_tables_restore_every_pointer_and_silence_flag() {
+    let inventory = Inventory::capture(1, 3, true, Precision::F32, |dir, index| {
+        let main = dir == Direction::Output && index == 0;
+        Ok::<_, ()>(Port {
+            channels: if main {
+                2
+            } else if index == 2 {
+                64
+            } else {
+                1
+            },
+            role: if main { Role::Main } else { Role::Auxiliary },
+            id: None,
+            default_active: true,
+        })
+    })
+    .unwrap();
+    let plan = inventory
+        .plan(Kind::Instrument, Policy::Deactivate, 4)
+        .unwrap();
+    let mut tables = Tables::new(&plan, 4);
+    let mut samples = [vec![0.; 4], vec![0.; 4]];
+    let active = samples.each_mut().map(Vec::as_mut_ptr);
+    let mut addresses = Vec::new();
+    for pass in 0..2 {
+        let ins = tables.inputs.bind(&mut [vec![], vec![]]);
+        let outs = tables.outputs.bind(&mut samples);
+        let mut pointers = vec![];
+        for (table, i, width, mask) in [
+            (ins, 0, 1, 1),
+            (outs, 0, 2, 0),
+            (outs, 1, 1, 1),
+            (outs, 2, 64, u64::MAX),
+        ] {
+            assert!(!table.is_null());
+            // SAFETY: the negotiated tables above have one input and three
+            // outputs and remain borrowed synchronously like process().
+            unsafe {
+                let bus = &mut *table.add(i);
+                assert_eq!((bus.numChannels, bus.silenceFlags), (width, mask));
+                let channels = bus.__field0.channelBuffers32;
+                assert!(!channels.is_null());
+                pointers.push((table, channels));
+                for ch in 0..width as usize {
+                    let ptr = channels.add(ch);
+                    assert_eq!(*ptr, if mask == 0 { active[ch] } else { null_mut() });
+                    *ptr = if mask == 0 { null_mut() } else { active[0] };
+                }
+                bus.silenceFlags = !mask;
+                bus.numChannels = 0;
+                bus.__field0.channelBuffers32 = null_mut();
+            }
+        }
+        if pass == 0 {
+            addresses = pointers;
+        } else {
+            assert_eq!(pointers, addresses);
+        }
+    }
 }
 
 impl IAudioProcessorTrait for Probe {
     unsafe fn setProcessing(&self, state: u8) -> tresult {
         let counter = if state == 1 {
+            if let Some(controls) = &self.remap_at_start {
+                controls.invalidate_parameters();
+            }
             &self.starts
         } else {
             &self.stops
@@ -69,23 +191,30 @@ impl IAudioProcessorTrait for Probe {
             let (ins, outs) = self.buses.get();
             if d.numOutputs != outs
                 || d.numInputs != ins
+                || d.outputs.is_null()
+                || d.inputs.is_null() != (ins == 0)
                 || !(1..=4).contains(&d.numSamples)
                 || d.symbolicSampleSize != 0
             {
                 return kResultFalse;
             }
-            // Steinberg: an entry for every bus regardless of activation;
-            // deactivated buses carry zero channels and no buffers.
-            for i in 1..d.numOutputs {
-                let entry = &*d.outputs.add(i as usize);
-                if entry.numChannels != 0 || !entry.__field0.channelBuffers32.is_null() {
-                    return kResultFalse;
-                }
-            }
-            for i in 1..d.numInputs {
-                let entry = &*d.inputs.add(i as usize);
-                if entry.numChannels != 0 || !entry.__field0.channelBuffers32.is_null() {
-                    return kResultFalse;
+            // CR-006: inactive buses include *all* instrument inputs.
+            let instrument = !d.inputEvents.is_null();
+            for (table, count, first_inactive) in [
+                (d.outputs, d.numOutputs, 1),
+                (d.inputs, d.numInputs, i32::from(!instrument)),
+            ] {
+                for i in first_inactive..count {
+                    let entry = &mut *table.add(i as usize);
+                    if entry.numChannels != 0
+                        || !entry.__field0.channelBuffers32.is_null()
+                        || entry.silenceFlags != 0
+                    {
+                        return kResultFalse;
+                    }
+                    entry.numChannels = 1;
+                    entry.silenceFlags = 1;
+                    entry.__field0.channelBuffers32 = std::ptr::dangling_mut();
                 }
             }
             let mut gain = [self.gain.get(); 4];
@@ -122,7 +251,7 @@ impl IAudioProcessorTrait for Probe {
             }
             let mut signal = [self.voice.get().2; 4];
             if let Some(notes) = ComRef::from_raw(d.inputEvents) {
-                if d.numInputs != 0 {
+                if ins == 0 && (d.numInputs != 0 || !d.inputs.is_null()) {
                     return kResultFalse;
                 }
                 self.events.set(self.events.get() + notes.getEventCount());
@@ -153,7 +282,7 @@ impl IAudioProcessorTrait for Probe {
             for ch in 0..2 {
                 let out = *(*d.outputs).__field0.channelBuffers32.add(ch);
                 for i in 0..d.numSamples as usize {
-                    let src = if d.inputs.is_null() {
+                    let src = if instrument {
                         signal[i]
                     } else {
                         let input = *(*d.inputs).__field0.channelBuffers32.add(ch);
@@ -162,6 +291,9 @@ impl IAudioProcessorTrait for Probe {
                     *out.add(i) = src * gain[i];
                 }
             }
+        }
+        if let Some(controls) = &self.remap_in_process {
+            controls.invalidate_parameters();
         }
         self.result.get()
     }
@@ -331,6 +463,36 @@ fn dense_scheduler_block_keeps_last_release() {
     assert_eq!(probe.events.get(), 4096);
     assert_eq!(l, [1., 0.]);
     assert!(!controls.pending());
+}
+
+#[test]
+fn remap_at_processing_start_skips_native_audio() {
+    remap_during_checkout(true);
+}
+
+#[test]
+fn remap_in_process_discards_uncommitted_output_and_feedback() {
+    remap_during_checkout(false);
+}
+
+fn remap_during_checkout(at_start: bool) {
+    let controls = Controls::new(&[10]);
+    let probe = ComWrapper::new(Probe {
+        remap_at_start: at_start.then(|| controls.clone()),
+        remap_in_process: (!at_start).then(|| controls.clone()),
+        ..Probe::default()
+    });
+    controls.set(10, 0.5).unwrap();
+    let mut p = checkout(&probe, &controls, false);
+    let mut out = [1.; 7];
+    p.process(&[&[1.; 7]], &mut [&mut out], 7, &[]);
+    assert_eq!(probe.calls.get(), u32::from(!at_start));
+    assert_eq!(out, [0.; 7]);
+    assert!(controls.pending());
+    assert!(controls.take_changes().is_empty());
+    assert!(!controls.parameters_valid());
+    drop(p);
+    assert_eq!(probe.stops.get(), 1);
 }
 
 #[test]

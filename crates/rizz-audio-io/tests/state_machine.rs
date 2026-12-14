@@ -6,13 +6,14 @@ use std::time::Duration;
 
 use rizz_audio_io::fake::{FakeBackend, FakeDevice};
 use rizz_audio_io::{
-    AudioEvent, AudioIo, AudioIoConfig, AudioIoError, AudioRenderer, AudioSettings, IoState,
-    LostReason, SampleFormatKind, StreamFault, StreamFormat,
+    AudioEvent, AudioIo, AudioIoConfig, AudioIoError, AudioRenderer, AudioSettings, CallbackTiming,
+    IoState, LostReason, SampleFormatKind, StreamFault, StreamFormat,
 };
 use rizz_core::engine_api::EngineStatus;
 
 #[derive(Default)]
 struct Probe {
+    panic_next: std::sync::atomic::AtomicBool,
     frames: AtomicU64,
     rate: AtomicU32,
     prepares: Mutex<Vec<(u32, usize)>>,
@@ -30,6 +31,10 @@ impl AudioRenderer for TestRenderer {
             .push((sample_rate, max_block));
     }
     fn process(&mut self, out: &mut [&mut [f32]], frames: usize) {
+        assert!(
+            !self.0.panic_next.swap(false, Ordering::Relaxed),
+            "injected renderer fault"
+        );
         out[0][..frames].fill(0.25);
         out[1][..frames].fill(-0.25);
         self.0.frames.fetch_add(frames as u64, Ordering::Relaxed);
@@ -70,6 +75,247 @@ fn rig_with(auto_reconnect: bool) -> Rig {
 
 fn rig() -> Rig {
     rig_with(true)
+}
+
+#[test]
+fn measured_sizes_are_whole_callbacks_not_last_period_or_engine_chunks() {
+    let mut r = rig();
+    r.io.open(AudioSettings {
+        buffer_size: Some(256),
+        ..Default::default()
+    })
+    .unwrap();
+    let timing = Arc::new(CallbackTiming::default());
+    assert!(r.io.try_measure(timing.clone()));
+    for frames in [128, 480, 256] {
+        r.fake.render(frames).unwrap();
+    }
+    r.io.poll();
+    assert_eq!(r.io.format().unwrap().buffer_size, 256);
+    assert_eq!(timing.last_frames.load(Ordering::Relaxed), 256);
+    let report = timing.summary();
+    assert_eq!(report.frames, 864);
+    assert_eq!(report.bins, [(128, 1), (256, 1), (480, 1)]);
+    assert_eq!((report.min, report.max), (128, 480));
+    assert_eq!(report.overflow, 0);
+    assert_eq!(report.fixed_size(), None);
+}
+
+fn measure(io: &AudioIo) -> Arc<CallbackTiming> {
+    let probe = Arc::new(CallbackTiming::default());
+    let start = std::time::Instant::now();
+    while !io.try_measure(probe.clone()) {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::yield_now();
+    }
+    probe
+}
+
+#[test]
+fn busy_callback_during_baseline_is_silent_and_invalidates_fixed_size() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    let cb = r.fake.callbacks().unwrap();
+    r.fake.render(128).unwrap();
+    let before = r.probe.frames.load(Ordering::Relaxed);
+    let timing = Arc::new(CallbackTiming::default());
+    let mut skipped = [1.0_f32; 960];
+    let baseline = r.io.try_measure_with_baseline(timing.clone(), || {
+        // Force the exact collision, without relying on scheduler timing.
+        cb.render(&mut skipped, 2);
+        r.probe.frames.load(Ordering::Relaxed)
+    });
+    assert_eq!(baseline, Some(before));
+    assert_eq!(skipped, [0.0; 960]);
+    r.fake.render(256).unwrap();
+    assert_eq!(r.probe.frames.load(Ordering::Relaxed) - before, 256);
+    drop(r.io);
+    let s = timing.summary();
+    assert_eq!(s.bins, [(256, 1)]);
+    assert_eq!(s.skipped, 1);
+    assert_eq!(s.fixed_size(), None);
+}
+
+#[test]
+fn renderer_panic_invalidates_only_the_faulted_generation() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    let old = measure(&r.io);
+    r.fake.render(256).unwrap();
+    r.probe.panic_next.store(true, Ordering::Relaxed);
+    assert_eq!(r.fake.render(256).unwrap(), [0.0; 512]);
+    assert!(r.status.snapshot().fault_reset);
+    assert!(old.interrupted());
+    let same = measure(&r.io);
+    assert!(same.interrupted());
+    assert!(r.io.try_reprepare());
+    let fresh = measure(&r.io);
+    r.fake.render(256).unwrap();
+    assert_eq!(r.fake.open_count(), 1);
+    assert!(!r.status.snapshot().fault_reset);
+    assert!(fresh.summary().generation > old.summary().generation);
+    assert_eq!(fresh.summary().fixed_size(), Some(256));
+    assert!(same.interrupted());
+    assert!(old.interrupted());
+    assert_eq!(old.summary().fixed_size(), None);
+}
+
+#[test]
+fn fatal_report_after_final_poll_survives_teardown() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    let timing = measure(&r.io);
+    r.fake.render(256).unwrap();
+    r.io.poll();
+    assert!(!timing.interrupted());
+    assert!(r.fake.inject_fault(StreamFault::DeviceNotAvailable));
+    drop(r.io);
+    assert!(timing.summary().interrupted);
+    assert_eq!(timing.summary().fixed_size(), None);
+}
+
+#[test]
+fn retained_callbacks_are_inert_after_failed_attempts_and_controller_drop() {
+    use rizz_audio_io::{
+        AudioBackend, BackendStream, DeviceInfo, DeviceState, StreamCallbacks, StreamRequest,
+    };
+    struct Retain(FakeBackend, Arc<Mutex<Vec<StreamCallbacks>>>);
+    impl AudioBackend for Retain {
+        fn output_devices(&self) -> Result<Vec<DeviceInfo>, AudioIoError> {
+            self.0.output_devices()
+        }
+        fn device_states(&self) -> Result<Vec<DeviceState>, AudioIoError> {
+            self.0.device_states()
+        }
+        fn open_output(
+            &self,
+            request: &StreamRequest,
+            callbacks: StreamCallbacks,
+        ) -> Result<Box<dyn BackendStream>, AudioIoError> {
+            self.1.lock().unwrap().push(callbacks.clone());
+            self.0.open_output(request, callbacks)
+        }
+    }
+    let fake = FakeBackend::new();
+    fake.add_device(FakeDevice::new("a", "A"));
+    fake.set_default(Some("a"));
+    let retained = Arc::new(Mutex::new(Vec::new()));
+    let status = Arc::new(EngineStatus::new());
+    let mut io = AudioIo::new(
+        Box::new(Retain(fake.clone(), retained.clone())),
+        Box::new(TestRenderer(Arc::default())),
+        status.clone(),
+        AudioIoConfig::default(),
+    );
+    fake.set_fail_open(Some(AudioIoError::Backend("refused".into())));
+    assert!(io.open(AudioSettings::default()).is_err());
+    fake.set_fail_open(None);
+    fake.set_device_rate("a", 1);
+    assert!(io.reconnect().is_err());
+    fake.set_device_rate("a", 48000);
+    fake.set_fail_play(true);
+    assert!(io.reconnect().is_err());
+    fake.set_fail_play(false);
+    io.reconnect().unwrap();
+    let timing = measure(&io);
+    fake.render(256).unwrap();
+    let clones = retained.lock().unwrap();
+    assert_eq!(clones.len(), 4);
+    let baseline = status.snapshot().xrun_count;
+    let replay = |cb: &StreamCallbacks| {
+        let mut out = [1.0_f32; 960];
+        cb.render(&mut out, 2);
+        cb.report(StreamFault::Xrun);
+        cb.report(StreamFault::Invalidated);
+        assert_eq!(out, [0.0; 960]);
+        assert_eq!(status.snapshot().xrun_count, baseline);
+        assert!(!timing.interrupted());
+        assert_eq!(timing.summary().fixed_size(), Some(256));
+    };
+    for stale in &clones[..3] {
+        replay(stale);
+    }
+    drop(io);
+    replay(&clones[3]);
+    assert_eq!(timing.summary().frames, 256);
+}
+
+#[test]
+fn invalid_device_and_loss_measure_only_the_null_generation_until_reopen() {
+    let mut r = rig_with(false);
+    assert!(
+        r.io.open(AudioSettings {
+            device_id: Some("missing".into()),
+            ..Default::default()
+        })
+        .is_err()
+    );
+    let null = measure(&r.io);
+    let start = std::time::Instant::now();
+    while null.frames.load(Ordering::Relaxed) == 0 {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    r.io.open(AudioSettings::default()).unwrap();
+    assert!(null.interrupted());
+    let before = null.summary();
+    assert!(before.null);
+    assert_eq!(before.frames, 512 * before.callbacks);
+    assert!(!r.io.try_measure(null.clone()));
+    let first = measure(&r.io);
+    r.fake.render(256).unwrap();
+    assert_eq!(first.summary().fixed_size(), Some(256));
+    r.fake.remove_device("a");
+    r.io.poll();
+    assert!(first.interrupted());
+    assert_eq!(first.summary().fixed_size(), None);
+    let fallback = measure(&r.io);
+    assert!(fallback.summary().null);
+    r.fake.add_device(FakeDevice::new("a", "A"));
+    r.fake.set_default(Some("a"));
+    r.io.reconnect().unwrap();
+    let second = measure(&r.io);
+    r.fake.render(480).unwrap();
+    assert!(!second.summary().null);
+    assert_eq!(second.summary().frames, 480);
+    assert_eq!(first.summary().frames, 256);
+    assert_eq!(null.summary().frames, before.frames);
+    assert!(before.generation < first.summary().generation);
+    assert!(first.summary().generation < fallback.summary().generation);
+    assert!(fallback.summary().generation < second.summary().generation);
+}
+
+#[test]
+fn same_rate_restart_and_rate_replacement_each_interrupt_the_probe() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    let first = measure(&r.io);
+    let stale = r.fake.callbacks().unwrap();
+    r.fake.render(256).unwrap();
+    r.fake.inject_fault(StreamFault::Invalidated);
+    r.io.poll();
+    assert!(events(&r.io).is_empty());
+    assert!(first.interrupted());
+    let second = measure(&r.io);
+    r.fake.render(128).unwrap();
+    r.fake.set_device_rate("a", 44_100);
+    r.io.poll();
+    let third = measure(&r.io);
+    r.fake.render(441).unwrap();
+    let mut out = [1.0_f32; 256];
+    let xruns = r.status.snapshot().xrun_count;
+    stale.render(&mut out, 2);
+    stale.report(StreamFault::Xrun);
+    assert_eq!(out, [0.0; 256]);
+    assert_eq!(r.status.snapshot().xrun_count, xruns);
+    assert!(second.interrupted());
+    assert_eq!(second.summary().rate, 48_000);
+    assert_eq!(third.summary().rate, 44_100);
+    assert!(first.summary().generation < second.summary().generation);
+    assert!(second.summary().generation < third.summary().generation);
+    assert_eq!(first.summary().frames, 256);
+    assert_eq!(second.summary().frames, 128);
+    assert_eq!(third.summary().frames, 441);
 }
 
 #[test]

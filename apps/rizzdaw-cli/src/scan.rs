@@ -5,7 +5,8 @@ use std::ffi::OsString;
 
 use rizz_plugin::scan::{EXIT_USAGE, parse_child_args, run_child};
 use rizz_plugin::{
-    ChildScanner, EntryStatus, ScanCache, SearchPaths, find_hosted_plugin_files, scan_with_cache,
+    ChildScanner, EntryStatus, FileKey, ScanCache, SearchPaths, find_hosted_plugin_files,
+    scan_with_cache,
 };
 
 use crate::{EXIT_IO_ERROR, EXIT_OK};
@@ -55,6 +56,9 @@ fn full_scan() -> u8 {
         }
     };
     let scanner = ChildScanner::new(exe);
+    // The CLI doesn't discover folders added in GUI Settings. Keep only
+    // failures across the scan's pruning step, never unscanned descriptors.
+    let quarantine: Vec<_> = cache.failed().cloned().collect();
     let summary = scan_with_cache(
         &files,
         &mut cache,
@@ -63,6 +67,18 @@ fn full_scan() -> u8 {
             eprintln!("probing {}/{}: {}", done + 1, total, path.display());
         },
     );
+    // Append unchanged, out-of-scope failures for persistence only. A result
+    // from this pass (including a consumed Retry) always takes precedence.
+    let scanned = cache.entries.len();
+    for entry in quarantine {
+        let path = &entry.key.path;
+        if cache.entry_for_path(path).is_none()
+            && path.is_absolute()
+            && FileKey::from_file(path).is_ok_and(|key| key == entry.key)
+        {
+            cache.entries.push(entry);
+        }
+    }
     if let Err(error) = cache.save(&cache_path) {
         eprintln!(
             "scan error: could not save scan cache {}: {error}",
@@ -76,7 +92,7 @@ fn full_scan() -> u8 {
         summary.files, summary.probed, summary.cached, summary.failed, summary.plugins
     );
     println!("cache: {}", cache_path.display());
-    for entry in cache.failed() {
+    for entry in &cache.entries[..scanned] {
         if let EntryStatus::Failed { reason, .. } = &entry.status {
             eprintln!("failed: {}: {reason}", entry.key.path.display());
         }

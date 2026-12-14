@@ -90,6 +90,82 @@ fn filters_intersect_and_favourites_survive_renames_without_granting_trust() {
 }
 
 #[test]
+fn catalog_distinguishes_class_verdicts_without_hiding_same_name_or_enabling_duplicates() {
+    let full = descriptor("fx.full", "a.clap".into());
+    let mut key = descriptor("fx.key", "b.clap".into());
+    key.features.push("rizz:main-only".into());
+    let mut failed = descriptor("fx.failed", "c.clap".into());
+    failed.audio_ports = None;
+    let mut mandatory = descriptor("fx.mandatory", "d.clap".into());
+    mandatory.audio_ports = Some(AudioPortLayout::default());
+    mandatory
+        .features
+        .push("rizz:unsupported:Mandatory port".into());
+    assert_eq!(catalog::verdict(&full), "Fully routed");
+    assert!(catalog::verdict(&key).contains("Extra ports not routed"));
+    assert!(catalog::verdict(&failed).contains("Probe failed"));
+    assert_eq!(catalog::verdict(&mandatory), "Unsupported · Mandatory port");
+    let mut plugins = vec![full, key.clone(), failed, mandatory];
+    let mut filter = Filter {
+        format: "CLAP".into(),
+        ..Default::default()
+    };
+    let fav = Favourites::default();
+    assert_eq!(filter.rows(&plugins, &fav).len(), 4);
+    filter.insertable = true;
+    assert_eq!(filter.rows(&plugins, &fav).len(), 2);
+    plugins.push(key);
+    assert_eq!(filter.rows(&plugins, &fav).len(), 1);
+}
+
+#[test]
+fn adopting_a_newly_usable_instrument_requires_explicit_file_bound_consent() {
+    let (root, mut s) = setup();
+    let mut d = descriptor("instrument.poly", root.path().join("poly.clap"));
+    d.is_instrument = true;
+    d.is_effect = false;
+    d.features = vec!["instrument".into()];
+    d.audio_ports = None;
+    fs::write(&d.path, b"module").unwrap();
+    install(&mut s, &d);
+    let instance = PluginInstanceId::new();
+    assert!(
+        s.plugins
+            .host
+            .authorize_instrument(instance, &d.id)
+            .is_err()
+    );
+    d.audio_ports = Some(AudioPortLayout {
+        inputs: vec![],
+        outputs: vec![2],
+    });
+    install(&mut s, &d);
+    assert!(!s.host().instrument_authorized(instance, &d.id));
+    s.plugins
+        .host
+        .authorize_instrument(instance, &d.id)
+        .unwrap();
+    install(&mut s, &d);
+    assert!(s.host().instrument_authorized(instance, &d.id));
+    assert!(
+        !s.host()
+            .instrument_authorized(PluginInstanceId::new(), &d.id)
+    );
+    let moved = root.path().join("moved.clap");
+    fs::rename(&d.path, &moved).unwrap();
+    assert!(!s.host().instrument_authorized(instance, &d.id));
+    d.path = moved;
+    install(&mut s, &d);
+    assert!(!s.host().instrument_authorized(instance, &d.id));
+    s.plugins
+        .host
+        .authorize_instrument(instance, &d.id)
+        .unwrap();
+    s.plugins.host.clear_instrument_authorizations();
+    assert!(!s.host().instrument_authorized(instance, &d.id));
+}
+
+#[test]
 fn approval_is_bound_to_the_module_and_duplicate_or_instrument_is_not_an_effect() {
     let (root, mut s) = setup();
     let mut d = descriptor("fx.test", root.path().join("a.clap"));

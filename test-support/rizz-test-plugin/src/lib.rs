@@ -48,6 +48,7 @@ use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
 
 mod gui;
+mod layout;
 #[cfg(target_os = "linux")]
 pub use gui::TestDisplay;
 
@@ -123,6 +124,9 @@ impl Action {
 /// Default latency from the build environment (`RIZZ_TEST_PLUGIN_LATENCY`).
 #[must_use]
 pub fn default_latency() -> u32 {
+    if layout::CASE == Some("key") {
+        return 7;
+    }
     option_env!("RIZZ_TEST_PLUGIN_LATENCY")
         .and_then(|s| s.trim().parse::<u32>().ok())
         .map_or(0, |v| v.min(MAX_LATENCY))
@@ -160,6 +164,9 @@ impl Plugin for TestPlugin {
             builder.register::<PluginState>();
         }
         gui::declare(builder);
+        if matches!(layout::CASE, Some("key" | "change" | "fail" | "refuse")) {
+            builder.register::<layout::Activation>();
+        }
     }
 }
 
@@ -171,7 +178,11 @@ impl DefaultPluginFactory for TestPlugin {
         }
 
         use clack_plugin::plugin::features::{AUDIO_EFFECT, STEREO, UTILITY};
-        PluginDescriptor::new(PLUGIN_ID, PLUGIN_NAME)
+        let id = layout::CASE.map_or_else(
+            || PLUGIN_ID.to_owned(),
+            |name| format!("org.rizzdaw.layout.{name}"),
+        );
+        PluginDescriptor::new(&id, PLUGIN_NAME)
             .with_vendor(PLUGIN_VENDOR)
             .with_version(PLUGIN_VERSION)
             .with_description("Gain, latency, state and host-request test fixture")
@@ -181,6 +192,7 @@ impl DefaultPluginFactory for TestPlugin {
     fn new_shared(host: HostSharedHandle<'_>) -> Result<Self::Shared<'_>, PluginError> {
         let latency = default_latency();
         Ok(TestShared {
+            ports: layout::Ports::default(),
             host,
             gain: AtomicF64::new(1.0),
             requested_latency: AtomicU32::new(latency),
@@ -207,6 +219,7 @@ impl DefaultPluginFactory for TestPlugin {
 
 /// Data shared by all plugin threads.
 pub struct TestShared<'a> {
+    ports: layout::Ports,
     host: HostSharedHandle<'a>,
     gain: AtomicF64,
     /// Latency requested through the parameter.
@@ -347,6 +360,7 @@ impl<'a> PluginAudioProcessor<'a, TestShared<'a>, TestMainThread<'a>> for TestPr
         shared: &'a TestShared<'a>,
         _audio_config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
+        shared.ports.activate()?;
         let requested = shared.requested_latency.load(Ordering::Relaxed);
         let previous = shared.active_latency.swap(requested, Ordering::Relaxed);
         shared.is_active.store(true, Ordering::Relaxed);
@@ -372,6 +386,9 @@ impl<'a> PluginAudioProcessor<'a, TestShared<'a>, TestMainThread<'a>> for TestPr
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
         let shared = self.shared;
+        if layout::CASE.is_some() {
+            shared.ports.check(&mut audio)?;
+        }
         shared.counter.fetch_add(1, Ordering::Relaxed);
 
         let mut port_pair = audio
@@ -478,11 +495,14 @@ impl<'a> PluginAudioProcessor<'a, TestShared<'a>, TestMainThread<'a>> for TestPr
 }
 
 impl PluginAudioPortsImpl for TestMainThread<'_> {
-    fn count(&self, _is_input: bool) -> u32 {
-        1
+    fn count(&self, is_input: bool) -> u32 {
+        self.shared.ports.count(is_input)
     }
 
-    fn get(&self, index: u32, _is_input: bool, writer: &mut AudioPortInfoWriter) {
+    fn get(&self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
+        if index == 1 && is_input && self.shared.ports.count(true) == 2 {
+            layout::aux(writer, index);
+        }
         if index == 0 {
             writer.set(&AudioPortInfo {
                 id: ClapId::new(0),
@@ -616,6 +636,10 @@ impl PluginStateImpl for TestMainThread<'_> {
         input.read_to_end(&mut blob)?;
         let state = decode_state(&blob).ok_or(PluginError::Message("invalid state blob"))?;
         let s = self.shared;
+        if layout::CASE == Some("change") && s.is_active.load(Ordering::Relaxed) {
+            return Err(PluginError::Message("active port change"));
+        }
+        s.ports.restore(&self.host);
         s.counter.store(state.counter, Ordering::Relaxed);
         s.gain.store(state.gain);
         s.requested_latency.store(state.latency, Ordering::Relaxed);

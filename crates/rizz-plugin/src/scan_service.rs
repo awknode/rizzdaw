@@ -276,7 +276,7 @@ fn scan_worker(
                 continue;
             }
         };
-        if cache.needs_probe(&key) {
+        if cache.needs_probe_for_scan(&key, scanner.refresh_policy) {
             send_progress(&tx, index, total, path);
             let status = scanner.probe(path).into_status();
             cache.upsert(CacheEntry { key, status });

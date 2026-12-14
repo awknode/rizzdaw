@@ -249,6 +249,24 @@ fn completed_scan_cannot_replace_newer_folder() {
 }
 
 #[test]
+fn gain_comparison_preempts_even_a_completed_uncollected_browser_preview() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let ctx = egui::Context::default();
+    let mut app = crate::RizzApp::null_audio(&ctx, dir.path()).unwrap();
+    let path = dir.path().join("fixture.wav");
+    crate::studio::write_print(&path, &vec![[0.25, -0.25]; 1024], 48000).unwrap();
+    app.files.preview(path.to_string_lossy().into_owned(), true);
+    app.files.poll(&ctx, true, true).unwrap();
+    wait(&app.files.decode);
+    assert!(app.files.view.loading);
+    app.stop_for_comparison();
+    app.files.poll(&ctx, true, true).unwrap();
+    assert!(app.files.view.wave.is_none());
+    assert!(app.files.view.preview.is_none());
+    assert!(!app.files.view.loading);
+}
+
+#[test]
 fn preview_boundaries_stop_and_null_audio() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let path = dir.path().join("test.wav");

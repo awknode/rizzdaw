@@ -1,7 +1,6 @@
 use super::*;
 
 const FLOAT: i32 = SymbolicSampleSizes_::kSample32 as i32;
-const STEREO: SpeakerArrangement = SpeakerArr::kStereo;
 
 // Host storage (including each queue and event list) lives through process().
 // ComRef borrows it without reference-count traffic on the render thread.
@@ -88,21 +87,32 @@ impl IAudioProcessorTrait for Plugin {
         outputs: *mut SpeakerArrangement,
         outs: i32,
     ) -> tresult {
-        // Steinberg: arrays cover every bus. A host omitting auxiliary buses
-        // has not implemented the negotiation contract.
-        if ins != self.class.inputs || outs != self.class.outputs {
+        if matches!(self.class.case, Case::Decline | Case::Mono) || self.layout.active.load(Relaxed)
+        {
             return kResultFalse;
         }
-        if self.class.mono {
+        if self.class.case == Case::Switch {
+            self.layout.switched.store(true, Relaxed);
             return kResultFalse;
         }
-        let main_in_ok = ins == 0 || unsafe { inputs.as_ref() } == Some(&STEREO);
-        let main_out_ok = outs == 0 || unsafe { outputs.as_ref() } == Some(&STEREO);
-        if main_in_ok && main_out_ok {
-            kResultOk
-        } else {
-            kResultFalse
+        for (dir, n, ptr) in [(INPUT, ins, inputs), (OUTPUT, outs, outputs)] {
+            if n < 0 || n != self.count(AUDIO, dir) || (n != 0 && ptr.is_null()) {
+                return kResultFalse;
+            }
+            // Released fixtures require a complete proposal but only negotiate
+            // the main. The optional probes check each auxiliary as well.
+            let checked = if self.class.case.released() {
+                n.min(1)
+            } else {
+                n
+            };
+            for i in 0..checked {
+                if unsafe { *ptr.add(i as usize) } != self.arrangement(dir, i) {
+                    return kResultFalse;
+                }
+            }
         }
+        kResultOk
     }
 
     unsafe fn getBusArrangement(
@@ -111,15 +121,10 @@ impl IAudioProcessorTrait for Plugin {
         index: i32,
         arr: *mut SpeakerArrangement,
     ) -> tresult {
-        if arr.is_null() || !(0..self.bus_count(AUDIO, dir)).contains(&index) {
+        if arr.is_null() || self.bus(AUDIO, dir, index).is_none() {
             return kInvalidArgument;
         }
-        let arrangement = if self.class.mono {
-            SpeakerArr::kMono
-        } else {
-            STEREO
-        };
-        unsafe { arr.write(arrangement) };
+        unsafe { arr.write(self.arrangement(dir, index)) };
         kResultOk
     }
 
@@ -132,13 +137,16 @@ impl IAudioProcessorTrait for Plugin {
     }
 
     unsafe fn getLatencySamples(&self) -> u32 {
-        0
+        u32::from(self.class.case == Case::Key && self.layout.active.load(Relaxed))
     }
     unsafe fn getTailSamples(&self) -> u32 {
         0
     }
 
     unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
+        if self.class.case == Case::SetupWidth {
+            self.layout.switched.store(true, Relaxed);
+        }
         let Some(setup) = (unsafe { setup.as_ref() }) else {
             return kInvalidArgument;
         };
@@ -155,6 +163,7 @@ impl IAudioProcessorTrait for Plugin {
 
     unsafe fn setProcessing(&self, state: TBool) -> tresult {
         if state == 0 {
+            self.layout.pending.store(0, Relaxed);
             self.voice.store(0, Relaxed);
         }
         kResultOk
@@ -169,73 +178,45 @@ impl IAudioProcessorTrait for Plugin {
             return kInvalidArgument;
         }
         let changes = unsafe { ComRef::from_raw(data.inputParameterChanges) };
-        let mut automation = points(changes, self.class.id, frames);
-        // A parameter flush need not supply any audio buffers.
-        if frames == 0
+        let flush = frames == 0
             || !self.audio_out[0].load(Relaxed)
-            || (data.numInputs == 0 && data.numOutputs == 0)
+            || (data.numInputs == 0 && data.numOutputs == 0);
+        if frames > 0
+            && (!flush || !self.class.case.released())
+            && !unsafe { self.check_tables(data) }
         {
+            return kInvalidArgument;
+        }
+        let mut automation = points(changes, self.class.id, frames);
+        if self.class.case == Case::Feedback {
+            // Dense meter feedback; require the host to keep servicing it.
+            let Some(output) = (unsafe { ComRef::from_raw(data.outputParameterChanges) }) else {
+                return kInvalidArgument;
+            };
+            let mut index = 0;
+            let Some(queue) =
+                (unsafe { ComRef::from_raw(output.addParameterData(&self.class.id, &mut index)) })
+            else {
+                return kInvalidArgument;
+            };
+            for i in 0..frames {
+                if unsafe { queue.addPoint(i, 0.25, &mut index) } != kResultOk {
+                    return kResultFalse;
+                }
+            }
+        }
+        // A parameter flush need not supply any audio buffers.
+        if flush {
             if let Some((_, value)) = automation.last() {
                 self.param.store(value.to_bits(), Relaxed);
             }
             return kResultOk;
         }
-        // CR-006 contract: one entry per bus, exactly the reported counts.
-        if data.numInputs != self.class.inputs || data.numOutputs != self.class.outputs {
-            return kInvalidArgument;
-        }
-        // Deactivated buses must carry zero channels and no buffers; only
-        // main buses are active, since the strict fixture refuses aux
-        // activation. An input entry is present only when input buses exist.
-        for (entries, count, dir) in [
-            (data.inputs, data.numInputs, INPUT),
-            (data.outputs, data.numOutputs, OUTPUT),
-        ] {
-            if count == 0 {
-                continue;
-            }
-            if entries.is_null() {
-                return kInvalidArgument;
-            }
-            for i in 0..count {
-                let entry = unsafe { entries.add(i as usize).as_ref() };
-                let Some(entry) = entry else {
-                    return kInvalidArgument;
-                };
-                // Active buses carry their full channel count with valid
-                // buffers; inactive buses carry none.
-                let active = self
-                    .activation(AUDIO, dir, i)
-                    .is_some_and(|bus| bus.load(Relaxed));
-                let expect = if active {
-                    if self.class.mono {
-                        1
-                    } else {
-                        2
-                    }
-                } else {
-                    0
-                };
-                if entry.numChannels != expect {
-                    return kInvalidArgument;
-                }
-                if entry.numChannels == 0 && !unsafe { entry.__field0.channelBuffers32 }.is_null() {
-                    return kInvalidArgument;
-                }
-            }
-        }
-        let enabled = if self.class.synth {
-            self.events_in.load(Relaxed)
-        } else {
-            self.audio_in[0].load(Relaxed)
-        };
+        let enabled = self.input_enabled();
         let Some([left, right]) = (unsafe { stereo(data.outputs) }) else {
             return kInvalidArgument;
         };
         let inputs = if !self.class.synth && enabled {
-            if data.numInputs < 1 {
-                return kInvalidArgument;
-            }
             let Some(pair) = (unsafe { stereo(data.inputs) }) else {
                 return kInvalidArgument;
             };
@@ -270,12 +251,23 @@ impl IAudioProcessorTrait for Plugin {
                 apply(&mut voice, e);
             }
             let j = i as usize;
-            let (l, r) = if let Some([a, b]) = inputs {
+            let gain = if self.class.case == Case::Pass {
+                1.0
+            } else {
+                gain
+            };
+            let (mut l, mut r) = if let Some([a, b]) = inputs {
                 unsafe { (*a.add(j) * gain, *b.add(j) * gain) }
             } else {
                 let sample = f32::from_bits(voice as u32) * gain;
                 (sample, sample)
             };
+            if self.class.case == Case::Key {
+                let packed = u64::from(l.to_bits()) | (u64::from(r.to_bits()) << 32);
+                let old = self.layout.pending.swap(packed, Relaxed);
+                l = f32::from_bits(old as u32);
+                r = f32::from_bits((old >> 32) as u32);
+            }
             unsafe {
                 left.add(j).write(l);
                 right.add(j).write(r);

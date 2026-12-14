@@ -18,7 +18,9 @@ use clack_host::prelude::*;
 use rizz_core::plugin_api::{ParamEvent, PluginParamChange, PluginProcessor};
 
 use crate::PluginTransport;
-use crate::host::RizzHost;
+use crate::host::{HostFlags, RizzHost};
+use crate::instance::ports::Ports;
+use rizz_plugin::layout::{Direction, Role};
 
 // Desired key states, not an unbounded MIDI FIFO: even if UI and RT fall out
 // of step, losing a release (and hence a stuck note) is impossible.
@@ -173,28 +175,88 @@ pub(crate) fn event_to_change(event: &UnknownEvent) -> Option<PluginParamChange>
 }
 
 /// Audio buffers for one side (inputs or outputs): `ports[port][channel]`.
-struct PortBuffers {
+pub(crate) struct PortBuffers {
     ports: Vec<Vec<Vec<f32>>>,
     descriptors: AudioPorts,
+    masks: Vec<u64>,
+    main: bool,
 }
 
 impl PortBuffers {
-    fn new(layout: &[u32], max_block: usize) -> Self {
-        let ports: Vec<Vec<Vec<f32>>> = layout
+    pub fn new(layout: &Ports, dir: Direction, max_block: usize) -> Self {
+        let side = layout.side(dir);
+        let ports: Vec<Vec<Vec<f32>>> = side
             .iter()
-            .map(|&ch| (0..ch).map(|_| vec![0.0; max_block]).collect())
+            .map(|p| (0..p.channels).map(|_| vec![0.0; max_block]).collect())
+            .collect();
+        let masks = side
+            .iter()
+            .map(|p| {
+                if p.role != Role::Main && (dir == Direction::Input || layout.disabled()) {
+                    u64::MAX >> (64 - p.channels)
+                } else {
+                    0
+                }
+            })
             .collect();
         let total: usize = ports.iter().map(Vec::len).sum();
         Self {
+            // clack-host 0.2.0's pointer repair after growth uses the
+            // wrong end index. Size for ALL channels before first use.
             descriptors: AudioPorts::with_capacity(total, ports.len()),
             ports,
+            masks,
+            main: side.first().is_some_and(|p| p.role == Role::Main),
         }
+    }
+
+    pub fn main(&self) -> Option<&[Vec<f32>]> {
+        self.ports.first().filter(|_| self.main).map(Vec::as_slice)
+    }
+
+    pub fn output(&mut self, n: usize) -> OutputAudioBuffers<'_> {
+        self.prepare(n, &[], 0)
+    }
+
+    fn prepare(&mut self, n: usize, inputs: &[&[f32]], offset: usize) -> OutputAudioBuffers<'_> {
+        let channels = self.main().map_or(0, <[Vec<f32>]>::len);
+        for (ch, buf) in self.ports.iter_mut().flatten().enumerate() {
+            if ch < channels
+                && let Some(src) = inputs.get(ch)
+            {
+                buf[..n].copy_from_slice(&src[offset..offset + n]);
+            } else {
+                buf[..n].fill(0.);
+            }
+        }
+        let mut audio = self
+            .descriptors
+            .with_output_buffers(self.ports.iter_mut().map(|port| AudioPortBuffer {
+                latency: 0,
+                channels: AudioPortBufferType::f32_output_only(
+                    port.iter_mut().map(|b| &mut b[..n]),
+                ),
+            }));
+        for (buffer, &mask) in audio.as_raw_buffers().iter_mut().zip(&self.masks) {
+            buffer.constant_mask = mask;
+        }
+        audio
+    }
+
+    pub fn input(&mut self, n: usize, inputs: &[&[f32]], offset: usize) -> InputAudioBuffers<'_> {
+        // The clack input builder sets a bit per PORT, not per channel.
+        // Build writable descriptors first; publish only a shared view.
+        let raw = self.prepare(n, inputs, offset).into_raw_buffers();
+        // SAFETY: each pointer references a distinct initialized n-frame
+        // f32 slice in self, borrowed through the returned buffer's lifetime.
+        unsafe { InputAudioBuffers::from_raw_buffers(raw, n as u32) }
     }
 }
 
 /// RT-side CLAP processor (implements [`PluginProcessor`]).
 pub struct ClapProcessor {
     audio: PluginAudioProcessor<RizzHost>,
+    flags: Arc<HostFlags>,
     inputs: PortBuffers,
     outputs: PortBuffers,
     events: Vec<ParamValueEvent>,
@@ -209,8 +271,8 @@ impl ClapProcessor {
     /// Builds the processor and all its buffers (main thread).
     pub(crate) fn new(
         audio: StoppedPluginAudioProcessor<RizzHost>,
-        input_layout: &[u32],
-        output_layout: &[u32],
+        layout: &Ports,
+        flags: Arc<HostFlags>,
         max_block: usize,
         from_host: rtrb::Consumer<ParamEvent>,
         to_host: rtrb::Producer<PluginParamChange>,
@@ -218,8 +280,9 @@ impl ClapProcessor {
     ) -> Self {
         Self {
             audio: audio.into(),
-            inputs: PortBuffers::new(input_layout, max_block),
-            outputs: PortBuffers::new(output_layout, max_block),
+            inputs: PortBuffers::new(layout, Direction::Input, max_block),
+            outputs: PortBuffers::new(layout, Direction::Output, max_block),
+            flags,
             events: Vec::with_capacity(MAX_EVENTS_PER_BLOCK),
             from_host,
             to_host,
@@ -269,17 +332,7 @@ impl ClapProcessor {
             }
         }
 
-        // 2. Input audio: copy the caller's channels into the main input port.
-        let main_channels = self.inputs.ports.first().map_or(0, Vec::len);
-        for (ch, buf) in self.inputs.ports.iter_mut().flatten().enumerate() {
-            match inputs.get(ch) {
-                Some(src) if ch < main_channels => {
-                    buf[..n].copy_from_slice(&src[offset..offset + n]);
-                }
-                _ => buf[..n].fill(0.0),
-            }
-        }
-
+        // 2. Render the complete physical layout, or suspend on a rescan.
         let Self {
             audio,
             inputs: in_bufs,
@@ -291,48 +344,31 @@ impl ClapProcessor {
             ..
         } = self;
 
-        let ok = match audio.ensure_processing_started() {
-            Ok(started) => {
-                let input_audio =
-                    in_bufs
-                        .descriptors
-                        .with_input_buffers(in_bufs.ports.iter_mut().map(|port| AudioPortBuffer {
-                            latency: 0,
-                            channels: AudioPortBufferType::f32_input_only(
-                                port.iter_mut().map(|b| InputChannel::variable(&mut b[..n])),
-                            ),
-                        }));
-                let mut output_audio =
-                    out_bufs
-                        .descriptors
-                        .with_output_buffers(out_bufs.ports.iter_mut().map(|port| {
-                            AudioPortBuffer {
-                                latency: 0,
-                                channels: AudioPortBufferType::f32_output_only(
-                                    port.iter_mut().map(|b| &mut b[..n]),
-                                ),
-                            }
-                        }));
-                let list = EventList(ev_list, timeline);
-                let input_events = InputEvents::from_buffer(&list);
-                let mut rt_out = RtOutputEvents {
-                    to_host,
-                    stats: stats.as_ref(),
-                };
-                let mut output_events = OutputEvents::from_buffer(&mut rt_out);
-                started
-                    .process(
-                        &input_audio,
-                        &mut output_audio,
-                        &input_events,
-                        &mut output_events,
-                        Some(*steady_time),
-                        transport.as_ref(),
-                    )
-                    .is_ok()
-            }
-            Err(_) => false,
-        };
+        let ok = !self.flags.ports_invalid.load(Ordering::Acquire)
+            && match audio.ensure_processing_started() {
+                Ok(started) => {
+                    let input_audio = in_bufs.input(n, inputs, offset);
+                    let mut output_audio = out_bufs.output(n);
+                    let list = EventList(ev_list, timeline);
+                    let input_events = InputEvents::from_buffer(&list);
+                    let mut rt_out = RtOutputEvents {
+                        to_host,
+                        stats: stats.as_ref(),
+                    };
+                    let mut output_events = OutputEvents::from_buffer(&mut rt_out);
+                    started
+                        .process(
+                            &input_audio,
+                            &mut output_audio,
+                            &input_events,
+                            &mut output_events,
+                            Some(*steady_time),
+                            transport.as_ref(),
+                        )
+                        .is_ok()
+                }
+                Err(_) => false,
+            };
         // Release the slots only after a successful call. On failure the
         // uncommitted chunk stays queued for retry or inactive flush.
         if ok && let Some(chunk) = queued {
@@ -341,7 +377,7 @@ impl ClapProcessor {
         *steady_time = steady_time.wrapping_add(n as u64);
 
         // 3. Output audio: main output port channels to the caller.
-        let main_out = self.outputs.ports.first();
+        let main_out = self.outputs.main();
         for (ch, dst) in outputs.iter_mut().enumerate() {
             let dst = &mut dst[offset..offset + n];
             match main_out.and_then(|p| p.get(ch)) {

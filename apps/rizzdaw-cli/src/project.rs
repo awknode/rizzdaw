@@ -1,14 +1,18 @@
 //! Project loading, validation, information, importing, and offline rendering
 //! for the CLI (T-24; R-ENG-06).
 
+mod fallback;
+
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rizz_core::document::DeviceSlot;
 use rizz_core::time::{ConstantTempoMap, TICKS_PER_BAR, TimeMap};
 use rizz_core::validate::{Severity, validate};
-use rizz_core::{BuiltinKind, DeviceKind, Document};
-use rizz_engine::{EngineConfig, MediaCacheProvider};
+use rizz_core::{BuiltinKind, DeviceKind, Document, MediaId, MediaRef};
+use rizz_engine::{EngineConfig, MediaBuffer, MediaCacheProvider, MediaProvider};
+use rizz_media::stream::{Fallback, Selection, Source, scan};
 use rizz_media::{ImportOptions, MediaCache, import_blocking};
 use rizz_persist::paths::{MediaLocation, resolve_media};
 use rizz_persist::{LoadWarning, LoadedProject, ParamCodec, open_project};
@@ -234,12 +238,35 @@ struct ImportFailure {
     missing: bool,
 }
 
+struct ExportMedia {
+    resident: MediaCacheProvider,
+    sources: BTreeMap<MediaId, Source>,
+}
+
+impl MediaProvider for ExportMedia {
+    fn paged(&self, media: &MediaRef, rate: u32) -> Option<Source> {
+        self.sources
+            .get(&media.id())
+            .filter(|s| s.rate() == rate)
+            .cloned()
+    }
+
+    fn decoded(&self, media: &MediaRef, rate: u32) -> Option<Arc<dyn MediaBuffer>> {
+        self.resident.decoded(media, rate)
+    }
+}
+
 fn import_export_media(
     doc: &Document,
     project_file: &Path,
     rate: u32,
-    cache: &Arc<MediaCache>,
-) -> Result<(), Vec<ImportFailure>> {
+    paged: bool,
+) -> Result<ExportMedia, Vec<ImportFailure>> {
+    let cache = Arc::new(MediaCache::new());
+    let mut sources = BTreeMap::new();
+    let mut budget = fallback::Budget::new();
+    let mut short = 0;
+    let mut resampled = 0;
     let mut failures = Vec::new();
     let required = rizzdaw_cli::export_media_ids(doc);
     for media in doc.media().values() {
@@ -261,11 +288,67 @@ fn import_export_media(
                 continue;
             }
         };
+        if paged {
+            let Ok(hash) = blake3::Hash::from_hex(media.content_hash().as_str()) else {
+                failures.push(ImportFailure {
+                    message: "Invalid media digest".into(),
+                    missing: false,
+                });
+                continue;
+            };
+            match scan(&path, rate, Some(hash), |_| true) {
+                Ok(Selection::Paged { source, .. }) => {
+                    if source.rate() != media.native_rate()
+                        || source.channels() != usize::from(media.channels())
+                        || source.frames() != media.length_frames()
+                    {
+                        failures.push(ImportFailure {
+                            message: format!(
+                                "Paged export: {} WAV metadata differs from project",
+                                media.id()
+                            ),
+                            missing: false,
+                        });
+                    } else {
+                        sources.insert(media.id(), source);
+                    }
+                }
+                Ok(Selection::Resident(reason)) => {
+                    let decoded = match reason {
+                        Fallback::Short | Fallback::Resample => {
+                            budget.decode(&path, media, hash, rate)
+                        }
+                        _ => Err("unsupported source; cannot verify complete bounded decode"),
+                    };
+                    match decoded {
+                        Ok(audio) => {
+                            cache.insert(media.id(), Arc::new(audio));
+                            if reason == Fallback::Short {
+                                short += 1;
+                            } else {
+                                resampled += 1;
+                            }
+                        }
+                        Err(error) => failures.push(ImportFailure {
+                            message: format!("paged export: resident fallback ({reason:?}) refused for {}: {error}", media.id()),
+                            missing: false,
+                        }),
+                    }
+                }
+                Err(error) => {
+                    failures.push(ImportFailure {
+                        message: format!("Paged export source verification failed: {error}"),
+                        missing: false,
+                    });
+                }
+            }
+            continue;
+        }
         let options = ImportOptions {
             media_id: Some(media.id()),
             engine_rate: Some(rate),
             peaks: None,
-            cache: Some(Arc::clone(cache)),
+            cache: Some(Arc::clone(&cache)),
         };
         match import_blocking(&path, &options) {
             Ok(output) => {
@@ -292,8 +375,16 @@ fn import_export_media(
             }),
         }
     }
+    // Worker stderr is the supervisor's bounded log. Keep this one line
+    // ahead of load warnings and any plugin initialization diagnostics.
+    if short + resampled != 0 {
+        eprintln!("paged export: resident fallback (Short: {short}, Resample: {resampled})");
+    }
     if failures.is_empty() {
-        Ok(())
+        Ok(ExportMedia {
+            resident: MediaCacheProvider::new(cache),
+            sources,
+        })
     } else {
         Err(failures)
     }
@@ -306,7 +397,10 @@ pub fn render_command(args: &RenderArgs) -> u8 {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };
-    print_load_warnings(&loaded);
+    let paged = std::env::var_os("RIZZ_PAGED_EXPORT").as_deref() == Some(std::ffi::OsStr::new("1"));
+    if !paged {
+        print_load_warnings(&loaded);
+    }
     let doc = loaded.document.clone();
     let rate = args
         .rate
@@ -332,21 +426,25 @@ pub fn render_command(args: &RenderArgs) -> u8 {
         return EXIT_IO_ERROR;
     }
 
-    let cache = Arc::new(MediaCache::new());
-    if let Err(failures) = import_export_media(&doc, &args.project, rate, &cache) {
-        let mut any_missing = false;
-        for failure in &failures {
-            any_missing |= failure.missing;
-            eprintln!("{}", failure.message);
-        }
-        return if any_missing {
-            EXIT_MISSING_MEDIA
-        } else {
-            EXIT_IO_ERROR
-        };
+    let media = import_export_media(&doc, &args.project, rate, paged);
+    if paged && media.is_ok() {
+        print_load_warnings(&loaded);
     }
-
-    let provider = MediaCacheProvider::new(cache);
+    let provider = match media {
+        Ok(media) => media,
+        Err(failures) => {
+            let mut any_missing = false;
+            for failure in &failures {
+                any_missing |= failure.missing;
+                eprintln!("{}", failure.message);
+            }
+            return if any_missing {
+                EXIT_MISSING_MEDIA
+            } else {
+                EXIT_IO_ERROR
+            };
+        }
+    };
     let config = EngineConfig::new(rate, args.block);
     match crate::render::run(args, &doc, &provider, config, frames) {
         Ok(()) => EXIT_OK,
