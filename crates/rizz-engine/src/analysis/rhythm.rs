@@ -1,6 +1,7 @@
 //! Offline events use real source audio outside the measured interval.
 
 use super::spectral::{Analyzer, BINS, bin_range, frame_center};
+use rizz_core::time::{ConstantTempoMap, PPQ, Samples, TICKS_PER_BAR, Ticks, TimeMap};
 use std::ops::Range;
 
 #[derive(Debug, serde::Serialize)]
@@ -184,65 +185,48 @@ fn tempo(emitted: &[(u64, bool)], first: u64, last: u64, grid_bpm: Option<f64>) 
     (best > 0.).then_some(best_bpm).flatten()
 }
 
-pub(super) fn grid_alignment(onsets: &[Onset], rate: u32, bpm: f64) -> Option<f64> {
-    if onsets.is_empty() {
-        return None;
-    }
-    let beat = 60. * f64::from(rate) / bpm;
-    let tol = 0.03 * f64::from(rate);
-    let count = onsets
-        .iter()
-        .filter(|o| {
-            let t = o.at_sample as f64;
-            let k = (t / beat).round();
-            (t - k * beat).abs() <= tol
-        })
-        .count();
-    Some(count as f64 / onsets.len() as f64)
+fn within_30_ms(sample: u64, target: Samples, rate: u32) -> bool {
+    sample.abs_diff(target.0 as u64) <= 30 * u64::from(rate) / 1000
 }
 
-fn on_beat3(t: f64, beat: f64, tol: f64) -> bool {
-    let m = (t / beat).round() as i64;
-    m.rem_euclid(4) == 2 && (t - m as f64 * beat).abs() <= tol
-}
-
-fn ticks_to_sample(ticks: u64, rate: u32, bpm: f64) -> u64 {
-    (ticks as f64 * 60. * f64::from(rate) / (bpm * 960.)).round() as u64
-}
-
-fn bar_flags(
-    onsets: &[Onset],
-    rate: u32,
-    selection: &Range<usize>,
-    grid_bpm: Option<f64>,
-    tol: f64,
-) -> Vec<bool> {
-    let Some(bpm) = grid_bpm else {
-        return Vec::new();
-    };
-    let bar_ticks = 3840_u64;
-    let approx = (selection.start as f64 * bpm / (240. * f64::from(rate))).floor() as u64;
-    let mut b = approx.saturating_sub(2);
-    while ticks_to_sample(bar_ticks.saturating_mul(b + 1), rate, bpm) <= selection.start as u64 {
-        b += 1;
-    }
-    let mut flags = Vec::new();
-    loop {
-        let start = ticks_to_sample(bar_ticks.saturating_mul(b), rate, bpm);
-        if start >= selection.end as u64 {
-            break;
+pub(super) fn grid_ratios(onsets: &[Onset], grid: ConstantTempoMap) -> (Option<f64>, Option<f64>) {
+    let (mut aligned, mut snares, mut on_three) = (0_usize, 0_usize, 0_usize);
+    for onset in onsets {
+        snares += usize::from(onset.snare);
+        // Inverse conversion only locates candidates. Check both adjacent
+        // quarter notes against their independently rounded absolute samples.
+        let tick = grid.samples_to_ticks(Samples(onset.at_sample as i64)).0;
+        let base = tick / PPQ * PPQ;
+        for beat in [base, base + PPQ] {
+            let target = grid.ticks_to_samples(Ticks(beat));
+            if within_30_ms(onset.at_sample, target, grid.sample_rate()) {
+                aligned += 1;
+                on_three += usize::from(onset.snare && beat % TICKS_PER_BAR == 2 * PPQ);
+                break;
+            }
         }
-        let end = ticks_to_sample(bar_ticks.saturating_mul(b + 1), rate, bpm);
-        if start >= selection.start as u64 && end <= selection.end as u64 {
-            let beat3 =
-                ticks_to_sample(bar_ticks.saturating_mul(b).saturating_add(1920), rate, bpm);
+    }
+    (
+        (!onsets.is_empty()).then(|| aligned as f64 / onsets.len() as f64),
+        (snares > 0).then(|| on_three as f64 / snares as f64),
+    )
+}
+
+fn bar_flags(onsets: &[Onset], selection: &Range<usize>, grid: ConstantTempoMap) -> Vec<bool> {
+    let bar = |s| grid.samples_to_ticks(Samples(s as i64)).0 / TICKS_PER_BAR;
+    let mut flags = Vec::new();
+    for b in bar(selection.start)..=bar(selection.end) {
+        let tick = b * TICKS_PER_BAR;
+        let start = grid.ticks_to_samples(Ticks(tick));
+        let end = grid.ticks_to_samples(Ticks(tick + TICKS_PER_BAR));
+        if start.0 >= selection.start as i64 && end.0 <= selection.end as i64 {
+            let beat3 = grid.ticks_to_samples(Ticks(tick + 2 * PPQ));
             flags.push(
                 onsets
                     .iter()
-                    .any(|o| o.snare && (o.at_sample as f64 - beat3 as f64).abs() <= tol),
+                    .any(|o| o.snare && within_30_ms(o.at_sample, beat3, grid.sample_rate())),
             );
         }
-        b += 1;
     }
     flags
 }
@@ -251,7 +235,7 @@ pub(super) fn analyze_events(
     mono: &[f64],
     rate: u32,
     selection: &Range<usize>,
-    grid_bpm: Option<f64>,
+    grid: Option<ConstantTempoMap>,
     first: u64,
     last: u64,
     analyzer: &mut Analyzer,
@@ -347,25 +331,12 @@ pub(super) fn analyze_events(
             .collect()
     });
 
-    let tempo_bpm = tempo(&emitted, first, last, grid_bpm);
-    let tol = 0.03 * f64::from(rate);
-    let (grid_alignment_ratio, half_time_ratio) = match grid_bpm {
-        Some(bpm) => {
-            let beat = 60. * f64::from(rate) / bpm;
-            let align = grid_alignment(&onsets, rate, bpm);
-            let snare_hits: Vec<&Onset> = onsets.iter().filter(|o| o.snare).collect();
-            let half = (!snare_hits.is_empty()).then(|| {
-                let count = snare_hits
-                    .iter()
-                    .filter(|o| on_beat3(o.at_sample as f64, beat, tol))
-                    .count();
-                count as f64 / snare_hits.len() as f64
-            });
-            (align, half)
-        }
-        None => (None, None),
-    };
-    let snare_on_three = bar_flags(&onsets, rate, selection, grid_bpm, tol);
+    let tempo_bpm = tempo(&emitted, first, last, grid.map(|g| g.tempo().get()));
+    let (grid_alignment_ratio, half_time_ratio) =
+        grid.map(|g| grid_ratios(&onsets, g)).unwrap_or_default();
+    let snare_on_three = grid
+        .map(|g| bar_flags(&onsets, selection, g))
+        .unwrap_or_default();
     EventAnalysis {
         onsets,
         kicks: kick_samples,

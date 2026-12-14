@@ -183,9 +183,13 @@ pub fn analyze(
     if mono.iter().any(|x| !x.is_finite()) {
         return Err("Audio contains a non-finite sample.".into());
     }
-    if grid_bpm.is_some_and(|g| !g.is_finite() || g <= 0.) {
-        return Err("Grid tempo must be positive.".into());
-    }
+    let grid = grid_bpm
+        .map(|bpm| {
+            let tempo = rizz_core::time::TempoBpm::new(bpm)?;
+            rizz_core::time::ConstantTempoMap::new(tempo, rate)
+        })
+        .transpose()
+        .map_err(|e| e.to_string())?;
 
     let mut analyzer = Analyzer::new();
     let (sub_r, low_r, mid_r, pres_r, air_r) = (
@@ -276,7 +280,7 @@ pub fn analyze(
     let count = frames.len();
     let events = match bounds {
         Some((first, last)) => {
-            rhythm::analyze_events(mono, rate, &selection, grid_bpm, first, last, &mut analyzer)
+            rhythm::analyze_events(mono, rate, &selection, grid, first, last, &mut analyzer)
         }
         None => rhythm::EventAnalysis::empty(rate),
     };
@@ -373,6 +377,40 @@ mod tests {
         near(report.tempo_bpm, 140., 0.5);
         assert_eq!(report.grid_alignment_ratio, None);
         assert_eq!(report.half_time_ratio, None);
+    }
+
+    #[test]
+    fn fractional_beat_three_uses_inclusive_rounded_sample_distance() {
+        let mut mono = vec![0.; 100_000];
+        mono[49_360] = 1.; // First detected at frame 220, sample 48,510.
+        // Tick 1920 rounds to 47,187 and 47,186 respectively (1323 vs 1324 away).
+        for (bpm, aligned) in [(112.15, true), (112.152, false)] {
+            let report = analyze(&mono, 44_100, 0..mono.len(), Some(bpm)).unwrap();
+            assert_eq!(report.onsets.len(), 1);
+            assert_eq!(report.onsets[0].at_sample, 48_510);
+            assert!(report.onsets[0].snare);
+            assert_eq!(report.snare_on_three, [aligned]);
+            let expected = Some(if aligned { 1. } else { 0. });
+            assert_eq!(
+                (report.grid_alignment_ratio, report.half_time_ratio),
+                (expected, expected)
+            );
+        }
+    }
+
+    #[test]
+    fn grid_tempo_is_bounded_before_frame_processing() {
+        let mono = [0.; 2];
+        // Check a selection without frame centres first: even a grid whose
+        // saturated ticks map to zero must be rejected before bar iteration.
+        for selection in [1..2, 0..2] {
+            for bpm in [1e30, 19.999, 999.001, f64::NAN, f64::INFINITY] {
+                assert!(analyze(&mono, 44_100, selection.clone(), Some(bpm)).is_err());
+            }
+            for bpm in [20., 999.] {
+                analyze(&mono, 44_100, selection.clone(), Some(bpm)).unwrap();
+            }
+        }
     }
 
     #[test]
@@ -501,7 +539,9 @@ mod tests {
             at_sample,
             snare: false,
         };
-        let align = |onsets: &[Onset]| super::super::rhythm::grid_alignment(onsets, rate, 140.);
+        use rizz_core::time::{ConstantTempoMap, TempoBpm};
+        let grid = ConstantTempoMap::new(TempoBpm::new(140.).unwrap(), rate).unwrap();
+        let align = |onsets: &[Onset]| rhythm::grid_ratios(onsets, grid).0;
         assert_eq!(align(&[to(18900)]), Some(1.0));
         assert_eq!(align(&[to(4725)]), Some(0.0));
         assert_eq!(align(&[to(18900 - 1323), to(18900 + 1323)]), Some(1.0));
