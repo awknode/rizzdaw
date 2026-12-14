@@ -426,3 +426,14 @@ Scripted against the release binary with a seeded corpus location
 - audition on real hardware: RIZZ_AUDIO=1, tap Play -> button flips to
   Stop (playing), zero errors/panics in stderr. Worker's last open
   caveat closed.
+
+
+## Final integrated-tree verification
+
+- experimental/rune gates: fmt clean, clippy clean, 184 passed / 0 failed.
+- FULL ROOT GATE scripts/check.ps1 on the integrated tree: fmt PASS,
+  clippy PASS, test PASS, test-fault PASS, deny PASS, cleanroom PASS.
+- Acceptance suite 8/8 on the browser-integrated release build.
+- Portable package rerun on the final build: 36.8 MB zip, copied
+  out-of-tree, launches and renders scenes independently (Night Market
+  demo included).
