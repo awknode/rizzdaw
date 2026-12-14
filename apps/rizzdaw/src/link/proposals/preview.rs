@@ -1,5 +1,7 @@
 //! Local-only. A worker prepares both sides; only the still-authorized UI can
 //! start the existing shared-clock comparison player.
+#[cfg(test)]
+mod journey;
 mod render;
 #[cfg(test)]
 mod tests;

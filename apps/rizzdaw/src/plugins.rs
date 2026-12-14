@@ -79,11 +79,15 @@ impl Plugins {
             rebuild: false,
             warnings: vec![],
         };
-        plugins.scan(folders);
+        plugins.scan_with(folders, ChildScanner::new(&plugins.scanner).for_startup());
         plugins
     }
 
     pub fn scan(&mut self, folders: &[PathBuf]) {
+        self.scan_with(folders, ChildScanner::new(&self.scanner));
+    }
+
+    fn scan_with(&mut self, folders: &[PathBuf], scanner: ChildScanner) {
         if self.host.scan_running() {
             return;
         }
@@ -93,7 +97,7 @@ impl Plugins {
             return;
         }
         self.host.configure_scanning(
-            ChildScanner::new(&self.scanner),
+            scanner,
             SearchPaths::new()
                 .with_vst3_defaults()
                 .user_folders(folders),

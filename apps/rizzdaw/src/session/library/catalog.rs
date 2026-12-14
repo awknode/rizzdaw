@@ -1,5 +1,6 @@
 //! Registry projection; browsing never opens a module or probes a file.
 use super::*;
+use rizz_plugin::cache::{LayoutStatus, layout_status};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
@@ -9,7 +10,21 @@ pub(super) enum Source<'a> {
 }
 
 pub(super) fn supported(d: &PluginDescriptor) -> bool {
-    d.is_effect && !d.is_instrument && d.is_supported_phase1()
+    d.is_effect
+        && !d.is_instrument
+        && matches!(
+            layout_status(d),
+            LayoutStatus::FullyRouted | LayoutStatus::MainOnly
+        )
+}
+
+pub(super) fn verdict(d: &PluginDescriptor) -> String {
+    match layout_status(d) {
+        LayoutStatus::FullyRouted => "Fully routed".into(),
+        LayoutStatus::MainOnly => "Main only · Extra ports not routed".into(),
+        LayoutStatus::Unsupported(reason) => format!("Unsupported · {reason}"),
+        LayoutStatus::ProbeFailed(reason) => format!("Probe failed · {reason}"),
+    }
 }
 
 impl<'a> Source<'a> {
@@ -69,6 +84,7 @@ impl<'a> Source<'a> {
                 }];
                 for f in &d.features {
                     match f.as_str() {
+                        tag if tag.starts_with("rizz:") => continue,
                         "" | "audio-effect" | "instrument" | "stereo" | "mono" | "vst3" => continue,
                         "compressor" | "gate" | "limiter" | "expander" | "de-esser"
                         | "transient-shaper" => tags.push("dynamics"),
@@ -173,10 +189,12 @@ impl Filter {
                 Source::Plugin(d) if counts[&d.id] > 1 => {
                     Some("Duplicate ID · Remove duplicates and rescan")
                 }
-                Source::Plugin(d) if d.is_instrument => Some("Use Live plugins in the piano roll"),
-                Source::Plugin(d) if !supported(d) => {
-                    Some("Not supported yet · Requires a stereo effect")
-                }
+                Source::Plugin(d) => match layout_status(d) {
+                    LayoutStatus::ProbeFailed(_) => Some("Class probe failed"),
+                    LayoutStatus::Unsupported(_) => Some("Unsupported layout"),
+                    _ if d.is_instrument => Some("Use Live plugins in the piano roll"),
+                    _ => None,
+                },
                 _ => None,
             };
             if (self.favourites && !saved)
@@ -347,17 +365,22 @@ impl Library {
                             pick = Some(src);
                         }
                         let category = src.categories();
-                        let text = format!(
+                        let mut text = format!(
                             "{}  ·  {}  /  {}  ·  {}",
                             src.name(),
                             src.vendor(),
                             src.format(),
                             category.get(1).unwrap_or(&category[0])
                         );
+                        if let Source::Plugin(d) = src {
+                            text.push_str("  ·  ");
+                            text.push_str(&verdict(d));
+                        }
                         ui.add(egui::Label::new(text).truncate()).on_hover_ui(|ui| {
                             ui.strong(src.name());
                             ui.label(category.join(" · "));
                             if let Source::Plugin(d) = src {
+                                ui.label(verdict(d));
                                 ui.label(format!("{} {} · {}", d.vendor, d.version, d.id));
                                 ui.label(d.path.display().to_string());
                             }
