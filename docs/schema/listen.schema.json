@@ -17,13 +17,26 @@
     "onsets": {"type": "array", "items": {"type": "object", "additionalProperties": false,
       "required": ["at_sample", "snare"],
       "properties": {"at_sample": {"$ref": "#/$defs/count"}, "snare": {"type": "boolean"}}}},
-    "kicks": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+    "kicks": {"type": ["array", "null"], "description": "Null when no kick bin; [] when measured but no kicks found.", "items": {"type": "object", "additionalProperties": false,
       "required": ["at_sample", "dip_db"],
       "properties": {"at_sample": {"$ref": "#/$defs/count"}, "dip_db": {"$ref": "#/$defs/reading"}}}},
     "per_bar": {"type": "array", "items": {"$ref": "#/$defs/bar"}},
     "per_beat": {"type": "array", "items": {"$ref": "#/$defs/beat"}}
   },
   "allOf": [
+    {"if": {"properties": {"sample_rate_hz": {"minimum": 245760}}},
+     "then": {"properties": {
+       "kicks": {"type": "null"},
+       "frames": {"items": {"properties": {"sub_dbfs": {"type": "null"}}}},
+       "summary": {"properties": {"sub_correlation_ratio": {"type": "null"}, "sub_side_mid_ratio": {"type": "null"}, "sidechain_dip_db": {"type": "null"}}}
+     }},
+     "else": {"properties": {
+       "kicks": {"type": "array"},
+       "frames": {"items": {"properties": {"sub_dbfs": {"type": "number"}}}}
+     }}},
+    {"if": {"properties": {"kicks": {"type": "array", "contains": {"properties": {"dip_db": {"type": "number"}}}}}},
+     "then": {"properties": {"summary": {"properties": {"sidechain_dip_db": {"type": "number"}}}}},
+     "else": {"properties": {"summary": {"properties": {"sidechain_dip_db": {"type": "null"}}}}}},
     {"if": {"properties": {"tap": {"const": "track_post_fader"}}},
      "then": {"properties": {"track": {"type": "string"}}},
      "else": {"properties": {"track": {"type": "null"}}}},
@@ -69,7 +82,7 @@
         "centroid_hz": {"$ref": "#/$defs/frequency"},
         "flux_ratio": {"$ref": "#/$defs/fraction"},
         "rolloff85_hz": {"$ref": "#/$defs/frequency"},
-        "sub_dbfs": {"type": "number"}, "low_mid_dbfs": {"type": "number"},
+        "sub_dbfs": {"$ref": "#/$defs/reading"}, "low_mid_dbfs": {"type": "number"},
         "mid_dbfs": {"type": "number"}, "presence_dbfs": {"type": "number"},
         "air_dbfs": {"type": "number"},
         "wobble_dbfs": {"type": "number", "description": "A1: 150–2000 Hz RMS"},

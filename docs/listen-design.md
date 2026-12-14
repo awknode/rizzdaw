@@ -18,7 +18,7 @@ rizzdaw-cli listen Drop.wav --bpm 140 --range 1:16
   saved snapshot. Default tap: master. Use the native `review` path including
   its revision check (pin the loaded revision internally), refusal of external
   slots, pre-roll and capture limits. Render linearly from sample zero, loops
-  disabled; discard pre-roll **after** processing. Default end: last clip end.
+  disabled; retain the event shoulders described below. Default end: last clip end.
   For `--track`, capture the track after inserts, pan and fader before summing
   into its parent, keeping sidechain sources live. Existing review dry passes
   exclude these effects; the lead needs a processed stem tap. Reject unavailable
@@ -52,7 +52,8 @@ Take offsets −1024…1023, zero outside selection. Apply periodic Hann
 `P[k]=c[k]|X[k]|²/(2048 Σw²)` where c=2 except DC and Nyquist (1). Compute
 in f64. A bin belongs by centre frequency kF/2048, lower inclusive, upper
 exclusive. Sum linear powers first. Band dBFS is `10 log10(max(sum,1e−12))`;
-empty bands use that floor. This is the dB of windowed RMS, not a peak.
+empty bands use that floor except unavailable sub (see A4). This is the dB
+of windowed RMS, not a peak.
 
 | Frame field | Hz |
 |---|---:|
@@ -74,14 +75,31 @@ inclusive. Report slope in dB/octave, null for fewer than two points.
 
 ### Rhythm
 
-1. Pick broadband flux peaks and repeat on 1500–6000 Hz for snare and 35–120 Hz
-   for kick. Suppress band candidates whose current power is below −60 dBFS or
-   1% of total. A peak exceeds its previous value, is ≥ its next value and
-   exceeds `median + 3*median_absolute_deviation + 0.05` of the centred ±20
-   frames (truncate at edges, outside neighbours zero). Greedily retain
-   strongest first, discarding peaks within 50 ms of a retained one; earlier
-   wins ties. Merge snare hits into nearest broadband hit within 20 ms (or
-   append), setting `snare:true`. Use frame centres as event times.
+1. Use a **separate event stream** for onsets, kicks and dips. Same absolute
+   centres and Hann, but read real audio on both sides of a range; zero-pad
+   only beyond the actual source. Keep public frame spectra and modulation
+   selection-local as above. Compute broadband flux on positive bins and
+   independently on snare [1500,6000) and kick [35,120) Hz: restrict **both**
+   sums in the flux formula to the band's bins. Compare to the preceding
+   ungated spectrum, or zero only at source frame zero. **Before** threshold
+   and peak picking, zero each band flux whose current band power is below
+   1e−6 or below 1% of current positive-bin power. Do not zero the spectrum.
+
+   A peak exceeds its previous value, is ≥ its next value and exceeds
+   `median + 3*median_absolute_deviation + 0.05` of the centred ±20 gated
+   frames (truncate at source edges, outside neighbours zero). In each
+   stream keep a peak iff no other candidate within ±10 frames has higher
+   flux or equal flux and earlier time. Compare all candidates, not only
+   survivors, so context is bounded. Flag retained broadband hits within
+   ±4 frames of a retained snare hit; append unmatched snares as flagged hits.
+   Only then emit events whose absolute centres fall in the selection.
+   A flux maximum can precede the physical attack by a frame. Assign by
+   measured centre, never by snapping to the grid or re-picking at the cut.
+
+   Thus read 35 extra frame centres on each side (4 merge + 10 suppression
+   + 20 threshold + 1 previous spectrum), including each full Hann window,
+   clipped at real source edges. Budget shoulders before capture; fail if
+   unavailable for budget reasons. Never treat a range start as a new attack.
 2. Place unit impulses for merged onsets on the 200 Hz clock. Smooth with
    `[1,2,3,2,1]/9`. For each BPM 60.00…200.00 in 0.01 steps, score positive
    lag 12000/BPM by the signal dot product against a linearly interpolated,
@@ -125,7 +143,13 @@ beats, especially half cycles, can be ambiguous; inspect adjacent beats.
 
 J1 uses journey rates at 140 and 150 BPM (1/8T = 7 and 7.5 Hz, ±2%). J2/J3
 use the bass stem's journey readings (≥75% of bass bars at programmed rates
-within ±3%); compare changing patterns beat by beat within a bar. A3's
+within ±3%). Count all complete bass bars scheduled for the drop, including
+silent or missing renders. For one programmed rate throughout a bar, require
+the bar's `journey` division and measured Hz to match. For a changing pattern
+require **every programmed beat** to match its division and Hz; a silent,
+missing or `none` reading on a programmed beat fails that bar. Exclude only
+explicit score rests from beat comparisons; no programmed beats means a
+non-passing bar. Never infer rests from the measured audio. A3's
 synthetic acceptance uses `wobble`. Keep both in the same report.
 
 ## A4 · low end, level and key
@@ -136,13 +160,19 @@ synthetic acceptance uses `wobble`. Keep both in the same report.
   `sqrt((LL+RR−2cross)/(LL+RR+2cross))`, clamping roundoff-negative powers
   to zero. Null for a zero denominator. For mono duplicate the channel for
   these two fields only. Do not downmix before measuring polarity.
-* Use kick times from the master even when measuring the processed bass tap;
-  WAV uses its own kicks. At each kick t compare mean linear 120–500 Hz power
-  in `[t−50ms,t)` to the minimum in `[t,t+60ms]`; `dip_db` = pre dB minus
-  minimum dB (same floor). Incomplete context or silent baseline → null.
-  Capture shoulder context outside a range when available. Summary = median
-  of defined dips; J2/J3 require ≥3 dB **per kick**, missing evidence cannot
-  pass. A mixed WAV can mask a dip; use the processed stem to test routing.
+* With no positive bin below 120 Hz (`F ≥ 245760`, e.g. 384 kHz), report
+  `sub_dbfs`, both sub ratios, `kicks` and `sidechain_dip_db` as null. At
+  supported rates `kicks:[]` means the detector ran but found no hits.
+* Detect kicks on the master even for a processed bass tap; WAV uses its own
+  kicks. Measure 120–500 Hz linear power on the **selected** event stream.
+  At kick index i take mean power over i−10…i−1 (preceding 50 ms) and minimum
+  over i…i+12 (through +60 ms), inclusive on the nominal 200 Hz clock, not
+  rounded sample differences. `dip_db` = pre dB minus minimum dB (same floor).
+  If any required Hann window extends beyond real audio or pre power ≤1e−12,
+  keep the kick with null dip. Summary = median of defined dips or null if
+  none. J2/J3 require a nonempty list covering the programmed kicks and ≥3 dB
+  **per kick**. Missing hits, nulls and empty lists cannot pass. A mixed WAV
+  can mask a dip; use the processed stem to test routing.
 * Reuse `analysis::analyze` for sample peak, rail count, integrated gated LUFS
   and RMS. Crest = peak dBFS minus RMS dBFS, null for silence. Share the
   mastering estimator (`apps/rizzdaw/src/export/mastering/audio.rs::true_peak`)
@@ -183,8 +213,8 @@ from math import sin, tau
 F = 44100  # exactly 18900 samples per beat at 140 BPM; fractional frame hop
 CLI = os.environ.get('RIZZ_LISTEN_CLI', 'target/debug/rizzdaw-cli')
 
-def measure(signal, beats=8, grid=True):
-    with tempfile.TemporaryDirectory(dir='.') as folder:
+def measure(signal, beats=8, grid=True, bars=None):
+    with tempfile.TemporaryDirectory() as folder:
         path = os.path.join(folder, 'test.wav')
         pcm = bytearray()
         for i in range(beats * 18900):
@@ -196,6 +226,8 @@ def measure(signal, beats=8, grid=True):
             out.setparams((2, 2, F, 0, 'NONE', ''))
             out.writeframes(pcm)
         cmd = [CLI, 'listen', path] + (['--bpm', '140'] if grid else [])
+        if bars is not None:
+            cmd.extend(['--range', bars])
         raw = subprocess.check_output(cmd)
         if raw != subprocess.check_output(cmd):
             raise AssertionError('listen is nondeterministic')
@@ -267,12 +299,21 @@ class A3(unittest.TestCase):
     def test_depth_and_band_separation(self):
         # Independent analytic depth: a sinusoid in dB with ±10 dB excursions.
         d = measure(lambda t,b: .2*sin(tau*800*t)*10**(.5*sin(tau*b)), 12)
-        r = d['per_bar'][1]['wobble']
-        self.assertAlmostEqual(r['depth_db'], 20*math.cos(math.pi/10), delta=1.5)
-        self.assertAlmostEqual(r['peak_to_trough_db'], 20, delta=1.5)
-        self.assertGreater(r['peak_to_trough_db'], r['depth_db']+.4)
+        for band in ('wobble', 'journey'):
+            r = d['per_bar'][1][band]
+            self.assertAlmostEqual(r['depth_db'], 20*math.cos(math.pi/10), delta=1.5)
+            self.assertAlmostEqual(r['peak_to_trough_db'], 20, delta=1.5)
+            self.assertGreater(r['peak_to_trough_db'], r['depth_db']+.4)
         x = measure(lambda t,b: .4*sin(tau*172*t))['frames'][100]
         self.assertGreater(x['wobble_dbfs'], x['journey_dbfs']+10)
+
+def pump(offset, stop=12):
+    def signal(t,b):
+        age = ((b-offset)%1)*60/140 if offset <= b < stop else 1
+        kick = .45*sin(tau*62*age)*sin(math.pi*age/.05)**2 if age < .05 else 0
+        fade = sin(math.pi*.5*min(1,t/.1))**2
+        return kick + fade*.35*sin(tau*320*t)*(10**(-6/20) if age < .1 else 1)
+    return signal
 
 class A4(unittest.TestCase):
     def test_polarity_and_crest(self):
@@ -285,14 +326,26 @@ class A4(unittest.TestCase):
             self.assertAlmostEqual(s['crest_db'], 3.01, delta=.05)
 
     def test_duck(self):
-        def pump(t,b):
-            age = ((b-.5)%1)*60/140
-            kick = .45*sin(tau*62*age)*sin(math.pi*age/.05)**2 if age < .05 else 0
-            return kick + .35*sin(tau*320*t)*(10**(-6/20) if age < .1 else 1)
-        d = measure(pump)
+        d = measure(pump(.5))
         self.assertEqual(len(d['kicks']), 8)
-        for k in d['kicks']:
+        for i,k in enumerate(d['kicks']):
+            self.assertAlmostEqual(k['at_sample'], (i+.5)*18900, delta=F*.005)
             self.assertAlmostEqual(k['dip_db'], 6, delta=.5)
+        self.assertAlmostEqual(d['summary']['sidechain_dip_db'], 6, delta=.5)
+
+    def test_kick_shoulders(self):
+        # Downbeat needs pre-roll; a late hit needs the following bar.
+        # Leave the next downbeat empty so its early flux cannot cross the cut.
+        for offset,stop in ((0,8), (.95,12)):
+            full = measure(pump(offset,stop), 12)['kicks']
+            self.assertEqual(len(full), stop)
+            cut = measure(pump(offset,stop), 12, bars='2:2')['kicks']
+            self.assertEqual(cut, [k for k in full if 75600 <= k['at_sample'] < 151200])
+            self.assertEqual(len(cut), 4)
+            for i,k in enumerate(cut):
+                self.assertAlmostEqual(k['at_sample'], (4+i+offset)*18900, delta=F*.005)
+                self.assertAlmostEqual(k['dip_db'], 6, delta=.5)
+            self.assertIsNone(full[0 if offset == 0 else -1]['dip_db'])
 
     def test_keys(self):
         for notes,key in [((60,64,67),'C major'), ((57,60,64),'A minor')]:
