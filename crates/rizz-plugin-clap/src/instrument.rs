@@ -8,12 +8,10 @@ use std::path::Path;
 use std::sync::{Arc, atomic::Ordering, mpsc};
 use std::time::{Duration, Instant};
 
-use clack_extensions::audio_ports::{AudioPortInfoBuffer, HostAudioPorts, PluginAudioPorts};
+use crate::instance::ports::Ports;
+use crate::processor::PortBuffers;
+use clack_extensions::audio_ports::HostAudioPorts;
 use clack_extensions::latency::{HostLatency, PluginLatency};
-use clack_extensions::note_ports::{
-    HostNotePorts, HostNotePortsImpl, NoteDialect, NoteDialects, NotePortInfoBuffer,
-    NotePortRescanFlags, PluginNotePorts,
-};
 use clack_extensions::params::HostParams;
 use clack_extensions::state::{HostState, PluginState};
 use clack_extensions::tail::{PluginTail, TailLength};
@@ -21,8 +19,9 @@ use clack_host::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEvent
 use clack_host::events::io::InputEventBuffer;
 use clack_host::prelude::*;
 use rizz_core::time::{ConstantTempoMap, TempoBpm, Ticks, TimeMap};
+use rizz_plugin::layout::Direction;
 
-use crate::host::{HostFlags, HostMainThread, HostShared, host_info};
+use crate::host::{HostFlags, HostMainThread, HostNotePorts, HostShared, host_info};
 use crate::instance::load_entry;
 
 mod parameters;
@@ -105,26 +104,14 @@ impl HostHandlers for PrintHost {
     }
 }
 
-impl HostNotePortsImpl for HostMainThread {
-    fn supported_dialects(&self) -> NoteDialects {
-        NoteDialects::CLAP
-    }
-
-    fn rescan(&self, flags: NotePortRescanFlags) {
-        if flags.contains(NotePortRescanFlags::ALL) {
-            self.flags.restart.store(true, Ordering::Release);
-        }
-    }
-}
-
 /// Render a trusted, headless CLAP instrument at its default settings.
 /// Call from a non-RT worker: this blocks for up to 30 seconds. A timeout
 /// cannot kill hung native code, and a crash can still terminate the process.
 /// `path` must be an absolute path selected by the user, never project data.
 ///
-/// Notes are (start, duration, key, velocity) at 960 PPQ. The first native
-/// CLAP note input receives channel 0. One mono (duplicated) or stereo output
-/// and zero audio inputs are supported. Returns latency-compensated frames
+/// Notes are (start, duration, key, velocity) at 960 PPQ. Native CLAP note
+/// input zero receives channel 0. Print the stereo main or duplicate a lone mono main; optional ports
+/// require main-only mode. Returns latency-compensated frames
 /// covering at least the pattern and the release after the last note (up to
 /// ten seconds; two seconds if the plugin provides no tail extension).
 ///
@@ -383,8 +370,7 @@ struct Prepared {
     instance: PluginInstance<PrintHost>,
     flags: Arc<HostFlags>,
     state_ext: Option<PluginState>,
-    channels: u32,
-    port: u32,
+    ports: Ports,
 }
 
 impl Prepared {
@@ -426,36 +412,12 @@ impl Prepared {
                 Some(ext)
             }
         };
-        let ports = handle
-            .get_extension::<PluginAudioPorts>()
-            .ok_or("Missing CLAP audio ports")?;
-        if ports.count(&handle, true) != 0 || ports.count(&handle, false) != 1 {
-            return Err("Instrument needs zero audio inputs and one output port".into());
-        }
-        let channels = ports
-            .get(&handle, 0, false, &mut AudioPortInfoBuffer::new())
-            .ok_or("Invalid CLAP output port")?
-            .channel_count;
-        if !matches!(channels, 1 | 2) {
-            return Err("Expected mono or stereo output".into());
-        }
-        let notes = handle
-            .get_extension::<PluginNotePorts>()
-            .ok_or("Missing CLAP note ports")?;
-        let mut info = NotePortInfoBuffer::new();
-        let port = (0..notes.count(&handle, true).min(32768))
-            .find(|&i| {
-                notes
-                    .get(&handle, i, true, &mut info)
-                    .is_some_and(|p| p.supported_dialects.supports(NoteDialect::Clap))
-            })
-            .ok_or("Instrument needs a native CLAP note input")?;
+        let ports = Ports::print(&handle, &flags, BLOCK).map_err(|e| e.to_string())?;
         Ok(Self {
             instance,
             flags,
             state_ext,
-            channels,
-            port,
+            ports,
         })
     }
 }
@@ -478,16 +440,8 @@ impl Score {
             mut instance,
             flags,
             state_ext,
-            channels,
-            port,
+            ports,
         } = prepared;
-        for edge in &mut self.edges {
-            match &mut edge.message {
-                Message::Parameter(_) => (),
-                Message::On(e) => e.set_port_index((port as u16).into()),
-                Message::Off(e) => e.set_port_index((port as u16).into()),
-            }
-        }
         let handle = instance.plugin_handle();
         let latency = handle.get_extension::<PluginLatency>();
         let tail = handle.get_extension::<PluginTail>();
@@ -496,8 +450,8 @@ impl Score {
             min_frames_count: 1,
             max_frames_count: BLOCK as u32,
         };
-        let mut audio: PluginAudioProcessor<_> = instance
-            .activate(|_, _| (), config)
+        let mut audio: PluginAudioProcessor<_> = ports
+            .activate(&mut instance, &flags, config)
             .map_err(|e| format!("CLAP instrument activation failed: {e}"))?
             .into();
         let latency = latency.map_or(0, |ext| ext.get(&instance.plugin_handle()));
@@ -506,7 +460,7 @@ impl Score {
             automated,
             latency: latency as usize,
             tail,
-            channels: channels as usize,
+            ports,
             deadline,
         };
         let result = self.process(&mut instance, &mut audio, &flags, config);
@@ -537,7 +491,7 @@ impl Score {
             automated,
             latency,
             tail,
-            channels,
+            ports,
             deadline,
         } = config;
         let limit = self.rate as usize * 10;
@@ -556,8 +510,8 @@ impl Score {
         let mut out = Vec::new();
         out.try_reserve_exact(self.frames + limit)
             .map_err(|_| "Instrument render too large")?;
-        let mut buffers = [[0.0f32; BLOCK]; 2];
-        let mut ports = AudioPorts::with_capacity(channels, 1);
+        let mut inputs = PortBuffers::new(&ports, Direction::Input, BLOCK);
+        let mut outputs = PortBuffers::new(&ports, Direction::Output, BLOCK);
         let run = || -> Result<_, &'static str> {
             let started = audio
                 .ensure_processing_started()
@@ -575,6 +529,7 @@ impl Score {
                     instance.call_on_main_thread_callback();
                 }
                 if flags.restart.load(Ordering::Acquire)
+                    || flags.ports_invalid.load(Ordering::Acquire)
                     || (automated && flags.params_rescan.load(Ordering::Acquire))
                     || flags.latency_changed.load(Ordering::Acquire)
                 {
@@ -587,16 +542,11 @@ impl Score {
                     pending.split_at(pending.partition_point(|e| e.frame < pos + n));
                 pending = rest;
                 let events = BlockEvents(current);
-                buffers.fill([0.0; BLOCK]);
-                let mut output = ports.with_output_buffers([AudioPortBuffer {
-                    latency: 0,
-                    channels: AudioPortBufferType::f32_output_only(
-                        buffers.iter_mut().take(channels).map(|b| &mut b[..n]),
-                    ),
-                }]);
+                let input = inputs.input(n, &[], 0);
+                let mut output = outputs.output(n);
                 started
                     .process(
-                        &InputAudioBuffers::empty(),
+                        &input,
                         &mut output,
                         &InputEvents::from_buffer(&events),
                         &mut OutputEvents::void(),
@@ -615,12 +565,14 @@ impl Score {
                     end = (self.frames.max(last + release)) + latency;
                 }
                 let finite = |x: f32| if x.is_finite() { x } else { 0.0 };
+                let buffers = outputs.main().ok_or("Missing main output")?;
                 for i in latency.saturating_sub(pos)..n.min(end - pos) {
-                    out.push([finite(buffers[0][i]), finite(buffers[channels - 1][i])]);
+                    out.push([finite(buffers[0][i]), finite(buffers[buffers.len() - 1][i])]);
                 }
                 pos += n;
             }
             if flags.restart.load(Ordering::Acquire)
+                || flags.ports_invalid.load(Ordering::Acquire)
                 || (automated && flags.params_rescan.load(Ordering::Acquire))
                 || flags.latency_changed.load(Ordering::Acquire)
             {
@@ -643,17 +595,71 @@ struct PrintConfig {
     automated: bool,
     latency: usize,
     tail: Option<PluginTail>,
-    channels: usize,
+    ports: Ports,
     deadline: Instant,
 }
 
 #[cfg(test)]
 #[path = "../tests/common/mod.rs"]
-mod common;
+pub(crate) mod common;
 
 #[cfg(test)]
 #[global_allocator]
 static GUARD: common::alloc_guard::CountingAlloc = common::alloc_guard::CountingAlloc;
+
+// Both slots of clap_host_note_ports must fit in the registered allocation.
+// Check in const evaluation only: a pointer-to-table fails compilation before
+// the fixture can possibly call through it. No callback or slot is read here.
+#[cfg(test)]
+const _: () = {
+    use clack_host::extensions::ExtensionImplementation;
+    const fn check<H>()
+    where
+        HostNotePorts: ExtensionImplementation<H>,
+    {
+        let table = <HostNotePorts as ExtensionImplementation<H>>::IMPLEMENTATION.as_ptr();
+        // SAFETY: the extension contract guarantees two C callback slots;
+        // const evaluation rejects an out-of-bounds one-past-end pointer.
+        let _ = unsafe { table.byte_add(2 * size_of::<extern "C" fn()>()) };
+    }
+    const _: () = check::<crate::host::RizzHost>();
+    const _: () = check::<PrintHost>();
+};
+
+#[test]
+fn live_and_print_note_ports_abi() {
+    fn probe<H>(entry: &PluginEntry)
+    where
+        for<'a> H: HostHandlers<Shared<'a> = HostShared, MainThread<'a> = HostMainThread>,
+    {
+        for (name, invalid) in [("Note probe: names", false), ("Note probe: all", true)] {
+            let flags = Arc::new(HostFlags::default());
+            // Pulse checks the returned dialect mask and calls rescan during
+            // init. Observe the flag before a fresh port probe clears it.
+            let _instance = PluginInstance::<H>::new(
+                |_| HostShared {
+                    flags: flags.clone(),
+                },
+                |_| HostMainThread {
+                    flags: flags.clone(),
+                },
+                entry,
+                c"org.rizzdaw.test-pulse",
+                &HostInfo::new(name, "RizzDAW", "", "1").unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                flags.ports_invalid.load(Ordering::Acquire),
+                invalid,
+                "{name}"
+            );
+        }
+    }
+
+    let entry = load_entry(&common::plugin_path(common::Variant::Instrument)).unwrap();
+    probe::<crate::host::RizzHost>(&entry);
+    probe::<PrintHost>(&entry);
+}
 
 #[test]
 fn dense_note_print_under_host_allocation_guard() {

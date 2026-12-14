@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use clack_host::events::spaces::CoreEventSpace;
 use rizz_core::plugin_api::{ParamEvent, PluginError, PluginParamChange, PluginProcessor};
+use rizz_plugin::layout::{Direction, Disposition, Plan};
 use vst3::Steinberg::Vst::Event_::EventTypes_::{kNoteOffEvent, kNoteOnEvent};
 use vst3::Steinberg::Vst::{
     AudioBusBuffers, AudioBusBuffers__type0, Event, Event__type0, IAudioProcessor,
@@ -47,6 +48,7 @@ pub(crate) struct Controls {
     ids: Vec<u32>,
     ui: Mutex<UiQueues>,
     failed: AtomicBool,
+    suspended: AtomicBool,
 }
 
 impl Controls {
@@ -67,6 +69,7 @@ impl Controls {
                 }),
             }),
             failed: AtomicBool::new(false),
+            suspended: AtomicBool::new(false),
         })
     }
 
@@ -97,6 +100,14 @@ impl Controls {
 
     pub(crate) fn failed(&self) -> bool {
         self.failed.load(Ordering::Acquire)
+    }
+
+    pub(super) fn suspend(&self, value: bool) {
+        self.suspended.store(value, Ordering::Release);
+    }
+
+    pub(super) fn suspended(&self) -> bool {
+        self.suspended.load(Ordering::Acquire)
     }
 }
 
@@ -191,12 +202,90 @@ impl IEventListTrait for Notes {
     }
 }
 
+/// Each slot has its own stable channel-pointer array, even when inactive.
+/// Rebind before each call: native code has mutable access to both tables.
+struct Side {
+    buses: Vec<AudioBusBuffers>,
+    channels: Vec<Vec<*mut f32>>,
+    main: bool,
+}
+
+impl Side {
+    fn new(plan: &Plan<'_>, dir: Direction) -> Self {
+        let channels: Vec<_> = plan
+            .ports(dir)
+            .map(|(_, port, action)| {
+                debug_assert!(matches!(
+                    action,
+                    Disposition::Main | Disposition::Deactivate
+                ));
+                vec![null_mut(); port.channels as usize]
+            })
+            .collect();
+        let buses = channels
+            .iter()
+            .map(|c| AudioBusBuffers {
+                numChannels: c.len() as i32,
+                silenceFlags: 0,
+                __field0: AudioBusBuffers__type0 {
+                    channelBuffers32: null_mut(),
+                },
+            })
+            .collect();
+        Self {
+            buses,
+            channels,
+            main: plan.main(dir).is_some(),
+        }
+    }
+
+    fn bind(&mut self, samples: &mut [Vec<f32>; 2]) -> *mut AudioBusBuffers {
+        for (i, (bus, ptrs)) in self.buses.iter_mut().zip(&mut self.channels).enumerate() {
+            bus.numChannels = ptrs.len() as i32;
+            bus.__field0.channelBuffers32 = ptrs.as_mut_ptr();
+            if self.main && i == 0 {
+                for (channel, buffer) in ptrs.iter_mut().zip(samples.iter_mut()) {
+                    *channel = buffer.as_mut_ptr();
+                }
+                bus.silenceFlags = 0;
+            } else {
+                // ivstaudioprocessor.h: only inactive sample addresses may
+                // be null. The array itself still has numChannels entries.
+                ptrs.fill(null_mut());
+                bus.silenceFlags = u64::MAX >> (64 - ptrs.len());
+            }
+        }
+        if self.buses.is_empty() {
+            null_mut()
+        } else {
+            self.buses.as_mut_ptr()
+        }
+    }
+}
+
+pub(super) struct Tables {
+    inputs: Side,
+    outputs: Side,
+    block: usize,
+}
+
+impl Tables {
+    pub(super) fn new(plan: &Plan<'_>, block: usize) -> Self {
+        Self {
+            inputs: Side::new(plan, Direction::Input),
+            outputs: Side::new(plan, Direction::Output),
+            block,
+        }
+    }
+}
+
 pub(crate) struct VstProcessor {
     processor: *mut IAudioProcessor,
     controls: Arc<Controls>,
     queues: Option<AudioQueues>,
     started: bool,
     instrument: bool,
+    tables: Tables,
     input: [Vec<f32>; 2],
     output: [Vec<f32>; 2],
     automation: ComWrapper<Changes>,
@@ -213,12 +302,13 @@ unsafe impl Send for VstProcessor {}
 impl VstProcessor {
     /// The UI must retain the active component and plugin library, and not
     /// allow another checkout or deactivation, until this processor retires.
-    pub(crate) fn new(
+    pub(super) fn new(
         processor: *mut IAudioProcessor,
         controls: Arc<Controls>,
-        max_block: usize,
-        instrument: bool,
+        tables: Tables,
     ) -> Self {
+        let max_block = tables.block;
+        let instrument = !tables.inputs.main;
         let queues = controls.ui().available.take();
         let valid = queues.is_some()
             && !processor.is_null()
@@ -230,6 +320,7 @@ impl VstProcessor {
             queues,
             started: false,
             instrument,
+            tables,
             input: std::array::from_fn(|_| vec![0.0; if instrument { 0 } else { size }]),
             output: std::array::from_fn(|_| vec![0.0; size]),
             automation: Changes::new(&controls.ids, BLOCK_EVENTS + PARAM_QUEUE_CAPACITY, false),
@@ -282,7 +373,7 @@ impl VstProcessor {
         let mut offset = 0;
         while offset < frames {
             let n = (frames - offset).min(self.output[0].len());
-            if n == 0 || self.controls.failed() {
+            if n == 0 || self.controls.failed() || self.controls.suspended() {
                 for dst in outputs.iter_mut() {
                     dst[offset..frames].fill(0.0);
                 }
@@ -357,22 +448,14 @@ impl VstProcessor {
             for dst in &mut self.output {
                 dst[..n].fill(0.0);
             }
-            let mut ins = self.input.each_mut().map(Vec::as_mut_ptr);
-            let mut outs = self.output.each_mut().map(Vec::as_mut_ptr);
-            let mut input = stereo(&mut ins);
-            let mut output = stereo(&mut outs);
             let mut data = ProcessData {
                 processMode: ProcessModes_::kRealtime as _,
                 symbolicSampleSize: SymbolicSampleSizes_::kSample32 as _,
                 numSamples: n as i32,
-                numInputs: i32::from(!self.instrument),
-                numOutputs: 1,
-                inputs: if self.instrument {
-                    null_mut()
-                } else {
-                    &mut input
-                },
-                outputs: &mut output,
+                numInputs: self.tables.inputs.buses.len() as i32,
+                numOutputs: self.tables.outputs.buses.len() as i32,
+                inputs: self.tables.inputs.bind(&mut self.input),
+                outputs: self.tables.outputs.bind(&mut self.output),
                 inputParameterChanges: self
                     .automation
                     .as_com_ref::<IParameterChanges>()
@@ -415,7 +498,7 @@ impl VstProcessor {
                 if let Some(src) = self
                     .output
                     .get(ch)
-                    .filter(|_| ok && output.silenceFlags & (1 << ch) == 0)
+                    .filter(|_| ok && self.tables.outputs.buses[0].silenceFlags & (1 << ch) == 0)
                 {
                     dst.copy_from_slice(&src[..n]);
                 } else {
@@ -424,16 +507,6 @@ impl VstProcessor {
             }
             offset = end;
         }
-    }
-}
-
-fn stereo(channels: &mut [*mut f32; 2]) -> AudioBusBuffers {
-    AudioBusBuffers {
-        numChannels: 2,
-        silenceFlags: 0,
-        __field0: AudioBusBuffers__type0 {
-            channelBuffers32: channels.as_mut_ptr(),
-        },
     }
 }
 

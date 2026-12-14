@@ -142,8 +142,12 @@ impl IComponentHandlerTrait for Handler {
             return kResultFalse;
         }
         let mut requests = self.requests.get();
-        requests.restart |=
-            flags & (flags::kReloadComponent | flags::kIoChanged | flags::kRoutingInfoChanged) != 0;
+        if flags & (flags::kReloadComponent | flags::kIoChanged | flags::kRoutingInfoChanged) != 0 {
+            // The audio thread can run several more segments before UI poll.
+            // Fence off the current tables now; retirement stays on the UI.
+            self.controls.suspend(true);
+            requests.restart = true;
+        }
         requests.latency_changed |= flags & flags::kLatencyChanged != 0;
         requests.params_rescan |= flags
             & (flags::kParamValuesChanged

@@ -14,6 +14,9 @@ pub(super) enum Case {
     Fail,
     Decline,
     Pass,
+    Switch,
+    Restart,
+    Feedback,
 }
 
 pub(super) const fn descriptor(id: u32, name: &'static str, case: Case, synth: bool) -> Descriptor {
@@ -31,6 +34,8 @@ pub(super) const fn descriptor(id: u32, name: &'static str, case: Case, synth: b
 
 #[derive(Default)]
 pub(super) struct State {
+    pub switched: AtomicBool,
+    pub handler: std::cell::RefCell<Option<ComPtr<IComponentHandler>>>,
     extra: [AtomicBool; 3],
     pub active: AtomicBool,
     pub restored: AtomicBool,
@@ -46,6 +51,7 @@ impl Plugin {
             (AUDIO, INPUT, Case::Aux) => 1,
             (AUDIO, INPUT, Case::Key | Case::Fail | Case::Mandatory) => 2,
             (AUDIO, INPUT, Case::Change) if self.layout.restored.load(Relaxed) => 2,
+            (AUDIO, INPUT, Case::Restart) if self.layout.switched.load(Relaxed) => 2,
             (AUDIO, OUTPUT, Case::Multi) => 3,
             _ => i32::from(self.main_bus(media, dir).is_some()),
         }
@@ -54,7 +60,7 @@ impl Plugin {
     pub(super) fn aux(&self, media: MediaType, dir: BusDirection, index: i32) -> bool {
         media == AUDIO
             && self.class.case != Case::Mandatory
-            && (index != 0 || (dir == INPUT && self.class.synth))
+            && (index != 0 || (dir == INPUT && self.class.case == Case::Aux))
     }
 
     pub(super) fn bus(
