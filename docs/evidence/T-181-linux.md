@@ -114,6 +114,12 @@ The Gravity PCM24/512 log entry matches the existing reference SHA-256
 `93e029c363475802a369b23d022549441f8c8fdfb9773355b44ddba0874bfb27`
 (5440000 frames). Neither complete matrix had a final result at review.
 
+Separate Paper Lanterns timing probe: `time bash /tmp/opencode/rd-env "$b/debug/rizzdaw-cli" render "$b/pcm24/examples/showcase/paper-lanterns/Paper Lanterns.rizz.json" "$b/smoke/paper.wav" --block 64 --rate 48000 --range 0.125 --plugin-cache "$b/smoke/cache.json"`
+exited 0 in 21m49.961s wall time. The oracle parsed 20000 stereo Float32 frames,
+peak 0.251149505, zero clipped, sample SHA-256
+`9b32d063dfb74f108ccfd0f7db4db63b94e1a365aeabc1fbd0b7e098cf63b767`.
+This single short export illustrates the debug-host cost; it does not establish parity.
+
 ## Existing gates and remaining evidence
 
 Cargo commands below used `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/c181 CARGO_BUILD_JOBS=1`.
