@@ -95,3 +95,20 @@ finished, `EXIT:0` (workspace dependency warnings). No reviewer builds,
 tests, lint, Windows gate or performance runs per review scope. No contract
 or dependency requests. Next: repair normalization, clarify FM source, rerun
 packet verification and re-review. I did not access forbidden sources (§0.2).
+
+## Independent static re-review · ef4d9d6
+
+**Accept the corrected sine FM kernel.** Miller normalization now uses
+`J0 + 2*(J2 + J4 + …) = 1`; `cur` is order k when the even terms are
+added. No division by a vanishing carrier remains. The direct phase oracle
+includes the first three J0 roots and ±1e−12 neighbors. Even order 26 at
+the test's upper retained sideband is only (3+26)/128 cycles/sample, so
+comparison to an unfiltered sine is meaningful. Fixed storage and bounded
+recurrence; no new RT issue observed.
+
+Scope: positive index selects a dedicated sine at oscillator 2's **pitch**;
+wavetable changes affect ring, not the FM modulator. This is now explicit.
+Lead should retain this distinction in control descriptions. `nl1-audio-a0e19bafc6.log`
+records six V6 passes including the index-3 alias gate; the subsequent
+`nl1-modulation-7d65a22337.log` records clean DSP/engine Clippy. No rerun
+or host integration assessment by this reviewer.
