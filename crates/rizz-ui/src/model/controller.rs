@@ -302,6 +302,42 @@ impl DocumentController {
         self.view = project(self.undo.current(), &self.media_order);
     }
 
+    /// Install one offline track render or restore its original sources.
+    /// Keep live mixer settings and reject stale work and invalid IDs before
+    /// either history or selection changes.
+    pub fn replace_track_audio(
+        &mut self,
+        expected: &Arc<Document>,
+        id: rizz_core::TrackId,
+        clips: Vec<Arc<rizz_core::Clip>>,
+        devices: Vec<Arc<rizz_core::DeviceSlot>>,
+        media: Option<&rizz_core::MediaRef>,
+        label: &str,
+    ) -> Result<(), String> {
+        if !Arc::ptr_eq(expected, self.document()) || self.undo.in_gesture() {
+            return Err("Project changed during render. Try again.".into());
+        }
+        let mut tracks = expected.tracks().to_vec();
+        let track = tracks
+            .iter_mut()
+            .find(|t| t.id() == id)
+            .ok_or("Track no longer exists")?;
+        *track = Arc::new((**track).clone().with_clips(clips).with_devices(devices));
+        let mut next = expected.as_ref().clone().with_tracks(tracks);
+        if let Some(file) = media {
+            if next.media().contains_key(&file.id()) {
+                return Err("Duplicate render media".into());
+            }
+            next = next.with_media(Arc::new(file.clone()));
+        }
+        if rizz_core::validate::has_errors(&rizz_core::validate::validate(&next)) {
+            return Err("Invalid replacement track. Original preserved.".into());
+        }
+        self.undo.push(label, Arc::new(next));
+        self.after_document_change();
+        Ok(())
+    }
+
     fn after_document_change(&mut self) {
         self.reproject();
         self.prune_selection();

@@ -695,6 +695,19 @@ impl PluginHostService {
             .unwrap_or_default()
     }
 
+    /// Continuous automation candidates exposed by the actual effect, never
+    /// inferred solely from whether its generic knob is writable.
+    #[must_use]
+    pub fn effect_automation_ids(&self, instance: PluginInstanceId) -> Vec<u32> {
+        self.instances
+            .borrow()
+            .get(&instance)
+            .and_then(|p| p.real())
+            .filter(|p| p.keyboard().is_none())
+            .map(NativeInstance::automatable)
+            .unwrap_or_default()
+    }
+
     /// Update the live keyboard. Velocity zero releases a note.
     ///
     /// # Errors

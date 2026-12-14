@@ -55,6 +55,7 @@ pub(crate) struct Plugins {
     dirty: BTreeMap<Id, Dirty>,
     gestures: BTreeSet<(Id, u32)>,
     slider_drag: Option<Id>,
+    pub(crate) last_touched: Option<(Id, u32)>,
     rebuild: bool,
     pub warnings: Vec<String>,
 }
@@ -74,6 +75,7 @@ impl Plugins {
             dirty: BTreeMap::new(),
             gestures: BTreeSet::new(),
             slider_drag: None,
+            last_touched: None,
             rebuild: false,
             warnings: vec![],
         };
@@ -200,6 +202,7 @@ impl Plugins {
     }
 
     pub fn load(&mut self, doc: &Document) {
+        self.last_touched = None;
         self.host.clear_instrument_authorizations();
         for id in self.live.keys().copied().collect::<Vec<_>>() {
             self.remove(id);
@@ -341,6 +344,7 @@ impl Plugins {
                     if self.live.contains_key(&instance) =>
                 {
                     self.gestures.insert((instance, param));
+                    self.last_touched = Some((instance, param));
                 }
                 Event::ParamGestureEnd { instance, param } => {
                     self.gestures.remove(&(instance, param));
@@ -380,6 +384,7 @@ impl Plugins {
             .map_err(|e| e.to_string())?;
         self.changed(instance, Instant::now());
         self.requested.insert((instance, param), value);
+        self.last_touched = Some((instance, param));
         Ok(())
     }
 

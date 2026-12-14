@@ -20,6 +20,7 @@ pub mod adapters_impl;
 pub mod alignment;
 pub mod alloc_guard;
 pub mod analysis;
+pub mod automation;
 mod clock;
 pub mod compose;
 mod config;

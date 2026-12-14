@@ -21,8 +21,11 @@ use std::time::{Duration, Instant};
 
 const STUDIO: &str = "org.rizzdaw.studio";
 
+pub mod arrange;
 mod freeze;
 mod fx;
+pub mod lanes;
+pub mod library;
 mod live_params;
 mod mix;
 pub(crate) mod track_tone;
@@ -126,11 +129,13 @@ struct Saving {
 pub struct Session {
     pub(crate) audio: Audio,
     pub(crate) plugins: Plugins,
+    library: library::Library,
     pub(crate) media: Media,
     editor: DocumentController,
     extensions: Arc<Extensions>,
     saved_extensions: Arc<Extensions>,
     studio_epoch: u64,
+    lanes: lanes::Editor,
     source: Option<PathBuf>,
     saved: Option<Arc<Document>>,
     read_only: bool,
@@ -176,11 +181,13 @@ impl Session {
         let mut s = Self {
             audio,
             plugins,
+            library: library::Library::default(),
             media,
             editor: DocumentController::new(doc.clone()),
             saved_extensions: extensions.clone(),
             extensions,
             studio_epoch: 1,
+            lanes: lanes::Editor::default(),
             source: None,
             saved: Some(doc),
             read_only: false,
@@ -328,9 +335,10 @@ impl Session {
             data.remove("org.rizzdaw.mix");
             data.remove(track_tone::KEY);
         }
-        // As with track patches, unlink must survive a subsequent save.
+        // Snapshot-owned removals must survive a subsequent save.
         for data in ext.clips.values_mut() {
             data.remove(rizz_ui::model::linked::KEY);
+            data.remove(arrange::CROSSFADE);
         }
         // Reached only after the open succeeded and the old editor passed
         // the save/discard guard. Save As never goes through this reset.
@@ -341,6 +349,7 @@ impl Session {
         self.audio
             .transport(TransportCmd::Seek(rizz_core::Ticks::ZERO));
         self.plugins.load(&doc);
+        self.library.clear_project();
         self.media.load(&doc, source.as_deref(), &mut self.audio);
         self.audio.rebuild = true;
         self.extensions = Arc::new(ext);

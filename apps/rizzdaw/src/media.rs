@@ -1,5 +1,6 @@
 //! Asynchronous project decode and ordered, transactional timeline drops.
 
+mod bounce;
 mod consolidate;
 mod freeze;
 mod stems;
@@ -111,6 +112,7 @@ enum DropAt {
     Stretch(stretch::Edit),
     Consolidate(Arc<consolidate::Plan>),
     Freeze(Arc<Document>, TrackId),
+    Bounce(Arc<bounce::Plan>),
 }
 
 type Jobs = Vec<(PathBuf, Option<Arc<MediaRef>>)>;
@@ -362,6 +364,7 @@ impl Media {
                         Ok(d) => {
                             let commit = match &batch.drop {
                                 Some(DropAt::Consolidate(plan)) => plan.commit(editor, &d.media),
+                                Some(DropAt::Bounce(plan)) => plan.commit(editor, &d.media),
                                 Some(DropAt::Stretch(edit)) => edit.commit(editor, &d.media),
                                 _ => Ok(()),
                             };

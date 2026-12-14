@@ -18,7 +18,10 @@ fn has(clip: &Clip, key: &str) -> bool {
 /// True for a track with stored instrument audio, even when the WAV is offline.
 #[must_use]
 pub fn is_frozen(track: &Track) -> bool {
-    track.clips().iter().any(|c| has(c, FROZEN))
+    track
+        .clips()
+        .iter()
+        .any(|c| has(c, FROZEN) || has(c, "org.rizzdaw.flow-freeze"))
 }
 
 /// Gate instrument assignment, MIDI edits and timeline changes, not post-FX.

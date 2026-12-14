@@ -208,6 +208,7 @@ impl RizzApp {
             && !self.shell.show_about
             && !self.shell.show_gallery
             && !self.windows.plugins
+            && !self.windows.workbench.open
             && self.windows.error.is_none()
             && self.after_save.is_none()
             && self.session.requests.is_empty()
@@ -448,6 +449,7 @@ impl RizzApp {
                 AppMenu::Settings => self.windows.settings(&self.session),
                 AppMenu::ExportWav => self.open_wav_export(),
                 AppMenu::Plugins => self.windows.plugins = true,
+                AppMenu::Workbench => self.windows.workbench.open = true,
                 AppMenu::AddTrack => {
                     let n = self.session.doc().tracks.len();
                     let id = TrackId::new();
@@ -682,6 +684,31 @@ mod mix_tests {
     use super::*;
     use egui_kittest::{Harness, kittest::Queryable};
     use rizzdaw_cli::Staging;
+
+    #[test]
+    fn project_menu_opens_production_library_and_keeps_history_clean() {
+        let dir = Staging::new(&std::env::temp_dir()).unwrap();
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1280., 720.))
+            .build_ui_state(
+                |ui, app: &mut Option<RizzApp>| {
+                    app.get_or_insert_with(|| RizzApp::null_audio(ui.ctx(), dir.path()).unwrap())
+                        .ui(ui);
+                },
+                None,
+            );
+        h.run_steps(4);
+        h.get_by_label("Project").click();
+        h.run_steps(4);
+        h.get_by_label("Production tools…").click();
+        h.run_steps(5);
+        h.get_by_label("Plugin library").click();
+        h.run_steps(5);
+        h.get_by_label("Chain & presets").click();
+        h.run_steps(3);
+        h.get_by_label("Empty chain · Insert an effect from Browse.");
+        assert!(!h.state().as_ref().unwrap().session.is_dirty());
+    }
 
     #[test]
     fn strip_and_palette_open_exclusive_mix_map() {
