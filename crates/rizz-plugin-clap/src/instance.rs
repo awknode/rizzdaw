@@ -203,6 +203,18 @@ impl std::fmt::Debug for ClapInstance {
     }
 }
 
+fn descriptor_kind(descriptor: &clack_host::plugin::PluginDescriptor) -> Result<Kind, PluginError> {
+    if descriptor.features().any(|f| f == c"instrument") {
+        Ok(Kind::Instrument)
+    } else if descriptor.features().any(|f| f == c"audio-effect") {
+        Ok(Kind::Effect)
+    } else {
+        Err(PluginError::Unsupported(
+            "Expected CLAP instrument or audio effect".into(),
+        ))
+    }
+}
+
 impl ClapInstance {
     /// Loads `path` and creates an inactive instance of `plugin_id`.
     ///
@@ -214,14 +226,52 @@ impl ClapInstance {
         Self::from_entry(&entry, path, plugin_id)
     }
 
+    pub(crate) fn load_for_role(
+        path: &Path,
+        plugin_id: &str,
+        instrument: bool,
+    ) -> Result<Self, PluginError> {
+        let entry = load_entry(path)?;
+        let expected = if instrument {
+            Kind::Instrument
+        } else {
+            Kind::Effect
+        };
+        Self::create(&entry, path, plugin_id, Some(expected))
+    }
+
     /// Creates an inactive instance from an already loaded entry.
     pub(crate) fn from_entry(
         entry: &PluginEntry,
         path: &Path,
         plugin_id: &str,
     ) -> Result<Self, PluginError> {
+        Self::create(entry, path, plugin_id, None)
+    }
+
+    fn create(
+        entry: &PluginEntry,
+        path: &Path,
+        plugin_id: &str,
+        expected: Option<Kind>,
+    ) -> Result<Self, PluginError> {
         let id = CString::new(plugin_id)
             .map_err(|_| PluginError::NotFound(format!("invalid plugin id {plugin_id:?}")))?;
+        // The file key is metadata, not a guarantee that the role is unchanged.
+        // Check the live factory before asking it to create an instrument.
+        let factory = entry
+            .get_plugin_factory()
+            .ok_or_else(|| PluginError::LoadFailed("No CLAP factory".into()))?;
+        let descriptor = factory
+            .plugin_descriptors()
+            .find(|d| d.id() == Some(id.as_c_str()))
+            .ok_or_else(|| PluginError::NotFound(plugin_id.into()))?;
+        let kind = descriptor_kind(descriptor)?;
+        if expected.is_some_and(|role| role != kind) {
+            return Err(PluginError::Unsupported(
+                "CLAP role changed; rescan plugins".into(),
+            ));
+        }
         let info = host_info().map_err(|e| PluginError::Other(e.to_string()))?;
         let flags = Arc::new(HostFlags::default());
         let (f1, f2) = (flags.clone(), flags.clone());
@@ -236,6 +286,17 @@ impl ClapInstance {
             PluginInstanceError::PluginNotFound => PluginError::NotFound(plugin_id.to_string()),
             other => PluginError::InstantiateFailed(format!("{plugin_id}: {other}")),
         })?;
+        // The instance supplies its own descriptor. Never hand it project
+        // state on the strength of the factory's claim alone.
+        let actual = instance
+            .plugin_shared_handle()
+            .descriptor()
+            .ok_or_else(|| PluginError::Unsupported("Missing CLAP instance descriptor".into()))?;
+        if actual.id() != Some(id.as_c_str()) || descriptor_kind(actual)? != kind {
+            return Err(PluginError::Unsupported(
+                "CLAP instance does not match factory".into(),
+            ));
+        }
         let exts = {
             let h = instance.plugin_handle();
             Extensions {
@@ -244,22 +305,6 @@ impl ClapInstance {
                 latency: h.get_extension(),
                 gui: h.get_extension(),
             }
-        };
-        let factory = entry
-            .get_plugin_factory()
-            .ok_or_else(|| PluginError::LoadFailed("No CLAP factory".into()))?;
-        let descriptor = factory
-            .plugin_descriptors()
-            .find(|d| d.id() == Some(id.as_c_str()))
-            .ok_or_else(|| PluginError::NotFound(plugin_id.into()))?;
-        let kind = if descriptor.features().any(|f| f == c"instrument") {
-            Kind::Instrument
-        } else if descriptor.features().any(|f| f == c"audio-effect") {
-            Kind::Effect
-        } else {
-            return Err(PluginError::Unsupported(
-                "Expected CLAP instrument or audio effect".into(),
-            ));
         };
         let ports = Ports::probe(&instance.plugin_handle(), &flags, kind, 1)?;
         Ok(Self {

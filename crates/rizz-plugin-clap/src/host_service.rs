@@ -46,13 +46,13 @@ use std::sync::{Arc, mpsc};
 
 use rizz_core::document::Blob;
 use rizz_core::plugin_api::{
-    EditorParent, InstantiateConfig, PluginError, PluginFormatId, PluginInstance,
-    PluginParamChange, PluginParamId, PluginProcessor, RawEditorParent,
+    EditorParent, PluginError, PluginFormatId, PluginInstance, PluginParamChange, PluginParamId,
+    PluginProcessor, RawEditorParent,
 };
 use rizz_core::{DeviceId, DeviceKind, DeviceSlot, Document, PluginInstanceId};
 use rizz_plugin::scan_service::{ScanService, ScanServiceError, ScanServiceEvent};
 use rizz_plugin::{
-    ChildScanner, PluginRegistry, ScanCache, ScanProgress, ScanSummary, SearchPaths,
+    ChildScanner, EntryStatus, PluginRegistry, ScanCache, ScanProgress, ScanSummary, SearchPaths,
 };
 
 use crate::ClapFormat;
@@ -780,28 +780,26 @@ impl PluginHostService {
                 "Plugin format mismatch. Rescan plugins.".into(),
             ));
         }
+        // The registry is mutable and the project supplies only an ID. Bind
+        // the exact descriptor to its own current scan before either loader
+        // runs native code, even for effects that need no session consent.
+        if self.cache.plugins().filter(|d| d.id == plugin_id).count() != 1
+            || !self.cache.entry_for_path(&desc.path).is_some_and(|entry| {
+                matches!(&entry.status, EntryStatus::Ok { plugins } if plugins.contains(desc))
+                    && entry.is_current()
+            })
+        {
+            return Err(PluginError::LoadFailed(
+                "Ambiguous or stale plugin module. Rescan plugins.".into(),
+            ));
+        }
         let mut instance: Box<dyn NativeInstance> = if vst3 {
-            // A project supplies only a class ID. Refuse stale, redirected or
-            // duplicate scan entries, including for effects on project open.
-            if !self
-                .cache
-                .entry_for_path(&desc.path)
-                .is_some_and(|e| e.is_current())
-                || self.cache.plugins().filter(|d| d.id == plugin_id).count() != 1
-                || !self.cache.plugins().any(|d| d == desc)
-            {
-                return Err(PluginError::LoadFailed(
-                    "Ambiguous or stale VST3 module. Rescan plugins.".into(),
-                ));
-            }
             Box::new(crate::vst3::VstInstance::load(&desc.path, plugin_id)?)
         } else {
-            Box::new(ClapFormat::new().instantiate_clap(
+            Box::new(crate::ClapInstance::load_for_role(
+                &desc.path,
                 plugin_id,
-                &InstantiateConfig {
-                    instance_id,
-                    path: desc.path.clone(),
-                },
+                desc.is_instrument,
             )?)
         };
         if desc.is_instrument {
