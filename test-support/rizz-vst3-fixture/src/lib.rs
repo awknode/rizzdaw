@@ -104,7 +104,7 @@ static CLASSES: [Descriptor; 7] = [
     },
 ];
 
-static LAYOUTS: [Descriptor; 14] = [
+static LAYOUTS: [Descriptor; 17] = [
     GAIN,
     SYNTH,
     layout::descriptor(3, "Key", Case::Key, false),
@@ -122,6 +122,9 @@ static LAYOUTS: [Descriptor; 14] = [
     },
     layout::descriptor(13, "Restart", Case::Restart, false),
     layout::descriptor(14, "Feedback", Case::Feedback, true),
+    layout::descriptor(15, "SetupWidth", Case::SetupWidth, false),
+    layout::descriptor(16, "ActiveRole", Case::ActiveRole, false),
+    layout::descriptor(17, "Remap", Case::Remap, false),
 ];
 
 fn classes() -> &'static [Descriptor] {
@@ -345,8 +348,18 @@ impl IComponentTrait for Plugin {
         if info.is_null() || self.bus(media, dir, index).is_none() {
             return kInvalidArgument;
         }
-        let aux = self.aux(media, dir, index);
+        let aux = self.aux(media, dir, index)
+            || (self.class.case == Case::ActiveRole
+                && dir == OUTPUT
+                && self.layout.active.load(Relaxed)
+                && !self.layout.switched.load(Relaxed));
         let (name, channels) = match (media, dir) {
+            (AUDIO, OUTPUT)
+                if self.class.case == Case::SetupWidth && self.layout.switched.load(Relaxed) =>
+            {
+                ("Changed", 4)
+            }
+            (AUDIO, OUTPUT) if self.class.case == Case::ActiveRole => ("Changed", 2),
             (AUDIO, _) if self.class.case == Case::Mono => ("Mono", 1),
             (AUDIO, INPUT) if aux && self.class.case.released() => ("Aux In", 2),
             (AUDIO, OUTPUT) if aux && self.class.case.released() => ("Aux Out", 2),
@@ -393,6 +406,10 @@ impl IComponentTrait for Plugin {
         if self.layout.active.load(Relaxed) {
             return kInvalidArgument;
         }
+        // A retry must find both buses off after reversing activation.
+        if self.class.case == Case::ActiveRole && state != 0 && bus.load(Relaxed) {
+            return kResultFalse;
+        }
         if self.class.case == Case::Fail
             && dir == OUTPUT
             && state != 0
@@ -424,6 +441,9 @@ impl IComponentTrait for Plugin {
                 return kResultFalse;
             }
             self.layout.active.store(state != 0, Relaxed);
+            if self.class.case == Case::ActiveRole && state == 0 {
+                self.layout.switched.store(true, Relaxed);
+            }
             if self.class.case == Case::Restart {
                 if state == 0 {
                     self.layout.switched.store(true, Relaxed);
