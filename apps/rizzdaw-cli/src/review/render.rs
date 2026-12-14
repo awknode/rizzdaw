@@ -131,6 +131,8 @@ impl<'a> Selection<'a> {
             Ok(Arc::new(plan))
         };
         check(cancel)?;
+        self.check_patterns(doc, cancel)?;
+        check(cancel)?;
         let plan = build(doc)?;
         let latency = output_latency(doc, &plan)?;
         let mut taps = vec![self.pass(&plan, Tap::Master, 0, cancel)?];
@@ -161,6 +163,55 @@ impl<'a> Selection<'a> {
         })
     }
 
+    // A failed live recipe parse normally schedules the backing WAV without
+    // warning. Compile just tagged clips against an empty cache: any request
+    // for media now exposes fallback, even if ordinary clips share its ID.
+    fn check_patterns(&self, doc: &Document, cancel: &mut Cancel<'_>) -> Result<()> {
+        let mut tracks = Vec::new();
+        for track in doc.tracks() {
+            check(cancel)?;
+            let clips: Vec<_> = track
+                .clips()
+                .iter()
+                .filter(|clip| rizz_engine::freeze::has_pattern(clip))
+                .cloned()
+                .collect();
+            if !clips.is_empty() {
+                tracks.push(Arc::new(
+                    Track::new(track.id(), "", track.color()).with_clips(clips),
+                ));
+            }
+        }
+        if tracks.is_empty() {
+            return Ok(());
+        }
+        let probe = doc
+            .clone()
+            .with_tracks(tracks)
+            .with_master(Arc::new(MasterBus::new()));
+        let plan = compile(
+            &probe,
+            &MediaCacheProvider::from(rizz_media::MediaCache::new()),
+            &DspProcessorFactory,
+            &NoPlugins,
+            EngineConfig::new(self.rate, BLOCK),
+        )
+        .map_err(|_| INVALID)?;
+        if plan.report().warnings.iter().any(|warning| {
+            matches!(
+                warning.kind,
+                rizz_engine::CompileIssueKind::MediaUnavailable
+                    | rizz_engine::CompileIssueKind::SynthBudgetExceeded
+            )
+        }) {
+            return Err(Error(
+                "unsupported_pattern",
+                "A live synth recipe requires backing audio fallback; review refused",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn pass(
         &self,
         plan: &Arc<RenderPlan>,
@@ -181,6 +232,16 @@ impl<'a> Selection<'a> {
             check(cancel)?;
             let n = BLOCK.min(self.frames.end - pos);
             renderer.render_into(&mut left[..n], &mut right[..n]);
+            let engine = renderer.engine_mut();
+            if engine.is_faulted()
+                || engine.active_plan().is_none()
+                || engine.position_samples() != (pos - delay + n) as i64
+            {
+                return Err(Error(
+                    "render_fault",
+                    "Offline engine failed to render a complete block; review discarded",
+                ));
+            }
             let skip = self.frames.start.saturating_sub(pos).min(n);
             if skip < n {
                 let to = pos + skip - self.frames.start..pos + n - self.frames.start;

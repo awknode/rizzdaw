@@ -177,7 +177,7 @@ pub(super) fn run(args: &[OsString]) -> u8 {
             match code {
                 "usage" => EXIT_USAGE,
                 "missing_media" => EXIT_MISSING_MEDIA,
-                "io" | "cancelled" | "analysis" => EXIT_IO_ERROR,
+                "io" | "cancelled" | "analysis" | "render_fault" => EXIT_IO_ERROR,
                 _ => EXIT_INVALID_PROJECT,
             }
         }
