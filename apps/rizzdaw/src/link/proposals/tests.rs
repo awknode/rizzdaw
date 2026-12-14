@@ -127,6 +127,34 @@ pub(super) fn fixture() -> (Staging, RizzApp, Payload) {
 }
 
 #[test]
+fn pairing_expiry_caps_worker_and_player_and_blocks_local_accept() {
+    let (_dir, mut app, payload) = fixture();
+    let s = &mut app.session;
+    let before = s.document().clone();
+    let undo = s.undo_len();
+    let expires = Instant::now() + Duration::from_secs(10);
+    let mut review = Review::paired(expires);
+    let id = Uuid::new_v4();
+    let request = Request::Submit(review.epoch, id, payload);
+    assert_eq!(review.execute(s, request)["state"], "pending");
+    assert!(matches!(review.receipts[0].state, State::Pending {until, ..} if until == expires));
+    review.reviewing = Some(id);
+    review.prepare = Some(id);
+    review.poll_preview(s, true, &mut Default::default());
+    assert!(review.preview.is_some());
+    review.decision = Some((id, true));
+    // Simulate crossing the deadline after the initial server.active check.
+    if let State::Pending { until, .. } = &mut review.receipts[0].state {
+        *until = Instant::now();
+    }
+    review.decide(s, true);
+    assert!(matches!(review.receipts[0].state, State::Expired));
+    assert!(review.preview.is_none());
+    assert_eq!(s.undo_len(), undo);
+    assert!(std::sync::Arc::ptr_eq(&before, s.document()));
+}
+
+#[test]
 fn generation_not_pointer_and_busy_rechecks() {
     let (_dir, mut app, payload) = fixture();
     let mut review = Review::new();
