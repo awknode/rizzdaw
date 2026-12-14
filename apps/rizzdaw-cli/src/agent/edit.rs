@@ -1,8 +1,11 @@
 //! Control-side edits use core constructors and the engine's patch model.
 
+use std::sync::Arc;
+
 use rizz_core::{ClipId, Db, Document, Rgb, Samples, TempoBpm, Ticks, Track, TrackId};
 use rizz_engine::mix::{Patch, Point, Role};
 use rizz_persist::Extensions;
+use rizzdaw_cli::clip_gain::ClipGain;
 use serde_json::Value;
 
 use super::catalog;
@@ -211,12 +214,31 @@ fn mix(doc: &Document, mut t: Track, a: &Value) -> Result<Track, String> {
     Ok(t)
 }
 
-fn clip(doc: &Document, track: &Track, a: &Value) -> Result<Track, String> {
-    rizz_engine::freeze::ensure_editable(track)?;
-    if a.as_object().is_none_or(|m| m.len() <= 3) {
+fn clip(doc: &Arc<Document>, a: &Value) -> Result<Arc<Document>, String> {
+    let i = track_index(doc, text(a, "track")?)?;
+    let track = &doc.tracks()[i];
+    let fields = a.as_object().ok_or("expected a clip action")?.len();
+    if fields <= 3 {
         return Err("clip: supply a change".into());
     }
     let index = clip_index(track, text(a, "clip")?)?;
+    // SetClipGain preserves track and clip order. For a compound action, edit
+    // the remaining fields on its private result before validating the step.
+    let next = if let Some(value) = a.get("gain_db") {
+        let gain = ClipGain::plan(track, track.clips()[index].id(), level(value)?)?;
+        let updated = match gain.command() {
+            Some(cmd) => rizz_core::edit::apply(doc, &cmd).map_err(message)?,
+            None => doc.clone(),
+        };
+        if fields == 4 {
+            return Ok(updated);
+        }
+        updated
+    } else {
+        rizz_engine::freeze::ensure_editable(track)?;
+        doc.clone()
+    };
+    let track = &next.tracks()[i];
     let old = &track.clips()[index];
     let ticks = |key: &str, default| a[key].as_i64().map(Ticks).unwrap_or(default);
     let shape = match a.get("fade_shape") {
@@ -248,12 +270,9 @@ fn clip(doc: &Document, track: &Track, a: &Value) -> Result<Track, String> {
             )
         })
         .map_err(message)?;
-    if let Some(v) = a.get("gain_db") {
-        clip = clip.with_gain_db(level(v)?).map_err(message)?;
-    }
     if let Some(offset) = a["source_offset_frames"].as_i64() {
         clip = clip.with_source_offset(Samples(offset)).map_err(message)?;
-        arrangement::check_offset(doc, &clip)?;
+        arrangement::check_offset(&next, &clip)?;
     }
     if let Some(v) = a["name"].as_str() {
         if v.parse::<ClipId>().is_ok() {
@@ -266,7 +285,9 @@ fn clip(doc: &Document, track: &Track, a: &Value) -> Result<Track, String> {
     }
     let mut clips = track.clips().to_vec();
     clips[index] = clip.into();
-    Ok(track.clone().with_clips(clips))
+    let mut tracks = next.tracks().to_vec();
+    tracks[i] = (**track).clone().with_clips(clips).into();
+    Ok(Arc::unwrap_or_clone(next).with_tracks(tracks).into())
 }
 
 fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String> {
@@ -276,7 +297,6 @@ fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String>
     }
     let t = &doc.tracks()[i];
     let updated = match op {
-        "clip" => clip(doc, t, a)?,
         "trim" => return arrangement::trim(doc, t, a),
         "crossfade" => arrangement::crossfade(doc, t, a)?,
         "uncrossfade" => arrangement::uncrossfade(t, a)?,
@@ -298,16 +318,20 @@ fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String>
 }
 
 pub(super) fn apply(
-    doc: &Document,
+    doc: &Arc<Document>,
     a: &Value,
     audio: &mut AudioInputs,
     extensions: &mut Extensions,
-) -> Result<Document, String> {
+) -> Result<Arc<Document>, String> {
     let op = text(a, "op")?;
     if matches!(op, "compose" | "notes" | "tone") {
-        return crate::studio::edit(doc, a);
+        return crate::studio::edit(doc, a).map(Arc::new);
     }
     catalog::check(op, a)?;
+    if op == "clip" {
+        return clip(doc, a);
+    }
+    let doc = doc.as_ref();
     match op {
         "rack" => {
             super::rack::replace(extensions, &a["rack"])?;
@@ -342,4 +366,5 @@ pub(super) fn apply(
         }
         _ => change_track(doc, a, op),
     }
+    .map(Arc::new)
 }
