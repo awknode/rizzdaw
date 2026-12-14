@@ -16,6 +16,8 @@ struct Probe {
     // Total audio bus counts the double represents (input, output). Effects
     // default to one stereo input; instruments to none. CR-006.
     buses: Cell<(i32, i32)>,
+    context: Cell<Option<vst3::Steinberg::Vst::ProcessContext>>,
+    last_ppq: Cell<f64>,
 }
 
 impl Class for Probe {
@@ -63,6 +65,7 @@ impl IAudioProcessorTrait for Probe {
         // process and uses the negotiated channel counts and block size.
         unsafe {
             let d = &*data;
+            self.context.set(d.processContext.as_ref().copied());
             let (ins, outs) = self.buses.get();
             if d.numOutputs != outs
                 || d.numInputs != ins
@@ -131,6 +134,7 @@ impl IAudioProcessorTrait for Probe {
                     {
                         return kResultFalse;
                     }
+                    self.last_ppq.set(event.ppqPosition);
                     if event.r#type == kNoteOnEvent as u16 {
                         let note = event.__field0.noteOn;
                         self.voice.set((note.noteId, note.pitch, note.velocity));
@@ -208,6 +212,7 @@ fn stereo_gain_chunk_offsets_normalized_feedback_and_lifetime() {
     assert!(controls.pending());
     assert_eq!(probe.starts.get(), 0);
     p.process(&[&[1.; 9], &[-0.5; 9]], &mut [&mut l, &mut r], 9, &params);
+    assert!(probe.context.get().is_none()); // unsynchronized core API
     assert_eq!(l, [0.5, 0.5, 0.25, 0.25, 1., 1., 1., 0., 0.]);
     assert_eq!(r, l.map(|x| x * -0.5));
     assert!(!controls.pending());
@@ -254,6 +259,35 @@ fn dense_automation_overrides_ui_without_waiting_for_feedback() {
 }
 
 #[test]
+#[allow(clippy::unnecessary_cast)] // SDK enums are i32 on Windows
+fn effect_process_context_tracks_chunks_and_stopped_seek() {
+    use vst3::Steinberg::Vst::ProcessContext_::StatesAndFlags_::*;
+    let probe = Probe::load();
+    let mut p = checkout(&probe, &Controls::new(&[]), false);
+    let map =
+        rizz_core::ConstantTempoMap::new(rizz_core::TempoBpm::new(90.).unwrap(), 44100).unwrap();
+    let time = PluginTransport::new(&map, 132_292, true, Some((117_600, 235_200)));
+    p.render(&[], &mut [&mut [0.; 9]], 9, &[], Some(time));
+    let c = probe.context.get().unwrap();
+    assert_eq!(probe.calls.get(), 3);
+    let valid = kBarPositionValid | kTimeSigValid | kTempoValid | kProjectTimeMusicValid;
+    assert_eq!(
+        c.state,
+        (valid | kPlaying | kCycleActive | kCycleValid) as u32
+    );
+    assert_eq!((c.sampleRate, c.tempo), (44100., 90.));
+    assert_eq!((c.timeSigNumerator, c.timeSigDenominator), (4, 4));
+    assert_eq!(c.projectTimeSamples, 132_300);
+    assert_eq!((c.projectTimeMusic, c.barPositionMusic), (4.5, 4.));
+    assert_eq!((c.cycleStartMusic, c.cycleEndMusic), (4., 8.));
+    let stopped = PluginTransport::new(&map, 14700, false, None);
+    p.render(&[], &mut [&mut [0.; 9]], 9, &[], Some(stopped));
+    let c = probe.context.get().unwrap();
+    assert_eq!(c.state, valid as u32);
+    assert_eq!((c.projectTimeSamples, c.projectTimeMusic), (14700, 0.5));
+}
+
+#[test]
 fn instrument_offsets_velocity_and_note_identity_across_chunks() {
     let probe = Probe::load();
     let controls = Controls::new(&[10]);
@@ -266,7 +300,12 @@ fn instrument_offsets_velocity_and_note_identity_across_chunks() {
     notes.parameter(5, 10, 0.25);
     notes.note(6, 74, 61, 0);
     let (mut l, mut r) = ([0.; 7], [0.; 7]);
-    p.play(&mut l, &mut r, &notes);
+    let map =
+        rizz_core::ConstantTempoMap::new(rizz_core::TempoBpm::new(120.).unwrap(), 48000).unwrap();
+    let time = PluginTransport::new(&map, 23994, true, None);
+    p.play(&mut l, &mut r, &notes, Some(time));
+    assert_eq!(probe.context.get().unwrap().projectTimeSamples, 23998);
+    assert_eq!(probe.last_ppq.get(), 1.0);
     assert_eq!(l, [0., 64. / 127., 64. / 127., 1., 1., 0.25, 0.]);
     assert_eq!(l, r);
     assert_eq!(probe.voice.get(), (74, 61, 0.));
@@ -288,7 +327,7 @@ fn dense_scheduler_block_keeps_last_release() {
         notes.note(u32::from(id == 2047), id, 63, 0);
     }
     let (mut l, mut r) = ([0.; 2], [0.; 2]);
-    p.play(&mut l, &mut r, &notes);
+    p.play(&mut l, &mut r, &notes, None);
     assert_eq!(probe.events.get(), 4096);
     assert_eq!(l, [1., 0.]);
     assert!(!controls.pending());

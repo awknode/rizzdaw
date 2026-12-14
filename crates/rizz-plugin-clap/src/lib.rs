@@ -33,6 +33,7 @@ mod instrument;
 mod native;
 pub mod param_ui;
 mod processor;
+mod transport;
 mod vst3;
 
 pub use instance::{CHANGE_QUEUE_CAPACITY, ClapInstance, PARAM_QUEUE_CAPACITY};
@@ -42,6 +43,7 @@ pub use instrument::{
     instrument_parameters, render_instrument, render_instrument_with_state,
 };
 pub use processor::{ClapProcessor, InstrumentEvents, MAX_EVENTS_PER_BLOCK, ProcessorStats};
+pub use transport::PluginTransport;
 
 /// File extension of CLAP plugins.
 pub const CLAP_EXTENSION: &str = "clap";

@@ -17,6 +17,7 @@ use clack_host::events::spaces::CoreEventSpace;
 use clack_host::prelude::*;
 use rizz_core::plugin_api::{ParamEvent, PluginParamChange, PluginProcessor};
 
+use crate::PluginTransport;
 use crate::host::RizzHost;
 
 // Desired key states, not an unbounded MIDI FIFO: even if UI and RT fall out
@@ -235,11 +236,13 @@ impl ClapProcessor {
         &mut self,
         inputs: &[&[f32]],
         outputs: &mut [&mut [f32]],
-        offset: usize,
-        n: usize,
+        range: std::ops::Range<usize>,
         events: &[ParamEvent],
         timeline: &[Message],
+        time: Option<PluginTransport>,
     ) {
+        let (offset, n) = (range.start, range.len());
+        let transport = time.map(|t| t.offset(offset).clap());
         // 1. Events: queued host changes (offset 0, first chunk only), then the
         //    block's events for this chunk. Capacity is preallocated.
         self.events.clear();
@@ -324,7 +327,7 @@ impl ClapProcessor {
                         &input_events,
                         &mut output_events,
                         Some(*steady_time),
-                        None,
+                        transport.as_ref(),
                     )
                     .is_ok()
             }
@@ -351,10 +354,16 @@ impl ClapProcessor {
         }
     }
 
-    pub(crate) fn play(&mut self, l: &mut [f32], r: &mut [f32], events: &InstrumentEvents) {
+    pub(crate) fn play(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        events: &InstrumentEvents,
+        time: Option<PluginTransport>,
+    ) {
         let n = l.len().min(r.len()).min(self.max_block);
         if n > 0 {
-            self.process_chunk(&[], &mut [l, r], 0, n, &[], &events.0);
+            self.process_chunk(&[], &mut [l, r], 0..n, &[], &events.0, time);
             self.stats.blocks.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -381,6 +390,19 @@ impl PluginProcessor for ClapProcessor {
         frames: usize,
         events: &[ParamEvent],
     ) {
+        self.render(inputs, outputs, frames, events, None);
+    }
+}
+
+impl ClapProcessor {
+    pub(crate) fn render(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        events: &[ParamEvent],
+        time: Option<PluginTransport>,
+    ) {
         let frames = inputs
             .iter()
             .map(|b| b.len())
@@ -393,7 +415,7 @@ impl PluginProcessor for ClapProcessor {
             if n == 0 {
                 break;
             }
-            self.process_chunk(inputs, outputs, offset, n, events, &[]);
+            self.process_chunk(inputs, outputs, offset..offset + n, events, &[], time);
             offset += n;
             first = false;
         }

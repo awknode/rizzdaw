@@ -122,7 +122,8 @@ pub(super) fn render(
         }
         left.fill(0.0);
         right.fill(0.0);
-        audio.play(&mut left[..n], &mut right[..n], &events);
+        let time = crate::PluginTransport::new(&score.map, pos as i64, true, None);
+        audio.play(&mut left[..n], &mut right[..n], &events, Some(time));
         let requests = instance.poll_main_thread();
         if instance.processing_failed() || requests.restart || requests.latency_changed {
             return Err("VST3 instrument failed or requested reconfiguration".into());

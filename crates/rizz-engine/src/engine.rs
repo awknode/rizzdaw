@@ -224,6 +224,20 @@ impl Transport {
         self.position = self.play_start;
     }
 
+    /// Frames until the next timeline discontinuity. Native plugins require
+    /// a fresh process context at the first frame after each jump.
+    fn contiguous(&self, mut len: usize) -> usize {
+        if self.playing {
+            if let Some((_, end)) = self.loop_samples.filter(|&(_, end)| self.position < end) {
+                len = len.min(usize::try_from(end - self.position).unwrap_or(usize::MAX));
+            }
+            if self.stopping {
+                len = len.min(self.fade_pos as usize);
+            }
+        }
+        len
+    }
+
     /// Renders clip sources for `n` frames, splitting at the loop end and at
     /// the end of a stop fade, and fills `tgain` with the fade gain.
     fn run(
@@ -239,15 +253,8 @@ impl Transport {
                 tgain[off..n].fill(0.0);
                 break;
             }
-            let mut len = n - off;
+            let len = self.contiguous(n - off);
             let ahead = self.loop_samples.filter(|&(_, end)| self.position < end);
-            if let Some((_, le)) = ahead {
-                // Never truncate a distant loop boundary to zero on 32-bit.
-                len = len.min(usize::try_from(le - self.position).unwrap_or(usize::MAX));
-            }
-            if self.stopping {
-                len = len.min(self.fade_pos as usize);
-            }
             // MAX is the exclusive timeline limit, not a sample to repeat.
             // Past it the cleared sources stay silent, but output, fades and
             // device tails still advance. len is bounded by cfg.max_block.
@@ -615,6 +622,17 @@ impl Engine {
         let mut clipped = 0u64;
         while off < frames {
             let n = chunk.min(frames - off);
+            let n = if plan.sync_plugins {
+                transport.contiguous(n)
+            } else {
+                n
+            };
+            let time = rizz_plugin_clap::PluginTransport::new(
+                plan.time_map(),
+                transport.position,
+                transport.playing,
+                transport.loop_samples,
+            );
             if std::mem::take(&mut transport.reset_mix) {
                 rt.history.reset();
                 for t in &mut rt.tracks {
@@ -631,7 +649,7 @@ impl Engine {
             }
             clear_sources(rt, n);
             transport.run(plan, rt, n, &mut tgain[..n]);
-            process_graph(plan, rt, n, &tgain[..n], meters);
+            process_graph(plan, rt, n, &tgain[..n], meters, time);
             let (ml, mr) = (&rt.master.l[..n], &rt.master.r[..n]);
             for i in 0..n {
                 let l = final_sample(ml[i], &mut clipped);

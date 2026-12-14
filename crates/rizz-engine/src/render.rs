@@ -7,6 +7,7 @@
 use std::sync::atomic::Ordering;
 
 use rizz_core::engine_api::{MeterFrame, MeterTarget};
+use rizz_plugin_clap::PluginTransport;
 
 use crate::plan::{
     ClipSource, DevLoc, DeviceInfo, DeviceProc, DeviceRt, Input, MIX_PAN_SLOT, MIX_VOLUME_SLOT,
@@ -128,13 +129,14 @@ fn run_chain(
     l: &mut [f32],
     r: &mut [f32],
     positions: &[i64],
+    time: PluginTransport,
 ) -> bool {
     let mut monitor = false;
     let n = l.len();
     for (info, d) in infos.iter().zip(rts.iter_mut()) {
         if let (Some(DeviceProc::Instrument(player)), Some(score)) = (&mut d.proc, &info.score) {
             let (a, b) = (&mut d.in_l[..n], &mut d.in_r[..n]);
-            monitor |= player.play(score, positions, info.enabled, a, b);
+            monitor |= player.play(score, positions, info.enabled, a, b, time);
             let bad = scrub(a, b);
             if bad > 0 {
                 info.nonfinite.fetch_add(bad, Ordering::Relaxed);
@@ -158,7 +160,7 @@ fn run_chain(
                     d.in_r[..n].copy_from_slice(r);
                     let inputs: [&[f32]; 2] = [&d.in_l[..n], &d.in_r[..n]];
                     let mut outputs: [&mut [f32]; 2] = [&mut *l, &mut *r];
-                    p.process(&inputs, &mut outputs, n, &[]);
+                    p.process(&inputs, &mut outputs, n, &[], time);
                 }
             }
             let bad = scrub(l, r);
@@ -199,6 +201,7 @@ pub(crate) fn process_graph(
     n: usize,
     tgain: &[f32],
     meters: &mut rtrb::Producer<MeterFrame>,
+    time: PluginTransport,
 ) {
     let master = &mut rt.master;
     let mut monitor = false;
@@ -220,7 +223,7 @@ pub(crate) fn process_graph(
                 *dest += src * input.gain;
             }
         }
-        monitor |= run_chain(&info.devices, &mut t.devices, l, r, positions);
+        monitor |= run_chain(&info.devices, &mut t.devices, l, r, positions, time);
         if let Some(channel) = &mut t.channel {
             let side = t
                 .side
@@ -253,7 +256,14 @@ pub(crate) fn process_graph(
     }
 
     let (l, r) = (&mut master.l[..n], &mut master.r[..n]);
-    run_chain(&plan.master.devices, &mut master.devices, l, r, positions);
+    run_chain(
+        &plan.master.devices,
+        &mut master.devices,
+        l,
+        r,
+        positions,
+        time,
+    );
     master
         .vol
         .set_target(volume_to_linear(plan.master.mix.get(MIX_VOLUME_SLOT)));
