@@ -975,7 +975,8 @@ impl Compiler<'_> {
                 clip_delay: StereoDelay::new(0),
                 signal_delay: StereoDelay::new(0),
                 side: None,
-                channel: process.then(|| Box::new(Channel::new(patch, &time_map))),
+                channel: process
+                    .then(|| Box::new(Channel::with_duck(patch, &time_map, route.duck))),
                 meter: MeterAcc::new(sr),
             });
             tracks.push(TrackInfo {
