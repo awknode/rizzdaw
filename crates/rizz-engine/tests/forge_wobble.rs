@@ -1,7 +1,14 @@
 use rizz_core::{ConstantTempoMap, TempoBpm};
+use rizz_dsp::forge::{
+    lfo::Shape,
+    matrix::{Source, TrackInput},
+    params::ParamId,
+    tables::{CYCLE, TableBank, Tables},
+    voice::Mode,
+};
 use rizz_engine::{
     alloc_guard,
-    forge_node::{CompiledNote, Error, ForgeNode, Patch},
+    forge_node::{CONTROLS, CompiledNote, Error, ForgeNode, Hooks, Patch, Stereo, VoiceFrame},
 };
 
 #[global_allocator]
@@ -97,7 +104,6 @@ fn tempo_changes_filter_and_audio() {
 
 #[test]
 fn guarded_polyphony_wrap_and_invalid_sample_recovery() {
-    use rizz_engine::forge_node::{Hooks, Stereo};
     struct Bad;
     impl Hooks for Bad {
         fn inserts(&mut self, frame: i64, mix: Stereo) -> Stereo {
@@ -129,4 +135,163 @@ fn guarded_polyphony_wrap_and_invalid_sample_recovery() {
             .all(|v| v.is_finite() && v.abs() < 100.)
     );
     assert!(left[100..].iter().any(|v| v.abs() > 0.001));
+}
+
+#[test]
+fn boundary_glide_from_last_held_pitch() {
+    struct Pitch(f64);
+    impl Hooks for Pitch {
+        fn oscillators(&mut self, frame: VoiceFrame<'_>) -> Stereo {
+            self.0 = 69. + 12. * (frame.cycles * 48000. / 440.).log2();
+            [0.; 2]
+        }
+    }
+    for mode in [Mode::Mono, Mode::Legato] {
+        for multiple in [false, true] {
+            let mut p = Patch::wobble();
+            p.voices.mode = mode;
+            p.voices.polyphony = 1;
+            p.voices.glide_s = 1.;
+            let score = [
+                note(0, 0, 110000),
+                CompiledNote {
+                    key: 60,
+                    ..note(1, 20, 110000)
+                },
+                CompiledNote {
+                    key: 72,
+                    ..note(2, 100, 48100)
+                },
+            ];
+            let mut n = ForgeNode::prepare(map(120.), p, &score[usize::from(!multiple)..]).unwrap();
+            let mut pitch = Pitch(0.);
+            let mut block = |start, len, expected: f64| {
+                let positions: Vec<_> = (start..start + len).collect();
+                let mut l = vec![0.; positions.len()];
+                let mut r = l.clone();
+                alloc_guard::assert_no_alloc(|| {
+                    n.render_with(&positions, &mut l, &mut r, &mut pitch)
+                });
+                assert!(
+                    (pitch.0 - expected).abs() < 0.00001,
+                    "{} vs {expected}",
+                    pitch.0
+                );
+            };
+            // Direct jump, then wrap from the end of the return glide.
+            for _ in 0..2 {
+                block(100, 1, 60.00025);
+                block(101, 23999, 66.);
+                block(24100, 24000, 72.);
+                block(48100, 1, 71.99975);
+                block(48101, 47999, 60.);
+            }
+        }
+    }
+}
+
+#[test]
+fn synthetic_steal_does_not_square_the_seek_fade() {
+    let chase = |score: &[CompiledNote]| {
+        let mut p = Patch::wobble();
+        p.voices.polyphony = 1;
+        let mut n = ForgeNode::prepare(map(120.), p, score).unwrap();
+        render(&mut n, 100, 48, 48)
+    };
+    let held = [note(0, 0, 500), note(1, 10, 500)];
+    let single = chase(&held[1..]);
+    assert!(single[23][0].abs() > 1e-6);
+    assert!(single == chase(&held));
+}
+
+#[test]
+fn bank_transfer_is_by_content_and_incompatible_audio_crossfades() {
+    let make = |sign: f32| {
+        let mut p = Patch::wobble();
+        let cycle = std::array::from_fn::<_, CYCLE, _>(|i| sign * (i as f32 / 1024. - 1.));
+        p.tables[0] = Tables::build(&[cycle]).unwrap();
+        ForgeNode::prepare(map(120.), p, &[note(0, 0, 5000)]).unwrap()
+    };
+    let mut old = make(1.);
+    let mut same = make(1.);
+    let mut changed = make(-1.);
+    render(&mut old, 0, 1024, 64);
+    alloc_guard::assert_no_alloc(|| assert!(same.transfer_from(&mut old)));
+    let last = render(&mut same, 1024, 64, 64)[63];
+    alloc_guard::assert_no_alloc(|| assert!(!changed.transfer_from(&mut same)));
+    let jumped = render(&mut changed, 1088, 48, 48);
+    let fresh = render(&mut make(-1.), 1088, 48, 48);
+    for i in 0..48 {
+        let expected = fresh[i][0] + last[0] * (47 - i) as f32 / 48.;
+        assert!((jumped[i][0] - expected).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn untracked_constants_and_shape_changes_require_chase() {
+    let make = |p| ForgeNode::prepare(map(120.), p, &[note(0, 0, 5000)]).unwrap();
+    let mut old = make(Patch::wobble());
+    render(&mut old, 0, 512, 64);
+    for edit in [
+        |p: &mut Patch| p.filters[0].drive_db = 3.,
+        |p: &mut Patch| p.lfos[0].shape = Shape::Triangle,
+        |p: &mut Patch| p.routes[0].as_mut().unwrap().source = Source::Constant,
+        |p: &mut Patch| p.macros[3] = 0.5,
+        |p: &mut Patch| p.envelopes[2].curves[1] = 30.,
+    ] {
+        let mut p = Patch::wobble();
+        edit(&mut p);
+        let mut new = make(p);
+        alloc_guard::assert_no_alloc(|| assert!(!new.transfer_from(&mut old)));
+    }
+}
+
+#[test]
+fn combined_offset_and_compatible_swap_ramp_once() {
+    struct Offset;
+    impl Hooks for Offset {
+        fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+            inputs[0].offset = 1.;
+        }
+    }
+    let make = |hz| {
+        let mut p = Patch::wobble();
+        p.filters[0].cutoff_hz = hz;
+        let route = p.routes[0].as_mut().unwrap();
+        route.source = Source::Constant;
+        route.depth = -0.75;
+        ForgeNode::prepare(map(120.), p, &[note(0, 0, 5000)]).unwrap()
+    };
+    let mut old = make(200.);
+    let mut new = make(400.);
+    let start = 1124.6826503806983;
+    alloc_guard::assert_no_alloc(|| {
+        old.render_with(&[0], &mut [0.], &mut [0.], &mut Offset);
+        assert!((f64::from(old.cutoff_hz(0)) - start).abs() < 0.0001);
+        assert!(new.transfer_from(&mut old));
+        for t in 1..=240 {
+            new.render_with(&[t], &mut [0.], &mut [0.], &mut Offset);
+            assert!((f64::from(new.cutoff_hz(0)) - start * (1. + t as f64 / 240.)).abs() < 0.0002);
+        }
+    });
+}
+
+#[test]
+fn invalid_or_unavailable_controls_are_rejected() {
+    for edit in [
+        |p: &mut Patch| p.routes[0].as_mut().unwrap().dest = ParamId(7),
+        |p: &mut Patch| p.routes[0].as_mut().unwrap().via = Some(Source::Env(4)),
+        |p: &mut Patch| p.macros[7] = f32::NAN,
+        |p: &mut Patch| p.filters[1].drive_db = 36.01,
+        |p: &mut Patch| p.lfos[0].width = 0.,
+        |p: &mut Patch| p.oscillators[0].curve = 4.1,
+        |p: &mut Patch| p.envelopes[0].release_s = 0.,
+    ] {
+        let mut p = Patch::wobble();
+        edit(&mut p);
+        assert!(matches!(
+            ForgeNode::prepare(map(120.), p, &[]),
+            Err(Error::InvalidPatch)
+        ));
+    }
 }
