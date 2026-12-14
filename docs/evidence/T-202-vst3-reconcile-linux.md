@@ -1,5 +1,29 @@
 # T-202 — VST3 bus reconciliation (Linux)
 
+## Synchronous processing notifications
+
+Independent review of `d17a5cc` found a second window after segment entry.
+At `cdf22a9` the COM double remapped parameters during `setProcessing(1)`
+and still received a process call. Remapping inside `process` also leaked
+four samples at 0.5. Both red tests failed (exit 101). `b649d98` checks the
+atomic suspension latch after start and before acknowledging the chunk. It
+discards invalidated output and feedback, leaves edits queued, and still
+balances a successful start with a stop. No new locks, allocation, waiting,
+logging or teardown in the callback. No attempt to interrupt a native call
+already in progress.
+
+With `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1` in `arch-verified`:
+
+```sh
+cargo test --locked -p rizz-plugin-clap --lib vst3::audio::tests::remap_  # red
+cargo fmt --all -- --check
+cargo test --locked -p rizz-plugin-clap --lib --test vst3 --test vst3_layout --test host_service
+cargo clippy --locked -p rizz-plugin-clap --all-targets --no-deps -- -D warnings
+```
+
+The final three commands exited 0: 31 library, 14 host-service, 9 VST3 and
+13 VST3 layout tests passed; two ignored. Logs: `/tmp/opencode/verified-vst-{red,green}.log`.
+
 Built on `a03c54d` (`task/T-202-win-vst`), comparing the `7c30ea7..e4dadca`
 VST3 delta and `e4dadca` CR-006, production evidence and code. No Windows
 history merged in this worktree.

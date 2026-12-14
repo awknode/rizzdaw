@@ -1,5 +1,22 @@
 # T-181 / Q1 — independent Float32 comparison (Linux)
 
+## Integrated candidate · `0030401`
+
+Compared the dev CLI (SHA-256 `6fa700af8847a96fd65dcdc16f4382310620a1c113f5dd0fb34d605896d6d303`)
+with the preserved serial resident `8732795` reference on the same Linux VM.
+The candidate was copied from `/dev/shm/core/debug/rizzdaw-cli` before
+retiring that build directory. Used the same fixture plugin as the reference.
+
+```sh
+bash /tmp/opencode/rd-env python3 -B tools/render-parity.py /tmp/opencode/q1-0030401/rizzdaw-cli /tmp/opencode/q1-0030401/full --revision 003040155ba5e344ffdc6ad8214106cd6914db31 --profile dev-debug0 --plugin /dev/shm/c181/debug/librizz_test_plugin.so --baseline /dev/shm/c181/base
+```
+
+Exit 0. All **80 renders and 160 comparisons** passed, including Gravity.
+40 whole-file repeats, 80 block pairs and 40 same-host baseline comparisons
+were identical. Maximum error 0, RMS null 0, zero changed words. Report
+`full/report.json` SHA-256 `cae7e68f0f80c20ef05726d6f9508b87fa2f80ea2f05c23b7603c565ceff6ed0`.
+The result is specific to this build, the default paths and this host.
+
 **Linux Float32 and PCM24 baselines complete.** Serial, resident CLI from clean `87327959d0398a707e6cd34f948da75589afded9`,
 build started before any edits. Red test `2af4cf1`, tool `b3fdcdf`, quick diagnosis and
 further tests `643880a`. Candidate build, candidate SHA and review belong to the
