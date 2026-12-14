@@ -20,6 +20,7 @@ use rizz_core::edit::{DeviceTarget, EditCommand};
 use rizz_core::{BuiltinKind, ConstantTempoMap, DeviceKind, Rgb, Samples, TimeMap, TrackId};
 use rizz_ui::RizzUi;
 use rizz_ui::app_shell::Workspace;
+use rizz_ui::app_shell::detached::{DetachedPreferences, Display};
 use rizz_ui::app_shell::dialogs::GuardedAction;
 use rizz_ui::app_shell::docks::{DockAction, DockInput, LibraryView};
 use rizz_ui::app_shell::layout::BrowserTab;
@@ -53,6 +54,7 @@ impl RizzApp {
         shell.show_gallery = options.dev_gallery;
         shell.arrange.skip_welcome = options.no_start_dialog || options.project.is_some();
         shell.enable_app_menu();
+        shell.set_detached_preferences(load_detached_preferences(&session.paths));
         let mut files = library::Library::new(session.settings.browser_dir.as_deref());
         files.view.favorites = session.settings.sound_favorites.clone().into();
         files.view.recent = session.settings.sound_recent.clone().into();
@@ -211,6 +213,56 @@ impl RizzApp {
             ctx.request_repaint();
         }
         ctx.request_repaint_after(self.session.poll_interval());
+        self.persist_detached_preferences();
+    }
+
+    fn persist_detached_preferences(&mut self) {
+        if let Some(prefs) = self.shell.take_detached_preferences_update() {
+            save_detached_preferences(&self.session.paths, &prefs);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sync_detached_displays(&mut self, frame: &eframe::Frame) {
+        let Some(window) = frame.winit_window() else {
+            return;
+        };
+        let displays: Vec<Display> = window
+            .available_monitors()
+            .map(|monitor| {
+                let position = monitor.position();
+                let size = monitor.size();
+                let bounds = [
+                    position.x as f32,
+                    position.y as f32,
+                    size.width as f32,
+                    size.height as f32,
+                ];
+                let name = monitor.name();
+                let work = platform_work_area(bounds, name.as_deref());
+                Display {
+                    name,
+                    bounds,
+                    work,
+                    scale: monitor.scale_factor() as f32,
+                }
+            })
+            .collect();
+        let root_display = window.current_monitor().and_then(|monitor| {
+            let position = monitor.position();
+            let size = monitor.size();
+            let bounds = [
+                position.x as f32,
+                position.y as f32,
+                size.width as f32,
+                size.height as f32,
+            ];
+            displays
+                .iter()
+                .position(|display| (0..4).all(|i| (display.bounds[i] - bounds[i]).abs() <= 0.5))
+        });
+        self.shell
+            .set_detached_displays(displays, root_display, absolute_placement_supported());
     }
 
     fn link_available(&self) -> bool {
@@ -258,6 +310,7 @@ impl RizzApp {
             self.windows.audio_banner(ui, &mut self.session);
         }
         self.inspect_workspace(ui, workspace);
+        self.persist_detached_preferences();
         if let Some(edit) = self.shell.take_mixer_edit()
             && !workspace.locked
             && let Err(error) = mixer::apply(&mut self.session, edit)
@@ -515,8 +568,169 @@ impl eframe::App for RizzApp {
         if let Some(t) = frame.info().cpu_usage {
             self.shell.record_frame_time(t);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.sync_detached_displays(frame);
         self.ui(ui);
     }
+}
+
+impl Drop for RizzApp {
+    fn drop(&mut self) {
+        if let Some(prefs) = self.shell.flush_detached_preferences() {
+            save_detached_preferences(&self.session.paths, &prefs);
+        }
+    }
+}
+
+fn detached_preferences_path(paths: &AppPaths) -> PathBuf {
+    paths.local.join("detached-windows.json")
+}
+
+fn load_detached_preferences(paths: &AppPaths) -> DetachedPreferences {
+    let mut prefs: DetachedPreferences = std::fs::read(detached_preferences_path(paths))
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default();
+    prefs.sanitize();
+    prefs
+}
+
+fn save_detached_preferences(paths: &AppPaths, prefs: &DetachedPreferences) {
+    let path = detached_preferences_path(paths);
+    if let Some(parent) = path.parent()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        tracing::warn!("Cannot create {}: {error}", parent.display());
+        return;
+    }
+    let Ok(json) = serde_json::to_vec_pretty(prefs) else {
+        return;
+    };
+    let temp = path.with_extension(format!("tmp-{}", std::process::id()));
+    if let Err(error) = std::fs::write(&temp, json).and_then(|()| std::fs::rename(&temp, &path)) {
+        let _ = std::fs::remove_file(&temp);
+        tracing::warn!("Cannot save detached window settings: {error}");
+    }
+}
+
+fn absolute_placement_supported() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland");
+        !wayland
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
+
+#[cfg(windows)]
+fn platform_work_area(bounds: [f32; 4], _name: Option<&str>) -> [f32; 4] {
+    windows_work_areas()
+        .into_iter()
+        .find(|(_, monitor, _)| (0..4).all(|i| (monitor[i] - bounds[i]).abs() <= 1.0))
+        .map_or(bounds, |(_, _, work)| work)
+}
+
+#[cfg(not(windows))]
+fn platform_work_area(bounds: [f32; 4], _name: Option<&str>) -> [f32; 4] {
+    bounds
+}
+
+#[cfg(windows)]
+fn windows_work_areas() -> Vec<(Option<String>, [f32; 4], [f32; 4])> {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    struct MonitorInfoExW {
+        cb_size: u32,
+        monitor: Rect,
+        work: Rect,
+        flags: u32,
+        device: [u16; 32],
+    }
+    type EnumProc = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut Rect, isize) -> i32;
+    unsafe extern "system" {
+        fn EnumDisplayMonitors(
+            hdc: *mut c_void,
+            clip: *mut Rect,
+            proc_: EnumProc,
+            data: isize,
+        ) -> i32;
+        fn GetMonitorInfoW(hmon: *mut c_void, info: *mut MonitorInfoExW) -> i32;
+    }
+    unsafe extern "system" fn collect(
+        hmon: *mut c_void,
+        _hdc: *mut c_void,
+        _rect: *mut Rect,
+        data: isize,
+    ) -> i32 {
+        let out = unsafe { &mut *(data as *mut Vec<(Option<String>, [f32; 4], [f32; 4])>) };
+        let zero = Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let mut info = MonitorInfoExW {
+            cb_size: std::mem::size_of::<MonitorInfoExW>() as u32,
+            monitor: Rect {
+                left: zero.left,
+                top: zero.top,
+                right: zero.right,
+                bottom: zero.bottom,
+            },
+            work: Rect {
+                left: zero.left,
+                top: zero.top,
+                right: zero.right,
+                bottom: zero.bottom,
+            },
+            flags: 0,
+            device: [0; 32],
+        };
+        if unsafe { GetMonitorInfoW(hmon, &mut info) } != 0 {
+            let rect = |r: &Rect| {
+                [
+                    r.left as f32,
+                    r.top as f32,
+                    (r.right - r.left) as f32,
+                    (r.bottom - r.top) as f32,
+                ]
+            };
+            let len = info
+                .device
+                .iter()
+                .position(|c| *c == 0)
+                .unwrap_or(info.device.len());
+            let device = String::from_utf16_lossy(&info.device[..len]);
+            out.push((
+                (!device.is_empty()).then_some(device),
+                rect(&info.monitor),
+                rect(&info.work),
+            ));
+        }
+        1
+    }
+    let mut out = Vec::new();
+    unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            collect,
+            &mut out as *mut _ as isize,
+        );
+    }
+    out
 }
 
 fn save_dialog(json: bool, default: Option<String>) -> Option<PathBuf> {
@@ -693,6 +907,32 @@ mod save_path_tests {
         assert_eq!(p, PathBuf::from("songs/dump.rizz.json"));
         let explicit = project_save_path(PathBuf::from("songs/dump.rizz.json"), "rizz.json", true);
         assert_eq!(explicit, PathBuf::from("songs/dump.rizz.json"));
+    }
+
+    #[test]
+    fn detached_window_preferences_round_trip_through_profile() {
+        use super::{load_detached_preferences, save_detached_preferences};
+        use crate::AppPaths;
+        use rizz_ui::app_shell::detached::{DetachablePanel, DetachedPreferences, PanelPlacement};
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let paths = AppPaths::under(dir.path());
+        let mut prefs = DetachedPreferences::default();
+        assert!(!prefs.open_mixer_detached_on_launch);
+        prefs.open_mixer_detached_on_launch = true;
+        prefs.set_placement(
+            DetachablePanel::Mixer,
+            PanelPlacement {
+                origin: Some([-120., 40.]),
+                inner_size: [900., 380.],
+                scale: 1.5,
+                monitor_name: Some("Side".into()),
+                monitor_bounds: Some([1920., 0., 2560., 1440.]),
+                maximized: true,
+                fullscreen: false,
+            },
+        );
+        save_detached_preferences(&paths, &prefs);
+        assert_eq!(load_detached_preferences(&paths), prefs);
     }
 }
 

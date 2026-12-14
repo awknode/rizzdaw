@@ -3,12 +3,22 @@
 //! Mixer and device-chain rendering is implemented by the pure T-21 views.
 //! All editing actions return to the stable-ID model, including gesture edges.
 
-use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use std::time::{Duration, Instant};
+
+use egui::{
+    Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, ViewportClass,
+    ViewportCommand,
+};
 use rizz_core::edit::DeviceTarget;
 use rizz_core::{BuiltinKind, DeviceId};
 
 use super::Intents;
+use super::detached::{
+    DetachablePanel, DetachedPreferences, Display, PanelPlacement, WindowPlan, capture_placement,
+    resolve_placement,
+};
 use super::layout::{BrowserTab, DockTab, LayoutState};
+use crate::keymap::CommandId;
 use crate::model::{FileDragPayload, MeterReading, ModelAction, UiModel};
 use crate::theme::{
     self, ACCENT_A, BG, Icon, PANEL, RADIUS_CONTROL, STROKE, TEXT, TEXT_DIM, lerp_color,
@@ -106,6 +116,295 @@ impl super::RizzUi {
     pub fn take_dock_actions(&mut self) -> Vec<DockAction> {
         std::mem::take(&mut self.docks.actions)
     }
+
+    /// Toggles the mixer between the dock and its own window.
+    pub(super) fn toggle_mixer_window(&mut self) {
+        if self.docks.mixer_window.detached {
+            self.flush_mixer_geometry();
+            self.docks.mixer_window.detached = false;
+            self.docks.mixer_window.initial_pending = false;
+        } else {
+            let state = &mut self.docks.mixer_window;
+            state.detached = true;
+            state.initial_pending = true;
+            state.measured_decorations = false;
+            state.decorations = ESTIMATED_DECORATIONS;
+            state.recheck_displays = false;
+            state.pending_commit = None;
+            state.dirty_since = None;
+            state.gesture_active = false;
+        }
+        self.docks.full_mixer = false;
+        self.layout.dock_open = true;
+        self.layout.dock_tab = DockTab::Mixer;
+        self.ctx.request_repaint();
+    }
+
+    /// Shows the detached mixer for this root frame. Call from the shell pass
+    /// before command/action draining so intents share the same frame.
+    pub(super) fn show_mixer_window(
+        &mut self,
+        ctx: &egui::Context,
+        model: &mut dyn UiModel,
+        intents: &mut Intents,
+        locked: bool,
+    ) {
+        if !self.docks.mixer_window.detached {
+            return;
+        }
+        let panel = DetachablePanel::Mixer;
+        let project = model.doc().title.clone();
+        let initial_frame = self.docks.mixer_window.initial_pending;
+        let plan = initial_frame.then(|| {
+            let state = &self.docks.mixer_window;
+            let placement = state.prefs.placement(panel);
+            let displays: &[Display] = if state.absolute_placement {
+                &state.displays
+            } else {
+                &[]
+            };
+            resolve_placement(
+                &placement,
+                displays,
+                state.root_display,
+                panel.default_inner(),
+                state.decorations,
+            )
+        });
+        let builder = panel.window_builder(&project, plan.as_ref());
+        let outcome = {
+            let docks = &mut self.docks;
+            let mut outcome = ChildOutcome::default();
+            panel.show(ctx, builder, |ui, class, info| {
+                let embedded = matches!(class, ViewportClass::EmbeddedWindow);
+                outcome.native = !embedded;
+                if !embedded {
+                    if info.close_requested() {
+                        outcome.close = true;
+                    }
+                    if !locked {
+                        intents
+                            .commands
+                            .extend(crate::keymap::mixer_commands(ui.ctx()));
+                    }
+                    outcome.outer_rect = info.outer_rect;
+                    outcome.inner_rect = info.inner_rect;
+                    if let Some((placement, decorations)) =
+                        observe_mixer_placement(&docks.mixer_window, info)
+                    {
+                        outcome.observed = Some(placement);
+                        outcome.decorations = Some(decorations);
+                    }
+                }
+                if embedded {
+                    ui.horizontal(|ui| {
+                        ui.label(panel.title(&project));
+                        if ui.button("Close mixer").clicked() {
+                            outcome.close = true;
+                        }
+                    });
+                }
+                if locked {
+                    ui.disable();
+                }
+                mixer_panel(ui, docks, model, intents);
+            });
+            outcome
+        };
+        if initial_frame {
+            let state = &mut self.docks.mixer_window;
+            state.initial_pending = false;
+            if let Some(plan) = &plan {
+                if plan.fullscreen {
+                    ctx.send_viewport_cmd_to(panel.id(), ViewportCommand::Fullscreen(true));
+                } else if plan.maximized {
+                    ctx.send_viewport_cmd_to(panel.id(), ViewportCommand::Maximized(true));
+                }
+            }
+        }
+        let now = Instant::now();
+        let mut recheck = Vec::new();
+        {
+            let state = &mut self.docks.mixer_window;
+            if outcome.native {
+                if let Some(decorations) = outcome.decorations
+                    && !state.measured_decorations
+                {
+                    state.measured_decorations = true;
+                    state.decorations = decorations;
+                    if !outcome.close {
+                        let placement = state.prefs.placement(panel);
+                        let displays: &[Display] = if state.absolute_placement {
+                            &state.displays
+                        } else {
+                            &[]
+                        };
+                        let plan = resolve_placement(
+                            &placement,
+                            displays,
+                            state.root_display,
+                            panel.default_inner(),
+                            state.decorations,
+                        );
+                        push_placement_commands(&mut recheck, &plan, &outcome);
+                    }
+                } else if let Some(decorations) = outcome.decorations {
+                    state.decorations = decorations;
+                }
+                if state.recheck_displays && !outcome.close {
+                    state.recheck_displays = false;
+                    let placement = state
+                        .pending_commit
+                        .clone()
+                        .unwrap_or_else(|| state.prefs.placement(panel));
+                    let displays: &[Display] = if state.absolute_placement {
+                        &state.displays
+                    } else {
+                        &[]
+                    };
+                    let plan = resolve_placement(
+                        &placement,
+                        displays,
+                        state.root_display,
+                        panel.default_inner(),
+                        state.decorations,
+                    );
+                    push_placement_commands(&mut recheck, &plan, &outcome);
+                }
+                if outcome.close {
+                    state.recheck_displays = false;
+                    if let Some(observed) = outcome.observed.clone() {
+                        state.pending_commit = Some(observed);
+                    }
+                    state.dirty_since = Some(now);
+                } else if let Some(observed) = outcome.observed.clone()
+                    && state.pending_commit.as_ref() != Some(&observed)
+                {
+                    state.pending_commit = Some(observed);
+                    state.dirty_since = Some(now);
+                }
+                if !outcome.close {
+                    let due = state
+                        .dirty_since
+                        .is_some_and(|since| since.elapsed() >= GEOMETRY_DEBOUNCE);
+                    if due {
+                        if let Some(placement) = state.pending_commit.take()
+                            && state.prefs.placement(panel) != placement
+                        {
+                            state.prefs.set_placement(panel, placement);
+                            state.prefs_dirty = true;
+                        }
+                        state.dirty_since = None;
+                    } else if let Some(since) = state.dirty_since {
+                        ctx.request_repaint_after(
+                            GEOMETRY_DEBOUNCE.saturating_sub(since.elapsed()),
+                        );
+                    }
+                }
+            }
+        }
+        for command in recheck {
+            ctx.send_viewport_cmd_to(panel.id(), command);
+        }
+        if outcome.close {
+            self.push_mixer_gesture_end(intents);
+            self.flush_mixer_geometry();
+            {
+                let state = &mut self.docks.mixer_window;
+                state.detached = false;
+                state.initial_pending = false;
+                state.measured_decorations = false;
+            }
+            self.docks.full_mixer = false;
+            self.layout.dock_open = true;
+            self.layout.dock_tab = DockTab::Mixer;
+            ctx.request_repaint();
+        }
+    }
+
+    fn push_mixer_gesture_end(&mut self, intents: &mut Intents) {
+        if self.docks.mixer_window.gesture_active {
+            intents.action(ModelAction::EndGesture);
+            self.docks.mixer_window.gesture_active = false;
+        }
+    }
+
+    fn flush_mixer_geometry(&mut self) {
+        let state = &mut self.docks.mixer_window;
+        if let Some(placement) = state.pending_commit.take()
+            && state.prefs.placement(DetachablePanel::Mixer) != placement
+        {
+            state.prefs.set_placement(DetachablePanel::Mixer, placement);
+            state.prefs_dirty = true;
+        }
+        state.dirty_since = None;
+    }
+
+    /// Loads persisted placement and applies the launch preference once.
+    pub fn set_detached_preferences(&mut self, mut prefs: DetachedPreferences) {
+        prefs.sanitize();
+        let launch = prefs.open_mixer_detached_on_launch;
+        {
+            let state = &mut self.docks.mixer_window;
+            state.prefs = prefs;
+            state.prefs_dirty = false;
+            if launch && !state.detached {
+                state.detached = true;
+                state.initial_pending = true;
+                state.measured_decorations = false;
+                state.decorations = ESTIMATED_DECORATIONS;
+            }
+        }
+        if launch && self.docks.mixer_window.detached {
+            self.docks.full_mixer = false;
+            self.layout.dock_open = true;
+            self.layout.dock_tab = DockTab::Mixer;
+        }
+    }
+
+    /// Returns updated preferences once after the host should save them.
+    pub fn take_detached_preferences_update(&mut self) -> Option<DetachedPreferences> {
+        let state = &mut self.docks.mixer_window;
+        if state.prefs_dirty {
+            state.prefs_dirty = false;
+            Some(state.prefs.clone())
+        } else {
+            None
+        }
+    }
+
+    /// Flushes debounced geometry on exit/close.
+    pub fn flush_detached_preferences(&mut self) -> Option<DetachedPreferences> {
+        self.flush_mixer_geometry();
+        self.take_detached_preferences_update()
+    }
+
+    /// Whether the mixer is currently shown in its own viewport.
+    #[must_use]
+    pub fn mixer_window_detached(&self) -> bool {
+        self.docks.mixer_window.detached
+    }
+
+    /// Supplies native monitor work areas from the host each frame.
+    pub fn set_detached_displays(
+        &mut self,
+        displays: Vec<Display>,
+        root_display: Option<usize>,
+        absolute_placement: bool,
+    ) {
+        let state = &mut self.docks.mixer_window;
+        if state.displays != displays
+            || state.root_display != root_display
+            || state.absolute_placement != absolute_placement
+        {
+            state.displays = displays;
+            state.root_display = root_display;
+            state.absolute_placement = absolute_placement;
+            if state.detached && !state.initial_pending {
+                state.recheck_displays = true;
+            }
+        }
+    }
 }
 
 /// Interaction state plus one read-only projection, never an editable mirror.
@@ -121,6 +420,100 @@ pub struct DockState {
     live: Option<DockInput>,
     compressor_readings: std::collections::HashMap<DeviceId, CompressorLiveData>,
     pub(super) actions: Vec<DockAction>,
+    pub(super) mixer_window: MixerWindowState,
+}
+
+const GEOMETRY_DEBOUNCE: Duration = Duration::from_millis(350);
+const ESTIMATED_DECORATIONS: [f32; 2] = [0.0, 0.0];
+
+/// Window placement and input state for the detached mixer viewport.
+#[derive(Debug, Default)]
+pub(super) struct MixerWindowState {
+    pub(super) detached: bool,
+    prefs: DetachedPreferences,
+    displays: Vec<Display>,
+    root_display: Option<usize>,
+    absolute_placement: bool,
+    initial_pending: bool,
+    measured_decorations: bool,
+    decorations: [f32; 2],
+    recheck_displays: bool,
+    pending_commit: Option<PanelPlacement>,
+    dirty_since: Option<Instant>,
+    prefs_dirty: bool,
+    gesture_active: bool,
+}
+
+#[derive(Default)]
+struct ChildOutcome {
+    close: bool,
+    native: bool,
+    observed: Option<PanelPlacement>,
+    decorations: Option<[f32; 2]>,
+    outer_rect: Option<Rect>,
+    inner_rect: Option<Rect>,
+}
+
+fn observe_mixer_placement(
+    state: &MixerWindowState,
+    info: &egui::ViewportInfo,
+) -> Option<(PanelPlacement, [f32; 2])> {
+    let displays: &[Display] = if state.absolute_placement {
+        &state.displays
+    } else {
+        &[]
+    };
+    let (mut captured, decorations) = capture_placement(info, displays)?;
+    if !state.absolute_placement {
+        captured.origin = None;
+        captured.monitor_name = None;
+        captured.monitor_bounds = None;
+    }
+    let abnormal = info.minimized == Some(true)
+        || info.maximized == Some(true)
+        || info.fullscreen == Some(true);
+    if abnormal {
+        let mut retained = state
+            .pending_commit
+            .clone()
+            .unwrap_or_else(|| state.prefs.placement(DetachablePanel::Mixer));
+        if info.minimized != Some(true) {
+            retained.maximized = info.maximized.unwrap_or(false);
+            retained.fullscreen = info.fullscreen.unwrap_or(false);
+        }
+        return Some((retained, decorations));
+    }
+    captured.maximized = false;
+    captured.fullscreen = false;
+    Some((captured, decorations))
+}
+
+fn push_placement_commands(
+    commands: &mut Vec<ViewportCommand>,
+    plan: &WindowPlan,
+    outcome: &ChildOutcome,
+) {
+    let (Some(outer), Some(inner)) = (outcome.outer_rect, outcome.inner_rect) else {
+        return;
+    };
+    if let Some(position) = plan.position {
+        let moved =
+            (outer.min.x - position[0]).abs() > 1.5 || (outer.min.y - position[1]).abs() > 1.5;
+        if moved {
+            commands.push(ViewportCommand::OuterPosition(Pos2::new(
+                position[0],
+                position[1],
+            )));
+        }
+    }
+    let resized = (inner.width() - plan.inner_size[0]).abs() > 1.5
+        || (inner.height() - plan.inner_size[1]).abs() > 1.5;
+    if resized {
+        commands.push(ViewportCommand::InnerSize(Vec2::new(
+            plan.inner_size[0],
+            plan.inner_size[1],
+        )));
+    }
 }
 
 const FILES: &[&str] = &[
@@ -376,7 +769,27 @@ pub fn bottom_dock(
         );
         ui.add_space(8.0);
         if layout.dock_tab == DockTab::Mixer {
-            state.mixer_view.toolbar(ui, &mut state.full_mixer);
+            if state.mixer_window.detached {
+                state.full_mixer = false;
+            } else {
+                let shortcut = crate::keymap::shortcut_text(CommandId::ToggleMixerWindow);
+                if ui
+                    .add(egui::Button::new("Pop out").min_size(Vec2::new(0., 26.)))
+                    .on_hover_text(format!("Open the mixer in its own window ({shortcut})"))
+                    .clicked()
+                {
+                    intents.command(CommandId::ToggleMixerWindow);
+                }
+                state.mixer_view.toolbar(ui, &mut state.full_mixer);
+                let mut detached_on_launch = state.mixer_window.prefs.open_mixer_detached_on_launch;
+                if ui
+                    .checkbox(&mut detached_on_launch, "Open mixer detached on launch")
+                    .changed()
+                {
+                    state.mixer_window.prefs.open_mixer_detached_on_launch = detached_on_launch;
+                    state.mixer_window.prefs_dirty = true;
+                }
+            }
         } else {
             state.full_mixer = false;
         }
@@ -488,9 +901,34 @@ pub fn bottom_dock(
     });
     ui.add_space(8.0);
     match layout.dock_tab {
+        DockTab::Mixer if state.mixer_window.detached => mixer_detached_placeholder(ui, intents),
         DockTab::Mixer => mixer_panel(ui, state, model, intents),
         DockTab::Devices => device_chain_panel(ui, state, model, intents),
     }
+}
+
+fn mixer_detached_placeholder(ui: &mut Ui, intents: &mut Intents) {
+    ui.allocate_ui_with_layout(
+        ui.available_size(),
+        egui::Layout::top_down(egui::Align::Center),
+        |ui| {
+            ui.add_space(28.);
+            ui.label(
+                egui::RichText::new("Mixer is open in its own window")
+                    .font(theme::body(theme::FONT_BODY))
+                    .color(TEXT),
+            );
+            ui.add_space(6.);
+            let shortcut = crate::keymap::shortcut_text(CommandId::ToggleMixerWindow);
+            if ui
+                .add(egui::Button::new("Bring back").min_size(Vec2::new(0., 28.)))
+                .on_hover_text(format!("Return the mixer to the dock ({shortcut})"))
+                .clicked()
+            {
+                intents.command(CommandId::ToggleMixerWindow);
+            }
+        },
+    );
 }
 
 #[test]
@@ -587,8 +1025,14 @@ fn mixer_panel(ui: &mut Ui, state: &mut DockState, model: &dyn UiModel, intents:
                 }));
             }
             MixerAction::Command(cmd) => intents.action(ModelAction::Edit(cmd)),
-            MixerAction::BeginGesture(label) => intents.action(ModelAction::BeginGesture(label)),
-            MixerAction::EndGesture => intents.action(ModelAction::EndGesture),
+            MixerAction::BeginGesture(label) => {
+                state.mixer_window.gesture_active = true;
+                intents.action(ModelAction::BeginGesture(label));
+            }
+            MixerAction::EndGesture => {
+                state.mixer_window.gesture_active = false;
+                intents.action(ModelAction::EndGesture);
+            }
         }
     }
 }
