@@ -4,8 +4,8 @@
 
 use crate::{instrument::Score, plan::rescale, synth::SynthBudget};
 use rizz_core::{
-    Clip, ClipId, ConstantTempoMap, Db, DeviceId, Document, FadeShape, MediaId, Passthrough, Rgb,
-    Samples, Ticks, TimeMap, Track, document::Blake3Hex,
+    Clip, ClipId, ConstantTempoMap, Db, DeviceId, DeviceKind, Document, FadeShape, MediaId,
+    Passthrough, Rgb, Samples, Ticks, TimeMap, Track, document::Blake3Hex,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -179,9 +179,65 @@ impl Wire {
     }
 }
 
-/// Prepare the single wrapper on a dedicated track. Initialize `occupied`
-/// with all ordinary clip IDs and reuse it across tracks. Only a complete
-/// valid score reserves its nested IDs. No activation or media I/O here.
+/// All document identities plus any nested ID that has multiple owners.
+/// Compute before eligibility checks: a disabled slot, an orphaned wrapper
+/// or a stale print must not change which of two ambiguous scores wins.
+pub(crate) fn blocked_ids(doc: &Document) -> BTreeSet<ClipId> {
+    let mut blocked = BTreeSet::from([ClipId::from_uuid(doc.meta().id.as_uuid())]);
+    blocked.extend(doc.media().keys().map(|id| ClipId::from_uuid(id.as_uuid())));
+    let mut nested = BTreeSet::new();
+    for track in doc.tracks() {
+        blocked.insert(ClipId::from_uuid(track.id().as_uuid()));
+        if let Some(slot) = track.native_instrument() {
+            blocked.insert(ClipId::from_uuid(slot.id.as_uuid()));
+        }
+        for clip in track.clips() {
+            blocked.insert(clip.id());
+            let Some(text) = clip.passthrough().as_json() else {
+                continue;
+            };
+            if !text.contains(KEY) && !text.contains("\\u") {
+                continue;
+            }
+            let Ok(fields) = object(clip, MAX_BYTES + MAX_ENTRY) else {
+                continue;
+            };
+            let Some(score) = fields.get(KEY).filter(|v| v["version"] == 1) else {
+                continue;
+            };
+            // Include device references even while the slot is still opaque
+            // during load. Only nested clip IDs introduce new definitions.
+            if let Some(id) = score["device"].as_str().and_then(|s| s.parse().ok()) {
+                blocked.insert(id);
+            }
+            if let Some(entries) = score["clips"].as_array() {
+                for entry in entries {
+                    if let Some(id) = entry["id"].as_str().and_then(|s| s.parse::<ClipId>().ok())
+                        && !nested.insert(id)
+                    {
+                        blocked.insert(id);
+                    }
+                }
+            }
+        }
+    }
+    for device in doc
+        .tracks()
+        .iter()
+        .flat_map(|t| t.devices())
+        .chain(doc.master().devices())
+    {
+        blocked.insert(ClipId::from_uuid(device.id().as_uuid()));
+        if let DeviceKind::Clap { instance, .. } = device.kind() {
+            blocked.insert(ClipId::from_uuid(instance.as_uuid()));
+        }
+    }
+    blocked
+}
+
+/// Prepare the single wrapper on a dedicated track. The project namespace is
+/// checked even for single-track edits. `occupied` is for any additional IDs
+/// reserved by a caller staging several operations outside the document.
 ///
 /// # Errors
 /// Use the entire compatibility print on failure. Never play a partial score.
@@ -191,6 +247,20 @@ pub fn read(
     device: DeviceId,
     map: &ConstantTempoMap,
     occupied: &mut BTreeSet<ClipId>,
+) -> Result<Prepared, &'static str> {
+    let mut blocked = blocked_ids(doc);
+    blocked.extend(occupied.iter().copied());
+    let result = read_indexed(doc, track, device, map, &blocked)?;
+    occupied.extend(result.clips.iter().map(Clip::id));
+    Ok(result)
+}
+
+pub(crate) fn read_indexed(
+    doc: &Document,
+    track: &Track,
+    device: DeviceId,
+    map: &ConstantTempoMap,
+    blocked: &BTreeSet<ClipId>,
 ) -> Result<Prepared, &'static str> {
     let [wrapper] = track.clips() else {
         return Err(BACKING);
@@ -224,9 +294,15 @@ pub fn read(
     if wire.device != device {
         return Err(BACKING);
     }
-    let result = wire.compile(doc, map, wrapper.media(), occupied)?;
-    occupied.extend(result.clips.iter().map(Clip::id));
-    Ok(result)
+    // A caller can supply a new track that isn't in the document yet.
+    if wire.clips.iter().any(|entry| {
+        entry.id == wrapper.id()
+            || entry.id.as_uuid() == device.as_uuid()
+            || entry.id.as_uuid() == track.id().as_uuid()
+    }) {
+        return Err("Repeated Forge source identity");
+    }
+    wire.compile(doc, map, wrapper.media(), blocked)
 }
 
 /// Build the editable extension for a newly rendered print. Pass original

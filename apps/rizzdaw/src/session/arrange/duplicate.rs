@@ -16,12 +16,20 @@ fn encoded(fields: Map<String, Value>) -> Passthrough {
     Passthrough::from_json(data.to_string())
 }
 
-fn copy_clip(c: &Clip, ids: &HashMap<ClipId, ClipId>) -> Result<Clip, String> {
+fn copy_clip(
+    c: &Clip,
+    ids: &HashMap<ClipId, ClipId>,
+    score: Option<Value>,
+) -> Result<Clip, String> {
     let mut copy = c.clone().with_id(ids[&c.id()]);
     let Some(text) = c.passthrough().as_json() else {
         return Ok(copy);
     };
     let mut data: Map<String, Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if let Some(original) = data.get_mut(forge_score::KEY) {
+        *original =
+            score.ok_or("Cannot safely duplicate a detached Forge score. Original retained.")?;
+    }
     if let Some(value) = data.get(linked::KEY) {
         if value["version"] != 1
             || value.as_object().is_none_or(|m| m.len() != 2)
@@ -148,13 +156,7 @@ fn native_score(
         .ok_or("Missing Forge media")?
         .native_rate();
     let map = ConstantTempoMap::new(doc.tempo(), rate).map_err(|e| e.to_string())?;
-    let mut occupied = doc
-        .tracks()
-        .iter()
-        .flat_map(|t| t.clips())
-        .map(|c| c.id())
-        .collect();
-    let score = forge_score::read(doc, source, old, &map, &mut occupied)?;
+    let score = forge_score::read(doc, source, old, &map, &mut Default::default())?;
     let ids = score
         .clips
         .iter()
@@ -163,7 +165,7 @@ fn native_score(
     let clips = score
         .clips
         .iter()
-        .map(|c| copy_clip(c, &ids))
+        .map(|c| copy_clip(c, &ids, None))
         .collect::<Result<Vec<_>, _>>()?;
     forge_score::extension(doc, new, &clips, score.render_key).map_err(str::to_owned)
 }
@@ -228,14 +230,7 @@ pub(super) fn track(editor: &mut DocumentController) -> Result<(), String> {
         });
     }
     for c in source.clips() {
-        let mut clip = copy_clip(c, &ids)?;
-        if let Some(score) = replacement.take() {
-            let mut fields: Map<String, Value> =
-                serde_json::from_str(clip.passthrough().as_json().ok_or("Missing Forge score")?)
-                    .map_err(|e| e.to_string())?;
-            fields.insert(forge_score::KEY.to_owned(), score);
-            clip = clip.with_passthrough(encoded(fields));
-        }
+        let clip = copy_clip(c, &ids, replacement.take())?;
         commands.push(Edit::AddClip { track, clip });
     }
     let patched = patch.apply(source)?;

@@ -117,6 +117,8 @@ fn reject_unsupported_or_malformed_score_atomically() {
         ("/renderKey", json!("bad")),
         ("/clips/1/id", json!(a.id())),
         ("/clips/1/id", json!(f.print.id())),
+        ("/clips/1/id", json!(f.source)),
+        ("/clips/1/id", json!(f.id)),
         ("/clips/1/nativeRate", json!(48000)),
         ("/clips/1/start", json!(i64::MAX)),
         ("/clips/1/fadeIn", json!(-1)),
@@ -164,6 +166,47 @@ impl rizz_engine::adapters::ProcessorFactory for ApprovedPatch {
             return Err("stale print");
         }
         Ok(rizz_engine::forge_node::Patch::wobble())
+    }
+}
+
+#[test]
+fn ambiguous_nested_owners_use_both_prints_in_every_order() {
+    use rizz_engine::{NoPlugins, compile};
+    let mut f = Fixture::new();
+    let media = f.p.add_media(vec![dc(0.25, 96000), dc(-0.125, 96000)]);
+    f.print = clip(media, 0, BAR);
+    let wire = f.wire(&[original(f.source, 0, vec![note(240, 960, 88)])]);
+    let slot = rizz_core::NativeInstrumentSlot {
+        id: f.id,
+        enabled: true,
+        patch_json: json!({"version":1,"set":{}}).to_string(),
+    };
+    let good = Arc::new(
+        f.track(wire.clone())
+            .with_native_instrument(Some(slot.clone())),
+    );
+    f.print = clip(media, 0, BAR);
+    let mut stale = wire;
+    let mut other = slot;
+    other.id = DeviceId::new();
+    stale["device"] = json!(other.id);
+    stale["renderKey"] = json!("ab".repeat(32));
+    for enabled in [false, true] {
+        other.enabled = enabled;
+        let second = Arc::new(
+            f.track(stale.clone())
+                .with_native_instrument(Some(other.clone())),
+        );
+        for tracks in [
+            vec![good.clone(), second.clone()],
+            vec![second.clone(), good.clone()],
+        ] {
+            f.p.doc = f.p.doc.clone().with_tracks(tracks);
+            let actual =
+                compile(&f.p.doc, &f.p.media, &ApprovedPatch, &NoPlugins, cfg(64)).unwrap();
+            let expected = render(f.p.compile(64), 64, 512);
+            assert_eq!(render(actual, 64, 512), expected);
+        }
     }
 }
 

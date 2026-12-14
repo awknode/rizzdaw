@@ -118,6 +118,27 @@ fn duplicate_native_score_rebinds_nested_identities_in_one_atomic_step() {
     assert_eq!(editor.document(), &before);
     editor.apply(ModelAction::Redo).unwrap();
     assert_eq!(editor.document(), &after);
+
+    // A detached print on a second track still owns its nested IDs. Copying
+    // either it or the previously valid source must now fail atomically.
+    let orphan = Track::new(TrackId::new(), "Detached", Rgb::new(4, 5, 6)).with_clip(Arc::new(
+        (*before.tracks()[0].clips()[0])
+            .clone()
+            .with_id(ClipId::new()),
+    ));
+    let ambiguous = Arc::new((*before).clone().with_track(Arc::new(orphan)));
+    let mut editor = DocumentController::new(ambiguous.clone());
+    for track in ambiguous.tracks() {
+        editor
+            .apply(ModelAction::Select(Selection {
+                track: Some(track.id()),
+                clips: vec![],
+            }))
+            .unwrap();
+        assert!(duplicate::track(&mut editor).is_err());
+        assert_eq!(editor.undo_len(), 0);
+        assert_eq!(editor.document(), &ambiguous);
+    }
 }
 
 #[test]

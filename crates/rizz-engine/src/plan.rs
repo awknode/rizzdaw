@@ -911,10 +911,12 @@ impl Compiler<'_> {
             }
         }
         let mut has_score = false;
-        let mut occupied = std::collections::BTreeSet::new();
-        if doc.tracks().iter().any(|t| t.native_instrument().is_some()) {
-            occupied.extend(doc.tracks().iter().flat_map(|t| t.clips()).map(|c| c.id()));
-        }
+        let blocked = doc
+            .tracks()
+            .iter()
+            .any(|t| t.native_instrument().is_some())
+            .then(|| crate::forge_score::blocked_ids(doc))
+            .unwrap_or_default();
         for route in &graph.routes {
             let t = &doc.tracks()[route.document_index];
             let (mut devices, device_rts) = self.devices(t.devices(), doc.tempo().get() as f32)?;
@@ -942,12 +944,12 @@ impl Compiler<'_> {
             let mut forge = None;
             let mut forge_info = None;
             if let Some(slot) = t.native_instrument().filter(|s| s.enabled) {
-                let mut prepare = || {
+                let prepare = || {
                     if hosted {
                         return Err("Track already has a hosted instrument");
                     }
                     let source =
-                        crate::forge_score::read(doc, t, slot.id, &time_map, &mut occupied)?;
+                        crate::forge_score::read_indexed(doc, t, slot.id, &time_map, &blocked)?;
                     let left = note_budget
                         .checked_sub(source.notes.len())
                         .ok_or("Plan exceeds 65536 instrument notes")?;
