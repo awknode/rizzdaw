@@ -9,11 +9,14 @@ use rizzdaw_rune::design::{
     CAPTION, CONTROL_H, Direction, HAIRLINE, LABEL, NUMBER, SECTION, TITLE, Tokens,
 };
 use rune::{
-    AppSpec, Color, Cx, El, LineCap, Phase, ScrollSpec, Shape, canvas, col, row, spacer, text,
+    AppSpec, Color, Cx, El, Key, LineCap, LiveRegion, Phase, ScrollSpec, Shape, canvas, col, row,
+    spacer, text,
 };
 
 const RATE: u32 = 48_000;
-const FRAMES: usize = 960; // First 20 ms of a held A3.
+const FRAMES: usize = 960; // 20 ms of a held A3.
+// All three factory envelopes have finished decaying by 1.5 seconds.
+const SUSTAIN_START: usize = RATE as usize * 3 / 2;
 const PRESETS: [&str; 3] = ["Nova", "Velvet", "Glass"];
 
 fn slot(key: &str) -> usize {
@@ -24,7 +27,9 @@ fn slot(key: &str) -> usize {
 }
 
 struct Lab {
-    tone: Tone,
+    tones: [Tone; PRESETS.len()],
+    selected: usize,
+    sustain: bool,
     params: ParamBlock,
     bypass: bool,
     input: Vec<f32>,
@@ -35,11 +40,13 @@ struct Lab {
 impl Default for Lab {
     fn default() -> Self {
         let mut lab = Self {
-            tone: Tone::named(PRESETS[0]).expect("native factory tone"),
+            tones: PRESETS.map(|name| Tone::named(name).expect("native factory tone")),
+            selected: 0,
+            sustain: false,
             params: ParamBlock::from_descs(filter_params()),
             bypass: false,
-            input: vec![0.0; FRAMES],
-            output: vec![0.0; FRAMES],
+            input: Vec::new(),
+            output: Vec::new(),
             filter: Filter::new(),
         };
         lab.filter.set_sample_rate(RATE, FRAMES);
@@ -49,8 +56,36 @@ impl Default for Lab {
 }
 
 impl Lab {
+    fn tone(&self) -> Tone {
+        self.tones[self.selected]
+    }
+
+    fn select(&mut self, index: usize) {
+        if self.selected != index {
+            self.selected = index;
+            self.synthesize();
+        }
+    }
+
+    fn reset_patch(&mut self) {
+        self.tones[self.selected] =
+            Tone::named(PRESETS[self.selected]).expect("native factory tone");
+        self.synthesize();
+    }
+
+    fn start(&self) -> usize {
+        if self.sustain { SUSTAIN_START } else { 0 }
+    }
+
+    fn traces(&self) -> (&[f32], &[f32]) {
+        let window = self.start()..self.start() + FRAMES;
+        (&self.input[window.clone()], &self.output[window])
+    }
+
     fn synthesize(&mut self) {
-        let voice = Voice::prepare(self.tone, 57, 110, RATE, 120.0).expect("native patch");
+        let voice = Voice::prepare(self.tone(), 57, 110, RATE, 120.0).expect("native patch");
+        let frames = self.start() + FRAMES;
+        self.input.resize(frames, 0.0);
         for (frame, x) in self.input.iter_mut().enumerate() {
             *x = voice.at(frame as u64, None, 0.0);
         }
@@ -58,14 +93,14 @@ impl Lab {
     }
 
     fn wave(&mut self, second: bool, wave: Wave) {
-        let mut patch = self.tone.patch().expect("native patch");
+        let mut patch = self.tone().patch().expect("native patch");
         if second {
             patch.b = wave;
         } else {
             patch.a = wave;
         }
-        if let Some(tone) = self.tone.edited(patch) {
-            self.tone = tone;
+        if let Some(tone) = self.tone().edited(patch) {
+            self.tones[self.selected] = tone;
             self.synthesize();
         }
     }
@@ -75,15 +110,25 @@ impl Lab {
         self.process();
     }
 
+    fn step(&mut self, index: usize, delta: i32, fine: bool) {
+        let d = filter_params()[index];
+        let n = d.normalize(self.params.get(index));
+        let steps = if fine { 2000.0 } else { 200.0 };
+        self.set(index, d.denormalize(n + delta as f32 / steps));
+    }
+
     fn process(&mut self) {
-        // A fresh note at the new settings, not a sweep through past edits.
-        self.output.copy_from_slice(&self.input);
+        // Always run from note-on. A cold filter at the start of the sustain
+        // window would add a transient that isn't in the held note.
+        self.output.clone_from(&self.input);
         self.filter.reset();
         if !self.bypass {
             let mut right = [0.0; FRAMES];
-            right.copy_from_slice(&self.input);
-            self.filter
-                .process(&mut self.output, &mut right, FRAMES, &self.params);
+            for block in self.output.chunks_mut(FRAMES) {
+                let n = block.len();
+                right[..n].copy_from_slice(block);
+                self.filter.process(block, &mut right[..n], n, &self.params);
+            }
         }
     }
 
@@ -159,7 +204,12 @@ fn trace(t: Tokens, label: &'static str, samples: &[f32], scale: f32, ink: Color
         .map(|(i, x)| [i as f32, 50.0 - x / scale * 46.0])
         .collect::<Vec<_>>();
     let width = (samples.len() - 1) as f32;
-    let shape = Shape::new()
+    let mut shape = Shape::new();
+    for quarter in 1..4 {
+        let x = width * quarter as f32 / 4.0;
+        shape = shape.line([x, 0.0], [x, 100.0], 1.0, LineCap::Butt, t.raised);
+    }
+    let shape = shape
         .line([0.0, 50.0], [width, 50.0], 1.0, LineCap::Butt, t.stroke)
         .stroke(points, 1.6, ink)
         .view_box(width, 100.0);
@@ -186,67 +236,175 @@ fn trace(t: Tokens, label: &'static str, samples: &[f32], scale: f32, ink: Color
 
 fn source(s: &Lab, t: Tokens) -> El {
     let ink = t.tracks[1];
-    let mut presets = choices("Factory sound");
-    for name in PRESETS {
-        let selected = s.tone.name() == name;
+    let mut presets = choices("Sound").no_focus_follows();
+    for (index, tone) in s.tones.iter().enumerate() {
+        let selected = s.selected == index;
+        let name = tone.name();
+        let edited = tone.modified();
         presets = presets.child(
-            button(t, name, Some(selected), ink)
-                .focus_selected(selected)
-                .on_press(move |s: &mut Lab| {
-                    s.tone = Tone::named(name).expect("native factory tone");
-                    s.synthesize();
-                }),
+            button(
+                t,
+                &format!("{name}{}", if edited { " *" } else { "" }),
+                Some(selected),
+                ink,
+            )
+            .key(name)
+            .label(format!(
+                "{name}, {}",
+                if edited { "edited" } else { "factory" }
+            ))
+            .grow(1.0)
+            .focus_selected(selected)
+            .on_press(move |s: &mut Lab| s.select(index)),
         );
     }
-    let patch = s.tone.patch().expect("native patch");
+    let patch = s.tone().patch().expect("native patch");
     let mut card = panel(
         t,
         "01   Native synth",
-        text(if s.tone.modified() {
-            "Edited"
-        } else {
-            "Factory"
-        })
-        .font(LABEL)
-        .color(ink),
+        button(t, "Reset patch", None, ink)
+            .help("Restore only this sound’s factory oscillators")
+            .on_press(Lab::reset_patch),
     )
-    .child(presets);
+    .child(presets)
+    .child(
+        text("Enter to load   /   * Edits stay with each sound")
+            .font(CAPTION)
+            .color(t.secondary)
+            .wrap(),
+    );
     for (second, label, current) in [
         (false, "Oscillator A", patch.a),
         (true, "Oscillator B", patch.b),
     ] {
-        let mut waves = choices(label);
-        for &wave in Wave::ALL {
-            let selected = wave == current;
-            waves = waves.child(
-                button(t, &format!("{wave:?}"), Some(selected), ink)
-                    .key(format!("{label}-{wave:?}"))
-                    .focus_selected(selected)
-                    .on_press(move |s: &mut Lab| s.wave(second, wave)),
-            );
+        let mut waves = col()
+            .key(label)
+            .role("group")
+            .label(label)
+            .focus_group()
+            .focus_follows()
+            .gap(8.0);
+        for group in Wave::ALL.chunks(4) {
+            let mut pads = row().gap(8.0);
+            for &wave in group {
+                let selected = wave == current;
+                pads = pads.child(
+                    button(t, &format!("{wave:?}"), Some(selected), ink)
+                        .key(format!("{label}-{wave:?}"))
+                        .w(0.0)
+                        .grow(1.0)
+                        .focus_selected(selected)
+                        .on_press(move |s: &mut Lab| s.wave(second, wave)),
+                );
+            }
+            waves = waves.child(pads);
         }
+        let detail = if second {
+            format!("{:+} st", patch.interval)
+        } else if patch.unison == 1 {
+            "1 voice".to_owned()
+        } else {
+            format!("{} voices", patch.unison)
+        };
         card = card
-            .child(text(label).font(LABEL).color(t.secondary))
+            .child(
+                row()
+                    .justify_between()
+                    .child(text(label).font(LABEL).color(t.text))
+                    .child(text(detail).font(NUMBER).color(ink)),
+            )
             .child(waves);
     }
-    let scale = peak(&s.input).max(peak(&s.output)).max(1e-9);
-    card.child(trace(t, "Synth input", &s.input, scale, ink))
-        .child(trace(
-            t,
-            if s.bypass {
-                "Dry output"
-            } else {
-                "Filter output"
-            },
-            &s.output,
-            scale,
-            t.accent,
+    let mut window = choices("Note window").no_focus_follows();
+    for (sustain, label) in [(false, "Attack"), (true, "Sustain")] {
+        let selected = s.sustain == sustain;
+        window = window.child(
+            button(t, label, Some(selected), ink)
+                .grow(1.0)
+                .focus_selected(selected)
+                .on_press(move |s: &mut Lab| {
+                    if s.sustain != sustain {
+                        s.sustain = sustain;
+                        s.synthesize();
+                    }
+                }),
+        );
+    }
+    card.child(
+        row()
+            .justify_between()
+            .child(text("Held note").font(LABEL).color(t.text))
+            .child(text("A3   /   220 Hz").font(NUMBER).color(ink)),
+    )
+    .child(window)
+    .child(
+        text(format!(
+            "Attack {} ms    /    Decay {} ms    /    Sustain {}%",
+            patch.attack, patch.decay, patch.sustain
         ))
+        .font(CAPTION)
+        .color(t.secondary)
+        .wrap(),
+    )
+}
+
+fn comparison(s: &Lab, t: Tokens, stacked: bool) -> El {
+    let (dry, wet) = s.traces();
+    let scale = peak(dry).max(peak(wet)).max(1e-9);
+    let input = trace(t, "Synth input", dry, scale, t.tracks[1]);
+    let output = trace(
+        t,
+        if s.bypass {
+            "Dry output"
+        } else {
+            "Filter output"
+        },
+        wet,
+        scale,
+        t.accent,
+    );
+    let pair = if stacked {
+        col().gap(12.0).child(input).child(output)
+    } else {
+        row()
+            .gap(16.0)
+            .child(input.w(0.0).grow(1.0))
+            .child(output.w(0.0).grow(1.0))
+    };
+    let time = if s.sustain {
+        "Sustain   /   1500–1520 ms"
+    } else {
+        "Attack   /   0–20 ms"
+    };
+    let input_db = lin_to_db(peak(dry));
+    let output_db = lin_to_db(peak(wet));
+    let mode = slot("mode");
+    let path = if s.bypass {
+        "bypassed".to_owned()
+    } else {
+        filter_params()[mode].choices[s.params.get(mode) as usize].replace('_', " ")
+    };
+    let settings = FilterSettings::from_params(&s.params);
+    let summary = format!(
+        "{} on A3, {time}. Filter {path}. Response {:+.2} dB at {:.1} Hz. Input peak {input_db:.1} dBFS, output peak {output_db:.1} dBFS.",
+        s.tone().name(),
+        s.filter.magnitude_db(settings.freq_hz),
+        settings.freq_hz
+    );
+    panel(t, "03   Signal", text(time).font(NUMBER).color(t.text))
+        .child(pair)
         .child(
-            text("A3    /    0–20 ms    /    Shared vertical scale")
-                .font(CAPTION)
-                .color(t.secondary)
-                .wrap(),
+            text(format!(
+                "Shared scale    /    Peak change {:+.1} dB",
+                output_db - input_db
+            ))
+            .key("signal-summary")
+            .role("status")
+            .live_region(LiveRegion::Polite)
+            .label(summary)
+            .font(CAPTION)
+            .color(t.secondary)
+            .wrap(),
         )
 }
 
@@ -302,9 +460,19 @@ fn slider(s: &Lab, t: Tokens, index: usize) -> El {
         .child(text(readout).font(NUMBER).color(t.accent).w(92.0));
     t.interactive(face)
         .instant_changes()
-        .on_step(move |s: &mut Lab, delta, _| {
-            let n = d.normalize(s.params.get(index));
-            s.set(index, d.denormalize(n + delta as f32 / 200.0));
+        .help("Shift + arrow for a fine step. Backspace or double-click restores the default.")
+        .on_step(move |s: &mut Lab, delta, _| s.step(index, delta, false))
+        .on_key_preview(move |s: &mut Lab, e, _| {
+            if e.mods.cmd || e.mods.ctrl || e.mods.alt || e.mods.logo {
+                return false;
+            }
+            match e.key {
+                Key::Up | Key::Right if e.mods.shift => s.step(index, 1, true),
+                Key::Down | Key::Left if e.mods.shift => s.step(index, -1, true),
+                Key::Backspace if !e.mods.shift => s.set(index, d.default),
+                _ => return false,
+            }
+            true
         })
         .on_step_limit(move |s: &mut Lab, end, _| s.set(index, if end { d.max } else { d.min }))
         .on_set_value(move |s: &mut Lab, v, _| s.set(index, v as f32))
@@ -486,7 +654,8 @@ fn view(s: &Lab, cx: &mut Cx<Lab>) -> El {
             .child(filter_card(s, t).grow(1.0))
     };
     let content = col().gap(16.0).padding(20.0).child(header).child(cards)
-        .child(text("Drag sliders horizontally   /   Double-click to reset   /   Tab to focus   /   Arrows to adjust   /   Esc to cancel a drag")
+        .child(comparison(s, t, cx.window_size().0 < 760.0))
+        .child(text("Tab to focus   /   Arrows to adjust   /   Shift + arrow for precision   /   Backspace or double-click to reset a slider   /   Esc to cancel a drag")
             .font(CAPTION).color(t.secondary).wrap());
     let page = col()
         .w_full()
@@ -504,7 +673,7 @@ fn view(s: &Lab, cx: &mut Cx<Lab>) -> El {
 fn main() {
     rune::run(AppSpec::new(
         "RizzDAW · Device lab",
-        (1220.0, 780.0),
+        (1280.0, 900.0),
         Lab::default,
         view,
     ));
@@ -513,6 +682,84 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rune::{Env, KeyEvent, Mods, Runtime};
+
+    fn press(rt: &mut Runtime<Lab>, key: Key, shift: bool) {
+        let ev = KeyEvent {
+            key,
+            mods: Mods {
+                shift,
+                ..Mods::default()
+            },
+        };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+        rt.frame(0.0);
+    }
+
+    #[test]
+    fn preset_navigation_is_manual_and_keeps_independent_edits() {
+        let mut lab = Lab::default();
+        lab.wave(false, Wave::Sine);
+        let edited = lab.tone();
+        let mut rt = Runtime::new(
+            lab,
+            |s, _| source(s, Direction::Precision.tokens()),
+            (400.0, 600.0),
+            Env::new(true, 1.0),
+        );
+        rt.set_tab_visits_controls(true);
+        rt.frame(0.0);
+        press(&mut rt, Key::Tab, false); // Reset patch
+        press(&mut rt, Key::Tab, false); // Nova
+        press(&mut rt, Key::Right, false);
+        assert_eq!(rt.state.tone(), edited);
+        press(&mut rt, Key::Enter, false);
+        assert_eq!(rt.state.tone().name(), "Velvet");
+        rt.state.wave(false, Wave::Saw);
+        rt.state.select(0);
+        assert_eq!(rt.state.tone(), edited);
+        rt.state.reset_patch();
+        assert!(!rt.state.tone().modified());
+        rt.state.select(1);
+        assert!(rt.state.tone().modified());
+    }
+
+    #[test]
+    fn fine_arrows_and_backspace_affect_only_the_focused_slider() {
+        let mut lab = Lab::default();
+        lab.set(slot("q"), 2.0);
+        let mut rt = Runtime::new(
+            lab,
+            |s, _| slider(s, Direction::Precision.tokens(), slot("freq_hz")),
+            (400.0, 80.0),
+            Env::new(true, 1.0),
+        );
+        rt.set_tab_visits_controls(true);
+        rt.frame(0.0);
+        press(&mut rt, Key::Tab, false);
+        press(&mut rt, Key::Right, true);
+        assert!((rt.state.params.get(slot("freq_hz")) - 1003.46).abs() < 0.01);
+        press(&mut rt, Key::Backspace, false);
+        assert_eq!(rt.state.params.get(slot("freq_hz")), 1000.0);
+        assert_eq!(rt.state.params.get(slot("q")), 2.0);
+    }
+
+    #[test]
+    fn sustain_matches_one_continuous_render_from_note_on() {
+        let mut lab = Lab {
+            sustain: true,
+            ..Lab::default()
+        };
+        lab.synthesize();
+        let (dry, wet) = lab.traces();
+        let voice = Voice::prepare(lab.tone(), 57, 110, RATE, 120.0).unwrap();
+        let mut reference: Vec<_> = (0..72_960).map(|i| voice.at(i, None, 0.0)).collect();
+        assert_eq!(dry, &reference[72_000..]);
+        let mut right = reference.clone();
+        Filter::new().process(&mut reference, &mut right, 72_960, &lab.params);
+        assert_eq!(wet, &reference[72_000..]);
+    }
 
     #[test]
     fn low_pass_response_and_bypass_follow_rendered_state() {
