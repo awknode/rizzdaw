@@ -73,6 +73,30 @@ fn rig() -> Rig {
 }
 
 #[test]
+fn measured_sizes_are_whole_callbacks_not_last_period_or_engine_chunks() {
+    let mut r = rig();
+    r.io.open(AudioSettings {
+        buffer_size: Some(256),
+        ..Default::default()
+    })
+    .unwrap();
+    let timing = Arc::new(rizz_audio_io::CallbackTiming::default());
+    assert!(r.io.try_measure(timing.clone()));
+    for frames in [128, 480, 256] {
+        r.fake.render(frames).unwrap();
+    }
+    r.io.poll();
+    assert_eq!(r.io.format().unwrap().buffer_size, 256);
+    assert_eq!(timing.last_frames.load(Ordering::Relaxed), 256);
+    let report = timing.summary();
+    assert_eq!(report.frames, 864);
+    assert_eq!(report.bins, [(128, 1), (256, 1), (480, 1)]);
+    assert_eq!((report.min, report.max), (128, 480));
+    assert_eq!(report.overflow, 0);
+    assert_eq!(report.fixed_size(), None);
+}
+
+#[test]
 fn reprepare_after_fault_keeps_stream_and_observes_the_next_fault() {
     let mut r = rig();
     let fmt = r.io.open(AudioSettings::default()).unwrap();
