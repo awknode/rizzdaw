@@ -20,8 +20,10 @@ def generation(value):
     return type(value) is int and 0 <= value <= U64
 
 
-def gain(value):
-    return value == '-inf' or (type(value) in (int, float) and -120 <= value <= 24)
+def gain(value, *, existing=False):
+    # CR-006 limits new edits. A loaded clip can be quieter than the edit floor.
+    floor = -3.4028235e38 if existing else -120
+    return value == '-inf' or (type(value) in (int, float) and floor <= value <= 24)
 
 
 def catalog(bridge):
@@ -77,7 +79,7 @@ def selection(response, args):
     seen = set()
     for item in items:
         if (not isinstance(item, dict) or not valid_id(item['target']) or not valid_id(item['track'])
-                or not gain(item['gain_db']) or item['target'] in seen):
+                or not gain(item['gain_db'], existing=True) or item['target'] in seen):
             raise ValueError
         seen.add(item['target'])
         result.append({key: item[key] for key in ('target', 'track', 'gain_db')})
@@ -153,7 +155,14 @@ class Channel:
                 chunk = peer.recv(limit + 1 - len(reply))
                 if not chunk:
                     if reply.endswith(b'\n') and reply.count(b'\n') == 1:
-                        return self.bridge.link_object(reply)
+                        value = self.bridge.link_object(reply)
+                        # Check after decoding escapes and normalizing UUID separators.
+                        # Error replies go through a closed code list; their
+                        # messages are ignored even on permission revocation.
+                        if (value.get('ok') is True
+                                and self.pair['token'] in self.bridge.encode(value).lower().replace('-', '')):
+                            raise ValueError
+                        return value
                     break
                 reply.extend(chunk)
         raise ValueError

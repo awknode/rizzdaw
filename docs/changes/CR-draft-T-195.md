@@ -1,6 +1,14 @@
 # T-195 · Agent Link proposal bridge activation
 
-**Status** — Draft, 2026-12-14. Integrator script wiring required.
+**Status** — Draft, 2026-12-14. Activation blocked on peer authentication and
+integrator script wiring. Use synthetic loopback pairings only in prototype tests.
+
+**Review blocker** — Checking a private pairing file is insufficient to prove
+the identity of a listener on a reused loopback port. A stale file can survive
+desktop shutdown. Require proof of desktop identity on the same connection
+before sending a reusable credential, and test expired, replaced and orphaned
+pairings before enabling the new tools. Removing a file at shutdown alone
+would not cover crashes or races. Re-review legacy Link separately.
 
 **Reason** — [A3](../parallel-core/agent.md) exposes [CR-009](CR-009.md) to
 an MCP client with separate local permission and operation IDs. Preserve
