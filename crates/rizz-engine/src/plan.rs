@@ -269,6 +269,7 @@ pub(crate) struct DeviceInfo {
     pub(crate) score: Option<Box<crate::instrument::Score>>,
     pub(crate) id: DeviceId,
     pub(crate) sig: DeviceSig,
+    pub(crate) crush_owner: Option<TrackId>,
     pub(crate) enabled: bool,
     pub(crate) latency: u32,
     pub(crate) has_instance: bool,
@@ -935,7 +936,8 @@ impl Compiler<'_> {
         };
         for route in &graph.routes {
             let t = &doc.tracks()[route.document_index];
-            let (mut devices, device_rts) = self.devices(t.devices(), doc.tempo().get() as f32)?;
+            let (mut devices, device_rts) =
+                self.devices(t.devices(), doc.tempo().get() as f32, Some(t.id()))?;
             if devices.iter().skip(1).any(|d| d.score.is_some()) {
                 self.report.error(
                     CompileIssueKind::Validation,
@@ -1114,7 +1116,7 @@ impl Compiler<'_> {
         // added so an edit can automate audio still in the device chains.
         let mut history_len = tracks.iter().map(|t| t.departure).max().unwrap_or(0);
         let (mut mdevices, mut mdevice_rts) =
-            self.devices(doc.master().devices(), doc.tempo().get() as f32)?;
+            self.devices(doc.master().devices(), doc.tempo().get() as f32, None)?;
         let mut master_arrival = history_len;
         for d in &mut mdevices {
             d.arrival = master_arrival;
@@ -1519,11 +1521,12 @@ impl Compiler<'_> {
         &mut self,
         slots: &[Arc<DeviceSlot>],
         bpm: f32,
+        owner: Option<TrackId>,
     ) -> Result<(Vec<DeviceInfo>, Vec<DeviceRt>), CompileReport> {
         let mut infos = Vec::with_capacity(slots.len());
         let mut rts = Vec::with_capacity(slots.len());
         for slot in slots {
-            let (info, rt) = self.device(slot, bpm)?;
+            let (info, rt) = self.device(slot, bpm, owner)?;
             infos.push(info);
             rts.push(rt);
         }
@@ -1534,6 +1537,7 @@ impl Compiler<'_> {
         &mut self,
         slot: &DeviceSlot,
         bpm: f32,
+        owner: Option<TrackId>,
     ) -> Result<(DeviceInfo, DeviceRt), CompileReport> {
         // Time belongs to this immutable plan. Set it on the draft before
         // comparing against a carried block, never mutate the live block.
@@ -1548,6 +1552,7 @@ impl Compiler<'_> {
         };
         let cfg = self.config;
         let sig = DeviceSig::of(slot.kind());
+        let crush_owner = owner.filter(|_| matches!(sig, DeviceSig::Builtin(BuiltinKind::Crush)));
         let instrument_host = match sig {
             DeviceSig::Plugin { instance, .. } => self
                 .plugins
@@ -1559,6 +1564,7 @@ impl Compiler<'_> {
             let d = p.device(slot.id())?;
             (d.has_instance
                 && d.sig == sig
+                && d.crush_owner == crush_owner
                 && p.config.sample_rate == cfg.sample_rate
                 && p.config.max_block == cfg.max_block)
                 .then_some(d)
@@ -1591,7 +1597,11 @@ impl Compiler<'_> {
                         true,
                     )
                 }
-                DeviceKind::Builtin(kind) => match self.processors.create(*kind, slot) {
+                DeviceKind::Builtin(kind) => match if *kind == BuiltinKind::Crush {
+                    self.processors.create_crush(slot, crush_owner)
+                } else {
+                    self.processors.create(*kind, slot)
+                } {
                     Ok(mut p) => {
                         p.set_sample_rate(cfg.sample_rate, cfg.max_block);
                         let descs = p.params();
@@ -1692,6 +1702,7 @@ impl Compiler<'_> {
                 score: (has_instance && instrument_host.is_some()).then(Box::default),
                 id: slot.id(),
                 sig,
+                crush_owner,
                 enabled: slot.enabled(),
                 latency,
                 has_instance,

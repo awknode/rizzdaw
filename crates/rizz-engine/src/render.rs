@@ -516,6 +516,7 @@ fn compatible_owner(from: &RenderPlan, to: &RenderPlan, loc: DevLoc) -> Option<D
     let source = from.device_info(old_loc);
     (source.has_instance
         && source.sig == target.sig
+        && source.crush_owner == target.crush_owner
         && source.latency == target.latency
         && source.descs == target.descs)
         .then_some(old_loc)
