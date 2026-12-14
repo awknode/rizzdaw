@@ -6,6 +6,119 @@ use rizz_engine::alloc_guard::{self, assert_no_alloc};
 #[global_allocator]
 static ALLOC: alloc_guard::CountingAllocator = alloc_guard::CountingAllocator;
 
+/// cargo test -p rizzdaw --lib wasapi_recorder_cycles -- --ignored --nocapture --test-threads=1
+#[cfg(windows)]
+#[test]
+#[ignore = "records the default WASAPI input into temporary WAVs"]
+fn wasapi_recorder_cycles() {
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
+
+    fn handles() -> u32 {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetProcessHandleCount(process: isize, count: *mut u32) -> i32;
+            fn GetCurrentProcess() -> isize;
+        }
+        let mut count = 0;
+        // SAFETY: the current-process pseudo-handle is valid and count is writable.
+        let ok = unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) };
+        assert_ne!(
+            ok,
+            0,
+            "GetProcessHandleCount: {}",
+            std::io::Error::last_os_error()
+        );
+        count
+    }
+
+    // Isolate process-wide counts. A wedged supervisor would also wedge
+    // Recorder::drop during unwinding, so the parent owns cleanup and a hard
+    // deadline. Only the child command receives the scratch directory.
+    let folder = std::env::current_dir().unwrap();
+    if !folder.join(".t211-recorder-child").is_file() {
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        std::fs::File::create_new(dir.path().join(".t211-recorder-child")).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "capture::tests::wasapi_recorder_cycles",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .current_dir(dir.path())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success(), "Recorder cycles failed: {status}");
+                assert!(dir.path().join("completed").is_file(), "no cycles ran");
+                return;
+            }
+            if start.elapsed() >= Duration::from_secs(300) {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("Recorder cycles hung during startup or teardown");
+            }
+            sleep(Duration::from_millis(100));
+        }
+    }
+
+    let mut recorder = Recorder::default();
+    recorder.prefs = Preferences::default();
+    let mut after_50 = 0u32;
+    for cycle in 1..=150 {
+        recorder.start(folder.clone(), 120., 0);
+        let start = Instant::now();
+        // armed precedes play; only the tap advances frames.
+        while recorder.live.frames.load(Relaxed) == 0 && recorder.active() {
+            recorder.poll();
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "cycle {cycle}: no input"
+            );
+            sleep(Duration::from_millis(1));
+        }
+        recorder.stop();
+        let stop = Instant::now();
+        // poll joins the writer after Playing has joined its supervisor.
+        while recorder.active() {
+            recorder.poll();
+            assert!(
+                stop.elapsed() < Duration::from_secs(10),
+                "cycle {cycle}: stop hung"
+            );
+            sleep(Duration::from_millis(1));
+        }
+        let (path, _) = recorder
+            .take_finished()
+            .expect("writer delivered a result")
+            .unwrap_or_else(|error| panic!("cycle {cycle}: {error}"));
+        assert!(!recorder.live.failed.load(Relaxed));
+        let frames = recorder.live.frames.load(Relaxed);
+        assert!(frames > 0);
+        let wav = hound::WavReader::open(path).expect("finalized take");
+        assert_eq!(u64::from(wav.duration()), frames);
+        drop(wav);
+        if cycle == 50 || cycle == 150 {
+            sleep(Duration::from_millis(300));
+            let count = handles();
+            eprintln!("Recorder cycle {cycle}: {count} handles");
+            if cycle == 50 {
+                after_50 = count;
+            } else {
+                assert!(
+                    after_50.abs_diff(count) <= 2,
+                    "handles {after_50} -> {count}"
+                );
+            }
+        }
+    }
+    std::fs::File::create_new(folder.join("completed")).unwrap();
+}
+
 #[test]
 fn fractional_beats_land_on_absolute_frames_through_128_bars() {
     let map = ConstantTempoMap::new(TempoBpm::new(137.5).unwrap(), 44100).unwrap();
