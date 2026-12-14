@@ -1,17 +1,17 @@
 //! Offline native-rate print. Keep the old media resident for undo and other clips.
-use super::{DocumentController, project};
+use super::{DocumentController, bounce::PendingPrint};
 use anyhow::{Context, Result, ensure};
 use rizz_core::{
     Clip, ClipId, ConstantTempoMap, MediaId, MediaRef, Passthrough, Samples, Ticks, TimeMap,
 };
 use rizz_media::{
-    DecodedBuffer, ImportOptions, MediaCache,
+    DecodedBuffer, ImportOptions,
     import::VerifiedSnapshot,
     stretch::{Transform, process},
 };
 use rizz_persist::paths::{MediaLocation, resolve_verified_media};
 use serde_json::{Map, Value};
-use std::{fs, io::Write, path::PathBuf, sync::Arc};
+use std::{io::Write, sync::Arc};
 
 // A neighbour may own a pair or freeze marker. Check both CR-002 locations.
 fn guard(data: &Passthrough, legacy: Option<&Map<String, Value>>, selected: bool) -> Result<()> {
@@ -43,27 +43,6 @@ fn guard(data: &Passthrough, legacy: Option<&Map<String, Value>>, selected: bool
         );
     }
     Ok(())
-}
-
-// Until plan admission, failure owns both the private stage and any published link.
-struct Pending {
-    stage: PathBuf,
-    published: Option<PathBuf>,
-    cache: Arc<MediaCache>,
-    id: MediaId,
-    committed: bool,
-}
-
-impl Drop for Pending {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.stage);
-        if !self.committed {
-            self.cache.evict(self.id);
-            if let Some(path) = &self.published {
-                let _ = fs::remove_file(path);
-            }
-        }
-    }
 }
 
 fn wave(rate: u32, pcm: &[Vec<f32>]) -> Vec<u8> {
@@ -242,15 +221,7 @@ impl DocumentController {
                 drop(pcm);
                 let name = format!("Rune Stretch {mid}.wav");
                 let path = source.with_file_name(&name);
-                let stage = source.with_file_name(format!(".stretch-{mid}.wav"));
-                let mut file = fs::File::create_new(&stage)?;
-                let mut pending = Pending {
-                    stage,
-                    published: None,
-                    cache,
-                    id: mid,
-                    committed: false,
-                };
+                let (pending, mut file) = PendingPrint::create(&path, mid, cache.clone())?;
                 file.write_all(&bytes)?;
                 file.sync_all()?;
                 drop(file);
@@ -272,25 +243,22 @@ impl DocumentController {
                 );
                 drop(bytes);
                 let next = Arc::new(next.with_media(Arc::new(media)));
-                fs::hard_link(&pending.stage, &path)?;
-                pending.published = Some(path);
-                let limit = project::admission(&next, rate, &source)?;
+                let limit = pending.admission(&next, rate, &source)?;
                 ensure!(
                     snapshot.bytes().len() as u64 <= limit,
                     "Print exceeds snapshot budget"
                 );
                 snapshot.import(ImportOptions {
                     engine_rate: Some(rate),
-                    cache: Some(pending.cache.clone()),
+                    cache: Some(cache),
                     ..Default::default()
                 })?;
                 Ok((next, pending))
             })?;
-        let (next, mut pending) = worker
+        let (next, pending) = worker
             .join()
             .map_err(|_| anyhow::anyhow!("Stretch worker failed"))??;
-        self.audio.rebuild(&next)?;
-        pending.committed = true;
+        pending.publish(|| self.audio.rebuild(&next))?;
         self.import_remaining = remaining;
         self.history.end_gesture();
         self.history.push("Stretch & pitch", next);
@@ -303,6 +271,7 @@ mod tests {
     use super::*;
     use rizz_media::stretch::Marker;
     use serde_json::json;
+    use std::{fs, path::PathBuf};
 
     struct Folder(PathBuf);
     impl Drop for Folder {

@@ -10,7 +10,7 @@ use rizz_persist::{
 };
 use std::{
     fs::{self, File},
-    io::Write,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
 };
 
@@ -36,6 +36,36 @@ impl DocumentController {
     }
 }
 
+// The project link is published last. Skip folders without it (including
+// interrupted attempts), but never reuse their contents or bypass a finished copy.
+fn reserve_folder(parent: &Path, name: &str) -> Result<PathBuf> {
+    let parent = canonical_path(parent)?;
+    ensure!(parent.to_str().is_some(), "Collect path must be UTF-8");
+    for n in 1..=1000 {
+        let dir = parent.join(if n == 1 {
+            format!("{name} Collected")
+        } else {
+            format!("{name} Collected {n}")
+        });
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                ensure!(
+                    fs::symlink_metadata(&dir)?.is_dir()
+                        && matches!(fs::symlink_metadata(dir.join(format!("{name}.rizz"))),
+                            Err(e) if e.kind() == ErrorKind::NotFound),
+                    "Destination already exists: {}",
+                    dir.display()
+                );
+            }
+            Err(e) => {
+                return Err(e).with_context(|| format!("Cannot create new {}", dir.display()));
+            }
+        }
+    }
+    bail!("Too many incomplete copies · choose another parent folder")
+}
+
 fn collect(
     doc: &Document,
     source: &Path,
@@ -44,10 +74,6 @@ fn collect(
     limit: u64,
 ) -> Result<PathBuf> {
     let name = project_name(source);
-    let dir = canonical_path(parent)?.join(format!("{name} Collected"));
-    ensure!(dir.to_str().is_some(), "Collect path must be UTF-8");
-    let target = dir.join(format!("{name}.rizz"));
-    let media_dir = media_dir_for(&target);
     // Include the entire media table (also samples and frozen sources). Reject
     // missing/changed inputs before allocating any destination names on disk.
     let mut inputs = Vec::new();
@@ -58,54 +84,64 @@ fn collect(
         };
         inputs.push((media, path));
     }
-    fs::create_dir(&dir).with_context(|| format!("Cannot create new {}", dir.display()))?;
-    fs::create_dir(&media_dir)?;
-    let mut copy = doc.clone();
-    for (media, path) in inputs {
-        // Capture again after preflight. Only write the exact verified bytes,
-        // never re-encode PCM or reopen a path between the check and the copy.
-        let snapshot = VerifiedSnapshot::capture(&path, media, limit)?;
-        let mut dest = media_dir.join(media.id().to_string());
-        if let Some(suffix) = path.extension() {
-            dest.set_extension(suffix);
+    let dir = reserve_folder(parent, &name)?;
+    let target = dir.join(format!("{name}.rizz"));
+    let media_dir = media_dir_for(&target);
+    (|| -> Result<()> {
+        fs::create_dir(&media_dir)?;
+        let mut copy = doc.clone();
+        for (media, path) in inputs {
+            // Capture again after preflight. Only write the exact verified bytes,
+            // never re-encode PCM or reopen a path between the check and the copy.
+            let snapshot = VerifiedSnapshot::capture(&path, media, limit)?;
+            let mut dest = media_dir.join(media.id().to_string());
+            if let Some(suffix) = path.extension() {
+                dest.set_extension(suffix);
+            }
+            ensure!(dest.to_str().is_some(), "Media path must be UTF-8");
+            let mut file = File::create_new(&dest)?;
+            file.write_all(snapshot.bytes())?;
+            file.sync_all()?;
+            copy = relocate_media(&copy, media.id(), &dest, Some(&target));
         }
-        ensure!(dest.to_str().is_some(), "Media path must be UTF-8");
-        let mut file = File::create_new(&dest)?;
-        file.write_all(snapshot.bytes())?;
-        file.sync_all()?;
-        copy = relocate_media(&copy, media.id(), &dest, Some(&target));
-    }
-    #[cfg(unix)]
-    File::open(&media_dir)?.sync_all()?;
+        #[cfg(unix)]
+        File::open(&media_dir)?.sync_all()?;
 
-    // Use the same codec and verified writer as Save As. Require strict snapshot
-    // equality here as well: even legacy extension merges must not change it.
-    let stage = dir.join(format!(".rune-{}.rizz", ProjectId::new()));
-    let stage = project::publish(&target, &stage, &copy, ext)?;
-    let result = (|| -> Result<()> {
-        let loaded = project::read_preserving(&stage)?;
-        ensure!(
-            *loaded.document == copy,
-            "Cannot preserve all project fields in the collected copy"
-        );
-        for media in loaded.document.media().values() {
-            let relative = media
-                .path_relative()
-                .context("Missing portable media path")?;
-            let path = dir.join(relative);
+        // Use the same codec and verified writer as Save As. Require strict snapshot
+        // equality here as well: even legacy extension merges must not change it.
+        let stage = dir.join(format!(".rune-{}.rizz", ProjectId::new()));
+        let stage = project::publish(&target, &stage, &copy, ext)?;
+        let result = (|| -> Result<()> {
+            let loaded = project::read_preserving(&stage)?;
             ensure!(
-                path == Path::new(media.path_absolute())
-                    && fs::symlink_metadata(&path)?.is_file()
-                    && hash_file(&path)? == media.content_hash().as_str(),
-                "Collected media failed verification: {}",
-                path.display()
+                *loaded.document == copy,
+                "Cannot preserve all project fields in the collected copy"
             );
-        }
-        fs::hard_link(&stage, &target).context("Publishing collected project")?;
-        Ok(())
-    })();
-    let _ = fs::remove_file(stage);
-    result?;
+            for media in loaded.document.media().values() {
+                let relative = media
+                    .path_relative()
+                    .context("Missing portable media path")?;
+                let path = dir.join(relative);
+                ensure!(
+                    path == Path::new(media.path_absolute())
+                        && fs::symlink_metadata(&path)?.is_file()
+                        && hash_file(&path)? == media.content_hash().as_str(),
+                    "Collected media failed verification: {}",
+                    path.display()
+                );
+            }
+            fs::hard_link(&stage, &target).context("Publishing collected project")?;
+            Ok(())
+        })();
+        let _ = fs::remove_file(stage);
+        result
+    })()
+    .with_context(|| {
+        format!(
+            "Incomplete copy in {} · retry to use a new folder",
+            dir.display()
+        )
+    })?;
     #[cfg(unix)]
     for folder in [dir.as_path(), parent] {
         let _ = File::open(folder).and_then(|f| f.sync_all());
@@ -194,6 +230,25 @@ mod tests {
         fs::remove_file(path)?;
         assert!(ctl.collect_copy(&folder.0).is_err());
         assert!(!folder.0.join("song Collected").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn retry_skips_partial_folder_and_preserves_its_contents() -> Result<()> {
+        let (folder, mut ctl) = fixture()?;
+        ctl.extensions.project.insert("stale".into(), json!(true));
+        let error = ctl.collect_copy(&folder.0).unwrap_err();
+        assert!(error.to_string().contains("song Collected"));
+        let partial = folder.0.join("song Collected");
+        let unrelated = partial.join("notes.txt");
+        fs::write(&unrelated, b"keep")?;
+        ctl.extensions.project.remove("stale");
+        let target = ctl.collect_copy(&folder.0)?;
+        assert!(target.ends_with("song Collected 2/song.rizz"));
+        DocumentController::open(target, true)?;
+        assert_eq!(fs::read(unrelated)?, b"keep");
+        assert!(!partial.join("song.rizz").exists());
+        assert!(ctl.collect_copy(&folder.0).is_err());
         Ok(())
     }
 
