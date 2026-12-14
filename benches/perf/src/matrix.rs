@@ -15,7 +15,7 @@ use crate::fixture::{BLOCK, CONFIG, RATE};
 use fixture::SEED;
 
 const WARMUP: usize = 32;
-const CALLS: usize = 256;
+const CALLS: usize = 1024;
 
 fn rss_kib() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
@@ -195,7 +195,7 @@ mod tests {
         assert_eq!(dense["lookup"], "Dense");
         let (near, actual) = measure("near-dense", "index")?;
         assert_eq!(near["lookup"], "Indexed");
-        assert_eq!(near["hits"], 65536);
+        assert_eq!(near["hits"], 262144);
         assert!(actual == reference);
         Ok(())
     }

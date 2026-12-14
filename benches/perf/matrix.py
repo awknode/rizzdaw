@@ -13,7 +13,9 @@ import subprocess
 
 CASES = ("sparse", "dense", "near-dense", "nested", "wide1", "wide8",
          "wide32", "wide64", "deep", "routing", "edits", "retire-full", "offsets")
-BLOCK, RATE, WARMUP, CALLS = 256, 48000, 32, 256
+BLOCK, RATE, WARMUP, CALLS = 256, 48000, 32, 1024
+MIN_PAIRS = 6
+FULL_ORACLES = {"sparse", "nested", "dense", "near-dense", "offsets"}
 FRAMES = BLOCK * CALLS
 SETTINGS = dict(seed=188, rate=RATE, block=BLOCK, channels=2, warmup=WARMUP, workers=0)
 
@@ -80,34 +82,35 @@ def check_audio(case, pcm):
     return hashlib.sha256(pcm).hexdigest()
 
 
-def summarize(row):
+def summarize(row, calls):
     ns = row["ns"]
-    require(len(ns) == CALLS and all(type(x) is int and x > 0 for x in ns), "timings")
+    require(len(ns) == calls and all(type(x) is int and x > 0 for x in ns), "timings")
     require(type(row["elapsed_ns"]) is int and row["elapsed_ns"] >= sum(ns), "elapsed")
-    require(type(row["xruns"]) is int and 0 <= row["xruns"] <= CALLS, "xruns")
+    require(type(row["xruns"]) is int and 0 <= row["xruns"] <= calls, "xruns")
     require(row["rss_kib"] is None or (type(row["rss_kib"]) is int and row["rss_kib"] > 0), "RSS")
     ordered = sorted(ns)
     result = {k: v for k, v in row.items() if k != "ns"}
     for p in (50, 95, 99):
-        result[f"p{p}_ns"] = ordered[math.ceil(CALLS*p/100)-1]
+        result[f"p{p}_ns"] = ordered[math.ceil(calls*p/100)-1]
+    frames = calls * BLOCK
     result.update(max_ns=max(ns), misses=sum(x*RATE > BLOCK*10**9 for x in ns),
-                  frames=FRAMES, mean_pct=100*sum(ns)*RATE/(10**9*FRAMES))
+                  frames=frames, mean_pct=100*sum(ns)*RATE/(10**9*frames))
     return result
 
 
-def expected_reads(case):
+def expected_reads(case, calls):
     # Each mono clip hit reads one channel per non-empty segment. Counting is
     # independent of the renderer, including half-open ends and loop splits.
-    starts = range(WARMUP*BLOCK, (WARMUP+CALLS)*BLOCK, BLOCK)
+    starts = range(WARMUP*BLOCK, (WARMUP+calls)*BLOCK, BLOCK)
     if case in ("dense", "near-dense"):
-        return 256*CALLS
+        return 256*calls
     if case in ("sparse", "nested"):
-        return sum(t % 500 < 200 or t % 500 + BLOCK > 500 for t in starts) + (case == "nested")*CALLS
+        return sum(t % 500 < 200 or t % 500 + BLOCK > 500 for t in starts) + (case == "nested")*calls
     if case == "offsets":
         return 2 * sum(1 + (t % 175 + BLOCK - 1)//175 for t in starts)
     if case == "routing":
         return 5 * sum(t < 25000 and t+BLOCK > 24000 for t in starts)
-    return CALLS * (int(case[4:]) if case.startswith("wide") else 1)
+    return calls * (int(case[4:]) if case.startswith("wide") else 1)
 
 
 def compare(case, rows):
@@ -116,35 +119,56 @@ def compare(case, rows):
               "dense": "Dense"}.get(case, "Small")
     for key in ("fixture", "pcm"):
         require(re.fullmatch("[0-9a-f]{64}", rows[0][key]), f"bad digest {key}")
-    runs, changes = [], []
-    dropouts = False
+    calls = len(rows[0]["ns"])
+    require(calls in (256, CALLS), "unsupported duration")
+    hits = expected_reads(case, calls)
+    runs, changes, misses, xruns = [], [], [], []
     for i, row in enumerate(rows):
         mode = ("scan", "index", "index", "scan")[i % 4]
         for key, value in dict(SETTINGS, case=case, pair=i//2, mode=mode,
-                               hits=expected_reads(case),
-                               installs={"edits": 32, "retire-full": 1}.get(case, 0),
+                               hits=hits,
+                               installs={"edits": calls//8, "retire-full": 1}.get(case, 0),
                                lookup=lookup if mode == "index" else "Scan",
                                retire_peak={"edits": 3, "retire-full": 2}.get(case, 0)).items():
             require(type(row[key]) is type(value) and row[key] == value, f"{case} run {i}: {key}")
         for key in ("fixture", "pcm"):
             require(row[key] == rows[0][key], f"{case} run {i}: mismatch {key}")
         check_fault(case, row["plan_misses"], row["starvation"], row["worker_misses"])
-        runs.append(summarize(row))
+        runs.append(summarize(row, calls))
         if i % 2:
             a, b = runs[-2:]
             if a["mode"] != "scan":
                 a, b = b, a
             changes.append(100 * (a["p99_ns"] - b["p99_ns"]) / a["p99_ns"])
-            dropouts |= any(b[k] > a[k] for k in ("misses", "xruns"))
+            misses.append(b["misses"] - a["misses"])
+            xruns.append(b["xruns"] - a["xruns"])
     # Pre-declared worker trial bounds. No worker or device eligibility here.
     bound = 15 if case in ("wide32", "wide64") else -5
+    positive_misses = sum(max(0, n) for n in misses)
+    positive_xruns = sum(max(0, n) for n in xruns)
+    dropouts = positive_misses > 0 or positive_xruns > 0
+    balanced = len(changes) % 2 == 0  # strict AB/BA order checked above
+    blockers = []
+    if not balanced or len(changes) < MIN_PAIRS:
+        blockers.append("need at least six balanced pairs")
+    if calls < CALLS:
+        blockers.append("short trial")
+    if case not in FULL_ORACLES:
+        blockers.append("missing independent oracle")
+    if dropouts:
+        blockers.append("additional misses or xruns")
+    if min(changes) < bound:
+        blockers.append("p99 bound")
     return dict(runs=runs, paired_pct=changes, median_pct=statistics.median(changes),
+                worst_pair=changes.index(min(changes)), worst_regression_pct=max(0, -min(changes)),
+                miss_deltas=misses, xrun_deltas=xruns, positive_misses=positive_misses,
+                positive_xruns=positive_xruns, balanced=balanced, blockers=blockers,
                 noisy=min(changes) < bound <= max(changes), new_dropouts=dropouts,
                 below_bound=min(changes) < bound, bound_pct=bound)
 
 
 def collect(probe, revision, power, pairs):
-    require(pairs >= 5, "need at least five pairs")
+    require(pairs >= MIN_PAIRS and pairs % 2 == 0, "need even pair count >= 6")
     require(re.fullmatch("[a-f0-9]{40}", revision), "give the full probe build SHA")
     cpu = platform.processor() or platform.machine()
     if Path("/proc/cpuinfo").exists():
@@ -175,7 +199,23 @@ def analyze(raw):
     results = {case: compare(case, cases[case]) for case in CASES}
     for case in ("edits", "retire-full"):
         require(cases[case][0]["pcm"] == cases["wide1"][0]["pcm"], "state continuity")
-    return dict(results=results, decision="opt-in only", pending=["workers", "streaming", "device"])
+    return dict(results=results, decision="opt-in only", promotion_allowed=False,
+                pending=["independent nonlinear and feedback-tail oracle", "workers", "streaming", "device"])
+
+
+def archive(path, raw):
+    data = json.dumps(raw, allow_nan=False).encode()
+    with path.open("xb") as out:
+        out.write(data)
+    with Path(str(path) + ".sha256").open("x") as out:
+        print(hashlib.sha256(data).hexdigest(), file=out)
+
+
+def read_trial(path):
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    require(digest == Path(str(path) + ".sha256").read_text().strip(), "raw checksum mismatch")
+    return json.loads(data), digest
 
 
 if __name__ == "__main__":
@@ -185,16 +225,18 @@ if __name__ == "__main__":
     parser.add_argument("--probe", type=Path, help="release rizz-perf executable; omit for reanalysis")
     parser.add_argument("--revision", default="")
     parser.add_argument("--power", default="unknown")
-    parser.add_argument("--pairs", type=int, default=5)
+    parser.add_argument("--pairs", type=int, default=MIN_PAIRS)
     args = parser.parse_args()
     if args.probe:
-        with args.raw.open("x") as out:
-            json.dump(collect(args.probe, args.revision, args.power, args.pairs), out, allow_nan=False)
-    with args.raw.open() as src:
-        report = analyze(json.load(src))
+        require(not args.raw.exists() and not Path(str(args.raw) + ".sha256").exists(), "archive exists")
+        archive(args.raw, collect(args.probe, args.revision, args.power, args.pairs))
+    raw, digest = read_trial(args.raw)
+    report = dict(analyze(raw), raw_sha256=digest)
     with args.report.open("x") as out:
         json.dump(report, out, allow_nan=False, indent=2)
     for name, metrics in report["results"].items():
         print(f"{name}: paired p99 improvement {metrics['median_pct']:.2f}% "
-              f"spread crosses bound={metrics['noisy']} new dropouts={metrics['new_dropouts']}")
+              f"worst regression={metrics['worst_regression_pct']:.2f}% (pair {metrics['worst_pair']}) "
+              f"extra misses={metrics['positive_misses']} extra xruns={metrics['positive_xruns']} "
+              f"blockers={metrics['blockers']}")
     print(report["decision"])

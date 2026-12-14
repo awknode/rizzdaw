@@ -78,11 +78,11 @@ fn timeline(case: &str) -> Result<Track> {
         }
     } else {
         for i in 0..256 {
-            cuts.push(clip(i, 0, 3000, i as i64 * 17)?);
+            cuts.push(clip(i, 0, 12000, i as i64 * 17)?);
         }
         if case == "near-dense" {
             // One disjoint outlier defeats the common-intersection bypass.
-            cuts.push(clip(256, 3001, 8, 0)?);
+            cuts.push(clip(256, 12001, 8, 0)?);
         }
     }
     Ok(track(0)?.with_clips(cuts))
@@ -106,7 +106,7 @@ fn strips(mut doc: Document, width: usize, depth: usize) -> Result<Document> {
         let t = track(i)?
             .with_pan(0.)?
             .with_volume_db(Db::new(-36.).unwrap())?
-            .with_clip(clip(i, 0, 3000, (i * 113) as i64)?)
+            .with_clip(clip(i, 0, 12000, (i * 113) as i64)?)
             .with_devices(devices);
         doc = doc.with_track(Arc::new(t));
     }
@@ -163,7 +163,7 @@ fn routing(mut doc: Document) -> Result<Document> {
 pub fn build(case: &str) -> Result<Session> {
     let frames = match case {
         "nested" | "offsets" => 5_000_000,
-        _ => 180_000,
+        _ => 320_000,
     };
     let mut hash = blake3::Hasher::new();
     let pcm = (0..frames)
