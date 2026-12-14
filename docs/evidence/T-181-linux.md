@@ -1,6 +1,6 @@
 # T-181 / Q1 — independent Float32 comparison (Linux)
 
-**Partial.** Serial, resident CLI from clean `87327959d0398a707e6cd34f948da75589afded9`,
+**Float32 baseline complete; PCM24 partial.** Serial, resident CLI from clean `87327959d0398a707e6cd34f948da75589afded9`,
 build started before any edits. Red test `2af4cf1`, tool `b3fdcdf`, quick diagnosis and
 further tests `643880a`. Candidate build, candidate SHA and review belong to the
 coordinator. This branch changes no runtime path. Revert by omitting the tool.
@@ -34,7 +34,7 @@ bash /tmp/opencode/rd-env python3 tools/render-parity.py "$b/debug/rizzdaw-cli" 
 For immediate candidate comparison, provide the separately built dev CLI and
 its git SHA. The control used this command with the pristine CLI and SHA, outputs
 `$b/self` then `$b/recheck`. To include Gravity use `--examples ../core/examples`
-instead of `--generated-only`, `--baseline "$b/base"` after that run succeeds,
+instead of `--generated-only`, `--baseline "$b/base"`,
 and another new output directory. Never substitute a candidate as its own reference.
 
 ```bash
@@ -106,13 +106,18 @@ signed-zero gap passes and a silent resume fails. No Rust rebuild.
 bash /tmp/opencode/rd-env python3 tools/render-parity.py "$b/debug/rizzdaw-cli" "$b/review" --revision "$sha" --profile dev-debug0 --generated-only --plugin "$b/debug/librizz_test_plugin.so" --baseline "$b/quick"
 ```
 
-Exit 0, 70 renders and 140 comparisons passed (`review/report.json`). Prior
-showcase outputs available at review: both Gravity Float32/64 renders and the
-first /256 parsed at 160000 frames with identical container SHA-256
+Exit 0, 70 renders and 140 comparisons passed (`review/report.json`).
+
+The full baseline subsequently exited 0 (`base/report.json`): **80 renders,
+120 identical comparisons** including Gravity. Rechecked the saved files with
+the corrected oracle `9bd41d1` using Python `runpy.run_path`: verified `sources`
+against the manifest, ran `parse` and `check_signal` on every file, verified each
+container hash and repeated `compare` for 40 repeats and 80 block pairs. All 120
+were identical. All ten Gravity Float32 renders had 160000 frames and container SHA-256
 `6469c635ec7ac9c415b08c1b2ef28e9d2a904a8ce1bf4145510d96e075f54e73`.
-The Gravity PCM24/512 log entry matches the existing reference SHA-256
+Both Gravity PCM24 log entries (512 and 4096) match the existing reference SHA-256
 `93e029c363475802a369b23d022549441f8c8fdfb9773355b44ddba0874bfb27`
-(5440000 frames). Neither complete matrix had a final result at review.
+(5440000 frames each).
 
 Separate Paper Lanterns timing probe: `time bash /tmp/opencode/rd-env "$b/debug/rizzdaw-cli" render "$b/pcm24/examples/showcase/paper-lanterns/Paper Lanterns.rizz.json" "$b/smoke/paper.wav" --block 64 --rate 48000 --range 0.125 --plugin-cache "$b/smoke/cache.json"`
 exited 0 in 21m49.961s wall time. The oracle parsed 20000 stereo Float32 frames,
@@ -145,8 +150,8 @@ cp -r ../core/examples/showcase /dev/shm/c181/pcm24/examples/
 bash /tmp/opencode/rd-env env TMPDIR=/dev/shm/c181 LOCALAPPDATA=/dev/shm/c181/profile python3 -c 'import os,runpy; tool=os.path.abspath("tools/check-renders.py");os.chdir("/dev/shm/c181/pcm24");runpy.run_path(tool,run_name="__main__")' /dev/shm/c181/debug/rizzdaw-cli > /dev/shm/c181/pcm24.log 2>&1
 ```
 
-Full Float32 showcase matrix and PCM24 launched; final exits pending at this
-checkpoint. No change to exact references. The historical [cross-machine PCM24
+PCM24: Neon Cathedral, Paper Lanterns and final exit pending at this checkpoint.
+No change to exact references. The historical [cross-machine PCM24
 mismatch](windows-foundation-integration.md#cross-platform-render-investigation-showcase-pcm)
 remains open for owner decision; same-host results cannot settle it.
 
