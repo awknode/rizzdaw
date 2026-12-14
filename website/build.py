@@ -23,7 +23,8 @@ PACKAGE_INFO = 'Windows 10/11 x64 · Portable ZIP · 58.1 MiB'
 SOURCE_ZIP = f'{GIT}/archive/refs/tags/{TAG}.zip'
 BUILD = f'{GIT}/blob/{TAG}/README.md#build-and-run'
 SESSION = json.loads((ROOT/'content/night-market.json').read_text(encoding='utf8'))
-GUIDES = [SESSION] + json.loads((ROOT/'content/guides.json').read_text(encoding='utf8'))
+PRODUCTION = json.loads((ROOT/'content/production.json').read_text(encoding='utf8'))
+GUIDES = [SESSION, PRODUCTION] + json.loads((ROOT/'content/guides.json').read_text(encoding='utf8'))
 FEATURES = json.loads((ROOT/'content/features.json').read_text(encoding='utf8'))
 PREVIEW = json.loads((ROOT/'content/preview.json').read_text(encoding='utf8'))
 SONGS = json.loads((ROOT/'content/songs.json').read_text(encoding='utf8'))
@@ -190,9 +191,10 @@ def tutorials():
         cards+=f'''<a class="lesson" href="{slug}.html"><span class="num">{n+1:02}</span><img loading="lazy" src="screens/{item['image']}" alt="" width="112" height="70"><span class="topic">{escape(item['category'])}</span><strong>{title}</strong><span class="duration">{icon('clock')} {item['minutes']} min</span>{icon('arrow')}</a>'''
         steps=''.join(lesson_step(i,s) for i,s in enumerate(item['steps'],1))
         contents=''.join(f'<a href="#step-{i}"><span>{i:02}</span> {escape(s["title"])}</a>' for i,s in enumerate(item['steps'],1))
-        pack = 'night-market' if item is SESSION else 'afterglow'
-        name = 'Night Market project' if item is SESSION else 'Afterglow projects'
-        audio = '<audio id="example" controls preload="none" src="media/audio/night-market.mp3" aria-label="Night Market"></audio><span role="status" id="cue-status"></span>' if item is SESSION else ''
+        night_market = item is SESSION or item is PRODUCTION
+        pack = 'night-market' if night_market else 'afterglow'
+        name = 'Night Market project' if night_market else 'Afterglow projects'
+        audio = '<audio id="example" controls preload="none" src="media/audio/night-market.mp3" aria-label="Night Market"></audio><span role="status" id="cue-status"></span>' if night_market else ''
         nxt=GUIDES[(n+1)%len(GUIDES)]
         publish(slug+'.html', item['title']+' — RizzDAW tutorials',item['intro'],f'''<article class="reader wrap"><a class="back" href="./#tutorials">{icon('arrow')} All tutorials</a>
         <div class="eyebrow">{item['category']} &nbsp; / &nbsp; {item['minutes']} min</div><h1>{title}</h1><p class="summary">{escape(item['intro'])}</p>
@@ -284,15 +286,15 @@ def showcase_page():
 
 
 def release_section():
-    guides = [('rizz-rack','Rizz Rack'), ('flow-automation','Automation'), ('groove','Groove'),
-              ('stretch','Stretch & pitch'), ('flow-plugins','Plugin library'), ('flow-print','Freeze & bounce')]
-    links = ''.join(guide_link(doc, title) for doc, title in guides)
+    lesson = PRODUCTION['slug'] + '.html'
+    topics = ('Rizz Rack', 'Plugin library', 'Automation', 'Freeze & restore', 'Groove', 'Stretch & pitch')
+    links = ''.join(f'<a href="{lesson}#step-{i}">{escape(topic)}</a>' for i, topic in enumerate(topics, 1))
     return f'''<section id="new" class="block wrap"><div class="spotlight"><div>
     <div class="eyebrow">What’s new · {TAG}</div><h2>Layer a sound.<br>Shape the groove.</h2>
     <p class="intro">Stack two synth voices in Rizz Rack and blend them with a macro. Give the notes a different swing, stretch a loop to fit the beat and draw a filter sweep into the chorus.</p>
-    <div class="ctas"><a class="btn" href="inspire.html">Tour the instruments {icon('arrow')}</a><a class="text-link" href="showcase.html">Hear the songs {icon('play')}</a></div>
+    <div class="ctas"><a class="btn" href="{lesson}">Remix Night Market {icon('arrow')}</a><a class="text-link" href="inspire.html">Tour the instruments {icon('arrow')}</a></div>
     <p class="status">All eight VST3 classes in the <a href="{WINDOWS_REPORT}">Windows test set</a> passed. Plugins with extra inputs or outputs play through the main stereo pair. Auxiliary buses stay off.</p></div>
-    {picture(PREVIEW[0])}</div><div class="topics">{links}</div>
+    {picture(PRODUCTION)}</div><div class="topics">{links}</div>
     <article id="core" class="core-note"><div><div class="eyebrow">Linux preview · Source only</div>
     <h3>What does 1 dB change in a mix?</h3>
     <p>In <a href="night-market.html#step-1">Night Market</a>, we turned Glass tide down from −2 to −3 dB. Across bars 2–4, the clip dropped a full decibel. The mix barely moved.</p>

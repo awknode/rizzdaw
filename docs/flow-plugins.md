@@ -2,6 +2,9 @@
 
 ## Find and insert an effect
 
+For a first exercise without a scan, [insert a built-in filter](flow.md#insert-a-filter)
+on the Lanterns track in Night Market.
+
 1. Add trusted plugin folders in **Settings → Plugins**. In the library,
    **Scan & quarantine → Rescan plugins** refreshes the local index. Allow
    scanning to finish before inserting an external effect.

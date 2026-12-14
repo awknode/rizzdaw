@@ -11,6 +11,9 @@ Select a **track or master effect** and a continuous control in the automation w
 - Select a point and choose how to reach the next one: **Step** holds, **Linear** interpolates in plain parameter units, **Curved** eases in and out. Outside the points the nearest endpoint holds. Undo and redo use the project history, with one entry per completed graph drag.
 - The first master edit creates a visible **Master automation** track. Keep it: deleting this track deletes the master lanes, too. Undo restores them. Track effect data lives on the original track. Removing a device makes its lanes dormant; the same stable ID is required to play them again.
 
+See [Draw a four-bar sweep](flow.md#draw-a-four-bar-sweep) for an illustrated
+example using four points on the Lanterns filter.
+
 ## Recording one control
 
 Create the lane first. Keep the automation window visible while playing. Move **Write value** or the matching generic device control. The editor samples gestures at UI cadence at the reported playhead tick. Playback evaluates the resulting envelope at audio sample resolution.

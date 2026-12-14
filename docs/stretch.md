@@ -7,6 +7,9 @@ the import completes. Collect the media before moving a project to another
 machine. The settings are a temporary draft: a second print starts from the
 current audio, so undo first to try another variation from the original.
 
+See [Shift a recording up a fifth](flow.md#shift-a-recording-up-a-fifth) for
+the Glass tide settings and an example that keeps the original duration.
+
 ## Fit a loop
 
 1. Enter its **Source BPM** or click **Estimate BPM & key**, check the

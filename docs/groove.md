@@ -19,6 +19,9 @@ docks, look in **Edit** for both **Groove** and **Paint velocity**.
 
 ## Choose what changes
 
+[Change the timing at bar 5](flow.md#change-the-timing-at-bar-5) shows how
+to compare the new note starts against the original outlines in Night Market.
+
 **Scope** starts on **All notes**. **One note**, **Same pitch**, **Same start**
 and **Same bar** use the selected note as an anchor (otherwise the first
 stored note). Change **Note #** for another anchor. Numbers follow storage

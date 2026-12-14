@@ -31,7 +31,11 @@ track count and playback duration from rendering the three projects. Run
 `python3 website/check_showcase.py --cli target/debug/rizzdaw-cli` at the
 repository root after building the site to check the packed sessions.
 `content/night-market.json` adds the featured lesson, song metadata and playback
-cues in seconds. To illustrate a step, give it a PNG basename under `image`,
+cues in seconds. `content/production.json` continues the same project with six
+production exercises. The homepage topic links follow their step order. The
+`production-*.png` images are Linux desktop captures from `de48e14`, taken
+at 1440×960 with null audio and cropped to the relevant controls.
+To illustrate a step, give it a PNG basename under `image`,
 an `alt` description and a `caption` explaining what to check. The publishing
 script reads original dimensions and includes only referenced screenshots in
 a clean build. Build in a clean checkout to avoid including local sample files.

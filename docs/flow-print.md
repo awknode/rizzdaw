@@ -5,6 +5,10 @@ Use **Freeze chain** to save CPU while keeping the clips and insert settings
 for later. **Bounce in place** gives you an editable audio clip instead;
 undo it before closing the session if you need the original arrangement.
 
+If a rack is active, tick **Bypass** in Rizz Rack and click **Apply rack**
+before printing. To include the active rack in your mix, use **Project →
+Export WAV** instead. See [Freeze and restore](flow.md#freeze-and-restore).
+
 1. Check the source. Finish imports, let parameter edits settle, unlink
    shared clips and enable any trusted external instruments for this session.
 2. Choose Freeze or Bounce. The desktop app launches the same isolated

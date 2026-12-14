@@ -9,6 +9,9 @@ the project. Choose a new filename for each save.
 
 ## Three starting sounds
 
+[Layer two voices on Lanterns](flow.md#layer-two-voices) shows the Crosswind
+chains and a before/after check with Bypass.
+
 * **Crosswind**: add a native synth clip, then apply this two-layer sound. A
   felt voice sits under a moving upper octave. Raise M4 Distance to trade
   the close voice for the stereo layer; M1 Open sweeps both filters.
