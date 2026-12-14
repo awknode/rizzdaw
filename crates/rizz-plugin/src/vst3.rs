@@ -138,15 +138,24 @@ mod tests {
             ]
         );
         #[cfg(windows)]
-        assert_eq!(
-            paths,
-            [
-                dir.join("local/Programs/Common/VST3"),
-                dir.join("common/VST3"),
-                dir.join("VST3"),
-                dir.join("custom")
-            ]
-        );
+        {
+            // Windows does not allow child-process overrides of system
+            // variables like COMMONPROGRAMFILES, so the second entry is
+            // the real system folder, not the test redirect.
+            let common = std::env::var_os("COMMONPROGRAMFILES")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| dir.join("common"));
+            assert_eq!(
+                paths,
+                [
+                    dir.join("local/Programs/Common/VST3"),
+                    common.join("VST3"),
+                    dir.join("VST3"),
+                    dir.join("custom")
+                ]
+            );
+        }
     }
 
     #[cfg(target_arch = "x86_64")]

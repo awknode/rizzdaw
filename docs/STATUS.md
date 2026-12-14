@@ -1,5 +1,16 @@
 # RizzDAW — implementation status
 
+## v0.7.1 — VST3 hosting · Windows verification in progress
+
+`integration/windows-vst3-071` merges `preview/0.7.1-vst3` (Linux-verified:
+1,107 workspace tests, zero failures) onto the v0.7.0 release. It adds native
+VST3 effect and instrument hosting with Windows editor embedding, crash-isolated
+scanning, parameter automation, latency reporting and state recall — see
+[docs/vst3.md](vst3.md) and the [Linux evidence](evidence/T-170-linux.md).
+Native Windows verification is in progress; results land in
+[evidence/windows-vst3-071.md](evidence/windows-vst3-071.md). The dependency
+resolution was adopted through [CR-005](changes/CR-005.md).
+
 ## v0.7.0 — Windows-verified release on main · 2026-12-13
 
 `main` carries Inspire plus the Foundation hardening pass, verified on native
