@@ -183,3 +183,33 @@ bars at block 512 with **byte-identical WAVs** in each pair. SHA-256:
 
 * v1 CLI: `2b12eec28999505c1d5673c45c512ff3d5a3670b0640c423311466ec626aaf0c`
 * candidate: `9eb7ea9b31e74ebc495629e66ab903bfffabb91d9a60a93fe1cf476419300bda`
+
+## `fa8e817` · integrated workspace and journeys
+
+* `cargo fmt --all -- --check` and `cargo clippy --locked --workspace --all-targets -- -D warnings` passed.
+* `cargo test --locked --workspace --no-fail-fast`: exit 101, 1,518 passed,
+  1 failed, 34 ignored. All seven `studio::drums::generate::tests` passed,
+  including four/eight-bar builds, short cycles, Euclidean rotation, half-time
+  conversion and exact one/two-beat fills. All prior graph failures cleared.
+  The sole failure was `rizz-ui --test shell snapshot_devices_dock_1280x720`.
+  The new image raised the dock top from y=326 to y=250; `Key high-pass`
+  overlapped `Key cutoff`. Retain the mismatch for comparison. Candidate
+  `6510dd5` lays out 4 + 4 + 3 knobs and gives the two titles wider cells.
+* `cargo test --locked -p rizz-persist --features fault-injection` passed 78/78.
+  `cargo deny --offline check licenses bans advisories`, `pwsh -NoProfile -File
+  scripts/cleanroom-check.ps1`, `python3 tools/check-cpal.py` and `python3
+  tools/check-assets.py --base origin/main` passed.
+* `cargo test --locked --manifest-path benches/perf/Cargo.toml` passed 6/6.
+  `cargo test --locked --manifest-path tests/journeys/Cargo.toml --features gui`
+  passed 18/18, including the clean and lossy punch range with all three
+  count-in settings and overdub at frame 384,000. Real WASAPI is Windows-only.
+
+## `9ad1d12` · score compiler
+
+`cargo test --locked -p rizz-engine --lib --test forge_score --test synth
+--test live_instrument --test listen_tap --test rt_safety --test transport
+--test routing_time --no-fail-fast` passed 140 tests, 2 ignored. The three
+new score tests cover trimmed and overlapping notes, original ticks, malformed
+input rollback, wrapper changes and lane exhaustion. `cargo clippy --locked
+-p rizz-engine --all-targets -- -D warnings` passed. Subsequent live host
+and duplication changes require their own verification.

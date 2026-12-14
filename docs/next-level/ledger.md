@@ -89,16 +89,16 @@ scheduled separately, at most four jobs across the host.
 | Q3 | T-212 | F | A | review | `28743e5`, pins `bf13256`; 74 pristine, 9 pinned; approved `215cd3a`, gates pending |
 | Q4 | T-213 | A | A | blocked | Math policy proposed; awaiting owner decision |
 | Q5 | T-214 | F | F | review | `304cbb4` → `41eb63e`: strict metrics, seven Python tests, help `20c6107`; real report pending |
-| Q7 | T-215 | F → A | F + A | review | Recorder and saved-take journey `28f3cfb`; [approval](../evidence/T-215-review-linux.md) `1f55cfb`, merged `fad2df8`. Expanded app paths authorized under Parallel assignments; repeat merged GUI journeys pending |
+| Q7 | T-215 | F → A | F + A | accepted | Recorder and saved-take journey `28f3cfb`; [approval](../evidence/T-215-review-linux.md) `1f55cfb`, merged `fad2df8`. Merged GUI journeys passed 18/18 at `fa8e817`, including both Q7 cases |
 | V0 | T-216 | A | A | accepted | [Sign-off](../evidence/T-216-review-linux.md) `9092e50`, `4d8ebd5` + `9425809`; [CR-014](../changes/CR-014.md) |
 | M0 | T-217 | A | A | accepted | [Review](../evidence/T-217-review-linux.md) `efd1bd4`; integrated `41a8e09`, [CR-013](../changes/CR-013.md) |
-| X0 | T-218 | A | A | accepted | [Review](../evidence/T-218-review-linux.md) `fd614d9`, helper modules `f711d6d` → `bb05589`, [CR-016](../changes/CR-016.md); catalog batch due with dispatch |
+| X0 | T-218 | A | A | accepted | [Review](../evidence/T-218-review-linux.md) `fd614d9`, helper modules `f711d6d` → `bb05589`, [CR-016](../changes/CR-016.md); catalog batch `c77487f` pending verification |
 | A1 | T-219 | A | A | accepted | `7ec8803` corrected kick gating and shoulders; [re-review](../evidence/T-219-review-linux.md) `91a4730`, merged `022ac44` |
 | G0 | T-220 | A | A | accepted | Validation and budget fixes `25491f5`, [re-review](../evidence/T-220-review-linux.md) `e6f1b8d`, staged `a24c68f` + [CR-017](../changes/CR-017.md) |
 | U0 | T-221 | A | A | active | `3cd8c42`, review `c8382c6`; bypass regression `d1ed512`; Filter integration, undo and live audit pending |
-| K8 | T-222 | F | F | review | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; Studio execution pending |
+| K8 | T-222 | F | F | accepted | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; 7 Studio generator tests passed at `fa8e817` |
 | T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
-| D2 | T-224 | I | A | active | Milestone gates; draft Windows worksheet `6ca7e6a` on task branch |
+| D2 | T-224 | I | A | active | Milestone gates; draft Windows worksheet `18b4660` on task branch |
 
 ### Routing and windows · 2026-12-14
 
@@ -370,3 +370,19 @@ gesture regression before the Filter boundary can be accepted.
 
 19/64 NL1 cards accepted locally. The frozen four-bar CLI oracle passed all
 20 example projects on `07eec8f`. The B5 dependency gate is now open.
+
+### Q7 and K8 · local acceptance
+
+21/64 NL1 cards accepted locally. The [partial gate at `fa8e817`](../evidence/next-level-nl1-linux.md)
+verified the integrated Recorder/fake-input journeys and Studio drum generators.
+The Devices dock snapshot failed: B3 added a row and overlapping captions.
+Candidate `6510dd5` restores the three-row layout and adds a geometry test.
+Q2/Q3 are still awaiting native verification. W1 `d6ecf0d` fixes the missing
+test trait import after the Linux compile failed at `e7b95c6`.
+
+The lead's `1224cae` adds the plan/renderer lease changes for V8. The V8
+Astra builder continues on `T-250` from `50d4fae` with the worker-only
+print, digest, verified publication and regression series. Its lease extends
+to `forge_print.rs`, its submodules and `tests/forge_print.rs`. The lead
+registered the module and existing pinned BLAKE3 and WAV dependencies.
+X5 real transport dispatch `a147a8a` and its timed/keyed tests await execution.
