@@ -96,15 +96,47 @@ impl MixerView {
 mod tests {
     use super::*;
     use egui_kittest::{Harness, kittest::Queryable};
+    fn harness() -> Harness<'static, Vec<Intent>> {
+        let strip = crate::vm::mixer::fixture();
+        Harness::builder()
+            .with_context_setup(crate::theme::install)
+            .build_ui_state(
+                move |ui, edits: &mut Vec<Intent>| {
+                    edits.extend(MixerView::send_controls(ui, &strip, &mut false));
+                },
+                vec![],
+            )
+    }
+    #[test]
+    fn drag_defers_the_single_level_edit_until_release() {
+        let mut h = harness();
+        h.run_steps(2);
+        let start = h.get_by_label("Send 1 level").rect().center();
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.event(egui::Event::PointerMoved(start));
+        h.event(button(start, true));
+        h.run_steps(2);
+        let end = start + egui::vec2(0., 40.);
+        for pos in [start + egui::vec2(0., 20.), end] {
+            h.event(egui::Event::PointerMoved(pos));
+            h.run_steps(2);
+            assert!(h.state().is_empty());
+        }
+        h.event(button(end, false));
+        h.run_steps(2);
+        assert_eq!(h.state().len(), 1);
+        assert!(
+            matches!(h.state()[0].action,Action::Send{index:0,value:Some(slot)} if slot.db < -12. && !slot.pre)
+        );
+    }
     #[test]
     fn pre_toggle_emits_one_targeted_edit() {
-        let strip = crate::vm::mixer::fixture();
-        let mut h = Harness::builder().build_ui_state(
-            move |ui, edits: &mut Vec<Intent>| {
-                edits.extend(MixerView::send_controls(ui, &strip, &mut false));
-            },
-            vec![],
-        );
+        let mut h = harness();
         h.get_by_label("Pre").click();
         h.run_steps(3);
         assert_eq!(h.state().len(), 1);
