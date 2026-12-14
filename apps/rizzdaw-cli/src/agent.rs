@@ -7,6 +7,7 @@ mod edit;
 mod overview;
 mod rack;
 
+pub(crate) use batch::route_is_valid;
 pub(crate) use edit::{clip_index, track_index};
 
 use std::ffi::OsString;

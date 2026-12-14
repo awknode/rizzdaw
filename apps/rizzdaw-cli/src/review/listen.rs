@@ -228,15 +228,7 @@ pub(crate) fn run(args: &[OsString]) -> u8 {
             return EXIT_USAGE;
         }
     };
-    let start = Instant::now();
-    let audio = match &request.source {
-        Source::Wav { bpm } => wav(&request, *bpm),
-        Source::Project { track } => project(&request, track.as_deref(), &mut || {
-            start.elapsed() >= Duration::from_secs(120)
-        })
-        .map_err(|e| e.to_string()),
-    };
-    match audio.and_then(|a| report::encode(a, &request.source)) {
+    match measure(&request) {
         Ok(bytes) if io::stdout().lock().write_all(&bytes).is_ok() => EXIT_OK,
         Ok(_) => EXIT_IO_ERROR,
         Err(e) => {
@@ -244,4 +236,17 @@ pub(crate) fn run(args: &[OsString]) -> u8 {
             EXIT_IO_ERROR
         }
     }
+}
+
+/// Reuse the validated offline capture without stdout or a nested CLI process.
+pub(crate) fn measure(request: &Request) -> std::result::Result<Vec<u8>, String> {
+    let start = Instant::now();
+    let audio = match &request.source {
+        Source::Wav { bpm } => wav(request, *bpm),
+        Source::Project { track } => project(request, track.as_deref(), &mut || {
+            start.elapsed() >= Duration::from_secs(120)
+        })
+        .map_err(|e| e.to_string()),
+    };
+    audio.and_then(|a| report::encode(a, &request.source))
 }
