@@ -14,7 +14,9 @@ use rizz_core::processor::{ParamBlock, Processor};
 use crate::delay::Controls;
 use crate::forge::Seed;
 use crate::motion::division::{Division, Feel};
-use crate::motion::lfo::{Clock, Frame, Lfo, LfoParams, Modulator, Origin, Rate, Shape};
+use crate::motion::lfo::{
+    Clock, Frame, Lfo, LfoParams, Modulator, Origin, PatternPhase, Rate, Shape,
+};
 use crate::template_effect::{Meter, MeterWriter};
 use crate::util::{DEFAULT_SAMPLE_RATE, ramp_samples};
 use crate::zdf::{Filter as ZdfFilter, FilterParams, Mode, Zdf};
@@ -270,6 +272,31 @@ fn lfo_params(values: &[f32; COUNT]) -> LfoParams {
     }
 }
 
+fn pattern_phase(cycles: f64) -> PatternPhase {
+    if !cycles.is_finite() {
+        return PatternPhase {
+            cycle: 0,
+            fraction: 0.0,
+        };
+    }
+    let floor = cycles.floor();
+    let fraction = cycles - floor;
+    let cycle = floor.clamp(i64::MIN as f64, i64::MAX as f64) as i64;
+    if !fraction.is_finite() || fraction <= 0.0 {
+        PatternPhase {
+            cycle,
+            fraction: 0.0,
+        }
+    } else if fraction >= 1.0 {
+        PatternPhase {
+            cycle: cycle.wrapping_add(1),
+            fraction: 0.0,
+        }
+    } else {
+        PatternPhase { cycle, fraction }
+    }
+}
+
 fn filter_mode(choice_index: f32) -> Mode {
     match choice_index.round() as i32 {
         1 => Mode::Band,
@@ -331,8 +358,11 @@ impl Follower {
             self.release
         };
         self.envelope += coefficient * (magnitude - self.envelope);
-        if !self.envelope.is_finite() || self.envelope.abs() < 1e-30 {
+        if !self.envelope.is_finite() || self.envelope < 1e-30 {
             self.envelope = 0.0;
+        } else if self.envelope > 1.0 {
+            // M0 source mapping clips the follower envelope to full scale.
+            self.envelope = 1.0;
         }
         self.envelope
     }
@@ -347,6 +377,8 @@ pub struct AutoFilter {
     meter: MeterWriter,
     last_cutoff: f32,
     fallback_frame: i64,
+    free_phase: f64,
+    free_last_frame: Option<i64>,
 }
 
 impl Default for AutoFilter {
@@ -374,6 +406,8 @@ impl AutoFilter {
             meter: MeterWriter::new(PARAMS[CUTOFF].default),
             last_cutoff: PARAMS[CUTOFF].default,
             fallback_frame: 0,
+            free_phase: 0.0,
+            free_last_frame: None,
         };
         effect.reset();
         let reader = effect.meter.reader();
@@ -387,10 +421,11 @@ impl AutoFilter {
     }
 
     /// Transport-aware processing. Calls `clock` once per frame with
-    /// `start_frame + frame_index` (saturating) and passes the returned
-    /// [`Clock`] unchanged to the V4 LFO. The closure and this path do not
-    /// allocate. M7 rate patterns work by returning a `Clock` with
-    /// `pattern: Some(PatternPhase { .. })`.
+    /// `start_frame + frame_index` (saturating). Synced LFO clocks are passed
+    /// unchanged to V4; free-rate LFOs integrate continuous phase across rate
+    /// edits and re-anchor deterministically when absolute frames jump. M7
+    /// patterns work by returning a `Clock` with `pattern: Some(...)`. The
+    /// closure and this path do not allocate.
     pub fn process_at<F>(
         &mut self,
         left: &mut [f32],
@@ -410,7 +445,7 @@ impl AutoFilter {
             let absolute = start_frame.saturating_add(i as i64);
             let time = clock(absolute);
             let values = self.controls.tick();
-            let cutoff = self.render_frame(l, r, &values, Some(time));
+            let cutoff = self.render_frame(absolute, l, r, &values, Some(time));
             self.last_cutoff = cutoff;
         }
         self.meter.publish(self.last_cutoff);
@@ -418,22 +453,54 @@ impl AutoFilter {
 
     fn render_frame(
         &mut self,
+        absolute: i64,
         l: &mut f32,
         r: &mut f32,
         values: &[f32; COUNT],
         clock: Option<Clock>,
     ) -> f32 {
         let lfo = match clock {
-            Some(time) => Lfo::value(time, &lfo_params(values)),
-            None => 0.0,
+            Some(mut time) => {
+                let sync_index = values[SYNC].round().clamp(0.0, 21.0) as usize;
+                if sync_index == 0 {
+                    let raw_rate = f64::from(values[RATE_HZ]);
+                    let rate = if raw_rate.is_finite() && raw_rate > 0.0 {
+                        raw_rate
+                    } else {
+                        1.0
+                    };
+                    let sample_rate = f64::from(self.sample_rate);
+                    if self.free_last_frame != Some(absolute.saturating_sub(1)) {
+                        self.free_phase = (absolute as f64 / sample_rate) * rate;
+                    }
+                    if time.pattern.is_none() {
+                        let phase_offset = f64::from(values[PHASE_DEG].clamp(0.0, 360.0)) / 360.0;
+                        time.pattern = Some(pattern_phase(self.free_phase + phase_offset));
+                    }
+                    self.free_last_frame = Some(absolute);
+                    let lfo = Lfo::value(time, &lfo_params(values));
+                    self.free_phase += rate / sample_rate;
+                    lfo
+                } else {
+                    self.free_last_frame = None;
+                    Lfo::value(time, &lfo_params(values))
+                }
+            }
+            None => {
+                self.free_last_frame = None;
+                0.0
+            }
         };
         let lfo_octaves = lfo * (MAX_OCTAVES * values[DEPTH] * 0.01);
-        let envelope = self.follower.push(
-            [*l, *r],
-            self.sample_rate,
-            values[F_ATTACK],
-            values[F_RELEASE],
-        );
+        let envelope = self
+            .follower
+            .push(
+                [*l, *r],
+                self.sample_rate,
+                values[F_ATTACK],
+                values[F_RELEASE],
+            )
+            .clamp(0.0, 1.0);
         let follower_octaves = envelope * (MAX_OCTAVES * values[F_AMOUNT] * 0.01);
         let exponent = (lfo_octaves + follower_octaves).clamp(-8.0, 8.0);
         let cutoff = (values[CUTOFF] * 2.0_f32.powf(exponent)).clamp(20.0, 20_000.0);
@@ -479,6 +546,8 @@ impl Processor for AutoFilter {
         }
         self.follower.reset();
         self.fallback_frame = 0;
+        self.free_phase = 0.0;
+        self.free_last_frame = None;
         self.last_cutoff = PARAMS[CUTOFF].default;
         self.meter.publish(self.last_cutoff);
     }
@@ -490,9 +559,9 @@ impl Processor for AutoFilter {
         self.controls.update(params);
         for (l, r) in left.iter_mut().zip(right).take(frames) {
             let values = self.controls.tick();
+            let absolute = self.fallback_frame;
             let sync_index = values[SYNC].round().clamp(0.0, 21.0) as usize;
             let clock = if sync_index == 0 {
-                let absolute = self.fallback_frame;
                 let tick = absolute as f64 * FREE_REFERENCE_BPM * 960.0
                     / (60.0 * f64::from(self.sample_rate));
                 Some(Clock {
@@ -513,7 +582,7 @@ impl Processor for AutoFilter {
                 None
             };
             self.fallback_frame = self.fallback_frame.saturating_add(1);
-            let cutoff = self.render_frame(l, r, &values, clock);
+            let cutoff = self.render_frame(absolute, l, r, &values, clock);
             self.last_cutoff = cutoff;
         }
         self.meter.publish(self.last_cutoff);
@@ -991,5 +1060,294 @@ mod tests {
         });
         assert_eq!(meter.load(), 1000.0);
         assert!(l.iter().chain(&r).all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn x4_free_rate_phase_continuity_at_large_offset() {
+        let sample_rate = 48_000_u32;
+        let start = 60_i64 * i64::from(sample_rate);
+        let (mut filter, meter) = AutoFilter::with_meter();
+        filter.set_sample_rate(sample_rate, 1);
+        let block = ParamBlock::from_descs(params());
+        set_choice(&block, "mode", "low_pass");
+        set(&block, "cutoff_hz", 1000.0);
+        set(&block, "resonance", 0.0);
+        set(&block, "drive_db", 0.0);
+        set_choice(&block, "lfo_shape", "sine");
+        set_choice(&block, "lfo_sync", "free");
+        set(&block, "lfo_rate_hz", 1.0);
+        set(&block, "lfo_depth", 100.0);
+        set(&block, "follower_amount", 0.0);
+        let change = 4800_usize;
+        let total = change + 6000;
+        let mut trace = Vec::with_capacity(total);
+        for i in 0..total {
+            if i == change {
+                set(&block, "lfo_rate_hz", 2.0);
+            }
+            let (mut l, mut r) = ([0.0_f32], [0.0_f32]);
+            let absolute = start + i as i64;
+            filter.process_at(&mut l, &mut r, 1, &block, absolute, |abs| {
+                clock_at(abs, 120.0, sample_rate)
+            });
+            trace.push(meter.load());
+        }
+        let max_delta = trace
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            max_delta < 10.0,
+            "audio-rate phase sweep: {max_delta} Hz/sample"
+        );
+        let low = trace.iter().copied().fold(f32::INFINITY, f32::min);
+        let high = trace.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(high > 3000.0 && low < 1200.0, "cutoff range {low}..{high}");
+    }
+
+    fn free_automation_block() -> ParamBlock {
+        let block = ParamBlock::from_descs(params());
+        set_choice(&block, "mode", "low_pass");
+        set(&block, "cutoff_hz", 1000.0);
+        set(&block, "resonance", 30.0);
+        set(&block, "drive_db", 3.0);
+        set_choice(&block, "lfo_shape", "sine");
+        set_choice(&block, "lfo_sync", "free");
+        set(&block, "lfo_rate_hz", 1.0);
+        set(&block, "lfo_depth", 80.0);
+        set(&block, "follower_amount", 0.0);
+        block
+    }
+
+    #[test]
+    fn x4_free_rate_late_automation_partition_and_seek() {
+        let sample_rate = 48_000_u32;
+        let start = 60_i64 * i64::from(sample_rate);
+        let change = 5000_usize;
+        let total = 12_000_usize;
+        let left: Vec<f32> = (0..total)
+            .map(|i| {
+                let t = i as f32 / sample_rate as f32;
+                0.3 * (std::f32::consts::TAU * 440.0 * t).sin()
+                    + 0.1 * (std::f32::consts::TAU * 1234.0 * t).sin()
+            })
+            .collect();
+        let right: Vec<f32> = left.iter().map(|x| -0.5 * x).collect();
+        let render = |filter: &mut AutoFilter, block: &ParamBlock, chunk: usize| {
+            let mut l = left.clone();
+            let mut r = right.clone();
+            let mut offset = 0;
+            while offset < total {
+                if offset == change {
+                    set(block, "lfo_rate_hz", 2.0);
+                }
+                let mut end = (offset + chunk).min(total);
+                if offset < change && end > change {
+                    end = change;
+                }
+                filter.process_at(
+                    &mut l[offset..end],
+                    &mut r[offset..end],
+                    end - offset,
+                    block,
+                    start + offset as i64,
+                    |abs| clock_at(abs, 120.0, sample_rate),
+                );
+                offset = end;
+            }
+            (l, r, filter.meter().load())
+        };
+        let mut renders = Vec::new();
+        for chunk in [64, 256, 480, 512, 4096] {
+            let mut filter = AutoFilter::new();
+            filter.set_sample_rate(sample_rate, 4096);
+            let block = free_automation_block();
+            renders.push(render(&mut filter, &block, chunk));
+        }
+        for render in &renders[1..] {
+            assert_eq!(render.0, renders[0].0);
+            assert_eq!(render.1, renders[0].1);
+            assert_eq!(render.2, renders[0].2);
+        }
+        // A noncontiguous seek re-anchors deterministically at the new frame.
+        let seek_start = start + 10_000;
+        let block = free_automation_block();
+        let mut continuous = AutoFilter::new();
+        continuous.set_sample_rate(sample_rate, 4096);
+        let zeros_l = vec![0.0_f32; 1024];
+        let zeros_r = vec![0.0_f32; 1024];
+        continuous.process_at(
+            &mut zeros_l.clone(),
+            &mut zeros_r.clone(),
+            1024,
+            &block,
+            0,
+            |abs| clock_at(abs, 120.0, sample_rate),
+        );
+        let input_l = vec![0.1_f32; 2048];
+        let input_r = vec![-0.1_f32; 2048];
+        let mut seek_l = input_l.clone();
+        let mut seek_r = input_r.clone();
+        continuous.process_at(&mut seek_l, &mut seek_r, 2048, &block, seek_start, |abs| {
+            clock_at(abs, 120.0, sample_rate)
+        });
+        let (mut fresh, _) = AutoFilter::with_meter();
+        fresh.set_sample_rate(sample_rate, 4096);
+        let mut fresh_l = input_l;
+        let mut fresh_r = input_r;
+        fresh.process_at(
+            &mut fresh_l,
+            &mut fresh_r,
+            2048,
+            &block,
+            seek_start,
+            |abs| clock_at(abs, 120.0, sample_rate),
+        );
+        assert_eq!(seek_l, fresh_l);
+        assert_eq!(seek_r, fresh_r);
+    }
+
+    #[test]
+    fn x4_follower_full_scale_signs_recovery_and_timing() {
+        let sample_rate = 48_000_u32;
+        let setup = |amount: f32| {
+            let (mut filter, meter) = AutoFilter::with_meter();
+            filter.set_sample_rate(sample_rate, 4800);
+            let block = ParamBlock::from_descs(params());
+            set_choice(&block, "mode", "low_pass");
+            set(&block, "cutoff_hz", 1000.0);
+            set(&block, "resonance", 0.0);
+            set(&block, "drive_db", 0.0);
+            set_choice(&block, "lfo_shape", "sine");
+            set_choice(&block, "lfo_sync", "eighth");
+            set(&block, "lfo_depth", 0.0);
+            set(&block, "follower_amount", amount);
+            set(&block, "follower_attack_ms", 10.0);
+            set(&block, "follower_release_ms", 100.0);
+            (filter, meter, block)
+        };
+        for (amount, expected) in [(100.0_f32, 8000.0_f32), (-100.0, 125.0)] {
+            let (mut filter, meter, block) = setup(amount);
+            let mut l = vec![2.0_f32; 4800];
+            let mut r = vec![-2.0_f32; 4800];
+            filter.process_at(&mut l, &mut r, 4800, &block, 0, |abs| {
+                clock_at(abs, 140.0, sample_rate)
+            });
+            let cutoff = meter.load();
+            assert!(
+                (cutoff - expected).abs() <= 1.0,
+                "amount {amount}: {cutoff} vs {expected}"
+            );
+        }
+        let (mut filter, meter, block) = setup(100.0);
+        let attack = 480_usize;
+        let mut l = vec![1.0_f32; attack];
+        let mut r = l.clone();
+        filter.process_at(&mut l, &mut r, attack, &block, 0, |abs| {
+            clock_at(abs, 140.0, sample_rate)
+        });
+        let expected = 1000.0 * 2.0_f32.powf(3.0 * 0.707_945_8);
+        let at_attack = meter.load();
+        assert!(
+            (at_attack - expected).abs() <= 2.0,
+            "attack timing: {at_attack} vs {expected}"
+        );
+        let settle = 4800_usize;
+        let mut l = vec![1.0_f32; settle];
+        let mut r = l.clone();
+        filter.process_at(&mut l, &mut r, settle, &block, attack as i64, |abs| {
+            clock_at(abs, 140.0, sample_rate)
+        });
+        assert!((meter.load() - 8000.0).abs() <= 1.0);
+        let release = 4800_usize;
+        let mut l = vec![0.0_f32; release];
+        let mut r = l.clone();
+        filter.process_at(
+            &mut l,
+            &mut r,
+            release,
+            &block,
+            (attack + settle) as i64,
+            |abs| clock_at(abs, 140.0, sample_rate),
+        );
+        let at_release = meter.load();
+        assert!(
+            (at_release - expected).abs() <= 2.0,
+            "release timing: {at_release} vs {expected}"
+        );
+        let (mut filter, meter, block) = setup(100.0);
+        let overload = 24_000_usize;
+        let mut l = vec![1e30_f32; overload];
+        let mut r = vec![-1e30_f32; overload];
+        filter.process_at(&mut l, &mut r, overload, &block, 0, |abs| {
+            clock_at(abs, 140.0, sample_rate)
+        });
+        assert!(
+            (meter.load() - 8000.0).abs() <= 1.0,
+            "overload {}",
+            meter.load()
+        );
+        let mut l = vec![0.0_f32; release];
+        let mut r = l.clone();
+        filter.process_at(&mut l, &mut r, release, &block, overload as i64, |abs| {
+            clock_at(abs, 140.0, sample_rate)
+        });
+        let recovered = meter.load();
+        assert!(
+            (recovered - expected).abs() <= 5.0,
+            "recovery: {recovered} vs {expected}"
+        );
+    }
+
+    #[test]
+    fn x4_negative_frames_nonintegral_edges_and_pattern_phase() {
+        let (mut filter, meter) = AutoFilter::with_meter();
+        filter.set_sample_rate(44_100, 1);
+        let block = ParamBlock::from_descs(params());
+        set_choice(&block, "lfo_shape", "square");
+        set_choice(&block, "lfo_sync", "eighth_dotted");
+        set(&block, "lfo_depth", 100.0);
+        let mut l = [0.0_f32];
+        let mut r = [0.0_f32];
+        filter.process_at(&mut l, &mut r, 1, &block, -16_538, |abs| {
+            clock_at(abs, 120.0, 44_100)
+        });
+        assert!((meter.load() - 1000.0).abs() < 1.0, "negative gate");
+        set_choice(&block, "lfo_sync", "free");
+        set(&block, "lfo_rate_hz", 1.0);
+        filter.reset();
+        let pattern_cutoff = |filter: &mut AutoFilter, absolute: i64, fraction: f64| {
+            let mut l = [0.0_f32];
+            let mut r = [0.0_f32];
+            filter.process_at(&mut l, &mut r, 1, &block, absolute, |abs| {
+                let mut clock = clock_at(abs, 120.0, 44_100);
+                clock.pattern = Some(PatternPhase { cycle: 0, fraction });
+                clock
+            });
+            meter.load()
+        };
+        let high = pattern_cutoff(&mut filter, 0, 0.25);
+        let low = pattern_cutoff(&mut filter, 1, 0.75);
+        assert!(high > 4000.0, "pattern square high: {high}");
+        assert!(low < 250.0, "pattern square low: {low}");
+
+        let (mut filter, meter) = AutoFilter::with_meter();
+        filter.set_sample_rate(48_000, 1);
+        let block = ParamBlock::from_descs(params());
+        set_choice(&block, "lfo_shape", "square");
+        set_choice(&block, "lfo_sync", "eighth");
+        set(&block, "lfo_depth", 100.0);
+        let mut cutoff_at = |absolute: i64| {
+            let mut l = [0.0_f32];
+            let mut r = [0.0_f32];
+            filter.process_at(&mut l, &mut r, 1, &block, absolute, |abs| {
+                clock_at(abs, 140.0, 48_000)
+            });
+            meter.load()
+        };
+        assert!(cutoff_at(5_142) > 4000.0);
+        assert!(cutoff_at(5_143) < 250.0);
+        assert!(cutoff_at(10_285) < 250.0);
+        assert!(cutoff_at(10_286) > 4000.0);
     }
 }
