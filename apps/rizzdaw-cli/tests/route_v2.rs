@@ -203,6 +203,20 @@ fn v2_fields_round_trip_and_v1_edits_preserve_v2_siblings() {
     assert_eq!(mix["duck"]["full_depth_dbfs"].as_f64(), Some(-6.));
     assert_eq!(mix["duck"]["key_tap"], "PreFader");
     assert_eq!(mix["device_keys"][0]["device"], compressor);
+
+    s.apply_to(
+        "out.rizz.json",
+        "remove-first.rizz.json",
+        json!([{"op":"route","track":"Bass","send":null,"send_db":-3}]),
+        true,
+    );
+    let removed = s.data("remove-first.rizz.json");
+    let remaining = &track(&removed, "Bass")["org.rizzdaw.mix"];
+    assert_eq!(
+        remaining["sends"],
+        json!([{"target":id(&out,"Crush bus"),"tap":"PreFader","db":-6.0}])
+    );
+    assert_eq!(remaining["idle_send_db"], -3.0);
     assert_eq!(mix["device_keys"][0]["source"], kick);
     assert_eq!(mix["device_keys"][0]["tap"], "PreFader");
 
@@ -300,6 +314,22 @@ fn invalid_nested_route_fields_are_rejected_without_publication() {
         (
             json!({"op":"route","track":"Bass","sends":[{"to":"Kick","db":7,"tap":"post"}]}),
             "sends[0].db must be between -60 and +6",
+        ),
+        (
+            json!({"op":"route","track":"Bass","sends":[{"to":"Kick","db":6.0000001,"tap":"post"}]}),
+            "sends[0].db must be between -60 and +6",
+        ),
+        (
+            json!({"op":"route","track":"Bass","duck":{"from":"Kit","db":24.0000001,"tap":"post"}}),
+            "Unsupported routing settings",
+        ),
+        (
+            json!({"op":"route","track":"Bass","duck":{"from":"Kit","db":10,"attack_ms":0.099999999,"tap":"pre"}}),
+            "Invalid duck attack, release or full depth",
+        ),
+        (
+            json!({"op":"route","track":"Bass","duck":{"from":"Kit","db":10,"release_ms":1000.000001,"tap":"pre"}}),
+            "Invalid duck attack, release or full depth",
         ),
         (
             json!({"op":"route","track":"Bass","duck":{"from":"Kit","db":10,"attack_ms":0.05,"tap":"pre"}}),

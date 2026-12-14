@@ -180,7 +180,7 @@ recipe changes only some fields.
 {"op":"route","track":"Bass",
  "sends":[{"to":"Verb","db":-14,"tap":"post"},{"to":"Crush bus","db":-6,"tap":"pre"}],
  "duck":{"from":"Ghost kick","db":10,"attack_ms":2,"release_ms":180,"tap":"pre"},
- "key":[{"device":"Glue","from":"Kick","tap":"pre"}]}
+ "key":[{"device":"builtin.compressor","from":"Kick","tap":"pre"}]}
 ```
 
 Create a return bus whose insert chain is the effect with `add_return`:

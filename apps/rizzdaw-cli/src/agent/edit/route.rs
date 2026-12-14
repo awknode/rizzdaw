@@ -30,11 +30,11 @@ fn closed<'a>(
     Ok(map)
 }
 
-fn number(value: &Value, label: &str) -> Result<f32, String> {
+// Validate against the catalog before narrowing to DSP precision.
+fn number(value: &Value, label: &str) -> Result<f64, String> {
     value
         .as_f64()
         .filter(|n| n.is_finite())
-        .map(|n| n as f32)
         .ok_or_else(|| format!("{label}: expected a number"))
 }
 
@@ -68,7 +68,11 @@ fn sends(doc: &Document, value: &Value) -> Result<Vec<Send>, String> {
             return Err(format!("sends[{i}].db must be between -60 and +6"));
         }
         let tap = tap(&map["tap"], &format!("{label}.tap"))?;
-        out.push(Send { target, db, tap });
+        out.push(Send {
+            target,
+            db: db as f32,
+            tap,
+        });
     }
     Ok(out)
 }
@@ -89,12 +93,12 @@ fn duck(doc: &Document, value: &Value, previous: Duck) -> Result<(TrackId, Duck)
         .get("attack_ms")
         .map(|v| number(v, "duck.attack_ms"))
         .transpose()?
-        .unwrap_or(Duck::default().attack_ms);
+        .unwrap_or_else(|| f64::from(Duck::default().attack_ms));
     let release_ms = map
         .get("release_ms")
         .map(|v| number(v, "duck.release_ms"))
         .transpose()?
-        .unwrap_or(Duck::default().release_ms);
+        .unwrap_or_else(|| f64::from(Duck::default().release_ms));
     if !(0.1..=50.0).contains(&attack_ms) || !(10.0..=1000.0).contains(&release_ms) {
         return Err("Invalid duck attack, release or full depth".into());
     }
@@ -102,9 +106,9 @@ fn duck(doc: &Document, value: &Value, previous: Duck) -> Result<(TrackId, Duck)
     Ok((
         source,
         Duck {
-            amount_db,
-            attack_ms,
-            release_ms,
+            amount_db: amount_db as f32,
+            attack_ms: attack_ms as f32,
+            release_ms: release_ms as f32,
             full_depth_dbfs: previous.full_depth_dbfs,
             key_tap,
         },
@@ -129,6 +133,9 @@ fn keys(doc: &Document, track: &Track, value: &Value) -> Result<Vec<DeviceKey>, 
         let slots = track.devices();
         let index = unique(
             slots.iter().enumerate().filter_map(|(slot_index, slot)| {
+                if let Some(id) = id {
+                    return (slot.id() == id).then_some(slot_index);
+                }
                 let by_type = matches!(
                     slot.kind(),
                     DeviceKind::Builtin(kind) if kind.type_str() == selector
@@ -137,7 +144,7 @@ fn keys(doc: &Document, track: &Track, value: &Value) -> Result<Vec<DeviceKey>, 
                     slot.kind(),
                     DeviceKind::Clap { plugin_name, .. } if plugin_name == selector
                 );
-                (by_type || by_name || Some(slot.id()) == id).then_some(slot_index)
+                (by_type || by_name).then_some(slot_index)
             }),
             "device",
             selector,
@@ -173,7 +180,7 @@ fn legacy_to_v2(doc: &Document, a: &Value, p: &mut Patch) -> Result<(), String> 
         if !(0.0..=24.0).contains(&db) {
             return Err("Unsupported routing settings".into());
         }
-        p.duck.amount_db = db;
+        p.duck.amount_db = db as f32;
     }
     if let Some(v) = a.get("send") {
         if v.is_null() {
@@ -200,10 +207,14 @@ fn legacy_to_v2(doc: &Document, a: &Value, p: &mut Patch) -> Result<(), String> 
         if !(-60.0..=0.).contains(&db) {
             return Err("Unsupported routing settings".into());
         }
-        if let Some(first) = p.sends.first_mut() {
-            first.db = db;
+        // Clearing slot zero shifts its siblings left. The level belongs to
+        // the disconnected send, never to its newly promoted neighbor.
+        if !a.get("send").is_some_and(Value::is_null)
+            && let Some(first) = p.sends.first_mut()
+        {
+            first.db = db as f32;
         } else {
-            p.idle_send_db = db;
+            p.idle_send_db = db as f32;
         }
     }
     Ok(())
