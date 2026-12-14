@@ -47,8 +47,10 @@ impl DocumentController {
 
     pub fn export_wav_with(&self, range: WavRange, depth: WavDepth) -> Result<PathBuf> {
         if self.plugins_active() || self.offline_inserts() > 0 {
-            let host = self.export_host()?;
-            return self.wav_snapshot().render(range, depth, Some(&host));
+            let mut mix = self.wav_snapshot();
+            mix.doc = self.captured_project()?;
+            let host = self.export_host(&mix.doc)?;
+            return mix.render(range, depth, Some(&host));
         }
         self.wav_snapshot().render(range, depth, None)
     }

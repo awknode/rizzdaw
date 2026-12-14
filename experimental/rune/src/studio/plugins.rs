@@ -388,6 +388,18 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         )
         .absolute(x * u, 207. * u),
     );
+    if let Some(open) = ctl.plugin_editor(*instance) {
+        panel = panel.child(
+            p.control(
+                "plugin-editor",
+                if open { "Close editor" } else { "Open editor" },
+                112.,
+                open,
+                move |s| s.run(|ctl| ctl.set_plugin_editor(target, id, !open)),
+            )
+            .absolute((x + 316.) * u, 202. * u),
+        );
+    }
     if let Ok(params) = ctl.effect_params(*instance) {
         let count = ((h / u - 310.) / 35.).floor().max(1.) as usize;
         let first = rack.param.min(params.len().saturating_sub(1));

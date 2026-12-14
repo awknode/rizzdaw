@@ -9,7 +9,8 @@ does not establish complete equivalence with its desktop counterpart.
 
 ## A session from start to finish
 
-1. **Night Market → Arrange.** Use Space to play or pause. Click the ruler
+1. **Night Market → Arrange.** Space plays/stops; Shift+Space plays/pauses.
+   Tab on the timeline toggles a mixer/device dock. Click the ruler
    between bar labels; click a label for an exact bar. Home/End seek the
    boundaries with timeline focus. Use the arrows to select a clip, Enter to
    seek to it, and Alt+Home/End or Alt+Page Up/Down for the first/last clip or
@@ -49,7 +50,8 @@ does not establish complete equivalence with its desktop counterpart.
    Use Show last WAV
    after completion. The new file is a sibling of the active project. Finish
    the render before closing or switching projects. See [export](export.md).
-8. **New (Ctrl+N)** creates one empty track. Import a PCM or float WAV
+8. **New (Ctrl+N)** creates one empty track. Import a PCM or float WAV,
+   native FLAC or MPEG-1 Layer III MP3 with supported metadata
    (Ctrl+I, up to 64 MiB subject to aggregate admission) at the playhead.
    Drop a single supported audio file or project onto Studio. Check Undo,
    Redo, Save as and Open. Try opening another project with unsaved edits,
@@ -61,6 +63,9 @@ buttons open the bundled projects directly. Use the launcher for disposable copi
 
 **Ctrl+K** searches actions and shows shortcuts. Esc closes command search,
 cancels the discard prompt or returns to Arrange. Ctrl+1 returns to Arrange.
+Use **Ctrl+E** for the selected clip's source editor. Search for Import MIDI
+or Export MIDI for Standard MIDI File interchange. Try **Ctrl+K → Help**,
+**Style gallery** and **F12** diagnostics.
 
 ## Tools bank
 
@@ -69,7 +74,9 @@ cancels the discard prompt or returns to Arrange. Ctrl+1 returns to Arrange.
    compare three lengths, apply one and undo. Import/export uses local recipes.
 2. **Auto** → add a built-in effect in Devices first. Pick a continuous track
    or master parameter, create points and drag them. Compare Step, Linear and
-   Curved. Save a copy and check the lane after reopening.
+   Curved. Arm Touch, Latch or Write on an eligible lane and drag the write
+   value during playback. Stop or choose Read and undo the pass. A failed
+   pass can be retried or discarded. Punches splitting curves are guarded.
 3. **Stretch** → select an ordinary WAV clip. Try estimation, semitones,
    cents, duration, reverse and marker warping. Print writes a fresh WAV.
    **Bounce** makes a muted print or replaces the source and bypasses its
@@ -80,21 +87,30 @@ cancels the discard prompt or returns to Arrange. Ctrl+1 returns to Arrange.
    device loss, retry or choose silent; live external inserts require reopening.
 5. **Record (Alt+4)** → use a hardware output, select a writable audio lane,
    refresh inputs, choose device and mono/stereo channels. Try count-in and
-   click, then arm, record, stop and commit or cancel. The WAV stays on disk.
+   click, then arm, record, stop and commit or cancel. Try fixed bars or
+   punch the loop range, up to eight passes within the total bar and memory
+   limits. Commit the stack, then undo once. The WAVs stay on disk.
    Takes above 64 MiB require separate handling; reveal the file before dismissing.
    **Comp** works on takes sharing start and length. Pick phrases or an active
    loop and revert before changing tempo. Isolated partial overlaps support
-   manual equal-power crossfades. Check actual input timing on hardware.
+   manual equal-power crossfades. Search **Toggle automatic crossfades** to
+   enable them on supported moves and trims. Check actual input timing on hardware.
 6. **Plugins** → scan only trusted folders. Probing runs in a child process;
    Insert and Activate load native code into Studio. Try a supported stereo
    effect on a track or master, play, use the parameter −/+ buttons, allow
    capture to settle, bypass, remove and undo. Save, reopen, rescan and activate
-   again. Offline inserts preserve state and block WAV export. Instruments
-   remain offline. This preview has no native plugin editor windows.
+   again. Offline inserts preserve state and block WAV export. Select a MIDI
+   pattern track and load a trusted instrument. Use Open editor / Close editor
+   on supported plugins. Check instrument playback, undo and offline export.
+   Reopening requires a fresh scan and explicit activation.
 7. **Relink** → on a disposable copy, hide a WAV and open the project. Locate
    the exact original content, reject a different WAV, then open the repaired
    sibling. **Ctrl+K → Collect project and media** creates a portable copy in
    a fresh directory without switching projects. Verify by reopening the copy.
+8. **Ctrl+K → Agent Link** pairs a local client for 30 minutes using a new
+   private file. Start with status only. Transport needs a separate explicit
+   choice. Return to Arrange without active plugins to accept commands. Use
+   Ctrl+Alt+D to disconnect. No proposal, edit or recording requests are accepted.
 
 ## File behavior
 
@@ -116,8 +132,8 @@ cancels the discard prompt or returns to Arrange. Ctrl+1 returns to Arrange.
 
 ## Still outside parity
 
-Primary gaps include external instruments and native editors, monitoring,
-punch and automatic multi-pass recording, automation recording modes, full
+Primary gaps include input monitoring and calibration, plugin automation
+recording, full
 pattern and sampler workflows, authenticated collaboration and some desktop
 project-management tools. Print operations can block the UI. The review
 lab remains an offline fixture. A successful Linux render cannot verify the

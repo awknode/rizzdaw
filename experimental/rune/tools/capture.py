@@ -58,7 +58,9 @@ def main():
                   'automation': 'automation-panel', 'bounce': 'bounce', 'stretch': 'stretch-editor',
                   'comp': 'comp-panel', 'relink': 'relink', 'record': 'record-panel',
                   'plugins': 'plugin-library', 'tracks': 'tracks-rename', 'settings': 'studio-settings',
-                  'ideas': 'ideas-panel', 'commands': 'command-search'}
+                  'ideas': 'ideas-panel', 'link': 'agent-link', 'dock': 'bottom-dock',
+                  'help': 'dock-dialog', 'styles': 'dock-dialog', 'diagnostics': 'dock-dialog',
+                  'commands': 'command-search'}
         for scene, control in panels.items():
             tree = Path(folder) / f'{scene}.json'
             snap('studio', f'studio/{scene}', '1440x900', '--scene', scene, '--tree', tree)

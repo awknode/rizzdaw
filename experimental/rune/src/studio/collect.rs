@@ -2,6 +2,7 @@ use super::Studio;
 use rune::{FileDialogOptions, Tx};
 
 pub fn start(s: &mut Studio, tx: &mut Tx) {
+    super::link::before_chooser(s);
     let session_id = s.session_id;
     let options = FileDialogOptions {
         title: "Collect project and media in a new subfolder".into(),

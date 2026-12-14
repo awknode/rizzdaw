@@ -13,6 +13,12 @@ pub struct SaveTarget(());
 
 #[cfg(not(unix))]
 impl SaveTarget {
+    pub(super) fn adopt_snapshot(
+        ctl: &Controller,
+        _: std::sync::Arc<rizz_core::Document>,
+    ) -> Result<Self> {
+        Self::adopt(ctl)
+    }
     pub fn adopt(_: &Controller) -> Result<Self> {
         anyhow::bail!("Cannot verify file identity here; use Save As")
     }
@@ -56,7 +62,7 @@ mod guarded {
     }
 
     impl Generation {
-        fn capture(path: &Path, ctl: &Controller) -> Result<Self> {
+        fn capture(path: &Path, saved: &Arc<Document>) -> Result<Self> {
             ensure!(fs::symlink_metadata(path)?.is_file(), STALE);
             let file = File::open(path)?;
             let stamp = file.metadata()?;
@@ -66,10 +72,7 @@ mod guarded {
                 stamp,
                 digest,
             };
-            ensure!(
-                project::read_preserving(path)?.document == *ctl.project(),
-                STALE
-            );
+            ensure!(project::read_preserving(path)?.document == *saved, STALE);
             generation.check(path)?;
             Ok(generation)
         }
@@ -102,6 +105,12 @@ mod guarded {
     impl SaveTarget {
         /// Call only after successful create-new publication, never on Open.
         pub fn adopt(ctl: &Controller) -> Result<Self> {
+            Self::adopt_snapshot(ctl, ctl.project().clone())
+        }
+        pub(in crate::controller) fn adopt_snapshot(
+            ctl: &Controller,
+            saved: Arc<Document>,
+        ) -> Result<Self> {
             let path = ctl.source();
             ensure!(
                 !ctl.undo_stack().is_dirty()
@@ -113,8 +122,8 @@ mod guarded {
             Ok(Self {
                 path: path.to_owned(),
                 session: Arc::downgrade(&ctl.audio.cache),
-                saved: ctl.project().clone(),
-                generation: Generation::capture(path, ctl).context(STALE)?,
+                generation: Generation::capture(path, &saved).context(STALE)?,
+                saved,
             })
         }
 
@@ -127,7 +136,8 @@ mod guarded {
             );
             let path = &self.path;
             self.generation.check(path).context(STALE)?;
-            if !ctl.undo_stack().is_dirty() {
+            let saved = ctl.captured_project()?;
+            if !ctl.undo_stack().is_dirty() && saved == self.saved {
                 return Ok(());
             }
 
@@ -136,10 +146,11 @@ mod guarded {
             // so relative media still resolves and old file handles cannot edit them.
             let backup = path.with_file_name(format!("Rune Backup {}.rizz", ProjectId::new()));
             project::publish(path, &backup, &self.saved, ctl.extensions())?;
-            let staged = ctl.save_copy_to(
-                path.with_file_name(format!(".rune-save-{}.rizz", ProjectId::new())),
+            let staged = ctl.publish_snapshot(
+                &path.with_file_name(format!(".rune-save-{}.rizz", ProjectId::new())),
+                &saved,
             )?;
-            let mut next = Generation::capture(&staged, ctl)?;
+            let mut next = Generation::capture(&staged, &saved)?;
             let dir = File::open(path.parent().context(STALE)?)?;
             dir.sync_all()?;
 
@@ -156,7 +167,7 @@ mod guarded {
             next.stamp = next.file.metadata()?;
             next.check(path).context(STALE)?;
             self.generation = next;
-            self.saved = ctl.project().clone();
+            self.saved = saved;
             ctl.history.mark_saved();
             Ok(())
         }

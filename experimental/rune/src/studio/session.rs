@@ -80,6 +80,10 @@ impl Studio {
         }
     }
     pub fn switch(&mut self, page: Page) {
+        if self.automation.active() && page != Page::Automation {
+            self.notice = "Finish or discard the automation pass first".into();
+            return;
+        }
         self.page = page;
         self.pending = self.pending.max(1);
         if page == Page::Arrange || page == Page::Edit {
@@ -107,6 +111,14 @@ impl Studio {
         }
     }
     fn take_pending(&mut self) -> bool {
+        if self.song.ctl.plugin_editor_open() {
+            self.notice = "Close native plugin editors first".into();
+            return true;
+        }
+        if self.automation.active() {
+            self.notice = "Finish or discard the automation pass first".into();
+            return true;
+        }
         if !self.record.active() {
             return false;
         }
@@ -184,7 +196,8 @@ pub fn quit_request(s: &mut Studio, _: &mut Tx) -> QuitResponse {
         QuitResponse::Quit
     }
 }
-pub fn open(s: &Studio, tx: &mut Tx) {
+pub fn open(s: &mut Studio, tx: &mut Tx) {
+    super::link::before_chooser(s);
     let session_id = s.session_id;
     let opts = FileDialogOptions {
         title: "Open project".into(),
@@ -198,13 +211,14 @@ pub fn open(s: &Studio, tx: &mut Tx) {
         Err(e) => s.notice = format!("Open: {e}"),
     });
 }
-pub fn import_dialog(s: &Studio, tx: &mut Tx) {
+pub fn import_dialog(s: &mut Studio, tx: &mut Tx) {
+    super::link::before_chooser(s);
     let session_id = s.session_id;
     let opts = FileDialogOptions {
         title: "Import audio at playhead".into(),
         ..Default::default()
     }
-    .filter("PCM or float WAV", &["wav"]);
+    .filter("WAV, FLAC or MP3", &["wav", "flac", "mp3"]);
     tx.open_file(opts, move |s: &mut Studio, answer, _| match answer {
         _ if session_id != s.session_id || s.prompt.is_some() => {}
         Ok(Some(path)) => s.import(&path),
@@ -212,7 +226,8 @@ pub fn import_dialog(s: &Studio, tx: &mut Tx) {
         Err(e) => s.notice = format!("Import: {e}"),
     });
 }
-pub fn save_dialog(s: &Studio, tx: &mut Tx, new: bool) {
+pub fn save_dialog(s: &mut Studio, tx: &mut Tx, new: bool) {
+    super::link::before_chooser(s);
     let options = FileDialogOptions {
         title: if new {
             "New project"
@@ -243,9 +258,9 @@ pub fn save_dialog(s: &Studio, tx: &mut Tx, new: bool) {
                     s.request(Transition::New(path), tx);
                     return;
                 }
-                s.notice = match s.song.ctl.save_as(&path) {
-                    Ok(()) => {
-                        s.target = SaveTarget::adopt(&s.song.ctl).ok();
+                s.notice = match s.song.ctl.save_as_verified(&path) {
+                    Ok(target) => {
+                        s.target = target;
                         format!("Saved {}", path.display())
                     }
                     Err(e) => format!("Save: {e:#}"),

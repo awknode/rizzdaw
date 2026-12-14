@@ -86,7 +86,7 @@ pub(super) struct Audio {
     prepared: mpsc::Receiver<Result<Prepared>>,
     lost: bool,
     handle: EngineHandle,
-    plan: Arc<RenderPlan>,
+    pub(super) plan: Arc<RenderPlan>,
     _collector: Collector,
     backend: Arc<EngineStatus>,
     config: EngineConfig,

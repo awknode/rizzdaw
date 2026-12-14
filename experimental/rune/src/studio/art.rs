@@ -491,6 +491,16 @@ impl Palette {
                 true
             })
             .on_key(move |s: &mut Studio, ev, tx| {
+                if ev.key == rune::Key::Tab
+                    && !ev.mods.shift
+                    && !ev.mods.cmd
+                    && !ev.mods.alt
+                    && s.page == super::Page::Arrange
+                {
+                    super::dock::toggle(s);
+                    tx.instant();
+                    return true;
+                }
                 let tracks = s.song.doc().tracks();
                 if tracks.is_empty() {
                     return false;

@@ -1,13 +1,12 @@
 # Desktop command inventory: egui 0.9.0 → Rune Studio
 
-**R3 Studio has 55 direct routes and 7 alternatives for the 62 shipping
+**R3 Studio has 58 direct routes and 4 alternatives for the 62 shipping
 commands.** This is a source inventory, not a desktop replacement verdict.
-No builds, UI journeys or native validation were run for this comparison.
+See [integration evidence](integration-status.md) for tests run separately.
 
 **Shipping desktop:** `apps/rizzdaw` at `745e4ab`. **Candidate:** the `studio`
-binary in `experimental/rune`, `task/R3-studio` at `d06520d` plus in-progress
-Agent Link and native editor changes. Those routes require the R3 integration;
-they are not in `d06520d` alone. See the [historical counts](#r2-additions)
+binary in `experimental/rune`, `task/R3-studio` integrated on `preview/rune`.
+See the [historical counts](#r2-additions)
 and [Studio walkthrough](studio-parity.md).
 
 ## What counts
@@ -35,8 +34,8 @@ narrower demonstrations. Keep the shipping app available for incomplete work.
 
 ### Command inventory
 
-All **62** shipping `COMMANDS` entries, grouped by workflow: **55 direct,
-7 alternative, 0 missing** in the R3 candidate. **Direct** means
+All **62** shipping `COMMANDS` entries, grouped by workflow: **58 direct,
+4 alternative, 0 missing** in the R3 candidate. **Direct** means
 the action or tool launch is wired for supported data, with the shipping key
 where assigned. A direct launch can lead to a narrower tool. **Alternative**
 means the command itself requires a substitute action, destination or result.
@@ -50,8 +49,8 @@ navigation and nudges; the palette and text fields have their own key handling.
 | `NewProject`, `OpenProject` | Ctrl+N, Ctrl+O | Direct · New asks for a file and creates one track. Dirty replacement offers Discard or Cancel. |
 | `Save` | Ctrl+S | Alternative · Save as on opened files and Windows; in-place only for eligible Unix targets created this session. |
 | `SaveAs` | Ctrl+Shift+S | Direct · adopts a fresh `.rizz` sibling. Save copy leaves target and dirty state alone. |
-| `ImportAudio` | — | Alternative · Ctrl+I imports PCM/float WAV at the playhead on the selected track, not tick zero. |
-| `PlayStop` | Space | Alternative · Space plays/pauses; Stop seeks zero rather than the play start. |
+| `ImportAudio` | — | Alternative · Ctrl+I imports WAV and supported FLAC/MP3 at the playhead on the selected track, not tick zero. |
+| `PlayStop` | Space | Direct · Space plays/stops. Shift+Space pauses. The separate Stop button seeks zero. |
 | `ReturnToStart` | Enter | Alternative · use Home. Enter seeks the selected clip. |
 | `GoToStart`, `GoToEnd` | Home, End | Direct · zero or last clip end with timeline focus. |
 | `ToggleLoop`, `LoopSelection` | L, — | Direct · L in Arrange/Edit; Edit → Loop clip spans the selection, including groups. |
@@ -62,7 +61,7 @@ navigation and nudges; the palette and text fields have their own key handling.
 | `Copy`, `Cut`, `Paste`, `Duplicate`, `SelectAll`, `Delete` | Ctrl+C/X/V/D/A, Delete | Direct · Arrange/Edit; Shift-click for groups. Paste targets the selected lane at the playhead. |
 | `Split` | S | Direct · one clip at the playhead in Arrange/Edit. |
 | `Consolidate` | Ctrl+J | Direct · Arrange/Edit/Bounce; join two or more same-track clips to dry audio, not editable MIDI. |
-| `EditSelectedClip` | Ctrl+E | Alternative · opens Edit, not the matching source editor. Choose MIDI, Drums or Sampler explicitly. |
+| `EditSelectedClip` | Ctrl+E | Direct · opens supported note or drum recipes in their editor; otherwise Edit. |
 | `NudgeLeft`, `NudgeRight`, `NudgeUp`, `NudgeDown` | ←/→/↑/↓ | Direct · Edit timeline only; move the current clip by Step or one lane. |
 | `Crossfade`, `ToggleAutoCrossfade` | — | Direct · Ctrl+K → Crossfade selected overlap or Toggle automatic crossfades. Isolated partial audio overlaps only; Auto applies on move/trim, not stacked takes. |
 | `MidiStudio`, `Drums`, `Sampler` | Alt+1/2/3 | Direct · launch narrower editors (§5); Ctrl+5/6 also open MIDI/Drums. |
@@ -72,7 +71,7 @@ navigation and nudges; the palette and text fields have their own key handling.
 | `AgentLink` | — | Direct · Ctrl+K → Agent Link / local pairing. Status or separately authorized transport in Arrange only (§10). |
 | `CommandPalette` | Ctrl+K | Direct · search labels and displayed shortcuts, arrows then Enter or click. No dynamic recent-file or device list. |
 | `ToggleBottomDock` | Tab | Direct · with Arrange timeline focused, toggle the compact Mixer/Devices dock. Ctrl+K also opens it from other pages. |
-| `ToggleBrowser` | — | Alternative · Ctrl+7 opens a project-media page; Ctrl+1 returns to Arrange. |
+| `ToggleBrowser` | — | Direct · Ctrl+7 toggles the project-media page. |
 | `ToggleInspector` | I | Alternative · Arrange/Edit toggles clip detail in Arrange, not a track/multi-edit inspector. |
 | `ShowMixer`, `ShowDevices` | — | Direct · Ctrl+2/3 or workspace tabs. |
 | `ZoomIn`, `ZoomOut`, `ZoomReset` | Ctrl+= or Ctrl++, Ctrl+−, Ctrl+0 | Direct · Arrange/Edit or Ctrl+K; reset fits the song. |
@@ -174,7 +173,7 @@ snapshot cap. Loading and saving can block the UI.
 **Partial:** Ctrl+K searches actions. Browser searches resident media by
 filename, shows a waveform, places audio at the playhead and opens bundled
 examples. It is not the desktop folder library or audition system. Ctrl+I
-accepts WAV up to 64 MiB subject to admission; single-file drop is separate
+accepts WAV and bounded FLAC/MP3 up to 64 MiB subject to admission; single-file drop is separate
 from multi-file placement. See `app/workspace.rs`,
 `app/workspace/shortcuts.rs`, `app/library*`,
 `app/sample_drop.rs`, `app_shell/docks*` and [browser guide](../inspire-browser.md).
@@ -207,8 +206,8 @@ rate is the document hint. After loss, retry in Setup or choose silent output;
 live external inserts can require reopening. F12 shows engine telemetry.
 See `app_shell/{transport,studio}.rs`, `audio.rs`, `windows.rs`, `tests/studio_loop.rs`.
 
-- [ ] Start mid-song, Space twice: egui Stop returns to the play start, unlike
-  Rune pause. Enter/Home seek zero, End seeks project end. Seek while playing;
+- [ ] Start mid-song, Space twice: Stop should return to the play start. Compare
+  Shift+Space pause. Home seeks zero, End seeks project end. Seek while playing;
   edit tempo and verify ruler, bar.beat.tick, playhead and audible timing agree.
 - [ ] Drag a ruler loop, loop a multi-clip span, set 1/2/4/8 bars from the
   playhead's bar, toggle L independently, undo each and reopen. Test empty

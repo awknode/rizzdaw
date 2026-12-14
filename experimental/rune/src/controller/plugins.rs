@@ -234,8 +234,16 @@ impl DocumentController {
     pub fn poll_plugins(&mut self) -> Option<String> {
         let rack = &mut self.audio.plugins;
         let now = std::time::Instant::now();
+        let mut closed = false;
         for event in rack.host.poll() {
             match event {
+                PluginHostEvent::EditorClosed { instance }
+                    if rack.loaded.contains_key(&instance) =>
+                {
+                    // Runtime counters may change without a user edit. Only
+                    // parameter/state notifications should invalidate redo.
+                    closed = true;
+                }
                 PluginHostEvent::RestartRequested { instance }
                 | PluginHostEvent::LatencyChanged { instance, .. }
                     if rack.loaded.contains_key(&instance) =>
@@ -288,7 +296,61 @@ impl DocumentController {
         if pending && self.audio.plugins.dirty.is_empty() {
             return Some("Plugin changes committed".into());
         }
-        None
+        closed.then(|| "Editor closed · checking plugin state".into())
+    }
+
+    pub fn plugin_editor(&self, instance: Id) -> Option<bool> {
+        let host = &self.audio.plugins.host;
+        (self.plugin_live(instance) && host.has_editor(instance))
+            .then(|| host.is_editor_open(instance))
+    }
+
+    pub fn set_plugin_editor(
+        &mut self,
+        target: DeviceTarget,
+        id: DeviceId,
+        open: bool,
+    ) -> Result<()> {
+        let device = slots(self.project())
+            .find(|d| d.id() == id)
+            .context("Missing device")?;
+        let DeviceKind::Clap { instance, .. } = device.kind() else {
+            anyhow::bail!("Select a plugin");
+        };
+        let instance = *instance;
+        let current = self
+            .plugin_editor(instance)
+            .context("No native editor available")?;
+        if current == open {
+            return Ok(());
+        }
+        if !open {
+            self.audio.plugins.host.close_editor(instance);
+            return Ok(());
+        }
+        self.audio.ensure_ready()?;
+        ensure!(
+            self.editable_chain(target)?.iter().any(|d| d.id() == id),
+            "Plugin chain changed"
+        );
+        let name = match target {
+            DeviceTarget::Master => "Master",
+            DeviceTarget::Track(track) => {
+                self.project().track(track).context("Track removed")?.name()
+            }
+        };
+        // Use the desktop's service-owned top-level. No borrowed Rune handle
+        // escapes an event and all native GUI calls stay on the owner thread.
+        self.audio.plugins.host.open_editor(instance, name, None)?;
+        Ok(())
+    }
+
+    pub fn plugin_editor_open(&self) -> bool {
+        self.audio
+            .plugins
+            .loaded
+            .keys()
+            .any(|id| self.audio.plugins.host.is_editor_open(*id))
     }
     pub fn needs_plugin_poll(&self) -> bool {
         self.plugins_active() || !self.audio.plugins.retiring.is_empty()
@@ -593,7 +655,43 @@ impl DocumentController {
         Ok(())
     }
 
-    pub(super) fn export_host(&self) -> Result<PluginHostService> {
+    // Explicit save and export require a fresh snapshot even for native
+    // editors that don't post state notifications. Runtime-only changes
+    // must not create history entries or invalidate redo. Skip offline slots.
+    pub(super) fn captured_project(&self) -> Result<Arc<Document>> {
+        ensure!(
+            !self.plugin_changes_pending() && self.audio.plugins.restart.is_empty(),
+            "Wait for plugin changes before taking a snapshot"
+        );
+        let mut snapshot = self.project().clone();
+        for d in slots(self.project()) {
+            if let DeviceKind::Clap {
+                instance, state, ..
+            } = d.kind()
+                && self.plugin_live(*instance)
+            {
+                let bytes = self
+                    .audio
+                    .plugins
+                    .host
+                    .capture_state(*instance)?
+                    .context("Cannot save live plugin state")?;
+                let updated = Some(Blob::new(bytes));
+                if *state != updated {
+                    snapshot = apply(
+                        &snapshot,
+                        &EditCommand::SetPluginState {
+                            device: d.id(),
+                            state: updated,
+                        },
+                    )?;
+                }
+            }
+        }
+        Ok(snapshot)
+    }
+
+    pub(super) fn export_host(&self, snapshot: &Document) -> Result<PluginHostService> {
         ensure!(
             !self.plugin_changes_pending() && self.audio.plugins.restart.is_empty(),
             "Wait for plugin changes before exporting"
@@ -619,7 +717,7 @@ impl DocumentController {
                     .map_err(anyhow::Error::msg)?;
             }
         }
-        for report in host.restore_instances_from_document(self.project()) {
+        for report in host.restore_instances_from_document(snapshot) {
             ensure!(
                 report.outcome == RestoreOutcome::Restored,
                 "Plugin restore failed: {:?}",
@@ -802,6 +900,15 @@ mod tests {
         };
         assert!(ctl.plugin_live(*instance));
         assert!(!ctl.effect_params(*instance)?.is_empty());
+        if std::env::var_os("RIZZ_TEST_EDITOR").is_some() {
+            assert_eq!(ctl.plugin_editor(*instance), Some(false));
+            ctl.set_plugin_editor(target, id, true)?;
+            assert_eq!(ctl.plugin_editor(*instance), Some(true));
+            ctl.set_plugin_editor(target, id, false)?;
+            assert_eq!(ctl.plugin_editor(*instance), Some(false));
+            settle(&mut ctl)?;
+            assert_eq!(slot.kind(), ctl.project().tracks()[0].devices()[0].kind());
+        }
         ctl.change_effect(target, id, Some(false))?;
         ctl.undo()?;
         assert!(ctl.project().tracks()[0].devices()[0].enabled());

@@ -22,7 +22,7 @@ impl DocumentController {
             !self.plugin_changes_pending(),
             "Wait for pending plugin changes before collecting"
         );
-        let doc = self.project().clone();
+        let doc = self.captured_project()?;
         let source = self.source();
         let ext = self.extensions();
         let limit = project::snapshot_limit(&doc, self.render_rate())?;

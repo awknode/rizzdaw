@@ -1,9 +1,15 @@
 //! Interactive arrangement explorer, using the real document and native Rune shapes.
 #![forbid(unsafe_code)]
 
+#[path = "../studio/dock.rs"]
+mod dock;
 #[cfg(test)]
 #[path = "../studio/journey.rs"]
 mod journey;
+#[path = "../studio/link.rs"]
+mod link;
+use link::AppPaths;
+type Session = Studio;
 
 #[path = "../studio/art.rs"]
 mod art;
@@ -62,6 +68,9 @@ use std::cell::Cell;
 use std::path::PathBuf;
 
 pub struct Studio {
+    dock: dock::State,
+    paths: AppPaths,
+    link: link::State,
     ideas: ideas::State,
     settings: settings::State,
     tracks: tracks::State,
@@ -130,6 +139,9 @@ impl Studio {
             .and_then(|t| t.clips().get(clip))
             .map_or(0, |c| c.start().get());
         Self {
+            dock: Default::default(),
+            paths: AppPaths::local(),
+            link: Default::default(),
             ideas: Default::default(),
             settings: Default::default(),
             tracks: Default::default(),
@@ -184,6 +196,7 @@ impl Studio {
     }
 
     fn run(&mut self, cmd: impl FnOnce(&mut Controller) -> anyhow::Result<()>) {
+        self.link.local();
         let before = self.song.doc().clone();
         self.notice = cmd(&mut self.song.ctl)
             .err()
@@ -255,6 +268,31 @@ impl Studio {
         } else {
             self.run(Controller::play);
         }
+    }
+
+    fn play_stop(&mut self) {
+        if self.playing {
+            self.run(Controller::stop);
+        } else {
+            self.run(Controller::play);
+        }
+    }
+
+    fn edit_selected(&mut self) {
+        let page = match self.selected() {
+            Some(clip) if Controller::midi_grid(clip).is_ok() => Page::Notes,
+            Some(clip) if self.song.ctl.drum_rack(clip.id()).is_ok() => Page::Drums,
+            _ => Page::Edit,
+        };
+        self.switch(page);
+    }
+
+    fn toggle_browser(&mut self) {
+        self.switch(if self.page == Page::Browser {
+            Page::Arrange
+        } else {
+            Page::Browser
+        });
     }
 
     fn select_clip(&mut self, track: usize, clip: usize) {
@@ -331,6 +369,7 @@ impl Studio {
 
 fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     let mut finished = output::poll(s, tx);
+    finished |= link::poll(s, tx);
     finished |= plugins::poll(s, tx);
     finished |= record::poll(s, tx);
     if let Some(message) = s.recovery.tick(&s.song.ctl) {
@@ -345,6 +384,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     }
     let info = s.song.ctl.telemetry();
     if info.device_lost || info.status.fault_reset {
+        automation::cancel(s);
         s.frame = None;
         s.lost = true;
         s.playing = false;
@@ -356,13 +396,14 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     }
     let was = s.playing;
     s.playing = info.status.playing;
-    if !was && !s.playing && s.pending == 0 {
+    if !was && !s.playing && s.pending == 0 && !s.automation.active() {
         if !s.null {
             tx.wake_after(std::time::Duration::from_millis(550));
         }
         return finished;
     }
     s.position = info.position_ticks;
+    finished |= automation::poll(s, tx);
     s.cursor_position();
     let beat = s.position / rizz_core::PPQ;
     let levels = info
@@ -410,6 +451,8 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let footer = 27.0 * scale;
     let bottom = if s.page == Page::Edit {
         164. * scale
+    } else if s.dock.open() {
+        205. * scale
     } else if !s.detail {
         0.0
     } else {
@@ -429,6 +472,10 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .fill(palette.bg)
         .on_drop_files(|s: &mut Studio, paths, tx| {
             if s.prompt.is_none()
+                && !s.commands.is_open()
+                && !s.link.open
+                && !s.dock.modal()
+                && !s.automation.active()
                 && let [path] = paths
             {
                 if path.extension().is_some_and(|ext| {
@@ -441,7 +488,20 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             }
         })
         .on_key_preview(|s: &mut Studio, ev, tx| {
+            s.link.local();
+            if ev.key == rune::Key::Command('d') && ev.mods.alt {
+                link::disconnect(s);
+                return true;
+            }
             if ev.key == rune::Key::Escape {
+                if s.dock.modal() {
+                    s.dock.close_modal();
+                    return true;
+                }
+                if s.link.open {
+                    link::close(s);
+                    return true;
+                }
                 if s.commands.is_open() {
                     s.commands.close();
                     return true;
@@ -465,6 +525,8 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         );
         if s.page == Page::Edit {
             tree = tree.child(edit::dock(s, &palette, w, bottom).absolute(0., h - bottom - footer));
+        } else if s.dock.open() {
+            tree = tree.child(dock::view(s, &palette, w, bottom).absolute(0., h - bottom - footer));
         } else if s.detail {
             tree = tree.child(
                 palette
@@ -526,7 +588,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         "Ctrl+1  Arrange     Ctrl+2  Mixer     Ctrl+3  Devices     Ctrl+4  Edit     Esc  Return to arrangement".to_owned()
     } else {
         format!(
-            "{} tracks    /    {} clips    /    {:.1} kHz    /    {} verified waveforms      ·      Arrows  Select      Enter  Seek      Space  Play / pause      Esc  Arrangement",
+            "{} tracks    /    {} clips    /    {:.1} kHz    /    {} verified waveforms      ·      Arrows  Select      Enter  Seek      Space  Play / stop      Esc  Arrangement",
             song.doc().tracks().len(),
             song.clips,
             song.doc().sample_rate_hint() as f32 / 1000.0,
@@ -545,13 +607,17 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             .child(
                 palette
                     .label(
-                        if s.lost {
-                            "AUDIO OFFLINE"
-                        } else if s.null {
-                            "NULL AUDIO    /    LINK OFFLINE"
-                        } else {
-                            "DEVICE    /    LINK OFFLINE"
-                        },
+                        format!(
+                            "{}    /    {}",
+                            if s.lost {
+                                "OFFLINE"
+                            } else if s.null {
+                                "NULL AUDIO"
+                            } else {
+                                "DEVICE"
+                            },
+                            s.link.label()
+                        ),
                         10.,
                         650.,
                         palette.accent,
@@ -559,6 +625,12 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                     .absolute(w - 205. * scale, 7. * scale),
             ),
     );
+    if s.link.open && s.prompt.is_none() {
+        tree = tree.child(link::view(s, &palette, w, h));
+    }
+    if s.dock.modal() && s.prompt.is_none() {
+        tree = tree.child(dock::overlay(s, &palette, w, h));
+    }
     if s.commands.is_open() && s.prompt.is_none() {
         tree = tree.child(commands::view(s, &palette, w, h));
     }
@@ -600,10 +672,11 @@ fn main() -> anyhow::Result<()> {
         min_size: Some((1100., 620.)),
         poll: Some(poll),
         on_key: Some(|s: &mut Studio, event, tx| {
-            if s.prompt.is_some() || s.commands.is_open() {
+            if s.prompt.is_some() || s.commands.is_open() || s.link.open || s.dock.modal() {
                 return false;
             }
             match &event.key {
+                rune::Key::Function(12) => dock::diagnostics(s),
                 rune::Key::Command('o') => session::open(s, tx),
                 rune::Key::Command('i') => session::import_dialog(s, tx),
                 rune::Key::Command('n') => session::save_dialog(s, tx, true),
@@ -622,16 +695,17 @@ fn main() -> anyhow::Result<()> {
                 rune::Key::Command('4') => s.switch(Page::Edit),
                 rune::Key::Command('5') => s.switch(Page::Notes),
                 rune::Key::Command('6') => s.switch(Page::Drums),
-                rune::Key::Command('7') => s.switch(Page::Browser),
+                rune::Key::Command('7') => s.toggle_browser(),
                 rune::Key::Command('9') => s.switch(Page::Routing),
                 rune::Key::Text(k) if event.mods.alt && k == "3" => s.switch(Page::Sampler),
                 rune::Key::Text(k) if event.mods.alt && k == "5" => s.switch(Page::Routing),
                 rune::Key::Text(k) if event.mods.alt && k == "6" => s.switch(Page::Ideas),
                 rune::Key::Text(k) if event.mods.alt && k == "1" => s.switch(Page::Notes),
                 rune::Key::Text(k) if event.mods.alt && k == "2" => s.switch(Page::Drums),
-                rune::Key::Command('e') => s.switch(Page::Edit),
+                rune::Key::Command('e') => s.edit_selected(),
                 rune::Key::Command('8') => s.switch(Page::Output),
-                rune::Key::Text(k) if k == " " && !event.mods.cmd => s.toggle(),
+                rune::Key::Text(k) if k == " " && !event.mods.cmd && event.mods.shift => s.toggle(),
+                rune::Key::Text(k) if k == " " && !event.mods.cmd => s.play_stop(),
                 rune::Key::Command('z') if !event.mods.shift => s.run(|c| c.undo().map(|_| ())),
                 rune::Key::Command('z' | 'y') => s.run(|c| c.redo().map(|_| ())),
                 _ => return edit::shortcut(s, event),
@@ -648,6 +722,11 @@ fn main() -> anyhow::Result<()> {
             ("notes", |s| s.switch(Page::Notes)),
             ("drums", |s| s.switch(Page::Drums)),
             ("commands", commands::open),
+            ("link", link::show),
+            ("dock", dock::toggle),
+            ("help", dock::help),
+            ("styles", dock::styles),
+            ("diagnostics", dock::diagnostics),
             ("browser", |s| s.switch(Page::Browser)),
             ("routing", |s| s.switch(Page::Routing)),
             ("sampler", |s| s.switch(Page::Sampler)),

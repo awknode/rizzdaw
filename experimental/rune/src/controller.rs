@@ -46,6 +46,7 @@ pub use audio::Telemetry;
 
 /// Non-RT owner. Keep the document private so the graph cannot fall behind edits.
 pub struct DocumentController {
+    auto_crossfade: bool,
     audio: Audio,
     history: UndoStack,
     source: PathBuf,
@@ -95,11 +96,14 @@ impl DocumentController {
 
     /// Adopt a new verified sibling as the saved session. Never replace an input file.
     pub fn save_as(&mut self, path: &Path) -> Result<()> {
+        self.save_as_verified(path).map(drop)
+    }
+    pub fn save_as_verified(&mut self, path: &Path) -> Result<Option<save::SaveTarget>> {
         self.commit_plugin_changes()?;
-        let path = self.save_copy_to(path)?;
-        self.source = path;
+        let saved = self.captured_project()?;
+        self.source = self.publish_snapshot(path, &saved)?;
         self.history.mark_saved();
-        Ok(())
+        Ok(save::SaveTarget::adopt_snapshot(self, saved).ok())
     }
     /// Blocking load. `null_audio` uses the real engine on a timed null driver.
     pub fn open(path: impl AsRef<Path>, null_audio: bool) -> Result<Self> {
@@ -122,6 +126,7 @@ impl DocumentController {
         let audio = Audio::start(&loaded.document, &source, null_audio, &mut warnings)?;
         let import_remaining = project::snapshot_limit(&loaded.document, audio.map.sample_rate())?;
         Ok(Self {
+            auto_crossfade: false,
             audio,
             history: UndoStack::new(loaded.document),
             source,
@@ -262,16 +267,10 @@ impl DocumentController {
     }
 
     pub fn save_copy_to(&self, path: impl AsRef<Path>) -> Result<PathBuf> {
+        self.publish_snapshot(path.as_ref(), self.captured_project()?.as_ref())
+    }
+    fn publish_snapshot(&self, path: &Path, saved: &Document) -> Result<PathBuf> {
         project::admission(self.project(), self.render_rate(), self.source())?;
-        ensure!(
-            !self.plugin_changes_pending(),
-            "Wait for pending plugin changes before saving"
-        );
-        project::publish(
-            &self.source,
-            path.as_ref(),
-            self.project(),
-            &self.extensions,
-        )
+        project::publish(&self.source, path, saved, &self.extensions)
     }
 }

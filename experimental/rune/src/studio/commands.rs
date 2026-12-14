@@ -58,7 +58,9 @@ enum Action {
 use Action::{Edit, Run, Show};
 
 const COMMANDS: &[(&str, &str, Action)] = &[
-    ("Play / pause", "Space", Run(|s, _| s.toggle())),
+    ("Play / stop", "Space", Run(|s, _| s.play_stop())),
+    ("Play / pause", "Shift+Space", Run(|s, _| s.toggle())),
+    ("Return to start", "Home", Run(|s, _| s.seek(0))),
     ("Undo", "Ctrl+Z", Run(|s, _| s.run(|c| c.undo().map(drop)))),
     (
         "Redo",
@@ -77,17 +79,22 @@ const COMMANDS: &[(&str, &str, Action)] = &[
         "Ctrl+N",
         Run(|s, tx| session::save_dialog(s, tx, true)),
     ),
-    ("Open project…", "Ctrl+O", Run(|s, tx| session::open(s, tx))),
+    ("Open project…", "Ctrl+O", Run(session::open)),
     (
-        "Import audio WAV…",
+        "Import audio WAV / FLAC / MP3…",
         "Ctrl+I",
-        Run(|s, tx| session::import_dialog(s, tx)),
+        Run(session::import_dialog),
     ),
     ("Export WAV / output", "Ctrl+8", Show(Page::Output)),
     ("Arrange", "Ctrl+1", Show(Page::Arrange)),
     ("Mixer", "Ctrl+2", Show(Page::Mixer)),
     ("Devices / effects", "Ctrl+3", Show(Page::Devices)),
-    ("Edit clips", "Ctrl+4 / Ctrl+E", Show(Page::Edit)),
+    ("Edit clips", "Ctrl+4", Show(Page::Edit)),
+    (
+        "Edit selected clip",
+        "Ctrl+E",
+        Run(|s, _| s.edit_selected()),
+    ),
     (
         "MIDI notes / piano roll",
         "Ctrl+5 / Alt+1",
@@ -98,9 +105,47 @@ const COMMANDS: &[(&str, &str, Action)] = &[
         "Ctrl+6 / Alt+2",
         Show(Page::Drums),
     ),
-    ("Browser", "", Show(Page::Browser)),
+    ("Toggle browser", "Ctrl+7", Run(|s, _| s.toggle_browser())),
     ("Routing", "", Show(Page::Routing)),
     ("Sampler", "", Show(Page::Sampler)),
+    (
+        "Crossfade selected overlap",
+        "",
+        Run(|s, _| super::comp::crossfade(s)),
+    ),
+    (
+        "Toggle automatic crossfades",
+        "",
+        Run(|s, _| super::comp::toggle_auto(s)),
+    ),
+    ("Import MIDI file", "", Run(super::notes::import)),
+    ("Export MIDI file", "", Run(super::notes::export)),
+    (
+        "Toggle bottom dock",
+        "Tab",
+        Run(|s, _| super::dock::toggle(s)),
+    ),
+    (
+        "Help / keyboard shortcuts",
+        "",
+        Run(|s, _| super::dock::help(s)),
+    ),
+    ("Style gallery", "", Run(|s, _| super::dock::styles(s))),
+    (
+        "Developer diagnostics overlay",
+        "F12",
+        Run(|s, _| super::dock::diagnostics(s)),
+    ),
+    (
+        "Agent Link / local pairing",
+        "",
+        Run(|s, _| super::link::show(s)),
+    ),
+    (
+        "Disconnect Agent Link",
+        "Ctrl+Alt+D",
+        Run(|s, _| super::link::disconnect(s)),
+    ),
     ("Ideas / recipe preview", "Alt+6", Show(Page::Ideas)),
     ("Settings / audio output / About", "", Show(Page::Settings)),
     (

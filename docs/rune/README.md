@@ -38,11 +38,13 @@ Click **Tools ›** to reach automation, stretch, bounce, comping, media repair,
 recording, plugins, tracks, output setup and Ideas. **‹ Studio** returns to
 the main tabs. The loader uses resident media and opens external inserts
 offline. Scan a trusted folder and explicitly activate supported stereo
-effects in Plugins. Loading and saving are synchronous. Use disposable copies.
+effects or MIDI instruments in Plugins. Use **Open editor** on a compatible
+instance. Loading and saving are synchronous. Use disposable copies.
 
 The arrangement has initial focus. Left/right select clips, up/down find the
 containing or nearest clip at the same time, Enter seeks, and Escape returns
-from the inspector. Space plays or pauses. In either dB row, focus a stepper
+from the inspector. Space plays/stops, Shift+Space plays/pauses. Tab on the
+timeline toggles the bottom dock. In either dB row, focus a stepper
 and use arrows for 1 dB, Shift+arrows for 0.1 dB. Wheel scrolls tracks,
 Shift+wheel pans, and Ctrl+wheel zooms at the pointer. Drag the inspector
 divider or use its arrow keys. The top-right View button cycles appearances.

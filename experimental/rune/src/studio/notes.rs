@@ -61,6 +61,7 @@ fn current(s: &Studio) -> Option<&Arc<Clip>> {
 }
 
 pub fn import(s: &mut Studio, tx: &mut Tx) {
+    super::link::before_chooser(s);
     let Some(track) = s.song.doc().tracks().get(s.track) else {
         s.notice = "Add a track before importing MIDI".into();
         return;
@@ -115,6 +116,7 @@ pub fn import(s: &mut Studio, tx: &mut Tx) {
 }
 
 pub fn export(s: &mut Studio, tx: &mut Tx) {
+    super::link::before_chooser(s);
     let Some(source) = current(s)
         .filter(|c| Controller::midi_grid(c).is_ok_and(|g| !g.notes.is_empty()))
         .cloned()
