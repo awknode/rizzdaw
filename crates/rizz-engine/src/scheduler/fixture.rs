@@ -55,6 +55,9 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
         if t.forge.is_some() {
             return Err("native instruments require serial voice state");
         }
+        if t.devices.iter().any(|d| !d.modulation.is_empty()) {
+            return Err("modulated devices require serial source history");
+        }
         if !route.keys.is_empty() {
             return Err("worker fixtures require unkeyed inserts");
         }
@@ -71,6 +74,7 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
             || !patch.pan.is_empty()
             || !patch.cutoff.is_empty();
         tracks.push(TrackRt {
+            modulation: None,
             forge: None,
             devices: t.devices.iter().map(device).collect::<Result<_, _>>()?,
             l: audio(),

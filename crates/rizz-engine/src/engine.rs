@@ -663,6 +663,9 @@ impl Engine {
             if std::mem::take(&mut transport.reset_mix) {
                 rt.history.reset();
                 for t in &mut rt.tracks {
+                    if let Some(modulation) = &mut t.modulation {
+                        modulation.reset();
+                    }
                     t.pdc.reset();
                     t.clip_delay.reset();
                     t.signal_delay.reset();
