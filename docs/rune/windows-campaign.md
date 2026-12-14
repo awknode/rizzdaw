@@ -149,3 +149,39 @@ AC power. Raw: C:/tmp/bench/warm-series.jsonl
 Caveats: iGPU not RTX 4070 (adapter selection unresolved), window-visible
 not first-useful-frame, null audio, layout-only workload. Interaction frame
 times and GPU timing still required per docs/rune/performance.md.
+
+
+## Plugin hosting verification (Windows, opt-in fixtures)
+
+- Built rizz-test-plugin both variants (default effect + instrument).
+- approved_instrument_plays_midi_and_requires_fresh_consent: PASS —
+  instrument load, MIDI render, consent re-verification.
+- approved_effect_survives_reopen_and_reactivation: PASS — insert, params,
+  bypass/undo, save, offline reopen, scan-adoption reactivation, export
+  unblocking, param edit persistence across undo/redo.
+- NOTE: tests need two SEPARATE fixture builds; RIZZ_TEST_PLUGIN=default
+  build, RIZZ_TEST_INSTRUMENT=instrument build. Same dll for both fails.
+- Still open: native editor windows on Windows (RIZZ_TEST_EDITOR path),
+  commercial Surge XT/TDR Nova through the Rune controller, child-process
+  crash-isolated scanning through Studio UI.
+
+## GPU adapter selection
+
+- Default: Intel UHD (iGPU drives primary display) — wgpu automatic.
+- WGPU_ADAPTER_NAME="RTX 4070" selects the discrete NVIDIA GeForce RTX 4070
+  Laptop GPU (Dx12, DiscreteGpu) — VERIFIED working, renders correctly.
+- Framework supports .gpu_power_preference(HighPerformance) in AppSpec.
+  Product decision needed: default HighPerformance vs setting vs env.
+
+
+## Commercial plugin verification (Windows)
+
+- New opt-in probe commercial_vst3_effect_activates_and_reopens
+  (RIZZ_TEST_VST3_EFFECT): TDR Nova — scan, insert, live playback params,
+  save, offline reopen, scan-adoption reactivation, export unblocking,
+  editor open/close state cycle. PASS (1.6 s).
+- Scope honesty: editor test proves host editor-window lifecycle commands
+  succeed with a real commercial VST3 without crashing; it does NOT prove
+  visible correct native window content — needs real-app verification.
+- Version alignment: cherry-picked 0.9.0 version bump + Surge acceptance
+  fix from main; rune workspace lockfile regenerated (8 rizz crates only).

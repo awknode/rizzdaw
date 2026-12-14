@@ -2337,7 +2337,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rizz-audio-io"
-version = "0.8.3"
+version = "0.9.0"
 dependencies = [
  "cpal",
  "crossbeam-channel",
@@ -2348,7 +2348,7 @@ dependencies = [
 
 [[package]]
 name = "rizz-core"
-version = "0.8.3"
+version = "0.9.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -2357,14 +2357,14 @@ dependencies = [
 
 [[package]]
 name = "rizz-dsp"
-version = "0.8.3"
+version = "0.9.0"
 dependencies = [
  "rizz-core",
 ]
 
 [[package]]
 name = "rizz-engine"
-version = "0.8.3"
+version = "0.9.0"
 dependencies = [
  "rizz-core",
  "rizz-dsp",
@@ -2377,7 +2377,7 @@ dependencies = [
 
 [[package]]
 name = "rizz-media"
-version = "0.8.3"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "rizz-core",
@@ -2389,7 +2389,7 @@ dependencies = [
 
 [[package]]
 name = "rizz-persist"
-version = "0.8.3"
+version = "0.9.0"
 dependencies = [
  "base64",
  "blake3",
@@ -2403,7 +2403,7 @@ dependencies = [
 
 [[package]]
 name = "rizz-plugin"
-version = "0.8.3"
+version = "0.9.0"
 dependencies = [
  "rizz-core",
  "serde",
@@ -2413,7 +2413,7 @@ dependencies = [
 
 [[package]]
 name = "rizz-plugin-clap"
-version = "0.8.3"
+version = "0.9.0"
 dependencies = [
  "clack-extensions",
  "clack-host",

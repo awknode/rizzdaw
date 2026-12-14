@@ -959,4 +959,66 @@ mod tests {
         assert_eq!(gain(&ctl), Some(0.25));
         Ok(())
     }
+
+    // Commercial matrix probe: point RIZZ_TEST_VST3_EFFECT at an installed
+    // supported stereo VST3 (the Windows verification machine uses TDR Nova).
+    // Exercises scan, insert, live render params, reopen and reactivation
+    // through the same controller path as the project-owned fixture.
+    #[test]
+    #[ignore = "requires RIZZ_TEST_VST3_EFFECT pointing to an installed commercial VST3"]
+    fn commercial_vst3_effect_activates_and_reopens() -> Result<()> {
+        let module = PathBuf::from(
+            std::env::var_os("RIZZ_TEST_VST3_EFFECT").context("RIZZ_TEST_VST3_EFFECT")?,
+        );
+        let plugins = rizz_plugin_clap::scan_one(&module)?;
+        let desc = plugins
+            .iter()
+            .find(|d| !d.is_instrument && d.is_supported())
+            .context("no supported effect in module")?;
+        let plugin = desc.id.clone();
+        let mut cache = ScanCache::new();
+        cache.upsert(CacheEntry {
+            key: FileKey::from_file(&module)?,
+            status: EntryStatus::Ok { plugins },
+        });
+        let root = Dir(std::env::temp_dir().join(format!("rune-comm-{}", Id::new())));
+        fs::create_dir(&root.0)?;
+        let source = Controller::create(&root.0.join("Commercial.rizz"))?;
+        let mut ctl = Controller::open(&source, true)?;
+        let track = ctl.project().tracks()[0].id();
+        ctl.import_audio(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow/break.wav"),
+            track,
+            0,
+        )?;
+        let target = DeviceTarget::Track(track);
+        ctl.adopt_scan(cache.clone());
+        let id = ctl.add_effect(target, &plugin)?;
+        let slot = ctl.project().tracks()[0].devices()[0].clone();
+        let DeviceKind::Clap { instance, .. } = slot.kind() else {
+            unreachable!()
+        };
+        assert!(ctl.plugin_live(*instance));
+        assert!(!ctl.effect_params(*instance)?.is_empty());
+        ctl.play()?;
+        settle(&mut ctl)?;
+        let saved = ctl.save_copy()?;
+        let cache = ctl.plugin_cache().clone();
+        drop(ctl);
+        let mut ctl = Controller::open_preserving(&saved, true)?;
+        assert_eq!(ctl.offline_inserts(), 1);
+        ctl.adopt_scan(cache);
+        ctl.activate_effect(id)?;
+        assert_eq!(ctl.offline_inserts(), 0);
+        assert!(ctl.plugin_live(*instance));
+        assert!(ctl.export_wav()?.metadata()?.len() > 44);
+        if std::env::var_os("RIZZ_TEST_EDITOR").is_some() {
+            ctl.set_plugin_editor(target, id, true)?;
+            assert_eq!(ctl.plugin_editor(*instance), Some(true));
+            settle(&mut ctl)?;
+            ctl.set_plugin_editor(target, id, false)?;
+            assert_eq!(ctl.plugin_editor(*instance), Some(false));
+        }
+        Ok(())
+    }
 }
