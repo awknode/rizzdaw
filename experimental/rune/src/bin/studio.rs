@@ -708,8 +708,6 @@ fn main() -> anyhow::Result<()> {
                 rune::Key::Text(k) if event.mods.alt && k == "2" => s.switch(Page::Drums),
                 rune::Key::Command('e') => s.edit_selected(),
                 rune::Key::Command('8') => s.switch(Page::Output),
-                rune::Key::Text(k) if k == " " && !event.mods.cmd && event.mods.shift => s.toggle(),
-                rune::Key::Text(k) if k == " " && !event.mods.cmd => s.play_stop(),
                 rune::Key::Command('z') if !event.mods.shift => s.run(|c| c.undo().map(|_| ())),
                 rune::Key::Command('z' | 'y') => s.run(|c| c.redo().map(|_| ())),
                 _ => return edit::shortcut(s, event),
@@ -749,6 +747,24 @@ fn main() -> anyhow::Result<()> {
         ..AppSpec::without_init("RizzDAW  /  Rune", (1440., 900.), view)
     }
     .with_state(state)
+    // Space is a transport shortcut everywhere outside text entry. A capture hook is
+    // necessary because focused controls otherwise consume Space before AppSpec::on_key.
+    .on_key_capture(|s: &mut Studio, event, tx| {
+        if tx.text_focused()
+            || s.prompt.is_some()
+            || s.commands.is_open()
+            || s.link.open
+            || s.dock.modal()
+        {
+            return false;
+        }
+        match &event.key {
+            rune::Key::Text(k) if k == " " && !event.mods.cmd && event.mods.shift => s.toggle(),
+            rune::Key::Text(k) if k == " " && !event.mods.cmd => s.play_stop(),
+            _ => return false,
+        }
+        true
+    })
     .on_close_request(session::close_request)
     .on_quit_request(session::quit_request)
     .run();
