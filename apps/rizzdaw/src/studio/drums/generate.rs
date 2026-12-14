@@ -3,10 +3,234 @@
 //! Every generator validates the rack first, works on sixteenth-note steps and
 //! promotes v1 recipes to v2 when it writes extended data.
 
+#![allow(dead_code)] // The lead wires the Studio controls; the CLI uses the same module.
+
+use rizz_engine::rack::{Expression, Rack};
+
+/// Which lane and figure a fill writes into its final steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FillKind {
+    /// Snare hits every step: 1/16 in the first half, 1/32 ratchets in the second.
+    SnareRoll,
+    /// A descending pitched run on the first `perc` pad.
+    TomRun,
+    /// Clear kick hits inside the fill span.
+    KickDrop,
+}
+
+/// Euclidean rhythm E(k, n) as one bool per step. Positive `rotation` shifts
+/// onsets later (to the right); negative rotation shifts them earlier.
+pub fn euclidean(k: u8, n: u8, rotation: i32) -> Result<Vec<bool>, String> {
+    let (k, n) = (usize::from(k), usize::from(n));
+    if !(1..=64).contains(&n) {
+        return Err("Expected Euclidean length n 1–64".into());
+    }
+    if k > n {
+        return Err("Expected Euclidean pulses k 0–n".into());
+    }
+    let rotation = rotation.rem_euclid(n as i32) as usize;
+    Ok((0..n)
+        .map(|step| (((step + n - rotation) % n) * k) % n < k)
+        .collect())
+}
+
+/// Replace one lane with E(k, n), tiled across the rack, using `velocity`.
+pub fn apply_euclidean(
+    rack: &mut Rack,
+    pad: usize,
+    k: u8,
+    n: u8,
+    rotation: i32,
+    velocity: u8,
+) -> Result<(), String> {
+    rack.validate()?;
+    if !(1..=127).contains(&velocity) {
+        return Err("Expected step velocity 1–127".into());
+    }
+    let pattern = euclidean(k, n, rotation)?;
+    if pad >= rack.pads.len() {
+        return Err("Pad index outside this rack".into());
+    }
+    let steps = rack.steps();
+    rack.version = 2;
+    rack.length = steps as u8;
+    let lane = &mut rack.pads[pad];
+    lane.clear();
+    lane.cycle = 0;
+    for step in 0..steps {
+        if pattern[step % pattern.len()] {
+            let (page, col) = page_col(step);
+            lane.page_mut(page)[col] = velocity;
+        }
+    }
+    Ok(())
+}
+
+/// Write one of the fill figures into the final 1 or 2 beats (4 or 8 steps).
+pub fn fill(rack: &mut Rack, beats: u8, kind: FillKind) -> Result<(), String> {
+    rack.validate()?;
+    if !(1..=2).contains(&beats) {
+        return Err("Expected fill length of 1 or 2 beats".into());
+    }
+    let steps = rack.steps();
+    let length = usize::from(beats) * 4;
+    let start = steps - length;
+    let sound = match kind {
+        FillKind::SnareRoll => "snare",
+        FillKind::TomRun => "perc",
+        FillKind::KickDrop => "kick",
+    };
+    let index = rack
+        .pads
+        .iter()
+        .position(|p| p.sound == sound)
+        .ok_or_else(|| format!("Add a {sound} pad for this fill"))?;
+    rack.version = 2;
+    rack.length = steps as u8;
+    let lane = &mut rack.pads[index];
+    for offset in 0..length {
+        let step = start + offset;
+        let (page, col) = page_col(step);
+        match kind {
+            FillKind::SnareRoll => {
+                lane.page_mut(page)[col] = lerp(offset, length, 84, 124) as u8;
+                reset_cell(&mut lane.expression[page], col);
+                lane.expression[page].ratchets[col] = if offset < length / 2 { 1 } else { 2 };
+            }
+            FillKind::TomRun => {
+                lane.page_mut(page)[col] = lerp(offset, length, 118, 90) as u8;
+                reset_cell(&mut lane.expression[page], col);
+                lane.expression[page].pitch[col] = lerp(offset, length, 5, -5) as i8;
+            }
+            FillKind::KickDrop => {
+                lane.page_mut(page)[col] = 0;
+                reset_cell(&mut lane.expression[page], col);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Four- or eight-bar snare build: hit density doubles each stage and the
+/// final bar uses 1/32 ratchets.
+pub fn build_plan(bars: u8) -> Result<Vec<[u8; 16]>, String> {
+    if !matches!(bars, 4 | 8) {
+        return Err("Expected a 4- or 8-bar build".into());
+    }
+    let count = usize::from(bars);
+    let mut plan = vec![[0u8; 16]; count];
+    for (bar, row) in plan.iter_mut().enumerate() {
+        let interval = [8usize, 4, 2, 1][bar * 4 / count];
+        let velocity = lerp(bar, count, 48, 124) as u8;
+        for step in (0..16).step_by(interval) {
+            row[step] = velocity;
+        }
+    }
+    Ok(plan)
+}
+
+/// Apply the four-bar build to the snare lane. An eight-bar rack is not part
+/// of the v2 format yet; `build_plan(8)` returns that plan for future racks.
+pub fn apply_build(rack: &mut Rack, bars: u8) -> Result<(), String> {
+    rack.validate()?;
+    let plan = build_plan(bars)?;
+    if plan.len() > 4 {
+        return Err("Rack v2 holds at most 4 bars; an 8-bar build needs a longer rack".into());
+    }
+    let index = rack
+        .pads
+        .iter()
+        .position(|p| p.sound == "snare")
+        .ok_or("Add a snare pad for builds")?;
+    rack.version = 2;
+    rack.length = (plan.len() * 16) as u8;
+    let lane = &mut rack.pads[index];
+    lane.clear();
+    lane.cycle = 0;
+    for (page, row) in plan.iter().enumerate() {
+        lane.page_mut(page).copy_from_slice(row);
+        if page + 1 == plan.len() {
+            for col in 0..16 {
+                if row[col] > 0 {
+                    lane.expression[page].ratchets[col] = 2;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Half-time feel: collapse each bar's snare hits onto beat 3 (step 8) and
+/// keep kick hits only on beats 1 and 3. Other lanes are unchanged.
+pub fn half_time(rack: &mut Rack) -> Result<(), String> {
+    rack.validate()?;
+    let snare = rack
+        .pads
+        .iter()
+        .position(|p| p.sound == "snare")
+        .ok_or("Add a snare pad for half-time")?;
+    let kick = rack
+        .pads
+        .iter()
+        .position(|p| p.sound == "kick")
+        .ok_or("Add a kick pad for half-time")?;
+    let steps = rack.steps();
+    let bars = rack.bars() as usize;
+    let lane = &mut rack.pads[snare];
+    for bar in 0..bars {
+        let old = *lane.page(bar);
+        let expr = lane.expression[bar];
+        let mut best: Option<(u8, usize)> = None;
+        for (col, &velocity) in old.iter().enumerate() {
+            if velocity > 0 && best.is_none_or(|(v, _)| velocity > v) {
+                best = Some((velocity, col));
+            }
+        }
+        lane.page_mut(bar).fill(0);
+        lane.expression[bar] = Expression::default();
+        if let Some((velocity, col)) = best {
+            lane.page_mut(bar)[8] = velocity;
+            let target = &mut lane.expression[bar];
+            target.probability[8] = expr.probability[col];
+            target.ratchets[8] = expr.ratchets[col];
+            target.shift[8] = expr.shift[col];
+            target.pitch[8] = expr.pitch[col];
+            target.pan[8] = expr.pan[col];
+        }
+    }
+    let lane = &mut rack.pads[kick];
+    for bar in 0..bars {
+        for col in 0..16 {
+            if col != 0 && col != 8 {
+                lane.page_mut(bar)[col] = 0;
+                reset_cell(&mut lane.expression[bar], col);
+            }
+        }
+    }
+    rack.version = 2;
+    rack.length = steps as u8;
+    Ok(())
+}
+
+fn page_col(step: usize) -> (usize, usize) {
+    (step / 16, step % 16)
+}
+
+fn reset_cell(expr: &mut Expression, col: usize) {
+    expr.probability[col] = 100;
+    expr.ratchets[col] = 1;
+    expr.shift[col] = 0;
+    expr.pitch[col] = 0;
+    expr.pan[col] = 0;
+}
+
+fn lerp(index: usize, length: usize, first: i32, last: i32) -> i32 {
+    first + (last - first) * index as i32 / (length as i32 - 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rizz_engine::rack::Rack;
 
     fn rack() -> Rack {
         let mut rack = Rack::preset("pulse").unwrap();
@@ -31,8 +255,14 @@ mod tests {
             .map(|&hit| if hit { 'x' } else { '.' })
             .collect();
         assert_eq!(text, "x..x..x.");
-        assert_eq!(euclidean(3, 8, 1).unwrap(), euclidean(3, 8, 0).unwrap().rotate_right(1));
-        assert_eq!(euclidean(3, 8, -1).unwrap(), euclidean(3, 8, 0).unwrap().rotate_left(1));
+        assert_eq!(
+            euclidean(3, 8, 1).unwrap(),
+            euclidean(3, 8, 0).unwrap().rotate_right(1)
+        );
+        assert_eq!(
+            euclidean(3, 8, -1).unwrap(),
+            euclidean(3, 8, 0).unwrap().rotate_left(1)
+        );
         assert!(euclidean(9, 8, 0).is_err());
         assert!(euclidean(0, 0, 0).is_err());
     }
@@ -101,11 +331,7 @@ mod tests {
         rack.validate().unwrap();
         assert_eq!(rack.length, 64);
         for page in 0..4 {
-            let count = rack.pads[1]
-                .page(page)
-                .iter()
-                .filter(|&&v| v > 0)
-                .count();
+            let count = rack.pads[1].page(page).iter().filter(|&&v| v > 0).count();
             assert_eq!(count, [2, 4, 8, 16][page]);
         }
         assert_eq!(rack.pads[1].expression[3].ratchets[0], 2);
