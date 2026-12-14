@@ -1,4 +1,7 @@
-use super::{Seed, tables::Tables};
+use super::{
+    Seed,
+    tables::{TableBank, Tables},
+};
 
 #[derive(Clone, Copy)]
 pub enum Warp {
@@ -28,11 +31,98 @@ pub trait Oscillator: Send {
 }
 
 #[derive(Default)]
-pub struct Osc;
+pub struct Osc {
+    phases: [f64; 16],
+    starting: bool,
+}
+
+fn unit(x: f32) -> f32 {
+    if x.is_finite() { x.clamp(0., 1.) } else { 0. }
+}
+
+// Return read phase and worst local rate multiplier for mip selection.
+fn warp(x: f64, mode: Warp, a: f64) -> (f64, f64) {
+    match mode {
+        Warp::None => (x, 1.),
+        Warp::Bend => (x + a * x * (1. - x), 1. + a),
+        Warp::Sync => (x * (1. + 7. * a), 1. + 7. * a),
+        Warp::Mirror => (x + a * (2. * x.min(1. - x) - x), 1. + a),
+        Warp::PulseWidth => {
+            let width = 0.5 - 0.49 * a;
+            let y = if x < width {
+                0.5 * x / width
+            } else {
+                0.5 + 0.5 * (x - width) / (1. - width)
+            };
+            (y, 0.5 / width)
+        }
+    }
+}
+
 impl Oscillator for Osc {
-    fn reset(&mut self, _: Seed) {}
-    fn next(&mut self, _: &Tables, _: f64, _: OscParams) -> [f32; 2] {
-        [0.; 2]
+    fn reset(&mut self, seed: Seed) {
+        let mut state =
+            (seed.note_tick as u64) ^ u64::from(seed.key).wrapping_mul(0xd1342543de82ef95);
+        for phase in &mut self.phases {
+            state = state.wrapping_add(0x9e3779b97f4a7c15);
+            let z = (state ^ (state >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+            let z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+            *phase = ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64;
+        }
+        self.starting = true;
+    }
+    fn next(&mut self, tables: &Tables, step: f64, p: OscParams) -> [f32; 2] {
+        if !step.is_finite() {
+            return [0.; 2];
+        }
+        if self.starting {
+            for phase in &mut self.phases {
+                *phase *= f64::from(unit(p.random));
+            }
+            self.starting = false;
+        }
+        let n = p.unison.clamp(1, 16) as usize;
+        let cents = 100. * unit(p.detune_cents / 100.);
+        let curve = p.curve.max(0.25).clamp(0.25, 4.);
+        let blend = unit(p.blend);
+        let mut out = [0.; 2];
+        let mut power = 0.;
+        let mut coherent = 0.;
+        for (i, phase) in self.phases[..n].iter_mut().enumerate() {
+            // Symmetric grid; the innermost pair shares the centre role
+            // for even stacks. A duet blends directly between its two voices.
+            let offset = 2 * i as i32 + 1 - n as i32;
+            let x = offset as f32 / (n - 1).max(1) as f32;
+            let tune = x.signum() * x.abs().powf(curve) * cents;
+            let rate = (step * (f64::from(tune) / 1200.).exp2()).clamp(-0.5, 0.5);
+            let (read, mult) = warp(*phase, p.warp, unit(p.amount).into());
+            let sample = tables.sample(read, p.pos, rate * mult);
+            *phase = (*phase + rate).rem_euclid(1.);
+            let centre = if n == 2 { i == 0 } else { offset.abs() <= 1 };
+            let gain = if n == 1 {
+                1.
+            } else if centre {
+                1. - blend
+            } else {
+                blend
+            };
+            let pan = x * unit(p.spread);
+            let l = gain * (1. - pan).sqrt();
+            let r = gain * (1. + pan).sqrt();
+            out[0] += l * sample;
+            out[1] += r * sample;
+            power += gain * gain;
+            coherent += (l + r) * 0.5;
+        }
+        let norm = if cents == 0. && unit(p.random) == 0. {
+            coherent
+        } else {
+            power.sqrt()
+        };
+        out.map(|s| {
+            let y = s / norm;
+            if y.is_normal() { y } else { 0. }
+        })
     }
 }
 
@@ -60,4 +150,118 @@ fn v1_interpolates_and_plays_cycle() {
     };
     let energy: f32 = (0..100).map(|_| osc.next(&bank, 0.01, p)[0].powi(2)).sum();
     assert!(energy > 1. && energy <= 101.);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tables::{CYCLE, TableBank};
+    use super::*;
+    use rustfft::{FftPlanner, num_complex::Complex};
+
+    const P: OscParams = OscParams {
+        pos: 0.,
+        warp: Warp::None,
+        amount: 0.,
+        unison: 1,
+        detune_cents: 10.,
+        curve: 1.,
+        spread: 0.5,
+        blend: 0.5,
+        random: 0.,
+    };
+    fn sine() -> [f32; CYCLE] {
+        std::array::from_fn(|i| (std::f32::consts::TAU * i as f32 / CYCLE as f32).sin())
+    }
+
+    #[test]
+    fn saw_stepped_sweep_alias_floor() {
+        let bank = Tables::build(&[std::array::from_fn(|i| i as f32 / 1024. - 1.)]).unwrap();
+        // Coherent 10 Hz bins; include pitches not dividing the sample rate.
+        let fft = FftPlanner::<f32>::new().plan_fft_forward(4800);
+        let mut bins = vec![Complex::default(); 4800];
+        for k in (10..=1000).step_by(9) {
+            let mut osc = Osc::default();
+            for x in &mut bins {
+                *x = Complex::from(osc.next(&bank, k as f64 / 4800., P)[0]);
+            }
+            fft.process(&mut bins);
+            assert!(bins[k].norm() > 1000.);
+            for (i, x) in bins[1..=2400].iter().enumerate() {
+                if (i + 1) % k != 0 {
+                    let db = 20. * (x.norm() / bins[k].norm()).log10();
+                    assert!(db <= -80., "{} Hz bin {}: {db} dBc", 10 * k, i + 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unison_level() {
+        let bank = Tables::build(&[sine()]).unwrap();
+        for unison in 1..=16 {
+            let mut osc = Osc::default();
+            let power: f64 = (0..96000)
+                .map(|_| {
+                    let [l, r] = osc.next(&bank, 880. / 48000., OscParams { unison, ..P });
+                    f64::from(l * l + r * r)
+                })
+                .sum();
+            let db = 10. * (power / 96000.).log10();
+            assert!(db.abs() <= 1., "{unison}: {db} dB");
+        }
+    }
+
+    #[test]
+    fn guarded_reset_and_partitioning() {
+        let bank = Tables::build(&[sine(), sine().map(|x| -x)]).unwrap();
+        let mut osc = Osc::default();
+        let mut reference = vec![[0.; 2]; 8192];
+        let mut out = reference.clone();
+        crate::alloc_guard::assert_no_alloc(|| {
+            for block in [64, 256, 480, 512, 4096] {
+                osc.reset(Seed {
+                    note_tick: i64::MIN,
+                    key: 127,
+                });
+                for (b, chunk) in out.chunks_mut(block).enumerate() {
+                    for (j, x) in chunk.iter_mut().enumerate() {
+                        let i = b * block + j;
+                        let warp = [
+                            Warp::None,
+                            Warp::Bend,
+                            Warp::Sync,
+                            Warp::Mirror,
+                            Warp::PulseWidth,
+                        ][i % 5];
+                        *x = osc.next(
+                            &bank,
+                            -0.003,
+                            OscParams {
+                                pos: i as f32 / 8192.,
+                                warp,
+                                amount: 1.,
+                                random: 1.,
+                                unison: 16,
+                                spread: 1.,
+                                detune_cents: 100.,
+                                curve: 4.,
+                                ..P
+                            },
+                        );
+                        assert!(x.iter().all(|s| s.abs() <= 16.));
+                    }
+                }
+                if block == 64 {
+                    reference.copy_from_slice(&out);
+                }
+                assert_eq!(out, reference);
+                assert!(
+                    osc.next(&bank, f64::INFINITY, OscParams { pos: f32::NAN, ..P })
+                        .iter()
+                        .all(|x| x.is_finite())
+                );
+            }
+        });
+        assert!(out.iter().any(|x| x[0] != x[1]));
+    }
 }
