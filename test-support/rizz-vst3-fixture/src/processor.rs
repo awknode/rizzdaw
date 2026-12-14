@@ -1,7 +1,6 @@
 use super::*;
 
 const FLOAT: i32 = SymbolicSampleSizes_::kSample32 as i32;
-const STEREO: SpeakerArrangement = SpeakerArr::kStereo;
 
 // Host storage (including each queue and event list) lives through process().
 // ComRef borrows it without reference-count traffic on the render thread.
@@ -88,15 +87,20 @@ impl IAudioProcessorTrait for Plugin {
         outputs: *mut SpeakerArrangement,
         outs: i32,
     ) -> tresult {
-        if ins == i32::from(!self.class.synth)
-            && outs == 1
-            && (ins == 0 || unsafe { inputs.as_ref() } == Some(&STEREO))
-            && unsafe { outputs.as_ref() } == Some(&STEREO)
-        {
-            kResultOk
-        } else {
-            kResultFalse
+        if self.class.case == Case::Decline || self.layout.active.load(Relaxed) {
+            return kResultFalse;
         }
+        for (dir, n, ptr) in [(INPUT, ins, inputs), (OUTPUT, outs, outputs)] {
+            if n < 0 || n != self.count(AUDIO, dir) || (n != 0 && ptr.is_null()) {
+                return kResultFalse;
+            }
+            for i in 0..n {
+                if unsafe { *ptr.add(i as usize) } != self.arrangement(dir, i) {
+                    return kResultFalse;
+                }
+            }
+        }
+        kResultOk
     }
 
     unsafe fn getBusArrangement(
@@ -105,10 +109,10 @@ impl IAudioProcessorTrait for Plugin {
         index: i32,
         arr: *mut SpeakerArrangement,
     ) -> tresult {
-        if arr.is_null() || index != 0 || self.bus(AUDIO, dir).is_none() {
+        if arr.is_null() || self.bus(AUDIO, dir, index).is_none() {
             return kInvalidArgument;
         }
-        unsafe { arr.write(STEREO) };
+        unsafe { arr.write(self.arrangement(dir, index)) };
         kResultOk
     }
 
@@ -121,7 +125,7 @@ impl IAudioProcessorTrait for Plugin {
     }
 
     unsafe fn getLatencySamples(&self) -> u32 {
-        0
+        u32::from(self.class.case == Case::Key && self.layout.active.load(Relaxed))
     }
     unsafe fn getTailSamples(&self) -> u32 {
         0
@@ -144,6 +148,7 @@ impl IAudioProcessorTrait for Plugin {
 
     unsafe fn setProcessing(&self, state: TBool) -> tresult {
         if state == 0 {
+            self.layout.pending.store(0, Relaxed);
             self.voice.store(0, Relaxed);
         }
         kResultOk
@@ -158,6 +163,9 @@ impl IAudioProcessorTrait for Plugin {
             return kInvalidArgument;
         }
         let changes = unsafe { ComRef::from_raw(data.inputParameterChanges) };
+        if self.class.case != Case::Legacy && frames > 0 && !unsafe { self.check_tables(data) } {
+            return kInvalidArgument;
+        }
         let mut automation = points(changes, self.class.id, frames);
         // A parameter flush need not supply any audio buffers.
         if frames == 0
@@ -170,14 +178,16 @@ impl IAudioProcessorTrait for Plugin {
             return kResultOk;
         }
         let enabled = self.input.load(Relaxed);
-        if data.numOutputs != 1 || (self.class.synth && data.numInputs != 0) {
+        if data.numOutputs != self.count(AUDIO, OUTPUT)
+            || (self.class.synth && data.numInputs != self.count(AUDIO, INPUT))
+        {
             return kInvalidArgument;
         }
         let Some([left, right]) = (unsafe { stereo(data.outputs) }) else {
             return kInvalidArgument;
         };
         let inputs = if !self.class.synth && enabled {
-            if data.numInputs != 1 {
+            if data.numInputs != self.count(AUDIO, INPUT) {
                 return kInvalidArgument;
             }
             let Some(pair) = (unsafe { stereo(data.inputs) }) else {
@@ -214,12 +224,23 @@ impl IAudioProcessorTrait for Plugin {
                 apply(&mut voice, e);
             }
             let j = i as usize;
-            let (l, r) = if let Some([a, b]) = inputs {
+            let gain = if self.class.case == Case::Pass {
+                1.0
+            } else {
+                gain
+            };
+            let (mut l, mut r) = if let Some([a, b]) = inputs {
                 unsafe { (*a.add(j) * gain, *b.add(j) * gain) }
             } else {
                 let sample = f32::from_bits(voice as u32) * gain;
                 (sample, sample)
             };
+            if self.class.case == Case::Key {
+                let packed = u64::from(l.to_bits()) | (u64::from(r.to_bits()) << 32);
+                let old = self.layout.pending.swap(packed, Relaxed);
+                l = f32::from_bits(old as u32);
+                r = f32::from_bits((old >> 32) as u32);
+            }
             unsafe {
                 left.add(j).write(l);
                 right.add(j).write(r);
