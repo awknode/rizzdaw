@@ -39,6 +39,57 @@ fn key(rt: &mut Runtime<Studio>, key: rune::Key, shift: bool) {
 }
 
 #[test]
+fn wheel_accumulates_without_rebuilding_and_preserves_the_tick_under_the_pointer()
+-> anyhow::Result<()> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+    let mut rt = Runtime::new(
+        Studio::new(Score::load(&path, true)?),
+        view,
+        (1280., 720.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    rt.settle_all();
+    rt.frame(0.016);
+    let commits = rt.stats.commits;
+    rt.wheel_event(rune::WheelEvent::new(0., -1.).at(730., 230.).precise(true));
+    rt.frame(0.016);
+    assert!(rt.state.scroll_remainder > 0. && rt.state.scroll_remainder < 1.);
+    assert_eq!(
+        rt.stats.commits, commits,
+        "sub-row input must not rebuild the arrangement"
+    );
+    let tick_at_pointer = |s: &Studio| {
+        let (left, ppt, _) = s.viewport.get();
+        left + (730. - 192.) / ppt
+    };
+    let tick = tick_at_pointer(&rt.state);
+    rt.wheel_event(
+        rune::WheelEvent::new(0., 40.)
+            .at(730., 230.)
+            .mods(rune::Mods {
+                ctrl: true,
+                ..Default::default()
+            }),
+    );
+    rt.frame(0.016);
+    assert_eq!(rt.state.zoom, 2);
+    assert!((tick_at_pointer(&rt.state) - tick).abs() < 0.01);
+    rt.wheel_xy(730., 230., -100000., 0.);
+    rt.frame(0.016);
+    assert_eq!(rt.state.left, rt.state.song.end / 2.);
+    let edge_commits = rt.stats.commits;
+    rt.wheel_xy(730., 230., -100., 0.);
+    rt.frame(0.016);
+    assert_eq!(
+        rt.stats.commits, edge_commits,
+        "pan beyond end must be a no-op"
+    );
+    Ok(())
+}
+
+#[test]
 fn night_market_from_click_to_reopen() -> anyhow::Result<()> {
     let original = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/night-market");
     let temp = std::env::temp_dir().join(format!("rune-studio-{}", rizz_core::ProjectId::new()));

@@ -3,7 +3,7 @@ use super::{
     score::{BAR, Score},
 };
 use rizz_core::{Clip, Track};
-use rune::{Color, El, Shape, TextStyle, canvas, el, text};
+use rune::{Anim, Color, El, Shape, TextStyle, canvas, el, text};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Style {
@@ -89,12 +89,19 @@ impl Palette {
             .focusable(true)
             .focus_ring(2., 1., self.accent)
             .fill(if active { self.accent } else { self.grid })
+            .hover_motion(Anim::INSTANT, Anim::INSTANT)
             .hover_fill(if active {
                 self.ink
             } else {
                 self.grid.mix(self.ink, 0.1)
             })
-            .on_press(move |s: &mut Studio| action(s))
+            .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                let before = (s.first, s.zoom, s.left);
+                action(s);
+                if before != (s.first, s.zoom, s.left) {
+                    tx.instant();
+                }
+            })
             .child(self.label(name, 12., 650., if active { self.bg } else { self.ink }))
     }
 
@@ -305,24 +312,33 @@ impl Palette {
             .focusable(true)
             .on_mount(|_: &mut Studio, tx| tx.focus("arrangement", false))
             .focus_ring(2., -2., self.accent)
-            .on_wheel(move |s: &mut Studio, ev, _| {
+            .on_wheel(move |s: &mut Studio, ev, tx| {
                 if ev.cancelled {
                     return false;
                 }
+                // Moving hundreds of clips independently on springs leaves the
+                // painted notes behind their ruler. Commit this viewport as a unit.
+                tx.instant();
+                let before = (s.first, s.zoom, s.left);
                 if (ev.mods.ctrl || ev.mods.cmd) && ev.dy != 0. {
                     s.zoom_at(ev.dy > 0., Some(((ev.x - x) / width).clamp(0., 1.)));
                 } else if ev.mods.shift || ev.dx.abs() > ev.dy.abs() {
                     let dx = if ev.dx != 0. { ev.dx } else { ev.dy };
-                    s.left = (s.left - dx / ppt).clamp(0., s.song.end - len);
+                    let span = s.song.end / s.zoom as f32;
+                    s.left = (s.left - dx * span / width).clamp(0., s.song.end - span);
                 } else {
                     s.scroll_remainder -= ev.ticks.unwrap_or(ev.dy / rh);
                     let rows = s.scroll_remainder.trunc() as isize;
                     s.scroll_remainder -= rows as f32;
                     s.scroll(rows);
                 }
+                if before == (s.first, s.zoom, s.left) {
+                    // Sub-row wheel deltas only update the accumulator.
+                    tx.live_only();
+                }
                 true
             })
-            .on_key(move |s: &mut Studio, ev, _| {
+            .on_key(move |s: &mut Studio, ev, tx| {
                 let tracks = s.song.doc().tracks();
                 if tracks.is_empty() {
                     return false;
@@ -342,6 +358,7 @@ impl Palette {
                     _ => return false,
                 }
                 s.first = first.min(s.track).max((s.track + 1).saturating_sub(count));
+                tx.instant();
                 true
             })
             .size(w, h)
@@ -429,6 +446,10 @@ impl Palette {
                 .size(width, h)
                 .absolute(x, 0.),
         );
+        // Same verified media, projection and ink => identical source geometry.
+        // Only share the non-interactive canvas leaf in this view build. Never
+        // retain audio, a handler or a shape across changes to the document.
+        let mut waveforms = std::collections::HashMap::new();
         for (row, (i, t)) in tracks
             .iter()
             .enumerate()
@@ -454,8 +475,10 @@ impl Palette {
                     self.panel
                 })
                 .hover_fill(self.grid)
+                .hover_motion(Anim::INSTANT, Anim::INSTANT)
                 .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
                     s.select_track(i);
+                    tx.instant();
                     tx.focus("arrangement", false);
                 })
                 .child(el().size(3. * u, rh - 1.).fill(color).absolute(0., 0.))
@@ -572,6 +595,7 @@ impl Palette {
                     .focus_selected(selected)
                     .focusable(false)
                     .focus_ring(2., -2., self.ink)
+                    .hover_motion(Anim::INSTANT, Anim::INSTANT)
                     .hover_fill(if solid || onset {
                         base.mix(self.ink, 0.12)
                     } else {
@@ -579,6 +603,7 @@ impl Palette {
                     })
                     .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
                         s.select_clip(i, j);
+                        tx.instant();
                         tx.focus("arrangement", false);
                     });
                 if onset {
@@ -615,27 +640,34 @@ impl Palette {
                             .fill(self.accent),
                     );
                 }
-                let mut shape = Shape::new();
                 let ch_art = (ch - title - 3. * u).max(2.);
-                shape = marks(
-                    song,
-                    c,
-                    shape,
-                    Plot {
-                        width: cw,
-                        height: ch_art,
-                        ppt: ppt * cw / span,
-                        offset: start.min(0.) * cw / span,
-                        device_scale: self.device_scale,
-                        fg,
-                    },
-                    false,
-                );
-                item = item.child(
+                let plot = Plot {
+                    width: cw,
+                    height: ch_art,
+                    ppt: ppt * cw / span,
+                    offset: start.min(0.) * cw / span,
+                    device_scale: self.device_scale,
+                    fg,
+                };
+                let build = || {
+                    let shape = marks(song, c, Shape::new(), plot, false);
                     canvas(shape.view_box(cw, ch_art))
                         .size(cw, ch_art)
-                        .absolute(0., title),
-                );
+                        .absolute(0., title)
+                };
+                let leaf = if compact && song.events(c).is_empty() {
+                    let key = (
+                        c.media(),
+                        c.source_offset().get(),
+                        c.length().get(),
+                        [cw, ch_art, plot.ppt, plot.offset, fg.r, fg.g, fg.b, fg.a]
+                            .map(f32::to_bits),
+                    );
+                    waveforms.entry(key).or_insert_with(build).clone()
+                } else {
+                    build()
+                };
+                item = item.child(leaf);
                 body = body.child(item);
             }
         }
@@ -853,6 +885,7 @@ fn lift(color: Color, min: f32) -> Color {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Plot {
     device_scale: f32,
     width: f32,
