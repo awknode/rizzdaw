@@ -9,6 +9,87 @@ and xruns. Split cold and warm runs. Targets: 8.33 ms at 120 Hz, 16.67 ms
 at 60 Hz, idle CPU below 2%, no added dropouts. Check wakeups when stopped.
 Software and headless timing cannot establish hardware GPU performance.
 
+## Dense arrangement navigation · `4e7bc8d` → `09035d3`
+
+The [Windows motion principles](https://learn.microsoft.com/en-us/windows/apps/design/signature-experiences/motion)
+call for direct feedback and connected movement. In a DAW an onset, its ruler
+and its hit target must move together. The pinned [Rune transaction API](https://github.com/anomalyco/rune/blob/be411453add75cc6c9fae62d627a54d7a4e9a8a3/crates/rune/src/el/tx.rs)
+defaults to animated commits for presses and keys. Use `instant()` for
+navigation, immediate hover feedback, and `live_only()` when wheel input
+changes only a sub-row remainder or hits an edge. The latter must never skip
+a change the view reads. The runtime test checks commit counts and zoom anchoring.
+
+Repeated narrow audio clips share just their unkeyed canvas leaf within one
+view build. The map keys source ID, offset, length, exact projection and colour.
+Screen scale, theme, tempo and the verified snapshot are constant within the
+build. The map is discarded on return. Each clip keeps its own option, handler,
+selection, position and focus semantics. Pattern clips bypass this path.
+
+### Reproduce
+
+Generate the [fixture](stress.md). Supply two trusted executables built with
+the same profile in separate checkouts. Use Python 3.11+ and fresh output
+directories; the default is six alternating pairs. Run with a quiet host.
+
+```sh
+python3 -B experimental/rune/tools/navigation_bench.py "$before" "$after" "$tmp/projects/stress-128-10000.rizz.json" "$tmp/ui"
+python3 -B experimental/rune/tools/navigation_bench.py "$before" "$after" "$tmp/projects/stress-128-10000.rizz.json" "$tmp/submit" --submit
+```
+
+The [recording](https://github.com/anomalyco/rune/blob/be411453add75cc6c9fae62d627a54d7a4e9a8a3/crates/rune/src/motion_gate/gate.rs)
+provides zero-based input indices. Count each once: scroll 3, Down press and
+release 9/14, Up 15/20, zoom 21, pan 27. Exclude startup and idle samples from
+the input statistic. The default compares settled PNG and JSON digests and may
+skip intermediate rasterization. `--submit` forces rendering every tick. CPU
+time through submission excludes display latency and GPU completion. Preserve
+the per-run `sample.json`, `run.log` and `meta.json`; the full motion recording
+can exceed 130 MiB per process and is removed after extracting timings.
+
+### Linux debug, software Vulkan, timed null audio, 1280 × 720
+
+The original 88-frame [replay](stress.md) includes a trailing second. It is a
+useful check for extra animation after input, not a measure of interactive FPS:
+
+| Run | Animating frames | CPU over 16.67 ms after startup |
+|---|---:|---:|
+| Baseline | 73 | 75 / 87 |
+| Immediate viewport commits | 26 | 29 / 87 |
+| Plus immediate hover | 2 | 19 / 87 |
+| Plus shared compact canvases | 2 | 19 / 87 |
+
+Each produced identical final PNG and tree bytes. SHA-256:
+`251176198615357bafc9022147b19077683dbcb7926a607427d9cfca47cbac8e`
+and `10146c0b91a090df6f98aa202bf7e2759ba95d79f99e8a175c44fe472d242980`.
+No isolated frame-budget win established for canvas reuse.
+
+One exploratory 28-frame [forced-submission pair](navigation-submission.json) (before first) recorded these
+input CPU times in ms, in the order above:
+
+| Build | Scroll | Down | Release | Up | Release | Zoom | Pan | Median |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Before | 1742.45 | 769.47 | 911.72 | 778.87 | 609.56 | 907.69 | 959.59 | 907.69 |
+| After | 385.36 | 241.24 | 270.08 | 248.53 | 378.19 | 202.66 | 175.79 | 248.53 |
+
+Both missed **27/27** post-startup frame deadlines under forced submission.
+The target remains open. Repeat with release builds on the RTX laptop before
+making a hardware claim. Next isolate view, layout and paint versus submission.
+
+**Keep correctness and submission endpoints distinct.** The initial combined
+benchmark rejected the first pair's PNGs. Both trees reported `animating=true`
+at t=0.45 s (frame 27), the pan itself. The old view still had 3,304 elements,
+including exiting clips, versus 1,270 for the direct viewport. `--settle` does
+not advance an explicit 28-frame script past its last input. The default now
+uses the original 88 frames and requires the expected viewport, no remaining
+animation, exactly 369 visible clips, and equal PNG and tree SHA-256s. The
+submission-only replay still ends on frame 27. Neither timing comparison drops
+that input.
+
+![Pan input on frame 27: previous above, revised below](screenshots/navigation-pan.png)
+
+The two crops show the same virtual timestamp, 0.45 s. The earlier version
+leaves old bar numbers and rows visible over the new content. After the change,
+bar 29 is already aligned with the first visible waveform.
+
 ## Linux development build: mixed-rate project loading
 
 Stock dev exceeded a 120 s capture timeout on both Paper Lanterns and Neon
