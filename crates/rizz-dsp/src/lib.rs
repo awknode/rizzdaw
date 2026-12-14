@@ -44,6 +44,7 @@ pub mod imager;
 mod latency;
 pub mod limiter;
 pub mod meter;
+pub mod motion;
 pub mod multiband;
 pub mod phaser;
 pub mod reverb;

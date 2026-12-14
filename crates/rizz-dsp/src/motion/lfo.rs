@@ -1,4 +1,4 @@
-//! V4 moves this seam to motion/lfo.rs.
+//! V4: absolute-time modulation shared by instruments and effects.
 use crate::forge::Seed;
 use crate::motion::division::Division;
 

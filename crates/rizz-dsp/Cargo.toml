@@ -12,9 +12,17 @@ publish.workspace = true
 # Exposes `LatencyTestDevice` to other crates' tests (e.g. rizz-engine's
 # latency-compensation tests). Not used by shipped code.
 test-devices = []
+# Explicit red-test target for the V0 interfaces, before engine registration.
+forge-contracts = []
+
+[[test]]
+name = "forge_contracts"
+path = "src/forge/harness.rs"
+required-features = ["forge-contracts"]
 
 [dependencies]
 rizz-core = { workspace = true }
+rustfft.workspace = true
 
 [dev-dependencies]
 proptest = { workspace = true }

@@ -1,7 +1,7 @@
 //! Forge V0 contracts. Concrete placeholders are not production processors.
 pub mod env;
-pub mod filter;
-pub mod lfo;
+pub use crate::motion::lfo;
+pub use crate::zdf as filter;
 pub mod matrix;
 pub mod osc;
 pub mod params;

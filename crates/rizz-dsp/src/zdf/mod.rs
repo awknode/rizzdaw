@@ -1,4 +1,4 @@
-//! Move this seam and its test to zdf on V2 integration.
+//! V2: topology-preserving filters shared by instruments and effects.
 #[derive(Clone, Copy)]
 pub enum Mode {
     Low,

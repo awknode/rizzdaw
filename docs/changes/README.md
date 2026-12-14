@@ -45,3 +45,4 @@ Each `CR-nnn.md` must contain these sections:
 | CR-011 | Shared application clip gain (T-182) | accepted for core preview |
 | CR-012 | Bounded main-only layout policy (T-179) | accepted for adapter development |
 | [CR-013](CR-013.md) | Track modulation v1 (T-217) | accepted for NL1 implementation |
+| [CR-014](CR-014.md) | Native track instrument slot (T-216) | accepted for NL1 implementation |

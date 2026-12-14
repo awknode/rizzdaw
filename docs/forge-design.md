@@ -1,6 +1,6 @@
 # Forge V0 — native track instrument
 
-Decision for T-216, pending Astra review. [Slot CR](changes/CR-draft-T-216.md)
+Reviewed T-216 decision. [Slot CR](changes/CR-014.md)
 and [patch schema](schema/forge-patch.schema.json). One instrument per track,
 before inserts, identified by DeviceId. The patch is device state; overlapping
 notes share voice allocation, macros and automation across clip boundaries.
@@ -72,21 +72,21 @@ topology use live chase. Continuous edits use atomic targets and smoothing.
 
 ## Interfaces and wiring
 
-Integrator: expose `pub mod forge; pub mod motion;` in DSP, `pub mod division;`
-in motion and add `rustfft.workspace = true` (6.4.1, MIT OR Apache-2.0) to
-DSP for V1. No root wiring in this card. Before wiring, run the standalone
-`rustc --edition 2024 --test crates/rizz-dsp/src/forge/harness.rs` test root.
-The concrete names below are intentionally silent placeholders; implement
-against their tests. Retain the tests when relocating seams.
+`motion::division` is public. `rustfft` (6.4.1, MIT OR Apache-2.0) is a DSP
+dependency. Until V1–V5 are complete, the explicit acceptance target is
+`cargo test --locked -p rizz-dsp --features forge-contracts --test forge_contracts`.
+It runs the actual DSP sources with the allocation guard. Silent placeholders
+are confined to the contract target; the integrator exposes production modules
+as implementations land. Preserve every contract test on promotion.
 
 * V1: `forge::tables::{Tables,TableBank}` and `forge::osc::{Osc,Oscillator,OscParams,Warp}`.
   Phase in cycles, frame position normalized, sync ratio 1+7×amount.
-* V2: move `forge::filter::{Zdf,Filter,FilterParams,Mode}` to `zdf`, re-export
-  from the original path. One instance per channel. Zero resonance SVF Q=1/√2.
+* V2: `zdf::{Zdf,Filter,FilterParams,Mode}` is re-exported as `forge::filter`.
+  One instance per channel. Zero resonance SVF Q=1/√2.
 * V3: `forge::env::{Env,Envelope,Adsr,Retrigger}`. Curves in A,D,R order.
   Gate before the first affected sample. Legato continues from current level.
-* V4: move `forge::lfo::{Lfo,Modulator,LfoParams,Clock,Shape,Rate,Origin}` to
-  `motion::lfo` with re-export. `motion::division::{Division,Feel}` uses
+* V4: `motion::lfo::{Lfo,Modulator,LfoParams,Clock,Shape,Rate,Origin}` is
+  re-exported as `forge::lfo`. `motion::division::{Division,Feel}` uses
   `Division::new(8, Feel::Triplet)` for 1/8T; `ticks()` = 320; `frames(bpm, rate)`
   rounds a single period. Compute synced phase directly from absolute tick
   difference × fine / period, plus start phase; square begins high. For global

@@ -3443,6 +3443,7 @@ dependencies = [
  "proptest",
  "rizz-core",
  "rizz-dsp",
+ "rustfft",
 ]
 
 [[package]]
