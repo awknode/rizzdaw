@@ -62,3 +62,40 @@ identity, worktree, base, state, reviewer, escalation and evidence. The
 has a separate target; build concurrency is capped across worktrees. The
 six design cards require independent review and accepted interfaces before
 their dependents can start. Windows-only outcomes remain open until verified.
+
+### First dispatch · 2026-12-14
+
+The shell credential check failed before sending a request. The owner then
+directed use of authenticated subagents. OpenCode `deepseek/deepseek-flash`
+answered the connectivity probe `OK`. A separate `#high` Flash subagent in
+the detached `nl-flash-check` worktree verified `git rev-parse --short HEAD`
+(`8894eaf`), the board summary (85, OK), `cargo --version` (1.100.1) and
+`git status --porcelain` (clean). No direct shell API call or model fallback.
+
+All rows start at `bc0699a61b0bbf230f79dacbd715498df39c6751` (base + ledger).
+Task `T-N` uses worktree `rizzdaw-wt/T-N`, branch `task/T-N-nl-<lowercase card>`
+and `CARGO_TARGET_DIR=/dev/shm/nl-T-N`. Task IDs started at the plan's
+unassigned lower bound. Only its two numbering instructions mentioned T-210.
+Builders are one per task: F = DeepSeek Flash high; A = GPT-6.3 Astra;
+I = Linux integrator. Reviews are fresh instances. No initial escalations.
+Builder checkouts omit bulky media and website assets not used by the card;
+full integration checks use the complete preview checkout. Cargo checks are
+scheduled separately, at most four jobs across the host.
+
+| Card | Task | Builder | Review | State | Scope / evidence |
+|---|---|---|---|---|---|
+| Q1 | T-210 | I | A | active | Standalone gates, fixture, standalone locks |
+| Q2 | T-211 | F | A | active | WASAPI cycles; Windows pending |
+| Q3 | T-212 | F | A | active | Priority error and register; integrator owns checker pins |
+| Q4 | T-213 | A | A | ready | Next Astra slot; policy draft only |
+| Q5 | T-214 | F | F | active | Soak reporting; Windows pending |
+| Q7 | T-215 | F | F | active | Recording journey; excludes standalone lock |
+| V0 | T-216 | A | A | active | Forge design |
+| M0 | T-217 | A | A | active | Modulation design |
+| X0 | T-218 | A | A | active | Effects platform |
+| A1 | T-219 | A | A | active | Listening design; report both packet and acceptance bands separately |
+| G0 | T-220 | A | A | ready | Style-pack design; waiting for Astra slot |
+| U0 | T-221 | A | A | ready | UX boundary; waiting for Astra slot |
+| K8 | T-222 | F | F | active | Drum generators |
+| T5 | T-223 | F | F | active | Time edits |
+| D2 | T-224 | I | A | active | Milestone gates and handoff coordination |
