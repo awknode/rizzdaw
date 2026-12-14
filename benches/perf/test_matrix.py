@@ -13,13 +13,24 @@ def runs(case="near-dense"):
                              workers=0, starvation=None, worker_misses=None,
                              lookup="Indexed" if mode == "index" else "Scan",
                              fixture="f" * 64, pcm="a" * 64, hits=65536,
-                             xruns=0, plan_misses=0, retire_peak=0,
+                             xruns=0, plan_misses=0, retire_peak=0, installs=0,
                              elapsed_ns=10**9, rss_kib=None,
                              ns=[1000 if mode == "scan" else 800] * 256))
     return rows
 
 
 class Comparison(unittest.TestCase):
+    def test_repeatable_wrong_audio_cannot_override_schedule(self):
+        import struct
+        # Deterministic silence, shifted first impulse and quiet wrong channel.
+        for frame, right in ((0, 0.), (24001, 0.), (24000, 0.01)):
+            data = bytearray(65536*8)
+            if frame:
+                struct.pack_into("<ff", data, (frame-8192)*8, 0.5, right)
+                struct.pack_into("<ff", data, (36000-8192)*8, 0.125, 0.)
+            with self.assertRaises(ValueError):
+                matrix.check_audio("routing", data)
+
     def test_median_of_paired_changes_not_change_of_medians(self):
         rows = runs()
         for row in rows:
