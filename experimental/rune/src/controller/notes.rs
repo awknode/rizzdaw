@@ -1,0 +1,373 @@
+//! Native synth patterns live on the clip, never on the shared media or in
+//! the legacy extension map. All work here is on the document thread.
+use super::{DocumentController, project};
+use anyhow::{Context, Result, ensure};
+use rizz_core::time::TICKS_PER_BAR as BAR;
+use rizz_core::{Clip, ClipId, Document, MediaId, Passthrough, Ticks, TimeMap, Track, TrackId};
+use rizz_engine::{
+    CompileIssueKind, DspProcessorFactory, EngineConfig, MediaCacheProvider, NoPlugins, compile,
+    freeze, inspire::Tone,
+};
+use rizz_media::{ImportOptions, import::VerifiedSnapshot};
+use serde_json::{Value, json};
+use std::{fs, io::Write, sync::Arc};
+
+const PATTERN: &str = "org.rizzdaw.pattern";
+const MAX_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone, Copy)]
+pub struct Note {
+    pub start: i64,
+    pub duration: i64,
+    pub key: u8,
+    pub velocity: u8,
+}
+
+pub struct Grid {
+    pub bars: i64,
+    pub step: i64,
+    pub tone: &'static str,
+    pub notes: Vec<Note>,
+    fields: Value,
+}
+
+fn unlocked(fields: &Value) -> Result<()> {
+    ensure!(
+        fields.is_object() && fields["locked"] != true && fields["org.rizzdaw.locked"] != true,
+        "Track or clip is locked"
+    );
+    Ok(())
+}
+
+fn editable(track: &Track) -> Result<()> {
+    freeze::ensure_editable(track).map_err(anyhow::Error::msg)?;
+    unlocked(&serde_json::from_str(
+        track.passthrough().as_json().unwrap_or("{}"),
+    )?)
+}
+
+// Match the engine's v1 synth contract. Future recipes (including extra
+// per-note fields) must remain opaque rather than becoming lossy drafts.
+fn decode(fields: Value) -> Option<Grid> {
+    let recipe = &fields[PATTERN];
+    let midi = &recipe["midi"];
+    let bars = midi["bars"].as_i64()?;
+    let step = midi["step"].as_i64()?;
+    let tone: Tone = serde_json::from_value(midi["tone"].clone()).ok()?;
+    let rows = midi["notes"].as_array()?;
+    if recipe.as_object()?.len() != 3
+        || recipe["version"].as_u64()? != 1
+        || recipe["instrument"] != "synth"
+        || midi.as_object()?.len() != 7
+        || midi["version"].as_u64()? != 1
+        || !(1..=16).contains(&bars)
+        || midi["root"].as_u64()? >= 12
+        || !matches!(step, 960 | 480 | 320 | 240 | 160 | 120)
+        || !matches!(
+            midi["scale"].as_str()?,
+            "Chromatic" | "Major" | "Minor" | "Dorian" | "Pentatonic"
+        )
+        || rows.len() > 4096
+    {
+        return None;
+    }
+    let mut notes = Vec::with_capacity(rows.len());
+    for row in rows {
+        let start = row["start"].as_i64()?;
+        let duration = row["duration"].as_i64()?;
+        let key = row["key"].as_u64()?;
+        let velocity = row["velocity"].as_u64()?;
+        if row.as_object()?.len() != 4
+            || !(0..bars * BAR).contains(&start)
+            || !(1..=bars * BAR - start).contains(&duration)
+            || key > 127
+            || !(1..=127).contains(&velocity)
+        {
+            return None;
+        }
+        notes.push(Note {
+            start,
+            duration,
+            key: key as u8,
+            velocity: velocity as u8,
+        });
+    }
+    Some(Grid {
+        bars,
+        step,
+        tone: tone.name(),
+        notes,
+        fields,
+    })
+}
+
+impl DocumentController {
+    pub fn midi_grid(clip: &Clip) -> Result<Grid> {
+        let raw = clip
+            .passthrough()
+            .as_json()
+            .context("Select a synth MIDI clip or start a new pattern")?;
+        ensure!(raw.len() <= MAX_BYTES, "Oversized pattern · read only");
+        let fields: Value = serde_json::from_str(raw)?;
+        ensure!(
+            fields.get(PATTERN).is_some(),
+            "Select a synth MIDI clip or start a new pattern"
+        );
+        decode(fields).context("Unsupported MIDI recipe · read only")
+    }
+
+    // An over-budget synth silently falls back to its original WAV. Preflight
+    // before submitting so an accepted edit always plays the new notes.
+    fn publish_midi(&mut self, next: Arc<Document>, label: &str) -> Result<()> {
+        let plan = compile(
+            &next,
+            &MediaCacheProvider::new(self.audio.cache.clone()),
+            &DspProcessorFactory::new(),
+            &NoPlugins,
+            EngineConfig::new(self.audio.map.sample_rate(), 4096),
+        )
+        .map_err(|r| anyhow::anyhow!("Compiling pattern: {:?}", r.errors))?;
+        ensure!(
+            !plan
+                .report()
+                .warnings
+                .iter()
+                .any(|w| w.kind == CompileIssueKind::SynthBudgetExceeded),
+            "Synth voice limit reached · reduce overlapping notes"
+        );
+        drop(plan);
+        self.audio.rebuild(&next)?;
+        self.history.push(label, next);
+        Ok(())
+    }
+
+    fn change_note(
+        &mut self,
+        source: &Arc<Clip>,
+        label: &str,
+        edit: impl FnOnce(&mut Vec<Value>, i64, i64) -> Result<bool>,
+    ) -> Result<()> {
+        let doc = self.project();
+        let mut tracks = doc.tracks().to_vec();
+        let track = tracks
+            .iter_mut()
+            .find(|t| t.clip(source.id()).is_some())
+            .context("Clip removed")?;
+        editable(track)?;
+        let mut clips = track.clips().to_vec();
+        let clip = clips
+            .iter_mut()
+            .find(|c| Arc::ptr_eq(c, source))
+            .context("MIDI clip changed · select the note again")?;
+        let mut grid = Self::midi_grid(clip)?;
+        unlocked(&grid.fields)?;
+        ensure!(
+            grid.fields.get("org.rizzdaw.link").is_none(),
+            "Unlink clip before editing notes"
+        );
+        let rows = grid.fields[PATTERN]["midi"]["notes"]
+            .as_array_mut()
+            .context("Missing notes")?;
+        if !edit(rows, grid.bars * BAR, grid.step)? {
+            return self.audio.ensure_ready();
+        }
+        grid.fields.sort_all_objects();
+        let raw = grid.fields.to_string();
+        ensure!(raw.len() <= MAX_BYTES, "Pattern too large");
+        *clip = Arc::new(
+            (**clip)
+                .clone()
+                .with_passthrough(Passthrough::from_json(raw)),
+        );
+        *track = Arc::new((**track).clone().with_clips(clips));
+        self.publish_midi(Arc::new((**doc).clone().with_tracks(tracks)), label)
+    }
+
+    pub fn add_note(
+        &mut self,
+        source: &Arc<Clip>,
+        start: i64,
+        key: u8,
+        velocity: u8,
+    ) -> Result<()> {
+        self.change_note(source, "Add note", |rows, length, step| {
+            ensure!(rows.len() < 4096 && (0..length).contains(&start) && key <= 127 && (1..=127).contains(&velocity), "Invalid note or pattern full");
+            rows.push(json!({"start":start, "duration":step.min(length-start), "key":key, "velocity":velocity}));
+            Ok(true)
+        })
+    }
+
+    pub fn remove_note(&mut self, source: &Arc<Clip>, index: usize) -> Result<()> {
+        self.change_note(source, "Remove note", |rows, _, _| {
+            ensure!(index < rows.len(), "Note not found");
+            rows.remove(index);
+            Ok(true)
+        })
+    }
+
+    pub fn set_note_velocity(
+        &mut self,
+        source: &Arc<Clip>,
+        index: usize,
+        velocity: u8,
+    ) -> Result<()> {
+        self.change_note(source, "Note velocity", |rows, _, _| {
+            ensure!((1..=127).contains(&velocity), "Velocity must be 1–127");
+            let row = rows.get_mut(index).context("Note not found")?;
+            if row["velocity"] == velocity {
+                return Ok(false);
+            }
+            row["velocity"] = json!(velocity);
+            Ok(true)
+        })
+    }
+
+    /// Append one bar. Even empty synth clips need real, resolvable media.
+    /// Use a new silent PCM file so fallback never plays unrelated audio.
+    pub fn append_midi(&mut self, id: TrackId) -> Result<ClipId> {
+        let track = self.project().track(id).context("Select a track")?;
+        editable(track)?;
+        let end = track
+            .clips()
+            .iter()
+            .map(|c| c.end().get())
+            .max()
+            .unwrap_or(0);
+        let start = end.checked_add(BAR - 1).context("Track too long")? / BAR * BAR;
+        ensure!(
+            start
+                .checked_add(BAR)
+                .is_some_and(|n| self.audio.map.ticks_to_samples(Ticks(n)).get() < i64::MAX / 2),
+            "Track too long"
+        );
+        let rate = self.audio.map.sample_rate();
+        let frames = u32::try_from(self.audio.map.ticks_to_samples(Ticks(BAR)).get())?;
+        let cost = u64::from(frames) * 4;
+        ensure!(
+            cost <= 64 << 20 && cost * 2 + 44 <= self.import_remaining,
+            "Insufficient resident audio budget"
+        );
+        let mid = MediaId::new();
+        let name = format!("Pattern-{mid}.wav");
+        let path = self.source.with_file_name(&name);
+        let mut file = fs::File::create_new(&path)?;
+        let result = (|| -> Result<ClipId> {
+            let bytes = frames * 2;
+            file.write_all(b"RIFF")?;
+            file.write_all(&(36 + bytes).to_le_bytes())?;
+            file.write_all(b"WAVEfmt \x10\0\0\0\x01\0\x01\0")?;
+            file.write_all(&rate.to_le_bytes())?;
+            file.write_all(&(rate * 2).to_le_bytes())?;
+            file.write_all(b"\x02\0\x10\0data")?;
+            file.write_all(&bytes.to_le_bytes())?;
+            file.set_len(44 + u64::from(bytes))?;
+            file.sync_all()?;
+            drop(file);
+            let options = ImportOptions {
+                media_id: Some(mid),
+                ..Default::default()
+            };
+            let media = rizz_media::import_blocking(&path, &options)?
+                .media_ref()?
+                .with_path_relative(Some(name));
+            let cid = ClipId::new();
+            let mut data = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+                "version":1,"bars":1,"root":0,"scale":"Chromatic","step":240,"tone":Tone::SILK,"notes":[]
+            }}});
+            data.sort_all_objects();
+            let clip = Clip::new(cid, mid, Ticks(start), Ticks(BAR))?
+                .with_name("MIDI pattern")
+                .with_passthrough(Passthrough::from_json(data.to_string()));
+            let mut tracks = self.project().tracks().to_vec();
+            let track = tracks
+                .iter_mut()
+                .find(|t| t.id() == id)
+                .context("Track removed")?;
+            *track = Arc::new((**track).clone().with_clip(Arc::new(clip)));
+            let next = Arc::new(
+                (**self.project())
+                    .clone()
+                    .with_tracks(tracks)
+                    .with_media(Arc::new(media.clone())),
+            );
+            let limit = project::snapshot_limit(&next, rate)?;
+            VerifiedSnapshot::capture(&path, &media, limit)?.import(ImportOptions {
+                engine_rate: Some(rate),
+                cache: Some(self.audio.cache.clone()),
+                ..options
+            })?;
+            self.publish_midi(next, "Create MIDI clip")?;
+            self.import_remaining -= cost;
+            Ok(cid)
+        })();
+        if result.is_err() {
+            self.audio.cache.evict(mid);
+            let _ = fs::remove_file(path);
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    struct Folder(PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn native_notes_survive_history_and_reopen() -> Result<()> {
+        let dir = Folder(std::env::temp_dir().join(format!("notes-{}", ClipId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("MIDI.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let track = ctl.project().tracks()[0].id();
+        let id = ctl.append_midi(track)?;
+        let clip = |ctl: &DocumentController| ctl.project().tracks()[0].clip(id).unwrap().clone();
+        let empty = clip(&ctl);
+        assert!(ctl.add_note(&empty, 3840, 60, 96).is_err());
+        ctl.add_note(&empty, 73, 60, 96)?;
+        assert!(ctl.remove_note(&empty, 0).is_err());
+        let before = clip(&ctl);
+        assert!(ctl.set_note_velocity(&before, 0, 0).is_err());
+        ctl.set_note_velocity(&before, 0, 127)?;
+        let revised = clip(&ctl);
+        let rendered = freeze::render_native(&revised, &ctl.audio.map, 1_000_000)
+            .map_err(anyhow::Error::msg)?;
+        assert!(rendered.iter().any(|v| v[0] != 0.));
+        ctl.remove_note(&revised, 0)?;
+        assert!(DocumentController::midi_grid(&clip(&ctl))?.notes.is_empty());
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&clip(&ctl), &revised));
+        ctl.set_note_velocity(&revised, 0, 127)?;
+        assert!(ctl.undo_stack().can_redo());
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        let note = DocumentController::midi_grid(&clip(&reopened))?.notes[0];
+        assert_eq!(
+            (note.start, note.duration, note.key, note.velocity),
+            (73, 240, 60, 127)
+        );
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&clip(&ctl), &before));
+        assert!(ctl.undo()?);
+        assert!(ctl.undo()?);
+        assert!(ctl.project().media().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_fields_are_preserved_or_refused() {
+        let mut data = json!({"other": 9007199254740993_u64,"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+            "version":1,"bars":2,"root":0,"scale":"Chromatic","step":240,"tone":"Silk",
+            "notes":[{"key":70,"start":10,"duration":410,"velocity":23}]
+        }}});
+        assert_eq!(decode(data.clone()).unwrap().fields, data);
+        data[PATTERN]["midi"]["notes"][0]["future"] = json!(true);
+        assert!(decode(data).is_none());
+    }
+}
