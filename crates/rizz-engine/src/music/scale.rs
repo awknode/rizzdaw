@@ -175,8 +175,16 @@ pub fn detect_key(histogram: &[f64; 12]) -> Vec<KeyCandidate> {
     if !histogram.iter().all(|value| value.is_finite()) {
         return Vec::new();
     }
-    let mean = histogram.iter().sum::<f64>() / 12.0;
-    let chroma_energy: f64 = histogram.iter().map(|v| (v - mean).powi(2)).sum();
+    let max_magnitude = histogram.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    if max_magnitude == 0.0 {
+        return Vec::new();
+    }
+    let mut normalized = [0.0; 12];
+    for (value, raw) in normalized.iter_mut().zip(histogram) {
+        *value = *raw / max_magnitude;
+    }
+    let mean = normalized.iter().sum::<f64>() / 12.0;
+    let chroma_energy: f64 = normalized.iter().map(|v| (v - mean).powi(2)).sum();
     if chroma_energy == 0.0 {
         return Vec::new();
     }
@@ -191,7 +199,7 @@ pub fn detect_key(histogram: &[f64; 12]) -> Vec<KeyCandidate> {
             let covariance: f64 = (0..12)
                 .map(|pc| {
                     let rotated = profile[(pc + 12 - usize::from(root)) % 12];
-                    (histogram[pc] - mean) * (rotated - profile_mean)
+                    (normalized[pc] - mean) * (rotated - profile_mean)
                 })
                 .sum();
             candidates.push(KeyCandidate {
@@ -282,17 +290,20 @@ impl ProjectKey {
     }
 
     /// Return a copy of `doc` with this key installed in `project.extensions`,
-    /// preserving all other fields and extensions.
+    /// preserving all other fields and extensions. Refuses to overwrite an
+    /// existing key that is not a valid v1 object.
     pub fn apply(&self, doc: &Document) -> Result<Document, String> {
         let value = self.to_value()?;
         let mut envelope = Self::envelope(doc)?;
         let extensions = envelope
             .entry("extensions")
-            .or_insert_with(|| Value::Object(Map::new()));
-        extensions
+            .or_insert_with(|| Value::Object(Map::new()))
             .as_object_mut()
-            .ok_or("Invalid project extensions")?
-            .insert(Self::KEY.into(), value);
+            .ok_or("Invalid project extensions")?;
+        if let Some(existing) = extensions.get(Self::KEY) {
+            Self::from_value(existing.clone())?;
+        }
+        extensions.insert(Self::KEY.into(), value);
         let mut envelope = Value::Object(envelope);
         envelope.sort_all_objects();
         Ok(doc
@@ -463,6 +474,67 @@ mod tests {
     }
 
     #[test]
+    fn detection_is_scale_invariant_and_guards_extremes() {
+        let c_run = duration_weighted_histogram(
+            (1..=8).map(|degree| (degree_to_key(0, Scale::Major, degree, 4).unwrap(), 1.0)),
+        );
+        let d_run = duration_weighted_histogram(
+            (1..=8).map(|degree| (degree_to_key(2, Scale::Major, degree, 4).unwrap(), 1.0)),
+        );
+        let base_c = detect_key(&c_run);
+        let base_d = detect_key(&d_run);
+        assert_eq!((base_d[0].root, base_d[0].scale), (2, Scale::Major));
+        for factor in [1e-250, 1e250] {
+            for (source, base, expected) in [
+                (&c_run, &base_c, (0, Scale::Major)),
+                (&d_run, &base_d, (2, Scale::Major)),
+            ] {
+                let scaled = (*source).map(|weight| weight * factor);
+                let ranked = detect_key(&scaled);
+                assert_eq!(ranked.len(), base.len());
+                assert_eq!(
+                    (ranked[0].root, ranked[0].scale),
+                    expected,
+                    "factor {factor}"
+                );
+                for (got, want) in ranked.iter().zip(base) {
+                    assert_eq!((got.root, got.scale), (want.root, want.scale));
+                    assert!((got.score - want.score).abs() < 1e-12);
+                }
+            }
+        }
+        let huge = histogram([
+            (60, f64::MAX),
+            (62, f64::MAX),
+            (64, f64::MAX),
+            (65, f64::MAX),
+            (67, f64::MAX),
+            (69, f64::MAX),
+            (71, f64::MAX),
+        ]);
+        let ranked = detect_key(&huge);
+        assert_eq!((ranked[0].root, ranked[0].scale), (0, Scale::Major));
+        assert!(ranked.iter().all(|candidate| candidate.score.is_finite()));
+        let unit = histogram([
+            (60, 1.0),
+            (62, 1.0),
+            (64, 1.0),
+            (65, 1.0),
+            (67, 1.0),
+            (69, 1.0),
+            (71, 1.0),
+        ]);
+        assert_eq!(ranked, detect_key(&unit));
+        assert!(detect_key(&[f64::MAX; 12]).is_empty());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for mut histogram in [[0.0; 12], [1.0; 12]] {
+                histogram[5] = bad;
+                assert!(detect_key(&histogram).is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn project_key_codec_round_trips_and_preserves_unknown_data() {
         let key = ProjectKey::new(9, Scale::NaturalMinor).unwrap();
         assert_eq!(
@@ -470,6 +542,8 @@ mod tests {
             json!({"version": 1, "root": 9, "scale": "natural-minor"})
         );
         assert_eq!(ProjectKey::read(&doc()).unwrap(), None);
+        let fresh = key.apply(&doc()).unwrap();
+        assert_eq!(ProjectKey::read(&fresh).unwrap(), Some(key));
 
         let original = doc().with_passthrough(Passthrough::from_json(
             json!({
@@ -491,20 +565,60 @@ mod tests {
             json!({"version": 1, "root": 9, "scale": "natural-minor"})
         );
 
+        let replacement = ProjectKey::new(0, Scale::Major).unwrap();
+        let replaced = replacement.apply(&updated).unwrap();
+        assert_eq!(ProjectKey::read(&replaced).unwrap(), Some(replacement));
+        let saved: Value = serde_json::from_str(replaced.passthrough().as_json().unwrap()).unwrap();
+        assert_eq!(saved["root"], json!({"future": 1}));
+        assert_eq!(
+            saved["extensions"]["com.example.other"],
+            json!({"keep": true})
+        );
+        assert_eq!(
+            saved["extensions"]["org.rizzdaw.key"],
+            json!({"version": 1, "root": 0, "scale": "major"})
+        );
+
         assert!(ProjectKey::new(12, Scale::Major).is_err());
         for bad in [
             json!({"version": 2, "root": 0, "scale": "major"}),
             json!({"version": 1, "root": 12, "scale": "major"}),
             json!({"version": 1, "root": 0, "scale": "not-a-scale"}),
             json!({"version": 1, "root": 0, "scale": "major", "extra": 1}),
+            json!({"version": 1, "root": 0}),
+            Value::Null,
+            json!([]),
         ] {
-            assert!(ProjectKey::from_value(bad).is_err());
-        }
-        let corrupted = doc().with_passthrough(Passthrough::from_json(
-            json!({"extensions": {"org.rizzdaw.key": {"version": 2, "root": 0, "scale": "major"}}})
+            let corrupt = doc().with_passthrough(Passthrough::from_json(
+                json!({
+                    "root": {"custom": 1},
+                    "extensions": {
+                        "com.example.other": {"keep": true},
+                        "org.rizzdaw.key": bad.clone()
+                    }
+                })
                 .to_string(),
+            ));
+            let before = corrupt.passthrough().as_json().unwrap().to_owned();
+            assert!(ProjectKey::from_value(bad.clone()).is_err());
+            assert!(ProjectKey::read(&corrupt).is_err());
+            assert!(key.apply(&corrupt).is_err());
+            assert_eq!(corrupt.passthrough().as_json().unwrap(), before);
+            assert_eq!(
+                before,
+                json!({
+                    "root": {"custom": 1},
+                    "extensions": {
+                        "com.example.other": {"keep": true},
+                        "org.rizzdaw.key": bad
+                    }
+                })
+                .to_string()
+            );
+        }
+        let malformed = doc().with_passthrough(Passthrough::from_json(
+            json!({"extensions": []}).to_string(),
         ));
-        assert!(ProjectKey::read(&corrupted).is_err());
-        assert!(key.apply(&corrupted).is_ok());
+        assert!(key.apply(&malformed).is_err());
     }
 }
