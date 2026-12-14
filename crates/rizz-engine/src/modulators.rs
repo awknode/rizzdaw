@@ -533,6 +533,322 @@ impl Resolved {
     }
 }
 
+use rizz_dsp::{
+    forge::Seed,
+    motion::{
+        follower::Follower,
+        lfo::{Clock, Lfo, LfoParams, Modulator, Origin, Rate},
+        random::random,
+        steps::{Position, steps as step_value},
+    },
+};
+
+/// Split host/tempo/transport fragments again on the absolute 32-frame grid.
+pub fn span(at: i64, remaining: usize) -> usize {
+    remaining.min(32 - at.rem_euclid(32) as usize)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Write {
+    Plain(f32),
+    Forge { base: f32, offset: f64 },
+}
+impl Destination {
+    fn compose(self, base: f32, offset: f64) -> Write {
+        let (min, max, default) = match self {
+            Self::Device { desc, .. } => (desc.min, desc.max, desc.default),
+            Self::Macro { manual, .. } => (0., 1., manual),
+            Self::Forge {
+                min, max, default, ..
+            } => (min, max, default),
+        };
+        let base = if (min..=max).contains(&base) {
+            base
+        } else {
+            default
+        };
+        let add = |n: f32| (f64::from(n) + offset).clamp(0., 1.) as f32;
+        match self {
+            Self::Forge { .. } => Write::Forge { base, offset },
+            _ if offset == 0. => Write::Plain(base),
+            Self::Macro { .. } => Write::Plain(add(base)),
+            Self::Device { desc, .. } => Write::Plain(desc.denormalize(add(desc.normalize(base)))),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Sample {
+    at: i64,
+    value: f32,
+}
+const EMPTY: Sample = Sample { at: -1, value: 0. };
+struct State {
+    slot: u8,
+    config: Source,
+    seed: u64,
+    lfo: Option<LfoParams>,
+    follower: Option<Follower>,
+    tap: Option<(usize, usize)>,
+    history: Vec<Sample>,
+    cursor: usize,
+}
+struct Route {
+    state: usize,
+    bipolar: bool,
+    depth: f32,
+}
+struct Output {
+    dest: Destination,
+    routes: Vec<Route>,
+}
+pub struct Plan {
+    owner: TrackId,
+    rate: u32,
+    bpm: f64,
+    states: Vec<State>,
+    outputs: Vec<Output>,
+}
+
+/// Bound control history separately from the host's PDC audio delay budget.
+pub const MAX_LAG: usize = 65535;
+impl Resolved {
+    /// `taps` in callback order, paired with their compiled key path latency.
+    /// `max_lag` includes any within-block readback needed by strip-major renders.
+    pub fn compile(
+        self,
+        rate: u32,
+        bpm: f64,
+        max_lag: usize,
+        taps: &[(TrackId, usize)],
+    ) -> Result<Plan, String> {
+        if !(44100..=192000).contains(&rate)
+            || !(20.0..=999.).contains(&bpm)
+            || max_lag > MAX_LAG
+            || taps.len() > 8
+            || taps
+                .iter()
+                .enumerate()
+                .any(|(i, (id, _))| taps[..i].iter().any(|(k, _)| k == id))
+        {
+            return Err("Unsupported modulation clock, tap list or history length".into());
+        }
+        let mut states = Vec::with_capacity(8);
+        let mut outputs = BTreeMap::new();
+        let owner = self.owner;
+        let uuid = owner.as_uuid().as_u128();
+        for Live {
+            slot,
+            source,
+            links,
+        } in self.live
+        {
+            let mut tap = None;
+            let mut lfo = None;
+            match &source {
+                Source::Follower(key, ..) => {
+                    let Some(i) = taps.iter().position(|(k, _)| k == key) else {
+                        continue;
+                    };
+                    tap = Some((i, taps[i].1))
+                }
+                Source::Lfo(d, wave, phase) => {
+                    let (_, shape) = WAVES
+                        .into_iter()
+                        .find(|(name, _)| wave.0 == *name)
+                        .ok_or("Unsupported wave")?;
+                    lfo = Some(LfoParams {
+                        shape,
+                        rate: Rate::Sync(*d),
+                        fine: 1.,
+                        phase_deg: *phase,
+                        origin: Origin::Transport,
+                        delay_bars: 0.,
+                        fade_bars: 0.,
+                        bipolar: true,
+                        width: 0.5,
+                        steps: [(0., 0.); 32],
+                        count: 0,
+                    });
+                }
+                _ => {}
+            }
+            for link in links {
+                outputs
+                    .entry(link.address)
+                    .or_insert_with(|| Output {
+                        dest: link.dest,
+                        routes: vec![],
+                    })
+                    .routes
+                    .push(Route {
+                        state: states.len(),
+                        bipolar: link.bipolar,
+                        depth: link.depth,
+                    });
+            }
+            let seed = (uuid >> 64) as u64 ^ uuid as u64 ^ u64::from(slot);
+            states.push(State {
+                slot,
+                seed,
+                lfo,
+                tap,
+                follower: source.prepare(rate),
+                config: source,
+                history: vec![EMPTY; max_lag + 1],
+                cursor: 0,
+            });
+        }
+        Ok(Plan {
+            owner: self.owner,
+            rate,
+            bpm,
+            states,
+            outputs: outputs.into_values().collect(),
+        })
+    }
+}
+impl Source {
+    fn prepare(&self, rate: u32) -> Option<Follower> {
+        if let Self::Follower(_, a, r, g, f) = *self {
+            Some(Follower::new(rate, a, r, g, f))
+        } else {
+            None
+        }
+    }
+}
+/// M1 represents swing in ten-millionths. Snap only on the absolute rounded
+/// frame; otherwise use fractional inverse-map ticks, never accumulated periods.
+fn position(at: i64, rate: u32, bpm: f64, d: Division, swing: f32, seed: u64) -> Position {
+    let tick = at as f64 * bpm * 960. / (60. * f64::from(rate));
+    let div = d.ticks() as f64;
+    let start = (tick / (2. * div)).floor() * (2. * div);
+    let delay = d.ticks() as u64 * (f64::from(swing) * 1e7).round() as u64;
+    let odd = (start + div + (delay / 10000000) as f64) + (delay % 10000000) as f64 / 1e7;
+    let tick = [start, odd, start + 2. * div]
+        .into_iter()
+        .find(|&t| (t * 60. * f64::from(rate) / (bpm * 960.)).round() as i64 == at)
+        .unwrap_or(tick);
+    Position {
+        tick,
+        division: d.ticks() as u32,
+        seed,
+    }
+}
+impl State {
+    fn sample(&mut self, at: i64, rate: u32, bpm: f64, keys: &[[f32; 2]]) -> Option<f32> {
+        if at < 0 {
+            return None;
+        }
+        let pos = |d, s| position(at, rate, bpm, d, s, self.seed);
+        let x = match &self.config {
+            Source::Steps(d, t, s) => step_value(t, *s, pos(*d, *s)),
+            Source::Random(d, s) => random(pos(*d, 0.), *s),
+            Source::Lfo(d, ..) => Lfo::value(
+                Clock {
+                    tick: pos(*d, 0.).tick,
+                    frame: None,
+                    pattern: None,
+                    bpm,
+                    voice_start: 0,
+                    seed: Seed {
+                        note_tick: self.seed as i64,
+                        key: self.slot,
+                    },
+                },
+                self.lfo.as_ref()?,
+            ),
+            Source::Follower(..) => self.follower.as_mut()?.push(*keys.get(self.tap?.0)?),
+        };
+        x.is_finite().then_some(x)
+    }
+    fn get(&self, lag: usize) -> Option<Sample> {
+        let n = self.history.len();
+        if lag >= n {
+            return None;
+        }
+        self.history.get((self.cursor + n - lag) % n).copied()
+    }
+}
+impl Plan {
+    pub fn active(&self) -> usize {
+        self.outputs.iter().map(|o| o.routes.len()).sum()
+    }
+    /// Bind destination indices once, off RT. One macro may be read at several lags.
+    pub fn destinations(&self) -> impl Iterator<Item = Destination> + '_ {
+        self.outputs.iter().map(|o| o.dest)
+    }
+    /// Once per common timeline sample, with post-fader stereo keys aligned to
+    /// `now` by PDC. A muted tap supplies zeros; a missing slice supplies no offset.
+    pub fn push(&mut self, now: i64, keys: &[[f32; 2]]) {
+        for state in &mut self.states {
+            let sample = state
+                .sample(now, self.rate, self.bpm, keys)
+                .map_or(EMPTY, |value| Sample { at: now, value });
+            state.cursor = (state.cursor + 1) % state.history.len();
+            state.history[state.cursor] = sample;
+        }
+    }
+    /// `at` is Flow's actual delayed transport position, not `now - lag`.
+    /// Supply the fresh plain lane/monitor value or unmodified manual parameter.
+    pub fn write(&self, index: usize, lag: usize, at: i64, base: f32) -> Option<Write> {
+        if at < 0 {
+            return None;
+        }
+        let out = self.outputs.get(index)?;
+        let mut offset = 0.;
+        let mut live = false;
+        for r in &out.routes {
+            let s = &self.states[r.state];
+            let Some(x) = s.get(lag).filter(|x| x.at == at) else {
+                continue;
+            };
+            let v = f64::from(x.value);
+            let y = match (s.tap.is_some(), r.bipolar) {
+                (true, true) => 2. * v.clamp(0., 1.) - 1.,
+                (true, false) => v.clamp(0., 1.),
+                (false, true) => v.clamp(-1., 1.),
+                (false, false) => (v.clamp(-1., 1.) + 1.) * 0.5,
+            };
+            live = true;
+            offset += y * f64::from(r.depth);
+        }
+        live.then(|| out.dest.compose(base, offset))
+    }
+    /// Ordinary swap only. Focused followers own heap buffers; leave retired
+    /// storage in `old`. Changed ring capacities preserve their shared suffix.
+    pub fn transfer(&mut self, old: &mut Self) {
+        if (self.owner, self.rate) != (old.owner, old.rate) {
+            return;
+        }
+        for s in &mut self.states {
+            let Some(prev) = old.states.iter_mut().find(|p| {
+                s.slot == p.slot && s.config == p.config && s.tap.map(|t| t.1) == p.tap.map(|t| t.1)
+            }) else {
+                continue;
+            };
+            std::mem::swap(&mut s.follower, &mut prev.follower);
+            if s.history.len() == prev.history.len() {
+                std::mem::swap(&mut s.history, &mut prev.history);
+                std::mem::swap(&mut s.cursor, &mut prev.cursor)
+            } else {
+                s.cursor = s.history.len() - 1;
+                for (lag, sample) in s.history.iter_mut().rev().enumerate() {
+                    *sample = prev.get(lag).unwrap_or(EMPTY)
+                }
+            }
+        }
+    }
+    /// Off callback only: rebuild M1 focus buffers before silent seek replay.
+    pub fn reset(&mut self) {
+        for s in &mut self.states {
+            s.history.fill(EMPTY);
+            s.cursor = 0;
+            s.follower = s.config.prepare(self.rate)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,6 +873,68 @@ mod tests {
     }
     fn payload() -> Value {
         json!({"version":1,"modulators":[{"slot":3,"source":steps(),"targets":[target(7),target(8)]}]})
+    }
+    fn resolve(t: &Track, v: Value, keys: &[TrackId]) -> Resolved {
+        let track = t
+            .clone()
+            .with_passthrough(Passthrough::from_json(json!({(KEY):v}).to_string()));
+        Owner {
+            track: &track,
+            keys: &keys.iter().copied().collect(),
+            forge: None,
+        }
+        .resolve()
+    }
+    fn plain(w: Option<Write>) -> f32 {
+        match w {
+            Some(Write::Plain(x)) => x,
+            _ => panic!("missing plain write"),
+        }
+    }
+    #[test]
+    fn rounded_and_delayed() {
+        let mut p = resolve(&track(), payload(), &[])
+            .compile(48000, 140., 1, &[])
+            .unwrap();
+        crate::alloc_guard::assert_no_alloc(|| {
+            p.push(-1, &[]);
+            assert_eq!(p.write(0, 0, -1, 200.), None);
+            p.push(6856, &[]);
+            assert!((plain(p.write(0, 0, 6856, 200.)) - 2000.).abs() < 0.02);
+            p.push(6857, &[]);
+            assert!((plain(p.write(0, 0, 6857, 400.)) - 40.).abs() < 0.02);
+            p.push(0, &[]);
+            assert!((plain(p.write(1, 1, 6857, 400.)) - 40.).abs() < 0.02);
+            assert_eq!(p.write(1, 1, 6856, 400.), None);
+        });
+    }
+    #[test]
+    fn key_order_and_transfer() {
+        let [a, b] = [2, 3].map(TrackId::from_u128);
+        let build = |paths: &[(TrackId, usize)]| {
+            let mut v = payload();
+            v["modulators"] = json!([{"slot":7,"source":follower(a),"targets":[target(7)]},{"slot":1,"source":follower(b),"targets":[target(8)]}]);
+            resolve(&track(), v, &[a, b])
+                .compile(48000, 120., 1, paths)
+                .unwrap()
+        };
+        let mut p = build(&[(b, 0), (a, 64)]);
+        let mut next = build(&[(a, 64), (b, 0)]);
+        let mut changed = build(&[(a, 65), (b, 0)]);
+        crate::alloc_guard::assert_no_alloc(|| {
+            for t in 0..480 {
+                p.push(t, &[[0.; 2], [0., 1.]])
+            }
+            assert!(plain(p.write(0, 0, 479, 200.)) > 1900.);
+            assert!((plain(p.write(1, 0, 479, 200.)) - 20.).abs() < 0.02);
+            next.transfer(&mut p);
+            next.push(480, &[[0.; 2]; 2]);
+            assert!(plain(next.write(0, 1, 479, 200.)) > 1900.);
+            assert!(plain(next.write(0, 0, 480, 200.)) > 1900.);
+            changed.transfer(&mut next);
+            changed.push(481, &[[0.; 2]; 2]);
+            assert!((plain(changed.write(0, 0, 481, 200.)) - 20.).abs() < 0.02);
+        });
     }
 
     #[test]
