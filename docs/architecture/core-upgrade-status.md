@@ -2,14 +2,14 @@
 
 Development branch `preview/core-architecture`, coordinator T-202. [Packets](../parallel-core/README.md) · [dependencies](../parallel-core/dispatch.json) · [decisions](core-decisions.md) · [Windows handoff](../handoff/core-windows.md).
 
-Baseline `87327959d0398a707e6cd34f948da75589afded9` combines Windows `87da6e9`, the cumulative Linux production preview `7c30ea7` and the six planning files from PR #1 (`a9f1041`). The only textual conflict was the title of the VST3 guide. Keep CR-005 and the released root files; do not reapply the historical T-170 patch. No new product version. Recheck the Windows integration before accepting overlapping files.
+Baseline `87327959d0398a707e6cd34f948da75589afded9` combines Windows `87da6e9`, the cumulative Linux production preview `7c30ea7` and the six planning files from PR #1 (`a9f1041`). Keep CR-005 and the released root files; do not reapply the historical T-170 patch. No new product version.
 
 **Windows refresh, 2026-12-14:** `origin/main` advanced to `e4dadca` (0.8.3).
 `f89ea81` integrates the production series and Windows-owned expanded VST3
 hosting. Its eight commercial classes passed the Windows matrix per
 [the release evidence](https://github.com/mojomast/rizzdaw/blob/e4dadca/docs/evidence/windows-production-083.md).
-Those results apply to the release. Preview reconciliation is in progress.
-Preserve Windows CR-006/007, cache v2, editor and production defaults. The
+Those results apply to the release. T-202 merged that history at `18a4a77`,
+including the released VST3 guide, CR-006/007, cache v2, editor and production defaults. The
 architecture gain and experimental layout decisions are now CR-011/012.
 
 ## Dispatch
@@ -32,12 +32,12 @@ Each task branch is `task/<number>-<ID>`. Column **Owner** identifies the assign
 | L2 | task/T-190-L2 | Range | L1 Q1 | accepted CLI | `6719deb` + `434ca7c` | fault silence and synth fallback re-reviewed; PCM24 padding fixed | [20 CLI tests](../evidence/T-190-linux.md) | 23975 frames exact; two tracks 3.94–4.60 s debug | L3 confinement before MCP |
 | I2 | task/T-191-I2 | Ownership | I1 | offline model | `9262a8a` + `cebd2d8` | staged ownership, generation and active privacy | 8 model tests | [640 cases](../evidence/T-191-linux.md) | live exception requires decision |
 | H2 | task/T-192-H2 | Periods | H1 | partial | `350db5e` + `c039447` | default multiple and endpoint ID lifetime fixed | 68 audio I/O before review; 4 periods + MSVC-target Clippy after | [native protocol](../evidence/T-192-linux.md) | Windows hardware |
-| P4 | task/T-193-P4 | Catalog | P2 P3 | revision | `6de5d6e` | legacy mono print and revalidation on policy changes | 43 passed, 2 ignored before revision | — | reconcile Windows v2 cache |
-| M2 | task/T-194-M2 | Playback | M1 I1 Q1 | engine and opt-in export | `e4052c0` + `8970164` | [read isolation and stop epoch](../evidence/T-194-review-linux.md) | 40 engine, five export block sizes | [524288 PCM bytes at 1× and 10× before fixes](../evidence/T-194-linux.md) | desktop worker integration |
-| A3 | task/T-195-A3 | Audition | A2 L2 | revision | `1dbb6d7` renderer, `afa14e6` client, `ce670b3` UI | expiry, mono and Studio isolation repaired | [51 desktop, 7 prototype](../evidence/T-202-linux.md) | [Night Market CLI](../evidence/T-202-musical-linux.md) | desktop journey; peer proof before activation |
+| P4 | task/T-193-P4 | Catalog | P2 P3 | integration | `a7623b1` + `bd5dd14` | legacy mono print, Windows v2 migration and three policy generations | 43 on branch; 6 cache tests after merge | — | combined native verification |
+| M2 | task/T-194-M2 | Playback | M1 I1 Q1 | engine and opt-in export | `e4052c0` + `8970164` | [read isolation and stop epoch](../evidence/T-194-review-linux.md) | 40 engine, five export block sizes | [524288 PCM bytes at 1× and 10× before fixes](../evidence/T-194-linux.md) | desktop worker, resident fallback verification and restart handling |
+| A3 | task/T-195-A3 | Audition | A2 L2 | desktop tested | `1dbb6d7` renderer, `afa14e6` client, `ce670b3` UI | expiry, mono and Studio isolation repaired | [51 desktop](../evidence/T-202-linux.md), 9 prototype | [Night Market desktop](../evidence/T-195-journey-linux.md) and [CLI](../evidence/T-202-musical-linux.md) | peer proof before bridge activation |
 | I3 | task/T-196-I3 | Workers | I2 Q1 Q2 | accepted test model | `1158b7b` + `a8f6ec9` | delay history, tempo and nonfinite fixes reviewed | [14 scheduler, 1 ignored](../evidence/T-196-linux.md) | earlier 64-track p99 52.50% worse; timings invalidated | fresh Q2 evidence; serial default |
-| M3 | task/T-197-M3 | Range edits | M2 | active | `19741ec` | — | 8 native range cases passed | — | editing integration |
-| L3 | task/T-198-L3 | Workshop | L2 A3 | fixtures only | `93991f2` | — | 16 isolated fixtures on branch | — | A3, confinement review |
+| M3 | task/T-197-M3 | Range edits | M2 | active | `08562c7` | — | 8 native range fixtures passed before wiring | — | desktop worker integration |
+| L3 | task/T-198-L3 | Workshop | L2 A3 | fixtures only | `15ae2ad` | default denial and report metadata repaired | 19 isolated fixtures on branch | — | A3, confinement review |
 | I4 | task/T-199-I4 | — | I3 H1 | queued | — | — | — | — | missed-worker contract |
 | P5 | task/T-200-P5 | — | P4 | conditional | — | — | — | — | routing approval |
 | Q3 | task/T-201-Q3 | — | Q1 | conditional | — | — | — | — | reproduced drift and owner decision |

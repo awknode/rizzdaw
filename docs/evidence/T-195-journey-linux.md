@@ -1,7 +1,24 @@
-# T-195 · Night Market desktop journey · Linux static handoff
+# T-195 · Night Market desktop journey · Linux
 
-Base `9ab2d76`, test `f2256e5`. **Pending coordinator compilation and run.**
-The earlier desktop suite predates this test. No listening or device claim.
+Base `9ab2d76`, test `f2256e5`. Passed on the integrated desktop at `f168fff`.
+This exercises the null driver and inspects rendered buffers; listening and
+device checks remain with Windows.
+
+## Coordinator results
+
+With `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/core CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1` before each Cargo command:
+
+```sh
+cargo test --locked -p rizzdaw --lib -- night_market_paired_gain_journey session::library:: --nocapture
+cargo test --locked -p rizz-plugin --test cache_policy
+cargo clippy --locked -p rizzdaw --lib --tests --no-deps -- -D warnings
+```
+
+All exited 0 (`/tmp/opencode/core-journey-p4.log`): 8 desktop passes,
+1 ignored, 5 cache passes, strict desktop Clippy clean. For Glass tide the
+untrimmed master measured −27.53121 LUFS before and −27.91990 LUFS after.
+Monitor trims were −0.38869 and +0.00000 dB; residual RMS was −53.55126 dBFS.
+`git diff --exit-code 9ab2d76 -- examples/night-market` exited 0.
 
 ## Reproduce
 
