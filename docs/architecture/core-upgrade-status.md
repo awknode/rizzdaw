@@ -4,7 +4,13 @@ Development branch `preview/core-architecture`, coordinator T-202. [Packets](../
 
 Baseline `87327959d0398a707e6cd34f948da75589afded9` combines Windows `87da6e9`, the cumulative Linux production preview `7c30ea7` and the six planning files from PR #1 (`a9f1041`). The only textual conflict was the title of the VST3 guide. Keep CR-005 and the released root files; do not reapply the historical T-170 patch. No new product version. Recheck the Windows integration before accepting overlapping files.
 
-The fetched branch inventory matched the planning baseline. Existing transport, automation, Rack, native clip print, Waveform/Stretch, Link status and optional transport, quarantine, project recipes, mix analysis and recording probes are inputs. Windows added native VST3 editor sizing, probes and path handling; those changes are included. Further Windows work outside fetched branches is unknown.
+**Windows refresh, 2026-12-14:** `origin/main` advanced to `e4dadca` (0.8.3).
+`f89ea81` integrates the production series and Windows-owned expanded VST3
+hosting. Its eight commercial classes passed the Windows matrix per
+[the release evidence](https://github.com/mojomast/rizzdaw/blob/e4dadca/docs/evidence/windows-production-083.md).
+Those results apply to the release. Preview reconciliation is in progress.
+Preserve Windows CR-006/007, cache v2, editor and production defaults. The
+architecture gain and experimental layout decisions are now CR-011/012.
 
 ## Dispatch
 
@@ -26,11 +32,11 @@ Each task branch is `task/<number>-<ID>`. Column **Owner** identifies the assign
 | L2 | task/T-190-L2 | Range | L1 Q1 | accepted CLI | `6719deb` + `434ca7c` | fault silence and synth fallback re-reviewed; PCM24 padding fixed | [20 CLI tests](../evidence/T-190-linux.md) | 23975 frames exact; two tracks 3.94–4.60 s debug | L3 confinement before MCP |
 | I2 | task/T-191-I2 | Ownership | I1 | offline model | `9262a8a` + `cebd2d8` | staged ownership, generation and active privacy | 8 model tests | [640 cases](../evidence/T-191-linux.md) | live exception requires decision |
 | H2 | task/T-192-H2 | Periods | H1 | partial | `350db5e` + `c039447` | default multiple and endpoint ID lifetime fixed | 68 audio I/O before review; 4 periods + MSVC-target Clippy after | [native protocol](../evidence/T-192-linux.md) | Windows hardware |
-| P4 | task/T-193-P4 | Catalog | P2 P3 | review | `6de5d6e` | requested | 43 passed, 2 ignored on branch | — | cache integration and Windows |
+| P4 | task/T-193-P4 | Catalog | P2 P3 | revision | `6de5d6e` | legacy mono print and revalidation on policy changes | 43 passed, 2 ignored before revision | — | reconcile Windows v2 cache |
 | M2 | task/T-194-M2 | Playback | M1 I1 Q1 | engine and opt-in export | `e4052c0` + `8970164` | [read isolation and stop epoch](../evidence/T-194-review-linux.md) | 40 engine, five export block sizes | [524288 PCM bytes at 1× and 10× before fixes](../evidence/T-194-linux.md) | desktop worker integration |
-| A3 | task/T-195-A3 | Audition | A2 L2 | revision | `1dbb6d7` renderer, `afa14e6` client, `514c8b9` UI | expiry and mono fixed | [36 combined desktop, 7 prototype](../evidence/T-202-linux.md) | [Night Market CLI](../evidence/T-202-musical-linux.md) | Studio isolation; peer proof before activation |
+| A3 | task/T-195-A3 | Audition | A2 L2 | revision | `1dbb6d7` renderer, `afa14e6` client, `ce670b3` UI | expiry, mono and Studio isolation repaired | [51 desktop, 7 prototype](../evidence/T-202-linux.md) | [Night Market CLI](../evidence/T-202-musical-linux.md) | desktop journey; peer proof before activation |
 | I3 | task/T-196-I3 | Workers | I2 Q1 Q2 | accepted test model | `1158b7b` + `a8f6ec9` | delay history, tempo and nonfinite fixes reviewed | [14 scheduler, 1 ignored](../evidence/T-196-linux.md) | earlier 64-track p99 52.50% worse; timings invalidated | fresh Q2 evidence; serial default |
-| M3 | task/T-197-M3 | Range edits | M2 | fixtures only | `19741ec` | — | 8 native range cases passed | — | editing integration |
+| M3 | task/T-197-M3 | Range edits | M2 | active | `19741ec` | — | 8 native range cases passed | — | editing integration |
 | L3 | task/T-198-L3 | Workshop | L2 A3 | fixtures only | `93991f2` | — | 16 isolated fixtures on branch | — | A3, confinement review |
 | I4 | task/T-199-I4 | — | I3 H1 | queued | — | — | — | — | missed-worker contract |
 | P5 | task/T-200-P5 | — | P4 | conditional | — | — | — | — | routing approval |
@@ -45,5 +51,8 @@ First seven worktrees started at `8732795`. Q2 `44bc057` owns standalone benchma
 P2 and P3 use `0f16699`, separate native adapters and instrument print paths with `RIZZ_MAIN_ONLY=1` reserved for development. M2 `20a7ff4` holds the exclusive engine source and processing lease. No live scheduling change is authorized by the I2 model.
 I3 `86a383c` owns the isolated scheduler directory and harness only.
 A3 starts at `985e87b` with CR-010 available at `5c80117`. P4 starts at
-`ecb309d`. M3 `04f3411` and L3 `ecb309d` may prepare independent fixtures
-only; no integration until upstream acceptance. T-202 owns CLI export wiring.
+`ecb309d`. M3 `04f3411` and L3 `ecb309d` started with independent fixtures.
+After M2 re-review, `9ab2d76` is the common source for desktop playback,
+native range editing and the desktop musical journey. L3 remains fixtures only.
+T-202 owns CLI export wiring. The Windows fixture and adapter reconciliations
+start at `a03c54d` against `e4dadca`.

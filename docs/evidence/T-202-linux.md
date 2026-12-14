@@ -227,3 +227,14 @@ auditions as a potential competing signal. `python3 -B tools/test_link_proposals
 failed two new cases at `9b2b72c`; an intermediate fix lost revocation on
 an error containing the token. All seven passed at `afa14e6`. Peer identity
 on a reused loopback port remains an activation blocker; see the draft CR.
+
+`ce670b3` added Studio exclusion in both directions. At `a03c54d`,
+`cargo test --locked -p rizzdaw --lib -- link:: capture::comparison studio::tests::`
+passed 51 tests with one ignored, exit 0, 23.12 s. Log:
+`/tmp/opencode/core-studio-ab.log`. This is a null/test playback check.
+
+The subsequent `git fetch --no-tags origin main` observed Windows 0.8.3
+at `e4dadca`. `git merge-tree --write-tree --name-only HEAD e4dadca` first
+reported 11 conflicting paths. Renumbering the preview records at `9ab2d76`
+resolved the two contract collisions. Nine files remain for source and
+documentation reconciliation. Retest the merged build before promotion.
