@@ -106,6 +106,23 @@ fn proposal_round_trip_and_real_local_buttons() {
         h.get_by_label("Review gain").click();
         h.run_steps(4);
         h.get_by_label("0 → -3 dB");
+        h.get_by_label("Prepare full-mix A/B").click();
+        let start = Instant::now();
+        loop {
+            h.run_steps(2);
+            if h.query_by_label("Null audio · visual only").is_some() {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(5));
+        }
+        h.get_by_label("Before");
+        h.get_by_label("After");
+        h.get_by_label("Full mix · ticks [960–1920)");
+        let session = &h.state().as_ref().unwrap().session;
+        assert_eq!(session.undo_len(), before);
+        assert!(!session.engine().playing);
+        assert_eq!(roundtrip(&pair, submit.clone(), || h.run_steps(1)), pending);
         h.get_by_label(if accept { "Accept gain" } else { "Reject" })
             .click();
         h.run_steps(6);

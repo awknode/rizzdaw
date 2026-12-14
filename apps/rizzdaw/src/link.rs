@@ -20,6 +20,9 @@ pub(crate) struct Link {
     server: Option<Server>,
     dialog: Option<Dialog>,
     paused: bool,
+    // Don't queue more renders while a revoked worker is winding down, even
+    // across disconnect/re-pair. The UI never waits for a render thread.
+    renderer: std::sync::Weak<std::sync::atomic::AtomicBool>,
 }
 
 struct Dialog {
@@ -267,6 +270,11 @@ impl Link {
             review.decide(session, !blocked);
         }
         server.poll(session, !self.paused);
+        // Local and remote transport commands for this frame are now visible.
+        let active = server.active(session);
+        if let Some(review) = &mut server.review {
+            review.poll_preview(session, active && !blocked, &mut self.renderer);
+        }
         ctx.request_repaint_after(Duration::from_millis(100));
     }
 }
