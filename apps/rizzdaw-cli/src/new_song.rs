@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use crate::project::BuiltinParamCodec;
 use rizz_core::time::TICKS_PER_BAR;
 use rizz_core::{
     Clip, ClipId, ConstantTempoMap, Document, MediaId, MediaRef, Passthrough, ProjectId,
@@ -16,7 +17,7 @@ use rizz_engine::{
     DspProcessorFactory, EngineConfig, MediaCacheProvider, NoPlugins, OfflineRenderer, compile,
     compose::generate,
 };
-use rizz_persist::{Extensions, NoCodec, encode_rizz, open_project};
+use rizz_persist::{Extensions, encode_rizz, open_project};
 use serde_json::{Value, json};
 
 use crate::{EXIT_IO_ERROR, EXIT_OK, EXIT_USAGE, wav::Wav};
@@ -49,7 +50,28 @@ pub(crate) fn run(args: &[OsString]) -> u8 {
 }
 
 fn prepare(args: &[OsString]) -> Result<(PathBuf, Document)> {
-    let (folder, flags) = args.split_first().ok_or("Expected a new folder")?;
+    let mut options = Vec::new();
+    let (folder, flags) = if args.first().is_some_and(|s| s == "--style") {
+        let mut out = None;
+        for pair in args.chunks(2) {
+            let [key, value] = pair else {
+                return Err("Missing option value".into());
+            };
+            if key == "--out" {
+                if out.replace(value).is_some() {
+                    return Err("Duplicate --out".into());
+                }
+            } else {
+                options.extend_from_slice(pair);
+            }
+        }
+        (
+            out.ok_or("Expected --out <new folder>")?,
+            options.as_slice(),
+        )
+    } else {
+        args.split_first().ok_or("Expected a new folder")?
+    };
     let folder = folder.to_str().ok_or("Expected a UTF-8 folder")?;
     if folder.starts_with('-')
         || Path::new(folder).file_name().is_none()
@@ -83,6 +105,8 @@ fn prepare(args: &[OsString]) -> Result<(PathBuf, Document)> {
             "bpm" => tempo = Some(TempoBpm::new(value.parse()?)?),
             "bars" | "root" | "swing" => spec[key] = json!(value.parse::<u32>()?),
             "scale" => spec[key] = json!(value),
+            "style" | "key" => spec[key] = json!(value),
+            "seed" => spec[key] = json!(value.parse::<u64>()?),
             _ => return Err(format!("Unknown option --{key}").into()),
         }
     }
@@ -100,6 +124,19 @@ fn prepare(args: &[OsString]) -> Result<(PathBuf, Document)> {
     let mut doc = Document::new(meta)
         .with_tempo(tempo.unwrap_or_default())
         .with_sample_rate_hint(RATE);
+    if spec.get("style").is_some() {
+        if tempo.is_some()
+            || ["root", "swing", "scale"]
+                .iter()
+                .any(|k| spec.get(*k).is_some())
+        {
+            return Err("Style songs use pack tempo and feel; specify --key".into());
+        }
+        return Ok((folder, crate::style::arrange(doc, &spec)?));
+    }
+    if spec.get("key").is_some() || spec.get("seed").is_some() {
+        return Err("--key and --seed require --style".into());
+    }
     for (name, style, tone, color) in PARTS {
         spec["style"] = json!(style);
         spec["tone"] = json!(tone);
@@ -150,49 +187,66 @@ fn write_song(
 ) -> Result<Value> {
     let map = ConstantTempoMap::new(draft.tempo(), RATE)?;
     let mut doc = draft.clone();
-    for track in draft.tracks() {
-        let clip = &track.clips()[0];
-        let frames = map.ticks_to_samples(clip.length()).get() as usize;
-        let name = format!("{}.wav", track.name());
-        let path = folder.join(&name);
-        let media = |hash| {
-            MediaRef::new(
-                clip.media(),
-                path.to_string_lossy(),
-                hash,
-                2,
-                RATE,
-                frames as u64,
-            )
-        };
-        // A live source needs the native rate to interpret its offset, but no
-        // decoded samples. Never publish this provisional media identity.
-        let source = media(rizz_media::to_hex(&blake3::hash(&[])))?;
-        // Hard left yields the mono synth at unity. Duplicate it before the
-        // actual song's pan law, so fallback playback applies pan exactly once.
-        let solo = draft
-            .clone()
-            .with_tracks(vec![Arc::new((**track).clone().with_pan(-1.)?)])
-            .with_media(Arc::new(source));
-        backing(&solo, frames, new_file(&path)?)?;
-        let hash = rizz_media::to_hex(&rizz_media::hash_file(&path)?);
-        doc = doc.with_media(Arc::new(media(hash)?.with_path_relative(Some(name))));
+    let mut end = 0;
+    for (index, track) in draft.tracks().iter().enumerate() {
+        for (part, clip) in track.clips().iter().enumerate() {
+            end = end.max(clip.start().get() + clip.length().get());
+            let frames = map.ticks_to_samples(clip.length()).get() as usize;
+            let name = if PARTS.iter().any(|p| p.0 == track.name()) && track.clips().len() == 1 {
+                format!("{}.wav", track.name())
+            } else {
+                format!("part-{}-{}.wav", index + 1, part + 1)
+            };
+            let path = folder.join(&name);
+            let media = |hash| {
+                MediaRef::new(
+                    clip.media(),
+                    path.to_string_lossy(),
+                    hash,
+                    2,
+                    RATE,
+                    frames as u64,
+                )
+            };
+            // A live source needs the native rate to interpret its offset, but no
+            // decoded samples. Never publish this provisional media identity.
+            let source = media(rizz_media::to_hex(&blake3::hash(&[])))?;
+            // Hard left yields the mono synth at unity. Duplicate it before the
+            // actual song's pan law, so fallback playback applies pan exactly once.
+            // Print just the live voice at unity. Track gain, inserts, sends,
+            // master effects and section energy belong to the editable project.
+            let dry = (**clip)
+                .clone()
+                .with_start(Ticks::ZERO)?
+                .with_gain_db(rizz_core::Db::UNITY)?;
+            let voice = Track::new(track.id(), "Backing", Rgb::new(96, 178, 224))
+                .with_pan(-1.)?
+                .with_clip(Arc::new(dry));
+            let solo = Document::new(draft.meta().clone())
+                .with_tempo(draft.tempo())
+                .with_sample_rate_hint(RATE)
+                .with_track(Arc::new(voice))
+                .with_media(Arc::new(source));
+            backing(&solo, frames, new_file(&path)?)?;
+            let hash = rizz_media::to_hex(&rizz_media::hash_file(&path)?);
+            doc = doc.with_media(Arc::new(media(hash)?.with_path_relative(Some(name))));
+        }
     }
     let project = folder.join("Song.rizz");
-    let bytes = encode_rizz(&doc, &Extensions::default(), &NoCodec)?;
+    let bytes = encode_rizz(&doc, &Extensions::default(), &BuiltinParamCodec)?;
     let mut file = new_file(&project)?;
     file.write_all(&bytes)?;
     file.sync_all()?;
     drop(file);
-    let loaded = open_project(&project, &NoCodec)?;
+    let loaded = open_project(&project, &BuiltinParamCodec)?;
     if !loaded.warnings.is_empty() || *loaded.document != doc {
         return Err("Project verification failed".into());
     }
     Ok(json!({
         "version": 1, "ok": true, "project": project,
         "revision": blake3::hash(&bytes).to_string(),
-        "tracks": PARTS.map(|p| p.0), "bpm": doc.tempo().get(),
-        "bars": doc.tracks()[0].clips()[0].length().get() / TICKS_PER_BAR
+        "tracks": doc.tracks().iter().map(|t|t.name()).collect::<Vec<_>>(), "bpm": doc.tempo().get(),
+        "bars": end / TICKS_PER_BAR
     }))
 }
 

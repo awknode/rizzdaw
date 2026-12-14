@@ -107,6 +107,12 @@ fn definitions() -> Vec<Value> {
     let params = json!({"type":"object","description":"See builtins. Plain numbers or exact choice tokens (also accepts choice indices)."});
     vec![
         action(
+            "Insert a named section from a bundled style as new editable parts. Requires existing synth media. at_bar is one-based.",
+            &["style", "section", "bars", "at_bar"],
+            json!({"style":name,"section":name,"bars":{"type":"integer","minimum":1,"maximum":64},"at_bar":{"type":"integer","minimum":1,"maximum":LAST_TICK/3840},"seed":{"type":"integer","minimum":0},"key":name}),
+            json!({"op":"style","style":"minimal","section":"Answer","bars":2,"at_bar":5}),
+        ),
+        action(
             "Change one or more channel controls",
             &["track"],
             json!({"track":track,"name":name,"color":{"type":"string","format":"#RRGGBB"},
