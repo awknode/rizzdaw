@@ -1,45 +1,48 @@
 //! Keep preview DSP, rate conversion and device lifetime on the same worker.
 use super::*;
 use crate::capture::Audition;
+use crate::media::stretch::Workers;
 use std::sync::mpsc::{self, Sender, TryRecvError};
 
 pub(super) struct Job {
     // Dropping this on Stop, editor reset or shutdown cancels publication.
     keep: Option<Sender<()>>,
-    worker: JoinHandle<Result<Option<Estimate>, String>>,
     analyze: bool,
 }
 
 impl Job {
-    pub(super) fn start(edit: Edit, source: Native, analyze: bool) -> Result<Self, String> {
+    pub(super) fn start(
+        workers: &mut Workers,
+        edit: Edit,
+        source: Native,
+        analyze: bool,
+    ) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
-        let worker = std::thread::Builder::new()
-            .name("stretch-preview".into())
-            .spawn(move || {
-                let active = || matches!(rx.try_recv(), Err(TryRecvError::Empty));
-                if analyze {
-                    return edit.estimate(&source, &active).map(Some);
+        workers.listen.start("stretch-preview", move |lifetime| {
+            let active = || {
+                lifetime.strong_count() != 0 && matches!(rx.try_recv(), Err(TryRecvError::Empty))
+            };
+            if analyze {
+                return edit.estimate(&source, &active).map(Some);
+            }
+            let audio = edit.audio(&source, &active)?;
+            let rate = edit.rate();
+            let frames = preview_frames(&audio, rate);
+            drop(audio);
+            if active() {
+                let mut player = Audition::default();
+                player.play(frames, rate, false)?;
+                while active() && player.position().is_some() {
+                    player.poll();
+                    std::thread::sleep(Duration::from_millis(15));
                 }
-                let audio = edit.audio(&source, &active)?;
-                let rate = edit.rate();
-                let frames = preview_frames(&audio, rate);
-                drop(audio);
-                if active() {
-                    let mut player = Audition::default();
-                    player.play(frames, rate, false)?;
-                    while active() && player.position().is_some() {
-                        player.poll();
-                        std::thread::sleep(Duration::from_millis(15));
-                    }
-                    // Let the device play its tail on natural completion only.
-                    let _ = rx.recv_timeout(Duration::from_millis(250));
-                }
-                Ok(None)
-            })
-            .map_err(|e| e.to_string())?;
+                // Let the device play its tail on natural completion only.
+                let _ = rx.recv_timeout(Duration::from_millis(250));
+            }
+            Ok(None)
+        })?;
         Ok(Self {
             keep: Some(tx),
-            worker,
             analyze,
         })
     }
@@ -58,12 +61,8 @@ impl Job {
         self.keep = None;
     }
 
-    pub(super) fn finished(&self) -> bool {
-        self.worker.is_finished()
-    }
-
-    pub(super) fn finish(self) -> Result<Option<Estimate>, String> {
-        let result = self.worker.join().map_err(|_| "Stretch worker stopped")?;
+    pub(super) fn finish(self, workers: &mut Workers) -> Result<Option<Estimate>, String> {
+        let result = workers.listen.finish()?;
         if self.keep.is_some() {
             result
         } else {

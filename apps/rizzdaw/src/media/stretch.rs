@@ -7,7 +7,9 @@ use rizz_media::stretch::{Estimate, Transform, estimate, process};
 use std::{fs, io::BufWriter};
 
 mod native;
+mod workers;
 pub(crate) use native::Native;
+pub(crate) use workers::Workers;
 
 #[cfg(test)]
 mod tests;
@@ -22,6 +24,7 @@ pub(crate) struct Edit {
     // Only the queued publication owns this ticket. Dropping the batch,
     // invalidating the binding or pressing Stop cancels the worker too.
     ticket: Option<Arc<u64>>,
+    pub(super) publish: Option<std::sync::mpsc::SyncSender<()>>,
     tempo: TempoBpm,
     length: Ticks,
     transform: Transform,
@@ -79,6 +82,8 @@ impl Media {
         let worker = Arc::downgrade(&ticket);
         edit.ticket = Some(ticket);
         self.render_import(DropAt::Stretch(edit), audio, move || {
+            // Prepare the destination on the worker even on early cancellation.
+            fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
             snapshot
                 .render(&source, folder, &|| worker.strong_count() != 0)
                 .map_err(|error| format!("Audio clip unchanged · {error}"))
@@ -128,6 +133,7 @@ impl Edit {
             track: track.id(),
             media: doc.media().get(&original.media()).ok_or(STALE)?.clone(),
             ticket: None,
+            publish: None,
             original,
             tempo: doc.tempo(),
             length,
@@ -214,10 +220,7 @@ impl Edit {
         folder: PathBuf,
         active: &dyn Fn() -> bool,
     ) -> Result<PathBuf, String> {
-        // Validate the destination on the worker before reading pages or
-        // doing DSP. A cancelled print must never leave a partial WAV.
         let folder = std::path::absolute(folder).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         let mut partial = self.transform(source, active, |channels| {
             let path = folder.join(format!("Stretch {}.wav", uuid::Uuid::new_v4()));
             let file =
@@ -233,6 +236,7 @@ impl Edit {
         &self,
         editor: &mut DocumentController,
         media: &MediaRef,
+        generation: u64,
     ) -> Result<(), String> {
         let doc = editor.document();
         let old = &self.original;
@@ -241,7 +245,7 @@ impl Edit {
         if !self.matches(doc) {
             return Err(STALE.into());
         }
-        if self.ticket.is_none() {
+        if self.ticket.as_deref() != Some(&generation) {
             return Err("Stretch cancelled or source reloaded. Clip unchanged.".into());
         }
         let scale = |fade: Ticks| {
@@ -284,6 +288,13 @@ impl Edit {
         }
         next.apply(ModelAction::EndGesture)?;
         next.apply(ModelAction::Select(editor.selection()))?;
+        // No fallible edits after this point. Only this acknowledgement
+        // disarms the file guard held by the print worker.
+        self.publish
+            .as_ref()
+            .ok_or(STALE)?
+            .try_send(())
+            .map_err(|_| "Stretch worker stopped before publication.")?;
         *editor = next;
         Ok(())
     }

@@ -444,3 +444,39 @@ fn reset_keeps_blocked_workers_charged_until_they_exit() {
     settle(&mut s);
     assert_eq!(s.undo_len(), 1);
 }
+
+#[test]
+fn ready_print_remains_worker_owned_through_reset_or_shutdown() {
+    for reset in [true, false] {
+        let (dir, mut s, request) = fixture();
+        let folder = dir.path().join("Prints");
+        let original = fs::read(dir.path().join("source.wav")).unwrap();
+        let edit = Edit::new(s.document(), request.clip, 1.5, Transform::default()).unwrap();
+        let generation = s.paged_generation();
+        s.media
+            .print_stretch(
+                edit,
+                scan_source(&dir),
+                generation,
+                folder.clone(),
+                &s.audio,
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !s.media.loading.front().unwrap().worker.is_finished() {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        assert!(s.media.stretch_workers.print.busy());
+        if reset {
+            s.new_confirmed().unwrap();
+            settle(&mut s);
+            assert!(!s.media.stretch_workers.print.busy());
+        } else {
+            drop(s);
+        }
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        assert_eq!(fs::read(dir.path().join("source.wav")).unwrap(), original);
+    }
+}
