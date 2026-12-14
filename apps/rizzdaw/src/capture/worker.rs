@@ -142,8 +142,11 @@ pub(super) fn record(
     bpm: f64,
     at: i64,
 ) -> Result<Batch, String> {
-    let (device, config) = input(&prefs)?;
-    let rate = config.sample_rate();
+    #[cfg(feature = "journey-capture")]
+    let hardware = prefs.journey.is_none().then(|| input(&prefs)).transpose()?;
+    #[cfg(not(feature = "journey-capture"))]
+    let hardware = Some(input(&prefs)?);
+    let rate = hardware.as_ref().map_or(48_000, |(_, c)| c.sample_rate());
     let plan = Plan::new(&prefs, rate, bpm, at)?;
     live.rate.store(rate, Relaxed);
     live.strict.store(prefs.strict, Relaxed);
@@ -152,7 +155,9 @@ pub(super) fn record(
     // Declared before both stream handles: retained through both joins, even
     // if setup fails or a supervisor closes its own stream first.
     let mut output = Output::default();
-    if let Err(error) = output.open(&prefs, &live, bpm, &plan) {
+    if hardware.is_some()
+        && let Err(error) = output.open(&prefs, &live, bpm, &plan)
+    {
         if prefs.backing.is_some() {
             return Err(format!("Play along unavailable: {error}"));
         }
@@ -176,12 +181,27 @@ pub(super) fn record(
         remaining: plan.frames,
         previous: None,
     };
-    let mut stream = match device::build!(&device, config, microphone, tap).and_then(|stream| {
-        live.armed.store(true, Relaxed);
-        stream.play()
-    }) {
-        Ok(stream) => stream,
-        Err(message) => return sink.finish(Some(message), Ok(())),
+    #[cfg(feature = "journey-capture")]
+    let mut source = None;
+    let mut stream = if let Some((device, config)) = &hardware {
+        match device::build!(device, config, microphone, tap).and_then(|stream| {
+            live.armed.store(true, Relaxed);
+            stream.play()
+        }) {
+            Ok(stream) => Some(stream),
+            Err(message) => return sink.finish(Some(message), Ok(())),
+        }
+    } else {
+        #[cfg(feature = "journey-capture")]
+        {
+            live.armed.store(true, Relaxed);
+            source = Some(super::journey::Source {
+                input: prefs.journey.ok_or("Missing journey device")?,
+                tap,
+                cursor: 0,
+            });
+        }
+        None
     };
     let mut progress = Instant::now();
     let mut received = 0;
@@ -193,7 +213,11 @@ pub(super) fn record(
             live.loss(live.frames.load(Relaxed), true);
             break;
         }
-        if let Some(error) = stream.fault() {
+        #[cfg(feature = "journey-capture")]
+        if let Some(source) = &mut source {
+            source.pump();
+        }
+        if let Some(error) = stream.as_mut().and_then(device::Playing::fault) {
             fault = Some(format!("Input interrupted: {error}"));
             break;
         }
@@ -224,6 +248,8 @@ pub(super) fn record(
     live.cancel_pending();
     live.stop.store(true, Relaxed);
     drop(stream);
+    #[cfg(feature = "journey-capture")]
+    drop(source);
     output.check(&live);
     drop(output);
     sink.total = live.frames.load(Relaxed);

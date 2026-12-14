@@ -20,7 +20,7 @@ gui = ["dep:egui", "dep:egui_kittest", "dep:rizz-ui", "dep:rizzdaw"]
 egui = { version = "=0.38.0", optional = true }
 egui_kittest = { version = "=0.38.0", optional = true }
 rizz-ui = { path = "../../crates/rizz-ui", optional = true }
-rizzdaw = { path = "../../apps/rizzdaw", optional = true }
+rizzdaw = { path = "../../apps/rizzdaw", optional = true, features = ["journey-capture"] }
 
 [dev-dependencies]
 rizz-core = { path = "../../crates/rizz-core" }
