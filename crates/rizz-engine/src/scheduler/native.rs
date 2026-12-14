@@ -1,6 +1,6 @@
 //! Original in-memory fixtures. The reference is the unchanged resident engine.
 
-use super::pool::Harness;
+use super::pool::{Fault, Harness};
 use crate::mix::{Patch, Role};
 use crate::{
     DspProcessorFactory, EngineConfig, MediaBuffer, MediaProvider, NoPlugins, OfflineRenderer,
@@ -332,17 +332,15 @@ fn final_write_silences_nonfinite_samples_and_clips_finite_peaks() {
 #[test]
 fn cancelled_fake_batch_and_disconnected_worker_abort_before_publish() {
     let f = fixture(3, 1);
-    for fake in [true, false] {
-        let mut h = Harness::fault(&f.doc, &f, fake);
+    for (fault, reason) in [
+        (Fault::CancelFake, "cancelled"),
+        (Fault::Request, "request disconnected"),
+        (Fault::Result, "result disconnected"),
+    ] {
+        let mut h = Harness::fault(&f.doc, &f, fault);
         let (mut l, mut r) = ([42.; 64], [42.; 64]);
-        assert_eq!(
-            h.render(&mut l, &mut r),
-            Err(if fake {
-                "cancelled"
-            } else {
-                "request disconnected"
-            })
-        );
+        assert_eq!(h.render(&mut l, &mut r), Err(reason));
+        assert_eq!(h.worker_blocks(), 0);
         assert_eq!(h.render(&mut l, &mut r), Err("discard failed export"));
         assert_eq!(l, [42.; 64]);
         assert_eq!(r, [42.; 64]);

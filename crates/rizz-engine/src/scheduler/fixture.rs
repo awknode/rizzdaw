@@ -73,7 +73,9 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
                 0
             }),
             inputs: vec![],
-            clip_delay: StereoDelay::new(arrivals[i]),
+            // Like Compiler::connect, do not retain a delay for an absent
+            // source: process_graph skips that line until clips return.
+            clip_delay: StereoDelay::new(if t.clips.is_empty() { 0 } else { arrivals[i] }),
             signal_delay: StereoDelay::new(t.departure - arrivals[i] - t.latency as usize),
             side: route.side.map(|source| Input {
                 source,

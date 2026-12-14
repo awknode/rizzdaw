@@ -6,11 +6,18 @@ use crate::{
     DspProcessorFactory, EngineConfig, MediaProvider, NoPlugins, RenderPlan, alloc_guard, compile,
     plan::RtState, render,
 };
-use rizz_core::{Document, engine_api::MeterFrame};
+use rizz_core::{Document, Samples, engine_api::MeterFrame, time::TimeMap};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
 
 type Status = Result<(), &'static str>;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Fault {
+    CancelFake,
+    Request,
+    Result,
+}
 
 struct Batch {
     slots: Vec<Slot>,
@@ -36,21 +43,27 @@ impl Batch {
 struct Worker {
     request: Option<SyncSender<Batch>>,
     result: Receiver<Batch>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<JoinHandle<Option<Batch>>>,
 }
 
 impl Worker {
-    fn start() -> Result<Self, &'static str> {
+    fn start(disconnect_result: bool) -> Result<Self, &'static str> {
         let (tx, rx) = sync_channel::<Batch>(1);
         let (reply, result) = sync_channel(1);
         let handle = thread::Builder::new()
             .spawn(move || {
                 while let Ok(mut batch) = rx.recv() {
                     batch.execute();
-                    if reply.send(batch).is_err() {
-                        break;
+                    // Drop the reply sender without publishing. Join still
+                    // returns the advanced state for control-side disposal.
+                    if disconnect_result {
+                        return Some(batch);
+                    }
+                    if let Err(err) = reply.send(batch) {
+                        return Some(err.0);
                     }
                 }
+                None
             })
             .map_err(|_| "worker spawn failed")?;
         Ok(Self {
@@ -94,7 +107,7 @@ impl Harness {
         block: usize,
         workers: usize,
     ) -> Result<Self, &'static str> {
-        Self::prepare(doc, media, block, workers, false)
+        Self::prepare(doc, media, block, workers, None)
     }
 
     fn prepare(
@@ -102,7 +115,7 @@ impl Harness {
         media: &dyn MediaProvider,
         block: usize,
         workers: usize,
-        fake: bool,
+        fault: Option<Fault>,
     ) -> Result<Self, &'static str> {
         assert!(alloc_guard::is_installed());
         let cfg = EngineConfig::new(48_000, block);
@@ -112,14 +125,19 @@ impl Harness {
         let roots = Slot::roots(&plan, &rt);
         let count = workers.min(roots.len());
         let mut lanes = Vec::new();
-        for _ in 0..count {
+        for i in 0..count {
             lanes.push(Lane {
                 home: Some(Batch {
                     slots: vec![],
                     frames: 0,
                     status: Ok(()),
                 }),
-                worker: if fake { None } else { Some(Worker::start()?) },
+                worker: if fault == Some(Fault::CancelFake) {
+                    None
+                } else {
+                    // Lane zero is collected last, after successful returns.
+                    Some(Worker::start(i == 0 && fault == Some(Fault::Result))?)
+                },
             });
         }
         if count > 0 {
@@ -143,11 +161,11 @@ impl Harness {
         self.completed
     }
 
-    pub(super) fn fault(doc: &Document, media: &dyn MediaProvider, fake: bool) -> Self {
-        let mut h = Self::prepare(doc, media, 64, 3, fake).unwrap();
-        if fake {
+    pub(super) fn fault(doc: &Document, media: &dyn MediaProvider, fault: Fault) -> Self {
+        let mut h = Self::prepare(doc, media, 64, 3, Some(fault)).unwrap();
+        if fault == Fault::CancelFake {
             h.lanes[0].home.as_mut().unwrap().status = Err("cancelled");
-        } else {
+        } else if fault == Fault::Request {
             // Disconnect the last lane; earlier lanes will be in flight.
             let w = h.lanes[2].worker.as_mut().unwrap();
             w.request = Some(sync_channel(1).0);
@@ -166,7 +184,20 @@ impl Harness {
         alloc_guard::assert_no_alloc(|| {
             render::hand_over(&self.plan, &mut self.rt, &next.plan, &mut next.rt)
         });
-        next.cursor = self.cursor;
+        // Match Transport::install_plan for linear playback. Exact tick
+        // anchors round-trip through ticks; keep sub-tick precision elsewhere.
+        let old = self.plan.time_map();
+        let new = next.plan.time_map();
+        next.cursor = if old.tempo() == new.tempo() {
+            self.cursor
+        } else {
+            let tick = old.samples_to_ticks(Samples(self.cursor));
+            if old.ticks_to_samples(tick).get() == self.cursor {
+                new.ticks_to_samples(tick).get()
+            } else {
+                (self.cursor as f64 * old.tempo().get() / new.tempo().get()).round() as i64
+            }
+        };
         *self = next;
         Ok(())
     }
@@ -244,7 +275,7 @@ impl Harness {
             let master = &self.rt.master;
             for (out, src) in [(l, &master.l), (r, &master.r)] {
                 for (x, &y) in out.iter_mut().zip(src.iter()) {
-                    *x = y.clamp(-1., 1.);
+                    *x = if y.is_finite() { y.clamp(-1., 1.) } else { 0. };
                 }
             }
         });
