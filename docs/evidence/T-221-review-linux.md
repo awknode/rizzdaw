@@ -77,3 +77,34 @@ build, tests or GUI run. **U0 acceptance also requires the lead's live Night
 Market evidence** in `docs/evidence/T-221-ux-audit.md`, including 25 ranked
 findings with severity and keyboard observations. Source hypotheses do not
 satisfy that gate.
+
+## Final independent review · f6c20a6
+
+**Accept U0. No remaining blocker for B6 to use the VM boundary.** The
+Filter example and Signal guide meet the U0 requirements. B6 can project
+stable track/device/send identities in plain Rust, leaving input and paint
+in the adapter and one shared controller responsible for edits and undo.
+
+`4adba94` resolves the skipped-panel finding. Shell preflight closes the
+Filter owner before dispatch on locked, replaced, closed or non-Devices
+frames. A switch to Mixer inside the dock puts the end before mixer actions.
+Taking the owner and removing its tracker entry prevents a second end on
+return. The shell test replaces the dock during a graph drag and switches
+to Mixer during a knob drag. After release elsewhere, one undo restores the
+edited document from bypass; another after returning restores the original.
+The test checks history and snapshots; the once-only marker follows from
+source inspection. Help no longer promises Tab navigation.
+
+`audit-snap-b2c81b3.log` and `audit-contact.png` agree on seven Night Market
+captures per width. The 25 ranked findings include severity, recovery and
+keyboard observations. The compact inspector clips Answer beside Master;
+Tab hides the mixer, F1 shows no contextual card in the captured frame, and
+Ctrl+K opens the palette. Rows 1–3 also rely on separate component evidence.
+Minor correction to #18: `1280-palette.png` shows **eight**, not seven,
+choices before MIDI Studio (Play / Stop through Loop 8 bars).
+
+`git diff --check b2c81b3..f6c20a6` exited 0; `git diff --stat
+4adba94..f6c20a6` shows only the audit added. `u0-4adba94.log` records
+24 selected library and 11 view tests passing, including hidden-panel undo,
+and a completed dev check. Reviewed existing evidence only; no builds,
+tests, GUI or Windows gate rerun. Full keyboard traversal remains open.
