@@ -59,6 +59,20 @@ pub trait ProcessorFactory {
     /// A human-readable reason; the device then passes audio through and a
     /// compile warning is reported.
     fn create(&self, kind: BuiltinKind, slot: &DeviceSlot) -> Result<Box<dyn Processor>, String>;
+
+    /// Resolve the native instrument on a worker. A host opting in must
+    /// validate registry keys, render digest and backing media contents.
+    ///
+    /// # Errors
+    /// A refusal selects the whole compatibility print for this track.
+    fn forge_patch(
+        &self,
+        _doc: &rizz_core::Document,
+        _track: &rizz_core::Track,
+        _score: &crate::forge_score::Prepared,
+    ) -> Result<crate::forge_node::Patch, &'static str> {
+        Err("Host cannot verify Forge print")
+    }
 }
 
 /// A plugin's real-time half plus its reported latency (R-ENG-05).

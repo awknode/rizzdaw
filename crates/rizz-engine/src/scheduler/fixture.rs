@@ -52,6 +52,9 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
     let mut tracks = Vec::new();
     let mut arrivals = vec![0; routes.len()];
     for (i, (route, t)) in routes.iter().zip(&plan.tracks).enumerate() {
+        if t.forge.is_some() {
+            return Err("native instruments require serial voice state");
+        }
         if !route.keys.is_empty() {
             return Err("worker fixtures require unkeyed inserts");
         }
@@ -68,6 +71,7 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
             || !patch.pan.is_empty()
             || !patch.cutoff.is_empty();
         tracks.push(TrackRt {
+            forge: None,
             devices: t.devices.iter().map(device).collect::<Result<_, _>>()?,
             l: audio(),
             r: audio(),

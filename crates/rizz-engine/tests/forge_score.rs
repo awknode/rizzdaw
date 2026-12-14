@@ -9,6 +9,7 @@ use rizz_core::{
 use rizz_engine::forge_score::{self, KEY, Prepared};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 fn original(media: MediaId, start: i64, notes: Vec<Value>) -> Clip {
     let fields = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
@@ -139,4 +140,89 @@ fn lane_budget_and_wrapper_edits_require_complete_fallback() {
     let score = f.wire(&[original(f.source, 0, vec![note(0, 240, 100)])]);
     f.print = f.print.with_source_offset(Samples(1)).unwrap();
     assert!(f.read(&f.track(score), &mut BTreeSet::new()).is_err());
+}
+
+struct ApprovedPatch;
+
+impl rizz_engine::adapters::ProcessorFactory for ApprovedPatch {
+    fn create(
+        &self,
+        kind: rizz_core::BuiltinKind,
+        _: &rizz_core::DeviceSlot,
+    ) -> Result<Box<dyn rizz_core::processor::Processor>, String> {
+        Ok(rizz_dsp::create_builtin(kind))
+    }
+
+    fn forge_patch(
+        &self,
+        _: &rizz_core::Document,
+        _: &Track,
+        score: &Prepared,
+    ) -> Result<rizz_engine::forge_node::Patch, &'static str> {
+        if score.render_key.as_str() != "cd".repeat(32) {
+            return Err("stale print");
+        }
+        Ok(rizz_engine::forge_node::Patch::wobble())
+    }
+}
+
+#[test]
+fn engine_renders_the_live_instrument_or_the_print_exactly_once() {
+    use rizz_engine::{NoPlugins, OfflineRenderer, compile};
+    let mut f = Fixture::new();
+    let media = f.p.add_media(vec![dc(0.25, 96000), dc(-0.125, 96000)]);
+    f.print = clip(media, 0, BAR);
+    let score = f.wire(&[original(f.source, 0, vec![note(240, 1680, 100)])]);
+    let mut slot = rizz_core::NativeInstrumentSlot {
+        id: f.id,
+        enabled: true,
+        patch_json: json!({"version":1,"set":{}}).to_string(),
+    };
+    let source = f.track(score).with_native_instrument(Some(slot.clone()));
+    let id = f.p.add_track(source.clone());
+    let build = |p: &Proj, block| {
+        compile(&p.doc, &p.media, &ApprovedPatch, &NoPlugins, cfg(block)).unwrap()
+    };
+    let frames = 23517;
+    let reference = render(build(&f.p, 512), 512, frames);
+    // First 240 ticks are silent live, but the print contains DC throughout.
+    assert!(reference.0[..6000].iter().all(|x| *x == 0.));
+    assert!(reference.0[6000..].iter().any(|x| x.abs() > 1e-4));
+    for block in [64, 256, 480, 512, 4096] {
+        let first = Arc::new(build(&f.p, block));
+        assert!(first.report().warnings.is_empty());
+        assert_eq!(first.device_available(slot.id), Some(true));
+        assert_eq!(first.device_latency(slot.id), Some(0));
+        let mut player = OfflineRenderer::new(first, block).unwrap();
+        let mut l = vec![0.; frames];
+        let mut r = vec![0.; frames];
+        let cut = 10239;
+        assert_no_alloc(|| player.render_into(&mut l[..cut], &mut r[..cut]));
+        let replacement = Arc::new(build(&f.p, block));
+        player
+            .handle_mut()
+            .submit_plan(replacement.clone())
+            .unwrap();
+        assert_no_alloc(|| player.render_into(&mut l[cut..], &mut r[cut..]));
+        assert_eq!(replacement.device_nonfinite_count(slot.id), Some(0));
+        for (actual, expected) in [(&l, &reference.0), (&r, &reference.1)] {
+            let mismatch = actual
+                .iter()
+                .zip(expected)
+                .position(|(a, b)| a.to_bits() != b.to_bits());
+            assert_eq!(mismatch, None, "swap at {cut}, block {block}");
+        }
+    }
+    let fallback = f.p.compile(512);
+    assert!(!fallback.report().warnings.is_empty());
+    let print = render(fallback, 512, frames);
+    assert!(print.0[0] > 0. && print.1[0] < 0.);
+    slot.enabled = false;
+    f.p.replace_track(source.with_native_instrument(Some(slot)));
+    let disabled = build(&f.p, 512);
+    assert!(disabled.report().warnings.is_empty());
+    assert_eq!(render(disabled, 512, frames), print);
+    let plain = f.p.track(id).with_native_instrument(None);
+    f.p.replace_track(plain);
+    assert_eq!(render(build(&f.p, 512), 512, frames), print);
 }

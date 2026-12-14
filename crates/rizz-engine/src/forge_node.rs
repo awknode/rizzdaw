@@ -24,17 +24,7 @@ use std::{
 pub type Stereo = [f32; 2];
 const SLOTS: usize = 32;
 
-/// Absolute trimmed half-open frame interval; note_tick is the *original*
-/// project tick before trimming. Lanes are zero-based; velocity is MIDI 1–127.
-#[derive(Clone, Copy, Debug, Hash)]
-pub struct CompiledNote {
-    pub start: i64,
-    pub off: i64,
-    pub note_tick: i64,
-    pub lane: u8,
-    pub key: u8,
-    pub velocity: u8,
-}
+pub use crate::forge_score::CompiledNote;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {

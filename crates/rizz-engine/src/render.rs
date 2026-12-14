@@ -286,7 +286,17 @@ pub(crate) fn process_graph(
         let (done, rest) = rt.tracks.split_at_mut(i);
         let t = &mut rest[0];
         let (l, r) = (&mut t.l[..n], &mut t.r[..n]);
-        if !info.clips.is_empty() {
+        if let (Some(node), Some(source)) = (&mut t.forge, &info.forge) {
+            let before = node.invalid_samples();
+            node.render(positions, l, r);
+            let invalid = node.invalid_samples().saturating_sub(before);
+            if invalid != 0 {
+                source
+                    .nonfinite
+                    .fetch_add(invalid, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        if !info.clips.is_empty() || info.forge.is_some() {
             t.clip_delay.process(l, r);
         }
         for (input, send) in t.inputs.iter_mut().zip(&info.sends) {
@@ -432,6 +442,12 @@ pub(crate) fn hand_over(
         let (o, nt) = (&mut old.tracks[oi], &mut new.tracks[ti]);
         nt.vol.continue_from(&o.vol);
         let old_info = &old_plan.tracks[oi];
+        if let (Some(current), Some(previous), Some(new), Some(old)) =
+            (&info.forge, &old_info.forge, &mut nt.forge, &mut o.forge)
+            && current.id == previous.id
+        {
+            new.transfer_from(old);
+        }
         if info.pre && old_info.pre && new_plan.config.max_block == old_plan.config.max_block {
             std::mem::swap(&mut nt.l, &mut o.l);
             std::mem::swap(&mut nt.r, &mut o.r);
