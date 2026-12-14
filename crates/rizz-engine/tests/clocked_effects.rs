@@ -159,6 +159,34 @@ fn pump_phase_and_automation_both_follow_delayed_audio() {
 
 const BLOCKS: [usize; 5] = [64, 256, 480, 512, 4096];
 
+#[test]
+fn legacy_delay_budget_admits_exactly_two_bypass_buffers_and_one_history() {
+    // Three stereo frames per sample; floor(2^23 / 3) = 2,796,202.
+    for latency in [2_796_202, 2_796_203] {
+        let mut p = Proj::new();
+        let delay = Arc::new(plugin_slot(&format!("test.latency{latency}")));
+        p.add_track(track(vec![]).with_devices(vec![delay.clone()]));
+        let result = compile(
+            &p.doc,
+            &p.media,
+            &DspProcessorFactory::new(),
+            &TestPlugins::default(),
+            cfg(64),
+        );
+        if latency == 2_796_202 {
+            let plan = result.unwrap();
+            assert_eq!(plan.device_latency(delay.id()), Some(2_796_202));
+        } else {
+            let error = result.unwrap_err();
+            assert_eq!(
+                error.errors[0].kind,
+                rizz_engine::CompileIssueKind::Validation
+            );
+            assert!(error.errors[0].message.contains("64 MiB"));
+        }
+    }
+}
+
 fn depth_lane(t: rizz_core::Track, id: rizz_core::DeviceId) -> rizz_core::Track {
     use rizz_engine::automation::{Lane, Lanes, Parameter, Point, Shape};
     let mut lanes = Lanes::default();
@@ -328,5 +356,72 @@ fn pending_pump_phase_and_depth_keep_the_tempo_that_generated_the_audio() {
                 assert_null(&out[delay..], &reference, block);
             }
         }
+    }
+}
+
+#[test]
+fn entering_and_leaving_timed_plans_preserves_wrapped_legacy_automation() {
+    use rizz_engine::mix::{Patch as Mix, Point};
+    for latency in [1023, 1024, 1025, 4095, 4096, 4353] {
+        let mut p = Proj::new();
+        let m = p.mono(dc(0.5, 24000));
+        let delay = Arc::new(plugin_slot(&format!("test.latency{latency}")));
+        let t = hard_left(track(vec![clip(m, 0, BEAT)])).with_devices(vec![delay]);
+        let mix = Mix {
+            volume: vec![
+                Point { tick: 0, value: 0. },
+                Point {
+                    tick: 13,
+                    value: -20.,
+                },
+            ],
+            ..Mix::default()
+        };
+        p.add_track(mix.apply(&t).unwrap());
+        p.set_loop(0, 13); // 325 samples, many wraps within the retained suffix.
+        let master_delay = Arc::new(plugin_slot("test.latency1025"));
+        let master = (**p.doc.master())
+            .clone()
+            .with_devices(vec![master_delay.clone()]);
+        p.doc = p.doc.with_master(Arc::new(master.clone()));
+        let legacy = p.doc.clone();
+        let extra = master.with_devices(vec![master_delay, Arc::new(pump().with_enabled(false))]);
+        let timed = legacy.clone().with_master(Arc::new(extra));
+        let (reference, _) = render(delayed_plan(&p, 512), 512, 22000);
+        assert_eq!(reference[latency + 1025], 0.5);
+        assert!(reference[latency + 1025 + 324] < 0.06);
+        let edits = [
+            (6337, timed.clone()),
+            (6549, legacy.clone()),
+            (11111, timed),
+            (16345, legacy.clone()),
+        ];
+        for block in BLOCKS {
+            p.doc = legacy.clone();
+            let out = swap_render(&mut p, block, reference.len(), &edits);
+            assert_null(&out, &reference, block);
+        }
+    }
+}
+
+#[test]
+fn tempo_edit_and_history_resize_keep_pending_phase_and_depth_together() {
+    for block in BLOCKS {
+        let mut p = pad(4353, true);
+        let delay = Arc::new(plugin_slot("test.latency1025"));
+        let master = (**p.doc.master()).clone().with_devices(vec![delay.clone()]);
+        p.doc = p.doc.with_master(Arc::new(master.clone()));
+        let original = p.doc.clone();
+        let faster = original.clone().with_tempo(TempoBpm::new(150.).unwrap());
+        let reference = swap_render(&mut p, block, 32000, &[(24337, faster.clone())]);
+        assert_eq!(reference[24000 + 4353 + 1025], 0.);
+        p.doc = original;
+        let extra = master.with_devices(vec![delay, Arc::new(pump().with_enabled(false))]);
+        let edits = [
+            (24337, faster.clone().with_master(Arc::new(extra))),
+            (24750, faster),
+        ];
+        let out = swap_render(&mut p, block, reference.len(), &edits);
+        assert_null(&out, &reference, block);
     }
 }
