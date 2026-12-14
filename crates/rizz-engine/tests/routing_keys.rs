@@ -220,3 +220,119 @@ fn binding_an_internal_detector_preserves_audible_v1_audio() {
         }
     }
 }
+
+fn high_pass_gate() -> rizz_core::DeviceSlot {
+    builtin(BuiltinKind::Gate).with_params(
+        ParamValues::new()
+            .with("key", 1.)
+            .with("key_hp", 1.)
+            .with("key_hp_hz", 80.)
+            .with("threshold_db", -42.),
+    )
+}
+
+fn guarded_pad(renderer: &mut OfflineRenderer, frames: usize) -> Vec<f32> {
+    let mut pad = vec![0.; frames];
+    let mut right = vec![0.; frames];
+    assert_no_alloc(|| renderer.render_into(&mut pad, &mut right));
+    assert!(right.iter().all(|&x| x == 0.));
+    pad
+}
+
+#[test]
+fn settled_gate_stays_closed_on_same_route_and_silent_key_rebind() {
+    let mut p = Proj::new();
+    let key = p.mono(dc(1., 4 * SR as usize));
+    let steady = p.add_track(track(vec![clip(key, 0, 8 * BEAT)]).with_mute(true));
+    let silent = p.add_track(track(vec![]).with_mute(true));
+    let pad = p.mono(dc(0.25, 4 * SR as usize));
+    let gate = Arc::new(high_pass_gate());
+    let factory = TestFactory::default().with(gate.id(), rizz_dsp::gate::create);
+    let main = hard_left(track(vec![clip(pad, 0, 8 * BEAT)])).with_devices(vec![gate.clone()]);
+    let routed = |source| {
+        Patch {
+            device_keys: vec![DeviceKey {
+                device: gate.id(),
+                source,
+                tap: Tap::PreFader,
+            }],
+            ..Default::default()
+        }
+        .apply(&main)
+        .unwrap()
+    };
+    p.add_track(routed(steady));
+    let plan = |p: &Proj| Arc::new(p.compile_with(&factory, 480));
+    let mut renderer = OfflineRenderer::new(plan(&p), 480).unwrap();
+    let onset = guarded_pad(&mut renderer, 3 * SR as usize);
+    // The initial DC edge really opens the Gate, then the HP rejects DC.
+    assert!(onset[480] > 0.24);
+    assert!(
+        onset[onset.len() - 1024..]
+            .iter()
+            .all(|&x| x.abs() < 0.0001)
+    );
+
+    // Resetting the filter on a compatible swap would replay that edge.
+    renderer.handle_mut().submit_plan(plan(&p)).unwrap();
+    let control = guarded_pad(&mut renderer, 4096);
+    assert!(control.iter().all(|&x| x.abs() < 0.0001));
+    // Carrying it across a source change would invent the opposite edge.
+    p.replace_track(routed(silent));
+    renderer.handle_mut().submit_plan(plan(&p)).unwrap();
+    let rebound = guarded_pad(&mut renderer, 4096);
+    assert!(rebound.iter().all(|&x| x.abs() < 0.0001));
+}
+
+#[test]
+fn gate_reentry_rejects_stale_dc_but_keeps_the_pending_key_pulse() {
+    let mut p = Proj::new();
+    let span = 3 * SR as usize;
+    let mut trigger = dc(0., 7 * SR as usize);
+    trigger[..span].fill(1.);
+    // The falling edge reaches the detector during bypass. This later hit
+    // enters the 64-frame compensation line 32 frames before re-enable.
+    trigger[2 * span - 32] = 1.;
+    let key = p.mono(trigger);
+    let source = p.add_track(track(vec![clip(key, 0, 14 * BEAT)]).with_mute(true));
+    let pad = p.mono(dc(0.25, 7 * SR as usize));
+    let main = hard_left(track(vec![clip(pad, 0, 14 * BEAT)]));
+    let gate = high_pass_gate();
+    let delay = Arc::new(builtin(BuiltinKind::GainPan));
+    let factory = TestFactory::default()
+        .with(delay.id(), || Box::new(LatencyProc::new(64)))
+        .with(gate.id(), rizz_dsp::gate::create);
+    let patch = Patch {
+        device_keys: vec![DeviceKey {
+            device: gate.id(),
+            source,
+            tap: Tap::PreFader,
+        }],
+        ..Default::default()
+    };
+    let routed = |enabled| {
+        let chain = vec![delay.clone(), Arc::new(gate.clone().with_enabled(enabled))];
+        patch.apply(&main.clone().with_devices(chain)).unwrap()
+    };
+    let plan = |p: &Proj| Arc::new(p.compile_with(&factory, 97));
+    p.add_track(routed(true));
+    let mut renderer = OfflineRenderer::new(plan(&p), 97).unwrap();
+    let wet = guarded_pad(&mut renderer, span);
+    assert!(wet[..64].iter().all(|&x| x == 0.));
+    assert!(wet[64 + 480] > 0.24);
+    assert!(wet[span - 1].abs() < 0.0001);
+
+    p.replace_track(routed(false));
+    renderer.handle_mut().submit_plan(plan(&p)).unwrap();
+    let dry = guarded_pad(&mut renderer, span);
+    assert!(dry.iter().all(|&x| x == 0.25));
+
+    p.replace_track(routed(true));
+    renderer.handle_mut().submit_plan(plan(&p)).unwrap();
+    let resumed = guarded_pad(&mut renderer, 1024);
+    // A frozen HP memory opens immediately. A cleared or paused delay
+    // loses the hit. With real Gate attack and hold it opens on frame 32.
+    assert!(resumed[..32].iter().all(|&x| x.abs() < 0.0001));
+    assert!(resumed[32] > 0.001);
+    assert!(resumed[512] > 0.24);
+}
