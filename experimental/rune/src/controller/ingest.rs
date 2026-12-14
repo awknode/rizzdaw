@@ -2,6 +2,7 @@
 use super::*;
 use rizz_core::{Clip, ConstantTempoMap, MediaRef, Passthrough};
 use rizz_media::{ImportOptions, import::VerifiedSnapshot};
+use rizz_persist::paths::canonical_path;
 use serde_json::{Map, Value};
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
@@ -150,7 +151,7 @@ impl DocumentController {
         ensure!(tick >= 0, "Negative import position");
         ensure!(path.to_str().is_some(), "Import path must be UTF-8");
         self.audio.ensure_ready()?;
-        let path = path.canonicalize()?;
+        let path = canonical_path(path)?;
         let absolute = path.to_str().context("Import path must be UTF-8")?;
         let metadata = path.metadata()?;
         let size = metadata.len();
@@ -168,7 +169,7 @@ impl DocumentController {
             wave.rate,
             wave.frames,
         )?;
-        if let Some(dir) = self.source.parent().and_then(|p| p.canonicalize().ok())
+        if let Some(dir) = self.source.parent().and_then(|p| canonical_path(p).ok())
             && let Ok(relative) = path.strip_prefix(dir)
             && let Some(name) = relative.to_str()
         {

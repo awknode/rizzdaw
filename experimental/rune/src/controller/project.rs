@@ -5,7 +5,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail, ensure};
 use rizz_core::{BuiltinKind, DeviceKind, Document, ProjectId};
 use rizz_media::{ImportOptions, MediaCache, import::VerifiedSnapshot};
-use rizz_persist::paths::{MediaLocation, resolve_verified_media};
+use rizz_persist::paths::{MediaLocation, canonical_path, resolve_verified_media};
 use rizz_persist::{Extensions, LoadedProject, ParamCodec, SaveOptions, open_project, save_atomic};
 
 struct Builtins;
@@ -145,17 +145,10 @@ pub(super) fn publish(
     extensions: &Extensions,
 ) -> Result<PathBuf> {
     let target = std::path::absolute(target)?;
-    let canonical = source
-        .parent()
-        .context("source has no directory")?
-        .canonicalize()?;
+    let canonical = canonical_path(source.parent().context("source has no directory")?)?;
     let dir = canonical.as_path();
     ensure!(
-        target
-            .parent()
-            .context("missing project directory")?
-            .canonicalize()?
-            == dir
+        canonical_path(target.parent().context("missing project directory")?)? == dir
             && target.file_name() != source.file_name(),
         "choose a new sibling file"
     );

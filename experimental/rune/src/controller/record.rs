@@ -7,6 +7,7 @@ use rizz_core::{
     document::Blake3Hex, time::TICKS_PER_BAR,
 };
 use rizz_media::{ImportOptions, import::VerifiedSnapshot};
+use rizz_persist::paths::canonical_path;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -436,11 +437,7 @@ impl Capture {
             check_end(ctl, tick, duration)?;
         }
         let bpm = ctl.project().tempo().get();
-        let folder = ctl
-            .source()
-            .parent()
-            .context("No project folder")?
-            .canonicalize()?;
+        let folder = canonical_path(ctl.source().parent().context("No project folder")?)?;
         ensure!(folder.to_str().is_some(), "Recording folder must be UTF-8");
         self.0 = Stage::Running {
             target,
@@ -616,11 +613,7 @@ fn commit_files(
     for clip in target.clips() {
         placement(clip.passthrough(), ctl.extensions.clips.get(&clip.id()))?;
     }
-    let folder = ctl
-        .source()
-        .parent()
-        .context("Missing project folder")?
-        .canonicalize()?;
+    let folder = canonical_path(ctl.source().parent().context("Missing project folder")?)?;
     let mut next = ctl.project().clone();
     let rate = ctl.audio.map.sample_rate();
     let mut remaining = ctl.import_remaining;
@@ -959,7 +952,7 @@ mod tests {
                 ..Default::default()
             },
         )?;
-        let bad = folder.0.canonicalize()?.join("Take-1.wav");
+        let bad = canonical_path(&folder.0)?.join("Take-1.wav");
         fs::write(&bad, [])?;
         take.stop();
         assert!(take.poll().is_err());
@@ -968,7 +961,7 @@ mod tests {
         take.next_recovery_file();
         assert_eq!(
             take.path(),
-            Some(folder.0.canonicalize()?.join("Take-test.wav").as_path())
+            Some(canonical_path(&folder.0)?.join("Take-test.wav").as_path())
         );
         assert!(take.commit(&mut ctl).is_err());
         Ok(())
@@ -1074,7 +1067,7 @@ mod tests {
     fn oversized_take_stays_recoverable_until_dismissed() -> Result<()> {
         let (folder, mut ctl, _backend) = setup()?;
         let mut take = fake_take(&mut ctl)?;
-        let path = folder.0.canonicalize()?.join("Take-test.wav");
+        let path = canonical_path(&folder.0)?.join("Take-test.wav");
         let size = 64 * 1024 * 1024 + 1;
         fs::OpenOptions::new()
             .write(true)
