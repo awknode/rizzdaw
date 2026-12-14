@@ -1,4 +1,4 @@
-# Using VST3 plugins · 0.7.1 preview
+# Using VST3 plugins · production previews
 
 1. Install a trusted native 64-bit plugin. Keep its whole `.vst3` bundle
    together, including its resources. In Settings → Plugins, add the parent
@@ -36,7 +36,21 @@ latency reporting and component/controller state. Stereo instruments and
 effects share the existing project slot, so older tools may call these slots
 CLAP. VST3 IDs start with `vst3:`; the state envelope is specific to RizzDAW.
 Combined state is limited to 8 MiB per instance. A print limits release tails
-to ten seconds. This preview does not provide VST2, cross-architecture
-bridging, MIDI output, sidechain routing, multi-output routing, sample-accurate
-host transport context or sandboxing of live processors. Check tempo-synced
-plugins and special bus layouts before relying on a render.
+to ten seconds. These previews do not provide VST2, cross-architecture
+bridging, MIDI output, sidechain routing, multi-output routing or sandboxing
+of live processors.
+
+## Which changes affect compatibility?
+
+* **0.7.2** sends the [project clock](plugin-sync.md) to supported plugins,
+  including tempo, musical position, playback state and active loop points.
+  Test tempo-locked delays and arpeggiators across seeks and loop wraps.
+* **0.8.0** adds [continuous effect automation](flow-automation.md),
+  [library and preset tools](flow-plugins.md) and [chain printing](flow-print.md).
+  To automate an effect, choose a continuous parameter that the plugin
+  declares automatable.
+* **Through the Linux 0.8.3 preview**, the host still requires exactly one
+  stereo audio output and either one stereo audio input (effect) or none
+  (instrument). Even an optional sidechain or extra output can prevent a
+  plugin from being selected. Rescanning alone cannot change this limit.
+  A disabled entry can also mean that probing the component failed.

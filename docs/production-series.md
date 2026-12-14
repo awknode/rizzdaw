@@ -39,3 +39,4 @@ apply `git apply docs/changes/T-170-cargo.patch` once before locked builds.
 * [Studio → Piano roll → Groove](groove.md)
 * [Production tools → Rizz Rack](rizz-rack.md)
 * [Integration checks](evidence/T-178-linux.md)
+* [Windows handoff and VST3 bus compatibility notes](handoff/production-windows.md)

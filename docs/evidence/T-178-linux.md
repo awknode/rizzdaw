@@ -33,5 +33,20 @@ With the environment above:
 * `cargo test --locked -p rizzdaw --lib groove` — eight passed including
   preview and grouped undo.
 
+## Rack and cross-feature testing
+
+* `cargo test --locked -p rizzdaw --lib session::rack` — four passed:
+  strict preset handling, undo/redo and reopen, key and velocity boundaries,
+  parallel summation at 64 and 256 frames, and rendered macro changes.
+* `cargo build --locked -p rizzdaw-cli -p rizz-test-plugin` and
+  `RIZZ_FLOW_BIN=/dev/shm/series/debug cargo test --locked -p rizzdaw --lib session::lanes -- --include-ignored`
+  — both new automation tests passed. One checks punched intervals and flat
+  holds. The other scans the CLAP gain fixture, freezes an automated track
+  through the CLI subprocess, checks the gain jump on frame 24,025 of
+  48,000 on both channels, saves the container, reopens and restores the
+  device and lane. These supersede the empty desktop lane filter above.
+* Repeated the `rizz-plugin-clap` MSVC-target lint command after the native
+  automation permission changes. Passed. This was a Linux cross-check only.
+
 Windows approval still requires native builds, host sync with external
 effects, instrument trust after reopening, device switching and listening.
