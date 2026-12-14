@@ -24,12 +24,17 @@ pub const TRANSPORT_FADE_MS: f64 = 5.0;
 /// Errors creating an engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineError {
+    /// Use PagedRenderer for fallible streamed exports.
+    PagedMedia,
     /// Sample rate, block size or a queue capacity is out of range.
     InvalidConfig,
 }
 
 impl std::fmt::Display for EngineError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if *self == Self::PagedMedia {
+            return f.write_str("paged media requires PagedRenderer");
+        }
         write!(f, "invalid engine configuration: {}", EngineConfig::LIMITS)
     }
 }
@@ -56,6 +61,7 @@ impl std::fmt::Debug for EngineParts {
 /// Transport state (R-ENG-04).
 #[derive(Debug, Clone)]
 struct Transport {
+    seek_serial: u64,
     /// Timeline is advancing (includes the stop fade).
     playing: bool,
     /// Stop fade in progress.
@@ -79,6 +85,7 @@ struct Transport {
 impl Transport {
     fn new(sample_rate: u32) -> Self {
         Self {
+            seek_serial: 0,
             playing: false,
             stopping: false,
             fade_pos: 0,
@@ -154,6 +161,7 @@ impl Transport {
     }
 
     fn seek_samples(&mut self, s: i64) {
+        self.seek_serial = self.seek_serial.wrapping_add(1);
         self.reset_mix = true;
         self.position = s.max(0);
         if self.playing {
@@ -217,6 +225,7 @@ impl Transport {
     }
 
     fn halt(&mut self) {
+        self.seek_serial = self.seek_serial.wrapping_add(1);
         self.reset_mix = true;
         self.playing = false;
         self.stopping = false;
@@ -617,6 +626,9 @@ impl Engine {
         // SAFETY: the active plan was claimed by this engine in `swap_plans` and
         // no other reference into its state exists during this call.
         let rt = unsafe { plan.rt_mut() };
+        if let Some(stream) = &mut rt.stream {
+            stream.begin(transport.seek_serial);
+        }
         let chunk = plan.config.max_block.min(tgain.len()).max(1);
         let mut off = 0;
         let mut clipped = 0u64;
@@ -669,6 +681,9 @@ impl Engine {
                 ch[off..off + n].fill(0.0);
             }
             off += n;
+        }
+        if let Some(stream) = &mut rt.stream {
+            stream.finish(transport.position, transport.loop_samples);
         }
         if clipped > 0 {
             status.add_master_clips(clipped);

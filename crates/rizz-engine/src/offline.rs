@@ -4,9 +4,11 @@ use std::sync::Arc;
 
 use rizz_core::engine_api::EngineCommandSink;
 
+use crate::StreamWorker;
 use crate::engine::{Engine, EngineError};
 use crate::handle::{EngineHandle, RetireQueue};
 use crate::plan::RenderPlan;
+use rizz_media::stream::Error;
 
 /// Drives an [`Engine`] as fast as possible into buffers.
 ///
@@ -37,8 +39,15 @@ impl OfflineRenderer {
     ///
     /// # Errors
     /// [`EngineError::InvalidConfig`] if the plan's configuration or `block`
-    /// is invalid.
+    /// is invalid, or [`EngineError::PagedMedia`] for paged plans.
     pub fn new(plan: Arc<RenderPlan>, block: usize) -> Result<Self, EngineError> {
+        if plan.has_paged_media() {
+            return Err(EngineError::PagedMedia);
+        }
+        Self::create(plan, block)
+    }
+
+    fn create(plan: Arc<RenderPlan>, block: usize) -> Result<Self, EngineError> {
         if block == 0 {
             return Err(EngineError::InvalidConfig);
         }
@@ -69,7 +78,7 @@ impl OfflineRenderer {
         &mut self.engine
     }
 
-    /// The UI-side handle (submit plans, transport, meters).
+    /// The UI-side handle (submit resident plans, transport, meters).
     pub fn handle_mut(&mut self) -> &mut EngineHandle {
         &mut self.handle
     }
@@ -81,6 +90,10 @@ impl OfflineRenderer {
 
     /// Renders `left.len().min(right.len())` frames. Allocation-free, so it
     /// can be wrapped in an allocation guard as a whole (R-RT-01).
+    ///
+    /// # Panics
+    /// If the caller used `handle_mut` to install a paged replacement plan.
+    /// This driver cannot return a read error. Use [`PagedRenderer`] instead.
     pub fn render_into(&mut self, left: &mut [f32], right: &mut [f32]) {
         let total = left.len().min(right.len());
         let mut off = 0;
@@ -90,6 +103,13 @@ impl OfflineRenderer {
                 let mut out: [&mut [f32]; 2] = [&mut self.buf_l[..n], &mut self.buf_r[..n]];
                 self.engine.process_block(&mut out, n);
             }
+            assert!(
+                !self
+                    .engine
+                    .active_plan()
+                    .is_some_and(|p| p.has_paged_media()),
+                "paged replacement requires PagedRenderer"
+            );
             left[off..off + n].copy_from_slice(&self.buf_l[..n]);
             right[off..off + n].copy_from_slice(&self.buf_r[..n]);
             off += n;
@@ -102,5 +122,77 @@ impl OfflineRenderer {
         let (mut l, mut r) = (vec![0.0; frames], vec![0.0; frames]);
         self.render_into(&mut l, &mut r);
         (l, r)
+    }
+}
+
+/// Checked worker-side export. Pass a freshly compiled paged plan, without
+/// live preparation. Write only to temporary output until all calls succeed.
+pub struct PagedRenderer {
+    inner: OfflineRenderer,
+    worker: StreamWorker,
+    seek: bool,
+    range: Option<(i64, i64)>,
+}
+
+impl PagedRenderer {
+    /// `pages` is shared by all sources, 1..=256. A larger working set
+    /// fails before processing that block; reduce block or increase pages.
+    pub fn new(mut plan: RenderPlan, block: usize, pages: usize) -> Result<Self, Error> {
+        if block == 0 || block > crate::EngineConfig::MAX_CAPACITY {
+            return Err(Error::Range);
+        }
+        if plan
+            .report()
+            .warnings
+            .iter()
+            .any(|w| w.kind == crate::CompileIssueKind::MediaUnavailable)
+        {
+            return Err(Error::Invalid("missing media in paged export"));
+        }
+        let (range, enabled) = plan.loop_samples();
+        let worker = StreamWorker::attach(&mut plan, pages, true)?;
+        let inner = OfflineRenderer::create(Arc::new(plan), block)
+            .map_err(|_| Error::Invalid("invalid renderer"))?;
+        Ok(Self {
+            inner,
+            worker,
+            seek: false,
+            range: range.filter(|_| enabled),
+        })
+    }
+
+    /// Seek in engine samples, without a live start fade.
+    pub fn start_at(&mut self, sample: i64) {
+        self.inner.start_at(sample);
+        self.seek = true;
+    }
+
+    /// Worker-only. On any error discard the output and this renderer.
+    pub fn render_into(&mut self, left: &mut [f32], right: &mut [f32]) -> Result<(), Error> {
+        if left.len() != right.len() {
+            return Err(Error::Range);
+        }
+        let r = &mut self.inner;
+        for (lout, rout) in left.chunks_mut(r.block).zip(right.chunks_mut(r.block)) {
+            let n = lout.len();
+            self.worker.offline(
+                r.engine.position_samples(),
+                self.range,
+                n,
+                std::mem::take(&mut self.seek),
+            )?;
+            r.engine
+                .process_block(&mut [&mut r.buf_l[..n], &mut r.buf_r[..n]], n);
+            if r.engine.is_faulted()
+                || r.engine
+                    .active_plan()
+                    .is_none_or(|p| p.stream_stats().missing_frames != 0)
+            {
+                return Err(Error::Invalid("incomplete paged render"));
+            }
+            lout.copy_from_slice(&r.buf_l[..n]);
+            rout.copy_from_slice(&r.buf_r[..n]);
+        }
+        Ok(())
     }
 }

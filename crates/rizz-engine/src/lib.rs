@@ -39,6 +39,7 @@ pub mod plugin_node;
 pub mod rack;
 mod render;
 mod rt;
+mod stream_source;
 mod synth;
 
 pub use adapters::{
@@ -53,9 +54,10 @@ pub use engine::{Engine, EngineError, EngineParts, TRANSPORT_FADE_MS};
 pub use handle::{Collector, EngineHandle, RetireQueue};
 pub use music_rack::{compile, recompile};
 pub use null_io::NullAudioIo;
-pub use offline::OfflineRenderer;
+pub use offline::{OfflineRenderer, PagedRenderer};
 pub use plan::{
     CompileIssue, CompileIssueKind, CompileReport, MASTER_MIX_PARAMS, MIX_PAN_SLOT,
     MIX_VOLUME_SLOT, NodeKind, PlanNode, RenderPlan, TRACK_MIX_PARAMS, VOLUME_FLOOR_DB,
 };
 pub use rt::pan_gains;
+pub use stream_source::{StreamStats, StreamWorker};
