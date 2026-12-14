@@ -23,6 +23,7 @@ const STUDIO: &str = "org.rizzdaw.studio";
 
 mod freeze;
 mod fx;
+pub mod lanes;
 mod live_params;
 mod mix;
 pub(crate) mod track_tone;
@@ -131,6 +132,7 @@ pub struct Session {
     extensions: Arc<Extensions>,
     saved_extensions: Arc<Extensions>,
     studio_epoch: u64,
+    lanes: lanes::Editor,
     source: Option<PathBuf>,
     saved: Option<Arc<Document>>,
     read_only: bool,
@@ -181,6 +183,7 @@ impl Session {
             saved_extensions: extensions.clone(),
             extensions,
             studio_epoch: 1,
+            lanes: lanes::Editor::default(),
             source: None,
             saved: Some(doc),
             read_only: false,
