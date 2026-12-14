@@ -68,15 +68,16 @@ nor project range review. Use the [saved-project CLI](agent-guide.md#review-a-sa
 for native range reports. File write permission and playback control do
 not authorize proposals, instrument loading or review rendering.
 
-In the desktop preview, **Allow clip gain proposals** is a separate local
-choice when pairing. A compatible [Link client](changes/CR-009.md) receives
-only opaque selected IDs and gains. It can request an edit or check its
-receipt. The decision stays on the desktop. If a reply is lost, check the
-original operation ID in the same pairing. An applied document edit and a
-submitted audio plan are distinct; neither confirms that someone heard it.
+Version 1 pairings allow status and optional playback only. The desktop
+rejects negotiation, selection, proposal and receipt requests even when the
+client has transport permission. Proposal support requires a fresh v2
+pairing with mutual authentication on every connection. That transport is
+pending implementation. Prototype users will need to pair again. Keep v1
+credentials private; there is no automatic upgrade or downgrade.
 
-For contributors, `tools/test_link_proposals.py` uses synthetic credentials
-and `tools/test_workshop_review.py` exercises a fake workshop. The
+For contributors, the [local decision and audition journey](evidence/T-195-journey-linux.md)
+uses a test-only server. `tools/test_link_proposals.py` uses synthetic
+credentials and `tools/test_workshop_review.py` exercises a fake workshop. The
 [activation draft](changes/CR-draft-T-195.md) tracks the listener identity
 requirement. Keep those fixtures separate from real pairing files.
 

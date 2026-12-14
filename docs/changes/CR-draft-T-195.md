@@ -1,7 +1,11 @@
 # T-195 · Agent Link proposal bridge activation
 
-**Status** — Draft, 2026-12-14. Activation blocked on peer authentication and
-integrator script wiring. Use synthetic loopback pairings only in prototype tests.
+**Status** — The owner approved the v2-only proposal boundary on 2026-12-14:
+fresh keys, mutual proof on each connection, no v1 fallback and re-pairing
+for prototype users. `74427c5` restricts production v1 to status and optional
+playback. The remaining v2 implementation is a draft pending integrator
+dependency and script review, native permission checks and interoperability
+tests. Use synthetic loopback pairings only in prototype tests.
 
 **Review blocker** — Checking a private pairing file is insufficient to prove
 the identity of a listener on a reused loopback port. A stale file can survive
@@ -54,7 +58,7 @@ exchange; it does not encrypt message bodies or protect a compromised profile.
 
 ### Version boundary and session lifetime
 
-On adoption, this replaces CR-009's bearer transport for proposals. Keep its
+The owner decision supersedes CR-009's bearer transport for proposals. Keep its
 selection, intent, local decision and receipt semantics. The existing v1
 proposal prototype is for isolated tests only. A v1 pairing must then reject
 proposal verbs even when addressed directly. Pairing choice is local.
@@ -116,7 +120,7 @@ means **outcome unknown**. Query the original operation ID only if the same
 pairing is still valid. Do not auto-retry, rebase, infer rejection, or equate
 an applied edit with audio adoption.
 
-**Decision requested** — versioned pairing and transport, plus review of
+**Integrator review requested** — dependency selection for
 RustCrypto `hmac` and `sha2` (MIT OR Apache-2.0) for the desktop. The bridge
 can use the Python standard library. Dependency selection and lockfile
 updates require integrator review. References: [Python HMAC](https://docs.python.org/3/library/hmac.html),
@@ -128,8 +132,8 @@ and smoke test, scripts/rizz-mcp.py and scripts/check-mcp.py. Prototype under
 tools/ pending script integration.
 
 **Compatibility impact** — opt-in launch flag and a fresh pairing. Existing
-v1 clients retain the legacy catalog for v1 sessions. Disconnect and restart
-without the flag to restore it. Never convert a proposal pairing to v1.
+v1 clients retain the legacy catalog for v1 sessions. Disconnect and create
+a fresh v1 pairing for legacy playback. Never convert a proposal pairing to v1.
 
 **Checks to rerun** — proposal loopback tests, old bridge smoke, actual
 desktop pairing with local acceptance, duplicate receipt, stale generation,

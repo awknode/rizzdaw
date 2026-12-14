@@ -1,6 +1,6 @@
 # Core upgrade · before and after
 
-**Linux candidate `7f610b8`**, compared with the original `8732795` baseline.
+**Linux candidate through `74427c5`**, compared with the original `8732795` baseline.
 The Windows 0.8.3 release through `eb6a407` is part of the candidate history.
 In particular, the shipping VST3 bus expansion belongs to Windows. See the
 [packet ledger](core-upgrade-status.md) for ownership and the [Windows test
@@ -14,7 +14,7 @@ queue](../handoff/core-windows.md) for work that needs a native host.
 | Automate and print a track | Automated freeze existed, with no combined proof for an optional input and loop wrap. | The [Glass canopy test](../evidence/T-202-loop-journey-linux.md) checks two loop wraps before and after thaw. The printed gain step lands at frame 24,032. All 2,688,000 stereo frames agree with the dry-media calculation within 1e−6. |
 | Reopen and edit long audio | The project needed complete decoded buffers, including for a short native trim. | Opt-in verified WAV pages provide immutable ranges, preserve padding through reversal and support cancellable print. A changed binding rejects publication. A verified resident fallback charges snapshot bytes against the desktop budget. See [M2 desktop](../evidence/T-202-desktop-pages-linux.md) and [M3](../evidence/T-197-linux.md). |
 | Export with limited memory | Resident PCM was the sole mode. | Four paged and four resident [Night Market renders](../evidence/T-202-media-journey-linux.md) of bars 1–5 are byte-identical at 480 and 512 frames. Both paths reject corrupted media. Persistent native processing failure ends without a WAV; retry starts from the saved state. |
-| Evaluate a proposed level change | A saved-file edit could be previewed as data. Its effect on the unsaved mix required separate work. | Native `review` measures a revision-bound range. The opt-in [desktop journey](../evidence/T-195-journey-linux.md) exercises rejection, staleness even after undo, audition, acceptance, replay, one undo step and reopening the edit. External-plugin projects refuse native review before module loading. |
+| Evaluate a proposed level change | A saved-file edit could be previewed as data. Its effect on the unsaved mix required separate work. | Native `review` measures a revision-bound range. The test-only [desktop journey](../evidence/T-195-journey-linux.md) exercises rejection, staleness even after undo, audition, acceptance, replay, one undo step and reopening the edit. External-plugin projects refuse native review before module loading. |
 
 On the saved song, changing Glass tide from −2 to −3 dB reduced independent
 dry RMS by 1 dB and full-mix RMS by 0.105048 dB over [bars 2–4](../evidence/T-202-musical-linux.md).

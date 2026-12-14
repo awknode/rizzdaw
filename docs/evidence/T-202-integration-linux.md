@@ -133,3 +133,42 @@ The generated parity command above was also run in `arch-delivery` at
 output directory `/tmp/opencode/q1-b2976b3`. Exit 0, 70 renders, all 140
 comparisons identical to their references. CLI SHA-256
 `1be5108c9fbf756a5f1a81f1ad1f3f23818ed71e5bb96f3b50063a57427d4a4d`.
+
+## Arrange timing and complete retest
+
+`29eee54` in `core`: with `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/core-clean-0ff9657 CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 xvfb-run -a`,
+`bash scripts/check-linux.sh` exited 1. Workspace 1,354 passed, 1 failed,
+27 ignored. All 76 fault tests passed. Arrange zoom sweep p95 was 101.51 ms
+against the 100 ms debug ceiling. At `7f610b8`, same prefix and identical
+UI sources, `cargo test --locked -p rizz-ui --test arrange_perf -- --nocapture`
+passed: p50 19.73, p95 49.42, p99 70.52 and max 102.26 ms. The variation on
+this VM does not establish release performance.
+
+At `7f610b8` in `arch-recheck`, `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 xvfb-run -a bash scripts/check-linux.sh`
+exited 0, with 1,355 passed, 28 ignored, 76 fault tests passed and 1,891 files
+scanned by cleanroom. Logs: `/tmp/opencode/core-gate-{29eee54,7f610b8}.log`.
+
+## Link version boundary
+
+The owner requires fresh v2 keys and both peers authenticated on the same
+connection for proposals. V1 status and optional playback remain available.
+At `c2e14d4`, the dialog still offered proposals. At `74427c5`, the only
+constructor enabling local review is compiled exclusively for tests. The
+production constructor takes no proposal flag. The four verbs are denied
+with either transport setting. The keyboard path goes straight from transport
+consent to the appropriate Start action. Independent review confirmed the
+constructor boundary. The [native v2 implementation](../changes/CR-draft-T-195.md)
+still requires dependency and platform review.
+
+In `core`, with `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/core-clean-0ff9657 CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1`:
+
+```sh
+cargo test --locked -p rizzdaw --lib -- palette_consent_is_keyboard_accessible legacy_pairings_reject_every_proposal_verb  # red: one failed, one passed
+cargo fmt --all -- --check
+cargo test --locked -p rizzdaw --lib link::
+cargo clippy --locked -p rizzdaw --lib --tests --no-deps -- -D warnings
+```
+
+Red exit 101. Last three exited 0; all 20 Link tests passed. In `arch-recheck`,
+`bash /tmp/opencode/rd-env python3 -B scripts/check-mcp.py --cli "$PWD/target/debug/rizzdaw-cli"`
+exited 0, including status and transport. Logs: `/tmp/opencode/core-v1-{red,check}.log`.
