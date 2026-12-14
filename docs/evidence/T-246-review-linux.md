@@ -30,3 +30,18 @@ I did not access forbidden sources (§0.2).
 **Checks:** `git diff --check b32cf2b..c64f48b` → 0. Static inspection and arithmetic only. Builder `/tmp/opencode/nl1-8894eaf/T-246-fix.log` records 10 passed, 90 filtered, dev check finished, four workspace dependency warnings and `EXIT:0`; no red run shown. No builds, tests or platform gates run independently per scope. No contract or dependency requests.
 
 I did not access forbidden sources (§0.2).
+
+## Independent static re-review · e60a975
+
+**Accept X4 DSP.** The prior discrete timing blocker is resolved. At 13 Hz,
+48 kHz, frame 1845's midpoint is 23991.5, frame 1846's is 24004.5; only
+1846 advances to the 24000 boundary. `free_readout` applies this rule to
+discrete shapes, handles signed ties, leaves saw continuous and defers to
+external patterns. V4 consumes the supplied phase without a second offset.
+Seek and fallback coverage now includes the settled 2 Hz period (24,000
+frames) after the 1,440-frame ramp. No new callback allocation path found.
+
+Read `nl1-audio-a0e19bafc6.log`: 14 X4 unit tests passed; its M2 Clippy
+failure is followed by a clean `nl1-modulation-7d65a22337.log` with the same
+Audio pins. No independent execution. Local pink-noise fitting alone does
+not establish real A3 registry dispatch; see separate M7 integration review.
