@@ -270,7 +270,7 @@ fn file_failure_stays_quarantined_after_a_stale_success_is_reprobed() {
 }
 
 #[test]
-fn explicit_class_failure_cannot_supply_an_effective_layout_or_trigger_policy_retry() {
+fn explicit_class_failure_cannot_supply_an_effective_layout_in_a_successful_module() {
     let file = env::temp_dir().join(format!("rizz-failed-{}.vst3", std::process::id()));
     fs::write(&file, b"multiclass").unwrap();
     let mut d = descriptor(&file, SYNTH);
@@ -281,7 +281,8 @@ fn explicit_class_failure_cannot_supply_an_effective_layout_or_trigger_policy_re
     assert_eq!(layout_status(d), LayoutStatus::ProbeFailed("query failed"));
     assert!(d.audio_ports.is_none());
     assert!(cache.trusted_instrument(SYNTH).is_err());
-    assert!(!cache.needs_probe(&FileKey::from_file(&file).unwrap()));
+    // File scan succeeded, so class results are subject to revalidation.
+    assert!(cache.needs_probe(&FileKey::from_file(&file).unwrap()));
     fs::remove_file(file).unwrap();
 }
 

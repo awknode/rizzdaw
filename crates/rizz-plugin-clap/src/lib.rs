@@ -113,10 +113,16 @@ pub fn scan_one(path: &Path) -> Result<Vec<PluginDescriptor>, PluginError> {
         });
     }
     for desc in &mut out {
-        match ClapInstance::from_entry(&entry, path, &desc.id) {
-            Ok(i) => {
-                desc.audio_ports = Some(i.audio_port_layout().clone());
-                if i.main_only() {
+        let probe = if desc.is_instrument {
+            probe_instrument(&entry, &desc.id)
+        } else {
+            ClapInstance::from_entry(&entry, path, &desc.id)
+                .map(|i| (i.audio_port_layout().clone(), i.main_only()))
+        };
+        match probe {
+            Ok((layout, main_only)) => {
+                desc.audio_ports = Some(layout);
+                if main_only {
                     desc.features.push("rizz:main-only".into());
                 }
             }
@@ -128,6 +134,36 @@ pub fn scan_one(path: &Path) -> Result<Vec<PluginDescriptor>, PluginError> {
         }
     }
     Ok(out)
+}
+
+// Scan with the usual host, once, while inactive. The shared print probe
+// validates the same instrument layout as live, plus the lone mono main
+// exception. Preserve [1] verbatim: only the print renderer duplicates it.
+fn probe_instrument(
+    entry: &clack_host::prelude::PluginEntry,
+    id: &str,
+) -> Result<(rizz_plugin::AudioPortLayout, bool), PluginError> {
+    use crate::host::{HostFlags, HostMainThread, HostShared, RizzHost, host_info};
+    use std::sync::Arc;
+
+    let id = std::ffi::CString::new(id).map_err(|_| PluginError::NotFound(id.into()))?;
+    let info = host_info().map_err(|e| PluginError::Other(e.to_string()))?;
+    let flags = Arc::new(HostFlags::default());
+    let mut instance = clack_host::prelude::PluginInstance::<RizzHost>::new(
+        |_| HostShared {
+            flags: flags.clone(),
+        },
+        |_| HostMainThread {
+            flags: flags.clone(),
+        },
+        entry,
+        &id,
+        &info,
+    )
+    .map_err(|e| PluginError::InstantiateFailed(e.to_string()))?;
+    let ports = instance::ports::Ports::print(&instance.plugin_handle(), &flags, 1)?;
+    let main_only = ports.main_only();
+    Ok((ports.effective, main_only))
 }
 
 /// The CLAP [`PluginFormat`] backend.

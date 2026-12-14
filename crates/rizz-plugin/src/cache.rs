@@ -56,8 +56,11 @@ pub const CACHE_FORMAT_VERSION: u32 = 1;
 
 // Independent of the JSON format. Zero/missing predates policy tracking.
 // Match both native adapters exactly; read only on the control side.
-const STRICT: u32 = 1;
-const MAIN_ONLY: u32 = 2;
+// Bump both for mono print discovery. Generation 2 also negotiated VST3
+// layouts under main-only, sometimes without leaving an extra-port tag.
+const PREVIOUS_MAIN_ONLY: u32 = 2;
+const STRICT: u32 = 3;
+const MAIN_ONLY: u32 = 4;
 pub(crate) fn probe_policy() -> u32 {
     if std::env::var_os("RIZZ_MAIN_ONLY").as_deref() == Some(std::ffi::OsStr::new("1")) {
         MAIN_ONLY
@@ -95,6 +98,9 @@ pub fn layout_status(d: &PluginDescriptor) -> LayoutStatus<'_> {
         return LayoutStatus::ProbeFailed("No layout result");
     };
     if d.is_instrument {
+        if !d.id.starts_with("vst3:") && ports.inputs.is_empty() && ports.outputs == [1] {
+            return LayoutStatus::Unsupported("Mono instrument · Print only");
+        }
         if !ports.inputs.is_empty() || ports.outputs != [2] {
             return LayoutStatus::Unsupported("Requires stereo output and no main audio input");
         }
@@ -240,9 +246,15 @@ impl CacheEntry {
             {
                 d.audio_ports = None;
             }
-            if d.features.iter().any(|f| f == "rizz:main-only")
-                && (generation != Some(MAIN_ONLY) || policy != MAIN_ONLY)
-            {
+            let stale_tag = d.features.iter().any(|f| f == "rizz:main-only")
+                && (generation != Some(MAIN_ONLY) || policy != MAIN_ONLY);
+            // A VST3 component may negotiate extras away under main-only.
+            // Its resulting stereo layout isn't evidence for strict mode.
+            let rollback = policy == STRICT
+                && matches!(generation, Some(MAIN_ONLY | PREVIOUS_MAIN_ONLY))
+                && d.id.starts_with("vst3:")
+                && d.audio_ports.is_some();
+            if stale_tag || rollback {
                 d.features.retain(|f| f != "rizz:main-only");
                 d.features
                     .push("rizz:unsupported:Layout policy changed; rescan plugins".into());
@@ -473,23 +485,11 @@ impl ScanCache {
         };
         match &entry.status {
             EntryStatus::Failed { retry, .. } => *retry,
-            EntryStatus::Ok { plugins } => {
-                let generation = self.probe_generations.get(&entry.key.path).copied();
+            // Counts alone cannot establish CLAP main/type/note validity or
+            // how a VST3 layout was negotiated. Refresh the entire module.
+            EntryStatus::Ok { .. } => {
                 refresh_policy
-                    && generation != Some(probe_policy())
-                    && plugins.iter().any(|d| match layout_status(d) {
-                        LayoutStatus::FullyRouted => false,
-                        LayoutStatus::MainOnly | LayoutStatus::Unsupported(_) => true,
-                        // Legacy VST3 used None for unsupported layouts too.
-                        LayoutStatus::ProbeFailed(_) => {
-                            generation.is_none()
-                                && d.id.starts_with("vst3:")
-                                && !d
-                                    .features
-                                    .iter()
-                                    .any(|s| s.starts_with("rizz:probe-failed:"))
-                        }
-                    })
+                    && self.probe_generations.get(&entry.key.path).copied() != Some(probe_policy())
             }
         }
     }
