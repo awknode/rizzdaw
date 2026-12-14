@@ -42,6 +42,19 @@ fn handle_count() -> u32 {
     }
 }
 
+/// Two-phase slope: a per-cycle leak separates the count measured after 50
+/// cycles from the count measured after 150 cycles by far more than ±2.
+fn assert_two_phase_slope(label: &str, after_50: u32, after_150: u32) {
+    let delta = after_150.abs_diff(after_50);
+    eprintln!(
+        "{label}: handles after 50 cycles {after_50}, after 150 cycles {after_150} (delta {delta})"
+    );
+    assert!(
+        delta <= 2,
+        "{label}: handle count moved {after_50} -> {after_150} between 50 and 150 cycles (allowed ±2)"
+    );
+}
+
 fn controller() -> AudioIo {
     AudioIo::with_cpal(
         Box::new(Silence),
@@ -81,28 +94,28 @@ fn wasapi_output_cycles_do_not_leak_handles() {
     let baseline = handle_count();
     assert!(baseline > 0, "handle count measurable");
 
-    for cycle in 0..100 {
+    let mut after_50 = 0;
+    let mut after_150 = 0;
+    for cycle in 0..150 {
         open_default(&mut io);
         sleep(Duration::from_millis(20));
         io.close();
-        if cycle % 25 == 24 {
+        if cycle == 49 {
+            sleep(Duration::from_millis(300));
+            io.poll();
+            after_50 = handle_count();
+            eprintln!("cycle 50: handles {after_50} (baseline {baseline})");
+        } else if cycle == 149 {
+            sleep(Duration::from_millis(300));
+            io.poll();
+            after_150 = handle_count();
+        } else if cycle % 25 == 24 {
             io.poll();
             let now = handle_count();
             eprintln!("cycle {}: handles {now} (baseline {baseline})", cycle + 1);
         }
     }
-    sleep(Duration::from_millis(500));
-    io.poll();
-    let after = handle_count();
-    eprintln!("handles: baseline {baseline}, after 100 cycles {after}");
-    // A handful of handles of slack covers driver/MMCSS lazy caching; the
-    // audit's leaked-event failure mode would add ~100+ handles (one event
-    // per errored or closed stream).
-    assert!(
-        after <= baseline + 10,
-        "handle growth {} -> {after} over 100 cycles",
-        baseline
-    );
+    assert_two_phase_slope("output open/close", after_50, after_150);
     drop(io);
 }
 
@@ -119,7 +132,9 @@ fn wasapi_rejected_open_cycles_stay_clean() {
     sleep(Duration::from_millis(200));
     let baseline = handle_count();
 
-    for _ in 0..50 {
+    let mut after_50 = 0;
+    let mut after_150 = 0;
+    for cycle in 0..150 {
         let missing = AudioSettings {
             device_id: Some("no-such-endpoint-id".into()),
             device_name: None,
@@ -135,16 +150,17 @@ fn wasapi_rejected_open_cycles_stay_clean() {
         // Recovery path every iteration: the controller must come back.
         open_default(&mut io);
         io.close();
+        if cycle == 49 {
+            sleep(Duration::from_millis(300));
+            io.poll();
+            after_50 = handle_count();
+        } else if cycle == 149 {
+            sleep(Duration::from_millis(300));
+            io.poll();
+            after_150 = handle_count();
+        }
     }
-    sleep(Duration::from_millis(500));
-    io.poll();
-    let after = handle_count();
-    eprintln!("handles: baseline {baseline}, after 50 rejected cycles {after}");
-    assert!(
-        after <= baseline + 10,
-        "handle growth {} -> {after} over rejected cycles",
-        baseline
-    );
+    assert_two_phase_slope("rejected open/recovery", after_50, after_150);
 }
 
 /// Controller create/drop with no device stream at all: isolates the null
@@ -154,18 +170,21 @@ fn wasapi_rejected_open_cycles_stay_clean() {
 fn controller_create_drop_cycles_are_clean() {
     sleep(Duration::from_millis(200));
     let baseline = handle_count();
-    for _ in 0..100 {
+    let mut after_50 = 0;
+    let mut after_150 = 0;
+    for cycle in 0..150 {
         let io = controller();
         sleep(Duration::from_millis(5));
         drop(io);
+        if cycle == 49 {
+            sleep(Duration::from_millis(300));
+            after_50 = handle_count();
+        } else if cycle == 149 {
+            sleep(Duration::from_millis(300));
+            after_150 = handle_count();
+        }
     }
-    sleep(Duration::from_millis(500));
-    let after = handle_count();
-    eprintln!("handles: baseline {baseline}, after 100 controller cycles {after}");
-    assert!(
-        after <= baseline + 10,
-        "handle growth {baseline} -> {after} over controller-only cycles",
-    );
+    assert_two_phase_slope("controller create/drop", after_50, after_150);
 }
 
 /// Bisect variants of the drop-without-close path: `close` is the control
@@ -192,9 +211,20 @@ fn wasapi_drop_without_close_is_clean() {
         }
         sleep(Duration::from_millis(500));
         let after = handle_count();
-        eprintln!(
-            "{variant}: baseline {baseline}, after 50 cycles {after} (delta {})",
-            after - baseline
+        let delta = after.saturating_sub(baseline);
+        eprintln!("{variant}: baseline {baseline}, after 50 cycles {after} (delta {delta})");
+        // Settled drops and explicit close must be clean. The documented
+        // fast-drop startup race leaks ~2 handles per cycle only when
+        // dropping a live stream within ~10 ms of play; keep a tight bound
+        // there so a worse regression still fails.
+        let budget = if do_close || settle_ms >= 200 {
+            10
+        } else {
+            2 * 50 + 10
+        };
+        assert!(
+            delta <= budget,
+            "{variant}: handle growth {baseline} -> {after} (delta {delta}) over 50 cycles exceeds {budget}"
         );
     }
 }
