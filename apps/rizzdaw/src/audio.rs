@@ -662,15 +662,19 @@ mod tests {
         (fake, audio)
     }
 
-    fn host_with_fixture() -> PluginHostService {
+    fn host_with_fixture(dir: &std::path::Path) -> PluginHostService {
         use rizz_plugin::{CacheEntry, EntryStatus, FileKey, ScanCache};
         use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
         let exe = std::env::current_exe().unwrap();
-        let path = exe
+        let library = exe
             .ancestors()
             .map(|p| p.join(format!("{DLL_PREFIX}rizz_test_plugin{DLL_SUFFIX}")))
             .find(|p| p.is_file())
             .expect("build rizz-test-plugin first");
+        // Exercise normal scan provenance. The Cargo artifact's platform
+        // suffix is not a discoverable CLAP module name.
+        let path = dir.join("recovery.clap");
+        std::fs::copy(library, &path).unwrap();
         let plugins = rizz_plugin_clap::scan_one(&path).unwrap();
         let mut cache = ScanCache::new();
         cache.upsert(CacheEntry {
@@ -782,7 +786,8 @@ mod tests {
     #[test]
     #[ignore = "build rizz-test-plugin first"]
     fn engine_and_backend_faults_release_owners_and_restore_wet_output() {
-        let mut host = host_with_fixture();
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let mut host = host_with_fixture(dir.path());
         let id = host.instantiate("org.rizzdaw.test-plugin").unwrap();
         for pressure in [Some(false), Some(true), None] {
             let (fake, mut audio) = fake_audio();
@@ -829,7 +834,8 @@ mod tests {
     #[test]
     #[ignore = "build rizz-test-plugin first"]
     fn pinned_owner_times_out_silent_and_play_retries_after_release() {
-        let mut host = host_with_fixture();
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let mut host = host_with_fixture(dir.path());
         let id = host.instantiate("org.rizzdaw.test-plugin").unwrap();
         let (fake, mut audio) = fake_audio();
         let doc = wet_doc(&audio, id);
@@ -866,7 +872,8 @@ mod tests {
     #[ignore = "build rizz-test-plugin first"]
     fn busy_checkout_defers_rebuild_and_transport_until_release_or_explicit_retry() {
         for timeout in [false, true] {
-            let mut host = host_with_fixture();
+            let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+            let mut host = host_with_fixture(dir.path());
             let id = host.instantiate("org.rizzdaw.test-plugin").unwrap();
             let (fake, mut audio) = fake_audio();
             let doc = wet_doc(&audio, id);
