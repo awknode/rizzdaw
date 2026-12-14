@@ -1,10 +1,10 @@
-//! Read-mode effect envelope editor. Drag previews stay local until release.
-use super::{Palette, Studio};
+//! Effect envelope editor. Graph drags and recorded passes stay local until commit.
+use super::{Page, Palette, Studio};
 use rizz_core::edit::DeviceTarget;
 use rizz_core::params::{ParamDesc, ParamUnit};
 use rizz_core::{DeviceId, DeviceKind, Document, PPQ};
 use rizz_engine::automation::{Lane, Lanes, Parameter, Point, Shape};
-use rune::{El, Phase, canvas, el};
+use rune::{El, Phase, Tx, canvas, el};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -15,6 +15,117 @@ pub struct State {
     start: i64,
     zoom: u32,
     drag: Option<Drag>,
+    pass: Option<Pass>,
+}
+
+impl State {
+    pub fn active(&self) -> bool {
+        self.pass.is_some()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Touch,
+    Latch,
+    Write,
+}
+
+struct Pass {
+    doc: Arc<Document>,
+    control: Control,
+    mode: Mode,
+    written: Lane,
+    value: f64,
+    touching: bool,
+    played: bool,
+}
+
+impl Pass {
+    // Return true at a transport boundary. Never write the rewound stop
+    // position or the first tick of the next loop into this pass.
+    fn advance(&mut self, playing: bool, tick: i64) -> Result<bool, String> {
+        if !playing {
+            return Ok(self.played);
+        }
+        self.played = true;
+        let points = &mut self.written.points;
+        if points.last().is_some_and(|p| p.tick > tick) {
+            return Ok(true);
+        }
+        if !self.touching && self.mode != Mode::Write && points.is_empty() {
+            return Ok(false);
+        }
+        if !self.touching && self.mode == Mode::Touch {
+            return Ok(true);
+        }
+        // A flat hold needs just its endpoints. Don't collapse a hold when
+        // replacing its final tick with a new slider value.
+        if let [.., a, b] = points.as_slice()
+            && a.value == self.value
+            && b.value == self.value
+            && tick > b.tick
+        {
+            points.pop();
+        }
+        self.written.put(Point {
+            tick,
+            value: self.value,
+            shape: Shape::Linear,
+        })?;
+        Ok(false)
+    }
+}
+
+pub fn cancel(s: &mut Studio) {
+    if let Some(pass) = s.automation.pass.take() {
+        s.song.ctl.monitor_automation(&pass.written, None);
+    }
+}
+
+fn finish(s: &mut Studio) {
+    let Some(pass) = s.automation.pass.take() else {
+        return;
+    };
+    s.song.ctl.monitor_automation(&pass.written, None);
+    if !pass.written.points.is_empty() {
+        s.run(|ctl| ctl.record_automation(&pass.doc, pass.control.target, &pass.written));
+    }
+}
+
+pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
+    let Some(pass) = &mut s.automation.pass else {
+        return false;
+    };
+    if s.page != Page::Automation
+        || s.lost
+        || !Arc::ptr_eq(&pass.doc, s.song.doc())
+        || s.automation.selected != Some(pass.control)
+        || matches!(pass.control.target, DeviceTarget::Track(id) if s.song.doc().tracks().get(s.track).is_none_or(|t| t.id() != id))
+    {
+        cancel(s);
+        if !s.lost {
+            s.notice = "Automation pass cancelled · project or selection changed".into();
+        }
+        return true;
+    }
+    match pass.advance(s.playing, s.position.max(0)) {
+        Err(e) => {
+            cancel(s);
+            s.notice = format!("Automation pass cancelled · {e}");
+        }
+        Ok(true) => finish(s),
+        Ok(false) => {
+            if pass.written.points.is_empty() {
+                return false;
+            }
+            s.song
+                .ctl
+                .monitor_automation(&pass.written, Some(pass.value));
+            tx.instant();
+        }
+    }
+    true
 }
 
 struct Drag {
@@ -34,6 +145,9 @@ struct Control {
 
 impl Control {
     fn commit(self, s: &mut Studio, old: Option<Point>, new: Option<Point>) {
+        if s.automation.active() {
+            return;
+        }
         s.run(|c| c.edit_automation(self.target, self.device, self.desc.key, old, new));
         if s.notice.is_empty() {
             s.automation.selected = Some(self);
@@ -98,7 +212,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     ..Default::default()
                 };
             })
-            .disabled(!is_master && track.is_none())
+            .disabled(state.active() || !is_master && track.is_none())
             .absolute(x * u, 24. * u),
         );
     }
@@ -114,7 +228,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     s.automation = State::default();
                 }
             })
-            .disabled(dest.is_none())
+            .disabled(state.active() || dest.is_none())
             .absolute(x * u, h - 52. * u),
         );
     }
@@ -192,6 +306,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     s.automation.drag = None;
                 },
             )
+            .disabled(state.active())
             .absolute(24. * u, (100. + (i - offset) as f32 * 34.) * u),
         );
     }
@@ -207,7 +322,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     s.automation.tick = None;
                     s.automation.drag = None;
                 })
-                .disabled(next.is_none())
+                .disabled(state.active() || next.is_none())
                 .absolute(x * u, h - 92. * u),
             );
         }
@@ -227,6 +342,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
         }
     };
+    let has_lane = !lane.points.is_empty();
     let span = (16 * PPQ) >> state.zoom;
     let start = state.start.min(i64::MAX - span);
     let graph = Graph {
@@ -234,7 +350,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         start,
         span,
         w: w - 400. * u,
-        h: h - 212. * u,
+        h: h - 254. * u,
         pad: 10. * u,
     };
     let drag = state
@@ -257,6 +373,16 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         },
         |pt| format!("Tick {}    /    {}", pt.tick, c.value(pt.value)),
     );
+    let hint = match &state.pass {
+        Some(pass) if !pass.written.points.is_empty() => format!(
+            "Recording  ·  {}  ·  tick {}",
+            c.value(pass.value),
+            s.position
+        ),
+        Some(_) if !s.playing => "Armed  ·  Start playback".into(),
+        Some(_) => "Armed  ·  Drag Write value".into(),
+        None => hint,
+    };
     panel = panel.child(
         p.label(hint, 13., 600., p.dim)
             .absolute(w - 330. * u, 27. * u),
@@ -305,6 +431,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 }),
             );
         })
+        .disabled(state.active())
         .absolute(w - 154. * u, 62. * u),
     );
     for i in 0..=4 {
@@ -322,10 +449,140 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             103. * u,
         ));
     }
+    if let Some(pass) = &state.pass
+        && let (Some(a), Some(b)) = (pass.written.points.first(), pass.written.points.last())
+    {
+        lane.points
+            .retain(|pt| pt.tick < a.tick || pt.tick > b.tick);
+        for pt in &pass.written.points {
+            let _ = lane.put(*pt);
+        }
+    }
     panel = panel.child(
         graph
             .draw(p, lane, selected, base)
+            .disabled(state.active())
             .absolute(370. * u, 126. * u),
+    );
+    let y = h - 104. * u;
+    panel = panel.child(
+        p.control("auto-read", "Read", 72., !state.active(), finish)
+            .absolute(288. * u, y),
+    );
+    for (key, label, x, mode) in [
+        ("auto-touch", "Touch", 366., Mode::Touch),
+        ("auto-latch", "Latch", 444., Mode::Latch),
+        ("auto-write", "Write", 522., Mode::Write),
+    ] {
+        let snapshot = doc.clone();
+        panel = panel.child(
+            p.control(
+                key,
+                label,
+                72.,
+                state.pass.as_ref().is_some_and(|a| a.mode == mode),
+                move |s| {
+                    if s.lost || s.automation.active() || !Arc::ptr_eq(&snapshot, s.song.doc()) {
+                        return;
+                    }
+                    let Ok(mut written) =
+                        s.song.ctl.automation_lane(c.target, c.device, c.desc.key)
+                    else {
+                        return;
+                    };
+                    let Some(value) = written.at(s.position.max(0)) else {
+                        return;
+                    };
+                    written.points.clear();
+                    s.automation.selected = Some(c);
+                    s.automation.tick = None;
+                    s.automation.drag = None;
+                    s.automation.pass = Some(Pass {
+                        doc: snapshot.clone(),
+                        control: c,
+                        mode,
+                        written,
+                        value,
+                        touching: false,
+                        played: false,
+                    });
+                    s.notice.clear();
+                },
+            )
+            .disabled(!has_lane || s.lost || state.active())
+            .absolute(x * u, y),
+        );
+    }
+    if let Some(pass) = &state.pass {
+        let width = (w - 630. * u).max(80. * u);
+        let fill = c.desc.normalize(pass.value as f32) * width;
+        return panel
+            .child(
+                p.control("auto-discard", "Discard pass", 120., false, cancel)
+                    .absolute(288. * u, h - 60. * u),
+            )
+            .child(
+                p.label("Read or stop to finish", 13., 550., p.dim)
+                    .absolute(420. * u, h - 54. * u),
+            )
+            .child(
+                el().key("auto-value")
+                    .size(width, 32. * u)
+                    .fill(p.panel)
+                    .radius(5. * u)
+                    .child(
+                        el().size(fill, 32. * u)
+                            .fill(p.accent.alpha(0.35))
+                            .absolute(0., 0.),
+                    )
+                    .child(
+                        p.label(
+                            format!("Write value   {}", c.value(pass.value)),
+                            13.,
+                            600.,
+                            p.accent,
+                        )
+                        .absolute(8. * u, 7. * u),
+                    )
+                    .absolute(606. * u, y)
+                    .on_drag(move |s: &mut Studio, d, tx| {
+                        tx.instant();
+                        if d.cancelled() {
+                            cancel(s);
+                            return;
+                        }
+                        let Some(pass) = &mut s.automation.pass else {
+                            return;
+                        };
+                        if pass.control != c || (d.phase != Phase::Down && !pass.touching) {
+                            return;
+                        }
+                        pass.value = c.desc.denormalize((d.x / width).clamp(0., 1.)).into();
+                        pass.touching = true;
+                        poll(s, tx);
+                        if d.phase == Phase::Up
+                            && let Some(pass) = &mut s.automation.pass
+                        {
+                            pass.touching = false;
+                            if pass.mode == Mode::Touch && !pass.written.points.is_empty() {
+                                finish(s);
+                            }
+                        }
+                    }),
+            );
+    }
+    panel = panel.child(
+        p.label(
+            if has_lane {
+                "Arm a mode to record"
+            } else {
+                "Create a point to arm"
+            },
+            13.,
+            550.,
+            p.dim,
+        )
+        .absolute(606. * u, y + 6. * u),
     );
     if let Some(pt) = selected {
         for (key, label, x, shape) in [
@@ -445,6 +702,9 @@ impl Graph {
             .child(canvas(art.view_box(self.w, self.h)).size(self.w, self.h))
             .on_drag(move |s: &mut Studio, d, tx| {
                 tx.instant();
+                if s.automation.active() {
+                    return;
+                }
                 if d.cancelled() {
                     s.automation.drag = None;
                     return;
@@ -501,5 +761,83 @@ impl Graph {
                     s.automation.drag = Some(drag);
                 }
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_core::{BuiltinKind, ProjectId, ProjectMeta};
+
+    fn armed(mode: Mode) -> Pass {
+        let device = DeviceId::new();
+        let kind = BuiltinKind::Filter;
+        let desc = rizz_core::params::find_param(rizz_dsp::builtin_params(kind), "freq_hz")
+            .unwrap()
+            .1;
+        Pass {
+            doc: Document::new(ProjectMeta::new(
+                ProjectId::new(),
+                "Test",
+                "2026-01-01T00:00:00Z",
+                "1",
+            ))
+            .into(),
+            control: Control {
+                target: DeviceTarget::Master,
+                device,
+                desc,
+            },
+            mode,
+            written: Lane {
+                device,
+                parameter: Parameter::Builtin {
+                    kind,
+                    key: desc.key.into(),
+                },
+                points: vec![],
+            },
+            value: 500.,
+            touching: false,
+            played: false,
+        }
+    }
+
+    #[test]
+    fn touch_ends_on_release_latch_holds_until_stop() -> Result<(), String> {
+        for mode in [Mode::Touch, Mode::Latch] {
+            let mut p = armed(mode);
+            assert!(!p.advance(true, 10)?);
+            assert!(p.written.points.is_empty());
+            p.touching = true;
+            assert!(!p.advance(true, 20)?);
+            p.value = 600.;
+            assert!(!p.advance(true, 20)?);
+            p.touching = false;
+            assert_eq!(p.advance(true, 30)?, mode == Mode::Touch);
+            assert!(p.advance(false, 0)?);
+            assert_eq!(
+                p.written.points.len(),
+                if mode == Mode::Latch { 2 } else { 1 }
+            );
+            assert_eq!(p.written.points[0].value, 600.);
+            assert_eq!(p.written.points[0].tick, 20);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn write_starts_on_play_and_stops_before_wrap() -> Result<(), String> {
+        let mut p = armed(Mode::Write);
+        assert!(!p.advance(false, 0)?);
+        for tick in [240, 480, 720, 960] {
+            assert!(!p.advance(true, tick)?);
+        }
+        assert!(p.advance(true, 120)?);
+        assert_eq!(
+            p.written.points.iter().map(|p| p.tick).collect::<Vec<_>>(),
+            [240, 960]
+        );
+        Ok(())
     }
 }

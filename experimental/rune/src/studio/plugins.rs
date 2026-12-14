@@ -101,6 +101,21 @@ fn short(text: &str, n: usize) -> String {
     }
 }
 
+// A scanner completion can replace the catalog between paint and click. Bind
+// the action to the displayed class and module, never just a reusable ID.
+fn same_scan(
+    cache: &rizz_plugin::ScanCache,
+    key: Option<&rizz_plugin::FileKey>,
+    id: &str,
+) -> anyhow::Result<()> {
+    let key = key.ok_or_else(|| anyhow::anyhow!("Scan the plugin folder and select again"))?;
+    anyhow::ensure!(
+        cache.lookup(key).is_some() && cache.plugins().any(|d| d.id == id && d.path == key.path),
+        "Scan changed; select again"
+    );
+    Ok(())
+}
+
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let u = p.scale;
     let ctl = &s.song.ctl;
@@ -110,7 +125,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .child(p.label("Plugin library",22.,700.,p.accent).absolute(24.*u,18.*u))
         .child(p.control("plugin-scan",if rack.scanner.is_some(){"Cancel scan"}else{"Scan folder…"},120.,true,|_|{}).on_press(scan).absolute(213.*u,18.*u))
         .child(p.label(&rack.status,13.,550.,p.dim).absolute(352.*u,24.*u))
-        .child(p.label("Scan trusted folders only. Insert and Activate run native code in Studio. Instruments stay offline.",13.,500.,p.dim).absolute(24.*u,59.*u));
+        .child(p.label("Trust the project and folder first. Load, Insert and Activate run native code for this session.",13.,500.,p.dim).absolute(24.*u,59.*u));
     let (target, devices, name) = if !rack.master
         && let Some(t) = s.song.doc().tracks().get(s.track)
     {
@@ -152,7 +167,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     if catalog.is_empty() {
         panel = panel.child(
             p.label(
-                "Choose a folder to discover CLAP and VST3 effects.",
+                "Scan a folder for CLAP and VST3 instruments and effects.",
                 15.,
                 550.,
                 p.dim,
@@ -160,9 +175,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(24. * u, 161. * u),
         );
     }
+    let eligible = ctl.instrument_target(target).is_ok();
     for (i, d) in catalog.iter().skip(offset).take(rows).enumerate() {
         let y = 141. + 42. * i as f32;
         let id = d.id.clone();
+        let instrument = d.is_instrument;
+        let role = if instrument { "Instrument" } else { "Effect" };
         let kind = if id.starts_with("vst3:") {
             "VST3"
         } else {
@@ -175,24 +193,35 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             )
             .child(
                 p.label(
-                    format!("{kind}  /  {}", short(&d.vendor, 36)),
+                    format!("{kind}  /  {role}  /  {}", short(&d.vendor, 25)),
                     11.,
                     500.,
                     p.dim,
                 )
                 .absolute(24. * u, (y + 17.) * u),
             );
-        if d.is_supported() && d.is_effect && !d.is_instrument {
+        if d.is_supported() && (!instrument || eligible) {
+            let key = ctl
+                .plugin_cache()
+                .entry_for_path(&d.path)
+                .map(|e| e.key.clone());
             panel = panel.child(
                 p.control(
                     &format!("insert-plugin-{i}"),
-                    "Insert",
+                    if instrument { "Load" } else { "Insert" },
                     84.,
                     false,
                     move |s| {
-                        s.run(|c| c.add_effect(target, &id).map(drop));
+                        s.run(|c| {
+                            same_scan(c.plugin_cache(), key.as_ref(), &id)?;
+                            if instrument {
+                                c.add_instrument(target, &id).map(drop)
+                            } else {
+                                c.add_effect(target, &id).map(drop)
+                            }
+                        });
                         if s.notice.is_empty() {
-                            s.plugins.index = usize::MAX;
+                            s.plugins.index = if instrument { 0 } else { usize::MAX };
                             s.plugins.param = 0;
                         }
                     },
@@ -201,8 +230,17 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
         } else {
             panel = panel.child(
-                p.label("Offline", 12., 550., p.dim)
-                    .absolute((left - 94.) * u, (y + 5.) * u),
+                p.label(
+                    if instrument && d.is_supported() {
+                        "Needs track"
+                    } else {
+                        "Offline"
+                    },
+                    12.,
+                    550.,
+                    p.dim,
+                )
+                .absolute((left - 94.) * u, (y + 5.) * u),
             );
         }
     }
@@ -273,9 +311,8 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let live = ctl.plugin_live(*instance);
     let id = slot.id();
     let enabled = slot.enabled();
-    let path = catalog
-        .iter()
-        .find(|d| d.id == *plugin_id)
+    let local = catalog.iter().find(|d| d.id == *plugin_id);
+    let path = local
         .map(|d| d.path.display().to_string())
         .unwrap_or_else(|| "No local match · scan the original module folder".to_string());
     panel = panel
@@ -314,10 +351,17 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute((x + 216.) * u, 202. * u),
         );
     if !live {
+        let plugin_id = plugin_id.clone();
+        let key = local
+            .and_then(|d| ctl.plugin_cache().entry_for_path(&d.path))
+            .map(|e| e.key.clone());
         return panel
             .child(
                 p.control("plugin-activate", "Activate", 110., true, move |s| {
-                    s.run(|c| c.activate_effect(id))
+                    s.run(|c| {
+                        same_scan(c.plugin_cache(), key.as_ref(), &plugin_id)?;
+                        c.activate_effect(id)
+                    })
                 })
                 .absolute(x * u, 202. * u),
             )
@@ -332,8 +376,17 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             );
     }
     panel = panel.child(
-        p.label("●  Live", 14., 700., p.accent)
-            .absolute(x * u, 207. * u),
+        p.label(
+            if local.is_some_and(|d| d.is_instrument) {
+                "●  MIDI"
+            } else {
+                "●  Live"
+            },
+            14.,
+            700.,
+            p.accent,
+        )
+        .absolute(x * u, 207. * u),
     );
     if let Ok(params) = ctl.effect_params(*instance) {
         let count = ((h / u - 310.) / 35.).floor().max(1.) as usize;

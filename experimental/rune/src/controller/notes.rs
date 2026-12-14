@@ -1,5 +1,7 @@
 //! Native synth patterns live on the clip, never on the shared media or in
 //! the legacy extension map. All work here is on the document thread.
+mod smf;
+
 use super::{DocumentController, project};
 use anyhow::{Context, Result, ensure};
 use rizz_core::time::TICKS_PER_BAR as BAR;
@@ -16,7 +18,7 @@ const PATTERN: &str = "org.rizzdaw.pattern";
 const MAX_BYTES: usize = 1024 * 1024;
 const STEPS: [i64; 6] = [960, 480, 320, 240, 160, 120];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Note {
     pub start: i64,
     pub duration: i64,
@@ -171,9 +173,7 @@ impl DocumentController {
         }
         let midi = &mut grid.fields[PATTERN]["midi"];
         midi["step"] = json!(grid.step);
-        midi["notes"] = Value::Array(grid.notes.iter().map(|n| json!({
-            "start": n.start, "duration": n.duration, "key": n.key, "velocity": n.velocity
-        })).collect());
+        midi["notes"] = json!(grid.notes);
         grid.fields.sort_all_objects();
         let raw = grid.fields.to_string();
         ensure!(raw.len() <= MAX_BYTES, "Pattern too large");
@@ -329,8 +329,33 @@ impl DocumentController {
     /// Append one bar. Even empty synth clips need real, resolvable media.
     /// Use a new silent PCM file so fallback never plays unrelated audio.
     pub fn append_midi(&mut self, id: TrackId) -> Result<ClipId> {
+        self.append_phrase(id, None)
+    }
+
+    pub fn import_midi(&mut self, id: TrackId, path: &std::path::Path) -> Result<ClipId> {
+        self.append_phrase(id, Some(path))
+    }
+
+    fn append_phrase(&mut self, id: TrackId, path: Option<&std::path::Path>) -> Result<ClipId> {
+        ensure!(
+            self.extensions.newer_schema.is_none(),
+            "Newer project is read-only"
+        );
+        ensure!(
+            !self.history.in_gesture() && !self.plugin_changes_pending(),
+            "Finish pending edits first"
+        );
+        ensure!(!self.track_locked(id)?, "Unlock the track first");
+        self.audio.ensure_ready()?;
         let track = self.project().track(id).context("Select a track")?;
         editable(track)?;
+        let (bars, notes, label) = if let Some(path) = path {
+            let (bars, notes) = smf::load(path)?;
+            (bars, notes, "Import MIDI")
+        } else {
+            (1, vec![], "Create MIDI clip")
+        };
+        let length = bars * BAR;
         let end = track
             .clips()
             .iter()
@@ -339,13 +364,16 @@ impl DocumentController {
             .unwrap_or(0);
         let start = end.checked_add(BAR - 1).context("Track too long")? / BAR * BAR;
         ensure!(
-            start
-                .checked_add(BAR)
-                .is_some_and(|n| self.audio.map.ticks_to_samples(Ticks(n)).get() < i64::MAX / 2),
+            start.checked_add(length).is_some_and(|n| self
+                .audio
+                .map
+                .ticks_to_samples(Ticks(n))
+                .get()
+                < i64::MAX / 2),
             "Track too long"
         );
         let rate = self.audio.map.sample_rate();
-        let frames = u32::try_from(self.audio.map.ticks_to_samples(Ticks(BAR)).get())?;
+        let frames = u32::try_from(self.audio.map.ticks_to_samples(Ticks(length)).get())?;
         let cost = u64::from(frames) * 4;
         ensure!(
             cost <= 64 << 20 && cost * 2 + 44 <= self.import_remaining,
@@ -376,10 +404,10 @@ impl DocumentController {
                 .with_path_relative(Some(name));
             let cid = ClipId::new();
             let mut data = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
-                "version":1,"bars":1,"root":0,"scale":"Chromatic","step":240,"tone":Tone::SILK,"notes":[]
+                "version":1,"bars":bars,"root":0,"scale":"Chromatic","step":240,"tone":Tone::SILK,"notes":notes
             }}});
             data.sort_all_objects();
-            let clip = Clip::new(cid, mid, Ticks(start), Ticks(BAR))?
+            let clip = Clip::new(cid, mid, Ticks(start), Ticks(length))?
                 .with_name("MIDI pattern")
                 .with_passthrough(Passthrough::from_json(data.to_string()));
             let mut tracks = self.project().tracks().to_vec();
@@ -400,7 +428,7 @@ impl DocumentController {
                 cache: Some(self.audio.cache.clone()),
                 ..options
             })?;
-            self.publish_midi(next, "Create MIDI clip")?;
+            self.publish_midi(next, label)?;
             self.import_remaining -= cost;
             Ok(cid)
         })();
@@ -422,6 +450,47 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn smf_import_is_atomic_and_export_never_clobbers() -> Result<()> {
+        let dir = Folder(std::env::temp_dir().join(format!("smf-{}", ClipId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("Song.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let track = ctl.project().tracks()[0].id();
+        let input = dir.0.join("phrase.mid");
+        let output = dir.0.join("export.mid");
+        // Type 1, 480 PPQ, two bars including silence, running status zero-off.
+        let raw = b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0MTrk\0\0\0\x05\x9e\0\xff\x2f\0MTrk\0\0\0\x0d\x81\x70\x92\x40\x60\x83\x60\x40\0\0\xff\x2f\0";
+        let before = ctl.project().clone();
+        fs::write(&input, &raw[..raw.len() - 1])?;
+        assert!(ctl.import_midi(track, &input).is_err());
+        fs::File::create(&input)?.set_len((2 << 20) + 1)?;
+        assert!(ctl.import_midi(track, &input).is_err());
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        fs::write(&input, raw)?;
+        ctl.set_track_locked(track, true)?;
+        assert!(ctl.import_midi(track, &input).is_err());
+        assert!(ctl.undo()?);
+        let id = ctl.import_midi(track, &input)?;
+        let source = ctl.project().tracks()[0].clip(id).unwrap().clone();
+        assert_eq!(source.end().get(), 7680);
+        let expected = Note {
+            start: 480,
+            duration: 960,
+            key: 64,
+            velocity: 96,
+        };
+        assert_eq!(DocumentController::midi_grid(&source)?.notes, [expected]);
+        assert!(ctl.export_midi(&source, &input).is_err());
+        assert_eq!(fs::read(&input)?, raw);
+        ctl.export_midi(&source, &output)?;
+        assert_eq!(smf::load(&output)?, (2, vec![expected]));
+        assert!(ctl.undo()?);
+        assert!(ctl.project().media().is_empty());
+        assert!(ctl.export_midi(&source, &dir.0.join("stale.mid")).is_err());
+        Ok(())
     }
 
     #[test]

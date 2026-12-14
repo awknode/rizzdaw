@@ -35,16 +35,24 @@ fn editable(track: &Track) -> Result<()> {
     Ok(())
 }
 
-fn has_pair_marker(clip: &Clip) -> bool {
+fn has_pair_marker(clip: &Clip, legacy: Option<&Map<String, Value>>) -> bool {
     const KEYS: [&str; 2] = ["org.rizzdaw.comp.v1", "org.rizzdaw.crossfade.v1"];
-    clip.passthrough().as_json().is_some_and(|s| {
-        KEYS.iter().any(|key| s.contains(*key))
-            && serde_json::from_str::<Value>(s)
-                .is_ok_and(|v| KEYS.iter().any(|key| v.get(*key).is_some()))
-    })
+    let paired = |map: &Map<String, Value>| KEYS.iter().any(|key| map.contains_key(*key));
+    legacy.is_some_and(paired)
+        || clip.passthrough().as_json().is_some_and(|s| {
+            // Escaped marker keys are still markers. Fail closed on opaque data.
+            serde_json::from_str::<Map<String, Value>>(s).map_or(true, |map| paired(&map))
+        })
 }
 
 impl DocumentController {
+    fn track_has_pairs(&self, track: &Track) -> bool {
+        track
+            .clips()
+            .iter()
+            .any(|c| has_pair_marker(c, self.extensions.clips.get(&c.id())))
+    }
+
     pub(super) fn gain_target(&self, clip: ClipId) -> Result<&Clip> {
         self.arrange_clip(clip, Change::Fades)
     }
@@ -67,14 +75,14 @@ impl DocumentController {
         let target = self.project().track(track).context("select a track")?;
         editable(target)?;
         ensure!(
-            !target.clips().iter().any(|c| has_pair_marker(c)),
+            !self.track_has_pairs(target),
             "resolve track comps and crossfades first"
         );
         ensure!(!contents.is_empty() && at >= 0, "copy clips first");
         for clip in contents.clips() {
             let fields = unlocked(clip.passthrough())?;
             ensure!(
-                !fields.contains_key("org.rizzdaw.link") && !has_pair_marker(clip),
+                !fields.contains_key("org.rizzdaw.link") && !has_pair_marker(clip, None),
                 "paired clip"
             );
             self.check_end(clip, at)?;
@@ -124,7 +132,7 @@ impl DocumentController {
             // The OTHER clip may own the pair marker. Even inserting a third
             // clip in the overlap can invalidate a comp or crossfade.
             ensure!(
-                !track.clips().iter().any(|c| has_pair_marker(c)),
+                !self.track_has_pairs(track),
                 "resolve track comps and crossfades before changing clip placement"
             );
         }
@@ -177,11 +185,13 @@ impl DocumentController {
         if delta == 0 && to_track.is_none() {
             return self.audio.ensure_ready();
         }
-        self.edit(EditCommand::MoveClip {
+        let command = EditCommand::MoveClip {
             clip,
             dx: Ticks(delta),
             to_track,
-        })
+        };
+        let next = super::apply(self.project(), &command)?;
+        self.commit_placement(next, &[clip].into(), command.label())
     }
 
     fn check_move(&self, clip: ClipId, delta: i64, to_track: Option<TrackId>) -> Result<()> {
@@ -193,7 +203,7 @@ impl DocumentController {
                 .context("Missing destination track")?;
             editable(destination)?;
             ensure!(
-                !destination.clips().iter().any(|c| has_pair_marker(c)),
+                !self.track_has_pairs(destination),
                 "Resolve destination comp or crossfade first"
             );
             ensure!(
@@ -241,9 +251,7 @@ impl DocumentController {
         if rows == 0 && delta == 0 {
             return self.audio.ensure_ready();
         }
-        self.audio.rebuild(&next)?;
-        self.history.push("Move Clips", next);
-        Ok(())
+        self.commit_placement(next, ids, "Move Clips")
     }
 
     /// Move one edge by `delta` ticks. Positive moves right on either edge.
@@ -256,11 +264,13 @@ impl DocumentController {
             TrimEdge::Start => self.check_offset(current, delta)?,
             TrimEdge::End => self.check_end(current, delta)?,
         }
-        self.edit(EditCommand::TrimClip {
+        let command = EditCommand::TrimClip {
             clip,
             edge,
             delta: Ticks(delta),
-        })
+        };
+        let next = super::apply(self.project(), &command)?;
+        self.commit_placement(next, &[clip].into(), command.label())
     }
 
     /// Set both fade lengths in ticks and their shared shape.
@@ -563,6 +573,21 @@ mod tests {
         assert!(ctl.move_clip(id, 120).is_err());
         assert!(ctl.move_selection(&[id, other].into(), 120, 0).is_err());
         assert!(ctl.delete_clip(id).is_err());
+        assert!(!ctl.undo_stack().can_undo());
+        Ok(())
+    }
+
+    #[test]
+    fn side_map_only_pair_blocks_moving_the_other_clip() -> Result<()> {
+        let (_folder, mut ctl, a) = open(|_| {})?;
+        let b = ctl.project().tracks()[0].clips()[1].id();
+        ctl.extensions
+            .clips
+            .entry(b)
+            .or_default()
+            .insert("org.rizzdaw.crossfade.v1".into(), json!(a.to_string()));
+        ctl.toggle_auto_crossfade();
+        assert!(ctl.move_clip(a, 240).is_err());
         assert!(!ctl.undo_stack().can_undo());
         Ok(())
     }

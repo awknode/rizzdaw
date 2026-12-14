@@ -1,7 +1,7 @@
 //! One source bar at a time. The view never owns a mutable copy of the roll.
-use super::{Controller, Palette, Studio};
+use super::{Controller, Page, Palette, Studio};
 use rizz_core::{Clip, ClipId, time::TICKS_PER_BAR as BAR};
-use rune::{El, el};
+use rune::{El, FileDialogOptions, Tx, el};
 use std::sync::{Arc, Weak};
 
 #[derive(Default)]
@@ -58,6 +58,102 @@ fn paint(values: &mut [Option<u8>], from: (usize, u8), to: (usize, u8)) {
 
 fn current(s: &Studio) -> Option<&Arc<Clip>> {
     s.song.doc().tracks().get(s.track)?.clips().get(s.clip)
+}
+
+pub fn import(s: &mut Studio, tx: &mut Tx) {
+    let Some(track) = s.song.doc().tracks().get(s.track) else {
+        s.notice = "Add a track before importing MIDI".into();
+        return;
+    };
+    let id = track.id();
+    let session = s.session_id;
+    let snapshot = Arc::downgrade(s.song.doc());
+    let opts = FileDialogOptions {
+        title: "Append MIDI notes at project tempo".into(),
+        ..Default::default()
+    }
+    .filter("Standard MIDI", &["mid", "midi"]);
+    tx.open_file(opts, move |s: &mut Studio, answer, tx| {
+        if session != s.session_id || s.prompt.is_some() {
+            return;
+        }
+        match answer {
+            Ok(Some(path)) => {
+                if !snapshot.ptr_eq(&Arc::downgrade(s.song.doc()))
+                    || s.song
+                        .doc()
+                        .tracks()
+                        .get(s.track)
+                        .is_none_or(|t| t.id() != id)
+                    || s.record.active()
+                {
+                    s.notice = "Session changed · retry MIDI import".into();
+                    return;
+                }
+                let mut added = None;
+                s.run(|ctl| {
+                    added = Some(ctl.import_midi(id, &path)?);
+                    Ok(())
+                });
+                if let Some(cid) = added
+                    && let Some(index) = s.song.doc().tracks()[s.track]
+                        .clips()
+                        .iter()
+                        .position(|c| c.id() == cid)
+                {
+                    s.select_clip(s.track, index);
+                    s.notes = State::default();
+                    s.switch(Page::Notes);
+                    s.notice = "Imported MIDI notes at project tempo".into();
+                    tx.instant();
+                }
+            }
+            Ok(None) => {}
+            Err(e) => s.notice = format!("Import MIDI: {e}"),
+        }
+    });
+}
+
+pub fn export(s: &mut Studio, tx: &mut Tx) {
+    let Some(source) = current(s)
+        .filter(|c| Controller::midi_grid(c).is_ok_and(|g| !g.notes.is_empty()))
+        .cloned()
+    else {
+        s.notice = "Select a synth pattern with notes to export".into();
+        return;
+    };
+    let session = s.session_id;
+    let snapshot = Arc::downgrade(s.song.doc());
+    let opts = FileDialogOptions {
+        title: "Export full MIDI pattern to a new file".into(),
+        file_name: Some("Pattern.mid".into()),
+        ..Default::default()
+    }
+    .filter("Standard MIDI", &["mid", "midi"]);
+    tx.save_file(opts, move |s: &mut Studio, answer, _| {
+        if session != s.session_id || s.prompt.is_some() {
+            return;
+        }
+        match answer {
+            Ok(Some(mut path)) => {
+                if !snapshot.ptr_eq(&Arc::downgrade(s.song.doc()))
+                    || current(s).is_none_or(|c| !Arc::ptr_eq(c, &source))
+                {
+                    s.notice = "Selection changed · retry MIDI export".into();
+                    return;
+                }
+                if path.extension().is_none() {
+                    path.set_extension("mid");
+                }
+                s.notice = match s.song.ctl.export_midi(&source, &path) {
+                    Ok(()) => format!("Exported MIDI · {}", path.display()),
+                    Err(e) => format!("Export MIDI: {e:#}"),
+                };
+            }
+            Ok(None) => {}
+            Err(e) => s.notice = format!("Export MIDI: {e}"),
+        }
+    });
 }
 
 fn select(s: &mut Studio, index: usize) {
@@ -144,35 +240,41 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(16. * u, 64. * u),
         );
     }
-    panel = panel.child(
-        p.control("notes-new", "+ MIDI at end", 122., false, move |s| {
-            if s.song
-                .doc()
-                .tracks()
-                .get(s.track)
-                .is_none_or(|t| t.id() != tid)
-            {
-                return;
-            }
-            let mut added = None;
-            s.run(|ctl| {
-                added = Some(ctl.append_midi(tid)?);
-                Ok(())
-            });
-            if let Some(id) = added
-                && let Some(index) = s
-                    .song
+    panel = panel
+        .child(
+            p.control("notes-import", "Import .mid", 94., false, |_| {})
+                .on_press(import)
+                .absolute(w - 338. * u, 10. * u),
+        )
+        .child(
+            p.control("notes-new", "+ MIDI at end", 122., false, move |s| {
+                if s.song
                     .doc()
                     .tracks()
                     .get(s.track)
-                    .and_then(|t| t.clips().iter().position(|c| c.id() == id))
-            {
-                s.select_clip(s.track, index);
-                s.notes = State::default();
-            }
-        })
-        .absolute(w - 138. * u, 10. * u),
-    );
+                    .is_none_or(|t| t.id() != tid)
+                {
+                    return;
+                }
+                let mut added = None;
+                s.run(|ctl| {
+                    added = Some(ctl.append_midi(tid)?);
+                    Ok(())
+                });
+                if let Some(id) = added
+                    && let Some(index) = s
+                        .song
+                        .doc()
+                        .tracks()
+                        .get(s.track)
+                        .and_then(|t| t.clips().iter().position(|c| c.id() == id))
+                {
+                    s.select_clip(s.track, index);
+                    s.notes = State::default();
+                }
+            })
+            .absolute(w - 138. * u, 10. * u),
+        );
     let Some(clip) = current(s) else {
         return panel.child(
             p.label(
@@ -211,20 +313,27 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .selected
         .as_ref()
         .and_then(|(source, i)| Arc::ptr_eq(&source.upgrade()?, clip).then_some(*i));
-    panel = panel.child(
-        p.label(
-            format!(
-                "{}    ·    {} notes    ·    {} ticks / step",
-                grid.tone,
-                grid.notes.len(),
-                grid.step
-            ),
-            12.,
-            550.,
-            p.dim,
+    panel = panel
+        .child(
+            p.control("notes-export", "Export .mid", 94., false, |_| {})
+                .on_press(export)
+                .disabled(grid.notes.is_empty())
+                .absolute(w - 238. * u, 10. * u),
         )
-        .absolute(w - 410. * u, 17. * u),
-    );
+        .child(
+            p.label(
+                format!(
+                    "{}    ·    {} notes    ·    {} ticks / step",
+                    grid.tone,
+                    grid.notes.len(),
+                    grid.step
+                ),
+                12.,
+                550.,
+                p.dim,
+            )
+            .absolute(w - 610. * u, 17. * u),
+        );
     for (key, name, x, b, k) in [
         ("notes-prev-bar", "‹ Bar", 16., bar - 1, Some(low)),
         ("notes-next-bar", "Bar ›", 180., bar + 1, Some(low)),

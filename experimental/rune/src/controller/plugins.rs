@@ -1,4 +1,4 @@
-//! Session-local external effects. Opening a project never loads native code.
+//! Session-local external plugins. Opening a project never loads native code.
 use super::*;
 use rizz_core::{
     DeviceId, DeviceKind, DeviceSlot, PluginInstanceId as Id, document::Blob, edit::DeviceTarget,
@@ -19,7 +19,7 @@ pub(super) struct Rack {
     pub host: PluginHostService,
     // The user authorizes a particular instance from a particular scan,
     // never an arbitrary binary path embedded in a project.
-    grants: HashMap<Id, (String, FileKey)>,
+    grants: HashMap<Id, Grant>,
     loaded: HashMap<Id, DeviceKind>,
     retiring: HashSet<Id>,
     restart: HashSet<Id>,
@@ -38,25 +38,71 @@ impl Default for Rack {
     }
 }
 
-fn check(cache: &ScanCache, id: &str) -> Result<FileKey> {
+#[derive(PartialEq, Eq)]
+struct Grant {
+    plugin: String,
+    key: FileKey,
+    instrument: bool,
+}
+
+fn check(cache: &ScanCache, id: &str) -> Result<Grant> {
     let mut matches = cache.plugins().filter(|d| d.id == id);
     let desc = matches
         .next()
-        .context("Scan the folder containing this effect first")?;
+        .context("Scan the folder containing this plugin first")?;
     ensure!(matches.next().is_none(), "Ambiguous plugin ID");
-    ensure!(
-        !desc.is_instrument && desc.is_effect && desc.is_supported(),
-        "Requires a supported stereo effect"
-    );
-    let key = FileKey::from_file(&desc.path)?;
-    ensure!(
-        cache.lookup(&key).is_some_and(|entry| entry.is_current()),
-        "Module changed; rescan first"
-    );
-    Ok(key)
+    ensure!(desc.is_supported(), "Requires a supported stereo plugin");
+    let key = if desc.is_instrument {
+        cache
+            .trusted_instrument(id)
+            .map_err(anyhow::Error::msg)?
+            .clone()
+    } else {
+        let key = FileKey::from_file(&desc.path)?;
+        ensure!(
+            cache.lookup(&key).is_some_and(|entry| entry.is_current()),
+            "Module changed; rescan first"
+        );
+        key
+    };
+    Ok(Grant {
+        plugin: id.to_owned(),
+        key,
+        instrument: desc.is_instrument,
+    })
 }
 
 impl Rack {
+    // Only explicit Insert / Activate actions establish main-host consent.
+    // Keep the same instance and authorization through history transitions.
+    fn approve(&mut self, instance: Id, grant: Grant) -> Result<()> {
+        if grant.instrument {
+            self.host
+                .authorize_instrument(instance, &grant.plugin)
+                .map_err(anyhow::Error::msg)?;
+        }
+        self.grants.insert(instance, grant);
+        Ok(())
+    }
+
+    fn verify(&self, instance: Id, plugin: &str) -> Result<bool> {
+        let grant = self
+            .grants
+            .get(&instance)
+            .context("Plugin authorization expired")?;
+        ensure!(
+            &check(self.host.cache(), plugin)? == grant,
+            "Plugin module changed"
+        );
+        if grant.instrument {
+            ensure!(
+                self.host.instrument_authorized(instance, plugin),
+                "Instrument authorization expired"
+            );
+        }
+        Ok(grant.instrument)
+    }
+
     // Processor continuity is keyed by instance, not by its saved state. For
     // undo/redo of a blob, first submit a plan without the old processor. Only
     // reinstantiate from the new snapshot after the collector releases it.
@@ -114,17 +160,14 @@ impl Rack {
             else {
                 continue;
             };
-            let Some((approved, key)) = self.grants.get(instance) else {
+            let Some(grant) = self.grants.get(instance) else {
                 continue;
             };
-            ensure!(approved == plugin_id, "Plugin identity changed");
+            ensure!(grant.plugin == *plugin_id, "Plugin identity changed");
             if self.loaded.contains_key(instance) {
                 continue;
             }
-            ensure!(
-                &check(self.host.cache(), plugin_id)? == key,
-                "Plugin module changed"
-            );
+            self.verify(*instance, plugin_id)?;
             let outcome = self.host.restore_instance(
                 plugin_id,
                 plugin_name,
@@ -217,7 +260,7 @@ impl DocumentController {
                 .all(|at| now.duration_since(*at) >= std::time::Duration::from_millis(500))
             && let Err(e) = self.commit_plugin_changes()
         {
-            return Some(format!("Effect state pending: {e}"));
+            return Some(format!("Plugin state pending: {e}"));
         }
         let rack = &mut self.audio.plugins;
         let mut refresh = !rack.restart.is_empty() && rack.dirty.is_empty();
@@ -231,19 +274,19 @@ impl DocumentController {
         });
         if refresh {
             if let Err(e) = self.audio.rebuild(self.history.current()) {
-                return Some(format!("Effect offline: {e}"));
+                return Some(format!("Plugin offline: {e}"));
             }
             return Some(
                 if self.offline_inserts() == 0 {
-                    "External effects ready"
+                    "External plugins ready"
                 } else {
-                    "Waiting for external effects"
+                    "Waiting for external plugins"
                 }
                 .into(),
             );
         }
         if pending && self.audio.plugins.dirty.is_empty() {
-            return Some("Effect changes committed".into());
+            return Some("Plugin changes committed".into());
         }
         None
     }
@@ -275,7 +318,7 @@ impl DocumentController {
                 .plugins
                 .host
                 .capture_state(*instance)?
-                .context("Effect cannot save its current state")?;
+                .context("Plugin cannot save its current state")?;
             let revised = Some(Blob::new(bytes));
             if *state != revised {
                 next = apply(
@@ -310,10 +353,61 @@ impl DocumentController {
         !self.audio.plugins.loaded.is_empty()
     }
 
+    // The engine routes v1 MIDI patterns to the first device only. Leave all
+    // other clips intact and keep the existing effects behind the instrument.
+    fn check_instrument_track(&self, target: DeviceTarget) -> Result<&[Arc<DeviceSlot>]> {
+        use rizz_engine::mix::{Patch, Role};
+        let DeviceTarget::Track(id) = target else {
+            anyhow::bail!("Select a track, not Master")
+        };
+        let chain = self.editable_chain(target)?;
+        let track = self.project().track(id).context("Track missing")?;
+        ensure!(
+            Patch::read(track).map_err(anyhow::Error::msg)?.role == Role::Track,
+            "Select a track, not a bus"
+        );
+        let fields: serde_json::Value =
+            serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))?;
+        ensure!(
+            fields.is_object() && fields["locked"] != true && fields["org.rizzdaw.locked"] != true,
+            "Track is locked"
+        );
+        Ok(chain)
+    }
+
+    pub fn instrument_target(&self, target: DeviceTarget) -> Result<()> {
+        for d in self.check_instrument_track(target)? {
+            if let DeviceKind::Clap {
+                instance,
+                plugin_id,
+                ..
+            } = d.kind()
+            {
+                ensure!(
+                    !self.audio.plugins.host.is_instrument(*instance)
+                        && !self
+                            .plugin_cache()
+                            .plugins()
+                            .any(|p| p.id == *plugin_id && p.is_instrument),
+                    "Only one instrument per track"
+                );
+                ensure!(
+                    self.plugin_live(*instance)
+                        || self
+                            .plugin_cache()
+                            .plugins()
+                            .any(|p| p.id == *plugin_id && p.is_effect),
+                    "Scan existing inserts first"
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn activate_effect(&mut self, id: DeviceId) -> Result<()> {
         let slot = slots(self.project())
             .find(|s| s.id() == id)
-            .context("Select an effect")?;
+            .context("Select a plugin")?;
         let DeviceKind::Clap {
             instance,
             plugin_id,
@@ -326,10 +420,19 @@ impl DocumentController {
         ensure!(!self.plugin_live(instance), "Already loaded");
         ensure!(
             !self.audio.plugins.retiring.contains(&instance),
-            "Waiting for effect retirement"
+            "Waiting for plugin retirement"
         );
-        let grant = (plugin_id.clone(), check(self.plugin_cache(), plugin_id)?);
-        self.audio.plugins.grants.insert(instance, grant);
+        let grant = check(self.plugin_cache(), plugin_id)?;
+        if grant.instrument {
+            let track = self
+                .project()
+                .tracks()
+                .iter()
+                .find(|t| t.devices().first().is_some_and(|d| d.id() == id))
+                .context("An instrument must be first on a track")?;
+            self.check_instrument_track(DeviceTarget::Track(track.id()))?;
+        }
+        self.audio.plugins.approve(instance, grant)?;
         if let Err(err) = self.audio.rebuild(self.history.current()) {
             self.audio.plugins.grants.remove(&instance);
             return Err(err);
@@ -338,10 +441,33 @@ impl DocumentController {
     }
     pub fn add_effect(&mut self, target: DeviceTarget, plugin_id: &str) -> Result<DeviceId> {
         let index = self.editable_chain(target)?.len();
-        let key = check(self.plugin_cache(), plugin_id)?;
-        let instance = self.audio.plugins.host.instantiate(plugin_id)?;
+        let grant = check(self.plugin_cache(), plugin_id)?;
+        ensure!(!grant.instrument, "Use Load for instruments");
+        self.insert_plugin(target, index, grant)
+    }
+
+    pub fn add_instrument(&mut self, target: DeviceTarget, plugin_id: &str) -> Result<DeviceId> {
+        self.instrument_target(target)?;
+        let grant = check(self.plugin_cache(), plugin_id)?;
+        ensure!(grant.instrument, "Select an instrument");
+        self.insert_plugin(target, 0, grant)
+    }
+
+    fn insert_plugin(
+        &mut self,
+        target: DeviceTarget,
+        index: usize,
+        grant: Grant,
+    ) -> Result<DeviceId> {
+        let plugin_id = grant.plugin.clone();
+        let instance = Id::new();
+        self.audio.plugins.approve(instance, grant)?;
         let id = DeviceId::new();
         let result = (|| {
+            self.audio
+                .plugins
+                .host
+                .instantiate_with_id(&plugin_id, instance)?;
             let state = self
                 .audio
                 .plugins
@@ -353,13 +479,9 @@ impl DocumentController {
                 .plugins
                 .host
                 .instance_name(instance)
-                .context("Missing effect name")?;
-            self.audio
-                .plugins
-                .grants
-                .insert(instance, (plugin_id.to_owned(), key));
+                .context("Missing plugin name")?;
             let kind = DeviceKind::Clap {
-                plugin_id: plugin_id.to_owned(),
+                plugin_id,
                 plugin_name,
                 instance,
                 state: Some(Blob::new(state)),
@@ -393,7 +515,7 @@ impl DocumentController {
             .context("Missing insert")?;
         ensure!(
             matches!(device.kind(), DeviceKind::Clap { .. }),
-            "Select an external effect"
+            "Select an external plugin"
         );
         if let Some(enabled) = enabled {
             if device.enabled() == enabled {
@@ -414,7 +536,7 @@ impl DocumentController {
             let lanes = rizz_engine::automation::Lanes::read(track).map_err(anyhow::Error::msg)?;
             ensure!(
                 !lanes.lanes.iter().any(|l| l.device == id),
-                "Effect has automation; use bypass"
+                "Plugin has automation; use bypass"
             );
         }
         self.edit(EditCommand::RemoveDevice { device: id })
@@ -438,15 +560,15 @@ impl DocumentController {
             .editable_chain(target)?
             .iter()
             .find(|d| d.id() == id)
-            .context("Missing effect")?;
+            .context("Missing plugin")?;
         ensure!(device.enabled(), "Enable this insert to edit it");
         let DeviceKind::Clap { instance, .. } = device.kind() else {
-            anyhow::bail!("Select an external effect")
+            anyhow::bail!("Select an external plugin")
         };
         let instance = *instance;
         ensure!(
             self.plugin_live(instance) && !self.audio.plugins.restart.contains(&instance),
-            "Wait for the effect to become active"
+            "Wait for the plugin to become active"
         );
         ensure!(
             (0.0..=1.0).contains(&normalized),
@@ -474,7 +596,7 @@ impl DocumentController {
     pub(super) fn export_host(&self) -> Result<PluginHostService> {
         ensure!(
             !self.plugin_changes_pending() && self.audio.plugins.restart.is_empty(),
-            "Wait for effect changes before exporting"
+            "Wait for plugin changes before exporting"
         );
         ensure!(
             self.offline_inserts() == 0,
@@ -487,23 +609,20 @@ impl DocumentController {
                 instance,
                 ..
             } = slot.kind()
+                && self.audio.plugins.verify(*instance, plugin_id)?
             {
-                let (_, key) = self
-                    .audio
-                    .plugins
-                    .grants
-                    .get(instance)
-                    .context("Effect authorization expired")?;
                 ensure!(
-                    &check(self.plugin_cache(), plugin_id)? == key,
-                    "Effect module changed"
+                    self.audio.plugins.host.is_instrument(*instance),
+                    "Instrument not active"
                 );
+                host.authorize_instrument(*instance, plugin_id)
+                    .map_err(anyhow::Error::msg)?;
             }
         }
         for report in host.restore_instances_from_document(self.project()) {
             ensure!(
                 report.outcome == RestoreOutcome::Restored,
-                "Effect restore failed: {:?}",
+                "Plugin restore failed: {:?}",
                 report.outcome
             );
         }
@@ -535,6 +654,117 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    #[ignore = "requires RIZZ_TEST_INSTRUMENT pointing to rizz-test-plugin --features instrument"]
+    fn approved_instrument_plays_midi_and_requires_fresh_consent() -> Result<()> {
+        let root = Dir(std::env::temp_dir().join(format!("rune-pulse-{}", Id::new())));
+        fs::create_dir(&root.0)?;
+        let path = root.0.join("pulse.clap");
+        fs::copy(
+            std::env::var_os("RIZZ_TEST_INSTRUMENT").context("RIZZ_TEST_INSTRUMENT")?,
+            &path,
+        )?;
+        let scan = |path: &Path| -> Result<ScanCache> {
+            let mut cache = ScanCache::new();
+            cache.upsert(CacheEntry {
+                key: FileKey::from_file(path)?,
+                status: EntryStatus::Ok {
+                    plugins: rizz_plugin_clap::scan_one(path)?,
+                },
+            });
+            Ok(cache)
+        };
+        let cache = scan(&path)?;
+        let source = Controller::create(&root.0.join("Keys.rizz"))?;
+        let mut ctl = Controller::open(&source, true)?;
+        let track = ctl.project().tracks()[0].id();
+        let target = DeviceTarget::Track(track);
+        let plugin = "org.rizzdaw.test-pulse";
+        assert!(ctl.add_instrument(target, plugin).is_err());
+        ctl.adopt_scan(cache.clone());
+        let bus = ctl.add_mix_bus(rizz_engine::mix::Role::Group)?;
+        assert!(
+            ctl.add_instrument(DeviceTarget::Track(bus), plugin)
+                .is_err()
+        );
+        assert!(ctl.add_instrument(DeviceTarget::Master, plugin).is_err());
+        assert!(ctl.add_effect(target, plugin).is_err());
+        let id = ctl.add_instrument(target, plugin)?;
+        assert!(ctl.add_instrument(target, plugin).is_err());
+        let slot = ctl.project().tracks()[0].devices()[0].clone();
+        let DeviceKind::Clap {
+            instance,
+            state: Some(_),
+            ..
+        } = slot.kind()
+        else {
+            anyhow::bail!("Missing pulse state")
+        };
+        assert!(
+            ctl.audio
+                .plugins
+                .host
+                .instrument_authorized(*instance, plugin)
+        );
+        assert!(ctl.undo()?);
+        assert!(!ctl.plugin_live(*instance));
+        assert!(ctl.redo()?);
+        settle(&mut ctl)?;
+        ctl.append_midi(track)?;
+        let clip = ctl.project().tracks()[0].clips()[0].clone();
+        ctl.add_note(&clip, 0, 60, 100)?;
+        ctl.play()?;
+        let start = std::time::Instant::now();
+        while !ctl
+            .telemetry()
+            .master
+            .is_some_and(|m| m.peak_l > 0.05 && m.peak_r > 0.05)
+        {
+            ensure!(
+                start.elapsed().as_secs() < 4,
+                "No live note reached the master"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        ctl.stop()?;
+        let saved = ctl.save_copy()?;
+        drop(ctl);
+        let mut ctl = Controller::open_preserving(&saved, true)?;
+        ctl.adopt_scan(cache);
+        assert!(
+            !ctl.audio
+                .plugins
+                .host
+                .instrument_authorized(*instance, plugin)
+        );
+        assert!(!ctl.plugin_live(*instance));
+        assert!(ctl.export_wav().is_err());
+        ctl.activate_effect(id)?;
+        assert_eq!(slot.kind(), ctl.project().tracks()[0].devices()[0].kind());
+        // Pulse is a constant, opposite-polarity stereo gate, unlike the
+        // built-in synth fallback. Check note-on, sustain and note-off.
+        let mut wav = hound::WavReader::open(ctl.export_wav()?)?;
+        let samples = wav.samples::<f32>().collect::<hound::Result<Vec<_>>>()?;
+        assert!(samples[512] > 0.05);
+        assert!((samples[512] + samples[513]).abs() < 1e-5);
+        assert_eq!(samples[512], samples[1024]);
+        assert_eq!(samples[samples.len() / 2], 0.);
+
+        // A rescan under the same plugin ID cannot transfer consent to a
+        // different module, even while the old processor is still live.
+        let other = root.0.join("replacement.clap");
+        fs::copy(path, &other)?;
+        ctl.adopt_scan(scan(&other)?);
+        assert!(
+            !ctl.audio
+                .plugins
+                .host
+                .instrument_authorized(*instance, plugin)
+        );
+        assert!(ctl.export_wav().is_err());
+        Ok(())
     }
 
     #[test]
