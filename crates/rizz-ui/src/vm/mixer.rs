@@ -1,1 +1,197 @@
 //! Mixer routing projections and semantic intents, shared by both placements.
+use rizz_core::ids::{DeviceId, TrackId};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SendSlot {
+    pub target: TrackId,
+    pub db: f32,
+    pub pre: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Duck {
+    pub source: Option<TrackId>,
+    pub amount_db: f32,
+    pub attack_ms: f32,
+    pub release_ms: f32,
+    /// True selects the pre-fader key tap.
+    pub muted_trigger: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ReturnKind {
+    Reverb,
+    Delay,
+    Empty,
+    Group,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    Send {
+        index: usize,
+        value: Option<SendSlot>,
+    },
+    Duck(Duck),
+    Key {
+        device: DeviceId,
+        source: Option<TrackId>,
+    },
+    Add(ReturnKind),
+}
+/// Host increments revision on graph or routing changes, including undo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Intent {
+    pub revision: u64,
+    pub track: TrackId,
+    pub action: Action,
+}
+#[derive(Clone, Debug)]
+pub struct Strip {
+    pub revision: u64,
+    pub track: TrackId,
+    pub sends: Vec<SendSlot>,
+    pub duck: Duck,
+    /// Only keyable devices, including disconnected ones.
+    pub keys: Vec<(DeviceId, Option<TrackId>)>,
+    /// Host-filtered destinations and trigger sources. Revalidate graph on apply.
+    pub destinations: Vec<(TrackId, String)>,
+    pub sources: Vec<(TrackId, String)>,
+}
+impl Strip {
+    pub fn visible(&self, expanded: bool) -> usize {
+        self.sends.len().min(if expanded { 8 } else { 2 })
+    }
+    pub fn permits_send(&self, index: usize, id: TrackId) -> bool {
+        index <= self.sends.len()
+            && index < 8
+            && id != self.track
+            && self.destinations.iter().any(|d| d.0 == id)
+            && !self
+                .sends
+                .iter()
+                .enumerate()
+                .any(|(i, s)| i != index && s.target == id)
+    }
+    pub fn intent(&self, action: Action) -> Option<Intent> {
+        let source_ok = |source: Option<TrackId>| {
+            source.is_none_or(|id| id != self.track && self.sources.iter().any(|s| s.0 == id))
+        };
+        let valid = match action {
+            Action::Send { index, value } => match value {
+                Some(slot) => {
+                    self.permits_send(index, slot.target)
+                        && (-60.0..=6.).contains(&slot.db)
+                        && self.sends.get(index) != Some(&slot)
+                }
+                None => index < self.sends.len(),
+            },
+            Action::Duck(d) => {
+                d != self.duck
+                    && source_ok(d.source)
+                    && (0.0..=24.).contains(&d.amount_db)
+                    && (0.1..=50.).contains(&d.attack_ms)
+                    && (10.0..=1000.).contains(&d.release_ms)
+            }
+            Action::Key { device, source } => {
+                source_ok(source)
+                    && self
+                        .keys
+                        .iter()
+                        .any(|(id, old)| *id == device && *old != source)
+            }
+            Action::Add(_) => true,
+        };
+        valid.then_some(Intent {
+            revision: self.revision,
+            track: self.track,
+            action,
+        })
+    }
+    /// Call again against the current projection just before applying one edit.
+    pub fn accepts(&self, intent: Intent) -> bool {
+        self.intent(intent.action) == Some(intent)
+    }
+}
+#[cfg(test)]
+pub(crate) fn fixture() -> Strip {
+    let source = TrackId::from_u128(2);
+    Strip {
+        revision: 4,
+        track: TrackId::from_u128(1),
+        sends: vec![SendSlot {
+            target: source,
+            db: -12.,
+            pre: false,
+        }],
+        duck: Duck {
+            source: None,
+            amount_db: 9.,
+            attack_ms: 2.,
+            release_ms: 120.,
+            muted_trigger: false,
+        },
+        keys: vec![(DeviceId::from_u128(3), None)],
+        destinations: (2..=10)
+            .map(|i| (TrackId::from_u128(i), format!("Bus {i}")))
+            .collect(),
+        sources: vec![(source, "Ghost".into())],
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn edits_require_live_identity() {
+        let mut strip = fixture();
+        let source = Some(TrackId::from_u128(2));
+        let device = DeviceId::from_u128(3);
+        for action in [
+            Action::Duck(Duck {
+                source,
+                muted_trigger: true,
+                ..strip.duck
+            }),
+            Action::Key { source, device },
+            Action::Add(ReturnKind::Empty),
+        ] {
+            let edit = strip.intent(action).unwrap();
+            assert!(strip.accepts(edit));
+            strip.revision += 1;
+            assert!(!strip.accepts(edit));
+        }
+        strip.keys.clear();
+        assert!(strip.intent(Action::Key { source, device }).is_none());
+    }
+    #[test]
+    fn bounded_unique_slots() {
+        let mut strip = fixture();
+        let mut slot = strip.sends[0];
+        assert!(!strip.permits_send(1, slot.target));
+        slot.db = f32::NAN;
+        assert!(
+            strip
+                .intent(Action::Send {
+                    index: 0,
+                    value: Some(slot)
+                })
+                .is_none()
+        );
+        for i in 1..8 {
+            let slot = SendSlot {
+                target: strip.destinations[i].0,
+                db: -9.,
+                pre: true,
+            };
+            assert!(
+                strip
+                    .intent(Action::Send {
+                        index: i,
+                        value: Some(slot)
+                    })
+                    .is_some()
+            );
+            strip.sends.push(slot);
+        }
+        assert_eq!(strip.visible(false), 2);
+        assert_eq!(strip.visible(true), 8);
+        assert!(!strip.permits_send(8, TrackId::from_u128(10)));
+    }
+}

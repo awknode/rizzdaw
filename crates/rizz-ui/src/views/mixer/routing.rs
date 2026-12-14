@@ -201,3 +201,50 @@ pub(super) fn send(
     ));
     if tall { 26. } else { 0. }
 }
+
+impl MixerView {
+    /// Adapter entry point; host merges these fields into the current patch.
+    pub fn routing_controls(
+        ui: &mut Ui,
+        strip: &crate::vm::mixer::Strip,
+    ) -> Option<crate::vm::mixer::Intent> {
+        use crate::vm::mixer::{Action, ReturnKind};
+        let mut edit = None;
+        ui.push_id((strip.track, strip.revision, "routing"), |ui| {
+            let mut duck = strip.duck;
+            let selected = duck
+                .source
+                .and_then(|id| strip.sources.iter().find(|s| s.0 == id))
+                .map_or("None", |s| s.1.as_str());
+            egui::ComboBox::from_label("Duck source")
+                .selected_text(selected)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut duck.source, None, "None");
+                    for (id, label) in &strip.sources {
+                        if *id != strip.track {
+                            ui.selectable_value(&mut duck.source, Some(*id), label);
+                        }
+                    }
+                });
+            ui.add(egui::Slider::new(&mut duck.amount_db, 0.0..=24.).text("Duck dB"));
+            ui.add(egui::Slider::new(&mut duck.attack_ms, 0.1..=50.).text("Attack ms"));
+            ui.add(egui::Slider::new(&mut duck.release_ms, 10.0..=1000.).text("Release ms"));
+            ui.checkbox(&mut duck.muted_trigger, "Use muted trigger");
+            edit = strip.intent(Action::Duck(duck));
+            ui.menu_button("+ Return", |ui| {
+                for (label, kind) in [
+                    ("Reverb return", ReturnKind::Reverb),
+                    ("Delay return", ReturnKind::Delay),
+                    ("Empty return", ReturnKind::Empty),
+                    ("Group", ReturnKind::Group),
+                ] {
+                    if ui.button(label).clicked() {
+                        edit = strip.intent(Action::Add(kind));
+                        ui.close();
+                    }
+                }
+            });
+        });
+        edit
+    }
+}
