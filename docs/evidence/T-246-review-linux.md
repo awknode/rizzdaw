@@ -18,3 +18,15 @@
 - Review complete; no contract or dependency requests. Cargo, engine guard/transport, persistence, release performance and platform gates not run per review scope. Retest after fixes and verify real dispatch under the engine guard.
 
 I did not access forbidden sources (§0.2).
+
+## Independent re-review · `b32cf2b..c64f48b`
+
+**Request changes for one new free-rate timing regression.** Both original findings are resolved. `render_frame` now advances by smoothed Hz / sample rate on contiguous frames in both entry points, re-anchors on jumps and clears history on reset. Supplied M7 phases retain precedence and sync still uses the absolute V4 clock. Clipping the follower **state** to unity also bounds release after overload. No new RT allocation, locking, I/O or panic path apparent.
+
+**Discrete free shapes lose V4 rounding** (`auto_filter.rs:474–484`, `motion/lfo.rs:101–115,148–151,243–280`). Even without an M7 pattern, X4 supplies `Some(pattern_phase(...))`, telling V4 the phase is already grid-rounded. It is only split into cycle and fraction. At 48 kHz, 13 Hz, square, zero offset, the first falling edge is at 24000/13 = 1846.154 frames. V4 promotes it to frame 1846; X4 still sees 23998/48000 < 0.5 there and flips at 1847. At 100% depth and 1 kHz base that is 8 kHz instead of 125 Hz for one sample. Preserve nearest-frame discrete edges on the integrated timeline without snapping continuous shapes or overriding external patterns. Add a fixed free-rate square regression across frames 1845/1846, including a seek.
+
+**Regression quality.** The four additions preserve the prior six tests. Late sine automation bounds adjacent cutoff jumps and compares stereo and final meter exactly across all five partitions. The seek uses constant controls and silent pre-roll. Neither test proves the rate actually changes: a constant 1 Hz sine already spans the asserted range in 0.225 s. Add a post-ramp period check (24,000 frames at 2 Hz) and exercise fallback automation. The new nonintegral edge assertions cover sync only. Strong follower checks cover both signs, 480/4800-frame −3 dB timing and recovery from `1e30`.
+
+**Checks:** `git diff --check b32cf2b..c64f48b` → 0. Static inspection and arithmetic only. Builder `/tmp/opencode/nl1-8894eaf/T-246-fix.log` records 10 passed, 90 filtered, dev check finished, four workspace dependency warnings and `EXIT:0`; no red run shown. No builds, tests or platform gates run independently per scope. No contract or dependency requests.
+
+I did not access forbidden sources (§0.2).
