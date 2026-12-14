@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import wave
 
 
@@ -137,6 +137,15 @@ class Workshop(unittest.TestCase):
                     self.assertNotIn('rizz_review', catalog)
                     self.assertNotIn('rizz_render', catalog)
 
+    def test_direct_review_denied_by_default_before_read(self):
+        session = FakeSession()
+        snapshot = Mock(wraps=self.snapshot)
+        with self.assertRaisesRegex(Refusal, 'disabled'):
+            session.review(snapshot, self.settings)
+        snapshot.assert_not_called()
+        self.assertFalse(session.cache)
+        self.assertEqual(session.renders, 0)
+
     def test_nested_paths_and_depth_from_root(self):
         folder = self.root / 'Takes'
         folder.mkdir()
@@ -150,6 +159,11 @@ class Workshop(unittest.TestCase):
             with self.subTest(name=name):
                 self.media[1].update(rel_path=name, abs_path=name)
                 self.save()
+                # Even if every file and directory existed and was ordinary,
+                # reject the spelling before probing the filesystem.
+                with patch.object(bridge, 'ordinary', return_value=True) as probe:
+                    self.assertIsNone(bridge.input_wav(self.root, name))
+                    probe.assert_not_called()
                 with self.assertRaisesRegex(Refusal, 'path'):
                     self.snapshot()
         self.song = self.song.rename(folder / self.song.name)
@@ -303,7 +317,7 @@ METERS = ('sample_peak_dbfs', 'rms_dbfs', 'integrated_lufs')
 def observed_report(observation):
     revision, _, master, dry = observation
     return dict(ok=True, version=1, revision=revision, block_frames=512, report=dict(
-        sample_rate_hz=48000, ppq=960, ticks=dict(start=3840, end=15360),
+        version=1, sample_rate_hz=48000, ppq=960, ticks=dict(start=3840, end=15360),
         frames=dict(start=96000, end=384000), audio=[
             dict(tap={'source': 'master'}, **dict(zip(METERS, master))),
             dict(tap={'source': 'independent_dry', 'track_id': TRACK}, **dict(zip(METERS, dry))),
@@ -335,6 +349,22 @@ def night_market(name):
 
 
 class Reports(unittest.TestCase):
+    def test_refuse_mismatched_report_context(self):
+        for field, bad in (('version', 2), ('version', True), ('block_frames', 256),
+                           ('report.version', 2), ('report.sample_rate_hz', 44100),
+                           ('report.ppq', 480), ('report.ticks.start', 3841),
+                           ('report.ticks.end', 15359), ('report.frames.start', 96001),
+                           ('report.frames.end', 383999), ('report.frames', None)):
+            with self.subTest(field=field, bad=bad):
+                reply = observed_report(OBSERVATIONS[0])
+                obj = reply
+                *parents, key = field.split('.')
+                for part in parents:
+                    obj = obj[part]
+                obj[key] = bad
+                with self.assertRaisesRegex(Refusal, 'context'):
+                    public_levels(reply, OBSERVATIONS[0][0])
+
     def test_existing_timeout_is_sanitized_without_retry(self):
         command = ['fixture', '/private/hidden.wav']
         timeout = subprocess.TimeoutExpired(command, 30, stderr=b'secret-token')
