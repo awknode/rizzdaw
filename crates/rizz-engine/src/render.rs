@@ -197,31 +197,16 @@ fn run_chain(
         d.bypass.process(info.enabled, l, r, |l, r| {
             match &mut d.proc {
                 None | Some(DeviceProc::Instrument(_)) => {}
-                Some(DeviceProc::Clocked(p)) if key.is_none() => {
+                Some(DeviceProc::Clocked(p)) => {
                     crate::automation::clocked(
                         p,
                         info,
                         &d.automation,
-                        l,
-                        r,
-                        history.delayed(info.arrival, positions),
+                        [l, r],
+                        history.clocked(info.arrival, positions, map.tempo()),
                         map,
+                        key,
                     );
-                }
-                Some(DeviceProc::Clocked(p)) => {
-                    if info.curves.is_empty() {
-                        p.processor().process_with_key(l, r, n, &info.params, key);
-                    } else {
-                        crate::automation::builtin(
-                            p.processor(),
-                            info,
-                            &d.automation,
-                            l,
-                            r,
-                            history.delayed(info.arrival, positions),
-                            key,
-                        );
-                    }
                 }
                 Some(DeviceProc::Builtin(p)) if !info.curves.is_empty() => {
                     crate::automation::builtin(
@@ -394,7 +379,7 @@ pub(crate) fn process_graph(
         &rt.history,
         None,
     );
-    rt.history.record(positions);
+    rt.history.record(positions, plan.time_map().tempo());
     master
         .vol
         .set_target(volume_to_linear(plan.master.mix.get(MIX_VOLUME_SLOT)));
@@ -460,7 +445,8 @@ pub(crate) fn hand_over(
     new_plan: &RenderPlan,
     new: &mut RtState,
 ) {
-    new.history.swap_if_same_len(&mut old.history);
+    new.history
+        .carry(&mut old.history, old_plan.time_map().tempo());
     for (ti, info) in new_plan.tracks.iter().enumerate() {
         let Some(oi) = old_plan.find_track(info.id) else {
             continue;

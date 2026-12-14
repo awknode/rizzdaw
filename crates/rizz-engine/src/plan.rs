@@ -1153,7 +1153,7 @@ impl Compiler<'_> {
                 timed = true;
             }
         }
-        self.reserve_delay(history_len as u64)?;
+        self.reserve_delay(PositionHistory::storage_frames(history_len, timed))?;
         let position_count = if !lanes.is_empty()
             || timed
             || has_score
@@ -1259,7 +1259,7 @@ impl Compiler<'_> {
                 tracks: track_rts,
                 master: master_rt,
                 positions: vec![-1; position_count].into_boxed_slice(),
-                history: PositionHistory::new(history_len),
+                history: PositionHistory::for_plan(history_len, timed),
             }),
         })
     }
