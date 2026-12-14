@@ -385,6 +385,82 @@ fn threaded_prefetch_two_offsets_and_loop_head_then_shutdown() {
 }
 
 #[test]
+fn binding_replacement_of_coalesced_waiter_blocks_publication() {
+    let bytes = wav(9000, 1, 1, 16);
+    let first = Fixture::new(&bytes);
+    let second = Fixture::new(&bytes);
+    let (a, b) = (source(&first), source(&second));
+    let (mut pool, mut reader) = PagePool::new(1, 1).unwrap();
+    let Request::Queued(key) = pool.request(&a, 0).unwrap() else {
+        panic!()
+    };
+    assert!(matches!(pool.request(&b, 0), Ok(Request::Pending(k)) if k == key));
+    reader.step().unwrap();
+    fs::write(&second.0, &bytes[..44]).unwrap();
+    let completion = pool.poll().unwrap().unwrap();
+    assert_eq!(completion.key, key);
+    assert!(matches!(completion.result, Err(Error::Changed)));
+    assert!(matches!(pool.request(&b, 0), Err(Error::Changed)));
+    assert_eq!(fetch(&mut pool, &mut reader, &a, 0).key(), key);
+}
+
+#[test]
+fn binding_waiters_are_bounded_even_after_disk_completion() {
+    let file = Fixture::new(&wav(9000, 1, 1, 16));
+    let scans: Vec<_> = (0..9).map(|_| source(&file)).collect();
+    let (mut pool, mut reader) = PagePool::new(1, 1).unwrap();
+    pool.request(&scans[0], 0).unwrap();
+    reader.step().unwrap();
+    for s in &scans[1..8] {
+        assert!(matches!(pool.request(s, 0), Ok(Request::Pending(_))));
+    }
+    assert!(matches!(
+        pool.request(&scans[0].clone(), 0),
+        Ok(Request::Pending(_))
+    ));
+    assert!(matches!(pool.request(&scans[8], 0), Err(Error::Full)));
+    assert_eq!(pool.stats().pressure, 1);
+    assert_eq!(pool.stats().outstanding, 1);
+    let lease = pool.poll().unwrap().unwrap().result.unwrap();
+    let retry = fetch(&mut pool, &mut reader, &scans[8], 0);
+    assert_eq!(lease.channel(0).as_ptr(), retry.channel(0).as_ptr());
+}
+
+#[test]
+fn binding_digest_failure_rejects_ready_and_returned_pages_until_rescan() {
+    let mut bytes = wav(30000, 1, 1, 16);
+    let file = Fixture::new(&bytes);
+    let mut s = source(&file);
+    let (mut pool, mut reader) = PagePool::new(4, 4).unwrap();
+    drop(fetch(&mut pool, &mut reader, &s, 0));
+    bytes[44 + 2 * 8192] ^= 1;
+    fs::write(&file.0, &bytes).unwrap();
+    s.simulate_matching_stamp();
+    let alias = s.clone();
+    for frame in [16384, 8192, 24576] {
+        pool.request(&s, frame).unwrap();
+    }
+    reader.step().unwrap(); // successful read awaiting publication
+    reader.step().unwrap(); // bad digest detected on another page
+    assert!(matches!(pool.request(&alias, 0), Err(Error::Changed)));
+    reader.step().unwrap(); // queued work also fails
+    for _ in 0..3 {
+        assert!(matches!(
+            pool.poll().unwrap().unwrap().result,
+            Err(Error::Changed)
+        ));
+    }
+    assert_eq!(pool.stats().outstanding, 0);
+    pool.invalidate();
+    assert!(matches!(pool.request(&s, 0), Err(Error::Changed)));
+    let fresh = source(&file);
+    assert_eq!(
+        fetch(&mut pool, &mut reader, &fresh, 0).key().hash,
+        fresh.hash()
+    );
+}
+
+#[test]
 fn short_read_and_wrong_bytes_fail_even_with_matching_metadata() {
     let mut bytes = wav(9000, 1, 1, 16);
     let file = Fixture::new(&bytes);
@@ -399,6 +475,7 @@ fn short_read_and_wrong_bytes_fail_even_with_matching_metadata() {
         pool.poll().unwrap().unwrap().result,
         Err(Error::Changed)
     ));
+    let mut s = source(&file);
     fs::write(&file.0, &bytes[..100]).unwrap();
     s.simulate_matching_stamp();
     pool.request(&s, 0).unwrap();

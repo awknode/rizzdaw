@@ -1,7 +1,7 @@
 # T-185 · M1 bounded PCM reader — Linux
 
 2026-12-14, `task/T-185-M1`, base `8732795`, red `36e35f2`, implementation
-`aa80ec4`. Independent review pending. Scope: worker prototype only. See
+`aa80ec4`, review fixes `ee9b3f1` below. Re-review pending. Scope: worker prototype only. See
 [draft residency decision](../changes/CR-draft-T-185.md).
 
 ## Research and use
@@ -110,3 +110,37 @@ Cargo prefix for every row: `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/tmp
 
 Media-only assignment: no workspace/Windows gates, engine RT guard, app/CLI,
 persistence, hardware, release benchmark or listening checks. No live claim.
+
+## Replacement review follow-up · 2026-12-14
+
+Starting at `d35e4f6`, regression commit `c69c1ec` reproduced both review
+findings: a changed second path received the first path's success, and a
+matching-stamp digest failure left a cached page available via a clone.
+
+`ee9b3f1` retains up to eight distinct scan bindings inline per pending slot,
+including the original requester. A clone reuses its binding. All must still
+validate for a successful shared completion, even if they joined after I/O.
+An unaffected path can retry after a failed completion. The ninth distinct
+scan receives `Full` and can retry after publication. The descriptor overhead
+is bounded by eight optional source handles per slot; no PCM copies or changes
+to residency, page or queue limits. A stamp or digest mismatch or unexpected
+EOF latches the scanned index as changed, shared by all clones across pools.
+Ready lookups, queued reads and successful returns awaiting publication check
+the latch. Only a fresh scan supplies a new binding. Existing leases are
+immutable snapshots; retire prepared windows on change. This does not detect
+a metadata-preserving edit until changed bytes are read.
+
+Same Cargo prefix and Linux host as above:
+
+- `test --locked -p rizz-media --lib stream::tests::binding_ -q`: red exit 101
+  (2 failed); green exit 0 (3 passed, including bounded joins and retry).
+- `test --locked -p rizz-media --lib stream:: -- --nocapture --test-threads=1`:
+  exit 0, 14 passed, 10 filtered. Same hashes, active PCM, peak and index sizes.
+  Resident/scan ms 20.958/37.203 and 309.217/425.635. Checked replay ms in
+  the block order above: 70.598/40.471/38.916/33.673/31.397 and
+  360.358/550.527/299.888/286.891/229.562. Diagnostic only.
+- `test --locked -p rizz-media -q`: exit 0, 24 unit + 23 integration,
+  zero failed or ignored, zero doc tests.
+- `fmt -p rizz-media -- --check`, `clippy --locked -p rizz-media --all-targets -q -- -D warnings`
+  and `git diff --check` each exited 0. Removed `/tmp/opencode/c185` again.
+  Same media-only scope and untested environments as above.

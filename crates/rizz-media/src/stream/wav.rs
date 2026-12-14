@@ -4,6 +4,7 @@ use std::fs::{self, File, Metadata};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 pub(super) const SCRATCH: usize = PAGE_FRAMES * 2 * 8;
@@ -128,6 +129,7 @@ pub fn scan(
         return Err(Error::Cancelled);
     }
     let source = Source(Arc::new(Index {
+        changed: AtomicBool::new(false),
         path: path.to_owned(),
         stamp,
         format,
@@ -170,6 +172,9 @@ impl Stamp {
 pub struct Source(Arc<Index>);
 
 struct Index {
+    // One-way latch per scan, shared across pools and every clone. A fresh
+    // scan creates a new binding, even if it produces the same content hash.
+    changed: AtomicBool,
     path: PathBuf,
     stamp: Stamp,
     hash: Hash,
@@ -206,11 +211,30 @@ impl Source {
         Arc::get_mut(&mut self.0).unwrap().stamp = stamp;
     }
 
-    pub(super) fn validate(&self) -> Result<(), Error> {
-        if Stamp::new(fs::metadata(self.path())?)? != self.0.stamp {
+    pub(super) fn same_binding(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    fn changed(&self) -> Error {
+        self.0.changed.store(true, Ordering::Release);
+        Error::Changed
+    }
+
+    fn check_stamp(&self, metadata: Metadata) -> Result<(), Error> {
+        if Stamp::new(metadata)? != self.0.stamp {
+            return Err(self.changed());
+        }
+        if self.0.changed.load(Ordering::Acquire) {
             return Err(Error::Changed);
         }
         Ok(())
+    }
+
+    pub(super) fn validate(&self) -> Result<(), Error> {
+        if self.0.changed.load(Ordering::Acquire) {
+            return Err(Error::Changed);
+        }
+        self.check_stamp(fs::metadata(self.path())?)
     }
 
     pub(super) fn read(
@@ -224,16 +248,19 @@ impl Source {
         let start = (page * PAGE_FRAMES) as u64;
         let frames = (index.frames - start).min(PAGE_FRAMES as u64) as usize;
         let mut file = File::open(&index.path)?;
-        if Stamp::new(file.metadata()?)? != index.stamp {
-            return Err(Error::Changed);
-        }
+        self.check_stamp(file.metadata()?)?;
         file.seek(SeekFrom::Start(
             index.offset + start * index.format.align as u64,
         ))?;
         let raw = &mut scratch[..frames * index.format.align];
-        file.read_exact(raw)?;
+        if let Err(err) = file.read_exact(raw) {
+            if err.kind() == std::io::ErrorKind::UnexpectedEof {
+                self.0.changed.store(true, Ordering::Release);
+            }
+            return Err(err.into());
+        }
         if blake3::hash(raw) != *digest {
-            return Err(Error::Changed);
+            return Err(self.changed());
         }
         index.format.decode(raw, dst)?;
         Ok(frames)
