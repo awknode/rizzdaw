@@ -54,3 +54,32 @@ or fade, no pattern and `tick = absolute * bpm / 3000`.
   20571 with BPM 150 gave +1. Scratch removed.
 - No Cargo runs per review scope. The 13 passing tests are builder-reported,
   not independently rerun. No engine, allocation-guard or performance run.
+
+## Re-review `fed3b3e` — request changes
+
+Both original probes now pass at 48 kHz. The three-step table returned
+`[-1,+1,+1]` around frames 25600 and 109714 and +1 at both exact ticks.
+The note gate returned `[0,+1,+1]` around frame 6857 and, with 0.2 bars
+delay, around 23314. The descending square sweep and 999 shared-seed S&H
+comparisons above passed again. The new bounded four-iteration correction
+replaces the table scan; no new RT hazard apparent on inspection.
+
+**Remaining blocker: half-frame ties switch one sample early at 44.1 kHz.**
+For transport, fine 1, zero phase, bipolar, no glide/delay/fade, set the
+previous step to −1 and the new step to +1 (indices zero-based):
+
+| BPM | Division | Count | New index | Exact frame | Expected first +1 | Actual |
+| --- | --- | --- | --- | --- | --- | --- |
+| 140 | 1/8T | 24 | 1 | 262.5 | 263 | 262 |
+| 150 | 1/8D | 28 | 13 | 6142.5 | 6143 | 6142 |
+
+`step_value_at_tick` takes a reciprocal of a rounded rate. Reconstructing
+the boundary before `tick_to_frame` yields 262.49999999999994 and
+6142.499999999999. Preserve the synced division numerator through frame
+conversion and test both ties against the half-away rule in SPEC §3.1.
+
+`git diff --check eda9a69..fed3b3e` clean. `python3 -B -` rational comparison
+identified the ties. Repeated the standalone `rustc` command above and ran
+`"$s/check"` (exit 0): original cases asserted, tie diagnostics printed
+`[-1,+1,+1]` at expected frame −2, −1, 0 instead of `[-1,-1,+1]` for both.
+Scratch removed. No Cargo runs per scope.
