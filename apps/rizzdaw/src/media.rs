@@ -164,6 +164,8 @@ pub(crate) struct Media {
     // publication senders before joining their file owners. Survives load().
     pub(crate) stretch_workers: stretch::Workers,
     resampling: Vec<JoinHandle<Result<(), String>>>,
+    #[cfg(test)]
+    pub(crate) resample_gate: Option<std::sync::mpsc::Receiver<()>>,
     pub missing: Vec<MediaId>,
     pub notices: Vec<String>,
     pub located: std::collections::BTreeMap<MediaId, PathBuf>,
@@ -184,6 +186,8 @@ impl Media {
             loading: VecDeque::new(),
             stretch_workers: Default::default(),
             resampling: Vec::new(),
+            #[cfg(test)]
+            resample_gate: None,
             missing: Vec::new(),
             notices: Vec::new(),
             located: Default::default(),
@@ -434,7 +438,13 @@ impl Media {
             .filter(|&id| !cache.contains(id, rate) && cache.native(id).is_some())
             .collect();
         if !ids.is_empty() {
+            #[cfg(test)]
+            let gate = self.resample_gate.take();
             self.resampling.push(thread::spawn(move || {
+                #[cfg(test)]
+                if let Some(gate) = gate {
+                    let _ = gate.recv();
+                }
                 for id in ids {
                     cache.get_or_resample(id, rate).map_err(|e| e.to_string())?;
                 }
