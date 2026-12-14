@@ -242,21 +242,9 @@ pub fn run(
         frames,
         pcm24: args.pcm24,
     };
-    // The importer's individual reasons may fall in the truncated middle of
-    // stderr. Summarize the actual selection after plugin teardown as well.
-    let paged = std::env::var_os("RIZZ_PAGED_EXPORT").as_deref() == Some(std::ffi::OsStr::new("1"));
-    render(output, restore(args, doc)?, doc, media, config)?;
-    if paged {
-        let resident = rizzdaw_cli::export_media_ids(doc)
-            .iter()
-            .filter_map(|id| doc.media().get(id))
-            .filter(|source| media.paged(source, config.sample_rate).is_none())
-            .count();
-        if resident != 0 {
-            eprintln!("paged export: resident fallback (sources: {resident})");
-        }
-    }
-    Ok(())
+    // Import reports the aggregate fallback decision before plugin startup.
+    // The supervisor retains that prefix even when the log is truncated.
+    render(output, restore(args, doc)?, doc, media, config)
 }
 
 fn render(
