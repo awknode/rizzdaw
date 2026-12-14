@@ -136,6 +136,11 @@ impl MusicRack {
                 return Err("Invalid rack zone, level or chain length".into());
             }
             for stage in &chain.stages {
+                // The wire enum includes reserved CR-016 kinds. An empty
+                // params object must not bypass processor admission.
+                if rizz_dsp::builtin_params(stage.kind).is_empty() {
+                    return Err(format!("Unavailable rack effect: {}", stage.kind.label()));
+                }
                 for (key, c) in &stage.params {
                     let d = stage
                         .descriptors()
