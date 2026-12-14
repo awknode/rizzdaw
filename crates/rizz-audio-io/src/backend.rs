@@ -4,7 +4,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use rizz_core::engine_api::EngineStatus;
 
@@ -77,6 +77,7 @@ pub enum StreamFault {
 /// new stream's fault or period. An unplug dominates any number of errors.
 #[derive(Default)]
 pub(crate) struct StreamSignals {
+    pub(crate) retired: AtomicBool,
     fault: AtomicU8,
     frames: AtomicU32,
 }
@@ -135,8 +136,15 @@ impl StreamCallbacks {
             self.signals.frames.store(frames, Ordering::Relaxed);
         }
         let result = catch_unwind(AssertUnwindSafe(|| {
-            self.slot
-                .try_with(|bridge| bridge.render_interleaved(out, channels))
+            self.slot.try_with(|bridge| {
+                // A callback retained after close must not enter another
+                // generation's renderer or timing probe. Check inside the slot.
+                if self.signals.retired.load(Ordering::Relaxed) {
+                    fill_silence(out);
+                } else {
+                    bridge.render_interleaved(out, channels);
+                }
+            })
         }));
         match result {
             Ok(Some(())) => {}
@@ -153,7 +161,12 @@ impl StreamCallbacks {
     /// them off the audio thread (R-IO-02).
     pub fn report(&self, fault: StreamFault) {
         let priority = match fault {
-            StreamFault::Xrun => return self.status.add_xrun(),
+            StreamFault::Xrun => {
+                if !self.signals.retired.load(Ordering::Relaxed) {
+                    self.status.add_xrun();
+                }
+                return;
+            }
             StreamFault::Other => 1,
             StreamFault::Invalidated => 2,
             StreamFault::DeviceNotAvailable => 3,
