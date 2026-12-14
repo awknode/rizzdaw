@@ -273,3 +273,20 @@ virtual time — per-commit CPU costs are real even though time is virtual:
   meters/labels), shifting to apply-dominated at extreme scale.
 - Numbers are pre-mixer-redesign baselines on the integrated Intel GPU;
   re-measure after worker integration and on the RTX 4070.
+
+
+## Scripted keyboard-route acceptance (partial, pre-integration)
+
+Each workspace shortcut was script-driven in the release build with semantic
+tree verification at the post-switch mark (Night Market, snap mode):
+
+- Ctrl+2 Mixer: tree shows Mixer strip content (M/S controls, channels).
+- Ctrl+3 Devices, Ctrl+5 MIDI, Ctrl+6 Drums, Ctrl+7 Browser: expected page
+  content present in each tree.
+- Ctrl+9 Mix Map: "Final Mix", "Send to Echo/Room", "Ducking", "SOURCE"
+  routing rows present.
+- Ctrl+K command palette opens (verified earlier); scripted Space toggles
+  transport Play->Pause through the on_key_capture path.
+
+Method note: script names are case-sensitive ("Right" not "right");
+one-character names map to Key::Text; " " is space.
