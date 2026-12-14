@@ -29,6 +29,7 @@
 #[cfg(test)]
 #[path = "../tests/common/alloc_guard.rs"]
 mod alloc_guard;
+pub mod auto_filter;
 pub mod chains;
 pub mod chorus;
 pub mod clocked;
