@@ -1197,6 +1197,33 @@ mod tests {
     }
 
     #[test]
+    fn free_square_opens_on_carrier_after_nonzero_start() {
+        let block = free_automation_block();
+        set_choice(&block, "lfo_shape", "square");
+        set(&block, "lfo_depth", 100.0);
+        set(&block, "lfo_rate_hz", 13.0);
+        // Start inside the closed half-cycle. The next opening is frame 3692.
+        for chunk in [64, 256, 480, 512, 4096] {
+            let mut filter = AutoFilter::new();
+            filter.set_sample_rate(48_000, 4096);
+            let mut l: Vec<_> = (2400..5400)
+                .map(|i| 0.1 * (std::f32::consts::TAU * i as f32 / 24.0).sin())
+                .collect();
+            let mut r = l.clone();
+            assert_no_alloc(|| {
+                for (i, (a, b)) in l.chunks_mut(chunk).zip(r.chunks_mut(chunk)).enumerate() {
+                    let start = 2400 + (i * chunk) as i64;
+                    filter.process_at(a, b, a.len(), &block, start, |f| clock_at(f, 140.0, 48_000));
+                }
+            });
+            let power = |x: &[f32]| x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32;
+            assert!(power(&l[800..1292]) < 0.0001);
+            assert!(power(&l[1400..]) > 0.001);
+            assert_eq!(l, r);
+        }
+    }
+
+    #[test]
     fn x4_free_wrap_rounds_hold_and_steps_but_not_saw() {
         let block = free_automation_block();
         set(&block, "lfo_depth", 100.0);
