@@ -74,7 +74,7 @@ mod punch {
                     *sample = if at < lead {
                         -((at + 1) as f32)
                     } else {
-                        ((at - lead + 1) as f32)
+                        (at - lead + 1) as f32
                     };
                 }
                 let ns = pos as u64 * 1_000_000_000 / 48_000;
@@ -119,7 +119,7 @@ mod punch {
                     *sample = if at < lead {
                         -((at + 1) as f32)
                     } else {
-                        ((at - lead + 1) as f32)
+                        (at - lead + 1) as f32
                     };
                 }
                 let ns = pos as u64 * 1_000_000_000 / 48_000;
