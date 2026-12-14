@@ -35,8 +35,13 @@ No migration (R-FILE-04). Persist **only** via CR-002 track extension
 Lift known valid data into the slot and remove only its consumed extension on
 decode; merge back on save. Default absent, skip missing slot, preserve unknown
 or malformed payloads opaque and inactive, forbid overwrite by implicit edits.
-Clip `org.rizzdaw.forge-score` v1 plus a verified WAV supports older readers;
-never also publish `org.rizzdaw.pattern` on those clips. No new enum variant
+Use the [single backing clip representation](../forge-design.md#one-compatibility-print-per-forge-track-v8v9):
+its `org.rizzdaw.forge-score` v1 holds up to 256 original clip records (1 MiB
+total) and renderKey; the verified WAV includes overlapping notes and shared
+release tails. Invalidate on all upstream instrument edits, including automation,
+macros and modulators. Validate nested IDs, retain referenced media, remap IDs
+on duplication. Never publish `org.rizzdaw.pattern` on the wrapper. Unknown
+score versions also disable live replacement and remain opaque. No new enum variant
 in legacy device lists. Check struct constructors and serde equality tests.
 
 ## Checks to rerun

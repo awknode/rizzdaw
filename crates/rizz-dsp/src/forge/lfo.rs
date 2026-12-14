@@ -1,5 +1,5 @@
 //! V4 moves this seam to motion/lfo.rs.
-use super::Seed;
+use crate::forge::Seed;
 use crate::motion::division::Division;
 
 #[derive(Clone, Copy)]
@@ -39,8 +39,26 @@ pub struct LfoParams {
     pub count: u8,
 }
 #[derive(Clone, Copy)]
+pub struct Frame {
+    pub absolute: i64,
+    pub sample_rate: u32,
+}
+
+/// M7 resolves at most 32 rate steps to this constant-size input. Includes
+/// origin, fine, phase offset and grid rounding; hold repeats the same value.
+#[derive(Clone, Copy)]
+pub struct PatternPhase {
+    pub cycle: i64,
+    pub fraction: f64,
+}
+
+#[derive(Clone, Copy)]
 pub struct Clock {
     pub tick: f64,
+    /// None for exact musical queries. For rendering, switch grid edges on
+    /// their rounded absolute frame even if `tick` is slightly earlier.
+    pub frame: Option<Frame>,
+    pub pattern: Option<PatternPhase>,
     pub bpm: f64,
     pub voice_start: i64,
     pub seed: Seed,
@@ -55,10 +73,10 @@ impl Modulator for Lfo {
     }
 }
 
-#[test]
-fn v4_triplet_square_grid_and_seek() {
+#[cfg(test)]
+fn triplet_square() -> LfoParams {
     use crate::motion::division::Feel;
-    let p = LfoParams {
+    LfoParams {
         shape: Shape::Square,
         rate: Rate::Sync(Division::new(8, Feel::Triplet).unwrap()),
         fine: 1.,
@@ -70,7 +88,12 @@ fn v4_triplet_square_grid_and_seek() {
         width: 0.5,
         steps: [(0., 0.); 32],
         count: 2,
-    };
+    }
+}
+
+#[test]
+fn v4_triplet_square_grid_and_seek() {
+    let p = triplet_square();
     for (tick, expected) in [
         (159.99, 1.),
         (160., -1.),
@@ -80,6 +103,8 @@ fn v4_triplet_square_grid_and_seek() {
     ] {
         let time = Clock {
             tick,
+            frame: None,
+            pattern: None,
             bpm: 140.,
             voice_start: 57,
             seed: Seed {
@@ -88,5 +113,57 @@ fn v4_triplet_square_grid_and_seek() {
             },
         };
         assert_eq!(Lfo::value(time, &p), expected, "tick {tick}");
+    }
+}
+
+#[test]
+fn v4_triplet_edges_follow_rounded_project_frames() {
+    let p = triplet_square();
+    // Absolute ticks 160, 320, 480 round to frames 3429, 6857, 10286.
+    for (absolute, expected) in [
+        (3428, 1.),
+        (3429, -1.),
+        (6856, -1.),
+        (6857, 1.),
+        (10285, 1.),
+        (10286, -1.),
+    ] {
+        let clock = Clock {
+            tick: absolute as f64 * 140. * 960. / (60. * 48000.),
+            frame: Some(Frame {
+                absolute,
+                sample_rate: 48000,
+            }),
+            pattern: None,
+            bpm: 140.,
+            voice_start: 0,
+            seed: Seed {
+                note_tick: 0,
+                key: 60,
+            },
+        };
+        assert_eq!(Lfo::value(clock, &p), expected, "frame {absolute}");
+    }
+}
+
+#[test]
+fn v4_uses_resolved_pattern_phase_instead_of_current_rate() {
+    let p = triplet_square();
+    for tick in [1920., 2240., 1920.] {
+        let clock = Clock {
+            tick,
+            frame: None,
+            pattern: Some(PatternPhase {
+                cycle: 3,
+                fraction: 0.75,
+            }),
+            bpm: 140.,
+            voice_start: 0,
+            seed: Seed {
+                note_tick: 0,
+                key: 60,
+            },
+        };
+        assert_eq!(Lfo::value(clock, &p), -1.);
     }
 }
