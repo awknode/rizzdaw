@@ -11,7 +11,10 @@
 //! manual bases; pass Forge its offset unfinalized. Preserve history on wraps.
 //! Prepare exact seeks by replaying *all* state from origin off callback;
 //! revision-check at install, skip transfer and retire displaced storage off RT.
-use rizz_core::{DeviceId, DeviceKind, Passthrough, Track, TrackId, params::ParamDesc};
+use rizz_core::{
+    ConstantTempoMap, DeviceId, DeviceKind, Passthrough, TempoBpm, Ticks, TimeMap, Track, TrackId,
+    params::ParamDesc,
+};
 use rizz_dsp::motion::{
     division::{Division, Feel},
     lfo::Shape,
@@ -625,6 +628,7 @@ struct State {
     slot: u8,
     config: Source,
     seed: u64,
+    swing_delay: i64,
     lfo: Option<LfoParams>,
     follower: Option<Follower>,
     tap: Option<(usize, usize)>,
@@ -643,7 +647,7 @@ struct Output {
 pub struct Plan {
     owner: TrackId,
     rate: u32,
-    bpm: f64,
+    timeline: Timeline,
     states: Vec<State>,
     outputs: Vec<Output>,
 }
@@ -666,7 +670,6 @@ impl Resolved {
         taps: &[(TrackId, usize)],
     ) -> Result<Plan, String> {
         if !(44100..=192000).contains(&rate)
-            || !(20.0..=999.).contains(&bpm)
             || max_lag > MAX_LAG
             || taps.len() > 8
             || taps
@@ -677,6 +680,7 @@ impl Resolved {
             return Err("Unsupported modulation clock, tap list or history length".into());
         }
         let mut states = Vec::with_capacity(8);
+        let timeline = Timeline::new(rate, bpm)?;
         let mut outputs = BTreeMap::new();
         let owner = self.owner;
         let uuid = owner.as_uuid().as_u128();
@@ -731,9 +735,16 @@ impl Resolved {
                     });
             }
             let seed = (uuid >> 64) as u64 ^ uuid as u64 ^ u64::from(slot);
+            let swing_delay = match &source {
+                Source::Steps(d, _, s) => {
+                    d.ticks() * (f64::from(*s) * SWING_SCALE as f64).round() as i64
+                }
+                _ => 0,
+            };
             states.push(State {
                 slot,
                 seed,
+                swing_delay,
                 lfo,
                 tap,
                 follower: source.prepare(rate),
@@ -745,7 +756,7 @@ impl Resolved {
         Ok(Plan {
             owner: self.owner,
             rate,
-            bpm,
+            timeline,
             states,
             outputs: outputs.into_values().collect(),
         })
@@ -760,44 +771,91 @@ impl Source {
         }
     }
 }
-/// M1 represents swing in ten-millionths. Snap only on the absolute rounded
-/// frame; otherwise use fractional inverse-map ticks, never accumulated periods.
-fn position(at: i64, rate: u32, bpm: f64, d: Division, swing: f32, seed: u64) -> Position {
-    let tick = at as f64 * bpm * 960. / (60. * f64::from(rate));
-    let div = d.ticks() as f64;
-    let start = (tick / (2. * div)).floor() * (2. * div);
-    let delay = d.ticks() as u64 * (f64::from(swing) * 1e7).round() as u64;
-    let odd = (start + div + (delay / 10000000) as f64) + (delay % 10000000) as f64 / 1e7;
-    let tick = [start, odd, start + 2. * div]
-        .into_iter()
-        .find(|&t| (t * 60. * f64::from(rate) / (bpm * 960.)).round() as i64 == at)
-        .unwrap_or(tick);
-    Position {
-        tick,
-        division: d.ticks() as u32,
-        seed,
+// M1 rounds the swing setting to ten-millionths before multiplying by division.
+const SWING_SCALE: i64 = 10_000_000;
+struct Timeline {
+    map: ConstantTempoMap,
+    num: i128,
+    den: i128,
+}
+impl Timeline {
+    fn new(rate: u32, bpm: f64) -> Result<Self, String> {
+        let map = TempoBpm::new(bpm)
+            .and_then(|tempo| ConstantTempoMap::new(tempo, rate))
+            .map_err(|e| e.to_string())?;
+        // Every legal binary64 tempo is a multiple of 2^-48. Thus the exact
+        // frames/tick ratio is (rate * 2^44) / (bpm * 2^48).
+        Ok(Self {
+            map,
+            num: i128::from(rate) << 44,
+            den: (bpm * (1_u64 << 48) as f64) as i128,
+        })
+    }
+
+    fn starts_at(&self, at: i64, whole: i64, frac: i64) -> bool {
+        if frac == 0 {
+            return self.map.ticks_to_samples(Ticks(whole)).get() == at;
+        }
+        // Compare the signed residual to half a frame, without first rounding
+        // either the fractional tick or its frame to binary64. Subtract before
+        // scaling: the two products fit in 126 bits for every i64 clock and
+        // supported rate. Overflow after scaling implies a non-nearby frame.
+        let scale = i128::from(SWING_SCALE);
+        let residual = i128::from(whole) * self.num - i128::from(at) * self.den;
+        let Some(delta) = residual
+            .checked_mul(scale)
+            .and_then(|n| n.checked_add(i128::from(frac) * self.num))
+        else {
+            return false;
+        };
+        let half = self.den * (scale / 2);
+        delta.unsigned_abs() < half as u128
+            || (at > 0 && delta == -half)
+            || (at < 0 && delta == half)
+    }
+
+    fn position(&self, at: i64, tick: f64, d: Division, delay: i64, seed: u64) -> Position {
+        let div = d.ticks();
+        let pair = div * 2;
+        let start = (tick / pair as f64).floor() as i64 * pair;
+        let odd = start + div + delay / SWING_SCALE;
+        let mut pos = Position {
+            tick,
+            division: div as u32,
+            seed,
+        };
+        for (whole, frac) in [(start, 0), (odd, delay % SWING_SCALE), (start + pair, 0)] {
+            let candidate = whole as f64 + frac as f64 / SWING_SCALE as f64;
+            // At 999 BPM / 44.1 kHz even half a frame spans <0.182 tick.
+            // Keep the exact conversion off the ordinary interior-sample path.
+            if (candidate - tick).abs() <= 0.5 && self.starts_at(at, whole, frac) {
+                pos.tick = candidate;
+                break;
+            }
+        }
+        pos
     }
 }
 impl State {
-    fn sample(&mut self, at: i64, rate: u32, bpm: f64, keys: &[[f32; 2]]) -> Option<f32> {
+    fn sample(&mut self, at: i64, tick: f64, time: &Timeline, keys: &[[f32; 2]]) -> Option<f32> {
         if at < 0 {
             return None;
         }
-        let pos = |d, s| position(at, rate, bpm, d, s, self.seed);
+        let pos = |d| time.position(at, tick, d, self.swing_delay, self.seed);
         let x = match &self.config {
-            Source::Steps(d, t, s) => step_value(t, *s, pos(*d, *s)),
-            Source::Random(d, s) => random(pos(*d, 0.), *s),
+            Source::Steps(d, t, s) => step_value(t, *s, pos(*d)),
+            Source::Random(d, s) => random(pos(*d), *s),
             Source::Lfo(d, ..) => Lfo::value(
                 Clock {
-                    tick: pos(*d, 0.).tick,
+                    tick: pos(*d).tick,
                     // V4 also compares half-cycles and phase-shifted edges to
                     // their rounded frames. Continuous waves retain the tick.
                     frame: Some(Frame {
                         absolute: at,
-                        sample_rate: rate,
+                        sample_rate: time.map.sample_rate(),
                     }),
                     pattern: None,
-                    bpm,
+                    bpm: time.map.tempo().get(),
                     voice_start: 0,
                     seed: Seed {
                         note_tick: self.seed as i64,
@@ -829,9 +887,11 @@ impl Plan {
     /// Once per common timeline sample, with post-fader stereo keys aligned to
     /// `now` by PDC. A muted tap supplies zeros; a missing slice supplies no offset.
     pub fn push(&mut self, now: i64, keys: &[[f32; 2]]) {
+        let tick =
+            now as f64 * self.timeline.map.tempo().get() * 960. / (60. * f64::from(self.rate));
         for state in &mut self.states {
             let sample = state
-                .sample(now, self.rate, self.bpm, keys)
+                .sample(now, tick, &self.timeline, keys)
                 .map_or(EMPTY, |value| Sample { at: now, value });
             state.cursor = (state.cursor + 1) % state.history.len();
             state.history[state.cursor] = sample;
@@ -1042,7 +1102,6 @@ mod tests {
     }
     #[test]
     fn false_and_true_half_frames() {
-        use rizz_core::{ConstantTempoMap, TempoBpm, Ticks, TimeMap};
         // 960000 / exact binary64 BPM = 6804.5 - 5813/9927841047917914.
         // The old binary64 quotient rounds twice, changing the selected step.
         let bpm = 141.0831067675803_f64;
@@ -1071,6 +1130,32 @@ mod tests {
                 assert!((plain(p.write(0, 2, edge - 1, 200.)) - 2000.).abs() < 0.02);
                 assert!((plain(p.write(1, 1, edge, 200.)) - 20.).abs() < 0.02);
             });
+        }
+    }
+    #[test]
+    fn signed_fractional_clock_matches_rescaled_core() {
+        // Independent oracle: a tick at 1/50 rate lasts 1/50 of a tick at
+        // the real rate. Exercise both signs including the half-away ties.
+        for rate in [44100, 48000, 192000] {
+            for bpm in [20., 96., 120., 140.02187705097353, 141.0831067675803, 999.] {
+                let clock = Timeline::new(rate, bpm).unwrap();
+                let oracle = ConstantTempoMap::new(TempoBpm::new(bpm).unwrap(), rate / 50).unwrap();
+                crate::alloc_guard::assert_no_alloc(|| {
+                    for units in [-16001i64, -16000, -1, 0, 1, 16000, 16001, 9999999999] {
+                        let expected = oracle.ticks_to_samples(Ticks(units)).get();
+                        for at in expected - 1..=expected + 1 {
+                            assert_eq!(
+                                clock.starts_at(
+                                    at,
+                                    units.div_euclid(50),
+                                    units.rem_euclid(50) * 200000
+                                ),
+                                at == expected
+                            );
+                        }
+                    }
+                });
+            }
         }
     }
     #[test]
