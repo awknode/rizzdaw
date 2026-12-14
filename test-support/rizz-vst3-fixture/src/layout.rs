@@ -18,6 +18,9 @@ pub(super) enum Case {
     Switch,
     Restart,
     Feedback,
+    SetupWidth,
+    ActiveRole,
+    Remap,
 }
 
 impl Case {

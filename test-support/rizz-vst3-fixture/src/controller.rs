@@ -75,7 +75,11 @@ impl IEditControllerTrait for Plugin {
         }
         unsafe {
             info.write(ParameterInfo {
-                id: self.class.id,
+                id: if self.class.case == Case::Remap && self.layout.switched.load(Relaxed) {
+                    42
+                } else {
+                    self.class.id
+                },
                 title: wide(self.class.title),
                 shortTitle: wide(self.class.title),
                 units: wide(""),
@@ -145,6 +149,12 @@ impl IEditControllerTrait for Plugin {
     }
     unsafe fn setParamNormalized(&self, id: ParamID, value: f64) -> tresult {
         let result = self.set_value(id, value);
+        if result == kResultOk && self.class.case == Case::Remap {
+            self.layout.switched.store(true, Relaxed);
+            if let Some(handler) = self.layout.handler.borrow().as_ref() {
+                unsafe { handler.restartComponent(RestartFlags_::kParamIDMappingChanged) };
+            }
+        }
         if result == kResultOk
             && self.class.case == Case::Restart
             && self.layout.active.load(Relaxed)
@@ -155,7 +165,7 @@ impl IEditControllerTrait for Plugin {
     }
 
     unsafe fn setComponentHandler(&self, callback: *mut IComponentHandler) -> tresult {
-        if self.class.case == Case::Restart {
+        if matches!(self.class.case, Case::Restart | Case::Remap) {
             self.layout
                 .handler
                 .replace(unsafe { ComRef::from_raw(callback) }.map(|h| h.to_com_ptr()));
