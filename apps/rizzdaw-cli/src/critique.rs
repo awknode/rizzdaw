@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use rizz_core::{ConstantTempoMap, TempoBpm, Ticks, TimeMap, time::TICKS_PER_BAR};
 use rizzdaw_cli::listen::{Request, Source, parse as parse_listen};
@@ -52,6 +53,7 @@ struct ProjectTrack {
 }
 
 struct ProjectContext {
+    document: Arc<rizz_core::Document>,
     tracks: Vec<ProjectTrack>,
     taps: BTreeMap<String, Value>,
     tap_errors: BTreeMap<String, String>,
@@ -84,14 +86,17 @@ fn read_project_bytes(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn decode_project(bytes: &[u8]) -> Result<Vec<ProjectTrack>, String> {
+fn decode_project(bytes: &[u8]) -> Result<Arc<rizz_core::Document>, String> {
     let loaded = rizz_persist::decode_any(bytes, &BuiltinParamCodec)
         .map_err(|e| format!("invalid project: {e}"))?;
     if loaded.read_only || !loaded.warnings.is_empty() {
         return Err("resolve project version or load warnings before critique".into());
     }
-    Ok(loaded
-        .document
+    Ok(loaded.document)
+}
+
+fn project_tracks(document: &rizz_core::Document) -> Vec<ProjectTrack> {
+    document
         .tracks()
         .iter()
         .map(|track| ProjectTrack {
@@ -99,7 +104,7 @@ fn decode_project(bytes: &[u8]) -> Result<Vec<ProjectTrack>, String> {
             id: track.id().to_string(),
             name: track.name().to_owned(),
         })
-        .collect())
+        .collect()
 }
 
 fn normalized_role(text: &str) -> String {
@@ -139,7 +144,8 @@ fn resolve_role<'a>(tracks: &'a [ProjectTrack], role: &str) -> Result<&'a Projec
 fn execute(request: &Request, pack: &Value) -> Result<Value, String> {
     let before = read_project_bytes(&request.path)?;
     let revision = blake3::hash(&before);
-    let tracks = decode_project(&before)?;
+    let document = decode_project(&before)?;
+    let tracks = project_tracks(&document);
     let master_bytes = crate::review::listen::measure(request)?;
     let report: Value =
         serde_json::from_slice(&master_bytes).map_err(|e| format!("listen output: {e}"))?;
@@ -171,6 +177,7 @@ fn execute(request: &Request, pack: &Value) -> Result<Value, String> {
         }
     }
     let mut project = ProjectContext {
+        document,
         tracks,
         taps: BTreeMap::new(),
         tap_errors: BTreeMap::new(),
@@ -590,20 +597,38 @@ fn sidechain_fix(
             break;
         }
     }
-    let (track, from, current) = chosen?;
-    // Keep the suggestion directionally larger/smaller than the style's duck.
-    let duck_db = if severity == "low" {
-        (current + (low - measured).max(1.0)).clamp(low, high)
-    } else {
-        (current - (measured - high).max(1.0)).clamp(low, high)
+    let (track, from, preset) = chosen?;
+    let owner = project.document.track(track.parse().ok()?)?;
+    let source = from.parse::<rizz_core::TrackId>().ok()?;
+    let patch = rizz_engine::mix::v2::Patch::read(owner).ok()?;
+    // Never disconnect a different key, reduce an already too-shallow dip,
+    // or add a new duck to correct excessive attenuation.
+    let current = match patch.duck_from {
+        Some(id) if id == source => f64::from(patch.duck.amount_db),
+        None if severity == "low" => 0.,
+        _ => return None,
     };
-    let duck_db = round2(duck_db.clamp(0.0, 24.0));
-    Some(recipe(vec![json!({
+    let amount = if severity == "low" {
+        let base = if patch.duck_from.is_none() {
+            preset
+        } else {
+            current
+        };
+        (base + (low - measured).max(1.)).max(low)
+    } else {
+        current - (measured - high).max(1.)
+    };
+    let duck_db = round2(amount.clamp(0., 24.));
+    if (severity == "low" && duck_db <= current) || (severity == "high" && duck_db >= current) {
+        return None;
+    }
+    let action = json!({
         "op": "route",
         "track": track,
         "duck_from": from,
         "duck_db": duck_db
-    })]))
+    });
+    crate::agent::route_is_valid(&project.document, &action).then(|| recipe(vec![action]))
 }
 
 fn wobble_expected(pack: &Value) -> bool {
@@ -959,7 +984,7 @@ fn evaluate(report: &Value, pack: &Value, project: &ProjectContext) -> Result<Va
     ) {
         recipe
     } else {
-        let text = "no style duck pair resolves to project tracks; no recipe snippet emitted";
+        let text = "no style duck pair resolves to a safe, directionally useful project route; no recipe snippet emitted";
         match &mut sidechain_note {
             Some(existing) => {
                 existing.push_str("; ");
@@ -1073,7 +1098,19 @@ fn evaluate(report: &Value, pack: &Value, project: &ProjectContext) -> Result<Va
                 "division": "any non-none",
                 "band": "wobble_dbfs"
             });
-            if bass_track.is_none() {
+            let bass_bars = bass_track
+                .and_then(|track| project.taps.get(&track.name))
+                .and_then(|tap| tap["per_bar"].as_array());
+            if bass_bars.is_none() {
+                let reason = if let Some(track) = bass_track {
+                    let detail = project
+                        .tap_errors
+                        .get(&track.name)
+                        .map_or("no per-bar evidence", String::as_str);
+                    format!("bass tap unavailable: {detail}; no recipe snippet emitted")
+                } else {
+                    "no project track matches style role \"bass\"; reserved action 'wobble' (A7) is not yet implementable".to_owned()
+                };
                 findings.push(finding(
                     "wobble",
                     "missing",
@@ -1081,14 +1118,17 @@ fn evaluate(report: &Value, pack: &Value, project: &ProjectContext) -> Result<Va
                     target,
                     &place,
                     Value::Null,
-                    Some("no project track matches style role \"bass\"; reserved action 'wobble' (A7) is not yet implementable"),
+                    Some(&reason),
                 ));
             } else {
                 let mut checked = 0_u32;
                 let mut active = 0_u32;
                 let mut max_depth = 0.0_f64;
                 for bar in &expected {
-                    let Some(entry) = per_bar.iter().find(|b| b["bar"].as_i64() == Some(*bar))
+                    let Some(entry) = bass_bars
+                        .into_iter()
+                        .flatten()
+                        .find(|b| b["bar"].as_i64() == Some(*bar))
                     else {
                         continue;
                     };
@@ -1410,7 +1450,22 @@ mod tests {
             });
             taps.insert((*name).into(), report.clone());
         }
+        use rizz_core::{Document, ProjectId, ProjectMeta, Rgb, Track};
+        let mut document = Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            "Critique",
+            "2026-12-14T00:00:00Z",
+            "0.9.0",
+        ));
+        for track in &tracks {
+            document = document.with_track(Arc::new(Track::new(
+                track.id.parse().unwrap(),
+                track.name.clone(),
+                Rgb::new(1, 2, 3),
+            )));
+        }
         ProjectContext {
+            document: Arc::new(document),
             tracks,
             taps,
             tap_errors: BTreeMap::new(),
@@ -1658,6 +1713,62 @@ mod tests {
     }
 
     #[test]
+    fn wobble_follows_the_bass_tap_even_when_the_master_disagrees() {
+        let mut pack = minimal_pack();
+        pack["meta"]["tags"] = json!(["wobble"]);
+        let steady = clean_report();
+        let mut moving = steady.clone();
+        for bar in moving["per_bar"].as_array_mut().unwrap() {
+            bar["wobble"] = json!({"division":"1/8T", "rate_hz":7., "depth_db":16.});
+        }
+        for (master, bass, active) in [(&moving, &steady, 0), (&steady, &moving, 2)] {
+            let mut project = base_project(master);
+            project.taps.insert("Bass".into(), bass.clone());
+            let output = evaluate(master, &pack, &project).unwrap();
+            let measured = by_id(&output, "wobble");
+            assert_eq!(measured["measured"]["bars_with_modulation"], active);
+        }
+        let mut unavailable = base_project(&moving);
+        unavailable.taps.remove("Bass");
+        unavailable
+            .tap_errors
+            .insert("Bass".into(), "no processing tap".into());
+        let output = evaluate(&moving, &pack, &unavailable).unwrap();
+        let item = by_id(&output, "wobble");
+        assert!(item["measured"].is_null());
+        assert!(item["note"].as_str().unwrap().contains("no processing tap"));
+    }
+
+    #[test]
+    fn duck_recommendations_follow_existing_amount_and_reject_feedback() {
+        let mut pack = minimal_pack();
+        pack["mix"]["ducks"] = json!([{"track":"bass","duck_from":"kick","duck_db":2}]);
+        let mut project = project_with(&clean_report(), &[("Kick", KICK_ID)]);
+        let prepare = |track: &str, from: &str, amount: f32| {
+            let doc = project_with(&clean_report(), &[("Kick", KICK_ID)]).document;
+            let mut tracks = doc.tracks().to_vec();
+            let t = tracks
+                .iter_mut()
+                .find(|t| t.id().to_string() == track)
+                .unwrap();
+            let mut patch = rizz_engine::mix::v2::Patch::read(t).unwrap();
+            patch.duck_from = Some(from.parse().unwrap());
+            patch.duck.amount_db = amount;
+            *t = Arc::new(patch.apply(t).unwrap());
+            Arc::new((*doc).clone().with_tracks(tracks))
+        };
+        project.document = prepare(BASS_ID, KICK_ID, 12.);
+        let edit = sidechain_fix(&pack, &project, "low", 3., 6., 1.).unwrap();
+        assert_eq!(edit["actions"][0]["duck_db"], 14.0);
+        project.document = prepare(BASS_ID, KICK_ID, 24.);
+        assert!(sidechain_fix(&pack, &project, "low", 3., 6., 1.).is_none());
+        project.document = prepare(BASS_ID, LEAD_ID, 3.);
+        assert!(sidechain_fix(&pack, &project, "low", 3., 6., 1.).is_none());
+        project.document = prepare(KICK_ID, BASS_ID, 3.);
+        assert!(sidechain_fix(&pack, &project, "low", 3., 6., 1.).is_none());
+    }
+
+    #[test]
     fn critique_agent_hint_and_ducks_resolve_concrete_track_selectors() {
         let mut pack = minimal_pack();
         pack["agent"] = json!([{
@@ -1703,6 +1814,7 @@ mod tests {
         let mut report = clean_report();
         report["summary"]["sidechain_dip_db"] = json!(0.0);
         let project = ProjectContext {
+            document: base_project(&report).document,
             tracks: vec![ProjectTrack {
                 level: 0.,
                 id: BASS_ID.into(),
