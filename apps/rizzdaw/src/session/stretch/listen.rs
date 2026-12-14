@@ -94,3 +94,121 @@ fn preview_limits_native_output_and_duplicates_mono_only_for_playback() {
         [[0.25, -0.5]]
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_media::stream::{Error, PagePool, Selection, Source, scan};
+    use rizzdaw_cli::Staging;
+
+    fn fixture() -> (Staging, Edit, Source) {
+        let dir = Staging::new(&std::env::temp_dir()).unwrap();
+        let path = dir.path().join("pulses.wav");
+        let mut wav = hound::WavWriter::create(
+            &path,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 48_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for frame in 0..96_000 {
+            wav.write_sample(if frame % 24_000 < 240 { 16384i16 } else { 0 })
+                .unwrap();
+        }
+        wav.finalize().unwrap();
+        let Selection::Paged { source, .. } = scan(&path, 48_000, None, |_| true).unwrap() else {
+            panic!("expected paged fixture");
+        };
+        let mut s = Session::new(&AppOptions {
+            paths: Some(AppPaths::under(dir.path())),
+            null_audio: true,
+            ..Default::default()
+        })
+        .unwrap();
+        s.apply(ModelAction::ImportFiles {
+            paths: vec![path],
+            track: None,
+            at_ticks: 0,
+        })
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while s.media.pending() > 0 {
+            assert!(Instant::now() < deadline);
+            s.tick().unwrap();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let id = s.document().tracks()[0].clips()[0].id();
+        let edit = Edit::new(s.document(), id, 1., Transform::default()).unwrap();
+        (dir, edit, source)
+    }
+
+    fn invalidate(source: &Source) {
+        std::fs::File::options()
+            .write(true)
+            .open(source.path())
+            .unwrap()
+            .set_len(0)
+            .unwrap();
+        let (mut pool, _reader) = PagePool::new(1, 1).unwrap();
+        assert!(matches!(pool.request(source, 0), Err(Error::Changed)));
+    }
+
+    #[test]
+    fn completed_estimate_rechecks_shared_scan_before_publication() {
+        let (_dir, edit, source) = fixture();
+        let mut workers = Workers::default();
+        let start = |workers: &mut Workers| {
+            let job =
+                Job::start(workers, edit.clone(), Native::Paged(source.clone()), true).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while workers.listen.busy() {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            job
+        };
+        let valid = start(&mut workers);
+        assert_eq!(valid.finish(&mut workers).unwrap().unwrap().bpm, Some(120.));
+        let late = start(&mut workers);
+        invalidate(&source);
+        assert!(
+            late.finish(&mut workers)
+                .unwrap_err()
+                .contains("Source changed")
+        );
+    }
+
+    #[test]
+    fn audition_observes_another_reader_without_stop_or_generation_change() {
+        let (_dir, edit, source) = fixture();
+        let mut workers = Workers::default();
+        let (started, playing) = mpsc::sync_channel(1);
+        let (ended, stopped) = mpsc::sync_channel(1);
+        let job = Job::start_with(
+            &mut workers,
+            edit,
+            Native::Paged(source.clone()),
+            false,
+            move |frames, rate, active| {
+                assert_eq!(rate, 48_000);
+                assert_eq!(frames[0], [0.5; 2]);
+                started.send(()).unwrap();
+                monitor(active, || true);
+                ended.send(()).unwrap();
+                Ok(())
+            },
+        )
+        .unwrap();
+        playing.recv_timeout(Duration::from_secs(10)).unwrap();
+        invalidate(&source);
+        stopped.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(
+            job.finish(&mut workers)
+                .unwrap_err()
+                .contains("Source changed")
+        );
+    }
+}
