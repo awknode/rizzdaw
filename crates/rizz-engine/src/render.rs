@@ -70,12 +70,12 @@ pub(crate) fn render_clips(
         }
     }
     for (info, trt) in plan.tracks.iter().zip(&mut rt.tracks) {
-        for c in &info.clips {
+        info.clip_index.visit(&info.clips, &segment, |c| {
             let a = segment.start.max(c.start);
             // The compiler bounds len by both end - start and frames - src.
             let b = segment.end.min(c.start + c.len);
             if a >= b {
-                continue;
+                return;
             }
             let k = a - c.start;
             let src = c.src + k as usize;
@@ -118,7 +118,7 @@ pub(crate) fn render_clips(
                     }
                 }
             }
-        }
+        });
     }
 }
 

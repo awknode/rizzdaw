@@ -27,6 +27,7 @@ class Oracle(unittest.TestCase):
         tool = runpy.run_path(str(Path(__file__).with_name('render-parity.py')))
         cls.parse = staticmethod(tool['parse'])
         cls.compare = staticmethod(tool['compare'])
+        cls.check_signal = staticmethod(tool['check_signal'])
         cls.reference = staticmethod(tool['reference'])
 
     def check(self, data, mode='block'):
@@ -49,6 +50,43 @@ class Oracle(unittest.TestCase):
         self.assertEqual(diff['failure'], 'sample delta')
         self.assertEqual(diff['count'], 2)
         self.assertEqual(diff['max_abs'], .25)
+
+    def test_quiet_channel_slips(self):
+        def impulses(right):
+            samples = [0., -0.] * 8
+            samples[2] = .5
+            samples[2 * right + 1] = 5e-7
+            return self.parse(wav(samples), 8)
+        for start, end in ((1, 2), (1, 6), (6, 5), (6, 1)):
+            with self.subTest(start=start, end=end):
+                diff = self.compare(impulses(start), impulses(end), 'block')
+                self.assertEqual(diff['failure'], 'alignment')
+                self.assertEqual(diff['count'], 2)
+                self.assertEqual(diff['first'][1], 1)
+                self.assertLess(diff['max_abs'], 1e-6)
+
+    def test_quiet_stereo_multiframe_shift(self):
+        frames = (3e-7, -2e-7, 1e-7, 0.)
+        early = self.parse(wav(frames + (0.,) * 4), 4)
+        late = self.parse(wav((0.,) * 4 + frames), 4)
+        self.assertEqual(self.compare(early, late, 'block')['failure'], 'alignment')
+
+    def test_cropped_leading_frames(self):
+        samples = (1e-7, 0., 2e-7, 0., 3e-7, 0., 4e-7, 0.)
+        full = self.parse(wav(samples), 4)
+        early = self.parse(wav(samples[4:] + (0.,) * 4), 4)
+        self.assertEqual(self.compare(full, early, 'block')['failure'], 'alignment')
+
+    def overlap(self, silence, resume):
+        samples = (0.,) * 2050 + (.5 / 2**.5,) * 2 + silence * 499 + resume
+        self.check_signal('overlap', self.parse(wav(samples), 1526))
+
+    def test_signed_zero_in_overlap(self):
+        self.overlap((0., -0.), (.25, .25))
+
+    def test_signed_zero_is_not_resume(self):
+        with self.assertRaisesRegex(ValueError, 'overlap'):
+            self.overlap((0., 0.), (-0., 0.))
 
     def test_header(self):
         with self.assertRaisesRegex(ValueError, 'rate'):

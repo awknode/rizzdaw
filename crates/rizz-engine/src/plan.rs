@@ -25,6 +25,7 @@ use rizz_core::{
 use crate::adapters::{
     MediaBuffer, MediaProvider, PluginCheckoutError, PluginProvider, ProcessorFactory,
 };
+use crate::clip_index::{ClipIndex, ClipLookup};
 use crate::config::EngineConfig;
 use crate::mix::{Graph, Role, dsp::Channel};
 use crate::rt::{LinearSmoother, MeterAcc, PositionHistory, StereoDelay};
@@ -363,6 +364,7 @@ impl ClipSched {
 pub(crate) struct TrackInfo {
     pub(crate) id: TrackId,
     pub(crate) clips: Vec<ClipSched>,
+    pub(crate) clip_index: ClipIndex,
     pub(crate) devices: Vec<DeviceInfo>,
     pub(crate) mix: Arc<ParamBlock>,
     pub(crate) audible: bool,
@@ -489,6 +491,23 @@ impl fmt::Debug for RenderPlan {
 }
 
 impl RenderPlan {
+    /// Opt into sparse clip lookup on this freshly compiled plan. Call off
+    /// the audio thread, before sharing the plan. Repeat after each recompile;
+    /// omitting this step keeps the original linear scan.
+    #[must_use]
+    pub fn with_clip_index(mut self) -> Self {
+        for track in &mut self.tracks {
+            track.clip_index = ClipIndex::build(&track.clips);
+        }
+        self
+    }
+
+    /// Selected lookup path or scan fallback reason for a known track.
+    #[must_use]
+    pub fn clip_lookup(&self, id: TrackId) -> Option<ClipLookup> {
+        Some(self.tracks[self.find_track(id)?].clip_index.lookup)
+    }
+
     /// Process-unique, increasing number of this plan (diagnostics, tests).
     #[must_use]
     pub fn generation(&self) -> u64 {
@@ -933,6 +952,7 @@ impl Compiler<'_> {
             tracks.push(TrackInfo {
                 id: t.id(),
                 clips,
+                clip_index: ClipIndex::default(),
                 devices,
                 mix,
                 audible,
