@@ -89,7 +89,7 @@ mod guarded {
                     && m.modified()? == self.stamp.modified()?
                     && m.ctime() == self.stamp.ctime()
                     && m.ctime_nsec() == self.stamp.ctime_nsec()
-                    && path.canonicalize()? == path,
+                    && rizz_persist::paths::canonical_path(path)? == path,
                 STALE
             );
             Ok(())

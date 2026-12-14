@@ -345,7 +345,10 @@ fn stale_file_chooser_cannot_replace_a_newer_session() -> anyhow::Result<()> {
     rt.resolve_file_dialog(Some(file.clone())).unwrap();
     rt.frame(0.016);
     assert_eq!(id, rt.state.session_id);
-    assert_eq!(rt.state.song.ctl.source(), source.canonicalize()?);
+    assert_eq!(
+        rt.state.song.ctl.source(),
+        rizz_persist::paths::canonical_path(&source)?
+    );
     assert!(!file.exists());
     Ok(())
 }

@@ -77,7 +77,7 @@ impl Score {
     }
 
     pub fn load(path: &Path, null: bool) -> anyhow::Result<Self> {
-        let ctl = Controller::open_preserving(&path.canonicalize()?, null)?;
+        let ctl = Controller::open_preserving(&rizz_persist::paths::canonical_path(path)?, null)?;
         let mut song = Self {
             ctl,
             index: ClipIndex::new(std::iter::empty()),
