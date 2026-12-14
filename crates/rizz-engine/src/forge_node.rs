@@ -77,6 +77,24 @@ impl std::ops::Deref for Bank {
 /// Dense node-local IDs: 0/1 cutoff, 2/3 table position, 4/5 oscillator
 /// level, 6 glide seconds. The registry adapter resolves these on the worker.
 pub const CONTROLS: usize = 7;
+
+/// Worker mapping for unprefixed registry keys. Reject `None` before building
+/// a route; raw registry ordinals are not node-local IDs.
+pub fn control_id(key: &str) -> Option<ParamId> {
+    const KEYS: [&str; CONTROLS] = [
+        "filter1.cutoff",
+        "filter2.cutoff",
+        "osc1.pos",
+        "osc2.pos",
+        "osc1.level",
+        "osc2.level",
+        "glide.time",
+    ];
+    KEYS.iter()
+        .position(|&name| name == key)
+        .map(|i| ParamId(i as u16))
+}
+
 pub struct Patch {
     pub voices: VoiceParams,
     pub tables: [Bank; 2],
@@ -179,6 +197,49 @@ impl Patch {
             macros: [0.; 8],
             routes,
         }
+    }
+
+    fn valid_constants(&self) -> bool {
+        let unit = |v: f32| (0.0..=1.).contains(&v);
+        self.macros.iter().copied().all(unit)
+            && self.oscillators.iter().all(|o| {
+                (1..=16).contains(&o.unison)
+                    && (0.25..=4.).contains(&o.curve)
+                    && (0.0..=100.).contains(&o.detune_cents)
+                    && [o.amount, o.spread, o.blend, o.random]
+                        .into_iter()
+                        .all(unit)
+            })
+            && self
+                .filters
+                .iter()
+                .all(|f| unit(f.resonance) && unit(f.vowel) && (0.0..=36.).contains(&f.drive_db))
+            && self.envelopes.iter().all(|e| {
+                (0.0..=10.).contains(&e.attack_s)
+                    && unit(e.sustain)
+                    && [e.decay_s, e.release_s]
+                        .iter()
+                        .all(|v| (0.001..=20.).contains(v))
+                    && e.curves.iter().all(|v| (-100.0..=100.).contains(v))
+            })
+            && self.lfos.iter().zip(self.global).all(|(l, global)| {
+                let valid_rate = match l.rate {
+                    Rate::Sync(_) => !matches!(l.origin, Origin::Free),
+                    Rate::FreeHz(hz) => (0.01..=40.).contains(&hz),
+                };
+                valid_rate
+                    && (!global || matches!(l.origin, Origin::Transport))
+                    && (0.5..=2.).contains(&l.fine)
+                    && (0.0..=360.).contains(&l.phase_deg)
+                    && [l.delay_bars, l.fade_bars]
+                        .iter()
+                        .all(|v| (0.0..=4.).contains(v))
+                    && (0.01..=0.99).contains(&l.width)
+                    && (1..=32).contains(&l.count)
+                    && l.steps
+                        .iter()
+                        .all(|&(value, glide)| (-1.0..=1.).contains(&value) && unit(glide))
+            })
     }
 
     // Worker only. This process-local key includes every control that can
@@ -358,15 +419,7 @@ impl ForgeNode {
                 .iter()
                 .zip(&targets)
                 .any(|(base, d)| !(d.min..=d.max).contains(base))
-            || patch
-                .oscillators
-                .iter()
-                .any(|o| !(1..=16).contains(&o.unison))
-            || patch
-                .global
-                .iter()
-                .zip(&patch.lfos)
-                .any(|(&global, lfo)| global && !matches!(lfo.origin, Origin::Transport))
+            || !patch.valid_constants()
             || patch.routes.iter().flatten().any(|r| {
                 usize::from(r.dest.0) >= CONTROLS
                     || !(-1.0..=1.).contains(&r.depth)
@@ -630,12 +683,23 @@ impl ForgeNode {
                 0.
             }
         });
-        let mut inputs = self.patch.bases().map(|base_plain| TrackInput {
+        let bases = self.patch.bases();
+        let mut inputs = bases.map(|base_plain| TrackInput {
             sample,
             base_plain,
             offset: 0.,
         });
         hooks.controls(&mut inputs);
+        // Matrix preserves the exact base at zero offset. Enforce the host
+        // contract here without clipping any finite normalized contributions.
+        for ((input, d), fallback) in inputs.iter_mut().zip(&self.targets).zip(bases) {
+            if !(d.min..=d.max).contains(&input.base_plain) {
+                input.base_plain = fallback;
+            }
+            if !input.offset.is_finite() {
+                input.offset = 0.;
+            }
+        }
         ControlFrame {
             clock,
             rate,

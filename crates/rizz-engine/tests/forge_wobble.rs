@@ -280,6 +280,19 @@ fn combined_offset_and_compatible_swap_ramp_once() {
 
 #[test]
 fn invalid_or_unavailable_controls_are_rejected() {
+    use rizz_engine::forge_node::control_id;
+    assert_eq!(control_id("filter1.cutoff"), Some(ParamId(0)));
+    assert_eq!(control_id("glide.time"), Some(ParamId(6)));
+    for name in [
+        "lfo1.rate",
+        "macro1",
+        "matrix.1.depth",
+        "filter2.drive",
+        "env1.release",
+        "unknown",
+    ] {
+        assert_eq!(control_id(name), None);
+    }
     for edit in [
         |p: &mut Patch| p.routes[0].as_mut().unwrap().dest = ParamId(7),
         |p: &mut Patch| p.routes[0].as_mut().unwrap().via = Some(Source::Env(4)),
@@ -295,5 +308,56 @@ fn invalid_or_unavailable_controls_are_rejected() {
             ForgeNode::prepare(map(120.), p, &[]),
             Err(Error::InvalidPatch)
         ));
+    }
+}
+
+#[test]
+fn guarded_extreme_controls_comb_resets_and_recovery() {
+    struct Fault;
+    impl Hooks for Fault {
+        fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+            inputs[0].base_plain = -1.;
+            inputs[1].offset = f64::INFINITY;
+            inputs[2].base_plain = f64::NAN;
+        }
+        fn oscillators(&mut self, frame: VoiceFrame<'_>) -> Stereo {
+            assert!((20.0..=20000.).contains(&frame.values[0]));
+            if frame.id.generation == 1 {
+                [f32::NAN, f32::INFINITY]
+            } else {
+                [1.; 2]
+            }
+        }
+    }
+    let score: Vec<_> = (0..32)
+        .map(|i| CompiledNote {
+            key: 60,
+            velocity: 127,
+            ..note(i, 0, 6000)
+        })
+        .collect();
+    for rate in [44100, 192000] {
+        let mut p = Patch::wobble();
+        p.filters[0].mode = rizz_dsp::forge::filter::Mode::Comb;
+        for f in &mut p.filters {
+            f.drive_db = 36.;
+            f.resonance = 1.;
+            f.cutoff_hz = 5000.;
+        }
+        p.routes = [None; 16];
+        let mut n = ForgeNode::prepare(
+            ConstantTempoMap::new(TempoBpm::DEFAULT, rate).unwrap(),
+            p,
+            &score,
+        )
+        .unwrap();
+        let positions: Vec<_> = (1..513).chain(1..513).collect();
+        let mut l = [0.; 1024];
+        let mut r = l;
+        alloc_guard::assert_no_alloc(|| n.render_with(&positions, &mut l, &mut r, &mut Fault));
+        assert_eq!(n.invalid_samples(), 2048);
+        assert!(l.iter().chain(&r).all(|x| x.is_finite() && x.abs() < 82.));
+        assert!(l[800..].iter().any(|x| x.abs() > 0.001));
+        assert!(l[256..512] == l[768..]);
     }
 }
