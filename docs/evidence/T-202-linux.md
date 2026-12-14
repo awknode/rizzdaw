@@ -121,3 +121,40 @@ selection/proposal/receipt, bad arguments and revocation, and peer redaction.
 The desktop peer in these four tests is a fake. [Bridge activation](../changes/CR-draft-T-195.md)
 is pending; no stdio proposal support is claimed. Neither the A/B UI nor
 listening was verified by these tests. These are focused Linux checks.
+
+## Combined plugin and desktop tests
+
+`5c80117` first combined the desktop A/B code and CR-010. `cargo test --locked
+-p rizzdaw --lib link::` passed 17 tests in 15.29 s. The separately run
+[Night Market CLI journey](T-202-musical-linux.md) changed Glass tide from
+−2 to −3 dB, measured −1.000000 dB on its dry track and −0.105048 dB on
+mix RMS, and preserved the original and all 38 WAV files.
+
+Both adapter repairs were independently re-reviewed with no further blocker
+in scope. Combined at `ecb309d`, using the same environment, single Cargo job
+and `RUST_TEST_THREADS=1`. The following commands exited 0. Log:
+`/tmp/opencode/core-plugins-ecb309d.log`. The P2 evidence-only merge to
+`780091f` did not change these sources.
+
+```sh
+cargo fmt --all -- --check
+export RIZZ_CLAP_MATRIX=/dev/shm/core/matrix
+mkdir -p "$RIZZ_CLAP_MATRIX"
+for layout in key neutral refuse change fail pass mandatory invalid aux multi; do
+  flags=()
+  case "$layout" in aux|multi) flags=(--features instrument);; esac
+  RIZZ_CLAP_LAYOUT="$layout" cargo build --locked -p rizz-test-plugin "${flags[@]}" || exit 1
+  cp "$CARGO_TARGET_DIR/debug/librizz_test_plugin.so" "$RIZZ_CLAP_MATRIX/$layout.clap" || exit 1
+done
+cargo test --locked -p rizz-plugin-clap --test clap_layout -- --ignored --nocapture
+cargo test --locked -p rizz-plugin -p rizz-plugin-clap
+cargo test --locked -p rizzdaw --lib link::
+```
+
+Both policy children passed the ten-layout matrix. 4,000 guarded 256-frame
+debug calls took 69.44 ms (key), 41.54 ms (pass, main-only) and 58.55 ms
+(pass, strict); no performance qualification. Plugin suites: 88 passed, three
+ignored, excluding filtered child processes. Link: 17 passed in 19.60 s.
+Review identified competing audition voices, expiry across UI stalls and
+mono downmix as follow-ups. Strict stereo remains the default. These probes
+do not qualify third-party modules, a physical device or audible matching.
