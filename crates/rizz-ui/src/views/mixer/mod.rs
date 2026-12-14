@@ -113,6 +113,11 @@ impl MixerView {
         Self::default()
     }
 
+    /// A viewport transition invalidates widget IDs, not strip or meter state.
+    pub(crate) fn cancel_gesture(&mut self) {
+        self.gestures = GestureTracker::default();
+    }
+
     pub(crate) fn toolbar(&mut self, ui: &mut Ui, full: &mut bool) {
         ui.spacing_mut().item_spacing.x = 6.;
         let label = if *full { "Dock mixer" } else { "Full mixer" };
