@@ -180,6 +180,14 @@ fn mixer_revision_guards_multi_send_ghost_and_key_undo() {
     .unwrap();
     assert_eq!(extra["org.example.extra"]["keep"], 7);
     assert_eq!(s.undo_len(), initial + 4);
+    let mut map = Session::map_fields(&p);
+    map.position = Some([22., 35.]);
+    s.set_mix_patch(owner, map).unwrap();
+    let mut moved = p.clone();
+    moved.position = Some([22., 35.]);
+    assert_eq!(read(&s), moved);
+    s.apply(ModelAction::Undo).unwrap();
+    assert_eq!(read(&s), p);
     for expected in before.into_iter().rev() {
         s.apply(ModelAction::Undo).unwrap();
         assert_eq!(read(&s), expected);
@@ -187,6 +195,71 @@ fn mixer_revision_guards_multi_send_ghost_and_key_undo() {
     s.apply(ModelAction::Undo).unwrap();
     assert!(s.apply_mixer_intent(stale).is_err());
     assert_eq!(s.undo_len(), initial);
+}
+
+#[test]
+fn mixer_compressor_header_key_uses_native_undo() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    use rizz_core::DeviceSlot;
+    use rizz_ui::views::devices::{DeviceCardData, DeviceChainData, DeviceChainView};
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut s = session(root.path());
+    let device = DeviceId::new();
+    let id = TrackId::new();
+    let source = TrackId::new();
+    let track = Track::new(id, "Lead", Rgb::new(10, 20, 30)).with_devices(vec![Arc::new(
+        DeviceSlot::new(device, DeviceKind::Builtin(BuiltinKind::Compressor)),
+    )]);
+    let doc = (**s.document()).clone().with_tracks(vec![
+        Arc::new(track),
+        Arc::new(Track::new(source, "Kick", Rgb::new(30, 20, 10))),
+    ]);
+    s.editor = DocumentController::new(Arc::new(doc));
+    let chain = DeviceChainData {
+        target: DeviceTarget::Track(id),
+        owner_name: Some("Lead".into()),
+        sample_rate: 48000,
+        devices: vec![DeviceCardData::builtin(
+            device,
+            BuiltinKind::Compressor,
+            &[],
+        )],
+        available_devices: vec![],
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(820., 480.))
+        .with_context_setup(rizz_ui::theme::install)
+        .build_ui_state(
+            move |ui, (s, view): &mut (Session, DeviceChainView)| {
+                let (_, edit) = view.show_routed(ui, &chain, s.mixer_strips().first());
+                if let Some(intent) = edit {
+                    s.apply_mixer_intent(intent).unwrap();
+                }
+            },
+            (s, DeviceChainView::new()),
+        );
+    h.run_steps(3);
+    for name in ["Key", "Kick"] {
+        h.get_by_label(name).click();
+        h.run_steps(4);
+    }
+    let s = &mut h.state_mut().0;
+    assert_eq!(s.undo_len(), 1);
+    let read = |s: &Session| {
+        v2::Patch::read(s.document().track(id).unwrap())
+            .unwrap()
+            .device_keys
+    };
+    assert_eq!(
+        read(s),
+        [v2::DeviceKey {
+            device,
+            source,
+            tap: v2::Tap::PostFader
+        }]
+    );
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(read(s).is_empty());
 }
 
 #[test]

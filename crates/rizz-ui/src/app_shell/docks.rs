@@ -1051,7 +1051,15 @@ fn device_chain_panel(
         };
         &projection
     };
-    for action in state.device_view.show(ui, chain) {
+    let strip = match chain.target {
+        DeviceTarget::Track(id) => state.mixer_view.strips.get(&id),
+        DeviceTarget::Master => None,
+    };
+    let (actions, binding) = state.device_view.show_routed(ui, chain, strip);
+    if let Some(intent) = binding {
+        state.mixer_view.routing_edit = Some(RoutingEdit::Intent(intent));
+    }
+    for action in actions {
         match action {
             DeviceChainAction::Command(cmd) => intents.action(ModelAction::Edit(cmd)),
             DeviceChainAction::BeginGesture(label) => {

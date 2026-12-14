@@ -79,12 +79,29 @@ struct ReorderDrag {
 /// the chain itself is always supplied as input data.
 #[derive(Debug, Default)]
 pub struct DeviceChainView {
+    key_strip: Option<crate::vm::mixer::Strip>,
+    key_edit: Option<crate::vm::mixer::Intent>,
     gestures: GestureTracker,
     filter_drag: Option<egui::Id>,
     reorder: Option<ReorderDrag>,
 }
 
 impl DeviceChainView {
+    /// Share the mixer's revision and source choices without coupling the
+    /// device view to the host's patch format.
+    pub fn show_routed(
+        &mut self,
+        ui: &mut Ui,
+        data: &DeviceChainData,
+        strip: Option<&crate::vm::mixer::Strip>,
+    ) -> (Vec<DeviceChainAction>, Option<crate::vm::mixer::Intent>) {
+        self.key_strip = strip
+            .filter(|s| data.target == rizz_core::edit::DeviceTarget::Track(s.track))
+            .cloned();
+        let actions = self.show(ui, data);
+        self.key_strip = None;
+        (actions, self.key_edit.take())
+    }
     /// Creates a device-chain view.
     #[must_use]
     pub fn new() -> Self {
@@ -213,12 +230,49 @@ impl DeviceChainView {
         // their mutable captures must be disjoint. Header intent/reorder state
         // is collected separately and joined in visual order afterwards.
         let mut reorder = self.reorder.take();
+        let strip = self.key_strip.take();
+        let mut binding = None;
         let mut header_actions = Vec::new();
         let mut body_actions = Vec::new();
         Card::new(title).width(width).accent(accent).show(
             ui,
             |ui| {
                 Self::card_header(ui, chain, index, width, &mut reorder, &mut header_actions);
+                if let Some(strip) = &strip
+                    && let Some((_, current)) = strip.keys.iter().find(|(id, _)| *id == device.id)
+                {
+                    ui.push_id((device.id, strip.revision, "key"), |ui| {
+                        let selected = current.map_or("None", |source| {
+                            strip
+                                .sources
+                                .iter()
+                                .find(|s| s.0 == source)
+                                .map_or("Missing", |s| s.1.as_str())
+                        });
+                        ui.menu_button(if current.is_some() { "Key •" } else { "Key" }, |ui| {
+                            ui.label(format!("Key source: {selected}"));
+                            let mut choice = *current;
+                            if ui.selectable_value(&mut choice, None, "None").clicked() {
+                                ui.close();
+                            }
+                            for (source, label) in strip.sources.iter() {
+                                if *source != strip.track
+                                    && ui
+                                        .selectable_value(&mut choice, Some(*source), label)
+                                        .clicked()
+                                {
+                                    ui.close();
+                                }
+                            }
+                            binding = strip.intent(crate::vm::mixer::Action::Key {
+                                device: device.id,
+                                source: choice,
+                            });
+                        })
+                        .response
+                        .on_hover_text(format!("Key input: {selected}"));
+                    });
+                }
             },
             |ui| {
                 let device = &chain.devices[index];
@@ -293,6 +347,10 @@ impl DeviceChainView {
             },
         );
         self.reorder = reorder;
+        self.key_strip = strip;
+        if binding.is_some() {
+            self.key_edit = binding;
+        }
         out.extend(header_actions);
         out.extend(body_actions);
     }

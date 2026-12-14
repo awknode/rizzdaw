@@ -239,6 +239,29 @@ impl Session {
         self.commit_mix("Rename Track", None, Some((id, name)), |_| Ok(None))
     }
 
+    /// The existing map editor addresses only the first send. The full patch
+    /// remains authoritative, including extra sends, tap points and key routes.
+    pub(crate) fn map_fields(p: &v2::Patch) -> Patch {
+        Patch {
+            role: match p.role {
+                v2::Role::Track => Role::Track,
+                v2::Role::Room => Role::Room,
+                v2::Role::Echo => Role::Echo,
+                v2::Role::Group | v2::Role::Return => Role::Group,
+            },
+            output: p.output,
+            send: p.sends.first().map(|s| s.target),
+            send_db: p.sends.first().map_or(p.idle_send_db, |s| s.db),
+            duck_from: p.duck_from,
+            duck_db: p.duck.amount_db,
+            volume: p.volume.clone(),
+            pan: p.pan.clone(),
+            cutoff: p.cutoff.clone(),
+            position: p.position,
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn set_mix_patch(&mut self, id: TrackId, patch: Patch) -> Result<(), String> {
         let track = self
             .document()
@@ -246,8 +269,13 @@ impl Session {
             .iter()
             .find(|t| t.id() == id)
             .ok_or("Select an existing track")?;
-        let old = Patch::read(track)?;
-        patch.validate()?;
+        let mut full = v2::Patch::read(track)?;
+        let old = Self::map_fields(&full);
+        if old.send_db <= 0. {
+            patch.validate()?;
+        } else if patch.version != 1 {
+            return Err("Unsupported routing settings".into());
+        }
         // The compiler tolerates legacy dangling links. Don't introduce new
         // ones if a destination disappeared during a pointer gesture.
         for (target, previous) in [
@@ -269,11 +297,42 @@ impl Session {
         } else {
             "Edit Routing"
         };
+        if old == patch {
+            return self.commit_mix(label, None, None, |_| Ok(None));
+        }
+        if old.role != patch.role {
+            full.role = v2::Patch::from(patch.clone()).role;
+        }
+        full.output = patch.output;
+        match (full.sends.first_mut(), patch.send) {
+            (Some(s), Some(target)) => {
+                s.target = target;
+                s.db = patch.send_db;
+            }
+            (None, Some(target)) => full.sends.push(v2::Send {
+                target,
+                db: patch.send_db,
+                tap: v2::Tap::PostFader,
+            }),
+            (Some(_), None) => {
+                full.sends.remove(0);
+                if full.sends.is_empty() {
+                    full.idle_send_db = patch.send_db.min(0.);
+                }
+            }
+            (None, None) => full.idle_send_db = patch.send_db,
+        }
+        full.duck_from = patch.duck_from;
+        full.duck.amount_db = patch.duck_db;
+        full.position = patch.position;
+        full.volume = patch.volume;
+        full.pan = patch.pan;
+        full.cutoff = patch.cutoff;
         self.commit_mix(label, None, None, |t| {
-            if t.id() != id || old == patch {
+            if t.id() != id {
                 return Ok(None);
             }
-            Ok(Some(patch.apply(t)?.passthrough().clone()))
+            Ok(Some(full.apply(t)?.passthrough().clone()))
         })
     }
 
