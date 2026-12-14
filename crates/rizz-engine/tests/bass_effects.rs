@@ -117,7 +117,8 @@ fn shaper_drives_audio_and_delays_bypass_in_every_mode() {
     for mode in [0., 1., 2.] {
         for enabled in [false, true] {
             let mut p = Proj::new();
-            let mut input = vec![0.; 8192];
+            // One full beat at 120 BPM, 48 kHz; the render reads only its prefix.
+            let mut input = vec![0.; 24_000];
             input[2000] = 0.25;
             let media = p.mono(input);
             let slot = builtin(BuiltinKind::Shaper)
