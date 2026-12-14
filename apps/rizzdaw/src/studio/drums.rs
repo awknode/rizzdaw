@@ -1,6 +1,9 @@
 //! The only persistent part of the drum editor is the shared rack recipe.
 //! In particular, opening a project or importing JSON never opens audio files.
 mod drop_pad;
+// The beat CLI includes this same source; run its rack regressions in Studio too.
+#[cfg(test)]
+mod generate;
 mod grid;
 mod panel;
 mod rhythm;
