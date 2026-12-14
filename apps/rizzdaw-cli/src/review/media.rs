@@ -27,6 +27,29 @@ const WAV: Error = Error(
     "Expected intact mono/stereo PCM16/24/32 or Float32 WAV matching saved metadata",
 );
 
+#[test]
+fn odd_pcm24_data_excludes_the_riff_alignment_byte() {
+    let mut wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\x80\x32\x02\0\x03\0\x18\0data\x03\0\0\0\0\0\x40\0".to_vec();
+    let media = MediaRef::new(
+        rizz_core::MediaId::new(),
+        "one.wav",
+        rizz_media::to_hex(&blake3::hash(&wav)),
+        1,
+        48000,
+        1,
+    )
+    .unwrap();
+    let spec = header(&wav, &media).unwrap();
+    let decoded = decode(&wav, spec, 48000, &mut || false).unwrap();
+    assert_eq!(decoded.channel(0), &[0.5]);
+    wav[40] = 4;
+    assert!(header(&wav, &media).is_err());
+    wav[40] = 3;
+    wav.extend([0, 0]);
+    wav[4] += 2;
+    assert!(header(&wav, &media).is_err());
+}
+
 // Restrict the first slice to canonical fmt + data. Check geometry before
 // passing even the header to hound (e.g. zero block align or overflowing rate).
 fn header(bytes: &[u8], media: &MediaRef) -> Result<hound::WavSpec> {
