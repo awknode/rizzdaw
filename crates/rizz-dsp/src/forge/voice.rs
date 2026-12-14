@@ -57,20 +57,196 @@ pub trait VoiceManager: Send + Sized {
     fn advance(&mut self, visit: impl FnMut(VoiceId, f32, f32));
 }
 
-pub struct Voices;
+#[derive(Clone, Copy)]
+struct Voice {
+    id: VoiceId,
+    note: Note,
+    released: Option<u64>,
+    level: f32,
+    start: f64,
+    progress: f64,
+    seconds: f32,
+}
+
+impl Voice {
+    fn pitch(self) -> f64 {
+        self.start + (f64::from(self.note.seed.key) - self.start) * self.progress
+    }
+    fn retarget(&mut self, note: Note, mode: Mode) -> Gate {
+        self.start = self.pitch();
+        self.progress = 0.;
+        self.note = note;
+        Gate::Retarget {
+            id: self.id,
+            note,
+            retrigger: matches!(mode, Mode::Mono),
+        }
+    }
+}
+
+pub struct Voices {
+    params: VoiceParams,
+    rate: f64,
+    serial: u64,
+    slots: [Option<Voice>; 32],
+    held: [Option<(u64, Note)>; 32],
+    previous: Option<f64>,
+}
+
+impl Voices {
+    fn current(&mut self, id: VoiceId) -> Option<&mut Voice> {
+        self.slots
+            .get_mut(usize::from(id.slot))?
+            .as_mut()
+            .filter(|v| v.id == id)
+    }
+}
+
 impl VoiceManager for Voices {
-    fn prepare(_: u32, _: VoiceParams) -> Self {
-        Self
+    fn prepare(sample_rate: u32, mut params: VoiceParams) -> Self {
+        params.polyphony = if matches!(params.mode, Mode::Poly) {
+            params.polyphony.clamp(1, 32)
+        } else {
+            1
+        };
+        Self {
+            params,
+            rate: f64::from(sample_rate.max(1)),
+            serial: 0,
+            slots: [None; 32],
+            held: [None; 32],
+            previous: None,
+        }
     }
-    fn on(&mut self, _: u8, _: Seed, _: f32) -> Gate {
-        Gate::None
+    fn on(&mut self, lane: u8, seed: Seed, velocity: f32) -> Gate {
+        let Some(binding) = self.held.get_mut(usize::from(lane)) else {
+            return Gate::None;
+        };
+        if binding.is_some() {
+            return Gate::None;
+        }
+        self.serial = self.serial.wrapping_add(1);
+        let note = Note {
+            lane,
+            seed,
+            velocity: if velocity.is_finite() {
+                velocity.clamp(0., 1.)
+            } else {
+                0.
+            },
+        };
+        *binding = Some((self.serial, note));
+        let p = self.params;
+        if !matches!(p.mode, Mode::Poly)
+            && let Some(v) = &mut self.slots[0]
+            && v.released.is_none()
+        {
+            return v.retarget(note, p.mode);
+        }
+        // Total order: free, oldest release, quietest held. Iterator keeps
+        // the first minimum, so equal levels resolve in slot order.
+        let Some((slot, entry)) = self
+            .slots
+            .iter_mut()
+            .take(usize::from(p.polyphony))
+            .enumerate()
+            .min_by_key(|(_, v)| match v {
+                None => (0, 0),
+                Some(v) => match v.released {
+                    Some(t) => (1, t),
+                    None => (2, u64::from(v.level.to_bits())),
+                },
+            })
+        else {
+            return Gate::None;
+        };
+        let id = VoiceId {
+            slot: slot as u8,
+            generation: self.serial,
+        };
+        let overlap = self.held.iter().flatten().count() > 1;
+        let stolen = entry.map(|victim| {
+            if victim.released.is_none() {
+                self.held[usize::from(victim.note.lane)] = None;
+            }
+            victim.id
+        });
+        let key = f64::from(seed.key);
+        let start = if p.legato_only && !overlap {
+            key
+        } else {
+            self.previous.unwrap_or(key)
+        };
+        self.previous = Some(key);
+        *entry = Some(Voice {
+            id,
+            note,
+            released: None,
+            level: 0.,
+            start,
+            progress: 0.,
+            seconds: p.glide_s,
+        });
+        Gate::Start { id, note, stolen }
     }
-    fn off(&mut self, _: u8) -> Gate {
-        Gate::None
+    fn off(&mut self, lane: u8) -> Gate {
+        if self
+            .held
+            .get_mut(usize::from(lane))
+            .and_then(Option::take)
+            .is_none()
+        {
+            return Gate::None;
+        }
+        let Some(v) = self
+            .slots
+            .iter_mut()
+            .flatten()
+            .find(|v| v.note.lane == lane && v.released.is_none())
+        else {
+            return Gate::None;
+        };
+        if !matches!(self.params.mode, Mode::Poly) {
+            if let Some(&(_, note)) = self.held.iter().flatten().max_by_key(|(order, _)| *order) {
+                return v.retarget(note, self.params.mode);
+            }
+            self.previous = Some(v.pitch());
+        }
+        self.serial = self.serial.wrapping_add(1);
+        v.released = Some(self.serial);
+        Gate::Release(v.id)
     }
-    fn glide(&mut self, _: VoiceId, _: f32) {}
-    fn feedback(&mut self, _: VoiceId, _: f32, _: bool) {}
-    fn advance(&mut self, _: impl FnMut(VoiceId, f32, f32)) {}
+    fn glide(&mut self, id: VoiceId, seconds: f32) {
+        if let Some(v) = self.current(id) {
+            v.seconds = seconds;
+        }
+    }
+    fn feedback(&mut self, id: VoiceId, level: f32, finished: bool) {
+        if let Some(v) = self.current(id) {
+            v.level = level.abs().min(1.);
+            if finished && v.released.is_some() {
+                self.slots[usize::from(id.slot)] = None;
+            }
+        }
+    }
+    fn advance(&mut self, mut visit: impl FnMut(VoiceId, f32, f32)) {
+        for v in self.slots.iter_mut().flatten() {
+            if v.progress < 1. {
+                let units = if self.params.constant_rate {
+                    (f64::from(v.note.seed.key) - v.start).abs() / 12.
+                } else {
+                    1.
+                };
+                let frames = self.rate * f64::from(v.seconds.clamp(0., 2.)) * units;
+                v.progress = if frames > 1. {
+                    (v.progress + 1. / frames).min(1.)
+                } else {
+                    1.
+                };
+            }
+            visit(v.id, v.pitch() as f32, v.note.velocity);
+        }
+    }
 }
 
 /// Renderer-owned residual per slot. Capture last mixed slot output, including
@@ -80,11 +256,88 @@ pub trait StealFade {
     fn mix(&mut self, incoming: [f32; 2]) -> [f32; 2];
 }
 #[derive(Default)]
-pub struct Fade;
+pub struct Fade {
+    from: [f32; 2],
+    remaining: u32,
+    duration: u32,
+}
 impl StealFade for Fade {
-    fn replace(&mut self, _: [f32; 2], _: u32) {}
+    fn replace(&mut self, last_mixed: [f32; 2], sample_rate: u32) {
+        self.from = last_mixed;
+        self.duration = sample_rate.div_ceil(1000);
+        self.remaining = self.duration;
+    }
     fn mix(&mut self, incoming: [f32; 2]) -> [f32; 2] {
-        incoming
+        self.remaining = self.remaining.saturating_sub(1);
+        if self.remaining == 0 {
+            return incoming;
+        }
+        let t = f64::from(self.duration - self.remaining) / f64::from(self.duration);
+        std::array::from_fn(|i| {
+            (f64::from(self.from[i]) * (1. - t) + f64::from(incoming[i]) * t) as f32
+        })
+    }
+}
+
+#[test]
+fn live_glide_and_held_priority() {
+    for mode in [Mode::Mono, Mode::Legato] {
+        let mut v = Voices::prepare(
+            48000,
+            VoiceParams {
+                mode,
+                polyphony: 32,
+                glide_s: 1.,
+                legato_only: true,
+                constant_rate: true,
+            },
+        );
+        let first = Seed {
+            note_tick: 0,
+            key: 48,
+        };
+        crate::alloc_guard::assert_no_alloc(|| {
+            let Gate::Start { id, note, .. } = v.on(0, first, 1.) else {
+                panic!()
+            };
+            let retrigger = matches!(mode, Mode::Mono);
+            v.on(1, first, 0.5);
+            v.on(
+                2,
+                Seed {
+                    note_tick: 1,
+                    key: 72,
+                },
+                1.,
+            );
+            assert_eq!(v.off(1), Gate::None);
+            let mut pitch = 0.;
+            for (time, expected) in [(1., 54.), (0.5, 66.), (0., 72.)] {
+                for _ in 0..24000 {
+                    v.glide(id, time);
+                    v.advance(|_, p, _| pitch = p);
+                }
+                assert_eq!(pitch, expected);
+            }
+            assert_eq!(
+                v.off(2),
+                Gate::Retarget {
+                    id,
+                    note,
+                    retrigger
+                }
+            );
+            assert_eq!(v.off(0), Gate::Release(id));
+            let Gate::Start {
+                id: new, stolen, ..
+            } = v.on(0, first, 1.)
+            else {
+                panic!()
+            };
+            assert_eq!(stolen, Some(id));
+            v.feedback(id, 1., true);
+            assert_eq!(v.off(0), Gate::Release(new));
+        });
     }
 }
 
@@ -183,6 +436,120 @@ fn v5_equal_key_lane_reuse_and_repeat_steal() {
     assert_eq!(v.off(2), Gate::Release(e));
     v.feedback(e, 0., true);
     assert_eq!(start(&mut v, 2, 4, None).slot, e.slot);
+}
+
+#[test]
+fn fade_survives_early_completion_and_recapture() {
+    crate::alloc_guard::assert_no_alloc(|| {
+        let mut fade = Fade::default();
+        fade.replace([1., -1.], 44100);
+        let last = fade.mix([-1., 1.]);
+        assert!((last[0] - 43. / 45.).abs() < 1e-6);
+        fade.replace(last, 44100);
+        for _ in 1..45 {
+            let [l, r] = fade.mix([0.; 2]);
+            assert!(l > 0. && r == -l);
+        }
+        assert_eq!(fade.mix([0.; 2]), [0.; 2]);
+    });
+}
+
+#[test]
+fn guarded_full_stack() {
+    use super::{
+        matrix::{Source, Sources},
+        osc::{Osc, OscParams, Oscillator, Warp},
+        tables::{CYCLE, TableBank, Tables},
+    };
+    let bank = Tables::build(&[std::array::from_fn(|i| {
+        (std::f32::consts::TAU * i as f32 / CYCLE as f32).sin()
+    })])
+    .unwrap();
+    let params = OscParams {
+        pos: 1.,
+        warp: Warp::Bend,
+        amount: 1.,
+        unison: 16,
+        detune_cents: 100.,
+        curve: 4.,
+        spread: 1.,
+        blend: 1.,
+        random: 1.,
+    };
+    let render = |block| {
+        let mut output = vec![[0f32; 2]; 4160];
+        let mut osc: [Osc; 32] = std::array::from_fn(|_| Osc::default());
+        let mut fades: [Fade; 32] = std::array::from_fn(|_| Fade::default());
+        let mut last = [[0.; 2]; 32];
+        let mut ids = [VoiceId {
+            slot: 0,
+            generation: 0,
+        }; 32];
+        let mut v = Voices::prepare(
+            48000,
+            VoiceParams {
+                mode: Mode::Poly,
+                polyphony: 32,
+                glide_s: 2.,
+                legato_only: false,
+                constant_rate: false,
+            },
+        );
+        crate::alloc_guard::assert_no_alloc(|| {
+            for (b, chunk) in output.chunks_mut(block).enumerate() {
+                for (i, out) in chunk.iter_mut().enumerate() {
+                    let t = b * block + i;
+                    if matches!(t, 0 | 4090 | 4096) {
+                        for lane in 0..32 {
+                            if t != 0 {
+                                assert!(matches!(v.off(lane), Gate::Release(_)));
+                            }
+                            let seed = Seed {
+                                key: if lane % 2 == 0 { 0 } else { 127 },
+                                note_tick: t as i64,
+                            };
+                            let Gate::Start { id, note, stolen } = v.on(lane, seed, 1.) else {
+                                panic!()
+                            };
+                            let j = usize::from(id.slot);
+                            if t != 0 {
+                                assert_eq!(stolen, Some(ids[j]));
+                                fades[j].replace(last[j], 48000);
+                            }
+                            let mut sources = Sources::default();
+                            sources.note(note);
+                            assert!(sources.read(Source::Random).abs() <= 1.);
+                            osc[j].reset(seed);
+                        }
+                    }
+                    let mut count = 0;
+                    v.advance(|id, pitch, gain| {
+                        let j = usize::from(id.slot);
+                        assert_eq!(j, count);
+                        count += 1;
+                        ids[j] = id;
+                        let hz = 440. * 2f64.powf((f64::from(pitch) - 69.) / 12.);
+                        let raw = osc[j].next(&bank, hz / 48000., params);
+                        last[j] = fades[j].mix(raw.map(|x| x * gain));
+                        for (sum, x) in out.iter_mut().zip(last[j]) {
+                            *sum += x;
+                        }
+                    });
+                    assert_eq!(count, 32);
+                    for id in ids {
+                        v.feedback(id, 1., false);
+                    }
+                    assert!(out.iter().all(|x| x.is_finite() && x.abs() < 1024.));
+                }
+            }
+        });
+        output
+    };
+    let expected = render(64);
+    assert!(expected.iter().flatten().any(|x| x.abs() > 0.01));
+    for n in [256, 480, 512, 4096] {
+        assert!(expected == render(n));
+    }
 }
 
 #[test]
