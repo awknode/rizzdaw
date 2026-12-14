@@ -27,7 +27,7 @@ use crate::adapters::{
 };
 use crate::clip_index::{ClipIndex, ClipLookup};
 use crate::config::EngineConfig;
-use crate::mix::{Graph, Role, dsp::Channel};
+use crate::mix::{Graph, Role, dsp::Channel, v2::Tap};
 use crate::rt::{LinearSmoother, MeterAcc, PositionHistory, StereoDelay};
 
 // ---------------------------------------------------------------------------
@@ -369,6 +369,10 @@ impl ClipSched {
 
 /// Immutable per-track description.
 pub(crate) struct TrackInfo {
+    /// Parallel to TrackRt::inputs; None is direct, Some is a send.
+    pub(crate) sends: Vec<Option<Tap>>,
+    pub(crate) side_tap: Tap,
+    pub(crate) pre: bool,
     pub(crate) id: TrackId,
     pub(crate) clips: Vec<ClipSched>,
     pub(crate) clip_index: ClipIndex,
@@ -382,7 +386,7 @@ pub(crate) struct TrackInfo {
     pub(crate) is_bus: bool,
 }
 
-/// Read a predecessor's post-fader stereo pair without consuming it. Each
+/// Read a predecessor's selected stereo pair without consuming it. Each
 /// consumer has its own compensation history (direct, send or detector).
 pub(crate) struct Input {
     pub(crate) source: usize,
@@ -975,6 +979,9 @@ impl Compiler<'_> {
                 meter: MeterAcc::new(sr),
             });
             tracks.push(TrackInfo {
+                sends: Vec::new(),
+                side_tap: route.duck.key_tap,
+                pre: false,
                 id: t.id(),
                 clips,
                 clip_index: ClipIndex::default(),
@@ -1160,6 +1167,7 @@ impl Compiler<'_> {
         let mut arrivals = vec![0; n + 1];
         let mut departures = vec![0; n];
         for (i, route) in routes.iter().enumerate() {
+            nodes[i].deps.extend(route.keys.iter().map(|k| k.0));
             let signal = arrivals[i] + tracks[i].latency;
             let mut arrival = arrivals[i] as usize;
             for d in &mut tracks[i].devices {
@@ -1173,6 +1181,7 @@ impl Compiler<'_> {
                 states[i].clip_delay = self.delay(arrivals[i])?;
             }
             if let Some(j) = route.side {
+                tracks[j].pre |= route.duck.key_tap == Tap::PreFader;
                 nodes[i].deps.push(j);
                 states[i].signal_delay = self.delay(departures[i] - signal)?;
                 states[i].side = Some(Input {
@@ -1181,9 +1190,8 @@ impl Compiler<'_> {
                     delay: self.delay(departures[i] - key)?,
                 });
             }
-            for j in [Some(route.output.unwrap_or(n)), route.send]
-                .into_iter()
-                .flatten()
+            for j in
+                std::iter::once(route.output.unwrap_or(n)).chain(route.sends.iter().map(|s| s.0))
             {
                 nodes[j].deps.push(i);
                 arrivals[j] = arrivals[j].max(departures[i]);
@@ -1195,19 +1203,29 @@ impl Compiler<'_> {
             if direct == n {
                 states[i].pdc = self.delay(arrivals[n] - departures[i])?;
             }
-            for j in route.destinations() {
+            let output = route.output.map(|j| (j, None));
+            for (j, send) in output
+                .into_iter()
+                .chain(route.sends.iter().map(|&(j, s)| (j, Some(s))))
+            {
                 // A soloed return needs the upstream copy, not the dry mix.
                 if route.through || routes[j].needed {
+                    let tap = send.map_or(Tap::PostFader, |s| s.tap);
+                    tracks[i].pre |= tap == Tap::PreFader;
+                    tracks[j].sends.push(send.map(|s| s.tap));
                     states[j].inputs.push(Input {
                         source: i,
-                        gain: if j == direct {
-                            1.
-                        } else {
-                            volume_to_linear(route.patch.send_db)
-                        },
+                        gain: send.map_or(1., |s| volume_to_linear(s.db)),
                         delay: self.delay(arrivals[j] - departures[i])?,
                     });
                 }
+            }
+            if tracks[i].pre {
+                let frames = self.config.max_block;
+                self.reserve_delay(frames as u64)?;
+                // Second block of each plane is shared by every pre reader.
+                states[i].l = vec![0.; frames * 2].into_boxed_slice();
+                states[i].r = vec![0.; frames * 2].into_boxed_slice();
             }
         }
         for node in &mut nodes {
