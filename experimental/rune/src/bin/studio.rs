@@ -657,7 +657,7 @@ fn main() -> anyhow::Result<()> {
     let path = std::env::var_os("RIZZ_PROJECT")
         .map(PathBuf::from)
         .unwrap_or_else(|| demo.clone());
-    let state = match Score::open(&path) {
+    let mut state = match Score::open(&path) {
         Ok(song) => Studio::new(song),
         Err(e) if path != demo => {
             let mut s = Studio::new(Score::open(&demo)?);
@@ -668,6 +668,10 @@ fn main() -> anyhow::Result<()> {
         }
         Err(e) => return Err(e),
     };
+    // Opt-in verification hook: start playback as soon as the event loop runs.
+    if std::env::var_os("RIZZ_AUTOPLAY").is_some() {
+        state.run(Controller::play);
+    }
     AppSpec {
         min_size: Some((1100., 620.)),
         poll: Some(poll),
