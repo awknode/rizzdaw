@@ -1,7 +1,8 @@
 //! Adapt the native routing model without exposing it to the UI crate.
 use super::Session;
-use rizz_engine::mix::{Patch, Role};
+use rizz_engine::mix::v2::{Patch, Role};
 use rizz_ui::views::mixer::{Bus, Route, RoutingEdit};
+use rizz_ui::vm::mixer::ReturnKind;
 
 #[test]
 fn mixer_return_round_trip_uses_the_native_undo_stack() {
@@ -85,14 +86,75 @@ fn route(patch: &Patch) -> Route {
     Route {
         bus: match patch.role {
             Role::Track => Bus::Track,
+            Role::Return => Bus::Empty,
             Role::Group => Bus::Group,
             Role::Room => Bus::Room,
             Role::Echo => Bus::Echo,
         },
         output: patch.output,
-        send: patch.send,
-        send_db: patch.send_db,
+        send: patch.sends.first().map(|s| s.target),
+        send_db: patch.sends.first().map_or(patch.idle_send_db, |s| s.db),
     }
+}
+
+#[test]
+fn mixer_pre_send_and_ghost_trigger_use_one_undo_each() {
+    use super::{EditCommand, ModelAction, Rgb, RizzApp, TrackId, UiModel, Workspace};
+    use egui_kittest::{Harness, kittest::Queryable};
+    use rizz_engine::mix::v2::Tap;
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 800.))
+        .build_ui_state(
+            |ui, state: &mut Option<RizzApp>| {
+                let app =
+                    state.get_or_insert_with(|| RizzApp::null_audio(ui.ctx(), dir.path()).unwrap());
+                app.arrangement(ui, Workspace::default());
+            },
+            None,
+        );
+    let pad = TrackId::new();
+    let ghost = TrackId::new();
+    let s = &mut h.state_mut().as_mut().unwrap().session;
+    for (id, name) in [(pad, "Pad"), (ghost, "Ghost")] {
+        s.apply(ModelAction::Edit(EditCommand::AddTrack {
+            id,
+            name: name.into(),
+            color: Rgb::new(100, 130, 170),
+            index: None,
+        }))
+        .unwrap();
+    }
+    let bus = s.add_return(ReturnKind::Empty).unwrap();
+    let depth = s.undo_len();
+    h.run_steps(4);
+    for label in ["Full mixer", "Send from Pad", "Pre"] {
+        h.get_by_label(label).click();
+        h.run_steps(4);
+    }
+    h.get_by_role_and_label(egui::Role::Button, "Return 1")
+        .click();
+    h.run_steps(4);
+    let s = &h.state().as_ref().unwrap().session;
+    let read = |s: &Session| Patch::read(s.document().track(pad).unwrap()).unwrap();
+    assert_eq!(read(s).sends[0].target, bus);
+    assert_eq!(read(s).sends[0].tap, Tap::PreFader);
+    assert_eq!(s.undo_len(), depth + 1);
+    for label in ["Send from Pad", "Use muted trigger", "Duck source: None"] {
+        h.get_by_label(label).click();
+        h.run_steps(4);
+    }
+    h.get_by_role_and_label(egui::Role::Button, "Ghost").click();
+    h.run_steps(4);
+    let s = &mut h.state_mut().as_mut().unwrap().session;
+    assert_eq!(s.undo_len(), depth + 2);
+    assert_eq!(read(s).duck_from, Some(ghost));
+    assert_eq!(read(s).duck.key_tap, Tap::PreFader);
+    s.apply(ModelAction::Undo).unwrap();
+    assert_eq!(read(s).duck_from, None);
+    assert_eq!(read(s).sends.len(), 1);
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(read(s).sends.is_empty());
 }
 
 pub(super) fn read(track: &rizz_core::Track) -> Option<Route> {
@@ -101,33 +163,17 @@ pub(super) fn read(track: &rizz_core::Track) -> Option<Route> {
 
 pub(super) fn apply(session: &mut Session, edit: RoutingEdit) -> Result<(), String> {
     match edit {
+        RoutingEdit::Intent(intent) => session.apply_mixer_intent(intent),
         RoutingEdit::Add(bus) => session
-            .add_mix_bus(match bus {
-                Bus::Room => Role::Room,
-                Bus::Echo => Role::Echo,
-                Bus::Group => Role::Group,
+            .add_return(match bus {
+                Bus::Room => ReturnKind::Reverb,
+                Bus::Echo => ReturnKind::Delay,
+                Bus::Empty => ReturnKind::Empty,
+                Bus::Group => ReturnKind::Group,
                 Bus::Track => return Err("Choose a return bus".into()),
             })
             .map(|_| ()),
-        RoutingEdit::Send {
-            track,
-            previous,
-            destination,
-            db,
-        } => {
-            let source = session
-                .document()
-                .tracks()
-                .iter()
-                .find(|t| t.id() == track)
-                .ok_or("Source track no longer exists")?;
-            let mut patch = Patch::read(source)?;
-            if route(&patch) != previous {
-                return Err("Routing changed; please retry the send".into());
-            }
-            patch.send = destination;
-            patch.send_db = db;
-            session.set_mix_patch(track, patch)
-        }
+        // A gesture in progress has no stable revision and cannot start an edit.
+        RoutingEdit::Send { .. } => Err("Finish the current gesture before editing sends".into()),
     }
 }

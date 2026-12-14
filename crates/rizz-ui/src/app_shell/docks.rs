@@ -92,6 +92,19 @@ impl super::RizzUi {
         }
     }
 
+    /// Lazy projection shared by both mixer placements and the device cards.
+    pub fn project_mixer_strips(
+        &mut self,
+        revision: Option<u64>,
+        read: impl FnOnce() -> Vec<crate::vm::mixer::Strip>,
+    ) {
+        let view = &mut self.docks.mixer_view;
+        if view.revision != revision {
+            view.revision = revision;
+            view.strips = read().into_iter().map(|s| (s.track, s)).collect();
+        }
+    }
+
     pub fn take_mixer_edit(&mut self) -> Option<RoutingEdit> {
         self.docks.mixer_view.routing_edit.take()
     }
@@ -1038,7 +1051,15 @@ fn device_chain_panel(
         };
         &projection
     };
-    for action in state.device_view.show(ui, chain) {
+    let strip = match chain.target {
+        DeviceTarget::Track(id) => state.mixer_view.strips.get(&id),
+        DeviceTarget::Master => None,
+    };
+    let (actions, binding) = state.device_view.show_routed(ui, chain, strip);
+    if let Some(intent) = binding {
+        state.mixer_view.routing_edit = Some(RoutingEdit::Intent(intent));
+    }
+    for action in actions {
         match action {
             DeviceChainAction::Command(cmd) => intents.action(ModelAction::Edit(cmd)),
             DeviceChainAction::BeginGesture(label) => {

@@ -175,9 +175,12 @@ impl Canvas {
             let receiving = g
                 .edges
                 .iter()
-                .filter(|(_, j, k)| *j == i && *k != Route::Space)
+                .filter(|(_, j, k)| *j == i && !matches!(k, Route::Space | Route::Key))
                 .count();
             let description = match n.patch.role {
+                Role::Group if n.routing.role == rizz_engine::mix::v2::Role::Return => {
+                    "Send a copy here and add effects to this empty return."
+                }
                 Role::Group => {
                     "Set another card’s sound to this group to balance several tracks together."
                 }
@@ -296,6 +299,51 @@ fn routes(ui: &mut Ui, g: &Graph, i: usize) -> (Patch, bool) {
     for route in [Route::Main, Route::Copy, Route::Space] {
         commit |= picker(ui, g, i, route, &mut patch);
     }
+    let model = &g.nodes[i].routing;
+    let name = |id| {
+        g.find(Some(id))
+            .map_or("Missing track", |j| g.nodes[j].name.as_str())
+    };
+    let tap = |t| {
+        if t == rizz_engine::mix::v2::Tap::PreFader {
+            "before"
+        } else {
+            "after"
+        }
+    };
+    for send in &model.sends {
+        ui.colored_label(
+            DIM,
+            format!(
+                "Send {:.1} dB to {} {} the fader.",
+                send.db,
+                name(send.target),
+                tap(send.tap)
+            ),
+        );
+    }
+    if let Some(source) = model.duck_from {
+        ui.colored_label(
+            DIM,
+            format!(
+                "{} triggers ducking {} its fader ({} ms attack, {} ms release).",
+                name(source),
+                tap(model.duck.key_tap),
+                model.duck.attack_ms,
+                model.duck.release_ms
+            ),
+        );
+    }
+    for key in &model.device_keys {
+        ui.colored_label(
+            DIM,
+            format!(
+                "{} feeds the device key {} its fader without adding audio.",
+                name(key.source),
+                tap(key.tap)
+            ),
+        );
+    }
     (patch, commit)
 }
 
@@ -318,6 +366,7 @@ impl Routing {
 
 fn picker(ui: &mut Ui, g: &Graph, i: usize, route: Route, patch: &mut Patch) -> bool {
     let (title, off, hint) = match route {
+        Route::Key => return false,
         Route::Main => (
             "Sound goes to",
             "Final mix",
@@ -397,7 +446,7 @@ fn picker(ui: &mut Ui, g: &Graph, i: usize, route: Route, patch: &mut Patch) -> 
                     match route {
                         Route::Main => "Add a group in Mix Map first.",
                         Route::Copy => "Add a group, echo or room first.",
-                        Route::Space => "Add another track first.",
+                        Route::Space | Route::Key => "Add another track first.",
                     },
                 );
             }
@@ -421,7 +470,15 @@ fn picker(ui: &mut Ui, g: &Graph, i: usize, route: Route, patch: &mut Patch) -> 
             ui,
             if copy { "Copy level" } else { "Lower by" },
             &mut amount,
-            if copy { -60.0..=0. } else { 0.0..=24. },
+            if copy {
+                -60.0..=if g.nodes[i].patch.send_db > 0. {
+                    6.
+                } else {
+                    0.
+                }
+            } else {
+                0.0..=24.
+            },
             " dB",
         )
         .on_hover_text(hint);
