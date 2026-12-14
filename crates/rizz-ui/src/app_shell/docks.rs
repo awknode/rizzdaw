@@ -207,13 +207,7 @@ impl super::RizzUi {
             .is_some_and(|window| locked || window != state.detached)
         {
             state.gesture_window = None;
-            // Abandon stale drag IDs but keep routing projection and pending edit.
-            let view = &mut self.docks.mixer_view;
-            let routes = view.routes.take();
-            let edit = view.routing_edit.take();
-            *view = MixerView::new();
-            view.routes = routes;
-            view.routing_edit = edit;
+            self.docks.mixer_view.cancel_gesture();
             let result = model.apply(ModelAction::EndGesture);
             self.report(result);
         }
