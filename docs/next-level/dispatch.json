@@ -1685,7 +1685,6 @@
       ],
       "owns": [
         "crates/rizz-engine/src/mix/dsp.rs",
-        "crates/rizz-engine/src/mix/dsp/tests.rs",
         "crates/rizz-engine/tests/routing_compat.rs"
       ],
       "cr": "none",

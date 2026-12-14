@@ -60,7 +60,7 @@ writes this ledger. Each assignment records card, task, builder tier and
 identity, worktree, base, state, reviewer, escalation and evidence. The
 [board](dispatch.json) governs prerequisites and path leases. Each worktree
 has a separate target; build concurrency is capped across worktrees. The
-six design cards require independent review and accepted interfaces before
+eight design cards require independent review and accepted interfaces before
 their dependents can start. Windows-only outcomes remain open until verified.
 
 ### First dispatch · 2026-12-14
@@ -86,10 +86,10 @@ scheduled separately, at most four jobs across the host.
 |---|---|---|---|---|---|
 | Q1 | T-210 | I | A | active | Standalone gates, fixture, standalone locks |
 | Q2 | T-211 | F | A | active | WASAPI cycles; Windows pending |
-| Q3 | T-212 | F | A | active | Priority error and register; integrator owns checker pins |
+| Q3 | T-212 | F | A | review | `28743e5`; integrator owns checker pins |
 | Q4 | T-213 | A | A | ready | Next Astra slot; policy draft only |
 | Q5 | T-214 | F | F | active | Soak reporting; Windows pending |
-| Q7 | T-215 | F | F | active | Recording journey; excludes standalone lock |
+| Q7 | T-215 | F | F | blocked | `f9bd323` partial. Needs fake capture seam; excludes standalone lock |
 | V0 | T-216 | A | A | active | Forge design |
 | M0 | T-217 | A | A | active | Modulation design |
 | X0 | T-218 | A | A | active | Effects platform |
@@ -99,3 +99,35 @@ scheduled separately, at most four jobs across the host.
 | K8 | T-222 | F | F | active | Drum generators |
 | T5 | T-223 | F | F | active | Time edits |
 | D2 | T-224 | I | A | active | Milestone gates and handoff coordination |
+
+### Routing and windows · 2026-12-14
+
+Merged [PR #3](https://github.com/mojomast/rizzdaw/pull/3) head `ae67b07`
+into this preview at `69f0fb3`, without changing any in-flight base.
+`python3 docs/next-level/validate_dispatch.py --summary` → 98 cards,
+`dispatch.json OK` (69 Flash, 27 Astra, 2 integrator; 64 NL1, 28 NL2,
+5 NL3 and D2). B0 and B3 CR scope is owner-approved, including a frozen
+core key trait if required. B0 and W0 take the next available Astra slots
+after the ready wobble critical path. Bases are pinned at assignment.
+
+| Card | Task | Builder | Review | State | Prerequisites / lease |
+|---|---|---|---|---|---|
+| B0 | T-225 | A | A | ready | Routing v2 CR and red tests |
+| B1 | T-226 | A | A | blocked | B0; exclusive plan.rs/render.rs, sequence V8/M2 hooks |
+| B2 | T-227 | F | A | blocked | B1; add new compatibility tests only |
+| B3 | T-228 | A | A | blocked | B1 + X0; device key interface |
+| B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
+| B5 | T-230 | F | F | blocked | B2 + B3 |
+| B6 | T-231 | F | F | blocked | B2 + B3 + U0; coordinate U1 and W1 |
+| B7 | T-232 | F | F | blocked | B5 + B6 |
+| B8 | T-233 | F | A | blocked | B2 + B3 + B5; J7 |
+| W0 | T-234 | A | A | ready | Release-build viewport comparison |
+| W1 | T-235 | F | A | blocked | W0; integrator wires shared app paths |
+| W2 | T-236 | F | F | blocked | W1 + B6; serialize shared mixer view-model |
+| W3 | T-237 | F | F | blocked | W1; NL2 extra panels |
+
+NL1 gates: J1–J3, J7 (except plugins) and J8. For routing v1 retain
+byte-identical renders and v1 writes for representable patches. B2's board
+lease on `mix/dsp/tests.rs` was removed to enforce the owner's restriction.
+Compare `crates/rizz-engine/{tests/routing.rs,tests/routing_time.rs,src/mix/dsp/tests.rs}`
+against `745e4ab` before every routing merge. B cards only add tests.
