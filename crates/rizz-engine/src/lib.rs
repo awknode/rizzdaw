@@ -31,6 +31,7 @@ mod handle;
 pub mod inspire;
 mod instrument;
 pub mod mix;
+pub mod music;
 mod music_rack;
 mod null_io;
 mod offline;
