@@ -467,9 +467,19 @@ impl Engine {
     /// (R-RT-03). A host panic switches to silence-and-reset (§8); that last
     /// resort cannot make the panic machinery or its hook RT-safe.
     pub fn process_block(&mut self, out: &mut [&mut [f32]], frames: usize) {
+        self.process_with_tap(out, frames, None);
+    }
+
+    /// The optional offline tap borrows its destination for this call only.
+    pub(crate) fn process_with_tap(
+        &mut self,
+        out: &mut [&mut [f32]],
+        frames: usize,
+        tap: Option<(rizz_core::TrackId, &mut [[f32; 2]])>,
+    ) {
         let t0 = self.clock.now();
         let frames = frames.min(out.iter().map(|c| c.len()).min().unwrap_or(0));
-        let result = catch_unwind(AssertUnwindSafe(|| self.process_inner(out, frames)));
+        let result = catch_unwind(AssertUnwindSafe(|| self.process_inner(out, frames, tap)));
         if let Err(payload) = result {
             // Do not deallocate the payload on the audio thread.
             std::mem::forget(payload);
@@ -590,7 +600,12 @@ impl Engine {
         self.faulted = false;
     }
 
-    fn process_inner(&mut self, out: &mut [&mut [f32]], frames: usize) {
+    fn process_inner(
+        &mut self,
+        out: &mut [&mut [f32]],
+        frames: usize,
+        mut tap: Option<(rizz_core::TrackId, &mut [[f32; 2]])>,
+    ) {
         // 1. Bound both drains even under concurrent refills. Snapshot
         // commands first so plans submitted before them are visible too.
         let commands = self.cmds.slots();
@@ -670,7 +685,10 @@ impl Engine {
             }
             clear_sources(rt, n);
             transport.run(plan, rt, n, &mut tgain[..n]);
-            process_graph(plan, rt, n, &tgain[..n], meters, time);
+            let capture = tap
+                .as_mut()
+                .and_then(|(id, dst)| Some((plan.find_track(*id)?, dst.get_mut(off..off + n)?)));
+            process_graph(plan, rt, n, &tgain[..n], meters, time, capture);
             let (ml, mr) = (&rt.master.l[..n], &rt.master.r[..n]);
             for i in 0..n {
                 let l = final_sample(ml[i], &mut clipped);

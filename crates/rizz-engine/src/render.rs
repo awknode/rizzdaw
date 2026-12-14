@@ -276,6 +276,7 @@ pub(crate) fn process_graph(
     tgain: &[f32],
     meters: &mut rtrb::Producer<MeterFrame>,
     time: PluginTransport,
+    capture: Option<(usize, &mut [[f32; 2]])>,
 ) {
     let master = &mut rt.master;
     let mut monitor = false;
@@ -320,6 +321,15 @@ pub(crate) fn process_graph(
             t.r.copy_within(..n, plan.config.max_block);
         }
         mix_track(info, t, n, meters);
+    }
+    // Read the same post-fader planes as sends and keys. Final-mix PDC
+    // below mutates these buffers in-place, so capture before that step.
+    if let Some((index, dst)) = capture
+        && let Some(track) = rt.tracks.get(index)
+    {
+        for (pair, (&l, &r)) in dst.iter_mut().zip(track.l.iter().zip(&track.r)) {
+            *pair = [l, r];
+        }
     }
     master.l[..n].fill(0.0);
     master.r[..n].fill(0.0);
