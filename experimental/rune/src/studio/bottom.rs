@@ -393,4 +393,63 @@ mod tests {
         rt.frame(0.016);
         Ok(())
     }
+
+    fn full_studio_runtime() -> anyhow::Result<Runtime<Studio>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let song = crate::Score::load(&path, true)?;
+        Ok(Runtime::new(
+            Studio::new(song),
+            crate::view,
+            (1280., 720.),
+            rune::Env::new(true, 1.),
+        ))
+    }
+
+    #[test]
+    fn playhead_follow_pages_the_arrangement() -> anyhow::Result<()> {
+        let mut rt = full_studio_runtime()?;
+        rt.frame(0.0);
+        rt.update(|s, tx| {
+            let (left, ppt, width) = s.viewport.get();
+            assert!(ppt > 0. && width > 0., "arrangement viewport is live");
+            let span = width / ppt;
+            // Park the playhead two viewport-widths past the right edge.
+            s.position = (left + span * 2.5) as i64;
+            s.follow_tick(tx);
+        });
+        // The viewport tuple refreshes when the arrangement next renders —
+        // assert on the scroll state directly, then verify the re-rendered
+        // viewport agrees.
+        let (_, ppt, width) = rt.state.viewport.get();
+        let span = width / ppt;
+        let pos = rt.state.position as f32;
+        let left = rt.state.left;
+        assert!(
+            pos >= left && pos < left + span,
+            "follow re-anchored the scroll so the playhead is visible: pos={pos} window=[{left}, {})",
+            left + span
+        );
+        // And it must sit near the left edge (the 12% anchor), not the right.
+        assert!(pos - left < span * 0.5);
+        rt.frame(0.016);
+        let (rendered_left, ..) = rt.state.viewport.get();
+        assert_eq!(rendered_left, rt.state.left);
+        Ok(())
+    }
+
+    #[test]
+    fn playhead_follow_leaves_in_view_playback_alone() -> anyhow::Result<()> {
+        let mut rt = full_studio_runtime()?;
+        rt.frame(0.0);
+        rt.update(|s, tx| {
+            let (left, ppt, width) = s.viewport.get();
+            let span = width / ppt;
+            s.position = (left + span * 0.5) as i64;
+            let before = s.left;
+            s.follow_tick(tx);
+            assert_eq!(s.left, before, "visible playhead never moves the scroll");
+        });
+        Ok(())
+    }
 }

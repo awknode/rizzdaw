@@ -105,7 +105,10 @@ fn shortcuts(mut dialog: El, p: &Palette) -> El {
         ("Ctrl+4 / Ctrl+E", "Edit / open selected source"),
         ("Ctrl+5 / 6", "Notes / drums"),
         ("Ctrl+7 / 8 / 9", "Browser / output / routing"),
-        ("Ctrl+Shift+2 / 3 / 4 / 7", "Float or re-dock mixer / devices / editor / browser"),
+        (
+            "Ctrl+Shift+2 / 3 / 4 / 7",
+            "Float or re-dock mixer / devices / editor / browser",
+        ),
         ("Alt+1 / 2 / 3", "Notes / drums / sampler"),
         ("Alt+4 / 5 / 6", "Record / routing / ideas"),
         ("Ctrl++ / Ctrl+−", "Zoom in / out"),

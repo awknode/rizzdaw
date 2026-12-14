@@ -106,6 +106,19 @@ const COMMANDS: &[(&str, &str, Action)] = &[
         Show(Page::Drums),
     ),
     ("Toggle browser", "Ctrl+7", Run(|s, _| s.toggle_browser())),
+    (
+        "Toggle follow playhead",
+        "",
+        Run(|s, _| {
+            s.follow = !s.follow;
+            s.notice = if s.follow {
+                "Playhead follow on"
+            } else {
+                "Playhead follow off"
+            }
+            .into();
+        }),
+    ),
     ("Routing", "", Show(Page::Routing)),
     ("Sampler", "", Show(Page::Sampler)),
     (

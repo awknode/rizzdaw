@@ -122,6 +122,7 @@ pub struct Studio {
     viewport: Cell<(f32, f32, f32)>,
     playing: bool,
     position: i64,
+    follow: bool,
     master: [Live<[f32; 2]>; 2],
     meter_width: Cell<f32>,
     lost: bool,
@@ -201,6 +202,7 @@ impl Studio {
             viewport: Cell::default(),
             playing: false,
             position: 0,
+            follow: true,
             master: std::array::from_fn(|_| Live::new([-512., 0.])),
             meter_width: Cell::default(),
             lost: false,
@@ -383,6 +385,25 @@ impl Studio {
         };
     }
 
+    /// Page-style playhead follow: when the playhead leaves the visible
+    /// arrangement window during playback, re-anchor the scroll so it sits
+    /// just inside the left edge. Continuous scrubbing every frame is
+    /// visually noisy; paging matches what most DAWs ship as default. The
+    /// arrangement zone is always visible in the unified window, so this
+    /// applies on every page.
+    fn follow_tick(&mut self, tx: &mut Tx) {
+        let (left, ppt, width) = self.viewport.get();
+        if ppt <= 0. || width <= 0. {
+            return;
+        }
+        let span = width / ppt;
+        let pos = self.position as f32;
+        if pos < left || pos >= left + span {
+            self.left = (pos - span * 0.12).max(0.);
+            tx.instant();
+        }
+    }
+
     fn cursor_position(&self) {
         let (left, ppt, width) = self.viewport.get();
         let x = (self.position as f32 - left) * ppt;
@@ -443,6 +464,13 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     }
     s.position = info.position_ticks;
     finished |= automation::poll(s, tx);
+    // Page-style playhead follow: when the playhead leaves the visible
+    // arrangement window during playback, re-anchor the scroll so it sits
+    // just inside the left edge. Continuous scrubbing every frame is
+    // visually noisy; paging matches what most DAWs ship as default.
+    if s.playing && s.follow {
+        s.follow_tick(tx);
+    }
     s.cursor_position();
     let beat = s.position / rizz_core::PPQ;
     let levels = info
