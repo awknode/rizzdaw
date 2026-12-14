@@ -20,7 +20,7 @@ impl Workbench {
             .default_height(460.)
             .resizable(true)
             .show(ctx, |ui| {
-                let tabs = ["Print", "Plugin library"];
+                let tabs = ["Print", "Plugin library", "Arrange", "Automation"];
                 let mut focus = None;
                 let mut ids = [egui::Id::NULL; 8];
                 ui.horizontal_wrapped(|ui| {
@@ -57,6 +57,17 @@ impl Workbench {
                     .show(ui, |ui| {
                         ui.push_id(self.tab, |ui| match self.tab {
                             1 => s.library_ui(ui),
+                            2 => s.arrange_ui(ui),
+                            3 => {
+                                let document = s.document().clone();
+                                if let Some((instance,param)) = s.plugins.last_touched
+                                    && let Some(device) = crate::plugins::slots(&document).find(|d|matches!(d.kind(),rizz_core::DeviceKind::Clap {instance:key,..} if *key==instance)).map(|slot|slot.id())
+                                    && s.host().effect_automation_ids(instance).contains(&param)
+                                    && ui.button("Use last touched effect control").clicked() {
+                                    s.arm_lane(device,param);
+                                }
+                                s.lanes_ui(ui);
+                            }
                             _ => self.print(ui, s),
                         });
                     });

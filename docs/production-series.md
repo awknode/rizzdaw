@@ -33,4 +33,5 @@ apply `git apply docs/changes/T-170-cargo.patch` once before locked builds.
 * [Plugin timing and loop semantics](plugin-sync.md)
 * [Production tools → Print](flow-print.md)
 * [Production tools → Plugin library](flow-plugins.md)
+* [Production tools → Arrange](flow-arrange.md)
 * [Integration checks](evidence/T-178-linux.md)

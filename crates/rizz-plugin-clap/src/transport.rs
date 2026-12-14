@@ -35,7 +35,9 @@ impl PluginTransport {
         }
     }
 
-    pub(crate) fn offset(mut self, frames: usize) -> Self {
+    /// Clock at an automation sub-block inside the same transport segment.
+    #[must_use]
+    pub fn offset(mut self, frames: usize) -> Self {
         if self.playing {
             self.position = self.position.saturating_add_unsigned(frames as u64);
         }

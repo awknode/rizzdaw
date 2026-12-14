@@ -155,7 +155,7 @@ impl Windows {
             .open(&mut self.plugins)
             .vscroll(true)
             .show(ctx, |ui| {
-                if let Err(e) = plugin_controls(ui, s, &mut drag) {
+                if let Err(e) = plugin_controls(ui, s, &mut drag, &mut self.workbench) {
                     self.error = Some(e);
                 }
             });
@@ -233,6 +233,7 @@ fn plugin_controls(
     ui: &mut egui::Ui,
     s: &mut Session,
     drag: &mut Option<rizz_core::PluginInstanceId>,
+    workbench: &mut workbench::Workbench,
 ) -> Result<(), String> {
     let doc = s.document().clone();
     let mut any = false;
@@ -276,6 +277,7 @@ fn plugin_controls(
                         .map_err(|e| e.to_string())?;
                 }
             }
+            let automation = s.host().effect_automation_ids(instance);
             for p in s
                 .host()
                 .generic_params(instance)
@@ -294,6 +296,20 @@ fn plugin_controls(
                 );
                 if slider.dragged() {
                     *drag = Some(instance);
+                }
+                if automation.contains(&p.info.id)
+                    && p.is_editable()
+                    && !p.info.is_stepped
+                    && !p.info.is_hidden
+                {
+                    slider.context_menu(|ui| {
+                        if ui.button("Create automation lane").clicked() {
+                            s.arm_lane(slot.id(), p.info.id);
+                            workbench.tab = 3;
+                            workbench.open = true;
+                            ui.close();
+                        }
+                    });
                 }
                 if slider.changed() {
                     s.set_plugin_param(instance, p.info.id, value)?;

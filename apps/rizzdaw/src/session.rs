@@ -24,6 +24,7 @@ const STUDIO: &str = "org.rizzdaw.studio";
 pub mod arrange;
 mod freeze;
 mod fx;
+pub mod lanes;
 pub mod library;
 mod live_params;
 mod mix;
@@ -134,6 +135,7 @@ pub struct Session {
     extensions: Arc<Extensions>,
     saved_extensions: Arc<Extensions>,
     studio_epoch: u64,
+    lanes: lanes::Editor,
     source: Option<PathBuf>,
     saved: Option<Arc<Document>>,
     read_only: bool,
@@ -185,6 +187,7 @@ impl Session {
             saved_extensions: extensions.clone(),
             extensions,
             studio_epoch: 1,
+            lanes: lanes::Editor::default(),
             source: None,
             saved: Some(doc),
             read_only: false,

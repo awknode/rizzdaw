@@ -252,6 +252,8 @@ impl DeviceSig {
 
 /// Immutable per-device description.
 pub(crate) struct DeviceInfo {
+    pub(crate) curves: Vec<crate::automation::Curve>,
+    pub(crate) arrival: usize,
     pub(crate) score: Option<Box<crate::instrument::Score>>,
     pub(crate) id: DeviceId,
     pub(crate) sig: DeviceSig,
@@ -265,6 +267,7 @@ pub(crate) struct DeviceInfo {
 
 /// Mutable per-device state.
 pub(crate) struct DeviceRt {
+    pub(crate) automation: ParamBlock,
     pub(crate) proc: Option<DeviceProc>,
     /// Running dry history and wet warmup (R-DSP-04).
     pub(crate) bypass: rizz_dsp::BypassState,
@@ -796,6 +799,25 @@ impl Compiler<'_> {
         let mut tracks = Vec::with_capacity(doc.tracks().len());
         let mut track_rts = Vec::with_capacity(doc.tracks().len());
         let mut note_budget = 65536;
+        let mut lanes = Vec::new();
+        for track in doc.tracks() {
+            match crate::automation::Lanes::read(track) {
+                Ok(data) if lanes.len() + data.lanes.len() <= crate::automation::MAX_LANES => {
+                    lanes.extend(data.lanes)
+                }
+                Ok(_) => self.report.warn(
+                    CompileIssueKind::Validation,
+                    format!(
+                        "{}: effect automation skipped (64 lanes per project)",
+                        track.name()
+                    ),
+                ),
+                Err(e) => self.report.warn(
+                    CompileIssueKind::Validation,
+                    format!("{}: {e}", track.name()),
+                ),
+            }
+        }
         let mut has_score = false;
         for route in &graph.routes {
             let t = &doc.tracks()[route.document_index];
@@ -925,17 +947,47 @@ impl Compiler<'_> {
         let nodes = self.connect(&graph.routes, &mut tracks, &mut track_rts)?;
         // One i64 costs a stereo frame. Keep history even before a lane is
         // added so an edit can automate audio still in the device chains.
-        let history_len = tracks.iter().map(|t| t.departure).max().unwrap_or(0);
-        self.reserve_delay(history_len as u64)?;
-        let position_count =
-            if has_score || history_len > 0 || track_rts.iter().any(|rt| rt.channel.is_some()) {
-                cfg.max_block
-            } else {
-                0
-            };
-
-        let (mdevices, mdevice_rts) =
+        let mut history_len = tracks.iter().map(|t| t.departure).max().unwrap_or(0);
+        let (mut mdevices, mut mdevice_rts) =
             self.devices(doc.master().devices(), doc.tempo().get() as f32)?;
+        let mut master_arrival = history_len;
+        for d in &mut mdevices {
+            d.arrival = master_arrival;
+            master_arrival += d.latency as usize;
+        }
+        if !lanes.is_empty() {
+            for (d, rt) in tracks
+                .iter_mut()
+                .zip(&mut track_rts)
+                .flat_map(|(t, rt)| t.devices.iter_mut().zip(&mut rt.devices))
+                .chain(mdevices.iter_mut().zip(&mut mdevice_rts))
+            {
+                if !crate::automation::bind(&lanes, d, &time_map, self.plugins.instrument_host()) {
+                    self.report.warn(
+                        CompileIssueKind::Validation,
+                        format!(
+                            "{}: invalid effect automation target or range skipped",
+                            d.id
+                        ),
+                    );
+                }
+                if !d.curves.is_empty() {
+                    history_len = history_len.max(d.arrival);
+                    rt.automation = ParamBlock::new(d.descs.len());
+                }
+            }
+        }
+        self.reserve_delay(history_len as u64)?;
+        let position_count = if !lanes.is_empty()
+            || has_score
+            || history_len > 0
+            || track_rts.iter().any(|rt| rt.channel.is_some())
+        {
+            cfg.max_block
+        } else {
+            0
+        };
+
         if mdevices.iter().any(|d| d.score.is_some()) {
             self.report.error(
                 CompileIssueKind::Validation,
@@ -1055,6 +1107,11 @@ impl Compiler<'_> {
         let mut departures = vec![0; n];
         for (i, route) in routes.iter().enumerate() {
             let signal = arrivals[i] + tracks[i].latency;
+            let mut arrival = arrivals[i] as usize;
+            for d in &mut tracks[i].devices {
+                d.arrival = arrival;
+                arrival += d.latency as usize;
+            }
             let key = route.side.map_or(0, |j| departures[j]);
             departures[i] = signal.max(key);
             tracks[i].departure = departures[i] as usize;
@@ -1376,6 +1433,8 @@ impl Compiler<'_> {
         self.reserve_delay(2 * u64::from(latency))?;
         Ok((
             DeviceInfo {
+                curves: Vec::new(),
+                arrival: 0,
                 score: (has_instance && instrument_host.is_some()).then(Box::default),
                 id: slot.id(),
                 sig,
@@ -1387,6 +1446,7 @@ impl Compiler<'_> {
                 nonfinite,
             },
             DeviceRt {
+                automation: ParamBlock::new(0),
                 proc,
                 bypass: rizz_dsp::BypassState::new(latency),
                 in_l: vec![0.0; scratch].into_boxed_slice(),
