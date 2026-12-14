@@ -20,7 +20,7 @@ pub(super) const BLOCK: usize = 512;
 pub(super) struct Selection<'a> {
     pub rate: u32,
     pub reserved_bytes: u64,
-    frames: Range<usize>,
+    pub(super) frames: Range<usize>,
     tracks: &'a [TrackId],
 }
 

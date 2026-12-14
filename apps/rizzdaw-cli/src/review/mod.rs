@@ -1,4 +1,5 @@
 //! Local saved-revision policy. No export worker, plugin host, cache or temporary files.
+mod common;
 mod media;
 mod render;
 #[cfg(test)]
@@ -18,27 +19,13 @@ use serde_json::{Value, json};
 use crate::project::BuiltinParamCodec;
 use crate::{EXIT_INVALID_PROJECT, EXIT_IO_ERROR, EXIT_MISSING_MEDIA, EXIT_OK, EXIT_USAGE};
 
-#[derive(Clone, Copy, Debug)]
-struct Error(&'static str, &'static str);
-type Result<T> = std::result::Result<T, Error>;
+use common::{CANCEL, Cancel, Error, INVALID, Result, check, limit};
 const USAGE: Error = Error(
     "usage",
     "Expected review <project> --revision HASH --start TICKS --end TICKS [--track ID ...] [--cancel-file PATH]",
 );
-const CANCEL: Error = Error("cancelled", "Review cancelled or timed out");
-const INVALID: Error = Error("invalid_project", "Invalid or unsupported native project");
 const STALE: Error = Error("stale_revision", "Project changed; inspect again");
 const PROJECT_BYTES: u64 = 2 << 20;
-
-fn limit(message: &'static str) -> Error {
-    Error("limit", message)
-}
-
-type Cancel<'a> = dyn FnMut() -> bool + 'a;
-
-fn check(cancel: &mut Cancel<'_>) -> Result<()> {
-    if cancel() { Err(CANCEL) } else { Ok(()) }
-}
 
 struct Request<'a> {
     project: &'a Path,

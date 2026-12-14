@@ -1,6 +1,7 @@
 //! Shared non-RT supervisor for CLI and GUI exports (T-35). A fresh process
 //! owns the offline CLAP instances. Only the parent can publish its WAV.
 
+pub mod audition;
 pub mod chains;
 pub mod clip_gain;
 use std::collections::BTreeSet;

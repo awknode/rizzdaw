@@ -275,7 +275,12 @@ fn full_float_export_matches_every_frame_with_echo_automation_sustain_and_latenc
     assert_eq!(audition(&mut || true), Err("cancelled"));
     let preview = audition(&mut || false).unwrap();
     assert_eq!(preview.len(), 23975);
-    assert!(preview.iter().zip(reference).all(|(a,b)| a.map(f32::to_bits) == b.map(f32::to_bits)));
+    assert!(
+        preview
+            .iter()
+            .zip(reference)
+            .all(|(a, b)| a.map(f32::to_bits) == b.map(f32::to_bits))
+    );
     for (i, &frame) in reference.iter().enumerate() {
         assert_eq!(
             [signals[0].left[i], signals[0].right.unwrap()[i]],
