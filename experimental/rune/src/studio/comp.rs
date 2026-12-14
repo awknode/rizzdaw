@@ -10,6 +10,28 @@ pub struct State {
     fine: bool,
 }
 
+pub fn toggle_auto(s: &mut Studio) {
+    s.song.ctl.toggle_auto_crossfade();
+    s.notice = if s.song.ctl.auto_crossfade() {
+        "Automatic crossfades on · Move or trim clips into a partial overlap"
+    } else {
+        "Automatic crossfades off"
+    }
+    .into();
+}
+
+pub fn crossfade(s: &mut Studio) {
+    let mut ids = s.edit.group.clone();
+    if ids.is_empty()
+        && let Some(c) = s.selected()
+    {
+        ids.insert(c.id());
+    }
+    let group = s.edit.group.clone();
+    s.run(|ctl| ctl.toggle_crossfade(&ids));
+    s.edit.group = group;
+}
+
 fn pick(s: &Studio, id: ClipId, span: Option<Range<i64>>) -> impl Fn(&mut Studio) + use<> {
     let doc = s.song.doc().clone();
     move |s| {
@@ -40,6 +62,18 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         p.label("Comp  /  Crossfade", 22., 700., p.accent)
             .absolute(24. * u, 16. * u),
     );
+    let auto = s.song.ctl.auto_crossfade();
+    panel = panel.child(
+        p.control(
+            "comp-auto",
+            if auto { "Auto on" } else { "Auto off" },
+            86.,
+            auto,
+            toggle_auto,
+        )
+        .label("Automatic crossfades on move and trim")
+        .absolute(264. * u, 16. * u),
+    );
     let tracks = s.song.doc().tracks();
     let Some(track) = tracks.get(s.track) else {
         return panel.child(
@@ -55,7 +89,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         (s.clip + 1).min(track.clips().len()),
         track.clips().len()
     );
-    panel = panel.child(p.label(title, 14., 600., p.dim).absolute(270. * u, 21. * u));
+    if width >= 1040. {
+        panel = panel.child(p.label(title, 14., 600., p.dim).absolute(362. * u, 21. * u));
+    }
     for (j, (label, delta)) in [
         ("‹ Track", -1),
         ("Track ›", 1),

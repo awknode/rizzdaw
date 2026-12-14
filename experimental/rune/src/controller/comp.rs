@@ -4,11 +4,51 @@ use super::{
 };
 use rizz_core::{Clip, ConstantTempoMap, Passthrough, Track};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, ops::Range, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    sync::Arc,
+};
 
 const COMP: &str = "org.rizzdaw.comp.v1";
 const XFADE: &str = "org.rizzdaw.crossfade.v1";
 type Fields = Map<String, Value>;
+
+/// Left indices of isolated partial overlaps. A long earlier take can span
+/// multiple neighbours, so keep the furthest tail, not just the previous one.
+fn crossings(clips: &[Arc<Clip>]) -> impl Iterator<Item = usize> + '_ {
+    let mut tail = Ticks(0);
+    clips.windows(2).enumerate().filter_map(move |(i, pair)| {
+        let (a, b) = (&pair[0], &pair[1]);
+        let isolated = tail <= b.start() && clips.get(i + 2).is_none_or(|c| c.start() >= a.end());
+        tail = tail.max(a.end());
+        (isolated && a.start() < b.start() && b.start() < a.end() && a.end() < b.end()).then_some(i)
+    })
+}
+
+struct Crossing {
+    track: usize,
+    left: usize,
+    incoming: Fields,
+}
+
+impl Crossing {
+    fn enabled(&self) -> bool {
+        self.incoming.contains_key(XFADE)
+    }
+
+    fn apply(mut self, clips: &mut [Arc<Clip>], enabled: bool) {
+        if enabled {
+            self.incoming
+                .insert(XFADE.into(), json!(clips[self.left].id().to_string()));
+        } else {
+            self.incoming.remove(XFADE);
+        }
+        let target = &mut clips[self.left + 1];
+        let data = Passthrough::from_json(Value::Object(self.incoming).to_string());
+        *target = Arc::new((**target).clone().with_passthrough(data));
+    }
+}
 
 /// Ordered passes and audible regions (zero-based pass, absolute ticks).
 pub struct TakeStack<'a> {
@@ -179,23 +219,8 @@ impl DocumentController {
         Ok(())
     }
 
-    /// Check both neighbors and all earlier tails; never silently retarget a stale pair.
-    pub fn crossfade_state(&self, left: ClipId, right: ClipId) -> Result<bool> {
-        let (_, track, i) = self.comp_track(left)?;
-        let clips = track.clips();
-        let a = &clips[i];
-        let b = clips
-            .get(i + 1)
-            .filter(|b| b.id() == right)
-            .context("Choose adjacent clips")?;
-        ensure!(
-            a.start() < b.start()
-                && b.start() < a.end()
-                && a.end() < b.end()
-                && clips[..i].iter().all(|c| c.end() <= b.start())
-                && clips.get(i + 2).is_none_or(|c| c.start() >= a.end()),
-            "Need an isolated partial overlap"
-        );
+    fn crossing(&self, track: usize, clips: &[Arc<Clip>], i: usize) -> Result<Crossing> {
+        let (a, b) = (&clips[i], &clips[i + 1]);
         let first = self.pass_fields(a)?;
         let second = self.pass_fields(b)?;
         ensure!(
@@ -211,43 +236,143 @@ impl DocumentController {
                 "Unknown transition metadata"
             );
         }
-        let Some(value) = second.get(XFADE) else {
-            return Ok(false);
-        };
+        if let Some(value) = second.get(XFADE) {
+            ensure!(
+                value.as_str().and_then(|s| s.parse::<ClipId>().ok()) == Some(a.id()),
+                "Incoming clip already paired elsewhere"
+            );
+        }
+        Ok(Crossing {
+            track,
+            left: i,
+            incoming: second,
+        })
+    }
+
+    fn pair(&self, left: ClipId, right: ClipId) -> Result<Crossing> {
+        let (n, track, i) = self.comp_track(left)?;
+        let clips = track.clips();
         ensure!(
-            value.as_str().and_then(|s| s.parse::<ClipId>().ok()) == Some(left),
-            "Incoming clip already paired elsewhere"
+            clips.get(i + 1).is_some_and(|b| b.id() == right)
+                && crossings(clips).any(|index| index == i),
+            "Need an isolated partial overlap"
         );
-        Ok(true)
+        self.crossing(n, clips, i)
+    }
+
+    pub fn crossfade_state(&self, left: ClipId, right: ClipId) -> Result<bool> {
+        Ok(self.pair(left, right)?.enabled())
+    }
+
+    /// Placement edits only change clip geometry and lanes. Media and tempo
+    /// (used for coverage) are unchanged. Inspect the *final* sorted lanes.
+    fn selected_crossings(&self, doc: &Document, ids: &BTreeSet<ClipId>) -> Vec<Crossing> {
+        let mut pairs = Vec::new();
+        for (n, track) in doc.tracks().iter().enumerate() {
+            let clips = track.clips();
+            if !clips.iter().any(|c| ids.contains(&c.id()))
+                || rizz_engine::freeze::ensure_editable(track).is_err()
+                || fields(track.passthrough(), self.extensions.tracks.get(&track.id())).is_err()
+            {
+                continue;
+            }
+            for i in crossings(clips) {
+                if (ids.contains(&clips[i].id()) || ids.contains(&clips[i + 1].id()))
+                    && let Ok(pair) = self.crossing(n, clips, i)
+                {
+                    pairs.push(pair);
+                }
+            }
+        }
+        pairs
+    }
+
+    /// Pairs are in track order. Copy each affected lane at most once.
+    fn stage_crossings(doc: Arc<Document>, pairs: Vec<Crossing>, enabled: bool) -> Arc<Document> {
+        let mut edits = pairs
+            .into_iter()
+            .filter(|p| p.enabled() != enabled)
+            .peekable();
+        if edits.peek().is_none() {
+            return doc;
+        }
+        let mut tracks = doc.tracks().to_vec();
+        while let Some(n) = edits.peek().map(|p| p.track) {
+            let mut clips = tracks[n].clips().to_vec();
+            while let Some(pair) = edits.next_if(|p| p.track == n) {
+                pair.apply(&mut clips, enabled);
+            }
+            tracks[n] = Arc::new((*tracks[n]).clone().with_clips(clips));
+        }
+        Arc::new((*doc).clone().with_tracks(tracks))
+    }
+
+    pub fn auto_crossfade(&self) -> bool {
+        self.auto_crossfade
+    }
+
+    pub fn toggle_auto_crossfade(&mut self) {
+        self.auto_crossfade = !self.auto_crossfade;
+    }
+
+    pub(super) fn commit_placement(
+        &mut self,
+        next: Arc<Document>,
+        ids: &BTreeSet<ClipId>,
+        label: &str,
+    ) -> Result<()> {
+        let next = if self.auto_crossfade {
+            let pairs = self.selected_crossings(&next, ids);
+            Self::stage_crossings(next, pairs, true)
+        } else {
+            next
+        };
+        self.audio.rebuild(&next)?;
+        self.history.push(label, next);
+        Ok(())
+    }
+
+    pub fn toggle_crossfade(&mut self, ids: &BTreeSet<ClipId>) -> Result<()> {
+        let pairs = self.selected_crossings(self.project(), ids);
+        ensure!(
+            !pairs.is_empty(),
+            "Select either clip in an isolated partial audio overlap"
+        );
+        let enabled = pairs.iter().any(|p| !p.enabled());
+        self.commit_crossings(pairs, enabled)
     }
 
     pub fn set_crossfade(&mut self, left: ClipId, right: ClipId, enabled: bool) -> Result<()> {
-        if self.crossfade_state(left, right)? == enabled {
+        let pair = self.pair(left, right)?;
+        if pair.enabled() == enabled {
             return self.audio.ensure_ready();
         }
-        let (n, track, i) = self.comp_track(right)?;
-        let mut clips = track.clips().to_vec();
-        let mut map = self.pass_fields(&clips[i])?;
-        if enabled {
-            map.insert(XFADE.into(), json!(left.to_string()));
-        } else {
-            map.remove(XFADE);
-        }
-        let data = Passthrough::from_json(Value::Object(map).to_string());
-        clips[i] = Arc::new((*clips[i]).clone().with_passthrough(data));
-        self.commit_comp(
-            n,
-            clips,
+        self.commit_crossings(vec![pair], enabled)
+    }
+
+    fn commit_crossings(&mut self, pairs: Vec<Crossing>, enabled: bool) -> Result<()> {
+        ensure!(!self.history.in_gesture(), "Finish current gesture first");
+        let removed: Vec<_> = pairs
+            .iter()
+            .filter(|_| !enabled)
+            .map(|p| self.project().tracks()[p.track].clips()[p.left + 1].id())
+            .collect();
+        let next = Self::stage_crossings(self.project().clone(), pairs, enabled);
+        self.audio.rebuild(&next)?;
+        self.history.push(
             if enabled {
                 "Crossfade"
             } else {
                 "Remove crossfade"
             },
-        )?;
+            next,
+        );
         // CR-002 fills missing embedded keys on save. Undo owns the original
         // marker in the restored snapshot; never resurrect it via the side map.
-        if !enabled && let Some(extra) = self.extensions.clips.get_mut(&right) {
-            extra.remove(XFADE);
+        for right in removed {
+            if let Some(extra) = self.extensions.clips.get_mut(&right) {
+                extra.remove(XFADE);
+            }
         }
         Ok(())
     }
@@ -545,6 +670,100 @@ mod tests {
         );
         assert!(loaded.undo()?);
         assert!(loaded.crossfade_state(a, b)?);
+        Ok(())
+    }
+
+    #[test]
+    fn automatic_lane_move_is_opt_in_and_single_undo() -> Result<()> {
+        let (_dir, mut ctl, a, b) = fixture(7680, |_| {})?;
+        assert!(!ctl.auto_crossfade());
+        ctl.move_clip(b, -960)?;
+        assert!(!ctl.crossfade_state(a, b)?);
+        let first = ctl.project().tracks()[0].id();
+        let second = ctl.add_track("Other")?;
+        ctl.move_clip_to(b, 0, Some(second))?;
+        let before = ctl.project().clone();
+        ctl.toggle_auto_crossfade();
+        ctl.move_clip_to(b, 0, Some(first))?;
+        assert!(ctl.crossfade_state(a, b)?);
+        assert!(ctl.move_clip(a, 120).is_err());
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert!(ctl.auto_crossfade());
+        assert!(ctl.redo()?);
+        assert!(ctl.crossfade_state(a, b)?);
+        Ok(())
+    }
+
+    #[test]
+    fn automatic_trim_preserves_metadata_and_custom_fades() -> Result<()> {
+        let (_dir, mut ctl, a, b) = fixture(6720, |clips| {
+            clips[0]["length_ticks"] = json!(6720);
+            clips[1]["fade_out_ticks"] = json!(120);
+        })?;
+        let before = ctl.project().clone();
+        ctl.toggle_auto_crossfade();
+        ctl.trim_clip(a, rizz_core::edit::TrimEdge::End, 960)?;
+        let copy = DocumentController::open(ctl.save_copy()?, true)?;
+        assert!(copy.crossfade_state(a, b)?);
+        assert_eq!(
+            copy.project().tracks()[0].clip(b).unwrap().fade_out(),
+            Ticks(120)
+        );
+        assert_eq!(
+            copy.extensions().clips[&b]["future"],
+            json!({"nested":[1,false]})
+        );
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert!(!ctl.undo_stack().can_undo());
+        Ok(())
+    }
+
+    #[test]
+    fn group_move_and_selection_toggle_cover_both_edges_atomically() -> Result<()> {
+        let (_dir, mut ctl, a, b) = fixture(6720, |clips| {
+            let mut third = clips[1].clone();
+            third["id"] = json!(ClipId::new().to_string());
+            third["start_ticks"] = json!(14400);
+            clips.as_array_mut().unwrap().push(third);
+        })?;
+        let c = ctl.project().tracks()[0].clips()[2].id();
+        let before = ctl.project().clone();
+        ctl.toggle_auto_crossfade();
+        ctl.move_selection(&[a, b].into(), 960, 0)?;
+        assert!(ctl.crossfade_state(a, b)? && ctl.crossfade_state(b, c)?);
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert!(ctl.redo()?);
+        ctl.toggle_crossfade(&[b].into())?;
+        assert!(!ctl.crossfade_state(a, b)? && !ctl.crossfade_state(b, c)?);
+        ctl.toggle_crossfade(&[a].into())?;
+        assert!(ctl.crossfade_state(a, b)? && !ctl.crossfade_state(b, c)?);
+        ctl.toggle_crossfade(&[b].into())?;
+        assert!(ctl.crossfade_state(a, b)? && ctl.crossfade_state(b, c)?);
+        assert!(ctl.undo()?);
+        assert!(ctl.crossfade_state(a, b)? && !ctl.crossfade_state(b, c)?);
+        Ok(())
+    }
+
+    #[test]
+    fn protected_neighbor_is_not_rewritten_by_automatic_or_manual_action() -> Result<()> {
+        let (_dir, mut ctl, a, b) = fixture(7680, |clips| clips[1]["locked"] = json!(true))?;
+        let original = ctl.project().tracks()[0]
+            .clip(b)
+            .unwrap()
+            .passthrough()
+            .clone();
+        ctl.toggle_auto_crossfade();
+        ctl.move_clip(a, 960)?;
+        assert!(ctl.toggle_crossfade(&[a].into()).is_err());
+        assert_eq!(
+            ctl.project().tracks()[0].clip(b).unwrap().passthrough(),
+            &original
+        );
+        assert!(ctl.undo()?);
+        assert!(!ctl.undo_stack().can_undo());
         Ok(())
     }
 
