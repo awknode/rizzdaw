@@ -39,10 +39,8 @@ fn envelope() -> Value {
     json!({"id":DeviceId::new(),"enabled":true,"version":1,"patch":{"version":1,"set":{}}})
 }
 
-#[test]
-fn raw_entry_and_score_limits_apply_before_compaction_to_the_affected_track_only() {
+fn print_project() -> (String, Extensions, TrackId) {
     use rizz_core::{Clip, ClipId, MediaId, MediaRef, Passthrough, Ticks, document::Blake3Hex};
-    use rizz_persist::decode_json;
     let media = MediaId::new();
     let wav = MediaRef::new(
         media,
@@ -71,6 +69,13 @@ fn raw_entry_and_score_limits_apply_before_compaction_to_the_affected_track_only
     let t = (*doc.tracks()[0]).clone().with_clip(Arc::new(print));
     doc = doc.with_tracks(vec![Arc::new(t), Arc::new(other)]);
     let json = String::from_utf8(to_json_bytes(&doc, &extra, &NoCodec, false).unwrap()).unwrap();
+    (json, extra, first)
+}
+
+#[test]
+fn raw_entry_and_score_limits_apply_before_compaction_to_the_affected_track_only() {
+    use rizz_persist::decode_json;
+    let (json, extra, first) = print_project();
     let loaded = decode_json(json.as_bytes(), &Known).unwrap();
     assert!(loaded.document.tracks()[0].native_instrument().is_some());
     for (prefix, padding) in [
@@ -103,6 +108,84 @@ fn raw_entry_and_score_limits_apply_before_compaction_to_the_affected_track_only
             let reopened = rizz_persist::open_project(&path, &Known).unwrap();
             assert_eq!(*reopened.document, edited);
             assert!(reopened.document.tracks()[0].native_instrument().is_none());
+        }
+    }
+}
+
+#[test]
+fn studio_supplement_and_rejected_score_survive_verified_save_together() {
+    let (json, _, _) = print_project();
+    let padding = " ".repeat(128 * 1024);
+    let padded = json.replace("\"source\"", &format!("\"source\"{padding}"));
+    let mut old = rizz_persist::decode_json(padded.as_bytes(), &NoCodec).unwrap();
+    old.extensions
+        .extensions
+        .insert("org.rizzdaw.studio".into(), json!(1));
+    let dir = common::TempDir::new("studio-side-map");
+    for name in ["saved.rizz", "saved.rizz.json"] {
+        let path = dir.join(name);
+        rizz_persist::save_atomic(
+            &path,
+            &old.document,
+            &old.extensions,
+            &NoCodec,
+            &Default::default(),
+        )
+        .unwrap();
+        let new = rizz_persist::open_project(&path, &Known).unwrap();
+        assert_eq!(new.extensions.extensions["org.rizzdaw.studio"], 1);
+        let track = &new.document.tracks()[0];
+        assert!(track.native_instrument().is_none());
+        assert!(
+            track.clips()[0]
+                .passthrough()
+                .as_json()
+                .unwrap()
+                .contains(&padding)
+        );
+        assert!(new.document.tracks()[1].native_instrument().is_some());
+    }
+}
+
+#[test]
+fn pretty_export_keeps_an_exact_limit_print_eligible() {
+    let (json, _, _) = print_project();
+    let entry = format!(r#"{{"name":"{}"}}"#, "x".repeat(131_061));
+    assert_eq!(entry.len(), 128 * 1024);
+    let input = json.replace(r#"{"name":"source"}"#, &entry);
+    let dir = common::TempDir::new("exact-score");
+    for codec in [&NoCodec as &dyn ParamCodec, &Known] {
+        let loaded = rizz_persist::decode_json(input.as_bytes(), codec).unwrap();
+        let bytes = to_json_bytes(&loaded.document, &loaded.extensions, codec, true).unwrap();
+        assert!(std::str::from_utf8(&bytes).unwrap().contains(&entry));
+        let path = dir.join("pretty.rizz.json");
+        rizz_persist::save_atomic(
+            &path,
+            &loaded.document,
+            &loaded.extensions,
+            codec,
+            &Default::default(),
+        )
+        .unwrap();
+        let new = rizz_persist::open_project(&path, &Known).unwrap();
+        assert!(new.document.tracks()[0].native_instrument().is_some());
+    }
+}
+
+#[test]
+fn ambiguous_print_identity_is_rejected_before_canonicalization() {
+    let (json, _, _) = print_project();
+    let value: Value = serde_json::from_str(&json).unwrap();
+    let id = format!("\"id\":{}", value["project"]["tracks"][0]["clips"][0]["id"]);
+    let repeated = json.replacen(&id, &format!("{id},{id}"), 1);
+    assert_ne!(json, repeated);
+    for n in [0, 128 * 1024] {
+        let padded = repeated.replace("\"source\"", &format!("\"source\"{}", " ".repeat(n)));
+        for codec in [&Known as &dyn ParamCodec, &NoCodec] {
+            assert!(matches!(
+                rizz_persist::decode_json(padded.as_bytes(), codec),
+                Err(rizz_persist::PersistError::InvalidValue(_))
+            ));
         }
     }
 }
