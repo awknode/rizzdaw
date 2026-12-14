@@ -318,11 +318,70 @@ fn stale_generation_or_stop_rejects_even_a_finished_print() {
         } else {
             s.media.refresh_stretch(&before, generation.wrapping_add(1));
         }
+        // No tick: a gesture or an earlier verification batch can keep the
+        // result queued indefinitely. Cancellation must release its owner now.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while s.media.stretch_workers.print.busy() {
+            assert!(
+                Instant::now() < deadline,
+                "cancelled worker still waiting for publication"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(s.media.loading.len(), 1);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
         settle(&mut s);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
         assert_eq!(s.document(), &before);
         assert_eq!(s.undo_len(), history);
     }
+}
+
+#[test]
+fn shared_reader_invalidation_after_render_prevents_commit() {
+    use rizz_media::stream::{Error, PagePool};
+    let (dir, mut s, request) = fixture();
+    let before = s.document().clone();
+    let mut editor = DocumentController::new(before.clone());
+    let Native::Paged(source) = scan_source(&dir) else {
+        unreachable!()
+    };
+    let edit = Edit::new(&before, request.clip, 1.5, Transform::default()).unwrap();
+    let folder = dir.path().join("Prints");
+    let generation = s.paged_generation();
+    s.media
+        .print_stretch(
+            edit,
+            Native::Paged(source.clone()),
+            generation,
+            folder.clone(),
+            &s.audio,
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !s.media.loading.front().unwrap().worker.is_finished() {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    // A different pool observes the changed binding after the print worker's
+    // last successful read. No generation change or UI refresh intervenes.
+    let (mut pool, _reader) = PagePool::new(1, 1).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(source.path())
+        .unwrap()
+        .set_len(0)
+        .unwrap();
+    assert!(matches!(pool.request(&source, 0), Err(Error::Changed)));
+    assert_eq!(s.paged_generation(), generation);
+    s.media.poll(&mut editor, &mut s.audio).unwrap();
+    assert!(s.media.loading.is_empty());
+    assert_eq!(editor.document(), &before);
+    assert_eq!(editor.undo_len(), 0);
+    assert_eq!(s.media.loaded_paths.len(), 1);
+    settle(&mut s);
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
 }
 
 #[test]
@@ -402,7 +461,7 @@ fn reset_keeps_blocked_workers_charged_until_they_exit() {
     let edit = Edit::new(s.document(), request.clip, 1.5, Transform::default()).unwrap();
     s.media
         .render_import(DropAt::Stretch(edit), &s.audio, move || {
-            let _ = wait_print.recv();
+            let _ = wait_print.recv_timeout(Duration::from_secs(10));
             Err("cancelled test render".into())
         })
         .unwrap();
@@ -410,11 +469,12 @@ fn reset_keeps_blocked_workers_charged_until_they_exit() {
         .stretch_workers
         .listen
         .start("held-listen", move |_| {
-            let _ = wait_listen.recv();
+            let _ = wait_listen.recv_timeout(Duration::from_secs(10));
             Ok(None)
         })
         .unwrap();
-    s.open(&project).unwrap();
+    assert!(s.open(&project).unwrap_err().contains("Save or discard"));
+    s.open_confirmed(&project).unwrap();
     assert!(
         s.media
             .stretch_workers

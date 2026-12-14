@@ -933,6 +933,98 @@ fn scanned_clap_gain_after_compressor_matches_half_the_dry_mix() {
     failure(&wet, "Unavailable CLAP");
 }
 
+#[path = "../../../crates/rizz-plugin-clap/tests/common/mod.rs"]
+mod clap_fixture;
+
+fn check_clap_process_failure(paged: bool) {
+    use rizz_core::{Passthrough, PluginInstanceId};
+    use rizz_plugin::{CacheEntry, EntryStatus, FileKey, ScanCache};
+    use serde_json::json;
+
+    let temp = TempDir::new("clap-process");
+    let dir = &temp.path;
+    let path = clap_fixture::plugin_path(clap_fixture::Variant::Instrument);
+    let cache_path = dir.join("plugins.json");
+    let mut cache = ScanCache::new();
+    cache.upsert(CacheEntry {
+        key: FileKey::from_file(&path).unwrap(),
+        status: EntryStatus::Ok {
+            plugins: rizz_plugin_clap::scan_one(&path).unwrap(),
+        },
+    });
+    cache.save(&cache_path).unwrap();
+
+    // A separate silent audio track exercises the actual paged driver even
+    // when the instrument replaces its own backing clip with a live score.
+    let (media, id, _) = write_media(dir, "silent.wav", vec![0.; 96_000], 48_000);
+    let clip = || Clip::new(ClipId::new(), id, Ticks::ZERO, Ticks(3840)).unwrap();
+    let base = project_with_clip("pulse", media, id, clip(), vec![]);
+    let pulse = DeviceSlot::new(
+        DeviceId::new(),
+        DeviceKind::Clap {
+            plugin_id: "org.rizzdaw.test-pulse".into(),
+            plugin_name: "Pulse".into(),
+            instance: PluginInstanceId::new(),
+            state: None,
+        },
+    );
+    let track =
+        Track::new(TrackId::new(), "Pulse", Rgb::new(1, 2, 3)).with_devices(vec![Arc::new(pulse)]);
+    // Pulse accepts 16 voices and returns a CLAP process error on the 17th.
+    // Start after several good blocks so partial output must be discarded.
+    for voices in [16, 17] {
+        let notes: Vec<_> = (60..60 + voices)
+            .map(|key| json!({"start": 240, "duration": 960, "key": key, "velocity": 4}))
+            .collect();
+        let data = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+            "version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Chromatic",
+            "notes":notes
+        }}});
+        let score = clip().with_passthrough(Passthrough::from_json(data.to_string()));
+        let doc = base
+            .clone()
+            .with_track(Arc::new(track.clone().with_clip(Arc::new(score))));
+        let project = save_project(dir, "pulse.rizz", &doc);
+        let out = dir.join(format!("voices-{voices}.wav"));
+        let result = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+            .env("RIZZ_PAGED_EXPORT", if paged { "1" } else { "0" })
+            .arg("render")
+            .arg(project)
+            .arg(&out)
+            .args([
+                "--range",
+                "1",
+                "--block",
+                "512",
+                "--trust-instruments",
+                "--plugin-cache",
+            ])
+            .arg(&cache_path)
+            .output()
+            .unwrap();
+        let log = stderr(&result);
+        assert_eq!(log.contains("paged export: verified WAV"), paged, "{log}");
+        if voices == 16 {
+            assert_success(&result);
+            assert!(read_float_wav(&out).1.iter().any(|v| v.abs() > 0.1));
+        } else {
+            assert_eq!(result.status.code(), Some(4), "{log}");
+            assert!(!out.exists());
+        }
+        no_staging(dir);
+    }
+}
+
+#[test]
+fn resident_clap_process_failure_prevents_publication() {
+    check_clap_process_failure(false);
+}
+
+#[test]
+fn paged_clap_process_failure_prevents_publication() {
+    check_clap_process_failure(true);
+}
+
 #[cfg(any(windows, target_os = "linux"))]
 #[path = "../../../crates/rizz-plugin-clap/tests/common/vst_fixture.rs"]
 mod vst_fixture;

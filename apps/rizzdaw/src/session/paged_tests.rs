@@ -288,6 +288,73 @@ fn device_session(path: &Path) -> (Session, rizz_audio_io::fake::FakeBackend) {
 }
 
 #[test]
+fn paged_fallback_coalesces_slow_resample_and_rechecks_latest_rate() {
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let (mut s, fake) = device_session(root.path());
+    let paged = s.document().tracks()[0].clips()[0].media();
+    // Fresh drops stay resident, so both kinds of rate work are necessary.
+    let path = root.path().join("resident.wav");
+    write(&path, 4096);
+    s.apply(ModelAction::ImportFiles {
+        paths: vec![path],
+        track: None,
+        at_ticks: 0,
+    })
+    .unwrap();
+    settle(&mut s);
+    let resident = s.document().tracks()[1].clips()[0].media();
+    s.audio.transport(TransportCmd::Seek(Ticks(960)));
+    s.audio.transport(TransportCmd::Play);
+    settle(&mut s);
+    fake.render(250).unwrap();
+    assert!(s.audio.status().playing);
+
+    // Hold the resident job before slot publication. A second scheduling
+    // pass would observe the empty slot and enqueue a duplicate instead of
+    // hanging as it would if the worker were already inside get_or_resample.
+    let (release, gate) = std::sync::mpsc::sync_channel(1);
+    s.media.resample_gate = Some(gate);
+    let switch = |s: &mut Session, rate| {
+        s.audio
+            .io
+            .open(rizz_audio_io::AudioSettings {
+                sample_rate: Some(rate),
+                ..Default::default()
+            })
+            .unwrap();
+        s.tick().unwrap();
+    };
+    switch(&mut s, 44_100);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !s
+        .notices
+        .iter()
+        .any(|n| n.contains("resident audio (Resample)"))
+    {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+        s.tick().unwrap();
+    }
+    assert_eq!(s.media.pending(), 1);
+    assert!(s.audio.cache.contains(paged, 44_100));
+    assert!(!s.audio.cache.contains(resident, 44_100));
+    s.audio.transport(TransportCmd::Stop);
+    s.tick().unwrap();
+    for rate in [48_000, 44_100, 48_000] {
+        switch(&mut s, rate);
+        assert_eq!(s.media.pending(), 1);
+        assert!(s.audio.plan.is_none());
+    }
+    release.send(()).unwrap();
+    settle(&mut s);
+    fake.render(256).unwrap();
+    assert!(!s.audio.status().playing);
+    assert_eq!(s.audio.status().position_samples, 24_250);
+    assert!(s.audio.cache.contains(paged, 48_000));
+    assert!(s.audio.cache.contains(resident, 48_000));
+}
+
+#[test]
 fn paged_device_rate_switch_verifies_resident_and_keeps_ticks() {
     let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let (mut s, fake) = device_session(root.path());
