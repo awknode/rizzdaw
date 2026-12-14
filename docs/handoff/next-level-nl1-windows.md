@@ -104,8 +104,10 @@ cargo test --locked -p rizzdaw --lib session::mix::
 
 Retain the v1 bit comparisons and add J7's muted key, timing, solo, Return
 and built-in sidechain cases. On Compressor and Gate, verify external key
-selection, high-pass off by default and 20–500 Hz adjustment. Check that the
-fourth row stays reachable in a compact dock. Rebind to silence after a
+selection, high-pass off by default and 20–500 Hz adjustment. Check all
+three Compressor key controls fit the third row without overlapping labels
+at 1280×720, then repeat at 125% and 150%. Inspect the Windows Devices dock
+snapshot before accepting an intentional change. Rebind to silence after a
 sustained key, bypass and re-enable during a delayed pulse, then move or
 delete a keyed insert and undo/redo. Confirm no key leaks to the main mix
 and the binding returns with the insert after undo.
