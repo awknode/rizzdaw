@@ -8,7 +8,54 @@ AMD EPYC 7742, Linux 6.12.113+deb13-cloud-amd64 x86_64 glibc 2.41,
 rustc 1.100.1, unknown power mode, **busy shared VM** with concurrent builds.
 No quiet-host, device, worker or throughput qualification.
 
-## Measurement and results
+## Review follow-up — no promotion
+
+**The original measurements below are unqualified.** They used five pairs
+(three scan-first, two index-first) and 256 timed calls per run. The positive
+deep median hid regressions: recomputing from the retained CSV, candidate
+minus scan misses by pair were +10, +9, −2, −8, −1. That is **19 additional
+misses** across losing pairs even though the net increase was eight. Pair 0
+regressed 1064.35% in p99. Near-dense had nine additional misses despite a
+lower total; wide64 had 31. These are retrospective arithmetic checks, not
+new benchmarks. The old CSV cannot reconstruct raw service times.
+
+For future quiet-host trials:
+
+* Use the updated release probe: 32 warm-ups, **1,024 timed calls** per run
+  (262,144 measured frames), at least six pairs, even count, strictly alternating
+  AB/BA. A = scan, B = index. Keep the arms balanced. Dense and strip clips now
+  span 12,000 ticks; the outlier starts at 12,001. Do not pool these changed
+  fixtures with earlier results. The comparator accepts 256-call observations
+  for diagnostics only and rejects inconsistent lengths within pairs.
+* Report the worst pair (zero-based) and largest p99 regression, floored at zero,
+  alongside the median. The summary includes signed per-pair B−A deltas and
+  sums of positive deltas separately for deadline misses and engine xruns.
+  Any additional miss or xrun blocks promotion. A pair below the predeclared
+  p99 bound blocks promotion even with a good median. Never add overlapping
+  counters or offset a loss with another pair's improvement.
+* **Promotion is explicitly refused** without independent full-output oracles
+  for nonlinear strips, edit/retirement continuity and the feedback tail after
+  frame 36,000. Exact repeat/scan digest equality alone cannot detect a shared
+  defect. A case without timing blockers is not a device or worker qualification.
+* Choose a fresh **durable** archive directory outside disposable build targets.
+  Retain raw JSON (including every timing array, fixture and PCM digests,
+  executable hash and build SHA), its `.sha256` sidecar and report together.
+  Publish the report's `raw_sha256` separately with trial evidence. Reanalysis
+  checks the sidecar against exact bytes; this detects corruption, not forgery.
+
+```sh
+python3 -B benches/perf/matrix.py "$archive/raw.json" "$archive/report.json" --probe "$probe" --revision "$build_sha" --power "$power" --pairs 6
+python3 -B benches/perf/matrix.py "$archive/raw.json" "$archive/recheck.json"
+```
+
+Review checks: `python3 -B benches/perf/test_matrix.py` red `485fb27` exit 1
+(three errors), then exit 0 (nine passed). `git diff --check` and
+`bash /tmp/opencode/rd-env env CARGO_BUILD_JOBS=1 CARGO_TARGET_DIR=/dev/shm/c188 cargo fmt --manifest-path benches/perf/Cargo.toml -- --check`
+exit 0. No quiet host; updated Rust duration/fixture constants were formatted
+but not rebuilt or benchmarked. Original checks and command lines below refer
+only to the historical probe.
+
+## Historical measurement and results (unqualified)
 
 [All 130 run records](../../benches/perf/T-188-linux.csv), in acquisition order,
 include input BLAKE3 (serialized stable-ID document including source mono f32 LE

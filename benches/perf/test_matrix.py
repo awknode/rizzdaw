@@ -77,7 +77,7 @@ class Comparison(unittest.TestCase):
         import struct
         # Deterministic silence, shifted first impulse and quiet wrong channel.
         for frame, right in ((0, 0.), (24001, 0.), (24000, 0.01)):
-            data = bytearray(65536*8)
+            data = bytearray(262144*8)
             if frame:
                 struct.pack_into("<ff", data, (frame-8192)*8, 0.5, right)
                 struct.pack_into("<ff", data, (36000-8192)*8, 0.125, 0.)
