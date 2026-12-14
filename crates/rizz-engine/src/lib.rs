@@ -21,6 +21,7 @@ pub mod alignment;
 pub mod alloc_guard;
 pub mod analysis;
 pub mod automation;
+mod clip_index;
 mod clock;
 pub mod compose;
 mod config;
@@ -45,6 +46,7 @@ pub use adapters::{
     ProcessorFactory, VecMediaBuffer,
 };
 pub use adapters_impl::{DspProcessorFactory, MediaCacheProvider};
+pub use clip_index::ClipLookup;
 pub use clock::{Clock, MonotonicClock};
 pub use config::EngineConfig;
 pub use engine::{Engine, EngineError, EngineParts, TRANSPORT_FADE_MS};

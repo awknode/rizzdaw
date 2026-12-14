@@ -13,6 +13,7 @@ use rizz_core::engine_api::EngineStatus;
 
 #[derive(Default)]
 struct Probe {
+    panic_next: std::sync::atomic::AtomicBool,
     frames: AtomicU64,
     rate: AtomicU32,
     prepares: Mutex<Vec<(u32, usize)>>,
@@ -30,6 +31,10 @@ impl AudioRenderer for TestRenderer {
             .push((sample_rate, max_block));
     }
     fn process(&mut self, out: &mut [&mut [f32]], frames: usize) {
+        assert!(
+            !self.0.panic_next.swap(false, Ordering::Relaxed),
+            "injected renderer fault"
+        );
         out[0][..frames].fill(0.25);
         out[1][..frames].fill(-0.25);
         self.0.frames.fetch_add(frames as u64, Ordering::Relaxed);
@@ -129,6 +134,30 @@ fn busy_callback_during_baseline_is_silent_and_invalidates_fixed_size() {
     assert_eq!(s.bins, [(256, 1)]);
     assert_eq!(s.skipped, 1);
     assert_eq!(s.fixed_size(), None);
+}
+
+#[test]
+fn renderer_panic_invalidates_only_the_faulted_generation() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    let old = measure(&r.io);
+    r.fake.render(256).unwrap();
+    r.probe.panic_next.store(true, Ordering::Relaxed);
+    assert_eq!(r.fake.render(256).unwrap(), [0.0; 512]);
+    assert!(r.status.snapshot().fault_reset);
+    assert!(old.interrupted());
+    let same = measure(&r.io);
+    assert!(same.interrupted());
+    assert!(r.io.try_reprepare());
+    let fresh = measure(&r.io);
+    r.fake.render(256).unwrap();
+    assert_eq!(r.fake.open_count(), 1);
+    assert!(!r.status.snapshot().fault_reset);
+    assert!(fresh.summary().generation > old.summary().generation);
+    assert_eq!(fresh.summary().fixed_size(), Some(256));
+    assert!(same.interrupted());
+    assert!(old.interrupted());
+    assert_eq!(old.summary().fixed_size(), None);
 }
 
 #[test]

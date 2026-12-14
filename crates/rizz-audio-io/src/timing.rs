@@ -115,10 +115,10 @@ impl CallbackTiming {
 
     pub fn interrupted(&self) -> bool {
         self.interrupted.load(Relaxed)
-            || self
-                .format
-                .get()
-                .is_some_and(|f| f.signals.failed.load(Relaxed))
+            || self.format.get().is_some_and(|f| {
+                f.signals.stream_failed.load(Relaxed)
+                    || f.signals.renderer_failed_generation.load(Relaxed) == f.generation
+            })
     }
 
     pub(crate) fn record(&self, frames: usize, rate: u32, elapsed: Duration) {
