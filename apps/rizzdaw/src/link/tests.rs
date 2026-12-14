@@ -11,6 +11,136 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::RizzApp;
+use rizz_ui::model::ModelAction;
+use uuid::Uuid;
+
+pub(super) fn import(session: &mut Session, path: &std::path::Path) {
+    let mut wav = hound::WavWriter::create(
+        path,
+        hound::WavSpec {
+            channels: 1,
+            sample_rate: 48000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .unwrap();
+    for _ in 0..24000 {
+        wav.write_sample(256_i16).unwrap();
+    }
+    wav.finalize().unwrap();
+    session
+        .apply(ModelAction::ImportFiles {
+            paths: vec![path.to_owned()],
+            track: None,
+            at_ticks: 960,
+        })
+        .unwrap();
+    let start = Instant::now();
+    while session.busy() {
+        session.tick().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(session.selection().clips.len(), 1);
+}
+
+#[test]
+fn proposal_round_trip_and_real_local_buttons() {
+    let dir = stage();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 720.))
+        .build_ui_state(
+            |ui, app: &mut Option<RizzApp>| {
+                app.get_or_insert_with(|| RizzApp::null_audio(ui.ctx(), dir.path()).unwrap())
+                    .ui(ui);
+            },
+            None,
+        );
+    h.run_steps(4);
+    let app = h.state_mut().as_mut().unwrap();
+    import(&mut app.session, &dir.path().join("private.wav"));
+    let before = app.session.undo_len();
+    let path = pairing::directory(&app.session.paths)
+        .unwrap()
+        .join("gain.json");
+    app.link.server = Some(Server::start(&app.session, &path, false, true).unwrap());
+    let pair = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    h.run_steps(6);
+    let hello = roundtrip(
+        &pair,
+        json!({"action":"negotiate","capability":"clip_gain.v1"}),
+        || h.run_steps(1),
+    );
+    let epoch = &hello["epoch"];
+    assert!(epoch.is_string(), "{hello}");
+    let page = roundtrip(
+        &pair,
+        json!({"action":"selection","capability":"clip_gain.v1","params":{"epoch":epoch,"offset":0}}),
+        || h.run_steps(1),
+    );
+    assert!(!page.to_string().contains("private"));
+    assert_eq!(page["items"][0]["gain_db"], 0., "{page}");
+    let mut submit = json!({"action":"propose","capability":"clip_gain.v1","params":{"epoch":epoch,"operation_id":Uuid::new_v4(),"expected_generation":page["generation"],"target":page["items"][0]["target"],"gain_db":-3}});
+    let mut partial = connect(&pair);
+    write!(partial, "{{\"action\":\"propose\",").unwrap();
+    let timeout: Value = serde_json::from_reader(partial).unwrap();
+    assert_eq!(timeout["error"]["code"], "timeout");
+    for accept in [false, true] {
+        let id = Uuid::new_v4();
+        submit["params"]["operation_id"] = json!(id);
+        let pending = roundtrip(&pair, submit.clone(), || h.run_steps(1));
+        assert_eq!(pending["state"], "pending", "{pending}");
+        assert_eq!(roundtrip(&pair, submit.clone(), || h.run_steps(1)), pending);
+        h.run_steps(3);
+        h.get_by_label("Review gain").click();
+        h.run_steps(4);
+        h.get_by_label("0 → -3 dB");
+        h.get_by_label(if accept { "Accept gain" } else { "Reject" })
+            .click();
+        h.run_steps(6);
+        let receipt = roundtrip(
+            &pair,
+            json!({"action":"receipt","capability":"clip_gain.v1","params":{"epoch":epoch,"operation_id":id}}),
+            || h.run_steps(1),
+        );
+        assert_eq!(
+            receipt["state"],
+            if accept { "applied" } else { "rejected" },
+            "{receipt}"
+        );
+        if accept {
+            assert_eq!(receipt["audio"], "submitted");
+        }
+        assert_eq!(roundtrip(&pair, submit.clone(), || h.run_steps(1)), receipt);
+        assert_eq!(
+            h.state().as_ref().unwrap().session.undo_len(),
+            before + usize::from(accept)
+        );
+    }
+    h.state_mut().as_mut().unwrap().command(CommandId::Record);
+    h.run_steps(4);
+    let busy = roundtrip(&pair, submit, || h.run_steps(1));
+    assert_eq!(busy["error"]["code"], "busy");
+    let app = h.state_mut().as_mut().unwrap();
+    let s = &mut app.session;
+    let gain = |s: &Session| s.document().tracks()[0].clips()[0].gain_db().get();
+    assert_eq!(gain(s), -3.);
+    s.apply(ModelAction::Undo).unwrap();
+    assert_eq!(gain(s), 0.);
+    s.apply(ModelAction::Redo).unwrap();
+    let project = dir.path().join("song.rizz");
+    s.save_as(&project).unwrap();
+    let start = Instant::now();
+    while s.is_saving() {
+        s.tick().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    }
+    s.open_confirmed(&project).unwrap();
+    assert_eq!(gain(s), -3.);
+    assert!(!app.link.server.as_ref().unwrap().active(s));
+}
 
 fn stage() -> Staging {
     Staging::new(&std::env::temp_dir()).unwrap()
@@ -56,7 +186,7 @@ fn pair_app(app: &mut RizzApp, allow: bool) -> Value {
     let path = pairing::directory(&app.session.paths)
         .unwrap()
         .join("fresh.json");
-    app.link.server = Some(Server::start(&app.session, &path, allow).unwrap());
+    app.link.server = Some(Server::start(&app.session, &path, allow, false).unwrap());
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
@@ -100,6 +230,9 @@ fn palette_consent_is_keyboard_accessible_and_never_remembered() {
     h.get_by_label("Start · Status only…");
     h.key_press(Key::Space);
     h.run_steps(3);
+    h.key_press(Key::Tab);
+    h.run_steps(3);
+    assert!(h.get_by_label("Allow clip gain proposals").is_focused());
     h.key_press(Key::Tab);
     h.run_steps(3);
     assert!(h.get_by_label("Start with transport…").is_focused());
@@ -197,12 +330,12 @@ fn pairing_and_status_are_private_fresh_and_read_only() {
     let token = pair["token"].as_str().unwrap();
     assert_eq!(token.len(), 32);
     assert_eq!(uuid::Uuid::parse_str(token).unwrap().get_version_num(), 4);
-    assert!(Server::start(&app.session, &path, true).is_err());
+    assert!(Server::start(&app.session, &path, true, false).is_err());
     assert_eq!(
         serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(),
         pair
     );
-    assert!(Server::start(&app.session, &dir.path().join("outside.json"), true).is_err());
+    assert!(Server::start(&app.session, &dir.path().join("outside.json"), true, false).is_err());
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
