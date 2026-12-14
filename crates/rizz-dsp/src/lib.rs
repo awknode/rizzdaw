@@ -38,6 +38,7 @@ pub mod distortion;
 pub mod equalizer;
 mod filter;
 pub mod flanger;
+pub mod forge;
 mod gain_pan;
 pub mod gate;
 pub mod imager;
@@ -53,6 +54,7 @@ pub mod saturation;
 mod smoother;
 pub mod template_effect;
 mod util;
+pub mod zdf;
 
 pub use compressor::{Compressor, Detector, compressor_params, static_curve_gain_db};
 pub use filter::{
