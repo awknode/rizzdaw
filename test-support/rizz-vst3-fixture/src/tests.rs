@@ -27,7 +27,7 @@ fn factory_bus_and_parameter_contracts() {
             .cast::<IPluginFactory2>()
             .unwrap();
         let layouts = option_env!("RIZZ_VST3_LAYOUTS") == Some("1");
-        let count = if layouts { 14 } else { 2 };
+        let count = if layouts { 14 } else { 7 };
         assert_eq!(factory.countClasses(), count);
         let mut info: PClassInfo2 = zeroed();
         assert_ne!(factory.getClassInfo2(count, &mut info), kResultOk);
@@ -76,6 +76,175 @@ fn factory_bus_and_parameter_contracts() {
             assert!(ctrl.createView(null_mut()).is_null());
             assert_eq!(c.terminate(), kResultOk);
         }
+    }
+}
+
+#[test]
+fn released_inventory_and_negotiation() {
+    if option_env!("RIZZ_VST3_LAYOUTS") == Some("1") {
+        return;
+    }
+    unsafe {
+        let factory = ComPtr::from_raw(GetPluginFactory())
+            .unwrap()
+            .cast::<IPluginFactory2>()
+            .unwrap();
+        for (index, code, ins, outs, notes, width, tag) in [
+            (2, 0x53434455, 2, 1, 0, 2, b"RFS3"),
+            (3, 0x4D554C54, 0, 3, 1, 2, b"RFM4"),
+            (4, 0x4D4F4E4F, 1, 1, 0, 1, b"RFM5"),
+            (5, 0x57494445, 33, 1, 0, 2, b"RFW6"),
+            (6, 0x41555845, 3, 2, 0, 2, b"RFA7"),
+        ] {
+            let id = index as u32 + 1;
+            let mut info = zeroed();
+            assert_eq!(factory.getClassInfo2(index, &mut info), kResultOk);
+            assert_eq!(info.cid, uid(0x52495A5A, 0x46585452, code, id));
+            let role = if notes == 1 { "Instrument|Synth" } else { "Fx" };
+            assert_eq!(info.subCategories, ascii(role));
+            let c = instance(index);
+            let p = c.cast::<IAudioProcessor>().unwrap();
+            let ctrl = c.cast::<IEditController>().unwrap();
+            assert_eq!(ctrl.getParamNormalized(id), 0.5);
+            let stream = ComWrapper::new(Stream(Cell::new([0; 12])));
+            assert_eq!(
+                c.getState(stream.as_com_ref::<IBStream>().unwrap().as_ptr()),
+                kResultOk
+            );
+            assert_eq!(&stream.0.get()[..4], tag);
+            assert_eq!(c.getBusCount(EVENT, INPUT), notes);
+            for (dir, n) in [(INPUT, ins), (OUTPUT, outs)] {
+                assert_eq!(c.getBusCount(AUDIO, dir), n);
+                for i in 0..n {
+                    let mut bus = zeroed();
+                    assert_eq!(c.getBusInfo(AUDIO, dir, i, &mut bus), kResultOk);
+                    assert_eq!(bus.channelCount, width);
+                    assert_eq!(bus.flags, DEFAULT_ACTIVE);
+                    let kind = if i == 0 {
+                        BusTypes_::kMain
+                    } else {
+                        BusTypes_::kAux
+                    };
+                    assert_eq!(bus.busType, kind as i32);
+                    let mut arr = 0;
+                    assert_eq!(p.getBusArrangement(dir, i, &mut arr), kResultOk);
+                    assert_eq!(
+                        arr,
+                        if width == 1 {
+                            SpeakerArr::kMono
+                        } else {
+                            SpeakerArr::kStereo
+                        }
+                    );
+                    if i > 0 {
+                        assert_eq!(c.activateBus(AUDIO, dir, i, 1), kResultFalse);
+                    }
+                }
+            }
+            let mut inputs = [SpeakerArr::kStereo; 33];
+            let mut outputs = [SpeakerArr::kStereo; 3];
+            let mut propose =
+                |a, b| p.setBusArrangements(inputs.as_mut_ptr(), a, outputs.as_mut_ptr(), b);
+            assert_eq!(propose(ins, outs) == kResultOk, width == 2);
+            if ins > 1 || outs > 1 {
+                assert_eq!(propose(ins.min(1), 1), kResultFalse);
+            }
+            assert_eq!(c.terminate(), kResultOk);
+        }
+    }
+}
+
+#[test]
+fn released_auxes_require_independent_deactivation_and_empty_entries() {
+    if option_env!("RIZZ_VST3_LAYOUTS") == Some("1") {
+        return;
+    }
+    unsafe {
+        let c = instance(6);
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        let mut left = [1.; 4];
+        let mut right = [0.5; 4];
+        let mut main = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut out_channels = main;
+        let mut inputs = [bus(&mut main), zeroed(), zeroed()];
+        let mut outputs = [bus(&mut out_channels), zeroed()];
+        let mut data = ProcessData {
+            numSamples: 4,
+            numInputs: 3,
+            numOutputs: 2,
+            inputs: inputs.as_mut_ptr(),
+            outputs: outputs.as_mut_ptr(),
+            ..zeroed()
+        };
+        for i in 1..3 {
+            assert_eq!(c.activateBus(AUDIO, INPUT, i, 0), kResultOk);
+        }
+        assert_eq!(p.process(&mut data), kInvalidArgument);
+        assert_eq!(c.activateBus(AUDIO, OUTPUT, 1, 0), kResultOk);
+        assert_eq!(c.setActive(1), kResultOk);
+        data.numInputs = 2;
+        assert_eq!(p.process(&mut data), kInvalidArgument);
+        data.numInputs = 3;
+        let mut channel = null_mut();
+        inputs[1].__field0.channelBuffers32 = &mut channel;
+        data.inputs = inputs.as_mut_ptr();
+        assert_eq!(p.process(&mut data), kInvalidArgument);
+        inputs[1] = zeroed();
+        data.inputs = inputs.as_mut_ptr();
+        outputs[1].numChannels = 2;
+        data.outputs = outputs.as_mut_ptr();
+        assert_eq!(p.process(&mut data), kInvalidArgument);
+        outputs[1].numChannels = 0;
+        data.outputs = outputs.as_mut_ptr();
+        assert_eq!(p.process(&mut data), kResultOk);
+        assert_eq!(left, [0.5; 4]);
+        assert_eq!(right, [0.25; 4]);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
+    }
+}
+
+#[test]
+fn released_multiout_plays_notes_on_the_primary_output() {
+    if option_env!("RIZZ_VST3_LAYOUTS") == Some("1") {
+        return;
+    }
+    unsafe {
+        let c = instance(3);
+        let p = c.cast::<IAudioProcessor>().unwrap();
+        assert_eq!(c.activateBus(EVENT, INPUT, 0, 1), kResultOk);
+        assert_eq!(c.activateBus(AUDIO, OUTPUT, 0, 1), kResultOk);
+        for i in 1..3 {
+            assert_eq!(c.activateBus(AUDIO, OUTPUT, i, 0), kResultOk);
+        }
+        assert_eq!(c.setActive(1), kResultOk);
+        let mut on: Event = zeroed();
+        on.sampleOffset = 1;
+        on.__field0.noteOn = NoteOnEvent {
+            pitch: 60,
+            velocity: 1.,
+            noteId: 7,
+            ..zeroed()
+        };
+        let events = ComWrapper::new(Events(vec![on]))
+            .to_com_ptr::<IEventList>()
+            .unwrap();
+        let mut left = [9.; 4];
+        let mut right = [9.; 4];
+        let mut main = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut outputs = [bus(&mut main), zeroed(), zeroed()];
+        let mut data = ProcessData {
+            numSamples: 4,
+            numOutputs: 3,
+            outputs: outputs.as_mut_ptr(),
+            inputEvents: events.as_ptr(),
+            ..zeroed()
+        };
+        assert_eq!(p.process(&mut data), kResultOk);
+        assert_eq!(left, [0., 0.5, 0.5, 0.5]);
+        assert_eq!(right, left);
+        assert_eq!(c.setActive(0), kResultOk);
+        assert_eq!(c.terminate(), kResultOk);
     }
 }
 

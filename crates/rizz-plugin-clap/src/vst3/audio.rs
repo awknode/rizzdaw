@@ -202,7 +202,8 @@ impl IEventListTrait for Notes {
     }
 }
 
-/// Each slot has its own stable channel-pointer array, even when inactive.
+/// Each physical bus has a slot. Inactive slots have zero channels in
+/// production; the opt-in P2 adapter supplies an array of null pointers.
 /// Rebind before each call: native code has mutable access to both tables.
 struct Side {
     buses: Vec<AudioBusBuffers>,
@@ -222,6 +223,23 @@ impl Side {
                 vec![null_mut(); port.channels as usize]
             })
             .collect();
+        Self::from_channels(channels, plan.main(dir).is_some())
+    }
+
+    fn production(count: usize, main: bool) -> Self {
+        let channels = (0..count)
+            .map(|i| {
+                if main && i == 0 {
+                    vec![null_mut(); 2]
+                } else {
+                    Vec::new()
+                }
+            })
+            .collect();
+        Self::from_channels(channels, main)
+    }
+
+    fn from_channels(channels: Vec<Vec<*mut f32>>, main: bool) -> Self {
         let buses = channels
             .iter()
             .map(|c| AudioBusBuffers {
@@ -235,13 +253,19 @@ impl Side {
         Self {
             buses,
             channels,
-            main: plan.main(dir).is_some(),
+            main,
         }
     }
 
     fn bind(&mut self, samples: &mut [Vec<f32>; 2]) -> *mut AudioBusBuffers {
         for (i, (bus, ptrs)) in self.buses.iter_mut().zip(&mut self.channels).enumerate() {
             bus.numChannels = ptrs.len() as i32;
+            if ptrs.is_empty() {
+                // CR-006: reset even if native code overwrote an inactive slot.
+                bus.__field0.channelBuffers32 = null_mut();
+                bus.silenceFlags = 0;
+                continue;
+            }
             bus.__field0.channelBuffers32 = ptrs.as_mut_ptr();
             if self.main && i == 0 {
                 for (channel, buffer) in ptrs.iter_mut().zip(samples.iter_mut()) {
@@ -270,6 +294,19 @@ pub(super) struct Tables {
 }
 
 impl Tables {
+    /// Counts include every inactive bus, including instrument inputs.
+    pub(super) fn production(counts: [usize; 2], instrument: bool, block: usize) -> Self {
+        Self {
+            inputs: Side::production(counts[0], !instrument),
+            outputs: Side::production(counts[1], true),
+            block,
+        }
+    }
+
+    pub(super) fn counts(&self) -> [usize; 2] {
+        [self.inputs.buses.len(), self.outputs.buses.len()]
+    }
+
     pub(super) fn new(plan: &Plan<'_>, block: usize) -> Self {
         Self {
             inputs: Side::new(plan, Direction::Input),
@@ -310,8 +347,12 @@ impl VstProcessor {
         let max_block = tables.block;
         let instrument = !tables.inputs.main;
         let queues = controls.ui().available.take();
+        let [inputs, outputs] = tables.counts();
         let valid = queues.is_some()
             && !processor.is_null()
+            && inputs <= rizz_plugin::layout::MAX_PORTS
+            && (instrument || inputs != 0)
+            && (1..=rizz_plugin::layout::MAX_PORTS).contains(&outputs)
             && (1..=i32::MAX as usize).contains(&max_block);
         controls.failed.store(!valid, Ordering::Release);
         let size = if valid { max_block } else { 0 };

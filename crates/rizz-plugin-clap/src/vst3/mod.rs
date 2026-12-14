@@ -46,10 +46,10 @@ pub(crate) fn scan_one(path: &Path) -> Result<Vec<PluginDescriptor>, PluginError
         ];
         let audio_ports = match probe {
             Ok(layout) => {
-                if layout.extended() {
+                if layout.extended {
                     features.push("rizz:main-only".into());
                 }
-                Some(layout.effective())
+                Some(layout.ports)
             }
             Err(PluginError::Unsupported(reason)) => {
                 features.push(format!("rizz:unsupported:{reason}"));
@@ -169,7 +169,9 @@ impl VstInstance {
         let mut component = Component::new(module, &class.cid, class.instrument)?;
         // Do not rely on a cache produced under a different layout policy.
         let mut instrument = class.instrument;
-        component.layout(&mut instrument, 1)?;
+        component
+            .layout(&mut instrument, 1)?
+            .require_stereo(instrument)?;
         component.attach_controller()?;
         let params = Parameter::read_all(&component)?;
         let ids: Vec<_> = params.iter().map(|p| p.info.id).collect();

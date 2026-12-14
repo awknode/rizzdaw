@@ -14,6 +14,7 @@ struct Probe {
     gain: Cell<f32>,
     voice: Cell<(i32, i16, f32)>,
     events: Cell<i32>,
+    buses: Cell<(i32, i32)>,
     context: Cell<Option<vst3::Steinberg::Vst::ProcessContext>>,
     last_ppq: Cell<f64>,
 }
@@ -30,6 +31,7 @@ impl Probe {
 
 fn checkout(probe: &ComWrapper<Probe>, controls: &Arc<Controls>, instrument: bool) -> VstProcessor {
     let processor = probe.as_com_ref::<IAudioProcessor>().unwrap();
+    probe.buses.set((i32::from(!instrument), 1));
     let inventory = Inventory::capture(
         i64::from(!instrument),
         1,
@@ -52,6 +54,32 @@ fn checkout(probe: &ComWrapper<Probe>, controls: &Arc<Controls>, instrument: boo
     };
     let plan = inventory.plan(kind, Policy::Strict, 4).unwrap();
     VstProcessor::new(processor.as_ptr(), controls.clone(), Tables::new(&plan, 4))
+}
+
+#[test]
+fn production_tables_cover_every_physical_slot_and_reset_between_chunks() {
+    for (instrument, counts) in [(false, (32, 32)), (true, (0, 32)), (true, (32, 32))] {
+        let probe = Probe::load();
+        probe.buses.set(counts);
+        probe.gain.set(0.5);
+        let controls = Controls::new(&[]);
+        let processor = probe.as_com_ref::<IAudioProcessor>().unwrap();
+        let tables = Tables::production([counts.0 as usize, counts.1 as usize], instrument, 4);
+        let mut p = VstProcessor::new(processor.as_ptr(), controls.clone(), tables);
+        let (mut l, mut r) = ([0.; 9], [0.; 9]);
+        if instrument {
+            let mut notes = InstrumentEvents::with_capacity(1);
+            notes.note(0, 1, 60, 127);
+            p.play(&mut l, &mut r, &notes, None);
+            assert_eq!(r, [0.5; 9]);
+        } else {
+            p.process(&[&[1.; 9], &[-1.; 9]], &mut [&mut l, &mut r], 9, &[]);
+            assert_eq!(r, [-0.5; 9]);
+        }
+        assert_eq!(l, [0.5; 9]);
+        assert_eq!(probe.calls.get(), 3);
+        assert!(!controls.failed());
+    }
 }
 
 #[test]
@@ -155,8 +183,34 @@ impl IAudioProcessorTrait for Probe {
         unsafe {
             let d = &*data;
             self.context.set(d.processContext.as_ref().copied());
-            if d.numOutputs != 1 || !(1..=4).contains(&d.numSamples) || d.symbolicSampleSize != 0 {
+            let (ins, outs) = self.buses.get();
+            if d.numOutputs != outs
+                || d.numInputs != ins
+                || d.outputs.is_null()
+                || d.inputs.is_null() != (ins == 0)
+                || !(1..=4).contains(&d.numSamples)
+                || d.symbolicSampleSize != 0
+            {
                 return kResultFalse;
+            }
+            // CR-006: inactive buses include *all* instrument inputs.
+            let instrument = !d.inputEvents.is_null();
+            for (table, count, first_inactive) in [
+                (d.outputs, d.numOutputs, 1),
+                (d.inputs, d.numInputs, i32::from(!instrument)),
+            ] {
+                for i in first_inactive..count {
+                    let entry = &mut *table.add(i as usize);
+                    if entry.numChannels != 0
+                        || !entry.__field0.channelBuffers32.is_null()
+                        || entry.silenceFlags != 0
+                    {
+                        return kResultFalse;
+                    }
+                    entry.numChannels = 1;
+                    entry.silenceFlags = 1;
+                    entry.__field0.channelBuffers32 = std::ptr::dangling_mut();
+                }
             }
             let mut gain = [self.gain.get(); 4];
             let Some(params) = ComRef::from_raw(d.inputParameterChanges) else {
@@ -192,7 +246,7 @@ impl IAudioProcessorTrait for Probe {
             }
             let mut signal = [self.voice.get().2; 4];
             if let Some(notes) = ComRef::from_raw(d.inputEvents) {
-                if d.numInputs != 0 || !d.inputs.is_null() {
+                if ins == 0 && (d.numInputs != 0 || !d.inputs.is_null()) {
                     return kResultFalse;
                 }
                 self.events.set(self.events.get() + notes.getEventCount());
@@ -217,13 +271,13 @@ impl IAudioProcessorTrait for Probe {
                     }
                     signal[event.sampleOffset as usize..].fill(self.voice.get().2);
                 }
-            } else if d.numInputs != 1 || d.inputs.is_null() {
+            } else if d.numInputs < 1 || d.inputs.is_null() {
                 return kResultFalse;
             }
             for ch in 0..2 {
                 let out = *(*d.outputs).__field0.channelBuffers32.add(ch);
                 for i in 0..d.numSamples as usize {
-                    let src = if d.inputs.is_null() {
+                    let src = if instrument {
                         signal[i]
                     } else {
                         let input = *(*d.inputs).__field0.channelBuffers32.add(ch);

@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use rizz_core::plugin_api::{AudioPortLayout, PluginError};
 use rizz_plugin::layout::{
-    CaptureError, Direction, Disposition, Inventory, Kind, MAX_PORTS, Plan, Policy, Port,
-    Precision, Role, Unsupported, checked_count,
+    CaptureError, Direction, Inventory, Kind, MAX_PORTS, Plan, Policy, Port, Precision, Role,
+    Unsupported, checked_count,
 };
 use vst3::ComPtr;
 use vst3::Steinberg::{Vst::*, *};
@@ -29,13 +29,61 @@ fn unsupported(reason: Unsupported) -> PluginError {
     PluginError::Unsupported(format!("VST3 layout: {reason:?}"))
 }
 
+// CR-006 records physical ports, even for unsupported mono/surround mains.
+// P2's inventory instead imposes cumulative sample budgets and nonzero
+// widths, and projects only the mains into the descriptor.
 pub(super) struct Layout {
+    pub ports: AudioPortLayout,
+    pub extended: bool,
+}
+
+impl Layout {
+    fn production(
+        counts: [usize; 2],
+        mut channel_count: impl FnMut(BusDirection, i32) -> Result<i32, PluginError>,
+    ) -> Result<Self, PluginError> {
+        let mut ports = [Vec::new(), Vec::new()];
+        for (side, (dir, native)) in SIDES.into_iter().enumerate() {
+            for i in 0..counts[side] {
+                let width = channel_count(native, i as i32)?;
+                // CR-006 MAX_BUS_CHANNELS. Zero-width inactive buses are valid.
+                if !(0..=16).contains(&width) {
+                    return Err(unsupported(Unsupported::Width(
+                        dir,
+                        i as u32,
+                        i64::from(width),
+                    )));
+                }
+                ports[side].push(width as u32);
+            }
+        }
+        let [inputs, outputs] = ports;
+        Ok(Self {
+            ports: AudioPortLayout { inputs, outputs },
+            extended: false,
+        })
+    }
+
+    pub fn require_stereo(&self, instrument: bool) -> Result<(), PluginError> {
+        if self.ports.outputs.first() != Some(&2)
+            || (!instrument && self.ports.inputs.first() != Some(&2))
+        {
+            return Err(PluginError::Unsupported(format!(
+                "VST3 audio layout unsupported: inputs {:?}, outputs {:?} (need stereo main buses)",
+                self.ports.inputs, self.ports.outputs
+            )));
+        }
+        Ok(())
+    }
+}
+
+struct Inspection {
     inventory: Inventory,
     arrangements: [[SpeakerArrangement; MAX_PORTS]; 2],
     events: [usize; 2],
 }
 
-impl Layout {
+impl Inspection {
     pub fn instrument(&self, class_instrument: bool) -> bool {
         class_instrument
             || (self.inventory.notes()
@@ -157,7 +205,8 @@ pub(super) struct Component {
     module: Rc<Module>,
     buses: Vec<(MediaType, BusDirection, i32)>,
     teardown_failed: bool,
-    policy: Policy,
+    // None: production CR-006. Explicitly select a P2 policy only at load.
+    policy: Option<Policy>,
     class_instrument: bool,
     precision: Precision,
 }
@@ -204,12 +253,10 @@ impl Component {
             module,
             buses: Vec::new(),
             teardown_failed: false,
-            policy: if std::env::var_os("RIZZ_MAIN_ONLY").as_deref()
-                == Some(std::ffi::OsStr::new("1"))
-            {
-                Policy::Deactivate
-            } else {
-                Policy::Strict
+            policy: match std::env::var("RIZZ_MAIN_ONLY").as_deref() {
+                Ok("1") => Some(Policy::Deactivate),
+                Ok("0") => Some(Policy::Strict),
+                _ => None,
             },
             class_instrument,
             precision,
@@ -259,9 +306,10 @@ impl Component {
         unsafe {
             let mut bus: BusInfo = std::mem::zeroed();
             if self.component.getBusInfo(media, direction, index, &mut bus) == kResultOk
-                && bus.mediaType == media
-                && bus.direction == direction
-                && matches!(bus.busType, MAIN | AUX)
+                && (self.policy.is_none()
+                    || (bus.mediaType == media
+                        && bus.direction == direction
+                        && matches!(bus.busType, MAIN | AUX)))
             {
                 return Ok(bus);
             }
@@ -271,7 +319,7 @@ impl Component {
         )))
     }
 
-    fn inspect(&self) -> Result<Layout, PluginError> {
+    fn inspect(&self) -> Result<Inspection, PluginError> {
         let mut events = [0; 2];
         let mut counts = [0; 2];
         let mut arrangements = [[0; MAX_PORTS]; 2];
@@ -329,11 +377,114 @@ impl Component {
                 CaptureError::Probe(_, _, e) => e,
                 CaptureError::Unsupported(reason) => unsupported(reason),
             })?;
-        Ok(Layout {
+        Ok(Inspection {
             inventory,
             arrangements,
             events,
         })
+    }
+
+    fn audio_counts(&self) -> Result<[usize; 2], PluginError> {
+        let mut counts = [0; 2];
+        for (side, (dir, native)) in SIDES.into_iter().enumerate() {
+            // SAFETY: UI thread, initialized component without a checkout.
+            let count = unsafe { self.component.getBusCount(AUDIO, native) };
+            counts[side] = checked_count(dir, i64::from(count)).map_err(unsupported)?;
+        }
+        Ok(counts)
+    }
+
+    fn production_events(&self) -> Result<[usize; 2], PluginError> {
+        let mut counts = [0; 2];
+        for (side, (dir, native)) in SIDES.into_iter().enumerate() {
+            // SAFETY: UI thread before activation. Windows bounds event
+            // activation separately; event buses never need audio tables.
+            let count = unsafe { self.component.getBusCount(EVENT, native) };
+            if !(0..=256).contains(&count) {
+                return Err(unsupported(Unsupported::Count(dir, i64::from(count))));
+            }
+            counts[side] = count as usize;
+        }
+        Ok(counts)
+    }
+
+    /// CR-006: only routed index zero must be main. Other buses may have
+    /// default/unknown metadata, including main-typed instrument inputs.
+    fn production_layout(&self, instrument: &mut bool) -> Result<Layout, PluginError> {
+        let counts = self.audio_counts()?;
+        *instrument = self.class_instrument || (counts[0] == 0 && self.production_events()?[0] > 0);
+        let mut masks = [[0; MAX_PORTS]; 2];
+        for (side, (dir, native)) in SIDES.into_iter().enumerate() {
+            let routed = native == OUTPUT || !*instrument;
+            if routed && counts[side] == 0 {
+                return Err(unsupported(Unsupported::MissingMain(dir)));
+            }
+            for (i, mask) in masks[side][..counts[side]].iter_mut().enumerate() {
+                let bus = self.bus(AUDIO, native, i as i32)?;
+                if routed && i == 0 {
+                    if bus.busType != MAIN {
+                        return Err(unsupported(Unsupported::MisplacedMain(dir)));
+                    }
+                    *mask = SpeakerArr::kStereo;
+                } else {
+                    // SAFETY: bounded physical index, writable mask. Some
+                    // plugins only supply arrangements after negotiation.
+                    let status =
+                        unsafe { self.processor.getBusArrangement(native, i as i32, mask) };
+                    if status != kResultOk || *mask == 0 {
+                        *mask = SpeakerArr::kStereo;
+                    }
+                }
+            }
+        }
+        // Even a declined proposal may yield usable stereo mains. Trust
+        // actual bus widths, not the requested masks or the return code.
+        self.propose(&mut masks, counts);
+        if self.audio_counts()? != counts {
+            return Err(PluginError::Unsupported(
+                "VST3 audio bus count changed during negotiation".into(),
+            ));
+        }
+        let actual =
+            Layout::production(counts, |dir, i| Ok(self.bus(AUDIO, dir, i)?.channelCount))?;
+        if *instrument {
+            if self.production_events()?[0] == 0 {
+                return Err(unsupported(Unsupported::MissingNotes));
+            }
+            let notes = self.bus(EVENT, INPUT, 0)?;
+            if notes.busType != MAIN || notes.channelCount <= 0 {
+                return Err(unsupported(Unsupported::MissingNotes));
+            }
+        }
+        Ok(actual)
+    }
+
+    fn propose(
+        &self,
+        masks: &mut [[SpeakerArrangement; MAX_PORTS]; 2],
+        counts: [usize; 2],
+    ) -> tresult {
+        let [ins, outs] = masks;
+        let inputs = &mut ins[..counts[0]];
+        let outputs = &mut outs[..counts[1]];
+        // SAFETY: inactive component; both arrays cover the reported buses
+        // and remain exclusively borrowed for the synchronous call.
+        unsafe {
+            self.processor.setBusArrangements(
+                if inputs.is_empty() {
+                    ptr::null_mut()
+                } else {
+                    inputs.as_mut_ptr()
+                },
+                inputs.len() as i32,
+                if outputs.is_empty() {
+                    ptr::null_mut()
+                } else {
+                    outputs.as_mut_ptr()
+                },
+                outputs.len() as i32,
+            )
+        }
     }
 
     pub fn layout(&self, instrument: &mut bool, block: usize) -> Result<Layout, PluginError> {
@@ -342,38 +493,24 @@ impl Component {
                 "VST3 deactivation failed; reload the instance".into(),
             ));
         }
+        let Some(policy) = self.policy else {
+            return self.production_layout(instrument);
+        };
         let mut before = self.inspect()?;
         *instrument = before.instrument(self.class_instrument);
         let mut counts = [0; 2];
         for (side, (dir, _)) in SIDES.into_iter().enumerate() {
             let ports = before.inventory.ports(dir);
-            counts[side] = ports.len() as i32;
+            counts[side] = ports.len();
             for (index, p) in ports.iter().enumerate() {
                 if p.role == Role::Main {
                     before.arrangements[side][index] = SpeakerArr::kStereo;
-                } else if self.policy == Policy::Strict {
+                } else if policy == Policy::Strict {
                     return Err(unsupported(Unsupported::Extra(dir, index as u32)));
                 }
             }
         }
-        let [ins, outs] = &mut before.arrangements;
-        // SAFETY: UI thread, inactive, arrays sized for the bounded counts.
-        let result = unsafe {
-            self.processor.setBusArrangements(
-                if counts[0] == 0 {
-                    ptr::null_mut()
-                } else {
-                    ins.as_mut_ptr()
-                },
-                counts[0],
-                if counts[1] == 0 {
-                    ptr::null_mut()
-                } else {
-                    outs.as_mut_ptr()
-                },
-                counts[1],
-            )
-        };
+        let result = self.propose(&mut before.arrangements, counts);
         if result != kResultOk && result != kResultFalse {
             return Err(PluginError::InstantiateFailed(
                 "VST3 setBusArrangements failed".into(),
@@ -382,8 +519,11 @@ impl Component {
         // Decline can also change the layout. Never derive tables from the request.
         let actual = self.inspect()?;
         *instrument = actual.instrument(self.class_instrument);
-        actual.plan(*instrument, self.policy, block)?;
-        Ok(actual)
+        actual.plan(*instrument, policy, block)?;
+        Ok(Layout {
+            ports: actual.effective(),
+            extended: actual.extended(),
+        })
     }
 
     pub fn validate(&self, instrument: bool, block: usize) -> Result<Layout, PluginError> {
@@ -394,6 +534,7 @@ impl Component {
                 "VST3 class/slot mismatch; rescan".into(),
             ));
         }
+        actual.require_stereo(instrument)?;
         Ok(actual)
     }
 
@@ -406,7 +547,7 @@ impl Component {
         let negotiated = self.validate(instrument, block as usize)?;
         let mut setup = ProcessSetup {
             processMode: ProcessModes_::kRealtime as _,
-            symbolicSampleSize: match negotiated.inventory.precision() {
+            symbolicSampleSize: match self.precision {
                 Precision::F32 | Precision::F32AndF64 => SAMPLE32,
                 Precision::F64Only => return Err(unsupported(Unsupported::Precision)),
             },
@@ -421,23 +562,58 @@ impl Component {
                     "VST3 setupProcessing failed".into(),
                 ));
             }
-            let layout = self.inspect()?;
-            let plan = layout.plan(instrument, self.policy, block as usize)?;
-            let tables = super::audio::Tables::new(&plan, block as usize);
-            for (dir, native) in SIDES {
-                for (index, _, action) in plan.ports(dir) {
-                    self.set_bus(AUDIO, native, index as i32, action == Disposition::Main)?;
+            let (tables, events) = if let Some(policy) = self.policy {
+                let layout = self.inspect()?;
+                let plan = layout.plan(instrument, policy, block as usize)?;
+                (
+                    super::audio::Tables::new(&plan, block as usize),
+                    layout.events,
+                )
+            } else {
+                let counts = self.audio_counts()?;
+                if counts
+                    != [
+                        negotiated.ports.inputs.len(),
+                        negotiated.ports.outputs.len(),
+                    ]
+                {
+                    return Err(PluginError::ActivateFailed(
+                        "VST3 bus count changed during setup".into(),
+                    ));
+                }
+                (
+                    super::audio::Tables::production(counts, instrument, block as usize),
+                    self.production_events()?,
+                )
+            };
+            if instrument && events[0] == 0 {
+                return Err(unsupported(Unsupported::MissingNotes));
+            }
+            // Both planners guarantee that every routed main is at zero.
+            // All physical slots, including disabled ones, get a decision.
+            for (side, (_, native)) in SIDES.into_iter().enumerate() {
+                for index in 0..tables.counts()[side] {
+                    let enabled = index == 0 && (native == OUTPUT || !instrument);
+                    self.set_bus(AUDIO, native, index as i32, enabled)?;
                 }
             }
             for (side, (_, native)) in SIDES.into_iter().enumerate() {
-                for index in 0..layout.events[side] {
-                    let enabled = native == INPUT && plan.note_input() == Some(index as u32);
+                for index in 0..events[side] {
+                    let enabled = native == INPUT && instrument && index == 0;
                     self.set_bus(EVENT, native, index as i32, enabled)?;
                 }
             }
             if self.component.setActive(1) != kResultOk {
                 self.disable_buses();
                 return Err(PluginError::ActivateFailed("VST3 setActive failed".into()));
+            }
+            // Match the production checkout's final physical-count query.
+            // A changed topology would invalidate both activation and tables.
+            if self.policy.is_none() && self.audio_counts().ok() != Some(tables.counts()) {
+                self.deactivate();
+                return Err(PluginError::ActivateFailed(
+                    "VST3 bus count changed during activation".into(),
+                ));
             }
             // A plugin may finalize its delay line only in setActive(true).
             Ok((
@@ -501,6 +677,26 @@ mod tests {
     use std::cell::Cell;
     use vst3::{Class, ComWrapper};
 
+    #[test]
+    fn production_widths_are_per_bus_and_mono_remains_diagnostic() {
+        let actual = Layout::production([32, 32], |dir, i| match (dir, i) {
+            (OUTPUT, 0) => Ok(2),
+            (INPUT, 0) => Ok(1),
+            (_, 1) => Ok(0),
+            _ => Ok(16),
+        })
+        .unwrap();
+        assert_eq!(&actual.ports.inputs[..2], &[1, 0]);
+        assert_eq!(&actual.ports.outputs[2..], &[16; 30]);
+        assert!(actual.require_stereo(false).is_err());
+        actual.require_stereo(true).unwrap();
+        for invalid in [-1, 17] {
+            assert!(
+                Layout::production([1, 2], |_, i| Ok(if i == 0 { 2 } else { invalid })).is_err()
+            );
+        }
+    }
+
     #[derive(Default)]
     struct Endpoint {
         refuse: bool,
@@ -556,6 +752,88 @@ mod tests {
             drop(connection);
             assert!(a.peer.get().is_null());
             assert!(b.peer.get().is_null());
+        }
+    }
+}
+
+/// Raw bus enumeration diagnostics for installed system plugins.
+/// Run: cargo test -p rizz-plugin-clap --lib probe_tests -- --ignored --nocapture
+#[cfg(all(test, windows))]
+mod probe_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires installed VST3 plugins"]
+    fn enumerate_system_plugin_buses() {
+        let roots = [
+            std::path::Path::new(r"C:\Program Files\Common Files\VST3"),
+            std::path::Path::new(r"C:\Users\kyle\AppData\Local\Programs\Common\VST3"),
+        ];
+        for entry in roots
+            .iter()
+            .flat_map(|r| std::fs::read_dir(r).into_iter().flatten().flatten())
+        {
+            let path = entry.path();
+            if path.extension().is_none_or(|e| e != "vst3") {
+                continue;
+            }
+            let binaries = rizz_plugin::find_hosted_plugin_files(std::slice::from_ref(&path));
+            for binary in &binaries {
+                let Ok(module) = Module::load(binary) else {
+                    continue;
+                };
+                let Ok(classes) = module.classes() else {
+                    continue;
+                };
+                for class in classes {
+                    let Ok(module) = Module::load(binary) else {
+                        continue;
+                    };
+                    let Some(component) = Component::new(module, &class.cid, class.instrument).ok()
+                    else {
+                        eprintln!("{}: no component", class.name);
+                        continue;
+                    };
+                    let mut line = format!("{} (inst={}):", class.name, class.instrument);
+                    for (media, dir, label) in [
+                        (AUDIO, INPUT, "ain"),
+                        (AUDIO, OUTPUT, "aout"),
+                        (EVENT, INPUT, "ein"),
+                    ] {
+                        // SAFETY: diagnostic enumeration before activation.
+                        let count = unsafe { component.component.getBusCount(media, dir) };
+                        let mut buses = Vec::new();
+                        for i in 0..count {
+                            let mut bus: BusInfo = unsafe { std::mem::zeroed() };
+                            let ok =
+                                unsafe { component.component.getBusInfo(media, dir, i, &mut bus) };
+                            if ok == kResultOk {
+                                buses
+                                    .push(format!("{}:ch{}:t{}", i, bus.channelCount, bus.busType));
+                            } else {
+                                buses.push(format!("{i}:ERR{ok:x}"));
+                            }
+                        }
+                        line.push_str(&format!(" {label}={count}[{}]", buses.join(",")));
+                    }
+                    let mut instrument = class.instrument;
+                    match component.layout(&mut instrument, 1) {
+                        Ok(l) => line.push_str(&format!(
+                            " -> in{:?} out{:?}",
+                            l.ports.inputs, l.ports.outputs
+                        )),
+                        Err(e) => line.push_str(&format!(" -> ERR {e}")),
+                    }
+                    let mut probe = component;
+                    if probe.attach_controller().is_ok()
+                        && let Some(ctrl) = &probe.controller
+                    {
+                        // SAFETY: diagnostic read on the UI thread.
+                        line.push_str(&format!(" params={}", unsafe { ctrl.getParameterCount() }));
+                    }
+                    eprintln!("{line}");
+                }
+            }
         }
     }
 }

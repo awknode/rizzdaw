@@ -87,7 +87,8 @@ impl IAudioProcessorTrait for Plugin {
         outputs: *mut SpeakerArrangement,
         outs: i32,
     ) -> tresult {
-        if self.class.case == Case::Decline || self.layout.active.load(Relaxed) {
+        if matches!(self.class.case, Case::Decline | Case::Mono) || self.layout.active.load(Relaxed)
+        {
             return kResultFalse;
         }
         if self.class.case == Case::Switch {
@@ -98,7 +99,14 @@ impl IAudioProcessorTrait for Plugin {
             if n < 0 || n != self.count(AUDIO, dir) || (n != 0 && ptr.is_null()) {
                 return kResultFalse;
             }
-            for i in 0..n {
+            // Released fixtures require a complete proposal but only negotiate
+            // the main. The optional probes check each auxiliary as well.
+            let checked = if self.class.case.released() {
+                n.min(1)
+            } else {
+                n
+            };
+            for i in 0..checked {
                 if unsafe { *ptr.add(i as usize) } != self.arrangement(dir, i) {
                     return kResultFalse;
                 }
@@ -167,7 +175,13 @@ impl IAudioProcessorTrait for Plugin {
             return kInvalidArgument;
         }
         let changes = unsafe { ComRef::from_raw(data.inputParameterChanges) };
-        if self.class.case != Case::Legacy && frames > 0 && !unsafe { self.check_tables(data) } {
+        let flush = frames == 0
+            || !self.audio_out[0].load(Relaxed)
+            || (data.numInputs == 0 && data.numOutputs == 0);
+        if frames > 0
+            && (!flush || !self.class.case.released())
+            && !unsafe { self.check_tables(data) }
+        {
             return kInvalidArgument;
         }
         let mut automation = points(changes, self.class.id, frames);
@@ -189,28 +203,17 @@ impl IAudioProcessorTrait for Plugin {
             }
         }
         // A parameter flush need not supply any audio buffers.
-        if frames == 0
-            || !self.output.load(Relaxed)
-            || (data.numInputs == 0 && data.numOutputs == 0)
-        {
+        if flush {
             if let Some((_, value)) = automation.last() {
                 self.param.store(value.to_bits(), Relaxed);
             }
             return kResultOk;
         }
-        let enabled = self.input.load(Relaxed);
-        if data.numOutputs != self.count(AUDIO, OUTPUT)
-            || (self.class.synth && data.numInputs != self.count(AUDIO, INPUT))
-        {
-            return kInvalidArgument;
-        }
+        let enabled = self.input_enabled();
         let Some([left, right]) = (unsafe { stereo(data.outputs) }) else {
             return kInvalidArgument;
         };
         let inputs = if !self.class.synth && enabled {
-            if data.numInputs != self.count(AUDIO, INPUT) {
-                return kInvalidArgument;
-            }
             let Some(pair) = (unsafe { stereo(data.inputs) }) else {
                 return kInvalidArgument;
             };
