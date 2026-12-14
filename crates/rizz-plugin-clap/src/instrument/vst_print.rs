@@ -12,8 +12,12 @@ pub(super) fn open(path: &Path, id: &CString, patch: Patch) -> Result<VstInstanc
     if !rizz_plugin::is_vst3_binary(path) {
         return Err("Invalid VST3 module path".into());
     }
-    let mut instance = VstInstance::load(path, id.to_str().map_err(|_| "Invalid VST3 ID")?)
-        .map_err(|e| e.to_string())?;
+    let mut instance = VstInstance::load_for_role(
+        path,
+        id.to_str().map_err(|_| "Invalid VST3 ID")?,
+        Some(true),
+    )
+    .map_err(|e| e.to_string())?;
     instance.enable_instrument().map_err(|e| e.to_string())?;
     if let Patch::Restore(bytes) = patch {
         instance.load_state(&bytes).map_err(|e| e.to_string())?;

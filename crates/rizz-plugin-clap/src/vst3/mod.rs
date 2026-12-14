@@ -160,6 +160,14 @@ pub(crate) struct VstInstance {
 
 impl VstInstance {
     pub(crate) fn load(path: &Path, plugin_id: &str) -> Result<Self, PluginError> {
+        Self::load_for_role(path, plugin_id, None)
+    }
+
+    pub(crate) fn load_for_role(
+        path: &Path,
+        plugin_id: &str,
+        expected_instrument: Option<bool>,
+    ) -> Result<Self, PluginError> {
         let module = Module::load(path)?;
         let class = module
             .classes()?
@@ -172,6 +180,13 @@ impl VstInstance {
         component
             .layout(&mut instrument, 1)?
             .require_stereo(instrument)?;
+        // The final negotiated role can differ from the factory category.
+        // Reject a stale slot before attaching or synchronizing a controller.
+        if expected_instrument.is_some_and(|expected| instrument != expected) {
+            return Err(PluginError::Unsupported(
+                "VST3 class/slot mismatch; rescan".into(),
+            ));
+        }
         component.attach_controller()?;
         let params = Parameter::read_all(&component)?;
         let ids: Vec<_> = params.iter().map(|p| p.info.id).collect();

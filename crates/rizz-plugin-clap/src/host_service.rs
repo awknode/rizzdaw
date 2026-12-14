@@ -794,24 +794,11 @@ impl PluginHostService {
             ));
         }
         let mut instance: Box<dyn NativeInstance> = if vst3 {
-            let mut vst = crate::vst3::VstInstance::load(&desc.path, plugin_id)?;
-            if !desc.is_instrument {
-                // The private adapter exposes its inactive role check only via
-                // enable_instrument. Only a validated opposite role proves FX;
-                // never infer this from a generic probe failure. A keyboard
-                // allocated on success is dropped with the rejected instance.
-                match vst.enable_instrument() {
-                    Err(PluginError::Unsupported(reason))
-                        if reason == "VST3 class/slot mismatch; rescan" => {}
-                    Err(error) => return Err(error),
-                    Ok(()) => {
-                        return Err(PluginError::Unsupported(
-                            "VST3 instrument cannot be loaded as an effect; rescan plugins".into(),
-                        ));
-                    }
-                }
-            }
-            Box::new(vst)
+            Box::new(crate::vst3::VstInstance::load_for_role(
+                &desc.path,
+                plugin_id,
+                Some(desc.is_instrument),
+            )?)
         } else {
             Box::new(crate::ClapInstance::load_for_role(
                 &desc.path,
