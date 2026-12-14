@@ -355,6 +355,126 @@ mod tests {
         );
     }
 
+    fn sample(pattern: &RatePattern, mut c: Clock, p: &LfoParams) -> (PatternPhase, f32) {
+        let phase = pattern.phase(c, p);
+        c.pattern = Some(phase);
+        (phase, Lfo::value(c, p))
+    }
+
+    fn framed(absolute: i64, sample_rate: u32, bpm: f64) -> Clock {
+        Clock {
+            frame: Some(Frame {
+                absolute,
+                sample_rate,
+            }),
+            bpm,
+            ..clock(absolute as f64 * bpm * 16.0 / f64::from(sample_rate))
+        }
+    }
+
+    #[test]
+    fn m7_exact_held_endpoints_across_signed_loops() {
+        let hold = step(straight(4), StepRate::Hold);
+        let reset = RatePattern::new(&[
+            step(straight(4), sync(div(4, Feel::Dotted))),
+            step(straight(4), sync(straight(4))),
+            hold,
+            hold,
+        ])
+        .unwrap();
+        let mut six = [step(triplet(16), sync(straight(4))); 8];
+        six[6..].fill(hold);
+        let cont = RatePattern::compile(PatternMode::Continuous, &six).unwrap();
+        let mut p = params();
+        p.shape = Shape::Square;
+        p.origin = Origin::Free;
+        for lap in [-5, -2, -1, 0, 1, 17] {
+            for (pattern, tick, cycle) in [
+                (&reset, lap * 3840 + 1920, 1),
+                (&cont, lap * 2880 + 960, lap + 1),
+            ] {
+                for delta in [0, 959, 960, 1919] {
+                    let mut c = clock((tick + delta) as f64);
+                    let phase = pattern.phase(c, &p);
+                    assert_eq!((phase.cycle, phase.fraction), (cycle, 0.0));
+                    // Shift preroll past V4's depth gate without changing phase modulo one.
+                    c.voice_start = -8 * pattern.total_ticks();
+                    assert_eq!(sample(pattern, c, &p).1, 1.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn m7_waveform_steps_follow_absolute_grid() {
+        let mut p = params();
+        p.shape = Shape::Steps;
+        p.origin = Origin::Note;
+        for (i, entry) in p.steps.iter_mut().enumerate() {
+            entry.0 = i as f32 / 32.0;
+        }
+        for mode in [PatternMode::Reset, PatternMode::Continuous] {
+            let pattern = RatePattern::compile(mode, &gate_steps()[..1]).unwrap();
+            // First third at frame 6857; include a nonzero cycle, fractional
+            // ticks and signed half-frame ties (±20 ticks at 44.1 kHz/125 BPM).
+            for (count, anchor, lap, rate, bpm) in [
+                (3, 0, 0, 48000, 140),
+                (3, -960, 1, 48000, 140),
+                (7, -4000, 2, 44100, 143),
+                (32, 37, 3, 96000, 999),
+                (3, -300, 0, 44100, 125),
+                (3, -340, 0, 44100, 125),
+            ] {
+                p.count = count;
+                for i in 1..count {
+                    let tick =
+                        (anchor + lap * 960) as f64 + 960.0 * f64::from(i) / f64::from(count);
+                    let edge = (tick * f64::from(rate) / (16.0 * f64::from(bpm))).round() as i64;
+                    for (frame, index) in [(edge - 1, i - 1), (edge, i)] {
+                        let mut c = framed(frame, rate, f64::from(bpm));
+                        c.seed.note_tick = anchor;
+                        let expected = f32::from(index) / 32.0;
+                        assert_eq!(Lfo::value(c, &p), expected);
+                        assert_eq!(sample(&pattern, c, &p).1, expected, "frame {frame}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn m7_sequential_render_and_absolute_seek_across_loop() {
+        for mode in [PatternMode::Reset, PatternMode::Continuous] {
+            let pattern = RatePattern::compile(mode, &gate_steps()).unwrap();
+            let p = params();
+            // 44.8 kHz gives exactly 20 frames per tick at 140 BPM.
+            let render = |i| sample(&pattern, framed(i, 44800, 140.0), &p);
+            let sequential: Vec<_> = (0..78000).map(render).collect();
+            let (phase, value) = sequential[40000];
+            assert_eq!(value, 1.0);
+            assert_phase(
+                phase,
+                if mode == PatternMode::Reset { 0 } else { 3 },
+                0.25,
+                "step 3",
+            );
+            let seek = sample(&pattern, clock(2000.0), &p);
+            assert!(same_phase(phase, seek.0));
+            assert_eq!(value, seek.1);
+            crate::alloc_guard::assert_no_alloc(|| {
+                for block in [64, 256, 480, 512, 4096] {
+                    for (n, chunk) in sequential.chunks(block).enumerate().rev() {
+                        for (i, &(phase, value)) in chunk.iter().enumerate() {
+                            let got = render((n * block + i) as i64);
+                            assert!(same_phase(phase, got.0));
+                            assert_eq!(value.to_bits(), got.1.to_bits());
+                        }
+                    }
+                }
+            });
+        }
+    }
+
     #[test]
     fn m7_gate_cycles_seek_and_detected_rates() {
         let p = params();
@@ -407,7 +527,7 @@ mod tests {
         assert!(same_phase(seek, reset.phase(clock(2000.0), &p)));
         assert!(same_phase(seek, resolve(&reset, clock(2000.0), &p)));
 
-        // Independent beat-rate measurement matches the four divisions within 3%.
+        // Resolver deltas only; the A3 detector is an integration gate.
         let expected_per_beat = [1.0, 2.0, 3.0, 4.0];
         let beat_hz = 140.0 / 60.0;
         for (beat, want_cycles) in expected_per_beat.into_iter().enumerate() {
@@ -737,6 +857,15 @@ mod tests {
         c.voice_start = i64::MIN;
         c.seed.note_tick = i64::MAX;
         crate::alloc_guard::assert_no_alloc(|| {
+            for shape in [Shape::Steps, Shape::Square, Shape::Pulse, Shape::Hold] {
+                let mut discrete = params();
+                discrete.shape = shape;
+                discrete.count = 3;
+                for frame in [-6857, 0, 2286, 6857, 7000, i64::MAX] {
+                    let (phase, value) = sample(&pattern, framed(frame, 48000, 140.0), &discrete);
+                    assert!((0.0..1.0).contains(&phase.fraction) && value.is_finite());
+                }
+            }
             for i in 0..4096 {
                 let mut q = clock(f64::from(i) * 0.3125 - 640.0);
                 q.frame = Some(Frame {
