@@ -305,6 +305,7 @@ impl Player {
         enabled: bool,
         l: &mut [f32],
         r: &mut [f32],
+        time: rizz_plugin_clap::PluginTransport,
     ) -> bool {
         self.events.clear();
         let mut offset = 0;
@@ -330,7 +331,7 @@ impl Player {
             }
             offset = limit;
         }
-        self.processor.play(l, r, &self.events);
+        self.processor.play_at(l, r, &self.events, time);
         let monitor = self.monitor > 0 && enabled;
         self.monitor = self.monitor.saturating_sub(positions.len());
         monitor

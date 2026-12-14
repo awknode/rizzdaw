@@ -83,7 +83,9 @@ pub enum PluginCheckoutError {
 /// Implementations own the main-thread `PluginInstance`s; the engine only
 /// ever holds the `PluginProcessor`.
 pub trait PluginProvider {
-    /// Optional native note support, borrowed only during compilation.
+    /// Native effect and instrument host, borrowed only during compilation.
+    /// When present the compiler checks out managed processors directly so
+    /// that the format-specific transport interface is not erased.
     fn instrument_host(&self) -> Option<&rizz_plugin_clap::host_service::PluginHostService> {
         None
     }

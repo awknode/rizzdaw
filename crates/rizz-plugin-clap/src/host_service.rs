@@ -339,7 +339,34 @@ impl ManagedProcessor {
     /// Process one bounded stereo instrument block, events in sample order.
     pub fn play(&mut self, l: &mut [f32], r: &mut [f32], events: &crate::InstrumentEvents) {
         if let Some(inner) = &mut self.inner {
-            inner.play(l, r, events);
+            inner.play(l, r, events, None);
+        }
+    }
+
+    /// Render an instrument in sync with the project playhead.
+    pub fn play_at(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        events: &crate::InstrumentEvents,
+        time: crate::PluginTransport,
+    ) {
+        if let Some(inner) = &mut self.inner {
+            inner.play(l, r, events, Some(time));
+        }
+    }
+
+    /// Process an effect at the start of a contiguous project segment.
+    pub fn process_at(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        events: &[rizz_core::plugin_api::ParamEvent],
+        time: crate::PluginTransport,
+    ) {
+        if let Some(inner) = &mut self.inner {
+            inner.effect(inputs, outputs, frames, events, time);
         }
     }
 }

@@ -293,6 +293,7 @@ impl InputEventBuffer for BlockEvents<'_> {
 
 struct Score {
     rate: u32,
+    map: ConstantTempoMap,
     frames: usize,
     edges: Vec<Edge>,
 }
@@ -371,6 +372,7 @@ impl Score {
         });
         Ok(Self {
             rate,
+            map,
             frames,
             edges,
         })
@@ -599,7 +601,9 @@ impl Score {
                         &InputEvents::from_buffer(&events),
                         &mut OutputEvents::void(),
                         Some(pos as u64),
-                        None,
+                        Some(
+                            &crate::PluginTransport::new(&self.map, pos as i64, true, None).clap(),
+                        ),
                     )
                     .map_err(|_| "CLAP instrument process failed")?;
                 if pos <= last && last < pos + n {
