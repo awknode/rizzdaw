@@ -11,7 +11,7 @@
 //! Example document:
 //!
 //! ```json
-//! { "format_version": 1,
+//! { "format_version": 2,
 //!   "entries": [
 //!     { "path": "C:\\...\\Gain.clap", "size": 123456, "mtime_ns": 1765432100000000000,
 //!       "status": { "kind": "ok", "plugins": [ { "format": "clap", "id": "...", ... } ] } },
@@ -60,14 +60,14 @@ pub const CACHE_FORMAT_VERSION: u32 = 2;
 // Match both native adapters exactly; read only on the control side.
 // Bump both for mono print discovery. Generation 2 also negotiated VST3
 // layouts under main-only, sometimes without leaving an extra-port tag.
-const PREVIOUS_MAIN_ONLY: u32 = 2;
 const STRICT: u32 = 3;
 const MAIN_ONLY: u32 = 4;
+const PRODUCTION: u32 = 5;
 pub(crate) fn probe_policy() -> u32 {
-    if std::env::var_os("RIZZ_MAIN_ONLY").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        MAIN_ONLY
-    } else {
-        STRICT
+    match std::env::var("RIZZ_MAIN_ONLY").as_deref() {
+        Ok("1") => MAIN_ONLY,
+        Ok("0") => STRICT,
+        _ => PRODUCTION,
     }
 }
 
@@ -99,6 +99,18 @@ pub fn layout_status(d: &PluginDescriptor) -> LayoutStatus<'_> {
     let Some(ports) = &d.audio_ports else {
         return LayoutStatus::ProbeFailed("No layout result");
     };
+    // Released VST3 descriptors record physical buses. The experimental
+    // adapters instead project stereo mains and tag the hidden auxiliaries.
+    if d.id.starts_with("vst3:") && d.is_supported() {
+        let stereo_only = if d.is_instrument {
+            ports.inputs.is_empty() && ports.outputs == [2]
+        } else {
+            ports.is_stereo_effect()
+        };
+        if !stereo_only {
+            return LayoutStatus::MainOnly;
+        }
+    }
     if d.is_instrument {
         if !d.id.starts_with("vst3:") && ports.inputs.is_empty() && ports.outputs == [1] {
             return LayoutStatus::Unsupported("Mono instrument · Print only");
@@ -250,13 +262,23 @@ impl CacheEntry {
             }
             let stale_tag = d.features.iter().any(|f| f == "rizz:main-only")
                 && (generation != Some(MAIN_ONLY) || policy != MAIN_ONLY);
-            // A VST3 component may negotiate extras away under main-only.
-            // Its resulting stereo layout isn't evidence for strict mode.
-            let rollback = policy == STRICT
-                && matches!(generation, Some(MAIN_ONLY | PREVIOUS_MAIN_ONLY))
-                && d.id.starts_with("vst3:")
-                && d.audio_ports.is_some();
-            if stale_tag || rollback {
+            // Even an apparently stereo VST3 layout can be the result of a
+            // policy-specific negotiation. Released v2 caches lack generation
+            // metadata and are valid only under the CR-006 default.
+            let incompatible = if d.id.starts_with("vst3:") {
+                generation.unwrap_or(PRODUCTION) != policy && d.audio_ports.is_some()
+            } else {
+                // Never grant physical CLAP extras via CR-006's VST3 gate.
+                d.audio_ports.as_ref().is_some_and(|ports| {
+                    d.is_supported()
+                        && if d.is_instrument {
+                            !ports.inputs.is_empty() || ports.outputs != [2]
+                        } else {
+                            !ports.is_stereo_effect()
+                        }
+                })
+            };
+            if stale_tag || incompatible {
                 d.features.retain(|f| f != "rizz:main-only");
                 d.features
                     .push("rizz:unsupported:Layout policy changed; rescan plugins".into());
