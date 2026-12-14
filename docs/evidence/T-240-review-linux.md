@@ -9,3 +9,11 @@
 Gate changes affect the next sample. From 0.5, restart/legato/reset produced 0.5001042/0.5002083/0.00020833332 respectively, consistent with full-duration restart, inverse-phase continuation and zero-based attack. Add this distinction to tests: nondecrease alone cannot distinguish restart from legato. A/D/R indices are correct; bends are monotonic rational approximations. The five block sizes are covered structurally, but the guard (420–432) exercises only partial attack and release. Include legato, reset, decay, sustain and idle under guard.
 
 Checks: `git diff --check 9425809..267fa6c` and offline `cargo fmt --check` exited 0. Standalone Rust 1.100.1 `rustc --edition=2024 -O - -o probe` on unchanged source plus a temporary main, then `./probe`, exited 0 with measurements above. No Cargo builds, tests, Clippy, integrated guard or performance runs under review scope.
+
+## Follow-up · 5dd7a32
+
+**Original findings resolved for fixed controls. New high-priority modulation regression.** Repeating the 250 ms probe across every integer release curve from −100 through +100 gave 201/201 crossings within ±1%; extremes and center crossed at 11953/11988/11997. Decay starts at 4801 and reaches flushed zero at 4848. Tests now isolate curves, distinguish retriggers and guard all stages. Saturating frame counts and guarded division present no new panic or blocking path.
+
+**Request correction before promotion:** `Env::progress` divides all elapsed frames by the current duration, so lengthening a release rewinds it. From the same 0.5 level at 48 kHz, run 11900 linear release frames at 0.25 s. Apply only step one of Forge’s 5 ms ramp toward 20 s (`release_s += (20 − 0.25)/240`). Output jumped **0.004166667 → 0.1269279** in one sample without a gate. Preserve normalized phase when duration changes, retain exact fixed-duration boundaries, and test monotonic release during the ramp. Attack and decay share this calculation.
+
+`git diff --check 267fa6c..5dd7a32` and offline `cargo fmt --check` exited 0. Rust 1.100.1 `rustc --edition=2024 --test - -o probe` imported unchanged `env.rs` and `tests/common/alloc_guard.rs`; `./probe --nocapture --test-threads=1` passed nine module tests and one independent sweep. The ramp measurement was diagnostic, not asserted. No Cargo builds or engine integration checks.
