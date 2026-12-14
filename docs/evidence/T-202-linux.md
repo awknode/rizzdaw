@@ -286,3 +286,44 @@ scans. Paged export also needs strict resident fallback identity, completeness,
 budget enforcement and final restart handling. The MCP prototype remains
 blocked on same-connection peer proof. Windows verification of this merged
 architecture is outstanding.
+
+## Combined delivery and native range tests
+
+The opt-in desktop worker (`72e6b7a`) and M3 native edits (`de66456`)
+were connected at `fd46e17`. The application checks stale stretch jobs
+before polling and retains the existing session edit/save locks. The CLI
+worker gains [bounded verified WAV fallback](T-202-export-review-linux.md)
+and [restart draining](T-202-restart-linux.md). Diagnostics preserve the
+beginning and end of the log; import reports the fallback decision once.
+
+The integration failures were:
+
+* `b1506ce`: 24 passed, 1 failed. A stale print can now cancel before
+  creating its destination directory. `f997ce1` created it earlier but
+  `f9af723` then failed the independent cancellation-before-I/O case (24/1).
+  `e81982c` restores late directory creation. The stale-output test starts
+  with an empty folder and `remove_dir` still proves it contains no file.
+* `1a72de7`: 25 desktop tests passed. The CLI failed one of 17 integration
+  cases: two independently implemented summaries reported the same fallback.
+  `814cf86` retains only the early aggregate with reasons. The cache guard
+  adds the GUI-only quarantine regression at `0030401`.
+
+Commands used `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/core CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1` as a prefix. Logs: `/tmp/opencode/core-stream-desktop.log`
+and `/tmp/opencode/core-stream-restart{,2,3}.log`.
+
+```sh
+cargo test --locked -p rizzdaw --lib -- paged stretch::  # 25 passed at 1a72de7
+# At 0030401:
+cargo fmt --all -- --check
+cargo test --locked -p rizzdaw-cli --lib --bins --test cli --test review  # 46 passed
+cargo test --locked -p rizz-plugin-clap --test vst3 --test vst3_layout  # 9 + 11 passed
+cargo clippy --locked -p rizzdaw -p rizzdaw-cli --all-targets --no-deps -- -D warnings
+```
+
+All listed final invocations exited 0. Includes production VST3 revalidation
+after activation and suspension for changed parameter IDs (`ce99c95`).
+[Cache quarantine](T-202-cache-guard-linux.md), [pre-state role checks](T-202-host-guard-linux.md)
+and [eight-track demand priority](T-202-demand-linux.md) have individual
+evidence. Remaining desktop review includes same-poll rebinds, detached
+worker limits, Stop while priming, rate replacement, peak reuse and absolute
+retry batches. Real device and native Windows coverage remain outstanding.
