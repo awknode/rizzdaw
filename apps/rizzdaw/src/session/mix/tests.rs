@@ -3,6 +3,73 @@ use rizz_engine::mix::Point;
 use rizzdaw_cli::Staging;
 use serde_json::json;
 
+#[test]
+fn remove_or_move_keyed_insert_is_one_validated_undo_step() {
+    use rizz_core::DeviceSlot;
+    use rizz_engine::mix::v2::{DeviceKey, Patch, Tap};
+
+    let device = DeviceId::new();
+    let source = Track::new(TrackId::new(), "Control", Rgb::new(1, 2, 3));
+    let owner =
+        Track::new(TrackId::new(), "Signal", Rgb::new(2, 3, 4)).with_devices(vec![Arc::new(
+            DeviceSlot::new(device, DeviceKind::Builtin(BuiltinKind::Gate)),
+        )]);
+    let patch = Patch {
+        device_keys: vec![DeviceKey {
+            device,
+            source: source.id(),
+            tap: Tap::PreFader,
+        }],
+        ..Default::default()
+    };
+    let keyed = patch.apply(&owner).unwrap();
+    let doc = (**DocumentController::empty().document())
+        .clone()
+        .with_tracks(vec![Arc::new(source.clone()), Arc::new(keyed)]);
+    let move_to = |target, index| {
+        ModelAction::Edit(EditCommand::MoveDevice {
+            device,
+            target: DeviceTarget::Track(target),
+            index,
+        })
+    };
+    let mut editor = DocumentController::new(Arc::new(doc));
+    let read = |editor: &DocumentController| {
+        Patch::read(editor.document().track(owner.id()).unwrap()).unwrap()
+    };
+    assert!(apply_edit(&mut editor, &move_to(source.id(), 4)).is_err());
+    assert_eq!(editor.undo_len(), 0);
+    assert_eq!(read(&editor), patch);
+    apply_edit(&mut editor, &move_to(owner.id(), 0)).unwrap();
+    assert_eq!(read(&editor), patch);
+    for action in [
+        move_to(source.id(), 0),
+        ModelAction::Edit(EditCommand::RemoveDevice { device }),
+    ] {
+        let before = editor.undo_len();
+        apply_edit(&mut editor, &action).unwrap();
+        assert_eq!(editor.undo_len(), before + 1);
+        assert!(read(&editor).device_keys.is_empty());
+        assert!(
+            editor
+                .document()
+                .track(owner.id())
+                .unwrap()
+                .devices()
+                .is_empty()
+        );
+        editor.apply(ModelAction::Undo).unwrap();
+        assert_eq!(read(&editor), patch);
+        assert_eq!(
+            editor.document().track(owner.id()).unwrap().devices()[0].id(),
+            device
+        );
+        editor.apply(ModelAction::Redo).unwrap();
+        assert!(read(&editor).device_keys.is_empty());
+        editor.apply(ModelAction::Undo).unwrap();
+    }
+}
+
 fn session(root: &Path) -> Session {
     Session::new(&AppOptions {
         null_audio: true,

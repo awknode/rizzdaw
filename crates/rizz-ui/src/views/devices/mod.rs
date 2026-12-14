@@ -446,6 +446,12 @@ impl DeviceChainView {
                         &format!("{} {}", device.title, param.desc.name),
                         cmd,
                     );
+                    if let Some(help) = rizz_dsp::key::help(param.desc.key)
+                        && BuiltinKind::from_type_str(&device.type_id)
+                            .is_some_and(rizz_dsp::key::supports_key)
+                    {
+                        response.on_hover_text(help);
+                    }
                     out.extend(edits.into_iter().map(DeviceChainAction::from));
                 }
             });

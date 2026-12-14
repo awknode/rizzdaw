@@ -4,19 +4,24 @@ use rizz_core::params::{
     ParamDesc,
     ParamUnit::{Db, Ms},
 };
-use rizz_core::processor::Processor;
+use rizz_core::processor::{ParamBlock, Processor};
 
+use crate::Smoother;
 use crate::db_to_lin;
-use crate::multiband::dynamics::{Effect, Pole, control, device};
-use crate::util::ramp_samples;
+use crate::key::{KeyFilter, KeyedProcessor, StereoKey};
+use crate::multiband::dynamics::{Pole, control};
+use crate::util::{DEFAULT_SAMPLE_RATE, ramp_samples, read_param};
 
-static PARAMS: [ParamDesc; 6] = [
+static PARAMS: [ParamDesc; 9] = [
     control("threshold_db", "Threshold", Db, -90., 0., -42.),
     control("attack_ms", "Attack", Ms, 0.1, 100., 2.),
     control("hold_ms", "Hold", Ms, 0., 1000., 50.),
     control("release_ms", "Release", Ms, 5., 2000., 120.),
     control("range_db", "Range", Db, 0., 100., 80.),
     control("hysteresis_db", "Hysteresis", Db, 0., 24., 6.),
+    crate::key::KEY,
+    crate::key::HP,
+    crate::key::HZ,
 ];
 
 /// Stable gate controls. Range and hysteresis are positive depths in dB.
@@ -28,7 +33,84 @@ pub fn params() -> &'static [ParamDesc] {
 /// Creates a closed gate (non-RT).
 #[must_use]
 pub fn create() -> Box<dyn Processor> {
-    device::<Gate, 6>(&PARAMS)
+    Box::new(GateDevice::new(DEFAULT_SAMPLE_RATE))
+}
+
+// The shared dynamics adapter only accepts main audio. Keep its six
+// linear ramps and feed the selected detector into the existing gain law.
+struct GateDevice {
+    gate: Gate,
+    ramps: [Smoother; 6],
+    filter: KeyFilter,
+    sr: u32,
+}
+
+impl GateDevice {
+    fn new(sr: u32) -> Self {
+        Self {
+            gate: Gate::default(),
+            filter: KeyFilter::default(),
+            sr,
+            ramps: std::array::from_fn(|i| {
+                let d = PARAMS[i];
+                Smoother::new(d.default, ramp_samples(d.smoothing_ms, sr))
+            }),
+        }
+    }
+}
+
+impl Processor for GateDevice {
+    fn params(&self) -> &'static [ParamDesc] {
+        params()
+    }
+    fn set_sample_rate(&mut self, sr: u32, _: usize) {
+        *self = Self::new(sr.max(1));
+    }
+    fn reset(&mut self) {
+        *self = Self::new(self.sr);
+    }
+    fn process(&mut self, l: &mut [f32], r: &mut [f32], n: usize, p: &ParamBlock) {
+        self.process_keyed(l, r, n, p, None);
+    }
+    fn process_with_key(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        n: usize,
+        p: &ParamBlock,
+        key: Option<(&[f32], &[f32])>,
+    ) {
+        self.process_keyed(l, r, n, p, key.map(Into::into));
+    }
+}
+
+impl KeyedProcessor for GateDevice {
+    fn process_keyed(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        frames: usize,
+        p: &ParamBlock,
+        key: Option<StereoKey<'_>>,
+    ) {
+        for (i, ramp) in self.ramps.iter_mut().enumerate() {
+            ramp.set_target(read_param(p, &PARAMS, i));
+        }
+        let key = self
+            .filter
+            .select(key, p, &PARAMS, self.ramps.len(), self.sr);
+        for (i, (l, r)) in left.iter_mut().zip(right).take(frames).enumerate() {
+            let input = [*l, *r].map(|x| if x.is_finite() { f64::from(x) } else { 0. });
+            let peak = match key {
+                Some(k) => f64::from(self.filter.peak(k, i, self.sr)),
+                None => input[0].abs().max(input[1].abs()),
+            };
+            let values = self.ramps.each_mut().map(Smoother::next_value);
+            let [a, b] = self.gate.frame(input, peak, values, self.sr);
+            *l = a as f32;
+            *r = b as f32;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -40,10 +122,11 @@ struct Gate {
     release: Pole,
 }
 
-impl Effect<6> for Gate {
+impl Gate {
     fn frame(
         &mut self,
         [l, r]: [f64; 2],
+        peak: f64,
         [threshold, attack, hold, release, range, hysteresis]: [f32; 6],
         sr: u32,
     ) -> [f64; 2] {
@@ -52,7 +135,7 @@ impl Effect<6> for Gate {
         } else {
             threshold
         };
-        if l.abs().max(r.abs()) >= f64::from(db_to_lin(trigger)) {
+        if peak >= f64::from(db_to_lin(trigger)) {
             self.open = true;
             self.below = 0;
         } else if self.open {

@@ -42,6 +42,7 @@ pub mod forge;
 mod gain_pan;
 pub mod gate;
 pub mod imager;
+pub mod key;
 mod latency;
 pub mod limiter;
 pub mod meter;

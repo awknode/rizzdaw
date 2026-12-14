@@ -213,6 +213,10 @@ pub(crate) struct StereoDelay {
 }
 
 impl StereoDelay {
+    pub(crate) fn same_len(&self, other: &Self) -> bool {
+        self.l.buf.len() == other.l.buf.len()
+    }
+
     pub(crate) fn reset(&mut self) {
         for line in [&mut self.l, &mut self.r] {
             line.pos = 0;

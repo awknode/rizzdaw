@@ -1106,7 +1106,7 @@ impl Session {
         if let A::Edit(EditCommand::AddDevice { kind, .. }) = &action {
             self.plugins.prepare_insert(kind)?;
         }
-        let result = track_tone::apply(&mut self.editor, &action).inspect_err(|_| {
+        let result = mix::apply_edit(&mut self.editor, &action).inspect_err(|_| {
             // A rejected AddDevice must not leave an unreferenced instance.
             self.plugins.reconcile(&old);
         })?;
