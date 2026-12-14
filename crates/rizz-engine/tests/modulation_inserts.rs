@@ -208,6 +208,175 @@ fn modulated(track: Track, slots: Vec<Value>) -> Track {
     track.with_passthrough(Passthrough::from_json(data.to_string()))
 }
 
+fn follower(from: rizz_core::TrackId, id: DeviceId) -> Value {
+    json!({"slot":1,"source":{"type":"follower","from":from,"attack_ms":1,"release_ms":100,"gain_db":0},
+        "targets":[{"device":id,"param":"pan","depth":0.5,"polarity":"unipolar"}]})
+}
+
+#[test]
+fn follower_reads_post_fader_right_only_and_aligns_both_latency_directions() {
+    // A soloed detector consumer precedes its source in document order. The
+    // right-only key must remain audible to the detector, never at the master.
+    for (key_delay, main_delay) in [(64, 0), (0, 64), (64, 64)] {
+        let mut p = Proj::new();
+        let media = p.add_media(vec![dc(0., 24000), dc(1., 24000)]);
+        let mut key = track(vec![clip(media, 0, BEAT)])
+            .with_pan(1.)
+            .unwrap()
+            .with_volume_db(rizz_core::Db::new(-6.).unwrap())
+            .unwrap();
+        if key_delay != 0 {
+            key = key.with_devices(vec![builtin(BuiltinKind::Compressor).into()]);
+        }
+        let pan = builtin(BuiltinKind::GainPan);
+        let id = pan.id();
+        let factory = TestFactory::default().with(id, || Box::new(ReadPan));
+        let mut chain = Vec::new();
+        if main_delay != 0 {
+            chain.push(builtin(BuiltinKind::Compressor).into());
+        }
+        chain.push(pan.into());
+        let consumer = hard_left(track(vec![])).with_solo(true).with_devices(chain);
+        p.add_track(modulated(consumer, vec![follower(key.id(), id)]));
+        p.add_track(key.clone());
+        let mut reference = None;
+        for block in [64, 256, 480, 512, 4096] {
+            let plan = p.compile_with(&factory, block);
+            assert_eq!(plan.output_latency(), 64);
+            let mut driver = OfflineRenderer::new(Arc::new(plan), block).unwrap();
+            let mut out = guarded(&mut driver, 87);
+            driver
+                .handle_mut()
+                .submit_plan(Arc::new(p.compile_with(&factory, block)))
+                .unwrap();
+            out.extend(guarded(&mut driver, 2000));
+            assert!(out[..64].iter().all(|x| *x == 0.));
+            assert!(out[64] > 0.);
+            // At 48 samples the envelope is down 3 dB relative to the -6 dB fader.
+            assert!(
+                (out[111] - 10_f32.powf(-9. / 20.)).abs() < 1e-5,
+                "{}",
+                out[111]
+            );
+            assert!((out[2000] - 10_f32.powf(-6. / 20.)).abs() < 1e-5);
+            if let Some(prev) = reference.replace(out.clone()) {
+                assert_eq!(out, prev);
+            }
+        }
+        p.replace_track(key.with_mute(true));
+        let (l, r) = render(p.compile_with(&factory, 256), 256, 2048);
+        assert!(l.iter().chain(&r).all(|x| *x == 0.));
+    }
+}
+
+#[test]
+fn follower_cycles_are_pruned_before_scheduling_and_unrelated_clock_survives() {
+    let mut p = Proj::new();
+    let a = builtin(BuiltinKind::GainPan);
+    let b = builtin(BuiltinKind::GainPan);
+    let (ai, bi) = (a.id(), b.id());
+    let f = TestFactory::default()
+        .with(ai, || Box::new(ReadPan))
+        .with(bi, || Box::new(ReadPan));
+    let first = hard_left(track(vec![])).with_devices(vec![a.into()]);
+    let second = hard_left(track(vec![]))
+        .with_devices(vec![builtin(BuiltinKind::Compressor).into(), b.into()]);
+    let clock = slot(2, &[ai], "pan", 0.125);
+    p.add_track(modulated(first.clone(), vec![clock.clone()]));
+    p.add_track(second.clone());
+    let baseline = render(p.compile_with(&f, 256), 256, 2000);
+    assert_eq!(baseline.0[100], 0.25);
+    p.replace_track(modulated(
+        first.clone(),
+        vec![follower(second.id(), ai), clock],
+    ));
+    p.replace_track(modulated(second, vec![follower(first.id(), bi)]));
+    let plan = p.compile_with(&f, 256);
+    assert_eq!(plan.output_latency(), 64);
+    assert!(plan.nodes()[..2].iter().all(|node| node.deps.is_empty()));
+    assert_eq!(render(plan, 256, 2000), baseline);
+}
+
+#[test]
+fn focused_follower_survives_swap_and_resets_without_reallocating() {
+    use rizz_core::{Ticks, engine_api::TransportCmd};
+    let mut p = Proj::new();
+    let media = p.mono(
+        (0..24000)
+            .map(|i| 0.5 * (std::f32::consts::TAU * i as f32 / 48.).sin())
+            .collect(),
+    );
+    let key = p.add_track(hard_left(track(vec![clip(media, 0, BEAT)])));
+    let pan = builtin(BuiltinKind::GainPan);
+    let id = pan.id();
+    let f = TestFactory::default().with(id, || Box::new(ReadPan));
+    let mut route = follower(key, id);
+    route["source"]["focus_hz"] = json!(1000.);
+    p.add_track(modulated(
+        hard_left(track(vec![]))
+            .with_solo(true)
+            .with_devices(vec![pan.into()]),
+        vec![route],
+    ));
+    let plan = || Arc::new(p.compile_with(&f, 256));
+    let mut driver = OfflineRenderer::new(plan(), 256).unwrap();
+    let first = guarded(&mut driver, 1000);
+    assert!(first[999] > 0.3);
+    driver.handle_mut().submit_plan(plan()).unwrap();
+    let next = guarded(&mut driver, 1000);
+    assert!(next[0] > 0.3);
+    driver
+        .handle_mut()
+        .transport(TransportCmd::Seek(Ticks(0)))
+        .unwrap();
+    assert_eq!(guarded(&mut driver, 1000), first);
+    // Same source UUID and latency, different upstream chain. Neither the
+    // previous envelope nor its focused filter history may leak across.
+    p.replace_track(
+        p.track(key)
+            .with_devices(vec![builtin(BuiltinKind::GainPan).into()]),
+    );
+    driver
+        .handle_mut()
+        .submit_plan(Arc::new(p.compile_with(&f, 256)))
+        .unwrap();
+    assert!(guarded(&mut driver, 1)[0].abs() < 0.03);
+}
+
+#[test]
+fn audio_dependency_wins_over_feedback_and_missing_key_is_dormant() {
+    use rizz_engine::mix::v2::{Patch, Role};
+    let mut p = Proj::new();
+    let bus = Patch {
+        role: Role::Group,
+        ..Patch::default()
+    }
+    .apply(&track(vec![]))
+    .unwrap();
+    let pan = builtin(BuiltinKind::GainPan);
+    let id = pan.id();
+    let factory = TestFactory::default().with(id, || Box::new(ReadPan));
+    let dry = hard_left(track(vec![])).with_devices(vec![pan.into()]);
+    let send = Patch {
+        output: Some(bus.id()),
+        ..Patch::default()
+    }
+    .apply(&dry)
+    .unwrap();
+    p.add_track(bus.clone());
+    p.add_track(send.clone());
+    for key in [bus.id(), send.id(), rizz_core::TrackId::new()] {
+        let mut route = follower(key, id);
+        // A zero-valued but live bipolar detector would write -1 instead.
+        route["targets"][0]["polarity"] = json!("bipolar");
+        p.replace_track(modulated(send.clone(), vec![route]));
+        let compiled = p.compile_with(&factory, 64);
+        assert_eq!(compiled.nodes()[1].deps, vec![0]);
+        let (l, r) = render(compiled, 64, 257);
+        assert!(l.iter().chain(&r).all(|x| *x == 0.));
+    }
+}
+
 #[test]
 fn delayed_lanes_sum_before_clamping_across_loops_and_swaps() {
     let mut p = Proj::new();

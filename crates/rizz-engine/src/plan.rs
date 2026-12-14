@@ -898,7 +898,7 @@ impl Compiler<'_> {
             return Err(self.report);
         };
 
-        let graph = match Graph::build(doc) {
+        let mut graph = match Graph::build(doc) {
             Ok(graph) => graph,
             Err(message) => {
                 self.report.error(CompileIssueKind::Validation, message);
@@ -1114,7 +1114,32 @@ impl Compiler<'_> {
             });
         }
 
-        let nodes = self.connect(&graph.routes, &mut tracks, &mut track_rts)?;
+        let mut sources = match crate::modulators::inserts::schedule(
+            doc,
+            &mut graph.routes,
+            &mut tracks,
+            &mut track_rts,
+        ) {
+            Ok(sources) => sources,
+            Err(message) => {
+                self.report.error(CompileIssueKind::Validation, message);
+                return Err(self.report);
+            }
+        };
+        // A follower can open a previously hidden key and its upstream inputs.
+        for ((info, rt), route) in tracks.iter_mut().zip(&mut track_rts).zip(&graph.routes) {
+            if route.needed && !route.through {
+                info.to_master = false;
+                if !info.audible && !doc.tracks()[route.document_index].mute() {
+                    info.audible = true;
+                    rt.audible = LinearSmoother::new(
+                        1.,
+                        LinearSmoother::ramp_samples(AUDIBLE_RAMP_MS, cfg.sample_rate),
+                    );
+                }
+            }
+        }
+        let nodes = self.connect(&graph.routes, &mut tracks, &mut track_rts, &mut sources)?;
         // One i64 costs a stereo frame. Keep history even before a lane is
         // added so an edit can automate audio still in the device chains.
         let mut history_len = tracks.iter().map(|t| t.departure).max().unwrap_or(0);
@@ -1149,10 +1174,20 @@ impl Compiler<'_> {
         }
         let mut control_bytes = 64 * 1024 * 1024;
         let mut modulated = false;
-        for ((track, rt), route) in tracks.iter_mut().zip(&mut track_rts).zip(&graph.routes) {
+        let paths: Vec<_> = tracks
+            .iter()
+            .zip(&sources)
+            .map(|(info, s)| (info.departure, s.path))
+            .collect();
+        for (((track, rt), route), source) in tracks
+            .iter_mut()
+            .zip(&mut track_rts)
+            .zip(&graph.routes)
+            .zip(sources)
+        {
             let owner = &doc.tracks()[route.document_index];
             rt.modulation = match crate::modulators::inserts::prepare(
-                owner,
+                (source, &paths),
                 &mut track.devices,
                 &mut rt.devices,
                 cfg.sample_rate,
@@ -1306,6 +1341,7 @@ impl Compiler<'_> {
         routes: &[crate::mix::Route],
         tracks: &mut [TrackInfo],
         states: &mut [TrackRt],
+        sources: &mut [crate::modulators::inserts::Sources],
     ) -> Result<Vec<PlanNode>, CompileReport> {
         let n = routes.len();
         let mut nodes: Vec<_> = tracks
@@ -1328,11 +1364,19 @@ impl Compiler<'_> {
         let mut departures = vec![0; n];
         for (i, route) in routes.iter().enumerate() {
             let mut signal = arrivals[i];
+            nodes[i].deps.extend(sources[i].taps.iter().map(|t| t.1));
             for &(source, key) in &route.keys {
                 nodes[i].deps.push(source);
                 tracks[source].pre |= key.tap == Tap::PreFader;
             }
             for (d, rt) in tracks[i].devices.iter_mut().zip(&mut states[i].devices) {
+                let follower = sources[i].arrival(d.id, &departures);
+                if follower > signal {
+                    sources[i]
+                        .delays
+                        .push((d.id, self.delay(follower - signal)?));
+                    signal = follower;
+                }
                 if let Some(&(source, key)) = route.keys.iter().find(|(_, k)| k.device == d.id) {
                     let aligned = signal.max(departures[source]);
                     rt.key = Some(Box::new(InsertKey {

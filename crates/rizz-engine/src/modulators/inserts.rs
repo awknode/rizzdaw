@@ -1,9 +1,231 @@
 //! Track-local insert bindings. Resolve identities against the document, then
 //! bind to the processor's actual descriptor table after compensation is known.
-use super::{Destination, Owner, Plan, Sample, Write};
-use crate::plan::{DeviceInfo, DeviceRt};
-use rizz_core::{Track, processor::ParamBlock};
-use std::collections::BTreeSet;
+use super::{Destination, Owner, Plan, Resolved, Sample, Source, Write};
+use crate::mix::Route;
+use crate::plan::{DeviceInfo, DeviceRt, TrackInfo, TrackRt};
+use crate::rt::{PositionHistory, StereoDelay};
+use rizz_core::{DeviceId, Document, TrackId, processor::ParamBlock};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) struct Sources {
+    resolved: Resolved,
+    pub taps: Vec<(TrackId, usize)>,
+    pub delays: Vec<(DeviceId, StereoDelay)>,
+    pub path: blake3::Hash,
+}
+
+impl Sources {
+    /// Only align the actual consumers, not earlier inserts on this strip.
+    pub fn arrival(&self, id: DeviceId, departures: &[u32]) -> u32 {
+        self.resolved
+            .live
+            .iter()
+            .filter_map(|s| {
+                let Source::Follower(from, ..) = s.source else {
+                    return None;
+                };
+                if !s
+                    .links
+                    .iter()
+                    .any(|l| matches!(l.dest, Destination::Device {device,..} if device == id))
+                {
+                    return None;
+                }
+                self.taps
+                    .iter()
+                    .find(|t| t.0 == from)
+                    .map(|t| departures[t.1])
+            })
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+/// Resolve against the actual factory before adding any graph edge. Preserve
+/// the legacy order exactly when no follower survives compatibility and SCCs.
+pub(crate) fn schedule(
+    doc: &Document,
+    routes: &mut [Route],
+    tracks: &mut [TrackInfo],
+    states: &mut [TrackRt],
+) -> Result<Vec<Sources>, String> {
+    let keys = tracks.iter().map(|t| t.id).collect::<BTreeSet<_>>();
+    let mut followers = Vec::new();
+    let mut sources = Vec::with_capacity(routes.len());
+    for (route, info) in routes.iter().zip(tracks.iter()) {
+        let track = &doc.tracks()[route.document_index];
+        let mut resolved = Owner {
+            track,
+            keys: &keys,
+            forge: None,
+        }
+        .resolve();
+        followers.extend(resolved.expand(|dest| {
+            if let Destination::Device {
+                device,
+                index,
+                desc,
+            } = dest
+                && info.devices.iter().any(|d| {
+                    d.id == device
+                        && d.has_instance
+                        && d.enabled
+                        && d.descs.get(index) == Some(desc)
+                })
+            {
+                vec![info.id]
+            } else {
+                vec![]
+            }
+        }));
+        sources.push(Sources {
+            resolved,
+            taps: vec![],
+            delays: vec![],
+            path: blake3::hash(&[]),
+        });
+    }
+    if followers.is_empty() {
+        return Ok(sources);
+    }
+    let n = tracks.len();
+    let mut audio = Vec::new();
+    for (i, route) in routes.iter().enumerate() {
+        audio.extend(route.destinations().map(|j| (tracks[i].id, tracks[j].id)));
+        audio.extend(
+            route
+                .side
+                .into_iter()
+                .chain(route.keys.iter().map(|k| k.0))
+                .map(|j| (tracks[j].id, tracks[i].id)),
+        );
+    }
+    let disabled = super::cycles(&audio, &followers);
+    for source in &mut sources {
+        source.resolved.prune(&disabled);
+    }
+    followers.retain(|(slot, ..)| !disabled.contains(slot));
+    if followers.is_empty() {
+        return Ok(sources);
+    }
+
+    let indices: BTreeMap<_, _> = tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+    let mut degree = vec![0usize; n];
+    let mut outgoing = vec![Vec::new(); n];
+    for (from, to) in audio
+        .into_iter()
+        .chain(followers.iter().map(|&(_, from, to)| (from, to)))
+    {
+        outgoing[indices[&from]].push(indices[&to]);
+        degree[indices[&to]] += 1;
+    }
+    let mut ready: BTreeSet<_> = (0..n).filter(|&i| degree[i] == 0).collect();
+    let mut rank = vec![0; n];
+    for next in 0..n {
+        let i = ready
+            .pop_first()
+            .ok_or("Unresolved modulation dependency")?;
+        rank[i] = next;
+        for &j in &outgoing[i] {
+            degree[j] -= 1;
+            if degree[j] == 0 {
+                ready.insert(j);
+            }
+        }
+    }
+    for (_, from, to) in followers {
+        let taps = &mut sources[indices[&to]].taps;
+        let tap = (from, rank[indices[&from]]);
+        if !taps.contains(&tap) {
+            taps.push(tap);
+        }
+    }
+    for r in &mut *routes {
+        #[cfg(test)]
+        if let Some(j) = &mut r.send {
+            *j = rank[*j];
+        }
+        for j in r
+            .output
+            .iter_mut()
+            .chain(&mut r.side)
+            .chain(r.sends.iter_mut().map(|s| &mut s.0))
+            .chain(r.keys.iter_mut().map(|k| &mut k.0))
+        {
+            *j = rank[*j];
+        }
+    }
+    for i in 0..n {
+        while rank[i] != i {
+            let j = rank[i];
+            routes.swap(i, j);
+            tracks.swap(i, j);
+            states.swap(i, j);
+            sources.swap(i, j);
+            rank.swap(i, j);
+        }
+    }
+    // Open upstream paths for control-only solo dependencies without opening
+    // their dry outputs. Through paths already contain the isolated mix.
+    for i in (0..n).rev() {
+        let feeds_solo = routes[i].destinations().any(|j| routes[j].needed);
+        routes[i].needed |= feeds_solo;
+        let (before, rest) = routes.split_at_mut(i);
+        let r = &rest[0];
+        if r.through || r.needed {
+            for j in r
+                .side
+                .into_iter()
+                .chain(r.keys.iter().map(|k| k.0))
+                .chain(sources[i].taps.iter().map(|t| t.1))
+            {
+                if !before[j].through {
+                    before[j].needed = true;
+                }
+            }
+        }
+    }
+    fingerprint(routes, tracks, &mut sources);
+    Ok(sources)
+}
+
+// Carry an envelope only if the upstream route is still the same. IDs rather
+// than schedule indices make unrelated reordering harmless. Worker only.
+fn fingerprint(routes: &[Route], tracks: &[TrackInfo], sources: &mut [Sources]) {
+    let mut paths = vec![blake3::Hasher::new(); tracks.len()];
+    for (i, r) in routes.iter().enumerate() {
+        let mut hash = paths[i].clone();
+        hash.update(tracks[i].id.as_uuid().as_bytes());
+        hash.update(&[r.patch.role as u8, r.through as u8, r.needed as u8]);
+        for d in &tracks[i].devices {
+            hash.update(d.id.as_uuid().as_bytes());
+            hash.update(&[d.enabled as u8]);
+            hash.update(&d.latency.to_le_bytes());
+        }
+        if let Some(j) = r.side {
+            hash.update(&[1, r.duck.key_tap as u8])
+                .update(sources[j].path.as_bytes());
+        }
+        for (j, k) in &r.keys {
+            hash.update(&[2, k.tap as u8])
+                .update(k.device.as_uuid().as_bytes())
+                .update(sources[*j].path.as_bytes());
+        }
+        for &(_, j) in &sources[i].taps {
+            hash.update(&[3]).update(sources[j].path.as_bytes());
+        }
+        let path = hash.finalize();
+        sources[i].path = path;
+        if let Some(j) = r.output {
+            paths[j].update(&[4]).update(path.as_bytes());
+        }
+        for (j, send) in &r.sends {
+            paths[*j]
+                .update(&[5, send.tap as u8])
+                .update(path.as_bytes());
+        }
+    }
+}
 
 pub(crate) struct Binding {
     output: usize,
@@ -14,7 +236,7 @@ pub(crate) struct Binding {
 /// Keep control history under a project-wide byte limit, separate from audio
 /// compensation. A track with no live targets retains the old render path.
 pub(crate) fn prepare(
-    track: &Track,
+    (sources, paths): (Sources, &[(usize, blake3::Hash)]),
     devices: &mut [DeviceInfo],
     states: &mut [DeviceRt],
     rate: u32,
@@ -22,36 +244,27 @@ pub(crate) fn prepare(
     block: usize,
     remaining: &mut usize,
 ) -> Result<Option<Box<Plan>>, String> {
-    if devices.is_empty() {
-        return Ok(None);
-    }
-    // Only local device destinations and available clock sources participate
-    // in this pass. Never approximate a missing tap with a zero-valued source.
-    let mut resolved = Owner {
-        track,
-        keys: &BTreeSet::new(),
-        forge: None,
-    }
-    .resolve();
-    let mut arrival = 0;
-    resolved.expand(|dest| {
-        if let Destination::Device {
-            device,
-            index,
-            desc,
-        } = dest
-            && let Some(actual) = devices.iter().find(|d| d.id == device)
-            && actual.has_instance
-            && actual.descs.get(index) == Some(desc)
-        {
-            arrival = arrival.max(actual.arrival);
-            return vec![track.id()];
-        }
-        vec![]
-    });
+    let Sources {
+        resolved,
+        taps,
+        delays,
+        ..
+    } = sources;
     if resolved.active() == 0 {
         return Ok(None);
     }
+    let arrival = resolved
+        .live
+        .iter()
+        .flat_map(|s| &s.links)
+        .filter_map(|l| {
+            let Destination::Device { device, .. } = l.dest else {
+                return None;
+            };
+            devices.iter().find(|d| d.id == device).map(|d| d.arrival)
+        })
+        .max()
+        .unwrap_or(0);
     let history = arrival
         .checked_add(block)
         .filter(|&n| (1..=super::MAX_LAG + 1).contains(&n))
@@ -60,7 +273,15 @@ pub(crate) fn prepare(
     *remaining = remaining
         .checked_sub(bytes)
         .ok_or("Modulator history exceeds 64 MiB")?;
-    let plan = resolved.compile(rate, tempo, history - 1, &[])?;
+    let keys: Vec<_> = taps.iter().map(|&(id, i)| (id, paths[i].0)).collect();
+    let mut plan = resolved.compile(rate, tempo, history - 1, &keys)?;
+    plan.delays = delays;
+    for s in &mut plan.states {
+        if let Some((index, lag)) = s.tap {
+            let source = taps[index].1;
+            s.input = Some((source, lag, paths[source].1));
+        }
+    }
     for (output, dest) in plan.destinations().enumerate() {
         if let Destination::Device { device, index, .. } = dest
             && let Some((d, state)) = devices
@@ -81,14 +302,45 @@ pub(crate) fn prepare(
     Ok(Some(Box::new(plan)))
 }
 
-pub(crate) fn advance(plan: &mut Plan, mut positions: &[i64]) {
-    while let Some(&start) = positions.first() {
-        let count = super::span(start, positions.len());
-        for &at in &positions[..count] {
-            // Use the absolute position at each sample, including loop wraps.
+pub(crate) fn advance(
+    plan: &mut Plan,
+    positions: &[i64],
+    history: &PositionHistory,
+    done: &[TrackRt],
+) {
+    // Clocks run at the common timeline. A follower advances once per actual
+    // post-fader frame and stamps that envelope with its source's delayed time.
+    let mut remaining = positions;
+    while let Some(&start) = remaining.first() {
+        let count = super::span(start, remaining.len());
+        for &at in &remaining[..count] {
             plan.push(at, &[]);
         }
-        positions = &positions[count..];
+        remaining = &remaining[count..];
+    }
+    for s in &mut plan.states {
+        let Some((index, delay, _)) = s.input else {
+            continue;
+        };
+        let (Some(track), Some(follower)) = (done.get(index), s.follower.as_mut()) else {
+            continue;
+        };
+        for ((&at, &left), &right) in history
+            .delayed(delay, positions)
+            .zip(&track.l)
+            .zip(&track.r)
+        {
+            let sample = if at < 0 {
+                super::EMPTY
+            } else {
+                Sample {
+                    at,
+                    value: follower.push([left, right]),
+                }
+            };
+            s.cursor = (s.cursor + 1) % s.history.len();
+            s.history[s.cursor] = sample;
+        }
     }
 }
 
