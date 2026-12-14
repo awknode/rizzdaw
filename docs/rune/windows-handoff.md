@@ -18,6 +18,15 @@ parameter edit, immediate remove → undo, state after reopen and WAV export.
 Verify that a fresh open keeps inserts offline until consent. Record CLAP and
 VST3 results separately. See [all ten tools](studio-parity.md#tools-bank).
 
+For R3, also try a trusted MIDI instrument on a pattern track. Open and close
+its native editor twice, edit a parameter there, then export and compare the
+reopened state. Test punch and two-pass comp alignment with a real input. In
+Automation compare Touch, Latch and Write during playback; confirm outside
+points survive, then undo the pass once. Verify Tab with timeline focus,
+Ctrl+E on both pattern types, F12 telemetry and import/export of a local MIDI
+file. In Agent Link try status-only before authorizing playback separately;
+confirm disconnect and that no proposal can edit the document.
+
 Use an isolated checkout and MSVC target directory on the RTX 4070 laptop.
 Record Windows build, toolchain, GPU driver and adapter, power mode, DPI,
 refresh and audio configuration. Check the [measurement protocol](performance.md).

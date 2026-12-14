@@ -1,5 +1,43 @@
 # Rune integration ledger
 
+## Studio parity push · `dc35ed0` · task/R3-studio
+
+The [command inventory](desktop-parity.md) has 58 direct and four alternative
+routes in Studio. This counts invocation, not equivalence of each underlying
+workflow. [Hands-on guide](studio-parity.md) · [Windows checks](windows-handoff.md).
+
+- Added trusted instrument activation and native editor controls with the
+  shipping host's floating top level. An initial editor test detected that
+  closing alone was committing runtime counters. Closing no longer invents
+  changes. Explicit saves, collection and export capture every live instance
+  independently from undo history, preserving offline blobs.
+- Added MIDI file interchange, checked FLAC and MPEG-1 Layer III import,
+  auto-crossfades, multi-pass and loop-punch capture, Touch/Latch/Write,
+  compact mixer/device dock, keyboard help, styles and diagnostics. Review
+  fixes include retrying failed automation passes, guarding curved punches,
+  bounded per-pass preflight and recovery of all returned WAV paths.
+- Studio reuses the desktop's loopback worker and pairing writer. V1 is
+  status-only or explicitly playback-authorized. The socket test covers
+  denied actions, mismatched session, interrupted requests and transport.
+  Proposals stay disabled until authenticated v2 is available.
+
+Linux, from the checkout root with the Rune environment, ran the same
+formatting, strict Clippy, cleanroom and `cargo test --locked --manifest-path
+experimental/rune/Cargo.toml --quiet` gates as R2. **162 passed, three ignored**;
+25 Python tests passed. The two optional plugin tests also passed separately:
+
+```sh
+cargo build --offline --locked --target-dir /tmp/opencode/r3-instrument-target -p rizz-test-plugin --features instrument
+RIZZ_TEST_EDITOR=1 RIZZ_TEST_PLUGIN=/dev/shm/c181/debug/librizz_test_plugin.so \
+  RIZZ_TEST_INSTRUMENT=/tmp/opencode/r3-instrument-target/debug/librizz_test_plugin.so \
+  xvfb-run -a bash /tmp/opencode/rune-env cargo test --locked --manifest-path experimental/rune/Cargo.toml --lib controller::plugins::tests --quiet -- --ignored --test-threads=1
+```
+
+These local paths select a retained project-owned CLAP effect and a separate
+instrument build. Xvfb exercised editor open/close. Native Win32 windows,
+commercial plugins, recording hardware, listening and GPU timing require
+separate runs. The dependency-policy and production migration gates stay open.
+
 ## Studio tools · task/R2-studio · `b76e7fb`
 
 The [hands-on route](studio-parity.md#tools-bank) now spans two banks of ten
