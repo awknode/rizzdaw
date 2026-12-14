@@ -1,7 +1,8 @@
 //! Headless adapter for the desktop capture modules. Keep the contracts below
 //! in sync with apps/rizzdaw/src/capture.rs. Device supervision, audio callbacks,
 //! queue ownership, loss handling and WAV verification live in the shared files.
-use super::{Delivery, Input, Progress};
+use super::{Delivery, Input, InputDevice, Progress, Settings};
+use cpal::traits::{DeviceTrait, HostTrait};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -176,14 +177,36 @@ struct Recorder {
     worker: Option<JoinHandle<Result<Batch, String>>>,
 }
 
+pub(super) fn devices() -> Result<Vec<InputDevice>, String> {
+    let host = device::host()?;
+    let devices = host.input_devices().map_err(|e| e.to_string())?;
+    Ok(devices
+        .filter_map(|device| {
+            let id = device.id().ok()?.to_string();
+            let name = device
+                .description()
+                .map(|d| d.name().to_owned())
+                .unwrap_or_else(|_| id.clone());
+            Some(InputDevice { id, name })
+        })
+        .collect())
+}
+
 pub(super) fn open(
     folder: PathBuf,
     bpm: f64,
     tick: i64,
-    stereo: bool,
+    settings: Settings,
 ) -> anyhow::Result<Box<dyn Input>> {
     let prefs = Preferences {
-        stereo,
+        device: settings.device,
+        channel: settings.channel,
+        stereo: settings.stereo,
+        click: metronome::Settings {
+            count_bars: settings.count_bars,
+            through_take: settings.through_take,
+            volume: settings.volume,
+        },
         strict: true,
         ..Default::default()
     };
@@ -214,6 +237,14 @@ impl Recorder {
 }
 
 impl Input for Recorder {
+    fn beats_left(&self) -> u8 {
+        self.live.beats_left.load(Relaxed)
+    }
+
+    fn click_error(&self) -> Option<&str> {
+        self.live.output_error.get().map(String::as_str)
+    }
+
     fn stop(&mut self) {
         self.live.cancel_pending();
         self.live.stop.store(true, Relaxed);

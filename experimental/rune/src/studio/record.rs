@@ -1,19 +1,57 @@
 //! Manual takes. Page changes don't stop capture or redirect the armed track.
 use super::{Page, Palette, Studio};
-use rizzdaw_rune::controller::record::{Capture, Phase};
+use rizzdaw_rune::controller::record::{Capture, InputDevice, Phase, Settings, input_devices};
 use rune::{El, Shape, Tx, canvas, el};
+use std::thread::{Builder, JoinHandle};
 use std::time::Duration;
 
 #[derive(Default)]
 pub struct State {
     take: Capture,
-    stereo: bool,
+    settings: Settings,
+    devices: Vec<InputDevice>,
+    scan: Option<JoinHandle<Result<Vec<InputDevice>, String>>>,
 }
 
 impl State {
     /// Includes a stopped WAV awaiting the user's commit or cancel decision.
     pub fn active(&self) -> bool {
         self.take.phase() != Phase::Idle
+    }
+
+    fn selected(&self) -> Option<usize> {
+        let id = self.settings.device.as_ref()?;
+        self.devices.iter().position(|device| &device.id == id)
+    }
+
+    fn missing(&self) -> bool {
+        self.settings.device.is_some() && self.selected().is_none()
+    }
+
+    fn next_device(&mut self) {
+        let next = if self.settings.device.is_none() {
+            self.devices.first()
+        } else {
+            self.selected().and_then(|i| self.devices.get(i + 1))
+        };
+        self.settings.device = next.map(|d| d.id.clone());
+        self.settings.channel = 0;
+    }
+}
+
+fn scan(s: &mut Studio) {
+    if s.record.scan.is_some() || s.null || s.lost || s.record.take.running() {
+        return;
+    }
+    match Builder::new()
+        .name("input-list".into())
+        .spawn(input_devices)
+    {
+        Ok(handle) => {
+            s.record.scan = Some(handle);
+            s.notice = "Finding inputs…".into();
+        }
+        Err(e) => s.notice = e.to_string(),
     }
 }
 
@@ -23,13 +61,21 @@ fn arm(s: &mut Studio) {
         return;
     };
     s.notice = match s.record.take.arm(&mut s.song.ctl, target) {
-        Ok(()) => "Armed. Start will open the default input.".into(),
+        Ok(()) => "Armed. Start will open the selected input.".into(),
         Err(e) => e.to_string(),
     };
 }
 
 fn start(s: &mut Studio) {
-    s.notice = match s.record.take.start(&mut s.song.ctl, s.record.stereo) {
+    if s.null || s.lost || s.record.scan.is_some() || s.record.missing() {
+        s.notice = "Check audio and select an available input first".into();
+        return;
+    }
+    s.notice = match s
+        .record
+        .take
+        .start_configured(&mut s.song.ctl, s.record.settings.clone())
+    {
         Ok(()) => "Input requested · Return to Record to stop".into(),
         Err(e) => e.to_string(),
     };
@@ -74,6 +120,26 @@ fn commit(s: &mut Studio) {
 
 /// Keep draining the recorder even with another page visible.
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
+    if let Some(handle) = s.record.scan.take() {
+        if !handle.is_finished() {
+            s.record.scan = Some(handle);
+            tx.wake_after(Duration::from_millis(75));
+            return false;
+        }
+        s.notice = match handle.join() {
+            Ok(Ok(devices)) => {
+                s.record.devices = devices;
+                if s.record.missing() {
+                    "Selected input missing · Choose another input or rescan".into()
+                } else {
+                    format!("{} inputs found", s.record.devices.len())
+                }
+            }
+            Ok(Err(e)) => format!("Input scan: {e}"),
+            Err(_) => "Input scan failed".into(),
+        };
+        return true;
+    }
     if !s.record.take.running() {
         return false;
     }
@@ -120,11 +186,15 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         ),
         Phase::Armed => (
             "Armed",
-            "Stop playback and position the playhead. Start captures from the default input without monitoring.",
+            "Stop playback and position the playhead. Click uses the default output. Use headphones to avoid bleed.",
+        ),
+        Phase::Opening if take.beats_left() > 0 => (
+            "Count-in",
+            "Recording begins after the count. Cancel to stop before the take.",
         ),
         Phase::Opening => (
             "Opening input…",
-            "Waiting for audio from the default input.",
+            "Waiting for audio from the selected input.",
         ),
         Phase::Recording => (
             "Recording",
@@ -160,33 +230,136 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(28. * u, 172. * u),
         )
         .child(
-            p.label("DEFAULT INPUT    /    32-BIT FLOAT", 11., 700., p.dim)
-                .absolute(28. * u, 216. * u),
+            p.label(
+                "INPUT    /    32-BIT FLOAT    /    NO MONITORING",
+                11.,
+                700.,
+                p.dim,
+            )
+            .absolute(28. * u, 216. * u),
         )
         .child(
             p.label(status, 20., 700., p.accent)
                 .absolute(442. * u, 109. * u),
         );
-    if matches!(phase, Phase::Idle | Phase::Armed) && !offline {
-        for (i, label) in ["Mono 1", "Stereo 1 + 2"].into_iter().enumerate() {
+    let cfg = &s.record.settings;
+    let device = match s.record.selected() {
+        Some(i) => format!(
+            "{} · {}",
+            i + 1,
+            s.record.devices[i]
+                .name
+                .chars()
+                .take(24)
+                .collect::<String>()
+        ),
+        None if cfg.device.is_some() => "Missing input".into(),
+        None => "System default input".into(),
+    };
+    let first = cfg.channel + 1;
+    let routes = [
+        format!("Mono {first}"),
+        format!("Stereo {first} + {}", first + 1),
+    ];
+    let count = match cfg.count_bars {
+        1 => "Count-in: 1 bar",
+        2 => "Count-in: 2 bars",
+        _ => "Count-in: Off",
+    };
+    let click = if cfg.through_take {
+        "Take click: On"
+    } else {
+        "Take click: Off"
+    };
+    let level = if cfg.volume == 0 {
+        "Click muted".into()
+    } else {
+        format!("Level: {}%", cfg.volume)
+    };
+    if matches!(phase, Phase::Idle | Phase::Armed) && !offline && s.record.scan.is_none() {
+        panel = panel.child(
+            p.control("rec-scan", "Scan inputs", 105., false, scan)
+                .absolute(28. * u, 242. * u),
+        );
+        if s.record.devices.is_empty() && !s.record.missing() {
+            panel = panel.child(
+                p.label(device, 13., 550., p.dim)
+                    .absolute(145. * u, 247. * u),
+            );
+        } else {
+            panel = panel.child(
+                p.control("rec-device", &format!("{device}  ›"), 273., false, |s| {
+                    s.record.next_device()
+                })
+                .absolute(141. * u, 242. * u),
+            );
+        }
+        for (i, label) in routes.iter().enumerate() {
             panel = panel.child(
                 p.control(
                     &format!("rec-input-{i}"),
                     label,
-                    130.,
-                    s.record.stereo == (i == 1),
-                    move |s| s.record.stereo = i == 1,
+                    116.,
+                    cfg.stereo == (i == 1),
+                    move |s| s.record.settings.stereo = i == 1,
                 )
-                .absolute((28. + i as f32 * 140.) * u, 242. * u),
+                .absolute((28. + i as f32 * 124.) * u, 284. * u),
             );
         }
+        panel = panel
+            .child(
+                p.control("rec-channel-down", "Ch −", 65., false, |s| {
+                    let ch = &mut s.record.settings.channel;
+                    *ch = ch.saturating_sub(1);
+                })
+                .absolute(276. * u, 284. * u),
+            )
+            .child(
+                p.control("rec-channel-up", "Ch +", 65., false, |s| {
+                    let ch = &mut s.record.settings.channel;
+                    *ch = (*ch + 1).min(63);
+                })
+                .absolute(349. * u, 284. * u),
+            )
+            .child(
+                p.control("rec-count", count, 140., cfg.count_bars != 0, |s| {
+                    let bars = &mut s.record.settings.count_bars;
+                    *bars = (*bars + 1) % 3;
+                })
+                .absolute(442. * u, 284. * u),
+            )
+            .child(
+                p.control("rec-click", click, 130., cfg.through_take, |s| {
+                    s.record.settings.through_take ^= true;
+                })
+                .absolute(590. * u, 284. * u),
+            )
+            .child(
+                p.control("rec-level", &level, 105., false, |s| {
+                    let volume = &mut s.record.settings.volume;
+                    *volume = (*volume + 25) % 125;
+                })
+                .absolute(728. * u, 284. * u),
+            );
     } else {
-        let route = if s.record.stereo {
-            "Stereo 1 + 2"
-        } else {
-            "Mono 1"
-        };
-        panel = panel.child(p.label(route, 14., 600., p.dim).absolute(28. * u, 242. * u));
+        let route = &routes[usize::from(cfg.stereo)];
+        let summary = format!("{route}    /    {count}    /    {click}    /    {level}");
+        panel = panel
+            .child(
+                p.label(device, 14., 600., p.dim)
+                    .absolute(28. * u, 242. * u),
+            )
+            .child(
+                p.label(summary, 14., 600., p.dim)
+                    .absolute(28. * u, 290. * u),
+            );
+    }
+    if let Some(error) = take.click_error() {
+        let reason = error.chars().take(36).collect::<String>();
+        panel = panel.child(
+            p.label(format!("Click muted: {reason}"), 13., 650., p.accent)
+                .absolute(650. * u, 290. * u),
+        );
     }
     let width = (w - 472. * u).max(1.);
     let height = 115. * u;
@@ -195,8 +368,17 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .rect([0., height / 2., width, 1.], p.dim.alpha(0.35));
     if let Some((seconds, peaks)) = take.progress() {
         panel = panel.child(
-            p.label(format!("{seconds:.1} s"), 16., 600., p.dim)
-                .absolute(w - 158. * u, 112. * u),
+            p.label(
+                if phase == Phase::Opening && take.beats_left() > 0 {
+                    format!("{} beats left", take.beats_left())
+                } else {
+                    format!("{seconds:.1} s")
+                },
+                16.,
+                600.,
+                p.dim,
+            )
+            .absolute(w - 158. * u, 112. * u),
         );
         let step = width / peaks.len().max(64) as f32;
         for (i, peak) in peaks.iter().enumerate() {
@@ -221,12 +403,14 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .unwrap_or("New WAV beside the project    /    64 MiB per take for direct import");
     panel = panel.child(
         p.label(detail, 13., 500., p.dim)
-            .absolute(28. * u, 297. * u),
+            .absolute(442. * u, 350. * u),
     );
     type Action = (&'static str, &'static str, fn(&mut Studio));
     let action: Option<Action> = match phase {
         Phase::Idle if !offline => Some(("rec-arm", "Arm track", arm)),
-        Phase::Armed if !offline => Some(("rec-start", "Start recording", start)),
+        Phase::Armed if !offline && !s.record.missing() && s.record.scan.is_none() => {
+            Some(("rec-start", "Start recording", start))
+        }
         Phase::Recording => Some(("rec-stop", "Stop recording", |s| s.record.take.stop())),
         Phase::Ready => Some(("rec-commit", "Commit take", commit)),
         _ => None,
@@ -249,4 +433,31 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         );
     }
     panel
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rescan_tracks_the_id_even_with_duplicate_names_and_removal() {
+        let device = |id: &str| InputDevice {
+            id: id.into(),
+            name: "Mic".into(),
+        };
+        let mut state = State {
+            devices: vec![device("a"), device("b")],
+            ..State::default()
+        };
+        state.next_device();
+        state.settings.channel = 3;
+        state.devices.reverse();
+        assert_eq!(state.selected(), Some(1));
+        state.devices.pop();
+        assert!(state.missing());
+        assert_eq!(state.settings.device.as_deref(), Some("a"));
+        state.next_device();
+        assert!(state.settings.device.is_none());
+        assert_eq!(state.settings.channel, 0);
+    }
 }

@@ -11,6 +11,47 @@ use std::sync::Arc;
 #[cfg(not(test))]
 mod native;
 
+/// Stable CPAL id and display name. Enumeration never starts a stream.
+pub struct InputDevice {
+    pub id: String,
+    pub name: String,
+}
+
+/// May block inside the host driver. Call on a background thread.
+pub fn input_devices() -> Result<Vec<InputDevice>, String> {
+    #[cfg(not(test))]
+    {
+        native::devices()
+    }
+    #[cfg(test)]
+    Err("Hardware capture disabled in unit tests".into())
+}
+
+#[derive(Clone)]
+pub struct Settings {
+    /// None follows the system default. Never fall back from a named device.
+    pub device: Option<String>,
+    /// Zero-based first channel. Stereo uses this and the next channel.
+    pub channel: u16,
+    pub stereo: bool,
+    pub count_bars: u8,
+    pub through_take: bool,
+    pub volume: u8,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            device: None,
+            channel: 0,
+            stereo: false,
+            count_bars: 0,
+            through_take: false,
+            volume: 50,
+        }
+    }
+}
+
 type Delivery = Result<(PathBuf, i64), String>;
 type Progress = (i64, i64, &'static str, Arc<[f32]>);
 
@@ -18,6 +59,12 @@ trait Input {
     fn stop(&mut self);
     fn poll(&mut self) -> Option<Delivery>;
     fn progress(&self, bpm: f64) -> Option<Progress>;
+    fn beats_left(&self) -> u8 {
+        0
+    }
+    fn click_error(&self) -> Option<&str> {
+        None
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -130,13 +177,32 @@ impl Capture {
         }
     }
 
+    pub fn beats_left(&self) -> u8 {
+        match &self.0 {
+            Stage::Running {
+                input,
+                stopping: false,
+                ..
+            } => input.beats_left(),
+            _ => 0,
+        }
+    }
+
+    pub fn click_error(&self) -> Option<&str> {
+        match &self.0 {
+            Stage::Running { input, .. } => input.click_error(),
+            _ => None,
+        }
+    }
+
     pub fn arm(&mut self, ctl: &mut Controller, track: TrackId) -> Result<()> {
         ensure!(
             matches!(self.0, Stage::Idle),
             "Cancel the previous take first"
         );
+        let frame = ctl.telemetry();
         ensure!(
-            !ctl.telemetry().null_audio,
+            !frame.null_audio && !frame.device_lost && !frame.status.fault_reset,
             "Recording requires a live audio device"
         );
         let target = Target {
@@ -149,14 +215,28 @@ impl Capture {
     }
 
     pub fn start(&mut self, ctl: &mut Controller, stereo: bool) -> Result<()> {
+        self.start_configured(
+            ctl,
+            Settings {
+                stereo,
+                ..Settings::default()
+            },
+        )
+    }
+
+    pub fn start_configured(&mut self, ctl: &mut Controller, settings: Settings) -> Result<()> {
+        // Bound before the shared worker adds the route width to a u16.
+        ensure!(settings.channel < 64, "Choose a first channel from 1 to 64");
+        ensure!(settings.count_bars <= 2, "Choose up to two count-in bars");
+        ensure!(settings.volume <= 100, "Click level exceeds 100%");
         self.start_with(ctl, move |folder, bpm, tick| {
             #[cfg(not(test))]
             {
-                native::open(folder, bpm, tick, stereo)
+                native::open(folder, bpm, tick, settings)
             }
             #[cfg(test)]
             {
-                let _ = (folder, bpm, tick, stereo);
+                let _ = (folder, bpm, tick, settings);
                 anyhow::bail!("Hardware capture disabled in unit tests")
             }
         })
@@ -172,7 +252,10 @@ impl Capture {
         };
         target.check(ctl)?;
         let frame = ctl.telemetry();
-        ensure!(!frame.null_audio, "Recording requires a live audio device");
+        ensure!(
+            !frame.null_audio && !frame.device_lost && !frame.status.fault_reset,
+            "Recording requires a live audio device"
+        );
         ensure!(!frame.status.playing, "Stop playback before recording");
         let tick = frame.position_ticks.max(0);
         let bpm = ctl.project().tempo().get();
@@ -359,6 +442,31 @@ mod tests {
         assert!(take.phase() == Phase::Recording);
         assert!(take.commit(ctl).is_err());
         Ok(take)
+    }
+
+    #[test]
+    fn invalid_settings_cannot_reach_worker_or_consume_arm() -> Result<()> {
+        let (_folder, mut ctl, _backend) = setup()?;
+        let mut take = Capture::default();
+        let track = ctl.project().tracks()[0].id();
+        take.arm(&mut ctl, track)?;
+        for (channel, count_bars, volume, reason) in [
+            (u16::MAX, 0, 50, "channel"),
+            (0, 3, 50, "count-in"),
+            (0, 2, 101, "level"),
+        ] {
+            let settings = Settings {
+                channel,
+                count_bars,
+                volume,
+                stereo: true,
+                ..Settings::default()
+            };
+            let error = take.start_configured(&mut ctl, settings).unwrap_err();
+            assert!(error.to_string().contains(reason));
+            assert!(take.phase() == Phase::Armed);
+        }
+        Ok(())
     }
 
     #[test]
