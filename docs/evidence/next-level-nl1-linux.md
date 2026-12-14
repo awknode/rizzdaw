@@ -172,3 +172,14 @@ shoulders and polarity/crest. It checks repeated JSON bytes for each fixture.
 `cargo clippy --locked -p rizz-engine -p rizzdaw-cli --all-targets -- -D warnings`
 also passed on this snapshot.
 Recheck after the low-rate polarity fix, key review and timeline validation.
+
+## `07eec8f` · frozen routing compatibility
+
+Built with `cargo build --locked -p rizzdaw-cli`. Set `RIZZDAW_V1_CLI` to
+the preserved v1 binary and `RIZZDAW_CANDIDATE_CLI` to the new debug binary.
+`cargo test --locked -p rizz-engine --test routing_compat -- --ignored --nocapture`
+passed in 2,569.44 s. All 20 `examples/**/*.rizz.json` files rendered four
+bars at block 512 with **byte-identical WAVs** in each pair. SHA-256:
+
+* v1 CLI: `2b12eec28999505c1d5673c45c512ff3d5a3670b0640c423311466ec626aaf0c`
+* candidate: `9eb7ea9b31e74ebc495629e66ab903bfffabb91d9a60a93fe1cf476419300bda`

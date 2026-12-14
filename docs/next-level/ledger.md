@@ -114,10 +114,10 @@ after the ready wobble critical path. Bases are pinned at assignment.
 |---|---|---|---|---|---|
 | B0 | T-225 | A | A | accepted | `1420981` → `88e91ec`, [re-review](../evidence/T-225-review-linux.md) `b4f270e`, integrated `c602792` with CR-015 |
 | B1 | T-226 | A | A | accepted | `8761ae8` → `064853c`; solo fix `9907231`, [re-review](../evidence/T-226-review-linux.md) `4fa8147`, staged `8992b07`; plan/render lease released |
-| B2 | T-227 | F | A | review | `227dab1` + [approval](../evidence/T-227-review-linux.md) `07eec8f` → `58182d6`; 10/10 routing v2, full CLI parity queued |
+| B2 | T-227 | F | A | accepted | `227dab1` + [approval](../evidence/T-227-review-linux.md) `07eec8f` → `58182d6`; 10/10 routing v2, 20/20 byte-identical example renders against frozen v1 |
 | B3 | T-228 | A | A | accepted | Detectors `843582e`, plan/render `e128b29`, atomic unbinding `8da8e0a`; stale HP fix `b33dc68` [approved](../evidence/T-228-review-linux.md) `bfea3b1` → `276b729`. Guarded replay and session tests passed |
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
-| B5 | T-230 | F | F | blocked | B2 + B3 |
+| B5 | T-230 | F | F | active | From `2338a7d` plus B2 ledger; agent route v2, Return creation, integration tests and guide; lead owns dispatch and catalog |
 | B6 | T-231 | F | F | blocked | B2 + B3 + U0; coordinate U1 and W1 |
 | B7 | T-232 | F | F | blocked | B5 + B6 |
 | B8 | T-233 | F | A | blocked | B2 + B3 + B5; J7 |
@@ -295,7 +295,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X5 | T-247 | F | A | review | `560ca80` non-unity and empty-call fixes, 10 DSP tests; `571bb40` approved, transport wiring pending |
 | V6 | T-248 | F | A | active | NL2; `208404c` + `f07de6c`, oscillator extras |
 | V7 | T-249 | F | A | active | NL2; `208404c` + `67eaf8c`, four post-voice slots |
-| V8 | T-250 | A | A | active | `338c208` standalone voice node, six tests; review `75abd30` requires correction of boundary glide, double fade and table swap. Host wiring follows |
+| V8 | T-250 | A | A | active | `338c208` → `3c27d87` fixed boundary glide, double fade and bank swap. 13 tests passed, [approved](../evidence/T-250-review-linux.md) `6811286` → `2338a7d`. Score and duplication checks pending |
 | M2 | T-251 | A | A | active | From `969b23e` + ledger, modulator compiler and runtime; lead retains plan/render lease |
 | M7 | T-252 | F | A | active | From `969b23e` + ledger, rate pattern clock and absolute seek tests |
 | A4 | T-253 | F | F | active | From `9549c7b` + low-end and key modules `0ab0dfe` |
@@ -365,3 +365,8 @@ an isolated CLI integration snapshot (`d196ad4` plus A4 sources), including
 separate wobble and journey measurements. The CLI adapter and A4 remain
 under review. The U0 technical review at `1721b4f` requested a skipped-panel
 gesture regression before the Filter boundary can be accepted.
+
+### B2 · local acceptance
+
+19/64 NL1 cards accepted locally. The frozen four-bar CLI oracle passed all
+20 example projects on `07eec8f`. The B5 dependency gate is now open.
