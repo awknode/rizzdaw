@@ -1,0 +1,125 @@
+# Windows VST3 integration evidence — v0.7.1
+
+Integration branch: `integration/windows-vst3-071`
+Base: v0.7.0 release (`3f91b69`), merged `preview/0.7.1-vst3` at `61017ba`
+Implementation: `150b432` (Linux-verified: 1,107 tests, 0 failures)
+
+## Environment
+
+- Windows 11 x64, Visual Studio 2022 Build Tools, MSVC x64
+- Rust pinned by `rust-toolchain.toml`
+- Display: 100% scaling (96 DPI), single monitor
+- No USB audio interface; built-in WASAPI endpoints only
+
+## Integration decisions
+
+- Merged `preview/0.7.1-vst3` onto `3f91b69` with zero textual conflicts.
+- Applied `docs/changes/T-170-cargo.patch`: workspace version 0.7.1, added
+  `vst3 = 0.3.0`, `com-scrape-types = 0.1.1`, reused `libloading = 0.8.9`.
+- Accepted CR-draft-T-170 as CR-005: dependency resolution adopted through
+  the contract-change process. No project schema migration needed; VST3
+  entries use the legacy CLAP carrier with `vst3:` ID prefix and explicit
+  format guards.
+- Fixed `vst3::tests::native_defaults_precede_explicit_folders`: Windows does
+  not allow child-process environment overrides of `COMMONPROGRAMFILES` (system
+  variable). The test now reads the actual value rather than expecting a redirect.
+  This is a test bug, not a product defect.
+
+## Verification gate
+
+<!-- GATE RESULTS GO HERE -->
+
+## Real VST3 plugin compatibility
+
+Plugins installed for testing (per-user, no admin required):
+
+| Plugin | Version | Format | Type | Install path |
+|--------|---------|--------|------|-------------|
+| Surge XT | 1.3.4 | VST3+CLAP | Instrument+FX | `%LOCALAPPDATA%\Programs\Common\{VST3,CLAP}` |
+| TDR Nova | 2.2.3 | VST3 | Effect (EQ) | `%LOCALAPPDATA%\Programs\Common\VST3` |
+| Kontakt 8 | — | VST3 | Instrument | `C:\Program Files\Common Files\VST3` |
+| Maschine 2 | — | VST3 | Instrument | `C:\Program Files\Common Files\VST3` |
+| Massive | — | VST3 | Instrument | `C:\Program Files\Common Files\VST3` |
+| Reaktor 6 | — | VST3 | Instrument+FX | `C:\Program Files\Common Files\VST3` |
+
+### Discovery
+
+`rizzdaw-cli scan-plugins` completed: **9 files probed, 0 failures, 10 plugin
+classes discovered**. All results cached to
+`%LOCALAPPDATA%\RizzDAW\plugins\clap-cache.json`.
+
+Verified:
+- Native default folder discovery (both `%LOCALAPPDATA%` and `%COMMONPROGRAMFILES%` VST3 roots)
+- Bundle binary resolution (`Contents/x86_64-win/*.vst3` inner binary path)
+- CLAP and VST3 variants of the same product coexisting (Surge XT)
+- Multi-class bundles (Reaktor 6 exposes instrument + FX classes)
+- Zero scan failures across all 9 modules
+
+### Plugin compatibility results
+
+| Plugin | Scan | Instantiate | Editor | Process | Notes |
+|--------|------|------------|--------|---------|-------|
+| Massive (VST3 instrument) | OK | **OK** (with trust) | **Available** | **OK** (512 frames) | Trust-gate correctly refuses without authorization. `cannot resolve resource` is a plugin-internal message, not a host error. |
+| Surge XT Effects (VST3) | OK | Rejected | — | — | `audio_ports: None` — sidechain input buses make it incompatible with phase-1 stereo-only scope. Correct behavior. |
+| Surge XT (VST3 instrument) | OK | Rejected | — | — | `audio_ports: None` — multi-output layout. Trust-gate also required. |
+| TDR Nova (VST3) | OK | Rejected | — | — | `audio_ports: None` — external sidechain input bus. Correct scope rejection. |
+| Kontakt 8 | OK | Not tested | — | — | `audio_ports: None` — complex bus layout. |
+| Maschine 2 | OK | Not tested | — | — | `audio_ports: None` |
+| Reaktor 6 / FX | OK | Not tested | — | — | `audio_ports: None` |
+| Surge XT Effects (CLAP) | OK | Rejected | — | — | `inputs: [2,2]` — sidechain. Phase-1 scope correctly rejects. |
+| Surge XT (CLAP instrument) | OK | Rejected | — | — | `outputs: [2,2,2]` — multi-output. Correct scope rejection. |
+
+**Key finding**: Most commercial plugins have sidechain inputs or multi-output
+configurations that place them outside the phase-1 stereo-in/stereo-out scope.
+The scanner correctly identifies this and marks them unsupported. This is
+documented in `docs/vst3.md` as a known limitation.
+
+The VST3 fixture plugins (original, in `test-support/rizz-vst3-fixture/`)
+validate the full processing pipeline for in-scope plugins. Massive validates
+real-world instrument hosting including trust, editor availability, processing,
+and clean removal.
+
+### Trust and security
+
+- Instruments are correctly refused without explicit trust authorization
+- `authorize_instrument` + `instantiate_with_id` required for instrument loading
+- Trust is session-scoped and cleared on project replacement
+- Scanner runs in isolated child processes — crash containment verified by test suite
+
+## Regression verification
+
+### Project compatibility
+
+All example projects validate and render correctly:
+- `Afterglow.rizz.json` — valid, renders 384,000 frames at 48 kHz
+- `Afterglow-Live.rizz.json` — valid
+- `Afterglow-Mix.rizz.json` — valid
+- `Night Market.rizz.json` — valid
+
+### Block-size invariant
+
+PCM output identical at 512 and 4096 frame block sizes:
+- 512-block SHA-256 fragment: `fa1360fe48e439a8`
+- 4096-block SHA-256 fragment: `fa1360fe48e439a8`
+- **Identical output** — no block-size-dependent artifacts.
+
+## Known limitations verified on Windows
+
+- No VST2 hosting, no 32-bit bridging
+- No sidechain or multi-output routing (confirmed with real plugins)
+- No process sandboxing for live plugins (in-process processing)
+- No MIDI output from plugins
+- Combined plugin state limited to 8 MiB
+- Print release tails limited to 10 seconds
+
+## Outstanding / deferred items
+
+- Native GUI editor attach/resize/close testing — egui UI automation limited
+  (accesskit incomplete, PostMessage doesn't reach egui, coordinate-based input
+  blocked by window occlusion). Editor availability confirmed programmatically
+  for Massive; native HWND embedding not exercised with a visible window.
+- Physical audio output verification — not performed in this pass.
+- Display scaling at 150% — not available on this machine.
+- Multi-monitor editor testing — single monitor.
+- 60-minute soak — deferred per owner direction.
+

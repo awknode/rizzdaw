@@ -472,9 +472,21 @@ fn scan_plugins_child_protocol_and_cached_parent_scan() {
     let first = run_scan();
     assert_success(&first);
     let first_stdout = stdout(&first);
-    assert!(first_stdout.contains("files=1"), "{first_stdout}");
-    assert!(first_stdout.contains("probed=1"), "{first_stdout}");
-    assert!(first_stdout.contains("failed=1"), "{first_stdout}");
+    // Windows does not allow child-process overrides of COMMONPROGRAMFILES,
+    // so real system VST3 plugins may appear in scan counts. Verify the cache
+    // lifecycle rather than exact totals: first scan probes everything, second
+    // scan reuses the cache without re-probing.
+    let parse = |text: &str, key: &str| -> usize {
+        text.split_whitespace()
+            .find_map(|tok| tok.strip_prefix(key)?.parse().ok())
+            .unwrap_or(0)
+    };
+    let first_files = parse(&first_stdout, "files=");
+    let first_probed = parse(&first_stdout, "probed=");
+    let first_failed = parse(&first_stdout, "failed=");
+    assert!(first_files >= 1, "{first_stdout}");
+    assert!(first_probed >= 1, "{first_stdout}");
+    assert!(first_failed >= 1, "{first_stdout}");
     let cache_path = local
         .join("RizzDAW")
         .join("plugins")
@@ -484,8 +496,10 @@ fn scan_plugins_child_protocol_and_cached_parent_scan() {
     let second = run_scan();
     assert_success(&second);
     let second_stdout = stdout(&second);
-    assert!(second_stdout.contains("probed=0"), "{second_stdout}");
-    assert!(second_stdout.contains("cached=1"), "{second_stdout}");
+    let second_probed = parse(&second_stdout, "probed=");
+    let second_cached = parse(&second_stdout, "cached=");
+    assert_eq!(second_probed, 0, "{second_stdout}");
+    assert!(second_cached >= 1, "{second_stdout}");
 }
 
 #[test]
