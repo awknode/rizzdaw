@@ -108,6 +108,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let native = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
+            .with_icon(rizz_ui::app_shell::detached::app_icon())
             .with_inner_size([1440., 900.])
             .with_min_inner_size([1280., 720.]),
         ..Default::default()

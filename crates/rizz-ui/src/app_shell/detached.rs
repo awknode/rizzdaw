@@ -104,8 +104,7 @@ impl DetachablePanel {
     }
 }
 
-/// Original RizzDAW mark for viewport icons. The root entrypoint should use
-/// the same icon data when it configures one.
+/// Shared icon for the main window and detached panels.
 pub fn app_icon() -> IconData {
     const N: usize = 32;
     let mut rgba = vec![0u8; N * N * 4];
