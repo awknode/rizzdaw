@@ -26,18 +26,6 @@ impl BottomTab {
     pub const ALL: [BottomTab; 3] = [BottomTab::Editor, BottomTab::Mixer, BottomTab::Devices];
 }
 
-/// Which panel, if any, is currently detached into a floating window.
-/// Only one floating window per panel kind; the docked zone hides while floated.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
-pub enum Floating {
-    #[default]
-    None,
-    Mixer,
-    Devices,
-    Editor,
-    Browser,
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
@@ -48,7 +36,15 @@ pub struct Layout {
     /// Bottom slot height in points at scale 1.0.
     pub bottom_height: f32,
     pub bottom_tab: BottomTab,
-    pub floating: Floating,
+    /// Detached-panel state is session-only: floats do not reopen on launch.
+    #[serde(skip)]
+    pub float_mixer: bool,
+    #[serde(skip)]
+    pub float_devices: bool,
+    #[serde(skip)]
+    pub float_editor: bool,
+    #[serde(skip)]
+    pub float_browser: bool,
     /// Runtime-only: layout changed since last save; poll() flushes at most every 1.5s.
     #[serde(skip)]
     pub dirty: bool,
@@ -64,7 +60,10 @@ impl Default for Layout {
             bottom_open: true,
             bottom_height: 300.0,
             bottom_tab: BottomTab::Editor,
-            floating: Floating::None,
+            float_mixer: false,
+            float_devices: false,
+            float_editor: false,
+            float_browser: false,
             dirty: false,
             last_save: None,
         }

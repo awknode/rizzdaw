@@ -3,6 +3,8 @@
 
 #[path = "../studio/dock.rs"]
 mod dock;
+#[path = "../studio/float.rs"]
+mod float;
 #[cfg(test)]
 #[path = "../studio/journey.rs"]
 mod journey;
@@ -391,10 +393,14 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     finished |= link::poll(s, tx);
     finished |= plugins::poll(s, tx);
     finished |= record::poll(s, tx);
-    if s.page == Page::Mixer || s.bottom_tab_visible(layout::BottomTab::Mixer) {
+    if (s.page == Page::Mixer || s.bottom_tab_visible(layout::BottomTab::Mixer))
+        && !s.layout.float_mixer
+    {
         finished |= mix::poll(s, tx);
     }
-    finished |= browser::poll(s, tx);
+    if !s.layout.float_browser {
+        finished |= browser::poll(s, tx);
+    }
     if s.layout.dirty {
         let dir = s.paths.local.clone();
         s.layout.save(&dir);
@@ -488,12 +494,11 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     } else {
         0.0
     };
-    let browser_w =
-        if home && s.layout.browser_open && s.layout.floating != layout::Floating::Browser {
-            s.layout.browser_width(scale, w)
-        } else {
-            0.0
-        };
+    let browser_w = if home && s.layout.browser_open && !s.layout.float_browser {
+        s.layout.browser_width(scale, w)
+    } else {
+        0.0
+    };
     let song = &s.song;
     let mut tree = el()
         .key("studio")
@@ -552,9 +557,6 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         if browser_w > 0.0 {
             tree = tree
                 .child(browser::dock_view(s, &palette, browser_w, arrange_h).absolute(0.0, top));
-            tree = tree.child(bottom::browser_splitter(
-                &palette, browser_w, top, arrange_h, w,
-            ));
         }
         tree = tree.child(
             palette
@@ -566,7 +568,15 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         } else if bottom > 0.0 {
             let slot_y = h - bottom - footer;
             tree = tree.child(bottom::view(s, &palette, w, bottom).absolute(0., slot_y));
-            tree = tree.child(bottom::splitter(&palette, w, slot_y, avail));
+        }
+        // Splitters render last: their hit strips overlap zone edges and must win picking.
+        if browser_w > 0.0 {
+            tree = tree.child(bottom::browser_splitter(
+                &palette, browser_w, top, arrange_h, w,
+            ));
+        }
+        if bottom > 0.0 && s.page != Page::Edit {
+            tree = tree.child(bottom::splitter(&palette, w, h - bottom - footer, avail));
         }
     } else {
         tree = tree.child(session::page(s, &palette, w, h - top - footer).absolute(0., top));
@@ -643,6 +653,61 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     tree
 }
 
+pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if s.prompt.is_some() || s.commands.is_open() || s.link.open || s.dock.modal() {
+        return false;
+    }
+    match &event.key {
+        rune::Key::Function(12) => dock::diagnostics(s),
+        rune::Key::Command('o') => session::open(s, tx),
+        rune::Key::Command('i') => session::import_dialog(s, tx),
+        rune::Key::Command('n') => session::save_dialog(s, tx, true),
+        rune::Key::Command('s') if event.mods.shift => session::save_dialog(s, tx, false),
+        rune::Key::Command('s') => s.save_current(tx),
+        rune::Key::Command('k') => commands::open(s),
+        rune::Key::Command('j') if matches!(s.page, Page::Arrange | Page::Edit | Page::Bounce) => {
+            bounce::consolidate(s)
+        }
+        rune::Key::Text(k) if event.mods.alt && k == "4" => s.switch(Page::Record),
+        rune::Key::Command('1') => s.switch(Page::Arrange),
+        rune::Key::Command('2') => bottom::select(s, layout::BottomTab::Mixer),
+        rune::Key::Command('3') => bottom::select(s, layout::BottomTab::Devices),
+        rune::Key::Command('4') => s.switch(Page::Edit),
+        rune::Key::Command('5') => s.switch(Page::Notes),
+        rune::Key::Command('6') => s.switch(Page::Drums),
+        rune::Key::Command('7') => s.toggle_browser(),
+        rune::Key::Command('9') => s.switch(Page::Routing),
+        rune::Key::Text(k) if event.mods.alt && k == "3" => s.switch(Page::Sampler),
+        rune::Key::Text(k) if event.mods.alt && k == "5" => s.switch(Page::Routing),
+        rune::Key::Text(k) if event.mods.alt && k == "6" => s.switch(Page::Ideas),
+        rune::Key::Text(k) if event.mods.alt && k == "1" => s.switch(Page::Notes),
+        rune::Key::Text(k) if event.mods.alt && k == "2" => s.switch(Page::Drums),
+        rune::Key::Command('e') => s.edit_selected(),
+        rune::Key::Command('8') => s.switch(Page::Output),
+        rune::Key::Command('z') if !event.mods.shift => s.run(|c| c.undo().map(|_| ())),
+        rune::Key::Command('z' | 'y') => s.run(|c| c.redo().map(|_| ())),
+        _ => return edit::shortcut(s, event),
+    }
+    true
+}
+
+pub(crate) fn studio_key_capture(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if tx.text_focused()
+        || s.prompt.is_some()
+        || s.commands.is_open()
+        || s.link.open
+        || s.dock.modal()
+    {
+        return false;
+    }
+    match &event.key {
+        rune::Key::Text(k) if k == " " && !event.mods.cmd && event.mods.shift => s.toggle(),
+        rune::Key::Text(k) if k == " " && !event.mods.cmd => s.play_stop(),
+        _ => return false,
+    }
+    true
+}
+
 fn main() -> anyhow::Result<()> {
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new(rizz_plugin::scan::SCAN_SUBCOMMAND))
@@ -678,45 +743,7 @@ fn main() -> anyhow::Result<()> {
     AppSpec {
         min_size: Some((1100., 620.)),
         poll: Some(poll),
-        on_key: Some(|s: &mut Studio, event, tx| {
-            if s.prompt.is_some() || s.commands.is_open() || s.link.open || s.dock.modal() {
-                return false;
-            }
-            match &event.key {
-                rune::Key::Function(12) => dock::diagnostics(s),
-                rune::Key::Command('o') => session::open(s, tx),
-                rune::Key::Command('i') => session::import_dialog(s, tx),
-                rune::Key::Command('n') => session::save_dialog(s, tx, true),
-                rune::Key::Command('s') if event.mods.shift => session::save_dialog(s, tx, false),
-                rune::Key::Command('s') => s.save_current(tx),
-                rune::Key::Command('k') => commands::open(s),
-                rune::Key::Command('j')
-                    if matches!(s.page, Page::Arrange | Page::Edit | Page::Bounce) =>
-                {
-                    bounce::consolidate(s)
-                }
-                rune::Key::Text(k) if event.mods.alt && k == "4" => s.switch(Page::Record),
-                rune::Key::Command('1') => s.switch(Page::Arrange),
-                rune::Key::Command('2') => bottom::select(s, layout::BottomTab::Mixer),
-                rune::Key::Command('3') => bottom::select(s, layout::BottomTab::Devices),
-                rune::Key::Command('4') => s.switch(Page::Edit),
-                rune::Key::Command('5') => s.switch(Page::Notes),
-                rune::Key::Command('6') => s.switch(Page::Drums),
-                rune::Key::Command('7') => s.toggle_browser(),
-                rune::Key::Command('9') => s.switch(Page::Routing),
-                rune::Key::Text(k) if event.mods.alt && k == "3" => s.switch(Page::Sampler),
-                rune::Key::Text(k) if event.mods.alt && k == "5" => s.switch(Page::Routing),
-                rune::Key::Text(k) if event.mods.alt && k == "6" => s.switch(Page::Ideas),
-                rune::Key::Text(k) if event.mods.alt && k == "1" => s.switch(Page::Notes),
-                rune::Key::Text(k) if event.mods.alt && k == "2" => s.switch(Page::Drums),
-                rune::Key::Command('e') => s.edit_selected(),
-                rune::Key::Command('8') => s.switch(Page::Output),
-                rune::Key::Command('z') if !event.mods.shift => s.run(|c| c.undo().map(|_| ())),
-                rune::Key::Command('z' | 'y') => s.run(|c| c.redo().map(|_| ())),
-                _ => return edit::shortcut(s, event),
-            }
-            true
-        }),
+        on_key: Some(studio_key),
         scenes: &[
             ("precision", |s: &mut Studio| s.style = Style::Precision),
             ("instrument", |s| s.style = Style::Instrument),
@@ -752,22 +779,7 @@ fn main() -> anyhow::Result<()> {
     .with_state(state)
     // Space is a transport shortcut everywhere outside text entry. A capture hook is
     // necessary because focused controls otherwise consume Space before AppSpec::on_key.
-    .on_key_capture(|s: &mut Studio, event, tx| {
-        if tx.text_focused()
-            || s.prompt.is_some()
-            || s.commands.is_open()
-            || s.link.open
-            || s.dock.modal()
-        {
-            return false;
-        }
-        match &event.key {
-            rune::Key::Text(k) if k == " " && !event.mods.cmd && event.mods.shift => s.toggle(),
-            rune::Key::Text(k) if k == " " && !event.mods.cmd => s.play_stop(),
-            _ => return false,
-        }
-        true
-    })
+    .on_key_capture(studio_key_capture)
     .on_close_request(session::close_request)
     .on_quit_request(session::quit_request)
     .run();

@@ -1,0 +1,187 @@
+//! Floating panels: detach a zone panel into its own native shared window.
+//!
+//! Uses the framework's `Tx::open_shared_window`: the floating window shares
+//! the same `Studio` state, so edits, meters and selection stay live in both
+//! windows without any synchronisation code. Closing the float re-docks the
+//! panel automatically via the spec's `on_close`.
+//!
+//! Poll ownership: each panel's poll runs in exactly one window. While a
+//! panel is floated the main window skips its poll (meters, preview import
+//! machinery) and the float window runs it instead, so nothing is consumed
+//! twice and closing the float hands polling back to the main window.
+use super::layout::BottomTab;
+use super::{Palette, Studio, browser, fx, mix};
+use rune::{Cx, El, SharedWindowSpec, Tx, el};
+
+/// Which panel a float window hosts. Keys double as shared-window keys.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Panel {
+    Mixer,
+    Devices,
+    Editor,
+    Browser,
+}
+
+impl Panel {
+    pub fn key(self) -> &'static str {
+        match self {
+            Panel::Mixer => "float-mixer",
+            Panel::Devices => "float-devices",
+            Panel::Editor => "float-editor",
+            Panel::Browser => "float-browser",
+        }
+    }
+    fn title(self) -> &'static str {
+        match self {
+            Panel::Mixer => "RizzDAW — Mixer",
+            Panel::Devices => "RizzDAW — Devices",
+            Panel::Editor => "RizzDAW — Editor",
+            Panel::Browser => "RizzDAW — Browser",
+        }
+    }
+    pub fn floated(self, s: &Studio) -> bool {
+        match self {
+            Panel::Mixer => s.layout.float_mixer,
+            Panel::Devices => s.layout.float_devices,
+            Panel::Editor => s.layout.float_editor,
+            Panel::Browser => s.layout.float_browser,
+        }
+    }
+    fn set_floated(self, s: &mut Studio, value: bool) {
+        match self {
+            Panel::Mixer => s.layout.float_mixer = value,
+            Panel::Devices => s.layout.float_devices = value,
+            Panel::Editor => s.layout.float_editor = value,
+            Panel::Browser => s.layout.float_browser = value,
+        }
+    }
+    pub fn from_bottom_tab(tab: BottomTab) -> Panel {
+        match tab {
+            BottomTab::Mixer => Panel::Mixer,
+            BottomTab::Devices => Panel::Devices,
+            BottomTab::Editor => Panel::Editor,
+        }
+    }
+}
+
+fn view_for(panel: Panel) -> fn(&Studio, &mut Cx<Studio>) -> El {
+    match panel {
+        Panel::Mixer => mixer_view,
+        Panel::Devices => devices_view,
+        Panel::Editor => editor_view,
+        Panel::Browser => browser_view,
+    }
+}
+
+fn mixer_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    let (w, h) = cx.window_size();
+    frame(s, w, h, Panel::Mixer, mix::view(s, w, h - 40.))
+}
+
+fn devices_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    let (w, h) = cx.window_size();
+    frame(s, w, h, Panel::Devices, fx::view(s, w, h - 40.))
+}
+
+fn editor_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    let (w, h) = cx.window_size();
+    let p = Palette::new(s.style, w, h, cx.env().scale);
+    frame(
+        s,
+        w,
+        h,
+        Panel::Editor,
+        super::bottom::editor_pub(s, &p, w, h - 40.),
+    )
+}
+
+fn browser_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    let (w, h) = cx.window_size();
+    let p = Palette::new(s.style, w, h, cx.env().scale);
+    frame(s, w, h, Panel::Browser, browser::view(s, &p, w, h - 40.))
+}
+
+/// Shared-window chrome: a slim strip with a dock-back button above the panel.
+fn frame(s: &Studio, w: f32, h: f32, panel: Panel, content: El) -> El {
+    let p = Palette::new(s.style, w, h, 1.);
+    let u = p.scale;
+    el().key(format!("{}-window", panel.key()))
+        .size(w, h)
+        .fill(p.bg)
+        .child(
+            el().size(w, 40. * u)
+                .fill(p.panel)
+                .absolute(0., 0.)
+                .child(
+                    p.label(panel.title().replace("RizzDAW — ", ""), 13., 700., p.accent)
+                        .absolute(14. * u, 11. * u),
+                )
+                .child(
+                    p.control("float-dock", "Dock", 72., false, |_| {})
+                        .on_press(|_s: &mut Studio, tx: &mut Tx| {
+                            // close_window triggers on_close, which clears the flag.
+                            tx.close_window();
+                        })
+                        .label("Re-dock this panel into the main window")
+                        .absolute(w - 88. * u, 6. * u),
+                ),
+        )
+        .child(content.absolute(0., 40. * u))
+}
+
+fn mixer_poll(s: &mut Studio, _dt: f64, tx: &mut Tx) -> bool {
+    mix::poll(s, tx)
+}
+
+fn browser_poll(s: &mut Studio, _dt: f64, tx: &mut Tx) -> bool {
+    browser::poll(s, tx)
+}
+
+fn no_poll(_s: &mut Studio, _dt: f64, _tx: &mut Tx) -> bool {
+    false
+}
+
+fn poll_for(panel: Panel) -> fn(&mut Studio, f64, &mut Tx) -> bool {
+    match panel {
+        Panel::Mixer => mixer_poll,
+        Panel::Browser => browser_poll,
+        _ => no_poll,
+    }
+}
+
+fn close_mixer(s: &mut Studio, _tx: &mut Tx) {
+    Panel::Mixer.set_floated(s, false);
+}
+fn close_devices(s: &mut Studio, _tx: &mut Tx) {
+    Panel::Devices.set_floated(s, false);
+}
+fn close_editor(s: &mut Studio, _tx: &mut Tx) {
+    Panel::Editor.set_floated(s, false);
+}
+fn close_browser(s: &mut Studio, _tx: &mut Tx) {
+    Panel::Browser.set_floated(s, false);
+}
+
+fn close_for(panel: Panel) -> fn(&mut Studio, &mut Tx) {
+    match panel {
+        Panel::Mixer => close_mixer,
+        Panel::Devices => close_devices,
+        Panel::Editor => close_editor,
+        Panel::Browser => close_browser,
+    }
+}
+
+/// Detach `panel` into its own window, or focus the window when already floating.
+pub fn float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
+    if panel.floated(s) {
+        tx.focus_window(panel.key());
+        return;
+    }
+    panel.set_floated(s, true);
+    let spec = SharedWindowSpec::new(panel.key(), panel.title(), (920., 640.), view_for(panel))
+        .poll(poll_for(panel))
+        .on_key(crate::studio_key)
+        .on_key_capture(crate::studio_key_capture)
+        .on_close(close_for(panel));
+    tx.open_shared_window(spec);
+}

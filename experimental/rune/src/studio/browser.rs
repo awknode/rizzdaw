@@ -1563,6 +1563,14 @@ pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     );
     tree = tree
         .child(
+            p.control("browser-dock-float", "❏", 30., false, |_| {})
+                .on_press(|s: &mut Studio, tx: &mut Tx| {
+                    super::float::float(s, super::float::Panel::Browser, tx);
+                })
+                .label("Detach the browser into its own window")
+                .absolute(w - 112. * u, 6. * u),
+        )
+        .child(
             p.control("browser-dock-zoom", "⤢", 30., false, |s| {
                 s.switch(super::Page::Browser)
             })

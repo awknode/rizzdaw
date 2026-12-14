@@ -7,7 +7,7 @@
 use super::layout::BottomTab;
 use super::{Page, Palette, Studio, drums, fx, mix, notes};
 use rizzdaw_rune::controller::Controller;
-use rune::{El, el};
+use rune::{El, Tx, el};
 
 /// Tab strip height in points at scale 1.0.
 pub const TAB_STRIP: f32 = 36.0;
@@ -77,11 +77,21 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(x + 10.0 * u, 11.0 * u),
         );
     }
+    let panel = super::float::Panel::from_bottom_tab(tab);
+    let floated = panel.floated(s);
     tree = tree
         .child(
             p.control("bottom-zoom", "Zoom", 64., false, move |s| zoom(s, tab))
                 .label("Open this panel as a full page")
-                .absolute(w - 232.0 * u, 5.0 * u),
+                .absolute(w - 316.0 * u, 5.0 * u),
+        )
+        .child(
+            p.control("bottom-float", "Float", 64., floated, |_| {})
+                .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                    super::float::float(s, panel, tx);
+                })
+                .label("Detach this panel into its own window")
+                .absolute(w - 158.0 * u, 5.0 * u),
         )
         .child(
             p.control("bottom-close", "Close", 64., false, |s| {
@@ -91,6 +101,21 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .label("Close the bottom panel  ·  Tab reopens it")
             .absolute(w - 82.0 * u, 5.0 * u),
         );
+    if floated {
+        return tree.child(
+            el().size(w, content_h)
+                .absolute(0., strip_h)
+                .child(
+                    p.label(
+                        "This panel is floating in its own window  ·  close that window or press Float to re-dock",
+                        13.,
+                        550.,
+                        p.dim,
+                    )
+                    .absolute(18. * u, 18. * u),
+                ),
+        );
+    }
     let content = match tab {
         BottomTab::Mixer => mix::view(s, w, content_h).absolute(0., strip_h),
         BottomTab::Devices => fx::view(s, w, content_h).absolute(0., strip_h),
@@ -122,6 +147,11 @@ fn select_keep(s: &mut Studio, tab: BottomTab) {
 /// The editor tab follows the selection: MIDI clips get the piano roll,
 /// drum-rack clips the step sequencer, audio clips the clip inspector.
 fn editor(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    editor_pub(s, p, w, h)
+}
+
+/// Public for the floating editor window; see [`editor`].
+pub fn editor_pub(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let clip = s
         .song
         .doc()
@@ -305,6 +335,29 @@ mod tests {
         assert_eq!(loaded.bottom_height, 251.0);
         assert_eq!(loaded.bottom_tab, BottomTab::Devices);
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn float_marks_state_and_close_redocks() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        rt.click("bottom-tab-mixer");
+        rt.frame(0.016);
+        assert!(!rt.state.layout.float_mixer);
+        rt.click("bottom-float");
+        rt.frame(0.016);
+        assert!(
+            rt.state.layout.float_mixer,
+            "floating marks the panel detached"
+        );
+        // While floated the docked slot shows the redock placeholder, not the mixer.
+        assert!(rt.find("mix-volume-master").is_none());
+        // The window-close path redocks (through a handler so the dirty
+        // marking matches the real event loop).
+        rt.update(|s, _| s.layout.float_mixer = false);
+        rt.frame(0.016);
+        assert!(rt.find("mix-volume-master").is_some());
         Ok(())
     }
 }
