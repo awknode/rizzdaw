@@ -1,11 +1,13 @@
 //! Original in-memory fixtures. The reference is the unchanged resident engine.
 
 use super::pool::Harness;
+use crate::mix::{Patch, Role};
 use crate::{
     DspProcessorFactory, EngineConfig, MediaBuffer, MediaProvider, NoPlugins, OfflineRenderer,
     VecMediaBuffer, alloc_guard, compile,
 };
 use rizz_core::document::Blake3Hex;
+use rizz_core::engine_api::EngineCommandSink;
 use rizz_core::{
     BuiltinKind, Clip, ClipId, DeviceId, DeviceKind, DeviceSlot, Document, MasterBus, MediaId,
     MediaRef, ProjectId, ProjectMeta, Rgb, Ticks, Track, TrackId,
@@ -62,7 +64,7 @@ fn fixture(width: usize, depth: usize) -> Fixture {
         MasterBus::new().with_devices(vec![device(Compressor)]),
     ));
     for i in 0..width {
-        let clip = Clip::new(ClipId::new(), id, Ticks(0), Ticks(1920))
+        let clip = Clip::new(ClipId::new(), id, Ticks(0), Ticks(1900))
             .unwrap()
             .with_source_offset(rizz_core::Samples(i as i64 * 7))
             .unwrap();
@@ -84,16 +86,170 @@ fn fixture(width: usize, depth: usize) -> Fixture {
 }
 
 impl Fixture {
-    fn oracle(&self, block: usize) -> OfflineRenderer {
-        let plan = compile(
+    fn plan(&self, block: usize) -> crate::RenderPlan {
+        compile(
             &self.doc,
             self,
             &DspProcessorFactory,
             &NoPlugins,
             EngineConfig::new(SR, block),
         )
-        .unwrap();
-        OfflineRenderer::new(Arc::new(plan), block).unwrap()
+        .unwrap()
+    }
+
+    fn oracle(&self, block: usize) -> OfflineRenderer {
+        OfflineRenderer::new(Arc::new(self.plan(block)), block).unwrap()
+    }
+}
+
+fn routed() -> Fixture {
+    use crate::automation::{Lane, Lanes, Parameter, Point, Shape};
+    use BuiltinKind::{Compressor, GainPan, Limiter};
+    let mut f = fixture(5, 1);
+    let mut tracks = f.doc.tracks().to_vec();
+    let group = Patch {
+        role: Role::Group,
+        ..Patch::default()
+    }
+    .apply(&Track::new(TrackId::new(), "send", Rgb::new(0, 0, 0)))
+    .unwrap()
+    .with_devices(vec![device(Compressor)]);
+    let send = Patch {
+        send: Some(group.id()),
+        send_db: -6.,
+        ..Patch::default()
+    };
+    let gain = device(GainPan);
+    let mut lanes = Lanes::default();
+    lanes.lanes.push(Lane {
+        device: gain.id(),
+        parameter: Parameter::Builtin {
+            kind: GainPan,
+            key: "gain_db".into(),
+        },
+        points: vec![
+            Point {
+                tick: 0,
+                value: 0.,
+                shape: Shape::Linear,
+            },
+            Point {
+                tick: 20,
+                value: -16.,
+                shape: Shape::Linear,
+            },
+        ],
+    });
+    let a = send
+        .apply(&tracks[0])
+        .unwrap()
+        .with_devices(vec![device(Limiter), gain]);
+    tracks[0] = Arc::new(a.clone().with_passthrough(lanes.apply(&a).unwrap()));
+    tracks[1] = Arc::new(
+        send.apply(&tracks[1])
+            .unwrap()
+            .with_devices((0..12).map(|_| device(Compressor)).collect()),
+    );
+    // A sidechain consumer must remain serial, even with native devices.
+    tracks[2] = Arc::new(
+        Patch {
+            duck_from: Some(a.id()),
+            ..Patch::default()
+        }
+        .apply(&tracks[2])
+        .unwrap(),
+    );
+    tracks[3] = Arc::new(send.apply(&tracks[3]).unwrap().with_mute(true));
+    tracks[4] = Arc::new(
+        Patch {
+            output: Some(group.id()),
+            ..Patch::default()
+        }
+        .apply(&tracks[4])
+        .unwrap(),
+    );
+    tracks.insert(0, Arc::new(group));
+    f.doc = f.doc.with_tracks(tracks);
+    f
+}
+
+fn exact(l: &[f32], r: &[f32], expected: &(Vec<f32>, Vec<f32>)) {
+    assert_eq!((l.len(), r.len()), (expected.0.len(), expected.1.len()));
+    for (i, (a, b)) in l
+        .iter()
+        .chain(r)
+        .zip(expected.0.iter().chain(&expected.1))
+        .enumerate()
+    {
+        assert!(a.is_finite());
+        assert_eq!(a.to_bits(), b.to_bits(), "planar index {i}");
+    }
+}
+
+#[test]
+fn sends_delayed_automation_and_hidden_dry_history_survive_repeated_edits() {
+    let mut f = routed();
+    let block = 64;
+    let plan = f.plan(block);
+    assert!(plan.report().is_clean(), "{:?}", plan.report());
+    assert!(
+        plan.tracks
+            .iter()
+            .flat_map(|t| &t.devices)
+            .any(|d| d.arrival == 128 && !d.curves.is_empty())
+    );
+    let mut reference = f.oracle(block);
+    let mut h = Harness::new(&f.doc, &f, block, 8).unwrap();
+    for step in 0..24 {
+        if step >= 4 {
+            // Toggle faster than the limiter latency, while delay lines and
+            // compressor envelopes are non-empty. Include a serial fallback.
+            let mut tracks = f.doc.tracks().to_vec();
+            tracks[0] = Arc::new((*tracks[0]).clone().with_solo(step % 2 == 0));
+            f.doc = f.doc.with_tracks(tracks);
+            reference
+                .handle_mut()
+                .submit_plan(Arc::new(f.plan(block)))
+                .unwrap();
+            h.replace(Harness::new(&f.doc, &f, block, step % 5).unwrap())
+                .unwrap();
+        }
+        let expected = reference.render(block);
+        reference.retired().drain();
+        if step < 2 {
+            assert!(expected.0.iter().all(|&x| x == 0.));
+        }
+        if step == 2 {
+            assert_ne!(expected.0[0], 0.);
+        }
+        let (mut l, mut r) = ([0.; 64], [0.; 64]);
+        h.render(&mut l, &mut r).unwrap();
+        exact(&l, &r, &expected);
+        if step == 0 {
+            assert_eq!(h.worker_blocks(), 4);
+        }
+    }
+}
+
+#[test]
+fn cancelled_fake_batch_and_disconnected_worker_abort_before_publish() {
+    let f = fixture(3, 1);
+    for fake in [true, false] {
+        let mut h = Harness::fault(&f.doc, &f, fake);
+        let (mut l, mut r) = ([42.; 64], [42.; 64]);
+        assert_eq!(
+            h.render(&mut l, &mut r),
+            Err(if fake {
+                "cancelled"
+            } else {
+                "request disconnected"
+            })
+        );
+        assert_eq!(h.render(&mut l, &mut r), Err("discard failed export"));
+        assert_eq!(l, [42.; 64]);
+        assert_eq!(r, [42.; 64]);
+        drop(h);
+        assert_eq!(Arc::strong_count(&f.pcm), 1);
     }
 }
 
@@ -112,9 +268,50 @@ fn native_parallel_matches_resident_engine() {
                 h.render(a, b).unwrap();
             }
             assert_eq!(h.worker_blocks(), workers * frames.div_ceil(block));
-            for (a, b) in l.iter().chain(&r).zip(expected.0.iter().chain(&expected.1)) {
-                assert!(a.is_finite());
-                assert_eq!(a.to_bits(), b.to_bits(), "{block}, {workers}");
+            exact(&l, &r, &expected);
+        }
+    }
+}
+
+#[test]
+#[ignore = "diagnostic only: run in release on an idle machine"]
+fn paired_service_time() {
+    use std::time::Instant;
+    const N: usize = 256;
+    const WARM: usize = 16;
+    const CALLS: usize = 160;
+    for (width, depth) in [(1, 1), (8, 1), (32, 1), (64, 1), (1, 16)] {
+        let f = fixture(width, depth);
+        let expected = f.oracle(N).render((WARM + CALLS) * N);
+        for pair in 0..6 {
+            for workers in if pair % 2 == 0 { [0, 4] } else { [4, 0] } {
+                let mut h = Harness::new(&f.doc, &f, N, workers).unwrap();
+                let (mut l, mut r) = (vec![0.; expected.0.len()], vec![0.; expected.0.len()]);
+                let mut times = [0u128; CALLS];
+                for (i, (left, right)) in l.chunks_mut(N).zip(r.chunks_mut(N)).enumerate() {
+                    let start = Instant::now();
+                    h.render(left, right).unwrap();
+                    if i >= WARM {
+                        times[i - WARM] = start.elapsed().as_nanos();
+                    }
+                }
+                exact(&l, &r, &expected);
+                assert_eq!(h.worker_blocks(), workers.min(width) * (WARM + CALLS));
+                times.sort_unstable();
+                let misses = times
+                    .iter()
+                    .filter(|&&ns| ns > 1_000_000_000 * N as u128 / SR as u128)
+                    .count();
+                let q = |p: usize| times[(CALLS * p).div_ceil(100) - 1];
+                println!(
+                    "{width},{depth},{pair},{},{},{},{},{},{},{misses}",
+                    workers.min(width),
+                    times.iter().sum::<u128>(),
+                    q(50),
+                    q(95),
+                    q(99),
+                    q(100)
+                );
             }
         }
     }
