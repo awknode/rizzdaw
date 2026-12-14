@@ -454,6 +454,95 @@ mod tests {
         ))
     }
 
+    #[test]
+    fn first_mount_lands_zones_and_bottom_content_without_motion() -> anyhow::Result<()> {
+        let mut rt = full_studio_runtime()?;
+        rt.frame(0.0);
+        for key in ["arrangement", "bottom-slot", "inspector"] {
+            let (rect, opacity) = rt
+                .presented(key)
+                .unwrap_or_else(|| panic!("{key} is mounted on the first frame"));
+            assert_eq!(
+                opacity, 1.0,
+                "{key} must not fade in on the application's first mount"
+            );
+            let target = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .map(|e| e.target)
+                .unwrap_or(rect);
+            assert_eq!(
+                rect, target,
+                "{key} must start at its final layout frame, not spring from an origin"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn bottom_close_reflows_the_arrangement_on_the_zone_spring() -> anyhow::Result<()> {
+        let mut rt = full_studio_runtime()?;
+        rt.frame(0.0);
+        let start = rt
+            .presented("arrangement")
+            .expect("arrangement is mounted")
+            .0[3];
+        rt.click("bottom-close");
+        // Let the spring advance, but not finish: the arrangement should be
+        // visibly between its open-slot and closed-slot heights.
+        rt.frame(0.08);
+        let middle = rt
+            .presented("arrangement")
+            .expect("arrangement remains mounted")
+            .0[3];
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+        let end = rt
+            .presented("arrangement")
+            .expect("arrangement remains mounted")
+            .0[3];
+        assert!(
+            middle > start + 1.0,
+            "closing the slot starts a visible reflow: start {start}, middle {middle}"
+        );
+        assert!(
+            middle < end - 1.0,
+            "the reflow is eased over frames rather than instant: middle {middle}, end {end}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn bottom_tab_content_mount_transitions_are_animated_after_input() -> anyhow::Result<()> {
+        let mut rt = full_studio_runtime()?;
+        rt.frame(0.0);
+        rt.click("bottom-tab-mixer");
+        let (_, entering) = rt
+            .presented("mix-panel")
+            .expect("mixer content mounted after its tab click");
+        assert!(
+            entering < 0.999,
+            "mixer content should still be entering one frame after the click; opacity {entering}"
+        );
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+        let (_, settled) = rt
+            .presented("mix-panel")
+            .expect("mixer content remains mounted");
+        assert_eq!(settled, 1.0);
+
+        rt.click("bottom-tab-devices");
+        let (_, entering) = rt
+            .presented("fx-rack")
+            .expect("device content mounted after its tab click");
+        assert!(
+            entering < 0.999,
+            "device content should still be entering one frame after the click; opacity {entering}"
+        );
+        Ok(())
+    }
+
     fn presented_bottom_height(rt: &mut Runtime<Studio>) -> f32 {
         rt.settle_all();
         rt.frame(1.0 / 60.0);
