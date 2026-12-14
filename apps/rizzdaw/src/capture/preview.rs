@@ -35,6 +35,45 @@ fn wraps_and_silences_without_allocator_calls() {
     );
 }
 
+#[test]
+fn invalidation_during_speaker_setup_prevents_device_start() {
+    use std::cell::Cell;
+
+    for invalidate in [false, true] {
+        let valid = Cell::new(true);
+        let mut prepared = None;
+        let mut starts = 0;
+        let result = prepare_and_play(
+            vec![[0.25, -0.5]; 441],
+            44_100,
+            48_000,
+            false,
+            |cursor| {
+                // Stand in for a paused device that owns the converted cursor.
+                assert_eq!(cursor.frames.len(), 480);
+                prepared = Some(Arc::downgrade(&cursor.frames));
+                valid.set(!invalidate);
+                Ok(cursor)
+            },
+            || valid.get(),
+            |cursor| {
+                starts += 1;
+                Ok(cursor)
+            },
+        );
+        let frames = prepared.expect("speaker must be built before the late check");
+        if invalidate {
+            assert!(matches!(result, Err(ref e) if e.contains("cancelled")));
+            assert_eq!(starts, 0);
+            assert!(frames.upgrade().is_none());
+        } else {
+            let playing = result.unwrap();
+            assert_eq!(starts, 1);
+            assert!(Arc::ptr_eq(&playing.frames, &playing.stream.frames));
+        }
+    }
+}
+
 impl device::Source for Cursor {
     fn next(&mut self) -> Frame {
         let Some(&frame) = self.frames.get(self.index) else {
