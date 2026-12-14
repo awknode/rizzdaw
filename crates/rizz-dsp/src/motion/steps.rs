@@ -68,20 +68,26 @@ pub fn steps(table: &[Step], swing: f32, pos: Position) -> f32 {
         return 0.0;
     }
     let division = f64::from(pos.division);
-    let swing = if swing.is_finite() {
+    let swing_units = if swing.is_finite() {
         // Recover the f32's decimal setting (0.3 widens as 0.3000000119)
         // before clamping the 60% cap in f64.
-        ((f64::from(swing) * 1e7).round() / 1e7).clamp(0.0, 0.6)
+        (f64::from(swing) * 1e7).round().clamp(0.0, 6e6) as u64
     } else {
-        0.0
+        0
     };
     let pair = 2.0 * division;
     let cycle_float = (pos.tick / pair).floor();
     let cycle = sat_i64(cycle_float);
-    let delay = division * swing;
+    // Split the decimal delay before adding it to the signed straight
+    // tick. Only the sub-tick part needs rounding, even on long seeks.
+    const SCALE: u64 = 10_000_000;
+    let scaled = u64::from(pos.division) * swing_units;
+    let whole = (scaled / SCALE) as f64;
+    let fraction = (scaled % SCALE) as f64 / SCALE as f64;
+    let delay = whole + fraction;
     let odd_start = division + delay;
     let cycle_start = cycle_float * pair;
-    let odd_boundary = cycle_start + odd_start;
+    let odd_boundary = (cycle_start + division + whole) + fraction;
     let (index, local) = if pos.tick >= odd_boundary {
         let length = division - delay;
         let local = if length > 0.0 {
@@ -205,6 +211,25 @@ mod tests {
                 "negative {swing} {division}"
             );
             assert_eq!(sample(odd_start - pair), 1.0, "negative {swing} {division}");
+        }
+    }
+
+    #[test]
+    fn signed_swing_boundaries_at_every_percent() {
+        // At 48 kHz and 120 BPM there are 25 samples/tick, so each
+        // percent of a 480-tick division delays the start by 120 samples.
+        for cycle in [-1_i64, 0, -2, 1, -1_000_000_000, 1_000_000_000] {
+            for percent in 0..=60 {
+                let sample = cycle * 24_000 + 12_000 + percent * 120;
+                let boundary = sample as f64 / 25.0;
+                let value = |tick| steps(&pair(0.0), percent as f32 / 100.0, at(tick));
+                assert_eq!(value(boundary), 1.0, "{percent}% at {boundary}");
+                assert_eq!(
+                    value(boundary.next_down()),
+                    -1.0,
+                    "{percent}% before {boundary}"
+                );
+            }
         }
     }
 
