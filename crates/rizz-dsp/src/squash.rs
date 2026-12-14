@@ -321,6 +321,51 @@ mod tests {
     }
 
     #[test]
+    fn key_selection_and_reset_match_fresh_internal() {
+        let b = ParamBlock::from_descs(params());
+        let mut p = create();
+        let key = [1.; 4096];
+        let mut run = |external, routed: bool| {
+            b.set(KEY, external);
+            let mut l = [0.01; 4096];
+            let mut r = [-0.005; 4096];
+            let route = routed.then_some((&key[..], &key[..]));
+            assert_no_alloc(|| {
+                p.reset();
+                p.process_with_key(&mut l, &mut r, 4096, &b, route);
+            });
+            assert!(l.iter().zip(r).all(|(x, y)| *x == -2. * y));
+            l
+        };
+        let internal = run(0., false);
+        assert!(internal[4095] > 0.05);
+        assert!(run(1., true)[4095] < 0.002);
+        assert_eq!(run(1., false), internal);
+        assert_eq!(run(0., true), internal);
+    }
+
+    #[test]
+    fn keyed_bypass_meter_tracks_audio_during_ramp() {
+        let (mut p, meters) = create_with_meter();
+        let b = ParamBlock::from_descs(params());
+        b.set(KEY, 1.);
+        let mut run = |frames| {
+            let mut l = [0.25; 8192];
+            let mut r = [0.; 8192];
+            assert_no_alloc(|| {
+                p.process_with_key(&mut l, &mut r, frames, &b, Some((&[], &[1.; 8192])))
+            });
+            let measured = 20. * (4. * l[frames - 1]).log10();
+            assert!((meters[0].load() - measured).abs() < 0.001);
+            measured
+        };
+        assert!((run(8192) + 18.).abs() < 0.01);
+        b.set(13, 1.);
+        assert!((-18.0..-1.0).contains(&run(240)));
+        assert!(run(8192).abs() < 0.001);
+    }
+
+    #[test]
     fn right_key_controls_low_only_and_never_mixes() {
         let (mut p, m) = create_with_meter();
         let b = ParamBlock::from_descs(params());
@@ -392,6 +437,57 @@ mod measurements {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn populated_ramps_survive_instance_transfer() {
+        let dry = drums();
+        let render = |size: usize, transfer: bool| {
+            let b = ParamBlock::from_descs(params());
+            let (mut p, meters) = create_with_meter();
+            let mut spare = create();
+            let mut l = dry[..8192].to_vec();
+            let mut r = dry[24000..32192].to_vec();
+            b.set(KEY, 1.);
+            for (i, d) in params()[..KEY].iter().enumerate() {
+                b.set(i, d.min + 0.42 * (d.max - d.min));
+            }
+            for (start, end) in [(0, 2000), (2000, 2317), (2317, 8192)] {
+                if start == 2000 {
+                    b.set(0, 88.);
+                    b.set(5, 80.);
+                    b.set(6, 2100.);
+                    b.set(20, 1.);
+                }
+                assert_no_alloc(|| {
+                    if start == 2317 && transfer {
+                        std::mem::swap(&mut p, &mut spare);
+                    }
+                    let device = if start == 2317 && transfer {
+                        &mut spare
+                    } else {
+                        &mut p
+                    };
+                    for i in (start..end).step_by(size) {
+                        let j = (i + size).min(end);
+                        let key = &dry[48000 + i..48000 + j];
+                        device.process_with_key(
+                            &mut l[i..j],
+                            &mut r[i..j],
+                            j - i,
+                            &b,
+                            Some((key, key)),
+                        );
+                    }
+                });
+            }
+            assert!(l.iter().chain(&r).all(|x| x.abs() <= 64.));
+            (l, r, meters.each_ref().map(Meter::load))
+        };
+        let reference = render(8192, false);
+        for n in [64, 256, 480, 512, 4096] {
+            assert_eq!(render(n, true), reference);
+        }
     }
 
     #[test]
