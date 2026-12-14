@@ -36,7 +36,7 @@ include controller or component probes separate from the two app runs.
 |15|M|1024 toolbar: the CPU scope also disappears; high load is shown as one percentage.|U8: give the compact meter a per-device drill-down.|
 |16|M|Files and bottom panel both have a Devices tab; one finds processors, the other edits the chain.|U2: name the browser tab “Find devices” for assistive technology.|
 |17|M|Browser Search and top Search are nearby with different search scopes. The palette reveals its scope only after opening.|U2: differentiate library search and commands.|
-|18|M|1280 palette: seven transport/loop choices precede the first Studio command. Finding a device relies on knowing a name.|U2: offer category entry points and recently used devices.|
+|18|M|1280 palette: eight transport/loop choices precede the first Studio command. Finding a device relies on knowing a name.|U2: offer category entry points and recently used devices.|
 |19|M|Palette offers Loop Selection with no clip selected; the inline Selection button is dim.|U6: keep availability and disabled reasons consistent.|
 |20|M|F1 produced no visible contextual help card in either captured workspace.|U7: show the active help binding on focus; test the Ideas conflict separately.|
 |21|M|1024 mixer: the highlighted Master is prominent while the inspector asks for a selection. Focus, master styling and selection can be confused.|U7: use a separate selection marker and explicit owner.|
