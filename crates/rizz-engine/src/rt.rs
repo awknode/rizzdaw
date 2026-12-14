@@ -146,62 +146,134 @@ impl DelayLine {
     }
 }
 
-/// Shared transport history, tapped at each node's compensated departure.
-/// Store actual positions: subtracting latency from a playhead cannot recover
-/// loop wraps, especially if the loop changes with audio still in flight.
-pub(crate) struct PositionHistory {
-    ring: Box<[i64]>,
+// Short histories fit in one exact-sized page. For long histories reserve
+// space for a partial leading page: a suffix can then move by swapping page
+// owners even when the two ring sizes and write cursors differ.
+const PAGE: usize = 1024;
+
+fn history_capacity(len: usize) -> usize {
+    if len <= PAGE {
+        len
+    } else {
+        (len + PAGE - 1).next_multiple_of(PAGE)
+    }
+}
+
+struct History<T> {
+    pages: Box<[Box<[T]>]>,
+    len: usize,
+    capacity: usize,
     next: usize,
     valid: usize,
 }
 
-impl PositionHistory {
-    pub(crate) fn new(len: usize) -> Self {
+impl<T: Copy> History<T> {
+    fn new(len: usize, init: T) -> Self {
+        let capacity = history_capacity(len);
         Self {
-            ring: vec![-1; len].into_boxed_slice(),
+            pages: (0..capacity.div_ceil(PAGE))
+                .map(|_| vec![init; capacity.min(PAGE)].into_boxed_slice())
+                .collect(),
+            len,
+            capacity,
             next: 0,
             valid: 0,
         }
     }
 
-    pub(crate) fn reset(&mut self) {
-        self.valid = 0;
-    }
-
-    pub(crate) fn swap_if_same_len(&mut self, other: &mut Self) {
-        if self.ring.len() == other.ring.len() {
-            std::mem::swap(self, other);
+    // age is in 1..=valid, hence at most one wrap.
+    fn index(&self, age: usize) -> usize {
+        if age > self.next {
+            self.capacity - (age - self.next)
+        } else {
+            self.next - age
         }
     }
 
-    /// Unprimed samples have no automation. Then read up to two slices
-    /// ending at `next`, followed by the start of this block.
+    fn recent(&self, age: usize) -> &T {
+        let i = self.index(age);
+        &self.pages[i / PAGE][i % PAGE]
+    }
+
+    fn push(&mut self, value: T) {
+        self.pages[self.next / PAGE][self.next % PAGE] = value;
+        self.next += 1;
+        if self.next == self.capacity {
+            self.next = 0;
+        }
+        self.valid = self.len.min(self.valid + 1);
+    }
+
+    fn carry(&mut self, old: &mut Self) {
+        if self.len == old.len {
+            std::mem::swap(self, old);
+            return;
+        }
+        let keep = self.len.min(old.valid);
+        if keep <= PAGE {
+            // Also handles either side being empty or only partly primed.
+            for age in (1..=keep).rev() {
+                self.push(*old.recent(age));
+            }
+            return;
+        }
+        let start = old.index(keep);
+        let (head, tail) = old.pages.split_at_mut(start / PAGE);
+        self.valid = keep;
+        self.next = start % PAGE + keep;
+        // Both rings have room for the leading offset plus `keep` frames.
+        // The plan's 64 MiB limit bounds this to <=8192 pointer swaps.
+        let count = self.next.div_ceil(PAGE);
+        let sources = tail.iter_mut().chain(head).take(count);
+        for (dst, src) in self.pages.iter_mut().zip(sources) {
+            std::mem::swap(dst, src);
+        }
+        if self.next == self.capacity {
+            self.next = 0;
+        }
+    }
+}
+
+/// Shared transport history, tapped at each node's compensated departure.
+/// Store actual positions: subtracting latency from a playhead cannot recover
+/// loop wraps, especially if the loop changes with audio still in flight.
+pub(crate) struct PositionHistory {
+    frames: History<i64>,
+}
+
+impl PositionHistory {
+    pub(crate) fn new(len: usize) -> Self {
+        Self {
+            frames: History::new(len, -1),
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.frames.valid = 0;
+    }
+
+    pub(crate) fn carry(&mut self, old: &mut Self) {
+        self.frames.carry(&mut old.frames);
+    }
+
+    /// Unprimed samples have no automation. Follow the retained suffix with
+    /// the start of this block; never traverse more than one block.
     pub(crate) fn delayed<'a>(
         &'a self,
         delay: usize,
         block: &'a [i64],
     ) -> impl Iterator<Item = &'a i64> {
-        let ready = delay.min(self.valid);
-        let (head, tail) = self.ring.split_at(self.next);
-        let wrap = ready.saturating_sub(head.len());
+        let ready = delay.min(self.frames.valid);
         std::iter::repeat_n(&-1, delay - ready)
-            .chain(&tail[tail.len() - wrap..])
-            .chain(&head[head.len().saturating_sub(ready)..])
+            .chain((1..=ready).rev().map(|age| self.frames.recent(age)))
             .chain(block)
             .take(block.len())
     }
 
     pub(crate) fn record(&mut self, block: &[i64]) {
-        // Only the last ring.len() samples can be needed on the next call.
-        let len = self.ring.len();
-        for &at in &block[block.len().saturating_sub(len)..] {
-            self.ring[self.next] = at;
-            self.next += 1;
-            if self.next == len {
-                self.next = 0;
-            }
+        for &at in &block[block.len().saturating_sub(self.frames.len)..] {
+            self.frames.push(at);
         }
-        self.valid = len.min(self.valid + block.len());
     }
 }
 

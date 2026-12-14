@@ -445,7 +445,7 @@ pub(crate) fn hand_over(
     new_plan: &RenderPlan,
     new: &mut RtState,
 ) {
-    new.history.swap_if_same_len(&mut old.history);
+    new.history.carry(&mut old.history);
     for (ti, info) in new_plan.tracks.iter().enumerate() {
         let Some(oi) = old_plan.find_track(info.id) else {
             continue;

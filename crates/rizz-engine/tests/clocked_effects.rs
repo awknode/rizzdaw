@@ -287,24 +287,25 @@ fn swap_render(
 
 #[test]
 fn disabled_master_pump_does_not_erase_track_history_on_growth_or_shrink() {
-    for looping in [false, true] {
+    for (latency, looping) in [(337, false), (337, true), (4353, true)] {
         for block in BLOCKS {
-            let mut p = pad(337, false);
+            let mut p = pad(latency, false);
             if looping {
                 p.set_loop(0, 966); // Wrap at 24150, inside the pending suffix.
             }
             let delay = Arc::new(plugin_slot("test.latency64"));
             let master = (**p.doc.master()).clone().with_devices(vec![delay.clone()]);
             p.doc = p.doc.with_master(Arc::new(master.clone()));
-            let (reference, _) = render(delayed_plan(&p, block), block, 26000);
-            assert_eq!(reference[24401], 0.);
+            let (reference, _) = render(delayed_plan(&p, block), block, 26000 + latency);
+            let beat = 24000 + latency + 64;
+            assert_eq!(reference[beat], 0.);
             let extra = master.with_devices(vec![delay, Arc::new(pump().with_enabled(false))]);
             let edits = [
                 (24337, p.doc.clone().with_master(Arc::new(extra))),
                 (24750, p.doc.clone()),
             ];
             let out = swap_render(&mut p, block, reference.len(), &edits);
-            assert_eq!(out[24401], 0.);
+            assert_eq!(out[beat], 0.);
             assert_null(&out, &reference, block);
         }
     }
