@@ -50,6 +50,9 @@ pub struct DeviceCardData {
     pub latency_samples: u32,
     /// Compressor live meter data, present for compressor devices.
     pub compressor: Option<CompressorLiveData>,
+    /// Actual aligned key input: source identity and stereo peak in linear units.
+    /// An absent reading is distinct from a connected but silent source.
+    pub key_peak: Option<(rizz_core::TrackId, f32)>,
 }
 
 impl DeviceCardData {
@@ -79,6 +82,7 @@ impl DeviceCardData {
             enabled: true,
             params,
             latency_samples: 0,
+            key_peak: None,
             compressor: (kind == BuiltinKind::Compressor).then_some(CompressorLiveData {
                 detector_input_db: -60.0,
                 gain_reduction_db: 0.0,
@@ -276,6 +280,7 @@ pub fn apply_command_to_data(chain: &mut DeviceChainData, cmd: &EditCommand) {
                     params: Vec::new(),
                     latency_samples: 0,
                     compressor: None,
+                    key_peak: None,
                 },
             };
             chain.devices.insert(at, card);

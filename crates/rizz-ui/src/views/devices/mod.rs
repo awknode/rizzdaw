@@ -43,6 +43,32 @@ fn caption_color(ui: &Ui) -> egui::Color32 {
         .unwrap_or_else(|| TEXT_DIM.gamma_multiply(0.75))
 }
 
+/// The document can be a revision ahead of the audible plan during a rebind.
+/// Never attribute the previous source's samples to the new picker label.
+fn key_level_db(
+    source: Option<rizz_core::TrackId>,
+    reading: Option<(rizz_core::TrackId, f32)>,
+) -> Option<f32> {
+    let (id, peak) = reading?;
+    (source == Some(id) && peak.is_finite() && peak >= 0.).then(|| 20. * peak.max(0.001).log10())
+}
+
+fn paint_key_level(ui: &Ui, button: Rect, db: f32) {
+    // Keep the meter inside the existing button so it cannot widen a narrow
+    // header or take pointer events from the Key menu.
+    let rail = Rect::from_min_max(
+        Pos2::new(button.left() + 3., button.bottom() - 3.),
+        Pos2::new(button.right() - 3., button.bottom() - 1.),
+    );
+    let fill = ((db + 60.) / 60.).clamp(0., 1.);
+    ui.painter().rect_filled(rail, 1., STROKE);
+    if fill > 0. {
+        let mut bar = rail;
+        bar.set_width(rail.width() * fill);
+        ui.painter().rect_filled(bar, 1., ACCENT_A);
+    }
+}
+
 /// User intent emitted by [`DeviceChainView`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum DeviceChainAction {
@@ -249,8 +275,16 @@ impl DeviceChainView {
                                 .find(|s| s.0 == source)
                                 .map_or("Missing", |s| s.1.as_str())
                         });
-                        ui.menu_button(if current.is_some() { "Key •" } else { "Key" }, |ui| {
+                        let level = key_level_db(*current, device.key_peak);
+                        let response = ui.menu_button(if current.is_some() { "Key •" } else { "Key" }, |ui| {
                             ui.label(format!("Key source: {selected}"));
+                            if let Some(db) = level {
+                                if db <= -60. {
+                                    ui.label("Input peak: ≤ −60 dBFS");
+                                } else {
+                                    ui.label(format!("Input peak: {db:.1} dBFS"));
+                                }
+                            }
                             let mut choice = *current;
                             if ui.selectable_value(&mut choice, None, "None").clicked() {
                                 ui.close();
@@ -269,8 +303,11 @@ impl DeviceChainView {
                                 source: choice,
                             });
                         })
-                        .response
-                        .on_hover_text(format!(
+                        .response;
+                        if let Some(db) = level {
+                            paint_key_level(ui, response.rect, db);
+                        }
+                        response.on_hover_text(format!(
                             "Key input: {selected}. Set the Key control to External to use this source."
                         ));
                     });
@@ -698,6 +735,19 @@ mod tests {
     use super::*;
     use rizz_core::edit::DeviceTarget;
     use rizz_core::ids::TrackId;
+
+    #[test]
+    fn key_meter_rejects_stale_sources_and_preserves_silence() {
+        let kick = TrackId::from_u128(41);
+        let snare = TrackId::from_u128(42);
+        let reading = Some((kick, 0.5));
+        assert!((key_level_db(Some(kick), reading).unwrap() + 6.0206).abs() < 0.001);
+        assert_eq!(key_level_db(Some(snare), reading), None);
+        assert_eq!(key_level_db(None, reading), None);
+        assert_eq!(key_level_db(Some(kick), None), None);
+        assert_eq!(key_level_db(Some(kick), Some((kick, f32::NAN))), None);
+        assert!((key_level_db(Some(kick), Some((kick, 0.))).unwrap() + 60.).abs() < 0.001);
+    }
 
     #[test]
     fn picker_entry_creates_builtin_add_command() {

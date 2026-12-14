@@ -844,6 +844,7 @@ fn dock_input(model: &Session, files: LibraryView) -> DockInput {
                     params: vec![],
                     latency_samples: 0,
                     compressor: None,
+                    key_peak: None,
                 },
             };
             card.enabled = slot.enabled();
