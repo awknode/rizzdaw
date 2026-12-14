@@ -69,7 +69,18 @@ fn comb_echo_polarity_and_limits() {
 
 #[test]
 fn ladder_sustains_in_tune_after_impulse() {
-    for (rate, hz) in [(44100, 440.), (48000, 1000.), (192000, 4000.)] {
+    let mut cases = vec![(44100, 440.), (48000, 1000.), (192000, 4000.)];
+    // Include the 48 kHz regressions at 12100 and 16100 Hz and both
+    // sides of the short-period locking regions at other rates.
+    for rate in [44100, 48000, 54000] {
+        for divisor in [4, 3] {
+            for offset in [-200., -100., -75., 0., 75., 100., 200.] {
+                cases.push((rate, (rate / divisor) as f32 + offset));
+            }
+        }
+    }
+    let mut failures = vec![];
+    for (rate, hz) in cases {
         let mut f = Zdf::prepare(rate);
         let mut p = params(Mode::Ladder);
         p.cutoff_hz = hz;
@@ -86,8 +97,14 @@ fn ladder_sustains_in_tune_after_impulse() {
             prev = y;
         }
         let cents = 1200. * (crossings as f32 / hz).log2();
-        assert!(peak > 0.05 && cents.abs() <= 10., "{peak}, {cents} cents");
+        if !(peak > 0.05 && cents.abs() <= 10.) {
+            failures.push((rate, hz, crossings, peak, cents));
+        }
     }
+    assert!(
+        failures.is_empty(),
+        "rate, Hz, crossings, peak, cents: {failures:#?}"
+    );
 }
 
 #[test]
@@ -128,6 +145,17 @@ fn guarded_modulation_reset_and_block_invariance() {
                             *y = f.process((n as f32 * 0.17).sin(), p).to_bits();
                             n += 1;
                         }
+                    }
+                    // With resonance removed, even the most stressed bank
+                    // must settle without a reset or further excitation.
+                    p.cutoff_hz = 1000.;
+                    p.resonance = 0.;
+                    // Give the lowest formant 100 ms to decay at every rate.
+                    for _ in 0..rate / 10 {
+                        f.process(0., p);
+                    }
+                    for _ in 0..128 {
+                        assert!(f.process(0., p).abs() < 1e-6);
                     }
                     for x in [f32::MAX, f32::NAN, f32::INFINITY] {
                         p.cutoff_hz = x;

@@ -93,7 +93,11 @@ impl Zdf {
         // so the oscillation threshold is k=4.
         let [s0, s1, s2, s3] = self.poles;
         let history = (1. - a) * (s3 + a * (s2 + a * (s1 + a * s0)));
-        let k = 4.2 * resonance;
+        // Excess loop gain speeds startup at low frequencies, but strong
+        // clipping at short periods can lock the cycle to 3 or 4 samples.
+        // Taper only the excess with prewarped frequency: at rate/4 (g=1)
+        // the margin falls from 5% to ~0.56%, still above threshold.
+        let k = (4. + 0.2 / (1. + 8. * g)) * resonance;
         let mut u = ((x - k * history) / (1. + k * a.powi(4))).clamp(-1., 1.);
         for state in &mut self.poles {
             let delta = a * (u - *state);
