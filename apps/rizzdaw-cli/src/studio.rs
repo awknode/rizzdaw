@@ -30,10 +30,12 @@ pub(crate) fn catalog() -> Vec<Value> {
             "fields":{"track":track,"clip":clip,"spec":{
                 "type":"object","additionalProperties":false,"required":["style"],
                 "properties":{
-                    "style":{"enum":["chords","arp","bass"]},
+                    "style":{"enum":["chords","arp","bass","wobble_bass","riddim","808","reese","pluck","hook","pad"]},
                     "root":{"type":"integer","minimum":24,"maximum":84,"default":60},
-                    "scale":{"enum":["major","minor"],"default":"major"},
-                    "bars":{"type":"integer","minimum":1,"maximum":16,"description":"Defaults to and must match the existing pattern"},
+                    "section":{"enum":["intro","build","drop","break","outro"]},
+                    "seed":{"type":"integer","minimum":0,"default":0},
+                    "scale":{"enum":["major","minor","natural-minor","harmonic-minor","melodic-minor","dorian","phrygian","lydian","mixolydian","locrian","major-pentatonic","minor-pentatonic","blues","whole-tone","chromatic","phrygian-dominant","hungarian-minor"],"default":"major"},
+                    "bars":{"type":"integer","minimum":1,"maximum":64,"description":"Defaults to and must match the existing pattern"},
                     "swing":{"type":"integer","minimum":0,"maximum":60,"default":0,"description":"Offbeat delay as a percentage of an eighth note"},
                     "tone":tone,
                     "progression":{"type":"array","minItems":1,"default":[1,5,6,4],"description":"Repeating scale degrees, one per bar",
