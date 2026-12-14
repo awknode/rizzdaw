@@ -257,7 +257,9 @@ impl DeviceChainView {
                             let _ = total;
                             ui.add_space(4.0);
                             ui.vertical(|ui| {
-                                self.param_rows(ui, device, 3, &mut body_actions);
+                                // Keep the three key controls together below
+                                // the two rows of main compressor controls.
+                                self.param_rows(ui, device, 4, &mut body_actions);
                             });
                         });
                     }

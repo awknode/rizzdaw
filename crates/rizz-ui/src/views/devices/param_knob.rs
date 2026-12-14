@@ -63,7 +63,14 @@ fn exact_decimals(desc: &ParamDesc) -> usize {
 impl Widget for ParamKnob<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let d = self.diameter;
-        let size = Vec2::new(d.max(56.0), d + 34.0);
+        // Preserve the full descriptor name for keyboard users and AccessKit.
+        // The high-pass title is wider than the default 56-point knob cell.
+        let min_width = match self.desc.key {
+            "key_hp" => 84.0,
+            "key_hp_hz" => 66.0,
+            _ => 56.0,
+        };
+        let size = Vec2::new(d.max(min_width), d + 34.0);
         let sense = if self.enabled {
             Sense::click_and_drag()
         } else {
