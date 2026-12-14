@@ -21,6 +21,8 @@ pub mod alignment;
 pub mod alloc_guard;
 pub mod analysis;
 pub mod automation;
+#[cfg(test)]
+mod clip_index;
 mod clock;
 pub mod compose;
 mod config;
