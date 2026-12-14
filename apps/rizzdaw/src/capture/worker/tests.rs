@@ -1,6 +1,11 @@
 use super::*;
 use rizz_engine::alloc_guard::{self, assert_no_alloc};
 
+// Run the punch half of the recording journey here so it can inject packets
+// into the real capture path without exposing a test API in production.
+#[path = "../../../../../tests/journeys/punch.rs"]
+mod punch;
+
 fn samples(files: &[Saved]) -> Vec<f32> {
     files
         .iter()
