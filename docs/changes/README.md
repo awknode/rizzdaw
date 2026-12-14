@@ -39,3 +39,4 @@ Each `CR-nnn.md` must contain these sections:
 | CR-003 | Sound built-in device catalog | accepted for Inspire |
 | CR-006 | Shared application clip gain (T-182) | accepted for core preview |
 | CR-007 | Bounded main-only layout policy (T-179) | accepted for adapter development |
+| CR-008 | Opt-in verified native WAV pages (T-185) | accepted for bounded experiments |

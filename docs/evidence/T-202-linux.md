@@ -56,3 +56,32 @@ RIZZ_CLAP_LAYOUT=fail cargo test --locked -p rizz-test-plugin --lib layout::
 cargo test --locked -p rizz-plugin --lib layout::
 RIZZ_VST3_LAYOUTS=1 cargo test --locked --manifest-path test-support/rizz-vst3-fixture/Cargo.toml
 ```
+
+## Combined preflights
+
+The first pass at `1f69ab5` stopped at rustfmt on the new retry assertion. At `0f16699`, with the Cargo environment above and `RUST_TEST_THREADS=1`, all commands below exited 0. Counts are per invocation; repeated runs are not additive. This is a focused Linux checkpoint, not the final workspace gate.
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p rizz-media -p rizz-plugin -p rizz-audio-io -p rizz-plugin-clap  # 183 passed, 3 ignored
+cargo test --locked -p rizz-engine --lib analysis  # 13 passed
+cargo test --locked -p rizzdaw --lib -- session::lanes session::library session::arrange app::inspector audio::soak  # 16 passed, 2 ignored
+cargo test --locked -p rizz-persist --features fault-injection  # 76 passed
+cargo deny --offline check licenses bans advisories
+pwsh -NoProfile -File scripts/cleanroom-check.ps1  # 1798 files
+```
+
+At `5100011` the audio I/O hygiene test rejected the modified CPAL patch register. Reviewed `git diff 8732795 HEAD -- vendor/cpal`: only the endpoint ID guard and patch register changed. Updated the two local pins at `cebd2d8`. `python3 tools/check-cpal.py --crate /home/mojo/.cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/cpal-0.18.2.crate` verified the archive, 74 pristine files and 9 local pins. The same commit makes the model's active plan private to prevent replacing it while a worker owns state.
+
+Second pass (`/tmp/opencode/core-second2.log`) started at `cebd2d8` and picked up the Q2 benchmark-only merge `86a383c` before running the Python tests. All exited 0. The standalone Rust benchmark changed and requires its own release rerun; these checks do not qualify the original five pairs for promotion.
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p rizz-audio-io -p rizz-media  # 117 passed, 1 ignored (including nested test processes)
+cargo test --locked -p rizz-engine --lib scheduler  # 8 passed
+cargo test --locked -p rizz-engine --test rt_safety --test transport --test routing_time  # 33 passed
+python3 -B benches/perf/test_matrix.py  # 9 passed
+python3 -B tools/test_render_parity.py  # 17 passed
+python3 -B tools/test_check_soak.py  # 3 passed
+pwsh -NoProfile -File scripts/cleanroom-check.ps1
+```

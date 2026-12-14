@@ -18,18 +18,18 @@ Each task branch is `task/<number>-<ID>`. Column **Owner** identifies the assign
 | A1 | task/T-182-A1 | Commands | — | accepted gain | `0170575` + `9000260` | inspector findings fixed | 60 CLI, 76 persistence, 6 Arrange and 2 Inspector passed | [operation measurements](../evidence/T-182-linux.md) | integrated musical journey |
 | L1 | task/T-183-L1 | Analysis | — | accepted offline | `9ab897a` | DC offset and timing counterexamples fixed | 13 analysis passed | [8 s stereo pair: 11.689 s debug before corrections](../evidence/T-183-linux.md) | listening validation |
 | H1 | task/T-184-H1 | Timing | — | accepted for probes | `5481725` | 4 findings repaired and rechecked; panic recovery regression added | 60 audio I/O, 2 desktop and 3 numeric checks passed | [248 ns paired median](../evidence/T-184-linux.md), null trial missed deadlines | physical device |
-| M1 | task/T-185-M1 | Streaming | — | revision | `aa80ec4` | two replacement cases | 44 media passed before review | [196608 pool bytes at both durations](../evidence/T-185-linux.md) | coalesced bindings and digest invalidation |
-| P2 | task/T-186-P2 | — | P1 | queued | — | — | — | — | policy |
-| P3 | task/T-187-P3 | — | P1 | queued | — | — | — | — | policy |
-| Q2 | task/T-188-Q2 | Load | Q1 | active | — | — | — | — | quiet machine for promotion |
+| M1 | task/T-185-M1 | Streaming | — | accepted reader | `ee9b3f1` | coalesced bindings and digest invalidation rechecked | 47 media passed | [196608 pool bytes at both durations](../evidence/T-185-linux.md) | M2 required for playback |
+| P2 | task/T-186-P2 | VST3 | P1 | active | — | — | — | — | P4 before rollout |
+| P3 | task/T-187-P3 | CLAP | P1 | active | — | — | — | — | P4 before rollout |
+| Q2 | task/T-188-Q2 | Load | Q1 | harness accepted | `07f2fc5` | worst-pair and raw evidence rules revised | 5 Rust before review and 9 comparator passed | [130 exploratory runs](../evidence/T-188-linux.md), sparse paired median +98.01% | unqualified; 19 extra deep misses in losing pairs |
 | A2 | task/T-189-A2 | Proposals | A1 | active | — | — | — | — | wire review |
-| L2 | task/T-190-L2 | Range | L1 Q1 | active | — | — | — | — | boundary review |
-| I2 | task/T-191-I2 | Ownership | I1 | active | — | — | — | — | live exception requires decision |
-| H2 | task/T-192-H2 | Periods | H1 | active | — | — | — | — | Windows hardware |
+| L2 | task/T-190-L2 | Range | L1 Q1 | revision | `807eea5` | engine fault and synth fallback findings | 17 CLI, 13 analysis passed | 23975 frames exact; two tracks 3.94–4.60 s debug | refusal retest |
+| I2 | task/T-191-I2 | Ownership | I1 | offline model | `9262a8a` + `cebd2d8` | staged ownership, generation and active privacy | 8 model tests | [640 cases](../evidence/T-191-linux.md) | live exception requires decision |
+| H2 | task/T-192-H2 | Periods | H1 | partial | `350db5e` + `c039447` | default multiple and endpoint ID lifetime fixed | 68 audio I/O before review; 4 periods + MSVC-target Clippy after | [native protocol](../evidence/T-192-linux.md) | Windows hardware |
 | P4 | task/T-193-P4 | — | P2 P3 | queued | — | — | — | — | both adapters |
-| M2 | task/T-194-M2 | — | M1 I1 Q1 | queued | — | — | — | — | residency contract |
+| M2 | task/T-194-M2 | Playback | M1 I1 Q1 | active | — | — | — | — | media lifetime review |
 | A3 | task/T-195-A3 | — | A2 L2 | queued | — | — | — | — | permission review |
-| I3 | task/T-196-I3 | — | I2 Q1 Q2 | queued | — | — | — | — | ownership review |
+| I3 | task/T-196-I3 | Workers | I2 Q1 Q2 | active | — | — | — | — | offline harness only |
 | M3 | task/T-197-M3 | — | M2 | queued | — | — | — | — | backing access |
 | L3 | task/T-198-L3 | — | L2 A3 | queued | — | — | — | — | confinement review |
 | I4 | task/T-199-I4 | — | I3 H1 | queued | — | — | — | — | missed-worker contract |
@@ -41,3 +41,6 @@ Each task branch is `task/<number>-<ID>`. Column **Owner** identifies the assign
 Each worker owns its packet paths, tests and individual evidence. Exclusive additional transfers: P1 layout registration in `rizz-plugin/src/lib.rs`; I1 index integration in engine `lib.rs`, `plan.rs` and `render.rs`; L1 review registration in `analysis.rs`; A1 shared operation registration in the CLI library; H1 callback wiring in `rizz-audio-io`. T-202 owns cross-card reconciliation, controller generation tracking, desktop integration, verification and the ledger. Separate Cargo targets per checkout; full checks on the combined preview. Use the existing serial resident path when an experiment is unavailable.
 
 First seven worktrees started at `8732795`. Q2 `44bc057` owns standalone benchmark registration; I2 `d87451e` owns scheduler registration; H2 `5481725` owns period diagnostics; A2 `ff01ac7` owns Link and narrow session adapters; L2 `61a7606` owns CLI review dispatch. [Integration checks and R-PERF-01 baseline](../evidence/T-202-linux.md): 2.152× median in contention, below target.
+
+P2 and P3 use `0f16699`, separate native adapters and instrument print paths with `RIZZ_MAIN_ONLY=1` reserved for development. M2 `20a7ff4` holds the exclusive engine source and processing lease. No live scheduling change is authorized by the I2 model.
+I3 `86a383c` owns the isolated scheduler directory and harness only.
