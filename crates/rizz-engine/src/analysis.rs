@@ -1,6 +1,7 @@
 //! Offline, single-pass mono/stereo measurements. Never called from the engine callback.
 
 mod loudness;
+pub mod review;
 #[cfg(test)]
 mod tests;
 
