@@ -15,6 +15,8 @@ fresh pairing. Keep one UTF-8 JSON object and LF each way per connection
 For A3 require a separate launch opt-in and successful negotiation before
 advertising tools. Bridge reads the pairing itself, injects token privately and
 checks reply version, capability, epoch and operation ID. No network approval.
+For `clip_gain.v1` only, the client must half-close its write side after LF.
+The server waits for EOF and rejects any trailing byte before dispatch.
 
 ```json
 {"version":1,"token":"T","capability":"clip_gain.v1","action":"negotiate"}
@@ -32,8 +34,10 @@ audio, media or plugin data is returned.
 - `negotiate`: also `max_selected:256,page_size:16,review_seconds:120`.
 - `selection`: `generation` (exact u64), `unit:"dB",min:-120,max:24,silence:"-inf"`,
   `items:[{target:C,track:<uuid>,gain_db:<number or "-inf">}]`, `next_offset`
-  (next multiple of 16 or null). Only selected editable clips. Each page
-  reflects the current selection; refresh after local changes. Never silently
+  (next multiple of 16 or null), `snapshot` (UUID). Only selected editable clips.
+  Omit snapshot on the first page. Send the returned snapshot in `params` on
+  later pages. A new first page, differing selection or generation invalidates
+  continuation; restart at zero on `stale`. Never silently
   update `expected_generation`. Use absolute dB per [CR-006](CR-006.md).
 - `propose`/`receipt`: `operation_id:I,state,applied_generation,audio`.
   State is `pending`, `rejected`, `expired`, `stale` or `applied`. Last two

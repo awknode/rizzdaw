@@ -162,6 +162,8 @@ struct Client {
     stream: TcpStream,
     since: Instant,
     line: Vec<u8>,
+    proposal: Option<Command>,
+    input_closed: bool,
     reply: Option<mpsc::Receiver<Value>>,
     live: Arc<AtomicBool>,
 }
@@ -178,6 +180,8 @@ impl Client {
             stream,
             since: Instant::now(),
             line: Vec::new(),
+            proposal: None,
+            input_closed: false,
             reply: None,
             live: Arc::new(AtomicBool::new(true)),
         }
@@ -204,9 +208,26 @@ impl Client {
                 Ok(value) => self.finish(value),
                 Err(mpsc::TryRecvError::Disconnected) => false,
                 Err(mpsc::TryRecvError::Empty) => {
-                    matches!(self.stream.peek(&mut [0]), Err(e) if e.kind() == ErrorKind::WouldBlock)
+                    self.input_closed
+                        || matches!(self.stream.peek(&mut [0]), Err(e) if e.kind() == ErrorKind::WouldBlock)
                 }
             };
+        }
+        // The opt-in proposal protocol requires a write half-close. Until EOF
+        // a trailing byte may still arrive in another TCP packet. No proposal
+        // can enter the UI inbox before this check. Playback v1 stays LF-only.
+        if self.proposal.is_some() {
+            match self.stream.read(&mut [0]) {
+                Ok(0) => {
+                    self.input_closed = true;
+                    let Some(command) = self.proposal.take() else {
+                        return false;
+                    };
+                    return self.dispatch(tx, command);
+                }
+                Ok(_) => return self.finish(invalid()),
+                Err(e) => return e.kind() == ErrorKind::WouldBlock,
+            }
         }
         let mut buf = [0; MAX_LINE];
         let n = match self.stream.read(&mut buf[..MAX_LINE - self.line.len()]) {
@@ -224,6 +245,14 @@ impl Client {
             Ok(c) => c,
             Err(e) => return self.finish(e),
         };
+        if matches!(command, Command::Proposal(_)) {
+            self.proposal = Some(command);
+            return true;
+        }
+        self.dispatch(tx, command)
+    }
+
+    fn dispatch(&mut self, tx: &mpsc::SyncSender<Pending>, command: Command) -> bool {
         let (reply, rx) = mpsc::sync_channel(1);
         let p = Pending {
             since: self.since,

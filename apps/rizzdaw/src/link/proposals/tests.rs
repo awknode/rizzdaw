@@ -30,15 +30,23 @@ fn selection_is_paged_and_redacted() {
         .unwrap();
     let mut review = Review::new();
     let epoch = review.epoch;
-    let first = review.execute(session, Request::Page(epoch, 0));
+    let first = review.execute(session, Request::Page(epoch, 0, None));
     assert_eq!(first["items"].as_array().unwrap().len(), 16);
     assert_eq!(first["next_offset"], 16);
     assert!(first.to_string().len() < 16384);
     assert!(!first.to_string().contains("private"));
-    let last = review.execute(session, Request::Page(epoch, 16));
+    let snapshot: Uuid = serde_json::from_value(first["snapshot"].clone()).unwrap();
+    let next = || Request::Page(epoch, 16, Some(snapshot));
+    let last = review.execute(session, next());
     assert_eq!(last["items"].as_array().unwrap().len(), 1);
     assert!(last["next_offset"].is_null());
     assert_eq!(first["generation"], last["generation"]);
+    let mut changed = session.selection();
+    changed.clips.remove(0);
+    session.apply(ModelAction::Select(changed)).unwrap();
+    assert_eq!(review.execute(session, next())["error"]["code"], "stale");
+    review.execute(session, Request::Page(epoch, 0, None));
+    assert_eq!(review.execute(session, next())["error"]["code"], "stale");
 }
 
 #[test]
@@ -127,7 +135,7 @@ fn generation_not_pointer_and_busy_rechecks() {
         .apply(ModelAction::BeginGesture("local".into()))
         .unwrap();
     assert_eq!(
-        review.execute(session, Request::Page(epoch, 0))["error"]["code"],
+        review.execute(session, Request::Page(epoch, 0, None))["error"]["code"],
         "busy"
     );
     review.decision = Some((id, true));

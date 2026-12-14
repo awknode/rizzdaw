@@ -86,6 +86,16 @@ fn proposal_round_trip_and_real_local_buttons() {
     write!(partial, "{{\"action\":\"propose\",").unwrap();
     let timeout: Value = serde_json::from_reader(partial).unwrap();
     assert_eq!(timeout["error"]["code"], "timeout");
+    let mut trailing = connect(&pair);
+    let mut frame = submit.clone();
+    frame["version"] = json!(1);
+    frame["token"] = pair["token"].clone();
+    writeln!(trailing, "{frame}").unwrap();
+    thread::sleep(Duration::from_millis(30));
+    trailing.write_all(b"x").unwrap();
+    trailing.shutdown(std::net::Shutdown::Write).unwrap();
+    let invalid: Value = serde_json::from_reader(trailing).unwrap();
+    assert_eq!(invalid["error"]["code"], "invalid_request");
     for accept in [false, true] {
         let id = Uuid::new_v4();
         submit["params"]["operation_id"] = json!(id);
@@ -163,6 +173,9 @@ fn roundtrip(pair: &Value, request: Value, mut tick: impl FnMut()) -> Value {
         req["token"] = pair["token"].clone();
     }
     writeln!(stream, "{req}").unwrap();
+    if req.get("capability").is_some() {
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+    }
     let worker = thread::spawn(move || {
         let mut text = String::new();
         stream.read_to_string(&mut text).unwrap();

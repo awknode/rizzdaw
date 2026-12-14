@@ -42,6 +42,7 @@ enum Params {
     Page {
         epoch: Uuid,
         offset: u16,
+        snapshot: Option<Uuid>,
     },
     Submit {
         epoch: Uuid,
@@ -72,7 +73,7 @@ pub(super) struct Payload {
 
 pub(super) enum Request {
     Negotiate,
-    Page(Uuid, usize),
+    Page(Uuid, usize, Option<Uuid>),
     Submit(Uuid, Uuid, Payload),
     Poll(Uuid, Uuid),
 }
@@ -91,9 +92,14 @@ impl Request {
         }
         match (e.action.as_str(), e.params) {
             ("negotiate", None) => Ok(Self::Negotiate),
-            ("selection", Some(Params::Page { epoch, offset })) => {
-                Ok(Self::Page(epoch, offset.into()))
-            }
+            (
+                "selection",
+                Some(Params::Page {
+                    epoch,
+                    offset,
+                    snapshot,
+                }),
+            ) => Ok(Self::Page(epoch, offset.into(), snapshot)),
             (
                 "receipt",
                 Some(Params::Poll {
@@ -175,6 +181,7 @@ impl Receipt {
 
 pub(super) struct Review {
     epoch: Uuid,
+    selection: Option<(Uuid, u64, Vec<ClipId>)>,
     receipts: Vec<Receipt>,
     reviewing: Option<Uuid>,
     decision: Option<(Uuid, bool)>,
@@ -206,6 +213,7 @@ impl Review {
     pub(super) fn new() -> Self {
         Self {
             epoch: Uuid::new_v4(),
+            selection: None,
             receipts: Vec::new(),
             reviewing: None,
             decision: None,
@@ -219,7 +227,7 @@ impl Review {
                 return json!({"version":1,"ok":true,"capability":CAPABILITY,"epoch":self.epoch,
                 "max_selected":MAX_SELECTED,"page_size":PAGE,"review_seconds":REVIEW_TIME.as_secs()});
             }
-            Page(e, _) | Submit(e, ..) | Poll(e, _) if e != self.epoch => {
+            Page(e, ..) | Submit(e, ..) | Poll(e, _) if e != self.epoch => {
                 return error("wrong_epoch", "Negotiate with the current pairing.");
             }
             Poll(_, id) | Submit(_, id, _) => {
@@ -243,8 +251,8 @@ impl Review {
         let Some(generation) = session.edit_generation() else {
             return busy();
         };
-        if let Page(_, offset) = request {
-            return self.page(session, generation, offset);
+        if let Page(_, offset, snapshot) = request {
+            return self.page(session, generation, offset, snapshot);
         }
         let Submit(_, id, payload) = request else {
             return invalid();
@@ -413,11 +421,30 @@ impl Review {
         }
     }
 
-    fn page(&self, session: &Session, generation: u64, offset: usize) -> Value {
+    fn page(
+        &mut self,
+        session: &Session,
+        generation: u64,
+        offset: usize,
+        expected: Option<Uuid>,
+    ) -> Value {
         let ids = session.selection().clips;
         if ids.len() > MAX_SELECTED {
             return error("selection_limit", "Select at most 256 clips.");
         }
+        let snapshot = if offset == 0 && expected.is_none() {
+            let id = Uuid::new_v4();
+            self.selection = Some((id, generation, ids.clone()));
+            id
+        } else if let Some((id, stamp, previous)) = &self.selection
+            && Some(*id) == expected
+            && *stamp == generation
+            && previous == &ids
+        {
+            *id
+        } else {
+            return error("stale", "Read the selection again from the first page.");
+        };
         if offset > ids.len() || !offset.is_multiple_of(PAGE) {
             return invalid();
         }
@@ -433,6 +460,6 @@ impl Review {
         let next = (offset + PAGE < ids.len()).then_some(offset + PAGE);
         json!({"version":1,"ok":true,"capability":CAPABILITY,"epoch":self.epoch,"generation":generation,
             "unit":ClipGain::UNIT,"min":ClipGain::MIN_DB,"max":ClipGain::MAX_DB,"silence":ClipGain::SILENCE,
-            "items":items,"next_offset":next})
+            "snapshot":snapshot,"items":items,"next_offset":next})
     }
 }
