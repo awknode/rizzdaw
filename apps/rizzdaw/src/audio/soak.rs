@@ -1,7 +1,7 @@
 //! Unattended measurement. The regular backend and live engine own playback;
 //! all sampling, counters-to-JSON conversion and disk access stay off RT.
 use super::*;
-use rizz_audio_io::CallbackTiming;
+use rizz_audio_io::{CallbackTiming, FRAME_BIN_MAX};
 use rizz_core::Ticks;
 use rizz_engine::NoPlugins;
 use rizz_media::{ImportOptions, import_blocking};
@@ -114,6 +114,41 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> ResultOf<Options> {
     })
 }
 
+#[derive(Clone, Copy)]
+struct Counters {
+    backend: u64,
+    engine: u64,
+    missed_plans: u64,
+    master_clips: u64,
+}
+
+impl Counters {
+    fn read(backend: &EngineStatus, engine: &EngineStatus) -> Self {
+        let status = engine.snapshot();
+        Self {
+            backend: backend.snapshot().xrun_count,
+            engine: status.xrun_count,
+            missed_plans: status.missed_plan_count,
+            master_clips: status.master_clip_count,
+        }
+    }
+
+    fn since(self, start: Self) -> Self {
+        Self {
+            backend: self.backend.saturating_sub(start.backend),
+            engine: self.engine.saturating_sub(start.engine),
+            missed_plans: self.missed_plans.saturating_sub(start.missed_plans),
+            master_clips: self.master_clips.saturating_sub(start.master_clips),
+        }
+    }
+
+    // Compatibility with the combined status history. Sources can overlap;
+    // this is a count of counter increments, not distinct audible dropouts.
+    fn legacy_xruns(self) -> u64 {
+        self.backend.saturating_add(self.engine)
+    }
+}
+
 pub fn run(args: impl Iterator<Item = OsString>) -> ResultOf<()> {
     let o = parse(args)?;
     if o.report.try_exists()? {
@@ -197,16 +232,23 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ResultOf<()> {
             .map_err(|e| format!("Transport: {e:?}"))?;
     }
     let timing = Arc::new(CallbackTiming::default());
+    let backend = audio.backend_status.clone();
+    let engine = audio.handle.status().clone();
     let wait = Instant::now();
-    while !audio.status().playing || !audio.io.try_measure(timing.clone()) {
+    let baseline = loop {
+        if audio.status().playing {
+            let counters = Counters::read(&backend, &engine);
+            if audio.io.try_measure(timing.clone()) {
+                break counters;
+            }
+        }
         if wait.elapsed() > Duration::from_secs(5) {
             return Err("Playback startup timed out".into());
         }
         thread::sleep(Duration::from_millis(2));
-    }
+    };
     let start = Instant::now();
-    let baseline = audio.status().xrun_count;
-    let mut previous = baseline;
+    let mut previous = 0;
     let mut xruns = Vec::new();
     let mut memory = Vec::new();
     let mut next_sample = Duration::ZERO;
@@ -224,6 +266,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ResultOf<()> {
         }
         if status.fault_reset
             || !status.playing
+            || timing.interrupted()
             || last_change.elapsed() > Duration::from_secs(3)
             // A default-device switch can complete in one poll, leaving a
             // running stream at the same rate but a different physical device.
@@ -233,12 +276,12 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ResultOf<()> {
         {
             return Err("Soak interrupted: stream, format or engine changed".into());
         }
-        if status.xrun_count != previous {
-            xruns.push((
-                elapsed.as_millis(),
-                status.xrun_count.saturating_sub(previous),
-            ));
-            previous = status.xrun_count;
+        let count = Counters::read(&backend, &engine)
+            .since(baseline)
+            .legacy_xruns();
+        if count > previous {
+            xruns.push((elapsed.as_millis(), count - previous));
+            previous = count;
         }
         if elapsed >= next_sample || elapsed >= o.duration {
             memory.push((elapsed.as_millis(), rss()?));
@@ -251,10 +294,22 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ResultOf<()> {
     }
     let elapsed = start.elapsed();
     drop(audio);
-    let frames = timing.frames.load(Relaxed);
-    if frames == 0 {
-        return Err("No callbacks".into());
+    // Include any callback in flight during the final control poll.
+    let delta = Counters::read(&backend, &engine).since(baseline);
+    let count = delta.legacy_xruns();
+    if count > previous {
+        xruns.push((elapsed.as_millis(), count - previous));
     }
+    let summary = timing.summary();
+    if summary.interrupted
+        || summary.rate != rate
+        || summary.null != o.null
+        || engine.snapshot().fault_reset
+        || backend.snapshot().fault_reset
+    {
+        return Err("Soak interrupted: invalid final stream or engine state".into());
+    }
+    let load = summary.mean_load_percent().ok_or("No callbacks")?;
     let bins: Vec<_> = timing
         .histogram_us
         .iter()
@@ -262,16 +317,39 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ResultOf<()> {
         .map(|(i, n)| (i, n.load(Relaxed)))
         .filter(|(_, n)| *n > 0)
         .collect();
-    let report = json!({"project":o.project,"elapsed_s":elapsed.as_secs_f64(),"frames":frames,
+    let report = json!({"project":o.project,"elapsed_s":elapsed.as_secs_f64(),"frames":summary.frames,
         "requested":{"rate":o.rate,"buffer":o.buffer,"device":o.device},
-        "actual":{"rate":rate,"buffer":timing.last_frames.load(Relaxed),"device":name,"channels":channels,"sample_format":sample},
+        "actual":{"rate":rate,"buffer":timing.last_frames.load(Relaxed),"device":name,"channels":channels,"sample_format":sample,
+            "null":summary.null,"format_generation":summary.generation,"fixed_buffer":summary.fixed_size()},
+        "callback_frames":{"count":summary.callbacks,"bins":summary.bins,"min":summary.min,"max":summary.max,
+            "overflow":summary.overflow,"max_exact_bin":FRAME_BIN_MAX},
         "callback_us":{"p50":timing.percentile_us(50),"p95":timing.percentile_us(95),"p99":timing.percentile_us(99),"max":timing.max_ns.load(Relaxed) as f64/1000.,"bins":bins},
-        "engine_load_percent":timing.total_ns.load(Relaxed) as f64 * rate as f64 / frames as f64 / 1e7,
-        "xrun_count":previous-baseline,"xruns_ms_delta":xruns,"memory_ms_rss_bytes":memory});
+        "engine_load_percent":load,"service_ns":summary.service_ns,"audio_duration_s":summary.frames as f64 / f64::from(rate),
+        "counter_deltas":{"backend_xruns":delta.backend,"engine_xruns":delta.engine,
+            "bridge_deadline_misses":summary.deadline_misses,"missed_plans":delta.missed_plans,"master_clips":delta.master_clips},
+        "xrun_count_scope":"backend + engine counter increments; sources may overlap; not distinct dropouts",
+        "xrun_count":count,"xruns_ms_delta":xruns,"memory_ms_rss_bytes":memory});
     let file = std::fs::File::create_new(o.report)?;
     serde_json::to_writer_pretty(&file, &report)?;
     file.sync_all()?;
     Ok(())
+}
+
+#[test]
+fn counter_deltas_exclude_startup_and_keep_sources_separate() {
+    let backend = EngineStatus::new();
+    let engine = EngineStatus::new();
+    backend.add_xrun();
+    engine.add_missed_plan();
+    let baseline = Counters::read(&backend, &engine);
+    backend.add_xrun();
+    engine.add_xrun();
+    engine.add_xrun();
+    engine.add_master_clips(7);
+    let delta = Counters::read(&backend, &engine).since(baseline);
+    assert_eq!((delta.backend, delta.engine), (1, 2));
+    assert_eq!(delta.legacy_xruns(), 3);
+    assert_eq!((delta.missed_plans, delta.master_clips), (0, 7));
 }
 
 #[test]

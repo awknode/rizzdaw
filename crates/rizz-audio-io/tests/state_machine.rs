@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use rizz_audio_io::fake::{FakeBackend, FakeDevice};
 use rizz_audio_io::{
-    AudioEvent, AudioIo, AudioIoConfig, AudioIoError, AudioRenderer, AudioSettings, IoState,
-    LostReason, SampleFormatKind, StreamFault, StreamFormat,
+    AudioEvent, AudioIo, AudioIoConfig, AudioIoError, AudioRenderer, AudioSettings, CallbackTiming,
+    IoState, LostReason, SampleFormatKind, StreamFault, StreamFormat,
 };
 use rizz_core::engine_api::EngineStatus;
 
@@ -80,7 +80,7 @@ fn measured_sizes_are_whole_callbacks_not_last_period_or_engine_chunks() {
         ..Default::default()
     })
     .unwrap();
-    let timing = Arc::new(rizz_audio_io::CallbackTiming::default());
+    let timing = Arc::new(CallbackTiming::default());
     assert!(r.io.try_measure(timing.clone()));
     for frames in [128, 480, 256] {
         r.fake.render(frames).unwrap();
@@ -94,6 +94,94 @@ fn measured_sizes_are_whole_callbacks_not_last_period_or_engine_chunks() {
     assert_eq!((report.min, report.max), (128, 480));
     assert_eq!(report.overflow, 0);
     assert_eq!(report.fixed_size(), None);
+}
+
+fn measure(io: &AudioIo) -> Arc<CallbackTiming> {
+    let probe = Arc::new(CallbackTiming::default());
+    let start = std::time::Instant::now();
+    while !io.try_measure(probe.clone()) {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::yield_now();
+    }
+    probe
+}
+
+#[test]
+fn invalid_device_and_loss_measure_only_the_null_generation_until_reopen() {
+    let mut r = rig_with(false);
+    assert!(
+        r.io.open(AudioSettings {
+            device_id: Some("missing".into()),
+            ..Default::default()
+        })
+        .is_err()
+    );
+    let null = measure(&r.io);
+    let start = std::time::Instant::now();
+    while null.frames.load(Ordering::Relaxed) == 0 {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    r.io.open(AudioSettings::default()).unwrap();
+    assert!(null.interrupted());
+    let before = null.summary();
+    assert!(before.null);
+    assert_eq!(before.frames, 512 * before.callbacks);
+    assert!(!r.io.try_measure(null.clone()));
+    let first = measure(&r.io);
+    r.fake.render(256).unwrap();
+    assert_eq!(first.summary().fixed_size(), Some(256));
+    r.fake.remove_device("a");
+    r.io.poll();
+    assert!(first.interrupted());
+    assert_eq!(first.summary().fixed_size(), None);
+    let fallback = measure(&r.io);
+    assert!(fallback.summary().null);
+    r.fake.add_device(FakeDevice::new("a", "A"));
+    r.fake.set_default(Some("a"));
+    r.io.reconnect().unwrap();
+    let second = measure(&r.io);
+    r.fake.render(480).unwrap();
+    assert!(!second.summary().null);
+    assert_eq!(second.summary().frames, 480);
+    assert_eq!(first.summary().frames, 256);
+    assert_eq!(null.summary().frames, before.frames);
+    assert!(before.generation < first.summary().generation);
+    assert!(first.summary().generation < fallback.summary().generation);
+    assert!(fallback.summary().generation < second.summary().generation);
+}
+
+#[test]
+fn same_rate_restart_and_rate_replacement_each_interrupt_the_probe() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    let first = measure(&r.io);
+    let stale = r.fake.callbacks().unwrap();
+    r.fake.render(256).unwrap();
+    r.fake.inject_fault(StreamFault::Invalidated);
+    r.io.poll();
+    assert!(events(&r.io).is_empty());
+    assert!(first.interrupted());
+    let second = measure(&r.io);
+    r.fake.render(128).unwrap();
+    r.fake.set_device_rate("a", 44_100);
+    r.io.poll();
+    let third = measure(&r.io);
+    r.fake.render(441).unwrap();
+    let mut out = [1.0_f32; 256];
+    let xruns = r.status.snapshot().xrun_count;
+    stale.render(&mut out, 2);
+    stale.report(StreamFault::Xrun);
+    assert_eq!(out, [0.0; 256]);
+    assert_eq!(r.status.snapshot().xrun_count, xruns);
+    assert!(second.interrupted());
+    assert_eq!(second.summary().rate, 48_000);
+    assert_eq!(third.summary().rate, 44_100);
+    assert!(first.summary().generation < second.summary().generation);
+    assert!(second.summary().generation < third.summary().generation);
+    assert_eq!(first.summary().frames, 256);
+    assert_eq!(second.summary().frames, 128);
+    assert_eq!(third.summary().frames, 441);
 }
 
 #[test]
