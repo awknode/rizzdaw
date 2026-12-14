@@ -1,7 +1,7 @@
 //! A5: compare real `listen` evidence with a G0 style pack's measurable targets.
 //! Offline, read-only and deterministic; repair snippets only use catalogued ops.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -11,27 +11,10 @@ use rizz_core::{ConstantTempoMap, TempoBpm, Ticks, TimeMap, time::TICKS_PER_BAR}
 use rizzdaw_cli::listen::{Request, Source, parse as parse_listen};
 use serde_json::{Map, Value, json};
 
+use crate::project::BuiltinParamCodec;
+
 const PACK_LIMIT: u64 = 256 * 1024;
-const SUPPORTED_OPS: &[&str] = &[
-    "mix",
-    "bus",
-    "route",
-    "automate",
-    "tempo",
-    "master",
-    "loop",
-    "clip",
-    "trim",
-    "crossfade",
-    "uncrossfade",
-    "insert",
-    "device",
-    "compose",
-    "notes",
-    "audio",
-    "rack",
-    "tone",
-];
+const PROJECT_LIMIT: u64 = 2 << 20;
 const SECTION_SILENCE_DBFS: f64 = -100.0;
 const WOBBLE_MIN_RATIO: f64 = 0.75;
 const HALF_TIME_MIN_RATIO: f64 = 0.9;
@@ -53,18 +36,170 @@ pub(crate) fn run(args: &[OsString]) -> u8 {
             return crate::EXIT_USAGE;
         }
     };
-    let result = crate::review::listen::measure(&request).and_then(|bytes| {
-        let report: Value =
-            serde_json::from_slice(&bytes).map_err(|e| format!("listen output: {e}"))?;
-        evaluate(&report, &pack)
-    });
-    match result {
+    match execute(&request, &pack) {
         Ok(value) => emit(&value),
         Err(error) => {
             eprintln!("Cannot critique {}: {error}", request.path.display());
             crate::EXIT_IO_ERROR
         }
     }
+}
+
+struct ProjectTrack {
+    level: f64,
+    id: String,
+    name: String,
+}
+
+struct ProjectContext {
+    tracks: Vec<ProjectTrack>,
+    taps: BTreeMap<String, Value>,
+    tap_errors: BTreeMap<String, String>,
+}
+
+fn read_project_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    let meta =
+        std::fs::symlink_metadata(path).map_err(|e| format!("project {}: {e}", path.display()))?;
+    if !meta.file_type().is_file() {
+        return Err(format!(
+            "project {}: expected a regular file",
+            path.display()
+        ));
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|f| f.take(PROJECT_LIMIT + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("project {}: {e}", path.display()))?;
+    if bytes.len() as u64 > PROJECT_LIMIT {
+        return Err("project exceeds 2 MiB".into());
+    }
+    if rizz_persist::container::has_magic(&bytes)
+        && rizz_persist::container::read_header(&bytes)
+            .map_err(|e| format!("invalid project: {e}"))?
+            .uncompressed_len
+            > PROJECT_LIMIT
+    {
+        return Err("expanded project exceeds 2 MiB".into());
+    }
+    Ok(bytes)
+}
+
+fn decode_project(bytes: &[u8]) -> Result<Vec<ProjectTrack>, String> {
+    let loaded = rizz_persist::decode_any(bytes, &BuiltinParamCodec)
+        .map_err(|e| format!("invalid project: {e}"))?;
+    if loaded.read_only || !loaded.warnings.is_empty() {
+        return Err("resolve project version or load warnings before critique".into());
+    }
+    Ok(loaded
+        .document
+        .tracks()
+        .iter()
+        .map(|track| ProjectTrack {
+            level: f64::from(track.volume_db().get()),
+            id: track.id().to_string(),
+            name: track.name().to_owned(),
+        })
+        .collect())
+}
+
+fn normalized_role(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn role_matches(track_name: &str, role: &str) -> bool {
+    let name = normalized_role(track_name);
+    let role = normalized_role(role);
+    name == role
+        || matches!(
+            (role.as_str(), name.as_str()),
+            ("hats", "hat")
+                | ("hat", "hats")
+                | ("chords", "chord")
+                | ("chord", "chords")
+                | ("perc", "percussion")
+                | ("percussion", "perc")
+        )
+}
+
+fn resolve_role<'a>(tracks: &'a [ProjectTrack], role: &str) -> Result<&'a ProjectTrack, String> {
+    let matches: Vec<&ProjectTrack> = tracks
+        .iter()
+        .filter(|track| role_matches(&track.name, role))
+        .collect();
+    match matches.len() {
+        0 => Err(format!("no project track matches style role {role:?}")),
+        1 => Ok(matches[0]),
+        _ => Err(format!("multiple project tracks match style role {role:?}")),
+    }
+}
+
+fn execute(request: &Request, pack: &Value) -> Result<Value, String> {
+    let before = read_project_bytes(&request.path)?;
+    let revision = blake3::hash(&before);
+    let tracks = decode_project(&before)?;
+    let master_bytes = crate::review::listen::measure(request)?;
+    let report: Value =
+        serde_json::from_slice(&master_bytes).map_err(|e| format!("listen output: {e}"))?;
+    let after = read_project_bytes(&request.path)?;
+    if blake3::hash(&after) != revision {
+        return Err("project changed during critique".into());
+    }
+
+    let measured_bars: BTreeSet<i64> = report["per_bar"]
+        .as_array()
+        .ok_or("listen report: missing per_bar")?
+        .iter()
+        .filter_map(|bar| bar["bar"].as_i64())
+        .collect();
+    let style_sections = sections(pack)?;
+    let mut tap_names: Vec<String> = Vec::new();
+    for section in &style_sections {
+        let intersects =
+            (section.first as i64..=section.last as i64).any(|bar| measured_bars.contains(&bar));
+        if !intersects {
+            continue;
+        }
+        for role in &section.active {
+            if let Ok(track) = resolve_role(&tracks, role)
+                && !tap_names.contains(&track.name)
+            {
+                tap_names.push(track.name.clone());
+            }
+        }
+    }
+    let mut project = ProjectContext {
+        tracks,
+        taps: BTreeMap::new(),
+        tap_errors: BTreeMap::new(),
+    };
+    for name in tap_names {
+        let tap_request = Request {
+            path: request.path.clone(),
+            source: Source::Project {
+                track: Some(name.clone()),
+            },
+            bars: request.bars.clone(),
+        };
+        let result = crate::review::listen::measure(&tap_request).and_then(|bytes| {
+            serde_json::from_slice::<Value>(&bytes).map_err(|e| format!("listen track output: {e}"))
+        });
+        match result {
+            Ok(tap) => {
+                project.taps.insert(name, tap);
+            }
+            Err(error) => {
+                project.tap_errors.insert(name, error);
+            }
+        }
+    }
+    let final_bytes = read_project_bytes(&request.path)?;
+    if blake3::hash(&final_bytes) != revision {
+        return Err("project changed during critique".into());
+    }
+    evaluate(&report, pack, &project)
 }
 
 fn emit(value: &Value) -> u8 {
@@ -113,11 +248,46 @@ fn command(words: &[String]) -> Result<(Request, Value), String> {
     Ok((request, pack))
 }
 
+fn reject_symlink_components(path: &Path) -> Result<(), String> {
+    let mut cursor = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => cursor.push(prefix.as_os_str()),
+            Component::RootDir => cursor.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                return Err("--style: unsafe path (parent traversal is not allowed)".into());
+            }
+            Component::Normal(part) => {
+                cursor.push(part);
+                match std::fs::symlink_metadata(&cursor) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        return Err(format!(
+                            "--style: unsafe symlink component {}",
+                            cursor.display()
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        return Err(format!(
+                            "--style: cannot inspect {}: {error}",
+                            cursor.display()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn load_pack(spec: &str) -> Result<Value, String> {
     if spec.is_empty() || spec.chars().any(char::is_control) {
         return Err("--style: invalid style name or path".into());
     }
     let path = pack_path(spec)?;
+    reject_symlink_components(&path)?;
     let meta = std::fs::symlink_metadata(&path)
         .map_err(|e| format!("--style: cannot read {}: {e}", path.display()))?;
     if !meta.file_type().is_file() {
@@ -235,19 +405,6 @@ fn recipe(actions: Vec<Value>) -> Value {
     json!({"version": 1, "actions": actions})
 }
 
-fn supported_recipe(actions: &[Value]) -> Option<Value> {
-    if actions.is_empty()
-        || actions.iter().any(|a| {
-            a["op"]
-                .as_str()
-                .is_none_or(|op| !SUPPORTED_OPS.contains(&op))
-        })
-    {
-        return None;
-    }
-    Some(recipe(actions.to_vec()))
-}
-
 fn round2(value: f64) -> f64 {
     let rounded = (value * 100.0).round() / 100.0;
     if rounded == 0.0 { 0.0 } else { rounded }
@@ -327,78 +484,108 @@ fn finding(
     Value::Object(fields)
 }
 
-fn hint_fix(pack: &Value, id: &str, severity: &str) -> Option<Value> {
-    let keys: &[&str] = match id {
-        "integrated_lufs" => &[
-            "loud",
-            "quiet",
-            "volume",
-            "pull back",
-            "level",
-            "heavier",
-            "softer",
-        ],
-        "true_peak_estimate_dbtp" | "clipped_samples" => {
-            &["peak", "clip", "limit", "headroom", "quieter"]
-        }
-        "sub_mono" => &["mono", "sub"],
-        "tilt_db_per_octave" => &["bright", "dark", "tilt", "mud", "air", "tone"],
-        "sidechain_dip_db" => &["sidechain", "duck", "pump"],
-        "wobble" => &["wobble"],
-        _ => &[],
-    };
-    if keys.is_empty() {
+// Only accept hints whose exact shape, selectors and direction can be checked.
+// A catalogued op name alone doesn't imply that its arguments will plan.
+fn hint_fix(pack: &Value, id: &str, severity: &str, project: &ProjectContext) -> Option<Value> {
+    if id != "integrated_lufs" {
         return None;
     }
     for hint in pack["agent"].as_array()? {
-        let request = hint["request"].as_str()?.to_ascii_lowercase();
-        if !keys.iter().any(|key| request.contains(key)) {
+        let Some([action]) = hint["actions"].as_array().map(Vec::as_slice) else {
+            continue;
+        };
+        if action["op"] != "mix" || action.as_object()?.len() != 3 {
             continue;
         }
-        let actions = hint["actions"].as_array()?;
-        if id == "integrated_lufs" {
-            let total: f64 = actions.iter().filter_map(|a| a["volume_db"].as_f64()).sum();
-            if (severity == "low" && total <= 0.0) || (severity == "high" && total >= 0.0) {
-                continue;
-            }
-        }
-        if let Some(recipe) = supported_recipe(actions) {
-            return Some(recipe);
+        let Some(level) = action["volume_db"]
+            .as_f64()
+            .filter(|v| (-60.0..=6.0).contains(v))
+        else {
+            continue;
+        };
+        let Ok(track) = resolve_role(&project.tracks, action["track"].as_str()?) else {
+            continue;
+        };
+        if (severity == "low" && level > track.level) || (severity == "high" && level < track.level)
+        {
+            return Some(recipe(vec![
+                json!({"op":"mix","track":track.id,"volume_db":action["volume_db"]}),
+            ]));
         }
     }
     None
 }
 
+fn sidechain_candidates(pack: &Value) -> Vec<(String, String, f64)> {
+    let mut output: Vec<(String, String, f64)> = pack["mix"]["ducks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|duck| {
+            Some((
+                duck["track"].as_str()?.to_owned(),
+                duck["duck_from"].as_str()?.to_owned(),
+                duck["duck_db"].as_f64().unwrap_or(0.0),
+            ))
+        })
+        .collect();
+    if output.is_empty() {
+        let roles: Vec<&str> = pack["tracks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|track| track["role"].as_str())
+            .collect();
+        if let Some(bass) = roles
+            .iter()
+            .find(|role| **role == "bass" || **role == "sub")
+            && let Some(kick) = roles.iter().find(|role| **role == "kick")
+        {
+            output.push(((*bass).to_owned(), (*kick).to_owned(), 0.0));
+        }
+    }
+    output
+}
+
 fn sidechain_fix(
     pack: &Value,
+    project: &ProjectContext,
     severity: &str,
     low: f64,
     high: f64,
     measured: f64,
 ) -> Option<Value> {
-    let duck = pack["mix"]["ducks"]
-        .as_array()
-        .and_then(|ducks| ducks.first());
-    let (pair, current) = match duck {
-        Some(d) => (
-            (
-                d["track"].as_str()?.to_owned(),
-                d["duck_from"].as_str()?.to_owned(),
-            ),
-            d["duck_db"].as_f64().unwrap_or(low),
-        ),
-        None => {
-            let roles: Vec<&str> = pack["tracks"]
-                .as_array()?
-                .iter()
-                .filter_map(|t| t["role"].as_str())
-                .collect();
-            let bass = roles.iter().find(|r| **r == "bass" || **r == "sub")?;
-            let kick = roles.iter().find(|r| **r == "kick")?;
-            let pair = ((*bass).to_owned(), (*kick).to_owned());
-            (pair, low)
+    let candidates = sidechain_candidates(pack);
+    let mut chosen: Option<(String, String, f64)> = None;
+    for priority in 0..=1 {
+        for (track_role, from_role, current) in &candidates {
+            let track_priority = if normalized_role(track_role) == "bass" {
+                0
+            } else if normalized_role(track_role) == "sub" {
+                1
+            } else {
+                2
+            };
+            if track_priority != priority {
+                continue;
+            }
+            let (Ok(track), Ok(from)) = (
+                resolve_role(&project.tracks, track_role),
+                resolve_role(&project.tracks, from_role),
+            ) else {
+                continue;
+            };
+            if track.id == from.id {
+                continue;
+            }
+            chosen = Some((track.id.clone(), from.id.clone(), *current));
+            break;
         }
-    };
+        if chosen.is_some() {
+            break;
+        }
+    }
+    let (track, from, current) = chosen?;
     // Keep the suggestion directionally larger/smaller than the style's duck.
     let duck_db = if severity == "low" {
         (current + (low - measured).max(1.0)).clamp(low, high)
@@ -408,8 +595,8 @@ fn sidechain_fix(
     let duck_db = round2(duck_db.clamp(0.0, 24.0));
     Some(recipe(vec![json!({
         "op": "route",
-        "track": pair.0,
-        "duck_from": pair.1,
+        "track": track,
+        "duck_from": from,
         "duck_db": duck_db
     })]))
 }
@@ -440,18 +627,16 @@ fn wobble_expected(pack: &Value) -> bool {
     text.contains("wobble") || text.contains("dubstep")
 }
 
-fn modulation_active(interval: &Value) -> bool {
-    ["wobble", "journey"].iter().any(|key| {
-        let band = &interval[*key];
-        band["division"].as_str().is_some_and(|d| d != "none") && band["rate_hz"].as_f64().is_some()
-    })
+fn wobble_active(interval: &Value) -> bool {
+    let band = &interval["wobble"];
+    band["division"].as_str().is_some_and(|d| d != "none") && band["rate_hz"].as_f64().is_some()
 }
 
-fn modulation_depth(interval: &Value) -> f64 {
-    ["wobble", "journey"]
-        .iter()
-        .filter_map(|key| interval[*key]["depth_db"].as_f64())
-        .fold(0.0_f64, f64::max)
+fn wobble_depth(interval: &Value) -> f64 {
+    interval["wobble"]["depth_db"]
+        .as_f64()
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0)
 }
 
 struct SectionSpec {
@@ -460,6 +645,7 @@ struct SectionSpec {
     first: u64,
     last: u64,
     active: Vec<String>,
+    energy: f64,
 }
 
 fn sections(pack: &Value) -> Result<Vec<SectionSpec>, String> {
@@ -479,6 +665,10 @@ fn sections(pack: &Value) -> Result<Vec<SectionSpec>, String> {
             .as_u64()
             .filter(|n| *n > 0)
             .ok_or("style section: invalid bars")?;
+        let energy = section["energy"]
+            .as_f64()
+            .filter(|v| v.is_finite())
+            .ok_or("style section: invalid energy")?;
         let active = section["active"]
             .as_array()
             .ok_or("style section: missing active")?
@@ -495,6 +685,7 @@ fn sections(pack: &Value) -> Result<Vec<SectionSpec>, String> {
             first: next_bar,
             last: end_bar,
             active,
+            energy,
         });
         next_bar = end_bar + 1;
     }
@@ -558,7 +749,7 @@ fn section_peak_dbfs(report: &Value, bars: &[i64]) -> Result<Option<f64>, String
     Ok(if any { peak } else { None })
 }
 
-fn evaluate(report: &Value, pack: &Value) -> Result<Value, String> {
+fn evaluate(report: &Value, pack: &Value, project: &ProjectContext) -> Result<Value, String> {
     let summary = report
         .get("summary")
         .filter(|v| v.is_object())
@@ -573,7 +764,7 @@ fn evaluate(report: &Value, pack: &Value) -> Result<Value, String> {
     let severity = lufs.map_or("missing", |v| range_severity(v, lufs_low, lufs_high));
     let fix = if severity == "ok" || severity == "missing" {
         Value::Null
-    } else if let Some(recipe) = hint_fix(pack, "integrated_lufs", severity) {
+    } else if let Some(recipe) = hint_fix(pack, "integrated_lufs", severity, project) {
         recipe
     } else {
         let measured = lufs.unwrap_or_default();
@@ -617,7 +808,7 @@ fn evaluate(report: &Value, pack: &Value) -> Result<Value, String> {
     };
     let fix = if severity != "high" {
         Value::Null
-    } else if let Some(recipe) = hint_fix(pack, "true_peak_estimate_dbtp", severity) {
+    } else if let Some(recipe) = hint_fix(pack, "true_peak_estimate_dbtp", severity, project) {
         recipe
     } else {
         recipe(vec![json!({
@@ -644,7 +835,7 @@ fn evaluate(report: &Value, pack: &Value) -> Result<Value, String> {
         .ok_or("style mix.targets.sub_mono_below_hz: expected number")?;
     let correlation = reading(summary, "sub_correlation_ratio")?;
     let rate = report["sample_rate_hz"].as_u64().unwrap_or(0);
-    let (severity, note) = if crossover > 120.0 {
+    let (severity, base_note): (&str, Option<&str>) = if crossover > 120.0 {
         (
             "missing",
             Some(
@@ -671,9 +862,20 @@ fn evaluate(report: &Value, pack: &Value) -> Result<Value, String> {
             Some("no sub-band correlation measurement was available"),
         )
     };
+    let approximation = crossover < 120.0;
+    let note = match (base_note, approximation) {
+        (Some(base), true) => Some(format!(
+            "{base}; listen's fixed 20-120 Hz sub band is used as an approximation for the requested crossover"
+        )),
+        (Some(base), false) => Some(base.to_owned()),
+        (None, true) => Some(
+            "approximated with listen's fixed 20-120 Hz sub correlation band; exact crossovers below 120 Hz are unavailable".to_owned(),
+        ),
+        (None, false) => None,
+    };
     let fix = if severity == "ok" || severity == "missing" {
         Value::Null
-    } else if let Some(recipe) = hint_fix(pack, "sub_mono", severity) {
+    } else if let Some(recipe) = hint_fix(pack, "sub_mono", severity, project) {
         recipe
     } else {
         recipe(vec![json!({
@@ -690,7 +892,7 @@ fn evaluate(report: &Value, pack: &Value) -> Result<Value, String> {
         json!({"below_hz": crossover, "min_correlation": SUB_MONO_MIN_CORRELATION}),
         "master sub band (20-120 Hz)",
         fix,
-        note,
+        note.as_deref(),
     ));
 
     // Spectral tilt range.
@@ -699,7 +901,7 @@ fn evaluate(report: &Value, pack: &Value) -> Result<Value, String> {
     let severity = tilt.map_or("missing", |v| range_severity(v, tilt_low, tilt_high));
     let fix = if severity == "ok" || severity == "missing" {
         Value::Null
-    } else if let Some(recipe) = hint_fix(pack, "tilt_db_per_octave", severity) {
+    } else if let Some(recipe) = hint_fix(pack, "tilt_db_per_octave", severity, project) {
         recipe
     } else {
         let measured = tilt.unwrap_or_default();
@@ -733,13 +935,34 @@ fn evaluate(report: &Value, pack: &Value) -> Result<Value, String> {
     let (dip_low, dip_high) = target_range(targets, "sidechain_dip_db")?;
     let dip = reading(summary, "sidechain_dip_db")?;
     let severity = dip.map_or("missing", |v| range_severity(v, dip_low, dip_high));
+    let mut sidechain_note = if severity == "missing" {
+        Some("no defined kick/bass dip measurement was available".to_owned())
+    } else {
+        None
+    };
     let fix = if severity == "ok" || severity == "missing" {
         Value::Null
-    } else if let Some(recipe) = hint_fix(pack, "sidechain_dip_db", severity) {
+    } else if let Some(recipe) = hint_fix(pack, "sidechain_dip_db", severity, project) {
+        recipe
+    } else if let Some(recipe) = sidechain_fix(
+        pack,
+        project,
+        severity,
+        dip_low,
+        dip_high,
+        dip.unwrap_or_default(),
+    ) {
         recipe
     } else {
-        sidechain_fix(pack, severity, dip_low, dip_high, dip.unwrap_or_default())
-            .unwrap_or(Value::Null)
+        let text = "no style duck pair resolves to project tracks; no recipe snippet emitted";
+        match &mut sidechain_note {
+            Some(existing) => {
+                existing.push_str("; ");
+                existing.push_str(text);
+            }
+            None => sidechain_note = Some(text.into()),
+        }
+        Value::Null
     };
     findings.push(finding(
         "sidechain_dip_db",
@@ -748,18 +971,14 @@ fn evaluate(report: &Value, pack: &Value) -> Result<Value, String> {
         json!([dip_low, dip_high]),
         "master sidechain dips",
         fix,
-        if severity == "missing" {
-            Some("no defined kick/bass dip measurement was available")
-        } else {
-            None
-        },
+        sidechain_note.as_deref(),
     ));
 
     // Clipping is always an error against zero samples.
     let clipped = count(summary, "clipped_samples")?;
     let severity = if clipped == 0 { "ok" } else { "high" };
     let fix = if severity == "high" {
-        if let Some(recipe) = hint_fix(pack, "clipped_samples", severity) {
+        if let Some(recipe) = hint_fix(pack, "clipped_samples", severity, project) {
             recipe
         } else {
             recipe(vec![json!({
@@ -795,7 +1014,7 @@ fn evaluate(report: &Value, pack: &Value) -> Result<Value, String> {
     let severity = grid_bpm.map_or("missing", |v| range_severity(v, bpm_min, bpm_max));
     let fix = if severity == "ok" || severity == "missing" {
         Value::Null
-    } else if let Some(recipe) = hint_fix(pack, "tempo_bpm", severity) {
+    } else if let Some(recipe) = hint_fix(pack, "tempo_bpm", severity, project) {
         recipe
     } else {
         let default_bpm = pack["meta"]["bpm"]["default"]
@@ -820,132 +1039,165 @@ fn evaluate(report: &Value, pack: &Value) -> Result<Value, String> {
         .iter()
         .filter_map(|bar| bar["bar"].as_i64())
         .collect();
+    let style_sections = sections(pack)?;
 
-    // Optional wobble expectation when the pack advertises it.
+    // Optional wobble expectation when the pack advertises it and schedules bass.
     if wobble_expected(pack) {
-        let style_sections = sections(pack)?;
         let bass_sections: BTreeSet<i64> = style_sections
             .iter()
-            .filter(|section| section.active.iter().any(|role| role == "bass"))
+            .filter(|section| {
+                section
+                    .active
+                    .iter()
+                    .any(|role| normalized_role(role) == "bass")
+            })
             .flat_map(|section| section.first as i64..=section.last as i64)
             .collect();
-        let mut expected: Vec<i64> = measured_bars
+        let expected: Vec<i64> = measured_bars
             .iter()
-            .filter(|bar| bass_sections.is_empty() || bass_sections.contains(bar))
+            .filter(|bar| bass_sections.contains(bar))
             .copied()
             .collect();
-        if expected.is_empty() {
-            expected = measured_bars.iter().copied().collect();
-        }
-        let has_bass = pack["tracks"]
-            .as_array()
-            .is_some_and(|tracks| tracks.iter().any(|t| t["role"] == "bass"));
-        let place = if has_bass { "bass" } else { "master" };
-        if per_bar.is_empty() || expected.is_empty() {
-            findings.push(finding(
-                "wobble",
-                "missing",
-                Value::Null,
-                json!({"min_ratio": WOBBLE_MIN_RATIO, "division": "any non-none"}),
-                place,
-                Value::Null,
-                Some("no per-bar modulation window was measured; reserved action 'wobble' is not yet implementable"),
-            ));
-        } else {
-            let mut checked = 0_u32;
-            let mut active = 0_u32;
-            let mut max_depth = 0.0_f64;
-            for bar in &expected {
-                let Some(entry) = per_bar.iter().find(|b| b["bar"].as_i64() == Some(*bar)) else {
-                    continue;
-                };
-                checked += 1;
-                max_depth = max_depth.max(modulation_depth(entry));
-                if modulation_active(entry) {
-                    active += 1;
-                }
-            }
-            if checked == 0 {
+        if !expected.is_empty() {
+            let bass_track = resolve_role(&project.tracks, "bass").ok();
+            let place = bass_track
+                .map(|track| track.name.clone())
+                .unwrap_or_else(|| "bass".to_owned());
+            let target = json!({
+                "min_ratio": WOBBLE_MIN_RATIO,
+                "division": "any non-none",
+                "band": "wobble_dbfs"
+            });
+            if bass_track.is_none() {
                 findings.push(finding(
                     "wobble",
                     "missing",
                     Value::Null,
-                    json!({"min_ratio": WOBBLE_MIN_RATIO, "division": "any non-none"}),
+                    target,
                     place,
                     Value::Null,
-                    Some("no matching per-bar modulation window was measured; reserved action 'wobble' is not yet implementable"),
+                    Some("no project track matches style role \"bass\"; reserved action 'wobble' (A7) is not yet implementable"),
                 ));
             } else {
-                let ratio = round4(f64::from(active) / f64::from(checked));
-                let severity = if active == 0 {
-                    "missing"
-                } else if ratio < WOBBLE_MIN_RATIO {
+                let mut checked = 0_u32;
+                let mut active = 0_u32;
+                let mut max_depth = 0.0_f64;
+                for bar in &expected {
+                    let Some(entry) = per_bar.iter().find(|b| b["bar"].as_i64() == Some(*bar))
+                    else {
+                        continue;
+                    };
+                    checked += 1;
+                    max_depth = max_depth.max(wobble_depth(entry));
+                    if wobble_active(entry) {
+                        active += 1;
+                    }
+                }
+                if checked == 0 {
+                    findings.push(finding(
+                        "wobble",
+                        "missing",
+                        Value::Null,
+                        target,
+                        place,
+                        Value::Null,
+                        Some("no matching per-bar wobble window was measured; reserved action 'wobble' (A7) is not yet implementable"),
+                    ));
+                } else {
+                    let ratio = round4(f64::from(active) / f64::from(checked));
+                    let severity = if active == 0 {
+                        "missing"
+                    } else if ratio < WOBBLE_MIN_RATIO {
+                        "low"
+                    } else {
+                        "ok"
+                    };
+                    let fix = Value::Null;
+                    let note = (severity != "ok").then_some(
+                        "reserved action 'wobble' (A7) is not yet implementable; no recipe snippet emitted",
+                    );
+                    findings.push(finding(
+                        "wobble",
+                        severity,
+                        json!({
+                            "bars_checked": checked,
+                            "bars_with_modulation": active,
+                            "ratio": ratio,
+                            "max_depth_db": round2(max_depth)
+                        }),
+                        target,
+                        place,
+                        fix,
+                        note,
+                    ));
+                }
+            }
+        }
+    }
+
+    // Half-time feel expects snare-on-three coverage in snare-active bars.
+    if pack["meta"]["feel"].as_str() == Some("half-time") {
+        let snare_bars: BTreeSet<i64> = style_sections
+            .iter()
+            .filter(|section| {
+                section
+                    .active
+                    .iter()
+                    .any(|role| normalized_role(role) == "snare")
+            })
+            .flat_map(|section| section.first as i64..=section.last as i64)
+            .collect();
+        let expected: Vec<i64> = measured_bars
+            .iter()
+            .filter(|bar| snare_bars.contains(bar))
+            .copied()
+            .collect();
+        if !expected.is_empty() {
+            let entries: Vec<&Value> = per_bar
+                .iter()
+                .filter(|bar| bar["bar"].as_i64().is_some_and(|at| expected.contains(&at)))
+                .collect();
+            if entries.is_empty() {
+                findings.push(finding(
+                    "half_time_snare",
+                    "missing",
+                    Value::Null,
+                    json!(HALF_TIME_MIN_RATIO),
+                    "master (half-time snare)",
+                    Value::Null,
+                    Some("no per-bar snare placement was measured in snare-active bars"),
+                ));
+            } else {
+                let total = entries.len() as u32;
+                let hits = entries
+                    .iter()
+                    .filter(|bar| bar["snare_on_three"].as_bool() == Some(true))
+                    .count() as u32;
+                let ratio = round4(f64::from(hits) / f64::from(total));
+                let severity = if ratio < HALF_TIME_MIN_RATIO {
                     "low"
                 } else {
                     "ok"
                 };
-                let fix = Value::Null;
-                let note = (severity != "ok").then_some(
-                    "reserved action 'wobble' (A7) is not yet implementable; no recipe snippet emitted",
-                );
                 findings.push(finding(
-                    "wobble",
+                    "half_time_snare",
                     severity,
-                    json!({
-                        "bars_checked": checked,
-                        "bars_with_modulation": active,
-                        "ratio": ratio,
-                        "max_depth_db": round2(max_depth)
-                    }),
-                    json!({"min_ratio": WOBBLE_MIN_RATIO, "division": "any non-none"}),
-                    place,
-                    fix,
-                    note,
+                    json!(ratio),
+                    json!(HALF_TIME_MIN_RATIO),
+                    "master (half-time snare)",
+                    Value::Null,
+                    (severity != "ok").then_some(
+                        "no supported generic recipe snippet; edit snare notes/rack for beat 3",
+                    ),
                 ));
             }
         }
     }
 
-    // Half-time feel expects snare-on-three coverage in measured bars.
-    if pack["meta"]["feel"].as_str() == Some("half-time") {
-        if per_bar.is_empty() {
-            findings.push(finding(
-                "half_time_snare",
-                "missing",
-                Value::Null,
-                json!(HALF_TIME_MIN_RATIO),
-                "master (half-time snare)",
-                Value::Null,
-                Some("no per-bar snare placement was measured"),
-            ));
-        } else {
-            let total = per_bar.len() as u32;
-            let hits = per_bar
-                .iter()
-                .filter(|bar| bar["snare_on_three"].as_bool() == Some(true))
-                .count() as u32;
-            let ratio = round4(f64::from(hits) / f64::from(total));
-            let severity = if ratio < HALF_TIME_MIN_RATIO {
-                "low"
-            } else {
-                "ok"
-            };
-            findings.push(finding(
-                "half_time_snare",
-                severity,
-                json!(ratio),
-                json!(HALF_TIME_MIN_RATIO),
-                "master (half-time snare)",
-                Value::Null,
-                (severity != "ok").then_some(
-                    "no supported generic recipe snippet; edit snare notes/rack for beat 3",
-                ),
-            ));
-        }
-    }
-
-    // Every style section that intersects measured bars must not be silent.
-    let style_sections = sections(pack)?;
+    // Every style section that intersects measured bars checks each active role's
+    // own processed track tap. Section energy is reported as an authoring hint;
+    // listen has no absolute section-gain reference, so it is not turned into a
+    // fabricated dB threshold.
     for section in style_sections {
         let bars: Vec<i64> = (section.first as i64..=section.last as i64)
             .filter(|bar| measured_bars.contains(bar))
@@ -953,27 +1205,80 @@ fn evaluate(report: &Value, pack: &Value) -> Result<Value, String> {
         if bars.is_empty() {
             continue;
         }
-        let peak = section_peak_dbfs(report, &bars)?;
-        let severity = match peak {
-            None => "missing",
-            Some(value) if value < SECTION_SILENCE_DBFS => "low",
-            Some(_) => "ok",
-        };
+        let mut roles = Map::new();
+        let mut severity = "ok";
+        let mut notes: Vec<String> = Vec::new();
+        for role in &section.active {
+            let (role_severity, track_name, peak, role_note) = match resolve_role(
+                &project.tracks,
+                role,
+            ) {
+                Ok(track) => match project.taps.get(&track.name) {
+                    Some(tap) => match section_peak_dbfs(tap, &bars)? {
+                        None => (
+                            "missing",
+                            Some(track.name.clone()),
+                            None,
+                            Some(format!(
+                                "role {role:?}: no spectral frames were measured for track {:?}",
+                                track.name
+                            )),
+                        ),
+                        Some(value) if value < SECTION_SILENCE_DBFS => {
+                            ("low", Some(track.name.clone()), Some(round2(value)), None)
+                        }
+                        Some(value) => ("ok", Some(track.name.clone()), Some(round2(value)), None),
+                    },
+                    None => {
+                        let detail = project
+                            .tap_errors
+                            .get(&track.name)
+                            .cloned()
+                            .unwrap_or_else(|| "no track-tap measurement was captured".into());
+                        (
+                            "missing",
+                            Some(track.name.clone()),
+                            None,
+                            Some(format!("role {role:?}: {detail}")),
+                        )
+                    }
+                },
+                Err(error) => ("missing", None, None, Some(error)),
+            };
+            if let Some(note) = role_note {
+                notes.push(note);
+            }
+            if role_severity == "missing" {
+                severity = "missing";
+            } else if role_severity == "low" && severity == "ok" {
+                severity = "low";
+            }
+            roles.insert(
+                role.clone(),
+                json!({
+                    "track": track_name,
+                    "peak_dbfs": peak,
+                    "severity": role_severity
+                }),
+            );
+        }
+        let note = (!notes.is_empty()).then(|| notes.join("; "));
         findings.push(finding(
             &format!("section_activity.{}", section.index + 1),
             severity,
-            json!(peak.map(round2)),
+            json!({"roles": Value::Object(roles)}),
             json!({
                 "min_dbfs": SECTION_SILENCE_DBFS,
                 "section": section.name,
-                "active": section.active
+                "active": section.active,
+                "energy": section.energy
             }),
             &format!(
                 "section {} (bars {}-{})",
                 section.name, section.first, section.last
             ),
             Value::Null,
-            (severity == "missing").then_some("no spectral frames were measured in this section"),
+            note.as_deref(),
         ));
     }
 
@@ -992,6 +1297,11 @@ fn evaluate(report: &Value, pack: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LEAD_ID: &str = "00000000-0000-4000-8000-000000000001";
+    const BASS_ID: &str = "00000000-0000-4000-8000-000000000002";
+    const SNARE_ID: &str = "00000000-0000-4000-8000-000000000003";
+    const KICK_ID: &str = "00000000-0000-4000-8000-000000000004";
 
     fn minimal_pack() -> Value {
         serde_json::from_str(include_str!("../../../examples/styles/minimal/style.json")).unwrap()
@@ -1063,6 +1373,49 @@ mod tests {
         })
     }
 
+    fn single_bar_report() -> Value {
+        let mut report = clean_report();
+        report["end_sample"] = json!(96000);
+        report["frames"] = json!([frame(1000)]);
+        report["per_bar"] = json!([interval(1)]);
+        report
+    }
+
+    fn project_with(report: &Value, extra: &[(&str, &str)]) -> ProjectContext {
+        let mut tracks = vec![
+            ProjectTrack {
+                level: 0.,
+                id: LEAD_ID.into(),
+                name: "Lead".into(),
+            },
+            ProjectTrack {
+                level: 0.,
+                id: BASS_ID.into(),
+                name: "Bass".into(),
+            },
+        ];
+        let mut taps = BTreeMap::new();
+        taps.insert("Lead".into(), report.clone());
+        taps.insert("Bass".into(), report.clone());
+        for (name, id) in extra {
+            tracks.push(ProjectTrack {
+                level: 0.,
+                id: (*id).into(),
+                name: (*name).into(),
+            });
+            taps.insert((*name).into(), report.clone());
+        }
+        ProjectContext {
+            tracks,
+            taps,
+            tap_errors: BTreeMap::new(),
+        }
+    }
+
+    fn base_project(report: &Value) -> ProjectContext {
+        project_with(report, &[])
+    }
+
     fn findings(output: &Value) -> Vec<Value> {
         output["findings"].as_array().unwrap().clone()
     }
@@ -1073,19 +1426,6 @@ mod tests {
             .find(|f| f["id"] == id)
             .unwrap_or_else(|| panic!("missing finding {id}"))
     }
-
-    fn supported(fix: &Value) -> bool {
-        fix["version"] == 1
-            && fix["actions"].as_array().is_some_and(|actions| {
-                !actions.is_empty()
-                    && actions.iter().all(|a| {
-                        a["op"]
-                            .as_str()
-                            .is_some_and(|op| SUPPORTED_OPS.contains(&op))
-                    })
-            })
-    }
-
     #[test]
     fn critique_golden_fixture_known_problems() {
         let mut pack = minimal_pack();
@@ -1103,8 +1443,9 @@ mod tests {
         report["summary"]["tilt_db_per_octave"] = json!(-8.0);
         report["summary"]["sidechain_dip_db"] = json!(0.0);
         report["summary"]["clipped_samples"] = json!(3);
+        let project = base_project(&report);
 
-        let output = evaluate(&report, &pack).unwrap();
+        let output = evaluate(&report, &pack, &project).unwrap();
         let list = findings(&output);
         let actual: Vec<(&str, &str)> = list
             .iter()
@@ -1148,6 +1489,11 @@ mod tests {
                 "params": {"mono_bass_hz": 100.0}
             })
         );
+        let sub_note = by_id(&output, "sub_mono")["note"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(sub_note.contains("approximated"), "{sub_note}");
         assert_eq!(
             by_id(&output, "tilt_db_per_octave")["fix"]["actions"][0],
             json!({
@@ -1157,20 +1503,39 @@ mod tests {
         );
         let route = &by_id(&output, "sidechain_dip_db")["fix"]["actions"][0];
         assert_eq!(route["op"], "route");
-        assert_eq!(route["track"], "bass");
-        assert_eq!(route["duck_from"], "lead");
+        assert_eq!(route["track"], BASS_ID);
+        assert_eq!(route["duck_from"], LEAD_ID);
         assert_eq!(route["duck_db"], 5.0);
+        assert_eq!(
+            by_id(&output, "section_activity.1")["measured"],
+            json!({"roles": {"lead": {"track": "Lead", "peak_dbfs": -20.0, "severity": "ok"}}})
+        );
+        assert_eq!(
+            by_id(&output, "section_activity.2")["measured"],
+            json!({"roles": {
+                "lead": {"track": "Lead", "peak_dbfs": -20.0, "severity": "ok"},
+                "bass": {"track": "Bass", "peak_dbfs": -20.0, "severity": "ok"}
+            }})
+        );
+        assert_eq!(
+            by_id(&output, "section_activity.1")["target"]["energy"],
+            0.4
+        );
+        assert_eq!(
+            by_id(&output, "section_activity.2")["target"]["energy"],
+            0.9
+        );
         for item in &list {
-            if let Some(fix) = item.get("fix").filter(|f| !f.is_null()) {
-                assert!(supported(fix), "unsupported fix {fix}");
+            if item["id"] != "sub_mono" {
+                assert!(item.get("note").is_none(), "unexpected note: {item}");
             }
         }
-        assert!(list.iter().all(|f| f.get("note").is_none()));
     }
 
     #[test]
     fn critique_clean_project_has_no_missing_or_high_findings() {
-        let output = evaluate(&clean_report(), &minimal_pack()).unwrap();
+        let report = clean_report();
+        let output = evaluate(&report, &minimal_pack(), &base_project(&report)).unwrap();
         let list = findings(&output);
         assert!(!list.is_empty());
         for item in &list {
@@ -1179,11 +1544,8 @@ mod tests {
                 severity == "ok" || severity == "low",
                 "unexpected clean finding {item}"
             );
+            assert!(severity != "missing" && severity != "high");
         }
-        assert!(
-            list.iter()
-                .all(|item| item["severity"] != "missing" && item["severity"] != "high")
-        );
         for item in list {
             for key in ["id", "severity", "measured", "target", "where", "fix"] {
                 assert!(item.get(key).is_some(), "missing field {key}: {item}");
@@ -1202,7 +1564,8 @@ mod tests {
         missing["summary"]["true_peak_estimate_dbtp"] = Value::Null;
         missing["summary"]["sub_correlation_ratio"] = Value::Null;
         missing["summary"]["tilt_db_per_octave"] = Value::Null;
-        let output = evaluate(&missing, &pack).unwrap();
+        let missing_project = base_project(&missing);
+        let output = evaluate(&missing, &pack, &missing_project).unwrap();
         for id in [
             "integrated_lufs",
             "true_peak_estimate_dbtp",
@@ -1218,21 +1581,26 @@ mod tests {
 
         let mut zero = clean_report();
         zero["summary"]["sidechain_dip_db"] = json!(0.0);
-        let output = evaluate(&zero, &pack).unwrap();
+        let zero_project = base_project(&zero);
+        let output = evaluate(&zero, &pack, &zero_project).unwrap();
         let item = by_id(&output, "sidechain_dip_db");
         assert_eq!(item["severity"], "low");
         assert_eq!(item["measured"], 0.0);
         assert_eq!(item["fix"]["actions"][0]["op"], "route");
+        assert_eq!(item["fix"]["actions"][0]["track"], BASS_ID);
+        assert_eq!(item["fix"]["actions"][0]["duck_from"], LEAD_ID);
         assert_eq!(item["fix"]["actions"][0]["duck_db"], 5.0);
     }
-
     #[test]
     fn critique_notes_reserved_wobble_without_emitting_an_unsupported_fix() {
         let mut pack = minimal_pack();
         pack["meta"]["tags"] = json!(["wobble", "study"]);
-        let output = evaluate(&clean_report(), &pack).unwrap();
+        let report = clean_report();
+        let project = base_project(&report);
+        let output = evaluate(&report, &pack, &project).unwrap();
         let item = by_id(&output, "wobble");
         assert_eq!(item["severity"], "missing");
+        assert_eq!(item["where"], "Bass");
         assert_eq!(
             item["measured"],
             json!({
@@ -1240,6 +1608,7 @@ mod tests {
                 "ratio": 0.0, "max_depth_db": 0.0
             })
         );
+        assert_eq!(item["target"]["band"], "wobble_dbfs");
         assert!(item["fix"].is_null());
         let note = item["note"].as_str().unwrap();
         assert!(note.contains("reserved action 'wobble'"), "{note}");
@@ -1251,7 +1620,40 @@ mod tests {
     }
 
     #[test]
-    fn critique_uses_style_agent_hint_for_supported_recipe() {
+    fn critique_wobble_is_not_reported_on_a_range_without_bass_sections() {
+        let mut pack = minimal_pack();
+        pack["meta"]["tags"] = json!(["wobble", "study"]);
+        let report = single_bar_report();
+        let project = base_project(&report);
+        let output = evaluate(&report, &pack, &project).unwrap();
+        assert!(findings(&output).iter().all(|f| f["id"] != "wobble"));
+    }
+
+    #[test]
+    fn critique_wobble_uses_only_the_wobble_band_interval() {
+        let mut pack = minimal_pack();
+        pack["meta"]["tags"] = json!(["wobble", "study"]);
+        let mut report = clean_report();
+        for index in 2..4 {
+            report["per_bar"][index]["wobble"] = json!({
+                "division": "none", "rate_hz": null, "confidence_ratio": 0.0,
+                "depth_db": 0.0, "peak_to_trough_db": 0.0
+            });
+            report["per_bar"][index]["journey"] = json!({
+                "division": "1/4", "rate_hz": 2.0, "confidence_ratio": 0.9,
+                "depth_db": 12.0, "peak_to_trough_db": 15.0
+            });
+        }
+        let project = base_project(&report);
+        let output = evaluate(&report, &pack, &project).unwrap();
+        let item = by_id(&output, "wobble");
+        assert_eq!(item["severity"], "missing");
+        assert_eq!(item["measured"]["bars_with_modulation"], 0);
+        assert_eq!(item["measured"]["max_depth_db"], 0.0);
+    }
+
+    #[test]
+    fn critique_agent_hint_and_ducks_resolve_concrete_track_selectors() {
         let mut pack = minimal_pack();
         pack["agent"] = json!([{
             "request": "Make the mix quieter",
@@ -1259,28 +1661,91 @@ mod tests {
         }]);
         let mut report = clean_report();
         report["summary"]["integrated_lufs"] = json!(-10.0);
-        let output = evaluate(&report, &pack).unwrap();
+        let project = base_project(&report);
+        let output = evaluate(&report, &pack, &project).unwrap();
         let item = by_id(&output, "integrated_lufs");
         assert_eq!(item["severity"], "high");
         assert_eq!(
             item["fix"],
             json!({
                 "version": 1,
-                "actions": [{"op": "mix", "track": "bass", "volume_db": -3}]
+                "actions": [{"op": "mix", "track": BASS_ID, "volume_db": -3}]
+            })
+        );
+
+        pack["agent"][0]["actions"][0]["unknown"] = json!(true);
+        assert!(hint_fix(&pack, "integrated_lufs", "high", &project).is_none());
+        pack["mix"]["ducks"] = json!([
+            {"track": "lead", "duck_from": "bass", "duck_db": 4},
+            {"track": "bass", "duck_from": "kick", "duck_db": 2}
+        ]);
+        pack["mix"]["targets"]["sidechain_dip_db"] = json!([3.0, 6.0]);
+        report["summary"]["sidechain_dip_db"] = json!(0.0);
+        let project = project_with(&report, &[("Kick", KICK_ID)]);
+        let output = evaluate(&report, &pack, &project).unwrap();
+        assert_eq!(
+            by_id(&output, "sidechain_dip_db")["fix"]["actions"][0],
+            json!({
+                "op": "route", "track": BASS_ID, "duck_from": KICK_ID, "duck_db": 5.0
             })
         );
     }
 
     #[test]
-    fn critique_reports_half_time_snare_ratio_numerically() {
+    fn critique_sections_require_active_roles_and_guard_absent_roles() {
+        let mut pack = minimal_pack();
+        pack["mix"]["targets"]["sidechain_dip_db"] = json!([3.0, 6.0]);
+        let mut report = clean_report();
+        report["summary"]["sidechain_dip_db"] = json!(0.0);
+        let project = ProjectContext {
+            tracks: vec![ProjectTrack {
+                level: 0.,
+                id: BASS_ID.into(),
+                name: "Bass".into(),
+            }],
+            taps: BTreeMap::from([("Bass".into(), report.clone())]),
+            tap_errors: BTreeMap::new(),
+        };
+        let output = evaluate(&report, &pack, &project).unwrap();
+        let section = by_id(&output, "section_activity.1");
+        assert_eq!(section["severity"], "missing");
+        assert!(section["measured"]["roles"]["lead"]["track"].is_null());
+        assert!(section["measured"]["roles"]["lead"]["peak_dbfs"].is_null());
+        assert!(
+            section["note"]
+                .as_str()
+                .unwrap()
+                .contains("no project track matches style role \"lead\"")
+        );
+        let sidechain = by_id(&output, "sidechain_dip_db");
+        assert_eq!(sidechain["severity"], "low");
+        assert!(sidechain["fix"].is_null());
+        assert!(
+            sidechain["note"]
+                .as_str()
+                .unwrap()
+                .contains("no style duck pair resolves")
+        );
+    }
+
+    #[test]
+    fn critique_half_time_uses_snare_active_bars() {
         let mut pack = minimal_pack();
         pack["meta"]["feel"] = json!("half-time");
-        let output = evaluate(&clean_report(), &pack).unwrap();
+        pack["sections"] = json!([
+            {"name": "Intro", "bars": 1, "energy": 0.3, "active": ["lead"], "variations": [0]},
+            {"name": "Drop", "bars": 3, "energy": 0.9, "active": ["lead", "snare"], "variations": [0]}
+        ]);
+        let mut report = clean_report();
+        for index in 0..4 {
+            report["per_bar"][index]["snare_on_three"] = json!(index > 0);
+        }
+        let project = project_with(&report, &[("Snare", SNARE_ID)]);
+        let output = evaluate(&report, &pack, &project).unwrap();
         let item = by_id(&output, "half_time_snare");
-        assert_eq!(item["severity"], "low");
-        assert_eq!(item["measured"], 0.0);
+        assert_eq!(item["severity"], "ok");
+        assert_eq!(item["measured"], 1.0);
         assert_eq!(item["target"], 0.9);
-        assert!(item["fix"].is_null());
     }
 
     #[test]
