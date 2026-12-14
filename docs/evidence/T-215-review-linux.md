@@ -45,3 +45,41 @@ only. **Verdict: changes required before integration.**
   and be aware the latter alone does not execute `punch.rs`.
 
 **Clean-room attestation:** I did not access forbidden sources (§0.2).
+
+## Independent Astra re-review · `bc0699a..28f3cfb`
+
+**Verdict: Q7 technical acceptance met; confirm app ownership before merge.**
+Rechecked `9c5643b` findings against the revised code. `gui.rs` now includes
+`punch.rs` in the standalone GUI suite; private worker tests are self-contained.
+The remaining scope issue is explicit: `dispatch.json` lists only
+`tests/journeys/`, while Q7 now also changes `apps/rizzdaw` (manifest,
+capture, Studio and unit tests). The integrator should confirm that extension.
+
+- `gui` activates the optional app dependency with non-default `journey-capture`.
+  Fake input is skipped by serde and requires explicit configuration on a
+  writable, idle null-audio session. Ordinary preferences still select hardware.
+  The fake bypasses CPAL input and monitor output, pumping at most 4,096 mono
+  frames per writer iteration through the real Tap, ring and file sink. No new
+  engine callback path or detached producer. Stream/source drop precedes output
+  teardown and finalization; Recorder joins on poll or stops and joins on drop.
+- Six punch cases cross Off/1/2 bars with clean/explicit loss. At 120 BPM and
+  48 kHz each checks four imported clips at frame 192,000, each 384,000 frames,
+  zero offsets and every WAV sample against an independent ramp excluding the
+  negative lead. Clean means no sidecar; loss means one exact four-entry JSON
+  report and 37 zeros at pass-one offset 192,000. This tests reported loss,
+  not detection of device clock discontinuities.
+- The real arrangement menu click checks bar 5, lane, seek and no edit before
+  capture. Delivery adds one clip on that lane at frame 384,000 with a 96,000-frame
+  WAV and one undo entry. **GUI boundary:** `studio.rs::JourneyCapture::start`
+  re-arms the copied target in a separate Studio on the same Session. Punch uses
+  a preconfigured loop; recording settings, start and latch are programmatic.
+  These tests do not prove panel control wiring or continuity of the app's own
+  armed Studio through Record.
+
+`git diff --check bc0699a..28f3cfb` → exit 0. Supplied
+`/tmp/opencode/nl1-8894eaf/T-215-capture.log` reports 3 filtered-selection
+worker tests and 2 GUI journeys passed, zero failures (344 and 16 filtered
+out respectively). Its parentheses warnings predate the cleanup at `28f3cfb`;
+this is not a fresh HEAD run. No Cargo or hardware checks run by this reviewer.
+
+**Clean-room attestation:** I did not access forbidden sources (§0.2).
