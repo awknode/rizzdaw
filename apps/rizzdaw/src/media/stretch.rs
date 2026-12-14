@@ -214,9 +214,11 @@ impl Edit {
         folder: PathBuf,
         active: &dyn Fn() -> bool,
     ) -> Result<PathBuf, String> {
+        // Validate the destination on the worker before reading pages or
+        // doing DSP. A cancelled print must never leave a partial WAV.
+        let folder = std::path::absolute(folder).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         let mut partial = self.transform(source, active, |channels| {
-            let folder = std::path::absolute(folder).map_err(|e| e.to_string())?;
-            fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
             let path = folder.join(format!("Stretch {}.wav", uuid::Uuid::new_v4()));
             let file =
                 fs::File::create_new(&path).map_err(|e| format!("{}: {e}", path.display()))?;
