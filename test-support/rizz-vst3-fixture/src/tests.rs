@@ -26,9 +26,11 @@ fn factory_bus_and_parameter_contracts() {
             .unwrap()
             .cast::<IPluginFactory2>()
             .unwrap();
-        assert_eq!(factory.countClasses(), 2);
+        let layouts = option_env!("RIZZ_VST3_LAYOUTS") == Some("1");
+        let count = if layouts { 11 } else { 2 };
+        assert_eq!(factory.countClasses(), count);
         let mut info: PClassInfo2 = zeroed();
-        assert_ne!(factory.getClassInfo2(2, &mut info), kResultOk);
+        assert_ne!(factory.getClassInfo2(count, &mut info), kResultOk);
         for (index, category, title, id) in
             [(0, "Fx", "Gain", 1), (1, "Instrument|Synth", "Level", 2)]
         {
@@ -72,6 +74,40 @@ fn factory_bus_and_parameter_contracts() {
             assert_ne!(ctrl.setParamNormalized(99, 0.25), kResultOk);
             assert_eq!(ctrl.getParamNormalized(id), 0.5);
             assert!(ctrl.createView(null_mut()).is_null());
+            assert_eq!(c.terminate(), kResultOk);
+        }
+    }
+}
+
+#[test]
+fn optional_layout_inventory() {
+    if option_env!("RIZZ_VST3_LAYOUTS") != Some("1") {
+        return;
+    }
+    unsafe {
+        // Expected audio inputs, outputs, and note inputs in factory order.
+        for (index, ins, outs, notes) in [
+            (2, 2, 1, 0), // key
+            (3, 1, 1, 1), // auxiliary only
+            (4, 0, 3, 1), // extra outs
+            (5, 1, 1, 0), // changes on restore
+            (6, 2, 1, 0), // second main
+            (7, -1, 1, 0),
+            (8, 2, 1, 0), // activation failure
+            (9, 1, 1, 0), // declined but unchanged
+            (10, 1, 1, 0), // passthrough
+        ] {
+            let c = instance(index);
+            assert_eq!(c.getBusCount(AUDIO, INPUT), ins);
+            assert_eq!(c.getBusCount(AUDIO, OUTPUT), outs);
+            assert_eq!(c.getBusCount(EVENT, INPUT), notes);
+            let mut info = zeroed();
+            assert_ne!(c.getBusInfo(AUDIO, INPUT, ins, &mut info), kResultOk);
+            if index == 3 {
+                assert_eq!(c.getBusInfo(AUDIO, INPUT, 0, &mut info), kResultOk);
+                assert_eq!(info.busType, BusTypes_::kAux as i32);
+                assert_eq!(info.channelCount, 1);
+            }
             assert_eq!(c.terminate(), kResultOk);
         }
     }
