@@ -1120,6 +1120,96 @@ mod tests {
     }
 
     #[test]
+    fn x4_free_discrete_edges_and_seek() {
+        let block = free_automation_block();
+        set(&block, "lfo_depth", 100.0);
+        set(&block, "lfo_rate_hz", 13.0);
+        for shape in ["square", "pulse"] {
+            set_choice(&block, "lfo_shape", shape);
+            let (mut filter, meter) = AutoFilter::with_meter();
+            filter.set_sample_rate(48_000, 4096);
+            // Absolute half-periods: round(n * 24000 / 13), never n * 1846.
+            for (start, len, expected) in [
+                (0, 1846, 8000.0),
+                (1846, 1, 125.0),
+                (1847, 1845, 125.0),
+                (3692, 1, 8000.0),
+                (7384, 1, 125.0),
+                (7385, 1, 8000.0),
+                (1846, 1, 125.0),
+            ] {
+                assert_no_alloc(|| {
+                    filter.process_at(
+                        &mut [0.0; 1846],
+                        &mut [0.0; 1846],
+                        len,
+                        &block,
+                        start,
+                        |f| clock_at(f, 140.0, 48_000),
+                    );
+                });
+                assert!((meter.load() - expected).abs() < 0.01, "{shape} {start}");
+            }
+            // 44100 / (2 * 4) = 5512.5 rounds away from zero.
+            filter.set_sample_rate(44_100, 1);
+            set(&block, "lfo_rate_hz", 4.0);
+            for (frame, expected) in [(5512, 8000.0), (5513, 125.0)] {
+                filter.process_at(&mut [0.0], &mut [0.0], 1, &block, frame, |f| {
+                    clock_at(f, 140.0, 44_100)
+                });
+                assert!((meter.load() - expected).abs() < 0.01);
+            }
+            set(&block, "lfo_rate_hz", 13.0);
+        }
+    }
+
+    #[test]
+    fn x4_free_rate_ramp_and_settled_period() {
+        // A 30 ms log ramp contributes a geometric series of 1440 rates.
+        let ratio = 2.0_f64.powf(1.0 / 1440.0);
+        for transport in [true, false] {
+            for chunk in [64, 256, 480, 512, 4096] {
+                let block = free_automation_block();
+                let (mut filter, meter) = AutoFilter::with_meter();
+                filter.set_sample_rate(48_000, 4096);
+                let mut offset = 0;
+                let mut render_to = |end: usize| {
+                    while offset < end {
+                        let len = chunk.min(end - offset);
+                        let mut l = [0.0; 4096];
+                        let mut r = [0.0; 4096];
+                        assert_no_alloc(|| {
+                            if transport {
+                                let start = 60 * 48_000 + offset as i64;
+                                filter.process_at(&mut l, &mut r, len, &block, start, |f| {
+                                    clock_at(f, 140.0, 48_000)
+                                });
+                            } else {
+                                filter.process(&mut l, &mut r, len, &block);
+                            }
+                        });
+                        offset += len;
+                    }
+                };
+                render_to(5000);
+                set(&block, "lfo_rate_hz", 2.0);
+                for elapsed in [0_usize, 720, 1440, 7440, 13_440, 25_440] {
+                    render_to(5000 + elapsed + 1);
+                    let ramp = ratio * (ratio.powi(elapsed.min(1440) as i32) - 1.0) / (ratio - 1.0);
+                    let settled = 2.0 * elapsed.saturating_sub(1440) as f64;
+                    let phase = (5000.0 + ramp + settled) / 48_000.0;
+                    let expected =
+                        1000.0 * 2.0_f64.powf(2.4 * (std::f64::consts::TAU * phase).sin());
+                    assert!(
+                        (f64::from(meter.load()) - expected).abs() < 0.01,
+                        "{transport} {chunk} {elapsed}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn x4_free_rate_late_automation_partition_and_seek() {
         let sample_rate = 48_000_u32;
         let start = 60_i64 * i64::from(sample_rate);
