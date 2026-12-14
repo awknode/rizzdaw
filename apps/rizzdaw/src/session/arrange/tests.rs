@@ -177,7 +177,11 @@ fn duplicate_remaps_devices_clap_steps_and_crossfade_preserving_routes_and_opaqu
     let fx = DeviceSlot::new(DeviceId::new(), DeviceKind::Builtin(BuiltinKind::Filter))
         .with_enabled(false)
         .with_params(ParamValues::new().with("cutoff", 123.));
-    let extra = json!({"future":42,"org.rizzdaw.live-params":{"version":1,"instance":instance,"points":[]}});
+    let extra = json!({"future":42,"org.rizzdaw.live-params":{"version":1,"instance":instance,"points":[]},
+    "org.rizzdaw.effect-lanes":{"version":1,"master":false,"lanes":[{
+        "device":clap.id(),"parameter":{"plugin":{"plugin_id":"test","id":7}},
+        "points":[{"tick":0,"value":0.4,"shape":"linear"}]
+    }]}});
     let t = (**t)
         .clone()
         .with_solo(true)
@@ -204,6 +208,9 @@ fn duplicate_remaps_devices_clap_steps_and_crossfade_preserving_routes_and_opaqu
     select(&mut editor, &[0]);
     duplicate::track(&mut editor).unwrap();
     let copy = &editor.document().tracks()[1];
+    let lanes = rizz_engine::automation::Lanes::read(copy).unwrap();
+    assert_eq!(lanes.lanes[0].device, copy.devices()[0].id());
+    assert_ne!(lanes.lanes[0].device, t.devices()[0].id());
     assert_eq!(editor.selection().track, Some(copy.id()));
     assert_eq!(editor.undo_len(), 1);
     assert_ne!(copy.id(), t.id());

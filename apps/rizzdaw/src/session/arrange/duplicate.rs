@@ -61,6 +61,7 @@ fn devices(
     commands: &mut Vec<Edit>,
 ) -> Result<Passthrough, String> {
     let mut instances = HashMap::new();
+    let mut device_ids = HashMap::new();
     for (index, slot) in source.devices().iter().enumerate() {
         // No command can attach an opaque device envelope. Never silently
         // discard future settings or put them in a non-undoable side map.
@@ -68,6 +69,7 @@ fn devices(
             return Err("Cannot safely copy unknown device settings. Original retained.".into());
         }
         let id = DeviceId::new();
+        device_ids.insert(slot.id(), id);
         let mut kind = slot.kind().clone();
         if let DeviceKind::Clap { instance, .. } = &mut kind {
             let fresh = PluginInstanceId::new();
@@ -106,7 +108,19 @@ fn devices(
             .ok_or("Cannot safely rebind this track's plugin automation.")?;
         steps["instance"] = json!(target);
     }
-    Ok(encoded(data))
+    let mut lanes = rizz_engine::automation::Lanes::read(source)?;
+    if lanes.master {
+        return Err("The master automation track cannot be duplicated.".into());
+    }
+    if lanes.lanes.is_empty() {
+        return Ok(encoded(data));
+    }
+    for lane in &mut lanes.lanes {
+        lane.device = *device_ids
+            .get(&lane.device)
+            .ok_or("Restore the missing effect before duplicating its automation.")?;
+    }
+    lanes.apply(&source.clone().with_passthrough(encoded(data)))
 }
 
 pub(super) fn track(editor: &mut DocumentController) -> Result<(), String> {
