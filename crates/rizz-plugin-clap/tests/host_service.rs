@@ -1,10 +1,14 @@
 //! App-facing host-service integration tests (R-PLUG-01..04, R-PLUG-06).
 
 mod common;
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "common/vst_fixture.rs"]
+mod vst_fixture;
 
 use std::time::{Duration, Instant};
 
 use common::{Variant, plugin_path, temp_dir};
+use rizz_core::PluginInstanceId;
 use rizz_core::plugin_api::PluginProcessor;
 use rizz_plugin::{CacheEntry, ChildScanner, EntryStatus, FileKey, ScanCache, ScanProgress};
 use rizz_plugin_clap::host_service::{
@@ -128,6 +132,129 @@ fn native_editor_lifecycle() {
 
 fn service() -> PluginHostService {
     PluginHostService::new_with_clap(cache_with_test_plugin())
+}
+
+const PULSE: &str = "org.rizzdaw.test-pulse";
+
+#[test]
+fn current_effect_restores_without_consent_but_instrument_needs_its_own_approval() {
+    let mut host = service();
+    let id = host.instantiate(PLUGIN_ID).unwrap();
+    host.set_param(id, PARAM_GAIN, 0.375).unwrap();
+    let state = host.capture_state(id).unwrap().unwrap();
+    host.remove_instance(id);
+    assert_eq!(
+        host.restore_instance(PLUGIN_ID, "Gain", id, Some(&state)),
+        RestoreOutcome::Restored
+    );
+    assert_eq!(host.capture_state(id).unwrap().unwrap(), state);
+    assert!(!host.is_instrument(id));
+
+    let mut host =
+        PluginHostService::new_with_clap(cache_with_path(&plugin_path(Variant::Instrument)));
+    host.authorize_instrument(id, PULSE).unwrap();
+    assert!(host.instantiate(PULSE).is_err());
+    assert_eq!(
+        host.restore_instance(PULSE, "Pulse", id, Some(b"RZP1\x40")),
+        RestoreOutcome::Restored
+    );
+    assert!(host.is_instrument(id));
+    host.remove_instance(id);
+    host.clear_instrument_authorizations();
+    assert!(host.instantiate_with_id(PULSE, id).is_err());
+}
+
+#[test]
+fn replaced_clap_effect_is_refused_before_native_load() {
+    let dir = temp_dir("replaced-effect");
+    let path = dir.join("gain.clap");
+    std::fs::copy(plugin_path(Variant::Normal), &path).unwrap();
+    // Use the child so the original module is not mapped in this process.
+    let mut cache = ScanCache::new();
+    cache.upsert(CacheEntry {
+        key: FileKey::from_file(&path).unwrap(),
+        status: helper().probe(&path).into_status(),
+    });
+    assert_eq!(cache.plugins().next().unwrap().id, PLUGIN_ID);
+    let mut host = PluginHostService::new_with_clap(cache);
+    std::fs::copy(plugin_path(Variant::Instrument), &path).unwrap();
+    assert!(!host.cache().entries[0].is_current());
+    let id = PluginInstanceId::new();
+    let bytes = b"saved gain";
+    let outcome = host.restore_instance(PLUGIN_ID, "Gain", id, Some(bytes));
+    std::fs::remove_dir_all(dir).unwrap();
+    // A factory lookup would instead fail with NotFound (different class ID).
+    assert!(
+        matches!(&outcome, RestoreOutcome::Missing(m) if m.contains("stale")),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        host.capture_state(id).unwrap().as_deref(),
+        Some(bytes.as_slice())
+    );
+}
+
+#[test]
+fn current_clap_instrument_mislabeled_as_effect_never_receives_project_state() {
+    let mut cache = cache_with_path(&plugin_path(Variant::Instrument));
+    // Simulate matching file metadata but a stale role for this same ID.
+    let mut effect = cache_with_test_plugin().plugins().next().unwrap().clone();
+    effect.id = PULSE.into();
+    effect.path.clone_from(&cache.entries[0].key.path);
+    cache.entries[0].status = EntryStatus::Ok {
+        plugins: vec![effect],
+    };
+    assert!(cache.entries[0].is_current());
+    let mut host = PluginHostService::new_with_clap(cache);
+    for bytes in [b"RZP1\x40".as_slice(), b"invalid"] {
+        let id = PluginInstanceId::new();
+        let outcome = host.restore_instance(PULSE, "Effect", id, Some(bytes));
+        // The real instrument would accept the first blob and reject the second
+        // as StateError. Neither may reach state loading.
+        assert!(matches!(outcome, RestoreOutcome::Missing(_)), "{outcome:?}");
+        assert!(host.is_missing(id));
+        assert_eq!(host.capture_state(id).unwrap().as_deref(), Some(bytes));
+    }
+    assert!(host.instantiate(PULSE).is_err());
+}
+
+#[test]
+fn clap_effect_requires_unique_matching_scan_provenance() {
+    let mut cache = cache_with_test_plugin();
+    let desc = cache.plugins().next().unwrap().clone();
+    let mut host = PluginHostService::new_with_clap(ScanCache::new());
+    host.registry_mut().set_plugins(vec![desc]);
+    assert!(host.instantiate(PLUGIN_ID).is_err());
+
+    cache.entries.push(cache.entries[0].clone());
+    host.adopt_cache(cache);
+    assert!(host.instantiate(PLUGIN_ID).is_err());
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn current_vst3_instrument_mislabeled_as_effect_never_receives_project_state() {
+    use vst_fixture::{FX, SYNTH, fixture};
+
+    let mut cache = cache_with_path(fixture());
+    let mut trusted = PluginHostService::new_with_clap(cache.clone());
+    let id = PluginInstanceId::new();
+    trusted.authorize_instrument(id, SYNTH).unwrap();
+    trusted.instantiate_with_id(SYNTH, id).unwrap();
+    let state = trusted.capture_state(id).unwrap().unwrap();
+    drop(trusted);
+    let mut effect = cache.plugins().find(|d| d.id == FX).unwrap().clone();
+    effect.id = SYNTH.into();
+    cache.entries[0].status = EntryStatus::Ok {
+        plugins: vec![effect],
+    };
+    assert!(cache.entries[0].is_current());
+    let mut host = PluginHostService::new_with_clap(cache);
+    let id = PluginInstanceId::new();
+    let outcome = host.restore_instance(SYNTH, "Effect", id, Some(&state));
+    assert!(matches!(outcome, RestoreOutcome::Missing(_)), "{outcome:?}");
+    assert_eq!(host.capture_state(id).unwrap(), Some(state));
+    assert!(host.instantiate(SYNTH).is_err());
 }
 
 fn run_gain_processor(processor: &mut dyn PluginProcessor, input: &[f32]) -> (Vec<f32>, Vec<f32>) {

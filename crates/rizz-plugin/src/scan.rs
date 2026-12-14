@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::cache::{CacheEntry, EntryStatus, FileKey, ScanCache, descriptor_matches};
+use crate::cache::{CacheEntry, EntryStatus, FileKey, ScanCache, descriptor_matches, probe_policy};
 use crate::paths::has_extension;
 use rizz_core::plugin_api::PluginDescriptor;
 
@@ -46,6 +46,9 @@ pub const REPORT_FORMAT_VERSION: u32 = 1;
 pub struct ScanOneReport {
     /// [`REPORT_FORMAT_VERSION`].
     pub format_version: u32,
+    /// Layout policy used by the child. Older scanners did not report it.
+    #[serde(default)]
+    pub probe_generation: u32,
     /// The probed file.
     pub path: PathBuf,
     /// Result.
@@ -114,6 +117,7 @@ pub struct ChildScanner {
     prefix_args: Vec<OsString>,
     timeout: Duration,
     report_dir: PathBuf,
+    pub(crate) refresh_policy: bool,
 }
 
 impl ChildScanner {
@@ -126,7 +130,16 @@ impl ChildScanner {
             prefix_args: Vec::new(),
             timeout: DEFAULT_TIMEOUT,
             report_dir: std::env::temp_dir(),
+            refresh_policy: true,
         }
+    }
+
+    /// On automatic startup discovery, leave unchanged layout verdicts for
+    /// the next user-requested rescan. New and changed binaries still scan.
+    #[must_use]
+    pub fn for_startup(mut self) -> Self {
+        self.refresh_policy = false;
+        self
     }
 
     /// Arguments inserted before `scan-plugins` (e.g. global CLI flags).
@@ -238,6 +251,9 @@ fn interpret(status: ExitStatus, out: &Path, plugin: &Path) -> ProbeOutcome {
         .and_then(|s| serde_json::from_str::<ScanOneReport>(&s).ok())
         .filter(|r| r.format_version == REPORT_FORMAT_VERSION && r.path == plugin);
     match (status.success(), report) {
+        (true, Some(ref r)) if r.probe_generation != probe_policy() => {
+            ProbeOutcome::Failed("Scanner policy mismatch; use matching binaries and retry".into())
+        }
         (
             true,
             Some(ScanOneReport {
@@ -298,6 +314,7 @@ where
     F: FnOnce(&Path) -> Result<Vec<PluginDescriptor>, E>,
     E: std::fmt::Display,
 {
+    let probe_generation = probe_policy();
     let target = probe_target(plugin);
     let path = target.as_deref().unwrap_or(plugin).to_owned();
     let result = target.and_then(|binary| scan_one(&binary).map_err(|e| e.to_string()));
@@ -320,6 +337,7 @@ where
     };
     let report = ScanOneReport {
         format_version: REPORT_FORMAT_VERSION,
+        probe_generation,
         path,
         result,
     };
@@ -479,6 +497,9 @@ mod tests {
         report.format_version += 1;
         rejected(&report);
         report.format_version = REPORT_FORMAT_VERSION;
+        report.probe_generation = 0;
+        rejected(&report);
+        report.probe_generation = probe_policy();
         for id in [
             "not.vst3",
             "vst3:abcd",

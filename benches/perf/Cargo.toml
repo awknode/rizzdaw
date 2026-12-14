@@ -16,7 +16,9 @@ ui = ["dep:eframe", "dep:rizz-ui"]
 
 [dependencies]
 anyhow = "=1.0.105"
+blake3 = "=1.8.9"
 hound = "=3.5.1"
+serde_json = "=1.0.157"
 rizz-core = { path = "../../crates/rizz-core" }
 rizz-engine = { path = "../../crates/rizz-engine" }
 rizz-fixtures = { path = "../../test-support/rizz-fixtures" }

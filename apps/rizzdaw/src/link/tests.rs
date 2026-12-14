@@ -11,6 +11,163 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::RizzApp;
+use rizz_ui::model::ModelAction;
+use uuid::Uuid;
+
+pub(super) fn import(session: &mut Session, path: &std::path::Path) {
+    let mut wav = hound::WavWriter::create(
+        path,
+        hound::WavSpec {
+            channels: 1,
+            sample_rate: 48000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .unwrap();
+    for _ in 0..24000 {
+        wav.write_sample(256_i16).unwrap();
+    }
+    wav.finalize().unwrap();
+    session
+        .apply(ModelAction::ImportFiles {
+            paths: vec![path.to_owned()],
+            track: None,
+            at_ticks: 960,
+        })
+        .unwrap();
+    let start = Instant::now();
+    while session.busy() {
+        session.tick().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(session.selection().clips.len(), 1);
+}
+
+#[test]
+fn proposal_round_trip_and_real_local_buttons() {
+    let dir = stage();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 720.))
+        .build_ui_state(
+            |ui, app: &mut Option<RizzApp>| {
+                app.get_or_insert_with(|| RizzApp::null_audio(ui.ctx(), dir.path()).unwrap())
+                    .ui(ui);
+            },
+            None,
+        );
+    h.run_steps(4);
+    let app = h.state_mut().as_mut().unwrap();
+    import(&mut app.session, &dir.path().join("private.wav"));
+    let before = app.session.undo_len();
+    let path = pairing::directory(&app.session.paths)
+        .unwrap()
+        .join("gain.json");
+    app.link.server = Some(Server::review_fixture(&app.session, &path).unwrap());
+    let pair = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    h.run_steps(6);
+    let hello = roundtrip(
+        &pair,
+        json!({"action":"negotiate","capability":"clip_gain.v1"}),
+        || h.run_steps(1),
+    );
+    let epoch = &hello["epoch"];
+    assert!(epoch.is_string(), "{hello}");
+    let page = roundtrip(
+        &pair,
+        json!({"action":"selection","capability":"clip_gain.v1","params":{"epoch":epoch,"offset":0}}),
+        || h.run_steps(1),
+    );
+    assert!(!page.to_string().contains("private"));
+    assert_eq!(page["items"][0]["gain_db"], 0., "{page}");
+    let mut submit = json!({"action":"propose","capability":"clip_gain.v1","params":{"epoch":epoch,"operation_id":Uuid::new_v4(),"expected_generation":page["generation"],"target":page["items"][0]["target"],"gain_db":-3}});
+    let mut partial = connect(&pair);
+    write!(partial, "{{\"action\":\"propose\",").unwrap();
+    let timeout: Value = serde_json::from_reader(partial).unwrap();
+    assert_eq!(timeout["error"]["code"], "timeout");
+    let mut trailing = connect(&pair);
+    let mut frame = submit.clone();
+    frame["version"] = json!(1);
+    frame["token"] = pair["token"].clone();
+    writeln!(trailing, "{frame}").unwrap();
+    thread::sleep(Duration::from_millis(30));
+    trailing.write_all(b"x").unwrap();
+    trailing.shutdown(std::net::Shutdown::Write).unwrap();
+    let invalid: Value = serde_json::from_reader(trailing).unwrap();
+    assert_eq!(invalid["error"]["code"], "invalid_request");
+    for accept in [false, true] {
+        let id = Uuid::new_v4();
+        submit["params"]["operation_id"] = json!(id);
+        let pending = roundtrip(&pair, submit.clone(), || h.run_steps(1));
+        assert_eq!(pending["state"], "pending", "{pending}");
+        assert_eq!(roundtrip(&pair, submit.clone(), || h.run_steps(1)), pending);
+        h.run_steps(3);
+        h.get_by_label("Review gain").click();
+        h.run_steps(4);
+        h.get_by_label("0 → -3 dB");
+        h.get_by_label("Prepare full-mix A/B").click();
+        let start = Instant::now();
+        loop {
+            h.run_steps(2);
+            if h.query_by_label("Null audio · visual only").is_some() {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(5));
+        }
+        h.get_by_label("Before");
+        h.get_by_label("After");
+        h.get_by_label("Full mix · ticks [960–1920)");
+        let session = &h.state().as_ref().unwrap().session;
+        assert_eq!(session.undo_len(), before);
+        assert!(!session.engine().playing);
+        assert_eq!(roundtrip(&pair, submit.clone(), || h.run_steps(1)), pending);
+        h.get_by_label(if accept { "Accept gain" } else { "Reject" })
+            .click();
+        h.run_steps(6);
+        let receipt = roundtrip(
+            &pair,
+            json!({"action":"receipt","capability":"clip_gain.v1","params":{"epoch":epoch,"operation_id":id}}),
+            || h.run_steps(1),
+        );
+        assert_eq!(
+            receipt["state"],
+            if accept { "applied" } else { "rejected" },
+            "{receipt}"
+        );
+        if accept {
+            assert_eq!(receipt["audio"], "submitted");
+        }
+        assert_eq!(roundtrip(&pair, submit.clone(), || h.run_steps(1)), receipt);
+        assert_eq!(
+            h.state().as_ref().unwrap().session.undo_len(),
+            before + usize::from(accept)
+        );
+    }
+    h.state_mut().as_mut().unwrap().command(CommandId::Record);
+    h.run_steps(4);
+    let busy = roundtrip(&pair, submit, || h.run_steps(1));
+    assert_eq!(busy["error"]["code"], "busy");
+    let app = h.state_mut().as_mut().unwrap();
+    let s = &mut app.session;
+    let gain = |s: &Session| s.document().tracks()[0].clips()[0].gain_db().get();
+    assert_eq!(gain(s), -3.);
+    s.apply(ModelAction::Undo).unwrap();
+    assert_eq!(gain(s), 0.);
+    s.apply(ModelAction::Redo).unwrap();
+    let project = dir.path().join("song.rizz");
+    s.save_as(&project).unwrap();
+    let start = Instant::now();
+    while s.is_saving() {
+        s.tick().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    }
+    s.open_confirmed(&project).unwrap();
+    assert_eq!(gain(s), -3.);
+    assert!(!app.link.server.as_ref().unwrap().active(s));
+}
 
 fn stage() -> Staging {
     Staging::new(&std::env::temp_dir()).unwrap()
@@ -33,6 +190,9 @@ fn roundtrip(pair: &Value, request: Value, mut tick: impl FnMut()) -> Value {
         req["token"] = pair["token"].clone();
     }
     writeln!(stream, "{req}").unwrap();
+    if req.get("capability").is_some() {
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+    }
     let worker = thread::spawn(move || {
         let mut text = String::new();
         stream.read_to_string(&mut text).unwrap();
@@ -61,6 +221,51 @@ fn pair_app(app: &mut RizzApp, allow: bool) -> Value {
 }
 
 #[test]
+fn proposals_require_separate_consent_even_with_transport() {
+    let dir = stage();
+    let mut app = RizzApp::null_audio(&Context::default(), dir.path()).unwrap();
+    let pair = pair_app(&mut app, true);
+    let server = app.link.server.as_mut().unwrap();
+    server.poll(&mut app.session, true);
+    let reply = roundtrip(
+        &pair,
+        json!({"action":"negotiate","capability":"clip_gain.v1"}),
+        || server.poll(&mut app.session, true),
+    );
+    assert_eq!(reply["error"]["code"], "proposals_denied");
+    assert!(reply.get("epoch").is_none());
+    assert!(!app.session.is_dirty());
+}
+
+#[test]
+fn legacy_pairings_reject_every_proposal_verb_without_negotiation() {
+    for transport in [false, true] {
+        let dir = stage();
+        let mut app = RizzApp::null_audio(&Context::default(), dir.path()).unwrap();
+        let pair = pair_app(&mut app, transport);
+        let epoch = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        let server = app.link.server.as_mut().unwrap();
+        server.poll(&mut app.session, true);
+        for request in [
+            json!({"action":"negotiate"}),
+            json!({"action":"selection","params":{"epoch":epoch,"offset":0}}),
+            json!({"action":"receipt","params":{"epoch":epoch,"operation_id":id}}),
+            json!({"action":"propose","params":{"epoch":epoch,"operation_id":id,
+                "target":Uuid::new_v4(),"expected_generation":1,"gain_db":-3}}),
+        ] {
+            let mut request = request;
+            request["capability"] = json!("clip_gain.v1");
+            let reply = roundtrip(&pair, request, || server.poll(&mut app.session, true));
+            assert_eq!(reply["error"]["code"], "proposals_denied", "{reply}");
+            assert!(reply.get("epoch").is_none() && reply.get("items").is_none());
+            assert!(server.review.is_none());
+        }
+        assert!(!app.session.is_dirty());
+    }
+}
+
+#[test]
 fn palette_consent_is_keyboard_accessible_and_never_remembered() {
     let dir = stage();
     let mut h = Harness::builder()
@@ -85,6 +290,7 @@ fn palette_consent_is_keyboard_accessible_and_never_remembered() {
     h.run_steps(3);
     h.key_press(Key::Tab);
     h.run_steps(3);
+    assert!(h.query_by_label("Allow clip gain proposals").is_none());
     assert!(h.get_by_label("Start with transport…").is_focused());
     h.key_press(Key::Escape);
     h.run_steps(3);

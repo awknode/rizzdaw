@@ -1,6 +1,7 @@
 //! Deterministic note gate. A short delay and five-sample release make
 //! latency compensation and delivery of the final note-off observable.
 
+use super::layout;
 use std::cell::Cell;
 use std::ffi::CStr;
 use std::fmt::Write as _;
@@ -107,7 +108,11 @@ impl Plugin for Pulse {
 
 impl DefaultPluginFactory for Pulse {
     fn get_descriptor() -> PluginDescriptor {
-        PluginDescriptor::new("org.rizzdaw.test-pulse", "Test Pulse").with_features([INSTRUMENT])
+        let id = layout::CASE.map_or_else(
+            || "org.rizzdaw.test-pulse".to_owned(),
+            |name| format!("org.rizzdaw.layout.{name}"),
+        );
+        PluginDescriptor::new(&id, "Test Pulse").with_features([INSTRUMENT])
     }
 
     fn new_shared(_: HostSharedHandle<'_>) -> Result<(), PluginError> {
@@ -115,6 +120,21 @@ impl DefaultPluginFactory for Pulse {
     }
 
     fn new_main_thread<'a>(host: HostMainThreadHandle<'a>, _: &'a ()) -> Result<Main, PluginError> {
+        // Opt in per instance so ordinary fixture users need no host extensions.
+        let rescan = match host.info().name().map(CStr::to_bytes) {
+            Some(b"Note probe: names") => Some(NotePortRescanFlags::NAMES),
+            Some(b"Note probe: all") => Some(NotePortRescanFlags::ALL),
+            _ => None,
+        };
+        if let Some(flags) = rescan {
+            let ports = host
+                .get_extension::<HostNotePorts>()
+                .ok_or(PluginError::Message("missing host note ports"))?;
+            if ports.supported_dialects(&host) != NoteDialects::CLAP {
+                return Err(PluginError::Message("expected native CLAP notes only"));
+            }
+            ports.rescan(&host, flags);
+        }
         Ok(Main {
             live: host
                 .get_extension::<clack_extensions::gui::HostGui>()
@@ -128,10 +148,23 @@ impl DefaultPluginFactory for Pulse {
 
 impl PluginAudioPortsImpl for Main {
     fn count(&self, input: bool) -> u32 {
-        u32::from(!input)
+        if input {
+            u32::from(layout::CASE == Some("aux"))
+        } else if layout::CASE == Some("multi") {
+            3
+        } else {
+            1
+        }
     }
 
     fn get(&self, index: u32, input: bool, writer: &mut AudioPortInfoWriter) {
+        if index >= PluginAudioPortsImpl::count(self, input) {
+            return;
+        }
+        if input || index != 0 {
+            layout::aux(writer, index);
+            return;
+        }
         if !input && index == 0 {
             writer.set(&AudioPortInfo {
                 id: ClapId::new(23),
@@ -330,6 +363,9 @@ impl<'a> PluginAudioProcessor<'a, (), Main> for Gate {
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
         // Check the actual CLAP boundary for both live and headless hosts.
+        if layout::CASE.is_some() {
+            layout::synth(&mut audio)?;
+        }
         // Looping and seeking must never rewind the steady sample counter.
         use clack_plugin::events::event_types::TransportFlags as F;
         let t = process

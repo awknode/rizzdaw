@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use rizz_core::engine_api::EngineStatus;
 
+use crate::backend::StreamSignals;
 use crate::bridge::RenderSlot;
 use crate::renderer::AudioRenderer;
 
@@ -19,6 +20,7 @@ use crate::renderer::AudioRenderer;
 /// behind, it counts an xrun in `EngineStatus` (R-RT-04) and resynchronises
 /// instead of rendering a burst. Stopping (or dropping) joins the thread.
 pub struct NullDriver {
+    pub(crate) signals: Arc<StreamSignals>,
     stop: Arc<AtomicBool>,
     frames: Arc<AtomicU64>,
     handle: Option<JoinHandle<()>>,
@@ -47,16 +49,19 @@ impl NullDriver {
         status.set_stream_format(sample_rate, block);
         let stop = Arc::new(AtomicBool::new(false));
         let frames = Arc::new(AtomicU64::new(0));
+        let signals = Arc::new(StreamSignals::default());
         let period = Duration::from_secs_f64(f64::from(block) / f64::from(sample_rate));
         let handle = {
             let stop = Arc::clone(&stop);
             let frames = Arc::clone(&frames);
+            let signals = Arc::clone(&signals);
             std::thread::Builder::new()
                 .name("rizz-null-audio".into())
-                .spawn(move || run(&slot, &status, &stop, &frames, period, block))
+                .spawn(move || run(&slot, &status, &stop, &frames, period, block, &signals))
                 .expect("spawn null audio thread")
         };
         Self {
+            signals,
             stop,
             frames,
             handle: Some(handle),
@@ -116,6 +121,7 @@ fn run(
     frames: &AtomicU64,
     period: Duration,
     block: u32,
+    signals: &StreamSignals,
 ) {
     let mut next = Instant::now() + period;
     while !stop.load(Ordering::Relaxed) {
@@ -133,6 +139,8 @@ fn run(
             .is_some()
         {
             frames.fetch_add(u64::from(block), Ordering::Relaxed);
+        } else {
+            signals.skipped.fetch_add(1, Ordering::Relaxed);
         }
         next += period;
     }

@@ -154,6 +154,10 @@ fn insert(s: &mut Session, track: TrackId, id: &str, name: &str) -> Result<(), S
 
 impl Studio {
     pub(super) fn monitor_keys(&mut self, s: &Session) -> Result<(), String> {
+        if self.comparison {
+            self.pending_audio = Some(super::LocalAudio::Monitor);
+            return Ok(());
+        }
         if let Some(slot) = selected(s).and_then(|t| t.devices().first())
             && let DeviceKind::Clap { instance, .. } = slot.kind()
             && slot.enabled()

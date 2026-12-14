@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use vst3::{Class, ComPtr, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*, uid};
 
 mod controller;
+mod layout;
+use layout::Case;
 mod processor;
 #[cfg(test)]
 mod tests;
@@ -23,6 +25,7 @@ const OUTPUT: i32 = BusDirections_::kOutput as i32;
 const DEFAULT_ACTIVE: u32 = BusInfo_::BusFlags_::kDefaultActive as u32;
 
 struct Descriptor {
+    case: Case,
     cid: TUID,
     name: &'static str,
     category: &'static str,
@@ -30,15 +33,10 @@ struct Descriptor {
     id: ParamID,
     title: &'static str,
     tag: [u8; 4],
-    // Audio bus topology (CR-006 host-negotiation coverage). The main bus is
-    // index 0 in each direction; additional buses are auxiliaries the host
-    // must deactivate. `mono` mains reject stereo arrangements.
-    inputs: i32,
-    outputs: i32,
-    mono: bool,
 }
 
 const GAIN: Descriptor = Descriptor {
+    case: Case::Stereo(1, 1),
     cid: uid(0x52495A5A, 0x46585452, 0x4741494E, 1),
     name: "Rizz Fixture Gain",
     category: "Fx",
@@ -46,12 +44,10 @@ const GAIN: Descriptor = Descriptor {
     id: 1,
     title: "Gain",
     tag: *b"RFG1",
-    inputs: 1,
-    outputs: 1,
-    mono: false,
 };
 
 const SYNTH: Descriptor = Descriptor {
+    case: Case::Stereo(0, 1),
     cid: uid(0x52495A5A, 0x46585452, 0x53594E54, 2),
     name: "Rizz Fixture Synth",
     category: "Instrument|Synth",
@@ -59,82 +55,86 @@ const SYNTH: Descriptor = Descriptor {
     id: 2,
     title: "Level",
     tag: *b"RFS1",
-    inputs: 0,
-    outputs: 1,
-    mono: false,
 };
 
-// Effect with a stereo sidechain input on aux bus 1 (like TDR Nova).
-const SIDECHAIN: Descriptor = Descriptor {
-    cid: uid(0x52495A5A, 0x46585452, 0x53434455, 3),
-    name: "Rizz Fixture Sidechain",
-    category: "Fx",
-    synth: false,
-    id: 3,
-    title: "Gain",
-    tag: *b"RFS3",
-    inputs: 2,
-    outputs: 1,
-    mono: false,
-};
+// Released inventory. Keep both factory orders stable: the optional probes
+// have their own IDs and a different inactive-bus contract.
+static CLASSES: [Descriptor; 7] = [
+    GAIN,
+    SYNTH,
+    Descriptor {
+        case: Case::Stereo(2, 1),
+        cid: uid(0x52495A5A, 0x46585452, 0x53434455, 3),
+        name: "Rizz Fixture Sidechain",
+        id: 3,
+        tag: *b"RFS3",
+        ..GAIN
+    },
+    Descriptor {
+        case: Case::Stereo(0, 3),
+        cid: uid(0x52495A5A, 0x46585452, 0x4D554C54, 4),
+        name: "Rizz Fixture Multiout",
+        id: 4,
+        tag: *b"RFM4",
+        ..SYNTH
+    },
+    Descriptor {
+        case: Case::Mono,
+        cid: uid(0x52495A5A, 0x46585452, 0x4D4F4E4F, 5),
+        name: "Rizz Fixture Mono",
+        id: 5,
+        tag: *b"RFM5",
+        ..GAIN
+    },
+    Descriptor {
+        case: Case::Stereo(33, 1),
+        cid: uid(0x52495A5A, 0x46585452, 0x57494445, 6),
+        name: "Rizz Fixture Wide",
+        id: 6,
+        tag: *b"RFW6",
+        ..GAIN
+    },
+    Descriptor {
+        case: Case::Stereo(3, 2),
+        cid: uid(0x52495A5A, 0x46585452, 0x41555845, 7),
+        name: "Rizz Fixture Auxes",
+        id: 7,
+        tag: *b"RFA7",
+        ..GAIN
+    },
+];
 
-// Instrument with three stereo outputs (like Surge XT / Kontakt).
-const MULTIOUT: Descriptor = Descriptor {
-    cid: uid(0x52495A5A, 0x46585452, 0x4D554C54, 4),
-    name: "Rizz Fixture Multiout",
-    category: "Instrument|Synth",
-    synth: true,
-    id: 4,
-    title: "Level",
-    tag: *b"RFM4",
-    inputs: 0,
-    outputs: 3,
-    mono: false,
-};
+static LAYOUTS: [Descriptor; 18] = [
+    GAIN,
+    SYNTH,
+    layout::descriptor(3, "Key", Case::Key, false),
+    layout::descriptor(4, "Aux", Case::Aux, true),
+    layout::descriptor(5, "Multi", Case::Multi, true),
+    layout::descriptor(6, "Change", Case::Change, false),
+    layout::descriptor(7, "Mandatory", Case::Mandatory, false),
+    layout::descriptor(8, "Invalid", Case::Invalid, false),
+    layout::descriptor(9, "Fail", Case::Fail, false),
+    layout::descriptor(10, "Decline", Case::Decline, false),
+    layout::descriptor(11, "Pass", Case::Pass, false),
+    Descriptor {
+        category: "Fx",
+        ..layout::descriptor(12, "Switch", Case::Switch, true)
+    },
+    layout::descriptor(13, "Restart", Case::Restart, false),
+    layout::descriptor(14, "Feedback", Case::Feedback, true),
+    layout::descriptor(15, "SetupWidth", Case::SetupWidth, false),
+    layout::descriptor(16, "ActiveRole", Case::ActiveRole, false),
+    layout::descriptor(17, "Remap", Case::Remap, false),
+    layout::descriptor(18, "ActiveWidth", Case::ActiveWidth, false),
+];
 
-// Mono-only effect: negotiation can never yield stereo mains.
-const MONO: Descriptor = Descriptor {
-    cid: uid(0x52495A5A, 0x46585452, 0x4D4F4E4F, 5),
-    name: "Rizz Fixture Mono",
-    category: "Fx",
-    synth: false,
-    id: 5,
-    title: "Gain",
-    tag: *b"RFM5",
-    inputs: 1,
-    outputs: 1,
-    mono: true,
-};
-
-// More input buses than any host bound permits (33 > MAX_HOST_BUSES).
-const WIDE: Descriptor = Descriptor {
-    cid: uid(0x52495A5A, 0x46585452, 0x57494445, 6),
-    name: "Rizz Fixture Wide",
-    category: "Fx",
-    synth: false,
-    id: 6,
-    title: "Gain",
-    tag: *b"RFW6",
-    inputs: 33,
-    outputs: 1,
-    mono: false,
-};
-
-// Effect with several auxiliary input and output buses to deactivate.
-const AUXES: Descriptor = Descriptor {
-    cid: uid(0x52495A5A, 0x46585452, 0x41555845, 7),
-    name: "Rizz Fixture Auxes",
-    category: "Fx",
-    synth: false,
-    id: 7,
-    title: "Gain",
-    tag: *b"RFA7",
-    inputs: 3,
-    outputs: 2,
-    mono: false,
-};
-
-static CLASSES: [Descriptor; 7] = [GAIN, SYNTH, SIDECHAIN, MULTIOUT, MONO, WIDE, AUXES];
+fn classes() -> &'static [Descriptor] {
+    if option_env!("RIZZ_VST3_LAYOUTS") == Some("1") {
+        &LAYOUTS
+    } else {
+        &CLASSES
+    }
+}
 
 fn ascii<const N: usize>(s: &str) -> [char8; N] {
     let mut buf = [0; N];
@@ -206,11 +206,11 @@ impl IPluginFactoryTrait for Factory {
     }
 
     unsafe fn countClasses(&self) -> i32 {
-        CLASSES.len() as i32
+        classes().len() as i32
     }
 
     unsafe fn getClassInfo(&self, index: i32, info: *mut PClassInfo) -> tresult {
-        let Some(class) = CLASSES.get(index as usize) else {
+        let Some(class) = classes().get(index as usize) else {
             return kInvalidArgument;
         };
         if info.is_null() {
@@ -243,16 +243,18 @@ impl IPluginFactoryTrait for Factory {
         // FIDString here is a binary 16-byte ID, not a C string. QueryInterface
         // adds the host reference before our temporary wrapper is dropped.
         let cid = unsafe { cid.cast::<TUID>().read_unaligned() };
-        let Some(class) = CLASSES.iter().find(|c| c.cid == cid) else {
+        let Some(class) = classes().iter().find(|c| c.cid == cid) else {
             return kNoInterface;
         };
+        let active = class.case.released();
         let plugin = ComWrapper::new(Plugin {
             class,
             param: AtomicU64::new(DEFAULT.to_bits()),
             voice: AtomicU64::new(0),
-            audio_in: std::array::from_fn(|_| AtomicBool::new(true)),
-            audio_out: std::array::from_fn(|_| AtomicBool::new(true)),
-            events_in: AtomicBool::new(true),
+            audio_in: std::array::from_fn(|_| AtomicBool::new(active)),
+            audio_out: std::array::from_fn(|_| AtomicBool::new(active)),
+            events_in: AtomicBool::new(active),
+            layout: layout::State::default(),
         });
         let Some(base) = plugin.as_com_ref::<FUnknown>() else {
             return kNoInterface;
@@ -264,7 +266,7 @@ impl IPluginFactoryTrait for Factory {
 
 impl IPluginFactory2Trait for Factory {
     unsafe fn getClassInfo2(&self, index: i32, info: *mut PClassInfo2) -> tresult {
-        let Some(class) = CLASSES.get(index as usize) else {
+        let Some(class) = classes().get(index as usize) else {
             return kInvalidArgument;
         };
         if info.is_null() {
@@ -288,14 +290,13 @@ impl IPluginFactory2Trait for Factory {
 }
 
 struct Plugin {
+    layout: layout::State,
     class: &'static Descriptor,
     param: AtomicU64,
     voice: AtomicU64,
-    // Activation state per bus index. The strict fixture rejects activation
-    // of auxiliary buses outright: a correct host activates main buses only.
-    // Four slots cover every multi-bus fixture; WIDE never reaches activation.
-    audio_in: [AtomicBool; 4],
-    audio_out: [AtomicBool; 4],
+    // Separate activation slots even for same-index auxiliaries in Auxes.
+    audio_in: [AtomicBool; 33],
+    audio_out: [AtomicBool; 3],
     events_in: AtomicBool,
 }
 
@@ -313,22 +314,11 @@ impl IPluginBaseTrait for Plugin {
 }
 
 impl Plugin {
-    fn bus_count(&self, media: MediaType, dir: BusDirection) -> i32 {
-        match (media, dir) {
-            (AUDIO, INPUT) => self.class.inputs,
-            (AUDIO, OUTPUT) => self.class.outputs,
-            (EVENT, INPUT) if self.class.synth => 1,
-            _ => 0,
-        }
-    }
-
-    fn activation(&self, media: MediaType, dir: BusDirection, index: i32) -> Option<&AtomicBool> {
-        let index = index as usize;
-        match (media, dir) {
-            (AUDIO, INPUT) => self.audio_in.get(index),
-            (AUDIO, OUTPUT) => self.audio_out.get(index),
-            (EVENT, INPUT) if index == 0 && self.class.synth => Some(&self.events_in),
-            _ => None,
+    fn input_enabled(&self) -> bool {
+        if self.class.synth {
+            self.events_in.load(Relaxed)
+        } else {
+            self.audio_in[0].load(Relaxed)
         }
     }
 
@@ -346,7 +336,7 @@ impl IComponentTrait for Plugin {
     }
 
     unsafe fn getBusCount(&self, media: MediaType, dir: BusDirection) -> i32 {
-        self.bus_count(media, dir)
+        self.count(media, dir)
     }
 
     unsafe fn getBusInfo(
@@ -356,21 +346,31 @@ impl IComponentTrait for Plugin {
         index: i32,
         info: *mut BusInfo,
     ) -> tresult {
-        if info.is_null() || !(0..self.bus_count(media, dir)).contains(&index) {
+        if info.is_null() || self.bus(media, dir, index).is_none() {
             return kInvalidArgument;
         }
+        let aux = self.aux(media, dir, index)
+            || (self.class.case == Case::ActiveRole
+                && dir == OUTPUT
+                && self.layout.active.load(Relaxed)
+                && !self.layout.switched.load(Relaxed));
         let (name, channels) = match (media, dir) {
+            (AUDIO, OUTPUT)
+                if self.class.case == Case::SetupWidth && self.layout.switched.load(Relaxed) =>
+            {
+                ("Changed", 4)
+            }
+            (AUDIO, OUTPUT) if self.class.case == Case::ActiveRole => ("Changed", 2),
+            (AUDIO, OUTPUT) if self.class.case == Case::ActiveWidth => {
+                ("Changed", self.arrangement(dir, index).count_ones() as i32)
+            }
+            (AUDIO, _) if self.class.case == Case::Mono => ("Mono", 1),
+            (AUDIO, INPUT) if aux && self.class.case.released() => ("Aux In", 2),
+            (AUDIO, OUTPUT) if aux && self.class.case.released() => ("Aux Out", 2),
+            (AUDIO, _) if aux => ("Extra", if index == 2 { 2 } else { 1 }),
             (EVENT, INPUT) => ("Notes", 16),
-            _ if self.class.mono => ("Mono", 1),
-            (AUDIO, INPUT) if index == 0 => ("Stereo In", 2),
-            (AUDIO, INPUT) => ("Aux In", 2),
-            _ if index == 0 => ("Stereo Out", 2),
-            _ => ("Aux Out", 2),
-        };
-        let bus_type = if index == 0 {
-            BusTypes_::kMain as i32
-        } else {
-            BusTypes_::kAux as i32
+            (AUDIO, INPUT) => ("Stereo In", 2),
+            _ => ("Stereo Out", 2),
         };
         unsafe {
             info.write(BusInfo {
@@ -378,8 +378,16 @@ impl IComponentTrait for Plugin {
                 direction: dir,
                 channelCount: channels,
                 name: wide(name),
-                busType: bus_type,
-                flags: DEFAULT_ACTIVE,
+                busType: if aux {
+                    BusTypes_::kAux as i32
+                } else {
+                    BusTypes_::kMain as i32
+                },
+                flags: if aux && !self.class.case.released() {
+                    0
+                } else {
+                    DEFAULT_ACTIVE
+                },
             })
         };
         kResultOk
@@ -396,18 +404,37 @@ impl IComponentTrait for Plugin {
         index: i32,
         state: TBool,
     ) -> tresult {
-        if !(0..self.bus_count(media, dir)).contains(&index) {
-            return kInvalidArgument;
-        }
-        // Strictness is the point of the fixture: activating an auxiliary
-        // bus means the host's deactivation logic is broken. Deactivation
-        // always succeeds, including for never-activated buses.
-        if state != 0 && index != 0 && media == AUDIO {
-            return kResultFalse;
-        }
-        let Some(bus) = self.activation(media, dir, index) else {
+        let Some(bus) = self.bus(media, dir, index) else {
             return kInvalidArgument;
         };
+        if self.layout.active.load(Relaxed) {
+            return kInvalidArgument;
+        }
+        // A retry must find both buses off after reversing activation.
+        if matches!(self.class.case, Case::ActiveRole | Case::ActiveWidth)
+            && state != 0
+            && bus.load(Relaxed)
+        {
+            return kResultFalse;
+        }
+        if self.class.case == Case::Fail
+            && dir == OUTPUT
+            && state != 0
+            && !self.layout.failed.swap(true, Relaxed)
+        {
+            return kResultFalse;
+        }
+        if self.class.case == Case::Fail && dir == INPUT && state != 0 && bus.load(Relaxed) {
+            return kResultFalse;
+        }
+        if self.aux(media, dir, index) {
+            if self.class.case.released() && state != 0 {
+                return kResultFalse;
+            }
+            if state == 0 {
+                self.layout.disabled.fetch_or(1 << index, Relaxed);
+            }
+        }
         bus.store(state != 0, Relaxed);
         if state == 0 {
             self.voice.store(0, Relaxed);
@@ -416,14 +443,41 @@ impl IComponentTrait for Plugin {
     }
 
     unsafe fn setActive(&self, state: TBool) -> tresult {
+        if !self.class.case.released() {
+            if state != 0 && !self.ready() {
+                return kResultFalse;
+            }
+            self.layout.active.store(state != 0, Relaxed);
+            if matches!(self.class.case, Case::ActiveRole | Case::ActiveWidth) && state == 0 {
+                self.layout.switched.store(true, Relaxed);
+            }
+            if self.class.case == Case::Restart {
+                if state == 0 {
+                    self.layout.switched.store(true, Relaxed);
+                } else if self.value() == 0.75 && !self.layout.switched.load(Relaxed) {
+                    self.invalidate();
+                }
+            }
+            if state == 0 {
+                self.layout.disabled.store(0, Relaxed);
+            }
+        }
         if state == 0 {
             self.voice.store(0, Relaxed);
+            self.layout.pending.store(0, Relaxed);
         }
         kResultOk
     }
 
     unsafe fn setState(&self, stream: *mut IBStream) -> tresult {
-        self.restore(unsafe { ComRef::from_raw(stream) })
+        if self.layout.active.load(Relaxed) {
+            return kResultFalse;
+        }
+        let result = self.restore(unsafe { ComRef::from_raw(stream) });
+        if result == kResultOk {
+            self.layout.restored.store(true, Relaxed);
+        }
+        result
     }
     unsafe fn getState(&self, stream: *mut IBStream) -> tresult {
         self.save(unsafe { ComRef::from_raw(stream) })

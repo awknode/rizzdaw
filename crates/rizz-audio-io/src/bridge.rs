@@ -16,6 +16,7 @@ use crate::renderer::AudioRenderer;
 /// into the device buffer.
 pub struct Bridge {
     pub(crate) timing: Option<std::sync::Arc<crate::CallbackTiming>>,
+    pub(crate) generation: u64,
     renderer: Box<dyn AudioRenderer>,
     left: Vec<f32>,
     right: Vec<f32>,
@@ -30,6 +31,7 @@ impl Bridge {
     pub fn new(renderer: Box<dyn AudioRenderer>) -> Self {
         Self {
             timing: None,
+            generation: 0,
             renderer,
             left: Vec::new(),
             right: Vec::new(),
@@ -47,6 +49,14 @@ impl Bridge {
         self.max_block = max_block;
         self.sample_rate = sample_rate;
         self.renderer.prepare(sample_rate, max_block);
+    }
+
+    /// Control thread only, before the first callback of each new driver.
+    pub(crate) fn next_generation(&mut self) {
+        if let Some(timing) = self.timing.take() {
+            timing.interrupt();
+        }
+        self.generation = self.generation.saturating_add(1);
     }
 
     /// The prepared block size (0 if not prepared).
@@ -93,7 +103,7 @@ impl Bridge {
         }
         fill_silence(&mut out[total * channels..]);
         if let (Some(start), Some(timing)) = (start, &self.timing) {
-            timing.record(total, start.elapsed());
+            timing.record(total, self.sample_rate, start.elapsed());
         }
     }
 
@@ -110,7 +120,7 @@ impl Bridge {
             done += n;
         }
         if let (Some(start), Some(timing)) = (start, &self.timing) {
-            timing.record(frames, start.elapsed());
+            timing.record(frames, self.sample_rate, start.elapsed());
         }
     }
 }

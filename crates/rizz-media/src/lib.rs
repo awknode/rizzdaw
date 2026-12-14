@@ -18,6 +18,7 @@ pub mod hash;
 pub mod import;
 pub mod peaks;
 pub mod resample;
+pub mod stream;
 pub mod stretch;
 
 pub use buffer::DecodedBuffer;

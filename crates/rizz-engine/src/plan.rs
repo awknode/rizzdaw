@@ -25,6 +25,7 @@ use rizz_core::{
 use crate::adapters::{
     MediaBuffer, MediaProvider, PluginCheckoutError, PluginProvider, ProcessorFactory,
 };
+use crate::clip_index::{ClipIndex, ClipLookup};
 use crate::config::EngineConfig;
 use crate::mix::{Graph, Role, dsp::Channel};
 use crate::rt::{LinearSmoother, MeterAcc, PositionHistory, StereoDelay};
@@ -277,7 +278,14 @@ pub(crate) struct DeviceRt {
 
 pub(crate) enum ClipSource {
     Media(Arc<dyn MediaBuffer>),
+    Paged(rizz_core::MediaId, rizz_media::stream::Source),
     Synth(crate::synth::Synth),
+}
+
+impl ClipSource {
+    fn is_audio(&self) -> bool {
+        matches!(self, Self::Media(_) | Self::Paged(..))
+    }
 }
 
 /// A clip scheduled in engine samples (R-ENG-01, R-ENG-02).
@@ -312,8 +320,8 @@ fn crossfade_frames(
         || left.end() <= right.start()
         || left.end() >= right.end()
         || next.is_some_and(|t| t < left.end())
-        || !matches!(a.source, ClipSource::Media(_))
-        || !matches!(b.source, ClipSource::Media(_))
+        || !a.source.is_audio()
+        || !b.source.is_audio()
     {
         return 0;
     }
@@ -363,6 +371,7 @@ impl ClipSched {
 pub(crate) struct TrackInfo {
     pub(crate) id: TrackId,
     pub(crate) clips: Vec<ClipSched>,
+    pub(crate) clip_index: ClipIndex,
     pub(crate) devices: Vec<DeviceInfo>,
     pub(crate) mix: Arc<ParamBlock>,
     pub(crate) audible: bool,
@@ -416,6 +425,7 @@ pub(crate) struct MasterRt {
 
 /// All mutable state of a plan.
 pub(crate) struct RtState {
+    pub(crate) stream: Option<Box<crate::stream_source::StreamRt>>,
     pub(crate) tracks: Vec<TrackRt>,
     pub(crate) master: MasterRt,
     pub(crate) positions: Box<[i64]>,
@@ -458,6 +468,7 @@ static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 /// A compiled, immutable render plan (§2.1, §3.5). Opaque to the UI except
 /// for the inspection and fast-parameter accessors below.
 pub struct RenderPlan {
+    pub(crate) stream: Option<Arc<crate::stream_source::Counters>>,
     generation: u64,
     pub(crate) config: EngineConfig,
     pub(crate) time_map: ConstantTempoMap,
@@ -489,6 +500,39 @@ impl fmt::Debug for RenderPlan {
 }
 
 impl RenderPlan {
+    /// Requires live preparation or the checked paged export driver.
+    pub fn has_paged_media(&self) -> bool {
+        self.stream.is_some()
+    }
+
+    /// Per-plan counters, independent of backend and DSP xruns.
+    pub fn stream_stats(&self) -> crate::StreamStats {
+        self.stream
+            .as_deref()
+            .map_or_else(Default::default, crate::stream_source::Counters::snapshot)
+    }
+
+    pub(crate) fn stream_slot(&mut self) -> &mut Option<Box<crate::stream_source::StreamRt>> {
+        &mut self.rt.0.get_mut().stream
+    }
+
+    /// Opt into sparse clip lookup on this freshly compiled plan. Call off
+    /// the audio thread, before sharing the plan. Repeat after each recompile;
+    /// omitting this step keeps the original linear scan.
+    #[must_use]
+    pub fn with_clip_index(mut self) -> Self {
+        for track in &mut self.tracks {
+            track.clip_index = ClipIndex::build(&track.clips);
+        }
+        self
+    }
+
+    /// Selected lookup path or scan fallback reason for a known track.
+    #[must_use]
+    pub fn clip_lookup(&self, id: TrackId) -> Option<ClipLookup> {
+        Some(self.tracks[self.find_track(id)?].clip_index.lookup)
+    }
+
     /// Process-unique, increasing number of this plan (diagnostics, tests).
     #[must_use]
     pub fn generation(&self) -> u64 {
@@ -933,6 +977,7 @@ impl Compiler<'_> {
             tracks.push(TrackInfo {
                 id: t.id(),
                 clips,
+                clip_index: ClipIndex::default(),
                 devices,
                 mix,
                 audible,
@@ -1055,7 +1100,15 @@ impl Compiler<'_> {
             )
         });
 
+        if !self.report.errors.is_empty() {
+            return Err(self.report);
+        }
+        let paged = tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .any(|c| matches!(c.source, ClipSource::Paged(..)));
         Ok(RenderPlan {
+            stream: paged.then(Arc::default),
             generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
             config: cfg,
             time_map,
@@ -1070,6 +1123,7 @@ impl Compiler<'_> {
             report: self.report,
             claimed: AtomicBool::new(false),
             rt: RtCell::new(RtState {
+                stream: None,
                 tracks: track_rts,
                 master: master_rt,
                 positions: vec![-1; position_count].into_boxed_slice(),
@@ -1196,6 +1250,24 @@ impl Compiler<'_> {
         let (source, frames) = if let Some(synth) = synth {
             let frames = synth.frames;
             (ClipSource::Synth(synth), frames)
+        } else if let Some(source) = self.media.paged(mref, sr) {
+            if source.rate() != sr
+                || sr != mref.native_rate()
+                || source.channels() != usize::from(mref.channels())
+                || source.frames() != mref.length_frames()
+                || source.hash().to_hex().as_str() != mref.content_hash().as_str()
+            {
+                self.report.error(
+                    CompileIssueKind::MediaUnavailable,
+                    format!(
+                        "paged media {} does not match the saved identity, format or engine rate",
+                        mref.id()
+                    ),
+                );
+                return None;
+            }
+            let frames = source.frames() as i64;
+            (ClipSource::Paged(mref.id(), source), frames)
         } else if let Some(buf) = self.media.decoded(mref, sr) {
             if buf.channel_count() > 2 {
                 self.report.warn(
@@ -1234,7 +1306,7 @@ impl Compiler<'_> {
         // duration checked by core (§3.2). Only discount that frame when
         // the decoded source agrees with the declared native media.
         let boundary_rounding = full_len - len == 1
-            && matches!(source, ClipSource::Media(_))
+            && source.is_audio()
             && sr == mref.native_rate()
             && frames as u64 == mref.length_frames()
             && len == ticks(c.length());

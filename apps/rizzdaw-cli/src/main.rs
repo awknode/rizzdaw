@@ -12,6 +12,7 @@ mod new_song;
 mod project;
 mod rack;
 mod render;
+mod review;
 mod scan;
 mod studio;
 mod wav;
@@ -38,6 +39,7 @@ USAGE:
     rizzdaw-cli beat <pulse|breaks|house|empty|rack.json|-> <new.wav> [--bpm N] [--sample audio] [--pad N]
     rizzdaw-cli chains ["Factory name" ["Track name"]]
     rizzdaw-cli analyze <audio.wav>
+    rizzdaw-cli review <project> --revision HASH --start TICKS --end TICKS [--track ID ...] [--cancel-file PATH]
     rizzdaw-cli align <reference.wav> <recorded.wav>
     rizzdaw-cli new-song <new-folder> [--bars N] [--bpm N] [--root N] [--scale major|minor] [--swing N]
     rizzdaw-cli render <project.rizz> <out.wav> [--block N] [--rate R] [--range BARS] [--pcm24] [--plugin-cache FILE]
@@ -60,6 +62,14 @@ RHYTHM AND ANALYSIS:
     Use one distinct hit and a common start. Positive lag means late;
     correction_ms is a proposed offset for future takes (within ±1000 ms).
     JSON on stdout, including errors. Neither file is changed.
+
+REVIEW (local, read-only; JSON on stdout, errors on stderr):
+    Use the revision and track UUIDs from inspect. Absolute ticks [start,end),
+    960 per beat. Renders linearly from zero at the project rate, block 512.
+    Master plus up to 8 independent dry clip tracks (no mixer, FX or routing;
+    not stems). Native only: no external slots, even disabled, or layered racks.
+    Requires project-relative mono/stereo WAVs. End <= 300 s including pre-roll;
+    additional byte, frame and work limits apply. Create PATH to cancel.
 
 NEW SONG:
     Creates Song.rizz with editable Chords, Bass and Lead plus their WAVs.
@@ -115,7 +125,7 @@ EXIT CODES:
     0   success
     2   invalid/damaged project for project commands; probe error for
         scan-plugins --one (the JSON report contains the reason)
-    3   one or more referenced media files are missing (render)
+    3   one or more referenced media files are missing (render/review)
     4   operational error (I/O, media decode, render setup, WAV or cache write)
     64  command-line usage error
 "##;
@@ -151,6 +161,7 @@ fn run() -> u8 {
             return EXIT_USAGE;
         }
         Some("analyze") => return analyze::run(&argv[1..]),
+        Some("review") => return review::run(&argv[1..]),
         Some("align") => return alignment::run(&argv[1..]),
         _ => {}
     }

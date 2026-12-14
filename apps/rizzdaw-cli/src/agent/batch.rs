@@ -6,6 +6,7 @@ mod action;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rizz_core::{Document, ProjectId, validate, validate::Severity};
 use rizz_persist::{Extensions, FileFormat, LoadWarning, SaveOptions, save_atomic};
@@ -57,11 +58,11 @@ fn recipe(path: &Path) -> Result<Recipe> {
 }
 
 fn step(
-    doc: &Document,
+    doc: &Arc<Document>,
     action: &action::Action,
     audio: &mut edit::AudioInputs,
     extensions: &mut Extensions,
-) -> std::result::Result<Document, String> {
+) -> std::result::Result<Arc<Document>, String> {
     if let Some(key) = &action.duplicate {
         return Err(format!("duplicate field {key:?}"));
     }
@@ -111,7 +112,7 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
     let original = extensions
         .detach_project_extension(loaded.document, rack::STUDIO)
         .map_err(Failure::project)?;
-    let mut doc = (*original).clone();
+    let mut doc = original.clone();
     let mut audio = edit::AudioInputs::new(source);
     let mut timing_change = None;
     for (index, action) in recipe.actions.iter().enumerate() {
@@ -145,7 +146,7 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         .map(crate::project::describe_load_warning)
         .chain(validate(&doc).iter().map(ToString::to_string))
         .collect();
-    let changed = doc != *original
+    let changed = doc != original
         || extensions.extensions.get(rack::STUDIO)
             != loaded.extensions.extensions.get(rack::STUDIO);
     let mut result = json!({

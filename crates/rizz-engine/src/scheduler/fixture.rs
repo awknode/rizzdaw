@@ -1,0 +1,135 @@
+//! Test-only bridge. There is deliberately no safe mutable accessor into a
+//! compiled plan. Build a *separate* native runtime for the test documents;
+//! never claim, share or touch the plan's interior state. Check the result
+//! against a fresh OfflineRenderer (including its actual compiler-built state).
+
+use crate::mix::{Graph, Role, dsp::Channel};
+use crate::plan::{
+    DeviceInfo, DeviceProc, DeviceRt, DeviceSig, Input, MasterRt, RtState, TrackRt,
+    volume_to_linear,
+};
+use crate::rt::{LinearSmoother, MeterAcc, PositionHistory, StereoDelay};
+use crate::{MIX_PAN_SLOT, MIX_VOLUME_SLOT, RenderPlan, TRACK_MIX_PARAMS};
+use rizz_core::{Document, processor::ParamBlock};
+
+pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'static str> {
+    if plan.has_paged_media() {
+        return Err("worker fixtures require resident media");
+    }
+    let sr = plan.config.sample_rate;
+    let n = plan.config.max_block;
+    let audio = || vec![0.; n].into_boxed_slice();
+    let smoother = |value, ms| LinearSmoother::new(value, LinearSmoother::ramp_samples(ms, sr));
+    let volume = |mix: &ParamBlock| {
+        smoother(
+            volume_to_linear(mix.get(MIX_VOLUME_SLOT)),
+            TRACK_MIX_PARAMS[0].smoothing_ms,
+        )
+    };
+    let device = |d: &DeviceInfo| {
+        let DeviceSig::Builtin(kind) = d.sig else {
+            return Err("hosted device");
+        };
+        let mut p = rizz_dsp::create_builtin(kind);
+        p.set_sample_rate(sr, n);
+        if !d.has_instance || d.score.is_some() || p.latency_samples() != d.latency {
+            return Err("unsupported device");
+        }
+        Ok(DeviceRt {
+            automation: ParamBlock::new(d.descs.len()),
+            proc: Some(DeviceProc::Builtin(p)),
+            bypass: rizz_dsp::BypassState::new(d.latency),
+            in_l: Box::default(),
+            in_r: Box::default(),
+        })
+    };
+    let routes = Graph::build(doc).map_err(|_| "bad routes")?.routes;
+    if routes.len() != plan.tracks.len() || plan.loop_enabled {
+        return Err("only linear, unexpanded fixtures");
+    }
+    let max_delay = plan.tracks.iter().map(|t| t.departure).max().unwrap_or(0);
+    let mut tracks = Vec::new();
+    let mut arrivals = vec![0; routes.len()];
+    for (i, (route, t)) in routes.iter().zip(&plan.tracks).enumerate() {
+        if t.id != doc.tracks()[route.document_index].id() {
+            return Err("expanded graph");
+        }
+        for j in route.destinations() {
+            arrivals[j] = arrivals[j].max(t.departure);
+        }
+        let patch = &route.patch;
+        let channel = matches!(patch.role, Role::Echo | Role::Room)
+            || route.side.is_some()
+            || !patch.volume.is_empty()
+            || !patch.pan.is_empty()
+            || !patch.cutoff.is_empty();
+        tracks.push(TrackRt {
+            devices: t.devices.iter().map(device).collect::<Result<_, _>>()?,
+            l: audio(),
+            r: audio(),
+            vol: volume(&t.mix),
+            pan: smoother(t.mix.get(MIX_PAN_SLOT), TRACK_MIX_PARAMS[1].smoothing_ms),
+            audible: smoother(if t.audible { 1. } else { 0. }, 5.),
+            pdc: StereoDelay::new(if route.output.is_none() {
+                t.pdc_delay
+            } else {
+                0
+            }),
+            inputs: vec![],
+            // Like Compiler::connect, do not retain a delay for an absent
+            // source: process_graph skips that line until clips return.
+            clip_delay: StereoDelay::new(if t.clips.is_empty() { 0 } else { arrivals[i] }),
+            signal_delay: StereoDelay::new(t.departure - arrivals[i] - t.latency as usize),
+            side: route.side.map(|source| Input {
+                source,
+                gain: 1.,
+                delay: StereoDelay::new(t.departure - plan.tracks[source].departure),
+            }),
+            channel: channel.then(|| Box::new(Channel::new(patch, plan.time_map()))),
+            meter: MeterAcc::new(sr),
+        });
+    }
+    for (i, route) in routes.iter().enumerate() {
+        for j in route.destinations() {
+            if route.through || routes[j].needed {
+                tracks[j].inputs.push(Input {
+                    source: i,
+                    gain: if route.send == Some(j) {
+                        volume_to_linear(route.patch.send_db)
+                    } else {
+                        1.
+                    },
+                    delay: StereoDelay::new(arrivals[j] - plan.tracks[i].departure),
+                });
+            }
+        }
+    }
+    Ok(RtState {
+        stream: None,
+        tracks,
+        master: MasterRt {
+            devices: plan
+                .master
+                .devices
+                .iter()
+                .map(device)
+                .collect::<Result<_, _>>()?,
+            l: audio(),
+            r: audio(),
+            vol: volume(&plan.master.mix),
+            meter: MeterAcc::new(sr),
+        },
+        positions: vec![-1; n].into_boxed_slice(),
+        history: PositionHistory::new(
+            max_delay.max(
+                plan.master
+                    .devices
+                    .iter()
+                    .filter(|d| !d.curves.is_empty())
+                    .map(|d| d.arrival)
+                    .max()
+                    .unwrap_or(0),
+            ),
+        ),
+    })
+}

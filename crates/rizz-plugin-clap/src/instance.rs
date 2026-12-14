@@ -6,7 +6,7 @@ use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use clack_extensions::audio_ports::{AudioPortFlags, AudioPortInfoBuffer, PluginAudioPorts};
+pub(crate) mod ports;
 use clack_extensions::gui::{GuiApiType, GuiConfiguration, GuiSize, PluginGui};
 use clack_extensions::latency::PluginLatency;
 use clack_extensions::params::{ParamInfoBuffer, ParamInfoFlags, PluginParams};
@@ -16,10 +16,12 @@ use clack_host::events::event_types::ParamValueEvent;
 use clack_host::events::io::{OutputEventBuffer, TryPushError};
 use clack_host::plugin::PluginInstance as ClackInstance;
 use clack_host::prelude::*;
+use ports::Ports;
 use rizz_core::plugin_api::{
     AudioPortLayout, EditorParent, HostRequests, ParamEvent, PluginError, PluginInstance,
     PluginParamChange, PluginParamId, PluginParamInfo, PluginProcessor, RawEditorParent,
 };
+use rizz_plugin::layout::Kind;
 
 use crate::editor::HostWindow;
 use crate::host::{HostFlags, HostMainThread, HostShared, RizzHost, host_info};
@@ -51,7 +53,6 @@ struct Extensions {
     state: Option<PluginState>,
     latency: Option<PluginLatency>,
     gui: Option<PluginGui>,
-    audio_ports: Option<PluginAudioPorts>,
 }
 
 /// Collects output events of a main-thread `params.flush` (non-RT).
@@ -184,12 +185,13 @@ pub struct ClapInstance {
     flags: Arc<HostFlags>,
     plugin_id: String,
     path: PathBuf,
-    layout: AudioPortLayout,
+    ports: Ports,
     pub(crate) keyboard: Option<Arc<crate::processor::Keyboard>>,
     latency: Cell<u32>,
     deactivate_pending: bool,
     changes: RefCell<Vec<PluginParamChange>>,
     stats: Arc<ProcessorStats>,
+    reported_errors: u64,
 }
 
 impl std::fmt::Debug for ClapInstance {
@@ -199,6 +201,18 @@ impl std::fmt::Debug for ClapInstance {
             .field("path", &self.path)
             .field("active", &self.active.is_some())
             .finish_non_exhaustive()
+    }
+}
+
+fn descriptor_kind(descriptor: &clack_host::plugin::PluginDescriptor) -> Result<Kind, PluginError> {
+    if descriptor.features().any(|f| f == c"instrument") {
+        Ok(Kind::Instrument)
+    } else if descriptor.features().any(|f| f == c"audio-effect") {
+        Ok(Kind::Effect)
+    } else {
+        Err(PluginError::Unsupported(
+            "Expected CLAP instrument or audio effect".into(),
+        ))
     }
 }
 
@@ -213,14 +227,52 @@ impl ClapInstance {
         Self::from_entry(&entry, path, plugin_id)
     }
 
+    pub(crate) fn load_for_role(
+        path: &Path,
+        plugin_id: &str,
+        instrument: bool,
+    ) -> Result<Self, PluginError> {
+        let entry = load_entry(path)?;
+        let expected = if instrument {
+            Kind::Instrument
+        } else {
+            Kind::Effect
+        };
+        Self::create(&entry, path, plugin_id, Some(expected))
+    }
+
     /// Creates an inactive instance from an already loaded entry.
     pub(crate) fn from_entry(
         entry: &PluginEntry,
         path: &Path,
         plugin_id: &str,
     ) -> Result<Self, PluginError> {
+        Self::create(entry, path, plugin_id, None)
+    }
+
+    fn create(
+        entry: &PluginEntry,
+        path: &Path,
+        plugin_id: &str,
+        expected: Option<Kind>,
+    ) -> Result<Self, PluginError> {
         let id = CString::new(plugin_id)
             .map_err(|_| PluginError::NotFound(format!("invalid plugin id {plugin_id:?}")))?;
+        // The file key is metadata, not a guarantee that the role is unchanged.
+        // Check the live factory before asking it to create an instrument.
+        let factory = entry
+            .get_plugin_factory()
+            .ok_or_else(|| PluginError::LoadFailed("No CLAP factory".into()))?;
+        let descriptor = factory
+            .plugin_descriptors()
+            .find(|d| d.id() == Some(id.as_c_str()))
+            .ok_or_else(|| PluginError::NotFound(plugin_id.into()))?;
+        let kind = descriptor_kind(descriptor)?;
+        if expected.is_some_and(|role| role != kind) {
+            return Err(PluginError::Unsupported(
+                "CLAP role changed; rescan plugins".into(),
+            ));
+        }
         let info = host_info().map_err(|e| PluginError::Other(e.to_string()))?;
         let flags = Arc::new(HostFlags::default());
         let (f1, f2) = (flags.clone(), flags.clone());
@@ -235,6 +287,17 @@ impl ClapInstance {
             PluginInstanceError::PluginNotFound => PluginError::NotFound(plugin_id.to_string()),
             other => PluginError::InstantiateFailed(format!("{plugin_id}: {other}")),
         })?;
+        // The instance supplies its own descriptor. Never hand it project
+        // state on the strength of the factory's claim alone.
+        let actual = instance
+            .plugin_shared_handle()
+            .descriptor()
+            .ok_or_else(|| PluginError::Unsupported("Missing CLAP instance descriptor".into()))?;
+        if actual.id() != Some(id.as_c_str()) || descriptor_kind(actual)? != kind {
+            return Err(PluginError::Unsupported(
+                "CLAP instance does not match factory".into(),
+            ));
+        }
         let exts = {
             let h = instance.plugin_handle();
             Extensions {
@@ -242,10 +305,9 @@ impl ClapInstance {
                 state: h.get_extension(),
                 latency: h.get_extension(),
                 gui: h.get_extension(),
-                audio_ports: h.get_extension(),
             }
         };
-        let layout = probe_layout(&mut instance, exts.audio_ports);
+        let ports = Ports::probe(&instance.plugin_handle(), &flags, kind, 1)?;
         Ok(Self {
             editor: None,
             active: None,
@@ -254,12 +316,13 @@ impl ClapInstance {
             flags,
             plugin_id: plugin_id.to_string(),
             path: path.to_path_buf(),
-            layout,
+            ports,
             keyboard: None,
             latency: Cell::new(0),
             deactivate_pending: false,
             changes: RefCell::new(Vec::new()),
             stats: Arc::new(ProcessorStats::default()),
+            reported_errors: 0,
         })
     }
 
@@ -275,11 +338,15 @@ impl ClapInstance {
         &self.path
     }
 
-    /// Audio port layout (channel counts, main port first), read while
+    /// Effective stereo layout (main ports only), read while
     /// inactive (R-PLUG-02).
     #[must_use]
     pub fn audio_port_layout(&self) -> &AudioPortLayout {
-        &self.layout
+        &self.ports.effective
+    }
+
+    pub(crate) fn main_only(&self) -> bool {
+        self.ports.main_only()
     }
 
     pub(crate) fn automatable(&self) -> Vec<u32> {
@@ -306,21 +373,9 @@ impl ClapInstance {
     }
 
     pub(crate) fn enable_instrument(&mut self) -> Result<(), PluginError> {
-        use clack_extensions::note_ports::{NoteDialect, NotePortInfoBuffer, PluginNotePorts};
-        let handle = self.instance.get_mut().plugin_handle();
-        let mut info = NotePortInfoBuffer::new();
-        // CR-006: auxiliary ports are fine — the processor feeds silence to
-        // inactive inputs and the host consumes only the main stereo output.
-        if !self.layout.is_host_instrument()
-            || !handle
-                .get_extension::<PluginNotePorts>()
-                .is_some_and(|ports| {
-                    ports.count(&handle, true) > 0
-                        && ports
-                            .get(&handle, 0, true, &mut info)
-                            .is_some_and(|p| p.supported_dialects.supports(NoteDialect::Clap))
-                })
-        {
+        // Ports::probe already validated the main output and native notes on
+        // input zero. Auxiliary handling is part of that same inventory.
+        if self.ports.kind != Kind::Instrument {
             return Err(PluginError::Unsupported(
                 "Expected an instrument with a stereo main output and native CLAP notes on port 0"
                     .into(),
@@ -332,12 +387,21 @@ impl ClapInstance {
     }
 
     pub(crate) fn take_processor(&mut self) -> Result<ClapProcessor, PluginError> {
+        if self
+            .flags
+            .ports_invalid
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(PluginError::ActivateFailed(
+                "CLAP ports require restart".into(),
+            ));
+        }
         let active = self.active.as_mut().ok_or(PluginError::NotActivated)?;
         let parts = active.parts.take().ok_or(PluginError::ProcessorTaken)?;
         Ok(ClapProcessor::new(
             parts.audio,
-            &self.layout.inputs,
-            &self.layout.outputs,
+            &self.ports,
+            self.flags.clone(),
             active.max_block,
             parts.from_host,
             parts.to_host,
@@ -558,33 +622,6 @@ impl ClapInstance {
     }
 }
 
-/// Reads the audio port layout (main port first).
-fn probe_layout(
-    instance: &mut ClackInstance<RizzHost>,
-    ext: Option<PluginAudioPorts>,
-) -> AudioPortLayout {
-    let Some(ext) = ext else {
-        return AudioPortLayout::default();
-    };
-    let handle = instance.plugin_handle();
-    let mut buf = AudioPortInfoBuffer::new();
-    let mut side = |is_input: bool| {
-        let mut ports = Vec::new();
-        for i in 0..ext.count(&handle, is_input) {
-            if let Some(info) = ext.get(&handle, i, is_input, &mut buf) {
-                let main = info.flags.contains(AudioPortFlags::IS_MAIN);
-                ports.push((main, info.channel_count));
-            }
-        }
-        // Stable sort: the main port first, others in plugin order.
-        ports.sort_by_key(|(main, _)| !*main);
-        ports.into_iter().map(|(_, ch)| ch).collect::<Vec<u32>>()
-    };
-    let inputs = side(true);
-    let outputs = side(false);
-    AudioPortLayout { inputs, outputs }
-}
-
 fn bytes_to_string(bytes: &[u8]) -> String {
     let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
     String::from_utf8_lossy(&bytes[..end]).into_owned()
@@ -601,23 +638,29 @@ impl PluginInstance for ClapInstance {
             ));
         }
         // Ports may only be read while inactive; refresh them now.
-        self.layout = probe_layout(self.instance.get_mut(), self.exts.audio_ports);
-        if self.keyboard.is_some() {
-            self.enable_instrument()?;
+        if (self.ports.kind == Kind::Instrument) != self.keyboard.is_some() {
+            return Err(PluginError::Unsupported(
+                "CLAP instrument requires authorized checkout".into(),
+            ));
         }
+        self.ports = Ports::probe(
+            &self.instance.get_mut().plugin_handle(),
+            &self.flags,
+            self.ports.kind,
+            max_block as usize,
+        )?;
         let config = PluginAudioConfiguration {
             sample_rate: f64::from(sample_rate),
             min_frames_count: 1,
             max_frames_count: max_block,
         };
         let audio = self
-            .instance
-            .get_mut()
-            .activate(|_, _| (), config)
-            .map_err(|e| PluginError::ActivateFailed(e.to_string()))?;
+            .ports
+            .activate(self.instance.get_mut(), &self.flags, config)?;
         let (to_proc, from_host) = rtrb::RingBuffer::new(PARAM_QUEUE_CAPACITY);
         let (to_host, from_proc) = rtrb::RingBuffer::new(CHANGE_QUEUE_CAPACITY);
         self.stats = Arc::new(ProcessorStats::default());
+        self.reported_errors = 0;
         self.active = Some(Active {
             pending: RefCell::new(PendingEdits {
                 to_proc,
@@ -738,13 +781,23 @@ impl PluginInstance for ClapInstance {
     }
 
     fn load_state(&mut self, state: &[u8]) -> Result<(), PluginError> {
+        if self.active.is_some() {
+            return Err(PluginError::AlreadyActivated);
+        }
         let ext = self
             .exts
             .state
             .ok_or_else(|| PluginError::State("plugin has no state extension".into()))?;
         let mut reader = std::io::Cursor::new(state);
         ext.load(&self.instance.get_mut().plugin_handle(), &mut reader)
-            .map_err(|e| PluginError::State(e.to_string()))
+            .map_err(|e| PluginError::State(e.to_string()))?;
+        self.ports = Ports::probe(
+            &self.instance.get_mut().plugin_handle(),
+            &self.flags,
+            self.ports.kind,
+            1,
+        )?;
+        Ok(())
     }
 
     fn poll_main_thread(&mut self) -> HostRequests {
@@ -766,8 +819,16 @@ impl PluginInstance for ClapInstance {
             self.deactivate();
         }
         self.service_editor();
+        // Failed chunks are silenced on the audio thread. Invalidate the
+        // offline pass via the same restart path as live recovery, without
+        // consuming the diagnostic count or repeating stale errors on poll.
+        let errors = self.stats.errors.load(std::sync::atomic::Ordering::Relaxed);
+        let process_failed = errors != self.reported_errors;
+        self.reported_errors = errors;
         let requests = HostRequests {
-            restart: HostFlags::take(&f.restart),
+            restart: HostFlags::take(&f.restart)
+                || process_failed
+                || f.ports_invalid.load(std::sync::atomic::Ordering::Acquire),
             process: HostFlags::take(&f.process),
             latency_changed: HostFlags::take(&f.latency_changed),
             params_rescan: HostFlags::take(&f.params_rescan),
@@ -851,6 +912,91 @@ impl Drop for ClapInstance {
             PluginInstance::deactivate(self);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn process_failure_requests_restart_once_and_reactivation_recovers() {
+    use crate::instrument::common::{Variant, alloc_guard::assert_no_alloc, plugin_path};
+    use crate::{InstrumentEvents, PluginTransport};
+    use rizz_core::{ConstantTempoMap, TempoBpm};
+
+    let path = plugin_path(Variant::Instrument);
+    let mut instance = ClapInstance::load(&path, "org.rizzdaw.test-pulse").unwrap();
+    instance.enable_instrument().unwrap();
+    let map = ConstantTempoMap::new(TempoBpm::new(120.).unwrap(), 48000).unwrap();
+    let time = PluginTransport::new(&map, 0, true, None);
+    let mut events = InstrumentEvents::with_capacity(17);
+    for key in 60..77 {
+        events.note(0, u32::from(key), key, 4);
+    }
+    let mut left = [1.; 64];
+    let mut right = [1.; 64];
+    instance.activate(48000, 64).unwrap();
+    let mut processor = instance.take_processor().unwrap();
+    assert!(!instance.poll_main_thread().restart);
+    assert_no_alloc(|| processor.play(&mut left, &mut right, &events, Some(time)));
+    assert_eq!(left, [0.; 64]);
+    assert_eq!(right, [0.; 64]);
+    assert!(instance.poll_main_thread().restart);
+    assert!(!instance.poll_main_thread().restart);
+    assert_eq!(
+        instance
+            .processor_stats()
+            .errors
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
+    drop(processor);
+    instance.deactivate();
+    assert!(!instance.poll_main_thread().restart);
+
+    instance.activate(48000, 64).unwrap();
+    let mut processor = instance.take_processor().unwrap();
+    events.clear();
+    events.note(0, 1, 60, 127);
+    assert_no_alloc(|| processor.play(&mut left, &mut right, &events, Some(time)));
+    assert!(left.contains(&1.));
+    assert!(!instance.poll_main_thread().restart);
+}
+
+#[cfg(test)]
+#[test]
+fn invalidating_rescan_suspends_until_inactive_reprobe() {
+    use crate::instrument::common::{Variant, alloc_guard::assert_no_alloc, plugin_path};
+    use clack_extensions::audio_ports::{AudioPortRescanFlags, HostAudioPortsImpl};
+    let mut instance =
+        ClapInstance::load(&plugin_path(Variant::Normal), rizz_test_plugin::PLUGIN_ID).unwrap();
+    assert!(instance.activate(48000, u32::MAX).is_err());
+    instance.activate(48000, 64).unwrap();
+    let callback = HostMainThread {
+        flags: instance.flags.clone(),
+    };
+    let mut processor = instance.audio_processor().unwrap();
+    let render = |p: &mut dyn PluginProcessor| {
+        let mut l = [1.; 9];
+        assert_no_alloc(|| p.process(&[&[0.5; 9]], &mut [&mut l], 9, &[]));
+        l
+    };
+    callback.rescan(AudioPortRescanFlags::NAMES);
+    assert_eq!(render(processor.as_mut()), [0.5; 9]);
+    callback.rescan(AudioPortRescanFlags::LIST);
+    assert!(instance.poll_main_thread().restart);
+    assert_eq!(render(processor.as_mut()), [0.; 9]);
+    assert_eq!(
+        instance
+            .processor_stats()
+            .errors
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
+    drop(processor);
+    instance.deactivate();
+    instance.activate(48000, 64).unwrap();
+    assert_eq!(
+        render(instance.audio_processor().unwrap().as_mut()),
+        [0.5; 9]
+    );
 }
 
 #[cfg(all(test, target_os = "linux"))]

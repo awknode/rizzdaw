@@ -116,4 +116,17 @@ fn device_callbacks_do_not_allocate() {
     });
     assert_eq!(status.snapshot().xrun_count, 1);
     assert!(s.iter().any(|&x| x != 0));
+
+    let timing = Arc::new(rizz_audio_io::CallbackTiming::default());
+    assert!(io.try_measure(timing.clone()));
+    let mut overflow = vec![0.0f32; 8193 * 2];
+    assert_no_alloc(|| {
+        cb.render(&mut f[..256], 2);
+        cb.render(&mut s[..960], 2);
+        cb.render(&mut overflow, 2);
+        cb.report(StreamFault::Xrun);
+    });
+    assert_eq!(timing.summary().overflow, 1);
+    assert_eq!(timing.summary().frames, 8801);
+    assert_eq!(status.snapshot().xrun_count, 2);
 }

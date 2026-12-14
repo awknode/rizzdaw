@@ -41,9 +41,13 @@ impl Studio {
         }
     }
 
-    fn start_live(&mut self, session: &mut Session) -> Result<(), String> {
+    pub(super) fn start_live(&mut self, session: &mut Session) -> Result<(), String> {
         if let Some(reason) = self.live_blocker(session) {
             return Err(reason.into());
+        }
+        if self.comparison {
+            self.pending_audio = Some(super::LocalAudio::Live);
+            return Ok(());
         }
         let at = Ticks(cursor(session));
         let tempo = session.document().tempo();

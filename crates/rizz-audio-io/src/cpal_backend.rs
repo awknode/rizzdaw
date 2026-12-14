@@ -15,6 +15,7 @@ use crate::backend::{
 };
 use crate::convert::{OutputSample, SampleFormatKind};
 use crate::error::AudioIoError;
+use crate::periods::{self, PeriodDiagnostic};
 use crate::settings::StreamFormat;
 
 const BUILD_TIMEOUT: Duration = Duration::from_secs(5);
@@ -44,6 +45,34 @@ impl CpalBackend {
     #[must_use]
     pub fn host_name(&self) -> &'static str {
         self.host.id().name()
+    }
+
+    /// Opt-in, control-thread preflight. Uses the same endpoint resolution,
+    /// sample format and buffer clamp as `open_output`, without starting a
+    /// stream. Re-query after a device or configuration change.
+    ///
+    /// # Errors
+    /// Returns an error if the endpoint or output configuration is unavailable.
+    /// A failed WASAPI query is reported *inside* the diagnostic: CPAL can
+    /// still play using its usual conversion and buffer fallback policy.
+    pub fn output_periods(
+        &self,
+        request: &StreamRequest,
+    ) -> Result<PeriodDiagnostic, AudioIoError> {
+        let (_, selected) = self.prepare_output(request)?;
+        Ok(periods::diagnose(request, selected))
+    }
+
+    fn prepare_output(
+        &self,
+        request: &StreamRequest,
+    ) -> Result<(cpal::Device, StreamFormat), AudioIoError> {
+        let dev = self
+            .find_device(&request.device_id)
+            .ok_or_else(|| AudioIoError::DeviceNotFound(request.device_id.clone()))?;
+        let default = dev.default_output_config().map_err(map_err)?;
+        let selected = select_output(request, default, usable_ranges(&dev))?;
+        Ok((dev, selected))
     }
 
     fn find_device(&self, id: &str) -> Option<cpal::Device> {
@@ -206,40 +235,12 @@ impl AudioBackend for CpalBackend {
         request: &StreamRequest,
         callbacks: StreamCallbacks,
     ) -> Result<Box<dyn BackendStream>, AudioIoError> {
-        let dev = self
-            .find_device(&request.device_id)
-            .ok_or_else(|| AudioIoError::DeviceNotFound(request.device_id.clone()))?;
-        let default_cfg = dev.default_output_config().map_err(map_err)?;
-        let ranges = usable_ranges(&dev);
-        let rate = request
-            .sample_rate
-            .filter(|&r| ranges.iter().any(|c| c.contains_rate(r)))
-            .unwrap_or_else(|| default_cfg.sample_rate());
-        let mut candidates: Vec<_> = ranges.iter().filter(|c| c.contains_rate(rate)).collect();
-        candidates.sort_by_key(|c| {
-            (
-                channel_rank(c.channels()),
-                kind_of(c.sample_format()).map_or(u8::MAX, SampleFormatKind::preference),
-            )
-        });
-        let (channels, format, buf_range) = match candidates.first() {
-            Some(c) => (c.channels(), c.sample_format(), *c.buffer_size()),
-            None => (
-                default_cfg.channels(),
-                default_cfg.sample_format(),
-                *default_cfg.buffer_size(),
-            ),
-        };
-        let kind = kind_of(format)
-            .ok_or_else(|| AudioIoError::UnsupportedFormat(format!("sample format {format}")))?;
-        let fixed = match buf_range {
-            SupportedBufferSize::Range { min, max } => request.buffer_size.clamp(min, max),
-            SupportedBufferSize::Unknown => request.buffer_size,
-        };
+        let (dev, selected) = self.prepare_output(request)?;
+        let kind = selected.sample_format;
         let config = StreamConfig {
-            channels,
-            sample_rate: rate,
-            buffer_size: BufferSize::Fixed(fixed),
+            channels: selected.channels,
+            sample_rate: selected.sample_rate,
+            buffer_size: BufferSize::Fixed(selected.buffer_size),
         };
         let stream = match build_any(&dev, config, kind, callbacks.clone()) {
             Ok(s) => s,
@@ -256,17 +257,55 @@ impl AudioBackend for CpalBackend {
             .map_err(map_err)?,
             Err(e) => return Err(map_err(e)),
         };
-        let buffer_size = stream.buffer_size().unwrap_or(fixed);
+        let buffer_size = stream.buffer_size().unwrap_or(selected.buffer_size);
         Ok(Box::new(CpalStream {
             stream,
             format: StreamFormat {
-                sample_rate: rate,
                 buffer_size,
-                channels,
-                sample_format: kind,
+                ..selected
             },
         }))
     }
+}
+
+fn select_output(
+    request: &StreamRequest,
+    default: cpal::SupportedStreamConfig,
+    ranges: Vec<SupportedStreamConfigRange>,
+) -> Result<StreamFormat, AudioIoError> {
+    let rate = request
+        .sample_rate
+        .filter(|&r| ranges.iter().any(|c| c.contains_rate(r)))
+        .unwrap_or_else(|| default.sample_rate());
+    let candidate = ranges
+        .iter()
+        .filter(|c| c.contains_rate(rate))
+        .min_by_key(|c| {
+            (
+                channel_rank(c.channels()),
+                kind_of(c.sample_format()).map_or(u8::MAX, SampleFormatKind::preference),
+            )
+        });
+    let (channels, format, buf_range) = match candidate {
+        Some(c) => (c.channels(), c.sample_format(), *c.buffer_size()),
+        None => (
+            default.channels(),
+            default.sample_format(),
+            *default.buffer_size(),
+        ),
+    };
+    let sample_format = kind_of(format)
+        .ok_or_else(|| AudioIoError::UnsupportedFormat(format!("sample format {format}")))?;
+    let buffer_size = match buf_range {
+        SupportedBufferSize::Range { min, max } => request.buffer_size.clamp(min, max),
+        SupportedBufferSize::Unknown => request.buffer_size,
+    };
+    Ok(StreamFormat {
+        sample_rate: rate,
+        buffer_size,
+        channels,
+        sample_format,
+    })
 }
 
 fn build_any(
@@ -319,5 +358,66 @@ impl BackendStream for CpalStream {
 
     fn play(&mut self) -> Result<(), AudioIoError> {
         self.stream.play().map_err(map_err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn period_preflight_and_open_select_the_same_clamped_candidate() {
+        let default = cpal::SupportedStreamConfig::new(
+            6,
+            44_100,
+            SupportedBufferSize::Unknown,
+            SampleFormat::I16,
+        );
+        let request = StreamRequest {
+            device_id: "fixture".into(),
+            sample_rate: Some(48_000),
+            buffer_size: 256,
+        };
+        let ranges = [
+            (6, SampleFormat::F32),
+            (2, SampleFormat::I16),
+            (2, SampleFormat::F32),
+        ]
+        .into_iter()
+        .map(|(channels, format)| {
+            SupportedStreamConfigRange::new(
+                channels,
+                48_000,
+                48_000,
+                SupportedBufferSize::Range { min: 480, max: 480 },
+                format,
+            )
+        })
+        .collect();
+        let selected = select_output(&request, default, ranges).unwrap();
+        assert_eq!(
+            selected,
+            StreamFormat {
+                sample_rate: 48_000,
+                channels: 2,
+                sample_format: SampleFormatKind::F32,
+                buffer_size: 480,
+            }
+        );
+        let fallback = select_output(&request, default, vec![]).unwrap();
+        assert_eq!(
+            fallback,
+            StreamFormat {
+                sample_rate: 44_100,
+                channels: 6,
+                sample_format: SampleFormatKind::I16,
+                buffer_size: 256,
+            }
+        );
+        #[cfg(not(windows))]
+        assert_eq!(
+            periods::diagnose(&request, fallback).shared,
+            Err(periods::Unavailable::NotWasapi)
+        );
     }
 }

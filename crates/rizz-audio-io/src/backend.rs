@@ -4,7 +4,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use rizz_core::engine_api::EngineStatus;
 
@@ -77,6 +77,11 @@ pub enum StreamFault {
 /// new stream's fault or period. An unplug dominates any number of errors.
 #[derive(Default)]
 pub(crate) struct StreamSignals {
+    pub(crate) active: AtomicBool,
+    pub(crate) skipped: AtomicU64,
+    pub(crate) stream_failed: AtomicBool,
+    // Zero is unprepared; live driver generations start at one.
+    pub(crate) renderer_failed_generation: AtomicU64,
     fault: AtomicU8,
     frames: AtomicU32,
 }
@@ -128,23 +133,40 @@ impl StreamCallbacks {
     /// Outputs silence if the renderer is busy (being re-prepared) or
     /// panics; a panic also sets `EngineStatus::fault_reset` (§8).
     pub fn render<T: OutputSample>(&self, out: &mut [T], channels: usize) {
+        if !self.signals.active.load(Ordering::Acquire) {
+            fill_silence(out);
+            return;
+        }
         // Measure before the bridge splits a large callback into engine blocks.
         if let Some(frames) = out.len().checked_div(channels)
             && let Ok(frames @ 1..) = u32::try_from(frames)
         {
             self.signals.frames.store(frames, Ordering::Relaxed);
         }
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            self.slot
-                .try_with(|bridge| bridge.render_interleaved(out, channels))
-        }));
-        match result {
-            Ok(Some(())) => {}
-            Ok(None) => fill_silence(out),
-            Err(_) => {
+        let result = self.slot.try_with(|bridge| {
+            // Check again inside the slot: a retained callback must not enter
+            // a replacement stream's renderer.
+            if !self.signals.active.load(Ordering::Acquire) {
+                fill_silence(out);
+                return;
+            }
+            if catch_unwind(AssertUnwindSafe(|| {
+                bridge.render_interleaved(out, channels)
+            }))
+            .is_err()
+            {
+                // Publish both before releasing the slot. A reprepare can then
+                // acknowledge this panic without racing the next generation.
+                self.signals
+                    .renderer_failed_generation
+                    .store(bridge.generation, Ordering::Relaxed);
                 self.status.set_fault_reset(true);
                 fill_silence(out);
             }
+        });
+        if result.is_none() {
+            self.signals.skipped.fetch_add(1, Ordering::Relaxed);
+            fill_silence(out);
         }
     }
 
@@ -152,12 +174,19 @@ impl StreamCallbacks {
     /// (R-RT-04); other faults are forwarded to the controller, which handles
     /// them off the audio thread (R-IO-02).
     pub fn report(&self, fault: StreamFault) {
+        if !self.signals.active.load(Ordering::Acquire) {
+            return;
+        }
         let priority = match fault {
-            StreamFault::Xrun => return self.status.add_xrun(),
+            StreamFault::Xrun => {
+                self.status.add_xrun();
+                return;
+            }
             StreamFault::Other => 1,
             StreamFault::Invalidated => 2,
             StreamFault::DeviceNotAvailable => 3,
         };
+        self.signals.stream_failed.store(true, Ordering::Relaxed);
         self.signals.fault.fetch_max(priority, Ordering::Relaxed);
     }
 }

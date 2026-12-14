@@ -12,8 +12,12 @@ pub(super) fn open(path: &Path, id: &CString, patch: Patch) -> Result<VstInstanc
     if !rizz_plugin::is_vst3_binary(path) {
         return Err("Invalid VST3 module path".into());
     }
-    let mut instance = VstInstance::load(path, id.to_str().map_err(|_| "Invalid VST3 ID")?)
-        .map_err(|e| e.to_string())?;
+    let mut instance = VstInstance::load_for_role(
+        path,
+        id.to_str().map_err(|_| "Invalid VST3 ID")?,
+        Some(true),
+    )
+    .map_err(|e| e.to_string())?;
     instance.enable_instrument().map_err(|e| e.to_string())?;
     if let Patch::Restore(bytes) = patch {
         instance.load_state(&bytes).map_err(|e| e.to_string())?;
@@ -125,8 +129,14 @@ pub(super) fn render(
         let time = crate::PluginTransport::new(&score.map, pos as i64, true, None);
         audio.play(&mut left[..n], &mut right[..n], &events, Some(time));
         let requests = instance.poll_main_thread();
-        if instance.processing_failed() || requests.restart || requests.latency_changed {
-            return Err("VST3 instrument failed or requested reconfiguration".into());
+        // Poll applied feedback to the controller. There is no UI consumer in
+        // the print child, so release the notifications after each block.
+        drop(instance.take_param_changes());
+        if instance.processing_failed() {
+            return Err("VST3 instrument failed during print".into());
+        }
+        if requests.restart || requests.latency_changed {
+            return Err("VST3 instrument requested a layout or latency restart; retry print after reactivation".into());
         }
         for i in latency.saturating_sub(pos)..n.min((length + latency).saturating_sub(pos)) {
             if !left[i].is_finite() || !right[i].is_finite() {

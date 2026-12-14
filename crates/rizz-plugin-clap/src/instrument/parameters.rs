@@ -114,6 +114,7 @@ impl Prepared {
         }
         if self.flags.params_rescan.load(Ordering::Acquire)
             || self.flags.restart.load(Ordering::Acquire)
+            || self.flags.ports_invalid.load(Ordering::Acquire)
         {
             return Err("CLAP instrument requested reconfiguration".into());
         }

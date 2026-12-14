@@ -13,6 +13,39 @@ works in scripts and terminals without a client.
 [Moonrise](#five-minute-example-moonrise) for MIDI and filter automation,
 or [Side Street](pulse.md) for writing a beat from individual hits.
 
+## Review a saved range (architecture preview)
+
+Run `rizzdaw-cli inspect Song.rizz` and copy the exact `revision` and a
+track ID into `revision` and `id`. The following command measures the first
+3,840 ticks of the saved project. The end tick is excluded.
+
+```sh
+rizzdaw-cli review Song.rizz --revision "$revision" --start 0 --end 3840 --track "$id"
+```
+
+Read the master first. The optional track pass is dry: it includes clip
+gain and fades but excludes the mixer, effects and returns. Dry passes
+cannot reconstruct the master. Compare the same time range, tap, rate and
+algorithm across revisions. A missing loudness reading means the signal
+could not be measured; a shared frequency band suggests something to listen
+for. Neither is an instruction to edit.
+
+The command processes from the start to preserve tails and automation, so a
+short range late in a song can exceed the pre-roll budget. It refuses a
+stale revision or external plugin slot, including a disabled one. Inspect
+again and confirm the intended revision before retrying. To request
+cancellation, supply `--cancel-file stop` with a fresh path and create the
+file while the command runs. See [limits and report fields](evidence/T-190-linux.md).
+
+For an unsaved edit, the architecture desktop can instead review one
+absolute clip gain through [Agent Link](changes/CR-009.md). For example,
+setting a clip from −2 dB to −3 dB cuts it by 1 dB. Use **Review gain** to
+compare the full mix. **Match loudness** changes only the listening level;
+turn it off to hear the actual level difference. **Reject** leaves the
+project alone. **Accept gain** creates one undo step. If another edit or
+undo intervenes, request a fresh proposal. The [Night Market walkthrough](evidence/T-195-journey-linux.md)
+describes a disposable test of the whole interaction.
+
 ## Start from scratch
 
 Start in the repository root. Build both apps with `cargo build --locked

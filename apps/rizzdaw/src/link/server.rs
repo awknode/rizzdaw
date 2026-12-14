@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::proposals::Review;
 use super::protocol::{Command, busy, error, invalid};
 use crate::Session;
 
@@ -34,9 +35,11 @@ pub(super) struct Server {
     project: Option<PathBuf>,
     expires: Instant,
     pub allow: bool,
+    pub review: Option<Review>,
 }
 
 impl Server {
+    /// A v1 bearer permits status and optionally playback, never proposals.
     pub fn start(session: &Session, path: &Path, allow: bool) -> Result<Self, &'static str> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| START_ERROR)?;
         listener.set_nonblocking(true).map_err(|_| START_ERROR)?;
@@ -91,7 +94,17 @@ impl Server {
             project: session.project_path().map(Path::to_owned),
             expires,
             allow,
+            review: None,
         })
+    }
+
+    // Preserve the original loopback regression harness for local review and
+    // audition. This constructor is absent from shipped desktop binaries.
+    #[cfg(test)]
+    pub(super) fn review_fixture(session: &Session, path: &Path) -> Result<Self, &'static str> {
+        let mut server = Self::start(session, path, false)?;
+        server.review = Some(Review::paired(server.expires));
+        Ok(server)
     }
 
     pub fn active(&self, session: &Session) -> bool {
@@ -112,6 +125,9 @@ impl Server {
     /// Run after local input (including Disconnect), before end_frame flush.
     /// A connection opened before or during an interruption is never resumed.
     pub fn poll(&mut self, session: &mut Session, ready: bool) {
+        if let Some(review) = &mut self.review {
+            review.refresh(session);
+        }
         if ready {
             self.ready_since.get_or_insert_with(Instant::now);
         } else {
@@ -125,7 +141,13 @@ impl Server {
         {
             busy()
         } else {
-            p.command.execute(session, self.allow)
+            match p.command {
+                Command::Playback(command) => command.execute(session, self.allow),
+                Command::Proposal(request) => match &mut self.review {
+                    Some(review) => review.execute(session, request),
+                    None => error("proposals_denied", "Clip proposals are not enabled."),
+                },
+            }
         };
         let _ = p.reply.try_send(result);
     }
@@ -134,6 +156,7 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.quit.store(true, Ordering::Release);
+        self.review = None;
         if let Some(worker) = self.worker.take() {
             worker.thread().unpark();
             let _ = worker.join();
@@ -145,6 +168,8 @@ struct Client {
     stream: TcpStream,
     since: Instant,
     line: Vec<u8>,
+    proposal: Option<Command>,
+    input_closed: bool,
     reply: Option<mpsc::Receiver<Value>>,
     live: Arc<AtomicBool>,
 }
@@ -161,6 +186,8 @@ impl Client {
             stream,
             since: Instant::now(),
             line: Vec::new(),
+            proposal: None,
+            input_closed: false,
             reply: None,
             live: Arc::new(AtomicBool::new(true)),
         }
@@ -187,9 +214,26 @@ impl Client {
                 Ok(value) => self.finish(value),
                 Err(mpsc::TryRecvError::Disconnected) => false,
                 Err(mpsc::TryRecvError::Empty) => {
-                    matches!(self.stream.peek(&mut [0]), Err(e) if e.kind() == ErrorKind::WouldBlock)
+                    self.input_closed
+                        || matches!(self.stream.peek(&mut [0]), Err(e) if e.kind() == ErrorKind::WouldBlock)
                 }
             };
+        }
+        // The opt-in proposal protocol requires a write half-close. Until EOF
+        // a trailing byte may still arrive in another TCP packet. No proposal
+        // can enter the UI inbox before this check. Playback v1 stays LF-only.
+        if self.proposal.is_some() {
+            match self.stream.read(&mut [0]) {
+                Ok(0) => {
+                    self.input_closed = true;
+                    let Some(command) = self.proposal.take() else {
+                        return false;
+                    };
+                    return self.dispatch(tx, command);
+                }
+                Ok(_) => return self.finish(invalid()),
+                Err(e) => return e.kind() == ErrorKind::WouldBlock,
+            }
         }
         let mut buf = [0; MAX_LINE];
         let n = match self.stream.read(&mut buf[..MAX_LINE - self.line.len()]) {
@@ -207,6 +251,14 @@ impl Client {
             Ok(c) => c,
             Err(e) => return self.finish(e),
         };
+        if matches!(command, Command::Proposal(_)) {
+            self.proposal = Some(command);
+            return true;
+        }
+        self.dispatch(tx, command)
+    }
+
+    fn dispatch(&mut self, tx: &mpsc::SyncSender<Pending>, command: Command) -> bool {
         let (reply, rx) = mpsc::sync_channel(1);
         let p = Pending {
             since: self.since,

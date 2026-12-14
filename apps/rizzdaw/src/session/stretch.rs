@@ -1,16 +1,26 @@
 //! Offline transforms of the selected native trim. Drafts are local to the
 //! selected clip; only a successful print enters the project and undo stack.
 use super::*;
-use crate::media::stretch::Edit;
+use crate::media::stretch::{Edit, Native};
 use egui::{Button, DragValue, Ui};
-use rizz_core::{Clip, TempoBpm};
+use rizz_core::{Clip, MediaId, MediaRef, TempoBpm, TrackId};
 use rizz_media::stretch::{Estimate, Marker, Mode, Transform};
+use rizz_ui::views::arrange::Stretch;
 
 mod listen;
 
+#[derive(PartialEq)]
+struct Target {
+    track: TrackId,
+    clip: Arc<Clip>,
+    tempo: TempoBpm,
+    media: Arc<MediaRef>,
+    generation: u64,
+}
+
 #[derive(Default)]
 pub(super) struct Panel {
-    target: Option<(Arc<Clip>, TempoBpm)>,
+    target: Option<Target>,
     draft: Draft,
     result: Option<Estimate>,
     job: Option<listen::Job>,
@@ -27,7 +37,7 @@ impl Panel {
         }
     }
 
-    fn select(&mut self, target: Option<(Arc<Clip>, TempoBpm)>) {
+    fn select(&mut self, target: Option<Target>) {
         if self.target != target {
             if let Some(job) = &mut self.job {
                 job.stop();
@@ -57,16 +67,71 @@ impl Default for Draft {
 }
 
 impl Session {
+    fn stretch_source(&self, id: MediaId) -> Option<Native> {
+        self.paged_source(id)
+            .map(Native::Paged)
+            .or_else(|| self.audio.cache.native(id).map(Native::Resident))
+    }
+
+    fn stretch_target(&self) -> Option<Target> {
+        let &[id] = self.selection().clips.as_slice() else {
+            return None;
+        };
+        let doc = self.document();
+        let (track, clip) = doc
+            .tracks()
+            .iter()
+            .find_map(|t| t.clip(id).map(|c| (t.id(), c)))?;
+        Some(Target {
+            track,
+            clip: clip.clone(),
+            tempo: doc.tempo(),
+            media: doc.media().get(&clip.media())?.clone(),
+            generation: self.paged_generation(),
+        })
+    }
+
+    // Session calls this immediately before Media::poll, including frames
+    // with no stretch panel. A stale ticket must never become valid again.
+    pub(super) fn refresh_stretch(&mut self) {
+        let generation = self.paged_generation();
+        self.media
+            .refresh_stretch(self.editor.document(), generation);
+        if self.stretch_panel.job.is_some() {
+            let target = self.stretch_target();
+            self.stretch_panel.select(target);
+        }
+    }
+
+    pub(super) fn stretch_request(&mut self, request: Stretch) -> Result<(), String> {
+        let edit = Edit::new(
+            self.document(),
+            request.clip,
+            f64::from(request.percent) / 100.,
+            Transform {
+                semitones: request.semitones,
+                ..Default::default()
+            },
+        )?;
+        let source = self
+            .stretch_source(edit.media_id())
+            .ok_or("Wait for audio to load or locate the missing file.")?;
+        let generation = self.paged_generation();
+        self.media.print_stretch(
+            edit,
+            source,
+            generation,
+            self.paths.local.join("Prints"),
+            &self.audio,
+        )
+    }
+
     pub(crate) fn stretch_ui(&mut self, ui: &mut egui::Ui) {
         let doc = self.document().clone();
-        let target = match self.selection().clips.as_slice() {
-            &[id] => doc
-                .tracks()
-                .iter()
-                .find_map(|t| t.clip(id).cloned())
-                .map(|c| (c, doc.tempo())),
-            _ => None,
-        };
+        let target = self.stretch_target();
+        let source = target
+            .as_ref()
+            .and_then(|t| self.stretch_source(t.clip.media()));
         let locked = self.read_only
             || self.waiting.is_some()
             || self.is_saving()
@@ -74,25 +139,41 @@ impl Session {
         let panel = &mut self.stretch_panel;
         panel.select(target);
         panel.visible = true;
-        if panel.job.as_ref().is_some_and(listen::Job::finished)
+        if !self.media.stretch_workers.listen.busy()
             && let Some(job) = panel.job.take()
         {
-            match job.finish() {
+            match job.finish(&mut self.media.stretch_workers) {
                 Ok(Some(result)) => panel.result = Some(result),
                 Ok(None) => (),
                 Err(e) => panel.message = e,
             }
         }
         ui.strong("Stretch & pitch");
-        let Some((clip, tempo)) = &panel.target else {
+        if self.media.printing_stretch() && ui.button("Cancel print").clicked() {
+            self.media.stop_stretch();
+        }
+        let Some(Target {
+            clip,
+            tempo,
+            generation,
+            ..
+        }) = &panel.target
+        else {
             ui.label("Select one audio clip in the arrangement.");
             return;
         };
         let id = clip.id();
-        let Some(source) = self.audio.cache.native(clip.media()) else {
+        let Some(source) = source else {
             ui.label("Wait for audio to load or locate the missing file.");
             return;
         };
+        if matches!(&source, Native::Paged(scan) if scan.is_invalidated()) {
+            // A cached estimate can outlive its job and the generation may
+            // not advance until the user locates a replacement.
+            panel.result = None;
+            ui.label(listen::CHANGED);
+            return;
+        }
         ui.label(format!("{} · {:.2} BPM project", clip.name(), tempo.get()));
         if let Some(job) = &mut panel.job {
             ui.horizontal_wrapped(|ui| {
@@ -153,14 +234,29 @@ impl Session {
         });
         let action = || -> Result<(), String> {
             if analyze {
-                panel.job = Some(listen::Job::start(original, source, true)?);
+                panel.job = Some(listen::Job::start(
+                    &mut self.media.stretch_workers,
+                    original,
+                    source,
+                    true,
+                )?);
             } else if print || preview {
                 let edit = Edit::new(&doc, id, draft.percent / 100., draft.transform.clone())?;
                 if print {
-                    self.media
-                        .print_stretch(edit, self.paths.local.join("Prints"), &self.audio)?;
+                    self.media.print_stretch(
+                        edit,
+                        source,
+                        *generation,
+                        self.paths.local.join("Prints"),
+                        &self.audio,
+                    )?;
                 } else {
-                    panel.job = Some(listen::Job::start(edit, source, false)?);
+                    panel.job = Some(listen::Job::start(
+                        &mut self.media.stretch_workers,
+                        edit,
+                        source,
+                        false,
+                    )?);
                 }
             }
             Ok(())

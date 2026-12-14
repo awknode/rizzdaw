@@ -34,6 +34,14 @@ pub trait MediaBuffer: Send + Sync {
 
 /// Source of decoded media buffers for the plan compiler (R-ENG-01).
 pub trait MediaProvider {
+    /// Opt in to verified, same-rate pages for this asset instead of `decoded`.
+    /// Return `None` for resident fallback. On reopen, scan with the saved hash;
+    /// propagate scan failures before compilation. Use [`crate::StreamWorker`]
+    /// or [`crate::PagedRenderer`] for plans with paged clips.
+    fn paged(&self, _media: &MediaRef, _sample_rate: u32) -> Option<rizz_media::stream::Source> {
+        None
+    }
+
     /// Returns the decoded buffer of `media`, resampled to `sample_rate`, or
     /// `None` if it is not (yet) available. Missing media produces a compile
     /// warning and the clip is silent.

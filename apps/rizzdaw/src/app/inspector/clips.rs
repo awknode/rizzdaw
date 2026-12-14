@@ -1,6 +1,25 @@
 use super::*;
 use rizz_core::{Clip, ClipId, Document, FadeShape, Ticks, edit::TrimEdge};
+use rizzdaw_cli::clip_gain::ClipGain;
 use std::collections::HashSet;
+
+pub(super) fn clip_level(text: &str) -> Result<Db, String> {
+    if text == ClipGain::SILENCE {
+        return Ok(Db::NEG_INF);
+    }
+    // Validate before narrowing to f32, as the recipe catalog does.
+    text.parse::<f64>()
+        .ok()
+        .filter(|v| (f64::from(ClipGain::MIN_DB)..=f64::from(ClipGain::MAX_DB)).contains(v))
+        .and_then(|v| Db::new(v as f32))
+        .ok_or_else(|| {
+            format!(
+                "Enter {} to +{} dB, or -inf for silence",
+                ClipGain::MIN_DB,
+                ClipGain::MAX_DB
+            )
+        })
+}
 
 #[derive(Clone, Copy)]
 enum Property {
@@ -32,9 +51,7 @@ impl Property {
                 edge: TrimEdge::Start,
                 delta: Ticks(dx),
             }),
-            Self::Gain(gain_db) => {
-                (gain_db != c.gain_db()).then_some(EditCommand::SetClipGain { clip, gain_db })
-            }
+            Self::Gain(_) => None, // Planned against the parent track before filtering no-ops.
             Self::In(_) | Self::Out(_) | Self::Shape(_) => {
                 let before = (c.fade_in(), c.fade_out(), c.fade_shape());
                 let (mut fade_in, mut fade_out, mut shape) = before;
@@ -137,7 +154,7 @@ pub(super) fn show(
                 "dB",
                 "Clip gain before devices · maximum +24 dB",
             ) {
-                property = Some(Property::Gain(db(&s, 24.)?));
+                property = Some(Property::Gain(clip_level(&s)?));
             }
             if single {
                 envelope(ui, first, color);
@@ -207,6 +224,18 @@ pub(super) fn show(
             "Offset  {} frames",
             first.source_offset().get()
         )));
+    }
+    if let Some(Property::Gain(db)) = property {
+        let mut commands = Vec::new();
+        for track in doc.tracks() {
+            for clip in track.clips().iter().filter(|c| ids.contains(&c.id())) {
+                commands.extend(ClipGain::plan(track, clip.id(), db)?.command());
+            }
+        }
+        if ids.len() != clips.len() {
+            return Err("Selection changed. Select the clips again.".into());
+        }
+        return Ok(Some(Change::Clips(commands)));
     }
     Ok(property.map(|p| Change::Clips(clips.iter().filter_map(|c| p.command(c)).collect())))
 }
