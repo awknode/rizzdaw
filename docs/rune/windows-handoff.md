@@ -65,3 +65,30 @@ frame. Verify row 119, bar 29 and the 2× viewport. Record adapter, DPI and
 driver separately. See [performance](performance.md) for the Linux trace and
 the distinction between input timings and a settled screenshot. Native display
 cadence and latency still require a windowed test.
+
+## Release launcher and portable preview
+
+For a release-mode disposable Studio session use:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File experimental/rune/tools/studio.ps1 -Audio -Release
+```
+
+Add `-BuildOnly` when only the release binary is needed. The script still
+stages the chosen example project and sibling WAV files in a fresh temporary
+folder before launching, so the source examples stay unchanged.
+
+To build and stage a portable preview folder plus zip, run:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File experimental/rune/tools/package-preview.ps1
+```
+
+Useful options are `-Output <folder>`, `-SkipBuild`, and `-NoZip`. The output
+contains `studio.exe`, `Rune Studio Preview.cmd`, a writable bundled Night
+Market demo, README and build metadata. Copy the folder elsewhere and launch
+the `.cmd` file to verify portability. The launcher enables hardware audio by
+default; `set RIZZ_AUDIO=0` before launching selects the silent null driver.
+See [windows-platform-matrix.md](windows-platform-matrix.md) for the Windows
+11 verification matrix, evidence captures, fixed issues, and remaining manual
+validation gaps.
