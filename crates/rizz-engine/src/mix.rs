@@ -2,6 +2,7 @@
 pub(crate) mod dsp;
 mod graph;
 
+pub use crate::music_rack::{MusicRack, RackChain, RackControl, RackStage};
 pub(crate) use graph::{Graph, Route};
 use rizz_core::{Document, Passthrough, Track, TrackId};
 use serde::{Deserialize, Serialize};

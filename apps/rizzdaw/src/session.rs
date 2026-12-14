@@ -28,6 +28,7 @@ pub mod lanes;
 pub mod library;
 mod live_params;
 mod mix;
+pub mod rack;
 pub mod stretch;
 pub(crate) mod track_tone;
 
@@ -337,6 +338,7 @@ impl Session {
         for data in ext.tracks.values_mut() {
             data.remove("org.rizzdaw.mix");
             data.remove(track_tone::KEY);
+            data.remove(rizz_engine::mix::MusicRack::KEY);
         }
         // Snapshot-owned removals must survive a subsequent save.
         for data in ext.clips.values_mut() {

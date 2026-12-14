@@ -20,6 +20,8 @@ undo it before closing the session if you need the original arrangement.
    plugin still needs its original installation to play after restore.
 
 The print command works on a single source track, not group or return buses.
+Bypass an active Rizz Rack before printing its source. To include the rack
+in rendered audio, use WAV export instead.
 The file uses the current engine sample rate. It follows the export range;
 leave space after the last note when a release or delay tail is important.
 The freeze archive is limited to 32 MiB of encoded data. An oversized source
