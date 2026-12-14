@@ -928,12 +928,11 @@ impl Compiler<'_> {
             }
         }
         let mut has_score = false;
-        let blocked = doc
-            .tracks()
-            .iter()
-            .any(|t| t.native_instrument().is_some())
-            .then(|| crate::forge_score::blocked_ids(doc))
-            .unwrap_or_default();
+        let blocked = if doc.tracks().iter().any(|t| t.native_instrument().is_some()) {
+            crate::forge_score::blocked_ids(doc)
+        } else {
+            Default::default()
+        };
         for route in &graph.routes {
             let t = &doc.tracks()[route.document_index];
             let (mut devices, device_rts) = self.devices(t.devices(), doc.tempo().get() as f32)?;
