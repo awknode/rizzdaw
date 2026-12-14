@@ -1,5 +1,41 @@
 # T-202 · Desktop WAV page preview · Linux
 
+## Immutable resident fallback · 2026-12-14
+
+Base `6d2c37c`, controlled replacement regression `70b3562`, repair and
+budget regression `932a961`. Supersedes the separate-open limitation below
+for the opted-in desktop fallback. The initial scan still selects a backend.
+`rizz_media::import::VerifiedSnapshot` captures the candidate from one file
+handle, with a size check before allocation, exact read, EOF check and
+BLAKE3 comparison against the project. Header validation borrows those
+bytes, then Symphonia consumes them via `Cursor<Vec<u8>>`. The original
+path supplies the format hint and project location. Packet rate, kept
+channels and frame bounds are checked during decode, and the complete
+native format is checked before resampling and peak/cache publication.
+The default importer still uses its original file-backed route.
+
+The serialized 512 MiB fallback admission covers previously retained PCM,
+the candidate's native and engine-rate PCM, plus temporary capacity for the
+larger of the encoded snapshot and the native resampling copy. Snapshot
+storage retires before resampling. Decoder/codec scratch, peak pyramids,
+waveform atlas, and allocator overhead remain outside this admission estimate.
+
+- `paged_fallback_snapshot_survives_same_shape_replacement_after_hash` checks
+  the byte limit, overwrites a verified WAV in place with equal-length data
+  of opposite polarity, rejects a new capture, and requires the old ID, path,
+  digest and positive samples from the prior capture at 48 and 44.1 kHz.
+- `paged_fallback_charges_snapshot_only_while_importing` checks rejection
+  one byte over the combined budget, admission exactly at the boundary and
+  release of the encoded-byte charge.
+
+```sh
+bash /tmp/opencode/rd-env rustfmt --check --edition 2024 --config skip_children=true crates/rizz-media/src/{decode,import}.rs apps/rizzdaw/src/{media.rs,media/stream.rs,session/paged_tests.rs}
+git diff --check 6d2c37c
+```
+
+Both exited 0. Cargo builds and runtime verification deferred to the
+coordinator. I did not access forbidden sources (§0.2).
+
 ## First fallback verification · 2026-12-14
 
 Base `b649d98`, regression `9bcea5d`, repair `0701272` (CR-008, R-MEDIA-02).
