@@ -3,6 +3,7 @@ use std::path::Path;
 use std::process::Command;
 use std::{env, fs};
 
+use rizz_plugin::cache::{LayoutStatus, layout_status};
 use rizz_plugin::{
     AudioPortLayout, CacheEntry, EntryStatus, FileKey, PluginDescriptor, PluginFormatId,
     PluginRegistry, ProbeOutcome, ScanCache, scan_with_cache,
@@ -75,6 +76,10 @@ fn legacy_success_is_revisited_once_without_reprobing_stereo_or_quarantine() {
     let path = root.join("cache.json");
     let json = serde_json::json!({"format_version": 1, "entries": entries});
     let mut cache = ScanCache::from_json(&json.to_string(), &path).unwrap();
+    // Simulate saving after a canceled worker updated only one entry.
+    cache.upsert(entries[2].clone());
+    cache.save(&path).unwrap();
+    let mut cache = ScanCache::load(&path).unwrap();
     let mut visited = Vec::new();
     scan_with_cache(
         &files,
@@ -134,6 +139,14 @@ fn policy_transition() {
         assert_eq!(registry.failed()[0].reason, "crash");
         assert_eq!(registry.plugins().len(), 2);
         assert!(registry.plugins()[0].is_supported_phase1());
+        assert_eq!(
+            layout_status(&registry.plugins()[0]),
+            LayoutStatus::FullyRouted
+        );
+        assert!(matches!(
+            layout_status(&registry.plugins()[1]),
+            LayoutStatus::Unsupported(_)
+        ));
         assert_ne!(
             registry.plugins()[1]
                 .audio_ports
@@ -166,10 +179,118 @@ fn policy_transition() {
     );
     assert_eq!(scan.probed, if mode == "0" { 2 } else { 1 });
     assert_eq!(cache.trusted_instrument(SYNTH).is_ok(), main);
+    if main {
+        assert_eq!(
+            layout_status(cache.plugins().nth(1).unwrap()),
+            LayoutStatus::MainOnly
+        );
+    }
     cache.save(&path).unwrap();
     let mut warm = ScanCache::load(&path).unwrap();
     assert_eq!(
         scan_with_cache(&files, &mut warm, |_| panic!("repeat"), |_, _, _| {}).cached,
         2
     );
+}
+
+#[test]
+fn file_failure_stays_quarantined_after_a_stale_success_is_reprobed() {
+    let root = env::temp_dir().join(format!("rizz-retry-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let file = root.join("multi.clap");
+    fs::write(&file, b"module").unwrap();
+    let mut d = descriptor(&file, "multi");
+    d.audio_ports.as_mut().unwrap().outputs.push(2);
+    let json = serde_json::json!({"format_version": 1, "entries": [success(&file, vec![d])]});
+    let path = root.join("cache.json");
+    let mut cache = ScanCache::from_json(&json.to_string(), &path).unwrap();
+    let files = std::slice::from_ref(&file);
+    let result = scan_with_cache(
+        files,
+        &mut cache,
+        |_| ProbeOutcome::Failed("timeout".into()),
+        |_, _, _| {},
+    );
+    assert_eq!((result.probed, result.failed, result.plugins), (1, 1, 0));
+    cache.save(&path).unwrap();
+    let mut cache = ScanCache::load(&path).unwrap();
+    assert_eq!(
+        scan_with_cache(files, &mut cache, |_| panic!("quarantined"), |_, _, _| {}).cached,
+        1
+    );
+    assert!(cache.mark_retry(&file));
+    let result = scan_with_cache(
+        files,
+        &mut cache,
+        |p| ProbeOutcome::Ok(vec![descriptor(p, "multi")]),
+        |_, _, _| {},
+    );
+    assert_eq!((result.probed, result.failed, result.plugins), (1, 0, 1));
+    fs::remove_file(&file).unwrap();
+    scan_with_cache(&[], &mut cache, |_| unreachable!(), |_, _, _| {});
+    assert_eq!(cache, ScanCache::new());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn explicit_class_failure_cannot_supply_an_effective_layout_or_trigger_policy_retry() {
+    let file = env::temp_dir().join(format!("rizz-failed-{}.vst3", std::process::id()));
+    fs::write(&file, b"multiclass").unwrap();
+    let mut d = descriptor(&file, SYNTH);
+    d.features.push("rizz:probe-failed:query failed".into());
+    let json = serde_json::json!({"format_version": 1, "entries": [success(&file, vec![d])]});
+    let cache = ScanCache::from_json(&json.to_string(), &file).unwrap();
+    let d = cache.plugins().next().unwrap();
+    assert_eq!(layout_status(d), LayoutStatus::ProbeFailed("query failed"));
+    assert!(d.audio_ports.is_none());
+    assert!(cache.trusted_instrument(SYNTH).is_err());
+    assert!(!cache.needs_probe(&FileKey::from_file(&file).unwrap()));
+    fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn startup_discovers_new_files_but_defers_policy_refresh_to_requested_worker_scan() {
+    use rizz_plugin::{ChildScanner, ScanService, ScanServiceEvent};
+    use std::time::{Duration, Instant};
+
+    let root = env::temp_dir().join(format!("rizz-startup-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let file = root.join("key.clap");
+    let new = root.join("new.clap");
+    fs::write(&file, b"old").unwrap();
+    fs::write(&new, b"new").unwrap();
+    let mut d = descriptor(&file, "key");
+    d.audio_ports.as_mut().unwrap().inputs.push(2);
+    let json = serde_json::json!({"format_version": 1, "entries": [success(&file, vec![d])]});
+    let path = root.join("cache.json");
+    fs::write(&path, json.to_string()).unwrap();
+    // No executable: every attempted probe lands in quarantine.
+    for (startup, expected) in [(true, (1, 1, 1)), (false, (1, 2, 0)), (false, (0, 2, 0))] {
+        let scanner = ChildScanner::new(root.join("missing"));
+        let mut worker = ScanService::for_hosted_plugins(if startup {
+            scanner.for_startup()
+        } else {
+            scanner
+        })
+        .with_cache_path(&path);
+        worker
+            .start(std::slice::from_ref(&root), ScanCache::load(&path).unwrap())
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(ScanServiceEvent::Finished {
+                summary,
+                cache_save_error,
+                ..
+            }) = worker.poll().pop()
+            {
+                assert_eq!(cache_save_error, None);
+                assert_eq!((summary.probed, summary.failed, summary.plugins), expected);
+                break;
+            }
+            assert!(worker.is_running() && Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
 }

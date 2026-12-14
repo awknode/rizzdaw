@@ -2,7 +2,8 @@
 //!
 //! Stored as JSON, by default at `%LOCALAPPDATA%\RizzDAW\plugins\clap-cache.json`.
 //! Each entry is keyed by the plugin file's path, size, and modification time
-//! ([`FileKey`]). An unchanged file is not probed again. A file that failed
+//! ([`FileKey`]). An unchanged success is reused unless its layout verdict
+//! is stale for this host policy. A file that failed
 //! (crash, timeout, or error) keeps its reason and is skipped on later scans
 //! until the user asks to retry it ([`ScanCache::mark_retry`]) or the file
 //! changes on disk.
@@ -18,6 +19,7 @@
 //!       "status": { "kind": "failed", "reason": "crashed (exit code 0x00000003)", "retry": false } } ] }
 //! ```
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -51,6 +53,60 @@ pub(crate) fn descriptor_matches(path: &Path, d: &PluginDescriptor) -> bool {
 
 /// Current cache format version.
 pub const CACHE_FORMAT_VERSION: u32 = 1;
+
+// Independent of the JSON format. Zero/missing predates policy tracking.
+// Match both native adapters exactly; read only on the control side.
+const STRICT: u32 = 1;
+const MAIN_ONLY: u32 = 2;
+pub(crate) fn probe_policy() -> u32 {
+    if std::env::var_os("RIZZ_MAIN_ONLY").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        MAIN_ONLY
+    } else {
+        STRICT
+    }
+}
+
+/// Per-class scan verdict. Neither successful verdict grants load permission
+/// or predicts whether activation will succeed at a particular block size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutStatus<'a> {
+    /// The complete audio layout fits the stereo path.
+    FullyRouted,
+    /// The stereo path is usable but extra ports are not routed.
+    MainOnly,
+    /// Layout known but unsuitable for live use.
+    Unsupported(&'a str),
+    /// No usable result from the class probe (distinct from a failed file).
+    ProbeFailed(&'a str),
+}
+
+/// Decode the native scanners' reserved tags and legacy port inventories.
+#[must_use]
+pub fn layout_status(d: &PluginDescriptor) -> LayoutStatus<'_> {
+    for feature in &d.features {
+        if let Some(reason) = feature.strip_prefix("rizz:probe-failed:") {
+            return LayoutStatus::ProbeFailed(reason);
+        }
+        if let Some(reason) = feature.strip_prefix("rizz:unsupported:") {
+            return LayoutStatus::Unsupported(reason);
+        }
+    }
+    let Some(ports) = &d.audio_ports else {
+        return LayoutStatus::ProbeFailed("No layout result");
+    };
+    if d.is_instrument {
+        if !ports.inputs.is_empty() || ports.outputs != [2] {
+            return LayoutStatus::Unsupported("Requires stereo output and no main audio input");
+        }
+    } else if !d.is_effect || !ports.is_stereo_effect() {
+        return LayoutStatus::Unsupported("Requires a stereo effect");
+    }
+    if d.features.iter().any(|f| f == "rizz:main-only") {
+        LayoutStatus::MainOnly
+    } else {
+        LayoutStatus::FullyRouted
+    }
+}
 
 /// File name of the CLAP cache inside the cache folder.
 pub const CLAP_CACHE_FILE_NAME: &str = "clap-cache.json";
@@ -162,6 +218,41 @@ impl CacheEntry {
         }
     }
 
+    // Print selection also reads entries directly, bypassing the registry.
+    // Disable stale effective layouts at ingress, keeping class identity for
+    // duplicate detection. A canceled scan may save this projection, so it
+    // must not inherit the generation that produced the old capability.
+    fn project(&mut self, generation: Option<u32>, policy: u32) -> bool {
+        self.validate();
+        let EntryStatus::Ok { plugins } = &mut self.status else {
+            return false;
+        };
+        let mut valid = true;
+        for d in plugins {
+            // A negative verdict must never carry an insertable layout into
+            // legacy consumers which check only channel counts.
+            if d.features
+                .iter()
+                .any(|f| f.starts_with("rizz:unsupported:") || f.starts_with("rizz:probe-failed:"))
+                && d.audio_ports
+                    .as_ref()
+                    .is_some_and(|p| !p.inputs.is_empty() || !p.outputs.is_empty())
+            {
+                d.audio_ports = None;
+            }
+            if d.features.iter().any(|f| f == "rizz:main-only")
+                && (generation != Some(MAIN_ONLY) || policy != MAIN_ONLY)
+            {
+                d.features.retain(|f| f != "rizz:main-only");
+                d.features
+                    .push("rizz:unsupported:Layout policy changed; rescan plugins".into());
+                d.audio_ports = None;
+                valid = false;
+            }
+        }
+        valid
+    }
+
     /// A successful scan of this exact absolute binary with no redirects,
     /// cross-format descriptors or changes since scanning. Performs file I/O.
     #[must_use]
@@ -183,11 +274,40 @@ impl CacheEntry {
 
 /// The scan cache document (R-PLUG-01).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "CacheDocument")]
 pub struct ScanCache {
     /// [`CACHE_FORMAT_VERSION`].
     pub format_version: u32,
     /// One entry per plugin file.
     pub entries: Vec<CacheEntry>,
+    // Per successful module, not a global stamp: canceled scans and mixed
+    // old/new caches must never promote entries which were not examined.
+    probe_generations: BTreeMap<PathBuf, u32>,
+}
+
+#[derive(Deserialize)]
+struct CacheDocument {
+    format_version: u32,
+    entries: Vec<CacheEntry>,
+    #[serde(default)]
+    probe_generations: BTreeMap<PathBuf, u32>,
+}
+
+impl From<CacheDocument> for ScanCache {
+    fn from(mut doc: CacheDocument) -> Self {
+        let policy = probe_policy();
+        for entry in &mut doc.entries {
+            let generation = doc.probe_generations.get(&entry.key.path).copied();
+            if !entry.project(generation, policy) {
+                doc.probe_generations.remove(&entry.key.path);
+            }
+        }
+        Self {
+            format_version: doc.format_version,
+            entries: doc.entries,
+            probe_generations: doc.probe_generations,
+        }
+    }
 }
 
 impl Default for ScanCache {
@@ -195,6 +315,7 @@ impl Default for ScanCache {
         Self {
             format_version: CACHE_FORMAT_VERSION,
             entries: Vec::new(),
+            probe_generations: BTreeMap::new(),
         }
     }
 }
@@ -273,7 +394,7 @@ impl ScanCache {
     /// # Errors
     /// [`CacheError::Corrupt`] or [`CacheError::UnsupportedVersion`].
     pub fn from_json(json: &str, path_for_errors: &Path) -> Result<Self, CacheError> {
-        let mut cache: Self = serde_json::from_str(json).map_err(|e| CacheError::Corrupt {
+        let cache: Self = serde_json::from_str(json).map_err(|e| CacheError::Corrupt {
             path: path_for_errors.to_path_buf(),
             message: e.to_string(),
         })?;
@@ -282,10 +403,6 @@ impl ScanCache {
                 path: path_for_errors.to_path_buf(),
                 version: cache.format_version,
             });
-        }
-        // Older CLAP-only caches predate the reserved VST3 namespace.
-        for entry in &mut cache.entries {
-            entry.validate();
         }
         Ok(cache)
     }
@@ -343,25 +460,58 @@ impl ScanCache {
             .filter(|e| e.key.size == key.size && e.key.mtime_ns == key.mtime_ns)
     }
 
-    /// Whether the file must be probed: it is new or changed, or it failed and
-    /// the user asked to retry. Unchanged files that succeeded or failed
-    /// without a retry request are skipped (R-PLUG-01).
+    /// New, changed, explicitly retried or stale layout on a requested scan.
+    /// Never lift a failed file's quarantine due to a policy change.
     #[must_use]
     pub fn needs_probe(&self, key: &FileKey) -> bool {
-        match self.lookup(key) {
-            None => true,
-            Some(e) => matches!(e.status, EntryStatus::Failed { retry: true, .. }),
+        self.needs_probe_for_scan(key, true)
+    }
+
+    pub(crate) fn needs_probe_for_scan(&self, key: &FileKey, refresh_policy: bool) -> bool {
+        let Some(entry) = self.lookup(key) else {
+            return true;
+        };
+        match &entry.status {
+            EntryStatus::Failed { retry, .. } => *retry,
+            EntryStatus::Ok { plugins } => {
+                let generation = self.probe_generations.get(&entry.key.path).copied();
+                refresh_policy
+                    && generation != Some(probe_policy())
+                    && plugins.iter().any(|d| match layout_status(d) {
+                        LayoutStatus::FullyRouted => false,
+                        LayoutStatus::MainOnly | LayoutStatus::Unsupported(_) => true,
+                        // Legacy VST3 used None for unsupported layouts too.
+                        LayoutStatus::ProbeFailed(_) => {
+                            generation.is_none()
+                                && d.id.starts_with("vst3:")
+                                && !d
+                                    .features
+                                    .iter()
+                                    .any(|s| s.starts_with("rizz:probe-failed:"))
+                        }
+                    })
+            }
         }
     }
 
-    /// Inserts or replaces the entry for `entry.key.path`.
+    /// Records a fresh probe under the current policy for `entry.key.path`.
     pub fn upsert(&mut self, mut entry: CacheEntry) {
-        entry.validate();
+        let policy = probe_policy();
+        let valid = entry.project(Some(policy), policy);
+        if valid {
+            self.probe_generations
+                .insert(entry.key.path.clone(), policy);
+        } else {
+            self.probe_generations.remove(&entry.key.path);
+        }
         if let Some(e) = self
             .entries
             .iter_mut()
             .find(|e| e.key.same_path(&entry.key.path))
         {
+            if e.key.path != entry.key.path {
+                self.probe_generations.remove(&e.key.path);
+            }
             *e = entry;
         } else {
             self.entries.push(entry);
@@ -397,8 +547,13 @@ impl ScanCache {
 
     /// Drops entries whose path is not in `present` (files that disappeared).
     pub fn retain_paths(&mut self, present: &[PathBuf]) {
-        self.entries
-            .retain(|e| present.iter().any(|p| e.key.same_path(p)));
+        self.entries.retain(|e| {
+            let keep = present.iter().any(|p| e.key.same_path(p));
+            if !keep {
+                self.probe_generations.remove(&e.key.path);
+            }
+            keep
+        });
     }
 
     /// All plugins from successful entries, in entry order.
