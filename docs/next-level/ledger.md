@@ -216,10 +216,10 @@ V3 gets an additional Astra DSP review per the RT rule.
 
 | Card | Task | Builder | Review | State | Scope |
 |---|---|---|---|---|---|
-| V1 | T-238 | A | A | review | Unison and level fix `f2abfc6`; [re-review](../evidence/T-238-review-linux.md) `dda9d00` → `4d8e135` |
-| V2 | T-239 | A | A | review | Ladder pitch fix `6f975c9`; [re-review](../evidence/T-239-review-linux.md) `a1a5a40` → `306c60a` |
-| V3 | T-240 | F → A | F + A | review | Release phase escalation `3cda789` → `4400878`; approved `05e4a3f` |
-| V4 | T-241 | F → A | A | review | Half-frame escalation `483dbf5` → `22525e0`; approved `5822d6d` for constant tempo |
+| V1 | T-238 | A | A | accepted | Unison and level fix `f2abfc6`; [re-review](../evidence/T-238-review-linux.md) `dda9d00` → `4d8e135` |
+| V2 | T-239 | A | A | accepted | Ladder pitch fix `6f975c9`; [re-review](../evidence/T-239-review-linux.md) `a1a5a40` → `306c60a` |
+| V3 | T-240 | F → A | F + A | accepted | Release phase escalation `3cda789` → `4400878`; [approved](../evidence/T-240-review-linux.md) `05e4a3f` → `0ac60da` |
+| V4 | T-241 | F → A | A | accepted | Half-frame escalation `483dbf5` → `22525e0`; [approved](../evidence/T-241-review-linux.md) `5822d6d` for constant tempo → `69f48a8` |
 
 ### A1, B0 and W0 design acceptance · 2026-12-14
 
@@ -277,3 +277,17 @@ The local `nl1-verify` checkout stages only reviewed commits as descendants
 of `a30324b`, allowing [scoped checks](../evidence/next-level-nl1-linux.md)
 to run while long renders remain pinned in `nl1`. Fast-forward the preview
 after its gate exits. Do not retire worktrees on candidate results alone.
+
+### V1–V4 local acceptance · 2026-12-14
+
+At `5ec7b4a`, `cargo clippy --locked --workspace --all-targets -- -D warnings`
+passed. V1–V4 are accepted for dependent development on this candidate after
+independent review, production registration, 134 DSP tests and 42 selected
+Forge checks. Engine tests include one unresolved B2 failure. Eight V5 cases
+remain deliberately excluded from the V1–V4 result. Full milestone, render
+and native gates remain separate. This brings local NL1 acceptance to 9/64.
+
+| Card | Task | Builder | Review | State | Scope |
+|---|---|---|---|---|---|
+| V5 | T-244 | A | A | ready | Matrix and voice manager, including via dependencies, legato and guarded steals |
+| M1 | T-245 | F | A | ready | Steps, stereo follower and counter-based random modulation |
