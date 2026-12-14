@@ -35,6 +35,7 @@ mod error;
 pub mod fake;
 mod io;
 mod null;
+pub mod periods;
 mod renderer;
 mod settings;
 mod timing;

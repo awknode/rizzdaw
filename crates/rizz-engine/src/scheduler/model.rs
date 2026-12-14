@@ -2,6 +2,8 @@
 //! and endpoints are visible to the test driver, never shared between threads.
 use crate::{NodeKind, PlanNode};
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Control-thread only. Preserve compiled order within each wave. Master
 /// advances every PDC line, including dry paths hidden by solo, so put it
@@ -114,9 +116,36 @@ struct Lane<T> {
     reply: Wire<T>,
 }
 
+/// Unique plan owner. Only the diagnostic counter is shared with the test.
+#[derive(Debug)]
+pub(super) struct Plan {
+    id: u64,
+    pub drops: Arc<AtomicUsize>,
+}
+
+impl Plan {
+    pub fn new(id: u64) -> Self {
+        Self {
+            id,
+            drops: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+}
+
+impl Drop for Plan {
+    fn drop(&mut self) {
+        self.drops.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 pub(super) struct Model<T, const N: usize> {
     lanes: [Lane<T>; N],
-    plan: u64,
+    pub active: Plan,
+    staged: Option<Plan>,
+    holding: Option<Plan>,
+    pending: (Producer<Plan>, Consumer<Plan>),
+    retired: (Producer<Plan>, Consumer<Plan>),
+    submitted: u64,
     last: Option<(u64, u64)>,
     mode: Mode,
 }
@@ -132,7 +161,12 @@ impl<T: Send + 'static, const N: usize> Model<T, N> {
                 worker: None,
                 reply: Wire::new(),
             }),
-            plan,
+            active: Plan::new(plan),
+            staged: None,
+            holding: None,
+            pending: RingBuffer::new(3),
+            retired: RingBuffer::new(1),
+            submitted: plan,
             last: None,
             mode: Mode::Idle,
         }
@@ -158,7 +192,7 @@ impl<T: Send + 'static, const N: usize> Model<T, N> {
         let key = Ticket {
             slot,
             generation,
-            plan: self.plan,
+            plan: self.active.id,
             block,
             segment,
         };
@@ -193,7 +227,7 @@ impl<T: Send + 'static, const N: usize> Model<T, N> {
             return false;
         };
         if lane.phase != Phase::Processing
-            || self.plan != key.plan
+            || self.active.id != key.plan
             || lane.generation != key.generation
             || self.last != Some((key.block, key.segment))
             || !lane.reply.send(key, &mut lane.worker)
@@ -262,14 +296,73 @@ impl<T: Send + 'static, const N: usize> Model<T, N> {
         true
     }
 
-    /// Gate on the existing staged-plan installer, not a second plan queue.
-    /// Models a compatible replacement with the same strip identities.
-    pub fn install(&mut self, plan: u64, retirement_held: bool) -> bool {
-        if retirement_held || !matches!(self.mode, Mode::Idle | Mode::Serial) || plan <= self.plan {
+    /// Control side retains ownership on rejection.
+    pub fn submit(&mut self, plan: Plan) -> Result<(), Plan> {
+        let id = plan.id;
+        if id <= self.submitted {
+            return Err(plan);
+        }
+        self.pending.0.push(plan).map_err(|PushError::Full(p)| p)?;
+        self.submitted = id;
+        Ok(())
+    }
+
+    fn retire(&mut self, plan: Plan) {
+        assert!(self.holding.is_none());
+        if let Err(PushError::Full(plan)) = self.retired.0.push(plan) {
+            self.holding = Some(plan);
+        }
+    }
+
+    /// One bounded snapshot of compatible edits. The lanes represent device
+    /// state carried intact into the winner. No dequeue with leases in flight.
+    pub fn swap(&mut self) -> bool {
+        if !matches!(self.mode, Mode::Idle | Mode::Serial) {
             return false;
         }
-        self.plan = plan;
+        if let Some(held) = self.holding.take() {
+            self.retire(held);
+            if self.holding.is_some() {
+                return false;
+            }
+        }
+        for _ in 0..self.pending.1.slots() {
+            let next = self.pending.1.pop().expect("snapshot");
+            if let Some(skipped) = self.staged.replace(next) {
+                self.retire(skipped);
+                if self.holding.is_some() {
+                    return false;
+                }
+            }
+        }
+        let Some(winner) = self.staged.take() else {
+            return false;
+        };
+        let old = std::mem::replace(&mut self.active, winner);
+        self.retire(old);
         true
+    }
+
+    pub fn owners(&self) -> (u64, Option<u64>, Option<u64>, usize) {
+        (
+            self.active.id,
+            self.staged.as_ref().map(|p| p.id),
+            self.holding.as_ref().map(|p| p.id),
+            self.pending.1.slots(),
+        )
+    }
+
+    pub fn collect(&mut self) -> Option<u64> {
+        self.retired.1.pop().ok().map(|plan| plan.id)
+    }
+
+    /// Clean shutdown after draining edits, returns and retirement.
+    pub fn shutdown_to_collector(mut self) {
+        self.abort(Abort::Shutdown);
+        assert!(self.drained());
+        assert_eq!(self.owners(), (self.active.id, None, None, 0));
+        assert!(self.retired.0.push(self.active).is_ok());
+        drop(self.retired.1.pop().unwrap());
     }
 
     pub fn drained(&self) -> bool {
