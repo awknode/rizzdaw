@@ -163,7 +163,8 @@ pub(crate) struct Media {
     // Keep after `loading`: final teardown must disconnect outstanding
     // publication senders before joining their file owners. Survives load().
     pub(crate) stretch_workers: stretch::Workers,
-    resampling: Vec<JoinHandle<Result<(), String>>>,
+    resampling: Option<JoinHandle<Result<(), String>>>,
+    resample_again: bool,
     #[cfg(test)]
     pub(crate) resample_gate: Option<std::sync::mpsc::Receiver<()>>,
     pub missing: Vec<MediaId>,
@@ -185,7 +186,8 @@ impl Media {
             fallback_bytes: Default::default(),
             loading: VecDeque::new(),
             stretch_workers: Default::default(),
-            resampling: Vec::new(),
+            resampling: None,
+            resample_again: false,
             #[cfg(test)]
             resample_gate: None,
             missing: Vec::new(),
@@ -203,7 +205,7 @@ impl Media {
                 .loading
                 .iter()
                 .any(|b| matches!(b.drop, Some(DropAt::Stretch(_))));
-        (self.resampling.len()
+        (usize::from(self.resampling.is_some())
             + self.loading.iter().map(|b| b.count).sum::<usize>()
             + usize::from(retiring)) as u32
     }
@@ -213,7 +215,8 @@ impl Media {
 
     pub fn load(&mut self, doc: &Document, source: Option<&Path>, audio: &mut Audio) {
         self.loading.clear();
-        self.resampling.clear();
+        self.resampling = None;
+        self.resample_again = false;
         self.missing.clear();
         self.located.clear();
         self.candidates.clear();
@@ -429,6 +432,13 @@ impl Media {
     }
 
     pub fn resample(&mut self, doc: &Document, audio: &Audio) {
+        // A fallback import may finish while the resident batch is still
+        // running. Coalesce before touching any cache slot. Recheck the
+        // latest document and device rate once, after the worker retires.
+        if self.resampling.is_some() {
+            self.resample_again = true;
+            return;
+        }
         let cache = audio.cache.clone();
         let rate = audio.rate();
         let ids: Vec<_> = doc
@@ -440,13 +450,32 @@ impl Media {
         if !ids.is_empty() {
             #[cfg(test)]
             let gate = self.resample_gate.take();
-            self.resampling.push(thread::spawn(move || {
+            self.resampling = Some(thread::spawn(move || {
                 #[cfg(test)]
                 if let Some(gate) = gate {
                     let _ = gate.recv();
                 }
                 for id in ids {
-                    cache.get_or_resample(id, rate).map_err(|e| e.to_string())?;
+                    // get_or_resample holds a slot mutex throughout sinc
+                    // conversion. Build privately so other UI reads (e.g.
+                    // compilation) can still see an unavailable slot.
+                    let Some(native) = cache.native(id) else {
+                        continue;
+                    };
+                    let ready = if native.sample_rate() == rate {
+                        native.clone()
+                    } else {
+                        Arc::new(
+                            rizz_media::resample_buffer(&native, rate)
+                                .map_err(|e| e.to_string())?,
+                        )
+                    };
+                    if cache
+                        .native(id)
+                        .is_some_and(|current| Arc::ptr_eq(&native, &current))
+                    {
+                        cache.insert(id, ready);
+                    }
                 }
                 Ok(())
             }));
@@ -495,11 +524,17 @@ impl Media {
         editor: &mut DocumentController,
         audio: &mut Audio,
     ) -> Result<(), String> {
-        while let Some(i) = self.resampling.iter().position(JoinHandle::is_finished) {
-            self.resampling
-                .swap_remove(i)
-                .join()
-                .map_err(|_| "Resampling worker stopped")??;
+        if self
+            .resampling
+            .as_ref()
+            .is_some_and(JoinHandle::is_finished)
+            && let Some(worker) = self.resampling.take()
+        {
+            let result = worker.join();
+            if std::mem::take(&mut self.resample_again) {
+                self.resample(editor.document(), audio);
+            }
+            result.map_err(|_| "Resampling worker stopped")??;
             audio.rebuild = true;
         }
         if editor.undo_stack().in_gesture() {
