@@ -1,10 +1,11 @@
-//! W0. Include directly until the shell declares the module.
-#[path = "../../../crates/rizz-ui/src/app_shell/detached.rs"]
-mod detached;
+//! W1: the mixer's own OS window, embedded fallback and native shortcut scope.
 
-use detached::DetachablePanel::Mixer;
 use egui::{Context, RawInput, Ui, ViewportId, vec2};
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
+use rizz_ui::app_shell::detached::{DetachablePanel::Mixer, DetachedPreferences};
 use rizz_ui::app_shell::{Intents, LayoutState, docks};
 use rizz_ui::keymap::CommandId;
 use rizz_ui::model::UiModel;
@@ -80,33 +81,68 @@ fn embedded(check: impl FnOnce(&mut Harness<'_, Option<RizzApp>>)) {
     check(&mut h);
 }
 
+fn docked(check: impl FnOnce(&mut Harness<'_, Option<RizzApp>>)) {
+    let profile = Profile::new();
+    let mut h = Harness::builder()
+        .with_size(vec2(1440., 900.))
+        .build_ui_state(
+            |ui, app: &mut Option<RizzApp>| {
+                ui.ctx().set_embed_viewports(true);
+                app.get_or_insert_with(|| RizzApp::null_audio(ui.ctx(), &profile.0).unwrap())
+                    .ui(ui);
+            },
+            None,
+        );
+    h.run_steps(4);
+    check(&mut h);
+}
+
 #[test]
-#[ignore = "W1 red: expose the embedded mixer"]
 fn detach() {
     embedded(|h| {
         h.get_by_label("Close mixer");
-        h.get_by_label("Master output"); // exactly one strip
+        assert_eq!(h.query_all_by_label("Master output").count(), 1);
+        assert_eq!(h.query_all_by_label("Close mixer").count(), 1);
         assert!(h.query_by_label("Pop out").is_none());
+        h.get_by_label("Mixer is open in its own window");
+        h.get_by_label("Bring back");
     });
 }
 
 #[test]
-#[ignore = "W1 red: closing the child must not close the project"]
 fn close_redocks() {
     embedded(|h| {
         h.get_by_label("Close mixer").click();
         h.run_steps(6);
         h.get_by_label("Pop out");
-        h.get_by_label("Master output");
+        assert_eq!(h.query_all_by_label("Master output").count(), 1);
         assert!(h.query_by_label("Bring back").is_none());
+        assert!(h.query_by_label("Close mixer").is_none());
+        assert!(
+            h.state().is_some(),
+            "closing the mixer must not close the app"
+        );
     });
 }
 
 #[test]
-#[ignore = "W1 red: retain a dock placeholder"]
 fn dock_placeholder() {
     embedded(|h| {
         h.get_by_label("Mixer is open in its own window");
+        // The other dock tab remains usable while the mixer is detached.
+        // The library also has a Devices tab. Target the one in the dock.
+        let mixer_y = h.get_by_label("Mixer").rect().center().y;
+        h.query_all_by_label("Devices")
+            .find(|tab| tab.rect().y_range().contains(mixer_y))
+            .expect("Devices tab on the Mixer row")
+            .click();
+        h.run_steps(4);
+        assert!(
+            h.query_by_label("Mixer is open in its own window")
+                .is_none()
+        );
+        h.get_by_label("Mixer").click();
+        h.run_steps(4);
         h.get_by_label("Bring back").click();
         h.run_steps(6);
         assert!(h.query_by_label("Close mixer").is_none());
@@ -115,7 +151,6 @@ fn dock_placeholder() {
 }
 
 #[test]
-#[ignore = "W1 red: Space from the mixer drives the real transport"]
 fn focused_space() {
     embedded(|h| {
         h.get_by_label("Master output").click();
@@ -132,6 +167,221 @@ fn focused_space() {
             }
         }
     });
+}
+
+#[test]
+fn keyboard_activation_detaches_and_redocks() {
+    docked(|h| {
+        let button = h.get_by_label("Pop out");
+        button.focus();
+        h.run_steps(1);
+        assert!(h.get_by_label("Pop out").is_focused());
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        h.get_by_label("Close mixer");
+        let close = h.get_by_label("Close mixer");
+        close.focus();
+        h.run_steps(1);
+        assert!(h.get_by_label("Close mixer").is_focused());
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        h.get_by_label("Pop out");
+        assert!(h.query_by_label("Close mixer").is_none());
+    });
+}
+
+#[test]
+fn view_menu_shortcut_and_help_expose_the_toggle() {
+    docked(|h| {
+        h.get_by_label("View").click();
+        h.run_steps(3);
+        h.get_by_label("Mixer in separate window Ctrl+Shift+M")
+            .click();
+        h.run_steps(4);
+        h.get_by_label("Close mixer");
+        // The same toggle shortcut returns the mixer to the dock.
+        h.key_press_modifiers(
+            egui::Modifiers {
+                command: true,
+                shift: true,
+                ..Default::default()
+            },
+            egui::Key::M,
+        );
+        h.run_steps(4);
+        h.get_by_label("Pop out");
+        assert!(h.query_by_label("Close mixer").is_none());
+        // Ctrl+Shift+M detaches again, without a Key::M conflict.
+        h.key_press_modifiers(
+            egui::Modifiers {
+                command: true,
+                shift: true,
+                ..Default::default()
+            },
+            egui::Key::M,
+        );
+        h.run_steps(4);
+        h.get_by_label("Close mixer");
+
+        // Return focus to the parent before opening shortcut help. In the
+        // embedded fallback an open child can cover the parent's menu bar.
+        h.get_by_label("Close mixer").click();
+        h.run_steps(6);
+        h.get_by_label("Keyboard shortcuts").click();
+        h.run_steps(4);
+        h.get_by_label("Mixer in separate window");
+        h.get_by_label("Ctrl+Shift+M");
+        h.get_by_label("Close shortcuts").click();
+        h.run_steps(3);
+    });
+}
+
+#[test]
+fn typing_space_does_not_drive_transport() {
+    embedded(|h| {
+        let search = h.get_by_label("Search browser");
+        search.focus();
+        h.run_steps(2);
+        assert!(h.get_by_label("Search browser").is_focused());
+        assert!(!h.state().as_ref().unwrap().session.engine().playing);
+        h.key_press(egui::Key::Space);
+        h.run_steps(4);
+        assert!(!h.state().as_ref().unwrap().session.engine().playing);
+    });
+}
+
+#[test]
+fn toggle_mid_fader_drag_separates_the_next_undo_step() {
+    use rizz_ui::model::ModelAction;
+    docked(|h| {
+        let depth = h.state().as_ref().unwrap().session.undo_len();
+        let initial = h.state().as_ref().unwrap().session.doc().master_volume_db;
+        let start = h.get_by_label("Master volume").rect().center();
+        let end = start + vec2(0., 24.);
+        h.hover_at(start);
+        h.step();
+        h.drag_at(start);
+        h.step();
+        h.hover_at(end);
+        h.step();
+        let dragged = h
+            .state()
+            .as_ref()
+            .unwrap()
+            .session
+            .document()
+            .master()
+            .volume_db()
+            .get();
+        assert_ne!(dragged, initial);
+        assert_eq!(h.state().as_ref().unwrap().session.undo_len(), depth);
+        h.key_press_modifiers(
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            egui::Key::M,
+        );
+        h.step();
+        h.drop_at(end);
+        h.run_steps(3);
+        let app = h.state_mut().as_mut().unwrap();
+        assert!(app.shell.mixer_window_detached());
+        let session = &mut app.session;
+        assert_eq!(session.undo_len(), depth + 1);
+        session.apply(ModelAction::SetMasterVolume(1.)).unwrap();
+        assert_eq!(session.undo_len(), depth + 2);
+        session.apply(ModelAction::Undo).unwrap();
+        assert_eq!(session.document().master().volume_db().get(), dragged);
+        session.apply(ModelAction::Undo).unwrap();
+        assert_eq!(session.document().master().volume_db().get(), initial);
+    });
+}
+
+#[test]
+fn undo_works_from_docked_and_detached_windows() {
+    docked(|h| {
+        let app = h.state_mut().as_mut().unwrap();
+        let original = app.session.doc().master_volume_db;
+        let depth = app.session.undo_len();
+        app.session
+            .apply(rizz_ui::model::ModelAction::SetMasterVolume(-4.5))
+            .unwrap();
+        h.run_steps(3);
+        assert_eq!(h.state().as_ref().unwrap().session.undo_len(), depth + 1);
+        // Undo from the docked window.
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        h.run_steps(4);
+        let app = h.state().as_ref().unwrap();
+        assert_eq!(app.session.undo_len(), depth);
+        assert_eq!(app.session.doc().master_volume_db, original);
+        // Redo, detach, then undo from the detached child window.
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Y);
+        h.run_steps(4);
+        let app = h.state().as_ref().unwrap();
+        assert_eq!(app.session.undo_len(), depth + 1);
+        assert_eq!(app.session.doc().master_volume_db, -4.5);
+        h.get_by_label("Pop out").click();
+        h.run_steps(4);
+        h.get_by_label("Master output").click();
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        h.run_steps(4);
+        let app = h.state().as_ref().unwrap();
+        assert_eq!(app.session.undo_len(), depth);
+        assert_eq!(app.session.doc().master_volume_db, original);
+    });
+}
+
+#[test]
+fn launch_preference_round_trip() {
+    let profile = Profile::new();
+    {
+        let mut h = Harness::builder()
+            .with_size(vec2(1440., 900.))
+            .build_ui_state(
+                |ui, app: &mut Option<RizzApp>| {
+                    ui.ctx().set_embed_viewports(true);
+                    app.get_or_insert_with(|| RizzApp::null_audio(ui.ctx(), &profile.0).unwrap())
+                        .ui(ui);
+                },
+                None,
+            );
+        h.run_steps(4);
+        use egui::accesskit::Toggled;
+        let option = h.get_by_label("Open mixer detached on launch");
+        assert_eq!(option.accesskit_node().toggled(), Some(Toggled::False));
+        option.click();
+        h.run_steps(5);
+        assert_eq!(
+            h.get_by_label("Open mixer detached on launch")
+                .accesskit_node()
+                .toggled(),
+            Some(Toggled::True)
+        );
+    }
+    let mut h = Harness::builder()
+        .with_size(vec2(1440., 900.))
+        .build_ui_state(
+            |ui, app: &mut Option<RizzApp>| {
+                ui.ctx().set_embed_viewports(true);
+                app.get_or_insert_with(|| RizzApp::null_audio(ui.ctx(), &profile.0).unwrap())
+                    .ui(ui);
+            },
+            None,
+        );
+    h.run_steps(6);
+    h.get_by_label("Close mixer");
+    h.get_by_label("Mixer is open in its own window");
+    h.get_by_label("Close mixer").click();
+    h.run_steps(5);
+    assert_eq!(
+        h.get_by_label("Open mixer detached on launch")
+            .accesskit_node()
+            .toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+}
+
+fn probe_builder() -> egui::ViewportBuilder {
+    Mixer.window_builder("W0", Some(Mixer.default_inner()))
 }
 
 struct Probe {
@@ -154,7 +404,12 @@ fn spike_embeds_and_returns_the_dock_on_close() {
                     dock: Default::default(),
                 });
                 if state.1 {
-                    state.1 = Mixer.immediate(ui.ctx(), "W0", |ui| p.mixer(ui));
+                    state.1 = Mixer.show(ui.ctx(), probe_builder(), |ui, class, _| {
+                        assert!(class == egui::ViewportClass::EmbeddedWindow);
+                        let close = ui.button("Close mixer").clicked();
+                        p.mixer(ui);
+                        !close
+                    });
                 } else {
                     p.mixer(ui);
                 }
@@ -212,7 +467,8 @@ fn input(viewport_id: ViewportId, height: f32) -> RawInput {
 
 fn child(ctx: &Context, draw: impl FnMut(&mut Ui)) {
     let start = Instant::now();
-    let out = ctx.run_ui(input(Mixer.id(), 360.), draw);
+    let mut out = ctx.run_ui(input(Mixer.id(), 360.), draw);
+    out.textures_delta.clear();
     std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
     CHILD.set(CHILD.get() + start.elapsed());
 }
@@ -226,7 +482,7 @@ enum Mode {
 
 fn frame(ctx: &Context, mode: Mode) {
     let height = if mode == Mode::Docked { 1080. } else { 720. };
-    let out = ctx.run_ui(input(ViewportId::ROOT, height), |ui| {
+    let mut out = ctx.run_ui(input(ViewportId::ROOT, height), |ui| {
         PROBE.with_borrow_mut(|p| {
             let probe = p.as_mut().unwrap();
             if mode == Mode::Docked {
@@ -238,13 +494,16 @@ fn frame(ctx: &Context, mode: Mode) {
             probe.app.ui(ui);
             match mode {
                 Mode::Docked => (),
-                Mode::Immediate => assert!(Mixer.immediate(ctx, "W0", |ui| probe.mixer(ui))),
-                Mode::Deferred => Mixer.deferred(ctx, "W0", |ui| {
-                    PROBE.with_borrow_mut(|p| p.as_mut().unwrap().mixer(ui));
-                }),
+                Mode::Immediate => Mixer.show(ctx, probe_builder(), |ui, _, _| probe.mixer(ui)),
+                Mode::Deferred => {
+                    ctx.show_viewport_deferred(Mixer.id(), probe_builder(), |ui, _| {
+                        PROBE.with_borrow_mut(|p| p.as_mut().unwrap().mixer(ui));
+                    })
+                }
             }
         });
     });
+    out.textures_delta.clear();
     std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
     if mode == Mode::Deferred {
         let cb = out.viewport_output[&Mixer.id()]
@@ -263,6 +522,147 @@ fn cpu_ns() -> u64 {
         .unwrap()
         .parse()
         .unwrap()
+}
+
+#[test]
+fn native_child_keyboard_scope_and_text_entry() {
+    thread_local! {
+        static KEYS: RefCell<Vec<(egui::Key, egui::Modifiers)>> = const { RefCell::new(Vec::new()) };
+        static FRAMES: Cell<usize> = const { Cell::new(0) };
+        static CLOSE: Cell<bool> = const { Cell::new(false) };
+        static EDITING: Cell<bool> = const { Cell::new(false) };
+    }
+    let profile = Profile::new();
+    let ctx = Context::default();
+    ctx.set_embed_viewports(false);
+    Context::set_immediate_viewport_renderer(|ctx, viewport| {
+        assert_eq!(viewport.ids.this, Mixer.id());
+        let mut raw = input(Mixer.id(), 360.);
+        if CLOSE.replace(false) {
+            raw.viewports
+                .entry(Mixer.id())
+                .or_default()
+                .events
+                .push(egui::ViewportEvent::Close);
+        }
+        raw.focused = true;
+        raw.viewports.entry(Mixer.id()).or_default().focused = Some(true);
+        KEYS.with(|keys| {
+            for (key, modifiers) in keys.borrow_mut().drain(..) {
+                raw.events.push(egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    modifiers,
+                    pressed: true,
+                    repeat: false,
+                });
+                raw.events.push(egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    modifiers,
+                    pressed: false,
+                    repeat: false,
+                });
+            }
+        });
+        let mut draw = viewport.viewport_ui_cb;
+        let mut out = ctx.run_ui(raw, |ui| {
+            assert_eq!(ctx.viewport_id(), Mixer.id());
+            assert!(ui.input(|i| i.focused && i.viewport().focused == Some(true)));
+            let field = ui.text_edit_singleline(&mut String::new());
+            if EDITING.get() {
+                field.request_focus();
+                assert!(field.has_focus() && ctx.text_edit_focused());
+            } else {
+                field.surrender_focus();
+            }
+            draw(ui);
+        });
+        // These CPU-only contexts never submit textures to a GPU renderer.
+        out.textures_delta.clear();
+        std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
+        FRAMES.with(|frames| frames.set(frames.get() + 1));
+    });
+    let mut app = RizzApp::null_audio(&ctx, &profile.0).unwrap();
+    app.shell.set_detached_preferences(DetachedPreferences {
+        open_mixer_detached_on_launch: true,
+        ..Default::default()
+    });
+    let root_frame = |app: &mut RizzApp| {
+        let mut raw = input(ViewportId::ROOT, 900.);
+        raw.focused = false;
+        raw.viewports.entry(ViewportId::ROOT).or_default().focused = Some(false);
+        let mut out = ctx.run_ui(raw, |ui| app.ui(ui));
+        out.textures_delta.clear();
+        std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
+    };
+    root_frame(&mut app);
+    root_frame(&mut app);
+    assert!(FRAMES.with(|frames| frames.get()) >= 2);
+    assert!(app.shell.mixer_window_detached());
+
+    // Space in the focused child (the root input has no key) plays.
+    KEYS.with(|keys| {
+        keys.borrow_mut()
+            .push((egui::Key::Space, egui::Modifiers::NONE));
+    });
+    root_frame(&mut app);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !app.session.engine().playing {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(3));
+        root_frame(&mut app);
+    }
+
+    // A focused text editor suppresses the child lookup.
+    EDITING.set(true);
+    root_frame(&mut app);
+    KEYS.with(|keys| {
+        keys.borrow_mut()
+            .push((egui::Key::Space, egui::Modifiers::NONE));
+    });
+    root_frame(&mut app);
+    let after_key = app.session.engine().position_samples;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while app.session.engine().position_samples < after_key + 2048 {
+        assert!(app.session.engine().playing && Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(3));
+        root_frame(&mut app);
+    }
+    assert!(app.session.engine().playing);
+    EDITING.set(false);
+
+    // Undo from the child uses the same native undo stack.
+    let original = app.session.doc().master_volume_db;
+    let depth = app.session.undo_len();
+    app.session
+        .apply(rizz_ui::model::ModelAction::SetMasterVolume(-4.5))
+        .unwrap();
+    KEYS.with(|keys| {
+        keys.borrow_mut()
+            .push((egui::Key::Z, egui::Modifiers::COMMAND));
+    });
+    root_frame(&mut app);
+    assert_eq!(app.session.undo_len(), depth);
+    assert_eq!(app.session.doc().master_volume_db, original);
+
+    // A native close and toggle on the same pass must not reopen the child.
+    CLOSE.set(true);
+    KEYS.with(|keys| {
+        keys.borrow_mut().push((
+            egui::Key::M,
+            egui::Modifiers {
+                command: true,
+                shift: true,
+                ..Default::default()
+            },
+        ));
+    });
+    root_frame(&mut app);
+    assert!(!app.shell.mixer_window_detached());
+    let frames = FRAMES.with(|frames| frames.get());
+    root_frame(&mut app);
+    assert_eq!(FRAMES.with(|frames| frames.get()), frames);
 }
 
 #[test]

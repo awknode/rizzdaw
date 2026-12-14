@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use rizz_core::{ClipId, Db, Document, Rgb, Samples, TempoBpm, Ticks, Track, TrackId};
-use rizz_engine::mix::{Patch, Point, Role};
+use rizz_engine::mix::{Patch, Point, Role, v2};
 use rizz_persist::Extensions;
 use rizzdaw_cli::clip_gain::ClipGain;
 use serde_json::Value;
@@ -13,6 +13,7 @@ use super::catalog;
 mod arrangement;
 mod audio;
 mod device;
+mod route;
 
 pub(super) use arrangement::inspect_crossfade;
 pub(super) use audio::AudioInputs;
@@ -131,7 +132,7 @@ fn bus(doc: &Document, a: &Value) -> Result<Document, String> {
     Ok(doc.clone().with_track(patch.apply(&track)?.into()))
 }
 
-fn route(doc: &Document, a: &Value, p: &mut Patch) -> Result<(), String> {
+fn legacy_route(doc: &Document, a: &Value, p: &mut Patch) -> Result<(), String> {
     for (key, field) in [
         ("output", &mut p.output),
         ("send", &mut p.send),
@@ -154,7 +155,7 @@ fn route(doc: &Document, a: &Value, p: &mut Patch) -> Result<(), String> {
     Ok(())
 }
 
-fn automate(a: &Value, p: &mut Patch) -> Result<(), String> {
+fn automate(a: &Value, p: &mut v2::Patch) -> Result<(), String> {
     let (lane, min, max) = match text(a, "lane")? {
         "volume" => (&mut p.volume, -60., 12.),
         "pan" => (&mut p.pan, -1., 1.),
@@ -301,13 +302,10 @@ fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String>
         "crossfade" => arrangement::crossfade(doc, t, a)?,
         "uncrossfade" => arrangement::uncrossfade(t, a)?,
         "mix" => mix(doc, (**t).clone(), a)?,
-        "route" | "automate" => {
-            let mut patch = Patch::read(t)?;
-            if op == "route" {
-                route(doc, a, &mut patch)?;
-            } else {
-                automate(a, &mut patch)?;
-            }
+        "route" => route::patch(doc, t, a)?,
+        "automate" => {
+            let mut patch = v2::Patch::read(t)?;
+            automate(a, &mut patch)?;
             patch.apply(t)?
         }
         _ => return Err(format!("unsupported action {op}")),
@@ -340,6 +338,7 @@ pub(super) fn apply(
         "audio" => audio.attach(doc, a),
         "device" | "insert" => device::edit(doc, a, op),
         "bus" => bus(doc, a),
+        "add_return" => route::add_return(doc, a),
         "master" => {
             let master = (**doc.master())
                 .clone()

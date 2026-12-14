@@ -259,3 +259,149 @@ The [Q5 report](T-214-linux.md) was reviewed at `88bf824`. At `060d30a`,
 tools/check-soak.py docs/evidence/soak/linux-null-20c6107.json` again exited
 1 with the expected device, duration and deadline/xrun reasons. The numeric
 gate needs a separate physical Windows run.
+
+## `365bc45` · Devices dock visual approval
+
+On `c550b5d` the previous reference differed by 5,802 pixels at threshold
+0.6. All changed RGB pixels are inside (996,432)–(1219,649) exclusive, on
+the Compressor controls. The dock starts at y=326 again. Key, Key high-pass
+and Key cutoff are separately legible. Replaced only that Linux reference
+after visual inspection (SHA-256 `c7c2ef4cabcae83cd1a25d657754c19c25cf9fb8353ad3dec14ae57ee3707f48`).
+`xvfb-run -a cargo test --locked -p rizz-ui --test t21_views --test shell
+--no-fail-fast -- compressor_key_controls_fit snapshot_devices_dock
+--test-threads=1` passed both checks at `365bc45`, without snapshot updates.
+
+## A4 · listening and integration
+
+On `da5abc7` plus `08fddc8` key and low-end analysis sources, `cargo build
+--locked -p rizzdaw-cli`, `cargo test --locked -p rizzdaw-cli --test listen
+--test review --no-fail-fast` (2+4), `cargo test --locked -p rizz-engine
+--test listen_tap` (3), the Python oracle from `docs/listen-design.md`
+with `RIZZ_LISTEN_CLI` set to the debug executable (12/12) and `cargo clippy
+--locked -p rizz-engine -p rizzdaw-cli --all-targets -- -D warnings` passed.
+
+The `060d30a` batch (`/tmp/opencode/nl1-8894eaf/host-060d30a.log`) passed
+190 tests, two ignored, including nine A4 cases, the nested bus tap, V7's
+11 FX tests, 19 arrangement/Studio/mix cases and seven score tests.
+`cargo clippy --locked -p rizzdaw -p rizz-dsp -p rizz-persist -p rizz-engine
+-p rizzdaw-cli --all-targets -- -D warnings` stopped at `obfuscated_if_else`
+in the plan guard, corrected at `23a456b`. Recheck the revised score reader
+and [print worker](T-250-print-review-linux.md) after `a8c04e6`.
+
+## `a8c04e6` · print worker and wire limits
+
+The frozen Linux batch `print-a8c04e6.log` passed 124 tests, zero failures
+or ignores. Commands: `cargo test --locked -p rizz-score-wire` (2),
+`cargo test --locked -p rizz-persist --features fault-injection --no-fail-fast`
+(80), `cargo test --locked -p rizz-engine --test forge_score --test forge_print
+--test forge_wobble --test rt_safety --no-fail-fast` (7+5+11+19) and
+`cargo clippy --locked -p rizz-score-wire -p rizzdaw -p rizz-dsp -p rizz-persist
+-p rizz-engine -p rizzdaw-cli --all-targets -- -D warnings` (passed). These
+checks predate the three new [save regressions](T-250-host-review-linux.md).
+
+## Two-worker cutover · Pump and the four-rate detector
+
+The frozen `cfa3b9b` run (`host-cfa3b9b.log`) finished with 237 passes,
+seven failures and one ignored. The duplicate-identity, Studio side-map and
+exact-budget pretty export cases all passed, as did scoped strict Clippy.
+Six shell snapshots and the positive post-modal fader gesture failed.
+We confirmed the two new controls at both widths and updated only the six
+Linux toolbar images at `ae3ff14`. The shortcut list extended outside its
+panel. After `dd77902`, `cargo test --locked -p rizz-ui --test shell --
+snapshot_ --test-threads=1` under Xvfb passed eight cases; the one mismatch
+was the shortcut dialog itself. Its final row and key caps now fit. Reviewed
+and updated the Linux shortcut reference only at `34fd157`.
+
+The Audio batch (`two-astra/nl1-audio-a0e19bafc6.log`, base `70f8608`)
+ran the following commands against the committed T-254/T-246/T-252/T-248
+overlay. All 66 tests passed:
+
+* `cargo test --locked -p rizz-dsp --lib -- squash:: auto_filter:: rate_pattern:: osc_extras::` (37).
+* `cargo test --locked -p rizz-engine --test rate_pattern_listen --test clocked_effects --test rt_safety --no-fail-fast` (1+9+19).
+
+The detector fixture modulates a real 750 Hz carrier at 48 kHz and measures
+the middle four beats using spectral frames, with audio on both sides.
+At 140 and 150 BPM the four rates were identified as 1/4, 1/8, 1/8T and
+1/16, each within 3%. Five block sizes and a non-grid seek matched. This
+checks V4 → M7 → A3. It does not certify J1 or the production patch loader.
+
+The Pump host suite covers transport, keyed PDC padding, tempo and history
+changes, exact v1 budget admission and swaps. See the [independent timing
+review](T-247-timing-review-linux.md) and [rack admission check](T-247-host-review-linux.md).
+The initial Clippy run failed because an M2 test called the pre-CR-016
+factory API. `1e2ae52` fixed that test. On the same four heads, `cargo test
+--locked -p rizz-engine --lib modulators::` passed 15 tests and `cargo clippy
+--locked -p rizz-dsp -p rizz-engine --all-targets -- -D warnings` passed
+(`two-astra/nl1-modulation-7d65a22337.log`).
+
+## W1 and M7 scoped reruns
+
+At `74d6e9f` (`two-astra/lead-74d6e9f.log`) 86 passed, zero failures,
+zero ignored. Run in a frozen source archive under Xvfb, 2 Cargo jobs,
+`UPDATE_SNAPSHOTS` unset, all commands exited 0:
+
+* `cargo fmt --check`
+* `cargo test --locked -p rizz-engine --lib -- forge_node:: modulators::` (19).
+* `cargo test --locked -p rizz-engine --test rate_pattern_listen --test forge_wobble --test forge_print --test rt_safety --no-fail-fast` (1+11+5+19).
+* `cargo test --locked -p rizz-ui --test shell --test t21_views --no-fail-fast -- --test-threads=1` (19+12, including all nine shell image cases).
+* `cargo clippy --locked -p rizz-engine -p rizz-dsp -p rizz-ui --all-targets -- -D warnings`.
+
+In the Studio overlay with `7b4c632` (`two-astra/nl1-studio-fa9a28d02c.log`),
+`cargo test --locked -p rizzdaw --lib -- mixer host_modal` passed 3 cases
+and `cargo test --locked -p rizzdaw --test mixer_window` passed 12 with one
+ignored. This includes the post-dismissal positive control and undo. Two
+separate A5 CLI tests in that batch failed. The [independent review](nl1-queue-review.md)
+accepted W1 and the scoped rate-pattern changes. J8 native Windows checks
+and a complete integration gate remain outstanding.
+
+## Studio corrections and Forge compatibility
+
+Studio (`two-astra/nl1-studio-43caed984e.log`) passed 71 tests, one ignored,
+and scoped strict Clippy. The combined command exited 1 on formatting; the
+Studio worker formatted the affected source at `f5610d1` and reported a clean
+changed-file rustfmt check and `git diff --check`. The tests preceded that
+format-only correction. In particular the five critique fixtures now pass.
+
+* `cargo test --locked -p rizz-engine --lib compose::` (4).
+* `cargo test --locked -p rizzdaw-cli --bin rizzdaw-cli -- studio:: critique::` (17).
+* `cargo test --locked -p rizzdaw-cli --test critique --test listen --test agent --no-fail-fast` (5+2+10).
+* `cargo test --locked -p rizz-ui --lib -- vm::mixer views::mixer app_shell::docks` (18).
+* `cargo test --locked -p rizzdaw --lib -- mixer host_modal` (3).
+* `cargo test --locked -p rizzdaw --test mixer_window` (12, one ignored).
+* `cargo clippy --locked -p rizz-engine -p rizzdaw-cli -p rizz-ui -p rizzdaw --all-targets -- -D warnings`.
+
+Print batch (`two-astra/nl1-print-78a5ea1eff.log`, `a807c81` + `0c0b2aa`
+and `7116c8d`): 71 passed, zero failed, zero ignored. `cargo fmt --check`
+and `cargo clippy --locked -p rizz-dsp -p rizz-engine --all-targets -- -D warnings`
+passed. Commands:
+
+* `cargo test --locked -p rizz-engine --lib -- forge_ modulators::` (19).
+* `cargo test --locked -p rizz-engine --test forge_print --test forge_score --test forge_wobble --test rate_pattern_listen --test rt_safety --no-fail-fast` (6+7+11+2+19).
+* `cargo test --locked -p rizz-persist --test native_slot` (7).
+
+Track patterns survive save/reopen and the tick-2000 seek. Forge print
+verification reconstructs key and span against supplied render inputs and
+checks the actual WAV. Tests cover opaque resave, stereo tail, a cutoff edit,
+stale metadata and damaged media. Production input resolution and save wiring
+remain open. The opaque reader fixture runs locally, without native Windows.
+
+## B5 · NightDrive recipe at `08087d9`
+
+`two-astra/acceptance-08087d9.log`: reused the original ten-action `version:1`
+JSON directly from `apps/rizzdaw/src/acceptance_tests.rs`. The following CLI
+sequence exited 0 in a private temporary directory:
+
+```sh
+rizzdaw-cli new-song seed --bars 8 --bpm 96 --root 45 --scale minor
+rizzdaw-cli beat breaks seed/Breaks.wav --bpm 96
+rizzdaw-cli apply seed/Song.rizz recipe.json seed/NightDrive.rizz
+rizzdaw-cli overview seed/NightDrive.rizz
+```
+
+`cargo test --locked -p rizzdaw-cli --test agent --test route_v2 --no-fail-fast`
+passed 11+5, including the exact graph errors, sibling send preservation and
+17/64-bar recipe edit/reopen. The rest of the run passed five generator tests,
+43 MIDI/mixer unit cases, and 12 mixer window cases (one ignored). The engine
+test compilation and Clippy failed at `tests/synth.rs` because the new test
+did not unwrap `with_source_offset`. Corrected in `a3e1eec`; rerun required.
+This recipe check does not run the native plugin portion of NightDrive.

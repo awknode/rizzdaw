@@ -94,6 +94,8 @@ fn rack_field() -> Value {
 fn definitions() -> Vec<Value> {
     let track = json!({"type":"string","description":"Track UUID or exact unique name"});
     let route = json!({"type":["string","null"],"description":"Track UUID or exact unique name; null disconnects"});
+    let tap =
+        json!({"enum":["pre","post"],"description":"Before or after the source fader and mute"});
     let name = json!({"type":"string","minLength":1,"maxLength":128});
     let tick = json!({"type":"integer","minimum":0,"maximum":LAST_TICK});
     let clip = json!({"type":"string","description":"Clip UUID or exact unique name within track"});
@@ -118,11 +120,23 @@ fn definitions() -> Vec<Value> {
             json!({"op":"bus","name":"Space","role":"room"}),
         ),
         action(
-            "Patch output (group), post-fader send (different bus), or ducking source. No cycles.",
+            "Patch output, sends, duck or insert keys. Arrays replace the list; [] clears. No cycles.",
             &["track"],
             json!({"track":track,"output":route,"send":route,"duck_from":route,
-                "send_db":number(-60.,0.),"duck_db":number(0.,24.)}),
+                "send_db":number(-60.,0.),"duck_db":number(0.,24.),
+                "sends":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,
+                    "required":["to","db","tap"],"properties":{"to":track,"db":number(-60.,6.),"tap":tap}}},
+                "duck":{"type":["object","null"],"additionalProperties":false,"required":["from","db","tap"],
+                    "properties":{"from":track,"db":number(0.,24.),"attack_ms":number(0.1,50.),"release_ms":number(10.,1000.),"tap":tap}},
+                "key":{"type":"array","items":{"type":"object","additionalProperties":false,
+                    "required":["device","from","tap"],"properties":{"device":{"type":"string","description":"Local insert UUID or unique name"},"from":track,"tap":tap}}}}),
             json!({"op":"route","track":"Lead","send":"Space","send_db":-9}),
+        ),
+        action(
+            "Append a named Return, optionally with a native insert",
+            &["name", "effect"],
+            json!({"name":name,"effect":{"enum":["reverb","delay","none"]}}),
+            json!({"op":"add_return","name":"Verb","effect":"reverb"}),
         ),
         action(
             "Replace a curve in increasing tick order. Volume/pan are offsets; cutoff in Hz. [] clears.",

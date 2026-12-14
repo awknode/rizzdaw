@@ -183,9 +183,9 @@ pub fn decode_json_value(
 /// # Errors
 /// [`PersistError::Json`] for invalid JSON, else see [`decode_json_value`].
 pub fn decode_json(bytes: &[u8], codec: &dyn ParamCodec) -> Result<LoadedProject, PersistError> {
-    let checked = score_bounds::CheckedCodec::new(bytes, codec);
     let root: Value =
         serde_json::from_slice(bytes).map_err(|e| PersistError::Json(e.to_string()))?;
+    let checked = score_bounds::CheckedCodec::new(bytes, &root, codec)?;
     let mut loaded = decode_json_value(root, &checked)?;
     checked.restore(&mut loaded)?;
     Ok(loaded)

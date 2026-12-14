@@ -185,6 +185,11 @@ pub struct GestureTracker {
 }
 
 impl GestureTracker {
+    /// Retire an interrupted control. The caller emits EndGesture iff true.
+    fn cancel(&mut self, id: Id) -> bool {
+        self.labels.remove(&id).is_some()
+    }
+
     /// Emits `cmd` (when present) and the appropriate gesture boundaries for
     /// `response`. Call this once per control per frame, even when the value
     /// did not change, so a release always closes the gesture.

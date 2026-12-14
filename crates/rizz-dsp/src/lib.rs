@@ -29,10 +29,12 @@
 #[cfg(test)]
 #[path = "../tests/common/alloc_guard.rs"]
 mod alloc_guard;
+pub mod auto_filter;
 pub mod chains;
 pub mod chorus;
 pub mod clocked;
 mod compressor;
+pub mod crush;
 pub mod de_esser;
 pub mod delay;
 pub mod distortion;
@@ -54,7 +56,9 @@ pub mod phaser;
 pub mod pump;
 pub mod reverb;
 pub mod saturation;
+pub mod shaper;
 mod smoother;
+pub mod squash;
 pub mod template_effect;
 mod util;
 pub mod zdf;
@@ -104,9 +108,9 @@ pub fn builtin_params(kind: BuiltinKind) -> &'static [ParamDesc] {
         BuiltinKind::Limiter => limiter::params(),
         BuiltinKind::Imager => imager::params(),
         BuiltinKind::Pump => pump::params(),
+        BuiltinKind::Shaper => shaper::params(),
+        BuiltinKind::Crush => crush::params(),
         BuiltinKind::Squash
-        | BuiltinKind::Shaper
-        | BuiltinKind::Crush
         | BuiltinKind::AutoFilter
         | BuiltinKind::FreqShift
         | BuiltinKind::Transient
@@ -140,9 +144,9 @@ pub fn create_builtin(kind: BuiltinKind) -> Result<Box<dyn Processor>, &'static 
         BuiltinKind::Limiter => limiter::create(),
         BuiltinKind::Imager => imager::create(),
         BuiltinKind::Pump => return Err("Pump requires the transport-aware processor factory"),
+        BuiltinKind::Shaper => shaper::create(),
+        BuiltinKind::Crush => crush::create(),
         BuiltinKind::Squash
-        | BuiltinKind::Shaper
-        | BuiltinKind::Crush
         | BuiltinKind::AutoFilter
         | BuiltinKind::FreqShift
         | BuiltinKind::Transient

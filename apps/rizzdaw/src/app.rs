@@ -20,6 +20,7 @@ use rizz_core::edit::{DeviceTarget, EditCommand};
 use rizz_core::{ConstantTempoMap, DeviceKind, Rgb, Samples, TimeMap, TrackId};
 use rizz_ui::RizzUi;
 use rizz_ui::app_shell::Workspace;
+use rizz_ui::app_shell::detached::{DetachedPreferences, Display};
 use rizz_ui::app_shell::dialogs::GuardedAction;
 use rizz_ui::app_shell::docks::{DockAction, DockInput, LibraryView};
 use rizz_ui::app_shell::layout::BrowserTab;
@@ -43,6 +44,7 @@ pub struct RizzApp {
     files: library::Library,
     takes: comp::Preview,
     fx_copy: Option<rizzdaw_cli::chains::Chain>,
+    last_display_scan: Option<Instant>,
 }
 
 impl RizzApp {
@@ -53,6 +55,7 @@ impl RizzApp {
         shell.show_gallery = options.dev_gallery;
         shell.arrange.skip_welcome = options.no_start_dialog || options.project.is_some();
         shell.enable_app_menu();
+        shell.set_detached_preferences(load_detached_preferences(&session.paths));
         let mut files = library::Library::new(session.settings.browser_dir.as_deref());
         files.view.favorites = session.settings.sound_favorites.clone().into();
         files.view.recent = session.settings.sound_recent.clone().into();
@@ -72,6 +75,7 @@ impl RizzApp {
             files,
             takes: Default::default(),
             fx_copy: None,
+            last_display_scan: None,
         })
     }
 
@@ -98,6 +102,7 @@ impl RizzApp {
     pub fn command(&mut self, id: CommandId) {
         if self.in_arrangement() {
             self.shell.command(id, &mut self.session);
+            self.shell.finish_mixer_transition(&mut self.session, false);
         }
     }
 
@@ -155,6 +160,13 @@ impl RizzApp {
         let ideas_were_open = self.ideas.is_some();
         let link_was_open = self.link.dialog_open();
         let studio_was_open = self.studio.visible();
+        if link_was_open || ideas_were_open || (map_was_open && !self.canvas.floating()) {
+            let detached = self.shell.mixer_window_detached();
+            self.shell.show_locked_mixer(&ctx, &mut self.session);
+            if detached && !self.shell.mixer_window_detached() && studio_was_open {
+                self.shell.layout.studio_floating = true;
+            }
+        }
         if self.link.dialog_open() {
             self.link.show(&ctx, &self.session);
         } else if let Some(ideas) = &mut self.ideas {
@@ -211,6 +223,75 @@ impl RizzApp {
             ctx.request_repaint();
         }
         ctx.request_repaint_after(self.session.poll_interval());
+        self.persist_detached_preferences();
+    }
+
+    fn persist_detached_preferences(&mut self) {
+        if let Some(prefs) = self.shell.take_detached_preferences_update() {
+            save_detached_preferences(&self.session.paths, &prefs);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sync_detached_displays(&mut self, frame: &eframe::Frame) {
+        if !self.shell.mixer_window_detached() {
+            self.last_display_scan = None;
+            return;
+        }
+        if self
+            .last_display_scan
+            .is_some_and(|last| last.elapsed().as_secs() < 2)
+        {
+            return;
+        }
+        let Some(window) = frame.winit_window() else {
+            return;
+        };
+        self.last_display_scan = Some(Instant::now());
+        #[cfg(windows)]
+        let work_areas = windows_work_areas();
+        let displays: Vec<Display> = window
+            .available_monitors()
+            .map(|monitor| {
+                let position = monitor.position();
+                let size = monitor.size();
+                let bounds = [
+                    position.x as f32,
+                    position.y as f32,
+                    size.width as f32,
+                    size.height as f32,
+                ];
+                let name = monitor.name();
+                #[cfg(windows)]
+                let work = work_areas
+                    .iter()
+                    .find(|(monitor, _)| *monitor == bounds)
+                    .map_or(bounds, |(_, work)| *work);
+                #[cfg(not(windows))]
+                let work = bounds;
+                Display {
+                    name,
+                    bounds,
+                    work,
+                    scale: monitor.scale_factor() as f32,
+                }
+            })
+            .collect();
+        let root_display = window.current_monitor().and_then(|monitor| {
+            let position = monitor.position();
+            let size = monitor.size();
+            let bounds = [
+                position.x as f32,
+                position.y as f32,
+                size.width as f32,
+                size.height as f32,
+            ];
+            displays
+                .iter()
+                .position(|display| (0..4).all(|i| (display.bounds[i] - bounds[i]).abs() <= 0.5))
+        });
+        self.shell
+            .set_detached_displays(displays, root_display, window.outer_position().is_ok());
     }
 
     fn link_available(&self) -> bool {
@@ -257,7 +338,13 @@ impl RizzApp {
         if !workspace.locked {
             self.windows.audio_banner(ui, &mut self.session);
         }
+        let detached = self.shell.mixer_window_detached();
         self.inspect_workspace(ui, workspace);
+        self.shell
+            .finish_mixer_transition(&mut self.session, workspace.locked);
+        if detached && !self.shell.mixer_window_detached() && workspace.replace_dock {
+            self.shell.layout.studio_floating = true;
+        }
         if let Some(edit) = self.shell.take_mixer_edit()
             && !workspace.locked
             && let Err(error) = mixer::apply(&mut self.session, edit)
@@ -515,8 +602,119 @@ impl eframe::App for RizzApp {
         if let Some(t) = frame.info().cpu_usage {
             self.shell.record_frame_time(t);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.sync_detached_displays(frame);
         self.ui(ui);
     }
+}
+
+impl Drop for RizzApp {
+    fn drop(&mut self) {
+        if let Some(prefs) = self.shell.flush_detached_preferences() {
+            save_detached_preferences(&self.session.paths, &prefs);
+        }
+    }
+}
+
+fn detached_preferences_path(paths: &AppPaths) -> PathBuf {
+    paths.local.join("detached-windows.json")
+}
+
+fn load_detached_preferences(paths: &AppPaths) -> DetachedPreferences {
+    let mut prefs: DetachedPreferences = std::fs::read(detached_preferences_path(paths))
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default();
+    prefs.sanitize();
+    prefs
+}
+
+fn save_detached_preferences(paths: &AppPaths, prefs: &DetachedPreferences) {
+    let path = detached_preferences_path(paths);
+    if let Some(parent) = path.parent()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        tracing::warn!("Cannot create {}: {error}", parent.display());
+        return;
+    }
+    let Ok(json) = serde_json::to_vec_pretty(prefs) else {
+        return;
+    };
+    let temp = path.with_extension(format!("tmp-{}", std::process::id()));
+    if let Err(error) = std::fs::write(&temp, json).and_then(|()| std::fs::rename(&temp, &path)) {
+        let _ = std::fs::remove_file(&temp);
+        tracing::warn!("Cannot save detached window settings: {error}");
+    }
+}
+
+#[cfg(windows)]
+fn windows_work_areas() -> Vec<([f32; 4], [f32; 4])> {
+    use std::ffi::c_void;
+
+    #[derive(Default)]
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    struct MonitorInfo {
+        cb_size: u32,
+        monitor: Rect,
+        work: Rect,
+        flags: u32,
+    }
+    type EnumProc = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut Rect, isize) -> i32;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn EnumDisplayMonitors(
+            hdc: *mut c_void,
+            clip: *mut Rect,
+            proc_: EnumProc,
+            data: isize,
+        ) -> i32;
+        fn GetMonitorInfoW(hmon: *mut c_void, info: *mut MonitorInfo) -> i32;
+    }
+    unsafe extern "system" fn collect(
+        hmon: *mut c_void,
+        _hdc: *mut c_void,
+        _rect: *mut Rect,
+        data: isize,
+    ) -> i32 {
+        // SAFETY: EnumDisplayMonitors invokes this callback synchronously,
+        // with the exclusive Vec pointer below and a live HMONITOR.
+        let out = unsafe { &mut *(data as *mut Vec<([f32; 4], [f32; 4])>) };
+        let mut info = MonitorInfo {
+            cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+            monitor: Rect::default(),
+            work: Rect::default(),
+            flags: 0,
+        };
+        if unsafe { GetMonitorInfoW(hmon, &mut info) } != 0 {
+            let rect = |r: &Rect| {
+                [
+                    r.left as f32,
+                    r.top as f32,
+                    (r.right - r.left) as f32,
+                    (r.bottom - r.top) as f32,
+                ]
+            };
+            out.push((rect(&info.monitor), rect(&info.work)));
+        }
+        1
+    }
+    let mut out = Vec::new();
+    unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            collect,
+            &mut out as *mut _ as isize,
+        );
+    }
+    out
 }
 
 fn save_dialog(json: bool, default: Option<String>) -> Option<PathBuf> {
@@ -692,6 +890,32 @@ mod save_path_tests {
         let explicit = project_save_path(PathBuf::from("songs/dump.rizz.json"), "rizz.json", true);
         assert_eq!(explicit, PathBuf::from("songs/dump.rizz.json"));
     }
+
+    #[test]
+    fn detached_window_preferences_round_trip_through_profile() {
+        use super::{load_detached_preferences, save_detached_preferences};
+        use crate::AppPaths;
+        use rizz_ui::app_shell::detached::{DetachablePanel, DetachedPreferences, PanelPlacement};
+        let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let paths = AppPaths::under(dir.path());
+        let mut prefs = DetachedPreferences::default();
+        assert!(!prefs.open_mixer_detached_on_launch);
+        prefs.open_mixer_detached_on_launch = true;
+        prefs.set_placement(
+            DetachablePanel::Mixer,
+            PanelPlacement {
+                origin: Some([-120., 40.]),
+                inner_size: [900., 380.],
+                scale: 1.5,
+                monitor_name: Some("Side".into()),
+                monitor_bounds: Some([1920., 0., 2560., 1440.]),
+                maximized: true,
+                fullscreen: false,
+            },
+        );
+        save_detached_preferences(&paths, &prefs);
+        assert_eq!(load_detached_preferences(&paths), prefs);
+    }
 }
 
 #[cfg(test)]
@@ -699,6 +923,128 @@ mod mix_tests {
     use super::*;
     use egui_kittest::{Harness, kittest::Queryable};
     use rizzdaw_cli::Staging;
+
+    #[test]
+    fn root_error_blocks_focused_mixer_keys_and_fader_from_first_pass() {
+        use egui::{Context, Event, Key, Modifiers, RawInput, Rect, ViewportId, pos2, vec2};
+        use rizz_ui::app_shell::detached::DetachablePanel::Mixer;
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+
+        let dir = Staging::new(&std::env::temp_dir()).unwrap();
+        let ctx = Context::default();
+        ctx.set_embed_viewports(false);
+        ctx.enable_accesskit();
+        let mut app = RizzApp::null_audio(&ctx, dir.path()).unwrap();
+        app.command(CommandId::ToggleMixerWindow);
+        app.session
+            .apply(ModelAction::SetMasterVolume(-4.))
+            .unwrap();
+        let queue = Rc::new(RefCell::new(Vec::new()));
+        let events = queue.clone();
+        let fader = Rc::new(Cell::new(None));
+        let child_fader = fader.clone();
+        Context::set_immediate_viewport_renderer(move |ctx, viewport| {
+            assert_eq!(viewport.ids.this, Mixer.id());
+            let mut raw = RawInput {
+                viewport_id: Mixer.id(),
+                screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1440., 360.))),
+                focused: true,
+                events: events.take(),
+                ..Default::default()
+            };
+            let info = raw.viewports.entry(Mixer.id()).or_default();
+            info.parent = Some(ViewportId::ROOT);
+            info.focused = Some(true);
+            let mut draw = viewport.viewport_ui_cb;
+            let mut out = ctx.run_ui(raw, |ui| {
+                assert!(ui.input(|i| i.focused && i.viewport().focused == Some(true)));
+                draw(ui);
+            });
+            out.textures_delta.clear();
+            let tree = out.platform_output.accesskit_update.unwrap();
+            let (_, master) = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some("Master volume"))
+                .expect("master fader in focused mixer");
+            let bounds = master.bounds().unwrap();
+            child_fader.set(Some(pos2(
+                bounds.x0.midpoint(bounds.x1) as f32,
+                bounds.y0.midpoint(bounds.y1) as f32,
+            )));
+        });
+        let frame = |app: &mut RizzApp, events| {
+            queue.replace(events);
+            let raw = RawInput {
+                focused: false,
+                screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1440., 900.))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| app.ui(ui));
+            out.textures_delta.clear();
+            assert!(queue.borrow().is_empty());
+        };
+        let keys = || {
+            [(Key::Z, Modifiers::COMMAND), (Key::Space, Modifiers::NONE)]
+                .into_iter()
+                .flat_map(|(key, modifiers)| {
+                    [true, false].map(|pressed| Event::Key {
+                        key,
+                        physical_key: None,
+                        modifiers,
+                        pressed,
+                        repeat: false,
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        frame(&mut app, vec![]);
+        let start = fader.get().unwrap();
+        let drag = |app: &mut RizzApp| {
+            // Require the same target for the locked and unlocked gestures.
+            assert_eq!(fader.get(), Some(start));
+            let end = start + vec2(0., 32.);
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            frame(app, vec![Event::PointerMoved(start)]);
+            frame(app, vec![button(start, true)]);
+            frame(app, vec![Event::PointerMoved(start + vec2(0., 10.))]);
+            frame(app, vec![Event::PointerMoved(end)]);
+            frame(app, vec![button(end, false)]);
+        };
+        let depth = app.session.undo_len();
+        app.windows.error = Some("Test host error".into());
+        frame(&mut app, keys());
+        drag(&mut app);
+        assert_eq!(app.session.undo_len(), depth);
+        assert_eq!(app.session.doc().master_volume_db, -4.);
+        assert!(!app.session.engine().playing);
+        app.windows.error = None;
+        for _ in 0..3 {
+            frame(&mut app, vec![]);
+        }
+        frame(&mut app, keys());
+        assert_eq!(app.session.undo_len(), depth - 1);
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        while !app.session.engine().playing {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(3));
+            frame(&mut app, vec![]);
+        }
+        let original = app.session.doc().master_volume_db;
+        assert_eq!(original, 0.);
+        drag(&mut app);
+        assert!(app.session.doc().master_volume_db < original);
+        assert_eq!(app.session.undo_len(), depth);
+        frame(&mut app, keys());
+        assert_eq!(app.session.doc().master_volume_db, original);
+        assert_eq!(app.session.undo_len(), depth - 1);
+    }
 
     #[test]
     fn project_menu_opens_production_library_and_keeps_history_clean() {

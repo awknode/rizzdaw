@@ -85,6 +85,239 @@ fn print_matches_shared_voice_render_and_reopens() {
 }
 
 struct Cutoff(f64);
+
+// This fixture has just one known patch and one constant automation lane.
+// Resolve them from the reopened document, never from a saved render key.
+struct Verified;
+impl rizz_persist::ParamCodec for Verified {
+    fn choices(&self, _: &str, _: &str) -> Option<&'static [&'static str]> {
+        None
+    }
+    fn accepts_forge(
+        &self,
+        doc: &rizz_core::Document,
+        track: &rizz_core::Track,
+        slot: &rizz_core::NativeInstrumentSlot,
+    ) -> bool {
+        let Some(wrapper) = track.clips().first() else {
+            return false;
+        };
+        let Some(media) = doc.media().get(&wrapper.media()) else {
+            return false;
+        };
+        let Ok(fields) = serde_json::from_str::<serde_json::Value>(
+            track.passthrough().as_json().unwrap_or("{}"),
+        ) else {
+            return false;
+        };
+        let Some(hz) = fields["fixture-cutoff"].as_u64() else {
+            return false;
+        };
+        PrintPlan::verify_track(
+            doc,
+            track.id(),
+            slot,
+            48000,
+            &resolved(hz),
+            media.id(),
+            media.path_absolute().as_ref(),
+        )
+        .is_ok()
+    }
+}
+
+fn resolved(hz: u64) -> Inputs {
+    Inputs {
+        patch: json!({"version":1,"set":{}}),
+        automation: json!([hz]),
+        macros: json!({}),
+        modulators: json!([]),
+        upstream: json!([]),
+    }
+}
+
+#[test]
+fn verified_save_opaque_resave_and_live_tail() {
+    use rizz_core::{MediaId, MediaRef, NativeInstrumentSlot};
+    use rizz_engine::{VecMediaBuffer, forge_score};
+    use rizz_persist::{Extensions, NoCodec, SaveOptions, open_project, save_atomic};
+    use std::sync::Arc;
+    let (mut p, device, clips, _) = fixture();
+    let tmp = Temp::new();
+    let base = common::track(vec![]);
+    let owner = base.id();
+    let mut prior = None;
+    for hz in [800, 200] {
+        let inputs = resolved(hz);
+        let plan = PrintPlan::prepare(&p.doc, device, &clips, 48000, &inputs, &Default::default())
+            .unwrap();
+        let path = tmp.0.join(format!("{hz}.wav"));
+        let hash = plan
+            .publish(&path, Patch::wobble(), &mut Cutoff(hz as f64))
+            .unwrap();
+        if let Some((key, content)) = prior.replace((plan.render_key().clone(), hash.clone())) {
+            assert_ne!(key, *plan.render_key());
+            assert_ne!(content, hash);
+        }
+        let media = MediaId::new();
+        let reference = MediaRef::new(
+            media,
+            path.to_str().unwrap(),
+            hash,
+            2,
+            48000,
+            plan.span().frames as u64,
+        )
+        .unwrap();
+        let wrapper = clip(media, 0, plan.span().ticks.get()).with_passthrough(
+            Passthrough::from_json(json!({(forge_score::KEY):plan.score()}).to_string()),
+        );
+        let slot = NativeInstrumentSlot {
+            id: device,
+            enabled: true,
+            patch_json: inputs.patch.to_string(),
+        };
+        let track = base
+            .clone()
+            .with_clip(Arc::new(wrapper))
+            .with_native_instrument(Some(slot.clone()))
+            .with_passthrough(Passthrough::from_json(
+                json!({"fixture-cutoff":hz}).to_string(),
+            ));
+        let doc = p
+            .doc
+            .clone()
+            .with_media(Arc::new(reference))
+            .with_track(Arc::new(track));
+        let first = tmp.0.join(format!("{hz}.rizz"));
+        let second = tmp.0.join(format!("old-{hz}.rizz"));
+        let opts = SaveOptions::default();
+        save_atomic(&first, &doc, &Extensions::default(), &Verified, &opts).unwrap();
+        let old = open_project(&first, &NoCodec).unwrap();
+        let opaque = old.document.track(owner).unwrap();
+        assert!(opaque.native_instrument().is_none());
+        assert_eq!(opaque.clips().len(), 1);
+        save_atomic(&second, &old.document, &old.extensions, &NoCodec, &opts).unwrap();
+        let mut fields: serde_json::Value =
+            serde_json::from_str(opaque.passthrough().as_json().unwrap()).unwrap();
+        fields["org.rizzdaw.forge"]["version"] = json!(2);
+        let future_track = (**opaque)
+            .clone()
+            .with_passthrough(Passthrough::from_json(fields.to_string()));
+        let future = (*old.document)
+            .clone()
+            .with_tracks(vec![Arc::new(future_track)]);
+        let future_path = tmp.0.join(format!("future-{hz}.rizz"));
+        save_atomic(
+            &future_path,
+            &future,
+            &Extensions::default(),
+            &NoCodec,
+            &opts,
+        )
+        .unwrap();
+        let restored = open_project(&future_path, &Verified).unwrap().document;
+        let inactive = restored.track(owner).unwrap();
+        assert!(inactive.native_instrument().is_none());
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(inactive.passthrough().as_json().unwrap())
+                .unwrap(),
+            fields
+        );
+        assert_eq!(
+            restored.media()[&media].content_hash(),
+            doc.media()[&media].content_hash()
+        );
+        for file in [&first, &second] {
+            let loaded = open_project(file, &Verified).unwrap().document;
+            let active = loaded.track(owner).unwrap();
+            assert_eq!(active.native_instrument(), Some(&slot));
+            let map = ConstantTempoMap::new(loaded.tempo(), 48000).unwrap();
+            let score =
+                forge_score::read(&loaded, active, device, &map, &mut Default::default()).unwrap();
+            assert_eq!(score.clips, clips);
+            assert_eq!(score.notes, plan.notes());
+            assert_eq!(score.render_key, *plan.render_key());
+        }
+        let verified =
+            PrintPlan::verify_track(&doc, owner, &slot, 48000, &inputs, media, &path).unwrap();
+        let mut node = ForgeNode::prepare(
+            ConstantTempoMap::new(doc.tempo(), 48000).unwrap(),
+            Patch::wobble(),
+            verified.notes(),
+        )
+        .unwrap();
+        let mut reader = hound::WavReader::open(&path).unwrap();
+        let mut samples = reader.samples::<f32>();
+        let frames = verified.span().frames as usize;
+        let mut channels = [Vec::with_capacity(frames), Vec::with_capacity(frames)];
+        let mut live = [vec![0.; frames], vec![0.; frames]];
+        let [l, r] = &mut live;
+        for i in (0..frames).step_by(512) {
+            if i >= 12000 && !node.has_pending_tail() {
+                break;
+            }
+            let end = (i + 512).min(frames);
+            let positions: Vec<_> = (i as i64..end as i64).collect();
+            node.render_with(
+                &positions,
+                &mut l[i..end],
+                &mut r[i..end],
+                &mut Cutoff(hz as f64),
+            );
+        }
+        assert!(l[12000..].iter().any(|x| x.abs() > 0.001));
+        for i in 0..frames {
+            for (channel, expected) in channels.iter_mut().zip(&live) {
+                let sample = samples.next().unwrap().unwrap();
+                assert_eq!(sample.to_bits(), expected[i].to_bits());
+                channel.push(sample);
+            }
+        }
+        p.media
+            .buffers
+            .insert(media, Arc::new(VecMediaBuffer::new(channels.into())));
+        p.doc = (*old.document).clone();
+        let (a, b) = common::render(p.compile(512), 512, frames);
+        // Ordinary tracks apply constant-power center pan after the print.
+        for (actual, expected) in [a, b].iter().zip(&live) {
+            assert!(
+                actual
+                    .iter()
+                    .zip(expected)
+                    .all(|(out, x)| *out == x * std::f32::consts::FRAC_1_SQRT_2),
+                "old reader backing must sound exactly once"
+            );
+        }
+        p.doc = p.doc.clone().with_tracks(vec![]);
+        assert!(
+            PrintPlan::verify_track(&doc, owner, &slot, 48000, &resolved(hz + 1), media, &path)
+                .is_err()
+        );
+        assert!(
+            PrintPlan::verify_track(&doc, owner, &slot, 48000, &inputs, clips[0].media(), &path)
+                .is_err()
+        );
+        let mut wrong = slot.clone();
+        wrong.id = DeviceId::new();
+        assert!(
+            PrintPlan::verify_track(&doc, owner, &wrong, 48000, &inputs, media, &path).is_err()
+        );
+        let mut bytes = fs::read(&path).unwrap();
+        bytes[90000] ^= 1;
+        fs::write(&path, bytes).unwrap();
+        assert!(PrintPlan::verify_track(&doc, owner, &slot, 48000, &inputs, media, &path).is_err());
+        assert!(
+            open_project(&second, &Verified)
+                .unwrap()
+                .document
+                .track(owner)
+                .unwrap()
+                .native_instrument()
+                .is_none()
+        );
+    }
+}
 impl Hooks for Cutoff {
     fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
         inputs[0].base_plain = self.0;
