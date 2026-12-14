@@ -84,6 +84,186 @@ fn patch(s: &Session, index: usize) -> Patch {
 }
 
 #[test]
+fn mixer_revision_guards_multi_send_ghost_and_key_undo() {
+    use rizz_core::DeviceSlot;
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut s = session(root.path());
+    let owner = TrackId::new();
+    let key = TrackId::new();
+    let device = DeviceId::new();
+    let color = Rgb::new(20, 30, 40);
+    let track = Track::new(owner, "Pad", color)
+        .with_devices(vec![Arc::new(DeviceSlot::new(
+            device,
+            DeviceKind::Builtin(BuiltinKind::Compressor),
+        ))])
+        .with_passthrough(Passthrough::from_json(
+            json!({"org.example.extra":{"keep":7}}).to_string(),
+        ));
+    let source = Track::new(key, "Ghost", color);
+    let doc = (**s.document())
+        .clone()
+        .with_tracks(vec![Arc::new(track), Arc::new(source)]);
+    s.editor = DocumentController::new(Arc::new(doc));
+    let room = s.add_return(ReturnKind::Reverb).unwrap();
+    let empty = s.add_return(ReturnKind::Empty).unwrap();
+    let read = |s: &Session| v2::Patch::read(s.document().track(owner).unwrap()).unwrap();
+    let initial = s.undo_len();
+    let first = Action::Send {
+        index: 0,
+        value: Some(SendSlot {
+            target: room,
+            db: -12.,
+            pre: false,
+        }),
+    };
+    let stale = s.mixer_strips()[0].intent(first).unwrap();
+    s.apply_mixer_intent(stale).unwrap();
+    assert_eq!(patch(&s, 0).send, Some(room));
+    let mut before = vec![];
+    for action in [
+        Action::Send {
+            index: 1,
+            value: Some(SendSlot {
+                target: empty,
+                db: 3.,
+                pre: true,
+            }),
+        },
+        Action::Duck(Duck {
+            source: Some(key),
+            muted_trigger: true,
+            amount_db: 12.,
+            attack_ms: 7.,
+            release_ms: 280.,
+        }),
+        Action::Key {
+            device,
+            source: Some(key),
+        },
+    ] {
+        before.push(read(&s));
+        let intent = s.mixer_strips()[0].intent(action).unwrap();
+        s.apply_mixer_intent(intent).unwrap();
+        assert!(s.apply_mixer_intent(intent).is_err());
+    }
+    let p = read(&s);
+    assert_eq!(p.sends[0].target, room);
+    assert_eq!(
+        p.sends[1],
+        v2::Send {
+            target: empty,
+            db: 3.,
+            tap: v2::Tap::PreFader
+        }
+    );
+    assert_eq!(p.duck_from, Some(key));
+    assert_eq!(p.duck.key_tap, v2::Tap::PreFader);
+    assert_eq!(
+        p.device_keys,
+        vec![v2::DeviceKey {
+            device,
+            source: key,
+            tap: v2::Tap::PostFader
+        }]
+    );
+    assert!(s.check_mix_removal(empty).is_err());
+    assert!(s.check_mix_removal(key).is_err());
+    let extra: serde_json::Value = serde_json::from_str(
+        s.document()
+            .track(owner)
+            .unwrap()
+            .passthrough()
+            .as_json()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(extra["org.example.extra"]["keep"], 7);
+    assert_eq!(s.undo_len(), initial + 4);
+    let mut map = Session::map_fields(&p);
+    map.position = Some([22., 35.]);
+    s.set_mix_patch(owner, map).unwrap();
+    let mut moved = p.clone();
+    moved.position = Some([22., 35.]);
+    assert_eq!(read(&s), moved);
+    s.apply(ModelAction::Undo).unwrap();
+    assert_eq!(read(&s), p);
+    for expected in before.into_iter().rev() {
+        s.apply(ModelAction::Undo).unwrap();
+        assert_eq!(read(&s), expected);
+    }
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(s.apply_mixer_intent(stale).is_err());
+    assert_eq!(s.undo_len(), initial);
+}
+
+#[test]
+fn mixer_compressor_header_key_uses_native_undo() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    use rizz_core::DeviceSlot;
+    use rizz_ui::views::devices::{DeviceCardData, DeviceChainData, DeviceChainView};
+    let root = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut s = session(root.path());
+    let device = DeviceId::new();
+    let id = TrackId::new();
+    let source = TrackId::new();
+    let track = Track::new(id, "Lead", Rgb::new(10, 20, 30)).with_devices(vec![Arc::new(
+        DeviceSlot::new(device, DeviceKind::Builtin(BuiltinKind::Compressor)),
+    )]);
+    let doc = (**s.document()).clone().with_tracks(vec![
+        Arc::new(track),
+        Arc::new(Track::new(source, "Kick", Rgb::new(30, 20, 10))),
+    ]);
+    s.editor = DocumentController::new(Arc::new(doc));
+    let chain = DeviceChainData {
+        target: DeviceTarget::Track(id),
+        owner_name: Some("Lead".into()),
+        sample_rate: 48000,
+        devices: vec![DeviceCardData::builtin(
+            device,
+            BuiltinKind::Compressor,
+            &[],
+        )],
+        available_devices: vec![],
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(820., 480.))
+        .with_context_setup(rizz_ui::theme::install)
+        .build_ui_state(
+            move |ui, (s, view): &mut (Session, DeviceChainView)| {
+                let (_, edit) = view.show_routed(ui, &chain, s.mixer_strips().first());
+                if let Some(intent) = edit {
+                    s.apply_mixer_intent(intent).unwrap();
+                }
+            },
+            (s, DeviceChainView::new()),
+        );
+    h.run_steps(3);
+    // The separate internal/external detector control is also labelled Key.
+    h.get_by_role_and_label(egui::Role::Button, "Key").click();
+    h.run_steps(4);
+    h.get_by_label("Kick").click();
+    h.run_steps(4);
+    let s = &mut h.state_mut().0;
+    assert_eq!(s.undo_len(), 1);
+    let read = |s: &Session| {
+        v2::Patch::read(s.document().track(id).unwrap())
+            .unwrap()
+            .device_keys
+    };
+    assert_eq!(
+        read(s),
+        [v2::DeviceKey {
+            device,
+            source,
+            tap: v2::Tap::PostFader
+        }]
+    );
+    s.apply(ModelAction::Undo).unwrap();
+    assert!(read(s).is_empty());
+}
+
+#[test]
 fn folders_save_reopen_ungroup_without_rerouting_or_submitting_a_plan() {
     use rizz_ui::model::folders::FolderEdit;
     let root = Staging::new(&std::env::temp_dir()).unwrap();

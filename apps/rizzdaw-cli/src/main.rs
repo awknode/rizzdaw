@@ -8,6 +8,7 @@ mod agent;
 mod alignment;
 mod analyze;
 mod args;
+mod critique;
 mod new_song;
 mod project;
 mod rack;
@@ -44,6 +45,7 @@ USAGE:
     rizzdaw-cli chains ["Factory name" ["Track name"]]
     rizzdaw-cli analyze <audio.wav>
     rizzdaw-cli listen <project.rizz|audio.wav> [--range FIRST:LAST] [--track NAME | --bpm BPM]
+    rizzdaw-cli critique <project.rizz> --style STYLE [--range FIRST:LAST]
     rizzdaw-cli review <project> --revision HASH --start TICKS --end TICKS [--track ID ...] [--cancel-file PATH]
     rizzdaw-cli align <reference.wav> <recorded.wav>
     rizzdaw-cli new-song <new-folder> [--bars N] [--bpm N] [--root N] [--scale major|minor] [--swing N]
@@ -82,7 +84,7 @@ REVIEW (local, read-only; JSON on stdout, errors on stderr):
 
 NEW SONG:
     Creates Song.rizz with editable Chords, Bass and Lead plus their WAVs.
-    Choose a new folder, 1-16 bars, MIDI root 24-84 and swing 0-60 percent.
+    Choose a new folder, 1-64 bars, MIDI root 24-84 and swing 0-60 percent.
 
 RENDER:
     Opens the project with rizz-persist, blocking-imports all referenced
@@ -171,6 +173,7 @@ fn run() -> u8 {
         }
         Some("analyze") => return analyze::run(&argv[1..]),
         Some("listen") => return review::listen::run(&argv[1..]),
+        Some("critique") => return critique::run(&argv[1..]),
         Some("review") => return review::run(&argv[1..]),
         Some("style") => return style::run(&argv[1..]),
         Some("align") => return alignment::run(&argv[1..]),

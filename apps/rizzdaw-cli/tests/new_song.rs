@@ -126,6 +126,27 @@ fn portable_song_matches_its_backings_and_responds_to_note_edits() {
 }
 
 #[test]
+fn long_song_keeps_all_three_editable_parts() {
+    let temp = Temp::new();
+    let out = cli(
+        &temp.0,
+        &["new-song", "Long", "--bars", "64", "--bpm", "960"],
+        true,
+    );
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply["bars"], 64);
+    let loaded = open_project(&temp.0.join("Long/Song.rizz"), &NoCodec).unwrap();
+    assert!(loaded.warnings.is_empty());
+    assert_eq!(loaded.document.tracks().len(), 3);
+    for track in loaded.document.tracks() {
+        let clip = &track.clips()[0];
+        assert_eq!(clip.length().get(), 245_760);
+        let fields: Value = serde_json::from_str(clip.passthrough().as_json().unwrap()).unwrap();
+        assert_eq!(fields["org.rizzdaw.pattern"]["midi"]["bars"], 64);
+    }
+}
+
+#[test]
 fn refuses_overwrites_traversal_and_bad_options_without_output() {
     let temp = Temp::new();
     let old = temp.0.join("Old");
@@ -139,7 +160,7 @@ fn refuses_overwrites_traversal_and_bad_options_without_output() {
         &["Old/../New"],
         &["Link/New"],
         &["New", "--bars", "0"],
-        &["New", "--bars", "17"],
+        &["New", "--bars", "65"],
         &["New", "--scale", "m"],
         &["New", "--root", "23"],
         &["New", "--bpm", "NaN"],

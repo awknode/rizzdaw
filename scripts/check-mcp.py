@@ -289,10 +289,15 @@ def verify(cli, folder):
 
     listing, songs, catalog, inspect = session(request('tools/list'), tool('songs'),
                                                tool('actions'), tool('inspect', song=song))
-    readonly = {'rizz_actions', 'rizz_songs', 'rizz_inspect', 'rizz_plan', 'rizz_analyze', 'rizz_align', 'rizz_wavs'}
+    readonly = {'rizz_actions', 'rizz_style', 'rizz_songs', 'rizz_inspect', 'rizz_plan', 'rizz_analyze', 'rizz_align', 'rizz_wavs'}
     assert {t['name'] for t in listing['result']['tools']} == readonly
     assert data(songs)['songs'] == [song]
     assert any(a['op'] == 'mix' for a in data(catalog)['actions'])
+    before = set(folder.iterdir())
+    styles, unexpected = session(tool('style'), tool('style', path='..'))
+    expected = subprocess.run([cli, 'style', 'list'], capture_output=True, check=True, timeout=15)
+    assert data(styles) == json.loads(expected.stdout)
+    assert unexpected['error']['code'] == -32602 and set(folder.iterdir()) == before
     revision = data(inspect)['revision']
     actions = [{'op': 'mix', 'track': 'Lead', 'pan': -0.375}]
     recipe = dict(version=1, revision=revision, actions=actions)

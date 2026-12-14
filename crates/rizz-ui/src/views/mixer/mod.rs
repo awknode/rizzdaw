@@ -10,6 +10,7 @@
 mod interaction;
 mod levels;
 mod routing;
+mod sends;
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
 pub use routing::{Bus, Route, RoutingEdit};
@@ -101,6 +102,8 @@ pub struct MixerView {
     expanded: bool,
     levels: HashMap<Option<TrackId>, levels::Levels>,
     pub(crate) reduction: HashMap<Option<TrackId>, f32>,
+    pub(crate) strips: HashMap<TrackId, crate::vm::mixer::Strip>,
+    pub(crate) revision: Option<u64>,
     pub(crate) routes: Option<HashMap<TrackId, Route>>,
     pub(crate) routing_edit: Option<RoutingEdit>,
     selected: Option<TrackId>,
@@ -143,7 +146,14 @@ impl MixerView {
         }
         if self.routes.is_some() && ui.available_width() > 100. {
             ui.menu_button("+ Return", |ui| {
-                for (label, bus) in [("Room return", Bus::Room), ("Echo return", Bus::Echo)] {
+                for (label, bus) in [
+                    ("Reverb return", Bus::Room),
+                    ("Delay return", Bus::Echo),
+                    ("Empty return", Bus::Empty),
+                    ("Group", Bus::Group),
+                    ("Room return", Bus::Room),
+                    ("Echo return", Bus::Echo),
+                ] {
                     if ui.button(label).clicked() {
                         self.routing_edit = Some(RoutingEdit::Add(bus));
                         ui.close();
@@ -281,7 +291,15 @@ impl MixerView {
         }
         let mut y = rect.top() + 25.;
         if let Some(routes) = &self.routes {
-            y += routing::send(ui, rect, data, bank, routes, &mut self.routing_edit);
+            y += routing::send(
+                ui,
+                rect,
+                data,
+                bank,
+                routes,
+                self.strips.get(&data.track_id),
+                &mut self.routing_edit,
+            );
         }
         let compact = height < 260. || w < 110.;
 

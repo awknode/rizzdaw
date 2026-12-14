@@ -10,6 +10,7 @@ use rizz_core::{BuiltinKind, DeviceId, Passthrough, TempoBpm, Ticks, Track};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::modulators::inserts::Controls;
 use crate::plan::{DeviceInfo, DeviceSig};
 
 const KEY: &str = "org.rizzdaw.effect-lanes";
@@ -166,7 +167,7 @@ fn evaluate_at(points: &[Point], at: i64, time: impl Fn(i64) -> i64) -> Option<f
 }
 
 pub(crate) struct Curve {
-    id: u32,
+    pub(crate) id: u32,
     bounds: std::ops::RangeInclusive<f64>,
     samples: Vec<Point>,
     clock_points: Vec<Point>,
@@ -330,13 +331,14 @@ fn override_controls(info: &DeviceInfo, scratch: &ParamBlock, at: i64) {
 pub(crate) fn clocked(
     proc: &mut rizz_dsp::clocked::Effect,
     info: &DeviceInfo,
-    scratch: &ParamBlock,
+    controls: Controls<'_>,
     [l, r]: [&mut [f32]; 2],
     positions: impl Iterator<Item = (i64, TempoBpm)>,
     map: &ConstantTempoMap,
     key: Option<(&[f32], &[f32])>,
 ) {
-    let automated = !info.curves.is_empty();
+    let scratch = controls.scratch;
+    let automated = !info.curves.is_empty() || !info.modulation.is_empty();
     if automated {
         copy_controls(info, scratch);
     }
@@ -357,6 +359,7 @@ pub(crate) fn clocked(
             for c in &info.curves {
                 scratch.set(c.id as usize, c.value_on(start, previous) as f32);
             }
+            controls.apply(info, start, l.len() - first - 1);
             scratch
         } else {
             while span
@@ -387,7 +390,7 @@ pub(crate) fn clocked(
 pub(crate) fn builtin<'a>(
     proc: &mut dyn Processor,
     info: &DeviceInfo,
-    scratch: &ParamBlock,
+    controls: Controls<'_>,
     l: &mut [f32],
     r: &mut [f32],
     positions: impl Iterator<Item = &'a i64>,
@@ -395,9 +398,12 @@ pub(crate) fn builtin<'a>(
 ) {
     // Never write into the document's fast-parameter block. Preserve the
     // processor's own smoothing, envelope, and coefficient-update phases.
+    let scratch = controls.scratch;
+    let frames = l.len();
     copy_controls(info, scratch);
     for (i, ((left, right), &at)) in l.iter_mut().zip(r).zip(positions).enumerate() {
         override_controls(info, scratch, at);
+        controls.apply(info, at, frames - i - 1);
         let l = std::slice::from_mut(left);
         let r = std::slice::from_mut(right);
         if let Some((a, b)) = key {

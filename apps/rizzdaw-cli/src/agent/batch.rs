@@ -77,6 +77,24 @@ fn step(
     Ok(next)
 }
 
+/// Check a proposed critique route through the same selector, catalog and
+/// graph checks as `plan`. Only `route` is admitted; it never resolves files.
+pub(crate) fn route_is_valid(doc: &Arc<Document>, proposal: &Value) -> bool {
+    if proposal["op"] != "route" {
+        return false;
+    }
+    let Ok(action) = serde_json::from_value(proposal.clone()) else {
+        return false;
+    };
+    step(
+        doc,
+        &action,
+        &mut edit::AudioInputs::new(Path::new("")),
+        &mut Extensions::default(),
+    )
+    .is_ok()
+}
+
 pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Result<Value> {
     // Read stdin first so a slow producer cannot hold a stale source snapshot.
     let recipe = recipe(input)?;

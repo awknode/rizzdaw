@@ -405,3 +405,100 @@ passed 11+5, including the exact graph errors, sibling send preservation and
 test compilation and Clippy failed at `tests/synth.rs` because the new test
 did not unwrap `with_source_offset`. Corrected in `a3e1eec`; rerun required.
 This recipe check does not run the native plugin portion of NightDrive.
+
+## `c8b90d5` · full Linux candidate · 18 of 19 stages passed
+
+Ran the revision-pinned `candidate_gate.py c8b90d5` under Xvfb, two Cargo
+jobs and two test threads in `build_slot.py`. Local stage logs are under
+`/tmp/opencode/nl1-8894eaf/gate-c8b90d5daa/`. Exit 1 after 21 min 31 s.
+
+* `cargo test --locked --workspace --no-fail-fast`: 1,747 passed, two failed,
+  30 ignored. The long-pattern front-trim test, the Shaper host/bypass test,
+  Crush owner and reopen tests and the shell screenshot suite passed.
+* `palette::tests::keywords_match_with_penalty` selected the mixer window
+  for `rewind`. `2064b51` orders explicit words above scattered matches.
+* `refuses_overwrites_traversal_and_bad_options_without_output` still expected
+  17 bars to fail. `cffe964` rejects 65, tests 64 through new-song/reopen and
+  checks a desktop preview note at tick 245759. Both fixes await a rerun.
+* Formatting, performance and journey checks, strict workspace Clippy, 83
+  fault-injection suite tests, dependency/clean-room/CPAL/asset checks, six
+  performance tests, debug and release builds, and all 18 GUI journeys passed.
+* Afterglow, showcase, 80 renders / 120 parity comparisons, factory byte
+  comparison and six style checks passed. No native Windows or hardware results.
+
+### X2 and X3 · host acceptance from `c8b90d5`
+
+`cargo test --locked --workspace --no-fail-fast` above included 14 Shaper
+and ten Crush DSP passes (transfer points, bias, aliasing, bit and rate
+reduction, deterministic jitter), plus all three `bass_effects` host tests.
+The Shaper impulse at 2,000 arrived at 2,120 with exact bypass across all
+three modes and five partitions. Crush carried state only for the same
+owner and reproduced its seeded stereo jitter on reopen. [Host review](nl1-bass-host-review.md)
+`c01a0cb` approved the frozen host diff. Verified origin task tips T-255
+`33bfeb7`, T-256 `a5414ef`.
+
+### A5 · critique follow-up `20bada3`
+
+`two-astra/nl1-critique-12ff2731f1.log`: `cargo fmt --check`,
+`cargo test --locked -p rizzdaw-cli --bin rizzdaw-cli -- critique:: studio::`
+(19 passed), `cargo test --locked -p rizzdaw-cli --test agent --test critique --test route_v2 --test listen --no-fail-fast`
+(23 passed), `cargo clippy --locked -p rizzdaw-cli --all-targets -- -D warnings`
+all passed. Bass evidence now disagrees with the master in both directions
+in a regression. The route check uses the measured duck and rejects feedback.
+
+### X1, X4 and prepared playback · `608fb6d`
+
+`two-astra/nl1-seek-1b4bf3a6a6.log` passed `cargo fmt --check` and:
+
+```sh
+cargo test --locked -p rizz-engine --lib -- modulators:: engine::
+cargo test --locked -p rizz-engine --test modulation_inserts --test effect_lanes --test transport --test rt_safety --test wobble_inserts --test clocked_effects --test bass_effects --test synth --no-fail-fast
+cargo clippy --locked -p rizz-dsp -p rizz-engine --all-targets -- -D warnings
+```
+
+16 library and 70 integration tests passed. Squash at 600 Hz matched the
+−40→−32 and −6→−19.5 dBFS curves within 0.5 dB. Auto Filter's real A3
+detector found 1/8 at 140 BPM (±3%); wraps and delay compensation passed.
+These supplement the nine Squash and 14 Auto Filter DSP passes at `c8b90d5`.
+[Independent host review](nl1-insert-host-review.md). M7 assignment belongs
+to the structural pattern work. The prepared seek cases cover the resident
+engine only, with a 600 s prefix cap. The desktop still needs cancellation
+before any fast-path parameter or media revision change.
+
+## `3c0ff06201ff59de2964f36276870a854c2d477b` · published Linux preview
+
+19/19 stages passed with two Cargo jobs, two test threads and Xvfb. Command
+and result log directory: `gate-3c0ff06201/`, service `nl1-gate-3c0ff06`.
+Each log's first line pins the SHA. The release CLI and plugin below used
+`CARGO_PROFILE_RELEASE_DEBUG=0`. No reference images were regenerated.
+
+```sh
+cargo fmt --all -- --check
+cargo check --locked --manifest-path benches/perf/Cargo.toml
+cargo check --locked --manifest-path tests/journeys/Cargo.toml --tests --features gui
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace --no-fail-fast
+cargo test --locked -p rizz-persist --features fault-injection
+cargo deny --offline check licenses bans advisories
+pwsh -NoProfile -File scripts/cleanroom-check.ps1
+python3 tools/check-cpal.py
+python3 tools/check-assets.py --base origin/main
+cargo test --locked --manifest-path benches/perf/Cargo.toml
+cargo build --locked -p rizzdaw-cli -p rizz-test-plugin
+cargo test --locked --manifest-path tests/journeys/Cargo.toml --features gui
+cargo build --release --locked -p rizzdaw-cli -p rizz-test-plugin
+python3 scripts/check-afterglow.py --cli "$cli"
+python3 tools/check-renders.py "$cli"
+python3 tools/render-parity.py "$cli" "$out" --revision 3c0ff06201ff59de2964f36276870a854c2d477b --profile 'release debug=0' --plugin "$plugin"
+python3 -B examples/factory/generate.py "$cli" --check --render
+python3 -B examples/styles/check.py "$cli"
+```
+
+Workspace: 1,755 passed, zero failed, 30 ignored. Both earlier failures
+passed, including the 64-bar reopen and 65-bar rejection checks. Separate
+runs: 83 persistence, six perf, 18 GUI journeys and six style checks passed.
+All 80 renders / 120 parity comparisons, showcase and factory byte checks
+passed. Afterglow matched the original PCM24 SHA-256 `90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af`
+at 64/512/4096. Verified the three protected routing blobs, preview ancestry,
+`git diff --check 8761ae8..3c0ff06`, and the live preview tip after push.
+Native Windows, device soak, milestone journeys and Forge performance remain open.

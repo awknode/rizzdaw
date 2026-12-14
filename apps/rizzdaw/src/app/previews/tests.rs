@@ -125,6 +125,22 @@ fn same_id_recipe_update_and_media_replacement_invalidate_the_right_data() {
 }
 
 #[test]
+fn long_pattern_previews_keep_the_last_tick() {
+    let mut pattern = json!({"version":1, "instrument":"synth", "midi":{
+        "version":1,"bars":64,"root":11,"tone":"Prism","scale":"Major","step":320,
+        "notes":[{"start":245759,"duration":1,"key":62,"velocity":110}]
+    }});
+    let src = roll(&pattern).unwrap();
+    assert_eq!(src.roll_ticks, Some(245_760));
+    let Music::Roll { notes, .. } = src.music.as_ref() else {
+        panic!("expected roll")
+    };
+    assert_eq!(notes[0].tick, 245_759);
+    pattern["midi"]["bars"] = json!(65);
+    assert!(roll(&pattern).is_none());
+}
+
+#[test]
 fn unsupported_or_partial_data_falls_back_without_guessing() {
     let mut rack = json!(Rack::default());
     rack["pads"][3]["steps"][15] = json!(128);
