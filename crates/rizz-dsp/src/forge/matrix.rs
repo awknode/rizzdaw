@@ -13,6 +13,55 @@ pub enum Source {
     Macro(u8),
     Constant,
 }
+/// V8 supplies shared LFO samples and previous smoothed macros before evaluation.
+#[derive(Default)]
+pub struct Sources {
+    pub lfo: [f32; 4],
+    pub env: [f32; 3],
+    pub macros: [f32; 8],
+    pub wheel: f32,
+    pub bend: f32,
+    pub pressure: f32,
+    velocity: f32,
+    key: f32,
+    random: f32,
+}
+
+impl Sources {
+    pub fn note(&mut self, note: super::voice::Note) {
+        self.velocity = note.velocity;
+        self.key = (f32::from(note.seed.key) - 48.) / 79.;
+        // SplitMix64, reserved note-random stream (counter zero).
+        let mut z = (note.seed.note_tick as u64
+            ^ u64::from(note.seed.key).wrapping_mul(0xd1342543de82ef95))
+        .wrapping_add(0x72616e646f6d);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        self.random = ((z ^ (z >> 31)) >> 40) as f32 / 8388608. - 1.;
+    }
+
+    pub fn read(&self, source: Source) -> f32 {
+        let at = |values: &[f32], n: u8| {
+            values
+                .get(usize::from(n.wrapping_sub(1)))
+                .copied()
+                .unwrap_or_default()
+        };
+        match source {
+            Source::Lfo(n) => at(&self.lfo, n),
+            Source::Env(n) => at(&self.env, n),
+            Source::Macro(n) => at(&self.macros, n),
+            Source::Wheel => self.wheel,
+            Source::Pressure => self.pressure,
+            Source::Bend => self.bend,
+            Source::Velocity => self.velocity,
+            Source::Key => self.key,
+            Source::Random => self.random,
+            Source::Constant => 1.,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Route {
     pub source: Source,
@@ -57,12 +106,97 @@ pub trait ScopeCheck {
 
 impl ScopeCheck for Matrix {
     fn violation(
-        _: &[Option<Route>; 16],
-        _: [bool; 4],
-        _: impl Fn(ParamId) -> Target,
+        slots: &[Option<Route>; 16],
+        global: [bool; 4],
+        target: impl Fn(ParamId) -> Target,
     ) -> Option<u8> {
-        None
+        let shared = |n: u8| n != 0 && global.get(usize::from(n) - 1) == Some(&true);
+        // One-based dependency sets grow monotonically, including through cycles.
+        let mut macros = [false; 9];
+        let mut depths = [false; 17];
+        loop {
+            let before = (macros, depths);
+            for (i, slot) in slots.iter().enumerate() {
+                let Some(route) = slot else { continue };
+                let local = |s| match s {
+                    Source::Constant => false,
+                    Source::Lfo(n) => !shared(n),
+                    Source::Macro(n) => macros.get(usize::from(n)).copied().unwrap_or(true),
+                    _ => true,
+                };
+                if depths[i + 1] || local(route.source) || route.via.is_some_and(local) {
+                    match target(route.dest) {
+                        Target::Lfo(n) if shared(n) => return Some((i + 1) as u8),
+                        Target::Macro(n @ 1..=8) => macros[usize::from(n)] = true,
+                        Target::Depth(n @ 1..=16) => depths[usize::from(n)] = true,
+                        _ => {}
+                    }
+                }
+            }
+            if before == (macros, depths) {
+                return None;
+            }
+        }
     }
+}
+
+#[test]
+fn feedback_scope_reaches_global_through_macro_and_depth() {
+    let mut slots = [None; 16];
+    let target = |id: ParamId| match id.0 {
+        0 => Target::Lfo(4),
+        1 => Target::Depth(1),
+        _ => Target::Macro(8),
+    };
+    for (i, source) in [
+        Source::Lfo(4),
+        Source::Macro(8),
+        Source::Lfo(4),
+        Source::Constant,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        slots[i] = Some(Route {
+            source,
+            via: None,
+            dest: ParamId(i as u16),
+            depth: 0.,
+        });
+    }
+    assert_eq!(Matrix::violation(&slots, [true; 4], target), None);
+    slots[3].as_mut().unwrap().via = Some(Source::Pressure);
+    assert_eq!(Matrix::violation(&slots, [true; 4], target), Some(1));
+}
+
+#[test]
+fn interrupted_ramp_uses_previous_output() {
+    crate::alloc_guard::assert_no_alloc(|| {
+        let mut matrix = Matrix::default();
+        let dest = Destination {
+            ramp_samples: 2,
+            ..cutoff()
+        };
+        for (sample, (base_plain, expected)) in
+            [(200., 200.), (400., 300.), (100., 200.), (100., 100.)]
+                .into_iter()
+                .enumerate()
+        {
+            assert_eq!(
+                matrix.evaluate(
+                    &dest,
+                    TrackInput {
+                        sample: sample as i64,
+                        base_plain,
+                        offset: 0.
+                    },
+                    &[None; 16],
+                    |_| 0.
+                ),
+                expected
+            );
+        }
+    });
 }
 
 #[test]
@@ -112,16 +246,68 @@ pub trait ModMatrix: Send {
     ) -> f64;
 }
 #[derive(Default)]
-pub struct Matrix;
+pub struct Matrix {
+    target: Option<f64>,
+    output: f64,
+    start: f64,
+    elapsed: u32,
+}
 impl ModMatrix for Matrix {
     fn evaluate(
         &mut self,
-        _: &Destination,
-        _: TrackInput,
-        _: &[Option<Route>; 16],
-        _: impl Fn(Source) -> f32,
+        dest: &Destination,
+        input: TrackInput,
+        slots: &[Option<Route>; 16],
+        read: impl Fn(Source) -> f32,
     ) -> f64 {
-        0.
+        // Renderer supplies a snapshot (including slot depths), never a live
+        // read of another destination currently being updated.
+        let mut sum = input.offset;
+        for route in slots.iter().flatten().filter(|r| r.dest == dest.id) {
+            let delta = f64::from(read(route.source))
+                * f64::from(route.depth)
+                * f64::from(route.via.map_or(1., &read));
+            if delta.is_finite() {
+                sum += delta;
+            }
+        }
+        let base = if input.base_plain.is_finite() {
+            input.base_plain
+        } else {
+            dest.min
+        };
+        let lo = dest.min;
+        let hi = dest.max;
+        let target = if sum == 0. || sum.is_nan() {
+            base
+        } else {
+            match dest.taper {
+                Taper::Linear => lo + ((base - lo) / (hi - lo) + sum).clamp(0., 1.) * (hi - lo),
+                Taper::Log => {
+                    let ratio = hi / lo;
+                    let x = (base / lo).ln() / ratio.ln() + sum;
+                    if x >= 1. {
+                        hi
+                    } else {
+                        lo * ratio.powf(x.max(0.))
+                    }
+                }
+                _ => return base,
+            }
+        };
+        let n = dest.ramp_samples;
+        if self.target.map(f64::to_bits) != Some(target.to_bits()) {
+            self.start = self.output;
+            self.elapsed = if self.target.is_none() { n } else { 0 };
+            self.target = Some(target);
+        }
+        self.elapsed = self.elapsed.saturating_add(1);
+        self.output = if self.elapsed >= n {
+            target
+        } else {
+            self.start + (target - self.start) * (f64::from(self.elapsed) / f64::from(n))
+        };
+        self.output
     }
 }
 
