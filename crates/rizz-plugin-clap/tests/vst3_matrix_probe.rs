@@ -24,9 +24,7 @@ fn compatibility_matrix() {
         eprintln!("\n=== {name} ===");
         let mut host = PluginHostService::new_with_clap(cache.clone());
         let iid = PluginInstanceId::new();
-        if instrument
-            && let Err(e) = host.authorize_instrument(iid, &id)
-        {
+        if instrument && let Err(e) = host.authorize_instrument(iid, &id) {
             eprintln!("  authorize: SKIP {e}");
             continue;
         }
