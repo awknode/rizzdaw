@@ -207,7 +207,7 @@ fn night_market_paired_gain_journey() {
     assert!(s.is_dirty());
     let before = reference(s);
     let path = pairing::directory(&s.paths).unwrap().join("journey.json");
-    app.link.server = Some(Server::start(s, &path, false, true).unwrap());
+    app.link.server = Some(Server::review_fixture(s, &path).unwrap());
     let pair: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     macro_rules! request {
         ($body:expr) => {{

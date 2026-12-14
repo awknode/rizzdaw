@@ -64,7 +64,7 @@ fn proposal_round_trip_and_real_local_buttons() {
     let path = pairing::directory(&app.session.paths)
         .unwrap()
         .join("gain.json");
-    app.link.server = Some(Server::start(&app.session, &path, false, true).unwrap());
+    app.link.server = Some(Server::review_fixture(&app.session, &path).unwrap());
     let pair = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     h.run_steps(6);
     let hello = roundtrip(
@@ -216,7 +216,7 @@ fn pair_app(app: &mut RizzApp, allow: bool) -> Value {
     let path = pairing::directory(&app.session.paths)
         .unwrap()
         .join("fresh.json");
-    app.link.server = Some(Server::start(&app.session, &path, allow, false).unwrap());
+    app.link.server = Some(Server::start(&app.session, &path, allow).unwrap());
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
@@ -386,12 +386,12 @@ fn pairing_and_status_are_private_fresh_and_read_only() {
     let token = pair["token"].as_str().unwrap();
     assert_eq!(token.len(), 32);
     assert_eq!(uuid::Uuid::parse_str(token).unwrap().get_version_num(), 4);
-    assert!(Server::start(&app.session, &path, true, false).is_err());
+    assert!(Server::start(&app.session, &path, true).is_err());
     assert_eq!(
         serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(),
         pair
     );
-    assert!(Server::start(&app.session, &dir.path().join("outside.json"), true, false).is_err());
+    assert!(Server::start(&app.session, &dir.path().join("outside.json"), true).is_err());
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
