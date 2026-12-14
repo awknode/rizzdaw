@@ -4,7 +4,8 @@ param(
     [ValidateSet('Night Market','Afterglow Mix','Gravity','Neon Cathedral','Paper Lanterns')]
     [string] $Song = 'Night Market',
     [switch] $Audio,
-    [switch] $BuildOnly
+    [switch] $BuildOnly,
+    [switch] $Release
 )
 $ErrorActionPreference = 'Stop'
 $songs = @{
@@ -20,8 +21,10 @@ $originalAudio = $env:RIZZ_AUDIO
 Push-Location $root
 try {
     $manifest = 'experimental/rune/Cargo.toml'
+    $profileArgs = @()
+    if ($Release) { $profileArgs += '--release' }
     if ($BuildOnly) {
-        & cargo build --locked --manifest-path $manifest --bin studio
+        & cargo build --locked @profileArgs --manifest-path $manifest --bin studio
     } else {
         $project = Get-Item -LiteralPath (Join-Path (Join-Path $root 'examples') $songs[$Song])
         $destination = Join-Path ([IO.Path]::GetTempPath()) ('Rune-Studio-' + [guid]::NewGuid())
@@ -32,7 +35,7 @@ try {
         $env:RIZZ_PROJECT = Join-Path $destination $project.Name
         $env:RIZZ_AUDIO = if ($Audio) { '1' } else { '0' }
         Write-Host "Test session and exported files: $destination"
-        & cargo run --locked --manifest-path $manifest --bin studio
+        & cargo run --locked @profileArgs --manifest-path $manifest --bin studio
     }
     if ($LASTEXITCODE -ne 0) { throw "Rune Studio returned $LASTEXITCODE" }
 } finally {
