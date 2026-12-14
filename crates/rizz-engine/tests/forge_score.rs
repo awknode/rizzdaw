@@ -2,6 +2,7 @@
 mod common;
 
 use common::*;
+use rizz_core::engine_api::EngineCommandSink;
 use rizz_core::{
     Clip, ClipId, ConstantTempoMap, DeviceId, MediaId, Passthrough, Samples, Track,
     document::Blake3Hex,
