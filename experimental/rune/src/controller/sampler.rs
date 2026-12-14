@@ -42,6 +42,21 @@ impl DocumentController {
         hit: Option<usize>,
         reverse: bool,
     ) -> Result<ClipId> {
+        let (_, region) = self.sampler_region(id)?;
+        let cuts = std::array::from_fn(|i| region.len() * i / 16);
+        self.print_sampler_cuts(id, rack, hit, cuts, [reverse; 16])
+    }
+
+    /// Native-frame boundaries relative to the selected clip, end exclusive.
+    /// Direction belongs to the source slot, even if multiple pads map to it.
+    pub fn print_sampler_cuts(
+        &mut self,
+        id: ClipId,
+        rack: &Rack,
+        hit: Option<usize>,
+        cuts: [usize; 17],
+        reverse: [bool; 16],
+    ) -> Result<ClipId> {
         let (audio, region) = self.sampler_region(id)?;
         let track = self
             .project()
@@ -62,18 +77,69 @@ impl DocumentController {
             "Expected a one-bar slice rack"
         );
         ensure!(
-            hit.is_some() || rack.pads.iter().any(|p| p.steps.iter().any(|&v| v > 0)),
+            hit.is_some() || (0..rack.pads.len()).any(|i| rack.active(i)),
             "Place a slice on the grid first"
         );
+        ensure!(
+            cuts[16] <= region.len() && cuts.windows(2).all(|w| w[0] < w[1]),
+            "Slice boundaries must increase within the selected clip"
+        );
+        let solo = hit
+            .map(|i| -> Result<usize> {
+                let pad = rack.pads.get(i).context("Pad outside this rack")?;
+                // Rack validation enforces canonical slice:1 through slice:16.
+                Ok(pad.sound[6..].parse::<usize>()? - 1)
+            })
+            .transpose()?;
         self.audio.ensure_ready()?;
         let rate = audio.sample_rate();
         let left = audio.channel(0);
         let right = audio.channel(usize::from(audio.num_channels() > 1));
-        let mut bank: Vec<_> = region.map(|i| [left[i], right[i]]).collect();
-        if reverse {
-            let n = bank.len();
-            for i in 0..16 {
-                bank[n * i / 16..n * (i + 1) / 16].reverse();
+        // A solo uses exactly its own width so pitch and decay give a natural
+        // duration. Bars pad short slots with silence, never adjacent audio.
+        let width = match solo {
+            Some(i) => cuts[i + 1] - cuts[i],
+            None => cuts.windows(2).map(|w| w[1] - w[0]).max().unwrap_or(0),
+        };
+        ensure!(
+            width <= 3_000_000 / 16,
+            "Trim slices to at most 187,500 frames each"
+        );
+        // Keep the Rack's exact rounding (including its last remainder) for
+        // unedited banks, rather than applying a padding fade to short slots.
+        let even: [usize; 17] = std::array::from_fn(|i| region.len() * i / 16);
+        let frames = if cuts == even {
+            region.len()
+        } else {
+            width * 16
+        };
+        let mut bank = vec![[0.; 2]; frames];
+        for i in 0..16 {
+            if solo.is_some_and(|index| i != index) {
+                continue;
+            }
+            let slot = &mut bank[frames * i / 16..frames * (i + 1) / 16];
+            let n = cuts[i + 1] - cuts[i];
+            let start = region.start + cuts[i];
+            // Rack ramps the ends of each slot. De-click an earlier transition
+            // to padding ourselves, after reversal, in playback order.
+            let fade = if n < slot.len() {
+                (n / 3).min(rate as usize / 500)
+            } else {
+                0
+            };
+            for (j, frame) in slot[..n].iter_mut().enumerate() {
+                let k = start + if reverse[i] { n - 1 - j } else { j };
+                let gain = if j >= n - fade {
+                    (n - 1 - j) as f32 / fade as f32
+                } else {
+                    1.
+                };
+                ensure!(
+                    left[k].abs() <= 32. && right[k].abs() <= 32.,
+                    "Invalid or excessive sample level"
+                );
+                *frame = [left[k] * gain, right[k] * gain];
             }
         }
         let pcm = match hit {
@@ -82,6 +148,10 @@ impl DocumentController {
         }
         .map_err(anyhow::Error::msg)?;
         drop(bank);
+        ensure!(
+            44 + pcm.len() as u64 * 8 <= self.import_remaining,
+            "Resident import budget exhausted"
+        );
         let path = self
             .source
             .with_file_name(format!("Rune Slice {}.wav", MediaId::new()));
@@ -188,6 +258,61 @@ mod tests {
         assert_eq!(pcm.frames(), 96000);
         assert!(pcm.channel(0)[..24000].iter().all(|&s| s == 0.));
         assert!(pcm.channel(0)[24000..27000].iter().any(|&s| s != 0.));
+        Ok(())
+    }
+
+    #[test]
+    fn custom_cuts_keep_natural_solo_length_and_silence_between_repeats() -> Result<()> {
+        let (_dir, mut ctl, id, mut rack) = source(|_| {})?;
+        let (audio, _) = ctl.sampler_region(id)?;
+        let mut cuts = std::array::from_fn(|i| i * 3000);
+        cuts[0] = 200;
+        cuts[1] = 2200;
+        let mut reverse = [false; 16];
+        reverse[0] = true;
+        rack.resize(4, 16).map_err(anyhow::Error::msg)?;
+        rack.pads[0].expression[0].ratchets[4] = 2;
+        let solo = ctl.print_sampler_cuts(id, &rack, Some(0), cuts, reverse)?;
+        let clip = ctl.project().tracks()[0].clip(solo).unwrap();
+        let hit = ctl.native_audio(clip.media()).unwrap();
+        assert_eq!(hit.frames(), 2000);
+        assert_eq!(hit.channel(0)[200], audio.channel(0)[13999]);
+        let bar = ctl.print_sampler_cuts(id, &rack, None, cuts, reverse)?;
+        let clip = ctl.project().tracks()[0].clip(bar).unwrap();
+        let pcm = ctl.native_audio(clip.media()).unwrap();
+        for onset in [24000, 27000] {
+            assert_eq!(
+                &pcm.channel(0)[onset + 100..onset + 1900],
+                &hit.channel(0)[100..1900]
+            );
+            assert!(
+                pcm.channel(0)[onset + 2000..onset + 3000]
+                    .iter()
+                    .all(|&x| x == 0.)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn crossed_or_stale_cuts_and_exhausted_budget_cannot_publish() -> Result<()> {
+        let (dir, mut ctl, id, rack) = source(|_| {})?;
+        let even = std::array::from_fn(|i| i * 3000);
+        for (edge, value) in [(1, 0), (3, 1), (16, usize::MAX)] {
+            let mut cuts = even;
+            cuts[edge] = value;
+            assert!(
+                ctl.print_sampler_cuts(id, &rack, None, cuts, [false; 16])
+                    .is_err()
+            );
+        }
+        ctl.import_remaining = 0;
+        assert!(
+            ctl.print_sampler_cuts(id, &rack, None, even, [false; 16])
+                .is_err()
+        );
+        assert_eq!(fs::read_dir(&dir.0)?.count(), 2);
+        assert!(!ctl.undo_stack().can_undo());
         Ok(())
     }
 
