@@ -71,6 +71,12 @@ class Oracle(unittest.TestCase):
         late = self.parse(wav((0.,) * 4 + frames), 4)
         self.assertEqual(self.compare(early, late, 'block')['failure'], 'alignment')
 
+    def test_cropped_leading_frames(self):
+        samples = (1e-7, 0., 2e-7, 0., 3e-7, 0., 4e-7, 0.)
+        full = self.parse(wav(samples), 4)
+        early = self.parse(wav(samples[4:] + (0.,) * 4), 4)
+        self.assertEqual(self.compare(full, early, 'block')['failure'], 'alignment')
+
     def overlap(self, silence, resume):
         samples = (0.,) * 2050 + (.5 / 2**.5,) * 2 + silence * 499 + resume
         self.check_signal('overlap', self.parse(wav(samples), 1526))

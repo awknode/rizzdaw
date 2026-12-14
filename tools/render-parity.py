@@ -98,6 +98,24 @@ def parse(raw, frames):
                                 frames=frames, channels=2, rate=RATE, peak=peak, clipped=clipped))
 
 
+def channel_slipped(a, b, channel):
+    """Detect exact zero-padded shifts, including a crop at either edge."""
+    def onset(stream):
+        return next(((i, x) for i, x in enumerate(stream) if x), (None, None))
+
+    offsets = range(channel * 4, len(a), 8)
+    for order in (offsets, offsets[::-1]):
+        left = (struct.unpack_from('<f', a, k)[0] for k in order)
+        right = (struct.unpack_from('<f', b, k)[0] for k in order)
+        i, x = onset(left)
+        j, y = onset(right)
+        # Different onset positions give a candidate displacement regardless
+        # of amplitude. Check only the common duration; the null stays unshifted.
+        if i != j and x == y and all(u == v for u, v in zip(left, right)):
+            return True
+    return False
+
+
 def compare(a, b, mode):
     """Null at the original sample indices. Never align or scale the inputs."""
     if mode not in ('repeat', 'block', 'same-host', 'cross-host'):
@@ -124,8 +142,8 @@ def compare(a, b, mode):
                 maximum = max(maximum, abs(x - y))
                 squares += (x - y) ** 2
         if mode == 'block':
-            # Diagnose a one-frame slip even below the absolute tolerance.
-            if maximum and (a.data[8:] == b.data[:-8] or a.data[:-8] == b.data[8:]):
+            if maximum and (a.data[8:] == b.data[:-8] or a.data[:-8] == b.data[8:]
+                            or any(channel_slipped(a.data, b.data, c) for c in (0, 1))):
                 failure = 'alignment'
             elif maximum > TOLERANCE:
                 failure = 'sample delta'
@@ -253,9 +271,11 @@ def check_signal(name, wave):
     if name == 'overlap':
         # Tick 41: later impulse takes over; tick 61: underlying hit resumes.
         expected = .5 / math.sqrt(2)
-        if (abs(struct.unpack_from('<f', wave.data, 1025 * 8)[0] - expected) > TOLERANCE
-                or any(wave.data[1026 * 8:1525 * 8])
-                or not any(wave.data[1525 * 8:1526 * 8])):
+        impulse = struct.unpack_from('<ff', wave.data, 1025 * 8)
+        silence = struct.iter_unpack('<f', wave.data[1026 * 8:1525 * 8])
+        resume = struct.unpack_from('<ff', wave.data, 1525 * 8)
+        if (any(abs(x - expected) > TOLERANCE for x in impulse)
+                or any(x != 0. for x, in silence) or not all(resume)):
             raise ValueError('incorrect overlap boundaries')
 
 

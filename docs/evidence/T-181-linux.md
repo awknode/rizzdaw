@@ -50,7 +50,8 @@ and padding, rate, frame stride, count and finite samples. Reject silence or any
 sample at or beyond full scale on these headroom fixtures. Compare **entire WAVs**
 for repeats. For block pairs use R-ENG-06 max absolute error ≤1e-6, checking all
 ten pairs of 64, 256, 480, 512, 4096. No alignment correction, gain fit, dither
-or normalization. A one-frame slip fails even for a quiet shifted vector.
+or normalization. Detect exact zero-padded shifts independently per channel
+from both ends, including cropped signals below the delta threshold.
 Same-host candidate checks require exact sample bits per block. `--cross-host`
 labels host/plugin changes and still fails sample-bit drift. Metadata-only changes
 are distinct from sample changes; either breaks repeat determinism. `report.json`
@@ -91,6 +92,27 @@ frame has first difference `[1,0]`, four changed words, max .5 and RMS √(.625/
 Other mutations cover gain, invalid headers and extension, NaN/±Inf, repeated
 render metadata, partial and truncated frames, clipping, silence, signed zero,
 threshold straddling and incompatible reference settings.
+
+### Review follow-up
+
+`python3 tools/test_render_parity.py` reproduced the review issues at `5c8e881`
+(exit 1, six failures and one error including subtests). After fixing both and
+adding a leading-crop case, exit 0, **17 tests passed**. With a fixed .5 left
+impulse, moving the 5e-7 right impulse ±1 or ±5 frames now fails alignment.
+The overlap check decodes both channels: either sign of zero is silent, so a
+signed-zero gap passes and a silent resume fails. No Rust rebuild.
+
+```bash
+bash /tmp/opencode/rd-env python3 tools/render-parity.py "$b/debug/rizzdaw-cli" "$b/review" --revision "$sha" --profile dev-debug0 --generated-only --plugin "$b/debug/librizz_test_plugin.so" --baseline "$b/quick"
+```
+
+Exit 0, 70 renders and 140 comparisons passed (`review/report.json`). Prior
+showcase outputs available at review: both Gravity Float32/64 renders and the
+first /256 parsed at 160000 frames with identical container SHA-256
+`6469c635ec7ac9c415b08c1b2ef28e9d2a904a8ce1bf4145510d96e075f54e73`.
+The Gravity PCM24/512 log entry matches the existing reference SHA-256
+`93e029c363475802a369b23d022549441f8c8fdfb9773355b44ddba0874bfb27`
+(5440000 frames). Neither complete matrix had a final result at review.
 
 ## Existing gates and remaining evidence
 
