@@ -53,6 +53,7 @@ pub mod phaser;
 pub mod reverb;
 pub mod saturation;
 mod smoother;
+pub mod squash;
 pub mod template_effect;
 mod util;
 pub mod zdf;
