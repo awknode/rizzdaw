@@ -85,17 +85,17 @@ scheduled separately, at most four jobs across the host.
 | Card | Task | Builder | Review | State | Scope / evidence |
 |---|---|---|---|---|---|
 | Q1 | T-210 | I | A | review | `c12c7b3` standalone gates, fixtures (6 tests passed), locks; explicit GUI target check passed |
-| Q2 | T-211 | F | A | review | `83bf752`, capture seam and strict drop bound pending |
+| Q2 | T-211 | F → A | A | active | `83bf752`, review `839fb5e`; handed off to Astra for FFI, callback acknowledgement and recorder joins |
 | Q3 | T-212 | F | A | review | `28743e5`, pins `bf13256`; 74 pristine, 9 pinned; approved `215cd3a`, gates pending |
-| Q4 | T-213 | A | A | ready | Next Astra slot; policy draft only |
+| Q4 | T-213 | A | A | blocked | Math policy proposed; awaiting owner decision |
 | Q5 | T-214 | F | F | review | `88baef9` seven Python tests; Windows pending |
-| Q7 | T-215 | F | F | review | `e404046` fake capture journey runs inside worker tests; GUI case separate |
+| Q7 | T-215 | F → A | F + A | active | `e404046`, review `9c5643b`; Q1 harness + journey-only feature `4aabcab`; recorder lifecycle and saved take coverage pending |
 | V0 | T-216 | A | A | accepted | [Sign-off](../evidence/T-216-review-linux.md) `9092e50`, `4d8ebd5` + `9425809`; [CR-014](../changes/CR-014.md) |
 | M0 | T-217 | A | A | accepted | [Review](../evidence/T-217-review-linux.md) `efd1bd4`; integrated `41a8e09`, [CR-013](../changes/CR-013.md) |
 | X0 | T-218 | A | A | review | `9c71fba`, review `fd614d9` approved; registration pending |
 | A1 | T-219 | A | A | accepted | `7ec8803` corrected kick gating and shoulders; [re-review](../evidence/T-219-review-linux.md) `91a4730`, merged `022ac44` |
-| G0 | T-220 | A | A | ready | Style-pack design; waiting for Astra slot |
-| U0 | T-221 | A | A | ready | UX boundary; waiting for Astra slot |
+| G0 | T-220 | A | A | active | `b5138ca` + CLI dispatch `47e236e`; review `67e56df` requested slice rejection, offline schema and G1-scale budget checks |
+| U0 | T-221 | A | A | active | `3cd8c42`, review `c8382c6`; bypass regression `d1ed512`; Filter integration, undo and live audit pending |
 | K8 | T-222 | F | F | blocked | `dd96b30` 8-bar build requires split pattern or further wiring |
 | T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
 | D2 | T-224 | I | A | active | Milestone gates and handoff coordination |
@@ -113,7 +113,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | Card | Task | Builder | Review | State | Prerequisites / lease |
 |---|---|---|---|---|---|
 | B0 | T-225 | A | A | accepted | `1420981` → `88e91ec`, [re-review](../evidence/T-225-review-linux.md) `b4f270e`, integrated `c602792` with CR-015 |
-| B1 | T-226 | A | A | ready | B0; exclusive plan.rs/render.rs, sequence V8/M2 hooks |
+| B1 | T-226 | A | A | review | `8761ae8` → `064853c`, review `5ff68f6`; solo handover fix `9907231`; exclusive plan.rs/render.rs until accepted |
 | B2 | T-227 | F | A | blocked | B1; add new compatibility tests only |
 | B3 | T-228 | A | A | blocked | B1 + X0; device key interface |
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
@@ -122,7 +122,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B7 | T-232 | F | F | blocked | B5 + B6 |
 | B8 | T-233 | F | A | blocked | B2 + B3 + B5; J7 |
 | W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
-| W1 | T-235 | F | A | ready | W0; integrator wires shared app paths |
+| W1 | T-235 | F | A | active | `a30324b` + shell/shortcut `0f42aec` → `492084f` + root icon `a1ee890`; Linux compilation queued, J8 open |
 | W2 | T-236 | F | F | blocked | W1 + B6; serialize shared mixer view-model |
 | W3 | T-237 | F | F | blocked | W1; NL2 extra panels |
 
@@ -218,8 +218,8 @@ V3 gets an additional Astra DSP review per the RT rule.
 |---|---|---|---|---|---|
 | V1 | T-238 | A | A | active | Tables and oscillator |
 | V2 | T-239 | A | A | active | ZDF filters |
-| V3 | T-240 | F | F + A | active | ADSR envelopes |
-| V4 | T-241 | F | A | active | Musical LFOs; M1 waits on V4 |
+| V3 | T-240 | F → A | F + A | review | Release phase escalation `3cda789` → `4400878`; approved `05e4a3f` |
+| V4 | T-241 | F → A | A | review | Half-frame escalation `483dbf5` → `22525e0`; approved `5822d6d` for constant tempo |
 
 ### A1, B0 and W0 design acceptance · 2026-12-14
 
@@ -242,3 +242,33 @@ passed 583, failed 0, ignored 23. [Release measurement](detached-windows.md):
 32 tracks, docked / immediate / deferred total UI CPU 2.542 / 2.602 / 3.149
 ms per tick. Immediate +2.36%, below 35%. One fixed-order run under Linux;
 native focus, restore and mixed-DPI verification remain open for J8.
+
+### Parallel assignments · 2026-12-14
+
+T-225 and T-234 retired after live backup and integration checks; both
+branches retained. [Owner questions](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7708935107)
+remain open for Q4/Q8, Q6, T1, T3 and U9. Analysis assignments use `a30324b`:
+
+| Card | Task | Builder | Review | State | Scope |
+|---|---|---|---|---|---|
+| A2 | T-242 | F | F + A | active | `a16baf0` lead wiring; spectral and rhythm descriptors |
+| A3 | T-243 | F | A | active | `f1ba61d` lead wiring; wobble detector |
+
+By owner request, group related hard steps into a single Astra assignment.
+Keep one private branch per card, logical commits and fresh independent
+review. Reserve capacity for the V5 matrix → voice lifecycle → allocation
+and steal regressions as soon as V1–V4 are accepted. V3 and V4 escalated
+after two corrections; require signed half-frame probes and monotone
+normalized phase through changing durations in the dependent briefs.
+
+* G0: the initial locked CLI build, three example checks including render,
+  and strict CLI Clippy passed. Close validation gaps before G1 dispatch.
+* Q2 and Q7: promoted for thread lifetime and callback work. Q2 additionally
+  owns `apps/rizzdaw/src/capture/tests.rs` (Windows-only start/stop).
+  Q7 may use a test seam in `capture.rs`, `capture/worker.rs`,
+  `capture/worker/tests.rs`, `capture/journey.rs` and `studio.rs`. Its
+  `journey-capture` feature is enabled by the standalone GUI test manifest.
+  Repeat independent review including RT safety before merging either.
+* B1: the guarded reproducer failed before the fix and passed afterward.
+  Builder suite: 123 passed, 2 ignored and one remaining B2 ghost-key case.
+  B2, B3, V8 and M2 must respect the plan/render lease.
