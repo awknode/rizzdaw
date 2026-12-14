@@ -859,6 +859,35 @@ mod tests {
     }
 
     #[test]
+    fn proposal_generation_distinguishes_undo_and_cloned_edits() {
+        let (doc, track, clip, _) = one_clip_doc();
+        let mut c = DocumentController::new(doc.clone());
+        let start = c.edit_generation().unwrap();
+        c.apply(ModelAction::Select(Selection::single(clip, track))).unwrap();
+        c.mark_saved();
+        c.apply(ModelAction::Undo).unwrap();
+        assert_eq!(c.edit_generation(), Some(start));
+        let mut draft = c.clone();
+        c.apply(ModelAction::BeginGesture("Move Clip".into())).unwrap();
+        assert_eq!(c.edit_generation(), None);
+        let moved = EditCommand::MoveClip { clip, dx: Ticks(240), to_track: None };
+        c.edit(moved.clone()).unwrap();
+        assert_eq!(c.edit_generation(), None);
+        c.apply(ModelAction::EndGesture).unwrap();
+        let changed = c.edit_generation().unwrap();
+        assert!(changed > start);
+        draft.edit_batch(&[moved]).unwrap();
+        assert_ne!(draft.edit_generation(), Some(changed));
+        c.apply(ModelAction::Undo).unwrap();
+        assert!(Arc::ptr_eq(&doc, c.document()));
+        let undone = c.edit_generation().unwrap();
+        assert!(undone > changed);
+        c.apply(ModelAction::Redo).unwrap();
+        assert!(c.edit_generation().unwrap() > undone);
+        assert_ne!(DocumentController::new(doc).edit_generation(), Some(start));
+    }
+
+    #[test]
     fn edit_pushes_one_undo_entry() {
         let (doc, _t, clip, _m) = one_clip_doc();
         let mut c = DocumentController::new(doc);
