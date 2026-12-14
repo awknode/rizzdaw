@@ -3,22 +3,22 @@
 use super::*;
 use rizz_core::TempoBpm;
 use rizz_media::DecodedBuffer;
+use rizz_media::stretch::{Transform, process};
 use rizz_ui::views::arrange::Stretch;
 use std::{fs, io::BufWriter};
 
-mod render;
 #[cfg(test)]
 mod tests;
 
 const STALE: &str = "Clip or tempo changed. Select the audio clip and render again.";
 
 #[derive(Clone)]
-pub(super) struct Edit {
+pub(crate) struct Edit {
     track: TrackId,
     original: Arc<Clip>,
     tempo: TempoBpm,
     length: Ticks,
-    semitones: i8,
+    transform: Transform,
 }
 
 impl Media {
@@ -29,10 +29,32 @@ impl Media {
         folder: PathBuf,
         audio: &Audio,
     ) -> Result<(), String> {
-        if self.importing() {
-            return Err("Finish the pending import first".into());
+        let edit = Edit::new(
+            doc,
+            request.clip,
+            f64::from(request.percent) / 100.,
+            Transform {
+                semitones: request.semitones,
+                ..Default::default()
+            },
+        )?;
+        self.print_stretch(edit, folder, audio)
+    }
+
+    pub(crate) fn print_stretch(
+        &mut self,
+        edit: Edit,
+        folder: PathBuf,
+        audio: &Audio,
+    ) -> Result<(), String> {
+        let t = &edit.transform;
+        if edit.original.length() == edit.length
+            && t.pitch_cents() == 0
+            && !t.reverse
+            && t.markers.iter().all(|m| m.source == m.destination)
+        {
+            return Err("Choose a different duration, pitch, direction or warp position.".into());
         }
-        let edit = Edit::new(doc, request)?;
         let source = audio
             .cache
             .native(edit.original.media())
@@ -47,14 +69,15 @@ impl Media {
 }
 
 impl Edit {
-    fn new(doc: &Document, request: Stretch) -> Result<Self, String> {
-        let Stretch {
-            clip,
-            percent,
-            semitones,
-        } = request;
-        if !(50..=200).contains(&percent) || !(-12..=12).contains(&semitones) {
-            return Err("Choose 50–200% duration and pitch within one octave.".into());
+    pub(crate) fn new(
+        doc: &Document,
+        clip: ClipId,
+        ratio: f64,
+        transform: Transform,
+    ) -> Result<Self, String> {
+        transform.validate()?;
+        if !(0.5..=2.).contains(&ratio) {
+            return Err("Choose 50–200% duration.".into());
         }
         let (track, original) = doc
             .tracks()
@@ -70,12 +93,14 @@ impl Edit {
             if data.get(rizz_ui::model::linked::KEY).is_some() {
                 return Err("Unlink the clip before stretching its trimmed range.".into());
             }
+            if !data.is_object()
+                || data.get("org.rizzdaw.comp.v1").is_some()
+                || data.get("org.rizzdaw.crossfade.v1").is_some()
+            {
+                return Err("Choose a plain audio clip without comp or crossfade data.".into());
+            }
         }
-        let ticks = (i128::from(original.length().get()) * i128::from(percent) + 50) / 100;
-        let length = Ticks(i64::try_from(ticks).map_err(|_| "Clip is too long")?);
-        if length == original.length() && semitones == 0 {
-            return Err("Choose a different duration or pitch.".into());
-        }
+        let length = Ticks((original.length().get() as f64 * ratio).round() as i64);
         original
             .start()
             .get()
@@ -86,11 +111,11 @@ impl Edit {
             original,
             tempo: doc.tempo(),
             length,
-            semitones,
+            transform,
         })
     }
 
-    fn render(&self, source: &DecodedBuffer, folder: PathBuf) -> Result<PathBuf, String> {
+    pub(crate) fn range(&self, source: &DecodedBuffer) -> Result<(usize, usize, usize), String> {
         let map =
             ConstantTempoMap::new(self.tempo, source.sample_rate()).map_err(|e| e.to_string())?;
         let start = self.original.start();
@@ -108,7 +133,16 @@ impl Edit {
         if offset >= source.frames() {
             return Err("The clip starts past the end of its media. Trim the clip first.".into());
         }
-        let channels = render::process(source, offset, input, output, self.semitones)?;
+        Ok((offset, input, output))
+    }
+
+    pub(crate) fn audio(&self, source: &DecodedBuffer) -> Result<Vec<Vec<f32>>, String> {
+        let (offset, input, output) = self.range(source)?;
+        process(source, offset, input, output, &self.transform)
+    }
+
+    fn render(&self, source: &DecodedBuffer, folder: PathBuf) -> Result<PathBuf, String> {
+        let channels = self.audio(source)?;
         let folder = std::path::absolute(folder).map_err(|e| e.to_string())?;
         fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         let path = folder.join(format!("Stretch {}.wav", uuid::Uuid::new_v4()));
