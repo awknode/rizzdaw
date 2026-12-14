@@ -17,6 +17,7 @@ use crate::plan::RenderPlan;
 /// `type Plan = RenderPlan`, and exposes the status block, `MeterQueue` and
 /// `ScopeQueue` consumers. Use from one non-real-time thread.
 pub struct EngineHandle {
+    pub(crate) prepared: crate::prepared::Sender,
     plans: Producer<Arc<RenderPlan>>,
     cmds: Producer<(u64, TransportCmd)>,
     submitted: u64,
@@ -35,6 +36,7 @@ impl std::fmt::Debug for EngineHandle {
 
 impl EngineHandle {
     pub(crate) fn new(
+        prepared: crate::prepared::Sender,
         plans: Producer<Arc<RenderPlan>>,
         cmds: Producer<(u64, TransportCmd)>,
         status: Arc<EngineStatus>,
@@ -42,6 +44,7 @@ impl EngineHandle {
         scope: Consumer<ScopeSample>,
     ) -> Self {
         Self {
+            prepared,
             plans,
             cmds,
             submitted: 0,
@@ -90,6 +93,7 @@ impl EngineCommandSink for EngineHandle {
         if self.plans.is_abandoned() {
             return Err(SinkError::Disconnected);
         }
+        self.cancel_prepared();
         match self.plans.push(plan) {
             Ok(()) => {
                 self.submitted = self.submitted.wrapping_add(1);
@@ -104,6 +108,7 @@ impl EngineCommandSink for EngineHandle {
         if self.cmds.is_abandoned() {
             return Err(SinkError::Disconnected);
         }
+        self.cancel_prepared();
         self.cmds
             .push((self.submitted, cmd))
             .map_err(|_| SinkError::QueueFull)

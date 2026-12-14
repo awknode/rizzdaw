@@ -265,6 +265,7 @@ impl DeviceSig {
 /// Immutable per-device description.
 pub(crate) struct DeviceInfo {
     pub(crate) curves: Vec<crate::automation::Curve>,
+    pub(crate) modulation: Vec<crate::modulators::inserts::Binding>,
     pub(crate) arrival: usize,
     pub(crate) score: Option<Box<crate::instrument::Score>>,
     pub(crate) id: DeviceId,
@@ -426,6 +427,7 @@ pub(crate) struct InsertKey {
 
 /// Mutable per-track state.
 pub(crate) struct TrackRt {
+    pub(crate) modulation: Option<Box<crate::modulators::Plan>>,
     pub(crate) forge: Option<Box<crate::forge_node::ForgeNode>>,
     pub(crate) devices: Vec<DeviceRt>,
     pub(crate) l: Box<[f32]>,
@@ -1067,6 +1069,7 @@ impl Compiler<'_> {
                 || route.side.is_some();
             let sr = cfg.sample_rate;
             track_rts.push(TrackRt {
+                modulation: None,
                 forge,
                 devices: device_rts,
                 l: vec![0.0; cfg.max_block].into_boxed_slice(),
@@ -1144,6 +1147,30 @@ impl Compiler<'_> {
                 }
             }
         }
+        let mut control_bytes = 64 * 1024 * 1024;
+        let mut modulated = false;
+        for ((track, rt), route) in tracks.iter_mut().zip(&mut track_rts).zip(&graph.routes) {
+            let owner = &doc.tracks()[route.document_index];
+            rt.modulation = match crate::modulators::inserts::prepare(
+                owner,
+                &mut track.devices,
+                &mut rt.devices,
+                cfg.sample_rate,
+                doc.tempo().get(),
+                cfg.max_block,
+                &mut control_bytes,
+            ) {
+                Ok(plan) => plan,
+                Err(reason) => {
+                    self.report.error(
+                        CompileIssueKind::Validation,
+                        format!("{}: {reason}", owner.name()),
+                    );
+                    return Err(self.report);
+                }
+            };
+            modulated |= rt.modulation.is_some();
+        }
         // Timed inserts need positions without automation too. Check the
         // signature: a recompile can acquire its running instance at swap.
         let mut timed = false;
@@ -1157,6 +1184,7 @@ impl Compiler<'_> {
         }
         self.reserve_delay(PositionHistory::storage_frames(history_len, timed))?;
         let position_count = if !lanes.is_empty()
+            || modulated
             || timed
             || has_score
             || history_len > 0
@@ -1698,6 +1726,7 @@ impl Compiler<'_> {
         Ok((
             DeviceInfo {
                 curves: Vec::new(),
+                modulation: Vec::new(),
                 arrival: 0,
                 score: (has_instance && instrument_host.is_some()).then(Box::default),
                 id: slot.id(),

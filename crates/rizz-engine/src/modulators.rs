@@ -24,6 +24,8 @@ use rizz_dsp::motion::{
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod inserts;
+
 pub const KEY: &str = "org.rizzdaw.modulators";
 pub const MAX_BYTES: usize = 131072;
 

@@ -162,7 +162,10 @@ fn run_chain(
     [l, r]: [&mut [f32]; 2],
     positions: &[i64],
     (time, map): (PluginTransport, &rizz_core::ConstantTempoMap),
-    history: &crate::rt::PositionHistory,
+    (history, modulation): (
+        &crate::rt::PositionHistory,
+        Option<&crate::modulators::Plan>,
+    ),
     mut sources: Option<(&[TrackRt], &mut MasterRt)>,
 ) -> bool {
     let mut monitor = false;
@@ -195,24 +198,30 @@ fn run_chain(
             _ => None,
         };
         d.bypass.process(info.enabled, l, r, |l, r| {
+            let controls = crate::modulators::inserts::Controls {
+                scratch: &d.automation,
+                plan: modulation,
+            };
             match &mut d.proc {
                 None | Some(DeviceProc::Instrument(_)) => {}
                 Some(DeviceProc::Clocked(p)) => {
                     crate::automation::clocked(
                         p,
                         info,
-                        &d.automation,
+                        controls,
                         [l, r],
                         history.clocked(info.arrival, positions, map.tempo()),
                         map,
                         key,
                     );
                 }
-                Some(DeviceProc::Builtin(p)) if !info.curves.is_empty() => {
+                Some(DeviceProc::Builtin(p))
+                    if !info.curves.is_empty() || !info.modulation.is_empty() =>
+                {
                     crate::automation::builtin(
                         p.as_mut(),
                         info,
-                        &d.automation,
+                        controls,
                         l,
                         r,
                         history.delayed(info.arrival, positions),
@@ -297,6 +306,9 @@ pub(crate) fn process_graph(
         let (done, rest) = rt.tracks.split_at_mut(i);
         let t = &mut rest[0];
         let (l, r) = (&mut t.l[..n], &mut t.r[..n]);
+        if let Some(modulation) = &mut t.modulation {
+            crate::modulators::inserts::advance(modulation, positions);
+        }
         if let (Some(node), Some(source)) = (&mut t.forge, &info.forge) {
             let before = node.invalid_samples();
             node.render(positions, l, r);
@@ -325,7 +337,7 @@ pub(crate) fn process_graph(
             [l, r],
             positions,
             (time, plan.time_map()),
-            &rt.history,
+            (&rt.history, t.modulation.as_deref()),
             Some((done, master)),
         );
         if let Some(channel) = &mut t.channel {
@@ -376,7 +388,7 @@ pub(crate) fn process_graph(
         [l, r],
         positions,
         (time, plan.time_map()),
-        &rt.history,
+        (&rt.history, None),
         None,
     );
     rt.history.record(positions, plan.time_map().tempo());
@@ -452,6 +464,9 @@ pub(crate) fn hand_over(
             continue;
         };
         let (o, nt) = (&mut old.tracks[oi], &mut new.tracks[ti]);
+        if let (Some(current), Some(previous)) = (&mut nt.modulation, &mut o.modulation) {
+            current.transfer(previous);
+        }
         nt.vol.continue_from(&o.vol);
         let old_info = &old_plan.tracks[oi];
         if let (Some(current), Some(previous), Some(new), Some(old)) =

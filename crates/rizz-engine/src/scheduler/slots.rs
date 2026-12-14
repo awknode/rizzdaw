@@ -91,7 +91,10 @@ impl Slot {
                     automation::builtin(
                         p.as_mut(),
                         d,
-                        &state.automation,
+                        crate::modulators::inserts::Controls {
+                            scratch: &state.automation,
+                            plan: None,
+                        },
                         l,
                         r,
                         positions.iter(),
