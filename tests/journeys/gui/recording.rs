@@ -19,7 +19,7 @@ fn right_click(h: &mut App, pos: Pos2) {
 }
 
 #[test]
-fn j8_overdub_here_at_bar_five_lands_on_frame_384000() {
+fn q7_overdub_here_at_bar_five_lands_on_frame_384000() {
     let case = Case::new("GUI-Q7");
     let take = Take::arrange(&case.dir);
     save(&case.song(), &take.doc, &take.ext);
