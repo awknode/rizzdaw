@@ -34,6 +34,8 @@ pub(crate) mod track_tone;
 
 #[cfg(test)]
 mod studio_tests;
+#[cfg(test)]
+mod paged_tests;
 
 #[test]
 fn beat_import_is_guarded_atomic_and_scoped_to_one_print() {
