@@ -61,6 +61,48 @@ struct Demand {
     range: Option<(i64, i64)>,
 }
 
+impl Demand {
+    /// Visit the next block across all spans, then the nearer and farther
+    /// parts of lookahead. Elapsed time carries across the loop wrap.
+    fn segments(
+        self,
+        frames: usize,
+        required: usize,
+    ) -> impl Iterator<Item = (std::ops::Range<i64>, bool)> {
+        // At most two distinct ranges, even for hundreds of short wraps.
+        let end = self.pos.saturating_add(frames as i64);
+        let mut ranges = [self.pos..end, 0..0];
+        if let Some((a, b)) = self
+            .range
+            .filter(|&(a, b)| a >= 0 && a < b && self.pos < b && b <= end)
+        {
+            ranges[0].end = b;
+            ranges[1] = a..b.min(a.saturating_add(frames as i64 - (b - self.pos)));
+        }
+        let mut elapsed = 0;
+        ranges
+            .into_iter()
+            .flat_map(move |range| {
+                let boundary = |horizon: usize| {
+                    range.end.min(
+                        range
+                            .start
+                            .saturating_add(horizon.saturating_sub(elapsed) as i64),
+                    )
+                };
+                let block = boundary(required);
+                let near = boundary(required.max(PAGE_FRAMES));
+                elapsed += (range.end - range.start) as usize;
+                [
+                    (range.start..block, false),
+                    (block..near, true),
+                    (near..range.end, true),
+                ]
+            })
+            .filter(|(range, _)| !range.is_empty())
+    }
+}
+
 #[derive(Default)]
 struct Window {
     epoch: u64,
@@ -172,6 +214,7 @@ pub struct StreamWorker {
     pool: PagePool,
     reader: Reader,
     limit: usize,
+    required_frames: usize,
     spans: Vec<Span>,
     ready: Producer<Window>,
     retired: Consumer<Window>,
@@ -182,8 +225,9 @@ pub struct StreamWorker {
 }
 
 impl StreamWorker {
-    /// Prime two pages of timeline starting at `start` (engine samples). Use
-    /// 2..=256 pages. Half are reserved for the next window during playback.
+    /// Prime the next plan block at `start` (engine samples), prefetching up
+    /// to two pages of timeline as space permits. Use 2..=256 pages. Half
+    /// are reserved for the next window during playback.
     pub fn prepare(plan: &mut RenderPlan, pages: usize, start: i64) -> Result<Self, Error> {
         let mut worker = Self::attach(plan, pages, false)?;
         let (range, enabled) = plan.loop_samples();
@@ -253,6 +297,12 @@ impl StreamWorker {
             pool,
             reader,
             limit: if offline { pages } else { pages / 2 },
+            // Every requested offline frame is mandatory, even across a wrap.
+            required_frames: if offline {
+                usize::MAX
+            } else {
+                plan.config.max_block
+            },
             spans,
             ready,
             retired,
@@ -328,20 +378,11 @@ impl StreamWorker {
             self.pool.invalidate();
             self.epoch = d.epoch;
         }
-        // At most two distinct ranges, even for hundreds of short wraps.
-        let end = d.pos.saturating_add(frames as i64);
-        let mut ranges = [d.pos..end, 0..0];
-        if let Some((a, b)) = d
-            .range
-            .filter(|&(a, b)| a >= 0 && a < b && d.pos < b && b <= end)
-        {
-            ranges[0].end = b;
-            ranges[1] = a..b.min(a.saturating_add(frames as i64 - (b - d.pos)));
-        }
         let mut pages = Vec::new();
         let mut first_error = None;
-        for span in &self.spans {
-            for range in &ranges {
+        let required = frames.min(self.required_frames);
+        'window: for (range, speculative) in d.segments(frames, required) {
+            for span in &self.spans {
                 let a = range.start.max(span.start);
                 let b = range.end.min(span.end);
                 if a >= b {
@@ -358,6 +399,9 @@ impl StreamWorker {
                     };
                     let frame = (page * PAGE_FRAMES) as i64;
                     let result = if pages.len() >= self.limit {
+                        if speculative {
+                            break 'window;
+                        }
                         Err(Error::Busy)
                     } else {
                         load_page(&mut self.pool, &mut self.reader, &span.source, frame)

@@ -159,13 +159,14 @@ fn live_eight_tracks_prioritize_audible_pages_over_prefetch() {
             assert_eq!(stats.missing_frames, 0, "block at {pos}: {stats:?}");
             assert_eq!(l, expected.0[pos..pos + BLOCK]);
             assert_eq!(r, expected.1[pos..pos + BLOCK]);
-            // Keep pumping even on a reported error, as live callers do.
-            assert!(matches!(worker.step(), Ok(true) | Err(Error::Busy)));
+            assert!(worker.step().unwrap());
             let pool = worker.pool_stats();
             assert_eq!(pool.pcm_bytes, 32 * 65_536);
             assert!(pool.leases <= 32 && pool.pinned_pages <= 32);
             assert_eq!(pool.outstanding, 0);
             assert_eq!(pool.high_water, 1);
+            assert_eq!(pool.pressure, 0);
+            assert_eq!(pool.failures, 0);
         }
     }
     let stats = plan.stream_stats();
