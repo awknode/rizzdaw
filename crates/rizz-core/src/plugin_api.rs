@@ -68,6 +68,23 @@ impl PluginDescriptor {
             .as_ref()
             .is_some_and(AudioPortLayout::is_stereo_effect)
     }
+
+    /// Whether the host can insert this plugin (CR-006). Effects need a
+    /// stereo main input and output; instruments a stereo main output.
+    /// Additional auxiliary buses are tolerated: the host activates only
+    /// the main buses and deactivates the rest. Unknown or unsound layouts
+    /// are unsupported.
+    #[must_use]
+    pub fn is_supported(&self) -> bool {
+        let Some(layout) = &self.audio_ports else {
+            return false;
+        };
+        if self.is_instrument {
+            layout.is_host_instrument()
+        } else {
+            self.is_effect && layout.is_host_effect()
+        }
+    }
 }
 
 /// Channel counts of a plugin's audio ports, main port first (R-PLUG-02).
@@ -79,11 +96,45 @@ pub struct AudioPortLayout {
     pub outputs: Vec<u32>,
 }
 
+/// Maximum audio buses per direction the host can host (CR-006). Bounds
+/// preallocated bus storage and rejects unsound or corrupt topologies.
+pub const MAX_HOST_BUSES: usize = 32;
+
+/// Maximum channel count accepted on any single bus (CR-006). The host only
+/// ever uses stereo main buses; this is a sanity bound on reported aux buses.
+pub const MAX_BUS_CHANNELS: u32 = 16;
+
 impl AudioPortLayout {
     /// Exactly one stereo input port and one stereo output port.
     #[must_use]
     pub fn is_stereo_effect(&self) -> bool {
         self.inputs == [2] && self.outputs == [2]
+    }
+
+    /// Bounded counts with no absurd channel counts (CR-006).
+    #[must_use]
+    fn is_sound(&self) -> bool {
+        self.inputs.len() <= MAX_HOST_BUSES
+            && self.outputs.len() <= MAX_HOST_BUSES
+            && self
+                .inputs
+                .iter()
+                .chain(&self.outputs)
+                .all(|&n| n <= MAX_BUS_CHANNELS)
+    }
+
+    /// Stereo main input and stereo main output, with any auxiliary buses
+    /// the host can deactivate (CR-006). Index 0 is the main port.
+    #[must_use]
+    pub fn is_host_effect(&self) -> bool {
+        self.is_sound() && self.inputs.first() == Some(&2) && self.outputs.first() == Some(&2)
+    }
+
+    /// Stereo main output, with any auxiliary buses the host can deactivate
+    /// (CR-006). Input buses of an instrument are never activated.
+    #[must_use]
+    pub fn is_host_instrument(&self) -> bool {
+        self.is_sound() && self.outputs.first() == Some(&2)
     }
 }
 

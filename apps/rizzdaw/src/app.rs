@@ -595,8 +595,9 @@ fn dock_input(model: &Session, files: LibraryView) -> DockInput {
         } else {
             p.name.clone()
         };
-        plugins.push((name.clone(), p.is_supported_phase1()));
-        if p.is_supported_phase1() {
+        let insertable = p.is_effect && p.is_supported();
+        plugins.push((name.clone(), insertable));
+        if insertable {
             available_devices.push(DevicePickerEntry::clap(&p.id, &name));
         }
     }

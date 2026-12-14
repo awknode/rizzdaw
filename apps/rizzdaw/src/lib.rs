@@ -1,5 +1,7 @@
 //! RizzDAW's native and headless UI composition root (T-22).
 
+#[cfg(all(test, windows))]
+mod acceptance_tests;
 mod app;
 mod audio;
 mod canvas;

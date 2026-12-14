@@ -8,9 +8,11 @@
 2. **Effects:** choose the track or master and insert the entry marked
    `· VST3`. Open Plugin controls to adjust parameters. On Windows a plugin
    with a supported editor can also open its own window. Linux uses generic
-   controls. Start with a stereo effect with one stereo input and output.
+   controls. Effects need a stereo main input and output; auxiliary
+   sidechain inputs are fine and stay deactivated.
 3. **Instruments:** for a MIDI track use **Live plugins…** in the piano roll.
-   Choose a synth with one event input, no audio input and a stereo output.
+   Choose a synth with one event input and a stereo main output. Extra
+   output buses and audio inputs are tolerated and stay deactivated.
    Live plugins run in RizzDAW. After reopening a project, check the module
    path and enable a trusted instrument for the session. Use **Release all
    keys** to clear held keys.
@@ -36,8 +38,7 @@ latency reporting and component/controller state. Stereo instruments and
 effects share the existing project slot, so older tools may call these slots
 CLAP. VST3 IDs start with `vst3:`; the state envelope is specific to RizzDAW.
 Combined state is limited to 8 MiB per instance. A print limits release tails
-<<<<<<< HEAD
-to ten seconds. These previews do not provide VST2, cross-architecture
+to ten seconds. This release does not provide VST2, cross-architecture
 bridging, MIDI output, sidechain routing, multi-output routing or sandboxing
 of live processors.
 
@@ -50,14 +51,10 @@ of live processors.
   [library and preset tools](flow-plugins.md) and [chain printing](flow-print.md).
   To automate an effect, choose a continuous parameter that the plugin
   declares automatable.
-* **Through the Linux 0.8.3 preview**, the host still requires exactly one
-  stereo audio output and either one stereo audio input (effect) or none
-  (instrument). Even an optional sidechain or extra output can prevent a
-  plugin from being selected. Rescanning alone cannot change this limit.
-  A disabled entry can also mean that probing the component failed.
-=======
-to ten seconds. This release does not provide VST2, cross-architecture
-bridging, MIDI output, sidechain routing, multi-output routing, sample-accurate
-host transport context or sandboxing of live processors. Check tempo-synced
-plugins and special bus layouts before relying on a render.
->>>>>>> origin/main
+* **0.8.3** expands VST3 bus negotiation on Windows (CR-006). Effects with
+  optional sidechain or auxiliary inputs and instruments with multiple
+  outputs now load: the host activates only the stereo main buses and
+  deactivates the rest. The main stereo output is what you hear; auxiliary
+  buses are not yet routable. Plugins whose main bus cannot do stereo, or
+  with unsound topologies, stay disabled, and the scanner cache migrates
+  automatically so previously rejected plugins are reconsidered.

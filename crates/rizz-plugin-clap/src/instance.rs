@@ -326,9 +326,12 @@ impl ClapInstance {
     }
 
     pub(crate) fn enable_instrument(&mut self) -> Result<(), PluginError> {
+        // Ports::probe already validated the main output and native notes on
+        // input zero. Auxiliary handling is part of that same inventory.
         if self.ports.kind != Kind::Instrument {
             return Err(PluginError::Unsupported(
-                "Expected a stereo instrument with native CLAP notes on port 0".into(),
+                "Expected an instrument with a stereo main output and native CLAP notes on port 0"
+                    .into(),
             ));
         }
         self.keyboard

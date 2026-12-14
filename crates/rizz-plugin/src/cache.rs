@@ -51,8 +51,10 @@ pub(crate) fn descriptor_matches(path: &Path, d: &PluginDescriptor) -> bool {
         })
 }
 
-/// Current cache format version.
-pub const CACHE_FORMAT_VERSION: u32 = 1;
+/// Current cache format version. Version 2 (CR-006): VST3 bus probing was
+/// restricted to exactly stereo-in/stereo-out before this version, so older
+/// successful VST3 entries under-report usable layouts and are rescanned.
+pub const CACHE_FORMAT_VERSION: u32 = 2;
 
 // Independent of the JSON format. Zero/missing predates policy tracking.
 // Match both native adapters exactly; read only on the control side.
@@ -362,9 +364,9 @@ impl ScanCache {
             || !descriptor
                 .audio_ports
                 .as_ref()
-                .is_some_and(|p| p.inputs.is_empty() && p.outputs == [2])
+                .is_some_and(|p| p.is_host_instrument())
         {
-            return Err("Expected a stereo instrument with no audio inputs".into());
+            return Err("Expected an instrument with a stereo main output".into());
         }
         if !entry.is_current() {
             return Err("Instrument cache entry changed or invalid; rescan plugins".into());
@@ -406,7 +408,7 @@ impl ScanCache {
     /// # Errors
     /// [`CacheError::Corrupt`] or [`CacheError::UnsupportedVersion`].
     pub fn from_json(json: &str, path_for_errors: &Path) -> Result<Self, CacheError> {
-        let cache: Self = serde_json::from_str(json).map_err(|e| CacheError::Corrupt {
+        let mut cache: Self = serde_json::from_str(json).map_err(|e| CacheError::Corrupt {
             path: path_for_errors.to_path_buf(),
             message: e.to_string(),
         })?;
@@ -416,6 +418,20 @@ impl ScanCache {
                 version: cache.format_version,
             });
         }
+        // CacheDocument conversion validates identities before migration.
+        if cache.format_version < 2 {
+            // CR-006: successful VST3 entries were probed with stereo-only
+            // validation. Drop them so they rescan with bus negotiation;
+            // CLAP entries and failure records remain valid.
+            cache.entries.retain(|entry| {
+                if crate::vst3::binary_path(&entry.key.path) && !entry.is_failed() {
+                    cache.probe_generations.remove(&entry.key.path);
+                    return false;
+                }
+                true
+            });
+        }
+        cache.format_version = CACHE_FORMAT_VERSION;
         Ok(cache)
     }
 

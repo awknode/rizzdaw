@@ -757,7 +757,7 @@ impl Session {
                     .registry()
                     .plugins()
                     .iter()
-                    .find(|p| p.name == name && p.is_supported_phase1())
+                    .find(|p| p.name == name && p.is_effect && p.is_supported())
                     .ok_or("Plugin unavailable")?;
                 DeviceKind::Clap {
                     plugin_id: plugin.id.clone(),
@@ -871,7 +871,7 @@ impl UiModel for Session {
                 .registry()
                 .plugins()
                 .iter()
-                .filter(|p| p.is_supported_phase1())
+                .filter(|p| p.is_effect && p.is_supported())
                 .map(|p| p.name.clone()),
         );
         names

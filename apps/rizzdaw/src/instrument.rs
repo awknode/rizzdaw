@@ -59,9 +59,9 @@ pub(crate) fn candidates(cache: &ScanCache) -> impl Iterator<Item = (&FileKey, &
                             .extension()
                             .is_some_and(|e| e.eq_ignore_ascii_case("clap"))
                     }
-                    && d.audio_ports.as_ref().is_some_and(|ports| {
-                        ports.inputs.is_empty() && matches!(ports.outputs.as_slice(), [1 | 2])
-                    })
+                    && d.audio_ports
+                        .as_ref()
+                        .is_some_and(|ports| ports.is_host_instrument())
             })
             .map(move |d| (key, d))
     })
