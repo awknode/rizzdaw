@@ -48,6 +48,54 @@ fn live_key_pan_and_fader_survive_capture_at_every_partition() {
 }
 
 #[test]
+fn post_fader_alignment_includes_the_parent_and_master_but_not_the_tracks_own_delay() {
+    use rizz_core::{BuiltinKind, MasterBus};
+    use rizz_engine::mix::v2::Role;
+    let mut p = Proj::new();
+    let mut factory = TestFactory::default();
+    let mut add_delay = |n| {
+        let slot = builtin(BuiltinKind::GainPan);
+        let id = slot.id();
+        factory = std::mem::take(&mut factory).with(id, move || Box::new(LatencyProc::new(n)));
+        vec![Arc::new(slot)]
+    };
+    let bus = Patch {
+        role: Role::Group,
+        ..Default::default()
+    }
+    .apply(&track(vec![]).with_devices(add_delay(73)))
+    .unwrap();
+    let output = Some(p.add_track(bus));
+    let media = p.mono(impulse(24000));
+    let instrument = track(vec![clip(media, 0, BEAT)]).with_devices(add_delay(41));
+    let id = p.add_track(
+        Patch {
+            output,
+            ..Default::default()
+        }
+        .apply(&instrument)
+        .unwrap(),
+    );
+    p.doc = p
+        .doc
+        .with_master(Arc::new(MasterBus::new().with_devices(add_delay(191))));
+    let plan = p.compile_with(&factory, 64);
+    assert_eq!(plan.output_latency(), 305);
+    assert_eq!(plan.post_fader_delay(id), Some(264));
+    assert_eq!(plan.post_fader_delay(TrackId::new()), None);
+    let mut player = OfflineRenderer::new(Arc::new(plan), 480).unwrap();
+    let mut post = [[0.; 2]; 515];
+    let mut master = [0.; 515];
+    assert_no_alloc(|| {
+        player
+            .render_with_track_into(id, &mut master, &mut [0.; 515], &mut post)
+            .unwrap()
+    });
+    assert_eq!(post.iter().position(|p| p[0] != 0.), Some(41));
+    assert_eq!(nonzero(&master), vec![305]);
+}
+
+#[test]
 fn reject_missing_track_instead_of_substituting_the_master() {
     let mut p = Proj::new();
     let media = p.mono(dc(0.25, 24000));

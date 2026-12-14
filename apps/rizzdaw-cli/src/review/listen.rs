@@ -97,6 +97,13 @@ fn project(request: &Request, name: Option<&str>, cancel: &mut Cancel<'_>) -> Re
     let mut driver = OfflineRenderer::new(plan.clone(), render::BLOCK).map_err(|_| INVALID)?;
     let mut left = Vec::with_capacity(end);
     let mut right = Vec::with_capacity(end);
+    // The post-fader tap precedes parent and master compensation. Match the
+    // master kick clock even when the stem reaches a bus via a shorter path.
+    if let Some(id) = track {
+        let delay = plan.post_fader_delay(id).ok_or(INVALID)?.min(end);
+        left.resize(delay, 0.);
+        right.resize(delay, 0.);
+    }
     let mut master = track.map(|_| Vec::with_capacity(end));
     let mut a = [0.; render::BLOCK];
     let mut b = [0.; render::BLOCK];
@@ -114,8 +121,9 @@ fn project(request: &Request, name: Option<&str>, cancel: &mut Cancel<'_>) -> Re
                     .zip(r.iter())
                     .map(|(&x, &y)| (f64::from(x) + f64::from(y)) * 0.5),
             );
-            left.extend(post[..n].iter().map(|p| f64::from(p[0])));
-            right.extend(post[..n].iter().map(|p| f64::from(p[1])));
+            let aligned = &post[..n.min(end - left.len())];
+            left.extend(aligned.iter().map(|p| f64::from(p[0])));
+            right.extend(aligned.iter().map(|p| f64::from(p[1])));
         } else {
             driver.render_into(l, r);
             left.extend(l.iter().copied().map(f64::from));

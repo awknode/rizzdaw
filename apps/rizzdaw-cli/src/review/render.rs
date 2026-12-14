@@ -1,5 +1,4 @@
 //! Offline only. Inputs are a private document and already verified, resident media.
-use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -126,7 +125,7 @@ impl<'a> Selection<'a> {
         cancel: &mut Cancel<'_>,
     ) -> Result<Audio> {
         let plan = self.prepare(doc, media, cancel)?;
-        let latency = output_latency(doc, &plan)?;
+        let latency = plan.output_latency();
         let mut taps = vec![self.pass(&plan, Tap::Master, 0, cancel)?];
         check_devices(doc, &plan)?;
         for &id in self.tracks {
@@ -271,34 +270,6 @@ pub(super) fn check_devices(doc: &Document, plan: &RenderPlan) -> Result<()> {
         return Err(Error("nonfinite", "Device produced non-finite audio"));
     }
     Ok(())
-}
-
-// Align dry sources on the Float32 export clock. In plan order, audio inputs
-// arrive before inserts and a duck key joins after them (plan::connect).
-// Musical echo/reverb are effects, never additional device latency.
-fn output_latency(doc: &Document, plan: &RenderPlan) -> Result<usize> {
-    let mut arrivals = BTreeMap::new();
-    let mut departures = BTreeMap::new();
-    let mut master = 0;
-    for id in plan.track_ids() {
-        let patch = Patch::read(doc.track(id).ok_or(INVALID)?).map_err(|_| INVALID)?;
-        let audio = arrivals.get(&id).copied().unwrap_or(0)
-            + plan.track_latency(id).ok_or(INVALID)? as usize;
-        let key = match patch.duck_from {
-            Some(key) => *departures.get(&key).ok_or(INVALID)?,
-            None => 0,
-        };
-        let out = audio.max(key);
-        departures.insert(id, out);
-        for dest in patch.output.into_iter().chain(patch.send) {
-            let value = arrivals.entry(dest).or_insert(0);
-            *value = out.max(*value);
-        }
-        if patch.output.is_none() {
-            master = master.max(out);
-        }
-    }
-    Ok(master + plan.master_latency() as usize)
 }
 
 pub(super) struct Stereo {

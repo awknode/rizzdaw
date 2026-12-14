@@ -141,4 +141,10 @@ fn wav_mono_positive_rail_and_optional_grid() {
     assert!(report["per_beat"].as_array().unwrap().is_empty());
     assert_eq!(report["summary"]["clipped_samples"], 2);
     assert_eq!(report["summary"]["sample_peak_dbfs"], 0.0);
+    // At 120 BPM a one-second file has two complete beats but no whole bar.
+    let partial = read(&path, &["--bpm", "120"]);
+    assert!(partial["per_bar"].as_array().unwrap().is_empty());
+    assert_eq!(partial["per_beat"].as_array().unwrap().len(), 2);
+    assert_eq!(partial["per_beat"][1]["bar"], 1);
+    assert_eq!(partial["per_beat"][1]["beat"], 2);
 }

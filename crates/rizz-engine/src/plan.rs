@@ -674,6 +674,23 @@ impl RenderPlan {
         self.master.latency
     }
 
+    /// Total render latency on the master clock. The latest track departure
+    /// reaches the master, directly or via a later group in the acyclic graph.
+    /// Includes insert keys and sends as resolved by the compiler.
+    #[must_use]
+    pub fn output_latency(&self) -> usize {
+        self.tracks.iter().map(|t| t.departure).max().unwrap_or(0) + self.master_latency() as usize
+    }
+
+    /// Extra delay needed to align a raw post-fader capture with the master.
+    /// Parent/master inserts and compensation at intermediate buses count;
+    /// the track's own latency is already present in the capture.
+    #[must_use]
+    pub fn post_fader_delay(&self, id: TrackId) -> Option<usize> {
+        let track = &self.tracks[self.find_track(id)?];
+        self.output_latency().checked_sub(track.departure)
+    }
+
     /// Claims exclusive access to the real-time state. Succeeds once per plan.
     pub(crate) fn claim(&self) -> bool {
         !self.claimed.swap(true, Ordering::AcqRel)
