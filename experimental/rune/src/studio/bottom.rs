@@ -374,16 +374,19 @@ mod tests {
         let mut rt = studio_runtime()?;
         rt.on_key = Some(crate::studio_key);
         rt.frame(0.0);
-        // Ctrl+Shift+2 detaches the mixer.
+        // Ctrl+Shift+2 detaches the mixer. On a US layout the shifted digit
+        // types '@', so the logical key is Command('@') — the handler must
+        // recognize the chord by its physical key, exactly as a native host
+        // delivers it.
         let event = rune::KeyEvent {
-            key: rune::Key::Command('2'),
+            key: rune::Key::Command('@'),
             mods: rune::Mods {
                 shift: true,
                 cmd: true,
                 ..Default::default()
             },
         };
-        rt.key(event.clone());
+        rt.key_with(event.clone(), rune::PhysicalKeyCode::Digit2, Some('2'));
         rt.key_up(event);
         rt.frame(0.016);
         assert!(rt.state.layout.float_mixer, "Ctrl+Shift+2 floats the mixer");

@@ -704,6 +704,24 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
 }
 
 pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    // Shifted digit chords (Ctrl+Shift+2…) cannot match Key::Command('2'):
+    // Shift remaps the digit's character, so they arrive as Command('@') on a
+    // US layout — and as something else again on others. Match the physical
+    // key instead, as the framework documents for shifted shortcuts.
+    if event.mods.cmd && event.mods.shift {
+        use rune::PhysicalKeyCode as PK;
+        let panel = match tx.physical_key() {
+            Some(PK::Digit2) => Some(float::Panel::Mixer),
+            Some(PK::Digit3) => Some(float::Panel::Devices),
+            Some(PK::Digit4) => Some(float::Panel::Editor),
+            Some(PK::Digit7) => Some(float::Panel::Browser),
+            _ => None,
+        };
+        if let Some(panel) = panel {
+            float::toggle_float(s, panel, tx);
+            return true;
+        }
+    }
     if s.prompt.is_some() || s.commands.is_open() || s.link.open || s.dock.modal() {
         return false;
     }
@@ -720,18 +738,6 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
         }
         rune::Key::Text(k) if event.mods.alt && k == "4" => s.switch(Page::Record),
         rune::Key::Command('1') => s.switch(Page::Arrange),
-        rune::Key::Command('2') if event.mods.shift => {
-            float::toggle_float(s, float::Panel::Mixer, tx)
-        }
-        rune::Key::Command('3') if event.mods.shift => {
-            float::toggle_float(s, float::Panel::Devices, tx)
-        }
-        rune::Key::Command('4') if event.mods.shift => {
-            float::toggle_float(s, float::Panel::Editor, tx)
-        }
-        rune::Key::Command('7') if event.mods.shift => {
-            float::toggle_float(s, float::Panel::Browser, tx)
-        }
         rune::Key::Command('2') => bottom::select(s, layout::BottomTab::Mixer),
         rune::Key::Command('3') => bottom::select(s, layout::BottomTab::Devices),
         rune::Key::Command('4') => s.switch(Page::Edit),

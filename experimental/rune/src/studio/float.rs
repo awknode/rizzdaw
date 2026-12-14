@@ -136,6 +136,13 @@ pub fn restore_floats(s: &mut Studio, tx: &mut Tx) {
         return;
     }
     s.layout.floats_restored = true;
+    // Shared-window creation is unsupported under the framework's script
+    // harnesses (`--script` / `--window-script` overflow the harness), so
+    // tooling invocations — anything carrying a `--flag` — skip restoration.
+    // Normal launches never pass flags beyond the project path.
+    if std::env::args().skip(1).any(|a| a.starts_with("--")) {
+        return;
+    }
     for panel in Panel::all() {
         if panel.floated(s) {
             // float() re-reads the flag and only focuses, so clear first.
