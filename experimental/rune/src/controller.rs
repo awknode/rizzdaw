@@ -104,7 +104,7 @@ impl DocumentController {
             .track(track)
             .is_some_and(|t| t.volume_db() == volume)
         {
-            return Ok(());
+            return self.audio.ensure_ready();
         }
         self.edit(EditCommand::SetTrackMix {
             track,
@@ -114,7 +114,7 @@ impl DocumentController {
 
     pub fn set_pan(&mut self, track: TrackId, pan: f32) -> Result<()> {
         if self.project().track(track).is_some_and(|t| t.pan() == pan) {
-            return Ok(());
+            return self.audio.ensure_ready();
         }
         self.edit(EditCommand::SetTrackMix {
             track,
@@ -137,14 +137,14 @@ impl DocumentController {
             "clip gain must be -120 to +{MAX_CLIP_GAIN_DB} dB or -inf"
         );
         if current.gain_db() == gain_db {
-            return Ok(());
+            return self.audio.ensure_ready();
         }
         self.edit(EditCommand::SetClipGain { clip, gain_db })
     }
 
     fn edit(&mut self, command: EditCommand) -> Result<()> {
         let next = apply(self.project(), &command)?;
-        if !self.audio.fast_mix(&command) {
+        if !self.audio.fast_mix(&command)? {
             self.audio.rebuild(&next)?;
         }
         self.history.push(command.label(), next);
