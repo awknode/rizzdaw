@@ -197,11 +197,15 @@ fn address(v: &Value, p: &str) -> Result<Address, String> {
     Err(err())
 }
 
-/// A failure makes the whole extension opaque. Never serialize a resolved plan.
-pub fn decode(v: &Value) -> Result<Extension, String> {
+fn check_size(v: &Value) -> Result<(), String> {
     if v.to_string().len() > MAX_BYTES {
         return Err(format!("{KEY}: too large"));
     }
+    Ok(())
+}
+/// A failure makes the whole extension opaque. Never serialize a resolved plan.
+pub fn decode(v: &Value) -> Result<Extension, String> {
+    check_size(v)?;
     fields(v, KEY, &["version", "modulators"])?;
     number(v, KEY, "version", 1., 1.)?;
     let mut slots = Vec::new();
@@ -938,7 +942,207 @@ mod tests {
     }
 
     #[test]
+    fn reinstatement_and_flow() {
+        let make = |d: DeviceSlot| {
+            resolve(
+                &track().with_devices(vec![d.into(), filter(8).into()]),
+                payload(),
+                &[],
+            )
+            .compile(48000, 120., 0, &[])
+            .unwrap()
+        };
+        let mut p = make(filter(7));
+        for (i, d) in [
+            filter(7),
+            filter(9),
+            filter(7).with_enabled(false),
+            filter(7),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut next = make(d);
+            next.transfer(&mut p);
+            p = next;
+            let active = i == 0 || i == 3;
+            assert_eq!(p.active(), if active { 2 } else { 1 });
+            for (t, base, want) in [(0, 200., 2000.), (6000, 300., 3000.), (12000, 400., 40.)] {
+                p.push(t, &[]);
+                for (j, dest) in p.destinations().enumerate() {
+                    let Destination::Device { device, .. } = dest else {
+                        panic!()
+                    };
+                    assert_eq!(
+                        device,
+                        DeviceId::from_u128(if active && j == 0 { 7 } else { 8 })
+                    );
+                    assert!((plain(p.write(j, 0, t, base)) - want).abs() < 0.02);
+                }
+            }
+        }
+    }
+    #[test]
+    fn forge_sum() {
+        use rizz_dsp::forge::params::Descriptor;
+        struct Global([Descriptor; 1]);
+        impl Registry for Global {
+            fn descriptors(&self) -> &[Descriptor] {
+                &self.0
+            }
+            fn resolve(&self, key: &str) -> Option<ParamId> {
+                (key == self.0[0].key).then_some(ParamId(0))
+            }
+        }
+        let k = "forge.filter1.cutoff";
+        let g = Global([Descriptor {
+            key: k,
+            unit: "Hz",
+            min: 20.,
+            max: 20000.,
+            default: 800.,
+            taper: Taper::Log,
+            smoothing_ms: 0.,
+            help: "",
+        }]);
+        for (depth, offset) in [(0.75, 1.5), (-0.75, 0.)] {
+            let slots=[(7,depth),(0,0.75)].map(|(slot,d)|json!({"slot":slot,"source":steps(),"targets":[{"param":k,"depth":d,"polarity":"bipolar"}]}));
+            let t = track().with_passthrough(Passthrough::from_json(
+                json!({(KEY):{"version":1,"modulators":slots}}).to_string(),
+            ));
+            let mut p = Owner {
+                track: &t,
+                keys: &BTreeSet::new(),
+                forge: Some(&g),
+            }
+            .resolve()
+            .compile(48000, 120., 0, &[])
+            .unwrap();
+            p.push(0, &[]);
+            assert_eq!(
+                p.write(0, 0, 0, 743.125),
+                Some(Write::Forge {
+                    base: 743.125,
+                    offset
+                })
+            );
+            assert_eq!(
+                p.write(0, 0, 0, f32::NAN),
+                Some(Write::Forge { base: 800., offset })
+            );
+        }
+    }
+    fn sine() -> Value {
+        json!({"type":"lfo","shape":"sine","sync":"1/8T","retrigger":"transport"})
+    }
+    // Real Filter and its smoother. The first range silently prepares state at
+    // `start`; only the second range is audible. No Engine transport substitute.
+    fn pcm(block: usize, start: usize, frames: usize, depth: f32) -> Vec<u32> {
+        use rizz_core::processor::ParamBlock;
+        let mut v = payload();
+        let m = &mut v["modulators"][0];
+        m["source"] = sine();
+        m["targets"] = json!([target(7)]);
+        m["targets"][0]["depth"] = json!(depth);
+        let mut p = resolve(&track(), v, &[])
+            .compile(48000, 120., 0, &[])
+            .unwrap();
+        let mut f = rizz_dsp::create_builtin(BuiltinKind::Filter);
+        f.set_sample_rate(48000, block);
+        let params = ParamBlock::from_descs(f.params());
+        let cutoff = f.params().iter().position(|d| d.key == "freq_hz").unwrap();
+        let mut result = vec![0; frames];
+        for (mut at, end) in [(0, start), (start, start + frames)] {
+            while at < end {
+                let stop = (at + block).min(end);
+                crate::alloc_guard::assert_no_alloc(|| {
+                    while at < stop {
+                        for _ in 0..span(at as i64, stop - at) {
+                            let t = at as i64;
+                            p.push(t, &[]);
+                            let value = p.write(0, 0, t, 800.).map_or(800., |w| plain(Some(w)));
+                            params.set(cutoff, value);
+                            let mut l = [(at % 240) as f32 / 120. - 1.];
+                            let mut r = l;
+                            f.process(&mut l, &mut r, 1, &params);
+                            assert!(l[0].is_finite());
+                            if at >= start {
+                                result[at - start] = l[0].to_bits()
+                            }
+                            at += 1;
+                        }
+                    }
+                });
+            }
+        }
+        result
+    }
+    #[test]
+    fn partitions() {
+        assert_eq!([span(31, 64), span(32, 64), span(35, 3)], [1, 32, 3]);
+        let reference = pcm(64, 0, 16001, 0.3);
+        assert!(reference.windows(2).any(|x| x[0] != x[1]));
+        assert!(reference != pcm(64, 0, 16001, 0.));
+        for b in [17, 256, 480, 512, 4096] {
+            assert!(reference == pcm(b, 0, 16001, 0.3), "block {b}");
+        }
+    }
+    #[test]
+    fn seek() {
+        let tail = pcm(480, 8003, 1024, 0.3);
+        assert!(tail.windows(2).any(|x| x[0] != x[1]));
+        assert!(tail != pcm(480, 8003, 1024, 0.));
+        assert!(tail == pcm(256, 0, 9027, 0.3)[8003..]);
+    }
+    #[test]
+    fn full_plan() {
+        assert!(crate::alloc_guard::is_installed());
+        let key = TrackId::from_u128(99);
+        let mut focus = follower(key);
+        focus["focus_hz"] = json!(1000);
+        let sources = [
+            sine(),
+            steps(),
+            focus,
+            json!({"type":"random","sync":"1/4D","mode":"smooth"}),
+        ];
+        let mut plans = Vec::new();
+        for i in 1..=8 {
+            let first = i * 10;
+            let devices = (first..first + 8).map(|n| filter(n).into()).collect();
+            let t = Track::new(TrackId::from_u128(i), "stress", Rgb::new(0, 0, 0))
+                .with_devices(devices);
+            let targets: Vec<_> = (first..first + 8).map(target).collect();
+            let slots: Vec<_> = (0usize..8)
+                .map(|slot| json!({"slot":slot,"source":sources[slot%4],"targets":targets}))
+                .collect();
+            let resolved = resolve(&t, json!({"version":1,"modulators":slots}), &[key]);
+            plans.push(resolved.compile(48000, 120., 31, &[(key, 0)]).unwrap());
+        }
+        assert_eq!(plans.iter().map(Plan::active).sum::<usize>(), 512);
+        crate::alloc_guard::assert_no_alloc(|| {
+            for t in 0..513 {
+                for p in &mut plans {
+                    p.push(t, &[[f32::INFINITY, if t % 2 == 0 { 1. } else { -1. }]]);
+                    for j in 0..8 {
+                        let x = plain(p.write(j, 0, t, 200.));
+                        assert!((20.0..=20000.).contains(&x));
+                        if t == 0 {
+                            assert_ne!(x, 200.)
+                        }
+                    }
+                }
+            }
+        });
+        for p in &mut plans {
+            p.reset();
+            assert_eq!(p.write(0, 0, 512, 200.), None);
+        }
+    }
+    #[test]
     fn closed_codec() {
+        assert!(check_size(&Value::String("é".repeat(65535))).is_ok());
+        assert!(check_size(&Value::String("é".repeat(65535) + "x")).is_err());
         let mut v = payload();
         assert!(decode(&v).is_ok());
         let m = v["modulators"][0].clone();
@@ -1014,5 +1218,16 @@ mod tests {
             );
             edges.reverse();
         }
+        let mut v = payload();
+        v["modulators"][0]["source"] = follower(b);
+        let t = track();
+        assert_eq!(resolve(&t, v.clone(), &[]).active(), 0);
+        let mut resolved = resolve(&t, v, &[b]);
+        let deps = resolved.dependencies(|_| vec![a, c]);
+        assert_eq!(deps.len(), 2);
+        let disabled = cycles(&[(c, b)], &deps);
+        resolved.prune(&disabled);
+        assert_eq!(resolved.active(), 0);
+        assert!(resolved.dependencies(|_| vec![a, c]).is_empty());
     }
 }
