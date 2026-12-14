@@ -54,6 +54,31 @@ per worker with both errors. Check sustained streaming, normal stop, restart
 and stable handles in each case. Record any condition the host could not
 exercise. The IAudioClient3 decision remains separate.
 
+## Q7 · Punch and overdub
+
+```powershell
+cargo test --locked --manifest-path tests/journeys/Cargo.toml --features gui q7_ -- --nocapture --test-threads=1
+```
+
+Check both the capture and overdub cases ran. Then drive Record through the
+real panel. At 120 BPM, 48 kHz, punch from bar 3 to bar 7 with count-in off,
+one bar and two bars. Confirm each take starts at frame 192,000, contains
+384,000 frames and excludes the count-in marker. Inspect the clean and
+injected-loss sidecars in the fake-input cases. Reopen the saved project
+and check that **Overdub here** at bar 5 starts at frame 384,000.
+
+## Q5 · Runtime evidence
+
+Use a fresh report path for each physical-device run. Capture the device and
+period the driver actually chose, private memory and handles at 10-second
+intervals, callback load and xruns. Keep the reported MB/hour slope with
+the raw JSON, even if the measured period fails the 256-frame gate.
+
+```powershell
+target/release/rizzdaw.exe --soak "examples/afterglow/Afterglow-Mix.rizz.json" --minutes 60 --rate 48000 --buffer 256 --device default --report-to docs/evidence/soak/nl1-windows.json
+python -B tools/check-soak.py docs/evidence/soak/nl1-windows.json
+```
+
 ## J8 · window placement and input
 
 Run at 1280×720, compact width 1024 and 125%/150% scaling. With one project,
@@ -72,7 +97,19 @@ does not establish Windows focus or DPI behavior.
 
 ## Routing
 
+```powershell
+cargo test --locked -p rizz-engine --test routing --test routing_time --test routing_compat --test routing_keys --test routing_sends
+cargo test --locked -p rizzdaw --lib session::mix::
+```
+
 Retain the v1 bit comparisons and add J7's muted key, timing, solo, Return
-and built-in sidechain cases. In NL2, repeat with a real sidechain-capable
+and built-in sidechain cases. On Compressor and Gate, verify external key
+selection, high-pass off by default and 20–500 Hz adjustment. Check that the
+fourth row stays reachable in a compact dock. Rebind to silence after a
+sustained key, bypass and re-enable during a delayed pulse, then move or
+delete a keyed insert and undo/redo. Confirm no key leaks to the main mix
+and the binding returns with the insert after undo.
+
+In NL2, repeat with a real sidechain-capable
 CLAP and a real VST3, verifying bus activation, keyed detection, main output,
 latency and reopen. Record plugin versions and results; do not commit binaries.
