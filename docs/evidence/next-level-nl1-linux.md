@@ -405,3 +405,23 @@ passed 11+5, including the exact graph errors, sibling send preservation and
 test compilation and Clippy failed at `tests/synth.rs` because the new test
 did not unwrap `with_source_offset`. Corrected in `a3e1eec`; rerun required.
 This recipe check does not run the native plugin portion of NightDrive.
+
+## `c8b90d5` · full Linux candidate · 18 of 19 stages passed
+
+Ran the revision-pinned `candidate_gate.py c8b90d5` under Xvfb, two Cargo
+jobs and two test threads in `build_slot.py`. Local stage logs are under
+`/tmp/opencode/nl1-8894eaf/gate-c8b90d5daa/`. Exit 1 after 21 min 31 s.
+
+* `cargo test --locked --workspace --no-fail-fast`: 1,747 passed, two failed,
+  30 ignored. The long-pattern front-trim test, the Shaper host/bypass test,
+  Crush owner and reopen tests and the shell screenshot suite passed.
+* `palette::tests::keywords_match_with_penalty` selected the mixer window
+  for `rewind`. `2064b51` orders explicit words above scattered matches.
+* `refuses_overwrites_traversal_and_bad_options_without_output` still expected
+  17 bars to fail. `cffe964` rejects 65, tests 64 through new-song/reopen and
+  checks a desktop preview note at tick 245759. Both fixes await a rerun.
+* Formatting, performance and journey checks, strict workspace Clippy, 83
+  fault-injection suite tests, dependency/clean-room/CPAL/asset checks, six
+  performance tests, debug and release builds, and all 18 GUI journeys passed.
+* Afterglow, showcase, 80 renders / 120 parity comparisons, factory byte
+  comparison and six style checks passed. No native Windows or hardware results.

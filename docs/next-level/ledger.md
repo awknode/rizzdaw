@@ -496,3 +496,13 @@ the strict warning and latency checks. Remote `main` still at `745e4ab`.
 the CLI, plus 16 recipe tests. The new 17/64-bar edit and reopen test passed.
 Checked the fallible test constructor at `a3e1eec` after the engine test build
 failed. Keep K7 and Shaper under verification until those suites complete.
+
+### Linux candidate `c8b90d5` · 18/19 stages · 29/64 accepted locally
+
+[Full result](../evidence/next-level-nl1-linux.md): Shaper, Crush, the trimmed
+last bar and the previous snapshot failures passed. W1 palette and K7 admission
+issues corrected at `2064b51` and `cffe964` → `672d2e3`. Staged [independently
+reviewed production Squash and Auto Filter](../evidence/nl1-insert-host-review.md)
+at `b2dd719`. Verify the combined candidate before publication. Live `main`
+was `745e4ab`; public preview `8761ae8`. The prepared M2 replay, A5 critique,
+B6 mixer controls and V8 patch resolver are separate from this candidate.
