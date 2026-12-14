@@ -1,0 +1,366 @@
+//! Track directory and non-destructive management actions.
+use super::{Controller, Palette, Studio};
+use rizz_core::{Document, Rgb, TrackId};
+use rizz_engine::mix::Role;
+use rune::{Color, El, TextEdit, TextStyle, el, text_input};
+use std::sync::{Arc, Weak};
+
+#[derive(Default)]
+pub struct State {
+    target: Option<TrackId>,
+    snapshot: Weak<Document>,
+    name: TextEdit,
+}
+
+fn choose(s: &mut Studio, id: TrackId) {
+    if let Some(i) = s.song.doc().tracks().iter().position(|t| t.id() == id) {
+        s.tracks = State::default();
+        s.select_track(i);
+        s.first = s
+            .first
+            .min(i)
+            .max((i + 1).saturating_sub(s.visible_rows.get()));
+    }
+}
+
+fn guarded<F: Fn(&mut Controller) -> anyhow::Result<()> + 'static>(
+    s: &Studio,
+    action: F,
+) -> impl Fn(&mut Studio) + use<F> {
+    let doc = s.song.doc().clone();
+    let index = s.track;
+    move |s| {
+        let same = index == s.track;
+        s.run(|c| {
+            anyhow::ensure!(
+                same && Arc::ptr_eq(&doc, c.project()),
+                "Tracks changed; choose again"
+            );
+            anyhow::ensure!(
+                !c.undo_stack().in_gesture(),
+                "Finish the current gesture first"
+            );
+            action(c)
+        });
+        if !Arc::ptr_eq(&doc, s.song.doc()) {
+            s.tracks = State::default();
+            s.first = s
+                .first
+                .min(s.track)
+                .max((s.track + 1).saturating_sub(s.visible_rows.get()));
+        }
+    }
+}
+
+fn rename(s: &mut Studio) {
+    let Some(id) = s.tracks.target else { return };
+    if s.song
+        .doc()
+        .tracks()
+        .get(s.track)
+        .is_none_or(|t| t.id() != id)
+        || !s.tracks.snapshot.ptr_eq(&Arc::downgrade(s.song.doc()))
+    {
+        s.tracks = State::default();
+        s.notice = "Track changed; choose Rename again".into();
+        return;
+    }
+    let name = s.tracks.name.text.clone();
+    s.run(|c| c.rename_track(id, &name));
+    if s.notice.is_empty() {
+        s.tracks = State::default();
+    }
+}
+
+fn short(name: &str) -> String {
+    let mut chars = name.chars();
+    let mut title: String = chars.by_ref().take(19).collect();
+    if chars.next().is_some() {
+        title.push('…');
+    }
+    title
+}
+
+fn tint(rgb: Rgb) -> Color {
+    Color::srgb_u8(rgb.r, rgb.g, rgb.b)
+}
+
+pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    let u = p.scale;
+    let tracks = s.song.doc().tracks();
+    let count = tracks.len();
+    let rows = ((h / u - 108.) / 38.).floor().max(1.) as usize;
+    let start = s.track / rows * rows;
+    let mut panel = el().size(w, h).fill(p.panel).child(
+        p.label(format!("Tracks    /    {count}"), 21., 700., p.accent)
+            .absolute(22. * u, 16. * u),
+    );
+    for (i, (title, role)) in [
+        ("+ Audio", Role::Track),
+        ("+ Group", Role::Group),
+        ("+ Echo", Role::Echo),
+        ("+ Room", Role::Room),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let add = guarded(s, move |c| {
+            if role == Role::Track {
+                c.add_track(&format!("Audio {}", count + 1))?;
+            } else {
+                c.add_mix_bus(role)?;
+            }
+            Ok(())
+        });
+        panel = panel.child(
+            p.control(&format!("tracks-add-{i}"), title, 96., false, move |s| {
+                add(s);
+                if s.notice.is_empty()
+                    && let Some(id) = s.song.doc().tracks().get(count).map(|t| t.id())
+                {
+                    choose(s, id);
+                }
+            })
+            .absolute((460. + 106. * i as f32) * u, 16. * u),
+        );
+    }
+    for (i, t) in tracks.iter().enumerate().skip(start).take(rows) {
+        let id = t.id();
+        let y = (66. + 38. * (i - start) as f32) * u;
+        let state = match s.song.ctl.track_locked(id) {
+            Ok(true) => "Locked".into(),
+            Err(_) => "Protected".into(),
+            Ok(false) if rizz_engine::freeze::is_frozen(t) => "Frozen".into(),
+            Ok(false) => format!("{} clips", t.clips().len()),
+        };
+        panel = panel
+            .child(
+                el().size(7. * u, 28. * u)
+                    .radius(3. * u)
+                    .fill(tint(t.color()))
+                    .absolute(22. * u, y),
+            )
+            .child(
+                p.control(
+                    &format!("tracks-row-{i}"),
+                    &format!("{:02}   {}", i + 1, short(t.name())),
+                    280.,
+                    i == s.track,
+                    move |s| choose(s, id),
+                )
+                .label(t.name().to_owned())
+                .absolute(38. * u, y),
+            )
+            .child(
+                p.label(state, 13., 550., p.dim)
+                    .absolute(332. * u, y + 5. * u),
+            );
+    }
+    for (i, (title, index)) in [
+        ("Previous", start.checked_sub(rows)),
+        ("Next", Some(start + rows)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some(t) = index.and_then(|i| tracks.get(i)) {
+            let id = t.id();
+            panel = panel.child(
+                p.control(&format!("tracks-page-{i}"), title, 92., false, move |s| {
+                    choose(s, id)
+                })
+                .absolute((22. + 102. * i as f32) * u, h - 42. * u),
+            );
+        }
+    }
+    let Some(t) = tracks.get(s.track) else {
+        return panel.child(
+            p.label("Add an audio track to begin.", 16., 600., p.dim)
+                .absolute(460. * u, 78. * u),
+        );
+    };
+    let id = t.id();
+    let (mute, solo) = (t.mute(), t.solo());
+    panel = panel
+        .child(
+            p.label(
+                format!("{:02}    {}", s.track + 1, short(t.name())),
+                20.,
+                700.,
+                p.accent,
+            )
+            .absolute(460. * u, 72. * u),
+        )
+        .child(
+            p.label(
+                format!(
+                    "{} clips    /    {} devices",
+                    t.clips().len(),
+                    t.devices().len()
+                ),
+                14.,
+                550.,
+                p.dim,
+            )
+            .absolute(460. * u, 110. * u),
+        )
+        .child(
+            p.control(
+                "tracks-mute",
+                "Mute",
+                72.,
+                mute,
+                guarded(s, move |c| c.set_mute(id, !mute)),
+            )
+            .absolute(912. * u, 72. * u),
+        )
+        .child(
+            p.control(
+                "tracks-solo",
+                "Solo",
+                72.,
+                solo,
+                guarded(s, move |c| c.set_solo(id, !solo)),
+            )
+            .absolute(994. * u, 72. * u),
+        );
+    let locked = match s.song.ctl.track_locked(id) {
+        Ok(value) => value,
+        Err(e) => {
+            return panel.child(
+                p.label(e.to_string(), 14., 550., p.dim)
+                    .absolute(460. * u, 160. * u),
+            );
+        }
+    };
+    let frozen = rizz_engine::freeze::is_frozen(t);
+    if locked || !frozen {
+        panel = panel.child(
+            p.control(
+                "tracks-lock",
+                if locked { "Unlock track" } else { "Lock track" },
+                128.,
+                locked,
+                guarded(s, move |c| c.set_track_locked(id, !locked)),
+            )
+            .absolute(938. * u, 150. * u),
+        );
+    }
+    if locked || frozen {
+        let hint = if locked {
+            "Arrangement locked. Mix controls remain live."
+        } else {
+            "Thaw this track before editing."
+        };
+        return panel.child(p.label(hint, 15., 550., p.dim).absolute(460. * u, 155. * u));
+    }
+    if s.tracks.target == Some(id) && s.tracks.snapshot.ptr_eq(&Arc::downgrade(s.song.doc())) {
+        panel = panel
+            .child(
+                text_input(&s.tracks.name, TextStyle::new(14. * u, 550.))
+                    .key("tracks-name")
+                    .label("Track name")
+                    .single_line()
+                    .autofocus()
+                    .max_len(256)
+                    .size(275. * u, 34. * u)
+                    .padding(6. * u)
+                    .fill(p.bg)
+                    .color(p.accent)
+                    .caret_color(p.accent)
+                    .border(1., p.accent)
+                    .on_edit(|s: &mut Studio| &mut s.tracks.name)
+                    .on_submit(|s: &mut Studio, _| rename(s))
+                    .absolute(460. * u, 147. * u),
+            )
+            .child(
+                p.control("tracks-apply", "Apply", 80., true, rename)
+                    .absolute(744. * u, 150. * u),
+            )
+            .child(
+                p.control("tracks-cancel", "Cancel", 80., false, |s| {
+                    s.tracks = State::default()
+                })
+                .absolute(834. * u, 150. * u),
+            );
+    } else {
+        panel = panel.child(
+            p.control("tracks-rename", "Rename…", 130., false, move |s| {
+                if let Some(t) = s.song.doc().tracks().get(s.track).filter(|t| t.id() == id) {
+                    let mut name = TextEdit::new(t.name());
+                    name.set_selection(0, t.name().len());
+                    s.tracks = State {
+                        target: Some(id),
+                        snapshot: Arc::downgrade(s.song.doc()),
+                        name,
+                    };
+                }
+            })
+            .absolute(460. * u, 150. * u),
+        );
+    }
+    panel = panel.child(
+        p.label(
+            format!("TRACK COLOR    /    {}", t.color()),
+            13.,
+            700.,
+            p.dim,
+        )
+        .absolute(460. * u, 211. * u),
+    );
+    let colors = [
+        Rgb::new(84, 196, 180),
+        Rgb::new(112, 202, 114),
+        Rgb::new(217, 213, 92),
+        Rgb::new(250, 175, 75),
+        Rgb::new(250, 114, 91),
+        Rgb::new(228, 105, 163),
+        Rgb::new(183, 151, 246),
+        Rgb::new(104, 177, 238),
+        Rgb::new(100, 209, 236),
+        Rgb::new(169, 182, 194),
+    ];
+    for (i, rgb) in colors.into_iter().enumerate() {
+        let selected = rgb == t.color();
+        panel = panel.child(
+            p.control(
+                &format!("tracks-color-{i}"),
+                "",
+                52.,
+                selected,
+                guarded(s, move |c| c.set_track_color(id, rgb)),
+            )
+            .label(format!("Track color {rgb}"))
+            .fill(tint(rgb))
+            .border(if selected { 3. * u } else { 0. }, p.accent)
+            .absolute((460. + 61. * i as f32) * u, 242. * u),
+        );
+    }
+    panel = panel.child(
+        p.label("MOVE TRACK", 13., 700., p.dim)
+            .absolute(460. * u, 305. * u),
+    );
+    for (i, (title, to)) in [
+        ("First", 0),
+        ("Up", s.track.saturating_sub(1)),
+        ("Down", (s.track + 1).min(count - 1)),
+        ("Last", count - 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if to != s.track {
+            panel = panel.child(
+                p.control(
+                    &format!("tracks-move-{i}"),
+                    title,
+                    128.,
+                    false,
+                    guarded(s, move |c| c.reorder_track(id, to)),
+                )
+                .absolute((460. + 143. * i as f32) * u, 336. * u),
+            );
+        }
+    }
+    panel
+}
