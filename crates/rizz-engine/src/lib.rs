@@ -39,6 +39,8 @@ pub mod plugin_node;
 pub mod rack;
 mod render;
 mod rt;
+#[cfg(test)]
+mod scheduler;
 mod synth;
 
 pub use adapters::{
