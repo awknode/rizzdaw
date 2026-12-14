@@ -1,20 +1,15 @@
-# Desktop parity baseline: egui 0.9.0 → Rune Studio
+# Desktop command inventory: egui 0.9.0 → Rune Studio
 
-> **Historical baseline at `1ffd283`.** See [the integrated Studio test route](studio-parity.md)
-> for the changes since this inventory. The missing-command counts below describe
-> the original build; they are not a current pass count.
+**Shipping desktop:** `apps/rizzdaw` at `745e4ab`. **Integrated Rune:**
+`experimental/rune` at `411d12e`, `studio` binary. Source audit only; no builds
+or UI journeys run for this comparison. See the [Studio walkthrough](studio-parity.md)
+for a session using the integrated tools. [Incoming R2 pages](#incoming-r2-pages)
+are separate from this inventory.
 
-**Reference:** shipping `apps/rizzdaw` at `origin/main` **745e4ab**. **Candidate:**
-`experimental/rune` **1ffd283**, `studio` binary. Source audit only, before
-the parity workstreams. No builds or journeys run for this comparison.
-
-Rune can explore a verified song, play it, edit two levels, undo and save a
-copy. **It cannot yet replace the desktop editor.** The first blockers are
-safe project replacement/recovery, opening real projects with unavailable
-media or plugins, and sharing a single editable session across tools. A
-working mixer, transport, clip editor, device chain and WAV writer still leave
-the browser, Studio editors, recording, routing, automation, production tools,
-plugin lifecycle and Link journeys below.
+Rune now shares a song and history across Arrange, Edit, Mixer, Devices,
+MIDI, Drums, Browser, Sampler, Mix Map and Export. Keep the shipping desktop
+available, especially for projects with external inserts or missing audio,
+recording, production edits and device setup.
 
 ## What counts
 
@@ -23,13 +18,14 @@ Trace the shipping [keymap](../../crates/rizz-ui/src/keymap/mod.rs) through
 [`RizzApp::actions`](../../apps/rizzdaw/src/app.rs) and
 [`Session`](../../apps/rizzdaw/src/session.rs). Compare the actual Rune
 [root and key handler](../../experimental/rune/src/bin/studio.rs),
-[view bindings](../../experimental/rune/src/studio/art.rs),
-[score](../../experimental/rune/src/studio/score.rs) and
-[controller](../../experimental/rune/src/controller.rs). The two histories
-fork at `de48e14`; `git diff 1ffd283 745e4ab -- apps/rizzdaw crates/rizz-ui`
-changes only `apps/rizzdaw/src/acceptance_tests.rs`. The shipping workspace
-version and release evidence moved forward. The 0.9 behavior below is already
-in the shared production sources; that does **not** wire it into Rune.
+[palette](../../experimental/rune/src/studio/commands.rs),
+[timeline](../../experimental/rune/src/studio/art.rs),
+[edit shortcuts](../../experimental/rune/src/studio/edit.rs),
+[session](../../experimental/rune/src/studio/session.rs) and
+[controller](../../experimental/rune/src/controller.rs).
+`git diff 411d12e 745e4ab -- apps/rizzdaw crates/rizz-ui` changes only
+`apps/rizzdaw/src/acceptance_tests.rs`. Sharing production sources does
+**not** wire the desktop UI into Rune.
 
 Count a command only if the musician can invoke it in the same running Studio
 on the current selection, document, engine and history. A controller method,
@@ -39,50 +35,86 @@ narrower demonstrations. Keep the shipping app available for incomplete work.
 
 ### Command inventory
 
-All **62** entries in `COMMANDS`, grouped by workflow. **Direct** = equivalent
-action wired for Rune's supported edits (2); **Partial** = related interaction
-with different scope, key or effect (8); **Missing** = no in-session route
-(50); **Dev** = gated in egui, absent in Studio (2). These count entry points,
-not tested passes or a percentage of the product. Keys are the shipping
-defaults in command order; a dash means no table binding.
+All **62** shipping `COMMANDS` entries, grouped by workflow: **42 direct,
+8 alternative, 12 missing** at `411d12e`. **Direct** means
+the action or tool launch is wired for supported data, with the shipping key
+where assigned. **Alternative** means a different route, scope or outcome.
+**Missing** means no in-session equivalent, including two developer-only
+entries. These are entry points, not tested passes or full tool equivalence.
+Keys are shipping defaults in command order; a dash means no registry key.
+Use **Ctrl+1** for Arrange or **Ctrl+4** for Edit. Focus the timeline for
+navigation and nudges; the palette and text fields have their own key handling.
 
-| Shipping `CommandId` | Keys | Rune at 1ffd283 |
+| Shipping `CommandId` | Keys | Rune at `411d12e` |
 |---|---|---|
-| `NewProject`, `OpenProject` | Ctrl+N, Ctrl+O | Missing · startup path only |
-| `Save`, `SaveAs` | Ctrl+S, Ctrl+Shift+S | Missing · Save copy never changes target or saved state |
-| `ImportAudio` | — | Missing |
-| `PlayStop` | Space | Partial · Space plays/pauses; Stop also seeks zero |
-| `ReturnToStart`, `GoToStart`, `GoToEnd` | Enter, Home, End | Missing · Enter seeks selected clip |
-| `ToggleLoop`, `LoopSelection`, `LoopOne`, `LoopTwo`, `LoopFour`, `LoopEight` | L, others — | Missing |
-| `PreviousTrack`, `NextTrack`, `PreviousClip`, `NextClip` | Alt+↑/↓, Alt+←/→ | Partial · arrangement arrows select, including nearest clip in time on vertical moves |
-| `FirstTrack`, `LastTrack`, `FirstClip`, `LastClip` | Alt+PgUp/PgDn, Alt+Home/End | Missing |
-| `Undo`, `Redo` | Ctrl+Z, Ctrl+Y | Direct · buttons and command keys, also Shift+command+Z for redo |
-| `Copy`, `Cut`, `Paste`, `Duplicate`, `SelectAll` | Ctrl+C/X/V/D/A | Missing |
-| `Delete`, `Split`, `Consolidate`, `EditSelectedClip` | Delete, S, Ctrl+J, Ctrl+E | Missing |
-| `NudgeLeft`, `NudgeRight`, `NudgeUp`, `NudgeDown` | ←/→/↑/↓ | Missing · Rune selects instead of moving |
-| `Crossfade`, `ToggleAutoCrossfade` | — | Missing |
-| `MidiStudio`, `Drums`, `Sampler`, `Record` | Alt+1/2/3/4 | Missing · viewing notes is not editing |
-| `MixMap`, `Ideas`, `AgentLink` | Alt+5, Alt+6, — | Missing · footer says Link offline |
-| `CommandPalette`, `ToggleBottomDock`, `ToggleBrowser` | Ctrl+K, Tab, — | Missing |
-| `ToggleInspector` | I | Partial · resizable clip detail button, no track/multi-edit inspector |
-| `ShowMixer`, `ShowDevices` | — | Missing · separate mixer and device lab |
-| `ZoomIn`, `ZoomOut` | Ctrl+= or Ctrl++, Ctrl+− | Partial · buttons and anchored wheel, no command chords |
-| `ZoomReset`, `ToggleOverview`, `ToggleReduceMotion` | Ctrl+0, others — | Missing · zoomed navigator is automatic; appearance cycling is separate |
-| `About`, `ShowShortcuts` | — | Missing |
-| `ToggleDevOverlay`, `StyleGallery` | F12, — | Dev · separate gallery is not the in-app toggle |
+| `NewProject`, `OpenProject` | Ctrl+N, Ctrl+O | Direct · New asks for a file and creates one track. Dirty replacement offers Discard or Cancel. |
+| `Save` | Ctrl+S | Alternative · Save as on opened files and Windows; in-place only for eligible Unix targets created this session. |
+| `SaveAs` | Ctrl+Shift+S | Direct · adopts a fresh `.rizz` sibling. Save copy leaves target and dirty state alone. |
+| `ImportAudio` | — | Alternative · Ctrl+I imports PCM/float WAV at the playhead on the selected track, not tick zero. |
+| `PlayStop` | Space | Alternative · Space plays/pauses; Stop seeks zero rather than the play start. |
+| `ReturnToStart` | Enter | Alternative · use Home. Enter seeks the selected clip. |
+| `GoToStart`, `GoToEnd` | Home, End | Direct · zero or last clip end with timeline focus. |
+| `ToggleLoop`, `LoopSelection` | L, — | Direct · L in Arrange/Edit; Edit → Loop clip spans the selection, including groups. |
+| `LoopOne`, `LoopTwo`, `LoopFour`, `LoopEight` | — | Direct · Edit or Ctrl+K, from the current bar. |
+| `PreviousTrack`, `NextTrack`, `PreviousClip`, `NextClip` | Alt+↑/↓, Alt+←/→ | Direct · plain arrows also select in Arrange. |
+| `FirstTrack`, `LastTrack`, `FirstClip`, `LastClip` | Alt+PgUp/PgDn, Alt+Home/End | Direct · first/last lane or clip within lane. |
+| `Undo`, `Redo` | Ctrl+Z, Ctrl+Y | Direct · song history; Ctrl+Shift+Z also redoes. |
+| `Copy`, `Cut`, `Paste`, `Duplicate`, `SelectAll`, `Delete` | Ctrl+C/X/V/D/A, Delete | Direct · Arrange/Edit; Shift-click for groups. Paste targets the selected lane at the playhead. |
+| `Split` | S | Direct · one clip at the playhead in Arrange/Edit. |
+| `Consolidate` | Ctrl+J | Missing · see incoming Bounce. |
+| `EditSelectedClip` | Ctrl+E | Alternative · opens Edit, not the matching source editor. Choose MIDI, Drums or Sampler explicitly. |
+| `NudgeLeft`, `NudgeRight`, `NudgeUp`, `NudgeDown` | ←/→/↑/↓ | Direct · Edit timeline only; move the current clip by Step or one lane. |
+| `Crossfade`, `ToggleAutoCrossfade` | — | Missing · Edit changes individual fades, not paired overlaps. |
+| `MidiStudio`, `Drums`, `Sampler` | Alt+1/2/3 | Direct · launch narrower editors (§5); Ctrl+5/6 also open MIDI/Drums. |
+| `Record` | Alt+4 | Missing · see incoming Record. |
+| `MixMap` | Alt+5 | Direct · also Ctrl+9 or Ctrl+K → Routing. Channel rows rather than movable cards. |
+| `Ideas`, `AgentLink` | Alt+6, — | Missing · offline review is separate. |
+| `CommandPalette` | Ctrl+K | Direct · search labels and displayed shortcuts, arrows then Enter or click. No dynamic recent-file or device list. |
+| `ToggleBottomDock` | Tab | Missing · workspace switching does not toggle a dock. |
+| `ToggleBrowser` | — | Alternative · Ctrl+7 opens a project-media page; Ctrl+1 returns to Arrange. |
+| `ToggleInspector` | I | Alternative · Arrange/Edit toggles clip detail in Arrange, not a track/multi-edit inspector. |
+| `ShowMixer`, `ShowDevices` | — | Direct · Ctrl+2/3 or workspace tabs. |
+| `ZoomIn`, `ZoomOut`, `ZoomReset` | Ctrl+= or Ctrl++, Ctrl+−, Ctrl+0 | Direct · Arrange/Edit or Ctrl+K; reset fits the song. |
+| `ToggleOverview`, `ToggleReduceMotion` | — | Missing · navigator appears automatically when zoomed; appearance cycling is separate. |
+| `ShowShortcuts` | — | Alternative · Ctrl+K displays some bindings, not a complete Help table. |
+| `About` | — | Missing |
+| `ToggleDevOverlay`, `StyleGallery` | F12, — | Missing · developer-gated in egui; standalone gallery does not count. |
 
-**Beyond the registry:** `app_shell/transport.rs` adds **Add audio track,
-Collect and Save, Export WAV, Export JSON (debug), Plugin controls, Production
-tools, Settings** to **Project**. `windows/workbench.rs` then opens **Print,
-Plugin library, Arrange, Automation, Stretch, Rizz Rack**. None of those
-seven menu routes or six tabs exists in this Rune snapshot. Also exercise
-recent files, `FollowClip`, dock actions, drag targets, context menus, local
-editor keys and dialogs; enumerating the palette alone misses them.
+### Beyond the registry at `411d12e`
+
+The shipping [Project menu](../../crates/rizz-ui/src/app_shell/transport.rs)
+adds seven actions. **Add audio track** is direct via Edit or Ctrl+K.
+**Export WAV** is direct via Ctrl+8 with a narrower output workflow (§9).
+**Collect and Save**, **Export JSON (debug)**, **Plugin controls** and
+**Settings** are missing. **Production tools** has alternatives for parts
+of two of its six [tabs](../../apps/rizzdaw/src/windows/workbench.rs):
+**Print** → Freeze/Thaw for supported synth tracks, **Arrange** → Edit
+for basic moves, trims and fades. **Plugin library**, **Automation**,
+**Stretch** and **Rizz Rack** are missing. Recent files, clip following,
+drop targets, local editor keys and dialogs also need separate comparison.
+
+### Incoming R2 pages
+
+For each page, use **Ctrl+K**, search the page name and choose the result.
+These are intended integration routes, **absent at `411d12e`**. The notes
+describe incoming scope, not verified palette bindings or acceptance results.
+
+| Route | What to compare with desktop | Boundary |
+|---|---|---|
+| Ctrl+K → Automation | Track/master built-in effect envelopes: add, drag or delete points; Step, Linear and Curved segments. | Read mode for eligible continuous parameters; no Touch/Latch/Write pass or plugin lane claim. |
+| Ctrl+K → Record | Arm a track, start from stopped transport, stop and commit a WAV or cancel. | Live default input, mono 1 or stereo 1+2. No monitoring, punch or calibration; cancel can leave a WAV. Hardware unverified. |
+| Ctrl+K → Comp | Pick phrases, loop intersections or whole takes; revert. Add/remove an equal-power crossfade on an isolated partial overlap. | Takes must share start and length. Manual transitions do not provide automatic crossfades. |
+| Ctrl+K → Stretch | Estimate BPM/key, adjust duration, pitch, reverse and warp markers, then print to a new WAV. | Draft changes stay local until print; estimation alone is not Match project or audible preview. |
+| Ctrl+K → Relink | Locate exact audio matches for an unavailable project, save and open a repaired sibling. | All missing references need verified matches. No Leave offline or substitution of changed audio. |
+| Ctrl+K → Bounce | Print a muted track copy, bounce in place with built-in inserts, or consolidate a same-track selection dry. | Consolidation produces audio, not editable MIDI. This is separate from master export and synth Freeze/Thaw. |
+| Ctrl+K → Plugins | Review scanned stereo effects, explicitly activate offline inserts or add an approved effect. | Session-local authorization; opening a song alone must not load native code. No instrument, native editor or Windows lifecycle sign-off. |
 
 ## Acceptance checklist by workflow
 
-All boxes are open. Run through the UI with disposable copies and isolated
-profiles. For each box record candidate commit, OS, fixture, input route,
+The notes below describe `411d12e`; the boxes are desktop comparison targets,
+including features still absent in Rune. All boxes are open. Run through the
+UI with disposable copies and isolated profiles. For each box record
+candidate commit, OS, fixture, input route,
 expected vs observed state and evidence (tree/interaction trace plus project,
 audio or file comparison where applicable). Compare against the pinned desktop.
 For document edits check playback, undo/redo and reopen; for cancel, rejected
@@ -92,13 +124,14 @@ are relative to `apps/rizzdaw/src` or `crates/rizz-ui/src` unless qualified.
 
 ### 1. Start, replace, save and recover · J-3, J-4, J-7
 
-**Blocked:** Rune starts `RIZZ_PROJECT` or Night Market; loading and copy saving
-are synchronous. `controller/project.rs` refuses newer read-only projects,
-external track/master slots even bypassed, and missing/unverified media. The
-[resident budget](controller.md) is 512 MiB with a 256 MiB per-file snapshot
-cap. Copy publishes a fresh sibling `.rizz` via hard link; no in-place save,
-dirty-close prompt, autosave, recovery UI or relink. Never silently substitute
-dry audio or drop unsupported project data to pass an open test.
+**Partial:** New/Open and close guard dirty edits with Discard or Cancel;
+cancel first to save. Fresh siblings require hard links. Eligible Unix saves
+check identity and keep a backup; concurrent writers are unsupported. Rune's
+[recovery](recovery.md) offers newer sibling checkpoints, independent of
+desktop recovery. `controller/project.rs` rejects newer read-only projects,
+external track/master inserts even bypassed, and missing/unverified media.
+The [resident budget](controller.md) is 512 MiB with a 256 MiB per-file
+snapshot cap. Loading and saving can block the UI.
 
 - [ ] Launch empty, by project argument and with null audio. Exercise the beat,
   notes and take quick starts. Open `.rizz` and `.rizz.json` via dialog and
@@ -125,9 +158,12 @@ dry audio or drop unsupported project data to pass an open test.
 
 ### 2. Find commands, navigate the workspace and import · J-1
 
-**Partial:** Rune has focused arrangement selection, Escape to refocus,
-three appearances and a bottom detail resize grip. It lacks the shell and
-library. See `app/workspace.rs`, `app/workspace/shortcuts.rs`, `app/library*`,
+**Partial:** Ctrl+K searches actions. Browser searches resident media by
+filename, shows a waveform, places audio at the playhead and opens bundled
+examples. It is not the desktop folder library or audition system. Ctrl+I
+accepts WAV up to 64 MiB subject to admission; single-file drop is separate
+from multi-file placement. See `app/workspace.rs`,
+`app/workspace/shortcuts.rs`, `app/library*`,
 `app/sample_drop.rs`, `app_shell/docks*` and [browser guide](../inspire-browser.md).
 
 - [ ] Search Ctrl+K by label/keyword; run commands, reopen recent and insert
@@ -172,12 +208,11 @@ See `app_shell/{transport,studio}.rs`, `audio.rs`, `windows.rs`, `tests/studio_l
 
 ### 4. Arrange and inspect a song · J-1, J-4
 
-**Partial:** Rune shows verified peaks, MIDI and a limited drum projection,
-wheel pan/zoom and a zoomed occupancy slider. Its inspector steps clip gain
-and track volume by 1 dB or Shift+arrow 0.1 dB. `studio/score.rs` builds
-the clip index, song extent, 96-bin overview, peaks and patterns on load.
-Structural edits and undo must refresh these together and resolve selection
-by stable IDs rather than stale row numbers. See `views/arrange/*`,
+**Partial:** Drag a single clip across time or lanes; start with Shift for
+tick precision. Group clipboard, delete and loop actions do not imply group
+dragging. Edit steps trims and fades; Arrange detail steps clip gain and
+track volume. Check `studio/score.rs` projections and stable selection after
+structural edits and undo. See `views/arrange/*`,
 `app/inspector*`, `session/arrange/*` and [Arrange](../flow-arrange.md).
 
 - [ ] Use all eight Alt navigation commands with empty tracks, folded folders,
@@ -210,9 +245,10 @@ by stable IDs rather than stale row numbers. See `views/arrange/*`,
 
 ### 5. Compose, audition and commit Studio drafts
 
-**Missing:** the score is a projection, not a draft editor. Its drum reader
-looks at at most 16 steps per pad. The standalone [device lab](device.md)
-does not apply a patch to a song. See `studio/{panel,follow,track_tone}*`,
+**Partial:** MIDI adds one-bar patterns and edits notes and velocity. Drums
+edits embedded rack steps and velocity by rendering new WAVs. Sampler uses
+transient slice settings and prints a pad or bar at track end. These routes
+do not cover the desktop draft lifecycle. See `studio/{panel,follow,track_tone}*`,
 `midi/*`, `studio/drums/*`, `sampler/*` and `apps/rizzdaw/tests/workspace.rs`.
 
 - [ ] Click a clip or use Ctrl+E to open its correct source editor by clip ID
@@ -262,9 +298,10 @@ does not apply a patch to a song. See `studio/{panel,follow,track_tone}*`,
 
 ### 7. Mix, route and process · J-2
 
-**Partial outside Studio:** the [mixer binary](mixer.md) owns a separate
-controller, track fader/pan and stereo meters; the master is for inspection.
-Studio's selected clip detail cannot replace this bank. See `app/mixer.rs`,
+**Partial:** Studio has track faders, pan, mute, solo, a pinned master,
+track/master built-in chains and a Mix Map for buses, outputs, sends and
+ducking. Compare the integrated pages, not the [mixer binary](mixer.md).
+See `app/mixer.rs`,
 `views/{mixer,devices}/*`, `session/fx.rs`, `canvas/*` and `session/mix.rs`.
 
 - [ ] Follow selection between header, inspector, mixer and devices. Scroll,
@@ -312,7 +349,10 @@ does not provide scan, runtime, Win32 parenting or state capture. Compare
 
 ### 9. Finish production edits and deliver audio · J-6
 
-**Missing:** no workbench or export in this Studio snapshot. Compare
+**Partial:** Ctrl+K offers synth Freeze/Thaw. [Export](export.md) renders
+the master to a sibling WAV (Float32, PCM24 or PCM16). Song, loop and clip
+span choose time, not isolation: other audible tracks remain in the mix.
+Finish export before switching or closing. No mastering dialog. Compare
 `windows/workbench.rs`, `session/{lanes,stretch,rack,freeze}*`, `media/*`,
 `export.rs`, `export/mastering/*` and `apps/rizzdaw/tests/export.rs`.
 
