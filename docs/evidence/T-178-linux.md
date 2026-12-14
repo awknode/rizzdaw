@@ -47,6 +47,8 @@ With the environment above:
   device and lane. These supersede the empty desktop lane filter above.
 * Repeated the `rizz-plugin-clap` MSVC-target lint command after the native
   automation permission changes. Passed. This was a Linux cross-check only.
+* Independent VST3 smoke check: `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/tmp/opencode/series-reference-check cargo run --offline --manifest-path /tmp/opencode/series-reference/Cargo.toml` passed. A temporary harness linked this checkout's host and reused the separately built Rust `vst3` 0.3.0 gain example from [T-170](T-170-linux.md). It checked that the separate controller declared parameter 0 automatable. With a playing 120 BPM clock at 48 kHz, three successive 128-frame `process_at` calls with gain events at offset zero (0.25, 0.75, 0.125) returned exact scaled stereo ±1 input on all 384 frames. This example has no extra buses; the check does not demonstrate multi-bus support or prove the plugin interpreted the clock.
+* `git diff --check 61017ba HEAD` and `python3 tools/check-assets.py --base origin/main` passed. Remote preview ancestry was checked with `git ls-remote` and `git merge-base --is-ancestor` at every step from 0.7.1 through 0.8.3.
 
 Windows approval still requires native builds, host sync with external
 effects, instrument trust after reopening, device switching and listening.
