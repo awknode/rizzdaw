@@ -1,4 +1,4 @@
-use super::model::{Abort, Model, Phase, Ticket, ready_sets};
+use super::model::{Abort, Model, Phase, Plan, Ticket, ready_sets};
 use crate::{NodeKind, PlanNode};
 use rizz_core::TrackId;
 use std::sync::Arc;
@@ -44,6 +44,7 @@ fn full_queues_do_not_transfer_or_render_twice() {
     assert_eq!(m.home(0), Some(&0));
     m.clear_request(0);
     let job = m.assign(0).unwrap();
+    assert_eq!(job.generation, 1, "full request must not spend generation");
     assert!(m.start(job, |s| *s += 1));
     m.fill_reply(0);
     assert!(!m.finish(job));
@@ -63,11 +64,17 @@ fn full_queues_do_not_transfer_or_render_twice() {
 #[test]
 fn every_identity_component_matters_even_after_slot_reuse() {
     let mut m = Model::new(7, [0u32]);
-    let mut stale = None;
-    for (block, segment) in [(4, 0), (4, 1), (5, 0)] {
+    let mut stale: Option<Ticket> = None;
+    for (block, segment, generation) in [(4, 0, 1), (4, 1, 2), (5, 0, 3)] {
         assert!(m.begin(block, segment));
         let job = m.assign(0).unwrap();
+        assert_eq!(job.generation, generation);
+        let replay = stale.map(|old| Ticket { generation: old.generation, ..job });
+        if let Some(old) = replay {
+            assert!(!m.start(old, |_| panic!("generation replay")));
+        }
         assert!(m.start(job, |s| *s += 1));
+        if let Some(old) = replay { assert!(!m.finish(old)); }
         assert!(m.finish(job));
         for wrong in [
             Ticket { slot: 1, ..job },
@@ -81,6 +88,7 @@ fn every_identity_component_matters_even_after_slot_reuse() {
         ]
         .into_iter()
         .chain(stale)
+        .chain(replay)
         {
             assert!(!m.reclaim(wrong));
             assert!(!m.publish());
@@ -93,25 +101,54 @@ fn every_identity_component_matters_even_after_slot_reuse() {
 }
 
 #[test]
-fn miss_defers_rapid_edits_even_when_reply_is_already_queued() {
-    let mut m = Model::new(7, [0u32]);
+fn rapid_edits_retain_every_plan_until_collected() {
+    use crate::alloc_guard::assert_no_alloc;
+    assert!(crate::alloc_guard::is_installed());
+    let mut m = Model::new(1, [0u32]);
+    let [p2, p3, p4, p5, p6, p7] = [2,3,4,5,6,7].map(Plan::new);
+    let drops = [&m.active, &p2, &p3, &p4, &p5, &p6, &p7].map(|p| p.drops.clone());
+    let counts = || drops.each_ref().map(|n| n.load(Ordering::Relaxed));
+    let mut expected = [0; 7];
     assert!(m.begin(4, 1));
     let job = m.assign(0).unwrap();
     assert!(m.start(job, |s| *s += 1));
     m.abort(Abort::Deadline);
-    assert!(!m.install(8, false));
+    for plan in [p2, p3, p4] { m.submit(plan).unwrap(); }
+    assert_no_alloc(|| assert!(!m.swap()));
     assert!(m.finish(job));
-    assert!(!m.install(9, false));
+    assert_no_alloc(|| assert!(!m.swap()));
+    let p5 = m.submit(p5).unwrap_err(); // still full: no dequeue during miss
     assert!(!m.begin(5, 0));
     assert!(m.reclaim(job));
     assert!(!m.publish());
-    assert!(!m.install(10, true)); // occupied retirement holding slot
-    assert!(!m.install(11, false)); // must reset discontinuous DSP first
+    assert_no_alloc(|| assert!(!m.swap()));
+    assert_eq!(m.owners(), (1, None, None, 3));
     assert!(m.recover_serial(|s| *s = 0));
-    assert!(!m.install(11, true));
-    assert!(m.install(12, false));
+    assert_no_alloc(|| assert!(!m.swap())); // retired 2, held 3, staged 4
+    for plan in [p5, p6, p7] { m.submit(plan).unwrap(); }
+    for id in 2..=5 {
+        let owners = (1, Some(id + 2), Some(id + 1), (5 - id) as usize);
+        assert_eq!(m.owners(), owners);
+        assert_no_alloc(|| assert!(!m.swap())); // stalled collector
+        assert_eq!(m.owners(), owners);
+        assert_eq!(counts(), expected);
+        assert_eq!(m.collect(), Some(id));
+        expected[id as usize - 1] = 1;
+        assert_eq!(counts(), expected);
+        assert_eq!(m.collect(), None);
+        assert_no_alloc(|| assert_eq!(m.swap(), id == 5));
+    }
+    assert_eq!(m.owners(), (7, None, Some(1), 0));
     assert!(!m.begin(5, 0)); // stays serial
     assert_eq!(m.home(0), Some(&0));
+    assert_eq!(counts(), [0,1,1,1,1,0,0]);
+    assert_eq!(m.collect(), Some(6));
+    assert_no_alloc(|| assert!(!m.swap())); // flush old active
+    assert_eq!(counts(), [0,1,1,1,1,1,0]);
+    assert_eq!(m.collect(), Some(1));
+    assert_eq!(counts(), [1,1,1,1,1,1,0]);
+    m.shutdown_to_collector();
+    assert_eq!(counts(), [1;7]);
 }
 
 struct Probe {
@@ -149,6 +186,7 @@ fn two_lane_interleavings_preserve_every_owner_and_publish_only_whole_segments()
                         drops: drops[id].clone(),
                     }),
                 );
+                m.submit(Plan::new(2)).unwrap();
                 crate::alloc_guard::assert_no_alloc(|| {
                     assert!(m.begin(1, 0));
                     let jobs = [m.assign(0).unwrap(), m.assign(1).unwrap()];
@@ -162,7 +200,7 @@ fn two_lane_interleavings_preserve_every_owner_and_publish_only_whole_segments()
                             break;
                         }
                         assert!(!m.publish());
-                        assert!(!m.install(2, false));
+                        assert!(!m.swap());
                         assert!(!m.recover_serial(|_| panic!("outstanding")));
                         let i = ((mask >> step) & 1) as usize;
                         let job = jobs[i];
@@ -217,16 +255,17 @@ fn timeout_is_sticky_and_control_can_still_collect_a_late_return() {
     m.abort(Abort::Reset);
     m.boundary();
     assert!(m.quarantined());
-    for plan in 2..100 {
+    m.submit(Plan::new(2)).unwrap();
+    for _ in 2..100 {
         m.boundary();
-        assert!(!m.install(plan, false));
+        assert!(!m.swap());
         assert!(!m.drained());
     }
     assert!(m.finish(job));
     assert!(m.reclaim(job));
     assert!(m.drained());
     assert!(!m.recover_serial(|_| panic!("quarantined")));
-    assert!(!m.install(100, false));
+    assert!(!m.swap());
     assert!(!m.publish());
 }
 
@@ -238,6 +277,7 @@ fn compatible_swap_keeps_state_and_invalidates_old_work() {
         assert!(m.begin(block, 0));
         let job = m.assign(0).unwrap();
         assert_eq!(job.plan, block);
+        assert_eq!(job.generation, block);
         if let Some(old) = previous {
             assert!(!m.start(old, |_| panic!("stale")));
         }
@@ -251,8 +291,9 @@ fn compatible_swap_keeps_state_and_invalidates_old_work() {
         }
         assert!(m.reclaim(job));
         assert!(m.publish());
-        assert!(!m.install(block + 1, true));
-        assert!(m.install(block + 1, false));
+        m.submit(Plan::new(block + 1)).unwrap();
+        assert!(m.swap());
+        assert_eq!(m.collect(), Some(block));
         previous = Some(job);
     }
     assert_eq!(**m.home(0).unwrap(), 42);
