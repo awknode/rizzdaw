@@ -26,6 +26,7 @@ mod clock;
 pub mod compose;
 mod config;
 mod engine;
+pub mod forge_score;
 pub mod freeze;
 mod handle;
 pub mod inspire;

@@ -1575,7 +1575,7 @@ impl Compiler<'_> {
 }
 
 /// `v * to / from`, rounded half away from zero.
-fn rescale(v: i64, to: u32, from: u32) -> i64 {
+pub(crate) fn rescale(v: i64, to: u32, from: u32) -> i64 {
     if from == 0 {
         return v;
     }
