@@ -16,6 +16,7 @@ pub struct StreamStats {
     pub missing_frames: u64,
     pub queue_pressure: u64,
     pub recoveries: u64,
+    /// Sticky diagnostic, not a mute: verified pages remain playable.
     pub failed: bool,
 }
 
@@ -90,10 +91,14 @@ impl StreamRt {
         }
     }
 
-    pub(crate) fn begin(&mut self, seek: u64) {
+    fn observe_seek(&mut self, seek: u64) {
         if !self.offline && self.seek.replace(seek).is_some_and(|s| s != seek) {
             self.epoch = self.epoch.wrapping_add(1);
         }
+    }
+
+    pub(crate) fn begin(&mut self, seek: u64) {
+        self.observe_seek(seek);
         if let Some(old) = self.held.take() {
             self.send_back(old);
         }
@@ -110,8 +115,7 @@ impl StreamRt {
         if self.ready.is_abandoned() {
             self.counters.failed.store(true, Relaxed);
         }
-        self.online = (self.offline || self.active.epoch == self.epoch)
-            && !self.counters.failed.load(Relaxed);
+        self.online = self.offline || self.active.epoch == self.epoch;
         self.touched = false;
         self.missing = 0;
     }
@@ -127,7 +131,10 @@ impl StreamRt {
         None
     }
 
-    pub(crate) fn finish(&mut self, pos: i64, range: Option<(i64, i64)>) {
+    pub(crate) fn finish(&mut self, seek: u64, pos: i64, range: Option<(i64, i64)>) {
+        // A Stop fade can finish during rendering. Tag the return position
+        // with its new epoch now, before the worker primes the next Play.
+        self.observe_seek(seek);
         if self.missing > 0 {
             self.counters.missing.fetch_add(self.missing, Relaxed);
             self.starved = true;
@@ -152,6 +159,11 @@ impl StreamRt {
             self.counters.pressure.fetch_add(1, Relaxed);
         }
     }
+}
+
+enum Delivery {
+    Complete,
+    LiveUpdate,
 }
 
 /// Worker half of one plan. Prepare off-thread before submission. Move this
@@ -180,7 +192,7 @@ impl StreamWorker {
             pos: start.max(0),
             range: range.filter(|_| enabled),
         };
-        if let Err(e) = worker.publish(demand, 2 * PAGE_FRAMES) {
+        if let Err(e) = worker.publish(demand, 2 * PAGE_FRAMES, Delivery::Complete) {
             *plan.stream_slot() = None;
             return Err(e);
         }
@@ -264,7 +276,9 @@ impl StreamWorker {
     }
 
     /// Pump once. `Ok(false)` means the plan was dropped. Sleep between
-    /// calls. On error report the failure and retire/rebuild the plan.
+    /// calls. A page error is reported after publishing the available pages.
+    /// Keep pumping for healthy tracks and recovery. A disconnected reader
+    /// requires a new plan; changed sources need fresh verification.
     pub fn step(&mut self) -> Result<bool, Error> {
         if self.ready.is_abandoned() {
             return Ok(false);
@@ -277,7 +291,7 @@ impl StreamWorker {
             latest = self.demands.pop().ok();
         }
         if let Some(demand) = latest
-            && let Err(e) = self.publish(demand, 2 * PAGE_FRAMES)
+            && let Err(e) = self.publish(demand, 2 * PAGE_FRAMES, Delivery::LiveUpdate)
         {
             self.counters.failed.store(true, Relaxed);
             return Err(e);
@@ -305,10 +319,11 @@ impl StreamWorker {
                 range,
             },
             frames,
+            Delivery::Complete,
         )
     }
 
-    fn publish(&mut self, d: Demand, frames: usize) -> Result<(), Error> {
+    fn publish(&mut self, d: Demand, frames: usize, delivery: Delivery) -> Result<(), Error> {
         if self.epoch != d.epoch {
             self.pool.invalidate();
             self.epoch = d.epoch;
@@ -324,6 +339,7 @@ impl StreamWorker {
             ranges[1] = a..b.min(a.saturating_add(frames as i64 - (b - d.pos)));
         }
         let mut pages = Vec::new();
+        let mut first_error = None;
         for span in &self.spans {
             for range in &ranges {
                 let a = range.start.max(span.start);
@@ -340,19 +356,19 @@ impl StreamWorker {
                     else {
                         continue;
                     };
-                    if pages.len() >= self.limit {
-                        return Err(Error::Busy);
-                    }
                     let frame = (page * PAGE_FRAMES) as i64;
-                    let lease = match self.pool.request(&span.source, frame)? {
-                        Request::Ready(l) => l,
-                        Request::Queued(_) => {
-                            self.reader.step()?;
-                            self.pool.poll()?.ok_or(Error::Disconnected)?.result?
-                        }
-                        Request::Pending(_) => return Err(Error::Busy),
+                    let result = if pages.len() >= self.limit {
+                        Err(Error::Busy)
+                    } else {
+                        load_page(&mut self.pool, &mut self.reader, &span.source, frame)
                     };
-                    pages.insert(i, (key, lease));
+                    match result {
+                        Ok(lease) => pages.insert(i, (key, lease)),
+                        Err(e) if matches!(delivery, Delivery::LiveUpdate) => {
+                            first_error.get_or_insert(e);
+                        }
+                        Err(e) => return Err(e),
+                    }
                 }
             }
         }
@@ -363,6 +379,22 @@ impl StreamWorker {
             })
             .map_err(|_| Error::Full)?;
         self.pending = true;
-        Ok(())
+        first_error.map_or(Ok(()), Err)
+    }
+}
+
+fn load_page(
+    pool: &mut PagePool,
+    reader: &mut Reader,
+    source: &Source,
+    frame: i64,
+) -> Result<Lease, Error> {
+    match pool.request(source, frame)? {
+        Request::Ready(lease) => Ok(lease),
+        Request::Queued(_) => {
+            reader.step()?;
+            pool.poll()?.ok_or(Error::Disconnected)?.result
+        }
+        Request::Pending(_) => Err(Error::Busy),
     }
 }

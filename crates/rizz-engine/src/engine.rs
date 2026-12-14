@@ -683,7 +683,11 @@ impl Engine {
             off += n;
         }
         if let Some(stream) = &mut rt.stream {
-            stream.finish(transport.position, transport.loop_samples);
+            stream.finish(
+                transport.seek_serial,
+                transport.position,
+                transport.loop_samples,
+            );
         }
         if clipped > 0 {
             status.add_master_clips(clipped);
