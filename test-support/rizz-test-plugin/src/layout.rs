@@ -262,7 +262,10 @@ mod tests {
                 if CASE == Some("fail") {
                     assert!(ports.activate().is_err(), "retry without rollback");
                     assert!(ports.set(true, 1, false, 32));
-                    assert!(ports.activate().is_err(), "repeated disable is not rollback");
+                    assert!(
+                        ports.activate().is_err(),
+                        "repeated disable is not rollback"
+                    );
                 }
                 assert!(ports.set(true, 1, true, 32));
                 assert!(ports.activate().is_err());
