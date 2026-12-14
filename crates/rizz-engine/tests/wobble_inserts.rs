@@ -5,6 +5,81 @@ use rizz_core::{BuiltinKind, DeviceId, ParamValues};
 use rizz_engine::{DspProcessorFactory, NoPlugins, compile};
 use std::sync::Arc;
 
+fn auto_filter(samples: Vec<f32>, bpm: f64) -> (Proj, DeviceId) {
+    let mut p = Proj::new();
+    p.doc = p.doc.with_tempo(rizz_core::TempoBpm::new(bpm).unwrap());
+    let media = p.mono(samples);
+    let effect = builtin(BuiltinKind::AutoFilter).with_params(
+        ParamValues::new()
+            .with("lfo_sync", 10.)
+            .with("lfo_depth", 100.)
+            .with("cutoff_hz", 1000.),
+    );
+    let id = effect.id();
+    p.add_track(
+        hard_left(track(vec![clip(media, 0, 2 * BAR)])).with_devices(vec![Arc::new(effect)]),
+    );
+    (p, id)
+}
+
+#[test]
+fn listen_detects_eighth_on_filtered_pink_noise() {
+    use rizz_engine::analysis::{spectral, wobble};
+    // Equal-amplitude random streams held at octave-spaced intervals.
+    let frames = 164571;
+    let mut seed = 246_u32;
+    let mut bands = [0.; 12];
+    let pink = (0..frames)
+        .map(|i| {
+            for (k, band) in bands.iter_mut().enumerate() {
+                if i & ((1 << k) - 1) == 0 {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    *band = 0.05 * seed as i32 as f32 / i32::MAX as f32;
+                }
+            }
+            bands.iter().sum()
+        })
+        .collect();
+    let (p, id) = auto_filter(pink, 140.);
+    let baseline = run(&p, id, 512, frames);
+    for block in [64, 256, 480, 4096] {
+        assert_eq!(run(&p, id, block, frames), baseline);
+    }
+    let mono: Vec<_> = baseline.into_iter().map(f64::from).collect();
+    let report = spectral::analyze(&mono, SR, 0..frames, Some(140.)).unwrap();
+    let db: Vec<_> = report.frames.iter().map(|x| x.wobble_dbfs).collect();
+    let got = wobble::detect(&db, 140.);
+    assert_eq!(got.division, "1/8", "{got:?}");
+    assert!(
+        (got.rate_hz.unwrap() / (280. / 60.) - 1.).abs() <= 0.03,
+        "{got:?}"
+    );
+}
+
+#[test]
+fn filter_reanchors_inside_a_block_at_nonintegral_cycle_wrap() {
+    // 150 BPM: 720 ticks = 14400 frames = 1.5 cycles. A free-running
+    // oscillator would close on the second pass instead of opening again.
+    let tone = (0..14400)
+        .map(|i| 0.1 * (std::f32::consts::TAU * i as f32 / 24.).sin())
+        .collect();
+    let (mut p, id) = auto_filter(tone, 150.);
+    p.set_loop(0, 720);
+    let baseline = run(&p, id, 512, 28800);
+    for start in [0_usize, 14400] {
+        let power = |i: usize| {
+            baseline[start + i..start + i + 960]
+                .iter()
+                .map(|x| x * x)
+                .sum::<f32>()
+        };
+        assert!(power(1920) > 1. && power(6720) < 0.01);
+    }
+    for block in [64, 256, 480, 4096] {
+        assert_eq!(run(&p, id, block, 28800), baseline);
+    }
+}
+
 fn run(p: &Proj, id: DeviceId, block: usize, frames: usize) -> Vec<f32> {
     let plan = compile(
         &p.doc,

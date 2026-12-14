@@ -2,6 +2,7 @@
 //! processor so the host cannot accidentally select its clockless fallback.
 
 use crate::{
+    auto_filter::AutoFilter,
     forge::Seed,
     motion::lfo::{Clock, Frame},
     pump::Pump,
@@ -13,6 +14,8 @@ use rizz_core::{
 
 /// Allocated during compilation; the box moves intact between compatible plans.
 pub enum Effect {
+    /// X4: transport-anchored filter modulation.
+    AutoFilter(Box<AutoFilter>),
     /// X5: tempo-synchronous gain or external-key detection.
     Pump(Box<Pump>),
 }
@@ -20,12 +23,13 @@ pub enum Effect {
 impl Effect {
     /// Whether the device needs sample positions even with no automation lanes.
     pub fn requires_time(kind: BuiltinKind) -> bool {
-        matches!(kind, BuiltinKind::Pump)
+        matches!(kind, BuiltinKind::Pump | BuiltinKind::AutoFilter)
     }
 
     /// Only the transport-aware factory calls this, off-thread.
     pub fn new(kind: BuiltinKind) -> Option<Self> {
         match kind {
+            BuiltinKind::AutoFilter => Some(Self::AutoFilter(Box::default())),
             BuiltinKind::Pump => Some(Self::Pump(Box::default())),
             _ => None,
         }
@@ -34,6 +38,7 @@ impl Effect {
     /// Standard lifecycle and keyed input for the same instance.
     pub fn processor(&mut self) -> &mut dyn Processor {
         match self {
+            Self::AutoFilter(p) => p.as_mut(),
             Self::Pump(p) => p.as_mut(),
         }
     }
@@ -69,6 +74,7 @@ impl Effect {
         };
         let n = left.len().min(right.len());
         match self {
+            Self::AutoFilter(p) => p.process_at(left, right, n, block, start, clock),
             Self::Pump(p) => p.process_at(left, right, n, block, start, clock),
         }
     }
