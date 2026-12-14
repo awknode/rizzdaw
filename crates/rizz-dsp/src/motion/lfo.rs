@@ -90,11 +90,11 @@ impl Modulator for Lfo {
             Origin::Free => time.voice_start as f64,
         };
         let seconds_per_tick = 60.0 / (bpm * 960.0);
-        let cycles_per_tick = match params.rate {
-            Rate::Sync(division) => fine / division.ticks() as f64,
+        let period = match params.rate {
+            Rate::Sync(division) => division.ticks() as f64,
             Rate::FreeHz(hz) => {
                 let hz = clamp_finite(hz, 1.0, 0.01, 40.0);
-                hz * fine * seconds_per_tick
+                1.0 / (hz * seconds_per_tick)
             }
         };
 
@@ -107,19 +107,11 @@ impl Modulator for Lfo {
             let (delta, frac) = split_phase(fraction);
             (pattern.cycle.wrapping_add(delta), frac)
         } else {
-            let raw = (time.tick - anchor) * cycles_per_tick + phase_offset;
+            let raw = (time.tick - anchor) * fine / period + phase_offset;
             if !raw.is_finite() {
                 return 0.0;
             }
-            let snapped = snap_phase(
-                raw,
-                params,
-                time,
-                anchor,
-                cycles_per_tick,
-                bpm,
-                phase_offset,
-            );
+            let snapped = snap_phase(raw, params, time, anchor, period / fine, bpm, phase_offset);
             split_phase(snapped)
         };
 
@@ -156,7 +148,7 @@ impl Modulator for Lfo {
                 if time.pattern.is_some() {
                     step_value_fraction(params, frac)
                 } else {
-                    step_value_at_tick(params, time, anchor, cycles_per_tick, phase_offset, bpm)
+                    step_value_at_tick(params, time, anchor, period, fine, phase_offset)
                 }
             }
         };
@@ -169,8 +161,7 @@ impl Modulator for Lfo {
         let fade_ticks = fade * BARS_TICKS;
         let gate_open = if let Some(frame) = time.frame {
             if frame.sample_rate > 0 && time.bpm.is_finite() && (20.0..=999.0).contains(&time.bpm) {
-                let edge = tick_to_frame(anchor + delay_ticks, bpm, frame.sample_rate);
-                frame.absolute >= edge
+                reached_frame(frame, bpm, anchor + delay_ticks, 1.)
             } else {
                 elapsed >= delay_ticks
             }
@@ -226,12 +217,24 @@ fn split_phase(phase: f64) -> (i64, f64) {
     }
 }
 
-fn tick_to_frame(tick: f64, bpm: f64, sample_rate: u32) -> i64 {
-    let frames = tick * 60.0 * f64::from(sample_rate) / (bpm * 960.0);
-    if !frames.is_finite() {
-        return if frames > 0.0 { i64::MAX } else { i64::MIN };
+/// Compare tick_num / tick_den against the far half-frame without dividing.
+/// At equality half-away rounding includes the edge only for negative frames.
+fn reached_frame(frame: Frame, bpm: f64, tick_num: f64, tick_den: f64) -> bool {
+    // Every binary64 BPM in [20,999] is an integer multiple of 2^-48.
+    // Reduce 960 / 60 / 2 to 8 before scaling. Keep the exact integer
+    // grid (including fractional steps) through the comparison, as in core.
+    const SCALE: i128 = 1 << 48;
+    if tick_num.fract() == 0. && tick_den.fract() == 0. {
+        let lhs = (tick_num as i128).checked_mul(i128::from(frame.sample_rate) * SCALE);
+        let rhs = (2 * i128::from(frame.absolute) + 1)
+            .checked_mul((bpm * SCALE as f64) as i128 * 8 * tick_den as i128);
+        if let (Some(lhs), Some(rhs)) = (lhs, rhs) {
+            return lhs < rhs || (lhs == rhs && frame.absolute < 0);
+        }
     }
-    sat_i64(frames.round())
+    // Non-grid modulation or positions beyond the integer product range.
+    let frames = tick_num * f64::from(frame.sample_rate) / (16. * bpm * tick_den);
+    frame.absolute >= frames.round() as i64
 }
 
 /// Promote the phase to a grid boundary whose rounded absolute frame has been
@@ -242,7 +245,7 @@ fn snap_phase(
     params: &LfoParams,
     time: Clock,
     anchor: f64,
-    cycles_per_tick: f64,
+    ticks_per_cycle: f64,
     bpm: f64,
     phase_offset: f64,
 ) -> f64 {
@@ -250,9 +253,6 @@ fn snap_phase(
         return raw;
     };
     if frame.sample_rate == 0 || !time.bpm.is_finite() || !(20.0..=999.0).contains(&time.bpm) {
-        return raw;
-    }
-    if cycles_per_tick <= 0.0 || !cycles_per_tick.is_finite() {
         return raw;
     }
     let width = clamp_finite(f64::from(params.width), 0.5, 0.01, 0.99);
@@ -266,9 +266,8 @@ fn snap_phase(
             candidate = k + boundary_offset;
         }
         if candidate > raw && candidate.is_finite() {
-            let boundary_tick = anchor + (candidate - phase_offset) / cycles_per_tick;
-            let rounded = tick_to_frame(boundary_tick, bpm, frame.sample_rate);
-            if frame.absolute >= rounded && candidate > effective {
+            let boundary_tick = anchor + (candidate - phase_offset) * ticks_per_cycle;
+            if reached_frame(frame, bpm, boundary_tick, 1.) && candidate > effective {
                 effective = candidate;
             }
         }
@@ -337,31 +336,26 @@ fn step_value_at_tick(
     params: &LfoParams,
     time: Clock,
     anchor: f64,
-    cycles_per_tick: f64,
+    period: f64,
+    fine: f64,
     phase_offset: f64,
-    bpm: f64,
 ) -> f64 {
     let count = usize::from(params.count.clamp(2, 32));
-    let step_ticks = 1.0 / (cycles_per_tick * count as f64);
-    if !step_ticks.is_finite() || step_ticks <= 0.0 {
-        return 0.0;
-    }
+    let denominator = fine * count as f64;
     let offset = phase_offset * count as f64;
+    let numerator = |index: i64| anchor * denominator + (index as f64 - offset) * period;
     let frame_allowed = time.frame.filter(|frame| {
         frame.sample_rate > 0 && time.bpm.is_finite() && (20.0..=999.0).contains(&time.bpm)
     });
     let reached = |index: i64| {
-        let boundary = anchor + (index as f64 - offset) * step_ticks;
-        if !boundary.is_finite() {
-            return false;
+        let num = numerator(index);
+        if let Some(frame) = frame_allowed {
+            reached_frame(frame, time.bpm, num, denominator)
+        } else {
+            time.tick >= num / denominator
         }
-        if time.tick >= boundary {
-            return true;
-        }
-        frame_allowed
-            .is_some_and(|frame| frame.absolute >= tick_to_frame(boundary, bpm, frame.sample_rate))
     };
-    let approximate = (time.tick - anchor) / step_ticks + offset;
+    let approximate = (time.tick - anchor) * denominator / period + offset;
     let mut selected = if approximate.is_finite() {
         sat_i64(approximate.floor())
     } else {
@@ -376,8 +370,8 @@ fn step_value_at_tick(
             break;
         }
     }
-    let start = anchor + (selected as f64 - offset) * step_ticks;
-    let next = anchor + (selected.wrapping_add(1) as f64 - offset) * step_ticks;
+    let start = numerator(selected) / denominator;
+    let next = numerator(selected.wrapping_add(1)) / denominator;
     let local = if start.is_finite() && next.is_finite() && next > start {
         ((time.tick - start) / (next - start)).clamp(0.0, 1.0)
     } else {
@@ -790,7 +784,27 @@ fn v4_pattern_cycle_addresses_random_and_hold_repeats() {
 
 #[test]
 fn v4_finite_guard_no_alloc_and_block_size_invariance() {
+    for shape in [
+        Shape::Sine,
+        Shape::Triangle,
+        Shape::SawUp,
+        Shape::SawDown,
+        Shape::Square,
+        Shape::Pulse,
+        Shape::Hold,
+        Shape::SmoothRandom,
+        Shape::Steps,
+    ] {
+        check_guard_and_blocks(shape);
+    }
+}
+
+#[cfg(test)]
+fn check_guard_and_blocks(shape: Shape) {
     let mut p = triplet_square();
+    p.shape = shape;
+    p.steps[0] = (-1., 0.5);
+    p.steps[1] = (1., 0.);
     let mut c = at(0.);
     c.bpm = 140.;
     let mut samples = [0f32; 4096];
@@ -803,6 +817,7 @@ fn v4_finite_guard_no_alloc_and_block_size_invariance() {
                 sample_rate: 48000,
             });
             *slot = Lfo::value(q, &p);
+            assert!(slot.is_finite() && slot.abs() <= 1.);
         }
         for (tick, bpm) in [
             (f64::NAN, 120.),
@@ -856,6 +871,74 @@ fn v4_finite_guard_no_alloc_and_block_size_invariance() {
     p.width = f32::NAN;
     p.rate = Rate::FreeHz(f64::NAN);
     assert!(Lfo::value(c, &p).is_finite());
+}
+
+#[test]
+fn v4_signed_note_ties_follow_core() {
+    use rizz_core::time::{ConstantTempoMap, TempoBpm, Ticks, TimeMap};
+    let mut p = triplet_square();
+    p.origin = Origin::Note;
+    for (sample_rate, bpm, tick, expected) in [(44100, 120., -16, -368), (48000, 96., 2, 63)] {
+        let map = ConstantTempoMap::new(TempoBpm::new(bpm).unwrap(), sample_rate).unwrap();
+        let edge = map.ticks_to_samples(Ticks(tick)).0;
+        assert_eq!(edge, expected);
+        for (absolute, want) in [(edge - 1, 0.), (edge, 1.), (edge + 1, 1.)] {
+            let clock = Clock {
+                bpm,
+                frame: Some(Frame {
+                    absolute,
+                    sample_rate,
+                }),
+                seed: Seed {
+                    note_tick: tick,
+                    key: 60,
+                },
+                ..at(absolute as f64 * bpm * 16. / f64::from(sample_rate))
+            };
+            assert_eq!(Lfo::value(clock, &p), want);
+        }
+    }
+}
+
+#[test]
+fn v4_fractional_step_ties_follow_core() {
+    use crate::motion::division::Feel;
+    use rizz_core::time::{ConstantTempoMap, TempoBpm, Ticks, TimeMap};
+
+    for (feel, count, index, bpm, edge) in [
+        (Feel::Triplet, 24, 1, 140.0_f64, 263),
+        (Feel::Dotted, 28, 13, 150., 6143),
+    ] {
+        let division = Division::new(8, feel).unwrap();
+        let mut p = base_params(Shape::Steps);
+        p.rate = Rate::Sync(division);
+        p.count = count;
+        p.steps[index - 1].0 = -1.;
+        p.steps[index].0 = 1.;
+        // Scale ticks and sample rate inversely to give core an integer tick.
+        let scale = i64::from(count) / 2;
+        for tempo in [bpm, bpm.next_up(), bpm.next_down()] {
+            let map =
+                ConstantTempoMap::new(TempoBpm::new(tempo).unwrap(), 44100 / scale as u32).unwrap();
+            let first = map
+                .ticks_to_samples(Ticks(index as i64 * division.ticks() / 2))
+                .0;
+            assert_eq!(first, if tempo > bpm { edge - 1 } else { edge });
+            crate::alloc_guard::assert_no_alloc(|| {
+                for (absolute, expected) in [(first - 1, -1.), (first, 1.), (first + 1, 1.)] {
+                    let clock = Clock {
+                        bpm: tempo,
+                        frame: Some(Frame {
+                            absolute,
+                            sample_rate: 44100,
+                        }),
+                        ..at(absolute as f64 * tempo * 16. / 44100.)
+                    };
+                    assert_eq!(Lfo::value(clock, &p), expected, "{tempo} frame {absolute}");
+                }
+            });
+        }
+    }
 }
 
 #[test]
