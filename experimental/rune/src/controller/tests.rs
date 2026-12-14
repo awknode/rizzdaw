@@ -127,6 +127,52 @@ fn edits_history_and_verified_sibling_round_trip() -> Result<()> {
 }
 
 #[test]
+fn equal_edits_preserve_redo_and_empty_steps_close_gestures() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut ctl = Controller::open(&fixture.0, true)?;
+    let before = ctl.project().clone();
+    let track = &before.tracks()[0];
+    let clip = &track.clips()[0];
+    ctl.begin_gesture("empty");
+    assert!(!ctl.undo()?);
+    assert!(!ctl.undo_stack().in_gesture());
+    ctl.begin_gesture("gain");
+    ctl.set_clip_gain(clip.id(), -120.0)?;
+    assert!(!ctl.redo()?);
+    assert!(!ctl.undo_stack().in_gesture());
+    assert!(ctl.undo()?);
+    ctl.set_clip_gain(clip.id(), clip.gain_db().get())?;
+    ctl.set_volume(track.id(), track.volume_db().get())?;
+    ctl.set_pan(track.id(), track.pan())?;
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    assert!(!ctl.undo_stack().is_dirty());
+    assert!(ctl.redo()?);
+    Ok(())
+}
+
+#[test]
+fn rejects_frozen_and_below_floor_gain_even_on_equal_requests() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut file: Value = serde_json::from_slice(&fs::read(&fixture.0)?)?;
+    let clip = &mut file["project"]["tracks"][0]["clips"][0];
+    clip["gain_db"] = json!(-121.0);
+    fs::write(&fixture.0, serde_json::to_vec(&file)?)?;
+    let mut ctl = Controller::open(&fixture.0, true)?;
+    let id = ctl.project().tracks()[0].clips()[0].id();
+    assert!(ctl.set_clip_gain(id, -121.0).is_err());
+    assert!(ctl.set_clip_gain(id, -120.1).is_err());
+    assert!(!ctl.undo_stack().is_dirty());
+    file["project"]["tracks"][0]["clips"][0]["gain_db"] = json!(0.0);
+    file["project"]["tracks"][0]["clips"][0]["org.rizzdaw.freeze"] = json!({});
+    fs::write(&fixture.0, serde_json::to_vec(&file)?)?;
+    let mut frozen = Controller::open(&fixture.0, true)?;
+    assert!(frozen.set_clip_gain(id, 0.0).is_err());
+    assert!(frozen.set_clip_gain(id, -6.0).is_err());
+    assert!(!frozen.undo_stack().is_dirty());
+    Ok(())
+}
+
+#[test]
 fn refuses_plugins_and_wrong_media() -> Result<()> {
     let fixture = Fixture::new()?;
     fs::write(fixture.0.with_file_name("break.wav"), b"wrong")?;

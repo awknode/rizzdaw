@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
+use rizz_core::document::MAX_CLIP_GAIN_DB;
 use rizz_core::edit::{EditCommand, TrackMix, apply};
 use rizz_core::engine_api::TransportCmd;
 use rizz_core::undo::UndoStack;
@@ -97,13 +98,24 @@ impl DocumentController {
     }
 
     pub fn set_volume(&mut self, track: TrackId, db: f32) -> Result<()> {
+        let volume = Db::new(db).context("invalid track volume")?;
+        if self
+            .project()
+            .track(track)
+            .is_some_and(|t| t.volume_db() == volume)
+        {
+            return Ok(());
+        }
         self.edit(EditCommand::SetTrackMix {
             track,
-            mix: TrackMix::Volume(Db::new(db).context("invalid track volume")?),
+            mix: TrackMix::Volume(volume),
         })
     }
 
     pub fn set_pan(&mut self, track: TrackId, pan: f32) -> Result<()> {
+        if self.project().track(track).is_some_and(|t| t.pan() == pan) {
+            return Ok(());
+        }
         self.edit(EditCommand::SetTrackMix {
             track,
             mix: TrackMix::Pan(pan),
@@ -111,10 +123,23 @@ impl DocumentController {
     }
 
     pub fn set_clip_gain(&mut self, clip: ClipId, db: f32) -> Result<()> {
-        self.edit(EditCommand::SetClipGain {
-            clip,
-            gain_db: Db::new(db).context("invalid clip gain")?,
-        })
+        // CR-011: validate requests even if the existing level would be unchanged.
+        let (track, current) = self
+            .project()
+            .tracks()
+            .iter()
+            .find_map(|t| t.clip(clip).map(|c| (t, c)))
+            .context("clip not found")?;
+        rizz_engine::freeze::ensure_editable(track).map_err(anyhow::Error::msg)?;
+        let gain_db = Db::new(db).context("invalid clip gain")?;
+        ensure!(
+            gain_db == Db::NEG_INF || (-120.0..=MAX_CLIP_GAIN_DB).contains(&db),
+            "clip gain must be -120 to +{MAX_CLIP_GAIN_DB} dB or -inf"
+        );
+        if current.gain_db() == gain_db {
+            return Ok(());
+        }
+        self.edit(EditCommand::SetClipGain { clip, gain_db })
     }
 
     fn edit(&mut self, command: EditCommand) -> Result<()> {
@@ -138,6 +163,8 @@ impl DocumentController {
         // Only commit history once the engine has accepted the replacement.
         let mut staged = self.history.clone();
         let Some(next) = step(&mut staged) else {
+            // An empty undo/redo still ends an open gesture.
+            self.history = staged;
             return Ok(false);
         };
         self.audio.rebuild(&next)?;
