@@ -44,3 +44,4 @@ Each `CR-nnn.md` must contain these sections:
 | CR-010 | Full-mix resident audition (T-195) | accepted for opt-in desktop preview |
 | CR-011 | Shared application clip gain (T-182) | accepted for core preview |
 | CR-012 | Bounded main-only layout policy (T-179) | accepted for adapter development |
+| [CR-013](CR-013.md) | Track modulation v1 (T-217) | accepted for NL1 implementation |
