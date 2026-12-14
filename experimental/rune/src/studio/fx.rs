@@ -241,6 +241,22 @@ fn dark(c: Color, amount: f32) -> Color {
     c.mix(Color::BLACK, amount)
 }
 
+fn find_desc(params: &'static [ParamDesc], key: &str) -> ParamDesc {
+    params
+        .iter()
+        .copied()
+        .find(|desc| desc.key == key)
+        .unwrap_or(params[0])
+}
+
+fn knob_sizes(compact: bool) -> (f32, f32, f32) {
+    if compact {
+        (58.0, 43.0, 35.0)
+    } else {
+        (76.0, 54.0, 42.0)
+    }
+}
+
 /// Points on the pedal-knob arc: 270° from lower left, clockwise, in canvas
 /// coordinates. Forty-eight segments are smooth at the largest knob size and
 /// cheap enough to recompute while views redraw.
@@ -442,6 +458,86 @@ fn wire_parameter_control(control: El, t: Tokens, spec: ParamControl) -> El {
         });
     }
     control
+}
+
+/// Compact frequency-position map for the eight EQ bands. It is deliberately
+/// a control map rather than a fake frequency-response estimate: enabled band
+/// positions, centre frequencies and gain polarity are exact; unselected bands
+/// stay recessed.
+fn eq_graph(
+    slot: &DeviceSlot,
+    params: &'static [ParamDesc],
+    selected: usize,
+    colors: PedalColors,
+    compact: bool,
+) -> El {
+    let width = if compact { 360.0 } else { 500.0 };
+    let height = if compact { 54.0 } else { 82.0 };
+    let centre_y = height * 0.52;
+    let mut shape = Shape::new()
+        .line(
+            [8.0, centre_y],
+            [width - 8.0, centre_y],
+            1.0,
+            LineCap::Butt,
+            colors.ink.alpha(0.16),
+        )
+        .line(
+            [8.0, centre_y - height * 0.25],
+            [width - 8.0, centre_y - height * 0.25],
+            0.7,
+            LineCap::Butt,
+            colors.ink.alpha(0.055),
+        )
+        .line(
+            [8.0, centre_y + height * 0.25],
+            [width - 8.0, centre_y + height * 0.25],
+            0.7,
+            LineCap::Butt,
+            colors.ink.alpha(0.055),
+        );
+    for band in 0..8 {
+        let base = band * 6;
+        let enabled = params[base].clamp(
+            slot.params()
+                .get(params[base].key)
+                .unwrap_or(params[base].default),
+        ) >= 0.5;
+        let freq = params[base + 2];
+        let gain = params[base + 3];
+        let hz = freq.clamp(slot.params().get(freq.key).unwrap_or(freq.default));
+        let db = gain.clamp(slot.params().get(gain.key).unwrap_or(gain.default));
+        let x = 10.0 + freq.normalize(hz) * (width - 20.0);
+        let y = centre_y - (db / 18.0).clamp(-1.0, 1.0) * (height * 0.32);
+        let active = band == selected;
+        let color = if !enabled {
+            colors.ink.alpha(0.16)
+        } else if active {
+            colors.accent
+        } else {
+            colors.ink.alpha(0.48)
+        };
+        shape = shape
+            .segment(
+                [x, centre_y],
+                [x, y],
+                if active { 2.2 } else { 1.2 },
+                LineCap::Round,
+                color,
+            )
+            .segment(
+                [x - if active { 4.0 } else { 2.6 }, y],
+                [x + if active { 4.0 } else { 2.6 }, y],
+                if active { 5.2 } else { 3.8 },
+                LineCap::Round,
+                color,
+            );
+    }
+    el().size(width, height)
+        .radius(8.0)
+        .fill(Color::BLACK.alpha(0.14))
+        .border(1.0, Color::WHITE.alpha(0.05))
+        .child(canvas(shape).size(width, height).absolute(0.0, 0.0))
 }
 
 /// A small engraved drive-wave mark for tall drive pedals: a clean sine over a
@@ -798,27 +894,791 @@ impl Rack<'_> {
             )
     }
 
-    fn grouped(&self, title: &str, controls: Vec<El>, colors: PedalColors, compact: bool) -> El {
-        let mut row = row()
+    fn control_row(&self, controls: Vec<El>, compact: bool) -> El {
+        let mut out = row()
             .flex_wrap()
-            .center()
+            .justify_center()
+            .center_y()
             .gap(if compact { 5.0 } else { 9.0 });
         for control in controls {
-            row = row.child(control);
+            out = out.child(control);
         }
-        col()
-            .key(format!("fx-group-{title}"))
-            .gap(if compact { 3.0 } else { 6.0 })
-            .padding(if compact { 5.0 } else { 9.0 })
-            .radius(10.0)
-            .fill(Color::BLACK.alpha(0.12))
-            .border(1.0, Color::WHITE.alpha(0.055))
-            .child(
-                text(title.to_owned())
-                    .font(CAPTION)
-                    .color(colors.ink.mix(colors.enclosure, 0.20)),
+        out
+    }
+
+    fn centered_sections(&self, sections: Vec<El>, compact: bool) -> El {
+        let mut out = col()
+            .items_center()
+            .justify_center()
+            .gap(if compact { 5.0 } else { 11.0 });
+        for section in sections {
+            out = out.child(section);
+        }
+        out
+    }
+
+    fn band_selector(
+        &self,
+        prefix: &str,
+        labels: &[&str],
+        selected: usize,
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let mut out = row().center_y().gap(if compact { 3.0 } else { 5.0 });
+        for (i, label) in labels.iter().enumerate() {
+            let active = i == selected;
+            let width = if compact { 30.0 } else { 42.0 };
+            let face = el()
+                .key(format!("{prefix}-{i}"))
+                .role("button")
+                .label(format!("Select {label} band"))
+                .checked(active)
+                .size(width, if compact { 23.0 } else { 27.0 })
+                .center()
+                .radius(7.0)
+                .fill(if active {
+                    colors.accent
+                } else {
+                    Color::BLACK.alpha(0.22)
+                })
+                .border(1.0, if active { colors.ink } else { colors.edge })
+                .child(text((*label).to_owned()).font(CAPTION).color(if active {
+                    Color::BLACK.alpha(0.82)
+                } else {
+                    colors.ink
+                }))
+                .focusable(true)
+                .focus_ring(2., 1., colors.ink)
+                .hover_border(colors.ink)
+                .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                    s.fx.band = i;
+                    tx.instant();
+                });
+            out = out.child(face);
+        }
+        out
+    }
+
+    /// Utility pedal: two large performance knobs with the phase and mono
+    /// utilities moved to a small hardware-toggle row.
+    fn gain_pan_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, _, _) = knob_sizes(compact);
+        let gain = self.knob(s, slot, find_desc(params, "gain_db"), "Gain", hero, colors);
+        let pan = self.knob(s, slot, find_desc(params, "pan"), "Pan", hero, colors);
+        let toggles = vec![
+            self.toggle(
+                s,
+                slot,
+                find_desc(params, "phase_invert_l"),
+                "Inv L",
+                colors,
+            ),
+            self.toggle(
+                s,
+                slot,
+                find_desc(params, "phase_invert_r"),
+                "Inv R",
+                colors,
+            ),
+            self.toggle(s, slot, find_desc(params, "mono"), "Mono", colors),
+        ];
+        if compact {
+            let mut controls = vec![gain, pan];
+            controls.extend(toggles);
+            self.control_row(controls, compact)
+        } else {
+            self.centered_sections(
+                vec![
+                    self.control_row(vec![gain, pan], compact),
+                    self.control_row(toggles, compact),
+                ],
+                compact,
             )
-            .child(row)
+        }
+    }
+
+    /// Filter pedal: frequency owns the centre, with mode/slope as small
+    /// stepped controls and resonance/gain as the supporting pair.
+    fn filter_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, small) = knob_sizes(compact);
+        let mode = self.knob(s, slot, find_desc(params, "mode"), "Mode", small, colors);
+        let freq = self.knob(s, slot, find_desc(params, "freq_hz"), "Freq", hero, colors);
+        let q = self.knob(
+            s,
+            slot,
+            find_desc(params, "q"),
+            "Resonance",
+            standard,
+            colors,
+        );
+        let gain = self.knob(
+            s,
+            slot,
+            find_desc(params, "gain_db"),
+            "Gain",
+            standard,
+            colors,
+        );
+        let slope = self.knob(s, slot, find_desc(params, "slope"), "Slope", small, colors);
+        if compact {
+            self.control_row(vec![mode, freq, q, gain, slope], compact)
+        } else {
+            self.centered_sections(
+                vec![
+                    self.control_row(vec![mode, slope], compact),
+                    freq,
+                    self.control_row(vec![q, gain], compact),
+                ],
+                compact,
+            )
+        }
+    }
+
+    /// Limiter pedal: the two safety controls are large and balanced, release
+    /// is the smaller timing control underneath.
+    fn limiter_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, _) = knob_sizes(compact);
+        let drive = self.knob(
+            s,
+            slot,
+            find_desc(params, "drive_db"),
+            "Drive",
+            hero,
+            colors,
+        );
+        let ceiling = self.knob(
+            s,
+            slot,
+            find_desc(params, "ceiling_db"),
+            "Ceiling",
+            hero,
+            colors,
+        );
+        let release = self.knob(
+            s,
+            slot,
+            find_desc(params, "release_ms"),
+            "Release",
+            standard,
+            colors,
+        );
+        if compact {
+            self.control_row(vec![drive, ceiling, release], compact)
+        } else {
+            self.centered_sections(
+                vec![self.control_row(vec![drive, ceiling], compact), release],
+                compact,
+            )
+        }
+    }
+
+    /// Stereo utility pedal: width dominates, balance and mono-bass are the
+    /// correction pair beneath it.
+    fn imager_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, _) = knob_sizes(compact);
+        let width = self.knob(s, slot, find_desc(params, "width"), "Width", hero, colors);
+        let balance = self.knob(
+            s,
+            slot,
+            find_desc(params, "balance"),
+            "Balance",
+            standard,
+            colors,
+        );
+        let mono = self.knob(
+            s,
+            slot,
+            find_desc(params, "mono_bass_hz"),
+            "Mono bass",
+            standard,
+            colors,
+        );
+        if compact {
+            self.control_row(vec![width, balance, mono], compact)
+        } else {
+            self.centered_sections(
+                vec![width, self.control_row(vec![balance, mono], compact)],
+                compact,
+            )
+        }
+    }
+
+    /// Studio compressor: the signal-flow controls form one continuous row,
+    /// while detector and knee are the smaller shaping controls below.
+    fn compressor_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, small) = knob_sizes(compact);
+        let detector = self.knob(
+            s,
+            slot,
+            find_desc(params, "detector"),
+            "Detector",
+            small,
+            colors,
+        );
+        let threshold = self.knob(
+            s,
+            slot,
+            find_desc(params, "threshold_db"),
+            "Threshold",
+            hero,
+            colors,
+        );
+        let ratio = self.knob(
+            s,
+            slot,
+            find_desc(params, "ratio"),
+            "Ratio",
+            standard,
+            colors,
+        );
+        let knee = self.knob(s, slot, find_desc(params, "knee_db"), "Knee", small, colors);
+        let attack = self.knob(
+            s,
+            slot,
+            find_desc(params, "attack_ms"),
+            "Attack",
+            standard,
+            colors,
+        );
+        let release = self.knob(
+            s,
+            slot,
+            find_desc(params, "release_ms"),
+            "Release",
+            standard,
+            colors,
+        );
+        let makeup = self.knob(
+            s,
+            slot,
+            find_desc(params, "makeup_db"),
+            "Makeup",
+            standard,
+            colors,
+        );
+        let mix = self.knob(s, slot, find_desc(params, "mix"), "Mix", small, colors);
+        if compact {
+            self.control_row(
+                vec![
+                    threshold, ratio, attack, release, makeup, mix, knee, detector,
+                ],
+                compact,
+            )
+        } else {
+            self.centered_sections(
+                vec![
+                    self.control_row(
+                        vec![threshold, ratio, attack, release, makeup, mix],
+                        compact,
+                    ),
+                    self.control_row(vec![detector, knee], compact),
+                ],
+                compact,
+            )
+        }
+    }
+
+    /// Gate pedal: threshold is the hero; the time controls form a clear
+    /// left-to-right envelope row and the safety controls sit underneath.
+    fn gate_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, small) = knob_sizes(compact);
+        let threshold = self.knob(
+            s,
+            slot,
+            find_desc(params, "threshold_db"),
+            "Threshold",
+            hero,
+            colors,
+        );
+        let attack = self.knob(
+            s,
+            slot,
+            find_desc(params, "attack_ms"),
+            "Attack",
+            standard,
+            colors,
+        );
+        let hold = self.knob(
+            s,
+            slot,
+            find_desc(params, "hold_ms"),
+            "Hold",
+            standard,
+            colors,
+        );
+        let release = self.knob(
+            s,
+            slot,
+            find_desc(params, "release_ms"),
+            "Release",
+            standard,
+            colors,
+        );
+        let range = self.knob(
+            s,
+            slot,
+            find_desc(params, "range_db"),
+            "Range",
+            standard,
+            colors,
+        );
+        let hysteresis = self.knob(
+            s,
+            slot,
+            find_desc(params, "hysteresis_db"),
+            "Hysteresis",
+            small,
+            colors,
+        );
+        if compact {
+            self.control_row(
+                vec![threshold, attack, hold, release, range, hysteresis],
+                compact,
+            )
+        } else {
+            self.centered_sections(
+                vec![
+                    threshold,
+                    self.control_row(vec![attack, hold, release], compact),
+                    self.control_row(vec![range, hysteresis], compact),
+                ],
+                compact,
+            )
+        }
+    }
+
+    /// De-esser pedal: frequency and threshold are the two large targeting
+    /// controls; listen is a hardware switch rather than another knob.
+    fn deesser_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, small) = knob_sizes(compact);
+        let freq = self.knob(
+            s,
+            slot,
+            find_desc(params, "freq_hz"),
+            "Frequency",
+            hero,
+            colors,
+        );
+        let threshold = self.knob(
+            s,
+            slot,
+            find_desc(params, "threshold_db"),
+            "Threshold",
+            hero,
+            colors,
+        );
+        let range = self.knob(
+            s,
+            slot,
+            find_desc(params, "range_db"),
+            "Range",
+            standard,
+            colors,
+        );
+        let attack = self.knob(
+            s,
+            slot,
+            find_desc(params, "attack_ms"),
+            "Attack",
+            small,
+            colors,
+        );
+        let release = self.knob(
+            s,
+            slot,
+            find_desc(params, "release_ms"),
+            "Release",
+            small,
+            colors,
+        );
+        let listen = self.toggle(s, slot, find_desc(params, "listen"), "Listen", colors);
+        if compact {
+            self.control_row(
+                vec![freq, threshold, range, attack, release, listen],
+                compact,
+            )
+        } else {
+            self.centered_sections(
+                vec![
+                    self.control_row(vec![freq, threshold], compact),
+                    range,
+                    self.control_row(vec![attack, release, listen], compact),
+                ],
+                compact,
+            )
+        }
+    }
+
+    /// Delay pedal: sync controls form the top rank; time, feedback and mix
+    /// are the performance row; colour/filter controls sit at the bottom.
+    fn delay_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, small) = knob_sizes(compact);
+        let sync = self.toggle(s, slot, find_desc(params, "sync"), "Sync", colors);
+        let division = self.knob(
+            s,
+            slot,
+            find_desc(params, "division"),
+            "Division",
+            small,
+            colors,
+        );
+        let time = self.knob(s, slot, find_desc(params, "time_ms"), "Time", hero, colors);
+        let feedback = self.knob(
+            s,
+            slot,
+            find_desc(params, "feedback"),
+            "Feedback",
+            hero,
+            colors,
+        );
+        let ping = self.toggle(s, slot, find_desc(params, "ping_pong"), "Ping pong", colors);
+        let filter = self.knob(
+            s,
+            slot,
+            find_desc(params, "filter_hz"),
+            "Low pass",
+            standard,
+            colors,
+        );
+        let mix = self.knob(s, slot, find_desc(params, "mix"), "Mix", standard, colors);
+        let tempo = self.knob(s, slot, find_desc(params, "bpm"), "Tempo", small, colors);
+        if compact {
+            self.control_row(
+                vec![sync, division, time, feedback, mix, ping, filter, tempo],
+                compact,
+            )
+        } else {
+            self.centered_sections(
+                vec![
+                    self.control_row(vec![sync, division, tempo], compact),
+                    self.control_row(vec![time, feedback, mix], compact),
+                    self.control_row(vec![ping, filter], compact),
+                ],
+                compact,
+            )
+        }
+    }
+
+    /// Reverb pedal: decay dominates, size is its partner, and the remaining
+    /// spatial controls form a balanced lower row.
+    fn reverb_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, small) = knob_sizes(compact);
+        let mode = self.knob(s, slot, find_desc(params, "mode"), "Mode", small, colors);
+        let predelay = self.knob(
+            s,
+            slot,
+            find_desc(params, "predelay_ms"),
+            "Pre-delay",
+            small,
+            colors,
+        );
+        let decay = self.knob(
+            s,
+            slot,
+            find_desc(params, "decay_ms"),
+            "Decay",
+            hero,
+            colors,
+        );
+        let size = self.knob(s, slot, find_desc(params, "size"), "Size", standard, colors);
+        let damping = self.knob(
+            s,
+            slot,
+            find_desc(params, "damping"),
+            "Damping",
+            standard,
+            colors,
+        );
+        let width = self.knob(
+            s,
+            slot,
+            find_desc(params, "width"),
+            "Width",
+            standard,
+            colors,
+        );
+        let mix = self.knob(s, slot, find_desc(params, "mix"), "Mix", standard, colors);
+        if compact {
+            self.control_row(
+                vec![mode, predelay, decay, size, damping, width, mix],
+                compact,
+            )
+        } else {
+            self.centered_sections(
+                vec![
+                    self.control_row(vec![mode, predelay], compact),
+                    self.control_row(vec![decay, size], compact),
+                    self.control_row(vec![damping, width, mix], compact),
+                ],
+                compact,
+            )
+        }
+    }
+
+    /// Modulation pedals all make rate and depth the twin heroes, then arrange
+    /// their family-specific colour controls in distinct lower ranks.
+    fn modulation_layout(
+        &self,
+        kind: BuiltinKind,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, standard, small) = knob_sizes(compact);
+        let rate = self.knob(s, slot, find_desc(params, "rate_hz"), "Rate", hero, colors);
+        let depth = self.knob(s, slot, find_desc(params, "depth"), "Depth", hero, colors);
+        let delay = self.knob(
+            s,
+            slot,
+            find_desc(params, "delay_ms"),
+            "Delay",
+            small,
+            colors,
+        );
+        let feedback = self.knob(
+            s,
+            slot,
+            find_desc(params, "feedback"),
+            "Feedback",
+            standard,
+            colors,
+        );
+        let stereo = self.knob(
+            s,
+            slot,
+            find_desc(params, "stereo"),
+            "Stereo",
+            small,
+            colors,
+        );
+        let mix = self.knob(s, slot, find_desc(params, "mix"), "Mix", standard, colors);
+        if compact {
+            let mut controls = vec![rate, depth];
+            if kind == BuiltinKind::Phaser {
+                controls.push(self.knob(
+                    s,
+                    slot,
+                    find_desc(params, "center_hz"),
+                    "Center",
+                    standard,
+                    colors,
+                ));
+            } else {
+                controls.push(delay);
+            }
+            controls.extend([feedback, stereo, mix]);
+            return self.control_row(controls, compact);
+        }
+        match kind {
+            BuiltinKind::Chorus => self.centered_sections(
+                vec![
+                    self.control_row(vec![rate, depth], compact),
+                    self.control_row(vec![delay, feedback, stereo], compact),
+                    mix,
+                ],
+                compact,
+            ),
+            BuiltinKind::Flanger => self.centered_sections(
+                vec![
+                    self.control_row(vec![rate, depth, feedback], compact),
+                    self.control_row(vec![delay, stereo, mix], compact),
+                ],
+                compact,
+            ),
+            _ => {
+                let center = self.knob(
+                    s,
+                    slot,
+                    find_desc(params, "center_hz"),
+                    "Center",
+                    standard,
+                    colors,
+                );
+                self.centered_sections(
+                    vec![
+                        self.control_row(vec![rate, depth], compact),
+                        self.control_row(vec![center, feedback], compact),
+                        self.control_row(vec![stereo, mix], compact),
+                    ],
+                    compact,
+                )
+            }
+        }
+    }
+
+    /// Eight-band EQ: a numbered band selector chooses one band at a time,
+    /// keeping the pedal usable in both the compact strip and the tall page.
+    /// Frequency, gain and Q are the three large controls for that band.
+    fn equalizer_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (hero, _, small) = knob_sizes(compact);
+        let selected = s.fx.band.min(7);
+        let base = selected * 6;
+        let enabled = self.toggle(s, slot, params[base], "On", colors);
+        let mode = self.knob(s, slot, params[base + 1], "Type", small, colors);
+        let freq = self.knob(s, slot, params[base + 2], "Freq", hero, colors);
+        let gain = self.knob(s, slot, params[base + 3], "Gain", hero, colors);
+        let q = self.knob(s, slot, params[base + 4], "Q", hero, colors);
+        let solo = self.toggle(s, slot, params[base + 5], "Solo", colors);
+        let selector = self.band_selector(
+            "fx-eq-band",
+            &["1", "2", "3", "4", "5", "6", "7", "8"],
+            selected,
+            colors,
+            compact,
+        );
+        let controls = self.control_row(vec![enabled, mode, freq, gain, q, solo], compact);
+        if compact {
+            self.centered_sections(vec![selector, controls], compact)
+        } else {
+            self.centered_sections(
+                vec![
+                    eq_graph(slot, params, selected, colors, compact),
+                    selector,
+                    controls,
+                ],
+                compact,
+            )
+        }
+    }
+
+    /// Three-band compressor: crossovers stay visible at all times while the
+    /// low/mid/high selector focuses the seven controls of one band.
+    fn multiband_layout(
+        &self,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        let (_, standard, small) = knob_sizes(compact);
+        let low_x = self.knob(
+            s,
+            slot,
+            find_desc(params, "low_hz"),
+            "Low X-over",
+            standard,
+            colors,
+        );
+        let high_x = self.knob(
+            s,
+            slot,
+            find_desc(params, "high_hz"),
+            "High X-over",
+            standard,
+            colors,
+        );
+        let selected = s.fx.band.min(2);
+        let base = 2 + selected * 7;
+        let threshold = self.knob(s, slot, params[base], "Threshold", standard, colors);
+        let ratio = self.knob(s, slot, params[base + 1], "Ratio", standard, colors);
+        let attack = self.knob(s, slot, params[base + 2], "Attack", standard, colors);
+        let release = self.knob(s, slot, params[base + 3], "Release", standard, colors);
+        let makeup = self.knob(s, slot, params[base + 4], "Makeup", small, colors);
+        let solo = self.toggle(s, slot, params[base + 5], "Solo", colors);
+        let bypass = self.toggle(s, slot, params[base + 6], "Bypass", colors);
+        let selector = self.band_selector(
+            "fx-mb-band",
+            &["LOW", "MID", "HIGH"],
+            selected,
+            colors,
+            compact,
+        );
+        let band_controls = self.control_row(
+            vec![threshold, ratio, attack, release, makeup, solo, bypass],
+            compact,
+        );
+        if compact {
+            self.centered_sections(
+                vec![
+                    self.control_row(vec![low_x, high_x, selector], compact),
+                    band_controls,
+                ],
+                compact,
+            )
+        } else {
+            self.centered_sections(
+                vec![
+                    self.control_row(vec![low_x, high_x], compact),
+                    selector,
+                    band_controls,
+                ],
+                compact,
+            )
+        }
     }
 
     /// First migrated pedal: the classic drive box. Hero drive in the middle,
@@ -872,50 +1732,6 @@ impl Rack<'_> {
         }
     }
 
-    /// Temporary orderly fallback while each remaining device receives its own
-    /// pedal layout. It already uses the same knob, toggle, undo, keyboard and
-    /// accessibility implementation as the migrated devices.
-    fn generic_layout(
-        &self,
-        s: &Studio,
-        slot: &DeviceSlot,
-        params: &'static [ParamDesc],
-        colors: PedalColors,
-        compact: bool,
-    ) -> El {
-        let (hero, standard, small) = if compact {
-            (54.0, 43.0, 35.0)
-        } else {
-            (68.0, 54.0, 42.0)
-        };
-        let mut continuous = 0usize;
-        let mut controls = Vec::new();
-        for desc in params.iter().copied() {
-            let control = if desc.choices.len() == 2
-                && desc.choices.first() == Some(&"off")
-                && desc.choices.get(1) == Some(&"on")
-            {
-                self.toggle(s, slot, desc, desc.name, colors)
-            } else {
-                continuous += 1;
-                let size = if continuous == 1 {
-                    hero
-                } else if continuous <= 4 {
-                    standard
-                } else {
-                    small
-                };
-                self.knob(s, slot, desc, desc.name, size, colors)
-            };
-            controls.push(control);
-        }
-        row()
-            .flex_wrap()
-            .center()
-            .gap(if compact { 5.0 } else { 9.0 })
-            .child(self.grouped("Controls", controls, colors, compact))
-    }
-
     fn pedal_content(
         &self,
         s: &Studio,
@@ -926,10 +1742,23 @@ impl Rack<'_> {
         compact: bool,
     ) -> El {
         match kind {
+            BuiltinKind::GainPan => self.gain_pan_layout(s, slot, params, colors, compact),
+            BuiltinKind::Filter => self.filter_layout(s, slot, params, colors, compact),
             BuiltinKind::Saturation | BuiltinKind::Distortion => {
                 self.saturation_layout(s, slot, params, colors, compact)
             }
-            _ => self.generic_layout(s, slot, params, colors, compact),
+            BuiltinKind::Compressor => self.compressor_layout(s, slot, params, colors, compact),
+            BuiltinKind::Reverb => self.reverb_layout(s, slot, params, colors, compact),
+            BuiltinKind::Delay => self.delay_layout(s, slot, params, colors, compact),
+            BuiltinKind::Chorus | BuiltinKind::Flanger | BuiltinKind::Phaser => {
+                self.modulation_layout(kind, s, slot, params, colors, compact)
+            }
+            BuiltinKind::Gate => self.gate_layout(s, slot, params, colors, compact),
+            BuiltinKind::DeEsser => self.deesser_layout(s, slot, params, colors, compact),
+            BuiltinKind::Equalizer => self.equalizer_layout(s, slot, params, colors, compact),
+            BuiltinKind::Multiband => self.multiband_layout(s, slot, params, colors, compact),
+            BuiltinKind::Limiter => self.limiter_layout(s, slot, params, colors, compact),
+            BuiltinKind::Imager => self.imager_layout(s, slot, params, colors, compact),
         }
     }
 
@@ -972,7 +1801,18 @@ impl Rack<'_> {
             // page. Complex pedals keep the full horizontal enclosure and are
             // handled by their own layouts below.
             let max_w = match kind {
-                BuiltinKind::Saturation | BuiltinKind::Distortion => 560.0,
+                BuiltinKind::GainPan
+                | BuiltinKind::Filter
+                | BuiltinKind::Saturation
+                | BuiltinKind::Distortion
+                | BuiltinKind::Chorus
+                | BuiltinKind::Flanger
+                | BuiltinKind::Phaser
+                | BuiltinKind::Gate
+                | BuiltinKind::DeEsser
+                | BuiltinKind::Limiter
+                | BuiltinKind::Imager => 560.0,
+                BuiltinKind::Delay | BuiltinKind::Reverb => 700.0,
                 _ => available_w,
             };
             (available_w.min(max_w), available_h.min(640.0))
