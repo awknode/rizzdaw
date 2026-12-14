@@ -51,3 +51,42 @@ and 16th-offbeat cases at 140 BPM.
   `T-242-kick.log` reports 1 passed. Those were not independently re-executed.
 
 I did not access forbidden sources (§0.2).
+
+## Astra independent re-review · a30324b..72c2a71
+
+**Request changes — round absolute beat samples before applying the inclusive
+30 ms test.** The sixteenth-note spacing finding is resolved. The corrected
+grid stays anchored at zero across cuts, and the new 140 BPM tests cover
+integer beat positions. But `rhythm.rs:187–207` compares both summary ratios
+against fractional `k * beat`, while `bar_flags` uses the rounded absolute
+tick conversion required by SPEC §3.1 and `5ec7b4a:docs/listen-design.md`.
+
+Regression fixture: 100,000 mono samples at 44,100 Hz, all zero except a unit
+impulse at sample 49,360, full selection, 112.15 BPM. Frame 219 sees no
+impulse (offset 1070); frame 220 at 48,510 sees offset 850. Its snare power
+is `209 * 2 * w[1874]^2 / (2048 * 768) ≈ 1.286e−6`, about 20.4% of positive
+power. Both broadband and snare flux reach 1, giving a single flagged hit.
+Tick 1920 falls at 47,186.803388… → 47,187. Distance is **1323 samples**,
+exactly 30 ms. Both ratios should be 1; the fractional comparison predicts
+0 for both despite `snare_on_three == [true]`. Share `ticks_to_sample` for
+the nearest beat and compare integer distances (`1000 * delta <= 30 * rate`)
+across all three metrics. Add this fractional-position regression.
+
+Separate API hardening: `spectral.rs:186` accepts any positive finite BPM.
+At `1e30`, even saturated ticks round to sample zero, so the `bar_flags`
+loop at `rhythm.rs:226` cannot advance past the start. Match the CLI/schema
+20..=999 guard at the engine entry point. The CLI already excludes this case.
+
+No other blocking DSP finding. Rechecked the periodic Hann, one-sided RMS
+normalization, positive-bin summaries and tilt, half-open frame membership,
+and distinct selection-local A3 histories. The 35-frame event shoulders
+cover prior spectrum, threshold, all-candidate suppression and merge before
+emission. Band gates preserve prior spectra. A4 can use absolute master kick
+centres (null when unavailable) and recompute selected-tap dip powers with
+real shoulders; public low-mid dB frames would be wrong at cuts.
+
+Checks: `git diff --check a30324b..72c2a71` → exit 0. `python3 -B -` numeric
+probes reproduced the boundary and impulse power above, not Rust execution.
+Builder log `/tmp/opencode/nl1-8894eaf/T-242-grid.log` reports 8 passed,
+including the grid test. No independent builds or tests per review scope.
+I did not access forbidden sources (§0.2).
