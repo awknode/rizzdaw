@@ -84,20 +84,20 @@ scheduled separately, at most four jobs across the host.
 
 | Card | Task | Builder | Review | State | Scope / evidence |
 |---|---|---|---|---|---|
-| Q1 | T-210 | I | A | active | Standalone gates, fixture, standalone locks |
+| Q1 | T-210 | I | A | review | `c12c7b3` standalone gates, fixtures (6 tests passed), locks; explicit GUI target check passed |
 | Q2 | T-211 | F | A | review | `83bf752`, capture seam and strict drop bound pending |
-| Q3 | T-212 | F | A | review | `28743e5`, pins `bf13256`; check-cpal: 74 pristine, 9 pinned |
+| Q3 | T-212 | F | A | review | `28743e5`, pins `bf13256`; 74 pristine, 9 pinned; approved `215cd3a`, gates pending |
 | Q4 | T-213 | A | A | ready | Next Astra slot; policy draft only |
 | Q5 | T-214 | F | F | review | `88baef9` seven Python tests; Windows pending |
-| Q7 | T-215 | F | F | blocked | `f9bd323` partial. Needs fake capture seam; excludes standalone lock |
-| V0 | T-216 | A | A | active | `89152e9`; review `0b14d42` requests corrections to smoothing, lifecycle, patterns and compatibility |
-| M0 | T-217 | A | A | active | `c592c4f`; review `f971eef` requests observable red fixtures and full timing/routing inputs |
+| Q7 | T-215 | F | F | review | `e404046` fake capture journey runs inside worker tests; GUI case separate |
+| V0 | T-216 | A | A | review | `a16992f` resolves `0b14d42`; signed off `9092e50`; integrator CR pending |
+| M0 | T-217 | A | A | accepted | [Review](../evidence/T-217-review-linux.md) `efd1bd4`; integrated `41a8e09`, [CR-013](../changes/CR-013.md) |
 | X0 | T-218 | A | A | review | `9c71fba` standalone oversampler and template checks |
 | A1 | T-219 | A | A | review | `c1274c1` separates descriptor and acceptance bands |
 | G0 | T-220 | A | A | ready | Style-pack design; waiting for Astra slot |
 | U0 | T-221 | A | A | ready | UX boundary; waiting for Astra slot |
-| K8 | T-222 | F | F | ready | Interrupted; resume same task |
-| T5 | T-223 | F | F | ready | Interrupted; resume same task |
+| K8 | T-222 | F | F | blocked | `dd96b30` 8-bar build requires split pattern or further wiring |
+| T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
 | D2 | T-224 | I | A | active | Milestone gates and handoff coordination |
 
 ### Routing and windows · 2026-12-14
@@ -112,7 +112,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 
 | Card | Task | Builder | Review | State | Prerequisites / lease |
 |---|---|---|---|---|---|
-| B0 | T-225 | A | A | active | `1420981`, routing v2 CR and red tests |
+| B0 | T-225 | A | A | review | `1420981` → `04aadbb`; red test run pending |
 | B1 | T-226 | A | A | blocked | B0; exclusive plan.rs/render.rs, sequence V8/M2 hooks |
 | B2 | T-227 | F | A | blocked | B1; add new compatibility tests only |
 | B3 | T-228 | A | A | blocked | B1 + X0; device key interface |
@@ -121,7 +121,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B6 | T-231 | F | F | blocked | B2 + B3 + U0; coordinate U1 and W1 |
 | B7 | T-232 | F | F | blocked | B5 + B6 |
 | B8 | T-233 | F | A | blocked | B2 + B3 + B5; J7 |
-| W0 | T-234 | A | A | active | `1420981`, release-build viewport comparison |
+| W0 | T-234 | A | A | review | `1420981` → `0c13c46`; 32 tracks, immediate +2.4% reported; verify and review |
 | W1 | T-235 | F | A | blocked | W0; integrator wires shared app paths |
 | W2 | T-236 | F | F | blocked | W1 + B6; serialize shared mixer view-model |
 | W3 | T-237 | F | F | blocked | W1; NL2 extra panels |
@@ -138,16 +138,19 @@ Use [task_tree.py](task_tree.py) for new checkouts. The first 15 task trees
 occupied 478 MiB together; a complete checkout measured 188 MiB. Shared Git
 objects and registry downloads are reused. Each working file stays private.
 Media, website assets and screenshots can be omitted for code-only work;
-use `--full` for media-dependent checks. For an existing sparse task tree,
+use `--app` for Night Market's 38 WAVs or `--full` for all assets. For an existing sparse task tree,
 materialize a needed file with `git update-index --no-skip-worktree -- PATH`
 and `git checkout-index -- PATH` only if the file is missing. Keep the full
 preview for end-to-end verification.
 
 The baseline Cargo target alone used 5.3 GiB. All builders now use the
 integration copy of [build_slot.py](build_slot.py) for heavy checks. It
-serializes batches under `rizzdaw-target/next-level/`, creates a fresh
-private target and cleans that target on success or failure. Admission
-requires 11 GiB free. During a build it samples free space every two seconds
+serializes heavy batches under `rizzdaw-target/next-level/`, creates a fresh
+private target and cleans that target on success or failure. Heavy admission
+requires 11 GiB free. With 16 GiB free and at least two cores, `--quick`
+can run one short crate check on a reserved CPU alongside the heavy batch.
+Otherwise quick batches join the heavy queue and require 6 GiB free.
+During a build it samples free space every two seconds
 and stops the batch below 4 GiB. Keep evidence outside the target. After
 an abrupt host failure check for orphan targets before the next launch;
 preserve logs and active worktrees. Never share writable Cargo artifacts.
@@ -175,4 +178,21 @@ Recovery audit: retired only completed legacy checkouts `L-PRE` and
 live same-branch tip, local state, history and activity checks. Their
 checkout sizes totaled 1,068 MiB. All seven local branch tips were verified
 again after removal. Standalone storage checks: `python3 -B
-docs/next-level/test_storage.py` passed (7 tests).
+docs/next-level/test_storage.py` passed (8 tests).
+
+The optional `tools/usr/bin/sccache` under the external build pool is a
+local installation of Debian's sccache 0.10.0-4, verified against the
+package index. A dedicated Unix socket and 3 GiB cache serve registry
+dependencies only. Project code and final binaries stay private. Use
+`NL_UNCACHED=1` to skip it. With `--quick cargo test --locked -p rizz-core
+--lib` in two fresh private targets, T-210 took 53.96 s and T-215 took
+33.14 s (85 passed each; concurrent GUI check). These are observations,
+not a forecast for the full gate.
+
+### M0 design acceptance
+
+Re-ran the embedded Python schema and Rust contracts on the merged design:
+5 M1 and 12 M2 cases failed as required against inert implementations;
+both block and seek tests rejected constant PCM. No runtime code changed.
+The 98-card validator, diff checks and asset checks passed. M1 still
+requires V4. Runtime, allocation, persistence and milestone gates are open.

@@ -13,6 +13,7 @@ def main():
     parser.add_argument('card', help='board ID, e.g. W0')
     parser.add_argument('base', help='explicit reviewed base commit')
     parser.add_argument('--full', action='store_true', help='include media, site and captures')
+    parser.add_argument('--app', action='store_true', help='include the Night Market test media')
     args = parser.parse_args()
     if not re.fullmatch(r'T-[0-9]+', args.task) or not re.fullmatch(r'[A-Z][0-9]+', args.card):
         parser.error('expected T-<number> and card ID')
@@ -37,7 +38,10 @@ def main():
         paths = git('ls-files', '-z', 'docs/**/*.png', 'docs/**/*.mp4', 'docs/**/*.webp',
                     'docs/**/*.jpg', 'website', 'examples/**/*.wav', 'examples/**/*.mp3',
                     stdout=subprocess.PIPE).stdout.split(b'\0')
-        skip = [p for p in paths if p and not p.startswith(b'examples/afterglow/')]
+        keep = [b'examples/afterglow/']
+        if args.app:
+            keep.append(b'examples/night-market/')
+        skip = [p for p in paths if p and not p.startswith(tuple(keep))]
         if skip:
             git('update-index', '--skip-worktree', '-z', '--stdin', input=b'\0'.join(skip) + b'\0')
     git('checkout-index', '-a')

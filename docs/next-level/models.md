@@ -190,6 +190,8 @@ packet and the design questions to settle. Astra cards produce:
 - All builders and reviewers follow the [storage handoff](ledger.md#storage-and-restart-policy).
   Batch related checks in one build slot to reuse dependencies. The Linux
   slot serializes heavy batches while source work continues in parallel.
+  Use `build_slot.py --quick cargo ...` for small single-crate checks;
+  workspace, GUI, performance and release jobs take the heavy slot.
 - Don't run more than three full workspace test runs at the same time.
   Earlier passes exhausted memory and disk.
 - Builders run Linux checks only. Windows verification belongs to the

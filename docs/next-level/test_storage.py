@@ -26,7 +26,7 @@ class Storage(unittest.TestCase):
         os.chdir(self.source)
         self.git('init', '-q')
         for name in ['src/code.rs', 'website/index.html', 'examples/large/song.wav',
-                     'examples/afterglow/kick.wav']:
+                     'examples/afterglow/kick.wav', 'examples/night-market/melody.wav']:
             p = Path(name)
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(name)
@@ -38,13 +38,14 @@ class Storage(unittest.TestCase):
         return subprocess.check_output(['git', *args], text=True)
 
     def test_private_checkout(self):
-        command = ['task_tree.py', 'T-1000', 'B0', 'HEAD']
+        command = ['task_tree.py', 'T-1000', 'B0', 'HEAD', '--app']
         space = shutil.disk_usage('.')._replace(free=12 * build_slot.GIB)
         with patch('shutil.disk_usage', return_value=space), patch.object(sys, 'argv', command):
             task_tree.main()
         tree = self.tasks / 'T-1000'
         self.assertFalse((tree / 'examples/large/song.wav').exists())
         self.assertTrue((tree / 'examples/afterglow/kick.wav').exists())
+        self.assertTrue((tree / 'examples/night-market/melody.wav').exists())
         self.assertFalse((tree / 'website').exists())
         self.assertFalse((tree / 'src/code.rs').samefile('src/code.rs'))
         self.assertEqual(self.git('-C', str(tree), 'status', '--porcelain'), '')
@@ -75,6 +76,18 @@ class Storage(unittest.TestCase):
         with patch('shutil.disk_usage', return_value=low):
             with self.assertRaisesRegex(SystemExit, 'deferred'):
                 build_slot.run(['must-never-start'])
+
+    def test_quick_lane_reserves_a_cpu_and_falls_back_on_low_space(self):
+        for free, locks in [(17, ['quick.lock', 'build.lock']), (12, ['build.lock', 'build.lock'])]:
+            space = shutil.disk_usage('.')._replace(free=free * build_slot.GIB)
+            with patch('shutil.disk_usage', return_value=space), \
+                    patch('os.sched_getaffinity', return_value=set(range(4))), \
+                    patch('fcntl.flock') as lock, patch('build_slot.supervise') as launch:
+                build_slot.run(['--quick', 'small'])
+                build_slot.run(['large'])
+                self.assertEqual([Path(c.args[0].name).name for c in lock.call_args_list], locks)
+                self.assertEqual([c.args[1]['CARGO_BUILD_JOBS'] for c in launch.call_args_list],
+                                 ['1', '3'])
 
     def published(self, state='accepted'):
         self.git('config', 'user.email', 'test@example.invalid')
