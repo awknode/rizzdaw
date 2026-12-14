@@ -347,6 +347,8 @@ mod tests {
 
     #[test]
     fn x2_curves_match_documented_transfer_at_nine_points() {
+        assert_eq!(transfer(6, -0.2, 0.0), -0.25);
+        assert_eq!(transfer(6, 0.2, 0.0), 0.25);
         let inputs = [-1.5, -1.0, -0.5, -0.25, 0.0, 0.25, 0.5, 1.0, 1.5];
         let expected: [[f64; 9]; 7] = [
             [
@@ -419,6 +421,123 @@ mod tests {
         let mean_r = r[43_200..].iter().map(|&x| f64::from(x)).sum::<f64>() / 4800.0;
         assert!(mean_l.abs() < 1e-4, "left DC {mean_l}");
         assert!(mean_r.abs() < 1e-4, "right DC {mean_r}");
+    }
+
+    // One coherent 100 Hz grid period. Parseval minus the projections onto
+    // legal harmonics counts *all* remaining energy, including Nyquist.
+    fn power(x: &[f64], bin: usize) -> f64 {
+        let (mut re, mut im) = (0., 0.);
+        for (n, &v) in x.iter().enumerate() {
+            let (s, c) = (TAU * (bin * n) as f64 / 480.).sin_cos();
+            re += v * c;
+            im += v * s;
+        }
+        let sides = if bin == 0 || bin == 240 { 1. } else { 2. };
+        sides * (re * re + im * im) / 480_f64.powi(2)
+    }
+
+    #[test]
+    fn j4_stepped_sweep_and_fold_harmonics() {
+        for (mode, curve) in [(0., 2.), (2., 2.), (2., 0.)] {
+            let (mut p, b) = setup(&[(CURVE, curve), (DRIVE, 6.), (OVERSAMPLE, mode)]);
+            let mut worst = 0_f64;
+            for bin in 1..=180 {
+                let mut l = std::array::from_fn::<_, 1440, _>(|n| {
+                    (0.5 * (TAU * (bin * n) as f64 / 480.).sin()) as f32
+                });
+                let mut r = l.map(|v| -v);
+                assert_no_alloc(|| {
+                    p.reset();
+                    p.process(&mut l, &mut r, 1440, &b)
+                });
+                for samples in [l, r] {
+                    // The FIRs settle within period one. Consecutive periods
+                    // differ only by the decaying 10 Hz startup exponential;
+                    // eliminate it without windowing out any spectral bins.
+                    let a = (-TAU * 10. / 100.).exp();
+                    let x = std::array::from_fn::<_, 480, _>(|i| {
+                        (f64::from(samples[960 + i]) - a * f64::from(samples[480 + i])) / (1. - a)
+                    });
+                    assert!(power(&x, bin) > 0.02);
+                    let total = x.iter().map(|v| v * v).sum::<f64>() / 480.;
+                    let legal = (0..=240).step_by(bin).map(|k| power(&x, k)).sum::<f64>();
+                    let residual = total - legal;
+                    assert!(residual.is_finite() && residual >= -1e-12);
+                    worst = worst.max(residual);
+                    if mode == 2. && curve == 2. && bin == 10 {
+                        // A pure 1 kHz sine has zero power in harmonics 3–7.
+                        for (h, min) in [(3, 0.008), (5, 1e-6), (7, 1e-10)] {
+                            assert!(power(&x, h * bin) > min);
+                        }
+                    }
+                }
+            }
+            let db = 10. * worst.log10();
+            println!("mode {mode}, curve {curve}: worst residual {db} dBFS");
+            if mode == 0. {
+                assert!(db > -30.);
+            } else {
+                assert!(db <= -70.);
+            }
+        }
+    }
+
+    #[test]
+    fn biased_silence_and_curve_changes_are_silent() {
+        for mode in [0., 1., 2.] {
+            let (mut p, b) = setup(&[(CURVE, 3.), (BIAS, 1.), (OVERSAMPLE, mode)]);
+            for curve in [3., 0., 3.] {
+                b.set(CURVE, curve);
+                let (mut l, mut r) = ([0.; 512], [0.; 512]);
+                assert_no_alloc(|| p.process(&mut l, &mut r, 512, &b));
+                assert!(l.iter().chain(&r).all(|&v| v == 0.));
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_mode_fades_preserve_linear_signal() {
+        let (mut p, b) = setup(&[(CURVE, 1.), (DRIVE, 0.), (OVERSAMPLE, 0.)]);
+        let mut n = 0;
+        for (mode, len) in [(0., 512), (1., 120), (2., 120), (1., 37), (0., 512)] {
+            b.set(OVERSAMPLE, mode);
+            let (mut l, mut r) = ([0.25; 512], [-0.5; 512]);
+            assert_no_alloc(|| p.process(&mut l, &mut r, len, &b));
+            for i in 0..len {
+                if n >= 512 {
+                    let decay = (-TAU * 10. * f64::from(n - 119) / 48000.).exp();
+                    assert!((f64::from(l[i]) - 0.25 * decay).abs() < 1e-5);
+                    assert!((f64::from(r[i]) + 0.5 * decay).abs() < 1e-5);
+                }
+                n += 1;
+            }
+        }
+    }
+
+    #[test]
+    fn rectify_recovers_without_reset() {
+        for curve in [4., 5.] {
+            for mode in [0., 1., 2.] {
+                for (gain, peak) in [(6., f32::MAX), (0., f32::MAX / 2.), (36., f32::MAX)] {
+                    let (mut p, b) = setup(&[
+                        (CURVE, curve),
+                        (DRIVE, gain),
+                        (OUTPUT, 12.),
+                        (OVERSAMPLE, mode),
+                    ]);
+                    let mut l = [0.; 1024];
+                    l[0] = peak;
+                    l[512] = 0.25;
+                    let mut r = l;
+                    r[0] = -peak;
+                    assert_no_alloc(|| p.process(&mut l, &mut r, 1024, &b));
+                    for x in [l, r] {
+                        assert!(x.iter().all(|v| v.is_finite()));
+                        assert!(x[632] > 0.25 && x[632] < 100.);
+                    }
+                }
+            }
+        }
     }
 
     fn alias_dbfs(mode: f32, curve: f32) -> f64 {
@@ -520,7 +639,7 @@ mod tests {
                     p.process(a, b, a.len(), &block);
                 }
             });
-            l.into_iter().map(f32::to_bits).collect::<Vec<_>>()
+            l.into_iter().chain(r).map(f32::to_bits).collect::<Vec<_>>()
         };
         for mode in [0.0, 1.0, 2.0] {
             let expected = render(4096, mode);
