@@ -19,3 +19,15 @@
 ## Integrator hook
 
 Retain concrete `Pump::new_with_meter()` per device, configure actual sample rate, preserve state across unchanged plans. For aligned stereo keys use `Processor::process_with_key(..., Some((kl, kr)))`; otherwise call `Pump::process_at` with signed absolute project start of each contiguous span and per-frame `Clock` containing fractional project tick, real BPM and `Some(Frame { absolute, sample_rate })`. Split at wraps and automation changes. Boxed `create()`/`create_with_meter()` erase that method; `process` and `process_with_key(None)` are unity, so ordinary registration alone cannot deliver tempo sync. Verify through real-time and offline paths before release.
+
+## Follow-up · 6952014..560ca80
+
+**Approve the DSP fix.** Both trait methods now return before changing state or publishing when the effective frame count is zero. The regression checks empty and nonempty buffers, the meter, and the next stereo sample against uninterrupted processing. For a unit key followed by silence at 48 kHz with 5 ms smoothing, the modeled next gain is 0.000000722; the old empty-call path gave 0.995843.
+
+The revised tests compare both channels and final meter bits against single-frame processing. Independent `python3 -` float32 models (exit 0) matched stereo output across 64/256/480/512/4096 partitions for all three fixtures:
+
+- Alternating custom points and ±50% tensions over 50,000 frames crossed two beat boundaries. Gain varied from 0.25 to 0.854989.
+- The 4,096-frame stereo key fixture dipped to 0.128965 and ended at 0.478413. The second pulse is below the decaying peak, so this tests partitioning rather than independent right-channel retriggering.
+- The unsmoothed 512-frame seek from 23,744 matched the corresponding origin-render slice. Gain stepped from unity to 0.25 at index 256 (frame 24,000). The earlier preroll and host-dispatch notes still apply.
+
+`git diff --check 6952014..560ca80` exited 0. The supplied `T-247-fix.log` reports 10 Pump tests passed, 90 filtered out, and a completed dev check with four unused workspace dependency warnings. I did not run Cargo.
