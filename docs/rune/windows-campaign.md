@@ -94,3 +94,23 @@ Integration target: `preview/rune` (never main).
   (durability nuance, P3). save.rs design notes: std file_index unstable;
   needs GetFileInformationByHandle via windows-sys or share-mode pinning
   design. Integrator deep-work item, scheduled after worker integration.
+
+
+## P1 CLOSED: Windows in-place save (integrator)
+
+- Implemented cross-platform SaveTarget: share-mode pin on Windows
+  (FILE_SHARE_READ — write/rename/delete by others *prevented*, stronger
+  than Unix detection), microscopic drop+rename+repin critical section,
+  backup sibling publication, verified staged generation, digest re-verify.
+- fs::rename on Windows REPLACES destination (verified empirically).
+- New tests: full save protocol round trip, pin blocking, reopen/dirty
+  rejection — 162/0/3 full suite, exactly the Linux test count.
+- UI path automatic: Ctrl+S uses in-place save after any New/Save As.
+
+## Audio verification detail (baseline)
+
+- Diagnostics overlay during real WASAPI playback: 48000 Hz, 480 frames,
+  Playing, callback load avg 0.12% peak 1.40%, xruns 0, missed plans 0,
+  clipped 0. Target <40% load: met by 300x margin.
+- DEFECT (P3): Driver/Device labels empty in overlay despite active WASAPI
+  session — device name not wired to telemetry display.

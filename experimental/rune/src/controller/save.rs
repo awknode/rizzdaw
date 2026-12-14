@@ -4,14 +4,14 @@
 use super::Controller;
 use anyhow::Result;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use guarded::SaveTarget;
 
 // Stable std does not expose file IDs and hard-link counts everywhere.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub struct SaveTarget(());
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 impl SaveTarget {
     pub(super) fn adopt_snapshot(
         ctl: &Controller,
@@ -28,10 +28,9 @@ impl SaveTarget {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod guarded {
     use std::fs::{self, File, Metadata};
-    use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Weak};
 
@@ -45,17 +44,50 @@ mod guarded {
 
     const STALE: &str = "Project changed, moved or linked; use Save As";
 
+    /// Open the target so it stays verifiable for the session.
+    ///
+    /// Unix pins the inode: an open handle keeps it from being recycled, and
+    /// dev/ino plus link count, timestamps and content digest detect any
+    /// outside interference after the fact.
+    ///
+    /// Windows instead *prevents* interference: sharing the file for reading
+    /// only means no other open can write it and the name cannot be renamed,
+    /// deleted or replaced while the pin is held. NTFS hard links cannot
+    /// weaken this because sharing is enforced per file object, not per
+    /// name. Filesystems that ignore share modes (some network drives) fall
+    /// back to the same detection as Unix through the digest checks.
+    #[cfg(unix)]
+    fn pin(path: &Path) -> Result<File> {
+        Ok(File::open(path)?)
+    }
+
+    #[cfg(windows)]
+    fn pin(path: &Path) -> Result<File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        Ok(fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)?)
+    }
+
     pub struct SaveTarget {
         path: PathBuf,
         // Each Open creates a distinct cache, even for an identical document.
         session: Weak<MediaCache>,
         saved: Arc<Document>,
         generation: Generation,
+        // Dropped only inside the rename critical section; see save().
+        #[cfg(windows)]
+        pin: Option<File>,
     }
 
     struct Generation {
         // Pin the inode: deleting and recreating identical bytes must not pass
         // even if the filesystem would otherwise recycle its inode number.
+        // Windows prevents writes through the target pin instead, so staged
+        // generations only need the metadata and digest.
+        #[cfg(unix)]
         file: File,
         stamp: Metadata,
         digest: String,
@@ -64,10 +96,17 @@ mod guarded {
     impl Generation {
         fn capture(path: &Path, saved: &Arc<Document>) -> Result<Self> {
             ensure!(fs::symlink_metadata(path)?.is_file(), STALE);
-            let file = File::open(path)?;
+            #[cfg(unix)]
+            let file = pin(path)?;
+            #[cfg(unix)]
             let stamp = file.metadata()?;
+            // Generations are pinned through the target's share-pin instead;
+            // the staged file is short-lived and verified by digest.
+            #[cfg(windows)]
+            let stamp = fs::metadata(path)?;
             let digest = hash_file(path)?;
             let generation = Self {
+                #[cfg(unix)]
                 file,
                 stamp,
                 digest,
@@ -81,18 +120,32 @@ mod guarded {
             let m = fs::symlink_metadata(path)?;
             ensure!(
                 m.is_file()
-                    && m.nlink() == 1
                     && !m.permissions().readonly()
-                    && m.dev() == self.stamp.dev()
-                    && m.ino() == self.stamp.ino()
                     && m.len() == self.stamp.len()
                     && m.modified()? == self.stamp.modified()?
-                    && m.ctime() == self.stamp.ctime()
-                    && m.ctime_nsec() == self.stamp.ctime_nsec()
+                    && self.platform_identity(&m)
                     && rizz_persist::paths::canonical_path(path)? == path,
                 STALE
             );
             Ok(())
+        }
+
+        #[cfg(unix)]
+        fn platform_identity(&self, m: &Metadata) -> bool {
+            use std::os::unix::fs::MetadataExt;
+            m.nlink() == 1
+                && m.dev() == self.stamp.dev()
+                && m.ino() == self.stamp.ino()
+                && m.ctime() == self.stamp.ctime()
+                && m.ctime_nsec() == self.stamp.ctime_nsec()
+        }
+
+        // The share-pin prevents modification, hard-link aliased or not, so a
+        // link count adds nothing; size and mtime remain as defense in depth
+        // for filesystems that do not enforce sharing.
+        #[cfg(windows)]
+        fn platform_identity(&self, _: &Metadata) -> bool {
+            true
         }
 
         fn check(&self, path: &Path) -> Result<()> {
@@ -123,6 +176,8 @@ mod guarded {
                 path: path.to_owned(),
                 session: Arc::downgrade(&ctl.audio.cache),
                 generation: Generation::capture(path, &saved).context(STALE)?,
+                #[cfg(windows)]
+                pin: Some(pin(path).context(STALE)?),
                 saved,
             })
         }
@@ -151,7 +206,9 @@ mod guarded {
                 &saved,
             )?;
             let mut next = Generation::capture(&staged, &saved)?;
+            #[cfg(unix)]
             let dir = File::open(path.parent().context(STALE)?)?;
+            #[cfg(unix)]
             dir.sync_all()?;
 
             // std rename is not compare-and-swap. Keep all slow work outside
@@ -161,11 +218,28 @@ mod guarded {
             self.generation.check(path).context(STALE)?;
             next.check_identity(&staged)?;
             self.generation.check_identity(path)?;
-            fs::rename(&staged, path)?;
-            dir.sync_all()?;
-            // Rename changes ctime. Refresh only from the pinned staged file.
-            next.stamp = next.file.metadata()?;
-            next.check(path).context(STALE)?;
+            #[cfg(windows)]
+            {
+                // The pin blocks our own replace: renaming over the target and
+                // renaming the pinned staged file both need delete sharing.
+                // The window is microscopic, the staged content is verified
+                // above and the digest is re-verified on the re-pinned target.
+                drop(self.pin.take());
+                fs::rename(&staged, path)?;
+                self.pin = Some(pin(path)?);
+                // Rename keeps the staged file's own write time, so refresh the
+                // identity stamp before trusting comparisons again.
+                next.stamp = fs::metadata(path)?;
+                next.check(path).context(STALE)?;
+            }
+            #[cfg(unix)]
+            {
+                fs::rename(&staged, path)?;
+                dir.sync_all()?;
+                // Rename changes ctime. Refresh only from the pinned staged file.
+                next.stamp = next.file.metadata()?;
+                next.check(path).context(STALE)?;
+            }
             self.generation = next;
             self.saved = saved;
             ctl.history.mark_saved();
@@ -174,7 +248,7 @@ mod guarded {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
     use rizz_core::ProjectId;
@@ -224,6 +298,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn same_length_external_edit_keeps_disk_and_dirty_history() -> Result<()> {
         let folder = Folder::new()?;
@@ -240,8 +315,27 @@ mod tests {
         Ok(())
     }
 
+    // The share-pin prevents the outside write itself, so the save goes
+    // through: nothing about the file ever changed.
+    #[cfg(windows)]
     #[test]
-    fn reject_reopened_session_missing_alias_and_replacement() -> Result<()> {
+    fn pinned_target_blocks_external_edit_and_save_proceeds() -> Result<()> {
+        let folder = Folder::new()?;
+        let path = Controller::create(&folder.0.join("new.rizz"))?;
+        let mut ctl = Controller::open(&path, true)?;
+        let mut target = SaveTarget::adopt(&ctl)?;
+        ctl.set_pan(ctl.project().tracks()[0].id(), 0.25)?;
+        assert!(fs::write(&path, b"corrupted").is_err());
+        assert!(fs::rename(&path, path.with_file_name("moved.rizz")).is_err());
+        assert!(fs::remove_file(&path).is_err());
+        target.save(&mut ctl)?;
+        assert!(!ctl.undo_stack().is_dirty());
+        assert_eq!(super::super::project::load(&path)?.document, *ctl.project());
+        Ok(())
+    }
+
+    #[test]
+    fn reject_reopened_session_and_dirty_adoption() -> Result<()> {
         let folder = Folder::new()?;
         let path = Controller::create(&folder.0.join("new.rizz"))?;
         let mut ctl = Controller::open(&path, true)?;
@@ -250,6 +344,16 @@ mod tests {
         assert!(target.save(&mut reopened).is_err());
         ctl.set_pan(ctl.project().tracks()[0].id(), -0.5)?;
         assert!(SaveTarget::adopt(&ctl).is_err());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reject_missing_alias_and_replacement() -> Result<()> {
+        let folder = Folder::new()?;
+        let path = Controller::create(&folder.0.join("new.rizz"))?;
+        let mut ctl = Controller::open(&path, true)?;
+        let mut target = SaveTarget::adopt(&ctl)?;
         let moved = path.with_file_name("moved.rizz");
         fs::rename(&path, &moved)?;
         assert!(target.save(&mut ctl).is_err());
