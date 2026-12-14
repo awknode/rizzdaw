@@ -17,8 +17,8 @@ Each task branch is `task/<number>-<ID>`. Column **Owner** identifies the assign
 | Q1 | task/T-181-Q1 | Parity | — | active | — | — | — | — | — |
 | A1 | task/T-182-A1 | Commands | — | active | — | — | — | — | — |
 | L1 | task/T-183-L1 | Analysis | — | active | — | — | — | — | — |
-| H1 | task/T-184-H1 | Timing | — | active | — | — | — | — | — |
-| M1 | task/T-185-M1 | — | — | ready | — | — | — | — | next slot |
+| H1 | task/T-184-H1 | Timing | — | revision | `041b8b2` | 4 findings at `89a40b6` | 56 audio I/O passed, 1 opt-in | [536 ns paired median with probe](../evidence/T-184-linux.md), noisy VM | missed callbacks, stale handles, shutdown faults and start boundary |
+| M1 | task/T-185-M1 | Streaming | — | active | — | — | — | — | — |
 | P2 | task/T-186-P2 | — | P1 | queued | — | — | — | — | policy |
 | P3 | task/T-187-P3 | — | P1 | queued | — | — | — | — | policy |
 | Q2 | task/T-188-Q2 | — | Q1 | queued | — | — | — | — | parity |
