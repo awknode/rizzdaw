@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::protocol::{busy, error, invalid};
 use crate::Session;
 
+mod preview;
 #[cfg(test)]
 mod tests;
 
@@ -185,6 +186,8 @@ pub(super) struct Review {
     receipts: Vec<Receipt>,
     reviewing: Option<Uuid>,
     decision: Option<(Uuid, bool)>,
+    prepare: Option<Uuid>,
+    preview: Option<preview::Preview>,
 }
 
 fn track_for(session: &Session, target: ClipId) -> Option<&Track> {
@@ -217,6 +220,8 @@ impl Review {
             receipts: Vec::new(),
             reviewing: None,
             decision: None,
+            prepare: None,
+            preview: None,
         }
     }
 
@@ -347,6 +352,7 @@ impl Review {
                     self.decision = Some((id, true));
                 }
             });
+            self.show_preview(ui, session, id);
         });
     }
 
@@ -384,6 +390,8 @@ impl Review {
             return;
         };
         self.reviewing = None;
+        self.prepare = None;
+        self.preview = None;
         let Some(r) = self.receipts.iter_mut().find(|r| r.id == id) else {
             return;
         };

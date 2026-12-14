@@ -59,7 +59,16 @@ fn proposal_wire_is_strict_and_has_no_decision_verb() {
         wire["params"]["gain_db"] = value;
         assert!(valid(&wire));
     }
-    for action in ["accept", "reject", "receipt", "selection", "negotiate"] {
+    for action in [
+        "accept",
+        "reject",
+        "preview",
+        "audition",
+        "play",
+        "receipt",
+        "selection",
+        "negotiate",
+    ] {
         wire["action"] = json!(action);
         assert!(!valid(&wire));
     }
@@ -104,7 +113,7 @@ fn retained_ids_cannot_be_evicted_into_a_new_edit() {
     assert!(std::mem::size_of::<Receipt>() <= 256);
 }
 
-fn fixture() -> (Staging, RizzApp, Payload) {
+pub(super) fn fixture() -> (Staging, RizzApp, Payload) {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let mut app = RizzApp::null_audio(&egui::Context::default(), dir.path()).unwrap();
     let session = &mut app.session;
