@@ -1,6 +1,9 @@
 //! App-facing host-service integration tests (R-PLUG-01..04, R-PLUG-06).
 
 mod common;
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "common/vst_fixture.rs"]
+mod vst_fixture;
 
 use std::time::{Duration, Instant};
 
@@ -226,6 +229,32 @@ fn clap_effect_requires_unique_matching_scan_provenance() {
     cache.entries.push(cache.entries[0].clone());
     host.adopt_cache(cache);
     assert!(host.instantiate(PLUGIN_ID).is_err());
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn current_vst3_instrument_mislabeled_as_effect_never_receives_project_state() {
+    use vst_fixture::{FX, SYNTH, fixture};
+
+    let mut cache = cache_with_path(fixture());
+    let mut trusted = PluginHostService::new_with_clap(cache.clone());
+    let id = PluginInstanceId::new();
+    trusted.authorize_instrument(id, SYNTH).unwrap();
+    trusted.instantiate_with_id(SYNTH, id).unwrap();
+    let state = trusted.capture_state(id).unwrap().unwrap();
+    drop(trusted);
+    let mut effect = cache.plugins().find(|d| d.id == FX).unwrap().clone();
+    effect.id = SYNTH.into();
+    cache.entries[0].status = EntryStatus::Ok {
+        plugins: vec![effect],
+    };
+    assert!(cache.entries[0].is_current());
+    let mut host = PluginHostService::new_with_clap(cache);
+    let id = PluginInstanceId::new();
+    let outcome = host.restore_instance(SYNTH, "Effect", id, Some(&state));
+    assert!(matches!(outcome, RestoreOutcome::Missing(_)), "{outcome:?}");
+    assert_eq!(host.capture_state(id).unwrap(), Some(state));
+    assert!(host.instantiate(SYNTH).is_err());
 }
 
 fn run_gain_processor(processor: &mut dyn PluginProcessor, input: &[f32]) -> (Vec<f32>, Vec<f32>) {
