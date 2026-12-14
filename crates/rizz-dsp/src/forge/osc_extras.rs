@@ -1,4 +1,7 @@
 //! V6 oscillator extras: band-limited sine FM, ring, sub and noise.
+//! Positive index selects a sine carrier and a dedicated sine modulator
+//! at oscillator 2's pitch, not its wavetable samples. The sidebands model
+//! sin(carrier phase + index * sin(modulator phase)) at constant rates.
 
 use super::{
     Seed,
@@ -119,7 +122,8 @@ fn draw(seed: Seed, stream: u64, counter: u64) -> f64 {
 }
 
 /// Fill `out[0..=limit]` with J_n(x). Miller backward recurrence keeps orders
-/// above x stable; exact J_0 from its series supplies the scale.
+/// above x stable. Normalize with J0 + 2(J2 + J4 + ...) = 1, avoiding
+/// division by a vanishing carrier at any of the three J0 roots in range.
 fn bessel(x: f64, out: &mut [f64; MAX_ORDER + 1]) -> usize {
     out.fill(0.);
     if x < 1e-4 {
@@ -133,7 +137,11 @@ fn bessel(x: f64, out: &mut [f64; MAX_ORDER + 1]) -> usize {
     let m = limit + 8;
     let mut next = 0.;
     let mut cur = 1.;
+    let mut even = 0.;
     for k in (1..=m).rev() {
+        if k.is_multiple_of(2) {
+            even += cur;
+        }
         let prev = (2. * k as f64 / x) * cur - next;
         next = cur;
         cur = prev;
@@ -141,14 +149,7 @@ fn bessel(x: f64, out: &mut [f64; MAX_ORDER + 1]) -> usize {
             out[k - 1] = cur;
         }
     }
-    let h = x * 0.5;
-    let mut j0 = 1.;
-    let mut term = 1.;
-    for k in 1..=32 {
-        term *= -(h * h) / (k as f64 * k as f64);
-        j0 += term;
-    }
-    let scale = j0 / cur;
+    let scale = (cur + 2. * even).recip();
     for j in out[..=limit].iter_mut() {
         *j *= scale;
     }
@@ -409,6 +410,29 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn fm_matches_direct_sine_across_index_range_and_carrier_nulls() {
+        let roots = [2.404825557695773, 5.520078110286311, 8.653727912911013];
+        let near = roots.into_iter().flat_map(|x| [x - 1e-12, x, x + 1e-12]);
+        for index in (1..=1000)
+            .map(|i| f64::from(i) / 100.)
+            .chain(near)
+            .chain([1e-8, 1e-4])
+        {
+            let mut osc = OscExtras::default();
+            // Every retained sideband fits below Nyquist; no Bessel oracle.
+            for i in 0..128 {
+                let phase = TAU * f64::from(i) / 128.;
+                let expected = (3. * phase + index * phase.sin()).sin();
+                let got = f64::from(osc.fm_sine(3. / 128., 1. / 128., index, true));
+                assert!(
+                    (got - expected).abs() < 1e-6,
+                    "index {index}, sample {i}: {got}"
+                );
             }
         }
     }
