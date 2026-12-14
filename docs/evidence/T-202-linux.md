@@ -327,3 +327,26 @@ and [eight-track demand priority](T-202-demand-linux.md) have individual
 evidence. Remaining desktop review includes same-poll rebinds, detached
 worker limits, Stop while priming, rate replacement, peak reuse and absolute
 retry batches. Real device and native Windows coverage remain outstanding.
+
+### Recheck and CLI documentation
+
+`0030401`: `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/core CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 xvfb-run -a bash scripts/check-linux.sh`
+exited 1. Formatting, Clippy, deny and cleanroom exited 0. Workspace test
+linking stopped with a linker bus error on `rizz-ui` test `shell`; the fault
+stage failed to compile with OS error 28 (no space). Neither test stage
+qualifies. Retained `/tmp/opencode/core-gate-0030401.log`, retired the unused
+debug cache and selected a fresh target for the next run.
+
+Using the copied `0030401` CLI, with `bash /tmp/opencode/rd-env` and
+`cli=/tmp/opencode/q1-0030401/rizzdaw-cli`, these checks exited 0:
+
+```sh
+python3 -B scripts/check-mcp.py --cli "$cli"
+"$cli" inspect "$copy/Night Market.rizz.json"
+"$cli" review "$copy/Night Market.rizz.json" --revision 144fe8dadcb8aea626b3fa2f4c801c51ad24e2fa5f13506f335adb2841bc0903 --start 0 --end 3840 --track 5b23d5cd-5ee4-5a18-81be-a8968a04c103
+```
+
+`$copy` was a disposable copy of `examples/night-market`. The report matched
+the inspected revision and used 512-frame blocks. MCP exercised the existing
+stdio catalog, Link guards, loopback status/transport, analysis, file recipe
+and reopen paths. Proposal and workshop review activation remain pending.
