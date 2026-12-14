@@ -18,6 +18,9 @@ links the follow-up checks for adapters, cache quarantine, export and reset.
 
 ## Combined acceptance by capability
 
+See the [before/after assessment](core-assessment.md) for the audible-edit
+measurements, experiment limits and rollback instructions.
+
 | Capability | Comparison with the baseline | Remaining decision or external check |
 |---|---|---|
 | Native mix | `0030401`: [160 identical comparisons](../evidence/T-181-linux.md); `b649d98`: 140 identical generated comparisons | Matched Windows and Linux renders; Q3 only on reproduced drift |
