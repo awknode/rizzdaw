@@ -1,5 +1,34 @@
 # T-202 · Desktop WAV page preview · Linux
 
+## Mixed-rate resample follow-up · 2026-12-14
+
+Base `3ab1795`, regression `d971bb9`, repair `712ab91` (R-IO-03).
+`MediaCache::get_or_resample` holds the slot mutex through conversion;
+`contains` in the fallback completion path could wait on that mutex on
+the UI thread. The desktop now coalesces repeated requests before probing
+slots, then rechecks the current document and latest device rate after the
+single active batch finishes. Conversion uses the same sinc resampler on
+the worker, outside the slot lock. Only a ready buffer with a still-current
+native binding is inserted. Direct insertions do not increment the cache's
+`get_or_build` counter. A rapid switch can wait for the previous batch to
+finish in the background.
+
+`paged_fallback_coalesces_slow_resample_and_rechecks_latest_rate` gates
+the resident job before it acquires a slot. This exposes the second probe
+as a duplicate pending job on the old path without timing a blocked UI.
+It requires a single job through a concurrent WAV fallback, Stop and
+44.1 → 48 → 44.1 → 48 kHz changes, then checks stopped position and both
+buffers at the final rate. The gate is test-only.
+
+```sh
+bash /tmp/opencode/rd-env rustfmt --check --edition 2024 --config skip_children=true apps/rizzdaw/src/{media.rs,session/paged_tests.rs}
+git diff --check 3ab1795
+```
+
+Both exited 0. No Cargo execution in this follow-up by coordinator request;
+the new regression and combined build await the coordinator's results.
+I did not access forbidden sources (§0.2).
+
 ## Independent review follow-up · 2026-12-14
 
 On the integrated `f997ce1` Windows 0.8.3-based tree, red `2b68602`, fix
