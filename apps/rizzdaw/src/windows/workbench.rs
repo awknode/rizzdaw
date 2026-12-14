@@ -20,10 +20,13 @@ impl Workbench {
             .default_height(460.)
             .resizable(true)
             .show(ctx, |ui| {
-                let tabs = ["Print"];
+                let tabs = ["Print", "Plugins"];
+                let mut focus = None;
+                let mut ids = [egui::Id::NULL; 2];
                 ui.horizontal_wrapped(|ui| {
                     for (i, title) in tabs.iter().enumerate() {
                         let button = ui.selectable_label(self.tab == i, *title);
+                        ids[i] = button.id;
                         if button.clicked() {
                             self.tab = i;
                         }
@@ -39,17 +42,23 @@ impl Workbench {
                             });
                             if let Some(tab) = next {
                                 self.tab = tab;
-                                ui.memory_mut(|m| m.surrender_focus(button.id));
+                                focus = Some(tab);
                             }
                         }
                     }
                 });
+                if let Some(i) = focus {
+                    ui.memory_mut(|m| m.request_focus(ids[i]));
+                }
                 ui.separator();
                 egui::ScrollArea::vertical()
                     .id_salt(self.tab)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.push_id(self.tab, |ui| self.print(ui, s));
+                        ui.push_id(self.tab, |ui| match self.tab {
+                            1 => s.library_ui(ui),
+                            _ => self.print(ui, s),
+                        });
                     });
             });
         self.open = open;
