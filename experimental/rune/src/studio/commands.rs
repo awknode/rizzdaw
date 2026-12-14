@@ -1,0 +1,337 @@
+//! Studio command search. Keep text focus in the field while browsing results.
+use super::{Page, Palette, Studio, session};
+use rune::{El, Key, TextEdit, TextStyle, Tx, el, text_input};
+
+#[derive(Default)]
+pub struct State {
+    open: bool,
+    query: TextEdit,
+    selected: usize,
+    wheel: f32,
+}
+
+pub fn open(s: &mut Studio) {
+    if s.prompt.is_none() {
+        s.commands = State {
+            open: true,
+            ..Default::default()
+        };
+    }
+}
+
+impl State {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+    }
+
+    fn results(&self) -> Vec<usize> {
+        let query = self.query.text.to_ascii_lowercase();
+        COMMANDS
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &(name, keys, _))| {
+                let text = format!("{name} {keys}").to_ascii_lowercase();
+                query
+                    .split_whitespace()
+                    .all(|word| text.contains(word))
+                    .then_some(i)
+            })
+            .collect()
+    }
+
+    fn step(&mut self, delta: isize) {
+        let last = self.results().len().saturating_sub(1);
+        self.selected = self.selected.saturating_add_signed(delta).min(last);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Show(Page),
+    Edit(&'static str),
+    Run(fn(&mut Studio, &mut Tx)),
+}
+use Action::{Edit, Run, Show};
+
+const COMMANDS: &[(&str, &str, Action)] = &[
+    ("Play / pause", "Space", Run(|s, _| s.toggle())),
+    ("Undo", "Ctrl+Z", Run(|s, _| s.run(|c| c.undo().map(drop)))),
+    (
+        "Redo",
+        "Ctrl+Y / Ctrl+Shift+Z",
+        Run(|s, _| s.run(|c| c.redo().map(drop))),
+    ),
+    ("Save project", "Ctrl+S", Run(|s, tx| s.save_current(tx))),
+    (
+        "Save as…",
+        "Ctrl+Shift+S",
+        Run(|s, tx| session::save_dialog(s, tx, false)),
+    ),
+    (
+        "New project…",
+        "Ctrl+N",
+        Run(|s, tx| session::save_dialog(s, tx, true)),
+    ),
+    ("Open project…", "Ctrl+O", Run(|s, tx| session::open(s, tx))),
+    (
+        "Import audio WAV…",
+        "Ctrl+I",
+        Run(|s, tx| session::import_dialog(s, tx)),
+    ),
+    ("Export WAV / output", "Ctrl+8", Show(Page::Output)),
+    ("Arrange", "Ctrl+1", Show(Page::Arrange)),
+    ("Mixer", "Ctrl+2", Show(Page::Mixer)),
+    ("Devices / effects", "Ctrl+3", Show(Page::Devices)),
+    ("Edit clips", "Ctrl+4 / Ctrl+E", Show(Page::Edit)),
+    (
+        "MIDI notes / piano roll",
+        "Ctrl+5 / Alt+1",
+        Show(Page::Notes),
+    ),
+    (
+        "Drums / step sequencer",
+        "Ctrl+6 / Alt+2",
+        Show(Page::Drums),
+    ),
+    ("Browser", "", Show(Page::Browser)),
+    ("Routing", "", Show(Page::Routing)),
+    ("Sampler", "", Show(Page::Sampler)),
+    ("Add audio track", "", Edit("track-add")),
+    ("Move track up", "", Edit("track-up")),
+    ("Move track down", "", Edit("track-down")),
+    ("Freeze track", "", Run(|s, _| s.freeze_track())),
+    ("Thaw / unfreeze track", "", Run(|s, _| s.thaw_track())),
+    ("Copy clip", "Ctrl+C", Edit("copy")),
+    ("Cut clip", "Ctrl+X", Edit("cut")),
+    ("Paste clip at playhead", "Ctrl+V", Edit("paste")),
+    ("Duplicate clip", "Ctrl+D", Edit("duplicate")),
+    ("Delete clip", "Delete", Edit("delete")),
+    ("Split clip at playhead", "S", Edit("split")),
+    ("Toggle loop", "L", Edit("loop")),
+    ("Loop selected clip", "", Edit("loop-clip")),
+    ("Loop 1 bar", "", Edit("loop-1")),
+    ("Loop 2 bars", "", Edit("loop-2")),
+    ("Loop 4 bars", "", Edit("loop-4")),
+    ("Loop 8 bars", "", Edit("loop-8")),
+    ("Increase tempo (BPM)", "", Edit("tempo-up")),
+    ("Decrease tempo (BPM)", "", Edit("tempo-down")),
+    ("Cycle edit grid step", "", Edit("step")),
+    ("Move clip left", "", Edit("left")),
+    ("Move clip right", "", Edit("right")),
+    ("Trim clip start earlier", "", Edit("start-earlier")),
+    ("Trim clip start later", "", Edit("start-later")),
+    ("Trim clip end earlier", "", Edit("end-earlier")),
+    ("Trim clip end later", "", Edit("end-later")),
+    ("Extend clip fade in", "", Edit("fade-in")),
+    ("Extend clip fade out", "", Edit("fade-out")),
+    ("Reset clip fades", "", Edit("reset-fades")),
+    ("Toggle clip fade curve", "", Edit("curve")),
+    (
+        "Toggle inspector",
+        "I",
+        Run(|s, _| {
+            s.detail = !s.detail;
+            s.switch(Page::Arrange);
+        }),
+    ),
+    (
+        "Zoom in",
+        "Ctrl++",
+        Run(|s, _| {
+            s.switch(Page::Arrange);
+            s.zoom_at(true, None);
+        }),
+    ),
+    (
+        "Zoom out",
+        "Ctrl+-",
+        Run(|s, _| {
+            s.switch(Page::Arrange);
+            s.zoom_at(false, None);
+        }),
+    ),
+    (
+        "Reset zoom / fit song",
+        "Ctrl+0",
+        Run(|s, _| {
+            s.switch(Page::Arrange);
+            s.zoom = 1;
+            s.left = 0.;
+        }),
+    ),
+];
+
+fn execute(s: &mut Studio, tx: &mut Tx, id: usize) {
+    if !s.commands.is_open() || s.prompt.is_some() {
+        return;
+    }
+    s.commands.close();
+    tx.instant();
+    match COMMANDS[id].2 {
+        Show(page) => s.switch(page),
+        Edit(action) => {
+            if !matches!(s.page, Page::Arrange | Page::Edit) || action == "step" {
+                s.switch(Page::Edit);
+            }
+            s.apply_action(action);
+        }
+        Run(f) => f(s, tx),
+    }
+}
+
+const ROWS: usize = 10;
+
+pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    let u = p.scale;
+    let state = &s.commands;
+    let results = state.results();
+    let field = text_input(&state.query, TextStyle::new(16. * u, 500.))
+        .key("command-search")
+        .label("Search commands and shortcuts")
+        .single_line()
+        .autofocus()
+        .max_len(100)
+        .size(528. * u, 42. * u)
+        .padding(10. * u)
+        .fill(p.bg)
+        .border(1., p.accent)
+        .radius(5. * u)
+        .color(p.accent)
+        .caret_color(p.accent)
+        .placeholder("Search by command or shortcut…", p.dim)
+        .on_edit(|s: &mut Studio| &mut s.commands.query)
+        .on_input_change(|s: &mut Studio, tx| {
+            s.commands.selected = 0;
+            s.commands.wheel = 0.;
+            tx.instant();
+        })
+        .on_input_key(|s: &mut Studio, event, tx| {
+            let delta = match event.key {
+                Key::Up => -1,
+                Key::Down => 1,
+                Key::PageUp => -(ROWS as isize),
+                Key::PageDown => ROWS as isize,
+                _ => return false,
+            };
+            s.commands.step(delta);
+            tx.instant();
+            true
+        })
+        .on_submit(|s: &mut Studio, tx| {
+            if let Some(&id) = s.commands.results().get(s.commands.selected) {
+                execute(s, tx, id);
+            }
+        });
+
+    let mut dialog = el()
+        .key("command-palette")
+        .role("dialog")
+        .label("Commands and shortcuts")
+        .modal(true, |s: &mut Studio| s.commands.close())
+        .size(560. * u, 484. * u)
+        .fill(p.panel)
+        .radius(8. * u)
+        .border(1., p.dim)
+        .on_wheel(move |s: &mut Studio, ev, tx| {
+            if !ev.cancelled {
+                s.commands.wheel -= ev.ticks.unwrap_or(ev.dy / (34. * u));
+                let steps = s.commands.wheel.trunc() as isize;
+                s.commands.wheel -= steps as f32;
+                s.commands.step(steps);
+                tx.instant();
+            }
+            true
+        })
+        .child(
+            p.label("Commands & shortcuts", 17., 700., p.accent)
+                .absolute(16. * u, 14. * u),
+        )
+        .child(
+            p.label("Ctrl+K", 13., 600., p.dim)
+                .absolute(485. * u, 17. * u),
+        )
+        .child(field.absolute(16. * u, 46. * u));
+
+    let first = state
+        .selected
+        .saturating_sub(ROWS / 2)
+        .min(results.len().saturating_sub(ROWS));
+    for (row, &id) in results.iter().skip(first).take(ROWS).enumerate() {
+        let (name, keys, _) = COMMANDS[id];
+        let selected = first + row == state.selected;
+        let ink = if selected { p.bg } else { p.dim };
+        let item = el()
+            .key(format!("command-{id}"))
+            .role("button")
+            .label(format!("{name} {keys}"))
+            .size(528. * u, 32. * u)
+            .radius(4. * u)
+            .fill(if selected { p.accent } else { p.panel })
+            .hover_fill(if selected { p.accent } else { p.bg })
+            .on_press(move |s: &mut Studio, tx: &mut Tx| execute(s, tx, id))
+            .child(p.label(name, 14., 600., ink).absolute(10. * u, 6. * u))
+            .child(p.label(keys, 12., 550., ink).absolute(358. * u, 8. * u));
+        dialog = dialog.child(item.absolute(16. * u, (98. + 34. * row as f32) * u));
+    }
+    if results.is_empty() {
+        dialog = dialog.child(
+            p.label("No matching commands", 14., 500., p.dim)
+                .absolute(26. * u, 112. * u),
+        );
+    }
+    let hint = format!(
+        "{} / {}     ↑ ↓  Select     Enter  Run     Esc  Close",
+        (state.selected + 1).min(results.len()),
+        results.len()
+    );
+    dialog = dialog.child(p.label(hint, 12., 550., p.dim).absolute(18. * u, 451. * u));
+    el().absolute(0., 0.)
+        .size(w, h)
+        .center()
+        .fill(p.bg.alpha(0.72))
+        .child(dialog)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, KeyEvent, Runtime};
+
+    #[test]
+    fn search_submits_by_shortcut_and_clicks_filtered_results() -> anyhow::Result<()> {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let mut rt = Runtime::new(
+            Studio::new(crate::Score::load(&path, true)?),
+            crate::view,
+            (1280., 720.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        let key = |rt: &mut Runtime<Studio>, k: Key| {
+            let event = KeyEvent::from(k);
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.016);
+        };
+        rt.update(|s, _| open(s));
+        rt.frame(0.016);
+        key(&mut rt, Key::Text("ctrl+2".into()));
+        key(&mut rt, Key::Enter);
+        assert!(rt.state.page == Page::Mixer && !rt.state.commands.is_open());
+
+        rt.update(|s, _| open(s));
+        rt.frame(0.016);
+        key(&mut rt, Key::Text("audio track".into()));
+        let count = rt.state.song.doc().tracks().len();
+        let id = rt.state.commands.results()[0];
+        rt.click(&format!("command-{id}"));
+        assert_eq!(rt.state.song.doc().tracks().len(), count + 1);
+        assert!(!rt.state.commands.is_open());
+        Ok(())
+    }
+}
