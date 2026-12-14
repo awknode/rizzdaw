@@ -1340,7 +1340,7 @@ mod tests {
         let mut p = resolve(&track(), v, &[])
             .compile(48000, 120., 0, &[])
             .unwrap();
-        let mut f = rizz_dsp::create_builtin(BuiltinKind::Filter);
+        let mut f = rizz_dsp::create_builtin(BuiltinKind::Filter).expect("Filter is available");
         f.set_sample_rate(48000, block);
         let params = ParamBlock::from_descs(f.params());
         let cutoff = f.params().iter().position(|d| d.key == "freq_hz").unwrap();
