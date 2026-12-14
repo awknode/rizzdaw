@@ -305,7 +305,9 @@ pub(super) fn attach(mut doc: Document, ext: &Extensions) -> Result<Document, Pe
     for track in doc.tracks() {
         let mut updated = (**track).clone();
         if let Some(fields) = ext.tracks.get(&track.id()) {
-            updated = updated.with_passthrough(pack(fields)?);
+            let data =
+                crate::project::score_bounds::repack_track(track.passthrough(), pack(fields)?)?;
+            updated = updated.with_passthrough(data);
         }
         if !ext.clips.is_empty() {
             let mut clips = Vec::with_capacity(track.clips().len());

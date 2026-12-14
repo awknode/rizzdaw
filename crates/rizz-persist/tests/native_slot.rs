@@ -113,6 +113,50 @@ fn raw_entry_and_score_limits_apply_before_compaction_to_the_affected_track_only
 }
 
 #[test]
+fn ambiguous_or_over_limit_patch_stays_opaque_across_an_unrelated_save() {
+    let (source, _, _) = print_project();
+    let patch = r#"{"set":{},"version":1}"#;
+    let pad = |n| {
+        format!(
+            r#"{{{}"set":{{}},"version":1}}"#,
+            " ".repeat(n - patch.len())
+        )
+    };
+    let at_limit = source.replacen(patch, &pad(131072), 1);
+    assert_ne!(at_limit, source);
+    let loaded = rizz_persist::decode_json(at_limit.as_bytes(), &Known).unwrap();
+    assert!(loaded.document.tracks()[0].native_instrument().is_some());
+    for bad in [
+        pad(131073),
+        r#"{"set":{"bad":1},"s\u0065t":{},"version":1}"#.to_string(),
+    ] {
+        let text = source.replacen(patch, &bad, 1);
+        let mut old = rizz_persist::decode_json(text.as_bytes(), &NoCodec).unwrap();
+        old.extensions
+            .extensions
+            .insert("org.rizzdaw.studio".into(), json!(1));
+        let dir = common::TempDir::new("patch-wire");
+        for name in ["old.rizz", "old.rizz.json"] {
+            let path = dir.join(name);
+            rizz_persist::save_atomic(
+                &path,
+                &old.document,
+                &old.extensions,
+                &NoCodec,
+                &Default::default(),
+            )
+            .unwrap();
+            let reopened = rizz_persist::open_project(&path, &Known).unwrap();
+            let track = &reopened.document.tracks()[0];
+            assert!(track.native_instrument().is_none());
+            assert!(track.passthrough().as_json().unwrap().contains(&bad));
+            assert!(reopened.document.tracks()[1].native_instrument().is_some());
+            assert_eq!(reopened.extensions.extensions["org.rizzdaw.studio"], 1);
+        }
+    }
+}
+
+#[test]
 fn studio_supplement_and_rejected_score_survive_verified_save_together() {
     let (json, _, _) = print_project();
     let padding = " ".repeat(128 * 1024);
