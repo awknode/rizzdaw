@@ -93,7 +93,7 @@ scheduled separately, at most four jobs across the host.
 | V0 | T-216 | A | A | accepted | [Sign-off](../evidence/T-216-review-linux.md) `9092e50`, `4d8ebd5` + `9425809`; [CR-014](../changes/CR-014.md) |
 | M0 | T-217 | A | A | accepted | [Review](../evidence/T-217-review-linux.md) `efd1bd4`; integrated `41a8e09`, [CR-013](../changes/CR-013.md) |
 | X0 | T-218 | A | A | review | `9c71fba`, review `fd614d9` approved; registration pending |
-| A1 | T-219 | A | A | active | `bdb84ca` requests kick gating and boundary corrections |
+| A1 | T-219 | A | A | accepted | `7ec8803` corrected kick gating and shoulders; [re-review](../evidence/T-219-review-linux.md) `91a4730`, merged `022ac44` |
 | G0 | T-220 | A | A | ready | Style-pack design; waiting for Astra slot |
 | U0 | T-221 | A | A | ready | UX boundary; waiting for Astra slot |
 | K8 | T-222 | F | F | blocked | `dd96b30` 8-bar build requires split pattern or further wiring |
@@ -112,8 +112,8 @@ after the ready wobble critical path. Bases are pinned at assignment.
 
 | Card | Task | Builder | Review | State | Prerequisites / lease |
 |---|---|---|---|---|---|
-| B0 | T-225 | A | A | blocked | `1420981` → `04aadbb`; 2 green/7 red; `60fef5f` flags v1 dangling output/send alias |
-| B1 | T-226 | A | A | blocked | B0; exclusive plan.rs/render.rs, sequence V8/M2 hooks |
+| B0 | T-225 | A | A | accepted | `1420981` → `88e91ec`, [re-review](../evidence/T-225-review-linux.md) `b4f270e`, integrated `c602792` with CR-015 |
+| B1 | T-226 | A | A | ready | B0; exclusive plan.rs/render.rs, sequence V8/M2 hooks |
 | B2 | T-227 | F | A | blocked | B1; add new compatibility tests only |
 | B3 | T-228 | A | A | blocked | B1 + X0; device key interface |
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
@@ -121,8 +121,8 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B6 | T-231 | F | F | blocked | B2 + B3 + U0; coordinate U1 and W1 |
 | B7 | T-232 | F | F | blocked | B5 + B6 |
 | B8 | T-233 | F | A | blocked | B2 + B3 + B5; J7 |
-| W0 | T-234 | A | A | review | `1420981` → `0c13c46`; 32 tracks, immediate +2.4% reported; app/UI tests 583 passed, 23 ignored |
-| W1 | T-235 | F | A | blocked | W0; integrator wires shared app paths |
+| W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
+| W1 | T-235 | F | A | ready | W0; integrator wires shared app paths |
 | W2 | T-236 | F | F | blocked | W1 + B6; serialize shared mixer view-model |
 | W3 | T-237 | F | F | blocked | W1; NL2 extra panels |
 
@@ -178,7 +178,7 @@ Recovery audit: retired only completed legacy checkouts `L-PRE` and
 live same-branch tip, local state, history and activity checks. Their
 checkout sizes totaled 1,068 MiB. All seven local branch tips were verified
 again after removal. Standalone storage checks: `python3 -B
-docs/next-level/test_storage.py` passed (8 tests).
+docs/next-level/test_storage.py` passed (9 tests, including the hyphenated CLI binary path).
 
 The optional `tools/usr/bin/sccache` under the external build pool is a
 local installation of Debian's sccache 0.10.0-4, verified against the
@@ -220,3 +220,25 @@ V3 gets an additional Astra DSP review per the RT rule.
 | V2 | T-239 | A | A | active | ZDF filters |
 | V3 | T-240 | F | F + A | active | ADSR envelopes |
 | V4 | T-241 | F | A | active | Musical LFOs; M1 waits on V4 |
+
+### A1, B0 and W0 design acceptance · 2026-12-14
+
+T-216 retired at `9092e50` after both pushes and the retirement checks.
+T-219 retained: ignored `target/listen-tests` present. Its `rustc --test`
+parser suite passed all three cases. The twelve descriptor cases ran against
+the baseline CLI and returned exit 64 (unknown `listen`); CLI dispatch and
+measurements remain open. The parser is registered in the CLI library.
+
+B0: `cargo test --locked -p rizz-core --lib` passed 86 including default
+key delegation. Engine `--test routing --test routing_time --test rt_safety
+--test transport` passed 44; `--lib mix::dsp::tests` passed 7. All three
+protected blobs match `745e4ab`. `--test routing_v2` passed three including
+the shared missing target and failed seven as specified for B1–B3. Strict
+core/engine all-target Clippy and workspace formatting passed. The ordinary
+workspace test gate will remain red until those graph contracts are met.
+
+W0: `xvfb-run -a cargo test --locked -p rizz-ui -p rizzdaw --no-fail-fast`
+passed 583, failed 0, ignored 23. [Release measurement](detached-windows.md):
+32 tracks, docked / immediate / deferred total UI CPU 2.542 / 2.602 / 3.149
+ms per tick. Immediate +2.36%, below 35%. One fixed-order run under Linux;
+native focus, restore and mixed-DPI verification remain open for J8.

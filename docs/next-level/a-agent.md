@@ -51,6 +51,11 @@ fill in.
 
 ## A2 — Spectral and rhythm descriptors (Flash)
 
+Follow [A1](../listen-design.md#rhythm) and the [wire schema](../schema/listen.schema.json).
+Use the absolute 200 Hz frame grid, and gate kick-band flux **before** peak
+picking. Selection edges require the separate event stream with shoulders.
+Keep both band histories available for A3 and kick times for A4.
+
 Depends on A1. Owns `crates/rizz-engine/src/analysis/spectral.rs` and
 `analysis/rhythm.rs`, with tests.
 
@@ -62,6 +67,10 @@ Implement exactly the A1 definitions. Test on synthetic signals:
   backbeat pattern scores ≤ 0.1.
 
 ## A3 — Wobble and modulation detector (Flash, Astra review)
+
+Use [A1's two streams](../listen-design.md#a3--two-independent-modulation-readings-per-beat-and-bar).
+Never substitute 150–2000 Hz for 200–2000 Hz or P90−P10 for extrema in
+J1–J3. Test changing divisions, silence and whole-hold extrema separately.
 
 Depends on A1. Owns `crates/rizz-engine/src/analysis/wobble.rs`, with tests.
 
@@ -77,6 +86,10 @@ This detector is the acceptance oracle for J1–J3, V12 and M7. Keep it
 simple and well tested.
 
 ## A4 — Low end, sidechain, dynamics and key (Flash)
+
+Follow [A1](../listen-design.md#a4--low-end-level-and-key), including the
+eight-event duck fixture and missing-evidence semantics. Use A2 kick times;
+do not redetect kicks on a zero-padded selection boundary.
 
 Depends on A1. Owns `crates/rizz-engine/src/analysis/lowend.rs` and
 `analysis/key.rs`, with tests.

@@ -93,6 +93,12 @@ Write red kittest tests for W1, in embedded mode, in
 
 ## W1 — Detach and re-dock the mixer (Flash, Windows verification)
 
+Use [W0's immediate viewport](detached-windows.md) with the existing shell
+dock and `DetachablePanel::Mixer`. Enable the four W1 cases; prove child
+focus before Space, and add a text-entry negative case. Test keyboard
+activation, help, and undo from both windows. J8 must repeat measurements
+at identical song positions with rotated order on native Windows displays.
+
 Depends on W0. Implement W0's design:
 - **Controls:** a "Pop out" button on the mixer dock header, the
   View → "Mixer in separate window" menu item, and the shortcut

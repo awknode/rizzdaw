@@ -140,6 +140,12 @@ Red tests (the numbers are the spec; don't derive them from code):
 
 ## B1 — Engine: multiple sends, taps and the Return role (Astra)
 
+Use [B0](routing-v2.md) `mix::v2::Patch::read` and `validate_targets` with
+resolved roles. The same deleted ID on output and send must give **two**
+warnings and unity fallback; a duplicate live target is invalid. Preserve
+the v1 arithmetic and summing order. This lease is exclusive with V8/M2
+hooks in `plan.rs` and `render.rs`.
+
 Depends on B0. Turn B0's send, tap and Return red tests green in
 `mix/graph.rs`, `plan.rs` (`connect`) and `render.rs` (`process_graph`,
 `mix_track`).
@@ -168,6 +174,10 @@ Depends on B0. Turn B0's send, tap and Return red tests green in
 
 ## B2 — Duck v2, ghost key and compatibility suite (Flash, Astra review)
 
+Use [B0 detector semantics](routing-v2.md#detector-and-device-boundary):
+the legacy full-depth threshold is exactly 0.5. Add compatibility cases
+in `tests/routing_compat.rs`; do not edit the existing DSP tests.
+
 Depends on B1.
 - Implement the duck settings in `mix/dsp.rs`:
   - coefficients come from `attack_ms`/`release_ms` at compile;
@@ -185,6 +195,10 @@ Depends on B1.
   `duck_v1_defaults_are_bit_identical`.
 
 ## B3 — External key for built-in Compressor and Gate (Astra, CR preapproved)
+
+[CR-015](../changes/CR-015.md) provides `Processor::process_with_key`.
+Adapt the synchronous stereo borrow per automation split; retain the old
+call when unkeyed. Remove the binding before removing a keyed insert.
 
 Depends on B1 and X0. X0 owns the `BuiltinKind` batch and device
 template; build on the accepted template.
