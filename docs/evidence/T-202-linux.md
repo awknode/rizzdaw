@@ -12,6 +12,21 @@ bash /tmp/opencode/rd-env python3 tools/render-parity.py /dev/shm/core/debug/riz
 
 This checks the harness across separate builds, before I1 integration. Index-vs-scan audio and search measurements are [separate](T-180-linux.md). Review found no blocking order or ownership defect. Same-content swaps alone cannot prove adoption, and near-dense schedules may still visit most of the tree. Keep the default scan.
 
+## R-PERF-01 baseline
+
+Detached `arch-baseline` at `8732795`. Copied the root lockfile into the fresh benchmark checkout only. `CARGO_BUILD_JOBS=1 CARGO_TARGET_DIR=/tmp/opencode/c-base` under `rd-env`. All processes exited 0, but the 8× target **was missed**. These times include the CLI process and contention with concurrent compilers. Single-thread 48 kHz, 256 frames, 32 × 8 clips and 97 devices, 768,000 frames total. Source and logs local to this run: `/tmp/opencode/core-v1` and `/tmp/opencode/core-release-base.log`.
+
+```sh
+cargo build --release --locked -p rizzdaw-cli
+cargo build --release --manifest-path benches/perf/Cargo.toml
+b=/tmp/opencode/c-base/release
+"$b/rizz-perf" generate /tmp/opencode/core-v1
+"$b/rizzdaw-cli" validate /tmp/opencode/core-v1/perf.rizz
+"$b/rizz-perf" render /tmp/opencode/core-v1 "$b/rizzdaw-cli"
+```
+
+Elapsed 7.436488, 7.281909, 10.278300 s = 2.152×, 2.197×, 1.557×; median 2.152×. All three BLAKE3 `4baa4602e3357264c1a3e102813f6dbe608ee04a4877cc0739376fd37a8297b8`, matching the earlier Linux T-31 file. No device or promotion inference.
+
 ## Desktop edit identity and operation
 
 T-202 owns `crates/rizz-ui/src/model/controller.rs`, the application edits in `apps/rizzdaw/src/session{.rs,/arrange*}` and Inspector, plus integration documentation. [ADR 03](../architecture/core-decisions.md) explains why returning to the same `Arc` after undo is not sufficient proof of freshness. `8e826f8` adds the regression before implementation. Its first build waited behind the desktop build and ran **after** the implementation landed; no observed compiler failure claimed. One duplicate invocation timed out on the target lock. `cargo test --locked -p rizz-ui --lib model::controller` passed 7; `cargo test --locked -p rizz-ui --lib proposal_generation` passed again after switching the deprecated atomic call to `try_update`. One relaxed stamp update per document mutation, none on the audio path. Disable callers to roll back; no serialized field.
@@ -23,3 +38,19 @@ T-202 owns `crates/rizz-ui/src/model/controller.rs`, the application edits in `a
 ## Timing
 
 Original soak tests passed 2 after `041b8b2`. Independent review required busy-slot invalidation, sticky faults after the last poll, retirement of retained callbacks and a baseline taken under the slot. Second review confirmed the four fixes and identified a fault persisting across successful reprepare. See [H1](T-184-linux.md) for the additional generation regression, isolated test count and release probe.
+
+`cargo build --locked -p rizzdaw -p rizzdaw-cli` passed with H1 `5481725`. `cargo test --locked -p rizz-engine --test clip_index --test rt_safety` passed 6 + 19. The diagnostic below exited 0. Debug null driver in heavy contention: 164 × 256 at 48 kHz, 41,984 frames, 0.875 s audio in 1.503 s wall, no skipped callbacks, 349,760,146 ns service (39.988%), 44 backend xrun increments, 6 engine xrun increments, 6 bridge deadline misses. Counters may overlap. This run misses deadlines.
+
+```sh
+/dev/shm/core/debug/rizzdaw --soak examples/afterglow/Afterglow-Mix.rizz.json --null-audio --minutes 0.025 --rate 48000 --buffer 256 --report /dev/shm/core/soak-new.json
+```
+
+## Layout review
+
+Review of `6f0631b`: mutable precision could invalidate policy, a VST3 fixture reborrowed a channel table while retaining its pointer, and CLAP retry could succeed without port restoration. At `0709ad3` the first test below failed specifically on retry without rollback. At `4f50de4` the tests passed 2, 4 (1 ignored timing probe) and 8 respectively. P3 must verify masks per port and stable pointers independently of wrapper capacity.
+
+```sh
+RIZZ_CLAP_LAYOUT=fail cargo test --locked -p rizz-test-plugin --lib layout::
+cargo test --locked -p rizz-plugin --lib layout::
+RIZZ_VST3_LAYOUTS=1 cargo test --locked --manifest-path test-support/rizz-vst3-fixture/Cargo.toml
+```
