@@ -105,6 +105,19 @@ impl Dialog {
 }
 
 impl Link {
+    pub(crate) fn preparing_preview(&self) -> bool {
+        self.server
+            .as_ref()
+            .and_then(|s| s.review.as_ref())
+            .is_some_and(proposals::Review::preparing_preview)
+    }
+
+    pub(crate) fn cancel_preview(&mut self) {
+        if let Some(review) = self.server.as_mut().and_then(|s| s.review.as_mut()) {
+            review.cancel_preview();
+        }
+    }
+
     pub fn open(&mut self) {
         self.dialog = Some(Dialog {
             allow: false,
