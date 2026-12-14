@@ -405,6 +405,28 @@ fn binding_replacement_of_coalesced_waiter_blocks_publication() {
 }
 
 #[test]
+fn binding_waiters_are_bounded_even_after_disk_completion() {
+    let file = Fixture::new(&wav(9000, 1, 1, 16));
+    let scans: Vec<_> = (0..9).map(|_| source(&file)).collect();
+    let (mut pool, mut reader) = PagePool::new(1, 1).unwrap();
+    pool.request(&scans[0], 0).unwrap();
+    reader.step().unwrap();
+    for s in &scans[1..8] {
+        assert!(matches!(pool.request(s, 0), Ok(Request::Pending(_))));
+    }
+    assert!(matches!(
+        pool.request(&scans[0].clone(), 0),
+        Ok(Request::Pending(_))
+    ));
+    assert!(matches!(pool.request(&scans[8], 0), Err(Error::Full)));
+    assert_eq!(pool.stats().pressure, 1);
+    assert_eq!(pool.stats().outstanding, 1);
+    let lease = pool.poll().unwrap().unwrap().result.unwrap();
+    let retry = fetch(&mut pool, &mut reader, &scans[8], 0);
+    assert_eq!(lease.channel(0).as_ptr(), retry.channel(0).as_ptr());
+}
+
+#[test]
 fn binding_digest_failure_rejects_ready_and_returned_pages_until_rescan() {
     let mut bytes = wav(30000, 1, 1, 16);
     let file = Fixture::new(&bytes);

@@ -58,7 +58,8 @@ impl Lease {
 pub enum Request {
     Ready(Lease),
     Queued(PageKey),
-    /// Already queued; one shared completion for all consumers of this key.
+    /// Already queued. All joined bindings share one completion; a change to
+    /// any binding fails that completion. Unaffected bindings may retry.
     Pending(PageKey),
 }
 
@@ -84,8 +85,38 @@ pub struct Stats {
 // published pages can have additional references (leases).
 enum Slot {
     Free(Arc<wav::Planes>),
-    Reading(PageKey),
+    Reading(PageKey, Bindings),
     Ready(Lease),
+}
+
+// A content key may be shared by independent files. Keep the binding list
+// on the control side so even callers joining after disk I/O are validated.
+struct Bindings([Option<Source>; 8]);
+
+impl Bindings {
+    fn new(source: &Source) -> Self {
+        let mut bindings = Self([const { None }; 8]);
+        bindings.0[0] = Some(source.clone());
+        bindings
+    }
+
+    fn join(&mut self, source: &Source) -> bool {
+        for entry in &mut self.0 {
+            match entry {
+                Some(existing) if existing.same_binding(source) => return true,
+                None => {
+                    *entry = Some(source.clone());
+                    return true;
+                }
+                _ => (),
+            }
+        }
+        false
+    }
+
+    fn validate(&self) -> Result<(), Error> {
+        self.0.iter().flatten().try_for_each(Source::validate)
+    }
 }
 
 struct Job {
@@ -215,6 +246,8 @@ impl PagePool {
 
     /// Resolve a native frame. There is no blocking queue send, but this
     /// checks source metadata (including on cache hits); run on a worker.
+    /// Up to eight distinct scans may join one pending key. Further scans
+    /// get `Full` and must retry after publication. Clones share a binding.
     pub fn request(&mut self, source: &Source, frame: i64) -> Result<Request, Error> {
         if frame < 0 || frame as u64 >= source.frames() {
             return Err(Error::Range);
@@ -226,14 +259,20 @@ impl PagePool {
             page: frame as usize / PAGE_FRAMES,
             generation: self.generation(),
         };
-        for (i, slot) in self.slots.iter().enumerate() {
+        for (i, slot) in self.slots.iter_mut().enumerate() {
             match slot {
                 Slot::Ready(lease) if lease.key == key => {
                     let hit = lease.clone();
                     self.touch(i);
                     return Ok(Request::Ready(hit));
                 }
-                Slot::Reading(k) if *k == key => return Ok(Request::Pending(key)),
+                Slot::Reading(k, bindings) if *k == key => {
+                    if bindings.join(source) {
+                        return Ok(Request::Pending(key));
+                    }
+                    self.stats.pressure += 1;
+                    return Err(Error::Full);
+                }
                 _ => (),
             }
         }
@@ -254,13 +293,14 @@ impl PagePool {
             self.stats.pressure += 1;
             return Err(Error::Busy);
         };
-        let pcm = match std::mem::replace(&mut self.slots[slot], Slot::Reading(key)) {
+        let reading = Slot::Reading(key, Bindings::new(source));
+        let pcm = match std::mem::replace(&mut self.slots[slot], reading) {
             Slot::Free(pcm) => pcm,
             Slot::Ready(old) => {
                 self.stats.evictions += 1;
                 old.pcm
             }
-            Slot::Reading(_) => unreachable!("selected only free or unpinned slots"),
+            Slot::Reading(..) => unreachable!("selected only free or unpinned slots"),
         };
         let lease = Lease {
             key,
@@ -329,7 +369,13 @@ impl PagePool {
         let result = if key.generation != self.generation() {
             Err(Error::Cancelled)
         } else {
-            result.and_then(|frames| job.source.validate().map(|()| frames))
+            result.and_then(|frames| {
+                let Slot::Reading(_, bindings) = &self.slots[job.slot] else {
+                    return Err(Error::Disconnected);
+                };
+                bindings.validate()?;
+                Ok(frames)
+            })
         };
         let result = match result {
             Ok(frames) => {
