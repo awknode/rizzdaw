@@ -35,8 +35,9 @@ pub struct Env {
     stage: Stage,
     level: f32,
     start_level: f32,
-    /// Frames elapsed in the current segment.
-    elapsed: u64,
+    /// Position in frames, fractional only after a duration change.
+    elapsed: f64,
+    duration_frames: u64,
     resume_legato: bool,
 }
 
@@ -49,7 +50,8 @@ impl Default for Env {
             stage: Stage::Idle,
             level: 0.0,
             start_level: 0.0,
-            elapsed: 0,
+            elapsed: 0.0,
+            duration_frames: 0,
             resume_legato: false,
         }
     }
@@ -72,7 +74,7 @@ impl Envelope for Env {
             Retrigger::ResetToZero => 0.0,
             _ => current,
         };
-        self.elapsed = 0;
+        self.elapsed = 0.0;
         self.resume_legato = matches!(mode, Retrigger::Legato);
     }
 
@@ -80,7 +82,7 @@ impl Envelope for Env {
         if matches!(self.stage, Stage::Attack | Stage::Decay | Stage::Sustain) {
             self.stage = Stage::Release;
             self.start_level = clamp_unit(self.level);
-            self.elapsed = 0;
+            self.elapsed = 0.0;
             self.resume_legato = false;
         }
     }
@@ -97,7 +99,8 @@ impl Envelope for Env {
             let current = f64::from(clamp_unit(self.level));
             let frames = segment_frames(params.attack_s, 0.0, 10.0, rate);
             self.start_level = 0.0;
-            self.elapsed = (shape_inverse(current, curves[0]) * frames as f64).round() as u64;
+            self.duration_frames = frames;
+            self.elapsed = (shape_inverse(current, curves[0]) * frames as f64).round();
             self.resume_legato = false;
         }
 
@@ -165,9 +168,18 @@ impl Env {
     /// Advance one frame; true on completion. Zero frame length snaps.
     #[inline]
     fn advance(&mut self, frames: u64) -> bool {
-        self.elapsed = self.elapsed.saturating_add(1);
-        if frames == 0 || self.elapsed >= frames {
-            self.elapsed = 0;
+        // Preserve phase before taking the first step at the new speed.
+        // At fixed durations all frame counts fit exactly in f64, even at
+        // u32::MAX Hz, so completion never depends on a phase epsilon.
+        if frames != self.duration_frames {
+            if self.duration_frames != 0 {
+                self.elapsed = self.progress(self.duration_frames) * frames as f64;
+            }
+            self.duration_frames = frames;
+        }
+        self.elapsed += 1.0;
+        if self.elapsed >= frames as f64 {
+            self.elapsed = 0.0;
             true
         } else {
             false
@@ -176,7 +188,7 @@ impl Env {
 
     #[inline]
     fn progress(&self, frames: u64) -> f64 {
-        (self.elapsed as f64 / frames as f64).clamp(0.0, 1.0)
+        (self.elapsed / frames as f64).clamp(0.0, 1.0)
     }
 }
 
@@ -341,6 +353,50 @@ mod tests {
                 "curve {curve}: {crossing} vs {expected}"
             );
         }
+    }
+
+    #[test]
+    fn v3_release_keeps_falling_through_duration_ramp() {
+        for curve in [0.0, -100.0, 100.0] {
+            let mut p = Adsr {
+                release_s: 0.25,
+                ..params([0.0, 0.0, curve])
+            };
+            let mut env = Env::default();
+            env.gate_on(Retrigger::Restart);
+            assert_eq!(run(&mut env, p, 2400), 0.5);
+            env.gate_off();
+            let mut last = run(&mut env, p, 11_900);
+            // Forge's 5 ms linear ramp, starting just before release ends.
+            for step in 1..=240 {
+                p.release_s = 0.25 + (20.0 - 0.25) * step as f32 / 240.0;
+                let next = env.next(p, 48_000);
+                assert!(next > 0.0 && next < last, "step {step}: {last} -> {next}");
+                last = next;
+            }
+            assert_eq!(run(&mut env, p, 8000), 0.0);
+        }
+    }
+
+    #[test]
+    fn v3_attack_and_decay_change_speed_without_jumping() {
+        let mut p = params([0.0; 3]);
+        p.sustain = 0.0;
+        let mut env = Env::default();
+        env.gate_on(Retrigger::Restart);
+        assert_eq!(run(&mut env, p, 2400), 0.5);
+        crate::alloc_guard::assert_no_alloc(|| {
+            p.attack_s = 10.0;
+            assert_eq!(run(&mut env, p, 120_000), 0.75);
+            p.attack_s = 0.004;
+            assert_eq!(run(&mut env, p, 48), 1.0);
+            assert_eq!(run(&mut env, p, 4800), 0.5);
+            p.decay_s = 20.0;
+            assert_eq!(run(&mut env, p, 240_000), 0.25);
+            p.decay_s = 0.004;
+            assert!((run(&mut env, p, 47) - 1.0 / 192.0).abs() < 1e-7);
+            assert_eq!(env.next(p, 48_000), 0.0);
+        });
     }
 
     #[test]
