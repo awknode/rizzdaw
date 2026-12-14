@@ -1,5 +1,47 @@
 # Rune integration ledger
 
+## Studio tools · task/R2-studio · `b76e7fb`
+
+The [hands-on route](studio-parity.md#tools-bank) now spans two banks of ten
+workspaces. See [changes since the 62-command audit](desktop-parity.md#r2-additions).
+Use disposable projects. Studio shares the production plugin host and scanner;
+the recorder adapter imports the desktop's headless capture modules by path.
+Plugin grants are session-local. Replacing a saved state submits a temporary
+plan without that processor, waits for retirement and restores the new snapshot.
+The intermediate plan never enters history. Restart requests follow that same
+retirement path. External effects use blocking, isolated owner-thread export.
+
+Linux checks from the checkout root with the local Rune environment:
+
+```
+cargo fmt --manifest-path experimental/rune/Cargo.toml --check
+cargo clippy --locked --manifest-path experimental/rune/Cargo.toml --all-targets --quiet -- -D warnings
+cargo test --locked --manifest-path experimental/rune/Cargo.toml --quiet
+RIZZ_TEST_PLUGIN=/dev/shm/c181/debug/librizz_test_plugin.so cargo test --locked --manifest-path experimental/rune/Cargo.toml --lib approved_effect --quiet -- --ignored
+pwsh -NoProfile -File scripts/cleanroom-check.ps1
+```
+
+141 passed, two ignored in the standard run. The separately enabled CLAP
+fixture passed activation, render, immediate removal/undo/redo, live gain edit,
+undo/redo and save/reopen. Studio's child scanner also found the fixture.
+Formatting, strict Clippy and cleanroom passed. In `experimental/rune/tools`,
+`python3 -B -m unittest bench_test stress_test test_gallery tests.test_tree_check`
+passed 25 tests. Rune interaction tests include switching banks at minimum size,
+previewing Ideas without editing, applying and undoing in Arrange. Input and
+device loss tests use fake backends. Real hardware, native Windows, commercial
+plugins, listening, GPU timings and the production Windows gate remain open.
+
+Review changes protect comp overlays and tempo, verify all media before save,
+stage stretch and bounce files privately, keep failed take paths recoverable,
+and allow retry after incomplete collection. File and module operations assume
+trusted local inputs without concurrent writers. Prior dependency review
+findings remain open. This build is for evaluation.
+
+The [10k replay](stress.md) kept 369 visible clips, offscreen selection
+(`tree_check.py --selected none`), 24 tab stops and two animating frames.
+Linux software rendering exceeded 16.67 ms on 19/87 post-startup frames.
+This is still above the target; native submission timing remains a separate gate.
+
 ## Integrated Studio · task/R-parity
 
 The [test route](studio-parity.md) supersedes the earlier separate-process

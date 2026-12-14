@@ -9,6 +9,15 @@ build SHA and current driver. Validate the automatic recovery offer after
 leaving a modified project idle for more than two minutes, then closing and
 reopening the original. Recovery must not replace that original.
 
+In **Tools ›** test Setup first, before editing or enabling inserts. Check the
+negotiated output/rate, input selection, count-in and mono/stereo capture with
+headphones. Interrupt a take and confirm that the saved file is recoverable.
+Try device loss, retry and silent fallback with unsaved edits. Use a trusted
+test-effect folder in Plugins. Check child discovery, explicit activation,
+parameter edit, immediate remove → undo, state after reopen and WAV export.
+Verify that a fresh open keeps inserts offline until consent. Record CLAP and
+VST3 results separately. See [all ten tools](studio-parity.md#tools-bank).
+
 Use an isolated checkout and MSVC target directory on the RTX 4070 laptop.
 Record Windows build, toolchain, GPU driver and adapter, power mode, DPI,
 refresh and audio configuration. Check the [measurement protocol](performance.md).
