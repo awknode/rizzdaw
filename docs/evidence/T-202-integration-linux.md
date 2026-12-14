@@ -68,3 +68,37 @@ passed 76. Formatting, Clippy, deny and cleanroom exited 0. Log:
 `6d2c37c`. A temporary Git repository accepted the exact staged PNG and
 rejected both a one-byte change at the same path and the identical blob at
 `other.png` (exit 1 each). The published Windows PNG is byte-identical.
+
+## Reset and asset gate rerun
+
+At `6d2c37c` in `arch-recheck`,
+`bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 xvfb-run -a bash scripts/check-linux.sh`
+exited 0. Workspace: 1,352 passed, 0 failed and 26 ignored. Persistence
+fault injection: 76 passed. Formatting, Clippy, deny and cleanroom (1,884
+files) exited 0. Log: `/tmp/opencode/core-gate-6d2c37c.log`.
+
+In `core`, at `6d2c37c`, with `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/core-clean-0ff9657 CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1`:
+
+```sh
+cargo test --locked -p rizz-audio-io --test hygiene
+cargo test --locked -p rizzdaw --lib -- paged stretch::
+```
+
+Both exited 0 (1 and 38 passed). The target directory name identifies the
+original clean build, not the source revision. At `b265273`, same prefix:
+
+```sh
+cargo test --locked -p rizzdaw --lib -- paged stretch:: capture::preview
+cargo test --locked -p rizz-media
+cargo clippy --locked -p rizz-media -p rizzdaw --lib --tests --no-deps -- -D warnings
+```
+
+All exited 0: 42 desktop and 47 media tests passed, none ignored. Includes
+the replacement between hash and decode, the exact snapshot budget and
+invalidation during device setup. Logs: `/tmp/opencode/core-focused-{6d2c37c,b265273}.log`.
+Independent review at `b2976b3` found no remaining blocker in these changes.
+See [Key export and missing state](T-202-plugin-journey-linux.md) and
+[resident/paged comparisons](T-202-media-journey-linux.md) on this build.
+
+At `29eee54` in `arch-verified`, `python3 -B -m unittest discover -s tools -p 'test_*.py'`
+and `python3 -B benches/perf/test_matrix.py` exited 0 (64 and 9 passed).
