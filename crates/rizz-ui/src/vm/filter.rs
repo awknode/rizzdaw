@@ -46,19 +46,12 @@ impl FilterCard {
 
     #[must_use]
     pub fn settings(&self) -> FilterSettings {
-        let value = |key: &str| {
+        settings_from(|key| {
             self.controls
                 .iter()
                 .find(|(d, _)| d.key == key)
-                .map_or(0.0, |(_, v)| *v)
-        };
-        FilterSettings {
-            mode: FilterMode::from_index(value("mode")),
-            freq_hz: value("freq_hz"),
-            q: value("q"),
-            gain_db: value("gain_db"),
-            slope: Slope::from_index(value("slope")),
-        }
+                .map(|(_, v)| *v)
+        })
     }
 
     /// Forward all commands from a sample together to the existing gesture tracker.
@@ -94,6 +87,22 @@ impl FilterCard {
                 }
             }
         }
+    }
+}
+
+pub(crate) fn settings_from(read: impl Fn(&str) -> Option<f32>) -> FilterSettings {
+    let value = |key: &str| {
+        filter_params()
+            .iter()
+            .find(|d| d.key == key)
+            .map_or(0.0, |d| d.clamp(read(key).unwrap_or(d.default)))
+    };
+    FilterSettings {
+        mode: FilterMode::from_index(value("mode")),
+        freq_hz: value("freq_hz"),
+        q: value("q"),
+        gain_db: value("gain_db"),
+        slope: Slope::from_index(value("slope")),
     }
 }
 

@@ -17,49 +17,13 @@ evaluates the actual DSP response at the chain rate. The VM owns the log
 axis, inverted dB scale, drag thresholds, mode policy and command identity.
 The view only translates positions to fractions, paints and relays events.
 
-Integration for the lead: expose `pub mod vm;` in `lib.rs`. In
-`views/devices/visuals.rs` re-export the matching axis helpers, bounds,
-`filter_uses_gain` and `filter_curve_samples` from `crate::vm::filter`
-instead of retaining duplicate implementations. Preserve the view's public
-exports and the vector-to-screen conversion. Replace the Filter arm's body
-in `views/devices/mod.rs` with this thin adapter; remove `filter_handle_input`.
-
-```rust
-use crate::vm::filter::{FilterCard, Intent};
-let card = FilterCard::new(device.id, device.enabled, |key| {
-    visuals::param_value(&device.params, key)
-});
-let settings = card.settings();
-let sense = if device.enabled { Sense::click_and_drag() } else { Sense::hover() };
-let (rect, response) = ui.allocate_exact_size(Vec2::new(width - 26.0, 76.0), sense);
-response.widget_info(|| WidgetInfo::slider(
-    device.enabled, f64::from(settings.freq_hz), "Filter frequency and gain handle",
-));
-paint_filter_curve(ui, rect, &settings, chain.sample_rate, device.enabled);
-let mut edits = Vec::new();
-let commands = if response.dragged() && let Some(p) = response.interact_pointer_pos() {
-    ui.ctx().request_repaint();
-    card.commands(Intent::Drag([
-        (p.x - rect.left()) / rect.width(), (p.y - rect.top()) / rect.height(),
-    ]))
-} else { Vec::new() };
-self.gestures.commands(&mut edits, &response, "Filter Curve", commands);
-ui.add_space(4.0);
-ui.horizontal(|ui| {
-    ui.spacing_mut().item_spacing.x = 2.0;
-    for &(desc, old) in card.controls() {
-        let mut value = old;
-        let response = ui.add(ParamKnob::new(&mut value, desc)
-            .diameter(34.0).enabled(device.enabled));
-        let commands = if response.changed() {
-            card.commands(Intent::Set { key: desc.key, value })
-        } else { Vec::new() };
-        self.gestures.commands(&mut edits, &response,
-            &format!("{} {}", device.title, desc.name), commands);
-    }
-});
-body_actions.extend(edits.into_iter().map(DeviceChainAction::from));
-```
+[The production adapter](../../crates/rizz-ui/src/views/devices/mod.rs)
+scopes the card by device ID. It forwards graph fractions as `Intent::Drag`
+and knob edits as `Intent::Set`. The graph and knobs are hover-only during
+bypass; the VM rejects edits independently. The graph's accessible label and
+help describe only the active axes and point keyboard users to the knobs.
+[The painter](../../crates/rizz-ui/src/views/devices/visuals.rs) retains the
+public helpers and shares the VM gain policy with the equalizer.
 
 Forward **even empty release frames**. `GestureTracker` wraps the entire
 two-axis drag once, including updates that only change gain. Keep the existing

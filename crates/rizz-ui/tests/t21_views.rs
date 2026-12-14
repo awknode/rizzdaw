@@ -137,6 +137,136 @@ fn filter_handle_drag_emits_frequency_and_gain_in_one_gesture() {
 }
 
 #[test]
+fn filter_removal_or_bypass_closes_capture_once() {
+    for remove in [true, false] {
+        let mut h = device_harness();
+        h.run_steps(2);
+        let start = h
+            .get_by_label("Filter frequency and gain handle")
+            .rect()
+            .center();
+        let end = start + egui::vec2(40., -16.);
+        h.drag_at(start);
+        h.run_steps(1);
+        h.hover_at(end);
+        h.run_steps(1);
+        assert_eq!(gesture_counts(&h.state().actions, "Filter Curve"), (1, 0));
+        h.state_mut().actions.clear();
+        if remove {
+            h.state_mut().chain.devices.remove(1);
+        } else {
+            h.state_mut().chain.devices[1].enabled = false;
+        }
+        h.run_steps(2);
+        assert_eq!(h.state().actions, [DeviceChainAction::EndGesture]);
+        h.drop_at(end);
+        h.run_steps(2);
+        assert_eq!(h.state().actions, [DeviceChainAction::EndGesture]);
+    }
+}
+
+#[test]
+fn filter_help_tracks_mode_and_frequency_knob_accepts_keyboard() {
+    use egui_kittest::kittest::NodeT;
+    let mut h = device_harness();
+    h.run_steps(2);
+    let peak = h.get_by_label("Filter frequency and gain handle");
+    assert!(
+        peak.accesskit_node()
+            .description()
+            .unwrap()
+            .contains("vertically for gain")
+    );
+    let card = &mut h.state_mut().chain.devices[1];
+    card.params
+        .iter_mut()
+        .find(|p| p.desc.key == "mode")
+        .unwrap()
+        .value = 0.;
+    h.run_steps(2);
+    let help = h
+        .get_by_label("Filter frequency handle")
+        .accesskit_node()
+        .description()
+        .unwrap();
+    assert!(!help.to_lowercase().contains("gain"));
+    assert!(help.contains("Frequency knob"));
+    h.get_by_label("Frequency").focus();
+    h.run_steps(1);
+    assert!(h.get_by_label("Frequency").is_focused());
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(2);
+    assert!(set_param_values(&h.state().actions, "freq_hz")[0] > 1250.);
+}
+
+#[test]
+fn peak_gain_only_update_and_empty_release_undo_as_one_edit() {
+    use rizz_ui::model::{DocumentController, ModelAction, UiModel};
+    let mut h = device_harness();
+    h.run_steps(2);
+    let card = &h.state().chain.devices[1];
+    let mut ctl = DocumentController::empty();
+    ctl.edit(EditCommand::AddDevice {
+        target: DeviceTarget::Master,
+        index: 0,
+        id: card.id,
+        kind: rizz_core::document::DeviceKind::Builtin(BuiltinKind::Filter),
+    })
+    .unwrap();
+    for p in &card.params {
+        ctl.edit(EditCommand::SetParam {
+            device: card.id,
+            key: p.desc.key.into(),
+            value: p.value,
+        })
+        .unwrap();
+    }
+    let values = |c: &DocumentController| {
+        let params = c.document().master().devices()[0].params();
+        (
+            params.get("freq_hz").unwrap(),
+            params.get("gain_db").unwrap(),
+        )
+    };
+    let before = ctl.undo_len();
+    let rect = h.get_by_label("Filter frequency and gain handle").rect();
+    let end = rect.center() + egui::vec2(50., -19.);
+    h.drag_at(rect.center());
+    h.run_steps(1);
+    h.hover_at(egui::pos2(end.x, rect.center().y));
+    h.run_steps(1);
+    let split = h.state().actions.len();
+    h.hover_at(end);
+    h.run_steps(1);
+    assert!(
+        matches!(&h.state().actions[split..], [DeviceChainAction::Command(EditCommand::SetParam {key,..})] if key == "gain_db")
+    );
+    let release = h.state().actions.len();
+    h.drop_at(end);
+    h.run_steps(2);
+    assert_eq!(
+        &h.state().actions[release..],
+        &[DeviceChainAction::EndGesture]
+    );
+    for action in h.state().actions.clone() {
+        ctl.apply(match action {
+            DeviceChainAction::BeginGesture(label) => ModelAction::BeginGesture(label),
+            DeviceChainAction::Command(cmd) => ModelAction::Edit(cmd),
+            DeviceChainAction::EndGesture => ModelAction::EndGesture,
+            other => panic!("unexpected {other:?}"),
+        })
+        .unwrap();
+    }
+    assert_eq!(ctl.undo_len(), before + 1);
+    let edited = values(&ctl);
+    assert!(edited.0 > 1250. && (edited.1 - 12.).abs() < 0.1);
+    ctl.apply(ModelAction::Undo).unwrap();
+    assert_eq!(values(&ctl), (1250., 5.));
+    ctl.apply(ModelAction::Redo).unwrap();
+    assert_eq!(values(&ctl), edited);
+}
+
+#[test]
 fn one_param_knob_drag_is_one_gesture() {
     let mut h = device_harness();
     h.run_steps(2);
