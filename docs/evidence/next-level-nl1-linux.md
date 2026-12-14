@@ -333,3 +333,23 @@ factory API. `1e2ae52` fixed that test. On the same four heads, `cargo test
 --locked -p rizz-engine --lib modulators::` passed 15 tests and `cargo clippy
 --locked -p rizz-dsp -p rizz-engine --all-targets -- -D warnings` passed
 (`two-astra/nl1-modulation-7d65a22337.log`).
+
+## W1 and M7 scoped reruns
+
+At `74d6e9f` (`two-astra/lead-74d6e9f.log`) 86 passed, zero failures,
+zero ignored. Run in a frozen source archive under Xvfb, 2 Cargo jobs,
+`UPDATE_SNAPSHOTS` unset, all commands exited 0:
+
+* `cargo fmt --check`
+* `cargo test --locked -p rizz-engine --lib -- forge_node:: modulators::` (19).
+* `cargo test --locked -p rizz-engine --test rate_pattern_listen --test forge_wobble --test forge_print --test rt_safety --no-fail-fast` (1+11+5+19).
+* `cargo test --locked -p rizz-ui --test shell --test t21_views --no-fail-fast -- --test-threads=1` (19+12, including all nine shell image cases).
+* `cargo clippy --locked -p rizz-engine -p rizz-dsp -p rizz-ui --all-targets -- -D warnings`.
+
+In the Studio overlay with `7b4c632` (`two-astra/nl1-studio-fa9a28d02c.log`),
+`cargo test --locked -p rizzdaw --lib -- mixer host_modal` passed 3 cases
+and `cargo test --locked -p rizzdaw --test mixer_window` passed 12 with one
+ignored. This includes the post-dismissal positive control and undo. Two
+separate A5 CLI tests in that batch failed. The [independent review](nl1-queue-review.md)
+accepted W1 and the scoped rate-pattern changes. J8 native Windows checks
+and a complete integration gate remain outstanding.

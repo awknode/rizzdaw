@@ -117,12 +117,12 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B2 | T-227 | F | A | accepted | `227dab1` + [approval](../evidence/T-227-review-linux.md) `07eec8f` → `58182d6`; 10/10 routing v2, 20/20 byte-identical example renders against frozen v1 |
 | B3 | T-228 | A | A | accepted | Detectors `843582e`, plan/render `e128b29`, atomic unbinding `8da8e0a`; stale HP fix `b33dc68` [approved](../evidence/T-228-review-linux.md) `bfea3b1` → `276b729`. Guarded replay and session tests passed |
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
-| B5 | T-230 | F | A | review | `6870dae` 15 tests. Review `9957a70` → `712e143` sibling preservation on send clear, f64 bounds before narrowing and UUID resolution |
+| B5 | T-230 | F | A | review | [Approved](../evidence/nl1-queue-review.md) `712e143` → `204e18f`; 10 agent + 5 route tests passed, including sibling preservation, exact bounds and v1 send/duck. Full v1 acceptance recipe queued |
 | B6 | T-231 | F → A | A | active | B2 + B3 + U0 accepted. `1af6694` → `9eca225` VM and routing controls; new harness setup under verification. Host, device and canvas hooks pending |
 | B7 | T-232 | F | F | blocked | B5 + B6 |
 | B8 | T-233 | F | A | blocked | B2 + B3 + B5; J7 |
 | W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
-| W1 | T-235 | F → A | A | review | Static approval `78aba61`. `78c2363`: 12 mixer journeys passed, one ignored; Linux detach, resize and return captured. `dfb8e70`: 23 UI tests passed; modal test texture cleanup `b1f42e2` → `cfa3b9b` under verification. J8 open |
+| W1 | T-235 | F → A | A | accepted | Local Linux: `7b4c632` → `3150398`, [review](../evidence/nl1-queue-review.md), 3 host + 12 mixer journeys passed, 1 ignored; 31 UI cases passed at `74d6e9f`. [Detach and return capture](https://github.com/mojomast/rizzdaw/tree/ef9903522cfcff96b415cf91844af3e212cdfe2f/docs/evidence/nl1-visuals). J8 native Windows still open |
 | W2 | T-236 | F | F | blocked | W1 + B6; serialize shared mixer view-model |
 | W3 | T-237 | F | F | blocked | W1; NL2 extra panels |
 
@@ -297,14 +297,14 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | V7 | T-249 | F | A | review | NL2; post-voice slots approved `6641594` → `380d76b`; CR-016 migration `c115927`. 11 tests passed at `060d30a` |
 | V8 | T-250 | A | A | active | `338c208` → `3c27d87` fixed boundary glide, double fade and bank swap. 13 tests passed, [approved](../evidence/T-250-review-linux.md) `6811286` → `2338a7d`. Score and duplication checks pending |
 | M2 | T-251 | A | A | active | Compiler and runtime approved `8e7b9bd` → `d43999f`; CR-016 fixture fix `1e2ae52`, 15 tests and scoped Clippy passed. Plan/render hooks pending |
-| M7 | T-252 | F → A | A | active | `86aa736` → `70f8608`; V4→A3 detector test `6b93460` passed at both tempos; lead track and Forge clocks `642a3a6` → `74d6e9f` under verification. Registry and A7 pending |
+| M7 | T-252 | F → A | A | active | `86aa736` → `70f8608`; V4→A3 detector test `6b93460` passed at both tempos; lead track and Forge clocks `642a3a6` → `74d6e9f` reviewed and tested. Save/reopen, registry and A7 pending |
 | A4 | T-253 | F | F + A | accepted | [Re-review](../evidence/T-253-review-linux.md) `206c659`; blended-peak rule and flat chroma fix `36ecfe4` → `597dd65`. All nine cases passed in `060d30a`, including exact flat chroma. Listening CLI `9bc24e3` |
 | X1 | T-254 | A | A | active | `fa8e817` + `2fbe47d`; Squash crossover, dynamics, key, meters and crest series |
 | X2 | T-255 | F → A | A | review | `9fd27ee` DSP approved. Production Shaper `3dde85b` with PDC, bypass and partition regressions |
 | X3 | T-256 | F → A | A | review | `ddf63f9` DSP approved. Owner-specific jitter and reopen fixture through `402e30e`, including X2 host changes |
 | K1 | T-257 | F | F | accepted | `395bb16` preserves unknown keys and normalizes finite histograms, eight tests and strict Clippy passed; [approval](../evidence/T-257-review-linux.md) `eea60d7` → `21ff222` |
 | A5 | T-258 | F → A | F + A | review | Review `2f5fd17` → `90b1ef5` role resolution, sections and evidence corrections under verification |
-| K7 | T-259 | A | A | review | K1 accepted. Seven seeded styles in `compose.rs` and CLI schema `86ac9ff` under verification |
+| K7 | T-259 | A | A | review | Seven seeded styles `86ac9ff`. [Review](../evidence/nl1-queue-review.md) found overlap and inconsistent length limit. Admission, trim and desktop fixes `66c0c3b`, `486e0ab`; Reese release `80c8171`. Integrated checks queued |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -479,3 +479,13 @@ and strict DSP/engine Clippy passed in the focused follow-up. Studio's W1
 modal and mixer tests passed at `7b4c632`; K7, A5 and B6 require rechecks.
 The two existing workers now handle cross-reviews and the next batches.
 See [Linux evidence](../evidence/next-level-nl1-linux.md).
+
+### W1 Linux acceptance · 28/64 NL1 accepted locally
+
+The reviewed measured-fader fix and shortcut layout address the seven previous
+UI failures in scoped reruns. Native J8 remains a Windows requirement. Staged
+B5, K7, X2 and X3 together at `08087d9`; shared serial verification includes
+the original NightDrive v1 recipe. The first FX retry passed both Crush
+journeys and all 15 CLI tests; the Shaper fixture had only 8,192 frames of
+media for a 24,000-frame clip. `33bfeb7` supplies a full beat while preserving
+the strict warning and latency checks. Remote `main` still at `745e4ab`.
