@@ -45,6 +45,8 @@ Original soak tests passed 2 after `041b8b2`. Independent review required busy-s
 /dev/shm/core/debug/rizzdaw --soak examples/afterglow/Afterglow-Mix.rizz.json --null-audio --minutes 0.025 --rate 48000 --buffer 256 --report /dev/shm/core/soak-new.json
 ```
 
+`python3 tools/test_check_soak.py` passed three checks including the exact 40% boundary, mixed periods ending at 256 and independent miss counts. `python3 tools/check-soak.py /dev/shm/core/soak-new.json` correctly exited 1 on the null run (short window, backend and engine increments and deadline misses).
+
 ## Layout review
 
 Review of `6f0631b`: mutable precision could invalidate policy, a VST3 fixture reborrowed a channel table while retaining its pointer, and CLAP retry could succeed without port restoration. At `0709ad3` the first test below failed specifically on retry without rollback. At `4f50de4` the tests passed 2, 4 (1 ignored timing probe) and 8 respectively. P3 must verify masks per port and stable pointers independently of wrapper capacity.

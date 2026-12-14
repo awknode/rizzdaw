@@ -12,12 +12,12 @@ Each task branch is `task/<number>-<ID>`. Column **Owner** identifies the assign
 
 | ID | Branch | Owner | Needs | State | Implementation | Review | Tests | Performance | Blocker |
 |---|---|---|---|---|---|---|---|---|---|
-| P1 | task/T-179-P1 | Layout | — | active | — | — | — | — | — |
+| P1 | task/T-179-P1 | Layout | — | accepted contract | `6f0631b` + `4f50de4` | precision, aliasing and rollback fixes | 76 plugin, 52 CLAP matrix, 8 VST3; 14 focused after review | [policy probe](../evidence/T-179-linux.md) | P2–P4 adapter and cache tests |
 | I1 | task/T-180-I1 | Timeline | — | accepted opt-in | `ea95553` | `3eb9db4` no blockers | 199 engine/media pass; 6 release PCM | [10k → 16 checks, p99 43652 → 220 ns](../evidence/T-180-linux.md) | near-dense, reservation fault and Q2 before promotion |
 | Q1 | task/T-181-Q1 | Parity | — | generated oracle accepted | `9bd41d1` | shifted channels and signed zero repaired | 17 tests; 70 candidate renders / 140 comparisons | [debug diagnostic](../evidence/T-181-linux.md) | full showcase and PCM24 matrix outstanding |
 | A1 | task/T-182-A1 | Commands | — | accepted gain | `0170575` + `9000260` | inspector findings fixed | 60 CLI, 76 persistence, 6 Arrange and 2 Inspector passed | [operation measurements](../evidence/T-182-linux.md) | integrated musical journey |
 | L1 | task/T-183-L1 | Analysis | — | accepted offline | `9ab897a` | DC offset and timing counterexamples fixed | 13 analysis passed | [8 s stereo pair: 11.689 s debug before corrections](../evidence/T-183-linux.md) | listening validation |
-| H1 | task/T-184-H1 | Timing | — | accepted for probes | `5481725` | 4 findings repaired and rechecked; panic recovery regression added | 60 audio I/O passed, 1 opt-in | [248 ns paired median](../evidence/T-184-linux.md), noisy VM | integrated JSON and physical device |
+| H1 | task/T-184-H1 | Timing | — | accepted for probes | `5481725` | 4 findings repaired and rechecked; panic recovery regression added | 60 audio I/O, 2 desktop and 3 numeric checks passed | [248 ns paired median](../evidence/T-184-linux.md), null trial missed deadlines | physical device |
 | M1 | task/T-185-M1 | Streaming | — | revision | `aa80ec4` | two replacement cases | 44 media passed before review | [196608 pool bytes at both durations](../evidence/T-185-linux.md) | coalesced bindings and digest invalidation |
 | P2 | task/T-186-P2 | — | P1 | queued | — | — | — | — | policy |
 | P3 | task/T-187-P3 | — | P1 | queued | — | — | — | — | policy |
