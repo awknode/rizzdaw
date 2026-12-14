@@ -311,7 +311,11 @@ pub(super) fn attach(mut doc: Document, ext: &Extensions) -> Result<Document, Pe
             let mut clips = Vec::with_capacity(track.clips().len());
             for c in track.clips() {
                 clips.push(match ext.clips.get(&c.id()) {
-                    Some(fields) => Arc::new((**c).clone().with_passthrough(pack(fields)?)),
+                    Some(fields) => {
+                        let data =
+                            crate::project::score_bounds::repack(c.passthrough(), pack(fields)?)?;
+                        Arc::new((**c).clone().with_passthrough(data))
+                    }
                     None => Arc::clone(c),
                 });
             }

@@ -50,30 +50,67 @@ fn offset(text: &str, part: &str) -> Result<usize, Invalid> {
         .ok_or(Invalid)
 }
 
+fn with_raw_score(packed: Passthrough, raw: &str) -> Result<Passthrough, PersistError> {
+    let text = packed.as_json().ok_or_else(|| invalid(Invalid))?;
+    let compact = field(text, KEY)
+        .map_err(invalid)?
+        .ok_or_else(|| invalid(Invalid))?;
+    let start = offset(text, compact).map_err(invalid)?;
+    let mut data = text.to_owned();
+    data.replace_range(start..start + compact.len(), raw);
+    Ok(Passthrough::from_json(data))
+}
+
+/// Repacking with Studio or other side-map supplements must not shrink the
+/// score in the expected snapshot. The verifier separately checks the DTO.
+pub(crate) fn repack(
+    original: &Passthrough,
+    packed: Passthrough,
+) -> Result<Passthrough, PersistError> {
+    if let Some(text) = original.as_json()
+        && text.len() > MAX_ENTRY
+        && let Some(raw) = field(text, KEY).map_err(invalid)?
+        && rejected(raw)
+    {
+        return with_raw_score(packed, raw);
+    }
+    Ok(packed)
+}
+
 pub(super) struct CheckedCodec<'a> {
     inner: &'a dyn ParamCodec,
     blocked: BTreeMap<ClipId, &'a str>,
-    projection_ok: bool,
 }
 
 impl<'a> CheckedCodec<'a> {
-    pub(super) fn new(bytes: &'a [u8], inner: &'a dyn ParamCodec) -> Self {
+    pub(super) fn new(
+        bytes: &'a [u8],
+        root: &serde_json::Value,
+        inner: &'a dyn ParamCodec,
+    ) -> Result<Self, PersistError> {
         let mut blocked = BTreeMap::new();
-        let projection_ok = bytes.len() <= MAX_ENTRY
-            || std::str::from_utf8(bytes).is_ok_and(|text| {
-                visit(text, |id, score| {
-                    if rejected(score) {
-                        blocked.insert(id, score);
-                    }
-                    Ok(())
-                })
-                .is_ok()
-            });
-        Self {
-            inner,
-            blocked,
-            projection_ok,
+        // Look up decoded keys (including escaped names). For score-bearing
+        // input, reject ambiguous wire paths even below the byte threshold:
+        // a Value alone would silently select the last duplicated identity.
+        let has_scores = root
+            .pointer("/project/tracks")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t.get("clips")?.as_array())
+            .flatten()
+            .any(|c| c.get(KEY).is_some());
+        if has_scores {
+            let text = std::str::from_utf8(bytes).map_err(|_| invalid(Invalid))?;
+            visit(text, |id, score| {
+                if rejected(score) && blocked.insert(id, score).is_some() {
+                    return Err(Invalid);
+                }
+                Ok(())
+            })
+            .map_err(invalid)?;
         }
+        Ok(Self { inner, blocked })
     }
 
     pub(super) fn restore(&self, loaded: &mut LoadedProject) -> Result<(), PersistError> {
@@ -94,21 +131,8 @@ impl<'a> CheckedCodec<'a> {
                 let Some(raw) = self.blocked.get(&clip.id()) else {
                     continue;
                 };
-                let text = clip
-                    .passthrough()
-                    .as_json()
-                    .ok_or_else(|| invalid(Invalid))?;
-                let compact = field(text, KEY)
-                    .map_err(invalid)?
-                    .ok_or_else(|| invalid(Invalid))?;
-                let start = offset(text, compact).map_err(invalid)?;
-                let mut data = text.to_owned();
-                data.replace_range(start..start + compact.len(), raw);
-                *clip = Arc::new(
-                    (**clip)
-                        .clone()
-                        .with_passthrough(Passthrough::from_json(data)),
-                );
+                let data = with_raw_score(clip.passthrough().clone(), raw)?;
+                *clip = Arc::new((**clip).clone().with_passthrough(data));
             }
             *track = Arc::new((**track).clone().with_clips(clips));
         }
@@ -119,11 +143,10 @@ impl<'a> CheckedCodec<'a> {
 
 impl ParamCodec for CheckedCodec<'_> {
     fn accepts_forge(&self, doc: &Document, track: &Track, slot: &NativeInstrumentSlot) -> bool {
-        self.projection_ok
-            && !track
-                .clips()
-                .iter()
-                .any(|c| self.blocked.contains_key(&c.id()))
+        !track
+            .clips()
+            .iter()
+            .any(|c| self.blocked.contains_key(&c.id()))
             && self.inner.accepts_forge(doc, track, slot)
     }
 
@@ -153,22 +176,36 @@ pub(crate) fn for_save(bytes: Vec<u8>, doc: &Document) -> Result<Vec<u8>, Persis
             }
         }
     }
-    if preserve.is_empty() && (live.is_empty() || bytes.len() <= MAX_ENTRY) {
+    if preserve.is_empty() && bytes.len() <= MAX_ENTRY {
         return Ok(bytes);
     }
     let text = std::str::from_utf8(&bytes).map_err(|_| invalid(Invalid))?;
+    // Both writers emit literal object keys, including for legacy supplements.
+    if preserve.is_empty() && !text.contains(KEY) {
+        return Ok(bytes);
+    }
     let mut output = Vec::new();
     let mut cursor = 0;
-    visit(text, |id, compact| {
-        if live.contains(&id) && (rejected(compact) || preserve.contains_key(&id)) {
+    visit(text, |id, written| {
+        let compact;
+        let replacement = if let Some(raw) = preserve.remove(&id) {
+            raw
+        } else if rejected(written) {
+            // Pretty indentation alone may cross a limit. Compact just this
+            // token, never the original over-budget tokens handled above.
+            let value = serde_json::from_str::<serde_json::Value>(written).map_err(|_| Invalid)?;
+            compact = serde_json::to_string(&value).map_err(|_| Invalid)?;
+            &compact
+        } else {
+            return Ok(());
+        };
+        if live.contains(&id) && rejected(replacement) {
             return Err(Invalid);
         }
-        if let Some(raw) = preserve.remove(&id) {
-            let start = offset(text, compact)?;
-            output.extend_from_slice(bytes.get(cursor..start).ok_or(Invalid)?);
-            output.extend_from_slice(raw.as_bytes());
-            cursor = start + compact.len();
-        }
+        let start = offset(text, written)?;
+        output.extend_from_slice(bytes.get(cursor..start).ok_or(Invalid)?);
+        output.extend_from_slice(replacement.as_bytes());
+        cursor = start + written.len();
         Ok(())
     })
     .map_err(invalid)?;
