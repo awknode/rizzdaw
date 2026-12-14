@@ -94,3 +94,31 @@ engine targets as above passed 33 again. These are targeted results.
   7. Scoped Clippy passed. The protected three v1 blobs match `745e4ab` in
   the merged tree. Full-candidate checks and the external CLI comparison
   are separate from these results.
+
+### Integrated checks, `58182d6`
+
+* `cargo test --locked -p rizz-persist --features fault-injection --no-fail-fast`:
+  78 passed, including native extension round trips and opaque fallback.
+* `cargo test --locked -p rizz-engine -p rizzdaw-cli --no-fail-fast`: engine
+  235 passed (including one doctest), five ignored; CLI 108 passed, one
+  ignored. No failures. Protected routing blobs match `745e4ab`.
+* `cargo clippy --locked --workspace --all-targets -- -D warnings` reported
+  `cmp_owned` in `native_slot.rs`. `fa8e817` compares the test fixture as
+  JSON values instead. Repeat workspace gate queued.
+
+## `276b729` · B3 external keys
+
+Branch verification before staging, with the three protected blobs unchanged:
+
+* `cargo test --locked -p rizz-engine --test routing_keys --test routing --test routing_time --test routing_sends --test rt_safety --test transport --no-fail-fast`:
+  52 passed on `b33dc68`, including five guarded detector tests. Settled DC
+  followed by a silent key no longer opens the Gate. A bypass/resume with
+  64 frames of compensation retains the pending pulse at offset 32.
+* `cargo test --locked -p rizz-engine --lib --no-fail-fast`: 73 passed, two
+  ignored. `cargo clippy --locked -p rizz-engine --all-targets -- -D warnings` passed.
+* The application batch queued at `de52e66` was not revision-pinned.
+  `cargo test --locked -p rizzdaw --lib session::mix::` passed four, including
+  move/delete/failed edit and undo/redo. `cargo test --locked -p rizz-ui --lib views::devices::`
+  passed 11. `cargo clippy --locked -p rizzdaw -p rizz-ui --all-targets -- -D warnings` passed.
+* Review `bfea3b1` cleared the detector-history finding. Native window tests
+  and the plugin input path remain Windows handoff items.

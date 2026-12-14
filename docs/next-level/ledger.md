@@ -84,12 +84,12 @@ scheduled separately, at most four jobs across the host.
 
 | Card | Task | Builder | Review | State | Scope / evidence |
 |---|---|---|---|---|---|
-| Q1 | T-210 | I | A | review | `a94ba05` → `b4f9aca` + locks `f7741f7`; 6 perf tests, 16 standalone journeys passed |
+| Q1 | T-210 | I | A | accepted | [Independent review](../evidence/T-210-review-linux.md) `a94ba05` → `b4f9aca` + locks `f7741f7`; both locked gates check the separate manifests; 6 perf tests and 16 standalone journeys passed |
 | Q2 | T-211 | F → A | A | review | `839fb5e` → `0b5edc0` (FFI, callback acknowledgement and recorder joins); [re-review](../evidence/T-211-review-linux.md) `87b2454`, staged `1c1e8bb` |
 | Q3 | T-212 | F | A | review | `28743e5`, pins `bf13256`; 74 pristine, 9 pinned; approved `215cd3a`, gates pending |
 | Q4 | T-213 | A | A | blocked | Math policy proposed; awaiting owner decision |
 | Q5 | T-214 | F | F | review | `304cbb4` → `41eb63e`: strict metrics, seven Python tests, help `20c6107`; real report pending |
-| Q7 | T-215 | F → A | F + A | active | `e404046`, review `9c5643b`; Q1 harness + journey-only feature `4aabcab`; recorder lifecycle and saved take coverage pending |
+| Q7 | T-215 | F → A | F + A | review | Recorder and saved-take journey `28f3cfb`; [approval](../evidence/T-215-review-linux.md) `1f55cfb`, merged `fad2df8`. Expanded app paths authorized under Parallel assignments; repeat merged GUI journeys pending |
 | V0 | T-216 | A | A | accepted | [Sign-off](../evidence/T-216-review-linux.md) `9092e50`, `4d8ebd5` + `9425809`; [CR-014](../changes/CR-014.md) |
 | M0 | T-217 | A | A | accepted | [Review](../evidence/T-217-review-linux.md) `efd1bd4`; integrated `41a8e09`, [CR-013](../changes/CR-013.md) |
 | X0 | T-218 | A | A | accepted | [Review](../evidence/T-218-review-linux.md) `fd614d9`, helper modules `f711d6d` → `bb05589`, [CR-016](../changes/CR-016.md); catalog batch due with dispatch |
@@ -115,7 +115,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B0 | T-225 | A | A | accepted | `1420981` → `88e91ec`, [re-review](../evidence/T-225-review-linux.md) `b4f270e`, integrated `c602792` with CR-015 |
 | B1 | T-226 | A | A | accepted | `8761ae8` → `064853c`; solo fix `9907231`, [re-review](../evidence/T-226-review-linux.md) `4fa8147`, staged `8992b07`; plan/render lease released |
 | B2 | T-227 | F | A | review | `227dab1` + [approval](../evidence/T-227-review-linux.md) `07eec8f` → `58182d6`; 10/10 routing v2, full CLI parity queued |
-| B3 | T-228 | A | A | review | Detectors `843582e`, plan/render `e128b29`, atomic unbinding `8da8e0a`; stale HP fix `b33dc68` reviewed `bfea3b1`. Guarded replay and UI execution pending |
+| B3 | T-228 | A | A | accepted | Detectors `843582e`, plan/render `e128b29`, atomic unbinding `8da8e0a`; stale HP fix `b33dc68` [approved](../evidence/T-228-review-linux.md) `bfea3b1` → `276b729`. Guarded replay and session tests passed |
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
 | B5 | T-230 | F | F | blocked | B2 + B3 |
 | B6 | T-231 | F | F | blocked | B2 + B3 + U0; coordinate U1 and W1 |
@@ -290,15 +290,18 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | Card | Task | Builder | Review | State | Scope |
 |---|---|---|---|---|---|
 | V5 | T-244 | A | A | accepted | `06c134f`; [review](../evidence/T-244-review-linux.md) `2e4957f` → `4f10013` + enabled matrix, voice and guarded nonempty route `19f3a7f` |
-| M1 | T-245 | F | A | active | `19c0bda`; review `6201757` requested precise swing boundaries |
-| X4 | T-246 | F | A | active | From `95add37` + Auto Filter module `28bd05d` |
-| X5 | T-247 | F | A | active | From `95add37` + Pump module `15e8eae` |
+| M1 | T-245 | F → A | A | review | `e23d504` signed decimal timing, `1a3828f` corrected independent negative fixture; `1deb7c5` static approval. Rust recheck pending |
+| X4 | T-246 | F | A | review | From `95add37` + Auto Filter module `28bd05d`; `42d817a` six DSP tests passed, transport wiring pending |
+| X5 | T-247 | F | A | review | `560ca80` non-unity and empty-call fixes, 10 DSP tests; `571bb40` approved, transport wiring pending |
 | V6 | T-248 | F | A | active | NL2; `208404c` + `f07de6c`, oscillator extras |
 | V7 | T-249 | F | A | active | NL2; `208404c` + `67eaf8c`, four post-voice slots |
-| V8 | T-250 | A | A | active | `208404c` + `c91b16d`; G0/V5 builder prepares and exercises the native voice node. Plan/render wiring waits for B3 |
+| V8 | T-250 | A | A | active | `338c208` standalone voice node, six tests; review `75abd30` requires correction of boundary glide, double fade and table swap. Host wiring follows |
 | M2 | T-251 | A | A | blocked | M1 and serialized engine hooks |
 | M7 | T-252 | F | A | blocked | M1 and V4 |
 | A4 | T-253 | F | F | active | From `9549c7b` + low-end and key modules `0ab0dfe` |
+| X1 | T-254 | A | A | active | `fa8e817` + `2fbe47d`; Squash crossover, dynamics, key, meters and crest series |
+| X2 | T-255 | F | A | active | `fa8e817` + `cfcc675`; Shaper curves and oversampling |
+| X3 | T-256 | F | A | active | `fa8e817` + `86a3a49`; Crush rate, jitter and quantization |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -335,3 +338,12 @@ seven B0 failures still recorded at their original SHA. The unstarted
 Fast-forwarded the local preview to `58182d6`, including `270d95c` (CR-014
 slot/edit) and `a9cc7ee` (file adapter). Keep `nl1-verify` and `nl1-next`
 until live backup and evidence checks. No native handoff or J1 sign-off yet.
+
+### Q1 and B3 · local acceptance
+
+15/64 NL1 cards accepted locally. The queued `8769501` job was replaced
+before admission after the scoped `58182d6` check found a Clippy issue
+in the test-only patch comparison. Current preview candidate `fa8e817`
+also includes B3, Q7 and the shared peak estimator. On the next detached
+candidate the plan/render lease passed to the lead for post-fader capture
+at `93da368`. Preserve serialization with the V8 and M2 host hooks.
