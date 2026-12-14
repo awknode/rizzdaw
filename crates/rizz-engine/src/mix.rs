@@ -301,9 +301,7 @@ pub mod v2 {
                 if !(-60.0..=6.).contains(&s.db) {
                     return Err(format!("sends[{i}].db must be between -60 and +6"));
                 }
-                if Some(s.target) == self.output
-                    || self.sends[..i].iter().any(|x| x.target == s.target)
-                {
+                if self.sends[..i].iter().any(|x| x.target == s.target) {
                     return Err(format!("sends[{i}] duplicates an audio destination"));
                 }
             }
@@ -357,12 +355,13 @@ pub mod v2 {
             {
                 return Err("choose a group or Final Mix for output".into());
             }
-            if self
-                .sends
-                .iter()
-                .any(|s| role(s.target) == Some(Role::Track))
-            {
-                return Err("send to a different group or effect bus".into());
+            for s in &self.sends {
+                // A deleted bus can leave both v1 fields pointing to the same absent ID.
+                if let Some(target) = role(s.target)
+                    && (target == Role::Track || self.output == Some(s.target))
+                {
+                    return Err("send to a different group or effect bus".into());
+                }
             }
             Ok(())
         }

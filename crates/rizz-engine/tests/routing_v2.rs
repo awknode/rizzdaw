@@ -229,6 +229,39 @@ fn v1_patch_round_trips_as_v1() {
 }
 
 #[test]
+fn v1_shared_dangling_destination_round_trips_but_live_duplicate_fails() {
+    let mut p = Proj::new();
+    let group = bus(Role::Group);
+    let legacy = Legacy {
+        output: Some(group.id()),
+        send: Some(group.id()),
+        ..Legacy::default()
+    };
+    let source = hard_left(stereo(&mut p, dc(0.25, 24000), dc(0., 24000)));
+    let original = legacy.apply(&source).unwrap();
+    let patch = Patch::read(&original).unwrap();
+    patch.validate_targets(|_| None).unwrap();
+    assert_eq!(patch.as_v1().unwrap(), Some(legacy));
+    let saved = patch.apply(&original).unwrap();
+    assert_eq!(
+        saved.passthrough().as_json(),
+        original.passthrough().as_json()
+    );
+    p.add_track(saved);
+    let plan = p.compile(64);
+    assert_eq!(plan.report().warnings.len(), 2);
+    assert_eq!(render(plan, 64, 64).0, [0.25; 64]);
+
+    let id = p.add_track(group);
+    assert!(
+        patch
+            .validate_targets(|t| (t == id).then_some(Role::Group))
+            .is_err()
+    );
+    assert!(validate_graph(&p.doc).is_err());
+}
+
+#[test]
 fn invalid_routes_cannot_be_written() {
     let t = track(vec![]);
     let mut patch = Patch {
