@@ -339,6 +339,18 @@ class Snapshot(unittest.TestCase):
                 with patch.object(os, 'pread', read):
                     self.refused('unavailable' if kind == 'symlink' else 'file')
 
+    def assert_opens(self, opened, *dependencies):
+        # Count every attempt, including failed opens and directory lookups.
+        self.assertCountEqual([call.args[0] for call in opened.call_args_list],
+                              [self.base, 'Workshop', self.song, *dependencies])
+
+    def test_open_probe_observes_all_dependencies_on_valid_envelope(self):
+        self.workshop()
+        with patch.object(os, 'open', wraps=os.open) as opened:
+            self.assertEqual(self.run_review(Mock()), 'ok')
+        self.assert_opens(opened, 'Audio', 'Kick.wav', 'Mute.wav', 'Unused.wav',
+                          'Active.wav', 'Idle.wav')
+
     def test_unsupported_envelopes_before_asset_access(self):
         for change in ('plugin', 'patch', 'unknown', 'future', 'fallback', 'duplicate', 'binary'):
             with self.subTest(change=change):
@@ -359,8 +371,9 @@ class Snapshot(unittest.TestCase):
                 else:
                     raw = b'\0binary'
                 self.save(raw)
-                (self.root / 'Audio/Kick.wav').unlink()
-                self.refused('unsupported')
+                with patch.object(os, 'open', wraps=os.open) as opened:
+                    self.refused('unsupported')
+                self.assert_opens(opened)
 
     def test_stale_revision_unverified_layer_and_total_budget(self):
         self.workshop()

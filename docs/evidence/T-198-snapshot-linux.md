@@ -1,7 +1,7 @@
 # T-198 · L3 private snapshot prerequisite (Linux)
 
 Base `29eee54`, red `1ba9744`, test candidate `55caa79`. Independent review
-pending. The [earlier workshop fixtures](T-198-fixtures-linux.md) could miss
+follow-up below. The [earlier workshop fixtures](T-198-fixtures-linux.md) could miss
 an identical replacement between two reads. The new test double rejected
 all nine replacements during copy and all nine before mock publication.
 
@@ -46,6 +46,19 @@ Marker bytes and SHA-256 stand in for WAV and BLAKE3. No retained snapshot.
 - Refusals also cover initial links, FIFO, stale revision, wrong layer hash,
   excess bytes, disabled plugin, saved plugin patch, unknown nested data,
   future sampler version, alternate fallback, duplicate keys and binary input.
+
+## Independent review follow-up · base `0b18014`
+
+Removing `Kick.wav` could not rule out earlier reads of other dependencies.
+All assets now remain present. A wrapper records every `os.open` attempt
+during the review call. For each of the seven unsupported envelopes above,
+only the temporary parent, workshop and project were opened: **zero dependency
+opens**. The valid control observed those three opens plus `Audio` and all
+five assets, including the unused row and inactive layer, exactly once each.
+
+- `python3 -B tools/test_review_snapshot.py -v` — exit 0, 9 passed, 0 skipped.
+- `python3 -B tools/test_workshop_review.py -v` — exit 0, 19 passed, 0 skipped.
+- `git diff --check 0b18014` — exit 0.
 
 ## Limits
 
