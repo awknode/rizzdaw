@@ -174,7 +174,7 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     }
     if let Err(e) = s.record.take.poll() {
         s.notice = if s.record.take.phase() == Phase::Unimportable {
-            "WAV saved but not imported · Open Record to reveal or dismiss".into()
+            "Recording not imported · Open Record to review saved WAVs".into()
         } else {
             format!("Recording: {e:#}")
         };
@@ -526,6 +526,22 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     if phase == Phase::Unimportable
         && let Some(path) = take.path()
     {
+        if let Some((index, total)) = take.recovery_file()
+            && total > 1
+        {
+            panel = panel.child(
+                p.control(
+                    "rec-next-file",
+                    &format!("{index}/{total}  ›"),
+                    94.,
+                    false,
+                    |s| {
+                        s.record.take.next_recovery_file();
+                    },
+                )
+                .absolute(336. * u, 344. * u),
+            );
+        }
         let path = path.to_owned();
         panel = panel.child(
             p.control("rec-reveal", "Reveal WAV", 162., true, |_| {})

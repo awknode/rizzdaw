@@ -33,6 +33,26 @@ pub fn input_devices() -> Result<Vec<InputDevice>, String> {
 
 pub const MAX_BARS: u16 = 128;
 pub const MAX_PASSES: u16 = 8;
+const MAX_WAV_BYTES: u64 = 64 << 20;
+
+// The shipping writer uses hound's 68-byte extensible float WAV header.
+// Absolute endpoints matter: even adjacent equal-tick passes can differ by a frame.
+fn check_pass_sizes(stereo: bool, endpoints: impl IntoIterator<Item = u64>) -> Result<(), String> {
+    let max_frames = (MAX_WAV_BYTES - 68) / if stereo { 8 } else { 4 };
+    let mut previous = 0;
+    for end in endpoints {
+        if end <= previous {
+            return Err("Choose a longer recording range closer to project start".into());
+        }
+        if end - previous > max_frames {
+            return Err(
+                "Take would exceed 64 MiB at this input rate. Shorten the recording range.".into(),
+            );
+        }
+        previous = end;
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Length {
@@ -125,7 +145,21 @@ struct Verified {
     hash: Blake3Hex,
 }
 
-type Delivery = Result<Vec<Pass>, String>;
+struct Failure {
+    reason: String,
+    paths: Vec<PathBuf>,
+}
+
+impl From<String> for Failure {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            paths: Vec::new(),
+        }
+    }
+}
+
+type Delivery = Result<Vec<Pass>, Failure>;
 type Progress = (i64, i64, &'static str, Arc<[f32]>);
 
 trait Input {
@@ -164,7 +198,7 @@ fn fingerprint(path: &Path) -> Result<Blake3Hex> {
     let meta = path.symlink_metadata()?;
     ensure!(meta.is_file() && meta.len() > 0, "Missing or empty take");
     ensure!(
-        meta.len() <= 64 << 20,
+        meta.len() <= MAX_WAV_BYTES,
         "WAV exceeds the 64 MiB import limit. Split a copy into smaller files before importing."
     );
     Ok(rizz_media::to_hex(&rizz_media::hash_file(path)?))
@@ -194,7 +228,8 @@ enum Stage {
     Unimportable {
         target: Target,
         tick: i64,
-        path: PathBuf,
+        paths: Vec<PathBuf>,
+        selected: usize,
         reason: String,
     },
 }
@@ -262,8 +297,30 @@ impl Capture {
     pub fn path(&self) -> Option<&Path> {
         match &self.0 {
             Stage::Ready { files, .. } => files.first().map(|v| v.file.path.as_path()),
-            Stage::Unimportable { path, .. } => Some(path),
+            Stage::Unimportable {
+                paths, selected, ..
+            } => paths.get(*selected).map(PathBuf::as_path),
             _ => None,
+        }
+    }
+
+    /// One-based selection among all WAVs returned by a failed writer batch.
+    pub fn recovery_file(&self) -> Option<(usize, usize)> {
+        match &self.0 {
+            Stage::Unimportable {
+                paths, selected, ..
+            } => Some((*selected + 1, paths.len())),
+            _ => None,
+        }
+    }
+
+    pub fn next_recovery_file(&mut self) {
+        if let Stage::Unimportable {
+            paths, selected, ..
+        } = &mut self.0
+            && !paths.is_empty()
+        {
+            *selected = (*selected + 1) % paths.len();
         }
     }
 
@@ -441,34 +498,39 @@ impl Capture {
         };
         let (target, cancel, plan, tick, bpm) = (*target, *cancel, *plan, *tick, *bpm);
         self.0 = Stage::Idle;
-        if cancel {
-            return match delivery {
-                Err(e) if e != "Recording cancelled" => Err(anyhow::Error::msg(e)),
-                _ => Ok(()),
-            };
+        let mut failed = |paths: Vec<PathBuf>, selected: usize, reason: String| {
+            if !paths.is_empty() {
+                self.0 = Stage::Unimportable {
+                    target,
+                    tick,
+                    paths,
+                    selected,
+                    reason: reason.clone(),
+                };
+            }
+            Err(anyhow::Error::msg(reason))
+        };
+        let batch = match delivery {
+            Err(e) if cancel && e.paths.is_empty() && e.reason == "Recording cancelled" => {
+                return Ok(());
+            }
+            Err(e) => return failed(e.paths, 0, e.reason),
+            Ok(_) if cancel => return Ok(()),
+            Ok(batch) => batch,
+        };
+        let paths = batch.iter().map(|file| file.path.clone()).collect();
+        if batch.len() != usize::from(plan.passes) {
+            return failed(paths, 0, "Incomplete pass set".into());
         }
-        let batch = delivery.map_err(anyhow::Error::msg)?;
-        ensure!(
-            batch.len() == usize::from(plan.passes),
-            "Incomplete pass set"
-        );
         let mut files = Vec::new();
-        for file in batch {
+        for (i, file) in batch.into_iter().enumerate() {
+            if file.tick != tick {
+                return failed(paths, i, "Unexpected take position".into());
+            }
             let hash = match fingerprint(&file.path) {
                 Ok(hash) => hash,
-                Err(error) => {
-                    // The writer succeeded. Keep the exact path available for Reveal
-                    // until dismissal, but never allow an unverified take to commit.
-                    self.0 = Stage::Unimportable {
-                        target,
-                        tick,
-                        path: file.path,
-                        reason: format!("{error:#}"),
-                    };
-                    return Err(error);
-                }
+                Err(error) => return failed(paths, i, format!("{error:#}")),
             };
-            ensure!(file.tick == tick, "Unexpected take position");
             files.push(Verified { file, hash });
         }
         self.0 = Stage::Ready {
@@ -636,7 +698,7 @@ fn commit_files(
     ensure!(remaining >= workspace, "Insufficient conversion workspace");
     let limit = project::admission(&next, rate, ctl.source())?
         .min(remaining)
-        .min(64 << 20);
+        .min(MAX_WAV_BYTES);
     let mut warnings = Vec::new();
     let mut publish = || -> Result<()> {
         for (verified, id) in files.iter().zip(&ids) {
@@ -827,6 +889,92 @@ mod tests {
     }
 
     #[test]
+    fn fixed_pass_preflight_includes_header_and_individual_rounded_lengths() {
+        // 128 bars in 4/4 at 120 BPM, 48 kHz. Two 64-bar stereo passes fit.
+        assert!(
+            check_pass_sizes(true, [12_288_000])
+                .unwrap_err()
+                .contains("64 MiB")
+        );
+        assert!(check_pass_sizes(false, [12_288_000]).is_ok());
+        assert!(check_pass_sizes(true, [6_144_000, 12_288_000]).is_ok());
+        assert!(check_pass_sizes(false, [16_777_199]).is_ok());
+        assert!(check_pass_sizes(false, [16_777_200]).is_err());
+        assert!(check_pass_sizes(true, [8_388_599, 16_777_198]).is_ok());
+        assert!(check_pass_sizes(true, [8_388_599, 16_777_199]).is_err());
+    }
+
+    #[test]
+    fn interrupted_batch_keeps_every_path_without_offering_commit() -> Result<()> {
+        let (folder, mut ctl, _backend) = setup()?;
+        let paths = [folder.0.join("full.wav"), folder.0.join("partial.wav")];
+        for path in &paths {
+            fs::write(path, b"kept")?;
+        }
+        let mut take = Capture::default();
+        let track = ctl.project().tracks()[0].id();
+        take.arm(&mut ctl, track)?;
+        let plan = Settings {
+            length: Length::Bars(1),
+            passes: 3,
+            ..Default::default()
+        }
+        .plan(&ctl)?;
+        take.start_plan(&mut ctl, plan, |_, _, _| {
+            Ok(Box::new(FakeInput {
+                stopped: true,
+                result: Some(Err(Failure {
+                    reason: "Input interrupted".into(),
+                    paths: paths.to_vec(),
+                })),
+            }))
+        })?;
+        assert!(take.poll().is_err());
+        assert_eq!(take.import_error(), Some("Input interrupted"));
+        assert!(take.phase() == Phase::Unimportable);
+        for (i, path) in paths.iter().enumerate() {
+            assert_eq!(take.recovery_file(), Some((i + 1, 2)));
+            assert_eq!(take.path(), Some(path.as_path()));
+            assert!(take.commit(&mut ctl).is_err());
+            take.next_recovery_file();
+        }
+        assert_eq!(take.path(), Some(paths[0].as_path()));
+        take.cancel();
+        assert!(take.phase() == Phase::Idle);
+        assert!(!ctl.undo_stack().is_dirty());
+        for path in paths {
+            assert_eq!(fs::read(path)?, b"kept");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn failed_verification_selects_bad_pass_and_keeps_earlier_pass() -> Result<()> {
+        let (folder, mut ctl, _backend) = setup()?;
+        let mut take = fake_batch(
+            &mut ctl,
+            Settings {
+                length: Length::Bars(1),
+                passes: 2,
+                ..Default::default()
+            },
+        )?;
+        let bad = folder.0.canonicalize()?.join("Take-1.wav");
+        fs::write(&bad, [])?;
+        take.stop();
+        assert!(take.poll().is_err());
+        assert_eq!(take.path(), Some(bad.as_path()));
+        assert_eq!(take.recovery_file(), Some((2, 2)));
+        take.next_recovery_file();
+        assert_eq!(
+            take.path(),
+            Some(folder.0.canonicalize()?.join("Take-test.wav").as_path())
+        );
+        assert!(take.commit(&mut ctl).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn bounded_plans_obey_worker_limits() -> Result<()> {
         let (_folder, ctl, _backend) = setup()?;
         let plan = |length, passes| {
@@ -888,7 +1036,7 @@ mod tests {
         take.start_with(&mut ctl, |_, _, _| {
             Ok(Box::new(FakeInput {
                 stopped: true,
-                result: Some(Err("Input interrupted".into())),
+                result: Some(Err(Failure::from("Input interrupted".to_owned()))),
             }))
         })?;
         assert_eq!(take.poll().unwrap_err().to_string(), "Input interrupted");
