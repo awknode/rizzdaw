@@ -108,3 +108,44 @@ and code. Windows, hardware, MCP descriptions and docs outside the packet
 were not verified.
 
 **Clean-room attestation:** I did not access forbidden sources (§0.2).
+
+## Re-review at 470cbed (follow-up to b49be0a)
+
+**Verdict: all b49be0a findings are addressed statically; no blocking
+findings remain.** Checks run: `git diff --check b49be0a..470cbed` → exit 0;
+static inspection of commits `d9060c4` and `470cbed`. Same limits as above:
+no Cargo builds, fmt, clippy or tests were run.
+
+- **Red tests / Studio wiring:** `drums.rs` now declares
+  `#[cfg(test)] mod generate;`, so the shared generator tests run in the
+  Studio regression harness without adding a Studio UI surface (K8 has no UI
+  requirement). The CLI includes the same source directly via `#[path]`.
+- **Ambiguous combinations:** `rack.rs` now rejects every `--build 4|8`
+  combined with another generator in either option order; both the internal
+  test and executable CLI test cover fill/euclid/half-time in both orders.
+  Non-build generator chains remain deliberately order-sensitive and are
+  covered by the executable test.
+- **Executable CLI coverage:** three new tests in
+  `apps/rizzdaw-cli/tests/rack.rs` spawn `CARGO_BIN_EXE_rizzdaw-cli` and
+  cover all new flags, pad stemming, rejection exit 64/no file, single-rack
+  preservation, 8-bar pair metadata, 768,000 frames at 120 BPM/48 kHz,
+  137/140 BPM frame counts, exact WAV bytes and repeated-run determinism.
+- **Cycle correctness:** `fill` and `half_time` reset the edited lane's
+  `cycle` to 0 (snare and kick for half-time; euclidean/build already did),
+  so written/moved hits are not masked. The new unit test checks 32-step
+  racks with `cycle=4` and confirms cleared cycles and audible hits.
+- **Metadata contract:** single-rack and 4-bar responses keep the existing
+  `rack` object and omit `racks`; 8-bar responses now return only the ordered
+  `racks` pair (no duplicate/array `rack` field). Tests assert both branches,
+  and v2 snapshot legality (version 2, length 64) remains unchanged.
+- **Existing tests:** `apps/rizzdaw-cli/tests/rack.rs` changes are append-only;
+  existing tests are unmodified. Internal test edits only update the 8-bar
+  response expectation and expand combination rejection; generator semantics
+  remain covered. The four-bar seam release and the one-frame 137 BPM pad are
+  documented in code and pinned by the executable byte test.
+
+Residual note (non-blocking): `docs/evidence/T-83.md` still describes only
+the legacy single-rack beat reply/flags and was not updated; no behavior or
+format regressions were found.
+
+**Clean-room attestation:** I did not access forbidden sources (§0.2).
