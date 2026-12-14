@@ -3,6 +3,8 @@
 
 mod crash;
 mod handoff;
+#[path = "punch.rs"]
+mod punch;
 mod recording;
 
 use std::env;
