@@ -77,4 +77,10 @@ under CR-008. Debug process timings include setup and I/O; they do not establish
 performance or live playback guarantees. No parallel DSP worker comparison,
 listening, desktop, plugin, hardware, Windows or cross-host checks. No Cargo or
 workspace gates per assignment. Reviewer: T-202 media journey subagent;
-integration review pending.
+independent static review of both journey tests found no blockers at `b2976b3`.
+
+The coordinator reran `TMPDIR=/tmp/opencode python3 -B tools/check-night-market-pages.py --cli target/debug/rizzdaw-cli`
+at `b2976b3` in `arch-delivery` after rebuilding the CLI for the optional-input
+test. Exit 0, matching the WAV and PCM hashes above, the stale-revision error
+and both corrupt-media refusals. `git diff --exit-code 6d2c37c -- examples/night-market`
+exited 0. Log: `/tmp/opencode/night-pages-b2976b3.log`.
