@@ -158,3 +158,72 @@ ignored, excluding filtered child processes. Link: 17 passed in 19.60 s.
 Review identified competing audition voices, expiry across UI stalls and
 mono downmix as follow-ups. Strict stereo remains the default. These probes
 do not qualify third-party modules, a physical device or audible matching.
+
+## Workspace gate and merged resident/streaming checks
+
+On a detached checkout of **`8b17977`** the following command exited 0
+(`/tmp/opencode/arch-gate-8b17977.log`):
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 xvfb-run -a bash scripts/check-linux.sh
+```
+
+Formatting, Clippy, workspace tests, fault injection, dependency policy and
+cleanroom passed (1,813 files). Unfiltered test summaries: 1,215 passed,
+21 ignored, then 76 passed in the fault stage. This predates the following
+integration work. Its disposable target and checkout were removed after exit.
+
+### Opt-in CLI delivery
+
+`task/T-202-paged-cli` on T-194 `04f3411` uses the worker-side scan and
+checked driver from [M2](T-194-linux.md) and [CR-008](../changes/CR-008.md).
+`RIZZ_PAGED_EXPORT=1` selects the experiment in the export worker. All
+sources share 32 pages per pass. Eligible same-rate WAVs use the saved digest;
+errors fail the staged export. Ineligible media use ordinary import with a
+reported reason and an estimated 256 MiB aggregate resident PCM ceiling based
+on declared metadata. This is not an RSS or hostile-input bound. Unset the
+variable to revert. No change to live playback, project format, plugin consent
+or undo. No file or allocation work is added to the process callback.
+
+In the separate CLI checkout, `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/tmp/opencode/core-cli-pages CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1` preceded Cargo commands.
+`cargo test --locked -p rizzdaw-cli --test cli verified_paged_export` exited
+101 at `c17924f` (no verified-page signal). After wiring, the test passed;
+strict Clippy rejected the inline render closure type. Introduced a named
+type. At `8970164` source the following exited 0 (`/tmp/opencode/paged-cli-final.log`):
+
+```sh
+cargo test --locked -p rizzdaw-cli --test cli  # 12 passed, 14.42 s
+cargo clippy --locked -p rizzdaw-cli --bin rizzdaw-cli --test cli --no-deps -- -D warnings
+cargo fmt -p rizzdaw-cli -- --check
+git diff --check
+```
+
+The test compares complete WAV bytes including real DSP at blocks 64, 256,
+480, 512 and 4096, verifies a 44.1 kHz resident fallback and refusal after
+a one-byte source edit with no published destination. The temporary target
+was removed. Desktop playback integration and performance qualification remain open.
+
+### Combined checks
+
+`7d187f1` stopped at rustfmt on the stream regression. `307e9e8` corrected it.
+At `093e827` the worker test runtime lacked `RtState::stream` (E0063).
+`a8f6ec9` refuses paged plans in the resident-only test harness before
+creating that runtime. This keeps the unsupported combination explicit.
+Using the normal `/dev/shm/core` target with one job and one test thread,
+all of these exited 0 (`/tmp/opencode/core-combined-pages2.log`):
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked -p rizz-engine --lib scheduler  # 14 passed, 1 ignored
+cargo test --locked -p rizz-engine --test stream_source --test rt_safety --test transport --test routing_time  # 40 passed, 2 ignored
+cargo test --locked -p rizzdaw-cli --test cli --test review  # 16 passed
+cargo test --locked -p rizzdaw --lib -- link:: capture::comparison app::library media::stretch::tests::native_range  # 36 passed
+```
+
+M2 and I3 follow-up reviews found no further blockers in the tested scope.
+Keep the offline scheduler test-only: the original speed measurements predate
+the fixes and did not qualify. A3 review still identified docked Studio
+auditions as a potential competing signal. `python3 -B tools/test_link_proposals.py`
+failed two new cases at `9b2b72c`; an intermediate fix lost revocation on
+an error containing the token. All seven passed at `afa14e6`. Peer identity
+on a reused loopback port remains an activation blocker; see the draft CR.
