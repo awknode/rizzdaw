@@ -172,3 +172,19 @@ PCM output identical at 512 and 4096 frame block sizes:
 - Multi-monitor editor testing — single monitor.
 - 60-minute soak — deferred per owner direction.
 
+## Packaging and publication
+
+- Package built from tagged commit `54919de` via `scripts/package.ps1` in the
+  clean main checkout: both binaries, license notices (cargo-about + bundled
+  asset licenses), guides with verified screenshots, factory catalog,
+  Night Market (38 WAVs) and Afterglow examples, `docs/vst3.md` included.
+- `rizzdaw-0.7.1-windows-x64.zip`: 60,400,654 bytes
+- SHA-256: `727ede73a4250d8eccb8b2f907f268f73f16667a69bbee4dcf287b058d55eb90`
+- Clean-folder acceptance (extracted zip, outside the development checkout):
+  `rizzdaw-cli 0.7.1` correct, Night Market and Afterglow-Mix validate,
+  plugin scan reuses cache (9 files, 10 classes, 0 failures), offline render
+  produces 384,000 frames, GUI launches and exits cleanly.
+- Published: <https://github.com/mojomast/rizzdaw/releases/tag/v0.7.1>,
+  marked latest. Publication verified independently: downloaded archive
+  checksum matches `SHA256SUMS.txt`; downloaded binary reports 0.7.1 and
+  validates bundled projects; `/releases/latest` redirects to v0.7.1.
