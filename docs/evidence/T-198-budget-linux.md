@@ -8,8 +8,8 @@ no bridge code and needs no credentials. Review remains CLI-only.
 
 ## Reproduce from the worktree root
 
-Python 3.13.5. SHA-256 of `tools/test_report_budget.py`:
-`edc10177fe272f9c72c032350bbef9ce9c33caf4591e5ef2d040c48124fd5608`.
+Python 3.13.5. SHA-256 of `tools/test_report_budget.py` after FIFO review:
+`7dac38f9a6fef6b1ea1954be055c42922a5734c49eaeae48d5967dec9bccc014`.
 
 | Command | Outcome |
 | --- | --- |
@@ -17,6 +17,33 @@ Python 3.13.5. SHA-256 of `tools/test_report_budget.py`:
 | `python3 -B tools/test_report_budget.py -v` (green) | Exit 0, 9 passed, 0 failed or skipped. |
 | `python3 -B tools/test_workshop_review.py -v` | Exit 0, 19 passed, 0 failed or skipped. |
 | `git diff --check 29eee54` | Exit 0. |
+
+## FIFO review follow-up · base `d3013e9`
+
+Immediately before inserting the seventeenth entry or the fourth record
+that would take the cache to **4,194,305 bytes**, the fixture requests
+revision 0 without supplying a report and checks the returned ID and report.
+FIFO still evicts 0, retaining revisions 1–16 or 1–3 respectively. The
+exact 4,194,304-byte control retains all four revisions. Both Python suites
+above passed again (9 and 19 tests); `git diff --check` exited 0.
+
+Negative control: the in-memory LRU variant below exited 1 as expected
+(9 tests, 3 failures including subtests). It evicted 1 instead of 0 for the
+entry count, extra key byte and extra metadata byte.
+
+```sh
+python3 -B - <<'PY'
+from tools import test_report_budget as t
+class LRU(t.FixtureSession):
+    def publish(self, request_id, identity, *args, **kwargs):
+        key = t.encoded(identity)
+        if key in self.cache:
+            self.cache[key] = self.cache.pop(key)
+        super().publish(request_id, identity, *args, **kwargs)
+t.FixtureSession = LRU
+t.unittest.main(module=t, verbosity=2)
+PY
+```
 
 ## Boundary observations
 
