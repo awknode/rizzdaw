@@ -1,6 +1,8 @@
 //! Offline, single-pass mono/stereo measurements. Never called from the engine callback.
 
 mod loudness;
+mod peak;
+pub use peak::true_peak_estimate;
 pub mod review;
 pub mod rhythm;
 pub mod spectral;
