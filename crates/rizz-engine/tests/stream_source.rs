@@ -169,7 +169,10 @@ fn live_read_failure_only_silences_missing_span() {
     let (mut p, id, source) = fixture(&bad);
     let healthy = add_source(&mut p, &good);
     let under = p.mono(dc(0.25, 48000));
-    p.add_track(hard_left(track(vec![clip(under, 0, 1920), clip(id, 1, 29)])));
+    p.add_track(hard_left(track(vec![
+        clip(under, 0, 1920),
+        clip(id, 1, 29),
+    ])));
     p.add_track(hard_left(track(vec![clip(healthy.0, 0, 1920)])));
     let sources = [(id, source), healthy];
     let build = || paged_sources(&p, &sources, 512);
