@@ -425,3 +425,23 @@ jobs and two test threads in `build_slot.py`. Local stage logs are under
   performance tests, debug and release builds, and all 18 GUI journeys passed.
 * Afterglow, showcase, 80 renders / 120 parity comparisons, factory byte
   comparison and six style checks passed. No native Windows or hardware results.
+
+### X2 and X3 · host acceptance from `c8b90d5`
+
+`cargo test --locked --workspace --no-fail-fast` above included 14 Shaper
+and ten Crush DSP passes (transfer points, bias, aliasing, bit and rate
+reduction, deterministic jitter), plus all three `bass_effects` host tests.
+The Shaper impulse at 2,000 arrived at 2,120 with exact bypass across all
+three modes and five partitions. Crush carried state only for the same
+owner and reproduced its seeded stereo jitter on reopen. [Host review](nl1-bass-host-review.md)
+`c01a0cb` approved the frozen host diff. Verified origin task tips T-255
+`33bfeb7`, T-256 `a5414ef`.
+
+### A5 · critique follow-up `20bada3`
+
+`two-astra/nl1-critique-12ff2731f1.log`: `cargo fmt --check`,
+`cargo test --locked -p rizzdaw-cli --bin rizzdaw-cli -- critique:: studio::`
+(19 passed), `cargo test --locked -p rizzdaw-cli --test agent --test critique --test route_v2 --test listen --no-fail-fast`
+(23 passed), `cargo clippy --locked -p rizzdaw-cli --all-targets -- -D warnings`
+all passed. Bass evidence now disagrees with the master in both directions
+in a regression. The route check uses the measured duck and rejects feedback.

@@ -118,9 +118,9 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B3 | T-228 | A | A | accepted | Detectors `843582e`, plan/render `e128b29`, atomic unbinding `8da8e0a`; stale HP fix `b33dc68` [approved](../evidence/T-228-review-linux.md) `bfea3b1` → `276b729`. Guarded replay and session tests passed |
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
 | B5 | T-230 | F | A | accepted | [Approved](../evidence/nl1-queue-review.md) `712e143` → `204e18f`; 11 agent + 5 route tests passed, including sibling preservation, exact bounds and v1 send/duck. Full NightDrive v1 recipe applied and reopened at `08087d9` |
-| B6 | T-231 | F → A | A | active | `9eca225` VM and controls: 18 UI tests passed. Review requests collapsed-row and slider-commit fixes. Studio worker leases host controller, canvas, device picker and shared undo |
+| B6 | T-231 | F → A | A | active | Shared controls, canvas, inspector, picker and native undo through `4367321` → `bbc60eb`. 67 passed, one ignored, ambiguous Key selector corrected; rerun queued with B8. Lead owns per-device key level |
 | B7 | T-232 | F | F | blocked | B5 + B6 |
-| B8 | T-233 | F | A | blocked | B2 + B3 + B5; J7 |
+| B8 | T-233 | F → A | A | active | B2, B3, B5 accepted. J7 engine and CLI journeys from `bbc60eb`. Studio is using local checkout alias `T-262` for this reservation; one assignment only |
 | W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
 | W1 | T-235 | F → A | A | accepted | Local Linux: `7b4c632` → `3150398`, [review](../evidence/nl1-queue-review.md), 3 host + 12 mixer journeys passed, 1 ignored; 31 UI cases passed at `74d6e9f`. [Detach and return capture](https://github.com/mojomast/rizzdaw/tree/ef9903522cfcff96b415cf91844af3e212cdfe2f/docs/evidence/nl1-visuals). J8 native Windows still open |
 | W2 | T-236 | F | F | blocked | W1 + B6; serialize shared mixer view-model |
@@ -300,12 +300,13 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | M7 | T-252 | F → A | A | active | V4→A3 detector `6b93460` passed both tempos. `642a3a6` → `74d6e9f` clocks reviewed and tested. Save/reopen and tick-2000 seek `0c0b2aa` → `fc7921f` passed. Registry and A7 pending |
 | A4 | T-253 | F | F + A | accepted | [Re-review](../evidence/T-253-review-linux.md) `206c659`; blended-peak rule and flat chroma fix `36ecfe4` → `597dd65`. All nine cases passed in `060d30a`, including exact flat chroma. Listening CLI `9bc24e3` |
 | X1 | T-254 | A | A | active | `6784bc9` [DSP approval](../evidence/T-254-review-linux.md) `6c27a5b` → `8aec72f`. Audio worker leases production dispatch and tests |
-| X2 | T-255 | F → A | A | review | `9fd27ee` DSP approved. Production Shaper `3dde85b` with PDC, bypass and partition regressions |
-| X3 | T-256 | F → A | A | review | `ddf63f9` DSP approved. Owner-specific jitter and reopen fixture through `402e30e`, including X2 host changes |
+| X2 | T-255 | F → A | A | accepted | `9fd27ee` DSP approved. Shaper through `33bfeb7`. [Host review](../evidence/nl1-bass-host-review.md) `c01a0cb`; 120-frame PDC, bypass and partitions passed `c8b90d5` |
+| X3 | T-256 | F → A | A | accepted | `ddf63f9` DSP approved. Crush through `a5414ef`. [Host review](../evidence/nl1-bass-host-review.md) `c01a0cb`; owner-specific jitter, transfer and reopen passed `c8b90d5` |
 | K1 | T-257 | F | F | accepted | `395bb16` preserves unknown keys and normalizes finite histograms, eight tests and strict Clippy passed; [approval](../evidence/T-257-review-linux.md) `eea60d7` → `21ff222` |
-| A5 | T-258 | F → A | F + A | review | Review `2f5fd17` → `f5610d1` role resolution, sections and slug corrections. Five CLI fixtures passed; independent re-review assigned |
+| A5 | T-258 | F → A | F + A | review | Review `722b094` → `20bada3`: bass-only wobble and measured route safety. 42 tests, fmt and strict CLI Clippy passed. Independent re-review pending |
 | K7 | T-259 | A | A | review | Seven seeded styles `86ac9ff`. [Review](../evidence/nl1-queue-review.md) found overlap and inconsistent length limit. Admission, trim and desktop fixes `66c0c3b`, `486e0ab`; Reese release `80c8171`. Integrated checks queued |
 | V11 | T-261 | lead | A | active | V1 accepted. Original periodic wave recipes and release build-time checks from `3c0ff06`. T-260 remains unallocated. |
+| G6 | T-263 | A | A | active | Style list, new-song, section insert and CLI tests; Studio queue from `bbc60eb`. Lead owns MCP |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -507,3 +508,11 @@ reviewed production Squash and Auto Filter](../evidence/nl1-insert-host-review.m
 at `b2dd719`. Verify the combined candidate before publication. Live `main`
 was `745e4ab`; public preview `8761ae8`. The prepared M2 replay, A5 critique,
 B6 mixer controls and V8 patch resolver are separate from this candidate.
+
+### Shaper and Crush Linux acceptance · 31/64 NL1 accepted locally
+
+The `c8b90d5` workspace results include 14 Shaper and ten Crush DSP tests and
+all three `bass_effects` production tests. [Independent review](../evidence/nl1-bass-host-review.md)
+at `c01a0cb` landed in `bbc60eb`. Both task tips verified on origin. The two
+workspace failures were unrelated to these effects. Full rerun pinned at
+`3c0ff06`. The published preview still ends at `8761ae8`.
