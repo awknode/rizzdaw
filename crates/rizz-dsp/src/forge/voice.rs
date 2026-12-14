@@ -256,11 +256,26 @@ pub trait StealFade {
     fn mix(&mut self, incoming: [f32; 2]) -> [f32; 2];
 }
 #[derive(Default)]
-pub struct Fade;
+pub struct Fade {
+    from: [f32; 2],
+    remaining: u32,
+    duration: u32,
+}
 impl StealFade for Fade {
-    fn replace(&mut self, _: [f32; 2], _: u32) {}
+    fn replace(&mut self, last_mixed: [f32; 2], sample_rate: u32) {
+        self.from = last_mixed;
+        self.duration = sample_rate.div_ceil(1000);
+        self.remaining = self.duration;
+    }
     fn mix(&mut self, incoming: [f32; 2]) -> [f32; 2] {
-        incoming
+        self.remaining = self.remaining.saturating_sub(1);
+        if self.remaining == 0 {
+            return incoming;
+        }
+        let t = f64::from(self.duration - self.remaining) / f64::from(self.duration);
+        std::array::from_fn(|i| {
+            (f64::from(self.from[i]) * (1. - t) + f64::from(incoming[i]) * t) as f32
+        })
     }
 }
 
@@ -421,6 +436,120 @@ fn v5_equal_key_lane_reuse_and_repeat_steal() {
     assert_eq!(v.off(2), Gate::Release(e));
     v.feedback(e, 0., true);
     assert_eq!(start(&mut v, 2, 4, None).slot, e.slot);
+}
+
+#[test]
+fn fade_survives_early_completion_and_recapture() {
+    crate::alloc_guard::assert_no_alloc(|| {
+        let mut fade = Fade::default();
+        fade.replace([1., -1.], 44100);
+        let last = fade.mix([-1., 1.]);
+        assert!((last[0] - 43. / 45.).abs() < 1e-6);
+        fade.replace(last, 44100);
+        for _ in 1..45 {
+            let [l, r] = fade.mix([0.; 2]);
+            assert!(l > 0. && r == -l);
+        }
+        assert_eq!(fade.mix([0.; 2]), [0.; 2]);
+    });
+}
+
+#[test]
+fn guarded_full_stack() {
+    use super::{
+        matrix::{Source, Sources},
+        osc::{Osc, OscParams, Oscillator, Warp},
+        tables::{CYCLE, TableBank, Tables},
+    };
+    let bank = Tables::build(&[std::array::from_fn(|i| {
+        (std::f32::consts::TAU * i as f32 / CYCLE as f32).sin()
+    })])
+    .unwrap();
+    let params = OscParams {
+        pos: 1.,
+        warp: Warp::Bend,
+        amount: 1.,
+        unison: 16,
+        detune_cents: 100.,
+        curve: 4.,
+        spread: 1.,
+        blend: 1.,
+        random: 1.,
+    };
+    let render = |block| {
+        let mut output = vec![[0f32; 2]; 4160];
+        let mut osc: [Osc; 32] = std::array::from_fn(|_| Osc::default());
+        let mut fades: [Fade; 32] = std::array::from_fn(|_| Fade::default());
+        let mut last = [[0.; 2]; 32];
+        let mut ids = [VoiceId {
+            slot: 0,
+            generation: 0,
+        }; 32];
+        let mut v = Voices::prepare(
+            48000,
+            VoiceParams {
+                mode: Mode::Poly,
+                polyphony: 32,
+                glide_s: 2.,
+                legato_only: false,
+                constant_rate: false,
+            },
+        );
+        crate::alloc_guard::assert_no_alloc(|| {
+            for (b, chunk) in output.chunks_mut(block).enumerate() {
+                for (i, out) in chunk.iter_mut().enumerate() {
+                    let t = b * block + i;
+                    if matches!(t, 0 | 4090 | 4096) {
+                        for lane in 0..32 {
+                            if t != 0 {
+                                assert!(matches!(v.off(lane), Gate::Release(_)));
+                            }
+                            let seed = Seed {
+                                key: if lane % 2 == 0 { 0 } else { 127 },
+                                note_tick: t as i64,
+                            };
+                            let Gate::Start { id, note, stolen } = v.on(lane, seed, 1.) else {
+                                panic!()
+                            };
+                            let j = usize::from(id.slot);
+                            if t != 0 {
+                                assert_eq!(stolen, Some(ids[j]));
+                                fades[j].replace(last[j], 48000);
+                            }
+                            let mut sources = Sources::default();
+                            sources.note(note);
+                            assert!(sources.read(Source::Random).abs() <= 1.);
+                            osc[j].reset(seed);
+                        }
+                    }
+                    let mut count = 0;
+                    v.advance(|id, pitch, gain| {
+                        let j = usize::from(id.slot);
+                        assert_eq!(j, count);
+                        count += 1;
+                        ids[j] = id;
+                        let hz = 440. * 2f64.powf((f64::from(pitch) - 69.) / 12.);
+                        let raw = osc[j].next(&bank, hz / 48000., params);
+                        last[j] = fades[j].mix(raw.map(|x| x * gain));
+                        for (sum, x) in out.iter_mut().zip(last[j]) {
+                            *sum += x;
+                        }
+                    });
+                    assert_eq!(count, 32);
+                    for id in ids {
+                        v.feedback(id, 1., false);
+                    }
+                    assert!(out.iter().all(|x| x.is_finite() && x.abs() < 1024.));
+                }
+            }
+        });
+        output
+    };
+    let expected = render(64);
+    assert!(expected.iter().flatten().any(|x| x.abs() > 0.01));
+    for n in [256, 480, 512, 4096] {
+        assert!(expected == render(n));
+    }
 }
 
 #[test]
