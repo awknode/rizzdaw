@@ -128,3 +128,45 @@ No red run shown in that log. Static review only; no builds, tests, mutation
 or gate reruns. No CR or dependencies requested.
 
 I did not access forbidden sources (§0.2).
+
+## Final static review · f4a938c → bf193a5921a65a582a06bca5a5a1d5b161985bf7
+
+**Approve standalone M2. Both reported timing blockers are closed.** Integer
+starts now use `ConstantTempoMap`. Fractional starts use the exact binary64
+tempo scaled by 2^48 and M1's ten-millionth swing units. The signed residual
+is boundary minus frame: at positive frames include only the lower tie, at
+negative frames only the upper tie, at zero neither. Negative preroll still
+suppresses writes. The signed test checks the helper against reduced-rate
+core at the chosen frame and both neighbors. Guarded plan writes independently
+pin the cutoff on either side of four edges through delayed wrap readback.
+
+Independent arithmetic run (units of 1/50 tick):
+
+```sh
+python3 -B - <<'PY'
+from fractions import Fraction as F
+from math import floor
+for t,r,b in [(16000,48000,141.0831067675803),(16001,48000,140.02187705097353),(16001,48000,120),(16000,44100,96)]:
+ x=F(t*r,800)/F(b)
+ print([s*floor(x+F(1,2)) for s in (1,-1)],x-floor(x)-F(1,2))
+PY
+```
+
+Results: ±6804 and ±6856 just below the positive ties (residuals
+−5813/9927841047917914 and −89/3284387881825426); ±8001 and ±9188 at ties.
+
+Compilation prepares the map, ratio and per-source delay. Push shares one
+inverse tick. Each timed source checks three candidates; exact conversion
+is gated within 0.5 tick (half a frame spans at most 0.182 tick). Validated
+rates and tempos bound the i64 pair arithmetic and i128 residual products;
+the subsequent scaling and addition are checked. No new callback allocation,
+free, lock, I/O or panic path found. Allocation guards do not measure cost:
+profile simultaneous boundary conversions and resize swaps in the host.
+Earlier integration obligations remain, including prepared seek and retirement.
+
+`git diff --check f4a938c..bf193a5` exited 0. Inspected `git diff f4a938c..bf193a5`,
+core time conversion and M1 steps. `grep -E 'test result|error:|FAILED|modulators::|left:|right:|Finished|Build slot' /tmp/opencode/nl1-8894eaf/T-251-round.log`
+showed 15 passed, 86 filtered, dev profile finished. Manifest warnings remain.
+No builds, Rust tests or gates rerun (static assignment). No CR or dependencies.
+
+I did not access forbidden sources (§0.2).
