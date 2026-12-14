@@ -1,7 +1,9 @@
 """Independent RIFF vectors; no CLI or engine required."""
 from pathlib import Path
+import json
 import runpy
 import struct
+import tempfile
 import unittest
 
 
@@ -25,6 +27,7 @@ class Oracle(unittest.TestCase):
         tool = runpy.run_path(str(Path(__file__).with_name('render-parity.py')))
         cls.parse = staticmethod(tool['parse'])
         cls.compare = staticmethod(tool['compare'])
+        cls.reference = staticmethod(tool['reference'])
 
     def check(self, data, mode='block'):
         return self.compare(self.parse(wav(), 4), self.parse(data, 4), mode)
@@ -84,6 +87,31 @@ class Oracle(unittest.TestCase):
         diff = self.check(wav(VECTOR[:-1] + (-0.,)), 'same-host')
         self.assertEqual(diff['failure'], 'sample bits')
         self.assertEqual(diff['max_abs'], 0.)
+        self.assertEqual(diff['count'], 1)
+        self.assertEqual(diff['first'], [3, 1])
+
+    def test_extensible_stereo(self):
+        fmt = struct.pack('<HHIIHHHHI', 65534, 2, 48000, 384000, 8, 32, 22, 32, 3)
+        subtype = bytes.fromhex('0300000000001000800000aa00389b71')
+        body = b'WAVE' + chunk(b'fmt ', fmt + subtype) + chunk(b'data', struct.pack('<8f', *VECTOR))
+        self.assertEqual(self.check(chunk(b'RIFF', body))['kind'], 'metadata-only')
+        with self.assertRaisesRegex(ValueError, 'stereo'):
+            self.check(chunk(b'RIFF', body.replace(fmt, fmt[:-4] + bytes([12, 0, 0, 0]))))
+        with self.assertRaisesRegex(ValueError, 'float'):
+            self.check(chunk(b'RIFF', body.replace(subtype, b'\x01' + subtype[1:])))
+
+    def test_pins(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = dict(status='pass', baseline=None, settings='dev', sources='s',
+                          host='pc', plugin_sha256='p')
+            path = Path(folder)
+            (path / 'report.json').write_text(json.dumps(report))
+            for key in ['settings', 'sources', 'host', 'plugin_sha256']:
+                with self.assertRaisesRegex(ValueError, key):
+                    self.reference(path, {**report, key: 'changed'}, 'same-host')
+            self.reference(path, dict(report, host='another'), 'cross-host')
+            with self.assertRaisesRegex(ValueError, 'sources'):
+                self.reference(path, dict(report, sources='changed'), 'cross-host')
 
     def test_clip_and_silence(self):
         with self.assertRaisesRegex(ValueError, 'clipping'):

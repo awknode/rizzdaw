@@ -111,9 +111,13 @@ def compare(a, b, mode):
     maximum = squares = 0.
     if a.data != b.data:
         kind = 'sample-data'
-        pairs = zip(struct.iter_unpack('<f', a.data), struct.iter_unpack('<f', b.data))
-        for i, ((x,), (y,)) in enumerate(pairs):
-            if x != y:
+        # Count changed Float32 words, including a change of zero sign. Compute
+        # the null on decoded values, so a sign-only difference still nulls.
+        pairs = zip(struct.iter_unpack('<I', a.data), struct.iter_unpack('<I', b.data))
+        for i, (left, right) in enumerate(pairs):
+            if left != right:
+                x, = struct.unpack_from('<f', a.data, 4 * i)
+                y, = struct.unpack_from('<f', b.data, 4 * i)
                 if first is None:
                     first = list(divmod(i, 2))
                 count += 1
@@ -121,7 +125,7 @@ def compare(a, b, mode):
                 squares += (x - y) ** 2
         if mode == 'block':
             # Diagnose a one-frame slip even below the absolute tolerance.
-            if count and (a.data[8:] == b.data[:-8] or a.data[:-8] == b.data[8:]):
+            if maximum and (a.data[8:] == b.data[:-8] or a.data[:-8] == b.data[8:]):
                 failure = 'alignment'
             elif maximum > TOLERANCE:
                 failure = 'sample delta'
@@ -198,10 +202,11 @@ def fixtures(folder, examples):
         path = folder / f'{name}.rizz.json'
         write_json(path, dict(rizz='project', schema_version=1, app_version='0.1.0', project=project))
         cases[name] = (path, frames, [])
-    gravity = folder / 'gravity'
-    shutil.copytree(examples / 'showcase/gravity', gravity,
-                    ignore=shutil.ignore_patterns('*.rizzpeaks'))
-    cases['gravity'] = (gravity / 'Gravity.rizz.json', 160000, ['--range', '2'])
+    if examples is not None:
+        gravity = folder / 'gravity'
+        shutil.copytree(examples / 'showcase/gravity', gravity,
+                        ignore=shutil.ignore_patterns('*.rizzpeaks'))
+        cases['gravity'] = (gravity / 'Gravity.rizz.json', 160000, ['--range', '2'])
     return cases
 
 
@@ -245,6 +250,13 @@ def check_signal(name, wave):
         later = struct.unpack_from('<ff', wave.data, 2400 * 8)
         if not (start[0] > start[1] and later[0] < later[1]):
             raise ValueError('missing pan movement')
+    if name == 'overlap':
+        # Tick 41: later impulse takes over; tick 61: underlying hit resumes.
+        expected = .5 / math.sqrt(2)
+        if (abs(struct.unpack_from('<f', wave.data, 1025 * 8)[0] - expected) > TOLERANCE
+                or any(wave.data[1026 * 8:1525 * 8])
+                or not any(wave.data[1525 * 8:1526 * 8])):
+            raise ValueError('incorrect overlap boundaries')
 
 
 def sources(folder):
@@ -269,7 +281,7 @@ def capture(args):
     folder = args.output.resolve()
     folder.mkdir(parents=True, exist_ok=False)
     src = folder / 'src'
-    cases = fixtures(src, args.examples)
+    cases = fixtures(src, None if args.generated_only else args.examples)
     mode = 'cross-host' if args.cross_host else 'same-host'
     cli = args.cli.resolve(strict=True)
     settings = dict(profile=args.profile, blocks=list(BLOCKS), rate=RATE, format='Float32',
@@ -342,6 +354,7 @@ def main():
     parser.add_argument('--profile', required=True, help='compiler profile and flags, identical for both')
     parser.add_argument('--plugin', type=Path, required=True, help='trusted rizz-test-plugin build ONLY')
     parser.add_argument('--examples', type=Path, default=Path('examples'))
+    parser.add_argument('--generated-only', action='store_true', help='quick diagnostic: omit Gravity')
     parser.add_argument('--baseline', type=Path, help='compare with this existing serial capture')
     parser.add_argument('--cross-host', action='store_true', help='compare different hosts; still fail bit drift')
     args = parser.parse_args()
