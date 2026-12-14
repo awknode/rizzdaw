@@ -5,8 +5,8 @@ processor for copying into a new module. Its one knob reduces both channels
 by up to 24 dB. A read-only meter reports the actual multiplier. Follow
 [context §4.1](context.md#41-adding-a-built-in-effect) in this order:
 
-1. **Kind.** Ask the integrator for the X0 `BuiltinKind` batch and shared
-   module declarations (`pub mod oversample; pub mod template_effect;`).
+1. **Kind.** The integrator owns the [CR-016](../changes/CR-016.md)
+   `BuiltinKind` batch. `oversample` and `template_effect` are public.
    Use the assigned variant, label and persisted ID. Trim is example code;
    leave it out of `ALL`.
 2. **DSP.** Copy `PARAMS`, `params()`, `create()` and the processor into
