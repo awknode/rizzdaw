@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::proposals::Review;
 use super::protocol::{Command, busy, error, invalid};
 use crate::Session;
 
@@ -34,10 +35,16 @@ pub(super) struct Server {
     project: Option<PathBuf>,
     expires: Instant,
     pub allow: bool,
+    pub review: Option<Review>,
 }
 
 impl Server {
-    pub fn start(session: &Session, path: &Path, allow: bool) -> Result<Self, &'static str> {
+    pub fn start(
+        session: &Session,
+        path: &Path,
+        allow: bool,
+        proposals: bool,
+    ) -> Result<Self, &'static str> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| START_ERROR)?;
         listener.set_nonblocking(true).map_err(|_| START_ERROR)?;
         let port = listener.local_addr().map_err(|_| START_ERROR)?.port();
@@ -91,6 +98,7 @@ impl Server {
             project: session.project_path().map(Path::to_owned),
             expires,
             allow,
+            review: proposals.then(Review::new),
         })
     }
 
@@ -112,6 +120,9 @@ impl Server {
     /// Run after local input (including Disconnect), before end_frame flush.
     /// A connection opened before or during an interruption is never resumed.
     pub fn poll(&mut self, session: &mut Session, ready: bool) {
+        if let Some(review) = &mut self.review {
+            review.refresh(session);
+        }
         if ready {
             self.ready_since.get_or_insert_with(Instant::now);
         } else {
@@ -125,7 +136,13 @@ impl Server {
         {
             busy()
         } else {
-            p.command.execute(session, self.allow)
+            match p.command {
+                Command::Playback(command) => command.execute(session, self.allow),
+                Command::Proposal(request) => match &mut self.review {
+                    Some(review) => review.execute(session, request),
+                    None => error("proposals_denied", "Clip proposals are not enabled."),
+                },
+            }
         };
         let _ = p.reply.try_send(result);
     }

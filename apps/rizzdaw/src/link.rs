@@ -1,5 +1,6 @@
 //! Native-only Agent Link. Consent is in memory, scoped to one editor epoch.
 mod pairing;
+mod proposals;
 mod protocol;
 mod server;
 #[cfg(test)]
@@ -23,15 +24,19 @@ pub(crate) struct Link {
 
 struct Dialog {
     allow: bool,
+    proposals: bool,
     focus: bool,
     error: Option<&'static str>,
 }
 
-fn permission(ui: &mut Ui, allow: bool) {
-    if allow {
+fn permission(ui: &mut Ui, server: &Server) {
+    if server.allow {
         signal::tag(ui, "Transport allowed", WARNING);
-    } else {
+    } else if server.review.is_none() {
         signal::tag(ui, "Status only", SUCCESS);
+    }
+    if server.review.is_some() {
+        signal::tag(ui, "Clip proposals", WARNING);
     }
 }
 
@@ -50,22 +55,30 @@ impl Dialog {
         ui.horizontal_wrapped(|ui| {
             signal::section(ui, "PERMISSIONS", signal::AQUA);
             if let Some(server) = server {
-                permission(ui, server.allow);
+                permission(ui, server);
             }
         });
         ui.label("A trusted tool on this computer can read playback status, tempo, sample rate and track count. It can’t edit or record.");
-        if server.is_some_and(|server| !server.allow) {
-            return;
+        if server.is_none_or(|server| server.allow) {
+            signal::inset().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if server.is_none() {
+                    let check = ui.checkbox(&mut self.allow, signal::field("Allow transport"));
+                    self.initial_focus(&check);
+                }
+                ui.label("Transport lets the tool play, pause, stop and move the playhead.");
+                ui.colored_label(WARNING, "Playback can start without another prompt.");
+            });
         }
-        signal::inset().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            if server.is_none() {
-                let check = ui.checkbox(&mut self.allow, signal::field("Allow transport"));
-                self.initial_focus(&check);
-            }
-            ui.label("Transport lets the tool play, pause, stop and move the playhead.");
-            ui.colored_label(WARNING, "Playback can start without another prompt.");
-        });
+        if server.is_none_or(|server| server.review.is_some()) {
+            signal::inset().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if server.is_none() {
+                    ui.checkbox(&mut self.proposals, signal::field("Allow clip gain proposals"));
+                }
+                ui.label("Share selected clip and track IDs and gains. Only you can accept a gain change in the arrangement.");
+            });
+        }
     }
 
     fn pairing_file(ui: &mut Ui, server: Option<&Server>) {
@@ -92,6 +105,7 @@ impl Link {
     pub fn open(&mut self) {
         self.dialog = Some(Dialog {
             allow: false,
+            proposals: false,
             focus: true,
             error: None,
         });
@@ -107,7 +121,9 @@ impl Link {
     }
 
     pub fn banner(&mut self, ui: &mut Ui, session: &mut Session) {
-        let Some(server) = &self.server else { return };
+        let Some(server) = &mut self.server else {
+            return;
+        };
         if !server.active(session) {
             self.disconnect();
             session
@@ -123,7 +139,7 @@ impl Link {
                 ui.horizontal_wrapped(|ui| {
                     ui.style_mut().interaction.selectable_labels = false;
                     ui.label(signal::field("Agent Link"));
-                    permission(ui, server.allow);
+                    permission(ui, server);
                     expiry(ui, server);
                     disconnect |= ui.button(signal::field("Disconnect")).clicked();
                     ui.label(signal::value("Ctrl+Alt+D"));
@@ -133,6 +149,9 @@ impl Link {
                         ui.label(signal::field("Requests paused").color(WARNING));
                     }
                 });
+                if let Some(review) = &mut server.review {
+                    review.show(ui, session);
+                }
             });
         if disconnect {
             self.disconnect();
@@ -181,7 +200,11 @@ impl Link {
                     ui.colored_label(DANGER, error);
                 }
                 ui.horizontal_wrapped(|ui| {
-                    let label = if dialog.allow {
+                    let label = if dialog.proposals && dialog.allow {
+                        "Start with transport and proposals…"
+                    } else if dialog.proposals {
+                        "Start with proposals…"
+                    } else if dialog.allow {
                         "Start with transport…"
                     } else {
                         "Start · Status only…"
@@ -196,7 +219,7 @@ impl Link {
         } else if close || result.should_close() {
             self.dialog = None;
         } else if start {
-            match pair(session, dialog.allow) {
+            match pair(session, dialog.allow, dialog.proposals) {
                 Ok(Some(server)) => {
                     self.server = Some(server);
                     self.dialog = None;
@@ -224,8 +247,7 @@ impl Link {
         }
         // Modal ownership lags one pass in egui. Include windows/areas drawn
         // in this pass too (e.g. opening Export WAV in the dispatch frame).
-        self.paused = !arrangement
-            || local_action(ctx)
+        let blocked = !arrangement
             || session.busy()
             || session.engine().fault_reset
             || matches!(
@@ -240,6 +262,10 @@ impl Link {
                         .iter()
                         .any(|l| matches!(l.order, egui::Order::Middle | egui::Order::Foreground))
             });
+        self.paused = blocked || local_action(ctx);
+        if let Some(review) = &mut server.review {
+            review.decide(session, !blocked);
+        }
         server.poll(session, !self.paused);
         ctx.request_repaint_after(Duration::from_millis(100));
     }
@@ -260,7 +286,7 @@ fn local_action(ctx: &Context) -> bool {
     })
 }
 
-fn pair(session: &Session, allow: bool) -> Result<Option<Server>, &'static str> {
+fn pair(session: &Session, allow: bool, proposals: bool) -> Result<Option<Server>, &'static str> {
     let dir = pairing::directory(&session.paths)?;
     let path = rfd::FileDialog::new()
         .set_title("Save a private Agent Link pairing file")
@@ -271,5 +297,6 @@ fn pair(session: &Session, allow: bool) -> Result<Option<Server>, &'static str> 
         ))
         .add_filter("Agent Link", &["json"])
         .save_file();
-    path.map(|p| Server::start(session, &p, allow)).transpose()
+    path.map(|p| Server::start(session, &p, allow, proposals))
+        .transpose()
 }

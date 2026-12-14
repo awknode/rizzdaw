@@ -138,6 +138,7 @@ pub struct Session {
     extensions: Arc<Extensions>,
     saved_extensions: Arc<Extensions>,
     studio_epoch: u64,
+    failed_rebuild: Option<u64>,
     lanes: lanes::Editor,
     source: Option<PathBuf>,
     saved: Option<Arc<Document>>,
@@ -191,6 +192,7 @@ impl Session {
             saved_extensions: extensions.clone(),
             extensions,
             studio_epoch: 1,
+            failed_rebuild: None,
             lanes: lanes::Editor::default(),
             source: None,
             saved: Some(doc),
@@ -235,6 +237,14 @@ impl Session {
     /// Save As and Collect keep the current editor and epoch.
     pub fn studio_epoch(&self) -> u64 {
         self.studio_epoch
+    }
+
+    pub(crate) fn edit_generation(&self) -> Option<u64> {
+        self.editor.edit_generation()
+    }
+
+    pub(crate) fn link_rebuild_failed(&self, generation: Option<u64>) -> bool {
+        generation.is_some() && generation == self.failed_rebuild
     }
 
     pub(crate) fn import_pattern(
@@ -692,6 +702,7 @@ impl Session {
         let transition = self.plugins.transition(doc);
         self.audio
             .flush(transition.as_ref().unwrap_or(doc), &self.plugins.host)
+            .inspect_err(|_| self.failed_rebuild = self.editor.edit_generation())
     }
 
     pub fn tick(&mut self) -> Result<(), String> {
