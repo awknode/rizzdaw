@@ -196,6 +196,7 @@ impl Studio {
     }
 
     fn run(&mut self, cmd: impl FnOnce(&mut Controller) -> anyhow::Result<()>) {
+        mix::cancel_gestures(self);
         self.link.local();
         let before = self.song.doc().clone();
         self.notice = cmd(&mut self.song.ctl)

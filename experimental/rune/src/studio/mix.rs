@@ -225,6 +225,34 @@ fn dispatch_input(s: &mut Studio, target: Target, input: Input, tx: &mut Tx) {
     }
 }
 
+/// Roll back transient fast-parameter previews before an external document edit
+/// such as undo. Committing gestures have already cleared their active source,
+/// so this is a no-op for the edit they are in the middle of publishing.
+pub fn cancel_gestures(s: &mut Studio) {
+    let active: Vec<_> = s
+        .mix
+        .controls
+        .borrow()
+        .iter()
+        .filter_map(|(&target, control)| control.active().then_some(target))
+        .collect();
+    for target in active {
+        let Some(mut control) = s.mix.controls.borrow().get(&target).cloned() else {
+            continue;
+        };
+        let mut restores = Vec::new();
+        control.input(Input::Cancel, |change| {
+            if let rizzdaw_rune::controls::Change::Restore(value) = change {
+                restores.push(value);
+            }
+        });
+        s.mix.controls.borrow_mut().insert(target, control);
+        for value in restores {
+            target.preview(s, value);
+        }
+    }
+}
+
 /// Finish idle wheel bursts. Rune wakes this poll from the control adapter.
 pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     let now = tx.clock();
@@ -1682,6 +1710,38 @@ mod tests {
         assert!(rt.state.song.doc().master().volume_db().get() > before);
         assert!(rt.state.song.ctl.undo()?);
         assert_eq!(rt.state.song.doc().master().volume_db().get(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn undo_cancels_active_preview_without_committing_late() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        let id = rt.state.song.doc().tracks()[0].id();
+        rt.click(&format!("mix-mute-{id}"));
+        assert!(rt.state.song.doc().tracks()[0].mute());
+        let volume_before = rt.state.song.doc().master().volume_db().get();
+        let (x, y) = rt.find("mix-volume-master").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_move(x, y + 32.0);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().master().volume_db().get(),
+            volume_before
+        );
+
+        rt.state.run(|c| c.undo().map(|_| ()));
+        assert!(!rt.state.song.doc().tracks()[0].mute());
+        rt.pointer_up(x, y + 32.0);
+        rt.frame(0.016);
+        assert_eq!(
+            rt.state.song.doc().master().volume_db().get(),
+            volume_before
+        );
+        assert!(
+            rt.state.song.ctl.redo()?,
+            "the cancelled gesture must not clear the redo branch"
+        );
         Ok(())
     }
 
