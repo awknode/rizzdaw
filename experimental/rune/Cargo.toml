@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "rizzdaw-rune"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+anyhow = "1"
+png = "0.18"
+serde_json = "1"
+rizz-core = { path = "../../crates/rizz-core" }
+rizz-engine = { path = "../../crates/rizz-engine" }
+rizz-dsp = { path = "../../crates/rizz-dsp" }
+rizz-media = { path = "../../crates/rizz-media" }
+rizz-persist = { path = "../../crates/rizz-persist" }
+rizz-audio-io = { path = "../../crates/rizz-audio-io" }
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3", default-features = false, features = [
+    "embedded-fonts", "png", "tooling", "wayland-csd-title", "x11",
+] }
+
+# Cargo only applies patches declared by the active workspace root.
+[patch.crates-io]
+cpal = { path = "../../vendor/cpal" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3" }
+naga = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3" }
+winit = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3" }
+parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3" }
+
+[profile.dev]
+debug = 0
+incremental = false
