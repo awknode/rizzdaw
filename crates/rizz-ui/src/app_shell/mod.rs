@@ -15,6 +15,7 @@
 
 mod about;
 pub mod arrange;
+pub mod detached;
 pub mod dialogs;
 pub mod docks;
 pub mod layout;
@@ -403,6 +404,8 @@ impl RizzUi {
         self.layout.track_height = self.arrange.track_height;
         self.last_central_rect = central;
 
+        self.show_mixer_window(&ctx, model, &mut intents, modal_open || workspace.locked);
+
         // Disabled widgets alone cannot guard raw drops or deferred actions.
         if workspace.locked {
             return;
@@ -567,6 +570,7 @@ impl RizzUi {
             CommandId::ToggleBrowser => self.layout.browser_open = !self.layout.browser_open,
             CommandId::ToggleOverview => self.layout.overview_open = !self.layout.overview_open,
             CommandId::ToggleInspector => self.layout.inspector_open = !self.layout.inspector_open,
+            CommandId::ToggleMixerWindow => self.toggle_mixer_window(),
             CommandId::ShowMixer => {
                 self.layout.dock_open = true;
                 self.layout.dock_tab = DockTab::Mixer;
