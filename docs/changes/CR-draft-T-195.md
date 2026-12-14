@@ -105,7 +105,9 @@ await EOF before accepting the reply. Reject trailing bytes. Count all
 prefixes, handshake lines and LF toward the aggregate 16,384 bytes **per
 direction**. The desktop has 750 ms from accept and the bridge two seconds
 from call start, absolute across all phases. Retain the eight-client limit,
-one-slot UI inbox and local-input priority. Legacy playback remains LF-only.
+one-slot UI inbox and local-input priority. LF-only playback applies only to
+v1. All v2 operations, including status and playback, use this authenticated
+exchange and both EOF checks.
 
 Close silently before authentication on any protocol failure. Require a
 valid tag and validated schema for both success and error replies. Only

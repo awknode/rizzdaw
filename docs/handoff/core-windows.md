@@ -2,7 +2,9 @@
 
 Start from the [ledger](../architecture/core-upgrade-status.md). The original
 baseline includes CR-005. The production authority is now Windows 0.8.3 at
-`e4dadca`, including CR-006 and CR-007. Keep the current Windows release
+`f89ea81`, including CR-006 and CR-007. The candidate also contains the
+[0.8.3 publication record](../evidence/windows-production-083.md) at `eb6a407`.
+Keep the current Windows release
 pipeline and versions. Use a fresh profile, target directory and local fixture
 cache for each checkout. Record compiler, commit, power mode, device, negotiated
 format and actual callback histogram.
@@ -20,5 +22,30 @@ and v2 caches, quarantined failures, requested rescan, restored instrument
 consent and mono print-only availability. Re-run the released acceptance
 workflow. Record any change in bus classification, actual main output or
 editor behavior per class, independently of the opt-in synthetic cases.
+
+### Candidate-specific checks
+
+* Use a fresh profile and compare the seven-class default VST3 fixture with
+  `RIZZ_MAIN_ONLY` unset. In separate runs set `RIZZ_MAIN_ONLY=0` (strict)
+  or `1` (experimental), restart the host and scan helper and request a rescan.
+  Check [post-activation changes and parameter remapping](../evidence/T-202-vst3-reconcile-linux.md),
+  stale class role before state restore, and unchanged GUI quarantine after a
+  CLI scan with a different search path. Remove the variable to roll back.
+* On a private project with a long same-rate WAV, compare resident playback
+  with `RIZZ_PAGED_PLAYBACK=1` on reopen. Seek, wrap a loop, press Stop while
+  preparing, Collect twice, replace a file, Locate, and change the device rate
+  while stopped and playing. Record the transport tick, missing-frame count,
+  verified fallback reason, working set and recovery behavior. Test preview,
+  estimate and print across cancellation, relink and project reset. Check
+  that rejected work leaves no orphan WAV or undo entry. Restart without
+  the variable and reopen to recover resident behavior.
+* Separately run CLI `render` with `RIZZ_PAGED_EXPORT=1`. Compare PCM and
+  frame count against resident at 64, 256, 480, 512 and 4096. A changed
+  source, persistent processing failure or failed restart must leave no
+  published file. Check [fallback limits](../evidence/T-202-export-review-linux.md)
+  before trying resampled inputs. Unset the variable after testing.
+* The new [Link transport](../changes/CR-draft-T-195.md) is a draft. Its
+  synthetic tests use in-memory keys. File ownership, private Windows ACLs,
+  reparse points and file replacement require separate native validation.
 
 After an H1 device run use `python tools/check-soak.py <report.json>` to independently check numeric playback conditions. Exit 1 records rejected measurements, 2 malformed input. Confirm the reference project, binary, physical device, format, listening and any new worker or starvation counters separately. A diagnostic with mixed periods remains useful even though it cannot qualify for the fixed-period gate.

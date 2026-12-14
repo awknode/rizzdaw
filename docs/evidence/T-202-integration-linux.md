@@ -1,0 +1,70 @@
+# T-202 · Linux integration after the Windows 0.8.3 merge
+
+Comparison source `8732795`; Windows production history through `eb6a407`.
+The [earlier preflights](T-202-linux.md) cover the individual milestones.
+Results here are tied to the named builds. Commands using Cargo below have
+`bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1`
+as a prefix unless a different target is given.
+
+## Reset, cancellation and desktop recovery
+
+At `3ab1795` the filtered `paged stretch::` run passed 32 and failed one.
+The reset test tried to open over an outstanding print without confirming
+discard. The revised test first asserts that ordinary open fails and then
+confirms discard. At `b649d98`, in `arch-recheck`:
+
+```sh
+cargo test --locked -p rizzdaw --lib -- paged stretch:: night_market_paired_gain_journey
+cargo test --locked -p rizz-media --lib stream::
+cargo clippy --locked -p rizzdaw --lib --tests --no-deps -- -D warnings
+```
+
+Exit 0: 36 desktop and 14 media tests passed. Logs: `/tmp/opencode/core-paged-merged.log`
+and `/tmp/opencode/recheck-b649d98.log`. Includes shared invalidation after
+the last read, unpublished-file cleanup without a UI tick, charge retention
+across reset, and a held resample with Stop and rapid rate changes. Later
+fallback and audition changes require separate reruns.
+
+## Offline and plugin checks
+
+At `b649d98` in `arch-delivery`:
+
+```sh
+cargo test --locked -p rizzdaw-cli --lib --bins --test cli --test review
+cargo test --locked -p rizz-engine --test stream_source --test rt_safety
+cargo clippy --locked -p rizzdaw-cli -p rizz-engine -p rizz-media --all-targets --no-deps -- -D warnings
+bash /tmp/opencode/rd-env python3 -B scripts/check-mcp.py --cli "$PWD/target/debug/rizzdaw-cli"
+bash /tmp/opencode/rd-env python3 -B tools/render-parity.py "$PWD/target/debug/rizzdaw-cli" /tmp/opencode/q1-b649d98 --revision b649d9875434a70d66ebcbe2ef0101c0e574514d --profile dev-debug0 --generated-only --plugin /dev/shm/c181/debug/librizz_test_plugin.so --baseline /dev/shm/c181/quick
+```
+
+Exit 0: 51 CLI, 29 streaming/RT tests, two ignored RSS probes. MCP smoke
+passed. The generated oracle rerun produced 70 renders and 140 identical
+comparisons (35 repeats, 70 block pairs, 35 same-host reference comparisons),
+zero differing words and zero maximum and RMS error. CLI SHA-256
+`eead5579f5b117c84957ce5a6ce827fcbd63258a55887c817d9721c570c2c9a6`.
+Logs: `/tmp/opencode/delivery-b649d98.log`, `/tmp/opencode/q1-b649d98/report.json`.
+See [the earlier full Float32 run](T-181-linux.md), [native remaps](T-202-vst3-reconcile-linux.md),
+[CLAP process failure](T-202-clap-fault-linux.md), [restart behavior](T-202-restart-linux.md)
+and [large blocks](T-202-demand-linux.md). The plugin suite at `b649d98`
+passed 67, two ignored. Independent re-review found no remaining blocker in
+the synchronous remap, retry, processing failure and large-block cases.
+
+The separate commands `python3 -B tools/test_link_proposals.py` (9 passed),
+`python3 -B tools/test_workshop_review.py` (19 passed) and
+`python3 -B tools/test_link_proof.py` at `d045257` (16 passed) used no live
+credentials. The [v2 proof](T-195-proof-linux.md) remains a fixture.
+
+## Full gate history and asset review
+
+At `0ff9657`, `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/core-clean-0ff9657 CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 xvfb-run -a bash scripts/check-linux.sh`
+exited 1. Unfiltered summaries: 1,328 passed, 2 failed, 26 ignored. The
+failures were the unconfirmed reset and the asset check. Fault injection
+passed 76. Formatting, Clippy, deny and cleanroom exited 0. Log:
+`/tmp/opencode/core-gate-0ff9657.log`.
+
+`python3 -B tools/check-assets.py --base origin/main` exited 1 before
+`20d1e66`. All 64 reports named one blob already on `main`. With the
+[owner-approved pin](../assets-policy.md), the same command exited 0 at
+`6d2c37c`. A temporary Git repository accepted the exact staged PNG and
+rejected both a one-byte change at the same path and the identical blob at
+`other.png` (exit 1 each). The published Windows PNG is byte-identical.
