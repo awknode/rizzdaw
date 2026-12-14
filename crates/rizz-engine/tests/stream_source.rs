@@ -113,6 +113,84 @@ fn offline_requires_checked_driver_and_matches_resident() {
 }
 
 #[test]
+fn live_eight_tracks_prioritize_audible_pages_over_prefetch() {
+    use rizz_media::stream::Error;
+
+    const BLOCK: usize = 480;
+    let mut p = Proj::new();
+    // Distinct file lengths keep all eight content keys independent.
+    let files: Vec<_> = (0..8).map(|i| wav(96_000 + i)).collect();
+    let mut sources = Vec::new();
+    for file in &files {
+        let (id, source) = add_source(&mut p, file);
+        let decoded = rizz_media::decode_file(&file.0).unwrap().buffer;
+        p.media.buffers.insert(
+            id,
+            Arc::new(VecMediaBuffer::new(
+                decoded.channels().iter().map(|c| c.to_vec()).collect(),
+            )),
+        );
+        p.add_track(track(vec![clip(id, 0, BAR)]));
+        sources.push((id, source));
+    }
+    let expected = render(p.compile(BLOCK), BLOCK, 96_000);
+    let build = || paged_sources(&p, &sources, BLOCK);
+    let mut plan = build();
+    let mut worker = StreamWorker::prepare(&mut plan, 32, 0).unwrap();
+    assert_eq!(worker.pool_stats().pinned_pages, 16);
+    let plan = Arc::new(plan);
+    let mut parts = Engine::create(cfg(BLOCK)).unwrap();
+    parts.handle.submit_plan(plan.clone()).unwrap();
+    parts.engine.start_without_fade();
+    let mut l = [0.; BLOCK];
+    let mut r = [0.; BLOCK];
+    // The first update sees 24 pages in the lookahead. Only 8 are
+    // immediately needed, rising to 16 for a block straddling a boundary.
+    for (start, blocks) in [(0, 80), (65_400, 4), (7_950, 4)] {
+        if start != 0 {
+            parts.engine.set_position_samples(start as i64);
+            assert_no_alloc(|| parts.engine.process_block(&mut [], 0));
+            worker.step().unwrap();
+        }
+        for i in 0..blocks {
+            let pos = start + i * BLOCK;
+            assert_no_alloc(|| parts.engine.process_block(&mut [&mut l, &mut r], BLOCK));
+            let stats = plan.stream_stats();
+            assert_eq!(stats.missing_frames, 0, "block at {pos}: {stats:?}");
+            assert_eq!(l, expected.0[pos..pos + BLOCK]);
+            assert_eq!(r, expected.1[pos..pos + BLOCK]);
+            assert!(worker.step().unwrap());
+            let pool = worker.pool_stats();
+            assert_eq!(pool.pcm_bytes, 32 * 65_536);
+            assert!(pool.leases <= 32 && pool.pinned_pages <= 32);
+            assert_eq!(pool.outstanding, 0);
+            assert_eq!(pool.high_water, 1);
+            assert_eq!(pool.pressure, 0);
+            assert_eq!(pool.failures, 0);
+        }
+    }
+    let stats = plan.stream_stats();
+    assert_eq!(stats.queue_pressure, 0);
+    assert_eq!(stats.recoveries, 0);
+    assert!(!stats.failed);
+
+    // An unaligned prime must fit the first block, not all of lookahead.
+    assert!(StreamWorker::prepare(&mut build(), 32, 7_950).is_ok());
+    assert!(matches!(
+        StreamWorker::prepare(&mut build(), 30, 7_950),
+        Err(Error::Busy)
+    ));
+    let mut offline = PagedRenderer::new(build(), BLOCK, 15).unwrap();
+    offline.start_at(7_950);
+    let before = (l, r);
+    assert!(matches!(
+        offline.render_into(&mut l, &mut r),
+        Err(Error::Busy)
+    ));
+    assert_eq!((l, r), before);
+}
+
+#[test]
 fn live_stall_hides_earlier_layer_then_recovers_without_rt_frees() {
     assert!(alloc_guard::is_installed());
     let file = wav(96_000);
