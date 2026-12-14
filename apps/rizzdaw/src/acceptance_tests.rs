@@ -264,22 +264,33 @@ fn nightdrive_production_acceptance() {
         s.tick().unwrap();
         std::thread::sleep(Duration::from_millis(50));
     }
-    let surge = s
+    // Both the CLAP and VST3 Surge XT variants scan on this machine. Production
+    // policy is strict for multi-port CLAP (unverified multi-port runtime) while
+    // the VST3 variant is supported through CR-006 bus negotiation — exactly what
+    // a user sees in the instrument picker. Require a supported entry and use it.
+    let surges: Vec<_> = s
         .host()
         .registry()
         .plugins()
         .iter()
-        .find(|p| p.is_instrument && p.name == "Surge XT")
-        .cloned();
-    let Some(surge) = surge else {
-        eprintln!("acceptance: Surge XT not scanned — skipping live-instrument stage");
-        finish(&mut s, dir, &base_l, false);
-        return;
+        .filter(|p| p.is_instrument && p.name == "Surge XT")
+        .cloned()
+        .collect();
+    for entry in &surges {
+        eprintln!(
+            "acceptance: Surge XT entry format {:?} supported {}",
+            entry.format,
+            entry.is_supported()
+        );
+    }
+    let Some(surge) = surges.iter().find(|p| p.is_supported()).cloned() else {
+        if surges.is_empty() {
+            eprintln!("acceptance: Surge XT not scanned — skipping live-instrument stage");
+            finish(&mut s, dir, &base_l, false);
+            return;
+        }
+        panic!("at least one Surge XT variant must be supported through CR-006 bus negotiation");
     };
-    assert!(
-        surge.is_supported(),
-        "Surge XT must be supported through CR-006 bus negotiation"
-    );
     let outs = surge
         .audio_ports
         .as_ref()
