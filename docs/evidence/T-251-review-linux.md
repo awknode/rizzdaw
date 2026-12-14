@@ -83,3 +83,48 @@ or retirement. No builds, mutation reruns, Windows gate or runtime checks by
 this reviewer, per static-only assignment. No CR or dependencies requested.
 
 I did not access forbidden sources (§0.2).
+
+## Independent re-review · 0c386b6 → 232a0e5f0a7d0ba7557349817fa97900f36d7d4d
+
+**Request changes: the original square blocker is closed, but a separate
+absolute-boundary error remains.** `modulators.rs:765–774` rounds an f64
+quotient. Unlike `ConstantTempoMap::exact_ticks_to_samples`, it can turn a
+value just below a half into a tie. Static arithmetic probe run here:
+
+```sh
+python3 -B -c 'from fractions import Fraction as F; b=141.0831067675803; print(320*60*48000/(b*960), F(960000)/F(b)-F(13609,2),6804*b/3000)'
+```
+
+Output: `6804.5 -5813/9927841047917914 319.9764861488721`. At 48 kHz the
+exact tick-320 frame is just **below** 6804.5, so §3.1 and core select 6804.
+`position` instead snaps at 6805, leaving frame 6804 in step one. With the
+existing `payload()` (1/8T, no swing), base 200, expect 2000 at 6803 and 20
+at 6804; by inspection the latter stays 2000. Use core-equivalent exact
+rounding for integer starts and checked rational comparisons for swung
+starts. Add that guarded regression and a true half-away tie control.
+
+`State::sample` now supplies V4 the absolute frame and rate. `snap_phase`
+checks both square edges and hold rollover. The guarded tests assert the
+actual cutoff before/on/after 6857 and the 1° shifted 6364 edge, include a
+frame-less negative control and preserve the fractional sine. Batched reads
+exercise lag 34, preroll, reset and delayed wrap across six partitions.
+These are meaningful source tests, not proof of prepared-seek PCM.
+
+Host: call `expand` with actual enabled strips before union/SCC pruning;
+`dependencies` alone leaves empty assignments alive. Self keys are now
+explicitly rejected. Test mixed empty/live macro fanout in integration.
+Rebuild scheduling, solo and PDC, align surviving keys, size lag including
+batch readback, and use delayed stamps and fresh bases. Keep Forge offsets
+unclamped. Guarded resize/reroute probes cover shared suffix and cold
+follower restart. Use fresh plans and `transfer_matching` with a borrowed,
+bounded continuity lookup against the actual outgoing plan; measure resize
+cost. Prepared seeks require revision-checked full replay, no transfer and
+off-RT retirement.
+
+`git diff --check 0c386b6..232a0e5` exited 0. Inspected `git diff 0c386b6 HEAD`
+and ran `grep -E 'test result|error:|FAILED|modulators::|left:|right:|Finished' /tmp/opencode/nl1-8894eaf/T-251-fix.log`:
+13 passed, 86 filtered, dev profile finished; manifest warnings remain.
+No red run shown in that log. Static review only; no builds, tests, mutation
+or gate reruns. No CR or dependencies requested.
+
+I did not access forbidden sources (§0.2).
