@@ -86,3 +86,70 @@ found defaults and test use only for activation and prefix checks. No builds,
 tests, allocator runs, renders, timing or platform gates run (review scope).
 No contract changes or dependencies requested. Lead: fix and regress the
 cases above before host acceptance. I did not access forbidden sources (§0.2).
+
+## Independent static re-review · `060d30aa390fffa1000dd05ec5d2a442747d1f6e`
+
+**Request changes.** Findings 1, 2 and 4 close. The original object-form
+identity and byte-padding repros now behave correctly on first read, but
+findings 3 and 5 have remaining cases. The new JSON feature also affects
+projects without Forge. All repros below are static predictions.
+
+1. **Closed — swap test.** `c550b5d` imports `EngineCommandSink` at
+   `crates/rizz-engine/tests/forge_score.rs:5`. The supplied earlier log
+   includes the successful `engine_renders_the_live_instrument_or_the_print_exactly_once`.
+2. **Closed — WAV fallback.** `1df869b` makes `SynthBudget::parse`
+   (`src/synth.rs:63–69`) decline any wrapper containing the score key,
+   including when its value is null. This is shared by hosted note extraction,
+   synth scheduling and instrument rack layers. The new regression at
+   `tests/forge_score.rs:236–276` compares both DC channels bitwise with
+   a bare WAV for absent, disabled and rejected slots plus an empty pattern.
+3. **High — positional entries evade identity preflight.** `e3d37f2` and
+   `d581517` now check project IDs, all ordinary entity types and repeated
+   v1 source IDs before eligibility (`src/forge_score.rs:227–274`,
+   `src/plan.rs:935,969`). The shared-ID stale/disabled order permutations
+   and the device/media UUID cases are covered. However, take the two-track
+   fixture at `tests/forge_score.rs:195`, enable both, use approved keys and
+   replace one entry object with its values as an array in declaration order:
+   `[id,media,nativeRate,start,length,sourceOffset,gainDb,fadeIn,fadeOut,fadeShape,name,color,passthrough]`.
+   Serde accepts this for `Entry` (38–52,328), but projection to the one-field
+   `Identity` leaves trailing elements, so lines 254–259 silently skip it.
+   Both tracks can activate with the same nested ID. See pinned serde_json
+   `src/de.rs:1072–1088,1954–1965` for sequence handling. Require object
+   shape before accepting any entry and share that check between both reads.
+4. **Closed — detached duplication.** In `apps/rizzdaw/src/session/arrange/duplicate.rs:19–32,159,233–241`
+   a score without a validated replacement now fails before the edit batch.
+   The modeled path uses the same project preflight. `tests.rs:122–142`
+   exercises copying either owner of an ambiguous detached print, checking
+   unchanged document and zero undo entries.
+5. **Medium — raw limits work on input but quarantine is lost on resave.**
+   `d581517` checks borrowed slices before `Wire` decode (107–123,324–328).
+   `060d30a` checks raw JSON per track before lifting, including decompressed
+   containers (`crates/rizz-persist/src/project.rs:192–205`,
+   `project/score_bounds.rs:43–65,91–97`). Both original padding cases are
+   covered on JSON input. Extend `tests/native_slot.rs:75–88`: compact-encode
+   the padded load with its extensions and `Known`, then decode with `Known`.
+   The first track now lifts: blocking was local to `CheckedCodec`, and
+   `mapping/passthrough.rs:41–49,310–315` discarded padding. With atomic save,
+   the reopened modeled slot differs from the opaque snapshot, so verification
+   should fail before replace (`save.rs:295–301,379–389`, `mapping.rs:281–290`).
+   Preserve the rejected representation or durable ineligibility through an
+   unrelated edit and verified save. This repro needs an opting-in codec;
+   production still declines Forge. `decode_json_value` has no original bytes.
+
+**High — CR-002 opaque JSON changes even with `NoCodec`.** Both manifests
+now enable `serde_json/raw_value`. Add an unknown field to an ordinary clip
+in a small project: `"vendor":{"$serde_json::private::RawValue":"42"}`.
+`project.rs:194–196` parses into `Value`. In locally cached serde_json
+1.0.157, `src/raw.rs:358,492–525` and `src/value/de.rs:125–145,1361–1366`
+classify that first key specially and parse the string as JSON. The vendor
+object becomes the number `42` before passthrough capture; a non-JSON string
+instead fails decoding. Verification compares an already altered snapshot.
+Avoid changing ordinary `Value` semantics for byte counting; regress literal
+unknown-object equality in both formats, independently of Forge activation.
+
+`git show --check c550b5d 1df869b e3d37f2 d581517 060d30a 65edc6e` exited 0.
+Inspected `/tmp/opencode/nl1-8894eaf/engine-c550b5d.log`: 162 passed, two
+ignored, zero failed; four Forge score tests and a completed strict engine
+Clippy run. That predates the subsequent fixes. Integrated `060d30a` batch
+pending; no independent Cargo, tests or renders. I did not access forbidden
+sources (§0.2).
