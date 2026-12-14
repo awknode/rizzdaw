@@ -159,64 +159,152 @@ impl Component {
         Err(PluginError::Unsupported("Missing VST3 main bus".into()))
     }
 
+    /// Reads one bus arrangement, falling back to stereo when the plugin
+    /// reports none yet (some plugins only finalize arrangements when asked).
+    unsafe fn arrangement(&self, dir: BusDirection, index: i32) -> SpeakerArrangement {
+        let mut arrangement = 0;
+        // SAFETY: arrangement is a writable integer; read only on success.
+        if unsafe { self.processor.getBusArrangement(dir, index, &mut arrangement) } == kResultOk
+            && arrangement != 0
+        {
+            arrangement
+        } else {
+            SpeakerArr::kStereo
+        }
+    }
+
+    /// Enumerates and negotiates the complete audio bus layout (CR-006).
+    ///
+    /// Steinberg requires the host to address every audio bus in
+    /// `setBusArrangements` and `ProcessData`, regardless of activation
+    /// state. The host proposes stereo on each main bus (index 0) and the
+    /// current arrangement on auxiliary buses, then re-reads the resulting
+    /// arrangements: a plugin may adapt or fall back, and only the actual
+    /// outcome is recorded. Auxiliary buses are never activated; whether the
+    /// resulting layout is insertable is decided by the shared
+    /// [`AudioPortLayout`] rules so scanner and runtime always agree.
     pub fn layout(&self, instrument: bool) -> Result<AudioPortLayout, PluginError> {
-        let inputs = i32::from(!instrument);
-        // The audio adapter has exactly one slot per direction. VST3 can
-        // require slots even for inactive buses, so reject extra audio buses.
-        // SAFETY: called before activation, with one arrangement per bus.
+        let max = rizz_core::plugin_api::MAX_HOST_BUSES as i32;
+        // SAFETY: called before activation. Arrangement arrays cover exactly
+        // the reported bus counts and outlive the synchronous calls.
         unsafe {
-            let counts_match = || {
-                self.component.getBusCount(AUDIO, INPUT) == inputs
-                    && self.component.getBusCount(AUDIO, OUTPUT) == 1
-            };
-            if !counts_match() {
+            let counts = |dir| self.component.getBusCount(AUDIO, dir);
+            let (in_count, out_count) = (counts(INPUT), counts(OUTPUT));
+            if !(0..=max).contains(&in_count) || !(0..=max).contains(&out_count) {
+                return Err(PluginError::Unsupported(format!(
+                    "VST3 audio bus count out of range ({in_count} inputs, {out_count} outputs)"
+                )));
+            }
+            if out_count == 0 {
                 return Err(PluginError::Unsupported(
-                    "Expected one VST3 output and no auxiliary audio buses".into(),
+                    "VST3 plugin has no audio output bus".into(),
                 ));
             }
-            let mut input = SpeakerArr::kStereo;
-            let mut output = SpeakerArr::kStereo;
+            if !instrument && in_count == 0 {
+                return Err(PluginError::Unsupported(
+                    "VST3 effect has no audio input bus".into(),
+                ));
+            }
+            // Bus 0 must be the main bus: the shared layout contract requires
+            // the main port first, and reordering positional VST3 buses would
+            // corrupt ProcessData indexing.
+            let propose = |dir, count| -> Result<Vec<SpeakerArrangement>, PluginError> {
+                let mut arrangements = Vec::with_capacity(count as usize);
+                for index in 0..count {
+                    let mut bus: BusInfo = std::mem::zeroed();
+                    if self.component.getBusInfo(AUDIO, dir, index, &mut bus) != kResultOk {
+                        return Err(PluginError::Unsupported(format!(
+                            "VST3 audio bus {index} enumeration failed"
+                        )));
+                    }
+                    if index == 0 && bus.busType != MAIN {
+                        return Err(PluginError::Unsupported(
+                            "VST3 first audio bus is not the main bus".into(),
+                        ));
+                    }
+                    arrangements.push(if index == 0 {
+                        SpeakerArr::kStereo
+                    } else {
+                        self.arrangement(dir, index)
+                    });
+                }
+                Ok(arrangements)
+            };
+            let mut inputs = propose(INPUT, in_count)?;
+            let mut outputs = propose(OUTPUT, out_count)?;
             // Even kResultFalse can mean a plugin chose a fallback. Verify
-            // the actual resulting arrangement and channel count below.
+            // the actual resulting arrangements and channel counts below.
             self.processor.setBusArrangements(
-                if instrument {
+                if in_count == 0 {
                     ptr::null_mut()
                 } else {
-                    &mut input
+                    inputs.as_mut_ptr()
                 },
-                inputs,
-                &mut output,
-                1,
+                in_count,
+                if out_count == 0 {
+                    ptr::null_mut()
+                } else {
+                    outputs.as_mut_ptr()
+                },
+                out_count,
             );
-            if !counts_match() {
+            if counts(INPUT) != in_count || counts(OUTPUT) != out_count {
                 return Err(PluginError::Unsupported(
-                    "VST3 audio bus count changed".into(),
+                    "VST3 audio bus count changed during negotiation".into(),
                 ));
             }
-            for dir in [INPUT, OUTPUT] {
-                if dir == INPUT && instrument {
-                    continue;
+            // Record the actual post-negotiation channel counts, including
+            // for unusable plugins: a mono or surround main bus is diagnosed
+            // accurately from the layout instead of failing the probe.
+            let collect = |dir, count| -> Result<Vec<u32>, PluginError> {
+                let mut channels = Vec::with_capacity(count as usize);
+                for index in 0..count {
+                    let mut bus: BusInfo = std::mem::zeroed();
+                    if self.component.getBusInfo(AUDIO, dir, index, &mut bus) != kResultOk
+                        || !(0..=rizz_core::plugin_api::MAX_BUS_CHANNELS as i32)
+                            .contains(&bus.channelCount)
+                    {
+                        return Err(PluginError::Unsupported(format!(
+                            "VST3 audio bus {index} channels unreadable or unsound"
+                        )));
+                    }
+                    channels.push(bus.channelCount as u32);
                 }
-                let mut arrangement = 0;
-                if self.bus(AUDIO, dir)?.channelCount != 2
-                    || self.processor.getBusArrangement(dir, 0, &mut arrangement) != kResultOk
-                    || arrangement != SpeakerArr::kStereo
-                {
-                    return Err(PluginError::Unsupported(
-                        "Expected stereo VST3 main audio buses".into(),
-                    ));
-                }
+                Ok(channels)
+            };
+            let inputs = collect(INPUT, in_count)?;
+            let outputs = collect(OUTPUT, out_count)?;
+            if instrument && (!self.note_input() || self.bus(EVENT, INPUT)?.channelCount <= 0) {
+                return Err(PluginError::Unsupported(
+                    "Expected VST3 note input on event bus 0".into(),
+                ));
             }
+            Ok(AudioPortLayout { inputs, outputs })
         }
-        if instrument && (!self.note_input() || self.bus(EVENT, INPUT)?.channelCount <= 0) {
-            return Err(PluginError::Unsupported(
-                "Expected VST3 note input on event bus 0".into(),
-            ));
+    }
+
+    /// Validates the negotiated layout against the shared host rules and
+    /// returns the total audio bus counts for processor preallocation.
+    pub fn validate(&self, instrument: bool) -> Result<(usize, usize), PluginError> {
+        let layout = self.layout(instrument)?;
+        let supported = if instrument {
+            layout.is_host_instrument()
+        } else {
+            layout.is_host_effect()
+        };
+        if !supported {
+            return Err(PluginError::Unsupported(format!(
+                "VST3 audio layout unsupported: inputs {:?}, outputs {:?} (need stereo main buses)",
+                layout.inputs, layout.outputs
+            )));
         }
-        Ok(AudioPortLayout {
-            inputs: vec![2; inputs as usize],
-            outputs: vec![2],
-        })
+        // SAFETY: counts were validated against MAX_HOST_BUSES in layout().
+        unsafe {
+            Ok((
+                self.component.getBusCount(AUDIO, INPUT) as usize,
+                self.component.getBusCount(AUDIO, OUTPUT) as usize,
+            ))
+        }
     }
 
     pub fn activate(
@@ -225,7 +313,7 @@ impl Component {
         block: i32,
         instrument: bool,
     ) -> Result<(u32, u32), PluginError> {
-        self.layout(instrument)?;
+        self.validate(instrument)?;
         let mut setup = ProcessSetup {
             processMode: ProcessModes_::kRealtime as _,
             symbolicSampleSize: SAMPLE32,
@@ -247,13 +335,13 @@ impl Component {
                 (EVENT, OUTPUT, false),
             ] {
                 let count = self.component.getBusCount(media, dir);
-                if !(0..=256).contains(&count)
-                    || (media == AUDIO && count != i32::from(enabled))
-                    || (enabled && count == 0)
-                {
+                if !(0..=256).contains(&count) || (enabled && count == 0) {
                     self.disable_buses();
                     return Err(PluginError::ActivateFailed("Invalid VST3 bus count".into()));
                 }
+                // Only the main bus of each direction is activated (CR-006).
+                // Auxiliary buses stay inactive: the plugin must not process
+                // them, and ProcessData carries zero-channel entries for them.
                 for index in 0..count {
                     let on = enabled && index == 0;
                     if self.component.activateBus(media, dir, index, u8::from(on)) != kResultOk {
@@ -276,6 +364,18 @@ impl Component {
                 self.processor.getLatencySamples(),
                 self.processor.getTailSamples(),
             ))
+        }
+    }
+
+    /// Total audio bus counts after activation, for processor preallocation.
+    /// ProcessData must carry an entry for every bus, active or not.
+    pub fn audio_bus_counts(&self) -> (usize, usize) {
+        // SAFETY: read-only enumeration on the UI thread.
+        unsafe {
+            (
+                self.component.getBusCount(AUDIO, INPUT).max(0) as usize,
+                self.component.getBusCount(AUDIO, OUTPUT).max(0) as usize,
+            )
         }
     }
 

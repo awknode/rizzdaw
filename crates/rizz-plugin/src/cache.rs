@@ -49,8 +49,10 @@ pub(crate) fn descriptor_matches(path: &Path, d: &PluginDescriptor) -> bool {
         })
 }
 
-/// Current cache format version.
-pub const CACHE_FORMAT_VERSION: u32 = 1;
+/// Current cache format version. Version 2 (CR-006): VST3 bus probing was
+/// restricted to exactly stereo-in/stereo-out before this version, so older
+/// successful VST3 entries under-report usable layouts and are rescanned.
+pub const CACHE_FORMAT_VERSION: u32 = 2;
 
 /// File name of the CLAP cache inside the cache folder.
 pub const CLAP_CACHE_FILE_NAME: &str = "clap-cache.json";
@@ -229,9 +231,9 @@ impl ScanCache {
             || !descriptor
                 .audio_ports
                 .as_ref()
-                .is_some_and(|p| p.inputs.is_empty() && p.outputs == [2])
+                .is_some_and(|p| p.is_host_instrument())
         {
-            return Err("Expected a stereo instrument with no audio inputs".into());
+            return Err("Expected an instrument with a stereo main output".into());
         }
         if !entry.is_current() {
             return Err("Instrument cache entry changed or invalid; rescan plugins".into());
@@ -287,6 +289,15 @@ impl ScanCache {
         for entry in &mut cache.entries {
             entry.validate();
         }
+        if cache.format_version < 2 {
+            // CR-006: successful VST3 entries were probed with stereo-only
+            // validation. Drop them so they rescan with bus negotiation;
+            // CLAP entries and failure records remain valid.
+            cache
+                .entries
+                .retain(|entry| !crate::vst3::binary_path(&entry.key.path) || entry.is_failed());
+        }
+        cache.format_version = CACHE_FORMAT_VERSION;
         Ok(cache)
     }
 

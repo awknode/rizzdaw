@@ -13,6 +13,9 @@ struct Probe {
     gain: Cell<f32>,
     voice: Cell<(i32, i16, f32)>,
     events: Cell<i32>,
+    // Total audio bus counts the double represents (input, output). Effects
+    // default to one stereo input; instruments to none. CR-006.
+    buses: Cell<(i32, i32)>,
 }
 
 impl Class for Probe {
@@ -27,7 +30,20 @@ impl Probe {
 
 fn checkout(probe: &ComWrapper<Probe>, controls: &Arc<Controls>, instrument: bool) -> VstProcessor {
     let processor = probe.as_com_ref::<IAudioProcessor>().unwrap();
-    VstProcessor::new(processor.as_ptr(), controls.clone(), 4, instrument)
+    let buses = probe.buses.get();
+    let buses = if buses == (0, 0) {
+        (i32::from(!instrument), 1)
+    } else {
+        buses
+    };
+    probe.buses.set(buses);
+    VstProcessor::new(
+        processor.as_ptr(),
+        controls.clone(),
+        4,
+        instrument,
+        (buses.0 as usize, buses.1 as usize),
+    )
 }
 
 impl IAudioProcessorTrait for Probe {
@@ -47,8 +63,27 @@ impl IAudioProcessorTrait for Probe {
         // process and uses the negotiated channel counts and block size.
         unsafe {
             let d = &*data;
-            if d.numOutputs != 1 || !(1..=4).contains(&d.numSamples) || d.symbolicSampleSize != 0 {
+            let (ins, outs) = self.buses.get();
+            if d.numOutputs != outs
+                || d.numInputs != ins
+                || !(1..=4).contains(&d.numSamples)
+                || d.symbolicSampleSize != 0
+            {
                 return kResultFalse;
+            }
+            // Steinberg: an entry for every bus regardless of activation;
+            // deactivated buses carry zero channels and no buffers.
+            for i in 1..d.numOutputs {
+                let entry = &*d.outputs.add(i as usize);
+                if entry.numChannels != 0 || !entry.__field0.channelBuffers32.is_null() {
+                    return kResultFalse;
+                }
+            }
+            for i in 1..d.numInputs {
+                let entry = &*d.inputs.add(i as usize);
+                if entry.numChannels != 0 || !entry.__field0.channelBuffers32.is_null() {
+                    return kResultFalse;
+                }
             }
             let mut gain = [self.gain.get(); 4];
             let Some(params) = ComRef::from_raw(d.inputParameterChanges) else {
@@ -84,7 +119,7 @@ impl IAudioProcessorTrait for Probe {
             }
             let mut signal = [self.voice.get().2; 4];
             if let Some(notes) = ComRef::from_raw(d.inputEvents) {
-                if d.numInputs != 0 || !d.inputs.is_null() {
+                if d.numInputs != 0 {
                     return kResultFalse;
                 }
                 self.events.set(self.events.get() + notes.getEventCount());
@@ -108,7 +143,7 @@ impl IAudioProcessorTrait for Probe {
                     }
                     signal[event.sampleOffset as usize..].fill(self.voice.get().2);
                 }
-            } else if d.numInputs != 1 || d.inputs.is_null() {
+            } else if d.numInputs < 1 || d.inputs.is_null() {
                 return kResultFalse;
             }
             for ch in 0..2 {

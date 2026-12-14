@@ -5,6 +5,11 @@ use std::{
 };
 pub const FX: &str = "vst3:52495a5a465854524741494e00000001";
 pub const SYNTH: &str = "vst3:52495a5a4658545253594e5400000002";
+pub const SIDECHAIN: &str = "vst3:52495a5a465854525343445500000003";
+pub const MULTIOUT: &str = "vst3:52495a5a465854524d554c5400000004";
+pub const MONO: &str = "vst3:52495a5a465854524d4f4e4f00000005";
+pub const WIDE: &str = "vst3:52495a5a465854525749444500000006";
+pub const AUXES: &str = "vst3:52495a5a465854524155584500000007";
 
 pub fn fixture() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();

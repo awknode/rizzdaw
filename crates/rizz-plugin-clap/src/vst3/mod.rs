@@ -212,7 +212,7 @@ impl VstInstance {
         if self.is_active() {
             return Err(PluginError::AlreadyActivated);
         }
-        self.component.layout(true)?;
+        self.component.validate(true)?;
         self.keyboard
             .get_or_insert_with(|| Arc::new(Keyboard::new()));
         Ok(())
@@ -229,6 +229,7 @@ impl VstInstance {
             self.controls.clone(),
             active.block,
             self.keyboard.is_some(),
+            self.component.audio_bus_counts(),
         ))
     }
 

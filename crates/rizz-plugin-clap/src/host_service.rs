@@ -724,10 +724,15 @@ impl PluginHostService {
             {
                 return Err(PluginError::Unsupported("Enable this trusted instrument for this session first (--trust-instruments in CLI render)".into()));
             }
-        } else if !desc.is_effect || !desc.is_supported_phase1() {
-            return Err(PluginError::Unsupported(
-                "not a stereo effect with one stereo input and one stereo output".into(),
-            ));
+        } else if !desc.is_effect || !desc.is_supported() {
+            let reason = match &desc.audio_ports {
+                Some(layout) => format!(
+                    "unsupported audio layout (inputs {:?}, outputs {:?}): need a stereo main input and output; auxiliary buses are fine",
+                    layout.inputs, layout.outputs
+                ),
+                None => "audio layout unknown or unusable: rescan plugins".into(),
+            };
+            return Err(PluginError::Unsupported(reason));
         }
         let vst3 = plugin_id.starts_with("vst3:");
         if vst3 != rizz_plugin::is_vst3_binary(&desc.path) {

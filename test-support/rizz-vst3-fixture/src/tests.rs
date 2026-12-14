@@ -26,9 +26,9 @@ fn factory_bus_and_parameter_contracts() {
             .unwrap()
             .cast::<IPluginFactory2>()
             .unwrap();
-        assert_eq!(factory.countClasses(), 2);
+        assert_eq!(factory.countClasses(), 7);
         let mut info: PClassInfo2 = zeroed();
-        assert_ne!(factory.getClassInfo2(2, &mut info), kResultOk);
+        assert_ne!(factory.getClassInfo2(7, &mut info), kResultOk);
         for (index, category, title, id) in
             [(0, "Fx", "Gain", 1), (1, "Instrument|Synth", "Level", 2)]
         {
