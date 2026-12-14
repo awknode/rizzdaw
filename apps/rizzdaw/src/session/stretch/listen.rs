@@ -23,7 +23,7 @@ impl Job {
     ) -> Result<Self, String> {
         Self::start_with(workers, edit, source, analyze, |frames, rate, active| {
             let mut player = Audition::default();
-            player.play(frames, rate, false)?;
+            player.play_if(frames, rate, false, active)?;
             monitor(active, || {
                 player.poll();
                 player.position().is_some()

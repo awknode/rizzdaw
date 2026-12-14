@@ -102,6 +102,35 @@ fn paged_reopen_seek_undo_and_retire() {
 }
 
 #[test]
+fn paged_fallback_snapshot_survives_same_shape_replacement_after_hash() {
+    use rizz_media::import::VerifiedSnapshot;
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let s = project(root.path());
+    let media = s.document().media().values().next().unwrap();
+    let path = root.path().join("source.wav");
+    let len = path.metadata().unwrap().len();
+    assert!(VerifiedSnapshot::capture(&path, media, len - 1).is_err());
+    let snapshot = VerifiedSnapshot::capture(&path, media, len).unwrap();
+    // Replace the bytes in place between verification and the first packet.
+    // An open descriptor alone would still observe the new samples.
+    write(&path, -8192);
+    assert!(VerifiedSnapshot::capture(&path, media, len).is_err());
+    let output = snapshot
+        .import(rizz_media::ImportOptions {
+            engine_rate: Some(44_100),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(output.path, path);
+    assert_eq!(output.media_id, media.id());
+    assert_eq!(&output.content_hash, media.content_hash());
+    assert_eq!(output.native.channel(0)[48000], 0.25);
+    let rendered = output.resampled.unwrap();
+    assert_eq!(rendered.sample_rate(), 44_100);
+    assert!(rendered.channel(0)[44100] > 0.24);
+}
+
+#[test]
 fn paged_first_wrong_rate_fallback_checks_digest_before_decode() {
     let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let mut s = project(root.path());

@@ -8,6 +8,7 @@
 //! for completion. On failure, [`ImportError`] carries the file name and a
 //! reason suitable for a toast.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -17,7 +18,7 @@ use rizz_core::document::{Blake3Hex, MediaRef};
 
 use crate::buffer::DecodedBuffer;
 use crate::cache::MediaCache;
-use crate::decode::{MediaWarning, decode_file_with_progress};
+use crate::decode::{DecodedAudio, MediaWarning, decode_file_with_progress, decode_snapshot};
 use crate::error::MediaError;
 use crate::hash::{hash_file_with_progress, to_hex};
 use crate::peaks::{PeakCache, PeakPyramid, PeaksOrigin};
@@ -293,21 +294,93 @@ fn finish(shared: &Shared, outcome: Outcome) {
     shared.cv.notify_all();
 }
 
+/// A worker-side immutable input for verified resident fallback. The path is
+/// retained for format hints and project identity, never reopened for decode.
+pub struct VerifiedSnapshot {
+    path: PathBuf,
+    media: MediaRef,
+    hash: blake3::Hash,
+    bytes: Vec<u8>,
+}
+
+impl VerifiedSnapshot {
+    /// Capture one regular file within the caller's remaining byte budget.
+    ///
+    /// # Errors
+    /// Rejects oversize, unreadable, truncated, growing or mismatched files.
+    pub fn capture(path: &Path, media: &MediaRef, max_bytes: u64) -> Result<Self, MediaError> {
+        let mut file = std::fs::File::open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata.len() > max_bytes {
+            return Err(MediaError::Unsupported(
+                "file exceeds resident snapshot budget or is not a regular file".into(),
+            ));
+        }
+        let len = usize::try_from(metadata.len())
+            .map_err(|_| MediaError::Unsupported("snapshot too large".into()))?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(len)
+            .map_err(|_| MediaError::Unsupported("cannot allocate resident snapshot".into()))?;
+        bytes.resize(len, 0);
+        file.read_exact(&mut bytes)?;
+        let hash = blake3::hash(&bytes);
+        if file.read(&mut [0])? != 0 || &to_hex(&hash) != media.content_hash() {
+            return Err(MediaError::Corrupt(
+                "Content hash changed. Locate the original file.".into(),
+            ));
+        }
+        Ok(Self {
+            path: path.to_owned(),
+            media: media.clone(),
+            hash,
+            bytes,
+        })
+    }
+
+    /// Verified bytes for read-only header checks.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Decode the captured bytes and keep the verified media ID.
+    ///
+    /// # Errors
+    /// Returns decode, native metadata mismatch or resampling errors.
+    pub fn import(self, mut options: ImportOptions) -> Result<ImportOutput, MediaError> {
+        let decoded = decode_snapshot(&self.path, self.bytes, &self.media)?;
+        if decoded.native_rate() != self.media.native_rate()
+            || decoded.buffer.frames() as u64 != self.media.length_frames()
+            || decoded.buffer.num_channels() != usize::from(self.media.channels())
+        {
+            return Err(MediaError::Corrupt(
+                "verified audio disagrees with saved audio format".into(),
+            ));
+        }
+        options.media_id = Some(self.media.id());
+        finish_import(&self.path, &options, &blocking_state(), self.hash, decoded)
+    }
+}
+
 /// Runs the import synchronously on the current thread (used by the worker;
 /// also handy for CLI tools).
 ///
 /// # Errors
 /// Any [`MediaError`] from hashing, decoding, or resampling.
 pub fn import_blocking(path: &Path, options: &ImportOptions) -> Result<ImportOutput, MediaError> {
-    let shared = Shared {
+    run_import(path, options, &blocking_state())
+}
+
+fn blocking_state() -> Shared {
+    Shared {
         progress: AtomicU32::new(0),
         cancel: AtomicBool::new(false),
         finished: AtomicBool::new(false),
         succeeded: AtomicBool::new(false),
         result: Mutex::new(None),
         cv: Condvar::new(),
-    };
-    run_import(path, options, &shared)
+    }
 }
 
 fn run_import(
@@ -326,6 +399,17 @@ fn run_import(
         shared.set_progress(W_HASH + p * W_DECODE);
         !cancelled()
     })?;
+    finish_import(path, options, shared, hash, decoded)
+}
+
+fn finish_import(
+    path: &Path,
+    options: &ImportOptions,
+    shared: &Shared,
+    hash: blake3::Hash,
+    decoded: DecodedAudio,
+) -> Result<ImportOutput, MediaError> {
+    let cancelled = || shared.cancel.load(Ordering::Relaxed);
     let native = Arc::new(decoded.buffer);
     let media_id = options.media_id.unwrap_or_default();
 
