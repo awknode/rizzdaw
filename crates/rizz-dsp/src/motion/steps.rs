@@ -68,23 +68,31 @@ pub fn steps(table: &[Step], swing: f32, pos: Position) -> f32 {
         return 0.0;
     }
     let division = f64::from(pos.division);
-    let swing = f64::from(clamp_finite(swing, 0.0, 0.0, 0.6));
+    let swing = if swing.is_finite() {
+        // Recover the f32's decimal setting (0.3 widens as 0.3000000119)
+        // before clamping the 60% cap in f64.
+        ((f64::from(swing) * 1e7).round() / 1e7).clamp(0.0, 0.6)
+    } else {
+        0.0
+    };
     let pair = 2.0 * division;
     let cycle_float = (pos.tick / pair).floor();
     let cycle = sat_i64(cycle_float);
-    let remainder = (pos.tick - cycle_float * pair).clamp(0.0, pair);
-    let odd_start = division * (1.0 + swing);
-    let (index, local) = if remainder >= odd_start {
-        let length = division * (1.0 - swing);
+    let delay = division * swing;
+    let odd_start = division + delay;
+    let cycle_start = cycle_float * pair;
+    let odd_boundary = cycle_start + odd_start;
+    let (index, local) = if pos.tick >= odd_boundary {
+        let length = division - delay;
         let local = if length > 0.0 {
-            ((remainder - odd_start) / length).clamp(0.0, 1.0)
+            ((pos.tick - odd_boundary) / length).clamp(0.0, 1.0)
         } else {
             0.0
         };
         (cycle.wrapping_mul(2).wrapping_add(1), local)
     } else {
         let local = if odd_start > 0.0 {
-            (remainder / odd_start).clamp(0.0, 1.0)
+            ((pos.tick - cycle_start) / odd_start).clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -145,6 +153,59 @@ mod tests {
     fn glide() {
         assert_eq!(steps(&pair(1.0), 0.0, at(360.0)), 0.5);
         assert_eq!(steps(&pair(1.0), 0.0, at(480.0)), 1.0);
+    }
+
+    #[test]
+    fn steps_max_swing_boundaries_positive_and_negative() {
+        let sample = |tick| steps(&pair(0.0), 0.6, at(tick));
+        assert_eq!(sample(768.0_f64.next_down()), -1.0);
+        assert_eq!(sample(768.0), 1.0);
+        assert_eq!(sample((-192.0_f64).next_down()), -1.0);
+        assert_eq!(sample(-192.0), 1.0);
+        assert_eq!(sample(959.999), 1.0);
+        assert_eq!(sample(960.0), -1.0);
+
+        let glided = |tick| steps(&pair(1.0), 0.6, at(tick));
+        assert_eq!(glided(384.0), 0.0);
+        assert_eq!(glided(768.0), 1.0);
+        assert_eq!(glided(864.0), 0.0);
+        assert_eq!(glided(960.0), -1.0);
+    }
+
+    #[test]
+    fn steps_decimal_swing_fractional_boundaries() {
+        for (swing, division, odd_start) in [
+            (0.1_f32, 480_u32, 528.0_f64),
+            (0.2, 480, 576.0),
+            (0.3, 480, 624.0),
+            (0.4, 480, 672.0),
+            (0.55, 480, 744.0),
+            (0.58, 480, 758.4),
+            (0.6, 480, 768.0),
+            (0.3, 960, 1248.0),
+            (0.55, 960, 1488.0),
+        ] {
+            let sample = |tick| {
+                steps(
+                    &pair(0.0),
+                    swing,
+                    Position {
+                        tick,
+                        division,
+                        seed: 0,
+                    },
+                )
+            };
+            let pair = 2.0 * f64::from(division);
+            assert_eq!(sample(odd_start.next_down()), -1.0, "{swing} {division}");
+            assert_eq!(sample(odd_start), 1.0, "{swing} {division}");
+            assert_eq!(
+                sample((odd_start - pair).next_down()),
+                -1.0,
+                "negative {swing} {division}"
+            );
+            assert_eq!(sample(odd_start - pair), 1.0, "negative {swing} {division}");
+        }
     }
 
     #[test]

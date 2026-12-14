@@ -81,6 +81,28 @@ mod tests {
     }
 
     #[test]
+    fn random_counter_reference_and_quarter_weight() {
+        let seed = 0x1234_5678_9abc_def0;
+        for (index, top24) in [(-2, 0x380a35), (-1, 0x9629f5), (0, 0x161922)] {
+            let pos = Position {
+                tick: index as f64 * 480.0,
+                division: 480,
+                seed,
+            };
+            assert_eq!(random(pos, false), 2.0 * top24 as f32 / 16_777_216.0 - 1.0);
+        }
+        let at = |tick| Position {
+            tick,
+            division: 480,
+            seed,
+        };
+        let a = random(at(0.0), false);
+        let b = random(at(480.0), false);
+        let quarter = a + (b - a) * (5.0 / 32.0);
+        assert!((random(at(120.0), true) - quarter).abs() < 1e-6);
+    }
+
+    #[test]
     fn random_finite_and_allocation_guards() {
         for tick in [
             f64::NAN,

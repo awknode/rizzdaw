@@ -40,6 +40,9 @@ fn one_pole_coeff(rate: u32, ms: f32, rise: bool) -> f32 {
 }
 
 /// Stereo-linked envelope follower with attack/release, dB gain and focus.
+///
+/// Off-RT: construction and retirement/drop allocate and free V2 filter
+/// buffers when focus is enabled. Keep both off the audio callback.
 pub struct Follower {
     envelope: f32,
     attack: f32,
@@ -49,6 +52,7 @@ pub struct Follower {
 }
 
 impl Follower {
+    /// Off-RT: allocates two V2 filter state buffers when `focus_hz` is set.
     pub fn new(
         rate: u32,
         attack_ms: f32,
@@ -85,6 +89,7 @@ impl Follower {
         }
     }
 
+    /// Real-time safe: updates persistent stereo filter and envelope state.
     pub fn push(&mut self, input: [f32; 2]) -> f32 {
         let mut channels = [sanitize(input[0]), sanitize(input[1])];
         if let Some((filters, params)) = &mut self.focus {
