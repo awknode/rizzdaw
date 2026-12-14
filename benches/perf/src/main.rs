@@ -24,13 +24,14 @@ fn main() -> Result<()> {
         #[cfg(feature = "ui")]
         [cmd] if cmd == "shell" => ui::run(None),
         [cmd, dir] if cmd == "generate" => fixture::generate(Path::new(dir)),
+        [cmd, dir] if cmd == "generate-inspire" => fixture::generate_inspire(Path::new(dir)),
         [cmd, dir, cli] if cmd == "render" => render::run(Path::new(dir), Path::new(cli)),
         [cmd, dir] if cmd == "engine" => engine::run(Path::new(dir), 600),
         [cmd, dir, seconds] if cmd == "engine" => {
             engine::run(Path::new(dir), seconds.to_string_lossy().parse()?)
         }
         _ => bail!(
-            "usage: rizz-perf generate NEW_DIR | render DIR CLI | engine DIR [SECONDS] | matrix CASE scan|index (via matrix.py)\nwith --features ui: ui DIR | shell"
+            "usage: rizz-perf generate NEW_DIR | generate-inspire NEW_DIR | render DIR CLI | engine DIR [SECONDS] | matrix CASE scan|index (via matrix.py)\nwith --features ui: ui DIR | shell"
         ),
     }
 }
