@@ -80,6 +80,7 @@ struct ReorderDrag {
 #[derive(Debug, Default)]
 pub struct DeviceChainView {
     gestures: GestureTracker,
+    filter_drag: Option<egui::Id>,
     reorder: Option<ReorderDrag>,
 }
 
@@ -90,9 +91,18 @@ impl DeviceChainView {
         Self::default()
     }
 
+    /// A hidden panel won't receive the pointer release. Only its current
+    /// owner may close the controller gesture, once.
+    pub(crate) fn interrupt_filter(&mut self) -> bool {
+        self.filter_drag
+            .take()
+            .is_some_and(|id| self.gestures.cancel(id))
+    }
+
     /// Draws the horizontal device chain and returns emitted intent.
     pub fn show(&mut self, ui: &mut Ui, data: &DeviceChainData) -> Vec<DeviceChainAction> {
         let mut out = Vec::new();
+        let previous = self.filter_drag.take();
         egui::ScrollArea::horizontal()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -125,6 +135,14 @@ impl DeviceChainView {
                     ui.add_space(12.0);
                 });
             });
+        // A removed/bypassed card or lost capture may never see drag_stopped.
+        // Close its gesture before any new owner emits edits.
+        if let Some(id) = previous
+            && self.filter_drag != Some(id)
+            && self.gestures.cancel(id)
+        {
+            out.insert(0, DeviceChainAction::EndGesture);
+        }
         out
     }
 
@@ -208,29 +226,15 @@ impl DeviceChainView {
                 match kind {
                     Some(BuiltinKind::Equalizer) => equalizer::show(ui, device, &mut body_actions),
                     Some(BuiltinKind::Filter) => {
-                        let settings = filter_settings(&device.params);
-                        let rect =
-                            Rect::from_min_size(ui.cursor().min, Vec2::new(width - 26.0, 76.0));
-                        let (_, response) =
-                            ui.allocate_exact_size(rect.size(), Sense::click_and_drag());
-                        response.widget_info(|| {
-                            WidgetInfo::slider(
-                                device.enabled,
-                                f64::from(settings.freq_hz),
-                                "Filter frequency and gain handle",
-                            )
+                        ui.push_id(("filter", device.id), |ui| {
+                            self.filter_card(
+                                ui,
+                                device,
+                                width,
+                                chain.sample_rate,
+                                &mut body_actions,
+                            );
                         });
-                        paint_filter_curve(ui, rect, &settings, chain.sample_rate, device.enabled);
-                        self.filter_handle_input(
-                            ui,
-                            &response,
-                            rect,
-                            device,
-                            &settings,
-                            &mut body_actions,
-                        );
-                        ui.add_space(4.0);
-                        self.param_rows(ui, device, 5, &mut body_actions);
                     }
                     Some(BuiltinKind::Compressor) => {
                         ui.horizontal(|ui| {
@@ -375,47 +379,104 @@ impl DeviceChainView {
         }
     }
 
-    fn filter_handle_input(
+    fn filter_commands(
         &mut self,
-        ui: &Ui,
+        edits: &mut Vec<EditEvent>,
         response: &egui::Response,
-        rect: Rect,
+        label: &str,
+        commands: Vec<EditCommand>,
+    ) {
+        if response.dragged() {
+            self.filter_drag = Some(response.id);
+        }
+        self.gestures.commands(edits, response, label, commands);
+    }
+
+    fn filter_card(
+        &mut self,
+        ui: &mut Ui,
         device: &DeviceCardData,
-        settings: &rizz_dsp::FilterSettings,
+        width: f32,
+        sample_rate: u32,
         out: &mut Vec<DeviceChainAction>,
     ) {
-        let mut cmds = Vec::new();
-        if response.dragged()
-            && let Some(pos) = response.interact_pointer_pos()
-        {
-            let xn = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-            let yn = ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
-            let freq = visuals::norm_to_freq(xn);
-            if (freq - settings.freq_hz).abs() / settings.freq_hz.max(1.0) > 0.0005 {
-                cmds.push(EditCommand::SetParam {
-                    device: device.id,
-                    key: "freq_hz".to_owned(),
-                    value: freq,
-                });
-            }
-            if visuals::filter_uses_gain(settings.mode) {
-                let gain = visuals::filter_y_to_db(yn);
-                if (gain - settings.gain_db).abs() > 0.03 {
-                    cmds.push(EditCommand::SetParam {
-                        device: device.id,
-                        key: "gain_db".to_owned(),
-                        value: gain,
-                    });
-                }
-            }
-        }
+        use crate::vm::filter::{FilterCard, Intent};
+        let card = FilterCard::new(device.id, device.enabled, |key| {
+            visuals::param_value(&device.params, key)
+        });
+        let settings = card.settings();
+        let sense = if device.enabled {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        };
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width - 26.0, 76.0), sense);
+        let dual = visuals::filter_uses_gain(settings.mode);
+        let label = if dual {
+            "Filter frequency and gain handle"
+        } else {
+            "Filter frequency handle"
+        };
+        let help = if !device.enabled {
+            "Filter bypassed. Enable it to edit."
+        } else if dual {
+            "Drag horizontally for frequency and vertically for gain. Focus the Frequency or Gain knob and use arrow keys or Enter."
+        } else {
+            "Drag horizontally for frequency. Focus the Frequency knob and use arrow keys or Enter."
+        };
+        response
+            .widget_info(|| WidgetInfo::slider(device.enabled, f64::from(settings.freq_hz), label));
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_description(help));
+        let response = response.on_hover_text(help);
+        paint_filter_curve(ui, rect, &settings, sample_rate, device.enabled);
+        let interactive = device.enabled && ui.input(|i| i.focused);
         let mut edits = Vec::new();
-        self.gestures
-            .commands(&mut edits, response, "Filter Curve", cmds);
-        out.extend(edits.into_iter().map(DeviceChainAction::from));
-        if response.dragged() {
+        let commands = if interactive
+            && response.dragged()
+            && let Some(p) = response.interact_pointer_pos()
+        {
             ui.ctx().request_repaint();
+            card.commands(Intent::Drag([
+                (p.x - rect.left()) / rect.width(),
+                (p.y - rect.top()) / rect.height(),
+            ]))
+        } else {
+            Vec::new()
+        };
+        if interactive {
+            self.filter_commands(&mut edits, &response, "Filter Curve", commands);
         }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for &(desc, old) in card.controls() {
+                let mut value = old;
+                let response = ui.add(
+                    ParamKnob::new(&mut value, desc)
+                        .diameter(34.0)
+                        .enabled(device.enabled),
+                );
+                if !interactive {
+                    continue;
+                }
+                let commands = if response.changed() {
+                    card.commands(Intent::Set {
+                        key: desc.key,
+                        value,
+                    })
+                } else {
+                    Vec::new()
+                };
+                self.filter_commands(
+                    &mut edits,
+                    &response,
+                    &format!("{} {}", device.title, desc.name),
+                    commands,
+                );
+            }
+        });
+        out.extend(edits.into_iter().map(DeviceChainAction::from));
     }
 
     fn param_rows(
