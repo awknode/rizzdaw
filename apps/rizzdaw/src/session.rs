@@ -648,6 +648,7 @@ impl Session {
     // and still have the correct absolute fallback. Let the regular import
     // worker verify that candidate once before asking the user to locate it.
     fn retry_absolute_media(&mut self, previous_missing: usize) {
+        let mut retries = Vec::new();
         for id in self.media.missing.split_off(previous_missing) {
             let Some(media) = self.editor.document().media().get(&id).cloned() else {
                 continue;
@@ -661,11 +662,12 @@ impl Session {
                 && absolute.is_file()
             {
                 self.media.candidates.insert(id, absolute.to_owned());
-                self.media.locate(absolute.to_owned(), media, &self.audio);
+                retries.push((absolute.to_owned(), media));
             } else {
                 self.media.missing.push(id);
             }
         }
+        self.media.locate_batch(retries, &self.audio);
     }
 
     pub(crate) fn begin_frame(&mut self) -> Result<(), String> {
@@ -699,6 +701,10 @@ impl Session {
         }
         if self.media.missing.len() > previous_missing {
             self.retry_absolute_media(previous_missing);
+        }
+        if changed || self.audio.pages.rate_pending || self.paged_generation() != generation {
+            self.media
+                .refresh_rate(self.editor.document(), &mut self.audio, changed);
         }
         self.notices.append(&mut self.plugins.warnings);
         self.notices.append(&mut self.media.notices);

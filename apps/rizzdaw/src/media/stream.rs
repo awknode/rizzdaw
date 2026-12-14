@@ -14,6 +14,7 @@ pub(super) fn reopen(
     options: ImportOptions,
     cache: &MediaCache,
     budget: &Weak<Mutex<u128>>,
+    reuse_peaks: bool,
 ) -> Result<Decoded, String> {
     let rate = options.engine_rate.ok_or("Missing engine rate")?;
     let expected = media
@@ -38,7 +39,11 @@ pub(super) fn reopen(
                 warnings.push(format!("Cannot cache waveform: {e}"));
             }
             drop(peaks);
-            let bins = atlas(&source, current).map_err(|e| e.to_string())?;
+            let bins = if reuse_peaks {
+                Vec::new()
+            } else {
+                atlas(&source, current).map_err(|e| e.to_string())?
+            };
             return Ok(Decoded {
                 media: media.clone().with_path_absolute(path.to_string_lossy()),
                 name: path
@@ -71,7 +76,12 @@ pub(super) fn reopen(
             "Resident fallback ({reason:?}) exceeds 512 MiB reopen budget"
         ));
     }
-    let mut file = decode(path, Some(media), options, cache)?;
+    // A rate fallback may happen long after reopen. Reject a replacement
+    // before allocating buffers based on the original file's admission cost.
+    if reuse_peaks && rizz_media::hash_file(path).map_err(|e| e.to_string())? != expected {
+        return Err("Content hash changed. Locate the original file.".into());
+    }
+    let mut file = decode_resident(path, Some(media), options, cache, reuse_peaks)?;
     *fallback_bytes += cost;
     file.warnings
         .push(format!("{}: resident audio ({reason:?})", file.name));

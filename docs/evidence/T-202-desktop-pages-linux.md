@@ -1,5 +1,49 @@
 # T-202 · Desktop WAV page preview · Linux
 
+## Independent review follow-up · 2026-12-14
+
+On the integrated `f997ce1` Windows 0.8.3-based tree, red `2b68602`, fix
+`d593d35`. This supersedes the original rate-switch limitation below.
+
+- Stop reaches the audible graph while a prime is pending. Earlier deferred
+  Play is discarded; musical seeks stay queued for the new graph. The reset
+  deadline applies even with a pending prime. Expiry blocks recovery, closes
+  the draft handoff and preserves the worker charge until thread retirement.
+  A fake callback and deliberately unfilled handoff exercise both cases.
+- Collect and rate fallback reuse verified native peaks by project media ID
+  and digest. Tests require the same atlas `Arc` after each operation.
+- R-IO-03: after a device switch, reverify the bound WAV on a worker, apply
+  the existing shared resident admission estimate, and resample before
+  submitting Seek/Play. Replacement with another valid WAV leaves the ID
+  missing, the cache empty and automatic playback stopped. A fake 48 → 44.1
+  kHz switch preserved tick 960 while stopped (24,000 → 22,050 samples)
+  and tick 970 while playing (24,250 → 22,280 before a 256-frame block).
+  Converted media stays resident until reopen. The admission limit can
+  reject large projects. Reverification is not a filesystem snapshot.
+- A batch of nine incorrect relative paths now retries all nine saved
+  absolute paths on a single worker. The manual Locate cap remains eight.
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo test --locked -p rizzdaw --lib paged
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo test --locked -p rizzdaw --lib device_rate_changes_keep_ticks_and_loss_stops_transport
+bash /tmp/opencode/rd-env rustfmt --check --edition 2024 --config skip_children=true apps/rizzdaw/src/{audio.rs,audio/pages.rs,session.rs,session/paged_tests.rs,media.rs,media/stream.rs}
+git diff --check f997ce1
+git diff --cached --check
+```
+
+1. Red exit 101: 9 passed, five failures matching the four findings
+   (Stop and deadline were separate tests). Intermediate 14 passed; final
+   **15 passed, 0 failed, 0 ignored, 317 filtered**, exit 0, including the
+   playing/changed-file test, three stretch matches and one Link match.
+2. Resident rate/loss regression passed once before and once after the fix,
+   exit 0, 1 passed each, 330 then 331 filtered. Four existing unused
+   workspace dependency warnings in Cargo runs.
+3. Formatting and both whitespace checks exited 0. Linux fake/null only;
+   no hardware, Windows, plugin fixture, full gate, clippy or RSS rerun.
+   No dependency or contract request. I did not access forbidden sources (§0.2).
+
+## Original implementation
+
 Base `9ab2d76`, red `0cdafb6`, wiring `cf5fc54`, further red `92e3208`,
 candidate `9a530d7`. CR-008 desktop M2, review pending. See
 `apps/rizzdaw/src/{media/stream,audio/pages,session/paged_tests}.rs` and

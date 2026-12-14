@@ -133,7 +133,7 @@ impl Audio {
         Self::with_backend(backend, null, settings)
     }
 
-    fn with_backend(
+    pub(crate) fn with_backend(
         backend: Box<dyn AudioBackend>,
         null: bool,
         settings: &AudioSettings,
@@ -262,6 +262,7 @@ impl Audio {
         self.plan = None;
         self.collector = next.collector;
         self.config = next.config;
+        self.pages.rate_pending |= self.pages.wrong_rate(self.rate());
         self.rebuild = true;
     }
 
@@ -325,15 +326,27 @@ impl Audio {
             self.rebuild = true;
             self.recovery = Recovery::Reset(Instant::now());
         }
-        if changed || fault {
+        // A second device replacement during verification sees an empty
+        // engine at zero. Keep the pending musical seek from the first one.
+        if (changed || fault)
+            && !self
+                .pending_transport
+                .iter()
+                .any(|c| matches!(c, TransportCmd::Seek(_)))
+        {
             let map =
                 ConstantTempoMap::new(doc.tempo(), old.sample_rate).map_err(|e| e.to_string())?;
             self.transport(TransportCmd::Seek(
                 map.samples_to_ticks(Samples(old.position_samples)),
             ));
-            if old.playing && !lost && !fault {
-                self.transport(TransportCmd::Play);
-            }
+        }
+        if changed
+            && old.playing
+            && !lost
+            && !fault
+            && !self.pending_transport.contains(&TransportCmd::Stop)
+        {
+            self.transport(TransportCmd::Play);
         }
         if lost {
             self.transport(TransportCmd::Stop);
@@ -374,6 +387,31 @@ impl Audio {
         )
     }
 
+    // Stop targets the audible graph even when disk I/O holds up its
+    // replacement. Retain seeks for the new tempo map, and any later Play.
+    fn forward_stop(&mut self) -> Result<bool, String> {
+        let Some(i) = self
+            .pending_transport
+            .iter()
+            .rposition(|c| *c == TransportCmd::Stop)
+        else {
+            return Ok(true);
+        };
+        match self.handle.transport(TransportCmd::Stop) {
+            Ok(()) => {
+                let mut pos = 0;
+                self.pending_transport.retain(|cmd| {
+                    let keep = pos > i || !matches!(cmd, TransportCmd::Play | TransportCmd::Stop);
+                    pos += 1;
+                    keep
+                });
+                Ok(true)
+            }
+            Err(SinkError::QueueFull) => Ok(false),
+            Err(e) => Err(format!("Transport disconnected: {e:?}")),
+        }
+    }
+
     /// Keep the last *submitted* plan, never a rejected or transitional draft.
     pub fn flush(&mut self, doc: &Document, host: &PluginHostService) -> Result<(), String> {
         // Session polls the host between Audio::poll and this call. If an
@@ -384,18 +422,25 @@ impl Audio {
         let recovering = match self.recovery {
             Recovery::Ready => false,
             Recovery::Blocked => return Ok(()),
+            Recovery::Reset(start) | Recovery::Drain(start) if start.elapsed() >= RESET_TIMEOUT => {
+                return Err(self.block("previous audio owners or playback preparation still busy"));
+            }
             Recovery::Drain(_)
                 if self.pages.preparing() || host.checked_out_instances().is_empty() =>
             {
                 true
             }
-            Recovery::Reset(start) | Recovery::Drain(start) => {
-                if start.elapsed() >= RESET_TIMEOUT {
-                    return Err(self.block("previous audio owners are still busy"));
-                }
-                return Ok(());
-            }
+            Recovery::Reset(_) | Recovery::Drain(_) => return Ok(()),
         };
+        if self.pages.enabled
+            && (self.rebuild || self.pages.preparing() || self.pages.rate_pending)
+            && !self.forward_stop()?
+        {
+            return Ok(());
+        }
+        if self.pages.rate_pending {
+            return Ok(());
+        }
         let plan = if self.pages.preparing() {
             self.pages.receive().map_err(|e| self.page_failure(&e))?;
             let Some(plan) = self.pages.ready.take() else {
@@ -418,11 +463,6 @@ impl Audio {
                 return Err(format!("Plugin {id} is still busy. The audio graph was not updated. Check the plugin, then press Play to retry."));
             }
             self.checkout = Checkout::Ready;
-            if self.pages.wrong_rate(self.rate()) {
-                return Err(
-                    self.page_failure("device rate changed; reopen for resident resampling")
-                );
-            }
             let provider = pages::Provider {
                 pages: &self.pages,
                 resident: MediaCacheProvider::new(self.cache.clone()),

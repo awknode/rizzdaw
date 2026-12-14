@@ -51,6 +51,16 @@ fn decode(
     options: ImportOptions,
     cache: &MediaCache,
 ) -> Result<Decoded, String> {
+    decode_resident(path, existing, options, cache, false)
+}
+
+fn decode_resident(
+    path: &Path,
+    existing: Option<&MediaRef>,
+    options: ImportOptions,
+    cache: &MediaCache,
+    reuse_peaks: bool,
+) -> Result<Decoded, String> {
     let output = import_blocking(path, &options).map_err(|e| e.to_string())?;
     if existing.is_some_and(|m| m.content_hash() != &output.content_hash) {
         return Err("Content hash changed. Locate the original file.".into());
@@ -64,11 +74,13 @@ fn decode(
     // rizz-media's persisted pyramid starts at 64 frames. The GPU atlas
     // needs 16-frame bins *and* RMS, so refine from the native decoded audio.
     let native = &output.native;
-    let size = PeakAtlas::BASE_SPP as usize;
-    let mut bins = Vec::with_capacity(native.frames().div_ceil(size));
-    append_bins(&mut bins, native.frames(), native.num_channels(), |c| {
-        &native.channels()[c]
-    });
+    let mut bins = Vec::new();
+    if !reuse_peaks {
+        bins.reserve_exact(native.frames().div_ceil(PeakAtlas::BASE_SPP as usize));
+        append_bins(&mut bins, native.frames(), native.num_channels(), |c| {
+            &native.channels()[c]
+        });
+    }
     cache.insert_native(media.id(), output.native.clone());
     cache.insert(media.id(), output.resampled.unwrap_or(output.native));
     Ok(Decoded {
@@ -142,6 +154,9 @@ struct Batch {
 
 pub(crate) struct Media {
     peaks: Arc<PeakCache>,
+    // The UI atlas is append-only. Path and engine-rate changes do not
+    // invalidate a verified native waveform for the same project media ID.
+    registered: std::collections::BTreeMap<MediaId, rizz_core::document::Blake3Hex>,
     // Shared across reopen, relative retries and subsequent Locate batches.
     fallback_bytes: Arc<std::sync::Mutex<u128>>,
     loading: VecDeque<Batch>,
@@ -164,6 +179,7 @@ impl Media {
     pub fn new(path: PathBuf) -> Self {
         Self {
             peaks: Arc::new(PeakCache::new(path)),
+            registered: Default::default(),
             fallback_bytes: Default::default(),
             loading: VecDeque::new(),
             stretch_workers: Default::default(),
@@ -198,6 +214,7 @@ impl Media {
         self.located.clear();
         self.candidates.clear();
         self.loaded_paths.clear();
+        self.registered.clear();
         self.fallback_bytes = Default::default();
         audio.cache = Arc::new(MediaCache::new());
         audio.pages.reset();
@@ -221,7 +238,20 @@ impl Media {
             self.missing.push(media.id());
             return;
         }
-        self.spawn(vec![(file, Some(media))], None, audio);
+        self.locate_batch(vec![(file, media)], audio);
+    }
+
+    // Automatic retries from one failed batch share one worker regardless
+    // of how many wrong relative files were present in a moved project.
+    pub fn locate_batch(&mut self, files: Vec<(PathBuf, Arc<MediaRef>)>, audio: &Audio) {
+        if files.is_empty() {
+            return;
+        }
+        self.spawn(
+            files.into_iter().map(|(p, m)| (p, Some(m))).collect(),
+            None,
+            audio,
+        );
         if let Some(batch) = self.loading.back_mut() {
             batch.locate = true;
         }
@@ -347,6 +377,13 @@ impl Media {
         let peaks = self.peaks.clone();
         let cache = audio.cache.clone();
         let paged = audio.pages.enabled && drop.is_none();
+        let reuse: std::collections::BTreeSet<_> = jobs
+            .iter()
+            .filter_map(|(_, media)| {
+                let m = media.as_ref()?;
+                (paged && self.registered.get(&m.id()) == Some(m.content_hash())).then_some(m.id())
+            })
+            .collect();
         let budget = Arc::downgrade(&self.fallback_bytes);
         let worker = thread::spawn(move || {
             jobs.into_iter()
@@ -364,7 +401,14 @@ impl Media {
                         cache: None,
                     };
                     if paged && let Some(original) = media.as_deref() {
-                        stream::reopen(&path, original, options, &cache, &budget)
+                        stream::reopen(
+                            &path,
+                            original,
+                            options,
+                            &cache,
+                            &budget,
+                            reuse.contains(&original.id()),
+                        )
                     } else {
                         decode(&path, media.as_deref(), options, &cache)
                     }
@@ -397,6 +441,43 @@ impl Media {
                 Ok(())
             }));
         }
+    }
+
+    // Called after publishing imports: a scan started before a device
+    // replacement can itself complete at the old rate. Resolve one batch
+    // from the latest verified paths, including Locate/Collect, and hold
+    // the musical seek and Play until resident and paged work has settled.
+    pub fn refresh_rate(&mut self, doc: &Document, audio: &mut Audio, changed: bool) {
+        if !audio.pages.enabled {
+            return;
+        }
+        let mismatch = audio.pages.wrong_rate(audio.rate());
+        if mismatch && self.loading.is_empty() {
+            let mut jobs = Vec::new();
+            for (&id, media) in doc.media() {
+                if let Some(source) = audio.pages.source(id).filter(|s| s.rate() != audio.rate()) {
+                    jobs.push((source.path().to_owned(), Some(media.clone())));
+                    // Do not retry a failed verification every frame. Normal
+                    // hash failure handling offers Locate instead.
+                    audio.pages.bind(id, None);
+                }
+            }
+            if !jobs.is_empty() {
+                self.notices.push(format!(
+                    "Device rate changed · verifying and resampling {} WAVs for resident playback",
+                    jobs.len()
+                ));
+                self.spawn(jobs, None, audio);
+                audio.rebuild = true;
+            }
+        }
+        if audio.pages.rate_pending && self.pending() == 0 && !self.missing.is_empty() {
+            // Preserve the musical seek, but never auto-resume an incomplete
+            // mix after a failed re-verification.
+            audio.transport(rizz_ui::model::TransportCmd::Stop);
+        }
+        audio.pages.rate_pending =
+            (changed || mismatch || audio.pages.rate_pending) && self.pending() > 0;
     }
 
     pub fn poll(
@@ -511,13 +592,17 @@ impl Media {
                     self.located
                         .insert(d.media.id(), PathBuf::from(d.media.path_absolute()));
                 }
-                editor.add_peaks(
-                    d.media.id(),
-                    d.name,
-                    d.media.native_rate(),
-                    d.media.length_frames(),
-                    &d.bins,
-                );
+                if self.registered.get(&d.media.id()) != Some(d.media.content_hash()) {
+                    editor.add_peaks(
+                        d.media.id(),
+                        d.name,
+                        d.media.native_rate(),
+                        d.media.length_frames(),
+                        &d.bins,
+                    );
+                    self.registered
+                        .insert(d.media.id(), d.media.content_hash().clone());
+                }
                 audio.rebuild = true;
             }
             self.resample(editor.document(), audio);

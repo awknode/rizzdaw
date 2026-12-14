@@ -40,6 +40,7 @@ pub(crate) struct Pages {
     stopped: Arc<AtomicBool>,
     errors: (mpsc::SyncSender<String>, mpsc::Receiver<String>),
     pub retry: bool,
+    pub rate_pending: bool,
     pub transport_overflow: bool,
     last: StreamStats,
     reported: Option<Instant>,
@@ -58,6 +59,7 @@ impl Pages {
             stopped: Arc::new(AtomicBool::new(false)),
             errors: mpsc::sync_channel(WORKERS),
             retry: false,
+            rate_pending: false,
             transport_overflow: false,
             last: StreamStats::default(),
             reported: None,
@@ -66,6 +68,7 @@ impl Pages {
 
     pub fn reset(&mut self) {
         self.cancel();
+        self.rate_pending = false;
         self.bindings.clear();
         self.generation = self.generation.wrapping_add(1);
     }
@@ -202,5 +205,57 @@ impl Drop for Pages {
         for worker in self.workers.drain(..) {
             let _ = worker.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_audio_io::fake::FakeDevice;
+
+    #[test]
+    fn paged_stalled_prime_forwards_stop_but_not_queued_play() {
+        let fake = FakeBackend::new();
+        fake.add_device(FakeDevice::new("test", "Test"));
+        fake.set_default(Some("test"));
+        let mut audio =
+            Audio::with_backend(Box::new(fake.clone()), false, &AudioSettings::default()).unwrap();
+        audio.pages.enabled = true;
+        let host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::new());
+        let doc = crate::project::untitled();
+        audio.transport(TransportCmd::Play);
+        audio.flush(&doc, &host).unwrap();
+        fake.render(512).unwrap();
+        assert!(audio.status().playing);
+        let (_blocked_disk, rx) = mpsc::sync_channel(1);
+        audio.pages.pending = Some(rx);
+        audio.transport(TransportCmd::Play);
+        audio.transport(TransportCmd::Stop);
+        audio.flush(&doc, &host).unwrap();
+        fake.render(512).unwrap();
+        assert!(!audio.status().playing);
+        assert!(!audio.pending_transport.contains(&TransportCmd::Play));
+    }
+
+    #[test]
+    fn paged_stalled_prime_expires_in_drain_and_cannot_submit_late() {
+        let mut audio = Audio::new(true, &AudioSettings::default()).unwrap();
+        audio.rebuild = false;
+        let (disk, rx) = mpsc::sync_channel(1);
+        audio.pages.pending = Some(rx);
+        let (release, wait) = mpsc::sync_channel::<()>(1);
+        audio.pages.workers.push(thread::spawn(move || {
+            let _ = wait.recv();
+        }));
+        audio.recovery = Recovery::Drain(Instant::now() - Duration::from_secs(3));
+        let host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::new());
+        let doc = crate::project::untitled();
+        let reason = audio.flush(&doc, &host).unwrap_err();
+        assert!(reason.contains("Play"));
+        assert!(matches!(audio.recovery, Recovery::Blocked));
+        assert!(disk.try_send(Err("late".into())).is_err());
+        assert_eq!(audio.submissions, 0);
+        assert_eq!(audio.pages.workers(), 1);
+        drop(release);
     }
 }
