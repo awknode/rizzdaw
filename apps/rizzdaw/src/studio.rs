@@ -76,6 +76,45 @@ pub(crate) struct Studio {
     status: String,
 }
 
+/// The null-output panel deliberately has no hardware Record button. Drive a
+/// scoped Studio against the harness Session, using the arrangement's target.
+#[cfg(feature = "journey-capture")]
+pub struct JourneyCapture(Studio);
+
+#[cfg(feature = "journey-capture")]
+impl JourneyCapture {
+    pub fn start(
+        session: &mut Session,
+        target: Option<rizz_ui::model::take::TakeTarget>,
+        input: crate::capture::JourneyInput,
+        count_bars: u8,
+        passes: u16,
+    ) -> Self {
+        assert!(session.audio.null && !session.busy() && !session.read_only());
+        let mut studio = Studio::default();
+        studio.poll(session);
+        studio.arm_take(session, target);
+        let punch = target.is_none().then(|| session.doc().loop_range.unwrap());
+        studio
+            .recorder
+            .configure_journey(input, punch, passes, count_bars);
+        let ready = studio.take_view(session).expect("ready to record");
+        studio.recorder.start_journey(
+            session.paths.local.join("Takes"),
+            session.doc().tempo_bpm,
+            ready.target.at,
+        );
+        assert!(studio.recorder.active());
+        studio.latch_take(session, ready.target);
+        Self(studio)
+    }
+
+    pub fn poll_finished(&mut self, session: &mut Session) -> bool {
+        self.0.poll(session);
+        !self.0.busy()
+    }
+}
+
 enum LocalAudio {
     Pattern,
     Keys(Vec<[f32; 2]>, u32),
