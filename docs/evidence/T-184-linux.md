@@ -8,6 +8,30 @@ could not distinguish this from a fixed 256 stream. The new `actual.fixed_buffer
 is null for mixed, empty, interrupted, zero-size or overflowing measurements.
 Check `actual.null` independently: a fixed null timer is not hardware.
 
+## Second review · 5481725
+
+Renderer panics publish the faulting generation before releasing the slot.
+The injected panic invalidated both the original and same-generation probes;
+after `try_reprepare` a fresh probe measured fixed 256 without reopening.
+Fatal device reports remain sticky for the stream. State-machine SHA-256:
+`1e1347a11d52e8c8ea7f0364d2e92ad224064e9351492fd9efe3a92068e5e97f`.
+
+Reran the suite and release diagnostic commands below: exit 0, **60 passed,
+0 failed, 1 ignored** in the suite; diagnostic 1 passed. `git diff --check`
+and `bash /tmp/opencode/rd-env rustfmt --edition 2024 --check crates/rizz-audio-io/src/lib.rs crates/rizz-audio-io/tests/state_machine.rs` exited 0.
+Same setup, raw off/on/Δ ns per callback, median paired Δ **247.95 ns**
+(~0.00465% of one period; shared-host noise still limits comparisons):
+
+```text
+434.29  682.25 247.95
+162.86  577.06 414.20
+185.67  356.84 171.17
+263.69  353.68  89.99
+145.50  744.37 598.87
+434.47  657.76 223.29
+467.28 1209.92 742.64
+```
+
 ## Review fixes · fc72817
 
 - `callback_frames.skipped` counts busy-slot silence separately on device and
@@ -29,7 +53,7 @@ Check `actual.null` independently: a fixed null timer is not hardware.
   and `git diff --check` exited 0. New state-machine fixture SHA-256:
   `937d55de8e6eedb945d1c3ba848574ae65a2f745b64e527fd1d5b3575ca37a06`.
   Desktop verification remains with the integrator. The release overhead
-  numbers below are for the initial candidate only; not rerun after review.
+  numbers below are for the initial candidate only; see the second review above for the rerun.
 
 ## What is measured
 
