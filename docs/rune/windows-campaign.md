@@ -114,3 +114,38 @@ Integration target: `preview/rune` (never main).
   clipped 0. Target <40% load: met by 300x margin.
 - DEFECT (P3): Driver/Device labels empty in overlay despite active WASAPI
   session — device name not wired to telemetry display.
+
+
+## Dependency-policy investigation (Rune workspace)
+
+- `cargo deny check` in experimental/rune: advisories OK, bans OK,
+  licenses FAILED, sources FAILED (run with default policy discovery).
+- Licenses: exactly two BSL-1.0 crates — clipboard-win 5.5.0 and
+  error-code 3.4.0, both via arboard → rune-transfer → rune. NOTE:
+  BSL-1.0 SPDX is the **Boost Software License** (permissive,
+  OSI-approved, FSF Free/Libre), not the Business Source License.
+  Approval is low-risk but must go through policy review.
+- Sources: every git source is the single pinned upstream
+  github.com/anomalyco/rune.git @ be411453 (framework plus vendored
+  patches of naga/wgpu-hal/winit/sctk-adwaita/parley_engine/procwatch).
+  Pinning is by immutable hash. REQUIRED REVIEW ITEM: audit what the
+  vendored patch forks change vs their crates.io upstreams before
+  approving — not yet performed.
+
+
+## Performance baseline — paired warm series (6 pairs, bench.py protocol)
+
+egui 0.9.0 release (745e4ab) vs Rune release (task/windows-rune +save),
+Night Market, null audio both, Intel UHD iGPU primary display, 1440x900,
+AC power. Raw: C:/tmp/bench/warm-series.jsonl
+
+| metric | egui | Rune | delta |
+|---|---|---|---|
+| time-to-visible | 724 ms | **229 ms** | −505 ms (3.2×) |
+| idle CPU | 0.127 % | **0.055 %** | 2.3× less |
+| working set | 318 MiB | **153 MiB** | −166 MiB |
+| idle growth 10 s | +0.08 MiB | −14.6 MiB | shrinking |
+
+Caveats: iGPU not RTX 4070 (adapter selection unresolved), window-visible
+not first-useful-frame, null audio, layout-only workload. Interaction frame
+times and GPU timing still required per docs/rune/performance.md.
