@@ -223,10 +223,11 @@ fn view_menu_shortcut_and_help_expose_the_toggle() {
         h.run_steps(4);
         h.get_by_label("Close mixer");
 
-        // Help lists the command and its binding.
-        h.get_by_label("Help").click();
-        h.run_steps(3);
-        h.get_by_label("Keyboard Shortcuts ").click();
+        // Return focus to the parent before opening shortcut help. In the
+        // embedded fallback an open child can cover the parent's menu bar.
+        h.get_by_label("Close mixer").click();
+        h.run_steps(6);
+        h.get_by_label("Keyboard shortcuts").click();
         h.run_steps(4);
         h.get_by_label("Mixer in separate window");
         h.get_by_label("Ctrl+Shift+M");
