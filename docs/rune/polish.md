@@ -24,3 +24,25 @@ Primary references and decisions:
 These are design targets, not a claim of WCAG or assistive technology compliance.
 The current small dependency set omits Rune's native accessibility feature;
 internal tree inspection does not substitute for Narrator or AT-SPI testing.
+
+## Third comparison
+
+- Reduced 86 initial keyboard stops to 15 in all nine Night Market trees.
+  Single initial timeline focus, explicit return with Escape, keyboard-visible
+  ring, and separate persistent selection. Up/down preserve a tick anchor even
+  on empty tracks; Enter seeks to the selected clip. A runtime journey verifies
+  bar 5 on Lanterns and Night bus, editing, pause, undo/redo and reopening.
+- Both inspector scopes show current values at minimum height. Arrow steps are
+  1 dB, Shift+arrows 0.1 dB. The mixer previews a drag locally and submits on
+  release; cancellation keeps redo. Edited device presets survive browsing.
+- The initial dense-session audit found 227 single-pixel events on Gravity.
+  Tiny onsets now use square bright marks. Longer clips use signed source
+  envelopes rather than mirrored absolute peaks; the source inspector splits
+  stereo when space permits. This is pre-gain, pre-fade source amplitude.
+  Pointer targets on short events still need nearest-hit resolution.
+- Gravity and Paper Lanterns selected text previously measured 4.281:1 and
+  4.249:1. After limiting fill luminance, minimum measured text contrast on
+  their 720p trees was 4.522:1 and 4.518:1. Night Market across all nine
+  captures: Precision 5.050:1, Instrument 5.043:1, Minimal 6.039:1.
+  These checks cover inferred opaque text/background pairs, not all hover,
+  transient or composited states.

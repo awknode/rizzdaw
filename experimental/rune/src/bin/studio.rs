@@ -23,6 +23,9 @@ pub struct Studio {
     clip: usize,
     anchor: i64,
     first: usize,
+    visible_rows: Cell<usize>,
+    scroll_remainder: f32,
+    left: f32,
     zoom: usize,
     detail: bool,
     cursor: Live<[f32; 2]>,
@@ -61,6 +64,9 @@ impl Studio {
             track: 0,
             clip,
             first: 0,
+            visible_rows: Cell::new(1),
+            scroll_remainder: 0.,
+            left: 0.,
             zoom: 1,
             detail: true,
             cursor: Live::new([0., 0.]),
@@ -107,7 +113,33 @@ impl Studio {
             self.anchor = c.start().get();
             self.track = track;
             self.clip = clip;
+            let len = self.song.end / self.zoom as f32;
+            if (self.anchor as f32) < self.left || self.anchor as f32 >= self.left + len {
+                self.left = (self.anchor as f32 - 0.28 * len).clamp(0., self.song.end - len);
+            }
         }
+    }
+
+    fn scroll(&mut self, rows: isize) {
+        let max = self
+            .song
+            .doc()
+            .tracks()
+            .len()
+            .saturating_sub(self.visible_rows.get());
+        self.first = self.first.min(max).saturating_add_signed(rows).min(max);
+    }
+
+    fn zoom_at(&mut self, inward: bool, fraction: Option<f32>) {
+        let old = self.song.end / self.zoom as f32;
+        let anchor = fraction.map_or(self.anchor as f32, |f| self.left + old * f);
+        self.zoom = if inward {
+            (self.zoom * 2).min(256)
+        } else {
+            (self.zoom / 2).max(1)
+        };
+        let len = self.song.end / self.zoom as f32;
+        self.left = (anchor - len * fraction.unwrap_or(0.28)).clamp(0., self.song.end - len);
     }
 
     /// A vertical move keeps musical time even across gaps and empty returns.
@@ -202,7 +234,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
 
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let (w, h) = cx.window_size();
-    let palette = Palette::new(s.style, w, h);
+    let palette = Palette::new(s.style, w, h, cx.env().scale);
     let scale = palette.scale;
     let top = 88.0 * scale;
     let footer = 27.0 * scale;

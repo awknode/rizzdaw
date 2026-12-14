@@ -18,6 +18,7 @@ pub struct Palette {
     pub accent: Color,
     pub dim: Color,
     pub scale: f32,
+    device_scale: f32,
     ink: Color,
     grid: Color,
     style: Style,
@@ -39,7 +40,7 @@ fn short(name: &str, max: usize) -> String {
 }
 
 impl Palette {
-    pub fn new(style: Style, w: f32, h: f32) -> Self {
+    pub fn new(style: Style, w: f32, h: f32, device_scale: f32) -> Self {
         use rizzdaw_rune::design::Direction;
         let t = match style {
             Style::Precision => Direction::Precision,
@@ -56,6 +57,7 @@ impl Palette {
             dim: t.secondary,
             scale: (w / 1440.).min(h / 860.).clamp(1., 1.55),
             style,
+            device_scale,
         }
     }
 
@@ -209,16 +211,12 @@ impl Palette {
                     .absolute(17. * u, 11. * u),
             )
             .child(
-                self.control("tracks-up", "Up", 46., false, |s| {
-                    s.first = s.first.saturating_sub(1)
-                })
-                .absolute(169. * u, 4. * u),
+                self.control("tracks-up", "Up", 46., false, |s| s.scroll(-1))
+                    .absolute(169. * u, 4. * u),
             )
             .child(
-                self.control("tracks-down", "Down", 56., false, |s| {
-                    s.first = (s.first + 1).min(s.song.doc().tracks().len().saturating_sub(1))
-                })
-                .absolute(220. * u, 4. * u),
+                self.control("tracks-down", "Down", 56., false, |s| s.scroll(1))
+                    .absolute(220. * u, 4. * u),
             )
             .child(
                 self.label(
@@ -231,15 +229,13 @@ impl Palette {
             )
             .child(
                 self.control("zoom-out", "Zoom out", 87., false, |s| {
-                    s.zoom = (s.zoom / 2).max(1)
+                    s.zoom_at(false, None)
                 })
                 .absolute(w - 320. * u, 4. * u),
             )
             .child(
-                self.control("zoom-in", "Zoom in", 80., false, |s| {
-                    s.zoom = (s.zoom * 2).min(16)
-                })
-                .absolute(w - 228. * u, 4. * u),
+                self.control("zoom-in", "Zoom in", 80., false, |s| s.zoom_at(true, None))
+                    .absolute(w - 228. * u, 4. * u),
             )
             .child(
                 self.control("detail", "Clip inspector", 125., s.detail, |s| {
@@ -295,13 +291,13 @@ impl Palette {
         let song = &s.song;
         let tracks = song.doc().tracks();
         let len = song.end / s.zoom as f32;
-        let focus = s.anchor as f32;
-        let left = (focus - len * 0.28).clamp(0., song.end - len);
+        let left = s.left;
         let ppt = width / len;
         let ruler = 30. * u;
         let rh = ((h - ruler) / tracks.len().max(1) as f32).clamp(40. * u, 100. * u);
         let count = ((h - ruler) / rh + 0.001).floor().max(1.) as usize;
         let first = s.first.min(tracks.len().saturating_sub(count));
+        s.visible_rows.set(count);
         let mut body = el()
             .key("arrangement")
             .role("listbox")
@@ -309,6 +305,23 @@ impl Palette {
             .focusable(true)
             .on_mount(|_: &mut Studio, tx| tx.focus("arrangement", false))
             .focus_ring(2., -2., self.accent)
+            .on_wheel(move |s: &mut Studio, ev, _| {
+                if ev.cancelled {
+                    return false;
+                }
+                if (ev.mods.ctrl || ev.mods.cmd) && ev.dy != 0. {
+                    s.zoom_at(ev.dy > 0., Some(((ev.x - x) / width).clamp(0., 1.)));
+                } else if ev.mods.shift || ev.dx.abs() > ev.dy.abs() {
+                    let dx = if ev.dx != 0. { ev.dx } else { ev.dy };
+                    s.left = (s.left - dx / ppt).clamp(0., s.song.end - len);
+                } else {
+                    s.scroll_remainder -= ev.ticks.unwrap_or(ev.dy / rh);
+                    let rows = s.scroll_remainder.trunc() as isize;
+                    s.scroll_remainder -= rows as f32;
+                    s.scroll(rows);
+                }
+                true
+            })
             .on_key(move |s: &mut Studio, ev, _| {
                 let tracks = s.song.doc().tracks();
                 if tracks.is_empty() {
@@ -337,8 +350,9 @@ impl Palette {
             .child(
                 self.label(
                     format!(
-                        "TRACKS   {:02} / {:02}",
+                        "TRACKS   {:02}–{:02} / {:02}",
                         first + usize::from(!tracks.is_empty()),
+                        (first + count).min(tracks.len()),
                         tracks.len()
                     ),
                     10.,
@@ -348,9 +362,12 @@ impl Palette {
                 .absolute(16. * u, 9. * u),
             );
         let mut lines = Shape::new();
-        let step = ((26. * u / (BAR * ppt)).ceil() as usize).max(1);
-        for bar in
-            ((left / BAR).ceil() as usize..((left + len) / BAR).ceil() as usize).step_by(step)
+        let step = ((30. * u / (BAR * ppt)).ceil() as usize)
+            .max(1)
+            .next_power_of_two();
+        for bar in (((left / BAR).ceil() as usize).next_multiple_of(step)
+            ..((left + len) / BAR).ceil() as usize)
+            .step_by(step)
         {
             let bx = (bar as f32 * BAR - left) * ppt;
             if bx < 0. || bx >= width {
@@ -372,7 +389,7 @@ impl Palette {
             lines = lines.rect(
                 [bx, 0., if strong { 1.5 } else { 1. }, h],
                 if strong {
-                    self.dim.alpha(0.46)
+                    self.dim.alpha(0.34)
                 } else {
                     self.grid.alpha(0.65)
                 },
@@ -488,28 +505,54 @@ impl Palette {
                 if end <= 0. || start >= width {
                     continue;
                 }
-                let cw = (end.min(width) - start.max(0.) - 2.).max(1.);
+                let span = (end.min(width) - start.max(0.)).max(1.);
+                let compact = span < 16. * u;
+                let onset = span < 4. * u;
+                let cw = if compact {
+                    span
+                } else {
+                    span - (span * 0.04).min(2. * u)
+                };
                 let ch = rh - 6. * u;
                 let selected = chosen && j == s.clip;
                 let solid = self.style == Style::Instrument;
-                let radius = match self.style {
-                    Style::Precision => 3.,
-                    Style::Instrument => 6.,
-                    Style::Minimal => 0.,
-                } * u;
-                let base = if solid {
-                    self.panel.mix(color, if selected { 0.95 } else { 0.68 })
+                let radius = if compact {
+                    0.
+                } else {
+                    (match self.style {
+                        Style::Precision => 3.,
+                        Style::Instrument => 6.,
+                        Style::Minimal => 0.,
+                    }) * u
+                };
+                // Resolve document colours in linear light. Leave contrast headroom
+                // for 8-bit output and preserve hue even on unusual project colours.
+                let tint = lift(color, 0.32);
+                let base = if onset {
+                    if selected { self.ink } else { tint }
+                } else if solid {
+                    lift(
+                        self.panel.mix(color, if selected { 0.95 } else { 0.68 }),
+                        0.23,
+                    )
                 } else if self.style == Style::Minimal {
                     self.bg
                 } else {
-                    self.panel.mix(color, if selected { 0.23 } else { 0.07 })
+                    self.panel.mix(
+                        color,
+                        if selected {
+                            0.22_f32.min(0.135 / color.luminance().max(0.01))
+                        } else {
+                            0.07
+                        },
+                    )
                 };
                 let fg = if solid {
                     self.bg
                 } else if selected {
                     self.ink
                 } else {
-                    color.mix(self.ink, 0.22)
+                    lift(color.mix(self.ink, 0.22), 0.34)
                 };
                 let mut item = el()
                     .key(format!("clip-{}", c.id()))
@@ -529,11 +572,26 @@ impl Palette {
                     .focus_selected(selected)
                     .focusable(false)
                     .focus_ring(2., -2., self.ink)
-                    .hover_fill(base.mix(self.ink, 0.08))
+                    .hover_fill(if solid || onset {
+                        base.mix(self.ink, 0.12)
+                    } else {
+                        base.mix(self.bg, 0.25)
+                    })
                     .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
                         s.select_clip(i, j);
                         tx.focus("arrangement", false);
                     });
+                if onset {
+                    body = body.child(item);
+                    continue;
+                }
+                if compact {
+                    item = item.child(el().absolute(0., 0.).size(1., ch).fill(if solid {
+                        fg
+                    } else {
+                        tint
+                    }));
+                }
                 let title = if cw > 42. * u { 17. * u } else { 4. * u };
                 if cw > 42. * u {
                     item = item.child(
@@ -566,8 +624,9 @@ impl Palette {
                     Plot {
                         width: cw,
                         height: ch_art,
-                        ppt,
-                        offset: start.min(0.),
+                        ppt: ppt * cw / span,
+                        offset: start.min(0.) * cw / span,
+                        device_scale: self.device_scale,
                         fg,
                     },
                     false,
@@ -611,7 +670,7 @@ impl Palette {
         };
         let color = tint(t);
         let info = if s.song.events(c).is_empty() {
-            "AUDIO".to_owned()
+            "SOURCE".to_owned()
         } else {
             format!("{} EVENTS", s.song.events(c).len())
         };
@@ -771,6 +830,7 @@ impl Palette {
                 height,
                 ppt: area / c.length().get() as f32,
                 offset: 0.,
+                device_scale: self.device_scale,
                 fg: color,
             },
             true,
@@ -784,7 +844,17 @@ impl Palette {
     }
 }
 
+fn lift(color: Color, min: f32) -> Color {
+    let l = color.luminance();
+    if l < min {
+        color.mix(Color::srgb(0xffffff), (min - l) / (1. - l))
+    } else {
+        color
+    }
+}
+
 struct Plot {
+    device_scale: f32,
     width: f32,
     height: f32,
     ppt: f32,
@@ -795,6 +865,7 @@ struct Plot {
 // A single retained Rune canvas per visible clip, never a UI node per note or sample.
 fn marks(song: &Score, c: &Clip, mut shape: Shape, plot: Plot, detail: bool) -> Shape {
     let Plot {
+        device_scale,
         width,
         height,
         ppt,
@@ -830,27 +901,86 @@ fn marks(song: &Score, c: &Clip, mut shape: Shape, plot: Plot, detail: bool) -> 
             }
         }
     } else if let Some(pyramid) = song.peaks.get(&c.media()) {
-        let rate = song.doc().media()[&c.media()].native_rate();
-        let spp =
-            rate as f64 * 60. / (song.doc().tempo().get() * rizz_core::PPQ as f64 * ppt as f64);
+        use rizzdaw_rune::timeline::{ClipSpan, Viewport, VisibleClip, Waveform, frames_per_tick};
+        let view = Viewport {
+            left_tick: -f64::from(offset) / f64::from(ppt),
+            px_per_tick: ppt.into(),
+            width: width.into(),
+            height: height.into(),
+            scroll_y: 0.,
+            track_height: height.into(),
+        };
+        let visible = VisibleClip {
+            span: ClipSpan {
+                start: 0,
+                end: c.length().get(),
+                track: 0,
+                clip: 0,
+            },
+            x0: 0.,
+            x1: view.width,
+            y0: 0.,
+            y1: view.height,
+        };
+        let wave = Waveform {
+            source_offset: c.source_offset().get() as u64,
+            frames: pyramid.frames(),
+            frames_per_tick: frames_per_tick(
+                song.doc().tempo().get(),
+                song.doc().media()[&c.media()].native_rate(),
+            ),
+        };
+        let spp = wave.frames_per_pixel(&view, device_scale.into());
         let Some(level) = pyramid.level(pyramid.level_for_samples_per_pixel(spp)) else {
             return shape;
         };
-        let stride = level.samples_per_pair() as f64;
-        for i in 0..width.ceil() as usize {
-            let first = c.source_offset().get() as f64 + (i as f64 - offset as f64) * spp;
-            let start = (first / stride) as usize;
-            let end = (((first + spp) / stride).ceil() as usize).min(level.pairs());
-            let mut amplitude = 0_f32;
-            for pair in start..end {
-                for channel in 0..pyramid.channels() as usize {
-                    if let Some((a, b)) = level.min_max(channel, pair) {
-                        amplitude = amplitude.max(a.abs()).max(b.abs());
+        let raw = if spp < level.samples_per_pair() as f64 {
+            song.ctl.native_audio(c.media())
+        } else {
+            None
+        };
+        let stride = if raw.is_some() {
+            1
+        } else {
+            level.samples_per_pair()
+        };
+        let channels = pyramid.channels() as usize;
+        let lanes = if detail && channels == 2 && height >= 80. {
+            2
+        } else {
+            1
+        };
+        let half = height / (2. * lanes as f32);
+        let pixel = 1. / device_scale;
+        for lane in 0..lanes {
+            let mid = (lane * 2 + 1) as f32 * half;
+            shape = shape.rect([0., mid, width, pixel], fg.alpha(0.18));
+            wave.columns(
+                &view,
+                visible,
+                device_scale.into(),
+                stride,
+                |i| {
+                    (lane..channels)
+                        .step_by(lanes)
+                        .filter_map(|ch| match &raw {
+                            Some(pcm) => pcm.channel(ch).get(i).map(|&v| (v, v)),
+                            None => level.min_max(ch, i),
+                        })
+                        .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
+                },
+                |i, lo, hi| {
+                    if lo == 0. && hi == 0. {
+                        return;
                     }
-                }
-            }
-            let size = height * amplitude.sqrt().clamp(0.02, 1.);
-            shape = shape.rect([i as f32, (height - size) / 2., 1., size], fg);
+                    let top = mid - hi.clamp(-1., 1.) * half;
+                    let bottom = mid - lo.clamp(-1., 1.) * half;
+                    shape = std::mem::take(&mut shape).rect(
+                        [i as f32 * pixel, top, pixel, (bottom - top).max(pixel)],
+                        fg,
+                    );
+                },
+            );
         }
     }
     shape

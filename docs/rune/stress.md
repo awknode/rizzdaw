@@ -1,5 +1,27 @@
 # Rune timeline and mixer stress projects
 
+For a scripted studio trace, generate the fixtures below, then run:
+
+```sh
+export RIZZ_PROJECT="$tmp/projects/stress-128-10000.rizz.json"
+RIZZ_AUDIO=0 cargo run --locked --manifest-path experimental/rune/Cargo.toml --bin studio -- \
+  --scale 1 --size 1280x720 --script experimental/rune/tools/navigate.json --settle \
+  --tree "$tmp/navigation.json" --snap "$tmp/navigation.png"
+python3 -B experimental/rune/tools/tree_check.py --selected none "$tmp/navigation.json"
+```
+
+Expected: scroll to the end, try another Down, then Up; rows 119–127 of 128
+must be visible. Pointer zoom and pan leave the display at 2× with bar 29
+the first label. The original selection is offscreen. Linux software Vulkan,
+debug, one run alongside gallery generation: 88 frames, first frame 764.10 ms,
+CPU p50 194.309 ms, p95 990.054 ms, p99 1138.267 ms; **75/87** post-first
+frames exceeded 16.67 ms. Final tree: 369 visible clips, 15 focus stops,
+minimum text contrast 5.421:1. This fails the frame target in this environment.
+Repeat without contention and on matched native release builds. Profile
+per-lane paint reuse, shape count and composition before selecting a new path.
+
+## Generation
+
 From the repository root, use Python 3 and a fresh temporary directory:
 
 ```sh

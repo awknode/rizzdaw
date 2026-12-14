@@ -24,7 +24,15 @@ Set `RIZZ_PROJECT` to that sibling to reopen. Keep the source WAVs nearby.
 The current loader uses resident media, rejects external plugins, and loads
 and saves synchronously. Open disposable copies of trusted material only.
 
-The second command needs Pillow and creates the [offline comparison](screenshots/index.html).
+The arrangement has initial focus. Left/right select clips, up/down find the
+containing or nearest clip at the same time, Enter seeks, and Escape returns
+from the inspector. Space plays or pauses. In either dB row, focus a stepper
+and use arrows for 1 dB, Shift+arrows for 0.1 dB. Wheel scrolls tracks,
+Shift+wheel pans, and Ctrl+wheel zooms at the pointer. Drag the inspector
+divider or use its arrow keys. The top-right View button cycles appearances.
+
+The second command needs Pillow and creates the [offline comparison](screenshots/index.html),
+including a [semantic tree check](tree.md) for all nine studio captures.
 Select `--bin mixer`, `--bin gallery`, `--bin device` or `--bin review` in place
 of `--bin studio` to try the channel mixer, component stories, offline synth
 and filter lab or simulated decision flow. Each process has its own session.
@@ -37,8 +45,9 @@ and filter lab or simulated decision flow. Each process has its own session.
 [Feasibility](feasibility.md) · [Risks](risks.md) · [Migration](migration-matrix.md) ·
 [Measurements](performance.md) · [Windows](windows-handoff.md)
 
-The experiment must prove a musical round trip on a copy of Night Market,
-then Afterglow Mix, Gravity, Neon Cathedral and Paper Lanterns. No adoption
+The Rune runtime test edits, saves and reopens a copy of Night Market.
+Afterglow Mix, Gravity, Neon Cathedral and Paper Lanterns have load and
+display coverage; full musical round trips are still needed. No adoption
 decision before independent review and comparative measurement. Rollback:
 close the experimental process, keep the original song and launch the
 reference desktop. No install step or global preferences migration.

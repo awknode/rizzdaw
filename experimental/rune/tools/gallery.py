@@ -163,6 +163,7 @@ def main(argv=None):
                         help="capture directory (default: docs/rune/screenshots)")
     parser.add_argument("--baseline", type=Path, help="compare against approved PNGs in DIR", metavar="DIR")
     parser.add_argument("--components", action="store_true", help="also include components/*.png")
+    parser.add_argument("--sessions", action="store_true", help="include showcase and stress sessions")
     parser.add_argument("--check", action="store_true", help="validate without writing index.html")
     args = parser.parse_args(argv)
     root = args.screenshots
@@ -184,6 +185,16 @@ def main(argv=None):
         size = f"{w}x{h}"
         captures = [inspect(f"{design.lower()}-{size}.png", design, (w, h)) for design in DESIGNS]
         groups.append((f"size-{size}", f"{w} × {h}", captures))
+
+    if args.sessions:
+        for key, title, names in [
+            ('songs', 'More sessions', [('afterglow', 'Afterglow Mix'), ('gravity', 'Gravity'),
+                                        ('neon-cathedral', 'Neon Cathedral'), ('paper-lanterns', 'Paper Lanterns')]),
+            ('stress', 'Stress sessions', [(f'stress-{n}-{c}', f'{n} tracks · {c:,} clips')
+                                          for n, c in [(8, 64), (32, 256), (64, 512), (128, 1024), (128, 10000)]])
+        ]:
+            captures = [inspect(f'sessions/{name}.png', label, (1280, 720)) for name, label in names]
+            groups.append((key, title, captures))
 
     if args.components:
         names = {p.name for p in (root / "components").glob("*.png")}
