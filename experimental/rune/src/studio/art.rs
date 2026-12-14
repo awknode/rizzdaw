@@ -1061,6 +1061,7 @@ impl Palette {
                                 .absolute(0., y)
                                 .size(w, bottom - y)
                                 .fill(self.accent.alpha(0.065))
+                                .frame_motion(Anim::INSTANT)
                                 .transition(rune::Transition::none())
                                 .a11y_hidden(),
                         )
@@ -1069,6 +1070,7 @@ impl Palette {
                                 .absolute(x, y)
                                 .size(width, 1.5 * u)
                                 .fill(self.accent.alpha(0.55))
+                                .frame_motion(Anim::INSTANT)
                                 .transition(rune::Transition::none())
                                 .a11y_hidden(),
                         )
@@ -1077,6 +1079,7 @@ impl Palette {
                                 .absolute(x, bottom - 1.5 * u)
                                 .size(width, 1.5 * u)
                                 .fill(self.accent.alpha(0.35))
+                                .frame_motion(Anim::INSTANT)
                                 .transition(rune::Transition::none())
                                 .a11y_hidden(),
                         );
@@ -1088,6 +1091,7 @@ impl Palette {
                     .absolute(px - 1. * u, 0.)
                     .size(2. * u, h)
                     .fill(self.accent.alpha(0.88))
+                    .frame_motion(Anim::INSTANT)
                     .transition(rune::Transition::none())
                     .a11y_hidden(),
             );
@@ -1107,6 +1111,7 @@ impl Palette {
                     .radius(4. * u)
                     .fill(self.accent)
                     .center()
+                    .frame_motion(Anim::INSTANT)
                     .transition(rune::Transition::none())
                     .a11y_hidden()
                     .child(
@@ -1601,6 +1606,24 @@ mod tests {
         assert!(rt.find("file-drop-lane").is_some());
         assert!(rt.find("file-drop-position").is_some());
         assert!(rt.find("file-drop-flag").is_some());
+
+        // Insertion feedback is direct manipulation: its frame must not chase
+        // the pointer on the default layout spring.
+        rt.pointer_move(900., 100.);
+        rt.frame(2.0 / 60.0);
+        let (rect, _) = rt
+            .presented("file-drop-position")
+            .expect("drop position remains visible while hovering");
+        let target = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("file-drop-position"))
+            .map(|e| e.target)
+            .unwrap_or(rect);
+        assert!(
+            (rect[0] - target[0]).abs() < 0.01,
+            "insertion line should reach its retargeted x immediately: rect={rect:?} target={target:?}"
+        );
 
         rt.pointer_move(1050., 100.);
         rt.frame(2.0 / 60.0);
