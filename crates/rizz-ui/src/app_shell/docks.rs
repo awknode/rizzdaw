@@ -1098,7 +1098,9 @@ mod restore_tests {
                 info.maximized = Some(acknowledged && !timeout);
                 info.fullscreen = Some(acknowledged && timeout);
                 let info = info.clone();
-                let out = ctx.run_ui(raw, |_| state.observe(&ctx, &info));
+                let mut out = ctx.run_ui(raw, |_| state.observe(&ctx, &info));
+                // This headless test inspects viewport commands without a renderer.
+                out.textures_delta.clear();
                 for cmd in &out.viewport_output[&egui::ViewportId::ROOT].commands {
                     match cmd {
                         ViewportCommand::InnerSize(v) => {
