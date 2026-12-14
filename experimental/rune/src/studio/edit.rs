@@ -5,13 +5,77 @@ use rizz_core::{
     edit::{ClipboardContents, TrimEdge},
 };
 use rune::{El, Key, KeyEvent, el};
+use std::{collections::BTreeSet, sync::Arc};
 
 #[derive(Default)]
 pub struct State {
-    pub group: std::collections::BTreeSet<rizz_core::ClipId>,
+    pub group: BTreeSet<rizz_core::ClipId>,
     clipboard: ClipboardContents,
     grid: usize,
-    pub ghost: Option<[f32; 4]>,
+    pub ghost: Option<Vec<[f32; 4]>>,
+    pub(super) drag: Option<ClipDrag>,
+}
+
+pub(super) struct ClipDrag {
+    doc: Arc<rizz_core::Document>,
+    ids: BTreeSet<rizz_core::ClipId>,
+    grabbed: rizz_core::ClipId,
+    pub spans: Vec<(usize, i64, i64)>,
+}
+
+impl ClipDrag {
+    pub fn begin(s: &Studio, grabbed: rizz_core::ClipId, row: usize) -> Option<Self> {
+        let doc = s.song.doc().clone();
+        let anchor = doc.tracks().get(row)?.clip(grabbed)?;
+        let mut spans = vec![(row, anchor.start().get(), anchor.end().get())];
+        let ids = if s.edit.group.len() > 1 && s.edit.group.contains(&grabbed) {
+            for (lane, track) in doc.tracks().iter().enumerate() {
+                for c in track.clips() {
+                    if c.id() != grabbed && s.edit.group.contains(&c.id()) {
+                        spans.push((lane, c.start().get(), c.end().get()));
+                    }
+                }
+            }
+            if spans.len() != s.edit.group.len() {
+                return None;
+            }
+            s.edit.group.clone()
+        } else {
+            BTreeSet::from([grabbed])
+        };
+        Some(Self {
+            doc,
+            ids,
+            grabbed,
+            spans,
+        })
+    }
+
+    pub fn valid(&self, s: &Studio, id: rizz_core::ClipId) -> bool {
+        self.grabbed == id
+            && Arc::ptr_eq(&self.doc, s.song.doc())
+            && (self.ids.len() == 1 || self.ids == s.edit.group)
+    }
+
+    pub fn bounded(&self, mut delta: i64, mut rows: isize) -> (i64, isize) {
+        let last = self.doc.tracks().len() - 1;
+        for &(row, start, end) in &self.spans {
+            delta = delta.clamp(-start, i64::MAX - end);
+            rows = rows.clamp(-(row as isize), (last - row) as isize);
+        }
+        (delta, rows)
+    }
+
+    pub fn commit(self, s: &mut Studio, delta: i64, rows: isize) {
+        if self.ids.len() == 1 {
+            let from = self.spans[0].0;
+            s.move_to(self.grabbed, from, from.saturating_add_signed(rows), delta);
+        } else {
+            s.run(|ctl| ctl.move_selection(&self.ids, delta, rows));
+            // Studio::run follows the primary ID but clears the secondary selection.
+            s.edit.group = self.ids;
+        }
+    }
 }
 const STEPS: [(&str, i64); 5] = [
     ("1/16", PPQ / 4),
@@ -394,4 +458,57 @@ pub fn transport(s: &Studio, p: &Palette) -> El {
             .label("Toggle loop")
             .absolute(78. * u, 0.),
         )
+}
+
+#[test]
+fn shift_selected_drag_previews_cancels_and_moves_together() -> anyhow::Result<()> {
+    use rune::{Env, Mods, PhysicalInput, Runtime};
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/night-market/Night Market.rizz.json");
+    let score = super::score::Score::load(&path, true)?;
+    let original = score.doc().clone();
+    let a = original.tracks()[0].clips()[0].id();
+    let b = original.tracks()[1].clips()[0].id();
+    let mut rt = Runtime::new(
+        Studio::new(score),
+        super::view,
+        (1280., 720.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    rt.settle_all();
+    rt.click(&format!("clip-{a}"));
+    let (x, y) = rt.find(&format!("clip-{b}")).unwrap();
+    rt.physical_input(PhysicalInput::Modifiers(Mods::SHIFT));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.physical_input(PhysicalInput::Modifiers(Mods::NONE));
+    rt.frame(0.016);
+    assert_eq!(rt.state.edit.group, BTreeSet::from([a, b]));
+    rt.pointer_down(x, y);
+    rt.pointer_move(x - 20., y - 45.);
+    rt.frame(0.016);
+    assert_eq!(rt.state.edit.ghost.as_ref().unwrap().len(), 2);
+    assert_eq!(
+        rt.state.edit.drag.as_ref().unwrap().bounded(-240, -1),
+        (0, 0)
+    );
+    rt.cancel_pointer();
+    rt.frame(0.016);
+    assert!(rt.state.edit.ghost.is_none());
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 40., y);
+    rt.pointer_up(x + 40., y);
+    rt.frame(0.016);
+    let tracks = rt.state.song.doc().tracks();
+    let delta = tracks[0].clip(a).unwrap().start().get();
+    assert!(delta > 0, "{}", rt.state.notice);
+    assert_eq!(tracks[1].clip(b).unwrap().start().get(), 3840 + delta);
+    assert_eq!(rt.state.edit.group, BTreeSet::from([a, b]));
+    assert_eq!(rt.state.selected().unwrap().id(), a);
+    rt.click("Undo");
+    assert!(Arc::ptr_eq(&original, rt.state.song.doc()));
+    Ok(())
 }

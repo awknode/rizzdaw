@@ -773,7 +773,6 @@ impl Palette {
                     lift(color.mix(self.ink, 0.22), 0.34)
                 };
                 let clip_id = c.id();
-                let original = c.start().get();
                 let mut item = el()
                     .key(format!("clip-{}", c.id()))
                     .size(cw, ch)
@@ -821,8 +820,21 @@ impl Palette {
                     )
                     .on_drag(move |s: &mut Studio, d, tx| {
                         tx.instant();
-                        if d.cancelled() || d.dx.abs().max(d.dy.abs()) <= 4. {
-                            s.edit.ghost = None;
+                        s.edit.ghost = None;
+                        if d.phase == rune::Phase::Down {
+                            s.edit.drag = super::edit::ClipDrag::begin(s, clip_id, i);
+                            return;
+                        }
+                        let Some(drag) = s.edit.drag.take() else {
+                            return;
+                        };
+                        if d.cancelled() || !drag.valid(s, clip_id) {
+                            return;
+                        }
+                        if d.dx.abs().max(d.dy.abs()) <= 4. {
+                            if d.phase != rune::Phase::Up {
+                                s.edit.drag = Some(drag);
+                            }
                             return;
                         }
                         let grid = if d.press_mods().shift {
@@ -830,9 +842,8 @@ impl Palette {
                         } else {
                             s.drag_step()
                         };
-                        let delta = (((d.dx / ppt / grid as f32).round() as i64)
-                            .saturating_mul(grid))
-                        .max(-original);
+                        let delta =
+                            ((d.dx / ppt / grid as f32).round() as i64).saturating_mul(grid);
                         let target = i.saturating_add_signed((d.dy / rh).round() as isize).clamp(
                             first,
                             (first + count)
@@ -840,25 +851,31 @@ impl Palette {
                                 .saturating_sub(1)
                                 .max(first),
                         );
+                        let (delta, rows) = drag.bounded(delta, target as isize - i as isize);
                         if d.phase == rune::Phase::Up {
-                            s.edit.ghost = None;
-                            if s.song
-                                .doc()
-                                .tracks()
-                                .get(i)
-                                .and_then(|t| t.clip(clip_id))
-                                .is_some_and(|c| c.start().get() == original)
-                            {
-                                s.move_to(clip_id, i, target, delta);
-                            }
+                            drag.commit(s, delta, rows);
                             tx.focus("arrangement", false);
                         } else {
-                            s.edit.ghost = Some([
-                                x + start.max(0.) + delta as f32 * ppt,
-                                ruler + (target - first) as f32 * rh + 3. * u,
-                                cw,
-                                ch,
-                            ]);
+                            s.edit.ghost = Some(
+                                drag.spans
+                                    .iter()
+                                    .filter_map(|&(lane, a, b)| {
+                                        let row = lane.saturating_add_signed(rows);
+                                        let lo = (((a + delta) as f32 - left) * ppt).max(0.);
+                                        let hi = (((b + delta) as f32 - left) * ppt).min(width);
+                                        if row < first || row >= first + count || hi <= lo {
+                                            return None;
+                                        }
+                                        Some([
+                                            x + lo,
+                                            ruler + (row - first) as f32 * rh + 3. * u,
+                                            (hi - lo).max(1.),
+                                            ch,
+                                        ])
+                                    })
+                                    .collect(),
+                            );
+                            s.edit.drag = Some(drag);
                         }
                     });
                 if onset {
@@ -926,14 +943,18 @@ impl Palette {
                 body = body.child(item);
             }
         }
-        if let Some([gx, gy, gw, gh]) = s.edit.ghost {
+        for (n, &[gx, gy, gw, gh]) in s.edit.ghost.iter().flatten().enumerate() {
             body = body.child(
-                el().key("clip-ghost")
-                    .absolute(gx, gy)
-                    .size(gw, gh)
-                    .radius(3. * u)
-                    .fill(self.accent.alpha(0.32))
-                    .border(1.5, self.accent),
+                el().key(if n == 0 {
+                    "clip-ghost".to_owned()
+                } else {
+                    format!("clip-ghost-{n}")
+                })
+                .absolute(gx, gy)
+                .size(gw, gh)
+                .radius(3. * u)
+                .fill(self.accent.alpha(0.32))
+                .border(1.5, self.accent),
             );
         }
         s.viewport.set((left, ppt, width));

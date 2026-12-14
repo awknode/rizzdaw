@@ -1,4 +1,4 @@
-//! Single-clip arrangement commands. Only the document travels through undo.
+//! Arrangement commands. Only the document travels through undo.
 
 use anyhow::{Context, Result, ensure};
 use rizz_core::edit::{EditCommand, TrimEdge};
@@ -173,6 +173,18 @@ impl DocumentController {
         delta: i64,
         to_track: Option<TrackId>,
     ) -> Result<()> {
+        self.check_move(clip, delta, to_track)?;
+        if delta == 0 && to_track.is_none() {
+            return self.audio.ensure_ready();
+        }
+        self.edit(EditCommand::MoveClip {
+            clip,
+            dx: Ticks(delta),
+            to_track,
+        })
+    }
+
+    fn check_move(&self, clip: ClipId, delta: i64, to_track: Option<TrackId>) -> Result<()> {
         let current = self.arrange_clip(clip, Change::Placement)?;
         if let Some(id) = to_track {
             let destination = self
@@ -189,15 +201,49 @@ impl DocumentController {
                 "Unlink before changing tracks"
             );
         }
-        if delta == 0 && to_track.is_none() {
+        self.check_end(current, delta)
+    }
+
+    /// Resolve all lanes against the original snapshot. Intermediate placements
+    /// stay private even when a later member fails validation or plan admission.
+    pub fn move_selection(
+        &mut self,
+        ids: &std::collections::BTreeSet<ClipId>,
+        delta: i64,
+        rows: isize,
+    ) -> Result<()> {
+        ensure!(!ids.is_empty(), "Select clips first");
+        let tracks = self.project().tracks();
+        let mut next = self.project().clone();
+        let mut found = 0;
+        for (row, source) in tracks.iter().enumerate() {
+            for clip in source.clips().iter().filter(|c| ids.contains(&c.id())) {
+                let target = row
+                    .checked_add_signed(rows)
+                    .and_then(|i| tracks.get(i))
+                    .context("Missing destination track")?;
+                let to_track = (rows != 0).then_some(target.id());
+                self.check_move(clip.id(), delta, to_track)?;
+                found += 1;
+                if rows != 0 || delta != 0 {
+                    next = super::apply(
+                        &next,
+                        &EditCommand::MoveClip {
+                            clip: clip.id(),
+                            dx: Ticks(delta),
+                            to_track,
+                        },
+                    )?;
+                }
+            }
+        }
+        ensure!(found == ids.len(), "Selection changed");
+        if rows == 0 && delta == 0 {
             return self.audio.ensure_ready();
         }
-        self.check_end(current, delta)?;
-        self.edit(EditCommand::MoveClip {
-            clip,
-            dx: Ticks(delta),
-            to_track,
-        })
+        self.audio.rebuild(&next)?;
+        self.history.push("Move Clips", next);
+        Ok(())
     }
 
     /// Move one edge by `delta` ticks. Positive moves right on either edge.
@@ -363,6 +409,44 @@ mod tests {
     }
 
     #[test]
+    fn group_move_stages_lanes_and_preserves_redo_on_rejection() -> Result<()> {
+        let (_folder, mut ctl, a) = open(|_| {})?;
+        let b = ctl.project().tracks()[0].clips()[1].id();
+        let second = ctl.add_track("Second")?;
+        ctl.add_track("Third")?;
+        ctl.move_clip_to(b, 0, Some(second))?;
+        let original = ctl.project().clone();
+        let ids = std::collections::BTreeSet::from([a, b]);
+        ctl.move_selection(&ids, 240, 1)?;
+        let moved = ctl.project().clone();
+        assert_eq!(moved.tracks()[1].clip(a).unwrap().start(), Ticks(240));
+        assert_eq!(moved.tracks()[2].clip(b).unwrap().start(), Ticks(7920));
+        assert!(ctl.undo()?);
+        ctl.move_selection(&ids, 0, 0)?;
+        assert!(ctl.move_selection(&ids, 240, 2).is_err());
+        assert!(ctl.move_selection(&ids, i64::MAX, 0).is_err());
+        assert!(
+            ctl.move_selection(&[a, ClipId::new()].into(), 240, 0)
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(ctl.project(), &original));
+        assert!(ctl.redo()?);
+        assert!(Arc::ptr_eq(ctl.project(), &moved));
+        Ok(())
+    }
+
+    #[test]
+    fn locked_second_member_rejects_entire_move() -> Result<()> {
+        let (_folder, mut ctl, a) = open(|t| t["clips"][1]["locked"] = json!(true))?;
+        let before = ctl.project().clone();
+        let b = before.tracks()[0].clips()[1].id();
+        assert!(ctl.move_selection(&[a, b].into(), 240, 0).is_err());
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        assert!(!ctl.undo_stack().can_undo());
+        Ok(())
+    }
+
+    #[test]
     fn placement_fades_and_tracks_round_trip() -> Result<()> {
         let (_folder, mut ctl, id) = open(|_| {})?;
         let source = ctl.project().tracks()[0].id();
@@ -477,6 +561,7 @@ mod tests {
         let other = ctl.project().tracks()[0].clips()[1].id();
         assert!(ctl.set_fade(other, 120, 120, FadeShape::Linear).is_err());
         assert!(ctl.move_clip(id, 120).is_err());
+        assert!(ctl.move_selection(&[id, other].into(), 120, 0).is_err());
         assert!(ctl.delete_clip(id).is_err());
         assert!(!ctl.undo_stack().can_undo());
         Ok(())
