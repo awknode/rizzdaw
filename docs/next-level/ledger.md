@@ -92,9 +92,9 @@ scheduled separately, at most four jobs across the host.
 | Q7 | T-215 | F → A | F + A | active | `e404046`, review `9c5643b`; Q1 harness + journey-only feature `4aabcab`; recorder lifecycle and saved take coverage pending |
 | V0 | T-216 | A | A | accepted | [Sign-off](../evidence/T-216-review-linux.md) `9092e50`, `4d8ebd5` + `9425809`; [CR-014](../changes/CR-014.md) |
 | M0 | T-217 | A | A | accepted | [Review](../evidence/T-217-review-linux.md) `efd1bd4`; integrated `41a8e09`, [CR-013](../changes/CR-013.md) |
-| X0 | T-218 | A | A | review | `fd614d9`, helper modules `f711d6d` → `bb05589`, [CR-016](../changes/CR-016.md); catalog batch due with dispatch |
+| X0 | T-218 | A | A | accepted | [Review](../evidence/T-218-review-linux.md) `fd614d9`, helper modules `f711d6d` → `bb05589`, [CR-016](../changes/CR-016.md); catalog batch due with dispatch |
 | A1 | T-219 | A | A | accepted | `7ec8803` corrected kick gating and shoulders; [re-review](../evidence/T-219-review-linux.md) `91a4730`, merged `022ac44` |
-| G0 | T-220 | A | A | review | Validation and budget fixes `25491f5`, [re-review](../evidence/T-220-review-linux.md) `e6f1b8d`, staged `a24c68f` + [CR-017](../changes/CR-017.md) |
+| G0 | T-220 | A | A | accepted | Validation and budget fixes `25491f5`, [re-review](../evidence/T-220-review-linux.md) `e6f1b8d`, staged `a24c68f` + [CR-017](../changes/CR-017.md) |
 | U0 | T-221 | A | A | active | `3cd8c42`, review `c8382c6`; bypass regression `d1ed512`; Filter integration, undo and live audit pending |
 | K8 | T-222 | F | F | active | `dd96b30` + CLI help `d86b537`; split 8-bar build into two legal rack patterns |
 | T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
@@ -113,9 +113,9 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | Card | Task | Builder | Review | State | Prerequisites / lease |
 |---|---|---|---|---|---|
 | B0 | T-225 | A | A | accepted | `1420981` → `88e91ec`, [re-review](../evidence/T-225-review-linux.md) `b4f270e`, integrated `c602792` with CR-015 |
-| B1 | T-226 | A | A | review | `8761ae8` → `064853c`; solo fix `9907231`, [re-review](../evidence/T-226-review-linux.md) `4fa8147`, staged `8992b07`; exclusive plan.rs/render.rs until accepted |
-| B2 | T-227 | F | A | blocked | B1; add new compatibility tests only |
-| B3 | T-228 | A | A | blocked | B1 + X0; device key interface |
+| B1 | T-226 | A | A | accepted | `8761ae8` → `064853c`; solo fix `9907231`, [re-review](../evidence/T-226-review-linux.md) `4fa8147`, staged `8992b07`; plan/render lease released |
+| B2 | T-227 | F | A | ready | B1; add new compatibility tests only |
+| B3 | T-228 | A | A | ready | B1 + X0; device key interface |
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
 | B5 | T-230 | F | F | blocked | B2 + B3 |
 | B6 | T-231 | F | F | blocked | B2 + B3 + U0; coordinate U1 and W1 |
@@ -291,3 +291,22 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 |---|---|---|---|---|---|
 | V5 | T-244 | A | A | active | `59a31e4`; G0 Astra builder now on matrix and voice manager, including via dependencies, legato and guarded steals |
 | M1 | T-245 | F | A | active | `59a31e4` + module registration `8a480d3`; steps, stereo follower and counter-based random modulation |
+
+### Effects and styles design, routing graph · local acceptance
+
+12/64 NL1 cards accepted locally. [Integrated checks](../evidence/next-level-nl1-linux.md)
+at `9905318` and `282d656`, plus workspace Clippy `-D warnings` at `5ec7b4a`,
+cover the following additions to the candidate. The full gate remains open.
+
+* X0: accept the converter, telemetry, template and catalog CR. X4/X5 use
+  the template. Integrator owns the eventual eight-kind dispatch change.
+* G0: the generator, schema and CLI pass six example checks. G1 still
+  requires V12, M7, K7 and K8, including actual Forge and modulator support.
+* B1: send, tap, Return, PDC, graph, allocation, solo-swap and protected
+  v1 checks pass. B2 owns the remaining `ghost_key_ducks_while_muted`
+  failure. The plan/render lease returns to the integrator for B3 before
+  M2 or V8 hooks. No existing routing test may be changed.
+
+`nl1-next` continues from `7a58725` while `nl1-verify` is pinned for its
+gate. Keep both until all candidate commits are reachable from the pushed
+preview and all local evidence has been accounted for.
