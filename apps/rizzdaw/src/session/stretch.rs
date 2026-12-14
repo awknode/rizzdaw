@@ -139,10 +139,10 @@ impl Session {
         let panel = &mut self.stretch_panel;
         panel.select(target);
         panel.visible = true;
-        if panel.job.as_ref().is_some_and(listen::Job::finished)
+        if !self.media.stretch_workers.listen.busy()
             && let Some(job) = panel.job.take()
         {
-            match job.finish() {
+            match job.finish(&mut self.media.stretch_workers) {
                 Ok(Some(result)) => panel.result = Some(result),
                 Ok(None) => (),
                 Err(e) => panel.message = e,
@@ -227,7 +227,12 @@ impl Session {
         });
         let action = || -> Result<(), String> {
             if analyze {
-                panel.job = Some(listen::Job::start(original, source, true)?);
+                panel.job = Some(listen::Job::start(
+                    &mut self.media.stretch_workers,
+                    original,
+                    source,
+                    true,
+                )?);
             } else if print || preview {
                 let edit = Edit::new(&doc, id, draft.percent / 100., draft.transform.clone())?;
                 if print {
@@ -239,7 +244,12 @@ impl Session {
                         &self.audio,
                     )?;
                 } else {
-                    panel.job = Some(listen::Job::start(edit, source, false)?);
+                    panel.job = Some(listen::Job::start(
+                        &mut self.media.stretch_workers,
+                        edit,
+                        source,
+                        false,
+                    )?);
                 }
             }
             Ok(())

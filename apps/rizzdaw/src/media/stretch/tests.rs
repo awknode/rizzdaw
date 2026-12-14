@@ -347,3 +347,139 @@ fn tempo_change_during_paged_render_leaves_only_the_tempo_edit() {
     assert_eq!(s.undo_len(), history);
     assert_eq!(s.media.loaded_paths.len(), 1);
 }
+
+#[test]
+fn earlier_binding_in_same_poll_invalidates_ready_print() {
+    let (dir, mut s, request) = fixture();
+    let before = s.document().clone();
+    let history = s.undo_len();
+    let id = before.tracks()[0].clips()[1].media();
+    let Native::Paged(source) = scan_source(&dir) else {
+        unreachable!()
+    };
+    // A previously paged binding changes even if the reopen must resample.
+    s.audio.pages.enabled = true;
+    s.audio.pages.bind(id, Some(source));
+    let generation = s.paged_generation();
+    let media = before.media()[&id].clone();
+    s.media.rebind_collected(vec![media], &s.audio);
+    let edit = Edit::new(&before, request.clip, 1.5, Transform::default()).unwrap();
+    let folder = dir.path().join("Prints");
+    s.media
+        .print_stretch(
+            edit,
+            scan_source(&dir),
+            generation,
+            folder.clone(),
+            &s.audio,
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while s.media.loading.iter().any(|b| !b.worker.is_finished()) {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(s.media.loading.len(), 2);
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    assert_eq!(s.paged_generation(), generation);
+    s.tick().unwrap();
+    assert_ne!(s.paged_generation(), generation);
+    assert!(s.media.loading.is_empty());
+    assert_eq!(s.document(), &before);
+    assert_eq!(s.undo_len(), history);
+    settle(&mut s);
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+}
+
+#[test]
+fn reset_keeps_blocked_workers_charged_until_they_exit() {
+    let (dir, mut s, request) = fixture();
+    let project = dir.path().join("reset.rizz");
+    s.save_as(&project).unwrap();
+    settle(&mut s);
+    let (release_print, wait_print) = std::sync::mpsc::channel();
+    let (release_listen, wait_listen) = std::sync::mpsc::channel();
+    let edit = Edit::new(s.document(), request.clip, 1.5, Transform::default()).unwrap();
+    s.media
+        .render_import(DropAt::Stretch(edit), &s.audio, move || {
+            let _ = wait_print.recv();
+            Err("cancelled test render".into())
+        })
+        .unwrap();
+    s.media
+        .stretch_workers
+        .listen
+        .start("held-listen", move |_| {
+            let _ = wait_listen.recv();
+            Ok(None)
+        })
+        .unwrap();
+    s.open(&project).unwrap();
+    assert!(
+        s.media
+            .stretch_workers
+            .listen
+            .start("second-listen", |_| Ok(None))
+            .is_err()
+    );
+    let edit = Edit::new(s.document(), request.clip, 1.5, Transform::default()).unwrap();
+    assert!(
+        s.media
+            .render_import(DropAt::Stretch(edit), &s.audio, || Err(
+                "unexpected render".into()
+            ))
+            .is_err()
+    );
+    release_print.send(()).unwrap();
+    release_listen.send(()).unwrap();
+    settle(&mut s);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while s.media.stretch_workers.listen.busy() {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(2));
+    }
+    s.media
+        .stretch_workers
+        .listen
+        .start("next-listen", |_| Ok(None))
+        .unwrap();
+    s.stretch(request).unwrap();
+    settle(&mut s);
+    assert_eq!(s.undo_len(), 1);
+}
+
+#[test]
+fn ready_print_remains_worker_owned_through_reset_or_shutdown() {
+    for reset in [true, false] {
+        let (dir, mut s, request) = fixture();
+        let folder = dir.path().join("Prints");
+        let original = fs::read(dir.path().join("source.wav")).unwrap();
+        let edit = Edit::new(s.document(), request.clip, 1.5, Transform::default()).unwrap();
+        let generation = s.paged_generation();
+        s.media
+            .print_stretch(
+                edit,
+                scan_source(&dir),
+                generation,
+                folder.clone(),
+                &s.audio,
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !s.media.loading.front().unwrap().worker.is_finished() {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        assert!(s.media.stretch_workers.print.busy());
+        if reset {
+            s.new_confirmed().unwrap();
+            settle(&mut s);
+            assert!(!s.media.stretch_workers.print.busy());
+        } else {
+            drop(s);
+        }
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        assert_eq!(fs::read(dir.path().join("source.wav")).unwrap(), original);
+    }
+}

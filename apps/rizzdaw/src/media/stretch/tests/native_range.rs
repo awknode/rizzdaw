@@ -45,6 +45,7 @@ fn edit(path: &Path, offset: usize, input_ticks: i64, output_ticks: i64) -> Edit
     Edit {
         track: TrackId::new(),
         ticket: None,
+        publish: None,
         media: Arc::new(media),
         original: Arc::new(clip),
         tempo: TempoBpm::DEFAULT,

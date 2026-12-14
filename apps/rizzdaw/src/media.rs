@@ -145,6 +145,9 @@ pub(crate) struct Media {
     // Shared across reopen, relative retries and subsequent Locate batches.
     fallback_bytes: Arc<std::sync::Mutex<u128>>,
     loading: VecDeque<Batch>,
+    // Keep after `loading`: final teardown must disconnect outstanding
+    // publication senders before joining their file owners. Survives load().
+    pub(crate) stretch_workers: stretch::Workers,
     resampling: Vec<JoinHandle<Result<(), String>>>,
     pub missing: Vec<MediaId>,
     pub notices: Vec<String>,
@@ -163,6 +166,7 @@ impl Media {
             peaks: Arc::new(PeakCache::new(path)),
             fallback_bytes: Default::default(),
             loading: VecDeque::new(),
+            stretch_workers: Default::default(),
             resampling: Vec::new(),
             missing: Vec::new(),
             notices: Vec::new(),
@@ -173,7 +177,15 @@ impl Media {
     }
 
     pub fn pending(&self) -> u32 {
-        (self.resampling.len() + self.loading.iter().map(|b| b.count).sum::<usize>()) as u32
+        // A rejected stretch may still be removing its unpublished output.
+        let retiring = self.stretch_workers.print.busy()
+            && !self
+                .loading
+                .iter()
+                .any(|b| matches!(b.drop, Some(DropAt::Stretch(_))));
+        (self.resampling.len()
+            + self.loading.iter().map(|b| b.count).sum::<usize>()
+            + usize::from(retiring)) as u32
     }
     pub fn importing(&self) -> bool {
         self.loading.iter().any(|b| b.drop.is_some())
@@ -257,7 +269,7 @@ impl Media {
 
     fn render_import(
         &mut self,
-        drop: DropAt,
+        mut drop: DropAt,
         audio: &Audio,
         render: impl FnOnce() -> Result<PathBuf, String> + Send + 'static,
     ) -> Result<(), String> {
@@ -271,19 +283,52 @@ impl Media {
             cache: None,
         };
         let cache = audio.cache.clone();
-        let worker = thread::Builder::new()
-            .name("render-clip".into())
-            .spawn(move || {
-                let result = render().and_then(|path| {
+        let produce = move || -> DecodeResult {
+            render()
+                .and_then(|path| {
                     let wav = Unpublished(Some(path.clone()));
                     let mut file = decode(&path, None, options, &cache)
                         .map_err(|e| format!("{}: {e}", path.display()))?;
                     file.generated = wav;
                     Ok(file)
-                });
-                vec![result.map_err(|e| (None, e))]
-            })
-            .map_err(|e| e.to_string())?;
+                })
+                .map_err(|e| (None, e))
+        };
+        let worker = if let DropAt::Stretch(edit) = &mut drop {
+            // Batch consumes a completed JoinHandle. This one-shot relay carries
+            // only the decoded result; the admitted worker retains the sole
+            // deletion guard until commit, refusal, reset or shutdown.
+            let (ready, result) = std::sync::mpsc::sync_channel(0);
+            let (publish, decision) = std::sync::mpsc::sync_channel(1);
+            edit.publish = Some(publish);
+            self.stretch_workers
+                .print
+                .start("render-stretch", move |_| match produce() {
+                    Ok(mut file) => {
+                        let mut wav = std::mem::replace(&mut file.generated, Unpublished(None));
+                        if ready.send(Ok(file)).is_ok() && decision.recv().is_ok() {
+                            wav.0 = None;
+                        }
+                    }
+                    Err(error) => {
+                        let _ = ready.send(Err(error));
+                    }
+                })?;
+            thread::Builder::new()
+                .name("stretch-result".into())
+                .spawn(move || {
+                    vec![
+                        result
+                            .recv()
+                            .unwrap_or_else(|_| Err((None, "Stretch worker stopped".into()))),
+                    ]
+                })
+        } else {
+            thread::Builder::new()
+                .name("render-clip".into())
+                .spawn(move || vec![produce()])
+        }
+        .map_err(|e| e.to_string())?;
         self.loading.push_back(Batch {
             drop: Some(drop),
             locate: false,
@@ -409,7 +454,9 @@ impl Media {
                             let commit = match &batch.drop {
                                 Some(DropAt::Consolidate(plan)) => plan.commit(editor, &d.media),
                                 Some(DropAt::Bounce(plan)) => plan.commit(editor, &d.media),
-                                Some(DropAt::Stretch(edit)) => edit.commit(editor, &d.media),
+                                Some(DropAt::Stretch(edit)) => {
+                                    edit.commit(editor, &d.media, audio.pages.generation)
+                                }
                                 _ => Ok(()),
                             };
                             if let Err(reason) = commit {
