@@ -90,3 +90,18 @@ probes reproduced the boundary and impulse power above, not Rust execution.
 Builder log `/tmp/opencode/nl1-8894eaf/T-242-grid.log` reports 8 passed,
 including the grid test. No independent builds or tests per review scope.
 I did not access forbidden sources (§0.2).
+
+## Astra follow-up · 8f0a933
+
+**Approve.** Both findings from `91ff50a` are resolved. `grid_ratios` checks
+adjacent absolute 960-tick beats via `ConstantTempoMap`. It shares the
+inclusive integer sample tolerance with `bar_flags`. The new impulse test
+checks both ratios and bar coverage on either side of the boundary.
+`TempoBpm::new` rejects nonfinite and out-of-range values before analysis,
+including selections without frame centres. Bar iteration is bounded.
+No changes to the reviewed spectral, gating or A3/A4 event paths.
+
+`git diff --check a30324b..8f0a933` → exit 0. Independent `python3 -B -`
+rational arithmetic confirmed distances from sample 48,510 at 44.1 kHz:
+112.15 BPM → 1323 (included); 112.152 BPM → 1324 (excluded). Rust tests
+reviewed statically only; no Cargo runs per scope.
