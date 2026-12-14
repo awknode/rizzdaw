@@ -98,7 +98,7 @@ scheduled separately, at most four jobs across the host.
 | U0 | T-221 | A | A | accepted | Hidden Filter gesture `4adba94`, 24 unit and 11 view tests; [25 ranked findings](../evidence/T-221-ux-audit.md) and [re-review](../evidence/T-221-review-linux.md) `fcad558`; `291875b` → `06f889c` |
 | K8 | T-222 | F | F | accepted | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; 7 Studio generator tests passed at `fa8e817` |
 | T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
-| D2 | T-224 | I | A | active | Milestone gates; Windows worksheet `60e87ee` and [sidechain and mixer captures](https://github.com/mojomast/rizzdaw/tree/ef99035/docs/evidence/nl1-visuals) on task branch |
+| D2 | T-224 | I | A | active | [Windows worksheet](https://github.com/mojomast/rizzdaw/blob/774cb09/docs/handoff/next-level-nl1-windows.md) updated for `3c0ff06`; [sidechain and mixer captures](https://github.com/mojomast/rizzdaw/tree/ef99035/docs/evidence/nl1-visuals) on task branch |
 
 ### Routing and windows · 2026-12-14
 
@@ -296,7 +296,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | V6 | T-248 | F → A | A | review | NL2; sine FM correction `ef4d9d6` [approved](../evidence/T-248-review-linux.md) `1333163` → `b68c4a7`. Inactive |
 | V7 | T-249 | F | A | review | NL2; post-voice slots approved `6641594` → `380d76b`; CR-016 migration `c115927`. 11 tests passed at `060d30a` |
 | V8 | T-250 | A | A | active | [Node approval](../evidence/T-250-review-linux.md) `6811286`. `f7dff53` worker checks slot, score, key, media and bytes. `7116c8d` → `4ada107` opaque resave and stereo tail tests passed. Registry, resolver and application save wiring pending |
-| M2 | T-251 | A | A | active | `8e7b9bd` compiler approved; lead insert host slice `aaa95e8` + `69421c9` under verification. Followers, macro and Forge bindings, prepared seek and profiling pending |
+| M2 | T-251 | A | A | active | `8e7b9bd` compiler approved; clocks and [prepared playback](../evidence/T-251-prepared-review.md) `608fb6d` → `e141d84`, 86 tests passed. Followers, macro and Forge bindings, desktop invalidation and profiling pending |
 | M7 | T-252 | F → A | A | active | V4→A3 detector `6b93460` passed both tempos. `642a3a6` → `74d6e9f` clocks reviewed and tested. Save/reopen and tick-2000 seek `0c0b2aa` → `fc7921f` passed. Registry and A7 pending |
 | A4 | T-253 | F | F + A | accepted | [Re-review](../evidence/T-253-review-linux.md) `206c659`; blended-peak rule and flat chroma fix `36ecfe4` → `597dd65`. All nine cases passed in `060d30a`, including exact flat chroma. Listening CLI `9bc24e3` |
 | X1 | T-254 | A | A | accepted | [DSP approval](../evidence/T-254-review-linux.md) `6c27a5b`; [host approval](../evidence/nl1-insert-host-review.md) `79bdfff`. Curves, crest and telemetry passed, including production dispatch `8bcbfda` with corrected source span |
@@ -526,3 +526,13 @@ origin. See [scope and commands](../evidence/next-level-nl1-linux.md). M2
 still needs the follower graph, macro and Forge controls and performance
 verification. Audio has exclusive plan/render integration for M2 followers.
 Studio has B8 and G6. Preserve the two-worker ceiling and serialize builds.
+
+[PR #2 report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7717586122)
+posted at 33. Scoped reruns of the W1 and K7 gate corrections passed. The
+`b1342bf` binder batch passed 103 tests and strict Clippy; a new Forge bypass
+fixture had malformed hand-written JSON. `0ef0bc4` constructs it from typed
+values and `9f2977b` binds table fingerprints at print and reopen. Verification
+pending. T-231's key display and stereo peak accumulator are staged through
+`24bc6fe`, awaiting real aligned engine taps after the follower lease. MCP
+style discovery `6f8984f` passed a stub-CLI dispatch check in both permission
+modes; verify against the integrated G6 CLI before acceptance.
