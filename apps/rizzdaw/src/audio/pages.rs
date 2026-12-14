@@ -204,3 +204,49 @@ impl Drop for Pages {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_audio_io::fake::FakeDevice;
+
+    #[test]
+    fn paged_stalled_prime_forwards_stop_but_not_queued_play() {
+        let fake = FakeBackend::new();
+        fake.add_device(FakeDevice::new("test", "Test"));
+        fake.set_default(Some("test"));
+        let mut audio =
+            Audio::with_backend(Box::new(fake.clone()), false, &AudioSettings::default()).unwrap();
+        audio.pages.enabled = true;
+        let host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::new());
+        let doc = crate::project::untitled();
+        audio.transport(TransportCmd::Play);
+        audio.flush(&doc, &host).unwrap();
+        fake.render(512).unwrap();
+        assert!(audio.status().playing);
+        let (_blocked_disk, rx) = mpsc::sync_channel(1);
+        audio.pages.pending = Some(rx);
+        audio.transport(TransportCmd::Play);
+        audio.transport(TransportCmd::Stop);
+        audio.flush(&doc, &host).unwrap();
+        fake.render(512).unwrap();
+        assert!(!audio.status().playing);
+        assert!(!audio.pending_transport.contains(&TransportCmd::Play));
+    }
+
+    #[test]
+    fn paged_stalled_prime_expires_in_drain_and_cannot_submit_late() {
+        let mut audio = Audio::new(true, &AudioSettings::default()).unwrap();
+        audio.rebuild = false;
+        let (disk, rx) = mpsc::sync_channel(1);
+        audio.pages.pending = Some(rx);
+        audio.recovery = Recovery::Drain(Instant::now() - Duration::from_secs(3));
+        let host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::new());
+        let doc = crate::project::untitled();
+        let reason = audio.flush(&doc, &host).unwrap_err();
+        assert!(reason.contains("Play"));
+        assert!(matches!(audio.recovery, Recovery::Blocked));
+        assert!(disk.try_send(Err("late".into())).is_err());
+        assert_eq!(audio.submissions, 0);
+    }
+}

@@ -133,7 +133,7 @@ impl Audio {
         Self::with_backend(backend, null, settings)
     }
 
-    fn with_backend(
+    pub(crate) fn with_backend(
         backend: Box<dyn AudioBackend>,
         null: bool,
         settings: &AudioSettings,

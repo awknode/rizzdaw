@@ -212,10 +212,12 @@ fn paged_collect_rebinds_without_discarding_history() {
     }))
     .unwrap();
     settle(&mut s);
+    let atlas = s.peaks();
     s.save(SaveKind::Collect, root.path().join("copy.rizz"))
         .unwrap();
     settle(&mut s);
     assert_ne!(s.paged_generation(), generation);
+    assert!(Arc::ptr_eq(&s.peaks(), &atlas));
     assert_ne!(
         s.paged_source(id).unwrap().path(),
         root.path().join("source.wav")
@@ -266,4 +268,93 @@ fn paged_short_fallback_coexists_with_long_wav() {
             .any(|n| n.contains("resident audio (Short)"))
     );
     assert!(s.audio.plan.as_ref().unwrap().has_paged_media());
+}
+
+#[test]
+fn paged_device_rate_switch_verifies_resident_and_keeps_ticks() {
+    use rizz_audio_io::{
+        AudioSettings,
+        fake::{FakeBackend, FakeDevice},
+    };
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut s = project(root.path());
+    let fake = FakeBackend::new();
+    fake.add_device(FakeDevice::new("test", "Test"));
+    fake.set_default(Some("test"));
+    s.audio =
+        Audio::with_backend(Box::new(fake.clone()), false, &AudioSettings::default()).unwrap();
+    s.audio.pages.enabled = true;
+    s.open(root.path().join("song.rizz")).unwrap();
+    settle(&mut s);
+    let atlas = s.peaks();
+    let id = s.document().tracks()[0].clips()[0].media();
+    assert!(s.paged_source(id).is_some());
+    s.audio.transport(TransportCmd::Seek(Ticks(960)));
+    settle(&mut s);
+    fake.render(256).unwrap();
+    assert_eq!(s.audio.status().position_samples, 24_000);
+    s.audio
+        .io
+        .open(AudioSettings {
+            sample_rate: Some(44_100),
+            ..Default::default()
+        })
+        .unwrap();
+    settle(&mut s);
+    fake.render(256).unwrap();
+    assert_eq!(s.audio.status().position_samples, 22_050);
+    assert!(s.audio.cache.contains(id, 44_100));
+    assert!(s.paged_source(id).is_none());
+    assert!(Arc::ptr_eq(&s.peaks(), &atlas));
+    s.audio.transport(TransportCmd::Play);
+    settle(&mut s);
+    assert!(fake.render(512).unwrap().iter().any(|v| *v > 0.1));
+}
+
+#[test]
+fn paged_retry_all_nine_absolute_paths() {
+    use rizz_core::{MediaId, MediaRef};
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut s = project(root.path());
+    let good = root.path().join("source.wav");
+    write(&root.path().join("bad.wav"), 1024);
+    let hash = s
+        .document()
+        .media()
+        .values()
+        .next()
+        .unwrap()
+        .content_hash()
+        .clone();
+    let mut doc = (*crate::project::untitled()).clone();
+    for _ in 0..9 {
+        let media = MediaRef::new(
+            MediaId::new(),
+            good.to_string_lossy(),
+            hash.clone(),
+            1,
+            48000,
+            96000,
+        )
+        .unwrap()
+        .with_path_relative(Some("bad.wav".into()));
+        doc = doc.with_media(Arc::new(media));
+    }
+    s.reset(
+        Arc::new(doc),
+        Extensions::default(),
+        Some(root.path().join("song.rizz")),
+        false,
+        false,
+    )
+    .unwrap();
+    settle(&mut s);
+    assert!(s.media.missing.is_empty());
+    assert_eq!(s.media.loaded_paths.len(), 9);
+    assert!(
+        s.document()
+            .media()
+            .keys()
+            .all(|&id| s.paged_source(id).unwrap().path() == good)
+    );
 }
