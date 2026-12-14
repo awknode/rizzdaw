@@ -6,7 +6,7 @@
 //! [`MediaWarning::ChannelsDropped`] warning.
 
 use std::fs::File;
-use std::io::ErrorKind;
+use std::io::{Cursor, ErrorKind};
 use std::path::Path;
 
 use symphonia::core::codecs::audio::AudioDecoderOptions;
@@ -108,6 +108,27 @@ pub fn decode_file_with_progress(
 ) -> Result<DecodedAudio, MediaError> {
     let file = File::open(path)?;
     let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
+    decode_stream(path, mss, None, progress)
+}
+
+pub(crate) fn decode_snapshot(
+    path: &Path,
+    bytes: Vec<u8>,
+    expected: &rizz_core::MediaRef,
+) -> Result<DecodedAudio, MediaError> {
+    let mss = MediaSourceStream::new(
+        Box::new(Cursor::new(bytes)),
+        MediaSourceStreamOptions::default(),
+    );
+    decode_stream(path, mss, Some(expected), &mut |_| true)
+}
+
+fn decode_stream(
+    path: &Path,
+    mss: MediaSourceStream,
+    expected: Option<&rizz_core::MediaRef>,
+    progress: &mut dyn FnMut(f32) -> bool,
+) -> Result<DecodedAudio, MediaError> {
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
@@ -175,10 +196,30 @@ pub fn decode_file_with_progress(
                 if source_channels == 0 {
                     source_channels = planes as u16;
                 }
-                buf.copy_to_vecs_planar::<f32>(&mut scratch);
                 let keep = planes.min(MAX_CHANNELS);
+                if let Some(saved) = expected
+                    && (spec.rate() != saved.native_rate()
+                        || keep != usize::from(saved.channels())
+                        || frames.saturating_add(buf.frames() as u64) > saved.length_frames())
+                {
+                    return Err(MediaError::Corrupt(
+                        "verified audio disagrees with saved audio format".into(),
+                    ));
+                }
+                buf.copy_to_vecs_planar::<f32>(&mut scratch);
                 if out.is_empty() {
                     out = vec![Vec::new(); keep];
+                    if let Some(saved) = expected {
+                        // Avoid geometric growth beyond the admitted native PCM.
+                        let limit = usize::try_from(saved.length_frames()).map_err(|_| {
+                            MediaError::Corrupt("native frame count too large".into())
+                        })?;
+                        for plane in &mut out {
+                            plane
+                                .try_reserve_exact(limit)
+                                .map_err(|_| MediaError::Corrupt("native PCM too large".into()))?;
+                        }
+                    }
                 }
                 for (dst, src) in out.iter_mut().zip(scratch.iter()) {
                     dst.extend_from_slice(src);

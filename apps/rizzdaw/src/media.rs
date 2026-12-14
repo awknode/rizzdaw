@@ -51,22 +51,22 @@ fn decode(
     options: ImportOptions,
     cache: &MediaCache,
 ) -> Result<Decoded, String> {
-    decode_resident(path, existing, options, cache, false)
+    let output = import_blocking(path, &options).map_err(|e| e.to_string())?;
+    finish_decode(output, existing, cache, false)
 }
 
-fn decode_resident(
-    path: &Path,
+fn finish_decode(
+    output: rizz_media::ImportOutput,
     existing: Option<&MediaRef>,
-    options: ImportOptions,
     cache: &MediaCache,
     reuse_peaks: bool,
 ) -> Result<Decoded, String> {
-    let output = import_blocking(path, &options).map_err(|e| e.to_string())?;
     if existing.is_some_and(|m| m.content_hash() != &output.content_hash) {
         return Err("Content hash changed. Locate the original file.".into());
     }
     let media = output.media_ref().map_err(|e| e.to_string())?;
-    let name = path
+    let name = output
+        .path
         .file_stem()
         .unwrap_or_default()
         .to_string_lossy()
