@@ -35,7 +35,7 @@ struct Descriptor {
     tag: [u8; 4],
 }
 
-static CLASSES: [Descriptor; 11] = [
+static CLASSES: [Descriptor; 14] = [
     Descriptor {
         case: Case::Legacy,
         cid: uid(0x52495A5A, 0x46585452, 0x4741494E, 1),
@@ -65,6 +65,12 @@ static CLASSES: [Descriptor; 11] = [
     layout::descriptor(9, "Fail", Case::Fail, false),
     layout::descriptor(10, "Decline", Case::Decline, false),
     layout::descriptor(11, "Pass", Case::Pass, false),
+    Descriptor {
+        category: "Fx",
+        ..layout::descriptor(12, "Switch", Case::Switch, true)
+    },
+    layout::descriptor(13, "Restart", Case::Restart, false),
+    layout::descriptor(14, "Feedback", Case::Feedback, true),
 ];
 
 fn classes() -> &'static [Descriptor] {
@@ -250,10 +256,12 @@ impl IPluginBaseTrait for Plugin {
 
 impl Plugin {
     fn main_bus(&self, media: MediaType, dir: BusDirection) -> Option<&AtomicBool> {
+        let synth = self.class.synth
+            && (self.class.case != Case::Switch || self.layout.switched.load(Relaxed));
         match (media, dir) {
             (AUDIO, OUTPUT) => Some(&self.output),
-            (AUDIO, INPUT) if !self.class.synth => Some(&self.input),
-            (EVENT, INPUT) if self.class.synth => Some(&self.input),
+            (AUDIO, INPUT) if !synth => Some(&self.input),
+            (EVENT, INPUT) if synth => Some(&self.input),
             _ => None,
         }
     }
@@ -352,6 +360,13 @@ impl IComponentTrait for Plugin {
                 return kResultFalse;
             }
             self.layout.active.store(state != 0, Relaxed);
+            if self.class.case == Case::Restart {
+                if state == 0 {
+                    self.layout.switched.store(true, Relaxed);
+                } else if self.value() == 0.75 && !self.layout.switched.load(Relaxed) {
+                    self.invalidate();
+                }
+            }
             if state == 0 {
                 self.layout.disabled.store(0, Relaxed);
             }

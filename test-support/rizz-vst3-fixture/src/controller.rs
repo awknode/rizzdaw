@@ -1,6 +1,13 @@
 use super::*;
 
 impl Plugin {
+    // Main-thread callbacks only, never accessed by the processor.
+    pub(super) fn invalidate(&self) {
+        if let Some(handler) = self.layout.handler.borrow().as_ref() {
+            unsafe { handler.restartComponent(RestartFlags_::kIoChanged) };
+        }
+    }
+
     // Component and controller intentionally speak the same 12-byte format.
     pub(super) fn save(&self, stream: Option<ComRef<'_, IBStream>>) -> tresult {
         let Some(stream) = stream else {
@@ -137,10 +144,22 @@ impl IEditControllerTrait for Plugin {
         }
     }
     unsafe fn setParamNormalized(&self, id: ParamID, value: f64) -> tresult {
-        self.set_value(id, value)
+        let result = self.set_value(id, value);
+        if result == kResultOk
+            && self.class.case == Case::Restart
+            && self.layout.active.load(Relaxed)
+        {
+            self.invalidate();
+        }
+        result
     }
 
-    unsafe fn setComponentHandler(&self, _: *mut IComponentHandler) -> tresult {
+    unsafe fn setComponentHandler(&self, callback: *mut IComponentHandler) -> tresult {
+        if self.class.case == Case::Restart {
+            self.layout
+                .handler
+                .replace(unsafe { ComRef::from_raw(callback) }.map(|h| h.to_com_ptr()));
+        }
         kResultOk
     }
     unsafe fn createView(&self, _: FIDString) -> *mut IPlugView {

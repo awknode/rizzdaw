@@ -90,6 +90,10 @@ impl IAudioProcessorTrait for Plugin {
         if self.class.case == Case::Decline || self.layout.active.load(Relaxed) {
             return kResultFalse;
         }
+        if self.class.case == Case::Switch {
+            self.layout.switched.store(true, Relaxed);
+            return kResultFalse;
+        }
         for (dir, n, ptr) in [(INPUT, ins, inputs), (OUTPUT, outs, outputs)] {
             if n < 0 || n != self.count(AUDIO, dir) || (n != 0 && ptr.is_null()) {
                 return kResultFalse;
@@ -167,6 +171,23 @@ impl IAudioProcessorTrait for Plugin {
             return kInvalidArgument;
         }
         let mut automation = points(changes, self.class.id, frames);
+        if self.class.case == Case::Feedback {
+            // Dense meter feedback; require the host to keep servicing it.
+            let Some(output) = (unsafe { ComRef::from_raw(data.outputParameterChanges) }) else {
+                return kInvalidArgument;
+            };
+            let mut index = 0;
+            let Some(queue) =
+                (unsafe { ComRef::from_raw(output.addParameterData(&self.class.id, &mut index)) })
+            else {
+                return kInvalidArgument;
+            };
+            for i in 0..frames {
+                if unsafe { queue.addPoint(i, 0.25, &mut index) } != kResultOk {
+                    return kResultFalse;
+                }
+            }
+        }
         // A parameter flush need not supply any audio buffers.
         if frames == 0
             || !self.output.load(Relaxed)

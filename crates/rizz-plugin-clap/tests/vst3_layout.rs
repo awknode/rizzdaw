@@ -10,13 +10,35 @@ use rizz_core::{ConstantTempoMap, PluginInstanceId, TempoBpm, plugin_api::ParamE
 use rizz_plugin::{CacheEntry, ChildScanner, FileKey, ScanCache};
 use rizz_plugin_clap::{
     InstrumentEvents, InstrumentSequence, PluginTransport,
-    host_service::{PluginHostService, RestoreOutcome},
+    host_service::{PluginHostEvent, PluginHostService, RestoreOutcome},
     instrument_parameters,
 };
+use std::alloc::{GlobalAlloc, Layout};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::{env, path::PathBuf, process::Command};
 
 #[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
+static ALLOC: PrintAlloc = PrintAlloc;
+static LARGEST: AtomicUsize = AtomicUsize::new(0);
+struct PrintAlloc;
+
+// SAFETY: forward every operation unchanged to the RT guard. Each test runs in
+// its own child, so the largest request during a print is isolated.
+unsafe impl GlobalAlloc for PrintAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        LARGEST.fetch_max(layout.size(), Relaxed);
+        unsafe { CountingAlloc.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { CountingAlloc.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        LARGEST.fetch_max(size, Relaxed);
+        unsafe { CountingAlloc.realloc(ptr, layout, size) }
+    }
+}
 
 // Set both environment switches before starting threads. Keep this fixture
 // build separate from the two-class module used by the legacy tests.
@@ -48,7 +70,7 @@ fn scan() -> ScanCache {
             .probe(path)
             .into_status(),
     });
-    assert_eq!(cache.plugins().count(), 11, "{cache:?}");
+    assert_eq!(cache.plugins().count(), 14, "{cache:?}");
     cache
 }
 
@@ -59,6 +81,109 @@ fn cid(cache: &ScanCache, name: &str) -> String {
 fn clock() -> PluginTransport {
     let map = ConstantTempoMap::new(TempoBpm::new(120.).unwrap(), 48_000).unwrap();
     PluginTransport::new(&map, 23_994, true, Some((0, 48_000)))
+}
+
+#[test]
+fn decline_reclassifies_from_final_audio_and_event_inputs() {
+    if !run(
+        "decline_reclassifies_from_final_audio_and_event_inputs",
+        false,
+    ) {
+        return;
+    }
+    let cache = scan();
+    let id = cid(&cache, "Switch");
+    let d = cache.plugins().find(|d| d.id == id).unwrap();
+    assert!(d.is_instrument && !d.is_effect, "{d:?}");
+    assert!(cache.trusted_instrument(&id).is_ok());
+    let mut host = PluginHostService::new_with_clap(cache);
+    let instance = PluginInstanceId::new();
+    assert!(host.instantiate_with_id(&id, instance).is_err());
+    host.authorize_instrument(instance, &id).unwrap();
+    host.instantiate_with_id(&id, instance).unwrap();
+    let (mut p, _) = host.checkout_processor(instance, 48_000, 4).unwrap();
+    let mut notes = InstrumentEvents::with_capacity(1);
+    notes.note(1, 1, 60, 127);
+    let (mut l, mut r) = ([0.; 4], [0.; 4]);
+    assert_no_alloc(|| p.play_at(&mut l, &mut r, &notes, clock()));
+    assert_eq!(l, [0., 0.5, 0.5, 0.5]);
+    assert_eq!(r, l);
+}
+
+#[test]
+fn io_restart_silences_before_poll_and_recovers_with_new_tables() {
+    if !run(
+        "io_restart_silences_before_poll_and_recovers_with_new_tables",
+        true,
+    ) {
+        return;
+    }
+    let cache = scan();
+    let mut host = PluginHostService::new_with_clap(cache.clone());
+    let id = host.instantiate(&cid(&cache, "Restart")).unwrap();
+    let (mut p, _) = host.checkout_processor(id, 48_000, 4).unwrap();
+    let mut l = [0.; 9];
+    assert_no_alloc(|| p.process_at(&[&[1.; 9]], &mut [&mut l], 9, &[], clock()));
+    assert_eq!(l, [0.5; 9]);
+    host.set_param(id, 1, 0.25).unwrap();
+    assert_no_alloc(|| p.process_at(&[&[1.; 9]], &mut [&mut l], 9, &[], clock()));
+    assert_eq!(l, [0.; 9]);
+    assert!(host.capture_state(id).is_err()); // still pending
+    assert!(
+        host.poll()
+            .iter()
+            .any(|e| matches!(e, PluginHostEvent::RestartRequested {instance} if *instance == id))
+    );
+    host.restart_instance(id).unwrap();
+    drop(p);
+    host.poll();
+    let (mut p, _) = host.checkout_processor(id, 48_000, 4).unwrap();
+    assert_no_alloc(|| p.process_at(&[&[1.; 9]], &mut [&mut l], 9, &[], clock()));
+    assert_eq!(l, [0.25; 9]);
+    assert!(host.capture_state(id).unwrap().is_some());
+}
+
+#[test]
+fn invalidation_during_activation_blocks_checkout() {
+    if !run("invalidation_during_activation_blocks_checkout", true) {
+        return;
+    }
+    let cache = scan();
+    let mut host = PluginHostService::new_with_clap(cache.clone());
+    let id = host.instantiate(&cid(&cache, "Restart")).unwrap();
+    host.set_param(id, 1, 0.75).unwrap();
+    assert!(host.checkout_processor(id, 48_000, 4).is_err());
+    host.poll();
+    host.restart_instance(id).unwrap();
+    let (mut p, _) = host.checkout_processor(id, 48_000, 4).unwrap();
+    let mut l = [0.; 4];
+    assert_no_alloc(|| p.process_at(&[&[1.; 4]], &mut [&mut l], 4, &[], clock()));
+    assert_eq!(l, [0.75; 4]);
+}
+
+#[test]
+fn print_drains_dense_feedback_each_block() {
+    if !run("print_drains_dense_feedback_each_block", false) {
+        return;
+    }
+    let id = cid(&scan(), "Feedback");
+    let path = vst_fixture::fixture();
+    let score = InstrumentSequence {
+        notes: &[(0, 5000, 60, 127)],
+        length_ticks: 5120,
+        bpm: 125.,
+        rate: 40_000,
+        changes: &[],
+    };
+    LARGEST.store(0, Relaxed);
+    let frames = score.render(path, &id).unwrap();
+    let largest = LARGEST.load(Relaxed);
+    assert_eq!(frames.len(), 102_400);
+    assert_eq!(frames[0], [0.5; 2]);
+    assert_eq!(frames[512], [0.25; 2]); // feedback reached the controller
+    // One point per frame for 200 blocks. Only the stereo result should need
+    // a song-sized buffer; a retained vector of notifications exceeds it.
+    assert_eq!(largest, 102_400 * 8);
 }
 
 #[test]
