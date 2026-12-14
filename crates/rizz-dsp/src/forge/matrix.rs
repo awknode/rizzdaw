@@ -355,6 +355,45 @@ fn cutoff() -> Destination {
 }
 
 #[test]
+fn populated_log_route_respects_slot_order_under_guard() {
+    let mut sources = Sources::default();
+    sources.lfo[3] = -1.;
+    sources.wheel = 0.75;
+    let dest = cutoff();
+    let route = |source, via, depth| {
+        Some(Route {
+            source,
+            via,
+            depth,
+            dest: dest.id,
+        })
+    };
+    let mut slots = [None; 16];
+    slots[15] = route(Source::Lfo(4), Some(Source::Wheel), 1.);
+    let input = TrackInput {
+        sample: 0,
+        base_plain: 200.,
+        offset: 1.,
+    };
+    crate::alloc_guard::assert_no_alloc(|| {
+        let mut matrix = Matrix::default();
+        let hz = matrix.evaluate(&dest, input, &slots, |s| sources.read(s));
+        assert!((hz - 1124.68265038).abs() < 1e-6);
+
+        // At unity, 2^-54 rounds away before cancellation. Grouping the
+        // large terms first would instead leave a nonzero log offset.
+        slots[0] = route(Source::Constant, None, 2.0_f32.powi(-54));
+        slots[15] = route(Source::Lfo(4), None, 1.);
+        let input = TrackInput {
+            base_plain: 243.125,
+            ..input
+        };
+        let hz = Matrix::default().evaluate(&dest, input, &slots, |s| sources.read(s));
+        assert_eq!(hz.to_bits(), input.base_plain.to_bits());
+    });
+}
+
+#[test]
 fn v5_external_plus_voice_crosses_bound_before_clamp() {
     let mut slots = [None; 16];
     slots[0] = Some(Route {
