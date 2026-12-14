@@ -930,11 +930,13 @@ mod mix_tests {
     fn root_error_blocks_focused_mixer_keys_and_fader_from_first_pass() {
         use egui::{Context, Event, Key, Modifiers, RawInput, Rect, ViewportId, pos2, vec2};
         use rizz_ui::app_shell::detached::DetachablePanel::Mixer;
-        use std::{cell::RefCell, rc::Rc};
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
 
         let dir = Staging::new(&std::env::temp_dir()).unwrap();
         let ctx = Context::default();
         ctx.set_embed_viewports(false);
+        ctx.enable_accesskit();
         let mut app = RizzApp::null_audio(&ctx, dir.path()).unwrap();
         app.command(CommandId::ToggleMixerWindow);
         app.session
@@ -942,6 +944,8 @@ mod mix_tests {
             .unwrap();
         let queue = Rc::new(RefCell::new(Vec::new()));
         let events = queue.clone();
+        let fader = Rc::new(Cell::new(None));
+        let child_fader = fader.clone();
         Context::set_immediate_viewport_renderer(move |ctx, viewport| {
             assert_eq!(viewport.ids.this, Mixer.id());
             let mut raw = RawInput {
@@ -960,6 +964,17 @@ mod mix_tests {
                 draw(ui);
             });
             out.textures_delta.clear();
+            let tree = out.platform_output.accesskit_update.unwrap();
+            let (_, master) = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some("Master volume"))
+                .expect("master fader in focused mixer");
+            let bounds = master.bounds().unwrap();
+            child_fader.set(Some(pos2(
+                bounds.x0.midpoint(bounds.x1) as f32,
+                bounds.y0.midpoint(bounds.y1) as f32,
+            )));
         });
         let frame = |app: &mut RizzApp, events| {
             queue.replace(events);
@@ -986,10 +1001,11 @@ mod mix_tests {
                 })
                 .collect::<Vec<_>>()
         };
+        frame(&mut app, vec![]);
+        let start = fader.get().unwrap();
         let drag = |app: &mut RizzApp| {
-            // Master fader, 1440-point native viewport. Repeat the identical
-            // gesture after dismissal so a miss cannot satisfy the negative case.
-            let start = pos2(1318., 110.);
+            // Require the same target for the locked and unlocked gestures.
+            assert_eq!(fader.get(), Some(start));
             let end = start + vec2(0., 32.);
             let button = |pos, pressed| Event::PointerButton {
                 pos,
@@ -999,10 +1015,10 @@ mod mix_tests {
             };
             frame(app, vec![Event::PointerMoved(start)]);
             frame(app, vec![button(start, true)]);
+            frame(app, vec![Event::PointerMoved(start + vec2(0., 10.))]);
             frame(app, vec![Event::PointerMoved(end)]);
             frame(app, vec![button(end, false)]);
         };
-        frame(&mut app, vec![]);
         let depth = app.session.undo_len();
         app.windows.error = Some("Test host error".into());
         frame(&mut app, keys());
@@ -1023,9 +1039,13 @@ mod mix_tests {
             frame(&mut app, vec![]);
         }
         let original = app.session.doc().master_volume_db;
+        assert_eq!(original, 0.);
         drag(&mut app);
-        assert_ne!(app.session.doc().master_volume_db, original);
+        assert!(app.session.doc().master_volume_db < original);
         assert_eq!(app.session.undo_len(), depth);
+        frame(&mut app, keys());
+        assert_eq!(app.session.doc().master_volume_db, original);
+        assert_eq!(app.session.undo_len(), depth - 1);
     }
 
     #[test]
