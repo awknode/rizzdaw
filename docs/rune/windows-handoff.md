@@ -17,3 +17,23 @@ Run [paired startup and idle sampling](windows-bench.md) and use the
 [deterministic stress projects](stress.md) for navigation. The paired harness
 is Linux unit-tested only; validate window ownership and sample export on
 Windows before using its numbers.
+
+### 10,000-clip navigation
+
+Generate the fixtures with the PowerShell instructions in [stress](stress.md).
+Use separate targets for the previous `4e7bc8d` and candidate `09035d3` or
+later. Build both with `cargo build --release --locked --bin studio
+--manifest-path experimental/rune/Cargo.toml`. Keep `$before` and `$after`
+as absolute paths to the corresponding trusted executables. In the newer tree:
+
+```powershell
+$song = Join-Path $out 'stress-128-10000.rizz.json'
+py -3 -B experimental/rune/tools/navigation_bench.py $before $after $song (Join-Path $out 'settled')
+py -3 -B experimental/rune/tools/navigation_bench.py $before $after $song (Join-Path $out 'submission') --submit
+```
+
+Use Python 3.11 or newer. Keep logs on failure, including the first differing
+frame. Verify row 119, bar 29 and the 2× viewport. Record adapter, DPI and
+driver separately. See [performance](performance.md) for the Linux trace and
+the distinction between input timings and a settled screenshot. Native display
+cadence and latency still require a windowed test.

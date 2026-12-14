@@ -92,3 +92,20 @@ No production workspace gate, PowerShell (unavailable), Windows, hardware
 GPU/audio or screen reader verification in this pass. Dependency distribution
 review remains open. Contract changes and new dependencies: none.
 Clean-room attestation: I did not access forbidden sources (§0.2).
+
+## R-dense · 09035d3 · navigation and paint
+
+The [paired trace and pan comparison](performance.md#dense-arrangement-navigation--4e7bc8d--09035d3)
+cover the fixed 10,000-clip fixture. Per-input direct updates and immediate
+hover reduced the animation tail. The settled viewport and tree match; the
+software Vulkan frame budget still fails. Windows release comparison pending.
+
+In the same Linux environment as above: `cargo build --locked --manifest-path
+experimental/rune/Cargo.toml --bin studio`, formatting and strict Clippy passed.
+The same `cargo test` command passed 43 tests, one ignored diagnostic. This
+includes a real wheel gesture regression for sub-row accumulation, zoom anchor
+and clamped panning. `python3 -B experimental/rune/tools/tree_check.py --selected
+none /tmp/opencode/dense-cache.json` passed. The initial combined comparison
+failed on an in-motion frame; corrected replay, profiler commands and findings
+are in the performance report. Root PowerShell checks unavailable on this host.
+No contract or dependency requests. I did not access forbidden sources (§0.2).

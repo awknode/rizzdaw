@@ -90,6 +90,28 @@ The two crops show the same virtual timestamp, 0.45 s. The earlier version
 leaves old bar numbers and rows visible over the new content. After the change,
 bar 29 is already aligned with the first visible waveform.
 
+One corrected 88-frame pair passed (`navigation_bench.py` above with `--pairs 1`).
+Both final SHA-256s matched the original replay. Median input frame time was
+764.11 → 257.45 ms; both exceeded budget on 7/7 inputs. This and the 28-frame
+trace are exploratory single pairs, not six-pair acceptance results.
+
+### Paint attribution
+
+```sh
+cargo build -j 2 --locked --manifest-path experimental/rune/Cargo.toml --bin studio --features rune/frame-profile
+RIZZ_PROJECT="$tmp/projects/stress-128-10000.rizz.json" RIZZ_AUDIO=0 RUNE_FRAME_LOG="$tmp/phase.jsonl" \
+  "$profiled_studio" --scale 1 --size 1280x720 --fps 60 --frames 28 --script experimental/rune/tools/navigate.json
+```
+
+Using the resulting executable as `profiled_studio`, without motion-gate
+recording, the 27 post-startup frames averaged 134.37 ms in paint versus
+4.51 ms building the view, 2.20 ms inclusive layout and 26.74 ms encoding and
+submitting. Phase durations overlap. During frames 10–13 CPU paint time was
+209–219 ms despite zero commits, with the pointer down on a track navigation
+button. A trial forcing immediate press motion did not help (146.12 ms average
+paint) and was discarded. Next isolate paint invalidation and instance reuse
+while holding controls, including the cost of independently clipped canvases.
+
 ## Linux development build: mixed-rate project loading
 
 Stock dev exceeded a 120 s capture timeout on both Paper Lanterns and Neon
