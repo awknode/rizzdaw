@@ -352,7 +352,12 @@ fn pack_path(spec: &str) -> Result<PathBuf, String> {
 }
 
 fn repository_style(slug: &str) -> Result<PathBuf, String> {
-    let mut roots = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/styles")];
+    // Walk up from apps/rizzdaw-cli without introducing traversal components
+    // or canonicalizing away symlinks before load_pack checks the path.
+    let mut roots = Vec::new();
+    if let Some(repo) = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2) {
+        roots.push(repo.join("examples/styles"));
+    }
     if let Ok(exe) = std::env::current_exe() {
         for ancestor in exe.ancestors().skip(1).take(6) {
             roots.push(ancestor.join("examples/styles"));
@@ -1754,7 +1759,7 @@ mod tests {
         assert!(pack_path("minimal/../../minimal").is_err());
         assert!(pack_path("dubstep").is_err());
         assert!(pack_path("bad name").is_err());
-        assert!(pack_path("minimal").is_ok());
+        assert_eq!(load_pack("minimal").unwrap()["meta"]["name"], "Glass Orchard");
         assert!(pack_path("examples/styles/minimal").is_ok());
     }
 }
