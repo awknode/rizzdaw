@@ -1,5 +1,24 @@
 # RizzDAW — implementation status
 
+## v0.9.0 — core architecture · Windows-verified release
+
+The parallel-core integration: native range review and typed musical edits
+from the command line, opt-in paged media and plugin adapters, and a
+hardened Agent Link boundary — with serial DSP, resident media and CR-006
+VST3 production defaults preserved. `rizzdaw-cli review` measures any
+musical range of a saved project (peak, clipping, RMS, gated loudness,
+stereo correlation) rendered from the true project origin; `plan`/`apply`
+recipes adjust clip gain with revision-checked, never-overwriting
+semantics. Opt-in capabilities: `RIZZ_PAGED_EXPORT`/`RIZZ_PAGED_PLAYBACK`
+byte-verified paged media and the `RIZZ_MAIN_ONLY` experimental VST3
+adapter. Production behavior correction: multi-port CLAP now scans strict
+(scanner/runtime agreement); VST3 variants remain fully supported. Agent
+Link v1 is status plus optional transport only — proposal verbs are denied
+without authenticated v2 pairing, which remains a draft. Full evidence:
+[evidence/windows-core-090.md](evidence/windows-core-090.md). Linux
+integration evidence: [evidence/T-202-linux.md](evidence/T-202-linux.md)
+and the linked T-202 series.
+
 ## v0.8.3 — production series · Windows-verified release
 
 The cumulative production milestones — 0.7.2 Sync, 0.8.0 Flow, 0.8.1

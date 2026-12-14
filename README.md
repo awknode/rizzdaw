@@ -9,23 +9,27 @@ same project from the app or the command line.
 
 [Build and run](#build-and-run) · [First beat](#make-a-beat) · [Studio](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [MCP setup](docs/mcp.md) · [Shortcuts](#keyboard-controls)
 
-> **[Download RizzDAW 0.8.3 for Windows x64](https://github.com/mojomast/rizzdaw/releases/download/v0.8.3/rizzdaw-0.8.3-windows-x64.zip)**
+> **[Download RizzDAW 0.9.0 for Windows x64](https://github.com/mojomast/rizzdaw/releases/download/v0.9.0/rizzdaw-0.9.0-windows-x64.zip)**
 > — portable ZIP, no installer and no administrator rights needed. Verify it
-> against [SHA256SUMS.txt](https://github.com/mojomast/rizzdaw/releases/download/v0.8.3/SHA256SUMS.txt)
-> and read the [release notes](https://github.com/mojomast/rizzdaw/releases/tag/v0.8.3).
-> New in 0.8.3: the **production series** — effect automation lanes, plugin
-> browser with presets and freeze, time stretching and pitch shifting,
-> groove and velocity tools, the layered Rizz Rack — plus **expanded VST3
-> bus support** that hosts mainstream commercial plugins: sidechain effects,
-> multi-output instruments and aux-bus topologies all load with main-stereo
-> playback. See the
-> [Windows verification evidence](docs/evidence/windows-production-083.md).
+> against [SHA256SUMS.txt](https://github.com/mojomast/rizzdaw/releases/download/v0.9.0/SHA256SUMS.txt)
+> and read the [release notes](https://github.com/mojomast/rizzdaw/releases/tag/v0.9.0).
+> New in 0.9.0: **native range review** — measure peak, loudness and stereo
+> correlation over any musical range of a saved project from the command
+> line, then **plan and apply typed musical edits** (clip gain first) with
+> revision-checked recipes that write a new project file instead of
+> overwriting your work.
+> Opt-in capabilities for advanced users: paged media export and playback
+> (`RIZZ_PAGED_EXPORT` / `RIZZ_PAGED_PLAYBACK`) with byte-verified source
+> integrity, and an experimental main-only VST3 adapter (`RIZZ_MAIN_ONLY`).
+> Agent Link is hardened to a strict status-plus-transport boundary.
+> Rendering remains serial and bit-exact with 0.8.3. See the
+> [Windows verification evidence](docs/evidence/windows-core-090.md).
 
 ## Install the Windows release
 
-1. [Download `rizzdaw-0.8.3-windows-x64.zip`](https://github.com/mojomast/rizzdaw/releases/download/v0.8.3/rizzdaw-0.8.3-windows-x64.zip).
-2. Optionally verify the download: `certutil -hashfile rizzdaw-0.8.3-windows-x64.zip SHA256`
-   and compare with [SHA256SUMS.txt](https://github.com/mojomast/rizzdaw/releases/download/v0.8.3/SHA256SUMS.txt).
+1. [Download `rizzdaw-0.9.0-windows-x64.zip`](https://github.com/mojomast/rizzdaw/releases/download/v0.9.0/rizzdaw-0.9.0-windows-x64.zip).
+2. Optionally verify the download: `certutil -hashfile rizzdaw-0.9.0-windows-x64.zip SHA256`
+   and compare with [SHA256SUMS.txt](https://github.com/mojomast/rizzdaw/releases/download/v0.9.0/SHA256SUMS.txt).
 3. Extract the entire folder anywhere — paths with spaces are fine.
 4. Run `rizzdaw.exe`. Keep `rizzdaw-cli.exe` beside it: the app uses it for
    plugin scanning and WAV export.
