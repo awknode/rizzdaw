@@ -7,13 +7,54 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use rizz_core::{Clip, ClipId, ConstantTempoMap, MediaId, MediaRef, Passthrough, TimeMap};
-use rizz_engine::rack::Rack;
+use rizz_engine::rack::{Groove, Pad, Rack};
 use rizz_media::{ImportOptions, import::VerifiedSnapshot};
 use serde_json::Value;
 
 use super::{DocumentController, project};
 
 const KEY: &str = "org.rizzdaw.rack";
+
+fn validate_printable(rack: &Rack) -> Result<()> {
+    rack.validate().map_err(anyhow::Error::msg)?;
+    ensure!(
+        !rack.pads.iter().any(|p| p.sound.starts_with("slice:")),
+        "This rack needs its original slice sample"
+    );
+    Ok(())
+}
+
+// Apply only typed changes, retaining explicit defaults and the original
+// precision of untouched numbers (in particular pad levels).
+fn patch_recipe(raw: &mut Value, before: &Value, after: Value) {
+    if *before == after {
+        return;
+    }
+    match (raw, before, after) {
+        (Value::Object(dst), Value::Object(old), Value::Object(new)) => {
+            for key in old.keys() {
+                if !new.contains_key(key) {
+                    dst.remove(key);
+                }
+            }
+            for (key, value) in new {
+                if let (Some(field), Some(prev)) = (dst.get_mut(&key), old.get(&key)) {
+                    patch_recipe(field, prev, value);
+                } else {
+                    dst.insert(key, value);
+                }
+            }
+        }
+        (Value::Array(dst), Value::Array(old), Value::Array(new))
+            if dst.len() == old.len() && old.len() == new.len() =>
+        {
+            for ((field, prev), value) in dst.iter_mut().zip(old).zip(new) {
+                patch_recipe(field, prev, value);
+            }
+        }
+        (dst, _, value) => *dst = value,
+    }
+}
 
 fn unlocked(data: &Passthrough) -> Result<Value> {
     let fields: Value = serde_json::from_str(data.as_json().unwrap_or("{}"))?;
@@ -53,11 +94,7 @@ impl DocumentController {
         );
         let rack: Rack =
             serde_json::from_value(fields[KEY].clone()).context("Unsupported drum recipe")?;
-        rack.validate().map_err(anyhow::Error::msg)?;
-        ensure!(
-            !rack.pads.iter().any(|p| p.sound.starts_with("slice:")),
-            "This rack needs its original slice sample"
-        );
+        validate_printable(&rack)?;
         Ok((lane, index, fields, rack))
     }
 
@@ -74,31 +111,107 @@ impl DocumentController {
         step: usize,
         velocity: u8,
     ) -> Result<()> {
-        let (lane, index, mut fields, mut rack) = self.drum_source(id)?;
-        ensure!(
-            step < rack.steps() && velocity <= 127,
-            "Invalid step or velocity"
-        );
-        let voice = rack.pads.get_mut(pad).context("Invalid drum pad")?;
-        let source = if voice.cycle == 0 {
-            step
-        } else {
-            step % usize::from(voice.cycle)
-        };
-        let (page, col) = (source / 16, source % 16);
-        if voice.page(page)[col] == velocity {
+        self.edit_drums(id, "Edit drum step", |rack| {
+            ensure!(
+                step < rack.steps() && velocity <= 127,
+                "Invalid step or velocity"
+            );
+            let voice = rack.pads.get_mut(pad).context("Invalid drum pad")?;
+            let source = if voice.cycle == 0 {
+                step
+            } else {
+                step % usize::from(voice.cycle)
+            };
+            voice.page_mut(source / 16)[source % 16] = velocity;
+            Ok(())
+        })
+    }
+
+    pub fn set_drum_swing(&mut self, id: ClipId, swing: u8) -> Result<()> {
+        self.edit_drums(id, "Set drum swing", |rack| {
+            rack.swing = swing;
+            Ok(())
+        })
+    }
+
+    pub fn set_drum_groove(&mut self, id: ClipId, groove: Groove) -> Result<()> {
+        self.edit_drums(id, "Set drum groove", |rack| {
+            rack.groove = groove;
+            Ok(())
+        })
+    }
+
+    /// Replace the beat and kit, repeating the preset across the existing
+    /// source span so a trim or a later bar still plays the new pattern.
+    pub fn set_drum_preset(&mut self, id: ClipId, name: &str) -> Result<()> {
+        self.edit_drums(id, "Replace drum pattern", |rack| {
+            let mut preset = Rack::preset(name).map_err(anyhow::Error::msg)?;
+            if rack.version == 2 {
+                preset
+                    .resize(rack.pads.len(), rack.steps())
+                    .map_err(anyhow::Error::msg)?;
+            }
+            *rack = preset;
+            Ok(())
+        })
+    }
+
+    pub fn edit_drum_pad(
+        &mut self,
+        id: ClipId,
+        pad: usize,
+        edit: impl FnOnce(&mut Pad),
+    ) -> Result<()> {
+        self.edit_drums(id, "Edit drum pad", |rack| {
+            edit(rack.pads.get_mut(pad).context("Invalid drum pad")?);
+            Ok(())
+        })
+    }
+
+    pub fn fill_drum_pad(&mut self, id: ClipId, pad: usize) -> Result<()> {
+        self.edit_drums(id, "Fill drum pad", |rack| {
+            rack.fill(pad).map_err(anyhow::Error::msg)
+        })
+    }
+
+    pub fn clear_drum_steps(&mut self, id: ClipId) -> Result<()> {
+        self.edit_drums(id, "Clear drum steps", |rack| {
+            for pad in &mut rack.pads {
+                pad.clear();
+            }
+            Ok(())
+        })
+    }
+
+    fn edit_drums(
+        &mut self,
+        id: ClipId,
+        label: &str,
+        edit: impl FnOnce(&mut Rack) -> Result<()>,
+    ) -> Result<()> {
+        let (lane, index, mut fields, before) = self.drum_source(id)?;
+        let mut rack = before.clone();
+        edit(&mut rack)?;
+        if rack == before {
             return self.audio.ensure_ready();
         }
-        voice.page_mut(page)[col] = velocity;
-        // Keep all unrelated data, including explicit defaults and precision
-        // of numeric fields that would change on a typed round trip.
-        let raw = &mut fields[KEY]["pads"][pad];
-        if page == 0 {
-            raw["steps"][col] = velocity.into();
-        } else {
-            raw["extra"] = serde_json::to_value(voice.extra)?;
+        // Keep legacy recipes for simple edits. Extended controls require
+        // v2; promote without resizing or changing any other lane.
+        if rack.version == 1 && rack.validate().is_err() {
+            rack.version = 2;
+            rack.length = 16;
         }
+        validate_printable(&rack)?;
+        patch_recipe(
+            &mut fields[KEY],
+            &serde_json::to_value(before)?,
+            serde_json::to_value(&rack)?,
+        );
         fields.sort_all_objects();
+        ensure!(
+            serde_json::from_value::<Rack>(fields[KEY].clone())? == rack,
+            "Drum metadata does not match the edited pattern"
+        );
 
         let doc = self.project().clone();
         let track = &doc.tracks()[lane];
@@ -179,7 +292,7 @@ impl DocumentController {
             )?;
             self.audio.rebuild(&next)?;
             self.import_remaining = remaining;
-            self.history.push("Edit drum step", next);
+            self.history.push(label, next);
             Ok(())
         })();
         if result.is_err() {
@@ -283,6 +396,107 @@ mod tests {
     }
 
     #[test]
+    fn swing_and_pad_mix_reprint_legacy_audio_and_undo_atomically() -> Result<()> {
+        let (_song, mut ctl) = fixture(|track| {
+            let rack = &mut track["clips"][0][KEY];
+            rack["pads"][0]["steps"][1] = json!(127);
+            rack["pads"][1]["gain_db"] = json!(-1.23456789);
+            rack["pads"][1]["mute"] = json!(false);
+        })?;
+        let id = ctl.project().tracks()[0].clips()[0].id();
+        ctl.set_drum_swing(id, 50)?;
+        let swung = ctl.project().clone();
+        assert_eq!(ctl.drum_rack(id)?.version, 1);
+        let audio = ctl
+            .native_audio(swung.tracks()[0].clips()[0].media())
+            .unwrap();
+        // 120 bpm / 48 kHz: one sixteenth plus half a step is 9000 frames.
+        assert!(audio.channel(0)[..9000].iter().all(|&x| x == 0.));
+        assert!(audio.channel(0)[9000..9600].iter().any(|x| x.abs() > 0.1));
+        ctl.edit_drum_pad(id, 0, |p| {
+            p.sound = "snare".into();
+            p.pan = 100;
+            p.gain_db = -3.;
+            p.pitch = -2;
+            p.solo = true;
+        })?;
+        let clip = &ctl.project().tracks()[0].clips()[0];
+        let audio = ctl.native_audio(clip.media()).unwrap();
+        assert!(audio.channel(0).iter().all(|&x| x == 0.));
+        assert!(audio.channel(1).iter().any(|x| x.abs() > 0.1));
+        let data: Value = serde_json::from_str(clip.passthrough().as_json().unwrap())?;
+        assert_eq!(data[KEY]["pads"][1]["gain_db"], json!(-1.23456789));
+        assert_eq!(data[KEY]["pads"][1]["mute"], json!(false));
+        let edited = ctl.drum_rack(id)?;
+        assert_eq!((edited.version, edited.length), (2, 16));
+        assert_eq!(edited.pads[0].steps[1], 127);
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(ctl.project(), &swung));
+        ctl.set_drum_swing(id, 50)?;
+        assert!(ctl.redo()?);
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        assert_eq!(reopened.drum_rack(id)?, edited);
+        Ok(())
+    }
+
+    #[test]
+    fn preset_repeats_across_source_and_clear_keeps_kit_and_groove() -> Result<()> {
+        let (_song, mut ctl) = fixture(|track| {
+            let mut rack = Rack::preset("empty").unwrap();
+            rack.resize(8, 32).unwrap();
+            rack.pads[7].solo = true;
+            track["clips"][0][KEY] = json!(rack);
+            track["clips"][0]["length_ticks"] = json!(7680);
+        })?;
+        let id = ctl.project().tracks()[0].clips()[0].id();
+        ctl.set_drum_preset(id, "house")?;
+        let rack = ctl.drum_rack(id)?;
+        assert_eq!((rack.pads.len(), rack.steps(), rack.swing), (8, 32, 8));
+        assert_eq!(rack.pads[0].page(1)[0], 125);
+        assert!(!rack.pads[7].solo);
+        ctl.set_drum_groove(id, Groove::Pocket)?;
+        ctl.fill_drum_pad(id, 7)?;
+        let filled = ctl.drum_rack(id)?;
+        assert_eq!(filled.pads[7].expression[1].ratchets[15], 3);
+        ctl.clear_drum_steps(id)?;
+        let cleared = ctl.drum_rack(id)?;
+        assert_eq!(cleared.groove, Groove::Pocket);
+        assert_eq!(cleared.pads[1].sound, "clap");
+        assert_eq!(cleared.pads[7].expression[1].ratchets[15], 1);
+        assert!(
+            cleared
+                .pads
+                .iter()
+                .all(|p| p.steps == [0; 16] && p.extra == [[0; 16]; 3])
+        );
+        assert!(ctl.undo()?);
+        assert_eq!(ctl.drum_rack(id)?, filled);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_and_noop_controls_leave_files_budget_and_history_untouched() -> Result<()> {
+        let (song, mut ctl) = fixture(|_| {})?;
+        let id = ctl.project().tracks()[0].clips()[0].id();
+        let budget = ctl.import_remaining;
+        assert!(ctl.set_drum_swing(id, 61).is_err());
+        assert!(ctl.set_drum_preset(id, "unknown").is_err());
+        assert!(ctl.edit_drum_pad(id, 4, |_| {}).is_err());
+        assert!(ctl.edit_drum_pad(id, 0, |p| p.pan = 101).is_err());
+        assert!(ctl.edit_drum_pad(id, 0, |p| p.gain_db = f32::NAN).is_err());
+        assert!(
+            ctl.edit_drum_pad(id, 0, |p| p.sound = "slice:1".into())
+                .is_err()
+        );
+        ctl.edit_drum_pad(id, 0, |p| p.mute = false)?;
+        ctl.clear_drum_steps(id)?;
+        assert_eq!(ctl.import_remaining, budget);
+        assert!(!ctl.undo_stack().can_undo());
+        assert_eq!(fs::read_dir(&song.0)?.count(), 2);
+        Ok(())
+    }
+
+    #[test]
     fn rejects_locked_frozen_and_unsupported_recipes_before_printing() -> Result<()> {
         for case in 0..4 {
             let (song, mut ctl) = fixture(|track| match case {
@@ -293,6 +507,8 @@ mod tests {
             })?;
             let id = ctl.project().tracks()[0].clips()[0].id();
             assert!(ctl.set_drum_step(id, 0, 0, 127).is_err());
+            assert!(ctl.set_drum_preset(id, "house").is_err());
+            assert!(ctl.edit_drum_pad(id, 1, |pad| pad.solo = true).is_err());
             assert!(!ctl.undo_stack().can_undo());
             assert_eq!(fs::read_dir(&song.0)?.count(), 2);
         }

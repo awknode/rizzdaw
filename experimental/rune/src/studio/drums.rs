@@ -1,5 +1,6 @@
 //! Drum source editor. The current document owns all cells, including undo.
 use super::{Palette, Studio};
+use rizz_engine::rack::Groove;
 use rune::{El, Tx, el};
 
 pub struct State {
@@ -7,6 +8,7 @@ pub struct State {
     paint: bool,
     bank: usize,
     bar: usize,
+    row: usize,
 }
 
 impl Default for State {
@@ -16,8 +18,36 @@ impl Default for State {
             paint: false,
             bank: 0,
             bar: 0,
+            row: 0,
         }
     }
+}
+
+fn adjust(
+    p: &Palette,
+    key: &str,
+    text: String,
+    change: impl Fn(&mut Studio, i32) + Copy + 'static,
+) -> El {
+    let u = p.scale;
+    let mut group = el()
+        .size(170. * u, 28. * u)
+        .center()
+        .child(p.label(&text, 12., 650., p.accent));
+    for (suffix, sign, delta, x) in [("down", "−", -1, 0.), ("up", "+", 1, 142.)] {
+        group = group.child(
+            p.control(
+                &format!("drum-{key}-{suffix}"),
+                sign,
+                28.,
+                false,
+                move |s| change(s, delta),
+            )
+            .label(format!("{text} {sign}"))
+            .absolute(x * u, 0.),
+        );
+    }
+    group
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
@@ -69,6 +99,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 s.select_clip(i, j);
                 s.drums.bank = 0;
                 s.drums.bar = 0;
+                s.drums.row = 0;
             })
             .absolute(x * u, 14. * u),
         );
@@ -159,6 +190,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let banks = rack.pads.len().div_ceil(4);
     let bank = s.drums.bank.min(banks - 1);
     let rows = (rack.pads.len() - bank * 4).min(4);
+    let selected = bank * 4 + s.drums.row.min(rows - 1);
     let next = (bank + 1) % banks;
     if banks > 1 {
         panel = panel.child(
@@ -187,7 +219,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 
     let left = 146. * u;
     let pitch = (w - left - 14. * u) / 16.;
-    let height = (h - 182. * u) / 4.;
+    let height = (h - 268. * u) / 4.;
     for col in 0..16 {
         let x = left + col as f32 * pitch;
         let down = col % 4 == 0;
@@ -219,13 +251,17 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     ""
                 };
                 panel = panel.child(
-                    p.label(
-                        format!("{:02}   {}{tag}", pad_index + 1, pad.sound),
-                        14.,
-                        700.,
-                        color,
+                    p.control(
+                        &format!("drum-pad-{pad_index}"),
+                        &format!("{:02}   {}{tag}", pad_index + 1, pad.sound),
+                        116.,
+                        selected == pad_index,
+                        move |s| {
+                            s.select_clip(lane, index);
+                            s.drums.row = row;
+                        },
                     )
-                    .absolute(20. * u, y + height * 0.5 - 11. * u),
+                    .absolute(20. * u, y + height * 0.5 - 17. * u),
                 );
             }
             let source = if pad.cycle == 0 {
@@ -261,6 +297,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .hover_fill(fill.mix(color, 0.32))
                 .on_press(move |s: &mut Studio, tx: &mut Tx| {
                     s.select_clip(lane, index);
+                    s.drums.row = row;
                     s.run(|ctl| ctl.set_drum_step(id, pad_index, step, target));
                     tx.instant();
                 });
@@ -276,27 +313,175 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             panel = panel.child(cell.absolute(x, y));
         }
     }
-    let hint = if paint {
-        "Paint sets each step to the selected velocity."
+    let pad = &rack.pads[selected];
+    let y = h - 121. * u;
+    let select = move |s: &mut Studio| s.select_clip(lane, index);
+    panel = panel.child(
+        p.label(format!("PAD {:02}", selected + 1), 12., 700., p.dim)
+            .absolute(20. * u, y + 6. * u),
+    );
+    for (i, sound) in ["kick", "snare", "hat", "clap", "perc"]
+        .into_iter()
+        .enumerate()
+    {
+        panel = panel.child(
+            p.control(
+                &format!("drum-sound-{sound}"),
+                sound,
+                56.,
+                pad.sound == sound,
+                move |s| {
+                    select(s);
+                    s.run(|c| c.edit_drum_pad(id, selected, |p| p.sound = sound.into()));
+                },
+            )
+            .absolute((84. + 60. * i as f32) * u, y),
+        );
+    }
+    for (key, name, x, active, mute) in [
+        ("drum-mute", "Mute", 394., pad.mute, true),
+        ("drum-solo", "Solo", 456., pad.solo, false),
+    ] {
+        panel = panel.child(
+            p.control(key, name, 58., active, move |s| {
+                select(s);
+                s.run(|c| {
+                    c.edit_drum_pad(id, selected, |p| {
+                        if mute {
+                            p.mute = !p.mute
+                        } else {
+                            p.solo = !p.solo
+                        }
+                    })
+                });
+            })
+            .absolute(x * u, y),
+        );
+    }
+    let second = y + 39. * u;
+    let cycle = if pad.cycle == 0 {
+        "Full".to_owned()
     } else {
-        "Click to add or clear a hit. Choose Paint to change its velocity."
+        pad.cycle.to_string()
     };
-    panel
+    let steps = rack.steps() as i32;
+    for (key, text, x, row_y) in [
+        ("gain", format!("{:+.1} dB", pad.gain_db), 532., y),
+        ("pan", format!("Pan {:+}", pad.pan), 718., y),
+        ("pitch", format!("Pitch {:+} st", pad.pitch), 904., y),
+        ("attack", format!("Atk {} ms", pad.attack_ms), 20., second),
+        ("decay", format!("Dec {} ms", pad.decay_ms), 206., second),
+        ("cycle", format!("Cycle {cycle}"), 392., second),
+    ] {
+        panel = panel.child(
+            adjust(p, key, text, move |s, d| {
+                select(s);
+                s.run(|c| {
+                    c.edit_drum_pad(id, selected, |p| match key {
+                        "gain" => p.gain_db = (p.gain_db + d as f32).clamp(-60., 6.),
+                        "pan" => p.pan = (i32::from(p.pan) + 10 * d).clamp(-100, 100) as i8,
+                        "pitch" => p.pitch = (i32::from(p.pitch) + d).clamp(-12, 12) as i8,
+                        "attack" => {
+                            p.attack_ms = (i32::from(p.attack_ms) + 5 * d).clamp(0, 200) as u16
+                        }
+                        "decay" => {
+                            p.decay_ms = (i32::from(p.decay_ms) + 25 * d).clamp(0, 2000) as u16
+                        }
+                        _ => p.cycle = (i32::from(p.cycle) + d).rem_euclid(steps + 1) as u8,
+                    })
+                });
+            })
+            .absolute(x * u, row_y),
+        );
+    }
+    panel = panel
         .child(
-            p.label(hint, 12., 600., p.dim)
-                .absolute(20. * u, h - 31. * u),
+            p.control("drum-fill", "Fill pad", 80., false, move |s| {
+                select(s);
+                s.run(|c| c.fill_drum_pad(id, selected));
+            })
+            .absolute(578. * u, second),
+        )
+        .child(
+            p.control("drum-clear-pad", "Clear pad", 86., false, move |s| {
+                select(s);
+                s.run(|c| c.edit_drum_pad(id, selected, |p| p.clear()));
+            })
+            .absolute(664. * u, second),
         )
         .child(
             p.label(
-                format!(
-                    "1/16    ·    Swing {}%    ·    {} steps",
-                    rack.swing,
-                    rack.steps()
-                ),
+                if paint {
+                    "Paint sets hits to the chosen velocity."
+                } else {
+                    "Select a pad or click a step to toggle a hit."
+                },
                 12.,
-                650.,
-                p.accent,
+                600.,
+                p.dim,
             )
-            .absolute(w - 233. * u, h - 31. * u),
+            .absolute(771. * u, second + 6. * u),
+        );
+    let bottom = h - 42. * u;
+    let swing = rack.swing;
+    let groove = rack.groove;
+    panel = panel
+        .child(
+            adjust(p, "swing", format!("Swing {swing}%"), move |s, d| {
+                select(s);
+                s.run(|c| c.set_drum_swing(id, (i32::from(swing) + 5 * d).clamp(0, 60) as u8));
+            })
+            .absolute(20. * u, bottom),
+        )
+        .child(
+            p.control(
+                "drum-groove",
+                &format!("Groove: {groove:?}  ›"),
+                150.,
+                false,
+                move |s| {
+                    select(s);
+                    s.run(|c| {
+                        c.set_drum_groove(
+                            id,
+                            match groove {
+                                Groove::Straight => Groove::Shuffle,
+                                Groove::Shuffle => Groove::Push,
+                                Groove::Push => Groove::Pocket,
+                                Groove::Pocket => Groove::Straight,
+                            },
+                        )
+                    });
+                },
+            )
+            .absolute(206. * u, bottom),
+        )
+        .child(
+            p.label("REPLACE BEAT + KIT", 12., 700., p.dim)
+                .absolute(390. * u, bottom + 6. * u),
+        );
+    for (i, name) in ["Pulse", "Breaks", "House", "Empty"]
+        .into_iter()
+        .enumerate()
+    {
+        panel = panel.child(
+            p.control(&format!("drum-preset-{name}"), name, 68., false, move |s| {
+                select(s);
+                s.run(|c| c.set_drum_preset(id, &name.to_ascii_lowercase()));
+            })
+            .absolute((535. + i as f32 * 74.) * u, bottom),
+        );
+    }
+    panel
+        .child(
+            p.control("drum-clear", "Clear steps", 100., false, move |s| {
+                select(s);
+                s.run(|c| c.clear_drum_steps(id));
+            })
+            .absolute(850. * u, bottom),
+        )
+        .child(
+            p.label(format!("1/16 · {steps} steps"), 12., 650., p.accent)
+                .absolute(970. * u, bottom + 6. * u),
         )
 }
