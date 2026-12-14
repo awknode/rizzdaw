@@ -23,6 +23,7 @@ use rizz_plugin_clap::host_service::PluginHostService;
 use rizz_ui::model::{Banner, EngineStatusSnapshot, MeterReading, TransportCmd};
 
 const MAX_BLOCK: usize = 4096;
+mod pages;
 pub mod soak;
 const RESET_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -99,6 +100,7 @@ pub(crate) struct Audio {
     pub plan: Option<Arc<RenderPlan>>,
     collector: Collector,
     replacements: mpsc::Receiver<Result<Replacement, String>>,
+    pub pages: pages::Pages,
     config: EngineConfig,
     backend_status: Arc<EngineStatus>,
     recovery: Recovery,
@@ -173,6 +175,7 @@ impl Audio {
             plan: None,
             collector,
             replacements,
+            pages: pages::Pages::new(),
             config,
             backend_status,
             recovery: Recovery::Ready,
@@ -214,7 +217,23 @@ impl Audio {
     }
 
     pub fn transport(&mut self, cmd: TransportCmd) {
+        // A stalled disk may defer submission across many UI frames. Keep
+        // the final scrub point and never accumulate an unbounded backlog.
+        if self.pages.enabled {
+            if matches!(cmd, TransportCmd::Seek(_))
+                && matches!(self.pending_transport.last(), Some(TransportCmd::Seek(_)))
+            {
+                self.pending_transport.pop();
+            }
+            if self.pending_transport.len() >= 64 {
+                self.pending_transport.clear();
+                self.pending_transport.push(TransportCmd::Stop);
+                self.pages.transport_overflow = true;
+                return;
+            }
+        }
         if matches!(cmd, TransportCmd::Play) {
+            self.rebuild |= self.pages.retry;
             self.awaiting_play = false;
             if matches!(self.checkout, Checkout::TimedOut) {
                 self.checkout = Checkout::Ready;
@@ -231,13 +250,14 @@ impl Audio {
 
     pub fn pending(&self) -> bool {
         !matches!(self.recovery, Recovery::Blocked)
-            && (self.rebuild || !self.pending_transport.is_empty())
+            && (self.rebuild || self.pages.preparing() || !self.pending_transport.is_empty())
     }
 
     fn adopt(&mut self, next: Replacement) {
         // Renderer::prepare has already destroyed the old consumer. Drop
         // the producer (queued plans), UI pin and finally drain the collector.
         self.handle = next.handle;
+        self.pages.cancel();
         self.checkout = Checkout::Ready;
         self.plan = None;
         self.collector = next.collector;
@@ -246,6 +266,7 @@ impl Audio {
     }
 
     fn block(&mut self, cause: &str) -> String {
+        self.pages.cancel();
         self.recovery = Recovery::Blocked;
         self.pending_transport.clear();
         self.rebuild = false;
@@ -298,6 +319,7 @@ impl Audio {
         }
         let fault = old.fault_reset && matches!(self.recovery, Recovery::Ready);
         if fault {
+            self.pages.cancel();
             self.plan = None;
             self.pending_transport.clear();
             self.rebuild = true;
@@ -338,14 +360,35 @@ impl Audio {
         Ok(changed)
     }
 
+    fn page_failure(&mut self, cause: &str) -> String {
+        if matches!(self.recovery, Recovery::Drain(_)) {
+            return self.block(cause);
+        }
+        self.pages.cancel();
+        self.pages.retry = true;
+        self.rebuild = false;
+        self.pending_transport.clear();
+        self.transport(TransportCmd::Stop);
+        format!(
+            "Paged playback unavailable: {cause}. Restore the original WAV and rate, then press Play to retry, or reopen without RIZZ_PAGED_PLAYBACK."
+        )
+    }
+
     /// Keep the last *submitted* plan, never a rejected or transitional draft.
     pub fn flush(&mut self, doc: &Document, host: &PluginHostService) -> Result<(), String> {
         // Session polls the host between Audio::poll and this call. If an
         // owner remains, do not compile a temporary pass-through in its place.
+        if self.rebuild {
+            self.pages.cancel();
+        }
         let recovering = match self.recovery {
             Recovery::Ready => false,
             Recovery::Blocked => return Ok(()),
-            Recovery::Drain(_) if host.checked_out_instances().is_empty() => true,
+            Recovery::Drain(_)
+                if self.pages.preparing() || host.checked_out_instances().is_empty() =>
+            {
+                true
+            }
             Recovery::Reset(start) | Recovery::Drain(start) => {
                 if start.elapsed() >= RESET_TIMEOUT {
                     return Err(self.block("previous audio owners are still busy"));
@@ -353,7 +396,13 @@ impl Audio {
                 return Ok(());
             }
         };
-        if self.rebuild {
+        let plan = if self.pages.preparing() {
+            self.pages.receive().map_err(|e| self.page_failure(&e))?;
+            let Some(plan) = self.pages.ready.take() else {
+                return Ok(());
+            };
+            Some(plan)
+        } else if self.rebuild {
             // Polling the host is Session's job. Gate only on the instance
             // that failed checkout: unchanged devices may still be in use.
             if let Checkout::Waiting(id, start) = self.checkout
@@ -369,7 +418,15 @@ impl Audio {
                 return Err(format!("Plugin {id} is still busy. The audio graph was not updated. Check the plugin, then press Play to retry."));
             }
             self.checkout = Checkout::Ready;
-            let provider = MediaCacheProvider::new(self.cache.clone());
+            if self.pages.wrong_rate(self.rate()) {
+                return Err(
+                    self.page_failure("device rate changed; reopen for resident resampling")
+                );
+            }
+            let provider = pages::Provider {
+                pages: &self.pages,
+                resident: MediaCacheProvider::new(self.cache.clone()),
+            };
             let dsp = DspProcessorFactory::new();
             let plugins = ClapPluginProvider::new(host);
             let draft = match &self.plan {
@@ -404,15 +461,46 @@ impl Audio {
             }) {
                 return Err(self.block("a live plugin could not be reactivated"));
             }
-            let plan = Arc::new(plan);
+            if plan.has_paged_media() {
+                let map =
+                    ConstantTempoMap::new(doc.tempo(), self.rate()).map_err(|e| e.to_string())?;
+                let start = self
+                    .pending_transport
+                    .iter()
+                    .rev()
+                    .find_map(|cmd| match cmd {
+                        TransportCmd::Seek(t) => Some(map.ticks_to_samples(*t).get()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| self.status().position_samples);
+                self.pages
+                    .prepare(plan, start)
+                    .map_err(|e| self.page_failure(&e))?;
+                self.rebuild = false;
+                return Ok(());
+            }
+            Some(Arc::new(plan))
+        } else {
+            None
+        };
+        if let Some(plan) = plan {
             match self.handle.submit_plan(plan.clone()) {
                 Ok(()) => {
+                    self.pages.submitted();
                     self.plan = Some(plan);
                     self.rebuild = false;
                     self.submissions += 1;
                     self.recovery = Recovery::Ready;
                 }
-                Err(SinkError::QueueFull) => return Ok(()), // retry next UI frame
+                Err(SinkError::QueueFull) => {
+                    if plan.has_paged_media() {
+                        self.pages.ready = Some(plan);
+                    }
+                    return Ok(());
+                }
+                Err(e) if plan.has_paged_media() => {
+                    return Err(self.page_failure(&format!("Audio plan rejected: {e:?}")));
+                }
                 Err(e) => return Err(format!("Audio plan rejected: {e:?}")),
             }
         }
@@ -436,6 +524,11 @@ impl Audio {
     /// §2.1: perform only after core validation/apply succeeded. Structural
     /// changes (including mute, solo and bypass) still need a plan.
     pub fn fast_edit(&self, cmd: &EditCommand) -> bool {
+        // The in-flight plan has a different parameter block. Recompile so
+        // a newer edit cannot be overwritten on completion.
+        if self.pages.preparing() {
+            return false;
+        }
         let Some(plan) = &self.plan else { return false };
         match cmd {
             EditCommand::SetTrackMix { track, mix } => {

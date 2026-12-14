@@ -4,6 +4,7 @@ mod bounce;
 mod consolidate;
 mod freeze;
 mod stems;
+mod stream;
 pub(crate) mod stretch;
 
 use std::collections::VecDeque;
@@ -24,6 +25,7 @@ use rizz_persist::paths::{MediaLocation, resolve_media};
 use rizz_ui::model::{DocumentController, ModelAction, PeakAtlas, PeakBin, Selection, UiModel};
 
 struct Decoded {
+    paged: Option<rizz_media::stream::Source>,
     media: MediaRef,
     bins: Vec<PeakBin>,
     name: String,
@@ -64,25 +66,9 @@ fn decode(
     let native = &output.native;
     let size = PeakAtlas::BASE_SPP as usize;
     let mut bins = Vec::with_capacity(native.frames().div_ceil(size));
-    for start in (0..native.frames()).step_by(size) {
-        let end = (start + size).min(native.frames());
-        let mut min = f32::INFINITY;
-        let mut max = f32::NEG_INFINITY;
-        let mut sum = 0.;
-        for channel in native.channels() {
-            for &s in &channel[start..end] {
-                min = min.min(s);
-                max = max.max(s);
-                sum += s * s;
-            }
-        }
-        bins.push([
-            min,
-            max,
-            (sum / ((end - start) * native.num_channels()) as f32).sqrt(),
-            0.,
-        ]);
-    }
+    append_bins(&mut bins, native.frames(), native.num_channels(), |c| {
+        &native.channels()[c]
+    });
     cache.insert_native(media.id(), output.native.clone());
     cache.insert(media.id(), output.resampled.unwrap_or(output.native));
     Ok(Decoded {
@@ -91,7 +77,36 @@ fn decode(
         bins,
         warnings: output.warnings.iter().map(ToString::to_string).collect(),
         generated: Unpublished(None),
+        paged: None,
     })
+}
+
+fn append_bins<'a>(
+    bins: &mut Vec<PeakBin>,
+    frames: usize,
+    channels: usize,
+    channel: impl Fn(usize) -> &'a [f32],
+) {
+    let size = PeakAtlas::BASE_SPP as usize;
+    for start in (0..frames).step_by(size) {
+        let end = (start + size).min(frames);
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        let mut sum = 0.;
+        for c in 0..channels {
+            for &s in &channel(c)[start..end] {
+                min = min.min(s);
+                max = max.max(s);
+                sum += s * s;
+            }
+        }
+        bins.push([
+            min,
+            max,
+            (sum / ((end - start) * channels) as f32).sqrt(),
+            0.,
+        ]);
+    }
 }
 
 /// UI-side import intent, never inferred from a file name or persisted as a recipe.
@@ -127,6 +142,8 @@ struct Batch {
 
 pub(crate) struct Media {
     peaks: Arc<PeakCache>,
+    // Shared across reopen, relative retries and subsequent Locate batches.
+    fallback_bytes: Arc<std::sync::Mutex<u128>>,
     loading: VecDeque<Batch>,
     resampling: Vec<JoinHandle<Result<(), String>>>,
     pub missing: Vec<MediaId>,
@@ -144,6 +161,7 @@ impl Media {
     pub fn new(path: PathBuf) -> Self {
         Self {
             peaks: Arc::new(PeakCache::new(path)),
+            fallback_bytes: Default::default(),
             loading: VecDeque::new(),
             resampling: Vec::new(),
             missing: Vec::new(),
@@ -168,7 +186,9 @@ impl Media {
         self.located.clear();
         self.candidates.clear();
         self.loaded_paths.clear();
+        self.fallback_bytes = Default::default();
         audio.cache = Arc::new(MediaCache::new());
+        audio.pages.reset();
         let mut jobs = Vec::new();
         for m in doc.media().values() {
             match resolve_media(m, source) {
@@ -183,10 +203,26 @@ impl Media {
     }
 
     pub fn locate(&mut self, file: PathBuf, media: Arc<MediaRef>, audio: &Audio) {
+        if audio.pages.enabled && self.loading.iter().filter(|b| b.locate).count() >= 8 {
+            self.notices
+                .push("WAV verification queue full. Retry Locate after loading.".into());
+            self.missing.push(media.id());
+            return;
+        }
         self.spawn(vec![(file, Some(media))], None, audio);
         if let Some(batch) = self.loading.back_mut() {
             batch.locate = true;
         }
+    }
+
+    // Preserve the controller and current plan while verifying the new paths.
+    // Unlike Locate, Collect has already committed them to the document.
+    pub fn rebind_collected(&mut self, media: Vec<Arc<MediaRef>>, audio: &Audio) {
+        let jobs = media
+            .into_iter()
+            .map(|m| (PathBuf::from(m.path_absolute()), Some(m)))
+            .collect();
+        self.spawn(jobs, None, audio);
     }
 
     pub fn import(
@@ -265,8 +301,11 @@ impl Media {
         let rate = audio.rate();
         let peaks = self.peaks.clone();
         let cache = audio.cache.clone();
+        let paged = audio.pages.enabled && drop.is_none();
+        let budget = Arc::downgrade(&self.fallback_bytes);
         let worker = thread::spawn(move || {
             jobs.into_iter()
+                .take_while(|_| !paged || budget.strong_count() != 0)
                 .map(|(path, media)| {
                     let id = media.as_ref().map(|m| m.id());
                     let path = rizz_persist::paths::canonical_path(&path)
@@ -279,8 +318,12 @@ impl Media {
                         peaks: Some(peaks.clone()),
                         cache: None,
                     };
-                    decode(&path, media.as_deref(), options, &cache)
-                        .map_err(|e| (id, format!("{}: {e}", path.display())))
+                    if paged && let Some(original) = media.as_deref() {
+                        stream::reopen(&path, original, options, &cache, &budget)
+                    } else {
+                        decode(&path, media.as_deref(), options, &cache)
+                    }
+                    .map_err(|e| (id, format!("{}: {e}", path.display())))
                 })
                 .collect()
         });
@@ -331,6 +374,7 @@ impl Media {
                 break;
             };
             let mut results = batch.worker.join().map_err(|_| "Decode worker stopped")?;
+            let reopen = batch.drop.is_none();
             let mut ready = vec![];
             if let Some(DropAt::Freeze(snapshot, id)) = batch.drop {
                 match freeze::finish(editor, audio, &snapshot, id, results) {
@@ -409,6 +453,9 @@ impl Media {
             // All paths reaching here are committed. Undo and redo now own
             // both the previous media and these new, immutable backing files.
             for mut d in ready {
+                if reopen {
+                    audio.pages.bind(d.media.id(), d.paged.take());
+                }
                 d.generated.0 = None;
                 self.notices.append(&mut d.warnings);
                 self.loaded_paths

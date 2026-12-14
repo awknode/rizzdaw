@@ -1,7 +1,7 @@
 //! T-197 reference cases. The resident Edit is the oracle; the test worker
 //! drives M1 directly, without a session, playback plan or audio device.
-use super::super::{Edit, write};
-use rizz_core::{Clip, ClipId, MediaId, Samples, TempoBpm, Ticks, TrackId};
+use super::super::{Edit, Native, write};
+use rizz_core::{Clip, ClipId, Samples, TempoBpm, Ticks, TrackId};
 use rizz_media::stream::{Error, Fallback, PagePool, Request, Selection, Source, scan};
 use rizz_media::stretch::{Transform, estimate, process};
 use rizz_media::{DecodedBuffer, ImportOptions, decode_file, hash_file, import_blocking};
@@ -33,13 +33,19 @@ fn paged(path: &Path, rate: u32) -> Source {
     source
 }
 
-fn edit(offset: usize, input_ticks: i64, output_ticks: i64) -> Edit {
-    let clip = Clip::new(ClipId::new(), MediaId::new(), Ticks(16), Ticks(input_ticks))
+fn edit(path: &Path, offset: usize, input_ticks: i64, output_ticks: i64) -> Edit {
+    let media = import_blocking(path, &ImportOptions::default())
+        .unwrap()
+        .media_ref()
+        .unwrap();
+    let clip = Clip::new(ClipId::new(), media.id(), Ticks(16), Ticks(input_ticks))
         .unwrap()
         .with_source_offset(Samples(offset as i64))
         .unwrap();
     Edit {
         track: TrackId::new(),
+        ticket: None,
+        media: Arc::new(media),
         original: Arc::new(clip),
         tempo: TempoBpm::DEFAULT,
         length: Ticks(output_ticks),
@@ -92,11 +98,10 @@ fn unaligned_native_trim_rebased_to_zero_matches_resident_print() {
     let dir = stereo();
     let path = dir.path().join("source.wav");
     let whole = decode_file(&path).unwrap().buffer;
-    let edit = edit(OFFSET, 400, 600);
+    let edit = edit(&path, OFFSET, 400, 600);
     // 120 BPM, 44.1 kHz: ticks 16, 416, 616 round to 368, 9555, 14149.
     // Rounding 400 ticks in isolation would give 9188 instead of 9187.
-    assert_eq!(edit.range(&whole).unwrap(), (OFFSET, INPUT, 13_781));
-    let reference = edit.render(&whole, dir.path().to_owned()).unwrap();
+    assert_eq!(edit.range().unwrap(), (OFFSET, INPUT, 13_781));
 
     let source = paged(&path, RATE);
     let mut pages = Vec::new();
@@ -107,6 +112,17 @@ fn unaligned_native_trim_rebased_to_zero_matches_resident_print() {
         assert_eq!(trim.channel(ch), &whole.channel(ch)[8_189..17_376]);
     }
     let pcm = process(&trim, 0, INPUT, 13_781, &edit.transform).unwrap();
+    let reference = edit
+        .render(
+            &Native::Resident(Arc::new(whole)),
+            dir.path().to_owned(),
+            &|| true,
+        )
+        .unwrap();
+    let actual = edit
+        .render(&Native::Paged(source), dir.path().to_owned(), &|| true)
+        .unwrap();
+    assert_eq!(hash_file(&reference).unwrap(), hash_file(&actual).unwrap());
     let printed = dir.path().join("range.wav");
     write(
         fs::File::create_new(&printed).unwrap(),
@@ -126,10 +142,19 @@ fn partial_last_page_is_padded_before_reverse_but_eof_start_is_invalid() {
     let trim = read_trim(&source, 24_573, INPUT, |_, _| {}).unwrap();
     assert_eq!(trim.frames(), 40);
     for reverse in [false, true] {
-        let mut request = edit(24_573, 400, 400);
+        let mut request = edit(&path, 24_573, 400, 400);
         request.transform.reverse = reverse;
         let pcm = process(&trim, 0, INPUT, INPUT, &request.transform).unwrap();
-        assert_eq!(pcm, request.audio(&whole).unwrap());
+        assert_eq!(
+            pcm,
+            request
+                .audio(&Native::Paged(source.clone()), &|| true)
+                .unwrap()
+        );
+        assert_eq!(
+            pcm,
+            process(&whole, 24_573, INPUT, INPUT, &request.transform).unwrap()
+        );
         for (ch, samples) in pcm.iter().enumerate() {
             let mut expected = whole.channel(ch)[24_573..].to_vec();
             expected.resize(INPUT, 0.);
@@ -139,7 +164,7 @@ fn partial_last_page_is_padded_before_reverse_but_eof_start_is_invalid() {
             assert_eq!(samples, &expected);
         }
     }
-    assert!(edit(FRAMES, 400, 400).range(&whole).is_err());
+    assert!(edit(&path, FRAMES, 400, 400).range().is_err());
     assert!(matches!(
         read_trim(&source, FRAMES, INPUT, |_, _| {}),
         Err(Error::Range)
@@ -149,11 +174,11 @@ fn partial_last_page_is_padded_before_reverse_but_eof_start_is_invalid() {
 #[test]
 fn input_and_output_limits_apply_before_clipping_to_physical_eof() {
     let dir = stereo();
-    let whole = decode_file(&dir.path().join("source.wav")).unwrap().buffer;
+    let path = dir.path().join("source.wav");
     // 400,000 ticks fits, 800,000 exceeds 16 million native frames. Both
     // ratios are allowed; neither operation should allocate a padded trim.
     for (input, output) in [(400_000, 800_000), (800_000, 400_000)] {
-        assert!(edit(OFFSET, input, output).range(&whole).is_err());
+        assert!(edit(&path, OFFSET, input, output).range().is_err());
     }
 }
 
@@ -173,12 +198,11 @@ fn mismatched_device_rate_falls_back_and_keeps_native_trim() {
     let imported = import_blocking(&path, &options).unwrap();
     assert_eq!(imported.hash, expected);
     assert_eq!(imported.resampled.unwrap().sample_rate(), 48_000);
-    let request = edit(OFFSET, 400, 400);
-    assert_eq!(
-        request.range(&imported.native).unwrap(),
-        (OFFSET, INPUT, INPUT)
-    );
-    let pcm = request.audio(&imported.native).unwrap();
+    let request = edit(&path, OFFSET, 400, 400);
+    assert_eq!(request.range().unwrap(), (OFFSET, INPUT, INPUT));
+    let pcm = request
+        .audio(&Native::Resident(imported.native), &|| true)
+        .unwrap();
     assert_eq!(pcm[0][0], 8_190. / 32_768.);
     assert_eq!(pcm[0].len(), INPUT);
 }
@@ -198,6 +222,13 @@ fn mono_estimate_uses_only_the_selected_beats() {
     let result = estimate(&trim, 0, 96_000);
     assert_eq!(result.bpm, Some(120.));
     assert_eq!(result, estimate(&whole, OFFSET, 96_000));
+    let request = edit(&path, OFFSET, 3840, 3840);
+    assert_eq!(
+        result,
+        request
+            .estimate(&Native::Paged(paged(&path, 48_000)), &|| true)
+            .unwrap()
+    );
 }
 
 #[test]
@@ -252,4 +283,47 @@ fn cancellation_after_final_read_prevents_publication() {
             .frames(),
         INPUT
     );
+}
+
+#[test]
+fn worker_checks_cancellation_and_revalidates_after_processing() {
+    use std::cell::Cell;
+    let dir = stereo();
+    let path = dir.path().join("source.wav");
+    let source = Native::Paged(paged(&path, RATE));
+    let request = edit(&path, OFFSET, 400, 600);
+    let checks = Cell::new(0);
+    let active = || {
+        checks.set(checks.get() + 1);
+        checks.get() < 4
+    };
+    let folder = dir.path().join("Prints");
+    assert!(request.render(&source, folder.clone(), &active).is_err());
+    assert!(!folder.exists());
+
+    // Change the file after the last sample was copied. The final ready-page
+    // check must discard even a completely processed result.
+    let result = request.transform(&source, &|| true, |pcm| {
+        assert_eq!(pcm[0].len(), 13_781);
+        fs::remove_file(&path).unwrap();
+        Ok(pcm)
+    });
+    assert!(result.is_err());
+    assert!(request.estimate(&source, &|| true).is_err());
+}
+
+#[test]
+fn same_shape_different_hash_is_not_a_valid_paged_binding() {
+    let dir = stereo();
+    let path = dir.path().join("source.wav");
+    let request = edit(&path, OFFSET, 400, 600);
+    write(
+        fs::File::create(&path).unwrap(),
+        RATE,
+        &[vec![0.25; FRAMES], vec![0.5; FRAMES]],
+    )
+    .unwrap();
+    let replacement = Native::Paged(paged(&path, RATE));
+    assert!(request.audio(&replacement, &|| true).is_err());
+    assert!(request.estimate(&replacement, &|| true).is_err());
 }

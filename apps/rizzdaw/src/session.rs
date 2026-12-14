@@ -33,6 +33,8 @@ pub mod stretch;
 pub(crate) mod track_tone;
 
 #[cfg(test)]
+mod paged_tests;
+#[cfg(test)]
 mod studio_tests;
 
 #[test]
@@ -243,6 +245,17 @@ impl Session {
         self.editor.edit_generation()
     }
 
+    pub(crate) fn paged_source(
+        &self,
+        id: rizz_core::MediaId,
+    ) -> Option<rizz_media::stream::Source> {
+        self.audio.pages.source(id)
+    }
+
+    pub(crate) fn paged_generation(&self) -> u64 {
+        self.audio.pages.generation
+    }
+
     pub(crate) fn link_rebuild_failed(&self, generation: Option<u64>) -> bool {
         generation.is_some() && generation == self.failed_rebuild
     }
@@ -271,12 +284,7 @@ impl Session {
                 "Finish editing or saving and use a writable project to stretch audio.".into(),
             );
         }
-        self.media.stretch(
-            request,
-            self.editor.document(),
-            self.paths.local.join("Prints"),
-            &self.audio,
-        )
+        self.stretch_request(request)
     }
 
     /// The host interprets and versions this opaque project payload.
@@ -478,6 +486,9 @@ impl Session {
         if self.is_saving() || self.media.importing() {
             return Err("Finish saving or importing first".into());
         }
+        if kind == SaveKind::Collect && self.audio.pages.enabled && self.media.pending() > 0 {
+            return Err("Finish verifying WAV files before collecting".into());
+        }
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
         // Retain an existing origin so the worker can detect replacement
         // by a symlink before checking the original generation.
@@ -604,14 +615,19 @@ impl Session {
             // File locations are session metadata, keyed by stable ID. Keep
             // the live controller, plugins, history, clipboard and any
             // imports that started while the worker was copying files.
+            let mut rebind = Vec::new();
             for (&id, media) in saved.snapshot.media() {
                 self.media
                     .candidates
                     .insert(id, PathBuf::from(media.path_absolute()));
                 if located.get(&id) == self.media.located.get(&id) {
                     self.media.located.remove(&id);
+                    if saved.kind == SaveKind::Collect && self.paged_source(id).is_some() {
+                        rebind.push(media.clone());
+                    }
                 }
             }
+            self.media.rebind_collected(rebind, &self.audio);
         }
         if saved.kind != SaveKind::Autosave {
             let name = saved.path.file_name().unwrap_or_default().to_string_lossy();
@@ -656,6 +672,9 @@ impl Session {
         self.stretch_panel.begin_frame();
         let now = Instant::now();
         let changed = self.audio.poll(self.editor.document())?;
+        self.audio
+            .pages
+            .poll(self.audio.plan.as_deref(), &mut self.notices);
         if changed {
             self.media.resample(self.editor.document(), &self.audio);
         }
@@ -665,7 +684,19 @@ impl Session {
             self.finish_save()?;
         }
         let previous_missing = self.media.missing.len();
+        let generation = self.paged_generation();
+        self.refresh_stretch();
         self.media.poll(&mut self.editor, &mut self.audio)?;
+        if self.paged_generation() != generation
+            && self
+                .editor
+                .document()
+                .media()
+                .keys()
+                .any(|&id| self.paged_source(id).is_some())
+        {
+            self.notices.push("Paged WAV playback enabled. Consolidation, backing recording and resident previews require reopening without RIZZ_PAGED_PLAYBACK.".into());
+        }
         if self.media.missing.len() > previous_missing {
             self.retry_absolute_media(previous_missing);
         }

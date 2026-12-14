@@ -1,6 +1,7 @@
 use super::*;
 use crate::{AppOptions, AppPaths, Session};
 use rizz_core::{Db, FadeShape};
+use rizz_ui::views::arrange::Stretch;
 use std::time::{Duration, Instant};
 
 mod native_range;
@@ -161,12 +162,18 @@ fn advanced_print_matches_preview_audio_and_undo_restores_original() {
         },
     )
     .unwrap();
-    let preview = edit
-        .audio(&s.audio.cache.native(original.media()).unwrap())
-        .unwrap();
+    let source = Native::Resident(s.audio.cache.native(original.media()).unwrap());
+    let preview = edit.audio(&source, &|| true).unwrap();
     assert_eq!(preview[0].len(), 17640);
+    let generation = s.paged_generation();
     s.media
-        .print_stretch(edit, s.paths.local.join("Prints"), &s.audio)
+        .print_stretch(
+            edit,
+            source,
+            generation,
+            s.paths.local.join("Prints"),
+            &s.audio,
+        )
         .unwrap();
     settle(&mut s);
     let printed = &s.document().tracks()[0].clips()[1];
@@ -202,4 +209,138 @@ fn protected_payloads_are_rejected_even_when_the_version_is_unknown() {
             .unwrap();
         assert!(Edit::new(s.document(), id, 1.25, Transform::default()).is_err());
     }
+}
+
+fn scan_source(dir: &rizzdaw_cli::Staging) -> Native {
+    use rizz_media::stream::{Selection, scan};
+    let path = dir.path().join("source.wav");
+    let Selection::Paged { source, .. } = scan(&path, 44_100, None, |_| true).unwrap() else {
+        panic!("expected a verified paged source");
+    };
+    Native::Paged(source)
+}
+
+#[test]
+fn paged_print_without_native_cache_matches_preview_and_is_undoable() {
+    let (dir, mut s, request) = fixture();
+    let before = s.document().clone();
+    let id = before.tracks()[0].clips()[1].media();
+    let edit = Edit::new(
+        &before,
+        request.clip,
+        1.5,
+        Transform {
+            reverse: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let expected = edit
+        .audio(
+            &Native::Resident(s.audio.cache.native(id).unwrap()),
+            &|| true,
+        )
+        .unwrap();
+    s.audio.cache.evict(id);
+    let source = scan_source(&dir);
+    assert_eq!(edit.audio(&source, &|| true).unwrap(), expected);
+    let generation = s.paged_generation();
+    s.media
+        .print_stretch(
+            edit,
+            source,
+            generation,
+            dir.path().join("Prints"),
+            &s.audio,
+        )
+        .unwrap();
+    settle(&mut s);
+    let after = s.document().clone();
+    let printed = &after.tracks()[0].clips()[1];
+    assert_ne!(printed.media(), id);
+    assert_eq!(printed.source_offset(), Samples::ZERO);
+    assert_eq!(
+        s.audio.cache.native(printed.media()).unwrap().channel(0),
+        expected[0]
+    );
+    assert!(s.audio.cache.native(id).is_none());
+    s.apply(ModelAction::Undo).unwrap();
+    assert_eq!(s.document(), &before);
+    s.apply(ModelAction::Redo).unwrap();
+    assert_eq!(s.document(), &after);
+
+    let project = dir.path().join("collected.rizz");
+    s.save(crate::SaveKind::Collect, &project).unwrap();
+    settle(&mut s);
+    fs::remove_file(dir.path().join("source.wav")).unwrap();
+    fs::remove_dir_all(dir.path().join("Prints")).unwrap();
+    s.open(project).unwrap();
+    settle(&mut s);
+    assert!(s.media.missing.is_empty());
+    assert_eq!(s.document().tracks()[0].clips()[1].media(), printed.media());
+    assert_eq!(
+        s.audio.cache.native(printed.media()).unwrap().channel(0),
+        expected[0]
+    );
+    assert!(s.audio.cache.native(id).is_some());
+}
+
+#[test]
+fn stale_generation_or_stop_rejects_even_a_finished_print() {
+    for stop in [false, true] {
+        let (dir, mut s, request) = fixture();
+        let before = s.document().clone();
+        let history = s.undo_len();
+        let folder = dir.path().join("Prints");
+        let edit = Edit::new(&before, request.clip, 1.5, Transform::default()).unwrap();
+        let generation = s.paged_generation();
+        s.media
+            .print_stretch(
+                edit,
+                scan_source(&dir),
+                generation,
+                folder.clone(),
+                &s.audio,
+            )
+            .unwrap();
+        let worker = &s.media.loading.front().unwrap().worker;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !worker.is_finished() {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        if stop {
+            s.media.stop_stretch();
+        } else {
+            s.media.refresh_stretch(&before, generation.wrapping_add(1));
+        }
+        settle(&mut s);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        assert_eq!(s.document(), &before);
+        assert_eq!(s.undo_len(), history);
+    }
+}
+
+#[test]
+fn tempo_change_during_paged_render_leaves_only_the_tempo_edit() {
+    let (dir, mut s, request) = fixture();
+    let edit = Edit::new(s.document(), request.clip, 1.5, Transform::default()).unwrap();
+    let generation = s.paged_generation();
+    s.media
+        .print_stretch(
+            edit,
+            scan_source(&dir),
+            generation,
+            dir.path().join("Prints"),
+            &s.audio,
+        )
+        .unwrap();
+    s.apply(ModelAction::SetTempo(132.)).unwrap();
+    let changed = s.document().clone();
+    let history = s.undo_len();
+    settle(&mut s);
+    assert_eq!(s.document(), &changed);
+    assert_eq!(s.undo_len(), history);
+    assert_eq!(s.media.loaded_paths.len(), 1);
 }
