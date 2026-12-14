@@ -1,7 +1,7 @@
 //! Reopen/Locate only. The saved digest is mandatory; a failed scan is never
 //! permission to play an unverified resident copy.
 use super::*;
-use rizz_media::stream::{PAGE_FRAMES, PagePool, Request, Selection, Source, scan};
+use rizz_media::stream::{Fallback, PAGE_FRAMES, PagePool, Request, Selection, Source, scan};
 use std::sync::{Mutex, Weak};
 
 // Also serializes against a previous project's detached import. Don't hold
@@ -76,12 +76,48 @@ pub(super) fn reopen(
             "Resident fallback ({reason:?}) exceeds 512 MiB reopen budget"
         ));
     }
-    // A rate fallback may happen long after reopen. Reject a replacement
-    // before allocating buffers based on the original file's admission cost.
-    if reuse_peaks && rizz_media::hash_file(path).map_err(|e| e.to_string())? != expected {
+    // Resident selection can return after just the format header. Verify
+    // the entire candidate before allocating PCM, even on the first open
+    // or Locate when there is no previously registered waveform.
+    if rizz_media::hash_file(path).map_err(|e| e.to_string())? != expected {
         return Err("Content hash changed. Locate the original file.".into());
     }
-    let mut file = decode_resident(path, Some(media), options, cache, reuse_peaks)?;
+    // Check ordinary WAV geometry before decode where a header is available.
+    // Some formats supported by the resident decoder lack a Hound reader.
+    if matches!(reason, Fallback::Resample | Fallback::Short)
+        && let Ok(wav) = hound::WavReader::open(path)
+        && (wav.spec().sample_rate != media.native_rate()
+            || wav.spec().channels != media.channels()
+            || u64::from(wav.duration()) != media.length_frames())
+    {
+        return Err("Verified WAV disagrees with saved audio format".into());
+    }
+
+    // The shared importer checks the digest again. Stage its Arc handles
+    // privately until the decoded native format also matches the estimate.
+    let staged = MediaCache::new();
+    let mut file = decode_resident(
+        path,
+        Some(media),
+        ImportOptions {
+            cache: None,
+            ..options
+        },
+        &staged,
+        reuse_peaks,
+    )?;
+    if file.media.native_rate() != media.native_rate()
+        || file.media.length_frames() != media.length_frames()
+        || file.media.channels() != media.channels()
+    {
+        return Err("Verified audio disagrees with saved audio format".into());
+    }
+    let native = staged.native(media.id()).ok_or("Missing native decode")?;
+    let ready = staged
+        .get(media.id(), rate)
+        .ok_or("Missing playback decode")?;
+    cache.insert_native(media.id(), native);
+    cache.insert(media.id(), ready);
     *fallback_bytes += cost;
     file.warnings
         .push(format!("{}: resident audio ({reason:?})", file.name));

@@ -1,5 +1,31 @@
 # T-202 · Desktop WAV page preview · Linux
 
+## First fallback verification · 2026-12-14
+
+Base `b649d98`, regression `9bcea5d`, repair `0701272` (CR-008, R-MEDIA-02).
+The WAV scanner can select resident resampling at the format header, before
+seeing the data. Every admitted opt-in resident candidate now passes a full
+digest check before decoding, including first reopen and Locate. For short
+and rate-mismatched WAVs with a readable Hound header, rate, channels and
+length are checked up front. All resident fallbacks stage the decoded handles
+privately and check actual native metadata before publishing playback PCM.
+Formats without this header check still rely on the saved size estimate for
+admission. Separate file reads do not provide filesystem snapshot isolation.
+
+`paged_first_wrong_rate_fallback_checks_digest_before_decode` replaces a
+96,000-frame 48 kHz recording with 144,000 frames at 44.1 kHz. It checks that
+first reopen and Locate leave neither a loaded binding nor the replacement's
+peak-cache file, then checks that matching bytes with an understated project
+length cannot populate the session cache.
+
+```sh
+bash /tmp/opencode/rd-env rustfmt --check --edition 2024 --config skip_children=true apps/rizzdaw/src/{media/stream.rs,session/paged_tests.rs}
+git diff --check b649d98
+```
+
+Both exited 0. Cargo execution deferred to the coordinator's integrated
+checks; no runtime result claimed here. I did not access forbidden sources (§0.2).
+
 ## Mixed-rate resample follow-up · 2026-12-14
 
 Base `3ab1795`, regression `d971bb9`, repair `712ab91` (R-IO-03).
