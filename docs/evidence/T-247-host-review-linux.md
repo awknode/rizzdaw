@@ -81,3 +81,22 @@ returned `0.497921 0.277778 19469.6` (reference arithmetic only). No builds,
 tests, allocator runs, audio measurements or platform gates run (review scope).
 No contract changes or dependencies requested. Lead: regress the PDC swaps,
 key priming and preset admission. I did not access forbidden sources (§0.2).
+
+## Independent static re-review · `65edc6e` at `060d30a` · finding 4 only
+
+**Approve the rack admission fix.** Replace a valid filter stage in a rack
+preset with `{"kind":"squash","enabled":true,"params":{}}`.
+`crates/rizz-engine/src/music_rack.rs:138–145` now rejects the empty
+descriptor table before examining `params`. The same guard applies to
+disabled stages. GUI Load and Apply both validate before committing
+(`apps/rizzdaw/src/session/rack.rs:46–50,102–111`). For existing unsupported
+project data, `MusicRack::read` fails and `expand` skips the rack without
+rewriting the extension or constructing unavailable processors (164–180,
+251–257). Pump has descriptors and remains eligible.
+
+`crates/rizz-engine/tests/rack_admission.rs:6–29` checks a valid empty-map
+filter and rejection by label of every descriptorless wire kind. `git diff
+--check 65edc6e^ 65edc6e` exited 0. The supplied `c550b5d` log predates
+this test. No independent Cargo or runtime checks; the integrated `060d30a`
+batch was pending. Findings 1–3 remain outside this re-review. I did not
+access forbidden sources (§0.2).
