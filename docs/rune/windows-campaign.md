@@ -197,3 +197,20 @@ times and GPU timing still required per docs/rune/performance.md.
   by text relayout for poll-driven meter/position updates. Within 120 Hz
   budget but text layout is the optimization target for meter-heavy pages.
 - Confirms event-driven architecture: no continuous idle rendering.
+
+
+## Scripted interaction verification (framework --script)
+
+- The rune framework ships `--script <json>` automation: absolute-time key/
+  tap/drag/type events, marks, `--tree` semantic snapshots, `--at mark:NAME`
+  capture timing. No custom harness needed.
+- Verified on Windows release build: scripted Ctrl+K opens the command
+  palette (semantic tree confirms), scripted Space flips transport to Pause
+  (validates W3's on_key_capture fix — focused controls previously ate Space).
+- LIMITATION: snap mode virtualizes time — the runtime burns through frames
+  as fast as it renders while the real WASAPI clock advances in real time.
+  Playback position therefore cannot advance meaningfully in snap mode with
+  real audio; position-dependent verification needs the windowed app
+  (RIZZ_AUTOPLAY evidence already covers real-clock playback).
+- Script event format: {"t": secs, "type": "key", "name": "k", "cmd": true};
+  one-character names map to Key::Text; "space" is not a named key — use " ".
