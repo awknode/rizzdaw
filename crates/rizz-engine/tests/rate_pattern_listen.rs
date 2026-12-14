@@ -1,4 +1,5 @@
 //! M7 → V4 → amplitude modulation → listen spectral frames → A3.
+mod common;
 use rizz_dsp::forge::Seed;
 use rizz_dsp::motion::{
     division::{Division, Feel},
@@ -9,6 +10,85 @@ use rizz_engine::analysis::{spectral, wobble};
 use std::f64::consts::TAU;
 
 const SR: u32 = 48000;
+
+#[test]
+fn reopened_track_seeks_into_triplet_and_holds_fractional_endpoint() {
+    use rizz_core::{BuiltinKind, Passthrough, TempoBpm};
+    use rizz_engine::modulators::{KEY, rate_pattern, read};
+    use rizz_persist::{Extensions, NoCodec, SaveOptions, open_project, save_atomic};
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    for mode in ["reset", "continuous"] {
+        let mut p = common::Proj::new();
+        p.doc = p.doc.with_tempo(TempoBpm::new(140.).unwrap());
+        let filter = common::builtin(BuiltinKind::Filter);
+        let mut steps: Vec<_> = ["1/4", "1/8", "1/8T", "1/16"]
+            .map(|rate| json!({"length":"1/4","rate":rate}))
+            .into();
+        steps.push(json!({"length":"1/16","rate":"1/4"}));
+        steps.push(json!({"length":"1/4","rate":"hold"}));
+        let wire = json!({(KEY):{"version":1,"modulators":[{"slot":1,
+            "source":{"type":"lfo","sync":"1/4","retrigger":"transport","shape":"sine","pattern":{"mode":mode,"steps":steps}},
+            "targets":[{"device":filter.id(),"param":"freq_hz","depth":0.5,"polarity":"bipolar"}]}]}});
+        let id = p.add_track(
+            common::track(vec![])
+                .with_devices(vec![Arc::new(filter)])
+                .with_passthrough(Passthrough::from_json(wire.to_string())),
+        );
+        let path = std::env::temp_dir().join(format!("m7-{id}.rizz"));
+        save_atomic(
+            &path,
+            &p.doc,
+            &Extensions::default(),
+            &NoCodec,
+            &SaveOptions::default(),
+        )
+        .unwrap();
+        let doc = open_project(&path, &NoCodec).unwrap().document;
+        let track = doc.track(id).unwrap();
+        assert!(read(track).unwrap().is_some());
+        let data: Value = serde_json::from_str(track.passthrough().as_json().unwrap()).unwrap();
+        let pattern =
+            rate_pattern(&data[KEY]["modulators"][0]["source"]["pattern"], "pattern").unwrap();
+        let params = LfoParams {
+            shape: Shape::Sine,
+            rate: Rate::Sync(Division::new(4, Feel::Straight).unwrap()),
+            fine: 1.,
+            phase_deg: 0.,
+            origin: Origin::Transport,
+            delay_bars: 0.,
+            fade_bars: 0.,
+            bipolar: true,
+            width: 0.5,
+            steps: [(0., 0.); 32],
+            count: 2,
+        };
+        let at = |tick: i32| {
+            let mut c = Clock {
+                tick: f64::from(tick),
+                frame: None,
+                bpm: doc.tempo().get(),
+                voice_start: 0,
+                seed: Seed {
+                    note_tick: 0,
+                    key: 60,
+                },
+                pattern: None,
+            };
+            let phase = pattern.phase(c, &params);
+            c.pattern = Some(phase);
+            (phase.cycle, phase.fraction, Lfo::value(c, &params))
+        };
+        let seek = at(2000);
+        assert_eq!(seek, (if mode == "reset" { 0 } else { 3 }, 0.25, 1.));
+        let line: Vec<_> = (0..5040).map(at).collect();
+        assert_eq!(line[2000], seek);
+        assert_eq!(line[4080].1, 0.25);
+        assert!(line[4080..].iter().all(|x| *x == line[4080]));
+        assert_eq!(at(5040).1, if mode == "reset" { 0. } else { 0.25 });
+    }
+}
 
 fn render(bpm: f64, start: usize, end: usize, chunk: usize) -> Vec<f64> {
     let straight = |n| Division::new(n, Feel::Straight).unwrap();
