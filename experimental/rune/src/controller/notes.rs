@@ -14,6 +14,7 @@ use std::{fs, io::Write, sync::Arc};
 
 const PATTERN: &str = "org.rizzdaw.pattern";
 const MAX_BYTES: usize = 1024 * 1024;
+const STEPS: [i64; 6] = [960, 480, 320, 240, 160, 120];
 
 #[derive(Clone, Copy)]
 pub struct Note {
@@ -62,7 +63,7 @@ fn decode(fields: Value) -> Option<Grid> {
         || midi["version"].as_u64()? != 1
         || !(1..=16).contains(&bars)
         || midi["root"].as_u64()? >= 12
-        || !matches!(step, 960 | 480 | 320 | 240 | 160 | 120)
+        || !STEPS.contains(&step)
         || !matches!(
             midi["scale"].as_str()?,
             "Chromatic" | "Major" | "Minor" | "Dorian" | "Pentatonic"
@@ -141,11 +142,11 @@ impl DocumentController {
         Ok(())
     }
 
-    fn change_note(
+    fn change_midi(
         &mut self,
         source: &Arc<Clip>,
         label: &str,
-        edit: impl FnOnce(&mut Vec<Value>, i64, i64) -> Result<bool>,
+        edit: impl FnOnce(&mut Grid) -> Result<bool>,
     ) -> Result<()> {
         let doc = self.project();
         let mut tracks = doc.tracks().to_vec();
@@ -165,12 +166,14 @@ impl DocumentController {
             grid.fields.get("org.rizzdaw.link").is_none(),
             "Unlink clip before editing notes"
         );
-        let rows = grid.fields[PATTERN]["midi"]["notes"]
-            .as_array_mut()
-            .context("Missing notes")?;
-        if !edit(rows, grid.bars * BAR, grid.step)? {
+        if !edit(&mut grid)? {
             return self.audio.ensure_ready();
         }
+        let midi = &mut grid.fields[PATTERN]["midi"];
+        midi["step"] = json!(grid.step);
+        midi["notes"] = Value::Array(grid.notes.iter().map(|n| json!({
+            "start": n.start, "duration": n.duration, "key": n.key, "velocity": n.velocity
+        })).collect());
         grid.fields.sort_all_objects();
         let raw = grid.fields.to_string();
         ensure!(raw.len() <= MAX_BYTES, "Pattern too large");
@@ -190,17 +193,29 @@ impl DocumentController {
         key: u8,
         velocity: u8,
     ) -> Result<()> {
-        self.change_note(source, "Add note", |rows, length, step| {
-            ensure!(rows.len() < 4096 && (0..length).contains(&start) && key <= 127 && (1..=127).contains(&velocity), "Invalid note or pattern full");
-            rows.push(json!({"start":start, "duration":step.min(length-start), "key":key, "velocity":velocity}));
+        self.change_midi(source, "Add note", |grid| {
+            let length = grid.bars * BAR;
+            ensure!(
+                grid.notes.len() < 4096
+                    && (0..length).contains(&start)
+                    && key <= 127
+                    && (1..=127).contains(&velocity),
+                "Invalid note or pattern full"
+            );
+            grid.notes.push(Note {
+                start,
+                duration: grid.step.min(length - start),
+                key,
+                velocity,
+            });
             Ok(true)
         })
     }
 
     pub fn remove_note(&mut self, source: &Arc<Clip>, index: usize) -> Result<()> {
-        self.change_note(source, "Remove note", |rows, _, _| {
-            ensure!(index < rows.len(), "Note not found");
-            rows.remove(index);
+        self.change_midi(source, "Remove note", |grid| {
+            ensure!(index < grid.notes.len(), "Note not found");
+            grid.notes.remove(index);
             Ok(true)
         })
     }
@@ -211,14 +226,103 @@ impl DocumentController {
         index: usize,
         velocity: u8,
     ) -> Result<()> {
-        self.change_note(source, "Note velocity", |rows, _, _| {
-            ensure!((1..=127).contains(&velocity), "Velocity must be 1–127");
-            let row = rows.get_mut(index).context("Note not found")?;
-            if row["velocity"] == velocity {
-                return Ok(false);
+        self.set_note_velocities(source, &[(index, velocity)])
+    }
+
+    /// One undo step and plan swap for an entire stroke. Reject duplicate
+    /// targets so the result does not depend on pointer sampling order.
+    pub fn set_note_velocities(
+        &mut self,
+        source: &Arc<Clip>,
+        changes: &[(usize, u8)],
+    ) -> Result<()> {
+        self.change_midi(source, "Note velocity", |grid| {
+            ensure!(
+                changes.len() <= grid.notes.len(),
+                "Too many velocity changes"
+            );
+            let mut seen = vec![false; grid.notes.len()];
+            let mut changed = false;
+            for &(index, velocity) in changes {
+                ensure!((1..=127).contains(&velocity), "Velocity must be 1–127");
+                let note = grid.notes.get_mut(index).context("Note not found")?;
+                ensure!(!seen[index], "Repeated note in velocity stroke");
+                seen[index] = true;
+                changed |= note.velocity != velocity;
+                note.velocity = velocity;
             }
-            row["velocity"] = json!(velocity);
-            Ok(true)
+            Ok(changed)
+        })
+    }
+
+    pub fn move_note(
+        &mut self,
+        source: &Arc<Clip>,
+        index: usize,
+        start: i64,
+        key: u8,
+    ) -> Result<()> {
+        self.change_midi(source, "Move note", |grid| {
+            let note = grid.notes.get_mut(index).context("Note not found")?;
+            ensure!(
+                key <= 127 && (0..=grid.bars * BAR - note.duration).contains(&start),
+                "Move outside pattern or MIDI range"
+            );
+            let changed = (note.start, note.key) != (start, key);
+            note.start = start;
+            note.key = key;
+            Ok(changed)
+        })
+    }
+
+    pub fn resize_note(&mut self, source: &Arc<Clip>, index: usize, duration: i64) -> Result<()> {
+        self.change_midi(source, "Resize note", |grid| {
+            let note = grid.notes.get_mut(index).context("Note not found")?;
+            ensure!(
+                (1..=grid.bars * BAR - note.start).contains(&duration),
+                "Invalid note length"
+            );
+            let changed = note.duration != duration;
+            note.duration = duration;
+            Ok(changed)
+        })
+    }
+
+    pub fn transpose_midi(&mut self, source: &Arc<Clip>, semitones: i8) -> Result<()> {
+        self.change_midi(source, "Transpose pattern", |grid| {
+            for note in &mut grid.notes {
+                note.key = note
+                    .key
+                    .checked_add_signed(semitones)
+                    .filter(|&k| k <= 127)
+                    .context("Transpose would exceed MIDI pitch range")?;
+            }
+            Ok(semitones != 0 && !grid.notes.is_empty())
+        })
+    }
+
+    /// Changing the drawing grid never quantizes existing notes implicitly.
+    pub fn set_midi_step(&mut self, source: &Arc<Clip>, step: i64) -> Result<()> {
+        self.change_midi(source, "MIDI grid", |grid| {
+            ensure!(STEPS.contains(&step), "Unsupported MIDI step");
+            let changed = grid.step != step;
+            grid.step = step;
+            Ok(changed)
+        })
+    }
+
+    pub fn quantize_midi(&mut self, source: &Arc<Clip>) -> Result<()> {
+        self.change_midi(source, "Quantize pattern", |grid| {
+            let length = grid.bars * BAR;
+            let step = grid.step;
+            let mut changed = false;
+            for note in &mut grid.notes {
+                let start = ((note.start + step / 2) / step * step).min(length - step);
+                changed |= start != note.start;
+                note.start = start;
+                note.duration = note.duration.min(length - start);
+            }
+            Ok(changed)
         })
     }
 
@@ -357,6 +461,71 @@ mod tests {
         assert!(ctl.undo()?);
         assert!(ctl.undo()?);
         assert!(ctl.project().media().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn grid_and_note_edits_are_bounded_atomic_and_persistent() -> Result<()> {
+        let dir = Folder(std::env::temp_dir().join(format!("notes-{}", ClipId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("Edit.rizz"))?;
+        let mut ctl = DocumentController::open(path, true)?;
+        let track = ctl.project().tracks()[0].id();
+        let id = ctl.append_midi(track)?;
+        let clip = |c: &DocumentController| c.project().tracks()[0].clip(id).unwrap().clone();
+        ctl.add_note(&clip(&ctl), 73, 60, 91)?;
+        let before = clip(&ctl);
+        assert!(ctl.set_midi_step(&before, 0).is_err());
+        assert!(ctl.move_note(&before, 0, i64::MAX, 60).is_err());
+        assert!(ctl.move_note(&before, 0, -1, 60).is_err());
+        assert!(ctl.move_note(&before, 0, 0, 128).is_err());
+        assert!(ctl.resize_note(&before, 0, 0).is_err());
+        assert!(ctl.resize_note(&before, 0, 3768).is_err());
+        assert!(ctl.resize_note(&before, 1, 10).is_err());
+        ctl.set_midi_step(&before, 320)?;
+        assert!(ctl.move_note(&before, 0, 0, 42).is_err());
+        let unchanged = DocumentController::midi_grid(&clip(&ctl))?.notes[0];
+        assert_eq!((unchanged.start, unchanged.duration), (73, 240));
+        ctl.move_note(&clip(&ctl), 0, 3360, 71)?;
+        ctl.resize_note(&clip(&ctl), 0, 480)?;
+        ctl.add_note(&clip(&ctl), 16, 127, 39)?;
+        let chord = clip(&ctl);
+        assert!(ctl.transpose_midi(&chord, 1).is_err());
+        assert!(ctl.set_note_velocities(&chord, &[(0, 22), (1, 0)]).is_err());
+        assert!(
+            ctl.set_note_velocities(&chord, &[(0, 22), (0, 23)])
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(&chord, &clip(&ctl)));
+        ctl.set_note_velocities(&chord, &[(0, 127), (1, 1)])?;
+        let painted = DocumentController::midi_grid(&clip(&ctl))?;
+        assert_eq!(
+            (painted.notes[0].velocity, painted.notes[1].velocity),
+            (127, 1)
+        );
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&chord, &clip(&ctl)));
+        ctl.transpose_midi(&chord, -12)?;
+        let transposed = clip(&ctl);
+        ctl.quantize_midi(&transposed)?;
+        let quantized = clip(&ctl);
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&transposed, &clip(&ctl)));
+        ctl.move_note(&transposed, 0, 3360, 59)?;
+        ctl.resize_note(&transposed, 0, 480)?;
+        ctl.set_midi_step(&transposed, 320)?;
+        assert!(ctl.redo()?);
+        assert!(Arc::ptr_eq(&quantized, &clip(&ctl)));
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        let grid = DocumentController::midi_grid(&clip(&reopened))?;
+        assert_eq!(grid.step, 320);
+        let a = grid.notes[0];
+        let b = grid.notes[1];
+        assert_eq!(
+            (a.start, a.duration, a.key, a.velocity),
+            (3520, 320, 59, 91)
+        );
+        assert_eq!((b.start, b.duration, b.key, b.velocity), (0, 320, 115, 39));
         Ok(())
     }
 
