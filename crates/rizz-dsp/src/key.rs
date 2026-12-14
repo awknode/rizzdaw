@@ -1,14 +1,38 @@
 //! External detector inputs for built-in devices.
 
+use crate::multiband::dynamics::{control, switch};
 use crate::{
     LogSmoother,
     util::{ramp_samples, read_param},
 };
-use rizz_core::params::ParamDesc;
+use rizz_core::params::{ParamDesc, ParamUnit};
 use rizz_core::{
     BuiltinKind,
     processor::{ParamBlock, Processor},
 };
+
+pub(crate) const KEY: ParamDesc = ParamDesc {
+    choices: &["internal", "external"],
+    ..switch("key", "Key")
+};
+pub(crate) const HP: ParamDesc = switch("key_hp", "Key high-pass");
+pub(crate) const HZ: ParamDesc = control("key_hp_hz", "Key cutoff", ParamUnit::Hz, 20., 500., 80.);
+
+/// Help for the shared detector controls.
+#[must_use]
+pub fn help(key: &str) -> Option<&'static str> {
+    if key == KEY.key {
+        Some(
+            "External uses the routed key to control gain. Without a route, the main signal triggers the detector.",
+        )
+    } else if key == HP.key {
+        Some("Filter low frequencies from the external detector signal only.")
+    } else if key == HZ.key {
+        Some("Raise the high-pass cutoff to reduce triggering from bass and rumble.")
+    } else {
+        None
+    }
+}
 
 /// Native devices implementing the CR-015 override.
 #[must_use]
@@ -66,9 +90,7 @@ impl KeyFilter {
         if key.is_some() && read_param(params, descs, base + 1) >= 0.5 {
             let hz = read_param(params, descs, base + 2);
             self.cutoff
-                .get_or_insert_with(|| {
-                    LogSmoother::new(hz, ramp_samples(descs[base + 2].smoothing_ms, sr))
-                })
+                .get_or_insert_with(|| LogSmoother::new(hz, ramp_samples(HZ.smoothing_ms, sr)))
                 .set_target(hz);
         } else {
             *self = Self::default();
