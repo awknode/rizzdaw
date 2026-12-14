@@ -381,6 +381,7 @@ impl Component {
         }
         // Decline can also change the layout. Never derive tables from the request.
         let actual = self.inspect()?;
+        *instrument = actual.instrument(self.class_instrument);
         actual.plan(*instrument, self.policy, block)?;
         Ok(actual)
     }

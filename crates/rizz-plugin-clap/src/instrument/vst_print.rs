@@ -125,6 +125,9 @@ pub(super) fn render(
         let time = crate::PluginTransport::new(&score.map, pos as i64, true, None);
         audio.play(&mut left[..n], &mut right[..n], &events, Some(time));
         let requests = instance.poll_main_thread();
+        // Poll applied feedback to the controller. There is no UI consumer in
+        // the print child, so release the notifications after each block.
+        drop(instance.take_param_changes());
         if instance.processing_failed() {
             return Err("VST3 instrument failed during print".into());
         }

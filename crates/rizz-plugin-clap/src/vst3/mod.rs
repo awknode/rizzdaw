@@ -303,12 +303,20 @@ impl PluginInstance for VstInstance {
                 "Invalid VST3 sample rate or maximum block size".into(),
             ));
         }
+        // No old checkout survives deactivation. Clear its latch *before*
+        // negotiation so a reentrant restart cannot be erased on return.
+        self.controls.suspend(false);
         let (latency, tail, tables) =
             self.component
                 .activate(sample_rate, max_block as i32, self.keyboard.is_some())?;
+        if self.controls.suspended() {
+            self.component.deactivate();
+            return Err(PluginError::ActivateFailed(
+                "VST3 layout invalidated during activation; retry activation".into(),
+            ));
+        }
         self.latency = latency;
         self.tail = tail;
-        self.controls.suspend(false);
         self.active = Some(Active {
             tables: Some(tables),
             retiring: false,
