@@ -49,14 +49,21 @@ fn success(path: &Path, plugins: Vec<PluginDescriptor>) -> CacheEntry {
 }
 
 #[test]
-fn legacy_success_is_revisited_once_without_reprobing_stereo_or_quarantine() {
+fn legacy_success_including_stereo_is_revisited_once_but_current_and_quarantine_are_skipped() {
     let root = env::temp_dir().join(format!("rizz-legacy-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
-    let files = ["extra.clap", "poly.vst3", "simple.clap", "bad.clap"].map(|f| root.join(f));
+    let files = [
+        "extra.clap",
+        "poly.vst3",
+        "simple.clap",
+        "current.clap",
+        "bad.clap",
+    ]
+    .map(|f| root.join(f));
     for file in &files {
         fs::write(file, b"data").unwrap();
     }
-    let [key, poly, simple, bad] = &files;
+    let [key, poly, simple, current, bad] = &files;
     let mut extra = descriptor(key, "extra");
     extra.audio_ports.as_mut().unwrap().inputs.push(2);
     let mut synth = descriptor(poly, SYNTH);
@@ -77,7 +84,7 @@ fn legacy_success_is_revisited_once_without_reprobing_stereo_or_quarantine() {
     let json = serde_json::json!({"format_version": 1, "entries": entries});
     let mut cache = ScanCache::from_json(&json.to_string(), &path).unwrap();
     // Simulate saving after a canceled worker updated only one entry.
-    cache.upsert(entries[2].clone());
+    cache.upsert(success(current, vec![descriptor(current, "current")]));
     cache.save(&path).unwrap();
     let mut cache = ScanCache::load(&path).unwrap();
     let mut visited = Vec::new();
@@ -86,7 +93,16 @@ fn legacy_success_is_revisited_once_without_reprobing_stereo_or_quarantine() {
         &mut cache,
         |p| {
             visited.push(p.to_owned());
-            let mut d = descriptor(p, if p == poly { SYNTH } else { "extra" });
+            let mut d = descriptor(
+                p,
+                if p == poly {
+                    SYNTH
+                } else if p == simple {
+                    "simple"
+                } else {
+                    "extra"
+                },
+            );
             d.audio_ports = None;
             d.features.push("rizz:unsupported:mandatory bus".into());
             ProbeOutcome::Ok(vec![d])
@@ -97,8 +113,15 @@ fn legacy_success_is_revisited_once_without_reprobing_stereo_or_quarantine() {
     let mut cache = ScanCache::load(&path).unwrap();
     let warm = scan_with_cache(&files, &mut cache, |_| panic!("not warm"), |_, _, _| {});
     fs::remove_dir_all(root).unwrap();
-    assert_eq!(visited, files[..2]);
-    assert_eq!((warm.cached, warm.failed, warm.plugins), (4, 1, 3));
+    assert_eq!(visited, files[..3]);
+    assert_eq!((warm.cached, warm.failed, warm.plugins), (5, 1, 4));
+    assert!(
+        !cache
+            .plugins()
+            .find(|d| d.id == "simple")
+            .unwrap()
+            .is_supported_phase1()
+    );
     assert_eq!(cache.entry_for_path(bad), Some(&entries[3]));
 }
 
@@ -125,7 +148,11 @@ fn policy_transition() {
     let root = Path::new(&root);
     let mode = env::var("RIZZ_MAIN_ONLY").unwrap();
     let main = mode == "1";
-    let files = [root.join("poly.vst3"), root.join("bad.clap")];
+    let files = [
+        root.join("poly.vst3"),
+        root.join("bad.clap"),
+        root.join("negotiated.vst3"),
+    ];
     let path = root.join("cache.json");
     let mut cache = ScanCache::load(&path).unwrap();
     if mode == "0" {
@@ -137,12 +164,12 @@ fn policy_transition() {
         let mut registry = PluginRegistry::new();
         registry.load_from_cache(&cache);
         assert_eq!(registry.failed()[0].reason, "crash");
-        assert_eq!(registry.plugins().len(), 2);
-        assert!(registry.plugins()[0].is_supported_phase1());
-        assert_eq!(
-            layout_status(&registry.plugins()[0]),
-            LayoutStatus::FullyRouted
-        );
+        assert_eq!(registry.plugins().len(), 3);
+        if !main {
+            // A main-only negotiation can produce untagged stereo. Its
+            // previous verdict cannot permit strict use before revalidation.
+            assert!(!registry.plugins()[2].is_supported_phase1());
+        }
         assert!(matches!(
             layout_status(&registry.plugins()[1]),
             LayoutStatus::Unsupported(_)
@@ -159,6 +186,12 @@ fn policy_transition() {
         &files,
         &mut cache,
         |p| {
+            if p == files[2] {
+                return ProbeOutcome::Ok(vec![descriptor(
+                    p,
+                    "vst3:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                )]);
+            }
             if p == files[1] {
                 assert_eq!(mode, "0");
                 return ProbeOutcome::Failed("crash".into());
@@ -177,7 +210,11 @@ fn policy_transition() {
         },
         |_, _, _| {},
     );
-    assert_eq!(scan.probed, if mode == "0" { 2 } else { 1 });
+    assert_eq!(scan.probed, if mode == "0" { 3 } else { 2 });
+    assert_eq!(
+        layout_status(cache.plugins().nth(2).unwrap()),
+        LayoutStatus::FullyRouted
+    );
     assert_eq!(cache.trusted_instrument(SYNTH).is_ok(), main);
     if main {
         assert_eq!(
@@ -189,7 +226,7 @@ fn policy_transition() {
     let mut warm = ScanCache::load(&path).unwrap();
     assert_eq!(
         scan_with_cache(&files, &mut warm, |_| panic!("repeat"), |_, _, _| {}).cached,
-        2
+        3
     );
 }
 

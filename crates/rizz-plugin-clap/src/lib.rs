@@ -134,6 +134,32 @@ pub fn scan_one(path: &Path) -> Result<Vec<PluginDescriptor>, PluginError> {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ClapFormat;
 
+#[cfg(test)]
+#[test]
+#[ignore = "requires the T-193 mono Pulse fixture in RIZZ_MONO_PULSE"]
+fn mono_scan_keeps_print_only_instrument() {
+    use rizz_plugin::{CacheEntry, EntryStatus, FileKey, ScanCache};
+    let path = PathBuf::from(std::env::var_os("RIZZ_MONO_PULSE").unwrap());
+    let id = "org.rizzdaw.test-pulse";
+    let mut cache = ScanCache::new();
+    let plugins = scan_one(&path).unwrap();
+    cache.upsert(CacheEntry {
+        key: FileKey::from_file(&path).unwrap(),
+        status: EntryStatus::Ok { plugins },
+    });
+    let d = cache.plugins().find(|d| d.id == id).unwrap();
+    assert!(d.is_instrument && !d.is_supported_phase1());
+    let ports = d.audio_ports.as_ref().unwrap();
+    assert!(ports.inputs.is_empty());
+    assert_eq!(ports.outputs, [1]);
+    assert!(cache.trusted_instrument(id).is_err());
+    assert!(ClapInstance::load(&path, id).is_err());
+    let audio = render_instrument(&path, id, &[(0, 24, 60, 127)], 24, 120., 48_000).unwrap();
+    assert_eq!(audio.len(), 605);
+    assert_eq!(audio[..600], [[1., 1.]; 600]);
+    assert_eq!(audio[600..], [[0.125, 0.125]; 5]);
+}
+
 impl ClapFormat {
     /// New backend.
     #[must_use]
