@@ -1041,6 +1041,39 @@ mod tests {
         }
     }
     #[test]
+    fn false_and_true_half_frames() {
+        use rizz_core::{ConstantTempoMap, TempoBpm, Ticks, TimeMap};
+        // 960000 / exact binary64 BPM = 6804.5 - 5813/9927841047917914.
+        // The old binary64 quotient rounds twice, changing the selected step.
+        let bpm = 141.0831067675803_f64;
+        assert_eq!(320. * 60. * 48000. / (bpm * 960.), 6804.5);
+        let map = ConstantTempoMap::new(TempoBpm::new(bpm).unwrap(), 48000).unwrap();
+        assert_eq!(map.ticks_to_samples(Ticks(320)).get(), 6804);
+        // Swing 625/10^7 delays tick 320 to 16001/50. With this BPM the
+        // exact frame is 6856.5 - 89/3284387881825426; at 120 it is 8000.5.
+        let swung = 140.02187705097353_f64;
+        assert_eq!(320.02 * 60. * 48000. / (swung * 960.), 6856.5);
+        for (rate, tempo, swing, edge) in [
+            (48000, bpm, 0., 6804),
+            (48000, swung, 0.0000625, 6856),
+            (48000, 120., 0.0000625, 8001),
+            (44100, 96., 0., 9188), // 320 * 44100 / (16 * 96) = 9187.5
+        ] {
+            let mut v = payload();
+            v["modulators"][0]["source"]["swing"] = json!(swing);
+            let mut p = resolve(&track(), v, &[])
+                .compile(rate, tempo, 2, &[])
+                .unwrap();
+            crate::alloc_guard::assert_no_alloc(|| {
+                p.push(edge - 1, &[]);
+                p.push(edge, &[]);
+                p.push(0, &[]);
+                assert!((plain(p.write(0, 2, edge - 1, 200.)) - 2000.).abs() < 0.02);
+                assert!((plain(p.write(1, 1, edge, 200.)) - 20.).abs() < 0.02);
+            });
+        }
+    }
+    #[test]
     fn rounded_and_delayed() {
         let mut p = resolve(&track(), payload(), &[])
             .compile(48000, 140., 1, &[])
