@@ -895,6 +895,90 @@ mod tests {
             _ => panic!("missing plain write"),
         }
     }
+    fn wave_plan(bpm: f64, shape: &str, phase: f64) -> Plan {
+        let mut v = payload();
+        v["modulators"][0]["source"] = json!({"type":"lfo","shape":shape,"sync":"1/4T","retrigger":"transport","phase_deg":phase});
+        resolve(&track(), v, &[])
+            .compile(48000, bpm, 34, &[])
+            .unwrap()
+    }
+
+    #[test]
+    fn square_absolute_edges() {
+        // At 140 BPM half a cycle takes 6857+1/7 frames. At 150 BPM
+        // a one-degree advance moves 6400 to 6364+4/9. Both round down.
+        for (bpm, phase, edge) in [(140., 0., 6857), (150., 1., 6364)] {
+            let mut p = wave_plan(bpm, "square", phase);
+            // Negative control: the former frame-less V4 clock is still high.
+            let old = Clock {
+                tick: edge as f64 * bpm / 3000.,
+                frame: None,
+                pattern: None,
+                bpm,
+                voice_start: 0,
+                seed: Seed {
+                    note_tick: 0,
+                    key: 0,
+                },
+            };
+            assert_eq!(Lfo::value(old, p.states[0].lfo.as_ref().unwrap()), 1.);
+            crate::alloc_guard::assert_no_alloc(|| {
+                for (at, expected) in [(edge - 1, 2000.), (edge, 20.), (edge + 1, 20.)] {
+                    p.push(at, &[]);
+                    assert!((plain(p.write(0, 0, at, 200.)) - expected).abs() < 0.02);
+                }
+            });
+        }
+        // A continuous wave at this same non-start is *not* snapped to zero.
+        let mut p = wave_plan(140., "sine", 0.);
+        crate::alloc_guard::assert_no_alloc(|| {
+            p.push(6857, &[]);
+            let sample = p.states[0].get(0).unwrap().value;
+            assert!((sample - 0.00006544985).abs() < 1e-9);
+        });
+    }
+
+    #[test]
+    fn square_partition_seek_and_delayed_wrap() {
+        // Push whole grid fragments before reading a strip delayed by 3.
+        // Thus the oldest read is 31+3 samples behind the last push.
+        for (bpm, edge) in [(140., 6857i64), (150., 6400)] {
+            for block in [17, 64, 256, 480, 512, 4096] {
+                let mut p = wave_plan(bpm, "square", 0.);
+                crate::alloc_guard::assert_no_alloc(|| {
+                    let mut at = 0;
+                    while at < edge + 5 {
+                        let end = (at + block).min(edge + 5);
+                        while at < end {
+                            let next = at + span(at, (end - at) as usize) as i64;
+                            for t in at..next {
+                                p.push(t, &[])
+                            }
+                            for t in at..next {
+                                let delayed = t - 3;
+                                let w = p.write(1, (next - 1 - delayed) as usize, delayed, 200.);
+                                if delayed < 0 {
+                                    assert_eq!(w, None)
+                                } else {
+                                    let expected = if delayed < edge { 2000. } else { 20. };
+                                    assert!((plain(w) - expected).abs() < 0.02);
+                                }
+                            }
+                            at = next;
+                        }
+                    }
+                });
+                p.reset();
+                crate::alloc_guard::assert_no_alloc(|| {
+                    p.push(edge, &[]); // direct transport chase to the edge
+                    assert_eq!(p.write(1, 1, edge - 1, 200.), None);
+                    p.push(0, &[]);
+                    assert!((plain(p.write(0, 0, 0, 200.)) - 2000.).abs() < 0.02);
+                    assert!((plain(p.write(1, 1, edge, 200.)) - 20.).abs() < 0.02);
+                });
+            }
+        }
+    }
     #[test]
     fn rounded_and_delayed() {
         let mut p = resolve(&track(), payload(), &[])
