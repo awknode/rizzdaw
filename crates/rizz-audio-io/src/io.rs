@@ -36,6 +36,7 @@
 //! re-prepared at the new rate when `RateChanged` is delivered.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender};
@@ -179,23 +180,49 @@ pub struct AudioIo {
     last_check: Option<Instant>,
 }
 
+impl Drop for AudioIo {
+    fn drop(&mut self) {
+        self.close_stream();
+    }
+}
+
 impl AudioIo {
     /// Install instrumentation between callbacks. A busy bridge must be retried
     /// by the caller; allocate a fresh probe before attempting installation.
     /// A previously installed probe cannot be reused. Reopening even at the
     /// same rate interrupts the measurement; the next driver needs a new one.
     pub fn try_measure(&self, timing: Arc<crate::CallbackTiming>) -> bool {
+        self.try_measure_with_baseline(timing, || ()).is_some()
+    }
+
+    /// On the control thread, take the baseline while the render slot is still
+    /// held. Only read atomics here. Backend events race independently: their
+    /// boundary is the baseline counter load, not a particular engine call.
+    pub fn try_measure_with_baseline<T>(
+        &self,
+        timing: Arc<crate::CallbackTiming>,
+        baseline: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let signals = self
+            .signals
+            .as_ref()
+            .or_else(|| self.null.as_ref().map(|n| &n.signals))?;
         self.slot
             .try_with(|b| {
-                if !timing.bind(b.generation, b.sample_rate(), self.null.is_some()) {
-                    return false;
+                if !timing.bind(
+                    b.generation,
+                    b.sample_rate(),
+                    self.null.is_some(),
+                    signals.clone(),
+                ) {
+                    return None;
                 }
                 if let Some(old) = b.timing.replace(timing) {
                     old.interrupt();
                 }
-                true
+                Some(baseline())
             })
-            .unwrap_or(false)
+            .flatten()
     }
 
     /// Creates a controller in the `Null` state with the Null driver
@@ -532,7 +559,10 @@ impl AudioIo {
         }
         let max_block = fmt.buffer_size.max(request.buffer_size).max(1);
         let old_rate = self.prepare_renderer(fmt.sample_rate, max_block);
+        // Attempts start inert, including unsupported formats and open errors.
+        signals.active.store(true, Ordering::Release);
         if let Err(e) = stream.play() {
+            signals.active.store(false, Ordering::Release);
             drop(stream);
             // A failed play after a rate change must not leave a 44.1 kHz
             // renderer on a 48 kHz null clock, or announce a phantom change.
@@ -597,9 +627,7 @@ impl AudioIo {
     /// pending faults (R-IO-02).
     fn close_stream(&mut self) {
         if let Some(signals) = self.signals.take() {
-            signals
-                .retired
-                .store(true, std::sync::atomic::Ordering::Relaxed);
+            signals.active.store(false, Ordering::Release);
         }
         if let Some(stream) = self.stream.take() {
             drop(stream);

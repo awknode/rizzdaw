@@ -107,6 +107,111 @@ fn measure(io: &AudioIo) -> Arc<CallbackTiming> {
 }
 
 #[test]
+fn busy_callback_during_baseline_is_silent_and_invalidates_fixed_size() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    let cb = r.fake.callbacks().unwrap();
+    r.fake.render(128).unwrap();
+    let before = r.probe.frames.load(Ordering::Relaxed);
+    let timing = Arc::new(CallbackTiming::default());
+    let mut skipped = [1.0_f32; 960];
+    let baseline = r.io.try_measure_with_baseline(timing.clone(), || {
+        // Force the exact collision, without relying on scheduler timing.
+        cb.render(&mut skipped, 2);
+        r.probe.frames.load(Ordering::Relaxed)
+    });
+    assert_eq!(baseline, Some(before));
+    assert_eq!(skipped, [0.0; 960]);
+    r.fake.render(256).unwrap();
+    assert_eq!(r.probe.frames.load(Ordering::Relaxed) - before, 256);
+    drop(r.io);
+    let s = timing.summary();
+    assert_eq!(s.bins, [(256, 1)]);
+    assert_eq!(s.skipped, 1);
+    assert_eq!(s.fixed_size(), None);
+}
+
+#[test]
+fn fatal_report_after_final_poll_survives_teardown() {
+    let mut r = rig();
+    r.io.open(AudioSettings::default()).unwrap();
+    let timing = measure(&r.io);
+    r.fake.render(256).unwrap();
+    r.io.poll();
+    assert!(!timing.interrupted());
+    assert!(r.fake.inject_fault(StreamFault::DeviceNotAvailable));
+    drop(r.io);
+    assert!(timing.summary().interrupted);
+    assert_eq!(timing.summary().fixed_size(), None);
+}
+
+#[test]
+fn retained_callbacks_are_inert_after_failed_attempts_and_controller_drop() {
+    use rizz_audio_io::{
+        AudioBackend, BackendStream, DeviceInfo, DeviceState, StreamCallbacks, StreamRequest,
+    };
+    struct Retain(FakeBackend, Arc<Mutex<Vec<StreamCallbacks>>>);
+    impl AudioBackend for Retain {
+        fn output_devices(&self) -> Result<Vec<DeviceInfo>, AudioIoError> {
+            self.0.output_devices()
+        }
+        fn device_states(&self) -> Result<Vec<DeviceState>, AudioIoError> {
+            self.0.device_states()
+        }
+        fn open_output(
+            &self,
+            request: &StreamRequest,
+            callbacks: StreamCallbacks,
+        ) -> Result<Box<dyn BackendStream>, AudioIoError> {
+            self.1.lock().unwrap().push(callbacks.clone());
+            self.0.open_output(request, callbacks)
+        }
+    }
+    let fake = FakeBackend::new();
+    fake.add_device(FakeDevice::new("a", "A"));
+    fake.set_default(Some("a"));
+    let retained = Arc::new(Mutex::new(Vec::new()));
+    let status = Arc::new(EngineStatus::new());
+    let mut io = AudioIo::new(
+        Box::new(Retain(fake.clone(), retained.clone())),
+        Box::new(TestRenderer(Arc::default())),
+        status.clone(),
+        AudioIoConfig::default(),
+    );
+    fake.set_fail_open(Some(AudioIoError::Backend("refused".into())));
+    assert!(io.open(AudioSettings::default()).is_err());
+    fake.set_fail_open(None);
+    fake.set_device_rate("a", 1);
+    assert!(io.reconnect().is_err());
+    fake.set_device_rate("a", 48000);
+    fake.set_fail_play(true);
+    assert!(io.reconnect().is_err());
+    fake.set_fail_play(false);
+    io.reconnect().unwrap();
+    let timing = measure(&io);
+    fake.render(256).unwrap();
+    let clones = retained.lock().unwrap();
+    assert_eq!(clones.len(), 4);
+    let baseline = status.snapshot().xrun_count;
+    let replay = |cb: &StreamCallbacks| {
+        let mut out = [1.0_f32; 960];
+        cb.render(&mut out, 2);
+        cb.report(StreamFault::Xrun);
+        cb.report(StreamFault::Invalidated);
+        assert_eq!(out, [0.0; 960]);
+        assert_eq!(status.snapshot().xrun_count, baseline);
+        assert!(!timing.interrupted());
+        assert_eq!(timing.summary().fixed_size(), Some(256));
+    };
+    for stale in &clones[..3] {
+        replay(stale);
+    }
+    drop(io);
+    replay(&clones[3]);
+    assert_eq!(timing.summary().frames, 256);
+}
+
+#[test]
 fn invalid_device_and_loss_measure_only_the_null_generation_until_reopen() {
     let mut r = rig_with(false);
     assert!(

@@ -236,11 +236,12 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ResultOf<()> {
     let engine = audio.handle.status().clone();
     let wait = Instant::now();
     let baseline = loop {
-        if audio.status().playing {
-            let counters = Counters::read(&backend, &engine);
-            if audio.io.try_measure(timing.clone()) {
-                break counters;
-            }
+        if audio.status().playing
+            && let Some(counters) = audio
+                .io
+                .try_measure_with_baseline(timing.clone(), || Counters::read(&backend, &engine))
+        {
+            break counters;
         }
         if wait.elapsed() > Duration::from_secs(5) {
             return Err("Playback startup timed out".into());
@@ -321,7 +322,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ResultOf<()> {
         "requested":{"rate":o.rate,"buffer":o.buffer,"device":o.device},
         "actual":{"rate":rate,"buffer":timing.last_frames.load(Relaxed),"device":name,"channels":channels,"sample_format":sample,
             "null":summary.null,"format_generation":summary.generation,"fixed_buffer":summary.fixed_size()},
-        "callback_frames":{"count":summary.callbacks,"bins":summary.bins,"min":summary.min,"max":summary.max,
+        "callback_frames":{"count":summary.callbacks,"skipped":summary.skipped,"bins":summary.bins,"min":summary.min,"max":summary.max,
             "overflow":summary.overflow,"max_exact_bin":FRAME_BIN_MAX},
         "callback_us":{"p50":timing.percentile_us(50),"p95":timing.percentile_us(95),"p99":timing.percentile_us(99),"max":timing.max_ns.load(Relaxed) as f64/1000.,"bins":bins},
         "engine_load_percent":load,"service_ns":summary.service_ns,"audio_duration_s":summary.frames as f64 / f64::from(rate),
