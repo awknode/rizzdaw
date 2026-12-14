@@ -45,8 +45,16 @@ pub struct Layout {
     /// Browser dock width in points at scale 1.0.
     pub browser_width: f32,
     pub bottom_open: bool,
-    /// Bottom slot height in points at scale 1.0.
+    /// Legacy shared bottom height in points at scale 1.0. Files written before
+    /// per-tab heights use it as the seed for all three tabs; new sessions keep
+    /// it as a compatibility mirror of the most recently resized tab.
     pub bottom_height: f32,
+    /// Editor-tab bottom slot height in points at scale 1.0.
+    pub bottom_height_editor: f32,
+    /// Mixer-tab bottom slot height in points at scale 1.0.
+    pub bottom_height_mixer: f32,
+    /// Devices-tab bottom slot height in points at scale 1.0.
+    pub bottom_height_devices: f32,
     pub bottom_tab: BottomTab,
     /// Detached panels reopen on launch (positions restored too, when known).
     pub float_mixer: bool,
@@ -76,6 +84,9 @@ impl Default for Layout {
             browser_width: 320.0,
             bottom_open: true,
             bottom_height: 300.0,
+            bottom_height_editor: 300.0,
+            bottom_height_mixer: 300.0,
+            bottom_height_devices: 300.0,
             bottom_tab: BottomTab::Editor,
             float_mixer: false,
             float_devices: false,
@@ -99,7 +110,26 @@ impl Layout {
         let Ok(text) = std::fs::read_to_string(&path) else {
             return Self::default();
         };
-        serde_json::from_str(&text).unwrap_or_default()
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return Self::default();
+        };
+        let has_editor = value.get("bottom_height_editor").is_some();
+        let has_mixer = value.get("bottom_height_mixer").is_some();
+        let has_devices = value.get("bottom_height_devices").is_some();
+        let mut layout = serde_json::from_value::<Self>(value).unwrap_or_default();
+        // Versions before per-tab heights stored one shared bottom_height. Seed
+        // each missing tab from it exactly once; after the first resize all three
+        // keys are present and this migration no longer applies.
+        if !has_editor {
+            layout.bottom_height_editor = layout.bottom_height;
+        }
+        if !has_mixer {
+            layout.bottom_height_mixer = layout.bottom_height;
+        }
+        if !has_devices {
+            layout.bottom_height_devices = layout.bottom_height;
+        }
+        layout
     }
 
     pub fn save(&mut self, dir: &Path) {
@@ -133,8 +163,30 @@ impl Layout {
         (self.browser_width * u).clamp(240.0 * u, (w * 0.45).max(240.0 * u))
     }
 
-    /// Clamp bottom height in points to a sane range for the window.
+    /// The remembered height for one bottom tab, in points at scale 1.0.
+    pub fn bottom_tab_height(&self, tab: BottomTab) -> f32 {
+        match tab {
+            BottomTab::Editor => self.bottom_height_editor,
+            BottomTab::Mixer => self.bottom_height_mixer,
+            BottomTab::Devices => self.bottom_height_devices,
+        }
+    }
+
+    /// Remember one tab's height in points at scale 1.0. The legacy shared
+    /// field mirrors the write so older layout readers still see a plausible
+    /// height, while the per-tab fields are authoritative going forward.
+    pub fn set_bottom_tab_height(&mut self, tab: BottomTab, height: f32) {
+        match tab {
+            BottomTab::Editor => self.bottom_height_editor = height,
+            BottomTab::Mixer => self.bottom_height_mixer = height,
+            BottomTab::Devices => self.bottom_height_devices = height,
+        }
+        self.bottom_height = height;
+    }
+
+    /// Clamp the active tab's bottom height in points to a sane range for the window.
     pub fn bottom_height(&self, u: f32, avail: f32) -> f32 {
-        (self.bottom_height * u).clamp(150.0 * u, (avail * 0.68).max(150.0 * u))
+        (self.bottom_tab_height(self.bottom_tab) * u)
+            .clamp(150.0 * u, (avail * 0.68).max(150.0 * u))
     }
 }

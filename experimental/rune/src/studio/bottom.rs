@@ -179,7 +179,9 @@ pub fn splitter(p: &Palette, w: f32, y: f32, avail: f32) -> El {
         .center()
         .hover_fill(p.accent.alpha(0.22))
         .on_step(move |s: &mut Studio, delta, _| {
-            s.layout.bottom_height = (s.layout.bottom_height + delta as f32 * 12.).max(80.);
+            let tab = s.layout.bottom_tab;
+            let height = (s.layout.bottom_tab_height(tab) + delta as f32 * 12.).max(80.);
+            s.layout.set_bottom_tab_height(tab, height);
             s.layout.mark();
         })
         .on_double_press(|s: &mut Studio, _tx: &mut rune::Tx| {
@@ -187,14 +189,16 @@ pub fn splitter(p: &Palette, w: f32, y: f32, avail: f32) -> El {
             s.layout.mark();
         })
         .on_drag(move |s: &mut Studio, d, tx| {
+            let tab = s.layout.bottom_tab;
             if d.phase == rune::Phase::Down {
-                d.data = s.layout.bottom_height;
+                d.data = s.layout.bottom_tab_height(tab);
             }
-            s.layout.bottom_height = if d.cancelled() {
+            let height = if d.cancelled() {
                 d.data
             } else {
                 (d.data - d.dy / u).clamp(80., (avail / u) * 0.8)
             };
+            s.layout.set_bottom_tab_height(tab, height);
             s.layout.mark();
             tx.instant();
         })
@@ -331,7 +335,9 @@ mod tests {
         layout.browser_open = true;
         layout.browser_width = 377.0;
         layout.bottom_open = false;
-        layout.bottom_height = 251.0;
+        layout.set_bottom_tab_height(BottomTab::Editor, 251.0);
+        layout.set_bottom_tab_height(BottomTab::Mixer, 388.0);
+        layout.set_bottom_tab_height(BottomTab::Devices, 217.0);
         layout.bottom_tab = BottomTab::Devices;
         layout.mark();
         // Bypass the debounce: first save has no prior instant.
@@ -340,10 +346,49 @@ mod tests {
         assert!(loaded.browser_open);
         assert_eq!(loaded.browser_width, 377.0);
         assert!(!loaded.bottom_open);
-        assert_eq!(loaded.bottom_height, 251.0);
+        assert_eq!(loaded.bottom_tab_height(BottomTab::Editor), 251.0);
+        assert_eq!(loaded.bottom_tab_height(BottomTab::Mixer), 388.0);
+        assert_eq!(loaded.bottom_tab_height(BottomTab::Devices), 217.0);
         assert_eq!(loaded.bottom_tab, BottomTab::Devices);
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
+    }
+
+    #[test]
+    fn legacy_shared_bottom_height_seeds_each_tab_once() -> anyhow::Result<()> {
+        let dir =
+            std::env::temp_dir().join(format!("rune-layout-migration-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("layout.json"), r#"{"bottom_height":251.0}"#)?;
+        let loaded = Layout::load(&dir);
+        for tab in BottomTab::ALL {
+            assert_eq!(
+                loaded.bottom_tab_height(tab),
+                251.0,
+                "legacy shared height seeds {}",
+                tab.name()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn bottom_height_memory_is_per_tab() {
+        let mut layout = Layout::default();
+        layout.set_bottom_tab_height(BottomTab::Editor, 420.0);
+        layout.set_bottom_tab_height(BottomTab::Mixer, 210.0);
+        layout.bottom_tab = BottomTab::Editor;
+        assert_eq!(layout.bottom_height(1.0, 1000.0), 420.0);
+        layout.bottom_tab = BottomTab::Mixer;
+        assert_eq!(layout.bottom_height(1.0, 1000.0), 210.0);
+        layout.bottom_tab = BottomTab::Devices;
+        assert_eq!(
+            layout.bottom_height(1.0, 1000.0),
+            300.0,
+            "untouched tabs keep their own/default height rather than following the editor"
+        );
     }
 
     #[test]
@@ -407,6 +452,77 @@ mod tests {
             (1280., 720.),
             rune::Env::new(true, 1.),
         ))
+    }
+
+    fn presented_bottom_height(rt: &mut Runtime<Studio>) -> f32 {
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("bottom-slot"))
+            .map(|e| e.rect[3])
+            .unwrap_or(0.0)
+    }
+
+    #[test]
+    fn bottom_slot_restores_each_tabs_height_in_the_full_window() -> anyhow::Result<()> {
+        let mut rt = full_studio_runtime()?;
+        rt.update(|s, _| {
+            s.layout.set_bottom_tab_height(BottomTab::Editor, 340.0);
+            s.layout.set_bottom_tab_height(BottomTab::Mixer, 210.0);
+            s.layout.set_bottom_tab_height(BottomTab::Devices, 260.0);
+        });
+        rt.frame(0.0);
+        assert!(
+            (presented_bottom_height(&mut rt) - 340.0).abs() < 1.0,
+            "editor starts at its own height"
+        );
+        rt.click("bottom-tab-mixer");
+        assert!(
+            (presented_bottom_height(&mut rt) - 210.0).abs() < 1.0,
+            "switching to the mixer restores the mixer height"
+        );
+        rt.click("bottom-tab-devices");
+        assert!(
+            (presented_bottom_height(&mut rt) - 260.0).abs() < 1.0,
+            "switching to devices restores the devices height"
+        );
+        rt.click("bottom-tab-editor");
+        assert!(
+            (presented_bottom_height(&mut rt) - 340.0).abs() < 1.0,
+            "switching back restores the editor height"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn splitter_drag_updates_only_the_active_tabs_height() -> anyhow::Result<()> {
+        let mut rt = full_studio_runtime()?;
+        rt.update(|s, _| {
+            s.layout.set_bottom_tab_height(BottomTab::Editor, 300.0);
+            s.layout.set_bottom_tab_height(BottomTab::Mixer, 210.0);
+            s.layout.set_bottom_tab_height(BottomTab::Devices, 260.0);
+        });
+        rt.frame(0.0);
+        rt.click("bottom-tab-mixer");
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+        let (x, y) = rt
+            .find("resize-bottom")
+            .expect("bottom splitter is visible while the slot is open");
+        rt.pointer_down(x, y);
+        rt.pointer_move(x, y - 48.0);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_up(x, y - 48.0);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.layout.bottom_tab_height(BottomTab::Mixer), 258.0);
+        assert_eq!(
+            rt.state.layout.bottom_tab_height(BottomTab::Editor),
+            300.0,
+            "the inactive editor height is untouched"
+        );
+        assert_eq!(rt.state.layout.bottom_tab_height(BottomTab::Devices), 260.0);
+        Ok(())
     }
 
     #[test]
