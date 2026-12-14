@@ -3,6 +3,7 @@
 Integration branch: `integration/windows-vst3-071`
 Base: v0.7.0 release (`3f91b69`), merged `preview/0.7.1-vst3` at `61017ba`
 Implementation: `150b432` (Linux-verified: 1,107 tests, 0 failures)
+Final integration tip: `a6edc55` · Merge to main: `54919de` · Tag: `v0.7.1`
 
 ## Environment
 
@@ -51,7 +52,14 @@ Focused test suites verified:
 - `cargo test --locked -p rizzdaw-cli --test cli` — 11/11 pass
 - `cargo test --locked --manifest-path test-support/rizz-vst3-fixture/Cargo.toml` — 4/4 pass
 
-Final gate rerun at the release commit is pending; results will be updated.
+Final authoritative gate (`scripts/check.ps1`) at integration tip `a6edc55`:
+**ALL PASSED** — fmt, clippy, test (1,127 passed / 0 failed / 8 ignored),
+test-fault, deny, cleanroom. The merge commit `54919de` is content-identical
+to the verified integration tip (clean ort merge, no conflicts).
+
+All 7 GUI journey tests pass (`tests/journeys`): arrange/play, mix-while-playing,
+save/quit/reopen, undo/redo, plugin scan-insert-change-save-restore,
+render-matches-playback, kill-mid-save recovery.
 
 ## Real VST3 plugin compatibility
 
