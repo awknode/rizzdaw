@@ -117,8 +117,8 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B2 | T-227 | F | A | accepted | `227dab1` + [approval](../evidence/T-227-review-linux.md) `07eec8f` → `58182d6`; 10/10 routing v2, 20/20 byte-identical example renders against frozen v1 |
 | B3 | T-228 | A | A | accepted | Detectors `843582e`, plan/render `e128b29`, atomic unbinding `8da8e0a`; stale HP fix `b33dc68` [approved](../evidence/T-228-review-linux.md) `bfea3b1` → `276b729`. Guarded replay and session tests passed |
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
-| B5 | T-230 | F | F | active | `f331046` route v2 and Return recipes; two failures on legacy state reader. Lead v2 read, automation regression and catalog `80bb1e6` queued |
-| B6 | T-231 | F | F | ready | B2 + B3 + U0 accepted. Start on staged W1 `cfa3b9b`; VM and routing controls, lead retains shell and module dispatch |
+| B5 | T-230 | F | A | review | `6870dae` 15 tests. Review `9957a70` → `712e143` sibling preservation on send clear, f64 bounds before narrowing and UUID resolution |
+| B6 | T-231 | F → A | A | active | B2 + B3 + U0 accepted. `1af6694` → `9eca225` VM and routing controls; new harness setup under verification. Host, device and canvas hooks pending |
 | B7 | T-232 | F | F | blocked | B5 + B6 |
 | B8 | T-233 | F | A | blocked | B2 + B3 + B5; J7 |
 | W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
@@ -292,19 +292,19 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | V5 | T-244 | A | A | accepted | `06c134f`; [review](../evidence/T-244-review-linux.md) `2e4957f` → `4f10013` + enabled matrix, voice and guarded nonempty route `19f3a7f` |
 | M1 | T-245 | F → A | A | accepted | `e23d504` signed decimal timing, `1a3828f` independent negative fixture; [re-review](../evidence/T-245-review-linux.md) `1deb7c5` → `969b23e`. 35 tests, strict DSP Clippy passed |
 | X4 | T-246 | F | A | review | `42d817a` six DSP tests passed; `b32cf2b` requested free-rate automation and full-scale follower corrections |
-| X5 | T-247 | F | A | review | `560ca80` non-unity and empty-call fixes, 10 DSP tests; `571bb40` approved, transport wiring pending |
+| X5 | T-247 | F → A | A | accepted | Pump `560ca80` (10 tests), transport and exact v1 budget `d785cbf` (42 tests). [Timing approval](../evidence/T-247-timing-review-linux.md) `3cb5c04` → `8da74d6`; nine clocked and 19 RT tests passed again in the Audio batch |
 | V6 | T-248 | F | A | review | NL2; oscillator extras `ed2b90b`, 5 tests passed. Review `885f803`: unstable FM near J₀ zeros requires correction |
 | V7 | T-249 | F | A | review | NL2; post-voice slots approved `6641594` → `380d76b`; CR-016 migration `c115927`. 11 tests passed at `060d30a` |
 | V8 | T-250 | A | A | active | `338c208` → `3c27d87` fixed boundary glide, double fade and bank swap. 13 tests passed, [approved](../evidence/T-250-review-linux.md) `6811286` → `2338a7d`. Score and duplication checks pending |
-| M2 | T-251 | A | A | active | From `969b23e` + ledger, modulator compiler and runtime; lead retains plan/render lease |
-| M7 | T-252 | F | A | active | From `969b23e` + ledger, rate pattern clock and absolute seek tests |
+| M2 | T-251 | A | A | active | Compiler and runtime approved `8e7b9bd` → `d43999f`; CR-016 fixture fix `1e2ae52`, 15 tests and scoped Clippy passed. Plan/render hooks pending |
+| M7 | T-252 | F → A | A | active | `86aa736` → `70f8608`; V4→A3 detector test `6b93460` passed at both tempos; lead track and Forge clocks `642a3a6` → `74d6e9f` under verification. Registry and A7 pending |
 | A4 | T-253 | F | F + A | accepted | [Re-review](../evidence/T-253-review-linux.md) `206c659`; blended-peak rule and flat chroma fix `36ecfe4` → `597dd65`. All nine cases passed in `060d30a`, including exact flat chroma. Listening CLI `9bc24e3` |
 | X1 | T-254 | A | A | active | `fa8e817` + `2fbe47d`; Squash crossover, dynamics, key, meters and crest series |
-| X2 | T-255 | F | A | review | Shaper `f629628`, six tests passed. Review `0256877` requests sweep rejection, overflow and interrupted crossfade fixes |
-| X3 | T-256 | F | A | active | `fa8e817` + `86a3a49`; Crush rate, jitter and quantization |
+| X2 | T-255 | F → A | A | review | `9fd27ee` DSP approved. Production Shaper `3dde85b` with PDC, bypass and partition regressions |
+| X3 | T-256 | F → A | A | review | `ddf63f9` DSP approved. Owner-specific jitter and reopen fixture through `402e30e`, including X2 host changes |
 | K1 | T-257 | F | F | accepted | `395bb16` preserves unknown keys and normalizes finite histograms, eight tests and strict Clippy passed; [approval](../evidence/T-257-review-linux.md) `eea60d7` → `21ff222` |
-| A5 | T-258 | F | F | review | `abd2161` + `62eb4d5` shared listening adapter; `f2b8119` 7+3 tests passed. Review `2f5fd17` requests role resolution, sections and evidence corrections |
-| K7 | T-259 | F | F | ready | K1 accepted. Lease `compose.rs` generators and CLI `studio.rs` schema from `906aa07` |
+| A5 | T-258 | F → A | F + A | review | Review `2f5fd17` → `90b1ef5` role resolution, sections and evidence corrections under verification |
+| K7 | T-259 | A | A | review | K1 accepted. Seven seeded styles in `compose.rs` and CLI schema `86ac9ff` under verification |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -469,3 +469,13 @@ M7 `86aa736` → `70f8608`. `cfa3b9b` combined Linux run: 237 passed, seven
 failed (six shell images and one modal fader test), one ignored; scoped
 strict Clippy and all three new save regressions passed. B5 `6870dae` passed
 10 agent and five v2 cases plus strict CLI Clippy. No new card acceptance.
+
+### First combined runs · 27/64 NL1 accepted locally
+
+Accept X5 after independent timing review and the integrated clocked-insert
+and RT suites. The first Audio queue ran 66 tests successfully. A shared M2
+test used the old infallible DSP factory. The corrected fixture, 15 M2 tests
+and strict DSP/engine Clippy passed in the focused follow-up. Studio's W1
+modal and mixer tests passed at `7b4c632`; K7, A5 and B6 require rechecks.
+The two existing workers now handle cross-reviews and the next batches.
+See [Linux evidence](../evidence/next-level-nl1-linux.md).

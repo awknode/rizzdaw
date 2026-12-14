@@ -298,3 +298,38 @@ or ignores. Commands: `cargo test --locked -p rizz-score-wire` (2),
 `cargo clippy --locked -p rizz-score-wire -p rizzdaw -p rizz-dsp -p rizz-persist
 -p rizz-engine -p rizzdaw-cli --all-targets -- -D warnings` (passed). These
 checks predate the three new [save regressions](T-250-host-review-linux.md).
+
+## Two-worker cutover · Pump and the four-rate detector
+
+The frozen `cfa3b9b` run (`host-cfa3b9b.log`) finished with 237 passes,
+seven failures and one ignored. The duplicate-identity, Studio side-map and
+exact-budget pretty export cases all passed, as did scoped strict Clippy.
+Six shell snapshots and the positive post-modal fader gesture failed.
+We confirmed the two new controls at both widths and updated only the six
+Linux toolbar images at `ae3ff14`. The shortcut list extended outside its
+panel. After `dd77902`, `cargo test --locked -p rizz-ui --test shell --
+snapshot_ --test-threads=1` under Xvfb passed eight cases; the one mismatch
+was the shortcut dialog itself. Its final row and key caps now fit. Reviewed
+and updated the Linux shortcut reference only at `34fd157`.
+
+The Audio batch (`two-astra/nl1-audio-a0e19bafc6.log`, base `70f8608`)
+ran the following commands against the committed T-254/T-246/T-252/T-248
+overlay. All 66 tests passed:
+
+* `cargo test --locked -p rizz-dsp --lib -- squash:: auto_filter:: rate_pattern:: osc_extras::` (37).
+* `cargo test --locked -p rizz-engine --test rate_pattern_listen --test clocked_effects --test rt_safety --no-fail-fast` (1+9+19).
+
+The detector fixture modulates a real 750 Hz carrier at 48 kHz and measures
+the middle four beats using spectral frames, with audio on both sides.
+At 140 and 150 BPM the four rates were identified as 1/4, 1/8, 1/8T and
+1/16, each within 3%. Five block sizes and a non-grid seek matched. This
+checks V4 → M7 → A3. It does not certify J1 or the production patch loader.
+
+The Pump host suite covers transport, keyed PDC padding, tempo and history
+changes, exact v1 budget admission and swaps. See the [independent timing
+review](T-247-timing-review-linux.md) and [rack admission check](T-247-host-review-linux.md).
+The initial Clippy run failed because an M2 test called the pre-CR-016
+factory API. `1e2ae52` fixed that test. On the same four heads, `cargo test
+--locked -p rizz-engine --lib modulators::` passed 15 tests and `cargo clippy
+--locked -p rizz-dsp -p rizz-engine --all-targets -- -D warnings` passed
+(`two-astra/nl1-modulation-7d65a22337.log`).
