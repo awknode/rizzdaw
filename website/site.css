@@ -142,6 +142,12 @@ nav{gap:clamp(16px,2.1vw,38px)}
 #tracks{overflow:auto;max-height:min(320px,50dvh)}
 .spotlight,.tour-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:6%;align-items:center}
 .spotlight .intro{max-width:25em}
+.core-note{margin-top:48px;padding:clamp(20px,4vw,48px);background:var(--surface);border:1px solid var(--line);border-radius:16px;display:grid;grid-template-columns:1.4fr 1fr;align-items:center;gap:8%}
+.core-note p{margin-top:14px;color:#bec0c8}.core-note p a{text-decoration:underline;text-underline-offset:3px}
+.core-note .ctas{margin-top:22px;gap:14px 24px}.levels label{display:block;margin:20px 0;font-size:14px}
+.levels strong{float:right;font:14px var(--mono)}.levels meter{display:block;width:100%;height:16px;margin-top:6px;accent-color:var(--accent)}
+.levels meter::-webkit-meter-optimum-value{background:var(--accent)}.levels meter::-moz-meter-bar{background:var(--accent)}
+@media(max-width:800px){.core-note{grid-template-columns:1fr;gap:28px}.levels{border-top:1px solid var(--line);padding-top:24px}}
 .topics{display:flex;flex-wrap:wrap;gap:9px;margin-top:40px}
 .topics a{font-size:14px;padding:8px 14px;border:1px solid var(--line);border-radius:8px;color:#ccced5;background:#101114}
 .topics a:hover{border-color:#eb845776}

@@ -1,8 +1,9 @@
 # RizzDAW website
 
-The site includes the RizzDAW 0.1.0 feature catalog and ten tutorials, a
-separate illustrated tour of the Inspire development preview, ten playable
-demos and six downloadable packs. The Windows download stays pinned to v0.1.0.
+The site includes the RizzDAW 0.8.3 feature catalog, tutorials, an illustrated
+Inspire tour, ten playable demos and six downloadable packs. The Windows
+download stays pinned to v0.8.3. The core preview links to an exact Linux
+source revision and its measurements, independently of the release tag.
 Everything is served locally. No analytics, external scripts or runtime service.
 
 ## Preview
@@ -55,13 +56,14 @@ the current one is verified. The preliminary `/rizzdaw/` path on this domain
 redirects to `/` after activation. Remove the temporary web-root copy separately
 after verifying that no other project uses it.
 
-## Publishing 0.1.0
+## Publishing a release
 
-The site links directly to the official `v0.1.0` Windows x64 ZIP and
+The site links directly to the official `v0.8.3` Windows x64 ZIP and
 `SHA256SUMS.txt` on GitHub Releases. Linux users build from the tagged source.
 For a new version, verify the public ZIP against both the published checksum
 and the packaging evidence. Update `VERSION`, `PACKAGE_INFO`, platform links
-and release copy in `build.py`, then rebuild and verify the homepage and
+and release copy in `build.py`. Update the Windows report and review the
+preview section for newly shipped features. Rebuild and verify the homepage and
 the Get RizzDAW dialog on both desktop and mobile.
 
 ## Assets

@@ -23,8 +23,8 @@
         "text": "Click a name in Files to hear up to six seconds. Drop a WAV on Sampler to edit it, drag it to a track to place it in the song, or right-click for both options."
       },
       {
-        "title": "Line up clips",
-        "text": "Right-click a clip for editing options. Drag to move it, use the arrow keys to nudge it along the grid or press Ctrl+D to duplicate it."
+        "title": "Fit a loop to the beat",
+        "text": "Set the clip’s source tempo and choose Match project. Change pitch separately, then print to a new WAV. Undo takes you back to the original clip."
       },
       {
         "title": "Set a loop",
@@ -60,8 +60,8 @@
         "text": "Check the estimated tempo by ear. Use Fit region to stretch a sample or slice to four beats, then retune it without changing its length."
       },
       {
-        "title": "Print a CLAP instrument",
-        "text": "Print CLAP… turns notes into stereo audio using a compatible instrument. Vary one control in up to 16 steps. Print again if you change the notes."
+        "title": "Shape the groove",
+        "text": "Open Groove in the piano roll. Preview a chord as an arpeggio, adjust the timing with Pocket and paint velocities to bring out the accents."
       }
     ]
   },
@@ -122,12 +122,12 @@
         "text": "Select Bass and choose Drums under Make space for. Set how far the bass dips on each hit without mixing the drums into the bass track."
       },
       {
-        "title": "Shape each track",
-        "text": "Use a filter to soften bright sounds or a compressor to tame loud peaks. RizzDAW compensates for delays reported by CLAP effects."
+        "title": "Layer instruments in Rizz Rack",
+        "text": "Choose Crosswind on a native synth track. Move Distance to blend in the upper octave and Open to sweep both filters. Apply the rack in one edit."
       },
       {
         "title": "Draw automation",
-        "text": "Place points to change volume, pan or filter cutoff as the song plays. Try opening the filter over two bars to make a lead sound brighter."
+        "text": "Draw a volume ride or a filter sweep. Right-click an eligible effect slider in Plugin controls to select it for automation, then add points to its lane."
       }
     ]
   },
