@@ -325,6 +325,33 @@ fn fallback_refusal(bytes: &[u8], channels: u16, rate: u32, frames: u64, message
 }
 
 #[test]
+fn paged_fallback_short_wav_matches_resident_and_reports_once() {
+    let temp = TempDir::new("short");
+    let (media, id, _) = write_media(&temp.path, "short.wav", vec![0.25; 8192], 48000);
+    let clip = Clip::new(ClipId::new(), id, Ticks(0), Ticks(320)).unwrap();
+    let doc = project_with_clip("short", media, id, clip, vec![]);
+    let project = save_project(&temp.path, "short.rizz", &doc);
+    let run = |mode: &str| {
+        let out = temp.path.join(format!("short-{mode}.wav"));
+        let output = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+            .env("RIZZ_PAGED_EXPORT", mode)
+            .arg("render")
+            .arg(&project)
+            .arg(&out)
+            .args(["--rate", "48000"])
+            .output()
+            .unwrap();
+        assert_success(&output);
+        (std::fs::read(out).unwrap(), stderr(&output))
+    };
+    let (resident, _) = run("0");
+    let (paged, diagnostics) = run("1");
+    assert!(resident == paged);
+    assert!(diagnostics.starts_with("paged export: resident fallback (Short: 1"));
+    assert_eq!(diagnostics.matches("resident fallback").count(), 1);
+}
+
+#[test]
 fn paged_fallback_rejects_mismatched_project_geometry() {
     let wav = rizz_fixtures::wav_bytes(&[vec![0.5; 1024]], 48000, rizz_fixtures::WavFormat::Int16)
         .unwrap();

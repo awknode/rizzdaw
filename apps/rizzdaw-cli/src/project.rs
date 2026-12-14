@@ -1,6 +1,8 @@
 //! Project loading, validation, information, importing, and offline rendering
 //! for the CLI (T-24; R-ENG-06).
 
+mod fallback;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,7 +12,7 @@ use rizz_core::time::{ConstantTempoMap, TICKS_PER_BAR, TimeMap};
 use rizz_core::validate::{Severity, validate};
 use rizz_core::{BuiltinKind, DeviceKind, Document, MediaId, MediaRef};
 use rizz_engine::{EngineConfig, MediaBuffer, MediaCacheProvider, MediaProvider};
-use rizz_media::stream::{Selection, Source, scan};
+use rizz_media::stream::{Fallback, Selection, Source, scan};
 use rizz_media::{ImportOptions, MediaCache, import_blocking};
 use rizz_persist::paths::{MediaLocation, resolve_media};
 use rizz_persist::{LoadWarning, LoadedProject, ParamCodec, open_project};
@@ -258,11 +260,13 @@ fn import_export_media(
     doc: &Document,
     project_file: &Path,
     rate: u32,
+    paged: bool,
 ) -> Result<ExportMedia, Vec<ImportFailure>> {
     let cache = Arc::new(MediaCache::new());
     let mut sources = BTreeMap::new();
-    let paged = std::env::var_os("RIZZ_PAGED_EXPORT").as_deref() == Some(std::ffi::OsStr::new("1"));
-    let mut fallback_bytes = 0u128;
+    let mut budget = fallback::Budget::new();
+    let mut short = 0;
+    let mut resampled = 0;
     let mut failures = Vec::new();
     let required = rizzdaw_cli::export_media_ids(doc);
     for media in doc.media().values() {
@@ -294,33 +298,51 @@ fn import_export_media(
             };
             match scan(&path, rate, Some(hash), |_| true) {
                 Ok(Selection::Paged { source, .. }) => {
-                    sources.insert(media.id(), source);
-                    continue;
-                }
-                Ok(Selection::Resident(reason)) => {
-                    // Estimate both decoded and converted PCM before invoking
-                    // the ordinary importer. Do not silently exceed the preview budget.
-                    let native = u128::from(media.length_frames());
-                    let converted = (native * u128::from(rate))
-                        .div_ceil(u128::from(media.native_rate().max(1)));
-                    fallback_bytes += (native + converted) * 8;
-                    if fallback_bytes > 256 << 20 {
+                    if source.rate() != media.native_rate()
+                        || source.channels() != usize::from(media.channels())
+                        || source.frames() != media.length_frames()
+                    {
                         failures.push(ImportFailure {
-                            message: "Paged export resident fallback exceeds 256 MiB".into(),
+                            message: format!(
+                                "Paged export: {} WAV metadata differs from project",
+                                media.id()
+                            ),
                             missing: false,
                         });
-                        continue;
+                    } else {
+                        sources.insert(media.id(), source);
                     }
-                    eprintln!("paged export: resident fallback ({reason:?})");
+                }
+                Ok(Selection::Resident(reason)) => {
+                    let decoded = match reason {
+                        Fallback::Short | Fallback::Resample => {
+                            budget.decode(&path, media, hash, rate)
+                        }
+                        _ => Err("unsupported source; cannot verify complete bounded decode"),
+                    };
+                    match decoded {
+                        Ok(audio) => {
+                            cache.insert(media.id(), Arc::new(audio));
+                            if reason == Fallback::Short {
+                                short += 1;
+                            } else {
+                                resampled += 1;
+                            }
+                        }
+                        Err(error) => failures.push(ImportFailure {
+                            message: format!("paged export: resident fallback ({reason:?}) refused for {}: {error}", media.id()),
+                            missing: false,
+                        }),
+                    }
                 }
                 Err(error) => {
                     failures.push(ImportFailure {
                         message: format!("Paged export source verification failed: {error}"),
                         missing: false,
                     });
-                    continue;
                 }
             }
+            continue;
         }
         let options = ImportOptions {
             media_id: Some(media.id()),
@@ -353,6 +375,11 @@ fn import_export_media(
             }),
         }
     }
+    // Worker stderr is the supervisor's bounded log. Keep this one line
+    // ahead of load warnings and any plugin initialization diagnostics.
+    if short + resampled != 0 {
+        eprintln!("paged export: resident fallback (Short: {short}, Resample: {resampled})");
+    }
     if failures.is_empty() {
         Ok(ExportMedia {
             resident: MediaCacheProvider::new(cache),
@@ -370,7 +397,10 @@ pub fn render_command(args: &RenderArgs) -> u8 {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };
-    print_load_warnings(&loaded);
+    let paged = std::env::var_os("RIZZ_PAGED_EXPORT").as_deref() == Some(std::ffi::OsStr::new("1"));
+    if !paged {
+        print_load_warnings(&loaded);
+    }
     let doc = loaded.document.clone();
     let rate = args
         .rate
@@ -396,7 +426,11 @@ pub fn render_command(args: &RenderArgs) -> u8 {
         return EXIT_IO_ERROR;
     }
 
-    let provider = match import_export_media(&doc, &args.project, rate) {
+    let media = import_export_media(&doc, &args.project, rate, paged);
+    if paged && media.is_ok() {
+        print_load_warnings(&loaded);
+    }
+    let provider = match media {
         Ok(media) => media,
         Err(failures) => {
             let mut any_missing = false;
