@@ -665,6 +665,22 @@ pub fn pressed_commands(ctx: &Context) -> Vec<CommandId> {
         });
         for c in rows {
             let Some(sc) = c.shortcut else { continue };
+            // A held chord must not repeatedly create and destroy the child.
+            // Like the child viewport, match the exact registered modifiers.
+            if c.id == CommandId::ToggleMixerWindow {
+                if i.focused && !editor_blocked {
+                    let before = i.events.len();
+                    i.events.retain(|event| {
+                        !matches!(event, egui::Event::Key {
+                            key, modifiers, pressed: true, repeat: false, ..
+                        } if *key == sc.logical_key && modifiers.matches_exact(sc.modifiers))
+                    });
+                    if i.events.len() != before {
+                        out.push(c.id);
+                    }
+                }
+                continue;
+            }
             if matches!(c.id, CommandId::EditSelectedClip | CommandId::Consolidate)
                 && editor_blocked
             {
@@ -750,6 +766,32 @@ mod tests {
     fn every_command_has_one_row() {
         let ids: HashSet<_> = COMMANDS.iter().map(|c| c.id).collect();
         assert_eq!(ids.len(), COMMANDS.len());
+    }
+
+    #[test]
+    fn root_mixer_toggle_requires_focus_and_exact_nonrepeated_chord() {
+        let ctx = Context::default();
+        ctx.input_mut(|i| {
+            i.focused = false;
+            for (modifiers, repeat) in [
+                (CTRL_SHIFT | ALT, false),
+                (CTRL_SHIFT, true),
+                (CTRL_SHIFT, false),
+            ] {
+                i.events.push(egui::Event::Key {
+                    key: Key::M,
+                    physical_key: None,
+                    modifiers,
+                    pressed: true,
+                    repeat,
+                });
+            }
+        });
+        assert!(pressed_commands(&ctx).is_empty());
+        ctx.input_mut(|i| i.focused = true);
+        assert_eq!(pressed_commands(&ctx), [CommandId::ToggleMixerWindow]);
+        assert!(pressed_commands(&ctx).is_empty());
+        assert_eq!(ctx.input(|i| i.events.len()), 2);
     }
 
     #[test]
