@@ -43,6 +43,7 @@ USAGE:
         [--euclid PAD:K/N/ROT:VEL] [--fill snare|tom|kick:1|2] [--build 4|8] [--half-time]
     rizzdaw-cli chains ["Factory name" ["Track name"]]
     rizzdaw-cli analyze <audio.wav>
+    rizzdaw-cli listen <project.rizz|audio.wav> [--range FIRST:LAST] [--track NAME | --bpm BPM]
     rizzdaw-cli review <project> --revision HASH --start TICKS --end TICKS [--track ID ...] [--cancel-file PATH]
     rizzdaw-cli align <reference.wav> <recorded.wav>
     rizzdaw-cli new-song <new-folder> [--bars N] [--bpm N] [--root N] [--scale major|minor] [--swing N]
@@ -64,6 +65,8 @@ RHYTHM AND ANALYSIS:
     An eight-bar build uses two four-bar rack patterns in one audio file.
     chains lists native settings or emits a plan/apply recipe (default: master).
     analyze reads a WAV and reports measured audio levels as JSON.
+    listen measures spectrum, rhythm, wobble, ducking, levels and key. Bars are
+    inclusive from 1. --track selects a post-fader project track; --bpm sets a WAV grid.
     align compares the first two seconds of same-rate WAVs (8–192 kHz).
     Use one distinct hit and a common start. Positive lag means late;
     correction_ms is a proposed offset for future takes (within ±1000 ms).
@@ -167,6 +170,7 @@ fn run() -> u8 {
             return EXIT_USAGE;
         }
         Some("analyze") => return analyze::run(&argv[1..]),
+        Some("listen") => return review::listen::run(&argv[1..]),
         Some("review") => return review::run(&argv[1..]),
         Some("style") => return style::run(&argv[1..]),
         Some("align") => return alignment::run(&argv[1..]),

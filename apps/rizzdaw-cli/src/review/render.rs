@@ -107,44 +107,28 @@ impl<'a> Selection<'a> {
         })
     }
 
+    pub(super) fn prepare(
+        &self,
+        doc: &Document,
+        media: &MediaCacheProvider,
+        cancel: &mut Cancel<'_>,
+    ) -> Result<Arc<RenderPlan>> {
+        check(cancel)?;
+        self.check_patterns(doc, cancel)?;
+        check(cancel)?;
+        build(doc, media, self.rate)
+    }
+
     pub fn render(
         &self,
         doc: &Document,
         media: &MediaCacheProvider,
         cancel: &mut Cancel<'_>,
     ) -> Result<Audio> {
-        let build = |doc: &Document| {
-            let plan = compile(
-                doc,
-                media,
-                &DspProcessorFactory,
-                &NoPlugins,
-                EngineConfig::new(self.rate, BLOCK),
-            )
-            .map_err(|_| INVALID)?;
-            if !plan.report().warnings.is_empty() {
-                return Err(Error(
-                    "compile_warning",
-                    "Review requires a complete render without warnings or fallback",
-                ));
-            }
-            Ok(Arc::new(plan))
-        };
-        check(cancel)?;
-        self.check_patterns(doc, cancel)?;
-        check(cancel)?;
-        let plan = build(doc)?;
+        let plan = self.prepare(doc, media, cancel)?;
         let latency = output_latency(doc, &plan)?;
         let mut taps = vec![self.pass(&plan, Tap::Master, 0, cancel)?];
-        if doc
-            .tracks()
-            .iter()
-            .flat_map(|t| t.devices())
-            .chain(doc.master().devices())
-            .any(|slot| plan.device_nonfinite_count(slot.id()) != Some(0))
-        {
-            return Err(Error("nonfinite", "Device produced non-finite audio"));
-        }
+        check_devices(doc, &plan)?;
         for &id in self.tracks {
             check(cancel)?;
             let t = doc.track(id).ok_or(INVALID)?;
@@ -154,7 +138,12 @@ impl<'a> Selection<'a> {
                 .clone()
                 .with_tracks(vec![Arc::new(dry)])
                 .with_master(Arc::new(MasterBus::new()));
-            taps.push(self.pass(&build(&copy)?, Tap::IndependentDry(id), latency, cancel)?);
+            taps.push(self.pass(
+                &build(&copy, media, self.rate)?,
+                Tap::IndependentDry(id),
+                latency,
+                cancel,
+            )?);
         }
         Ok(Audio {
             plan,
@@ -251,6 +240,37 @@ impl<'a> Selection<'a> {
         }
         Ok(result)
     }
+}
+
+fn build(doc: &Document, media: &MediaCacheProvider, rate: u32) -> Result<Arc<RenderPlan>> {
+    let plan = compile(
+        doc,
+        media,
+        &DspProcessorFactory,
+        &NoPlugins,
+        EngineConfig::new(rate, BLOCK),
+    )
+    .map_err(|_| INVALID)?;
+    if !plan.report().warnings.is_empty() {
+        return Err(Error(
+            "compile_warning",
+            "Review requires a complete render without warnings or fallback",
+        ));
+    }
+    Ok(Arc::new(plan))
+}
+
+pub(super) fn check_devices(doc: &Document, plan: &RenderPlan) -> Result<()> {
+    if doc
+        .tracks()
+        .iter()
+        .flat_map(|t| t.devices())
+        .chain(doc.master().devices())
+        .any(|slot| plan.device_nonfinite_count(slot.id()) != Some(0))
+    {
+        return Err(Error("nonfinite", "Device produced non-finite audio"));
+    }
+    Ok(())
 }
 
 // Align dry sources on the Float32 export clock. In plan order, audio inputs
