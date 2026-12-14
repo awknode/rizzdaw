@@ -626,7 +626,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             ),
     );
     if s.link.open && s.prompt.is_none() {
-        tree = tree.child(link::view(s, &palette, w, h));
+        tree = tree.child(link::view(s, &palette, w, h).absolute(0., 0.));
     }
     if s.dock.modal() && s.prompt.is_none() {
         tree = tree.child(dock::overlay(s, &palette, w, h));
