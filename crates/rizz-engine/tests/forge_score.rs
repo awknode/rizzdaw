@@ -168,6 +168,49 @@ impl rizz_engine::adapters::ProcessorFactory for ApprovedPatch {
 }
 
 #[test]
+fn a_pattern_on_a_print_never_replaces_the_backing_audio() {
+    use rizz_engine::{NoPlugins, compile};
+    let mut f = Fixture::new();
+    let media = f.p.add_media(vec![dc(0.25, 96000), dc(-0.125, 96000)]);
+    let bare = clip(media, 0, BAR);
+    let id = f.p.add_track(track(vec![bare.clone()]));
+    let reference = render(f.p.compile(64), 64, 12001);
+    assert!(reference.0[0] > 0. && reference.1[0] < 0.);
+    let mut data: Value = serde_json::from_str(
+        original(f.source, 0, vec![])
+            .passthrough()
+            .as_json()
+            .unwrap(),
+    )
+    .unwrap();
+    data[KEY] = f.wire(&[original(f.source, 0, vec![note(0, 480, 77)])]);
+    let wrapper = Arc::new(bare.with_passthrough(Passthrough::from_json(data.to_string())));
+    for enabled in [None, Some(false), Some(true)] {
+        let slot = enabled.map(|enabled| rizz_core::NativeInstrumentSlot {
+            id: f.id,
+            patch_json: json!({"version":1,"set":{}}).to_string(),
+            enabled,
+        });
+        let source =
+            f.p.track(id)
+                .with_clips(vec![wrapper.clone()])
+                .with_native_instrument(slot);
+        f.p.replace_track(source);
+        let plan = compile(&f.p.doc, &f.p.media, &ApprovedPatch, &NoPlugins, cfg(64)).unwrap();
+        let audio = render(plan, 64, 12001);
+        for (actual, expected) in [(&audio.0, &reference.0), (&audio.1, &reference.1)] {
+            assert!(
+                actual
+                    .iter()
+                    .zip(expected)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "{enabled:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn engine_renders_the_live_instrument_or_the_print_exactly_once() {
     use rizz_engine::{NoPlugins, OfflineRenderer, compile};
     let mut f = Fixture::new();

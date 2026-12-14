@@ -61,6 +61,11 @@ impl SynthBudget {
             return None;
         }
         let data: Value = serde_json::from_str(text).ok()?;
+        // Only the dedicated Forge compiler may replace a compatibility WAV.
+        // This guard also covers hosted instruments and rack pattern layers.
+        if data.get(crate::forge_score::KEY).is_some() {
+            return None;
+        }
         let wrapper = data.get("org.rizzdaw.pattern")?.as_object()?;
         if wrapper.len() != 3
             || wrapper.get("version")?.as_u64()? != 1
