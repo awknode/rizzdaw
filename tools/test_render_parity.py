@@ -1,0 +1,96 @@
+"""Independent RIFF vectors; no CLI or engine required."""
+from pathlib import Path
+import runpy
+import struct
+import unittest
+
+
+def chunk(name, body):
+    return name + struct.pack('<I', len(body)) + body + bytes(len(body) % 2)
+
+
+VECTOR = (0., 0., .5, -.25, 0., 0., 0., 0.)
+
+
+def wav(samples=VECTOR, *, note=b'abc', rate=48000, extra=b'', tail=b''):
+    fmt = struct.pack('<HHIIHH', 3, 2, rate, rate * 8, 8, 32)
+    data = struct.pack(f'<{len(samples)}f', *samples) + tail
+    return chunk(b'RIFF', b'WAVE' + chunk(b'fmt ', fmt) + chunk(b'JUNK', note)
+                 + chunk(b'data', data) + extra)
+
+
+class Oracle(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tool = runpy.run_path(str(Path(__file__).with_name('render-parity.py')))
+        cls.parse = staticmethod(tool['parse'])
+        cls.compare = staticmethod(tool['compare'])
+
+    def check(self, data, mode='block'):
+        return self.compare(self.parse(wav(), 4), self.parse(data, 4), mode)
+
+    def test_identical(self):
+        self.assertIsNone(self.check(wav(), 'repeat')['failure'])
+        self.assertIsNone(self.check(wav())['first'])
+
+    def test_frame_late_same_length(self):
+        diff = self.check(wav((0., 0.) + VECTOR[:-2]))
+        self.assertEqual(diff['failure'], 'alignment')
+        self.assertEqual(diff['first'], [1, 0])
+        self.assertEqual(diff['count'], 4)
+        self.assertEqual(diff['max_abs'], .5)
+        self.assertAlmostEqual(diff['rms_null'], (.625 / 8) ** .5)
+
+    def test_gain(self):
+        diff = self.check(wav(tuple(x * .5 for x in VECTOR)))
+        self.assertEqual(diff['failure'], 'sample delta')
+        self.assertEqual(diff['count'], 2)
+        self.assertEqual(diff['max_abs'], .25)
+
+    def test_header(self):
+        with self.assertRaisesRegex(ValueError, 'rate'):
+            self.check(wav(rate=44100))
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            self.check(wav(extra=chunk(b'data', bytes(32))))
+
+    def test_nonfinite(self):
+        for value in (float('nan'), float('inf'), -float('inf')):
+            with self.assertRaisesRegex(ValueError, 'nonfinite'):
+                self.check(wav(VECTOR[:-1] + (value,)))
+
+    def test_repeat_includes_metadata(self):
+        changed = wav(note=b'xyz')
+        self.assertEqual(self.check(changed)['kind'], 'metadata-only')
+        diff = self.check(changed, 'repeat')
+        self.assertEqual(diff['failure'], 'repeat')
+        self.assertEqual(diff['count'], 0)
+
+    def test_truncated(self):
+        for data, reason in [(wav()[:-1], 'RIFF size'), (wav(VECTOR[:-1]), 'partial frame'),
+                             (wav(VECTOR[:-2]), 'frame count')]:
+            with self.assertRaisesRegex(ValueError, reason):
+                self.check(data)
+
+    def test_exact_vs_block(self):
+        tiny = wav(VECTOR[:-1] + (9.99e-7,))
+        self.assertIsNone(self.check(tiny)['failure'])
+        self.assertEqual(self.check(tiny)['first'], [3, 1])
+        self.assertEqual(self.check(tiny, 'repeat')['failure'], 'repeat')
+        self.assertEqual(self.check(tiny, 'same-host')['failure'], 'sample bits')
+        self.assertEqual(self.check(tiny, 'cross-host')['failure'], 'sample bits')
+        self.assertEqual(self.check(wav(VECTOR[:-1] + (1.001e-6,)))['failure'], 'sample delta')
+
+    def test_signed_zero(self):
+        diff = self.check(wav(VECTOR[:-1] + (-0.,)), 'same-host')
+        self.assertEqual(diff['failure'], 'sample bits')
+        self.assertEqual(diff['max_abs'], 0.)
+
+    def test_clip_and_silence(self):
+        with self.assertRaisesRegex(ValueError, 'clipping'):
+            self.check(wav(VECTOR[:-1] + (-1.25,)))
+        with self.assertRaisesRegex(ValueError, 'silence'):
+            self.check(wav((0.,) * 8))
+
+
+if __name__ == '__main__':
+    unittest.main()
