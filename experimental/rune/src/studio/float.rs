@@ -64,6 +64,87 @@ impl Panel {
     }
 }
 
+impl Panel {
+    pub fn all() -> [Panel; 4] {
+        [Panel::Mixer, Panel::Devices, Panel::Editor, Panel::Browser]
+    }
+    fn placement(self, s: &Studio) -> Option<super::layout::SavedPlacement> {
+        match self {
+            Panel::Mixer => s.layout.placement_mixer,
+            Panel::Devices => s.layout.placement_devices,
+            Panel::Editor => s.layout.placement_editor,
+            Panel::Browser => s.layout.placement_browser,
+        }
+    }
+    fn set_placement(self, s: &mut Studio, placement: Option<super::layout::SavedPlacement>) {
+        match self {
+            Panel::Mixer => s.layout.placement_mixer = placement,
+            Panel::Devices => s.layout.placement_devices = placement,
+            Panel::Editor => s.layout.placement_editor = placement,
+            Panel::Browser => s.layout.placement_browser = placement,
+        }
+    }
+    fn from_window_key(key: Option<&str>) -> Option<Panel> {
+        Panel::all().into_iter().find(|p| Some(p.key()) == key)
+    }
+}
+
+pub fn encode_placement(p: rune::WindowPlacement) -> super::layout::SavedPlacement {
+    super::layout::SavedPlacement {
+        position: p.position,
+        content_size: p.content_size,
+        scale: p.scale,
+        maximized: p.maximized,
+        full_screen: p.full_screen,
+        restore: p.restore,
+    }
+}
+
+/// Pub wrapper for startup restoration in main; see [`decode_placement`].
+pub fn decode_placement_pub(s: super::layout::SavedPlacement) -> rune::WindowPlacement {
+    decode_placement(s)
+}
+
+fn decode_placement(s: super::layout::SavedPlacement) -> rune::WindowPlacement {
+    rune::WindowPlacement {
+        position: s.position,
+        content_size: s.content_size,
+        scale: s.scale,
+        maximized: s.maximized,
+        full_screen: s.full_screen,
+        restore: s.restore,
+        ..rune::WindowPlacement::default()
+    }
+}
+
+/// `on_placement` for every window of the app: remembers where each window was,
+/// keyed by the shared-window key (the main window is anything without one).
+pub fn record_placement(s: &mut Studio, placement: rune::WindowPlacement, tx: &mut Tx) -> bool {
+    let saved = encode_placement(placement);
+    if let Some(panel) = Panel::from_window_key(tx.window_key()) {
+        panel.set_placement(s, Some(saved));
+    } else {
+        s.layout.placement_main = Some(saved);
+    }
+    s.layout.mark();
+    false
+}
+
+/// Reopen panels that were floating when the app last quit. Runs once from poll.
+pub fn restore_floats(s: &mut Studio, tx: &mut Tx) {
+    if s.layout.floats_restored {
+        return;
+    }
+    s.layout.floats_restored = true;
+    for panel in Panel::all() {
+        if panel.floated(s) {
+            // float() re-reads the flag and only focuses, so clear first.
+            panel.set_floated(s, false);
+            float(s, panel, tx);
+        }
+    }
+}
+
 fn view_for(panel: Panel) -> fn(&Studio, &mut Cx<Studio>) -> El {
     match panel {
         Panel::Mixer => mixer_view,
@@ -151,15 +232,19 @@ fn poll_for(panel: Panel) -> fn(&mut Studio, f64, &mut Tx) -> bool {
 
 fn close_mixer(s: &mut Studio, _tx: &mut Tx) {
     Panel::Mixer.set_floated(s, false);
+    s.layout.mark();
 }
 fn close_devices(s: &mut Studio, _tx: &mut Tx) {
     Panel::Devices.set_floated(s, false);
+    s.layout.mark();
 }
 fn close_editor(s: &mut Studio, _tx: &mut Tx) {
     Panel::Editor.set_floated(s, false);
+    s.layout.mark();
 }
 fn close_browser(s: &mut Studio, _tx: &mut Tx) {
     Panel::Browser.set_floated(s, false);
+    s.layout.mark();
 }
 
 fn close_for(panel: Panel) -> fn(&mut Studio, &mut Tx) {
@@ -178,10 +263,14 @@ pub fn float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
         return;
     }
     panel.set_floated(s, true);
-    let spec = SharedWindowSpec::new(panel.key(), panel.title(), (920., 640.), view_for(panel))
+    s.layout.mark();
+    let mut spec = SharedWindowSpec::new(panel.key(), panel.title(), (920., 640.), view_for(panel))
         .poll(poll_for(panel))
         .on_key(crate::studio_key)
         .on_key_capture(crate::studio_key_capture)
         .on_close(close_for(panel));
+    if let Some(saved) = panel.placement(s) {
+        spec = spec.window_placement(decode_placement(saved));
+    }
     tx.open_shared_window(spec);
 }

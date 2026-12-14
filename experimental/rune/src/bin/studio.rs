@@ -393,6 +393,9 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     finished |= link::poll(s, tx);
     finished |= plugins::poll(s, tx);
     finished |= record::poll(s, tx);
+    if !cfg!(test) {
+        float::restore_floats(s, tx);
+    }
     if (s.page == Page::Mixer || s.bottom_tab_visible(layout::BottomTab::Mixer))
         && !s.layout.float_mixer
     {
@@ -740,7 +743,10 @@ fn main() -> anyhow::Result<()> {
     if std::env::var_os("RIZZ_AUTOPLAY").is_some() {
         state.run(Controller::play);
     }
-    AppSpec {
+    // Restore the main window's desktop placement from the last session. Tests
+    // never load real layout state, so this is a no-op there.
+    let main_placement = state.layout.placement_main.map(float::decode_placement_pub);
+    let app = AppSpec {
         min_size: Some((1100., 620.)),
         poll: Some(poll),
         on_key: Some(studio_key),
@@ -776,12 +782,17 @@ fn main() -> anyhow::Result<()> {
         ],
         ..AppSpec::without_init("RizzDAW  /  Rune", (1440., 900.), view)
     }
-    .with_state(state)
+    .with_state(state);
     // Space is a transport shortcut everywhere outside text entry. A capture hook is
     // necessary because focused controls otherwise consume Space before AppSpec::on_key.
-    .on_key_capture(studio_key_capture)
-    .on_close_request(session::close_request)
-    .on_quit_request(session::quit_request)
-    .run();
+    let mut app = app
+        .on_key_capture(studio_key_capture)
+        .on_placement(float::record_placement)
+        .on_close_request(session::close_request)
+        .on_quit_request(session::quit_request);
+    if let Some(placement) = main_placement {
+        app = app.window_placement(placement);
+    }
+    app.run();
     Ok(())
 }

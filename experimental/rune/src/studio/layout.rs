@@ -26,6 +26,18 @@ impl BottomTab {
     pub const ALL: [BottomTab; 3] = [BottomTab::Editor, BottomTab::Mixer, BottomTab::Devices];
 }
 
+/// Serializable subset of `rune::WindowPlacement` — physical pixels plus the
+/// monitor-independent restore frame, enough to reopen a window where it was.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct SavedPlacement {
+    pub position: (i32, i32),
+    pub content_size: (u32, u32),
+    pub scale: f64,
+    pub maximized: bool,
+    pub full_screen: bool,
+    pub restore: Option<((i32, i32), (u32, u32))>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
@@ -36,15 +48,20 @@ pub struct Layout {
     /// Bottom slot height in points at scale 1.0.
     pub bottom_height: f32,
     pub bottom_tab: BottomTab,
-    /// Detached-panel state is session-only: floats do not reopen on launch.
-    #[serde(skip)]
+    /// Detached panels reopen on launch (positions restored too, when known).
     pub float_mixer: bool,
-    #[serde(skip)]
     pub float_devices: bool,
-    #[serde(skip)]
     pub float_editor: bool,
-    #[serde(skip)]
     pub float_browser: bool,
+    /// Last desktop placement of the main window and of each floating window.
+    pub placement_main: Option<SavedPlacement>,
+    pub placement_mixer: Option<SavedPlacement>,
+    pub placement_devices: Option<SavedPlacement>,
+    pub placement_editor: Option<SavedPlacement>,
+    pub placement_browser: Option<SavedPlacement>,
+    /// Runtime-only: floating windows reopen once, on the first poll after launch.
+    #[serde(skip)]
+    pub floats_restored: bool,
     /// Runtime-only: layout changed since last save; poll() flushes at most every 1.5s.
     #[serde(skip)]
     pub dirty: bool,
@@ -64,6 +81,12 @@ impl Default for Layout {
             float_devices: false,
             float_editor: false,
             float_browser: false,
+            placement_main: None,
+            placement_mixer: None,
+            placement_devices: None,
+            placement_editor: None,
+            placement_browser: None,
+            floats_restored: false,
             dirty: false,
             last_save: None,
         }
