@@ -50,6 +50,7 @@ pub mod motion;
 pub mod multiband;
 pub mod oversample;
 pub mod phaser;
+pub mod pump;
 pub mod reverb;
 pub mod saturation;
 mod smoother;
