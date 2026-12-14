@@ -75,6 +75,115 @@ fn render(n: &mut ForgeNode, start: i64, len: usize, block: usize) -> Vec<[f32; 
 }
 
 #[test]
+fn saved_controls_bind_without_a_preset_bank() {
+    use rizz_dsp::forge::lfo::Rate;
+    let bank = Patch::wobble().tables[0].clone();
+    let get = |name: &str| (name == "Basic").then(|| bank.clone());
+    let raw = r#"{"version":1,"preset":"No longer installed","set":{
+        "filter1.cutoff":0.5,"filter2.mode":"low","filter2.cutoff":1,
+        "lfo1.sync":"1/8T","lfo1.global":true,"lfo2.rate":1,"lfo2.sync":"free",
+        "macro8":0.75,"matrix.16.depth":0.25,"glide.time":0.125,
+        "lfo4.step.32.value":0,"lfo4.step.32.glide":1,"lfo4.count":32
+    },"route":[{"slot":16,"source":"lfo1","via":"macro8","dest":"filter1.cutoff","depth":1}]}"#;
+    let patch = rizz_engine::forge_patch::bind(raw, get).unwrap();
+    assert_eq!(patch.levels, [0.5, 0.]);
+    assert_eq!(patch.oscillators[0].unison, 1);
+    assert_eq!(patch.envelopes[0].decay_s, 0.2);
+    assert_eq!(patch.filters[0].cutoff_hz, 632.4555_f32);
+    assert_eq!(patch.filters[1].cutoff_hz, 20000.);
+    assert_eq!(patch.voices.glide_s, 0.25);
+    assert_eq!(patch.lfos[3].steps[31], (-1., 1.));
+    assert!(matches!(patch.lfos[0].rate, Rate::Sync(d) if d.ticks() == 320));
+    assert!(matches!(patch.lfos[1].rate, Rate::FreeHz(hz) if hz == 40.));
+    let route = patch.routes[15].unwrap();
+    assert_eq!(route.depth, -0.5);
+    assert!(matches!(route.source, Source::Lfo(1)));
+    assert!(matches!(route.via, Some(Source::Macro(8))));
+    assert_eq!(route.dest, ParamId(0));
+    let timeline = [note(0, 0, 16000)];
+    let play = |patch, block| {
+        let mut voice = ForgeNode::prepare(map(140.), patch, &timeline).unwrap();
+        render(&mut voice, 0, 16000, block)
+    };
+    let a = play(patch, 64);
+    let b = play(rizz_engine::forge_patch::bind(raw, get).unwrap(), 4096);
+    assert_eq!(a, b);
+    assert!(a.iter().flatten().any(|x| x.abs() > 0.01));
+    let dry = raw.replace("\"macro8\":0.75", "\"macro8\":0");
+    assert_ne!(
+        a,
+        play(rizz_engine::forge_patch::bind(&dry, get).unwrap(), 64)
+    );
+}
+
+#[test]
+fn bypassed_filters_do_not_color_audio_or_inherit_incompatible_state() {
+    let bank = Patch::wobble().tables[0].clone();
+    let make = |fields| {
+        let raw = format!(r#"{{"version":1,"set":{{{fields}}}}}"#);
+        let patch = rizz_engine::forge_patch::bind(&raw, |_| Some(bank.clone())).unwrap();
+        ForgeNode::prepare(map(120.), patch, &[note(0, 0, 10000)]).unwrap()
+    };
+    let mut direct = make(r#""filter1.mode":"off","filter1.cutoff":0"#);
+    let mut both_off = make(r#""filter1.mode":"off","routing":"parallel","filter2.cutoff":0"#);
+    let a = render(&mut direct, 0, 512, 64);
+    assert_eq!(a, render(&mut both_off, 0, 512, 512));
+    let mut low = make(r#""filter1.mode":"low","filter1.cutoff":0"#);
+    assert!(!low.transfer_from(&mut direct));
+    assert_ne!(a, render(&mut low, 0, 512, 64));
+    let mut second =
+        make(r#""filter1.mode":"off","filter2.mode":"low","filter2.cutoff":0,"routing":"parallel"#);
+    let mut first = make(r#""filter1.cutoff":0"#);
+    assert_eq!(
+        render(&mut first, 0, 512, 64),
+        render(&mut second, 0, 512, 64)
+    );
+}
+
+#[test]
+fn malformed_or_unavailable_patches_cannot_replace_backing_audio() {
+    let bank = Patch::wobble().tables[0].clone();
+    let bind =
+        |raw: &str| rizz_engine::forge_patch::bind(raw, |id| (id == "Basic").then(|| bank.clone()));
+    for fields in [
+        r#""osc1.pos":1,"osc\u0031.pos":0"#,
+        r#""osc01.pos":0"#,
+        r#""osc1.pos":1.00000001"#,
+        r#""osc2.table":"basic""#,
+        r#""filter1.mode":"LOW""#,
+        r#""osc1.unison":17"#,
+        r#""env4.attack":0"#,
+        r#""lfo1.pattern":{}"#,
+        r#""lfo2.sync":"1/08T""#,
+        r#""lfo2.origin":"free""#,
+        r#""lfo3.origin":"note","lfo3.global":true"#,
+        r#""lfo4.step.33.value":0"#,
+        r#""matrix.1.depth":0"#,
+        r#""fm.index":0.1"#,
+        r#""polyphony":0"#,
+    ] {
+        let raw = format!(r#"{{"version":1,"set":{{{fields}}}}}"#);
+        assert!(bind(&raw).is_err(), "{fields}");
+    }
+    let route = r#"{"slot":1,"source":"env1","dest":"osc1.level","depth":-1}"#;
+    for entry in [
+        format!("{route},{route}"),
+        route.replace("env1", "env0"),
+        route.replace("osc1.level", "env1.release"),
+        route.replace("-1", "-1.00000001"),
+        route.replace("\"slot\"", r#""slot":2,"\u0073lot""#),
+    ] {
+        let raw = format!(r#"{{"version":1,"set":{{}},"route":[{entry}]}}"#);
+        assert!(bind(&raw).is_err(), "{entry}");
+    }
+    let mut raw = r#"{"version":1,"set":{}}"#.to_owned();
+    raw.push_str(&" ".repeat(131072 - raw.len()));
+    assert!(bind(&raw).is_ok());
+    raw.push(' ');
+    assert!(bind(&raw).is_err());
+}
+
+#[test]
 fn exact_prefix_and_swap() {
     assert!(alloc_guard::is_installed());
     let full = render(&mut node(120.), 0, 34000, 64);
