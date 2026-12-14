@@ -118,22 +118,24 @@ fn saved_controls_bind_without_a_preset_bank() {
 
 #[test]
 fn bypassed_filters_do_not_color_audio_or_inherit_incompatible_state() {
+    use serde_json::json;
     let bank = Patch::wobble().tables[0].clone();
     let make = |fields| {
-        let raw = format!(r#"{{"version":1,"set":{{{fields}}}}}"#);
+        let raw = json!({"version":1,"set":fields}).to_string();
         let patch = rizz_engine::forge_patch::bind(&raw, |_| Some(bank.clone())).unwrap();
         ForgeNode::prepare(map(120.), patch, &[note(0, 0, 10000)]).unwrap()
     };
-    let mut direct = make(r#""filter1.mode":"off","filter1.cutoff":0"#);
-    let mut both_off = make(r#""filter1.mode":"off","routing":"parallel","filter2.cutoff":0"#);
+    let mut direct = make(json!({"filter1.mode":"off","filter1.cutoff":0}));
+    let mut both_off = make(json!({"filter1.mode":"off","routing":"parallel","filter2.cutoff":0}));
     let a = render(&mut direct, 0, 512, 64);
     assert_eq!(a, render(&mut both_off, 0, 512, 512));
-    let mut low = make(r#""filter1.mode":"low","filter1.cutoff":0"#);
+    let mut low = make(json!({"filter1.mode":"low","filter1.cutoff":0}));
     assert!(!low.transfer_from(&mut direct));
     assert_ne!(a, render(&mut low, 0, 512, 64));
-    let mut second =
-        make(r#""filter1.mode":"off","filter2.mode":"low","filter2.cutoff":0,"routing":"parallel"#);
-    let mut first = make(r#""filter1.cutoff":0"#);
+    let mut second = make(
+        json!({"filter1.mode":"off","filter2.mode":"low","filter2.cutoff":0,"routing":"parallel"}),
+    );
+    let mut first = make(json!({"filter1.cutoff":0}));
     assert_eq!(
         render(&mut first, 0, 512, 64),
         render(&mut second, 0, 512, 64)
