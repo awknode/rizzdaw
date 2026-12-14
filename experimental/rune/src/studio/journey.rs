@@ -125,6 +125,60 @@ fn overview_pans_without_moving_selection_or_playhead() -> anyhow::Result<()> {
 }
 
 #[test]
+fn new_import_save_and_reopen_through_rune_dialogs() -> anyhow::Result<()> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+    let folder = std::env::temp_dir().join(format!("rune-ingest-{}", rizz_core::ProjectId::new()));
+    fs::create_dir(&folder)?;
+    let _cleanup = CopyFolder(folder.clone());
+    let song = folder.join("Studio test.rizz");
+    let saved = folder.join("Studio mix.rizz");
+    let wav = folder.join("beat.wav");
+    fs::copy(path.with_file_name("break.wav"), &wav)?;
+    let mut rt = Runtime::new(
+        Studio::new(Score::load(&path, true)?),
+        view,
+        (1280., 720.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    rt.click("new-project");
+    rt.resolve_file_dialog(Some(song.clone())).unwrap();
+    rt.frame(0.016);
+    assert_eq!(rt.state.song.clips, 0, "{}", rt.state.notice);
+    let original = fs::read(&song)?;
+    rt.click("import");
+    rt.resolve_file_dialog(Some(wav)).unwrap();
+    rt.frame(0.016);
+    assert_eq!(rt.state.song.clips, 1, "{}", rt.state.notice);
+    assert_eq!(rt.state.song.peaks.len(), 1);
+    rt.click("Undo");
+    assert_eq!(rt.state.song.clips, 0);
+    rt.click("Redo");
+    assert_eq!(rt.state.song.clips, 1);
+    rt.click("open-project");
+    rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    rt.frame(0.016);
+    rt.click("cancel-discard");
+    assert_eq!(rt.state.song.clips, 1);
+    rt.click("save-as");
+    rt.resolve_file_dialog(Some(saved.clone())).unwrap();
+    rt.frame(0.016);
+    assert!(
+        !rt.state.song.ctl.undo_stack().is_dirty(),
+        "{}",
+        rt.state.notice
+    );
+    rt.click("open-project");
+    rt.resolve_file_dialog(Some(saved)).unwrap();
+    rt.frame(0.016);
+    assert_eq!(rt.state.song.clips, 1);
+    assert_eq!(rt.state.song.doc().tracks()[0].clips()[0].name(), "beat");
+    assert_eq!(fs::read(song)?, original);
+    Ok(())
+}
+
+#[test]
 fn night_market_from_click_to_reopen() -> anyhow::Result<()> {
     let original = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/night-market");
     let temp = std::env::temp_dir().join(format!("rune-studio-{}", rizz_core::ProjectId::new()));

@@ -67,7 +67,7 @@ impl Palette {
             .color(c)
     }
 
-    fn control(
+    pub(super) fn control(
         &self,
         key: &str,
         name: &str,
@@ -388,7 +388,7 @@ impl Palette {
         let left = s.left;
         let ppt = width / len;
         let ruler = 30. * u;
-        let rh = ((h - ruler) / tracks.len().max(1) as f32).clamp(40. * u, 100. * u);
+        let rh = ((h - ruler) / tracks.len().max(1) as f32).clamp(38. * u, 100. * u);
         let count = ((h - ruler) / rh + 0.001).floor().max(1.) as usize;
         let first = s.first.min(tracks.len().saturating_sub(count));
         s.visible_rows.set(count);

@@ -1,9 +1,15 @@
 //! Framework-independent project and audio controller.
 
+mod arrange;
 mod audio;
+pub mod export;
+mod fx;
+mod ingest;
+mod mix;
 mod project;
 #[cfg(test)]
 mod tests;
+mod transport;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -27,23 +33,69 @@ pub struct DocumentController {
     source: PathBuf,
     extensions: Extensions,
     warnings: Vec<String>,
+    // PCM stays resident while undo/redo can refer to an imported source.
+    import_remaining: u64,
 }
 
 pub type Controller = DocumentController;
 
 impl DocumentController {
+    /// Publish a blank session through the same verified no-overwrite path as a copy.
+    pub fn create(path: &Path) -> Result<PathBuf> {
+        use rizz_core::{ProjectId, ProjectMeta, Track};
+        let stamp = rizz_persist::autosave::format_utc_compact(std::time::SystemTime::now());
+        let date = format!(
+            "{}-{}-{}T{}:{}:{}.{}Z",
+            &stamp[..4],
+            &stamp[4..6],
+            &stamp[6..8],
+            &stamp[9..11],
+            &stamp[11..13],
+            &stamp[13..15],
+            &stamp[15..18]
+        );
+        let title = path.file_stem().unwrap_or_default().to_string_lossy();
+        let doc = Document::new(ProjectMeta::new(
+            ProjectId::new(),
+            title,
+            date,
+            env!("CARGO_PKG_VERSION"),
+        ))
+        .with_track(Arc::new(Track::new(
+            TrackId::new(),
+            "Audio 1",
+            rizz_core::document::Rgb::new(94, 206, 202),
+        )));
+        let path = std::path::absolute(path)?;
+        project::publish(
+            &path.with_file_name(".rune-new"),
+            &path,
+            &doc,
+            &Extensions::default(),
+        )
+    }
+
+    /// Adopt a new verified sibling as the saved session. Never replace an input file.
+    pub fn save_as(&mut self, path: &Path) -> Result<()> {
+        let path = self.save_copy_to(path)?;
+        self.source = path;
+        self.history.mark_saved();
+        Ok(())
+    }
     /// Blocking load. `null_audio` uses the real engine on a timed null driver.
     pub fn open(path: impl AsRef<Path>, null_audio: bool) -> Result<Self> {
         let source = std::path::absolute(path)?;
         let loaded = project::load(&source)?;
         let mut warnings = loaded.warnings.iter().map(|w| format!("{w:?}")).collect();
         let audio = Audio::start(&loaded.document, &source, null_audio, &mut warnings)?;
+        let import_remaining = project::snapshot_limit(&loaded.document, audio.map.sample_rate())?;
         Ok(Self {
             audio,
             history: UndoStack::new(loaded.document),
             source,
             extensions: loaded.extensions,
             warnings,
+            import_remaining,
         })
     }
 

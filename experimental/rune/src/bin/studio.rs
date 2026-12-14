@@ -7,16 +7,29 @@ mod journey;
 
 #[path = "../studio/art.rs"]
 mod art;
+#[path = "../studio/fx.rs"]
+mod fx;
+#[path = "../studio/mix.rs"]
+mod mix;
 #[path = "../studio/score.rs"]
 mod score;
+#[path = "../studio/session.rs"]
+mod session;
 use art::*;
 use rizzdaw_rune::controller::Controller;
 use rune::{AppSpec, Cx, El, Live, LiveText, Tx, el};
 use score::Score;
+use session::{Page, Transition};
 use std::cell::Cell;
 use std::path::PathBuf;
 
 pub struct Studio {
+    mix: mix::State,
+    fx: fx::State,
+    page: Page,
+    prompt: Option<Transition>,
+    allow_close: bool,
+    frame: Option<rizzdaw_rune::controller::Telemetry>,
     song: Score,
     style: Style,
     track: usize,
@@ -58,6 +71,12 @@ impl Studio {
             .and_then(|t| t.clips().get(clip))
             .map_or(0, |c| c.start().get());
         Self {
+            mix: Default::default(),
+            fx: Default::default(),
+            page: Page::Arrange,
+            prompt: None,
+            allow_close: false,
+            frame: None,
             song,
             anchor,
             style: Style::Precision,
@@ -85,10 +104,49 @@ impl Studio {
     }
 
     fn run(&mut self, cmd: impl FnOnce(&mut Controller) -> anyhow::Result<()>) {
+        let before = self.song.doc().clone();
         self.notice = cmd(&mut self.song.ctl)
             .err()
             .map_or_else(String::new, |e| e.to_string());
         self.pending = 6;
+        if !std::sync::Arc::ptr_eq(&before, self.song.doc()) {
+            let was = before.tracks();
+            let now = self.song.doc().tracks();
+            if was.len() != now.len()
+                || was.iter().zip(now).any(|(a, b)| {
+                    a.id() != b.id()
+                        || a.clips().len() != b.clips().len()
+                        || (a.clips().as_ptr() != b.clips().as_ptr()
+                            && a.clips().iter().zip(b.clips()).any(|(a, b)| {
+                                (a.id(), a.start(), a.end(), a.media())
+                                    != (b.id(), b.start(), b.end(), b.media())
+                            }))
+                })
+            {
+                let previous = was.get(self.track);
+                let id = previous
+                    .and_then(|t| t.clips().get(self.clip))
+                    .map(|c| c.id());
+                self.track = now
+                    .iter()
+                    .position(|t| previous.is_some_and(|a| a.id() == t.id()))
+                    .unwrap_or(self.track.min(now.len().saturating_sub(1)));
+                self.clip = now.get(self.track).map_or(0, |t| {
+                    t.clips()
+                        .iter()
+                        .position(|c| Some(c.id()) == id)
+                        .unwrap_or(self.clip.min(t.clips().len().saturating_sub(1)))
+                });
+                self.song.reindex();
+                self.left = self
+                    .left
+                    .min(self.song.end - self.song.end / self.zoom as f32);
+                if !self.song.doc().tracks().is_empty() {
+                    self.select_clip(self.track, self.clip);
+                }
+                self.scroll(0);
+            }
+        }
     }
 
     fn seek(&mut self, tick: i64) {
@@ -184,6 +242,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     }
     let info = s.song.ctl.telemetry();
     if info.device_lost || info.status.fault_reset {
+        s.frame = None;
         s.lost = true;
         s.playing = false;
         s.notice = "Audio unavailable. Save a copy and reopen the session.".into();
@@ -224,19 +283,24 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
         level
     ));
     s.pending = s.pending.saturating_sub(1);
+    s.frame = Some(info);
     if s.playing || s.pending > 0 {
-        tx.wake_after(std::time::Duration::from_millis(24));
+        tx.wake_after(std::time::Duration::from_millis(if s.page == Page::Mixer {
+            50
+        } else {
+            24
+        }));
     } else if !s.null {
         tx.wake_after(std::time::Duration::from_millis(550));
     }
-    was != s.playing
+    was != s.playing || s.page == Page::Mixer
 }
 
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let (w, h) = cx.window_size();
     let palette = Palette::new(s.style, w, h, cx.env().scale);
     let scale = palette.scale;
-    let top = 88.0 * scale;
+    let top = 124.0 * scale;
     let footer = 27.0 * scale;
     let bottom = if !s.detail {
         0.0
@@ -255,59 +319,83 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .w_full()
         .h_full()
         .fill(palette.bg)
-        .on_key_preview(|_: &mut Studio, ev, tx| {
+        .on_drop_files(|s: &mut Studio, paths, tx| {
+            if s.prompt.is_none()
+                && let [path] = paths
+            {
+                if path.extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("rizz") || ext.eq_ignore_ascii_case("json")
+                }) {
+                    s.request(Transition::Open(path.clone()), tx);
+                } else {
+                    s.import(path);
+                }
+            }
+        })
+        .on_key_preview(|s: &mut Studio, ev, tx| {
             if ev.key == rune::Key::Escape {
+                if s.prompt.take().is_some() {
+                    return true;
+                }
+                s.page = Page::Arrange;
                 tx.focus("arrangement", true);
                 return true;
             }
             false
         });
     tree = tree.child(palette.header(s, w));
-    tree = tree.child(
-        palette
-            .arrangement(s, w, (h - top - bottom - footer).max(1.0))
-            .absolute(0.0, top),
-    );
-    if s.detail {
+    tree = tree.child(session::toolbar(s, &palette, w).absolute(0., 88. * scale));
+    if s.page == Page::Arrange {
         tree = tree.child(
             palette
-                .detail(s, w, bottom)
-                .absolute(0.0, h - bottom - footer),
+                .arrangement(s, w, (h - top - bottom - footer).max(1.0))
+                .absolute(0.0, top),
         );
-        tree = tree.child(
-            el().key("resize-inspector")
-                .role("slider")
-                .label("Inspector height")
-                .focusable(true)
-                .focus_ring(2., -2., palette.accent)
-                .size(w, 10. * scale)
-                .absolute(0., h - bottom - footer - 5. * scale)
-                .center()
-                .hover_fill(palette.accent.alpha(0.22))
-                .on_step(move |s: &mut Studio, delta, _| {
-                    s.inspector_offset =
-                        (s.inspector_offset + delta as f32 * 12.).clamp(-h * 0.15, h * 0.25)
-                })
-                .on_drag(move |s: &mut Studio, d, tx| {
-                    if d.phase == rune::Phase::Down {
-                        d.data = s.inspector_offset;
-                    }
-                    s.inspector_offset = if d.cancelled() {
-                        d.data
-                    } else {
-                        (d.data - d.dy).clamp(-h * 0.15, h * 0.25)
-                    };
-                    tx.instant();
-                })
-                .child(
-                    el().size(52. * scale, 3. * scale)
-                        .radius(1.5)
-                        .fill(palette.dim),
-                ),
-        );
+        if s.detail {
+            tree = tree.child(
+                palette
+                    .detail(s, w, bottom)
+                    .absolute(0.0, h - bottom - footer),
+            );
+            tree = tree.child(
+                el().key("resize-inspector")
+                    .role("slider")
+                    .label("Inspector height")
+                    .focusable(true)
+                    .focus_ring(2., -2., palette.accent)
+                    .size(w, 10. * scale)
+                    .absolute(0., h - bottom - footer - 5. * scale)
+                    .center()
+                    .hover_fill(palette.accent.alpha(0.22))
+                    .on_step(move |s: &mut Studio, delta, _| {
+                        s.inspector_offset =
+                            (s.inspector_offset + delta as f32 * 12.).clamp(-h * 0.15, h * 0.25)
+                    })
+                    .on_drag(move |s: &mut Studio, d, tx| {
+                        if d.phase == rune::Phase::Down {
+                            d.data = s.inspector_offset;
+                        }
+                        s.inspector_offset = if d.cancelled() {
+                            d.data
+                        } else {
+                            (d.data - d.dy).clamp(-h * 0.15, h * 0.25)
+                        };
+                        tx.instant();
+                    })
+                    .child(
+                        el().size(52. * scale, 3. * scale)
+                            .radius(1.5)
+                            .fill(palette.dim),
+                    ),
+            );
+        }
+    } else {
+        tree = tree.child(session::page(s, &palette, w, h - top - footer).absolute(0., top));
     }
     let footer_text = if !s.notice.is_empty() {
         s.notice.chars().take(82).collect()
+    } else if s.page != Page::Arrange {
+        "Ctrl+1  Arrange     Ctrl+2  Mixer     Ctrl+3  Devices     Ctrl+4  Edit     Esc  Return to arrangement".to_owned()
     } else {
         format!(
             "{} tracks    /    {} clips    /    {:.1} kHz    /    {} verified waveforms      ·      Arrows  Select      Enter  Seek      Space  Play / pause      Esc  Arrangement",
@@ -317,7 +405,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             song.peaks.len()
         )
     };
-    tree.child(
+    tree = tree.child(
         el().absolute(0.0, h - footer)
             .size(w, footer)
             .fill(palette.panel)
@@ -342,7 +430,11 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                     )
                     .absolute(w - 205. * scale, 7. * scale),
             ),
-    )
+    );
+    if s.prompt.is_some() {
+        tree = tree.child(session::confirmation(&palette, w, h));
+    }
+    tree
 }
 
 fn main() -> anyhow::Result<()> {
@@ -356,8 +448,19 @@ fn main() -> anyhow::Result<()> {
     AppSpec {
         min_size: Some((1100., 620.)),
         poll: Some(poll),
-        on_key: Some(|s: &mut Studio, event, _| {
+        on_key: Some(|s: &mut Studio, event, tx| {
+            if s.prompt.is_some() {
+                return false;
+            }
             match &event.key {
+                rune::Key::Command('o') => session::open(tx),
+                rune::Key::Command('i') => session::import_dialog(tx),
+                rune::Key::Command('n') => session::save_dialog(s, tx, true),
+                rune::Key::Command('s') => session::save_dialog(s, tx, false),
+                rune::Key::Command('1') => s.switch(Page::Arrange),
+                rune::Key::Command('2') => s.switch(Page::Mixer),
+                rune::Key::Command('3') => s.switch(Page::Devices),
+                rune::Key::Command('4') => s.switch(Page::Edit),
                 rune::Key::Text(k) if k == " " && !event.mods.cmd => s.toggle(),
                 rune::Key::Command('z') if !event.mods.shift => s.run(|c| c.undo().map(|_| ())),
                 rune::Key::Command('z' | 'y') => s.run(|c| c.redo().map(|_| ())),
@@ -369,10 +472,15 @@ fn main() -> anyhow::Result<()> {
             ("precision", |s: &mut Studio| s.style = Style::Precision),
             ("instrument", |s| s.style = Style::Instrument),
             ("minimal", |s| s.style = Style::Minimal),
+            ("mixer", |s| s.switch(Page::Mixer)),
+            ("devices", |s| s.switch(Page::Devices)),
+            ("edit", |s| s.switch(Page::Edit)),
         ],
         ..AppSpec::without_init("RizzDAW  /  Rune", (1440., 900.), view)
     }
     .with_state(state)
+    .on_close_request(session::close_request)
+    .on_quit_request(session::quit_request)
     .run();
     Ok(())
 }

@@ -78,6 +78,21 @@ impl Score {
 
     pub fn load(path: &Path, null: bool) -> anyhow::Result<Self> {
         let ctl = Controller::open(path.canonicalize()?, null)?;
+        let mut song = Self {
+            ctl,
+            index: ClipIndex::new(std::iter::empty()),
+            clips: 0,
+            end: BAR,
+            activity: [0.; BINS],
+            peaks: BTreeMap::new(),
+            patterns: BTreeMap::new(),
+        };
+        song.reindex();
+        Ok(song)
+    }
+
+    pub fn reindex(&mut self) {
+        let ctl = &self.ctl;
         let doc = ctl.project();
         let index = ClipIndex::new(doc.tracks().iter().enumerate().flat_map(|(track, t)| {
             t.clips().iter().enumerate().map(move |(clip, c)| ClipSpan {
@@ -87,15 +102,19 @@ impl Score {
                 end: c.end().get(),
             })
         }));
-        let mut peaks = BTreeMap::new();
+        let peaks = &mut self.peaks;
         let mut patterns = BTreeMap::new();
         let mut clips = 0;
         let mut end = BAR;
         for clip in doc.tracks().iter().flat_map(|t| t.clips()) {
             clips += 1;
             end = end.max(clip.end().get() as f32);
-            if let Some(fields) = ctl.extensions().clips.get(&clip.id()) {
-                let sequence = notes(fields);
+            if let Some(fields) = clip
+                .passthrough()
+                .as_json()
+                .and_then(|json| serde_json::from_str(json).ok())
+            {
+                let sequence = notes(&fields);
                 if !sequence.is_empty() {
                     patterns.insert(clip.id(), sequence);
                     continue;
@@ -110,7 +129,6 @@ impl Score {
         }
         let end = (end / BAR).ceil() * BAR;
         // Project clip occupancy once, independent of zoom and of waveform gain.
-        // The current edits change levels, never the clip boundaries.
         let mut edges = [0_i64; BINS + 1];
         let bin = |tick: i64| (tick as f64 * BINS as f64 / end as f64).clamp(0., BINS as f64);
         for c in doc.tracks().iter().flat_map(|t| t.clips()) {
@@ -126,15 +144,11 @@ impl Score {
         for v in &mut activity {
             *v /= peak;
         }
-        Ok(Self {
-            ctl,
-            index,
-            clips,
-            end,
-            activity,
-            peaks,
-            patterns,
-        })
+        self.index = index;
+        self.clips = clips;
+        self.end = end;
+        self.activity = activity;
+        self.patterns = patterns;
     }
 
     pub fn doc(&self) -> &Arc<Document> {

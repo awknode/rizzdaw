@@ -1,0 +1,275 @@
+use super::{Controller, Palette, Score, Studio};
+use rune::{CloseResponse, El, FileDialogOptions, QuitResponse, Tx, el};
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Arrange,
+    Mixer,
+    Devices,
+    Edit,
+}
+pub enum Transition {
+    Open(PathBuf),
+    New(PathBuf),
+    Close,
+    Quit,
+}
+
+impl Studio {
+    pub fn import(&mut self, path: &std::path::Path) {
+        let Some(track) = self.song.doc().tracks().get(self.track).map(|t| t.id()) else {
+            self.notice = "Add a track before import".into();
+            return;
+        };
+        let tick = self.position;
+        let mut placed = None;
+        self.run(|ctl| {
+            placed = Some(ctl.import_audio(path, track, tick)?);
+            Ok(())
+        });
+        if let Some(id) = placed
+            && let Some(index) = self.song.doc().tracks()[self.track]
+                .clips()
+                .iter()
+                .position(|c| c.id() == id)
+        {
+            self.select_clip(self.track, index);
+            self.switch(Page::Arrange);
+            self.notice = format!(
+                "Imported {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            );
+        }
+    }
+    pub fn switch(&mut self, page: Page) {
+        self.page = page;
+        self.pending = 1;
+    }
+    fn dirty(&self) -> bool {
+        self.song.ctl.undo_stack().is_dirty()
+    }
+    pub fn request(&mut self, action: Transition, tx: &mut Tx) {
+        if self.dirty() {
+            self.prompt = Some(action);
+        } else {
+            self.proceed(action, tx)
+        }
+    }
+    fn proceed(&mut self, action: Transition, tx: &mut Tx) {
+        let path = match action {
+            Transition::Open(path) => path,
+            Transition::New(path) => match Controller::create(&path) {
+                Ok(path) => path,
+                Err(e) => {
+                    self.notice = format!("New: {e:#}");
+                    return;
+                }
+            },
+            Transition::Close => {
+                self.allow_close = true;
+                tx.close_window();
+                return;
+            }
+            Transition::Quit => {
+                self.allow_close = true;
+                tx.quit();
+                return;
+            }
+        };
+        match Score::load(&path, self.null) {
+            Ok(song) => {
+                let style = self.style;
+                *self = Studio::new(song);
+                self.style = style;
+                tx.focus("arrangement", false);
+                tx.instant();
+            }
+            Err(e) => self.notice = format!("Open: {e:#}"),
+        }
+    }
+}
+
+pub fn close_request(s: &mut Studio, _: &mut Tx) -> CloseResponse {
+    if s.dirty() && !s.allow_close {
+        s.prompt = Some(Transition::Close);
+        CloseResponse::Defer
+    } else {
+        CloseResponse::Close
+    }
+}
+pub fn quit_request(s: &mut Studio, _: &mut Tx) -> QuitResponse {
+    if s.dirty() && !s.allow_close {
+        s.prompt = Some(Transition::Quit);
+        QuitResponse::Defer
+    } else {
+        QuitResponse::Quit
+    }
+}
+pub fn open(tx: &mut Tx) {
+    let opts = FileDialogOptions {
+        title: "Open project".into(),
+        ..Default::default()
+    }
+    .filter("RizzDAW project", &["rizz", "json"]);
+    tx.open_file(opts, |s: &mut Studio, answer, tx| match answer {
+        Ok(Some(path)) => s.request(Transition::Open(path), tx),
+        Ok(None) => {}
+        Err(e) => s.notice = format!("Open: {e}"),
+    });
+}
+pub fn import_dialog(tx: &mut Tx) {
+    let opts = FileDialogOptions {
+        title: "Import audio at playhead".into(),
+        ..Default::default()
+    }
+    .filter("Audio", &["wav", "flac", "mp3", "ogg"]);
+    tx.open_file(opts, |s: &mut Studio, answer, _| match answer {
+        Ok(Some(path)) => s.import(&path),
+        Ok(None) => {}
+        Err(e) => s.notice = format!("Import: {e}"),
+    });
+}
+pub fn save_dialog(s: &Studio, tx: &mut Tx, new: bool) {
+    let options = FileDialogOptions {
+        title: if new {
+            "New project"
+        } else {
+            "Save as a new sibling"
+        }
+        .into(),
+        directory: s.song.ctl.source().parent().map(PathBuf::from),
+        file_name: Some(if new {
+            "Untitled.rizz".into()
+        } else {
+            "Studio mix.rizz".into()
+        }),
+        ..Default::default()
+    }
+    .filter("RizzDAW project", &["rizz"]);
+    let project = s.song.doc().meta().id;
+    tx.save_file(options, move |s: &mut Studio, answer, tx| {
+        if s.song.doc().meta().id != project {
+            return;
+        }
+        match answer {
+            Ok(Some(mut path)) => {
+                if path.extension().is_none() {
+                    path.set_extension("rizz");
+                }
+                if new {
+                    s.request(Transition::New(path), tx);
+                    return;
+                }
+                s.notice = match s.song.ctl.save_as(&path) {
+                    Ok(()) => format!("Saved {}", path.display()),
+                    Err(e) => format!("Save: {e:#}"),
+                };
+            }
+            Ok(None) => {}
+            Err(e) => s.notice = format!("Save: {e}"),
+        }
+    });
+}
+
+pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
+    let u = p.scale;
+    let mut bar = el().size(w, 36. * u).fill(p.bg);
+    for (i, (key, title, tab)) in [
+        ("arrange", "Arrange", Page::Arrange),
+        ("mixer", "Mixer", Page::Mixer),
+        ("devices", "Devices", Page::Devices),
+        ("edit", "Edit", Page::Edit),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        bar = bar.child(
+            p.control(key, title, 86., tab == s.page, move |s| s.switch(tab))
+                .focus_selected(tab == s.page)
+                .absolute((14. + 91. * i as f32) * u, 4. * u),
+        );
+    }
+    for (i, (key, name)) in [
+        ("new-project", "New"),
+        ("open-project", "Open"),
+        ("save-as", "Save as"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        bar = bar.child(
+            p.control(key, name, 69., false, |_| {})
+                .on_press(move |s: &mut Studio, tx: &mut Tx| match i {
+                    1 => open(tx),
+                    _ => save_dialog(s, tx, i == 0),
+                })
+                .absolute((393. + 74. * i as f32) * u, 4. * u),
+        );
+    }
+    bar = bar.child(
+        p.control("import", "Import", 70., false, |_| {})
+            .on_press(|_: &mut Studio, tx: &mut Tx| import_dialog(tx))
+            .absolute(615. * u, 4. * u),
+    );
+    if s.dirty() {
+        bar = bar.child(
+            p.label("Edited", 11., 650., p.accent)
+                .absolute(695. * u, 10. * u),
+        );
+    }
+    bar
+}
+
+pub fn page(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    match s.page {
+        Page::Mixer => super::mix::view(s, w, h),
+        Page::Devices => super::fx::view(s, w, h),
+        _ => el().size(w, h).fill(p.panel),
+    }
+}
+
+pub fn confirmation(p: &Palette, w: f32, h: f32) -> El {
+    let u = p.scale;
+    let dialog = el()
+        .key("unsaved")
+        .role("dialog")
+        .label("Unsaved changes")
+        .modal(true, |s: &mut Studio| s.prompt = None)
+        .size(425. * u, 145. * u)
+        .fill(p.panel)
+        .radius(8. * u)
+        .border(1., p.dim)
+        .child(
+            p.label("Discard unsaved changes?", 19., 700., p.accent)
+                .absolute(22. * u, 18. * u),
+        )
+        .child(
+            p.label(
+                "Cancel to keep editing or use Save as first.",
+                13.,
+                500.,
+                p.dim,
+            )
+            .absolute(22. * u, 52. * u),
+        )
+        .child(
+            p.control("cancel-discard", "Cancel", 96., true, |s| s.prompt = None)
+                .autofocus()
+                .absolute(194. * u, 96. * u),
+        )
+        .child(
+            p.control("discard", "Discard", 96., false, |_| {})
+                .on_press(|s: &mut Studio, tx: &mut Tx| {
+                    if let Some(action) = s.prompt.take() {
+                        s.proceed(action, tx);
+                    }
+                })
+                .absolute(302. * u, 96. * u),
+        );
+    el().absolute(0., 0.)
+        .size(w, h)
+        .center()
+        .fill(p.bg.alpha(0.72))
+        .child(dialog)
+}

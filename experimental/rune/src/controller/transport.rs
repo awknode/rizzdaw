@@ -84,6 +84,7 @@ mod tests {
             Box::new(backend.clone()),
         )?;
         let ctl = DocumentController {
+            import_remaining: 256 << 20,
             audio,
             history: UndoStack::new(Arc::new(doc)),
             source,
