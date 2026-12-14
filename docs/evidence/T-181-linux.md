@@ -1,6 +1,6 @@
 # T-181 / Q1 — independent Float32 comparison (Linux)
 
-**Float32 baseline complete; PCM24 partial.** Serial, resident CLI from clean `87327959d0398a707e6cd34f948da75589afded9`,
+**Linux Float32 and PCM24 baselines complete.** Serial, resident CLI from clean `87327959d0398a707e6cd34f948da75589afded9`,
 build started before any edits. Red test `2af4cf1`, tool `b3fdcdf`, quick diagnosis and
 further tests `643880a`. Candidate build, candidate SHA and review belong to the
 coordinator. This branch changes no runtime path. Revert by omitting the tool.
@@ -115,9 +115,6 @@ against the manifest, ran `parse` and `check_signal` on every file, verified eac
 container hash and repeated `compare` for 40 repeats and 80 block pairs. All 120
 were identical. All ten Gravity Float32 renders had 160000 frames and container SHA-256
 `6469c635ec7ac9c415b08c1b2ef28e9d2a904a8ce1bf4145510d96e075f54e73`.
-Both Gravity PCM24 log entries (512 and 4096) match the existing reference SHA-256
-`93e029c363475802a369b23d022549441f8c8fdfb9773355b44ddba0874bfb27`
-(5440000 frames each).
 
 Separate Paper Lanterns timing probe: `time bash /tmp/opencode/rd-env "$b/debug/rizzdaw-cli" render "$b/pcm24/examples/showcase/paper-lanterns/Paper Lanterns.rizz.json" "$b/smoke/paper.wav" --block 64 --rate 48000 --range 0.125 --plugin-cache "$b/smoke/cache.json"`
 exited 0 in 21m49.961s wall time. The oracle parsed 20000 stereo Float32 frames,
@@ -150,7 +147,15 @@ cp -r ../core/examples/showcase /dev/shm/c181/pcm24/examples/
 bash /tmp/opencode/rd-env env TMPDIR=/dev/shm/c181 LOCALAPPDATA=/dev/shm/c181/profile python3 -c 'import os,runpy; tool=os.path.abspath("tools/check-renders.py");os.chdir("/dev/shm/c181/pcm24");runpy.run_path(tool,run_name="__main__")' /dev/shm/c181/debug/rizzdaw-cli > /dev/shm/c181/pcm24.log 2>&1
 ```
 
-PCM24: Neon Cathedral, Paper Lanterns and final exit pending at this checkpoint.
+PCM24 exit 0 (`pcm24.log`): all six renders matched their existing references,
+zero clipped samples. For each song the WAV hashes were identical at both block sizes.
+
+| Song | Frames per render | SHA-256 at 512 and 4096 |
+|---|---:|---|
+| Gravity | 5440000 | `93e029c363475802a369b23d022549441f8c8fdfb9773355b44ddba0874bfb27` |
+| Neon Cathedral | 6451200 | `0740e2755f8a11ffe2888d5453b1c6f7cc5d4d69ef5c299cf8b1b00e115d2156` |
+| Paper Lanterns | 5760000 | `1704522f2a1b34092c3eea9660d5b086475d224cf98fd6741ee0fc0bf5892344` |
+
 No change to exact references. The historical [cross-machine PCM24
 mismatch](windows-foundation-integration.md#cross-platform-render-investigation-showcase-pcm)
 remains open for owner decision; same-host results cannot settle it.
