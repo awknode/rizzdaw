@@ -60,6 +60,8 @@ pub(crate) struct Studio {
     revisions: (u64, u64, bool),
     preview: Audition,
     keys: Audition,
+    comparison: bool,
+    pending_audio: Option<LocalAudio>,
     repeating: bool,
     timeline: Option<Preview>,
     recorder: Recorder,
@@ -72,6 +74,13 @@ pub(crate) struct Studio {
     automation: Option<automation::Editor>,
     importing: Option<PathBuf>,
     status: String,
+}
+
+enum LocalAudio {
+    Pattern,
+    Keys(Vec<[f32; 2]>, u32),
+    Monitor,
+    Live,
 }
 
 struct Preview {
@@ -221,7 +230,41 @@ impl Studio {
         session.set_studio_data(data)
     }
 
+    pub(crate) fn stop_for_comparison(&mut self) {
+        self.stop();
+        self.comparison = true;
+    }
+
+    // A docked editor stays open during A/B. On the next local playback
+    // request let the app close Link audio before opening any Studio stream.
+    pub(crate) fn resume_audition(&mut self, session: &mut Session, cancel: impl FnOnce()) {
+        let Some(request) = self.pending_audio.take() else {
+            return;
+        };
+        cancel();
+        self.comparison = false;
+        let result = match request {
+            LocalAudio::Pattern => self.preview(session),
+            LocalAudio::Keys(frames, rate) => self.play_keys(frames, rate, session.audio.null),
+            LocalAudio::Monitor => self.monitor_keys(session),
+            LocalAudio::Live => self.start_live(session),
+        };
+        if let Err(error) = result {
+            self.status = error;
+        }
+    }
+
+    fn play_keys(&mut self, frames: Vec<[f32; 2]>, rate: u32, silent: bool) -> Result<(), String> {
+        if self.comparison {
+            self.pending_audio = Some(LocalAudio::Keys(frames, rate));
+        } else if !silent {
+            self.keys.play(frames, rate, false)?;
+        }
+        Ok(())
+    }
+
     fn stop(&mut self) {
+        self.pending_audio = None;
         self.midi.close_monitor();
         self.timeline = None;
         self.preview.stop();
@@ -290,6 +333,10 @@ impl Studio {
 
     fn preview(&mut self, session: &Session) -> Result<(), String> {
         self.stop();
+        if self.comparison {
+            self.pending_audio = Some(LocalAudio::Pattern);
+            return Ok(());
+        }
         let rate = session.engine().sample_rate;
         let bpm = session.doc().tempo_bpm;
         let frames = if self.tab == Some(Tab::Midi)
@@ -363,7 +410,7 @@ impl Studio {
             }
         }
         if !frames.is_empty()
-            && let Err(e) = self.keys.play(frames, rate, false)
+            && let Err(e) = self.play_keys(frames, rate, session.audio.null)
         {
             self.status = e;
         }

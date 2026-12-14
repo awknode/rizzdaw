@@ -109,6 +109,9 @@ impl RizzApp {
         // Includes pending browser decodes and a draining take player.
         self.files.stop();
         self.takes = Default::default();
+        if self.in_arrangement() {
+            self.studio.stop_for_comparison();
+        }
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
@@ -167,6 +170,8 @@ impl RizzApp {
         } else {
             self.workspace(ui);
         }
+        self.studio
+            .resume_audition(&mut self.session, || self.link.cancel_preview());
         self.studio.guard_meter(
             &self.session,
             self.in_arrangement() && ctx.input(|i| i.focused),

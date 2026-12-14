@@ -820,6 +820,34 @@ fn future_data_stays_intact_and_known_drafts_keep_sibling_keys() {
 }
 
 #[test]
+fn comparison_stops_docked_loop_and_monitor_then_yields_before_new_studio_audio() {
+    let case = Case::new();
+    let mut s = Session::new(&case.options()).unwrap();
+    let mut studio = Studio::default();
+    studio.poll(&mut s);
+    studio.switch(Some(Tab::Drums));
+    studio.repeating = true;
+    studio.preview(&s).unwrap();
+    studio.midi.use_instrument();
+    assert!(studio.head().is_some() && studio.midi.monitoring());
+    studio.stop_for_comparison();
+    assert!(studio.head().is_none() && !studio.midi.monitoring());
+    assert_eq!(studio.active_tab(), Some(Tab::Drums));
+    studio.preview(&s).unwrap();
+    assert!(studio.head().is_none());
+    let mut cancelled = 0;
+    studio.resume_audition(&mut s, || cancelled += 1);
+    assert_eq!(cancelled, 1);
+    assert!(studio.head().is_some());
+    studio.stop_for_comparison();
+    studio.play_keys(vec![[0.25; 2]; 64], 48000, true).unwrap();
+    studio.resume_audition(&mut s, || cancelled += 1);
+    studio.resume_audition(&mut s, || cancelled += 1);
+    assert_eq!(cancelled, 2);
+    assert!(!s.is_dirty());
+}
+
+#[test]
 fn drums_null_preview_print_and_reopen() {
     let case = Case::new();
     let mut s = Session::new(&case.options()).unwrap();

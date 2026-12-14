@@ -50,13 +50,7 @@ impl Studio {
             let result = drums
                 .rack
                 .hit(row, rate, drums.sample(rate))
-                .and_then(|frames| {
-                    if session.audio.null {
-                        Ok(())
-                    } else {
-                        self.keys.play(frames, rate, false)
-                    }
-                });
+                .and_then(|frames| self.play_keys(frames, rate, session.audio.null));
             if let Err(e) = result {
                 self.status = e;
             }
