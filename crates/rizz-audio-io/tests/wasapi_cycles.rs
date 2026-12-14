@@ -4,12 +4,10 @@
 //! endpoint:
 //!
 //! ```sh
-//! cargo test -p rizz-audio-io --test wasapi_cycles -- --ignored --nocapture
+//! cargo test -p rizz-audio-io --test wasapi_cycles -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! The process handle counts use the Win32 API directly so no extra
-//! dependency is needed; on non-Windows hosts they return zero and the
-//! growth assertions are skipped (the cycles still exercise the backend).
+//! Run serially because Win32 handle counts are process-wide.
 
 #![cfg(windows)]
 
@@ -29,17 +27,21 @@ impl AudioRenderer for Silence {
 }
 
 fn handle_count() -> u32 {
-    unsafe extern "C" {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
         fn GetProcessHandleCount(process: isize, count: *mut u32) -> i32;
         fn GetCurrentProcess() -> isize;
     }
-    unsafe {
-        let mut count = 0u32;
-        if GetProcessHandleCount(GetCurrentProcess(), &mut count) == 0 {
-            return 0;
-        }
-        count
-    }
+    let mut count = 0;
+    // SAFETY: the current-process pseudo-handle is valid and count is writable.
+    let ok = unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) };
+    assert_ne!(
+        ok,
+        0,
+        "GetProcessHandleCount: {}",
+        std::io::Error::last_os_error()
+    );
+    count
 }
 
 /// Two-phase slope: a per-cycle leak separates the count measured after 50
@@ -74,7 +76,7 @@ fn open_default(io: &mut AudioIo) {
     );
 }
 
-/// R-PERF/WASAPI verification: 100 open/close cycles on the default output
+/// R-PERF/WASAPI verification: 150 open/close cycles on the default output
 /// must not grow the process handle count beyond measurement noise. The
 /// T-158 audit flagged event/command handle lifetime in the vendored cpal;
 /// this is the native runtime check that normal teardown is clean.
@@ -130,8 +132,6 @@ fn wasapi_rejected_open_cycles_stay_clean() {
     open_default(&mut io);
     io.close();
     sleep(Duration::from_millis(200));
-    let baseline = handle_count();
-
     let mut after_50 = 0;
     let mut after_150 = 0;
     for cycle in 0..150 {
@@ -169,7 +169,6 @@ fn wasapi_rejected_open_cycles_stay_clean() {
 #[ignore]
 fn controller_create_drop_cycles_are_clean() {
     sleep(Duration::from_millis(200));
-    let baseline = handle_count();
     let mut after_50 = 0;
     let mut after_150 = 0;
     for cycle in 0..150 {
@@ -199,8 +198,8 @@ fn wasapi_drop_without_close_is_clean() {
         ("close_control", 10, true),
     ] {
         sleep(Duration::from_millis(200));
-        let baseline = handle_count();
-        for _ in 0..50 {
+        let mut after_50 = 0;
+        for cycle in 1..=150 {
             let mut io = controller();
             open_default(&mut io);
             sleep(Duration::from_millis(settle_ms));
@@ -208,23 +207,13 @@ fn wasapi_drop_without_close_is_clean() {
                 io.close();
             }
             drop(io);
+            if cycle == 50 {
+                sleep(Duration::from_millis(500));
+                after_50 = handle_count();
+            }
         }
         sleep(Duration::from_millis(500));
-        let after = handle_count();
-        let delta = after.saturating_sub(baseline);
-        eprintln!("{variant}: baseline {baseline}, after 50 cycles {after} (delta {delta})");
-        // Settled drops and explicit close must be clean. The documented
-        // fast-drop startup race leaks ~2 handles per cycle only when
-        // dropping a live stream within ~10 ms of play; keep a tight bound
-        // there so a worse regression still fails.
-        let budget = if do_close || settle_ms >= 200 {
-            10
-        } else {
-            2 * 50 + 10
-        };
-        assert!(
-            delta <= budget,
-            "{variant}: handle growth {baseline} -> {after} (delta {delta}) over 50 cycles exceeds {budget}"
-        );
+        // The known fast-drop startup race must fail the same gate as close.
+        assert_two_phase_slope(variant, after_50, handle_count());
     }
 }

@@ -5,7 +5,7 @@
 //! the controller layer.
 //!
 //! ```sh
-//! cargo test -p rizz-audio-io --test wasapi_cpal_raw -- --ignored --nocapture
+//! cargo test -p rizz-audio-io --test wasapi_cpal_raw -- --ignored --nocapture --test-threads=1
 //! ```
 
 #![cfg(windows)]
@@ -17,17 +17,21 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{InputCallbackInfo, SampleFormat, SizedSample, Stream, StreamConfig};
 
 fn handle_count() -> u32 {
-    unsafe extern "C" {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
         fn GetProcessHandleCount(process: isize, count: *mut u32) -> i32;
         fn GetCurrentProcess() -> isize;
     }
-    unsafe {
-        let mut count = 0u32;
-        if GetProcessHandleCount(GetCurrentProcess(), &mut count) == 0 {
-            return 0;
-        }
-        count
-    }
+    let mut count = 0;
+    // SAFETY: the current-process pseudo-handle is valid and count is writable.
+    let ok = unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) };
+    assert_ne!(
+        ok,
+        0,
+        "GetProcessHandleCount: {}",
+        std::io::Error::last_os_error()
+    );
+    count
 }
 
 fn assert_two_phase_slope(label: &str, after_50: u32, after_150: u32) {
