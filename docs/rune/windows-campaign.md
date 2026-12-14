@@ -313,3 +313,25 @@ Verification after integration:
   60fps with headroom.
 - Regression sweep: devices/edit/browser/sampler/routing/export/record
   scenes all capture cleanly.
+
+
+## Export UI route end-to-end (VERIFIED)
+
+Scripted session on a writable Night Market copy: Ctrl+8 opens Export, tap
+the keyed "render" control -> UI shows "Rendering WAV snapshot... / You can
+keep editing" (correct background UX) -> script awaits the keyed
+"reveal-export" control (appears only when output.last is set) -> final
+sibling artifact `Rune Mix <uuid>.wav` materializes with correct RIFF/WAVE
+structure and no .tmp leftovers (atomic completion). Combined with the
+bit-exact render-equivalence proof, the export chain is verified end to end.
+
+Method note: {"type": "tap", "key": "<element-key>", "wait_s": N} generates
+an AwaitKey event that holds virtual time until a keyed element appears —
+this is how real-time background completion is verifiable inside snap mode.
+
+## RTX 4070 measurement (stress mixer)
+
+WGPU_ADAPTER_NAME=NVIDIA confirmed discrete selection in the log
+("NVIDIA GeForce RTX 4070 Laptop GPU ... WGPU_ADAPTER_NAME"). stress-128-1024
+mixer: p99 8.2ms, 1/360 over budget vs Intel p99 5.1ms — frame cost is
+CPU-side dominated (submission/layout), GPU choice is not the UI bottleneck.
