@@ -32,6 +32,7 @@ mod alloc_guard;
 pub mod chains;
 pub mod chorus;
 mod compressor;
+pub mod crush;
 pub mod de_esser;
 pub mod delay;
 pub mod distortion;
