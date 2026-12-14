@@ -98,6 +98,33 @@ SCENARIOS = {
             {"stage": -1, "count": [("Add note", 374)]},
         ],
     },
+    "split-at-playhead": {
+        # First light spans ticks 0..15360; bar-2 (zero-indexed) seeks to
+        # tick 7680, strictly inside. "s" splits at the playhead.
+        "events": [
+            {"t": 1.0, "type": "tap", "key": "clip-ce90f858-23c2-5a88-9f5f-079d8995e21f"},
+            {"t": 1.5, "type": "tap", "key": "bar-2"},
+            {"t": 2.0, "type": "key", "name": "s"},
+            {"t": 2.8, "type": "key", "name": "z", "cmd": True},
+            {"t": 3.2, "type": "mark", "name": "done"},
+        ],
+        "tree_at": "2.5",
+        "checks": [
+            {"stage": 0, "present": ["71 clips"]},
+            {"stage": -1, "present": ["70 clips"]},
+        ],
+    },
+    "copy-paste": {
+        "events": [
+            {"t": 1.0, "type": "key", "name": "Right"},
+            {"t": 1.3, "type": "key", "name": "c", "cmd": True},
+            {"t": 1.6, "type": "key", "name": "v", "cmd": True},
+            {"t": 2.0, "type": "mark", "name": "done"},
+        ],
+        "checks": [
+            {"stage": -1, "present": ["71 clips"]},
+        ],
+    },
     "transport-space": {
         "events": [
             {"t": 1.0, "type": "key", "name": " "},
