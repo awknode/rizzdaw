@@ -5,6 +5,7 @@ pub use crate::motion::lfo;
 pub use crate::zdf as filter;
 pub mod matrix;
 pub mod osc;
+pub mod osc_extras;
 pub mod params;
 pub mod tables;
 pub mod voice;
