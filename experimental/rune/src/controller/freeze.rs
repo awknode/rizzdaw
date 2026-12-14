@@ -268,8 +268,15 @@ impl DocumentController {
         *track = Arc::new((**track).clone().with_clips(clips));
         let next = Arc::new(next.with_tracks(tracks));
         // A successful compile can still report fixed-audio fallback on thaw.
-        let plan = compile(
+        let native = rizz_engine::plugin_node::without_plugin_instances(
             &next,
+            super::plugins::slots(&next).filter_map(|s| match s.kind() {
+                rizz_core::DeviceKind::Clap { instance, .. } => Some(*instance),
+                _ => None,
+            }),
+        );
+        let plan = compile(
+            &native,
             &MediaCacheProvider::new(self.audio.cache.clone()),
             &DspProcessorFactory::new(),
             &NoPlugins,

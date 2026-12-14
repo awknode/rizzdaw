@@ -142,7 +142,8 @@ impl Recovery {
                     .map_err(|_| anyhow!("snapshot worker failed"))??,
             );
         }
-        if !ctl.undo_stack().is_dirty()
+        if ctl.plugin_changes_pending()
+            || !ctl.undo_stack().is_dirty()
             || ctl.undo_stack().in_gesture()
             || self
                 .saved

@@ -7,10 +7,18 @@ mod journey;
 
 #[path = "../studio/art.rs"]
 mod art;
+#[path = "../studio/automation.rs"]
+mod automation;
+#[path = "../studio/bounce.rs"]
+mod bounce;
 #[path = "../studio/browser.rs"]
 mod browser;
+#[path = "../studio/collect.rs"]
+mod collect;
 #[path = "../studio/commands.rs"]
 mod commands;
+#[path = "../studio/comp.rs"]
+mod comp;
 #[path = "../studio/drums.rs"]
 mod drums;
 #[path = "../studio/edit.rs"]
@@ -23,6 +31,12 @@ mod mix;
 mod notes;
 #[path = "../studio/output.rs"]
 mod output;
+#[path = "../studio/plugins.rs"]
+mod plugins;
+#[path = "../studio/record.rs"]
+mod record;
+#[path = "../studio/relink.rs"]
+mod relink;
 #[path = "../studio/routing.rs"]
 mod routing;
 #[path = "../studio/sampler.rs"]
@@ -31,6 +45,10 @@ mod sampler;
 mod score;
 #[path = "../studio/session.rs"]
 mod session;
+#[path = "../studio/stretch.rs"]
+mod stretch;
+#[path = "../studio/tracks.rs"]
+mod tracks;
 use art::*;
 use rizzdaw_rune::controller::Controller;
 use rune::{AppSpec, Cx, El, Live, LiveText, Tx, el};
@@ -40,6 +58,14 @@ use std::cell::Cell;
 use std::path::PathBuf;
 
 pub struct Studio {
+    tracks: tracks::State,
+    plugins: plugins::State,
+    record: record::State,
+    automation: automation::State,
+    bounce: bounce::State,
+    comp: comp::State,
+    relink: relink::State,
+    stretch: stretch::State,
     browser: browser::State,
     sampler: sampler::State,
     routing: routing::State,
@@ -98,6 +124,14 @@ impl Studio {
             .and_then(|t| t.clips().get(clip))
             .map_or(0, |c| c.start().get());
         Self {
+            tracks: Default::default(),
+            plugins: Default::default(),
+            record: Default::default(),
+            automation: Default::default(),
+            bounce: Default::default(),
+            comp: Default::default(),
+            relink: Default::default(),
+            stretch: Default::default(),
             browser: Default::default(),
             sampler: Default::default(),
             routing: Default::default(),
@@ -289,6 +323,8 @@ impl Studio {
 
 fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     let mut finished = output::poll(s, tx);
+    finished |= plugins::poll(s, tx);
+    finished |= record::poll(s, tx);
     if let Some(message) = s.recovery.tick(&s.song.ctl) {
         s.notice = message;
         finished = true;
@@ -463,6 +499,13 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         "Rendering WAV snapshot…    /    You can keep editing".to_string()
     } else if !s.notice.is_empty() {
         s.notice.chars().take(82).collect()
+    } else if s.record.active() {
+        "Take active  /  Record → Stop, then commit or cancel".into()
+    } else if s.song.ctl.offline_inserts() > 0 {
+        format!(
+            "{} offline inserts   /   Tools → Plugins to scan and activate",
+            s.song.ctl.offline_inserts()
+        )
     } else if s.edit.group.len() > 1 && matches!(s.page, Page::Edit | Page::Arrange) {
         format!(
             "{} clips selected    /    Ctrl+C  Copy     Ctrl+X  Cut     Ctrl+D  Duplicate     Delete     Click a clip to reset",
@@ -515,13 +558,33 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
 }
 
 fn main() -> anyhow::Result<()> {
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(rizz_plugin::scan::SCAN_SUBCOMMAND))
+    {
+        let (plugin, out) = rizz_plugin::scan::parse_child_args(std::env::args_os().skip(2))
+            .ok_or_else(|| anyhow::anyhow!("Expected --one <module> --out <report>"))?;
+        std::process::exit(rizz_plugin::scan::run_child(
+            &plugin,
+            &out,
+            rizz_plugin_clap::scan_one,
+        ));
+    }
+    let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/night-market/Night Market.rizz.json");
     let path = std::env::var_os("RIZZ_PROJECT")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../examples/night-market/Night Market.rizz.json")
-        });
-    let state = Studio::new(Score::open(&path)?);
+        .unwrap_or_else(|| demo.clone());
+    let state = match Score::open(&path) {
+        Ok(song) => Studio::new(song),
+        Err(e) if path != demo => {
+            let mut s = Studio::new(Score::open(&demo)?);
+            if !relink::offer(&mut s, &path) {
+                return Err(e);
+            }
+            s
+        }
+        Err(e) => return Err(e),
+    };
     AppSpec {
         min_size: Some((1100., 620.)),
         poll: Some(poll),
@@ -571,6 +634,14 @@ fn main() -> anyhow::Result<()> {
             ("routing", |s| s.switch(Page::Routing)),
             ("sampler", |s| s.switch(Page::Sampler)),
             ("export", |s| s.switch(Page::Output)),
+            ("automation", |s| s.switch(Page::Automation)),
+            ("bounce", |s| s.switch(Page::Bounce)),
+            ("comp", |s| s.switch(Page::Comp)),
+            ("stretch", |s| s.switch(Page::Stretch)),
+            ("relink", |s| s.switch(Page::Relink)),
+            ("record", |s| s.switch(Page::Record)),
+            ("plugins", |s| s.switch(Page::Plugins)),
+            ("tracks", |s| s.switch(Page::Tracks)),
         ],
         ..AppSpec::without_init("RizzDAW  /  Rune", (1440., 900.), view)
     }

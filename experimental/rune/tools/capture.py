@@ -55,7 +55,9 @@ def main():
         panels = {'edit': 'edit-dock', 'mixer': 'mix-strip-master', 'devices': 'fx-add-filter',
                   'notes': 'notes-new', 'drums': 'drum-step-0-0', 'browser': 'media-search',
                   'routing': 'add-Group', 'sampler': 'sampler-print-bar', 'export': 'render',
-                  'commands': 'command-search'}
+                  'automation': 'automation-panel', 'bounce': 'bounce', 'stretch': 'stretch-editor',
+                  'comp': 'comp-panel', 'relink': 'relink', 'record': 'record-panel',
+                  'plugins': 'plugin-library', 'tracks': 'tracks-name', 'commands': 'command-search'}
         for scene, control in panels.items():
             tree = Path(folder) / f'{scene}.json'
             snap('studio', f'studio/{scene}', '1440x900', '--scene', scene, '--tree', tree)

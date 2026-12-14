@@ -33,6 +33,16 @@ fn start(s: &mut Studio) {
         },
         _ => WavRange::Song,
     };
+    if s.song.ctl.offline_inserts() > 0 || s.song.ctl.plugins_active() {
+        s.notice = match s.song.ctl.export_wav_with(range, s.output.depth) {
+            Ok(path) => {
+                s.output.last = Some(path);
+                "Rendered WAV with external inserts".into()
+            }
+            Err(e) => format!("Export failed: {e:#}"),
+        };
+        return;
+    }
     match s.song.ctl.export_wav_async_with(range, s.output.depth) {
         Ok(job) => {
             s.output.job = Some(job);

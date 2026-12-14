@@ -1,0 +1,380 @@
+//! No startup discovery. Only user-selected folders enter the child scanner.
+use super::{Palette, Studio};
+use rizz_core::{DeviceKind, edit::DeviceTarget};
+use rizz_plugin::{ChildScanner, ScanService, ScanServiceEvent};
+use rune::{El, FileDialogOptions, Tx, el};
+use std::{path::PathBuf, time::Duration};
+
+#[derive(Default)]
+pub struct State {
+    scanner: Option<ScanService>,
+    roots: Vec<PathBuf>,
+    status: String,
+    offset: usize,
+    master: bool,
+    index: usize,
+    param: usize,
+}
+
+fn start(s: &mut Studio, root: PathBuf) -> anyhow::Result<()> {
+    let mut scanner = ScanService::for_hosted_plugins(ChildScanner::new(std::env::current_exe()?));
+    if !s.plugins.roots.contains(&root) {
+        s.plugins.roots.push(root);
+    }
+    scanner.start(&s.plugins.roots, s.song.ctl.plugin_cache().clone())?;
+    s.plugins.scanner = Some(scanner);
+    s.plugins.status = "Scanning trusted folder…".into();
+    Ok(())
+}
+
+fn scan(s: &mut Studio, tx: &mut Tx) {
+    if let Some(scan) = &s.plugins.scanner {
+        scan.cancel();
+        return;
+    }
+    let session = s.session_id;
+    tx.open_folder(
+        FileDialogOptions {
+            title: "Scan trusted CLAP and VST3 folder".into(),
+            ..Default::default()
+        },
+        move |s: &mut Studio, result, tx| {
+            if session != s.session_id || s.prompt.is_some() || s.plugins.scanner.is_some() {
+                return;
+            }
+            match result {
+                Ok(Some(path)) => match start(s, path) {
+                    Ok(()) => tx.wake_after(Duration::from_millis(60)),
+                    Err(e) => s.notice = e.to_string(),
+                },
+                Ok(None) => {}
+                Err(e) => s.notice = e.to_string(),
+            }
+        },
+    );
+}
+
+pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    if let Some(msg) = s.song.ctl.poll_plugins() {
+        s.notice = msg;
+        changed = true;
+    }
+    if s.song.ctl.needs_plugin_poll() {
+        tx.wake_after(Duration::from_millis(60));
+    }
+    if let Some(scan) = &mut s.plugins.scanner {
+        for event in scan.poll() {
+            s.plugins.status = match event {
+                ScanServiceEvent::Progress(p) => format!("Scanned {} of {}", p.completed, p.total),
+                ScanServiceEvent::WorkerLost => "Scanner exited unexpectedly".into(),
+                ScanServiceEvent::Finished {
+                    cache, canceled, ..
+                } => {
+                    s.plugins.offset = 0;
+                    let status = format!(
+                        "{}  ·  {} modules failed",
+                        if canceled { "Cancelled" } else { "Finished" },
+                        cache.failed().count()
+                    );
+                    s.song.ctl.adopt_scan(cache);
+                    status
+                }
+            };
+            changed = true;
+        }
+        if scan.is_running() {
+            tx.wake_after(Duration::from_millis(80));
+        } else {
+            s.plugins.scanner = None;
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn short(text: &str, n: usize) -> String {
+    if text.chars().count() <= n {
+        text.to_owned()
+    } else {
+        format!("{}…", text.chars().take(n - 1).collect::<String>())
+    }
+}
+
+pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    let u = p.scale;
+    let ctl = &s.song.ctl;
+    let catalog = ctl.catalog();
+    let rack = &s.plugins;
+    let mut panel=el().key("plugin-library").size(w,h).fill(p.panel)
+        .child(p.label("Plugin library",22.,700.,p.accent).absolute(24.*u,18.*u))
+        .child(p.control("plugin-scan",if rack.scanner.is_some(){"Cancel scan"}else{"Scan folder…"},120.,true,|_|{}).on_press(scan).absolute(213.*u,18.*u))
+        .child(p.label(&rack.status,13.,550.,p.dim).absolute(352.*u,24.*u))
+        .child(p.label("Scan trusted folders only. Insert and Activate run native code in Studio. Instruments stay offline.",13.,500.,p.dim).absolute(24.*u,59.*u));
+    let (target, devices, name) = if !rack.master
+        && let Some(t) = s.song.doc().tracks().get(s.track)
+    {
+        (DeviceTarget::Track(t.id()), t.devices(), t.name())
+    } else {
+        (
+            DeviceTarget::Master,
+            s.song.doc().master().devices(),
+            "Master",
+        )
+    };
+    let left = (w / u * 0.48).min(680.);
+    let rows = ((h / u - 158.) / 42.).floor().max(1.) as usize;
+    let offset = rack.offset.min(catalog.len().saturating_sub(1));
+    panel = panel
+        .child(
+            p.label(
+                format!("LOCAL   /   {} scanned", catalog.len()),
+                13.,
+                650.,
+                p.accent,
+            )
+            .absolute(24. * u, 105. * u),
+        )
+        .child(
+            p.control("plugin-prev", "Previous", 82., false, move |s| {
+                s.plugins.offset = offset.saturating_sub(rows)
+            })
+            .absolute((left - 180.) * u, 97. * u),
+        )
+        .child(
+            p.control("plugin-next", "Next", 72., false, move |s| {
+                if offset + rows < s.song.ctl.catalog().len() {
+                    s.plugins.offset = offset + rows
+                }
+            })
+            .absolute((left - 92.) * u, 97. * u),
+        );
+    if catalog.is_empty() {
+        panel = panel.child(
+            p.label(
+                "Choose a folder to discover CLAP and VST3 effects.",
+                15.,
+                550.,
+                p.dim,
+            )
+            .absolute(24. * u, 161. * u),
+        );
+    }
+    for (i, d) in catalog.iter().skip(offset).take(rows).enumerate() {
+        let y = 141. + 42. * i as f32;
+        let id = d.id.clone();
+        let kind = if id.starts_with("vst3:") {
+            "VST3"
+        } else {
+            "CLAP"
+        };
+        panel = panel
+            .child(
+                p.label(short(&d.name, 35), 14., 650., p.accent)
+                    .absolute(24. * u, y * u),
+            )
+            .child(
+                p.label(
+                    format!("{kind}  /  {}", short(&d.vendor, 36)),
+                    11.,
+                    500.,
+                    p.dim,
+                )
+                .absolute(24. * u, (y + 17.) * u),
+            );
+        if d.is_supported() && d.is_effect && !d.is_instrument {
+            panel = panel.child(
+                p.control(
+                    &format!("insert-plugin-{i}"),
+                    "Insert",
+                    84.,
+                    false,
+                    move |s| {
+                        s.run(|c| c.add_effect(target, &id).map(drop));
+                        if s.notice.is_empty() {
+                            s.plugins.index = usize::MAX;
+                            s.plugins.param = 0;
+                        }
+                    },
+                )
+                .absolute((left - 104.) * u, y * u),
+            );
+        } else {
+            panel = panel.child(
+                p.label("Offline", 12., 550., p.dim)
+                    .absolute((left - 94.) * u, (y + 5.) * u),
+            );
+        }
+    }
+    let x = left + 24.;
+    let inserts = devices
+        .iter()
+        .filter(|d| matches!(d.kind(), DeviceKind::Clap { .. }))
+        .collect::<Vec<_>>();
+    let index = rack.index.min(inserts.len().saturating_sub(1));
+    panel = panel
+        .child(
+            el().size(1., h - 120. * u)
+                .fill(p.dim.alpha(0.25))
+                .absolute(left * u, 94. * u),
+        )
+        .child(
+            p.label(
+                format!("INSERTS   /   {}", short(name, 22)),
+                13.,
+                650.,
+                p.accent,
+            )
+            .absolute(x * u, 105. * u),
+        )
+        .child(
+            p.control(
+                "plugin-owner",
+                if rack.master { "Track" } else { "Master" },
+                72.,
+                false,
+                |s| {
+                    s.plugins.master = !s.plugins.master;
+                    s.plugins.index = 0;
+                    s.plugins.param = 0;
+                },
+            )
+            .absolute((x + 270.) * u, 97. * u),
+        )
+        .child(
+            p.control("plugin-earlier", "‹", 36., false, move |s| {
+                s.plugins.index = index.saturating_sub(1);
+                s.plugins.param = 0;
+            })
+            .absolute((x + 356.) * u, 97. * u),
+        )
+        .child(
+            p.control("plugin-later", "›", 36., false, move |s| {
+                s.plugins.index = index + 1;
+                s.plugins.param = 0;
+            })
+            .absolute((x + 398.) * u, 97. * u),
+        );
+    let Some(slot) = inserts.get(index) else {
+        return panel.child(
+            p.label("No external inserts on this chain.", 15., 500., p.dim)
+                .absolute(x * u, 161. * u),
+        );
+    };
+    let DeviceKind::Clap {
+        plugin_name,
+        plugin_id,
+        instance,
+        ..
+    } = slot.kind()
+    else {
+        return panel;
+    };
+    let live = ctl.plugin_live(*instance);
+    let id = slot.id();
+    let enabled = slot.enabled();
+    let path = catalog
+        .iter()
+        .find(|d| d.id == *plugin_id)
+        .map(|d| d.path.display().to_string())
+        .unwrap_or_else(|| "No local match · scan the original module folder".to_string());
+    panel = panel
+        .child(
+            p.label(
+                format!(
+                    "{} / {}     {}",
+                    index + 1,
+                    inserts.len(),
+                    short(plugin_name, 30)
+                ),
+                18.,
+                650.,
+                p.accent,
+            )
+            .absolute(x * u, 146. * u),
+        )
+        .child(
+            p.label(short(&path, 65), 12., 500., p.dim)
+                .absolute(x * u, 175. * u),
+        )
+        .child(
+            p.control(
+                "plugin-bypass",
+                if enabled { "Bypass" } else { "Enable" },
+                92.,
+                !enabled,
+                move |s| s.run(|c| c.change_effect(target, id, Some(!enabled))),
+            )
+            .absolute((x + 117.) * u, 202. * u),
+        )
+        .child(
+            p.control("plugin-remove", "Remove", 92., false, move |s| {
+                s.run(|c| c.change_effect(target, id, None))
+            })
+            .absolute((x + 216.) * u, 202. * u),
+        );
+    if !live {
+        return panel
+            .child(
+                p.control("plugin-activate", "Activate", 110., true, move |s| {
+                    s.run(|c| c.activate_effect(id))
+                })
+                .absolute(x * u, 202. * u),
+            )
+            .child(
+                p.label(
+                    "Offline · saved state retained. WAV export needs every insert.",
+                    13.,
+                    500.,
+                    p.dim,
+                )
+                .absolute(x * u, 258. * u),
+            );
+    }
+    panel = panel.child(
+        p.label("●  Live", 14., 700., p.accent)
+            .absolute(x * u, 207. * u),
+    );
+    if let Ok(params) = ctl.effect_params(*instance) {
+        let count = ((h / u - 316.) / 29.).floor().max(1.) as usize;
+        let first = rack.param.min(params.len().saturating_sub(1));
+        let len = params.len();
+        panel = panel
+            .child(
+                p.label(format!("PARAMETERS   /   {len} readouts"), 12., 650., p.dim)
+                    .absolute(x * u, 258. * u),
+            )
+            .child(
+                p.control("param-prev", "Previous", 82., false, move |s| {
+                    s.plugins.param = first.saturating_sub(count)
+                })
+                .absolute((x + 268.) * u, 250. * u),
+            )
+            .child(
+                p.control("param-next", "Next", 72., false, move |s| {
+                    if first + count < len {
+                        s.plugins.param = first + count
+                    }
+                })
+                .absolute((x + 360.) * u, 250. * u),
+            );
+        for (i, param) in params.iter().skip(first).take(count).enumerate() {
+            let y = (295. + 29. * i as f32) * u;
+            let value = param
+                .value_text
+                .clone()
+                .or_else(|| param.value.map(|v| format!("{v:.3}")))
+                .unwrap_or_else(|| "—".into());
+            panel = panel
+                .child(
+                    p.label(short(&param.info.name, 30), 13., 550., p.dim)
+                        .absolute(x * u, y),
+                )
+                .child(
+                    p.label(short(&value, 20), 13., 600., p.accent)
+                        .absolute((x + 269.) * u, y),
+                );
+        }
+    }
+    panel
+}

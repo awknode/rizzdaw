@@ -256,6 +256,17 @@ impl Audio {
 
     pub fn rebuild(&mut self, doc: &Document) -> Result<()> {
         self.ensure_ready()?;
+        let transition = self.plugins.transition(doc);
+        let doc = transition.as_ref().unwrap_or(doc);
+        let live = self.plugins.checkpoint();
+        let result = self.submit(doc);
+        if result.is_err() {
+            self.plugins.rollback(&live);
+        }
+        result
+    }
+
+    fn submit(&mut self, doc: &Document) -> Result<()> {
         self.plugins.prepare(doc)?;
         let plan = recompile(
             doc,

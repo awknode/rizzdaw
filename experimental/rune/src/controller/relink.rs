@@ -37,7 +37,7 @@ impl Repair {
             "Expected a project file"
         );
         let digest = hash_file(&source)?;
-        let loaded = project::load(&source)?;
+        let loaded = project::read_preserving(&source)?;
         let mut issues = Vec::new();
         for media in loaded.document.media().values() {
             let reason = match resolve_verified_media(media, Some(&source)) {

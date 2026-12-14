@@ -119,6 +119,7 @@ mod guarded {
         }
 
         pub fn save(&mut self, ctl: &mut Controller) -> Result<()> {
+            ctl.commit_plugin_changes()?;
             ensure!(
                 self.path == ctl.source() && self.session.ptr_eq(&Arc::downgrade(&ctl.audio.cache)),
                 STALE

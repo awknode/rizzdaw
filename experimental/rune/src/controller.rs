@@ -2,7 +2,11 @@
 
 mod arrange;
 mod audio;
+mod automation;
+mod bounce;
 mod browser;
+mod collect;
+mod comp;
 mod drums;
 pub mod export;
 mod freeze;
@@ -12,12 +16,16 @@ mod mix;
 mod notes;
 pub mod plugins;
 mod project;
+pub mod record;
 pub mod recovery;
+pub mod relink;
 mod routing;
 mod sampler;
 pub mod save;
+mod stretch;
 #[cfg(test)]
 mod tests;
+mod tracks;
 mod transport;
 
 use std::path::{Path, PathBuf};
@@ -86,6 +94,7 @@ impl DocumentController {
 
     /// Adopt a new verified sibling as the saved session. Never replace an input file.
     pub fn save_as(&mut self, path: &Path) -> Result<()> {
+        self.commit_plugin_changes()?;
         let path = self.save_copy_to(path)?;
         self.source = path;
         self.history.mark_saved();
@@ -232,6 +241,7 @@ impl DocumentController {
     }
 
     fn restore(&mut self, step: fn(&mut UndoStack) -> Option<Arc<Document>>) -> Result<bool> {
+        self.commit_plugin_changes()?;
         // Only commit history once the engine has accepted the replacement.
         let mut staged = self.history.clone();
         let Some(next) = step(&mut staged) else {
@@ -251,6 +261,10 @@ impl DocumentController {
     }
 
     pub fn save_copy_to(&self, path: impl AsRef<Path>) -> Result<PathBuf> {
+        ensure!(
+            !self.plugin_changes_pending(),
+            "Wait for pending plugin changes before saving"
+        );
         project::publish(
             &self.source,
             path.as_ref(),

@@ -142,13 +142,16 @@ impl Snapshot {
             ensure!(
                 !matches!(
                     warning.kind,
-                    CompileIssueKind::MediaUnavailable | CompileIssueKind::DeviceUnavailable
+                    CompileIssueKind::MediaUnavailable
+                        | CompileIssueKind::DeviceUnavailable
+                        | CompileIssueKind::SynthBudgetExceeded
                 ),
                 "incomplete WAV mix: {}",
                 warning.message
             );
         }
-        let mut renderer = OfflineRenderer::new(Arc::new(plan), BLOCK)?;
+        let plan = Arc::new(plan);
+        let mut renderer = OfflineRenderer::new(plan.clone(), BLOCK)?;
         let target = self
             .source
             .with_file_name(format!("Rune Mix {}.wav", ProjectId::new()));
@@ -175,6 +178,12 @@ impl Snapshot {
                         }
                     }
                 }
+            }
+            for device in super::plugins::slots(&doc) {
+                ensure!(
+                    plan.device_nonfinite_count(device.id()).unwrap_or_default() == 0,
+                    "Device returned non-finite audio; WAV discarded"
+                );
             }
             Ok(())
         })?;

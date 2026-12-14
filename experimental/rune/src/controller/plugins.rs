@@ -7,7 +7,7 @@ use rizz_plugin::{FileKey, PluginDescriptor, ScanCache};
 use rizz_plugin_clap::host_service::{PluginHostEvent, PluginHostService, RestoreOutcome};
 use std::collections::{HashMap, HashSet};
 
-fn slots(doc: &Document) -> impl Iterator<Item = &DeviceSlot> {
+pub(super) fn slots(doc: &Document) -> impl Iterator<Item = &DeviceSlot> {
     doc.tracks()
         .iter()
         .flat_map(|t| t.devices())
@@ -20,14 +20,20 @@ pub(super) struct Rack {
     // The user authorizes a particular instance from a particular scan,
     // never an arbitrary binary path embedded in a project.
     grants: HashMap<Id, (String, FileKey)>,
-    loaded: HashSet<Id>,
+    loaded: HashMap<Id, DeviceKind>,
+    retiring: HashSet<Id>,
+    restart: HashSet<Id>,
+    dirty: HashMap<Id, std::time::Instant>,
 }
 impl Default for Rack {
     fn default() -> Self {
         Self {
             host: PluginHostService::new_with_clap(ScanCache::new()),
             grants: HashMap::new(),
-            loaded: HashSet::new(),
+            loaded: HashMap::new(),
+            retiring: HashSet::new(),
+            restart: HashSet::new(),
+            dirty: HashMap::new(),
         }
     }
 }
@@ -51,6 +57,52 @@ fn check(cache: &ScanCache, id: &str) -> Result<FileKey> {
 }
 
 impl Rack {
+    // Processor continuity is keyed by instance, not by its saved state. For
+    // undo/redo of a blob, first submit a plan without the old processor. Only
+    // reinstantiate from the new snapshot after the collector releases it.
+    pub fn transition(&self, doc: &Document) -> Option<Document> {
+        if self.retiring.is_empty() && self.loaded.is_empty() {
+            return None;
+        }
+        let skip: Vec<_> = slots(doc)
+            .filter_map(|d| {
+                let DeviceKind::Clap { instance, .. } = d.kind() else {
+                    return None;
+                };
+                (self.retiring.contains(instance)
+                    || self.restart.contains(instance)
+                    || self
+                        .loaded
+                        .get(instance)
+                        .is_some_and(|kind| kind != d.kind()))
+                .then_some(*instance)
+            })
+            .collect();
+        (!skip.is_empty()).then(|| rizz_engine::plugin_node::without_plugin_instances(doc, skip))
+    }
+
+    fn release(&mut self, id: Id) {
+        self.loaded.remove(&id);
+        self.restart.remove(&id);
+        self.dirty.remove(&id);
+        self.host.remove_instance(id);
+        self.retiring.insert(id);
+    }
+
+    pub fn checkpoint(&self) -> HashSet<Id> {
+        self.loaded.keys().copied().collect()
+    }
+    pub fn rollback(&mut self, previous: &HashSet<Id>) {
+        let added: Vec<_> = self
+            .loaded
+            .keys()
+            .copied()
+            .filter(|id| !previous.contains(id))
+            .collect();
+        for id in added {
+            self.release(id);
+        }
+    }
     pub fn prepare(&mut self, doc: &Document) -> Result<()> {
         for slot in slots(doc) {
             let DeviceKind::Clap {
@@ -66,7 +118,7 @@ impl Rack {
                 continue;
             };
             ensure!(approved == plugin_id, "Plugin identity changed");
-            if self.loaded.contains(instance) {
+            if self.loaded.contains_key(instance) {
                 continue;
             }
             ensure!(
@@ -83,7 +135,7 @@ impl Rack {
                 self.host.remove_instance(*instance);
                 anyhow::bail!("Could not restore {plugin_name}: {outcome:?}");
             }
-            self.loaded.insert(*instance);
+            self.loaded.insert(*instance, slot.kind().clone());
         }
         Ok(())
     }
@@ -94,7 +146,7 @@ impl Rack {
                 plugin_name,
                 ..
             } = slot.kind()
-                && self.loaded.contains(instance)
+                && self.loaded.contains_key(instance)
             {
                 ensure!(
                     plan.device_available(slot.id()) == Some(true),
@@ -105,14 +157,18 @@ impl Rack {
         Ok(())
     }
     pub fn retire(&mut self, doc: &Document) {
-        self.loaded.retain(|id| {
-            if slots(doc).any(|d| matches!(d.kind(),DeviceKind::Clap{instance,..} if instance==id))
-            {
-                return true;
-            }
-            self.host.remove_instance(*id);
-            false
-        });
+        let gone: Vec<_> = self
+            .loaded
+            .keys()
+            .copied()
+            .filter(|id| {
+                !slots(doc)
+                    .any(|d| matches!(d.kind(),DeviceKind::Clap{instance,..} if instance==id))
+            })
+            .collect();
+        for id in gone {
+            self.release(id);
+        }
     }
 }
 
@@ -127,23 +183,124 @@ impl DocumentController {
         self.plugin_cache().plugins().collect()
     }
     pub fn plugin_live(&self, id: Id) -> bool {
-        self.audio.plugins.loaded.contains(&id)
+        self.audio.plugins.loaded.contains_key(&id)
     }
     pub fn offline_inserts(&self) -> usize {
         slots(self.project()).filter(|s|matches!(s.kind(),DeviceKind::Clap{instance,..} if !self.plugin_live(*instance))).count()
     }
     pub fn poll_plugins(&mut self) -> Option<String> {
-        let mut notice = None;
-        for event in self.audio.plugins.host.poll() {
-            if matches!(
-                event,
-                PluginHostEvent::RestartRequested { .. } | PluginHostEvent::LatencyChanged { .. }
-            ) {
-                notice =
-                    Some("Effect configuration changed. Save and reopen before rendering.".into());
+        let rack = &mut self.audio.plugins;
+        let now = std::time::Instant::now();
+        for event in rack.host.poll() {
+            match event {
+                PluginHostEvent::RestartRequested { instance }
+                | PluginHostEvent::LatencyChanged { instance, .. }
+                    if rack.loaded.contains_key(&instance) =>
+                {
+                    rack.restart.insert(instance);
+                }
+                PluginHostEvent::StateDirty { instance }
+                | PluginHostEvent::ParamValueChanged { instance, .. }
+                    if rack.loaded.contains_key(&instance) =>
+                {
+                    rack.dirty.insert(instance, now);
+                }
+                _ => {}
             }
         }
-        notice
+        if !rack.dirty.is_empty()
+            && !self.history.in_gesture()
+            && rack
+                .dirty
+                .values()
+                .all(|at| now.duration_since(*at) >= std::time::Duration::from_millis(500))
+            && let Err(e) = self.commit_plugin_changes()
+        {
+            return Some(format!("Effect state pending: {e}"));
+        }
+        let rack = &mut self.audio.plugins;
+        let mut refresh = !rack.restart.is_empty() && rack.dirty.is_empty();
+        rack.retiring.retain(|id| {
+            if rack.host.instance_plugin_id(*id).is_some() {
+                return true;
+            }
+            refresh |= slots(self.history.current())
+                .any(|d| matches!(d.kind(),DeviceKind::Clap{instance,..} if instance==id));
+            false
+        });
+        if refresh {
+            if let Err(e) = self.audio.rebuild(self.history.current()) {
+                return Some(format!("Effect offline: {e}"));
+            }
+            return Some(
+                if self.offline_inserts() == 0 {
+                    "External effects ready"
+                } else {
+                    "Waiting for external effects"
+                }
+                .into(),
+            );
+        }
+        None
+    }
+    pub fn needs_plugin_poll(&self) -> bool {
+        self.plugins_active() || !self.audio.plugins.retiring.is_empty()
+    }
+    pub fn plugin_changes_pending(&self) -> bool {
+        !self.audio.plugins.dirty.is_empty()
+    }
+    pub fn commit_plugin_changes(&mut self) -> Result<()> {
+        if !self.plugin_changes_pending() {
+            return Ok(());
+        }
+        ensure!(!self.history.in_gesture(), "Finish the current edit");
+        let mut next = self.project().clone();
+        let mut updates = Vec::new();
+        for d in slots(self.project()) {
+            let DeviceKind::Clap {
+                instance, state, ..
+            } = d.kind()
+            else {
+                continue;
+            };
+            if !self.audio.plugins.dirty.contains_key(instance) {
+                continue;
+            }
+            let bytes = self
+                .audio
+                .plugins
+                .host
+                .capture_state(*instance)?
+                .context("Effect cannot save its current state")?;
+            let revised = Some(Blob::new(bytes));
+            if *state != revised {
+                next = apply(
+                    &next,
+                    &EditCommand::SetPluginState {
+                        device: d.id(),
+                        state: revised,
+                    },
+                )?;
+                updates.push(*instance);
+            }
+        }
+        if !updates.is_empty() {
+            for d in slots(&next) {
+                if let DeviceKind::Clap { instance, .. } = d.kind()
+                    && updates.contains(instance)
+                {
+                    self.audio
+                        .plugins
+                        .loaded
+                        .insert(*instance, d.kind().clone());
+                }
+            }
+            // The active processor already owns this value. Only history needs
+            // a new immutable snapshot; no second checkout is required.
+            self.history.push("Plugin Change", next);
+        }
+        self.audio.plugins.dirty.clear();
+        Ok(())
     }
     pub fn plugins_active(&self) -> bool {
         !self.audio.plugins.loaded.is_empty()
@@ -163,12 +320,14 @@ impl DocumentController {
         };
         let instance = *instance;
         ensure!(!self.plugin_live(instance), "Already loaded");
+        ensure!(
+            !self.audio.plugins.retiring.contains(&instance),
+            "Waiting for effect retirement"
+        );
         let grant = (plugin_id.clone(), check(self.plugin_cache(), plugin_id)?);
         self.audio.plugins.grants.insert(instance, grant);
         if let Err(err) = self.audio.rebuild(self.history.current()) {
             self.audio.plugins.grants.remove(&instance);
-            self.audio.plugins.loaded.remove(&instance);
-            self.audio.plugins.host.remove_instance(instance);
             return Err(err);
         }
         Ok(())
@@ -195,23 +354,23 @@ impl DocumentController {
                 .plugins
                 .grants
                 .insert(instance, (plugin_id.to_owned(), key));
-            self.audio.plugins.loaded.insert(instance);
+            let kind = DeviceKind::Clap {
+                plugin_id: plugin_id.to_owned(),
+                plugin_name,
+                instance,
+                state: Some(Blob::new(state)),
+            };
+            self.audio.plugins.loaded.insert(instance, kind.clone());
             self.edit(EditCommand::AddDevice {
                 target,
                 index,
                 id,
-                kind: DeviceKind::Clap {
-                    plugin_id: plugin_id.to_owned(),
-                    plugin_name,
-                    instance,
-                    state: Some(Blob::new(state)),
-                },
+                kind,
             })
         })();
         if let Err(err) = result {
             self.audio.plugins.grants.remove(&instance);
-            self.audio.plugins.loaded.remove(&instance);
-            self.audio.plugins.host.remove_instance(instance);
+            self.audio.plugins.release(instance);
             return Err(err);
         }
         Ok(id)
@@ -222,6 +381,7 @@ impl DocumentController {
         id: DeviceId,
         enabled: Option<bool>,
     ) -> Result<()> {
+        self.commit_plugin_changes()?;
         let device = self
             .editable_chain(target)?
             .iter()
@@ -232,6 +392,9 @@ impl DocumentController {
             "Select an external effect"
         );
         if let Some(enabled) = enabled {
+            if device.enabled() == enabled {
+                return Ok(());
+            }
             return self.edit(EditCommand::SetDeviceEnabled {
                 device: id,
                 enabled,
@@ -260,6 +423,10 @@ impl DocumentController {
     }
 
     pub(super) fn export_host(&self) -> Result<PluginHostService> {
+        ensure!(
+            !self.plugin_changes_pending() && self.audio.plugins.restart.is_empty(),
+            "Wait for effect changes before exporting"
+        );
         ensure!(
             self.offline_inserts() == 0,
             "Activate offline plugins before rendering"

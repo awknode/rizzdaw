@@ -15,6 +15,14 @@ pub enum Page {
     Routing,
     Sampler,
     Output,
+    Automation,
+    Bounce,
+    Comp,
+    Stretch,
+    Relink,
+    Record,
+    Plugins,
+    Tracks,
 }
 pub enum Transition {
     Open(PathBuf),
@@ -80,9 +88,12 @@ impl Studio {
         }
     }
     fn dirty(&self) -> bool {
-        self.song.ctl.undo_stack().is_dirty()
+        self.song.ctl.undo_stack().is_dirty() || self.song.ctl.plugin_changes_pending()
     }
     pub fn request(&mut self, action: Transition, tx: &mut Tx) {
+        if self.take_pending() {
+            return;
+        }
         if self.output.busy() {
             self.notice = "Wait for WAV export to finish".into();
             return;
@@ -93,7 +104,18 @@ impl Studio {
             self.proceed(action, tx)
         }
     }
+    fn take_pending(&mut self) -> bool {
+        if !self.record.active() {
+            return false;
+        }
+        self.switch(Page::Record);
+        self.notice = "Commit or cancel the current take first".into();
+        true
+    }
     fn proceed(&mut self, action: Transition, tx: &mut Tx) {
+        if self.take_pending() {
+            return;
+        }
         let created = matches!(action, Transition::New(_));
         let path = match action {
             Transition::Open(path) => path,
@@ -126,13 +148,17 @@ impl Studio {
                 tx.focus("arrangement", false);
                 tx.instant();
             }
-            Err(e) => self.notice = format!("Open: {e:#}"),
+            Err(e) => {
+                if !super::relink::offer(self, &path) {
+                    self.notice = format!("Open: {e:#}")
+                }
+            }
         }
     }
 }
 
 pub fn close_request(s: &mut Studio, _: &mut Tx) -> CloseResponse {
-    if s.output.busy() {
+    if s.take_pending() || s.output.busy() {
         return CloseResponse::Defer;
     }
     if s.dirty() && !s.allow_close {
@@ -143,7 +169,7 @@ pub fn close_request(s: &mut Studio, _: &mut Tx) -> CloseResponse {
     }
 }
 pub fn quit_request(s: &mut Studio, _: &mut Tx) -> QuitResponse {
-    if s.output.busy() {
+    if s.take_pending() || s.output.busy() {
         return QuitResponse::Defer;
     }
     if s.dirty() && !s.allow_close {
@@ -245,10 +271,38 @@ pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
         ("export", "Export", Page::Output),
         ("routing", "Mix Map", Page::Routing),
         ("sampler", "Sampler", Page::Sampler),
+        ("automation", "Auto", Page::Automation),
+        ("stretch", "Stretch", Page::Stretch),
+        ("bounce", "Bounce", Page::Bounce),
+        ("comp", "Comp", Page::Comp),
+        ("relink", "Relink", Page::Relink),
+        ("record", "Record", Page::Record),
+        ("plugins", "Plugins", Page::Plugins),
+        ("tracks", "Tracks", Page::Tracks),
     ];
-    for (i, (key, title, tab)) in pages.into_iter().enumerate() {
+    let tools = pages[10..].iter().any(|p| p.2 == s.page);
+    let start = if tools { 10 } else { 0 };
+    tabs = tabs.child(
+        p.control(
+            "tab-bank",
+            if tools { "‹ Studio" } else { "Tools ›" },
+            60.,
+            false,
+            move |s| {
+                s.switch(if tools {
+                    Page::Arrange
+                } else {
+                    Page::Automation
+                })
+            },
+        )
+        .role("tab")
+        .focusable(false)
+        .absolute(606. * u, 4. * u),
+    );
+    for (i, (key, title, tab)) in pages.into_iter().enumerate().skip(start).take(10) {
         tabs = tabs.child(
-            p.control(key, title, 61., tab == s.page, move |s| s.switch(tab))
+            p.control(key, title, 56., tab == s.page, move |s| s.switch(tab))
                 .role("tab")
                 .focusable(tab == s.page)
                 .focus_selected(tab == s.page)
@@ -267,7 +321,7 @@ pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
                     tx.instant();
                     true
                 })
-                .absolute((14. + 65. * i as f32) * u, 4. * u),
+                .absolute((6. + 60. * (i - start) as f32) * u, 4. * u),
         );
     }
     bar = bar.child(tabs.absolute(0., 0.));
@@ -313,6 +367,14 @@ pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
 
 pub fn page(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     match s.page {
+        Page::Tracks => super::tracks::view(s, p, w, h),
+        Page::Plugins => super::plugins::view(s, p, w, h),
+        Page::Record => super::record::view(s, p, w, h).key("record-panel"),
+        Page::Automation => super::automation::view(s, p, w, h),
+        Page::Stretch => super::stretch::view(s, p, w, h),
+        Page::Bounce => super::bounce::view(s, p, w, h),
+        Page::Comp => super::comp::view(s, p, w, h).key("comp-panel"),
+        Page::Relink => super::relink::view(s, p, w, h),
         Page::Mixer => super::mix::view(s, w, h),
         Page::Browser => super::browser::view(s, p, w, h),
         Page::Routing => super::routing::view(s, p, w, h),

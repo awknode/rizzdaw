@@ -191,7 +191,10 @@ def main(argv=None):
         names = [('edit', 'Clip and track edits'), ('mixer', 'Mixer'), ('devices', 'Device chain'),
                  ('notes', 'MIDI'), ('drums', 'Drum steps'), ('browser', 'Browser'),
                  ('routing', 'Mix Map'), ('sampler', 'Sampler'), ('export', 'WAV mixdown'),
-                 ('commands', 'Command search')]
+                 ('automation', 'Automation'), ('bounce', 'Bounce and consolidate'),
+                 ('stretch', 'Stretch and pitch'), ('comp', 'Comp and crossfade'),
+                 ('relink', 'Repair media'), ('record', 'Record audio'),
+                 ('plugins', 'Plugin library'), ('tracks', 'Track management'), ('commands', 'Command search')]
         shots = [inspect(f'studio/{name}.png', label) for name, label in names]
         for shot in shots:
             if shot and shot.size != (1440, 900):

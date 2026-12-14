@@ -18,6 +18,10 @@ impl DocumentController {
     /// Blocking copy of the current snapshot, including unsaved edits. The user
     /// chooses the parent, never a directory whose contents we can overwrite.
     pub fn collect_copy(&self, parent: &Path) -> Result<PathBuf> {
+        ensure!(
+            !self.plugin_changes_pending(),
+            "Wait for pending plugin changes before collecting"
+        );
         let doc = self.project().clone();
         let source = self.source();
         let ext = self.extensions();
@@ -79,7 +83,7 @@ fn collect(
     let stage = dir.join(format!(".rune-{}.rizz", ProjectId::new()));
     let stage = project::publish(&target, &stage, &copy, ext)?;
     let result = (|| -> Result<()> {
-        let loaded = project::load(&stage)?;
+        let loaded = project::read_preserving(&stage)?;
         ensure!(
             *loaded.document == copy,
             "Cannot preserve all project fields in the collected copy"
