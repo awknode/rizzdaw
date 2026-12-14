@@ -547,8 +547,17 @@ impl VstProcessor {
                     let result = p.setProcessing(1);
                     self.started = result == kResultOk || result == kNotImplemented;
                 }
-                self.started && p.process(&mut data) == kResultOk
+                // The plugin can invalidate the checkout in setProcessing.
+                self.started && !self.controls.suspended() && p.process(&mut data) == kResultOk
             });
+            // A synchronous restart notification inside process also invalidates
+            // this chunk. Leave the edit batch uncommitted and discard feedback.
+            if self.controls.suspended() {
+                for dst in outputs.iter_mut() {
+                    dst[offset..frames].fill(0.0);
+                }
+                break;
+            }
             if ok {
                 if let Some(batch) = edits {
                     batch.commit_all();
