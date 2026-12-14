@@ -114,7 +114,12 @@ impl DocumentController {
 
     /// Roll back a live drag before `end_gesture`. Writing the default on
     /// cancellation would materialize an absent key and invalidate redo.
-    pub fn cancel_builtin_drag(&mut self, start: &Arc<Document>) -> Result<()> {
+    pub fn cancel_builtin_drag(
+        &mut self,
+        start: &Arc<Document>,
+        device: DeviceId,
+        key: &str,
+    ) -> Result<()> {
         if !self.history.in_gesture() || Arc::ptr_eq(start, self.project()) {
             return Ok(());
         }
@@ -124,7 +129,21 @@ impl DocumentController {
             .undo()
             .context("Gesture already ended")?;
         ensure!(Arc::ptr_eq(&previous, start), "Gesture changed during drag");
-        self.audio.rebuild(&previous)?;
+        let slot = previous
+            .tracks()
+            .iter()
+            .flat_map(|t| t.devices())
+            .chain(previous.master().devices())
+            .find(|d| d.id() == device)
+            .context("Device no longer present")?;
+        let DeviceKind::Builtin(kind) = slot.kind() else {
+            bail!("Expected built-in device");
+        };
+        let (_, desc) = find_param(builtin_params(*kind), key).context("Unknown parameter")?;
+        let value = slot.params().get(key).unwrap_or(desc.default);
+        if !self.audio.write_param(device, key, value) {
+            self.audio.rebuild(&previous)?;
+        }
         self.history.push("Cancel adjustment", previous);
         Ok(())
     }

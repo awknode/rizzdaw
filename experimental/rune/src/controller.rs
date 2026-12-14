@@ -2,11 +2,14 @@
 
 mod arrange;
 mod audio;
+mod drums;
 pub mod export;
 mod fx;
 mod ingest;
 mod mix;
+mod notes;
 mod project;
+pub mod recovery;
 #[cfg(test)]
 mod tests;
 mod transport;
@@ -180,13 +183,7 @@ impl DocumentController {
 
     pub fn set_clip_gain(&mut self, clip: ClipId, db: f32) -> Result<()> {
         // CR-011: validate requests even if the existing level would be unchanged.
-        let (track, current) = self
-            .project()
-            .tracks()
-            .iter()
-            .find_map(|t| t.clip(clip).map(|c| (t, c)))
-            .context("clip not found")?;
-        rizz_engine::freeze::ensure_editable(track).map_err(anyhow::Error::msg)?;
+        let current = self.gain_target(clip)?;
         let gain_db = Db::new(db).context("invalid clip gain")?;
         ensure!(
             gain_db == Db::NEG_INF || (-120.0..=MAX_CLIP_GAIN_DB).contains(&db),

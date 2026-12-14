@@ -174,6 +174,59 @@ fn new_import_save_and_reopen_through_rune_dialogs() -> anyhow::Result<()> {
     rt.frame(0.016);
     assert_eq!(rt.state.song.clips, 1);
     assert_eq!(rt.state.song.doc().tracks()[0].clips()[0].name(), "beat");
+    rt.poll = Some(poll);
+    rt.click("edit");
+    rt.click("right");
+    assert_eq!(
+        rt.state.selected().unwrap().start().get(),
+        rizz_core::PPQ / 4,
+        "{}",
+        rt.state.notice
+    );
+    rt.click("copy");
+    rt.click("track-add");
+    rt.click("paste");
+    assert_eq!(rt.state.track, 1);
+    assert_eq!(rt.state.song.clips, 2, "{}", rt.state.notice);
+    rt.click("loop-1");
+    assert!(rt.state.song.doc().loop_enabled());
+    rt.click("tempo-up");
+    assert_eq!(rt.state.song.doc().tempo().get(), 121.);
+    let channel = rt.state.song.doc().tracks()[1].id();
+    rt.click("mixer");
+    rt.click(&format!("mix-mute-{channel}"));
+    assert!(rt.state.song.doc().tracks()[1].mute());
+    rt.click("devices");
+    rt.click("fx-add-filter");
+    assert_eq!(rt.state.song.doc().tracks()[1].devices().len(), 1);
+    rt.click("export");
+    rt.click("depth-1");
+    rt.click("range-loop");
+    rt.click("render");
+    await_audio(&mut rt, |s| !s.output.busy());
+    let output = fs::read_dir(&folder)?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("Rune Mix ")
+        })
+        .unwrap_or_else(|| panic!("{}", rt.state.notice));
+    let bytes = fs::read(output)?;
+    assert_eq!(&bytes[..4], b"RIFF");
+    assert_eq!(&bytes[34..36], &24u16.to_le_bytes());
+    assert!(bytes[100..].iter().any(|b| *b > 2 && *b < 253));
+    let final_copy = folder.join("Final mix.rizz");
+    rt.click("save-as");
+    rt.resolve_file_dialog(Some(final_copy.clone())).unwrap();
+    rt.frame(0.016);
+    let reopened = Score::load(&final_copy, true)?;
+    assert_eq!(reopened.clips, 2);
+    assert_eq!(reopened.doc().tracks()[1].devices().len(), 1);
+    assert!(reopened.doc().tracks()[1].mute());
+    assert_eq!(reopened.doc().tempo().get(), 121.);
     assert_eq!(fs::read(song)?, original);
     Ok(())
 }

@@ -8,6 +8,9 @@ pub enum Page {
     Mixer,
     Devices,
     Edit,
+    Notes,
+    Drums,
+    Output,
 }
 pub enum Transition {
     Open(PathBuf),
@@ -44,12 +47,22 @@ impl Studio {
     }
     pub fn switch(&mut self, page: Page) {
         self.page = page;
-        self.pending = 1;
+        self.pending = self.pending.max(1);
+        if page == Page::Arrange || page == Page::Edit {
+            self.first = self
+                .first
+                .min(self.track)
+                .max((self.track + 1).saturating_sub(self.visible_rows.get()));
+        }
     }
     fn dirty(&self) -> bool {
         self.song.ctl.undo_stack().is_dirty()
     }
     pub fn request(&mut self, action: Transition, tx: &mut Tx) {
+        if self.output.busy() {
+            self.notice = "Wait for WAV export to finish".into();
+            return;
+        }
         if self.dirty() {
             self.prompt = Some(action);
         } else {
@@ -91,6 +104,9 @@ impl Studio {
 }
 
 pub fn close_request(s: &mut Studio, _: &mut Tx) -> CloseResponse {
+    if s.output.busy() {
+        return CloseResponse::Defer;
+    }
     if s.dirty() && !s.allow_close {
         s.prompt = Some(Transition::Close);
         CloseResponse::Defer
@@ -99,6 +115,9 @@ pub fn close_request(s: &mut Studio, _: &mut Tx) -> CloseResponse {
     }
 }
 pub fn quit_request(s: &mut Studio, _: &mut Tx) -> QuitResponse {
+    if s.output.busy() {
+        return QuitResponse::Defer;
+    }
     if s.dirty() && !s.allow_close {
         s.prompt = Some(Transition::Quit);
         QuitResponse::Defer
@@ -106,25 +125,29 @@ pub fn quit_request(s: &mut Studio, _: &mut Tx) -> QuitResponse {
         QuitResponse::Quit
     }
 }
-pub fn open(tx: &mut Tx) {
+pub fn open(s: &Studio, tx: &mut Tx) {
+    let session_id = s.session_id;
     let opts = FileDialogOptions {
         title: "Open project".into(),
         ..Default::default()
     }
     .filter("RizzDAW project", &["rizz", "json"]);
-    tx.open_file(opts, |s: &mut Studio, answer, tx| match answer {
+    tx.open_file(opts, move |s: &mut Studio, answer, tx| match answer {
+        _ if session_id != s.session_id || s.prompt.is_some() => {}
         Ok(Some(path)) => s.request(Transition::Open(path), tx),
         Ok(None) => {}
         Err(e) => s.notice = format!("Open: {e}"),
     });
 }
-pub fn import_dialog(tx: &mut Tx) {
+pub fn import_dialog(s: &Studio, tx: &mut Tx) {
+    let session_id = s.session_id;
     let opts = FileDialogOptions {
         title: "Import audio at playhead".into(),
         ..Default::default()
     }
-    .filter("Audio", &["wav", "flac", "mp3", "ogg"]);
-    tx.open_file(opts, |s: &mut Studio, answer, _| match answer {
+    .filter("PCM or float WAV", &["wav"]);
+    tx.open_file(opts, move |s: &mut Studio, answer, _| match answer {
+        _ if session_id != s.session_id || s.prompt.is_some() => {}
         Ok(Some(path)) => s.import(&path),
         Ok(None) => {}
         Err(e) => s.notice = format!("Import: {e}"),
@@ -147,9 +170,9 @@ pub fn save_dialog(s: &Studio, tx: &mut Tx, new: bool) {
         ..Default::default()
     }
     .filter("RizzDAW project", &["rizz"]);
-    let project = s.song.doc().meta().id;
+    let session_id = s.session_id;
     tx.save_file(options, move |s: &mut Studio, answer, tx| {
-        if s.song.doc().meta().id != project {
+        if session_id != s.session_id || s.prompt.is_some() {
             return;
         }
         match answer {
@@ -175,21 +198,45 @@ pub fn save_dialog(s: &Studio, tx: &mut Tx, new: bool) {
 pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
     let u = p.scale;
     let mut bar = el().size(w, 36. * u).fill(p.bg);
-    for (i, (key, title, tab)) in [
+    let mut tabs = el()
+        .key("workspaces")
+        .role("tablist")
+        .label("Workspace")
+        .size(610. * u, 36. * u);
+    let pages = [
         ("arrange", "Arrange", Page::Arrange),
         ("mixer", "Mixer", Page::Mixer),
         ("devices", "Devices", Page::Devices),
         ("edit", "Edit", Page::Edit),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        bar = bar.child(
-            p.control(key, title, 86., tab == s.page, move |s| s.switch(tab))
+        ("notes", "MIDI", Page::Notes),
+        ("drums", "Drums", Page::Drums),
+        ("export", "Export", Page::Output),
+    ];
+    for (i, (key, title, tab)) in pages.into_iter().enumerate() {
+        tabs = tabs.child(
+            p.control(key, title, 70., tab == s.page, move |s| s.switch(tab))
+                .role("tab")
+                .focusable(tab == s.page)
                 .focus_selected(tab == s.page)
-                .absolute((14. + 91. * i as f32) * u, 4. * u),
+                .on_key(move |s: &mut Studio, event, tx| {
+                    let n = pages.len();
+                    let index = match event.key {
+                        rune::Key::Left => (i + n - 1) % n,
+                        rune::Key::Right => (i + 1) % n,
+                        rune::Key::Home => 0,
+                        rune::Key::End => n - 1,
+                        _ => return false,
+                    };
+                    let (key, _, tab) = pages[index];
+                    s.switch(tab);
+                    tx.focus(key, true);
+                    tx.instant();
+                    true
+                })
+                .absolute((14. + 74. * i as f32) * u, 4. * u),
         );
     }
+    bar = bar.child(tabs.absolute(0., 0.));
     for (i, (key, name)) in [
         ("new-project", "New"),
         ("open-project", "Open"),
@@ -199,32 +246,35 @@ pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
     .enumerate()
     {
         bar = bar.child(
-            p.control(key, name, 69., false, |_| {})
+            p.control(key, name, 61., false, |_| {})
                 .on_press(move |s: &mut Studio, tx: &mut Tx| match i {
-                    1 => open(tx),
+                    1 => open(s, tx),
                     _ => save_dialog(s, tx, i == 0),
                 })
-                .absolute((393. + 74. * i as f32) * u, 4. * u),
+                .absolute((618. + 65. * i as f32) * u, 4. * u),
         );
     }
     bar = bar.child(
-        p.control("import", "Import", 70., false, |_| {})
-            .on_press(|_: &mut Studio, tx: &mut Tx| import_dialog(tx))
-            .absolute(615. * u, 4. * u),
+        p.control("import", "Import", 61., false, |_| {})
+            .on_press(|s: &mut Studio, tx: &mut Tx| import_dialog(s, tx))
+            .absolute(813. * u, 4. * u),
     );
     if s.dirty() {
         bar = bar.child(
             p.label("Edited", 11., 650., p.accent)
-                .absolute(695. * u, 10. * u),
+                .absolute(884. * u, 10. * u),
         );
     }
-    bar
+    bar.child(super::edit::transport(s, p).absolute(w - 163. * u, 4. * u))
 }
 
 pub fn page(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     match s.page {
         Page::Mixer => super::mix::view(s, w, h),
+        Page::Notes => super::notes::view(s, p, w, h),
+        Page::Drums => super::drums::view(s, p, w, h),
         Page::Devices => super::fx::view(s, w, h),
+        Page::Output => super::output::view(s, p, w, h),
         _ => el().size(w, h).fill(p.panel),
     }
 }

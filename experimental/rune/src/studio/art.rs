@@ -254,6 +254,16 @@ impl Palette {
             self.control("save-copy", "Save copy", 88., false, Studio::save)
                 .absolute(568. * u, 4. * u),
         );
+        if let Some(path) = s.recovery.candidate() {
+            let path = path.to_owned();
+            strip = strip.child(
+                self.control("recover", "Recover", 82., true, |_| {})
+                    .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                        s.request(super::Transition::Open(path.clone()), tx)
+                    })
+                    .absolute(668. * u, 4. * u),
+            );
+        }
         for (i, (name, enabled)) in [
             ("Undo", s.song.ctl.undo_stack().can_undo()),
             ("Redo", s.song.ctl.undo_stack().can_redo()),
@@ -279,7 +289,7 @@ impl Palette {
             };
             strip = strip.child(button.absolute((440. + 64. * i as f32) * u, 4. * u));
         }
-        if s.zoom > 1 {
+        if s.zoom > 1 && s.recovery.candidate().is_none() {
             let width = w - 1012. * u;
             if width >= 72. * u {
                 strip = strip.child(self.navigator(s, width).absolute(674. * u, 4. * u));
@@ -432,6 +442,24 @@ impl Palette {
                 }
                 let last = tracks[s.track].clips().len().saturating_sub(1);
                 match ev.key {
+                    rune::Key::PageUp if ev.mods.alt => s.select_track(0),
+                    rune::Key::PageDown if ev.mods.alt => s.select_track(tracks.len() - 1),
+                    rune::Key::Home if ev.mods.alt => s.select_clip(s.track, 0),
+                    rune::Key::End if ev.mods.alt => s.select_clip(s.track, last),
+                    rune::Key::Home => {
+                        s.seek(0);
+                        s.left = 0.;
+                    }
+                    rune::Key::End => {
+                        let end = tracks
+                            .iter()
+                            .flat_map(|t| t.clips())
+                            .map(|c| c.end().get())
+                            .max()
+                            .unwrap_or(0);
+                        s.seek(end);
+                        s.left = s.song.end - len;
+                    }
                     rune::Key::Left => s.select_clip(s.track, s.clip.saturating_sub(1)),
                     rune::Key::Right => s.select_clip(s.track, (s.clip + 1).min(last)),
                     rune::Key::Up => s.select_track(s.track.saturating_sub(1)),
@@ -465,6 +493,17 @@ impl Palette {
                 )
                 .absolute(16. * u, 9. * u),
             );
+        body = body.child(
+            el().key("ruler")
+                .size(width, ruler)
+                .absolute(x, 0.)
+                .on_drag(move |s: &mut Studio, d, tx| {
+                    if d.phase == rune::Phase::Up && !d.cancelled() {
+                        s.seek((left + d.x.clamp(0., width) / ppt).round() as i64);
+                        tx.instant();
+                    }
+                }),
+        );
         let mut lines = Shape::new();
         let step = ((30. * u / (BAR * ppt)).ceil() as usize)
             .max(1)

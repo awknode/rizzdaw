@@ -45,6 +45,51 @@ fn has_pair_marker(clip: &Clip) -> bool {
 }
 
 impl DocumentController {
+    pub(super) fn gain_target(&self, clip: ClipId) -> Result<&Clip> {
+        self.arrange_clip(clip, Change::Fades)
+    }
+    pub fn copy_clip(&self, id: ClipId) -> Result<rizz_core::edit::ClipboardContents> {
+        self.arrange_clip(id, Change::Membership)?;
+        Ok(rizz_core::edit::copy(self.project(), &[id])?)
+    }
+
+    pub fn paste_clip(
+        &mut self,
+        contents: &rizz_core::edit::ClipboardContents,
+        track: TrackId,
+        at: i64,
+    ) -> Result<ClipId> {
+        let target = self.project().track(track).context("select a track")?;
+        editable(target)?;
+        ensure!(
+            !target.clips().iter().any(|c| has_pair_marker(c)),
+            "resolve track comps and crossfades first"
+        );
+        ensure!(contents.len() == 1 && at >= 0, "copy one clip first");
+        let clip = &contents.clips()[0];
+        let fields = unlocked(clip.passthrough())?;
+        ensure!(
+            !fields.contains_key("org.rizzdaw.link") && !has_pair_marker(clip),
+            "paired clip"
+        );
+        ensure!(
+            contents
+                .media()
+                .iter()
+                .all(|m| self.project().media().get(&m.id()) == Some(m)),
+            "clipboard source is no longer in this project"
+        );
+        self.check_end(clip, at)?;
+        let id = ClipId::new();
+        self.edit(EditCommand::PasteClips {
+            track,
+            at: Ticks(at),
+            contents: contents.clone(),
+            new_ids: vec![id],
+        })?;
+        Ok(id)
+    }
+
     fn arrange_clip(&self, id: ClipId, change: Change) -> Result<&Clip> {
         let (track, clip) = self
             .project()

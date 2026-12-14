@@ -473,7 +473,7 @@ impl Rack<'_> {
                     }
                     if d.cancelled() {
                         if let Some(start) = s.fx.drag_start.take() {
-                            s.run(|c| c.cancel_builtin_drag(&start));
+                            s.run(|c| c.cancel_builtin_drag(&start, device, key));
                         }
                     } else if d.press_mods().shift {
                         let next = if d.dx == 0. {

@@ -179,6 +179,19 @@ impl DocumentController {
         )?;
         let next = apply(&staged, &EditCommand::AddClip { track, clip })?;
         let limit = project::snapshot_limit(&next, rate)?;
+        // Reopening applies the reduced snapshot limit to *all* files.
+        // Verify that a new import cannot strand the existing media.
+        for existing in self.project().media().values() {
+            use rizz_persist::paths::{MediaLocation, resolve_verified_media};
+            let original = match resolve_verified_media(existing, Some(self.source()))? {
+                MediaLocation::Absolute(p) | MediaLocation::Relative(p) => p,
+                MediaLocation::Missing => anyhow::bail!("Existing audio source missing"),
+            };
+            ensure!(
+                original.metadata()?.len() <= limit,
+                "Existing source would exceed the new snapshot limit"
+            );
+        }
         let frames = media.length_frames();
         let engine_frames = if rate == media.native_rate() {
             0

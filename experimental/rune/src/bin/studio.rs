@@ -7,10 +7,18 @@ mod journey;
 
 #[path = "../studio/art.rs"]
 mod art;
+#[path = "../studio/drums.rs"]
+mod drums;
+#[path = "../studio/edit.rs"]
+mod edit;
 #[path = "../studio/fx.rs"]
 mod fx;
 #[path = "../studio/mix.rs"]
 mod mix;
+#[path = "../studio/notes.rs"]
+mod notes;
+#[path = "../studio/output.rs"]
+mod output;
 #[path = "../studio/score.rs"]
 mod score;
 #[path = "../studio/session.rs"]
@@ -24,6 +32,12 @@ use std::cell::Cell;
 use std::path::PathBuf;
 
 pub struct Studio {
+    notes: notes::State,
+    drums: drums::State,
+    recovery: rizzdaw_rune::controller::recovery::Recovery,
+    session_id: rizz_core::ProjectId,
+    edit: edit::State,
+    output: output::State,
     mix: mix::State,
     fx: fx::State,
     page: Page,
@@ -71,6 +85,12 @@ impl Studio {
             .and_then(|t| t.clips().get(clip))
             .map_or(0, |c| c.start().get());
         Self {
+            notes: Default::default(),
+            drums: Default::default(),
+            recovery: Default::default(),
+            session_id: rizz_core::ProjectId::new(),
+            edit: Default::default(),
+            output: Default::default(),
             mix: Default::default(),
             fx: Default::default(),
             page: Page::Arrange,
@@ -118,8 +138,8 @@ impl Studio {
                         || a.clips().len() != b.clips().len()
                         || (a.clips().as_ptr() != b.clips().as_ptr()
                             && a.clips().iter().zip(b.clips()).any(|(a, b)| {
-                                (a.id(), a.start(), a.end(), a.media())
-                                    != (b.id(), b.start(), b.end(), b.media())
+                                (a.id(), a.start(), a.end(), a.media(), a.passthrough())
+                                    != (b.id(), b.start(), b.end(), b.media(), b.passthrough())
                             }))
                 })
             {
@@ -237,8 +257,16 @@ impl Studio {
 }
 
 fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
+    let mut finished = output::poll(s, tx);
+    if let Some(message) = s.recovery.tick(&s.song.ctl) {
+        s.notice = message;
+        finished = true;
+    }
+    if let Some(delay) = s.recovery.next_wake() {
+        tx.wake_after(delay);
+    }
     if s.lost {
-        return false;
+        return finished;
     }
     let info = s.song.ctl.telemetry();
     if info.device_lost || info.status.fault_reset {
@@ -257,7 +285,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
         if !s.null {
             tx.wake_after(std::time::Duration::from_millis(550));
         }
-        return false;
+        return finished;
     }
     s.position = info.position_ticks;
     s.cursor_position();
@@ -293,7 +321,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     } else if !s.null {
         tx.wake_after(std::time::Duration::from_millis(550));
     }
-    was != s.playing || s.page == Page::Mixer
+    finished || was != s.playing || s.page == Page::Mixer
 }
 
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
@@ -302,7 +330,9 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let scale = palette.scale;
     let top = 124.0 * scale;
     let footer = 27.0 * scale;
-    let bottom = if !s.detail {
+    let bottom = if s.page == Page::Edit {
+        164. * scale
+    } else if !s.detail {
         0.0
     } else {
         (s.inspector_offset
@@ -345,13 +375,15 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         });
     tree = tree.child(palette.header(s, w));
     tree = tree.child(session::toolbar(s, &palette, w).absolute(0., 88. * scale));
-    if s.page == Page::Arrange {
+    if matches!(s.page, Page::Arrange | Page::Edit) {
         tree = tree.child(
             palette
                 .arrangement(s, w, (h - top - bottom - footer).max(1.0))
                 .absolute(0.0, top),
         );
-        if s.detail {
+        if s.page == Page::Edit {
+            tree = tree.child(edit::dock(s, &palette, w, bottom).absolute(0., h - bottom - footer));
+        } else if s.detail {
             tree = tree.child(
                 palette
                     .detail(s, w, bottom)
@@ -392,7 +424,9 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     } else {
         tree = tree.child(session::page(s, &palette, w, h - top - footer).absolute(0., top));
     }
-    let footer_text = if !s.notice.is_empty() {
+    let footer_text = if s.output.busy() {
+        "Rendering WAV snapshot…    /    You can keep editing".to_string()
+    } else if !s.notice.is_empty() {
         s.notice.chars().take(82).collect()
     } else if s.page != Page::Arrange {
         "Ctrl+1  Arrange     Ctrl+2  Mixer     Ctrl+3  Devices     Ctrl+4  Edit     Esc  Return to arrangement".to_owned()
@@ -453,18 +487,24 @@ fn main() -> anyhow::Result<()> {
                 return false;
             }
             match &event.key {
-                rune::Key::Command('o') => session::open(tx),
-                rune::Key::Command('i') => session::import_dialog(tx),
+                rune::Key::Command('o') => session::open(s, tx),
+                rune::Key::Command('i') => session::import_dialog(s, tx),
                 rune::Key::Command('n') => session::save_dialog(s, tx, true),
                 rune::Key::Command('s') => session::save_dialog(s, tx, false),
                 rune::Key::Command('1') => s.switch(Page::Arrange),
                 rune::Key::Command('2') => s.switch(Page::Mixer),
                 rune::Key::Command('3') => s.switch(Page::Devices),
                 rune::Key::Command('4') => s.switch(Page::Edit),
+                rune::Key::Command('5') => s.switch(Page::Notes),
+                rune::Key::Command('6') => s.switch(Page::Drums),
+                rune::Key::Text(k) if event.mods.alt && k == "1" => s.switch(Page::Notes),
+                rune::Key::Text(k) if event.mods.alt && k == "2" => s.switch(Page::Drums),
+                rune::Key::Command('e') => s.switch(Page::Edit),
+                rune::Key::Command('8') => s.switch(Page::Output),
                 rune::Key::Text(k) if k == " " && !event.mods.cmd => s.toggle(),
                 rune::Key::Command('z') if !event.mods.shift => s.run(|c| c.undo().map(|_| ())),
                 rune::Key::Command('z' | 'y') => s.run(|c| c.redo().map(|_| ())),
-                _ => return false,
+                _ => return edit::shortcut(s, event),
             }
             true
         }),
@@ -475,6 +515,9 @@ fn main() -> anyhow::Result<()> {
             ("mixer", |s| s.switch(Page::Mixer)),
             ("devices", |s| s.switch(Page::Devices)),
             ("edit", |s| s.switch(Page::Edit)),
+            ("notes", |s| s.switch(Page::Notes)),
+            ("drums", |s| s.switch(Page::Drums)),
+            ("export", |s| s.switch(Page::Output)),
         ],
         ..AppSpec::without_init("RizzDAW  /  Rune", (1440., 900.), view)
     }

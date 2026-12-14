@@ -208,7 +208,34 @@ impl Audio {
         Ok(())
     }
 
+    // Same scalar parameter path as the desktop. Retain the pinned plan's
+    // atomic parameter block, never borrow a processor on the UI thread.
+    pub fn write_param(&self, device: rizz_core::DeviceId, key: &str, value: f32) -> bool {
+        let (Some(block), Some(descs)) = (
+            self.plan.device_params(device),
+            self.plan.device_param_descs(device),
+        ) else {
+            return false;
+        };
+        let Some((index, desc)) = descs.iter().enumerate().find(|(_, d)| d.key == key) else {
+            return false;
+        };
+        block.set(index, desc.clamp(value));
+        true
+    }
+
     pub fn fast_mix(&mut self, command: &EditCommand) -> Result<bool> {
+        if let EditCommand::SetParam { device, key, value } = command {
+            self.ensure_ready()?;
+            return Ok(self.write_param(*device, key, *value));
+        }
+        if let EditCommand::SetMasterVolume { volume_db } = command {
+            self.ensure_ready()?;
+            self.plan
+                .master_mix_params()
+                .set(MIX_VOLUME_SLOT, volume_db.get().max(VOLUME_FLOOR_DB));
+            return Ok(true);
+        }
         let EditCommand::SetTrackMix { track, mix } = command else {
             return Ok(false);
         };

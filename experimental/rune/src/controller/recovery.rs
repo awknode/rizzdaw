@@ -94,6 +94,13 @@ pub struct Recovery {
 }
 
 impl Recovery {
+    pub fn next_wake(&self) -> Option<std::time::Duration> {
+        if self.write.is_some() || self.scan.is_some() {
+            return Some(std::time::Duration::from_millis(150));
+        }
+        self.since
+            .map(|t| AutosavePolicy::DEFAULT_INTERVAL.saturating_sub(t.elapsed()))
+    }
     fn bind(&mut self, ctl: &Controller) -> Result<()> {
         if self.source != ctl.source() {
             // A detached writer still owns the old source and snapshot. Its result
@@ -135,7 +142,13 @@ impl Recovery {
                     .map_err(|_| anyhow!("snapshot worker failed"))??,
             );
         }
-        if !ctl.undo_stack().is_dirty() {
+        if !ctl.undo_stack().is_dirty()
+            || ctl.undo_stack().in_gesture()
+            || self
+                .saved
+                .as_ref()
+                .is_some_and(|d| Arc::ptr_eq(d, ctl.project()))
+        {
             self.since = None;
         } else if now.duration_since(*self.since.get_or_insert(now))
             >= AutosavePolicy::DEFAULT_INTERVAL

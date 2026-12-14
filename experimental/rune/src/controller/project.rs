@@ -119,11 +119,21 @@ pub(super) fn publish(
     extensions: &Extensions,
 ) -> Result<PathBuf> {
     let target = std::path::absolute(target)?;
-    let dir = source.parent().context("source has no directory")?;
+    let canonical = source
+        .parent()
+        .context("source has no directory")?
+        .canonicalize()?;
+    let dir = canonical.as_path();
     ensure!(
-        target.parent() == Some(dir) && target != source,
+        target
+            .parent()
+            .context("missing project directory")?
+            .canonicalize()?
+            == dir
+            && target.file_name() != source.file_name(),
         "choose a new sibling file"
     );
+    let target = dir.join(target.file_name().context("missing project filename")?);
     ensure!(
         target
             .extension()
