@@ -28,6 +28,7 @@ pub mod lanes;
 pub mod library;
 mod live_params;
 mod mix;
+pub mod stretch;
 pub(crate) mod track_tone;
 
 #[cfg(test)]
@@ -131,6 +132,7 @@ pub struct Session {
     pub(crate) plugins: Plugins,
     library: library::Library,
     pub(crate) media: Media,
+    stretch_panel: stretch::Panel,
     editor: DocumentController,
     extensions: Arc<Extensions>,
     saved_extensions: Arc<Extensions>,
@@ -183,6 +185,7 @@ impl Session {
             plugins,
             library: library::Library::default(),
             media,
+            stretch_panel: Default::default(),
             editor: DocumentController::new(doc.clone()),
             saved_extensions: extensions.clone(),
             extensions,
@@ -355,6 +358,7 @@ impl Session {
         self.extensions = Arc::new(ext);
         self.saved_extensions = self.extensions.clone();
         self.studio_epoch += 1;
+        self.stretch_panel = Default::default();
         self.saved = (!recovered).then(|| doc.clone());
         self.editor = DocumentController::new(doc);
         self.source = source;
@@ -637,6 +641,7 @@ impl Session {
     }
 
     pub(crate) fn begin_frame(&mut self) -> Result<(), String> {
+        self.stretch_panel.begin_frame();
         let now = Instant::now();
         let changed = self.audio.poll(self.editor.document())?;
         if changed {

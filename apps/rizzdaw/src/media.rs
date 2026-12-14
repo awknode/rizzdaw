@@ -4,7 +4,7 @@ mod bounce;
 mod consolidate;
 mod freeze;
 mod stems;
-mod stretch;
+pub(crate) mod stretch;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};

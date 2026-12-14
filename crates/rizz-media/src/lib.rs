@@ -18,6 +18,7 @@ pub mod hash;
 pub mod import;
 pub mod peaks;
 pub mod resample;
+pub mod stretch;
 
 pub use buffer::DecodedBuffer;
 pub use cache::{CacheKey, CacheStats, MediaCache};
