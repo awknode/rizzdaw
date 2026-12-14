@@ -17,7 +17,7 @@ use crate::studio::{Studio, Tab};
 use crate::windows::Windows;
 use crate::{AppOptions, AppPaths, SaveKind, Session};
 use rizz_core::edit::{DeviceTarget, EditCommand};
-use rizz_core::{BuiltinKind, ConstantTempoMap, DeviceKind, Rgb, Samples, TimeMap, TrackId};
+use rizz_core::{ConstantTempoMap, DeviceKind, Rgb, Samples, TimeMap, TrackId};
 use rizz_ui::RizzUi;
 use rizz_ui::app_shell::Workspace;
 use rizz_ui::app_shell::dialogs::GuardedAction;
@@ -583,8 +583,7 @@ fn dock_input(model: &Session, files: LibraryView) -> DockInput {
     let plan = model.audio.plan.as_deref();
     // Keep the original three devices and scanned plugins at the top of
     // the insertion menu. The sidebar lists every native effect by name.
-    let mut available_devices: Vec<_> = BuiltinKind::ALL
-        .into_iter()
+    let mut available_devices: Vec<_> = rizz_dsp::available_builtins()
         .take(3)
         .map(DevicePickerEntry::builtin)
         .collect();
@@ -602,8 +601,7 @@ fn dock_input(model: &Session, files: LibraryView) -> DockInput {
         }
     }
     available_devices.extend(
-        BuiltinKind::ALL
-            .into_iter()
+        rizz_dsp::available_builtins()
             .skip(3)
             .map(DevicePickerEntry::builtin),
     );

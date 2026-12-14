@@ -121,15 +121,26 @@ impl Score {
         *budget = budget
             .checked_sub(notes.len())
             .ok_or("Plan exceeds 65536 instrument notes")?;
+        notes.sort_by_key(|n| n.start);
+        Self::place(&mut notes, clip, map, src);
+        self.allocate(notes)?;
+        Ok(true)
+    }
+
+    /// Apply trim and project placement once. Keep the untrimmed tick for
+    /// note-synced voice state even when playback starts mid-note.
+    pub(crate) fn place(notes: &mut Vec<Note>, clip: &Clip, map: &ConstantTempoMap, src: i64) {
         let start = map.ticks_to_samples(clip.start()).get();
         let end = map.ticks_to_samples(clip.end()).get();
-        notes.sort_by_key(|n| n.start);
-        for mut n in notes {
+        notes.retain_mut(|n| {
             n.start = start.saturating_add(n.start.saturating_sub(src)).max(start);
             n.off = start.saturating_add(n.off.saturating_sub(src)).min(end);
-            if n.start >= n.off {
-                continue;
-            }
+            n.start < n.off
+        });
+    }
+
+    pub(crate) fn allocate(&mut self, notes: Vec<Note>) -> Result<(), &'static str> {
+        for n in notes {
             let lane = self
                 .lanes
                 .iter()
@@ -145,7 +156,15 @@ impl Score {
             self.edges.push((n.start, Edge::On(lane, n)));
             self.edges.push((n.off, Edge::Off(lane)));
         }
-        Ok(true)
+        Ok(())
+    }
+
+    /// Traverse in the same order as hosted instrument note-on events.
+    pub(crate) fn onsets(&self) -> impl Iterator<Item = (u8, Note)> + '_ {
+        self.edges.iter().filter_map(|(_, edge)| match *edge {
+            Edge::On(lane, n) => Some((lane as u8, n)),
+            _ => None,
+        })
     }
 
     pub(crate) fn finish(&mut self) {

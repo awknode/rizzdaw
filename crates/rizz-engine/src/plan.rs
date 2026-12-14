@@ -199,7 +199,18 @@ impl<T> RtCell<T> {
 pub(crate) enum DeviceProc {
     Instrument(Box<crate::instrument::Player>),
     Builtin(Box<dyn Processor>),
+    Clocked(rizz_dsp::clocked::Effect),
     Plugin(Effect),
+}
+
+impl DeviceProc {
+    pub(crate) fn reset_detector(&mut self) {
+        match self {
+            Self::Builtin(p) => p.reset(),
+            Self::Clocked(p) => p.processor().reset(),
+            Self::Plugin(_) | Self::Instrument(_) => {}
+        }
+    }
 }
 
 /// Keep timing support on native checkouts without changing the frozen
@@ -368,8 +379,17 @@ impl ClipSched {
     }
 }
 
+/// Worker-resolved native source. The counter is shared across edits; the
+/// mutable node itself is exclusively owned by the engine that claimed it.
+pub(crate) struct ForgeInfo {
+    pub(crate) id: DeviceId,
+    pub(crate) latency: u32,
+    pub(crate) nonfinite: Arc<AtomicU64>,
+}
+
 /// Immutable per-track description.
 pub(crate) struct TrackInfo {
+    pub(crate) forge: Option<ForgeInfo>,
     /// Parallel to TrackRt::inputs; None is direct, Some is a send.
     pub(crate) sends: Vec<Option<Tap>>,
     pub(crate) side_tap: Tap,
@@ -405,6 +425,7 @@ pub(crate) struct InsertKey {
 
 /// Mutable per-track state.
 pub(crate) struct TrackRt {
+    pub(crate) forge: Option<Box<crate::forge_node::ForgeNode>>,
     pub(crate) devices: Vec<DeviceRt>,
     pub(crate) l: Box<[f32]>,
     pub(crate) r: Box<[f32]>,
@@ -625,23 +646,37 @@ impl RenderPlan {
         self.device(id).map(|d| d.descs)
     }
 
+    fn forge(&self, id: DeviceId) -> Option<&ForgeInfo> {
+        self.tracks
+            .iter()
+            .filter_map(|t| t.forge.as_ref())
+            .find(|f| f.id == id)
+    }
+
     /// Non-finite samples scrubbed at this device's output so far (R-RT-03).
     /// The counter carries over across recompiles that keep the device.
     #[must_use]
     pub fn device_nonfinite_count(&self, id: DeviceId) -> Option<u64> {
-        self.device(id).map(|d| d.nonfinite.load(Ordering::Relaxed))
+        self.device(id)
+            .map(|d| &d.nonfinite)
+            .or_else(|| self.forge(id).map(|f| &f.nonfinite))
+            .map(|count| count.load(Ordering::Relaxed))
     }
 
     /// Reported latency of a device in samples (R-ENG-05, R-DSP-04).
     #[must_use]
     pub fn device_latency(&self, id: DeviceId) -> Option<u32> {
-        self.device(id).map(|d| d.latency)
+        self.device(id)
+            .map(|d| d.latency)
+            .or_else(|| self.forge(id).map(|f| f.latency))
     }
 
     /// Whether the device has a working processor (`false` = pass-through).
     #[must_use]
     pub fn device_available(&self, id: DeviceId) -> Option<bool> {
-        self.device(id).map(|d| d.has_instance)
+        self.device(id)
+            .map(|d| d.has_instance)
+            .or_else(|| self.forge(id).map(|_| true))
     }
 
     /// The track's mixer block ([`TRACK_MIX_PARAMS`]).
@@ -872,7 +907,7 @@ impl Compiler<'_> {
         }
         let mut tracks = Vec::with_capacity(doc.tracks().len());
         let mut track_rts = Vec::with_capacity(doc.tracks().len());
-        let mut note_budget = 65536;
+        let mut note_budget = 65536_usize;
         let mut lanes = Vec::new();
         for track in doc.tracks() {
             match crate::automation::Lanes::read(track) {
@@ -893,6 +928,10 @@ impl Compiler<'_> {
             }
         }
         let mut has_score = false;
+        let mut occupied = std::collections::BTreeSet::new();
+        if doc.tracks().iter().any(|t| t.native_instrument().is_some()) {
+            occupied.extend(doc.tracks().iter().flat_map(|t| t.clips()).map(|c| c.id()));
+        }
         for route in &graph.routes {
             let t = &doc.tracks()[route.document_index];
             let (mut devices, device_rts) = self.devices(t.devices(), doc.tempo().get() as f32)?;
@@ -903,7 +942,8 @@ impl Compiler<'_> {
                 );
                 return Err(self.report);
             }
-            has_score |= devices.first().is_some_and(|d| d.score.is_some());
+            let hosted = devices.first().is_some_and(|d| d.score.is_some());
+            has_score |= hosted;
             let mut score = None;
             if let Some(first) = devices.first_mut()
                 && first.enabled
@@ -916,9 +956,51 @@ impl Compiler<'_> {
                 }
                 score = Some(s);
             }
+            let mut forge = None;
+            let mut forge_info = None;
+            if let Some(slot) = t.native_instrument().filter(|s| s.enabled) {
+                let mut prepare = || {
+                    if hosted {
+                        return Err("Track already has a hosted instrument");
+                    }
+                    let source =
+                        crate::forge_score::read(doc, t, slot.id, &time_map, &mut occupied)?;
+                    let left = note_budget
+                        .checked_sub(source.notes.len())
+                        .ok_or("Plan exceeds 65536 instrument notes")?;
+                    let patch = self.processors.forge_patch(doc, t, &source)?;
+                    let node =
+                        crate::forge_node::ForgeNode::prepare(time_map, patch, &source.notes)
+                            .map_err(|_| "Unsupported Forge patch or score")?;
+                    Ok((node, left))
+                };
+                match prepare() {
+                    Ok((node, left)) => {
+                        let latency = node.latency_frames();
+                        self.reserve_delay(2 * u64::from(latency))?;
+                        let nonfinite = self
+                            .previous
+                            .and_then(|p| p.forge(slot.id))
+                            .map(|old| old.nonfinite.clone())
+                            .unwrap_or_default();
+                        forge_info = Some(ForgeInfo {
+                            id: slot.id,
+                            latency,
+                            nonfinite,
+                        });
+                        forge = Some(Box::new(node));
+                        note_budget = left;
+                        has_score = true;
+                    }
+                    Err(reason) => self.report.warn(
+                        CompileIssueKind::Validation,
+                        format!("{}: {reason}; using Forge compatibility print", t.name()),
+                    ),
+                }
+            }
             let mut clips = Vec::with_capacity(t.clips().len());
             let mut earlier_end = Ticks::ZERO;
-            for (i, c) in t.clips().iter().enumerate() {
+            for (i, c) in t.clips().iter().enumerate().filter(|_| forge.is_none()) {
                 if i >= 2 {
                     earlier_end = earlier_end.max(t.clips()[i - 2].end());
                 }
@@ -957,7 +1039,8 @@ impl Compiler<'_> {
             if let Some(s) = score {
                 s.finish();
             }
-            let latency: u32 = devices.iter().map(|d| d.latency).sum();
+            let latency = devices.iter().map(|d| d.latency).sum::<u32>()
+                + forge_info.as_ref().map_or(0, |f| f.latency);
             let mix = ParamBlock::from_descs(TRACK_MIX_PARAMS);
             mix.set(MIX_VOLUME_SLOT, volume_param(t.volume_db().get()));
             mix.set(MIX_PAN_SLOT, PAN_DESC.clamp(t.pan()));
@@ -981,6 +1064,7 @@ impl Compiler<'_> {
                 || route.side.is_some();
             let sr = cfg.sample_rate;
             track_rts.push(TrackRt {
+                forge,
                 devices: device_rts,
                 l: vec![0.0; cfg.max_block].into_boxed_slice(),
                 r: vec![0.0; cfg.max_block].into_boxed_slice(),
@@ -1006,6 +1090,7 @@ impl Compiler<'_> {
                 meter: MeterAcc::new(sr),
             });
             tracks.push(TrackInfo {
+                forge: forge_info,
                 sends: Vec::new(),
                 side_tap: route.duck.key_tap,
                 pre: false,
@@ -1056,8 +1141,20 @@ impl Compiler<'_> {
                 }
             }
         }
+        // Timed inserts need positions without automation too. Check the
+        // signature: a recompile can acquire its running instance at swap.
+        let mut timed = false;
+        for d in tracks.iter().flat_map(|t| &t.devices).chain(&mdevices) {
+            if let DeviceSig::Builtin(kind) = d.sig
+                && rizz_dsp::clocked::Effect::requires_time(kind)
+            {
+                history_len = history_len.max(d.arrival);
+                timed = true;
+            }
+        }
         self.reserve_delay(history_len as u64)?;
         let position_count = if !lanes.is_empty()
+            || timed
             || has_score
             || history_len > 0
             || track_rts.iter().any(|rt| rt.channel.is_some())
@@ -1192,6 +1289,11 @@ impl Compiler<'_> {
             deps: Vec::new(),
         });
         let mut arrivals = vec![0; n + 1];
+        for (arrival, track) in arrivals.iter_mut().zip(tracks.iter()) {
+            if let Some(forge) = &track.forge {
+                *arrival = forge.latency;
+            }
+        }
         let mut departures = vec![0; n];
         for (i, route) in routes.iter().enumerate() {
             let mut signal = arrivals[i];
@@ -1221,8 +1323,9 @@ impl Compiler<'_> {
             let key = route.side.map_or(0, |j| departures[j]);
             departures[i] = signal.max(key);
             tracks[i].departure = departures[i] as usize;
-            if !tracks[i].clips.is_empty() {
-                states[i].clip_delay = self.delay(arrivals[i])?;
+            if !tracks[i].clips.is_empty() || tracks[i].forge.is_some() {
+                let intrinsic = tracks[i].forge.as_ref().map_or(0, |f| f.latency);
+                states[i].clip_delay = self.delay(arrivals[i] - intrinsic)?;
             }
             if let Some(j) = route.side {
                 tracks[j].pre |= route.duck.key_tap == Tap::PreFader;
@@ -1471,6 +1574,22 @@ impl Compiler<'_> {
             )
         } else {
             match slot.kind() {
+                DeviceKind::Builtin(kind)
+                    if let Some(mut clocked) = self.processors.create_clocked(*kind) =>
+                {
+                    let p = clocked.processor();
+                    p.set_sample_rate(cfg.sample_rate, cfg.max_block);
+                    let descs = p.params();
+                    let latency = p.latency_samples();
+                    let block = Arc::new(draft_params_for(descs));
+                    (
+                        Some(DeviceProc::Clocked(clocked)),
+                        latency,
+                        descs,
+                        block,
+                        true,
+                    )
+                }
                 DeviceKind::Builtin(kind) => match self.processors.create(*kind, slot) {
                     Ok(mut p) => {
                         p.set_sample_rate(cfg.sample_rate, cfg.max_block);
@@ -1592,7 +1711,7 @@ impl Compiler<'_> {
 }
 
 /// `v * to / from`, rounded half away from zero.
-fn rescale(v: i64, to: u32, from: u32) -> i64 {
+pub(crate) fn rescale(v: i64, to: u32, from: u32) -> i64 {
     if from == 0 {
         return v;
     }

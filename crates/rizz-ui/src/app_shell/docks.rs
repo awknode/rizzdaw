@@ -176,7 +176,7 @@ pub fn browser(ui: &mut Ui, layout: &mut LayoutState, state: &mut DockState, mod
     let devices = model
         .insertable_devices()
         .into_iter()
-        .take(BuiltinKind::ALL.len())
+        .take(rizz_dsp::available_builtins().count())
         .collect();
     let (items, icon): (Vec<String>, Icon) = match layout.browser_tab {
         BrowserTab::Files => (
@@ -627,8 +627,7 @@ fn device_chain_panel(
                     Some(card)
                 })
                 .collect(),
-            available_devices: BuiltinKind::ALL
-                .into_iter()
+            available_devices: rizz_dsp::available_builtins()
                 .map(DevicePickerEntry::builtin)
                 .collect(),
         };

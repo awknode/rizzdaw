@@ -35,7 +35,7 @@ proptest! {
         chunk in 1usize..2048,
         sr in prop_oneof![Just(44_100u32), Just(48_000), Just(96_000), Just(22_050)],
     ) {
-        let mut p = create_builtin(KINDS[kind]);
+        let mut p = create_builtin(KINDS[kind]).unwrap();
         p.set_sample_rate(sr, 2048);
         let block = ParamBlock::from_descs(p.params());
         apply(p.as_ref(), &block, &first);
@@ -61,7 +61,7 @@ proptest! {
         corners in prop::collection::vec(prop::bool::ANY, 8),
         seed in 1u32..u32::MAX,
     ) {
-        let mut p = create_builtin(KINDS[kind]);
+        let mut p = create_builtin(KINDS[kind]).unwrap();
         p.set_sample_rate(48_000, 512);
         let block = ParamBlock::from_descs(p.params());
         let norm: Vec<f32> = corners.iter().map(|&c| if c { 1.0 } else { 0.0 }).collect();
@@ -78,7 +78,7 @@ proptest! {
 #[test]
 fn nan_input_does_not_poison_state() {
     for kind in KINDS {
-        let mut p = create_builtin(kind);
+        let mut p = create_builtin(kind).unwrap();
         p.set_sample_rate(48_000, 512);
         let block = ParamBlock::from_descs(p.params());
         let (mut l, mut r) = (vec![f32::NAN; 64], vec![f32::INFINITY; 64]);

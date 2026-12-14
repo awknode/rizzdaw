@@ -31,6 +31,10 @@ impl DspProcessorFactory {
 }
 
 impl ProcessorFactory for DspProcessorFactory {
+    fn create_clocked(&self, kind: BuiltinKind) -> Option<rizz_dsp::clocked::Effect> {
+        rizz_dsp::clocked::Effect::new(kind)
+    }
+
     fn create(
         &self,
         kind: BuiltinKind,
@@ -47,7 +51,7 @@ impl ProcessorFactory for DspProcessorFactory {
                 ));
             }
         }
-        Ok(rizz_dsp::create_builtin(kind))
+        rizz_dsp::create_builtin(kind).map_err(str::to_owned)
     }
 }
 

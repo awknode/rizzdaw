@@ -786,7 +786,9 @@ impl Session {
     }
 
     fn insert(&self, name: &str) -> Result<EditCommand, String> {
-        let kind = match BuiltinKind::from_label(name) {
+        let kind = match BuiltinKind::from_label(name)
+            .filter(|&kind| !rizz_dsp::builtin_params(kind).is_empty())
+        {
             Some(kind) => DeviceKind::Builtin(kind),
             None => {
                 let plugin = self

@@ -177,7 +177,7 @@ fn stages(ui: &mut Ui, chain: &mut RackChain, macros: &[f32; 8], labels: &[Strin
     }
     ui.add_enabled_ui(count < 8, |ui| {
         ui.menu_button("+ Serial FX", |ui| {
-            for kind in BuiltinKind::ALL {
+            for kind in rizz_dsp::available_builtins() {
                 if ui.button(kind.label()).clicked() {
                     chain.stages.push(RackStage {
                         kind,

@@ -161,7 +161,7 @@ fn run_chain(
     rts: &mut [DeviceRt],
     [l, r]: [&mut [f32]; 2],
     positions: &[i64],
-    time: PluginTransport,
+    (time, map): (PluginTransport, &rizz_core::ConstantTempoMap),
     history: &crate::rt::PositionHistory,
     mut sources: Option<(&[TrackRt], &mut MasterRt)>,
 ) -> bool {
@@ -197,6 +197,32 @@ fn run_chain(
         d.bypass.process(info.enabled, l, r, |l, r| {
             match &mut d.proc {
                 None | Some(DeviceProc::Instrument(_)) => {}
+                Some(DeviceProc::Clocked(p)) if key.is_none() => {
+                    crate::automation::clocked(
+                        p,
+                        info,
+                        &d.automation,
+                        l,
+                        r,
+                        history.delayed(info.arrival, positions),
+                        map,
+                    );
+                }
+                Some(DeviceProc::Clocked(p)) => {
+                    if info.curves.is_empty() {
+                        p.processor().process_with_key(l, r, n, &info.params, key);
+                    } else {
+                        crate::automation::builtin(
+                            p.processor(),
+                            info,
+                            &d.automation,
+                            l,
+                            r,
+                            history.delayed(info.arrival, positions),
+                            key,
+                        );
+                    }
+                }
                 Some(DeviceProc::Builtin(p)) if !info.curves.is_empty() => {
                     crate::automation::builtin(
                         p.as_mut(),
@@ -286,7 +312,17 @@ pub(crate) fn process_graph(
         let (done, rest) = rt.tracks.split_at_mut(i);
         let t = &mut rest[0];
         let (l, r) = (&mut t.l[..n], &mut t.r[..n]);
-        if !info.clips.is_empty() {
+        if let (Some(node), Some(source)) = (&mut t.forge, &info.forge) {
+            let before = node.invalid_samples();
+            node.render(positions, l, r);
+            let invalid = node.invalid_samples().saturating_sub(before);
+            if invalid != 0 {
+                source
+                    .nonfinite
+                    .fetch_add(invalid, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        if !info.clips.is_empty() || info.forge.is_some() {
             t.clip_delay.process(l, r);
         }
         for (input, send) in t.inputs.iter_mut().zip(&info.sends) {
@@ -303,7 +339,7 @@ pub(crate) fn process_graph(
             &mut t.devices,
             [l, r],
             positions,
-            time,
+            (time, plan.time_map()),
             &rt.history,
             Some((done, master)),
         );
@@ -354,7 +390,7 @@ pub(crate) fn process_graph(
         &mut master.devices,
         [l, r],
         positions,
-        time,
+        (time, plan.time_map()),
         &rt.history,
         None,
     );
@@ -432,6 +468,12 @@ pub(crate) fn hand_over(
         let (o, nt) = (&mut old.tracks[oi], &mut new.tracks[ti]);
         nt.vol.continue_from(&o.vol);
         let old_info = &old_plan.tracks[oi];
+        if let (Some(current), Some(previous), Some(new), Some(old)) =
+            (&info.forge, &old_info.forge, &mut nt.forge, &mut o.forge)
+            && current.id == previous.id
+        {
+            new.transfer_from(old);
+        }
         if info.pre && old_info.pre && new_plan.config.max_block == old_plan.config.max_block {
             std::mem::swap(&mut nt.l, &mut o.l);
             std::mem::swap(&mut nt.r, &mut o.r);
@@ -556,9 +598,9 @@ pub(crate) fn carry_devices(
             std::mem::swap(&mut od.bypass, &mut nd.bypass);
             if audible
                 && reset_detector
-                && let Some(DeviceProc::Builtin(p)) = &mut nd.proc
+                && let Some(p) = &mut nd.proc
             {
-                p.reset();
+                p.reset_detector();
             }
         }
     }

@@ -30,7 +30,7 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
         let DeviceSig::Builtin(kind) = d.sig else {
             return Err("hosted device");
         };
-        let mut p = rizz_dsp::create_builtin(kind);
+        let mut p = rizz_dsp::create_builtin(kind)?;
         p.set_sample_rate(sr, n);
         if !d.has_instance || d.score.is_some() || p.latency_samples() != d.latency {
             return Err("unsupported device");
@@ -52,6 +52,9 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
     let mut tracks = Vec::new();
     let mut arrivals = vec![0; routes.len()];
     for (i, (route, t)) in routes.iter().zip(&plan.tracks).enumerate() {
+        if t.forge.is_some() {
+            return Err("native instruments require serial voice state");
+        }
         if !route.keys.is_empty() {
             return Err("worker fixtures require unkeyed inserts");
         }
@@ -68,6 +71,7 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
             || !patch.pan.is_empty()
             || !patch.cutoff.is_empty();
         tracks.push(TrackRt {
+            forge: None,
             devices: t.devices.iter().map(device).collect::<Result<_, _>>()?,
             l: audio(),
             r: audio(),

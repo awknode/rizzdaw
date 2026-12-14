@@ -59,6 +59,26 @@ pub trait ProcessorFactory {
     /// A human-readable reason; the device then passes audio through and a
     /// compile warning is reported.
     fn create(&self, kind: BuiltinKind, slot: &DeviceSlot) -> Result<Box<dyn Processor>, String>;
+
+    /// Allow a native processor to receive the transport timeline. Custom
+    /// factories still control all device creation unless they opt in.
+    fn create_clocked(&self, _kind: BuiltinKind) -> Option<rizz_dsp::clocked::Effect> {
+        None
+    }
+
+    /// Resolve the native instrument on a worker. A host opting in must
+    /// validate registry keys, render digest and backing media contents.
+    ///
+    /// # Errors
+    /// A refusal selects the whole compatibility print for this track.
+    fn forge_patch(
+        &self,
+        _doc: &rizz_core::Document,
+        _track: &rizz_core::Track,
+        _score: &crate::forge_score::Prepared,
+    ) -> Result<crate::forge_node::Patch, &'static str> {
+        Err("Host cannot verify Forge print")
+    }
 }
 
 /// A plugin's real-time half plus its reported latency (R-ENG-05).

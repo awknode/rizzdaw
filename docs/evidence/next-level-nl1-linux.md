@@ -94,3 +94,122 @@ engine targets as above passed 33 again. These are targeted results.
   7. Scoped Clippy passed. The protected three v1 blobs match `745e4ab` in
   the merged tree. Full-candidate checks and the external CLI comparison
   are separate from these results.
+
+### Integrated checks, `58182d6`
+
+* `cargo test --locked -p rizz-persist --features fault-injection --no-fail-fast`:
+  78 passed, including native extension round trips and opaque fallback.
+* `cargo test --locked -p rizz-engine -p rizzdaw-cli --no-fail-fast`: engine
+  235 passed (including one doctest), five ignored; CLI 108 passed, one
+  ignored. No failures. Protected routing blobs match `745e4ab`.
+* `cargo clippy --locked --workspace --all-targets -- -D warnings` reported
+  `cmp_owned` in `native_slot.rs`. `fa8e817` compares the test fixture as
+  JSON values instead. Repeat workspace gate queued.
+
+## `276b729` · B3 external keys
+
+Branch verification before staging, with the three protected blobs unchanged:
+
+* `cargo test --locked -p rizz-engine --test routing_keys --test routing --test routing_time --test routing_sends --test rt_safety --test transport --no-fail-fast`:
+  52 passed on `b33dc68`, including five guarded detector tests. Settled DC
+  followed by a silent key no longer opens the Gate. A bypass/resume with
+  64 frames of compensation retains the pending pulse at offset 32.
+* `cargo test --locked -p rizz-engine --lib --no-fail-fast`: 73 passed, two
+  ignored. `cargo clippy --locked -p rizz-engine --all-targets -- -D warnings` passed.
+* The application batch queued at `de52e66` was not revision-pinned.
+  `cargo test --locked -p rizzdaw --lib session::mix::` passed four, including
+  move/delete/failed edit and undo/redo. `cargo test --locked -p rizz-ui --lib views::devices::`
+  passed 11. `cargo clippy --locked -p rizzdaw -p rizz-ui --all-targets -- -D warnings` passed.
+* Review `bfea3b1` cleared the detector-history finding. Native window tests
+  and the plugin input path remain Windows handoff items.
+
+## `93da368` · simultaneous track and master capture
+
+`cargo test --locked -p rizz-engine --test listen_tap --test routing_keys
+--test rt_safety --test transport --test routing_time --no-fail-fast` passed
+40 tests. A hard-panned key drove a 12 dB duck on a separately panned
+target with a −6 dB fader. The allocation-guarded tap followed the target
+and the master matched the no-tap render at caller sizes 64, 256, 480, 512
+and 4096, including internal 64-frame splits and a short final block.
+`cargo test --locked -p rizz-engine --lib` passed 84 with two ignored.
+`cargo clippy --locked -p rizz-engine --all-targets -- -D warnings` passed.
+
+## `338c208` · standalone Forge audition
+
+The test driver ran as a temporary Cargo example on an isolated archive of
+the V8 branch (`cargo run --locked -p rizz-engine --example forge_demo --
+<new-wav>`). It rendered 18 notes through `Patch::wobble()` at 140 BPM
+and 48 kHz. The stereo float samples were bit-identical across 64, 512 and
+4096 frame partitions; raw peak 0.12499665. For audition the driver applied
+one constant gain and wrote 658,286 stereo PCM16 frames, −3.0 dBFS, zero
+rail samples. SHA-256 of `forge-338c208-140bpm.wav`:
+`c7932986766bc93b2ca63c18b672cbb2d80e325372519f5c0135ee95bd9e33ba`.
+
+The two opening notes (MIDI 34, 29) each sustain for 3,600 ticks starting
+at ticks 0 and 3,840. The 200–2,000 Hz measurement excluded the first 2,304
+and last 1,024 samples of each hold. A3 classified both as `1/8T`:
+
+| Hold | Rate (Hz) | P90−P10 (dB) | Peak-to-trough (dB) |
+|---|---:|---:|---:|
+| 1 | 7.000 | 13.113 | 20.887 |
+| 2 | 7.035 | 14.475 | 23.485 |
+
+J1 remains open for the integrated project, both tempos and its complete
+test protocol. Repeat after the V8 chase and handover corrections.
+
+## A2 / A3 · executable listening fixtures
+
+The CLI integration tree `d196ad40af076702d40a17974b6bbad35f44e349`
+plus the two A4 modules (`lowend.rs` SHA-256 prefix `49abd499fb`, `key.rs`
+prefix `3346222597`) was built in an isolated private target.
+`cargo build --locked -p rizzdaw-cli` and `cargo test --locked -p rizzdaw-cli
+--test listen --test review --no-fail-fast` passed, two new executable tests
+and four existing native review regressions. The [A1 Python suite](../listen-design.md)
+run with `RIZZ_LISTEN_CLI` pointing at that debug binary passed 12/12:
+centroid/grid, tilt, snare placement, unbiased tempo; band/depth separation,
+flat envelopes, per-beat rate changes, triplets; duck, keys, real kick
+shoulders and polarity/crest. It checks repeated JSON bytes for each fixture.
+`cargo clippy --locked -p rizz-engine -p rizzdaw-cli --all-targets -- -D warnings`
+also passed on this snapshot.
+Recheck after the low-rate polarity fix, key review and timeline validation.
+
+## `07eec8f` · frozen routing compatibility
+
+Built with `cargo build --locked -p rizzdaw-cli`. Set `RIZZDAW_V1_CLI` to
+the preserved v1 binary and `RIZZDAW_CANDIDATE_CLI` to the new debug binary.
+`cargo test --locked -p rizz-engine --test routing_compat -- --ignored --nocapture`
+passed in 2,569.44 s. All 20 `examples/**/*.rizz.json` files rendered four
+bars at block 512 with **byte-identical WAVs** in each pair. SHA-256:
+
+* v1 CLI: `2b12eec28999505c1d5673c45c512ff3d5a3670b0640c423311466ec626aaf0c`
+* candidate: `9eb7ea9b31e74ebc495629e66ab903bfffabb91d9a60a93fe1cf476419300bda`
+
+## `fa8e817` · integrated workspace and journeys
+
+* `cargo fmt --all -- --check` and `cargo clippy --locked --workspace --all-targets -- -D warnings` passed.
+* `cargo test --locked --workspace --no-fail-fast`: exit 101, 1,518 passed,
+  1 failed, 34 ignored. All seven `studio::drums::generate::tests` passed,
+  including four/eight-bar builds, short cycles, Euclidean rotation, half-time
+  conversion and exact one/two-beat fills. All prior graph failures cleared.
+  The sole failure was `rizz-ui --test shell snapshot_devices_dock_1280x720`.
+  The new image raised the dock top from y=326 to y=250; `Key high-pass`
+  overlapped `Key cutoff`. Retain the mismatch for comparison. Candidate
+  `6510dd5` lays out 4 + 4 + 3 knobs and gives the two titles wider cells.
+* `cargo test --locked -p rizz-persist --features fault-injection` passed 78/78.
+  `cargo deny --offline check licenses bans advisories`, `pwsh -NoProfile -File
+  scripts/cleanroom-check.ps1`, `python3 tools/check-cpal.py` and `python3
+  tools/check-assets.py --base origin/main` passed.
+* `cargo test --locked --manifest-path benches/perf/Cargo.toml` passed 6/6.
+  `cargo test --locked --manifest-path tests/journeys/Cargo.toml --features gui`
+  passed 18/18, including the clean and lossy punch range with all three
+  count-in settings and overdub at frame 384,000. Real WASAPI is Windows-only.
+
+## `9ad1d12` · score compiler
+
+`cargo test --locked -p rizz-engine --lib --test forge_score --test synth
+--test live_instrument --test listen_tap --test rt_safety --test transport
+--test routing_time --no-fail-fast` passed 140 tests, 2 ignored. The three
+new score tests cover trimmed and overlapping notes, original ticks, malformed
+input rollback, wrapper changes and lane exhaustion. `cargo clippy --locked
+-p rizz-engine --all-targets -- -D warnings` passed. Subsequent live host
+and duplication changes require their own verification.

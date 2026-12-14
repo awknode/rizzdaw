@@ -141,8 +141,8 @@ fn muted_and_solo_excluded_pre_keys_drive_real_devices_without_bleed() {
                     .with("key", 1.)
                     .with("threshold_db", -20.),
             );
-            let factory =
-                TestFactory::default().with(effect.id(), move || rizz_dsp::create_builtin(kind));
+            let factory = TestFactory::default()
+                .with(effect.id(), move || rizz_dsp::create_builtin(kind).unwrap());
             let patch = Patch {
                 device_keys: vec![DeviceKey {
                     device: effect.id(),
@@ -193,8 +193,8 @@ fn binding_an_internal_detector_preserves_audible_v1_audio() {
         let key = audio(&mut p, dc(0., 24000), dc(0.8, 24000));
         let source = p.add_track(key.with_mute(true));
         let device = builtin(kind);
-        let factory =
-            TestFactory::default().with(device.id(), move || rizz_dsp::create_builtin(kind));
+        let factory = TestFactory::default()
+            .with(device.id(), move || rizz_dsp::create_builtin(kind).unwrap());
         let mut signal = dc(0.4, 24000);
         signal[..211].fill(0.001);
         let t = hard_left(audio(&mut p, signal, dc(0., 24000)))

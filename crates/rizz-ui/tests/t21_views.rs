@@ -120,6 +120,20 @@ fn filter_handle_drag_emits_frequency_and_gain_in_one_gesture() {
 }
 
 #[test]
+fn compressor_key_controls_fit_one_row_and_keep_accessible_titles() {
+    let mut h = device_harness();
+    h.run_steps(3);
+    let key = h.get_by_label("Key").rect();
+    let hp = h.get_by_label("Key high-pass").rect();
+    let cutoff = h.get_by_label("Key cutoff").rect();
+    assert_eq!(key.top(), hp.top());
+    assert_eq!(hp.top(), cutoff.top());
+    assert!(key.right() <= hp.left() && hp.right() <= cutoff.left());
+    assert!(hp.width() >= 80. && cutoff.right() <= 1280.);
+    assert!(key.bottom() - h.get_by_label("Threshold").rect().top() < 230.);
+}
+
+#[test]
 fn one_param_knob_drag_is_one_gesture() {
     let mut h = device_harness();
     h.run_steps(2);
