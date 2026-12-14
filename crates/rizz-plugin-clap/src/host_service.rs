@@ -55,8 +55,9 @@ use rizz_plugin::{
     ChildScanner, PluginRegistry, ScanCache, ScanProgress, ScanSummary, SearchPaths,
 };
 
+use crate::ClapFormat;
+use crate::native::{NativeInstance, NativeProcessor};
 use crate::param_ui::{self, GenericParam};
-use crate::{CLAP_EXTENSION, ClapFormat, ClapInstance};
 
 /// Errors reported by the host service.
 #[derive(Debug, thiserror::Error)]
@@ -318,7 +319,7 @@ pub struct ManagedProcessor {
     // `Option` lets `Drop` explicitly retire the inner processor *before*
     // notifying the UI thread. Otherwise the notification could win a race
     // against the final field drop on the collector thread.
-    inner: Option<crate::ClapProcessor>,
+    inner: Option<Box<dyn NativeProcessor>>,
     keyboard: Option<Arc<crate::processor::Keyboard>>,
     instance: PluginInstanceId,
     checkout: u64,
@@ -370,7 +371,7 @@ impl Drop for ManagedProcessor {
 }
 
 enum HostedState {
-    Real(Box<ClapInstance>),
+    Real(Box<dyn NativeInstance>),
     Missing {
         reason: String,
         state: Option<Vec<u8>>,
@@ -389,16 +390,16 @@ struct HostedInstance {
 }
 
 impl HostedInstance {
-    fn real_mut(&mut self) -> Option<&mut ClapInstance> {
+    fn real_mut(&mut self) -> Option<&mut (dyn NativeInstance + 'static)> {
         match &mut self.state {
-            HostedState::Real(instance) => Some(instance),
+            HostedState::Real(instance) => Some(instance.as_mut()),
             HostedState::Missing { .. } => None,
         }
     }
 
-    fn real(&self) -> Option<&ClapInstance> {
+    fn real(&self) -> Option<&dyn NativeInstance> {
         match &self.state {
-            HostedState::Real(instance) => Some(instance),
+            HostedState::Real(instance) => Some(instance.as_ref()),
             HostedState::Missing { .. } => None,
         }
     }
@@ -501,7 +502,7 @@ impl PluginHostService {
         cache_path: impl Into<PathBuf>,
     ) {
         self.scan_service =
-            Some(ScanService::new(scanner, CLAP_EXTENSION).with_cache_path(cache_path));
+            Some(ScanService::for_hosted_plugins(scanner).with_cache_path(cache_path));
         self.search_paths = search_paths;
     }
 
@@ -606,7 +607,7 @@ impl PluginHostService {
             HostedInstance {
                 plugin_id: plugin_id.to_owned(),
                 plugin_name: name,
-                state: HostedState::Real(Box::new(instance)),
+                state: HostedState::Real(instance),
                 checkout: None,
                 active_config: None,
                 remove_when_free: false,
@@ -652,7 +653,7 @@ impl PluginHostService {
             .borrow()
             .get(&instance)
             .and_then(HostedInstance::real)
-            .is_some_and(|p| p.keyboard.is_some())
+            .is_some_and(|p| p.keyboard().is_some())
     }
 
     /// Visible, writable global controls that the instrument permits to be automated.
@@ -662,8 +663,8 @@ impl PluginHostService {
             .borrow()
             .get(&instance)
             .and_then(HostedInstance::real)
-            .filter(|p| p.keyboard.is_some())
-            .map(ClapInstance::automatable)
+            .filter(|p| p.keyboard().is_some())
+            .map(NativeInstance::automatable)
             .unwrap_or_default()
     }
 
@@ -681,7 +682,7 @@ impl PluginHostService {
         let keyboard = instances
             .get(&instance)
             .and_then(HostedInstance::real)
-            .and_then(|p| p.keyboard.as_ref())
+            .and_then(NativeInstance::keyboard)
             .ok_or("Instrument unavailable")?;
         if key >= 128 || velocity >= 128 {
             return Err("Invalid MIDI key or velocity".into());
@@ -697,7 +698,7 @@ impl PluginHostService {
             .borrow()
             .get(&instance)
             .and_then(HostedInstance::real)
-            .and_then(|p| p.keyboard.as_ref())
+            .and_then(NativeInstance::keyboard)
         {
             for k in &keyboard.0 {
                 k.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -709,7 +710,7 @@ impl PluginHostService {
         &self,
         plugin_id: &str,
         instance_id: PluginInstanceId,
-    ) -> Result<(String, ClapInstance), PluginError> {
+    ) -> Result<(String, Box<dyn NativeInstance>), PluginError> {
         let desc = self
             .registry
             .find(PluginFormatId::Clap, plugin_id)
@@ -728,13 +729,36 @@ impl PluginHostService {
                 "not a stereo effect with one stereo input and one stereo output".into(),
             ));
         }
-        let mut instance = ClapFormat::new().instantiate_clap(
-            plugin_id,
-            &InstantiateConfig {
-                instance_id,
-                path: desc.path.clone(),
-            },
-        )?;
+        let vst3 = plugin_id.starts_with("vst3:");
+        if vst3 != rizz_plugin::is_vst3_binary(&desc.path) {
+            return Err(PluginError::Unsupported(
+                "Plugin format mismatch. Rescan plugins.".into(),
+            ));
+        }
+        let mut instance: Box<dyn NativeInstance> = if vst3 {
+            // A project supplies only a class ID. Refuse stale, redirected or
+            // duplicate scan entries, including for effects on project open.
+            if !self
+                .cache
+                .entry_for_path(&desc.path)
+                .is_some_and(|e| e.is_current())
+                || self.cache.plugins().filter(|d| d.id == plugin_id).count() != 1
+                || !self.cache.plugins().any(|d| d == desc)
+            {
+                return Err(PluginError::LoadFailed(
+                    "Ambiguous or stale VST3 module. Rescan plugins.".into(),
+                ));
+            }
+            Box::new(crate::vst3::VstInstance::load(&desc.path, plugin_id)?)
+        } else {
+            Box::new(ClapFormat::new().instantiate_clap(
+                plugin_id,
+                &InstantiateConfig {
+                    instance_id,
+                    path: desc.path.clone(),
+                },
+            )?)
+        };
         if desc.is_instrument {
             instance.enable_instrument()?;
         }
@@ -742,7 +766,7 @@ impl PluginHostService {
         // snapshot. Never insert a live effect whose edits we cannot save.
         if !instance.supports_state() {
             return Err(PluginError::Unsupported(format!(
-                "{plugin_id} has no CLAP state extension"
+                "{plugin_id} does not support state capture"
             )));
         }
         Ok((desc.name.clone(), instance))
@@ -779,11 +803,7 @@ impl PluginHostService {
                         RestoreOutcome::StateError(error.to_string()),
                     )
                 } else {
-                    (
-                        name,
-                        HostedState::Real(Box::new(instance)),
-                        RestoreOutcome::Restored,
-                    )
+                    (name, HostedState::Real(instance), RestoreOutcome::Restored)
                 }
             }
             Err(error) => (
@@ -884,7 +904,7 @@ impl PluginHostService {
             .borrow()
             .get(&instance)
             .and_then(HostedInstance::real)
-            .is_some_and(ClapInstance::is_active)
+            .is_some_and(NativeInstance::is_active)
     }
 
     /// Instances whose processors are currently checked out by plans. The app
@@ -972,7 +992,7 @@ impl PluginHostService {
             instance.activate(sample_rate, max_block as u32)?;
             *active_config = Some(wanted);
         }
-        let processor = instance.take_processor()?;
+        let processor = instance.checkout()?;
         let latency = instance.latency_samples();
         let checkout = self.next_checkout.get();
         self.next_checkout.set(checkout.wrapping_add(1).max(1));
@@ -980,7 +1000,7 @@ impl PluginHostService {
         Ok((
             Box::new(ManagedProcessor {
                 inner: Some(processor),
-                keyboard: instance.keyboard.clone(),
+                keyboard: instance.keyboard().cloned(),
                 instance: instance_id,
                 checkout,
                 releases: self.release_tx.clone(),
@@ -1263,7 +1283,7 @@ impl PluginHostService {
             .borrow()
             .get(&instance_id)
             .and_then(HostedInstance::real)
-            .is_some_and(ClapInstance::is_editor_open)
+            .is_some_and(NativeInstance::is_editor_open)
     }
 
     /// Opens the plugin editor with the required title

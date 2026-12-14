@@ -1,0 +1,441 @@
+//! VST3 checkout: one active IAudioProcessor borrowed from the UI instance.
+//! ProcessData and all COM lists are borrowed only for the synchronous process
+//! call (Steinberg ivstaudioprocessor.h, ivstparameterchanges.h, ivstevents.h).
+
+use std::cell::Cell;
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use clack_host::events::spaces::CoreEventSpace;
+use rizz_core::plugin_api::{ParamEvent, PluginError, PluginParamChange, PluginProcessor};
+use vst3::Steinberg::Vst::Event_::EventTypes_::{kNoteOffEvent, kNoteOnEvent};
+use vst3::Steinberg::Vst::{
+    AudioBusBuffers, AudioBusBuffers__type0, Event, Event__type0, IAudioProcessor,
+    IAudioProcessorTrait, IEventList, IEventListTrait, IParameterChanges, NoteOffEvent,
+    NoteOnEvent, ProcessData, ProcessModes_, SymbolicSampleSizes_,
+};
+use vst3::Steinberg::{kInvalidArgument, kNotImplemented, kResultFalse, kResultOk, tresult};
+use vst3::{Class, ComRef, ComWrapper};
+
+use crate::{CHANGE_QUEUE_CAPACITY, InstrumentEvents, PARAM_QUEUE_CAPACITY};
+use params::Changes;
+
+mod params;
+
+#[cfg(test)]
+mod tests;
+
+// Covers the engine instrument scheduler's entire event bank (including
+// reserved note releases). UI edits have their own additional budget.
+const BLOCK_EVENTS: usize = 4096;
+
+struct AudioQueues {
+    edits: rtrb::Consumer<(u32, f64)>,
+    changes: rtrb::Producer<PluginParamChange>,
+}
+
+struct UiQueues {
+    edits: rtrb::Producer<(u32, f64)>,
+    changes: rtrb::Consumer<PluginParamChange>,
+    available: Option<AudioQueues>,
+}
+
+/// Non-RT endpoints. Only UI operations and checkout/retirement take the
+/// mutex; the processor owns the other SPSC endpoints for its whole lifetime.
+pub(crate) struct Controls {
+    ids: Vec<u32>,
+    ui: Mutex<UiQueues>,
+    failed: AtomicBool,
+}
+
+impl Controls {
+    pub(crate) fn new(ids: &[u32]) -> Arc<Self> {
+        let mut ids = ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        let (edits, from_ui) = rtrb::RingBuffer::new(PARAM_QUEUE_CAPACITY);
+        let (to_ui, changes) = rtrb::RingBuffer::new(CHANGE_QUEUE_CAPACITY);
+        Arc::new(Self {
+            ids,
+            ui: Mutex::new(UiQueues {
+                edits,
+                changes,
+                available: Some(AudioQueues {
+                    edits: from_ui,
+                    changes: to_ui,
+                }),
+            }),
+            failed: AtomicBool::new(false),
+        })
+    }
+
+    fn ui(&self) -> MutexGuard<'_, UiQueues> {
+        self.ui.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
+    /// VST3 parameters use normalized values throughout, including automation.
+    pub(crate) fn set(&self, id: u32, value: f64) -> Result<(), PluginError> {
+        if !(0.0..=1.0).contains(&value) || self.ids.binary_search(&id).is_err() {
+            return Err(PluginError::Other("Invalid VST3 parameter or value".into()));
+        }
+        self.ui()
+            .edits
+            .push((id, value))
+            .map_err(|_| PluginError::Other("VST3 parameter queue full".into()))
+    }
+
+    pub(crate) fn pending(&self) -> bool {
+        self.ui().edits.slots() != PARAM_QUEUE_CAPACITY
+    }
+
+    pub(crate) fn take_changes(&self) -> Vec<PluginParamChange> {
+        let mut ui = self.ui();
+        let n = ui.changes.slots();
+        (0..n).filter_map(|_| ui.changes.pop().ok()).collect()
+    }
+
+    pub(crate) fn failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
+    }
+}
+
+struct Notes {
+    events: Box<[Cell<Event>]>,
+    count: Cell<usize>,
+}
+
+impl Notes {
+    fn new(instrument: bool) -> ComWrapper<Self> {
+        // SAFETY: zero is a valid note-on Event, with no pointer payload.
+        let blank = unsafe { std::mem::zeroed::<Event>() };
+        ComWrapper::new(Self {
+            events: vec![Cell::new(blank); if instrument { BLOCK_EVENTS } else { 0 }]
+                .into_boxed_slice(),
+            count: Cell::default(),
+        })
+    }
+
+    fn push(&self, offset: i32, id: i32, pitch: i16, velocity: f32) {
+        let i = self.count.get();
+        let Some(slot) = self.events.get(i) else {
+            return;
+        };
+        if !(0..=127).contains(&pitch) || !(0.0..=1.0).contains(&velocity) {
+            return;
+        }
+        let (kind, data) = if velocity == 0.0 {
+            (
+                kNoteOffEvent,
+                Event__type0 {
+                    noteOff: NoteOffEvent {
+                        channel: 0,
+                        pitch,
+                        velocity,
+                        noteId: id,
+                        tuning: 0.0,
+                    },
+                },
+            )
+        } else {
+            (
+                kNoteOnEvent,
+                Event__type0 {
+                    noteOn: NoteOnEvent {
+                        channel: 0,
+                        pitch,
+                        tuning: 0.0,
+                        velocity,
+                        length: 0,
+                        noteId: id,
+                    },
+                },
+            )
+        };
+        slot.set(Event {
+            busIndex: 0,
+            sampleOffset: offset,
+            ppqPosition: 0.0,
+            flags: 0,
+            r#type: kind as u16,
+            __field0: data,
+        });
+        self.count.set(i + 1);
+    }
+}
+
+impl Class for Notes {
+    type Interfaces = (IEventList,);
+}
+
+impl IEventListTrait for Notes {
+    unsafe fn getEventCount(&self) -> i32 {
+        self.count.get() as i32
+    }
+
+    unsafe fn getEvent(&self, index: i32, event: *mut Event) -> tresult {
+        let i = index as usize;
+        if event.is_null() {
+            return kInvalidArgument;
+        }
+        let Some(slot) = self.events.get(i).filter(|_| i < self.count.get()) else {
+            return kResultFalse;
+        };
+        // SAFETY: IEventList::getEvent requires a writable Event reference.
+        unsafe { event.write(slot.get()) };
+        kResultOk
+    }
+
+    unsafe fn addEvent(&self, _: *mut Event) -> tresult {
+        kResultFalse // Input list only.
+    }
+}
+
+pub(crate) struct VstProcessor {
+    processor: *mut IAudioProcessor,
+    controls: Arc<Controls>,
+    queues: Option<AudioQueues>,
+    started: bool,
+    instrument: bool,
+    input: [Vec<f32>; 2],
+    output: [Vec<f32>; 2],
+    automation: ComWrapper<Changes>,
+    feedback: ComWrapper<Changes>,
+    notes: ComWrapper<Notes>,
+}
+
+// SAFETY: checkout gives exclusive processing access until drop. The instance
+// keeps the activated processor and module alive. The COM lists (and their
+// internal Rc/Cell storage) move together, never escaping a process call or
+// shared with the controller, and are accessed on just the processing thread.
+unsafe impl Send for VstProcessor {}
+
+impl VstProcessor {
+    /// The UI must retain the active component and plugin library, and not
+    /// allow another checkout or deactivation, until this processor retires.
+    pub(crate) fn new(
+        processor: *mut IAudioProcessor,
+        controls: Arc<Controls>,
+        max_block: usize,
+        instrument: bool,
+    ) -> Self {
+        let queues = controls.ui().available.take();
+        let valid = queues.is_some()
+            && !processor.is_null()
+            && (1..=i32::MAX as usize).contains(&max_block);
+        controls.failed.store(!valid, Ordering::Release);
+        let size = if valid { max_block } else { 0 };
+        Self {
+            processor,
+            queues,
+            started: false,
+            instrument,
+            input: std::array::from_fn(|_| vec![0.0; if instrument { 0 } else { size }]),
+            output: std::array::from_fn(|_| vec![0.0; size]),
+            automation: Changes::new(&controls.ids, BLOCK_EVENTS + PARAM_QUEUE_CAPACITY, false),
+            feedback: Changes::new(&controls.ids, CHANGE_QUEUE_CAPACITY, true),
+            notes: Notes::new(instrument),
+            controls,
+        }
+    }
+
+    pub(crate) const PRINT_EVENT_LIMIT: usize = BLOCK_EVENTS;
+
+    pub(crate) fn play(&mut self, l: &mut [f32], r: &mut [f32], events: &InstrumentEvents) {
+        let frames = l.len().min(r.len());
+        self.render(&[], &mut [l, r], frames, &[], Some(events));
+    }
+
+    fn render(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        events: &[ParamEvent],
+        timeline: Option<&InstrumentEvents>,
+    ) {
+        let frames = outputs.iter().map(|b| b.len()).fold(frames, usize::min);
+        let mut params = events.iter().take(BLOCK_EVENTS).peekable();
+        let mut messages = timeline
+            .into_iter()
+            .flat_map(InstrumentEvents::iter)
+            .take(BLOCK_EVENTS)
+            .peekable();
+        let mut offset = 0;
+        while offset < frames {
+            let n = (frames - offset).min(self.output[0].len());
+            if n == 0 || self.controls.failed() {
+                for dst in outputs.iter_mut() {
+                    dst[offset..frames].fill(0.0);
+                }
+                break;
+            }
+            let end = offset + n;
+            self.automation.reset(n as i32);
+            self.feedback.reset(n as i32);
+            self.notes.count.set(0);
+            // A missing checkout has zero-length output and exits above.
+            let Some(queues) = self.queues.as_mut() else {
+                break;
+            };
+            // Don't acknowledge queued edits to save_state until process has
+            // actually succeeded. UI steps precede the timeline at offset 0.
+            let edits = if offset == 0 {
+                let count = queues.edits.slots();
+                queues.edits.read_chunk(count).ok()
+            } else {
+                None
+            };
+            if let Some(batch) = &edits {
+                let (a, b) = batch.as_slices();
+                for &(id, value) in a.iter().chain(b) {
+                    self.automation.push(id, 0, value);
+                }
+            }
+            while let Some(e) = params.next_if(|e| (e.sample_offset as usize) < end) {
+                if let Some(at) = (e.sample_offset as usize).checked_sub(offset) {
+                    self.automation.push(e.param_id, at as i32, e.value);
+                }
+            }
+            while let Some(e) = messages.next_if(|e| (e.header().time() as usize) < end) {
+                let Some(at) = (e.header().time() as usize).checked_sub(offset) else {
+                    continue;
+                };
+                match e.as_core_event() {
+                    Some(CoreEventSpace::ParamValue(p)) => {
+                        if let Some(id) = p.param_id() {
+                            self.automation.push(id.get(), at as i32, p.value());
+                        }
+                    }
+                    Some(CoreEventSpace::NoteOn(on)) => {
+                        let note = on.as_raw();
+                        self.notes
+                            .push(at as i32, note.note_id, note.key, note.velocity as f32);
+                    }
+                    Some(CoreEventSpace::NoteOff(off)) => {
+                        let note = off.as_raw();
+                        self.notes.push(at as i32, note.note_id, note.key, 0.0);
+                    }
+                    _ => {}
+                }
+            }
+
+            if !self.instrument {
+                for (ch, buf) in self.input.iter_mut().enumerate() {
+                    match inputs.get(ch).and_then(|src| src.get(offset..end)) {
+                        Some(src) => buf[..n].copy_from_slice(src),
+                        None => buf[..n].fill(0.0),
+                    }
+                }
+            }
+            for dst in &mut self.output {
+                dst[..n].fill(0.0);
+            }
+            let mut ins = self.input.each_mut().map(Vec::as_mut_ptr);
+            let mut outs = self.output.each_mut().map(Vec::as_mut_ptr);
+            let mut input = stereo(&mut ins);
+            let mut output = stereo(&mut outs);
+            let mut data = ProcessData {
+                processMode: ProcessModes_::kRealtime as _,
+                symbolicSampleSize: SymbolicSampleSizes_::kSample32 as _,
+                numSamples: n as i32,
+                numInputs: i32::from(!self.instrument),
+                numOutputs: 1,
+                inputs: if self.instrument {
+                    null_mut()
+                } else {
+                    &mut input
+                },
+                outputs: &mut output,
+                inputParameterChanges: self
+                    .automation
+                    .as_com_ref::<IParameterChanges>()
+                    .map_or(null_mut(), |p| p.as_ptr()),
+                outputParameterChanges: self
+                    .feedback
+                    .as_com_ref::<IParameterChanges>()
+                    .map_or(null_mut(), |p| p.as_ptr()),
+                inputEvents: if self.instrument {
+                    self.notes
+                        .as_com_ref::<IEventList>()
+                        .map_or(null_mut(), |p| p.as_ptr())
+                } else {
+                    null_mut()
+                },
+                outputEvents: null_mut(),
+                processContext: null_mut(),
+            };
+            // SAFETY: the checkout retains the active processor, and the
+            // buffers, pointers and lists above live for the entire call.
+            let ok = unsafe { ComRef::from_raw(self.processor) }.is_some_and(|p| unsafe {
+                if !self.started {
+                    // Steinberg's base AudioEffect returns kNotImplemented
+                    // when there is no processing-state work to do.
+                    let result = p.setProcessing(1);
+                    self.started = result == kResultOk || result == kNotImplemented;
+                }
+                self.started && p.process(&mut data) == kResultOk
+            });
+            if ok {
+                if let Some(batch) = edits {
+                    batch.commit_all();
+                }
+                self.feedback.publish(&mut queues.changes);
+            } else {
+                self.controls.failed.store(true, Ordering::Release);
+            }
+            for (ch, dst) in outputs.iter_mut().enumerate() {
+                let dst = &mut dst[offset..end];
+                if let Some(src) = self
+                    .output
+                    .get(ch)
+                    .filter(|_| ok && output.silenceFlags & (1 << ch) == 0)
+                {
+                    dst.copy_from_slice(&src[..n]);
+                } else {
+                    dst.fill(0.0);
+                }
+            }
+            offset = end;
+        }
+    }
+}
+
+fn stereo(channels: &mut [*mut f32; 2]) -> AudioBusBuffers {
+    AudioBusBuffers {
+        numChannels: 2,
+        silenceFlags: 0,
+        __field0: AudioBusBuffers__type0 {
+            channelBuffers32: channels.as_mut_ptr(),
+        },
+    }
+}
+
+impl PluginProcessor for VstProcessor {
+    fn process(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        events: &[ParamEvent],
+    ) {
+        self.render(inputs, outputs, frames, events, None);
+    }
+}
+
+impl Drop for VstProcessor {
+    fn drop(&mut self) {
+        // SAFETY: checkout extends through retirement, before deactivation.
+        if self.started
+            && let Some(p) = unsafe { ComRef::from_raw(self.processor) }
+        {
+            let result = unsafe { p.setProcessing(0) };
+            if result != kResultOk && result != kNotImplemented {
+                self.controls.failed.store(true, Ordering::Release);
+            }
+        }
+        if let Some(queues) = self.queues.take() {
+            self.controls.ui().available = Some(queues);
+        }
+    }
+}

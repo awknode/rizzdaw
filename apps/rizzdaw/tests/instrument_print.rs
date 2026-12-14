@@ -40,6 +40,63 @@ fn build_pulse(path: &Path) {
     fs::copy(target.join("debug").join(library), path).unwrap();
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "../../../crates/rizz-plugin-clap/tests/common/vst_fixture.rs"]
+mod vst_fixture;
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn vst3_print_worker_checks_class_and_prints_automation() {
+    use vst_fixture::{FX, SYNTH, fixture};
+    let profile = Staging::new(&std::env::temp_dir()).unwrap();
+    let root = profile.path().join("RizzDAW");
+    let prints = root.join("Prints");
+    fs::create_dir_all(&prints).unwrap();
+    fs::create_dir_all(root.join("plugins")).unwrap();
+    let path = fixture();
+    let key = FileKey::from_file(path).unwrap();
+    let mut cache = ScanCache::new();
+    cache.upsert(CacheEntry {
+        key: key.clone(),
+        status: EntryStatus::Ok {
+            plugins: rizz_plugin_clap::scan_one(path).unwrap(),
+        },
+    });
+    cache.save(&root.join("plugins/clap-cache.json")).unwrap();
+    for selected in [FX, SYNTH] {
+        let stage = Staging::new(&prints).unwrap();
+        let job = json!([{"key":key,"id":selected,"notes":[[1,3,60,127]],"ticks":4,"bpm":120.0,"rate":48000},path.canonicalize().unwrap(),"Capture",[[0,2,0.25]]]);
+        fs::write(
+            stage.path().join("job.json"),
+            serde_json::to_vec(&job).unwrap(),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_rizzdaw"))
+            .env("XDG_DATA_HOME", profile.path())
+            .env("LOCALAPPDATA", profile.path())
+            .arg(rizzdaw::instrument::CHILD)
+            .arg(stage.path())
+            .output()
+            .unwrap();
+        let printed = stage.path().join("audio.f32");
+        if selected == FX {
+            assert!(!output.status.success());
+            assert!(!printed.exists());
+            continue;
+        }
+        assert!(output.status.success(), "{output:?}");
+        assert!(stage.path().join("state.out").is_file());
+        let bytes = fs::read(printed).unwrap();
+        assert_eq!(bytes.len(), 800);
+        for (sample, value) in bytes.as_chunks::<4>().0.iter().enumerate() {
+            assert_eq!(
+                f32::from_le_bytes(*value),
+                if sample < 50 { 0. } else { 0.25 }
+            );
+        }
+    }
+}
+
 #[test]
 fn child_prints_verified_notes_and_refuses_stale_or_mismatched_jobs() {
     let profile = Staging::new(&std::env::temp_dir()).unwrap();

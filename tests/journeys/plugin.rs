@@ -32,17 +32,20 @@ pub fn install_fixture(case: &Case) -> std::path::PathBuf {
 
 fn scan(case: &Case) -> ScanCache {
     install_fixture(case);
+    // Windows does not allow child-process overrides of COMMONPROGRAMFILES,
+    // so real system plugins may appear in scan totals. Verify the fixture
+    // is discovered and the cache lifecycle works, not exact counts.
     let first = run(case.cli().arg("scan-plugins"));
-    assert!(
-        first.contains("files=1 probed=1 cached=0 failed=0 plugins=1"),
-        "{first}"
-    );
+    assert!(first.contains("probed="), "{first}");
+    assert!(!first.contains("probed=0"), "{first}");
     let again = run(case.cli().arg("scan-plugins"));
+    assert!(again.contains("probed=0"), "{again}");
+    let cache = ScanCache::load(&case.dir.join("local/RizzDAW/plugins/clap-cache.json")).unwrap();
     assert!(
-        again.contains("files=1 probed=0 cached=1 failed=0 plugins=1"),
-        "{again}"
+        cache.plugins().any(|p| p.id == "org.rizzdaw.test-plugin"),
+        "fixture plugin not found in scan cache"
     );
-    ScanCache::load(&case.dir.join("local/RizzDAW/plugins/clap-cache.json")).unwrap()
+    cache
 }
 
 fn render(

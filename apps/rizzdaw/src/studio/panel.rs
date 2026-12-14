@@ -298,7 +298,7 @@ impl Studio {
                 }
                 if ui.button("Clear saved patch").on_hover_text("Free this slot to remember another patch. Printed audio stays in the arrangement.").clicked() {
                     self.status = self.update_patch(session, None)
-                        .map_or_else(|e| e, |()| "Saved CLAP patch cleared".into());
+                        .map_or_else(|e| e, |()| "Saved instrument patch cleared".into());
                     ui.close();
                     return;
                 }
@@ -313,17 +313,20 @@ impl Studio {
         ui.strong("Default patches");
         let mut instruments = crate::instrument::candidates(session.host().cache()).peekable();
         if instruments.peek().is_none() {
-            ui.label(
-                "No scanned CLAP instruments with zero audio inputs and mono or stereo output.",
-            );
+            ui.label("No compatible CLAP or VST3 instruments. Scan plugin folders in Settings.");
         }
         egui::ScrollArea::vertical()
             .max_height(220.)
             .show(ui, |ui| {
                 for (key, plugin) in instruments {
                     let details = format!("{}\n{}", plugin.id, key.path.display());
+                    let suffix = if plugin.id.starts_with("vst3:") {
+                        " · VST3"
+                    } else {
+                        ""
+                    };
                     let mode = if ui
-                        .button(format!("Print {} · {}", plugin.name, plugin.vendor))
+                        .button(format!("Print {} · {}{suffix}", plugin.name, plugin.vendor))
                         .on_hover_text(&details)
                         .clicked()
                     {
@@ -725,10 +728,26 @@ impl Studio {
         }
         if self.tab == Some(Tab::Midi) {
             ui.add_enabled_ui(available && self.discovery.is_none(), |ui| {
+                let vst = crate::instrument::candidates(session.host().cache())
+                    .any(|(_, p)| p.id.starts_with("vst3:"));
                 if self.sampled {
-                    ui.menu_button("Live CLAP…", |ui| self.live_menu(ui, session));
+                    ui.menu_button(
+                        if vst {
+                            "Live plugins…"
+                        } else {
+                            "Live CLAP…"
+                        },
+                        |ui| self.live_menu(ui, session),
+                    );
                 }
-                ui.menu_button("Print CLAP…", |ui| self.clap_menu(ui, session));
+                ui.menu_button(
+                    if vst {
+                        "Print plugins…"
+                    } else {
+                        "Print CLAP…"
+                    },
+                    |ui| self.clap_menu(ui, session),
+                );
             })
             .response
             .on_disabled_hover_text(LOCKED);
@@ -744,7 +763,7 @@ impl Studio {
                 self.destination_picker(ui, session);
                 if !session.audio.null {
                     self.recorder.punch_options(ui, session.doc().loop_range);
-                    let hint = "Pre-render the arrangement with built-in effects (CLAP bypassed). Count-in plays the lead-in; each pass repeats on the default output. Hardware latency still applies.";
+                    let hint = "Pre-render the arrangement with built-in effects (external plugins bypassed). Count-in plays the lead-in; each pass repeats on the default output. Hardware latency still applies.";
                     let backing = ui.checkbox(&mut self.backing, "Play along");
                     tip(backing, hint);
                 }

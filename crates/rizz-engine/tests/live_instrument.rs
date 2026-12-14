@@ -2,6 +2,9 @@
 mod common;
 #[path = "../../rizz-plugin-clap/tests/common/mod.rs"]
 mod fixture;
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "../../rizz-plugin-clap/tests/common/vst_fixture.rs"]
+mod vst_fixture;
 
 use common::*;
 use rizz_core::engine_api::{EngineCommandSink, TransportCmd};
@@ -115,6 +118,60 @@ fn callback(engine: &mut Engine, n: usize) -> Vec<f32> {
     let (mut l, mut r) = (vec![0.; n], vec![0.; n]);
     assert_no_alloc(|| engine.process_block(&mut [&mut l, &mut r], n));
     l
+}
+
+#[test]
+#[cfg(any(windows, target_os = "linux"))]
+fn vst3_instrument_feeds_effect_in_a_real_plan() {
+    use vst_fixture::{FX, SYNTH, fixture};
+    let path = fixture();
+    let mut cache = ScanCache::new();
+    cache.upsert(CacheEntry {
+        key: FileKey::from_file(path).unwrap(),
+        status: EntryStatus::Ok {
+            plugins: scan_one(path).unwrap(),
+        },
+    });
+    for block in [64, 127, 512] {
+        let mut host = PluginHostService::new_with_clap(cache.clone());
+        let id = PluginInstanceId::new();
+        host.authorize_instrument(id, SYNTH).unwrap();
+        host.instantiate_with_id(SYNTH, id).unwrap();
+        let gain = host.instantiate(FX).unwrap();
+        let p = project(id);
+        let devices = [(SYNTH, id), (FX, gain)].map(|(plugin, instance)| {
+            Arc::new(DeviceSlot::new(
+                DeviceId::new(),
+                DeviceKind::Clap {
+                    plugin_id: plugin.into(),
+                    plugin_name: plugin.into(),
+                    instance,
+                    state: None,
+                },
+            ))
+        });
+        let track = p.doc.tracks()[0]
+            .as_ref()
+            .clone()
+            .with_devices(devices.to_vec())
+            .with_passthrough(Passthrough::default());
+        let doc = p.doc.with_tracks(vec![Arc::new(track)]);
+        let plan = compile(
+            &doc,
+            &p.media,
+            &TestFactory::default(),
+            &ClapPluginProvider::new(&host),
+            cfg(block),
+        )
+        .unwrap();
+        assert!(plan.report().is_clean());
+        let (left, right) = render(plan, block, 1024);
+        // 25 samples/tick, velocity 127, Level 0.5 through Gain 0.5.
+        assert!(left[..300].iter().all(|v| *v == 0.));
+        assert!(left[300..800].iter().all(|v| *v == 0.25));
+        assert!(left[800..].iter().all(|v| *v == 0.));
+        assert!(right.iter().all(|v| *v == 0.));
+    }
 }
 
 #[test]

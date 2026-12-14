@@ -13,7 +13,7 @@ use rizz_engine::{
     CompileIssueKind, DspProcessorFactory, EngineConfig, MediaCacheProvider, OfflineRenderer,
     compile,
 };
-use rizz_plugin::{EntryStatus, FileKey, ScanCache};
+use rizz_plugin::{CacheEntry, ScanCache};
 use rizz_plugin_clap::host_service::{PluginHostEvent, PluginHostService, RestoreOutcome};
 
 use crate::args::RenderArgs;
@@ -34,20 +34,16 @@ fn restore(args: &RenderArgs, doc: &Document) -> Result<PluginHostService> {
             .plugin_cache
             .clone()
             .or_else(crate::scan::default_cache)
-            .ok_or("Cannot locate CLAP scan cache. Run scan-plugins and specify --plugin-cache.")?;
+            .ok_or(
+                "Cannot locate plugin scan cache. Run scan-plugins and specify --plugin-cache.",
+            )?;
         if !path.is_absolute() {
-            return Err("Use an absolute path for the trusted CLAP cache".into());
+            return Err("Use an absolute path for the trusted plugin cache".into());
         }
         cache = ScanCache::load(&path)?;
         // Do not resolve relative binaries against the working directory,
         // or load a stale or redirected entry. Only scanner results count.
-        cache.entries.retain(|entry| {
-            let path = &entry.key.path;
-            matches!(&entry.status, EntryStatus::Ok { plugins } if plugins.iter().all(|p| &p.path == path))
-                && path.is_absolute()
-                && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("clap"))
-                && FileKey::from_file(path).is_ok_and(|key| key == entry.key)
-        });
+        cache.entries.retain(CacheEntry::is_current);
     }
     let mut host = PluginHostService::new_with_clap(cache);
     if args.trust_instruments {
@@ -69,16 +65,21 @@ fn restore(args: &RenderArgs, doc: &Document) -> Result<PluginHostService> {
     }
     for report in host.restore_instances_from_document(doc) {
         let name = host.instance_plugin_id(report.instance).unwrap_or_default();
+        let format = if name.starts_with("vst3:") {
+            "VST3"
+        } else {
+            "CLAP"
+        };
         match report.outcome {
             RestoreOutcome::Restored => (),
             RestoreOutcome::Missing(e) => {
                 return Err(format!(
-                    "Unavailable CLAP plugin {name}: {e}. Check installation and rescan plugins."
+                    "Unavailable {format} plugin {name}: {e}. Check installation and rescan plugins."
                 )
                 .into());
             }
             RestoreOutcome::StateError(e) => {
-                return Err(format!("Cannot restore CLAP plugin {name} state: {e}").into());
+                return Err(format!("Cannot restore {format} plugin {name} state: {e}").into());
             }
         }
     }
@@ -208,7 +209,7 @@ pub fn run(
         // Retirement is synchronous here: one poll drains all releases.
         let _ = host.poll();
         if !host.checked_out_instances().is_empty() {
-            return Err("CLAP processor not retired".into());
+            return Err("Plugin processor not retired".into());
         }
         if !result? {
             drop(host);
@@ -217,5 +218,5 @@ pub fn run(
             return Ok(());
         }
     }
-    Err("A CLAP plugin keeps requesting a restart. Check latency settings.".into())
+    Err("A plugin keeps requesting a restart. Check latency settings.".into())
 }

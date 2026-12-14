@@ -21,7 +21,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::cache::{CacheEntry, EntryStatus, FileKey, ScanCache};
+use crate::cache::{CacheEntry, EntryStatus, FileKey, ScanCache, descriptor_matches};
+use crate::paths::has_extension;
 use rizz_core::plugin_api::PluginDescriptor;
 
 /// Probe timeout per file (R-PLUG-01).
@@ -90,6 +91,22 @@ impl ProbeOutcome {
     }
 }
 
+/// Also handle a bundle passed directly to `--one`. Never pass an arbitrary
+/// library to either backend, even if the caller bypassed discovery.
+fn probe_target(path: &Path) -> Result<PathBuf, String> {
+    if has_extension(path, "clap") {
+        return Ok(path.to_owned());
+    }
+    let binary = if path.is_dir() {
+        crate::vst3::module(path)
+    } else {
+        Some(path.to_owned())
+    };
+    binary
+        .filter(|p| crate::is_vst3_binary(p))
+        .ok_or_else(|| format!("{} is not a CLAP or native VST3 module", path.display()))
+}
+
 /// Parent side: probes files by running a child process (R-PLUG-01).
 #[derive(Debug, Clone)]
 pub struct ChildScanner {
@@ -155,9 +172,13 @@ impl ChildScanner {
     /// caller, whatever the plugin does.
     #[must_use]
     pub fn probe(&self, plugin: &Path) -> ProbeOutcome {
+        let plugin = match probe_target(plugin) {
+            Ok(path) => path,
+            Err(message) => return ProbeOutcome::Failed(message),
+        };
         let out = self.report_path();
         let _ = std::fs::remove_file(&out);
-        let outcome = self.probe_with_report(plugin, &out);
+        let outcome = self.probe_with_report(&plugin, &out);
         let _ = std::fs::remove_file(&out);
         outcome
     }
@@ -206,15 +227,16 @@ impl ChildScanner {
                 }
             }
         };
-        interpret(status, out)
+        interpret(status, out, plugin)
     }
 }
 
 /// Maps the child's exit status and report into an outcome.
-fn interpret(status: ExitStatus, out: &Path) -> ProbeOutcome {
+fn interpret(status: ExitStatus, out: &Path, plugin: &Path) -> ProbeOutcome {
     let report = std::fs::read_to_string(out)
         .ok()
-        .and_then(|s| serde_json::from_str::<ScanOneReport>(&s).ok());
+        .and_then(|s| serde_json::from_str::<ScanOneReport>(&s).ok())
+        .filter(|r| r.format_version == REPORT_FORMAT_VERSION && r.path == plugin);
     match (status.success(), report) {
         (
             true,
@@ -222,7 +244,7 @@ fn interpret(status: ExitStatus, out: &Path) -> ProbeOutcome {
                 result: ReportResult::Ok { plugins },
                 ..
             }),
-        ) => ProbeOutcome::Ok(plugins),
+        ) if plugins.iter().all(|d| descriptor_matches(plugin, d)) => ProbeOutcome::Ok(plugins),
         (
             _,
             Some(ScanOneReport {
@@ -276,8 +298,19 @@ where
     F: FnOnce(&Path) -> Result<Vec<PluginDescriptor>, E>,
     E: std::fmt::Display,
 {
-    let (result, code) = match scan_one(plugin) {
-        Ok(plugins) => (ReportResult::Ok { plugins }, 0),
+    let target = probe_target(plugin);
+    let path = target.as_deref().unwrap_or(plugin).to_owned();
+    let result = target.and_then(|binary| scan_one(&binary).map_err(|e| e.to_string()));
+    let (result, code) = match result {
+        Ok(plugins) if plugins.iter().all(|d| descriptor_matches(&path, d)) => {
+            (ReportResult::Ok { plugins }, 0)
+        }
+        Ok(_) => (
+            ReportResult::Error {
+                message: "Descriptor does not match probed module".into(),
+            },
+            EXIT_PROBE_ERROR,
+        ),
         Err(e) => (
             ReportResult::Error {
                 message: e.to_string(),
@@ -287,7 +320,7 @@ where
     };
     let report = ScanOneReport {
         format_version: REPORT_FORMAT_VERSION,
-        path: plugin.to_path_buf(),
+        path,
         result,
     };
     let written = serde_json::to_string_pretty(&report)
@@ -368,19 +401,169 @@ mod tests {
     use crate::paths::tests::temp_dir;
     use rizz_core::plugin_api::PluginFormatId;
 
-    fn desc(id: &str) -> PluginDescriptor {
+    fn desc(id: &str, path: &Path) -> PluginDescriptor {
         PluginDescriptor {
             format: PluginFormatId::Clap,
             id: id.into(),
             name: id.into(),
             vendor: String::new(),
             version: String::new(),
-            path: PathBuf::new(),
+            path: path.into(),
             features: vec![],
             is_instrument: false,
             is_effect: true,
             audio_ports: None,
         }
+    }
+
+    const VST_ID: &str = "vst3:0123456789abcdef0123456789abcdef";
+
+    fn vst_effect(path: &Path) -> PluginDescriptor {
+        let mut plugin = desc(VST_ID, path);
+        plugin.features = vec!["vst3".into(), "audio-effect".into()];
+        plugin.audio_ports = Some(crate::AudioPortLayout {
+            inputs: vec![2],
+            outputs: vec![2],
+        });
+        plugin
+    }
+
+    #[test]
+    fn reject_arbitrary_libraries_and_cross_format_child_reports() {
+        let dir = temp_dir("validation");
+        let out = dir.join("report.json");
+        let vst = dir.join("Effect.vst3");
+        let clap = dir.join("Effect.clap");
+        let ordinary = dir.join("Effect.so");
+        std::fs::write(&ordinary, b"not a plugin").unwrap();
+        std::fs::write(&vst, b"vst").unwrap();
+        assert_eq!(
+            run_child(&ordinary, &out, |_| -> Result<_, String> {
+                panic!("must not load")
+            }),
+            EXIT_PROBE_ERROR
+        );
+        assert_eq!(
+            run_child(&clap, &out, |path| Ok::<_, String>(vec![vst_effect(path)])),
+            EXIT_PROBE_ERROR
+        );
+        assert_eq!(
+            run_child(&vst, &out, |path| Ok::<_, String>(vec![vst_effect(path)])),
+            0
+        );
+        let success = Command::new(if cfg!(windows) { "cmd" } else { "true" })
+            .args(if cfg!(windows) {
+                vec!["/C", "exit 0"]
+            } else {
+                vec![]
+            })
+            .status()
+            .unwrap();
+        assert_eq!(
+            interpret(success, &out, &vst),
+            ProbeOutcome::Ok(vec![vst_effect(&vst)])
+        );
+        assert!(matches!(
+            interpret(success, &out, &clap),
+            ProbeOutcome::Failed(_)
+        ));
+        let mut report: ScanOneReport =
+            serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+        let rejected = |report: &ScanOneReport| {
+            std::fs::write(&out, serde_json::to_vec(report).unwrap()).unwrap();
+            assert!(matches!(
+                interpret(success, &out, &vst),
+                ProbeOutcome::Failed(_)
+            ));
+        };
+        report.format_version += 1;
+        rejected(&report);
+        report.format_version = REPORT_FORMAT_VERSION;
+        for id in [
+            "not.vst3",
+            "vst3:abcd",
+            "vst3:0123456789ABCDEF0123456789ABCDEF",
+            "vst3:0123456789abcdef0123456789abcdeg",
+        ] {
+            report.result = ReportResult::Ok {
+                plugins: vec![PluginDescriptor {
+                    id: id.into(),
+                    ..vst_effect(&vst)
+                }],
+            };
+            rejected(&report);
+        }
+        report.result = ReportResult::Ok {
+            plugins: vec![desc(VST_ID, &vst)],
+        };
+        rejected(&report);
+        report.result = ReportResult::Ok {
+            plugins: vec![vst_effect(&dir.join("Elsewhere.vst3"))],
+        };
+        rejected(&report);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn bundle_probe_cache_and_instrument_trust_bind_to_native_file() {
+        let dir = temp_dir("module");
+        let bundle = dir.join("Poly.vst3");
+        let binary = crate::vst3::module(&bundle).unwrap();
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        std::fs::write(&binary, b"abc").unwrap();
+        let files = crate::find_hosted_plugin_files(std::slice::from_ref(&bundle));
+        let id = "vst3:abcdef0123456789abcdef0123456789";
+        let probe = |path: &Path| {
+            assert_eq!(path, binary);
+            let synth = PluginDescriptor {
+                id: id.into(),
+                is_effect: false,
+                is_instrument: true,
+                features: vec!["vst3".into(), "instrument".into()],
+                audio_ports: Some(crate::AudioPortLayout {
+                    inputs: vec![],
+                    outputs: vec![2],
+                }),
+                ..vst_effect(path)
+            };
+            ProbeOutcome::Ok(vec![vst_effect(path), synth])
+        };
+        let mut cache = ScanCache::new();
+        let summary = scan_with_cache(&files, &mut cache, probe, |_, _, _| {});
+        assert_eq!((summary.files, summary.probed, summary.plugins), (1, 1, 2));
+        let cache_file = dir.join("cache.json");
+        cache.save(&cache_file).unwrap();
+        let mut cache = ScanCache::load(&cache_file).unwrap();
+        assert_eq!(
+            scan_with_cache(&files, &mut cache, probe, |_, _, _| {}).cached,
+            1
+        );
+        let mut registry = crate::PluginRegistry::new();
+        registry.load_from_cache(&cache);
+        assert!(
+            registry
+                .find(PluginFormatId::Clap, VST_ID)
+                .unwrap()
+                .is_supported_phase1()
+        );
+        assert!(cache.trusted_instrument(VST_ID).is_err());
+        assert_eq!(
+            cache.trusted_instrument(id).unwrap(),
+            &FileKey::from_file(&binary).unwrap()
+        );
+        cache.entries.push(cache.entries[0].clone());
+        assert!(cache.trusted_instrument(id).is_err());
+        cache.entries.pop();
+        std::fs::write(&binary, b"longer").unwrap();
+        assert!(!cache.entries[0].is_current());
+        assert!(cache.trusted_instrument(id).is_err());
+        assert_eq!(
+            scan_with_cache(&files, &mut cache, probe, |_, _, _| {}).probed,
+            1
+        );
+        assert_eq!(cache.trusted_instrument(id).unwrap().size, 6);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -412,8 +595,8 @@ mod tests {
     fn run_child_writes_reports() {
         let dir = temp_dir("child");
         let out = dir.join("r.json");
-        let code = run_child(Path::new("p.clap"), &out, |_| {
-            Ok::<_, String>(vec![desc("x")])
+        let code = run_child(Path::new("p.clap"), &out, |p| {
+            Ok::<_, String>(vec![desc("x", p)])
         });
         assert_eq!(code, 0);
         let r: ScanOneReport =
@@ -421,7 +604,7 @@ mod tests {
         assert_eq!(
             r.result,
             ReportResult::Ok {
-                plugins: vec![desc("x")]
+                plugins: vec![desc("x", Path::new("p.clap"))]
             }
         );
         let code = run_child(Path::new("p.clap"), &out, |_| {
@@ -437,7 +620,7 @@ mod tests {
             .status()
             .unwrap();
         assert_eq!(
-            interpret(status, &out),
+            interpret(status, &out, Path::new("p.clap")),
             ProbeOutcome::Failed("no factory".into())
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -461,7 +644,7 @@ mod tests {
             .status()
             .unwrap();
         assert_eq!(
-            interpret(crash, Path::new("no-such-report.json")),
+            interpret(crash, Path::new("no-such-report.json"), Path::new("x.clap")),
             ProbeOutcome::Failed("crashed (exit code 0x00000003)".into())
         );
         // A hanging child is killed at the timeout. PowerShell joins the
@@ -494,7 +677,7 @@ mod tests {
             if p.ends_with("b.clap") {
                 ProbeOutcome::Failed("crashed".into())
             } else {
-                ProbeOutcome::Ok(vec![desc("a")])
+                ProbeOutcome::Ok(vec![desc("a", p)])
             }
         };
         let s1 = scan_with_cache(&files, &mut cache, &mut probe, |_, _, _| {});

@@ -124,7 +124,7 @@ impl Studio {
         let modal = egui::Modal::new(egui::Id::unique("clap_print_steps")).show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 50.).clamp(280., 550.));
             ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
-            ui.heading("CLAP · Print automation");
+            ui.heading("Instrument · Print automation");
             let patch = if editor.patch.is_some() { "Saved patch" } else { "Default patch" };
             ui.add(Label::new(format!("{patch} · {}", editor.title)).truncate())
                 .on_hover_text(format!("{}\n{}", editor.id, editor.key.path.display()));
@@ -132,7 +132,7 @@ impl Studio {
             if self.discovery.is_some() {
                 ui.horizontal(|ui| { ui.spinner(); ui.label("Finding continuous parameters…"); });
             } else if editor.params.is_empty() {
-                ui.label("No continuous automatable parameters found. You can still print from the CLAP menu.");
+                ui.label("No continuous automatable parameters found. You can still print from the instrument menu.");
             } else {
                 editor.controls(ui, self.midi.length_ticks());
             }

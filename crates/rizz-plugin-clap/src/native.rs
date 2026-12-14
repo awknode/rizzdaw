@@ -1,0 +1,64 @@
+//! Shared, internal extension of the frozen effect interface. Format selection
+//! happens on the control thread; moving processors never moves UI ownership.
+use std::sync::Arc;
+
+use crate::{
+    ClapInstance, ClapProcessor, InstrumentEvents,
+    processor::Keyboard,
+    vst3::{VstInstance, VstProcessor},
+};
+use rizz_core::plugin_api::{PluginError, PluginInstance, PluginProcessor};
+
+pub(crate) trait NativeInstance: PluginInstance {
+    fn is_active(&self) -> bool;
+    fn supports_state(&self) -> bool;
+    fn enable_instrument(&mut self) -> Result<(), PluginError>;
+    fn keyboard(&self) -> Option<&Arc<Keyboard>>;
+    fn automatable(&self) -> Vec<u32>;
+    fn checkout(&mut self) -> Result<Box<dyn NativeProcessor>, PluginError>;
+    fn try_set_param(&self, id: u32, value: f64) -> Result<(), PluginError>;
+    fn is_editor_open(&self) -> bool;
+}
+
+pub(crate) trait NativeProcessor: PluginProcessor {
+    fn play(&mut self, left: &mut [f32], right: &mut [f32], events: &InstrumentEvents);
+}
+
+macro_rules! backend {
+    ($instance:ty, $processor:ty) => {
+        impl NativeInstance for $instance {
+            fn is_active(&self) -> bool {
+                <$instance>::is_active(self)
+            }
+            fn supports_state(&self) -> bool {
+                <$instance>::supports_state(self)
+            }
+            fn enable_instrument(&mut self) -> Result<(), PluginError> {
+                <$instance>::enable_instrument(self)
+            }
+            fn keyboard(&self) -> Option<&Arc<Keyboard>> {
+                self.keyboard.as_ref()
+            }
+            fn automatable(&self) -> Vec<u32> {
+                <$instance>::automatable(self)
+            }
+            fn checkout(&mut self) -> Result<Box<dyn NativeProcessor>, PluginError> {
+                Ok(Box::new(self.take_processor()?))
+            }
+            fn try_set_param(&self, id: u32, value: f64) -> Result<(), PluginError> {
+                <$instance>::try_set_param(self, id, value)
+            }
+            fn is_editor_open(&self) -> bool {
+                <$instance>::is_editor_open(self)
+            }
+        }
+        impl NativeProcessor for $processor {
+            fn play(&mut self, left: &mut [f32], right: &mut [f32], events: &InstrumentEvents) {
+                <$processor>::play(self, left, right, events);
+            }
+        }
+    };
+}
+
+backend!(ClapInstance, ClapProcessor);
+backend!(VstInstance, VstProcessor);

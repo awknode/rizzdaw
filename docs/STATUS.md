@@ -1,5 +1,16 @@
 # RizzDAW — implementation status
 
+## v0.7.1 — VST3 hosting · Windows-verified release
+
+Native VST3 effect and instrument hosting with Windows editor embedding,
+crash-isolated scanning, parameter automation, latency reporting and state
+recall — see [docs/vst3.md](vst3.md). Windows gate: 1,127 tests passed, zero
+failures, all stages green. Real plugins verified: NI Massive instrument
+lifecycle including native editor. Most commercial plugins use sidechain or
+multi-output layouts outside the phase-1 stereo scope. Full evidence:
+[evidence/windows-vst3-071.md](evidence/windows-vst3-071.md). Dependency
+resolution adopted through [CR-005](changes/CR-005.md).
+
 ## v0.7.0 — Windows-verified release on main · 2026-12-13
 
 `main` carries Inspire plus the Foundation hardening pass, verified on native

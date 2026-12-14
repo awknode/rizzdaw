@@ -42,6 +42,9 @@ pub fn instrument_parameters(
 ) -> Result<Vec<InstrumentParameter>, String> {
     let patch = state.map_or(Ok(Patch::Default), Patch::restore)?;
     worker(path, plugin_id, move |path, id, _| {
+        if id.as_bytes().starts_with(b"vst3:") {
+            return super::vst_print::parameters(&super::vst_print::open(path, id, patch)?);
+        }
         Prepared::open(path, id, patch)?.parameters()
     })
 }
