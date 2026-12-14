@@ -38,3 +38,9 @@ The placeholder and child use mutually exclusive strip rendering, one borrowed D
 ### Residual checks and cleanup
 
 `finish_mixer_transition` resets the entire `MixerView` on interrupted drag, losing strip expansion, widths and meter history along with stale gesture IDs. Prefer clearing only gesture bookkeeping. Embedded `focused_space` still lacks a focus assertion; the synthetic viewport proves focus but not after a strip click. Add open-menu suppression, locked close during drag and dirty root cancel/confirm coverage. Native J8 still owns real DPI timing, work-area placement, unplug, maximize/restore, Alt+Tab, save, shutdown and playback cost. No new RT or contract changes found.
+
+## Re-review — `9815cb9..15f1731`
+
+**Approve by static inspection.** Both blockers resolved. Both workspace paths now propagate host blocking separately from editor focus, suppressing child shortcuts and disabling mixer edits. The new root-error test repeats the same inputs after dismissal as a positive control. Restore separates DPI waits, corrections and flag acknowledgement; the last resize gets an observation pass before maximize/fullscreen. The delayed-response test covers both flag types and normal-rectangle retention. `cancel_gesture` resets only the tracker, preserving strip layout, meter history, selection and routing. No new blocker found in the reviewed range.
+
+`git diff --check 9815cb9..15f1731` exited 0. No compilation or tests run by reviewer. Lead Linux checks and native Windows J8 remain pending; verify real compositor timing, especially beyond the bounded acknowledgement window.
