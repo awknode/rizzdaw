@@ -481,11 +481,10 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+/// Raw bus enumeration diagnostics for installed system plugins.
+/// Run: cargo test -p rizz-plugin-clap --lib probe_tests -- --ignored --nocapture
+#[cfg(all(test, windows))]
 mod probe_tests {
-    //! Raw bus enumeration diagnostics for installed system plugins.
-    //! Run: cargo test -p rizz-plugin-clap --lib probe_tests -- --ignored --nocapture
-    #![cfg(windows)]
 
     use super::*;
 
@@ -522,21 +521,9 @@ mod probe_tests {
                     };
                     let mut line = format!("{} (inst={}):", class.name, class.instrument);
                     for (media, dir, label) in [
-                        (
-                            MediaTypes_::kAudio as i32,
-                            BusDirections_::kInput as i32,
-                            "ain",
-                        ),
-                        (
-                            MediaTypes_::kAudio as i32,
-                            BusDirections_::kOutput as i32,
-                            "aout",
-                        ),
-                        (
-                            MediaTypes_::kEvent as i32,
-                            BusDirections_::kInput as i32,
-                            "ein",
-                        ),
+                        (AUDIO, INPUT, "ain"),
+                        (AUDIO, OUTPUT, "aout"),
+                        (EVENT, INPUT, "ein"),
                     ] {
                         // SAFETY: diagnostic enumeration before activation.
                         let count = unsafe { component.component.getBusCount(media, dir) };

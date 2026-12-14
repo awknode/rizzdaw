@@ -24,11 +24,11 @@ fn compatibility_matrix() {
         eprintln!("\n=== {name} ===");
         let mut host = PluginHostService::new_with_clap(cache.clone());
         let iid = PluginInstanceId::new();
-        if instrument {
-            if let Err(e) = host.authorize_instrument(iid, &id) {
-                eprintln!("  authorize: SKIP {e}");
-                continue;
-            }
+        if instrument
+            && let Err(e) = host.authorize_instrument(iid, &id)
+        {
+            eprintln!("  authorize: SKIP {e}");
+            continue;
         }
         let created = if instrument {
             host.instantiate_with_id(&id, iid).map(|()| iid)

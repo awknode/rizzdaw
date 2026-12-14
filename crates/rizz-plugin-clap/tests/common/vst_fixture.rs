@@ -3,12 +3,20 @@ use std::{
     process::Command,
     sync::OnceLock,
 };
+// Consumed by multiple crates' integration tests; not every crate uses every class.
+#[allow(dead_code)]
 pub const FX: &str = "vst3:52495a5a465854524741494e00000001";
+#[allow(dead_code)]
 pub const SYNTH: &str = "vst3:52495a5a4658545253594e5400000002";
+#[allow(dead_code)]
 pub const SIDECHAIN: &str = "vst3:52495a5a465854525343445500000003";
+#[allow(dead_code)]
 pub const MULTIOUT: &str = "vst3:52495a5a465854524d554c5400000004";
+#[allow(dead_code)]
 pub const MONO: &str = "vst3:52495a5a465854524d4f4e4f00000005";
+#[allow(dead_code)]
 pub const WIDE: &str = "vst3:52495a5a465854525749444500000006";
+#[allow(dead_code)]
 pub const AUXES: &str = "vst3:52495a5a465854524155584500000007";
 
 pub fn fixture() -> &'static Path {
