@@ -254,10 +254,21 @@ fn toggle_mid_fader_drag_separates_the_next_undo_step() {
         h.step();
         h.hover_at(end);
         h.step();
-        let dragged = h.state().as_ref().unwrap().session.document().master().volume_db().get();
+        let dragged = h
+            .state()
+            .as_ref()
+            .unwrap()
+            .session
+            .document()
+            .master()
+            .volume_db()
+            .get();
         assert_ne!(dragged, initial);
         assert_eq!(h.state().as_ref().unwrap().session.undo_len(), depth);
-        h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::M);
+        h.key_press_modifiers(
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            egui::Key::M,
+        );
         h.step();
         h.drop_at(end);
         h.run_steps(3);
@@ -359,6 +370,10 @@ fn launch_preference_round_trip() {
     );
 }
 
+fn probe_builder() -> egui::ViewportBuilder {
+    Mixer.window_builder("W0", Some(Mixer.default_inner()))
+}
+
 struct Probe {
     app: RizzApp,
     layout: LayoutState,
@@ -379,7 +394,12 @@ fn spike_embeds_and_returns_the_dock_on_close() {
                     dock: Default::default(),
                 });
                 if state.1 {
-                    state.1 = Mixer.immediate(ui.ctx(), "W0", |ui| p.mixer(ui));
+                    state.1 = Mixer.show(ui.ctx(), probe_builder(), |ui, class, _| {
+                        assert!(class == egui::ViewportClass::EmbeddedWindow);
+                        let close = ui.button("Close mixer").clicked();
+                        p.mixer(ui);
+                        !close
+                    });
                 } else {
                     p.mixer(ui);
                 }
@@ -463,10 +483,12 @@ fn frame(ctx: &Context, mode: Mode) {
             probe.app.ui(ui);
             match mode {
                 Mode::Docked => (),
-                Mode::Immediate => assert!(Mixer.immediate(ctx, "W0", |ui| probe.mixer(ui))),
-                Mode::Deferred => Mixer.deferred(ctx, "W0", |ui| {
-                    PROBE.with_borrow_mut(|p| p.as_mut().unwrap().mixer(ui));
-                }),
+                Mode::Immediate => Mixer.show(ctx, probe_builder(), |ui, _, _| probe.mixer(ui)),
+                Mode::Deferred => {
+                    ctx.show_viewport_deferred(Mixer.id(), probe_builder(), |ui, _| {
+                        PROBE.with_borrow_mut(|p| p.as_mut().unwrap().mixer(ui));
+                    })
+                }
             }
         });
     });
@@ -496,6 +518,7 @@ fn native_child_keyboard_scope_and_text_entry() {
         static KEYS: RefCell<Vec<(egui::Key, egui::Modifiers)>> = const { RefCell::new(Vec::new()) };
         static FRAMES: Cell<usize> = const { Cell::new(0) };
         static CLOSE: Cell<bool> = const { Cell::new(false) };
+        static EDITING: Cell<bool> = const { Cell::new(false) };
     }
     let profile = Profile::new();
     let ctx = Context::default();
@@ -504,9 +527,14 @@ fn native_child_keyboard_scope_and_text_entry() {
         assert_eq!(viewport.ids.this, Mixer.id());
         let mut raw = input(Mixer.id(), 360.);
         if CLOSE.replace(false) {
-            raw.viewports.entry(Mixer.id()).or_default().events.push(egui::ViewportEvent::Close);
+            raw.viewports
+                .entry(Mixer.id())
+                .or_default()
+                .events
+                .push(egui::ViewportEvent::Close);
         }
         raw.focused = true;
+        raw.viewports.entry(Mixer.id()).or_default().focused = Some(true);
         KEYS.with(|keys| {
             for (key, modifiers) in keys.borrow_mut().drain(..) {
                 raw.events.push(egui::Event::Key {
@@ -525,7 +553,19 @@ fn native_child_keyboard_scope_and_text_entry() {
                 });
             }
         });
-        let out = ctx.run_ui(raw, viewport.viewport_ui_cb);
+        let mut draw = viewport.viewport_ui_cb;
+        let out = ctx.run_ui(raw, |ui| {
+            assert_eq!(ctx.viewport_id(), Mixer.id());
+            assert!(ui.input(|i| i.focused && i.viewport().focused == Some(true)));
+            let field = ui.text_edit_singleline(&mut String::new());
+            if EDITING.get() {
+                field.request_focus();
+                assert!(field.has_focus() && ctx.text_edit_focused());
+            } else {
+                field.surrender_focus();
+            }
+            draw(ui);
+        });
         std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
         FRAMES.with(|frames| frames.set(frames.get() + 1));
     });
@@ -536,7 +576,8 @@ fn native_child_keyboard_scope_and_text_entry() {
     });
     let root_frame = |app: &mut RizzApp| {
         let mut raw = input(ViewportId::ROOT, 900.);
-        raw.focused = true;
+        raw.focused = false;
+        raw.viewports.entry(ViewportId::ROOT).or_default().focused = Some(false);
         let out = ctx.run_ui(raw, |ui| app.ui(ui));
         std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
     };
@@ -559,16 +600,22 @@ fn native_child_keyboard_scope_and_text_entry() {
     }
 
     // A focused text editor suppresses the child lookup.
-    let text_id = egui::Id::new("root-text-editor");
-    ctx.memory_mut(|memory| memory.request_focus(text_id));
-    egui::widgets::text_edit::TextEditState::default().store(&ctx, text_id);
+    EDITING.set(true);
+    root_frame(&mut app);
     KEYS.with(|keys| {
         keys.borrow_mut()
             .push((egui::Key::Space, egui::Modifiers::NONE));
     });
     root_frame(&mut app);
+    let after_key = app.session.engine().position_samples;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while app.session.engine().position_samples < after_key + 2048 {
+        assert!(app.session.engine().playing && Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(3));
+        root_frame(&mut app);
+    }
     assert!(app.session.engine().playing);
-    ctx.memory_mut(|memory| memory.surrender_focus(text_id));
+    EDITING.set(false);
 
     // Undo from the child uses the same native undo stack.
     let original = app.session.doc().master_volume_db;

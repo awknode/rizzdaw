@@ -46,38 +46,15 @@ impl DetachablePanel {
             .with_app_id("rizz-panel")
     }
 
-    fn builder(self, project: &str) -> ViewportBuilder {
-        self.named_builder(project)
-            .with_inner_size(self.default_inner())
-            .with_icon(app_icon())
-    }
-
     /// Builder for production: placement and icon are supplied only on the
     /// first frame so dragging is never fought by a saved rectangle.
-    pub fn window_builder(self, project: &str, plan: Option<&WindowPlan>) -> ViewportBuilder {
+    pub fn window_builder(self, project: &str, initial_size: Option<[f32; 2]>) -> ViewportBuilder {
         let mut builder = self.named_builder(project);
-        if let Some(plan) = plan {
-            builder = builder
-                .with_inner_size(plan.inner_size)
-                .with_icon(app_icon());
-            if let Some(position) = plan.position {
-                builder = builder.with_position(position);
-            }
+        // Wait for the child's actual scale before issuing an absolute move.
+        if let Some(size) = initial_size {
+            builder = builder.with_inner_size(size).with_icon(app_icon());
         }
         builder
-    }
-
-    /// Pass the original dock renderer by borrow. False means re-dock next frame.
-    pub fn immediate(self, ctx: &Context, project: &str, mut draw: impl FnMut(&mut Ui)) -> bool {
-        ctx.show_viewport_immediate(self.id(), self.builder(project), |ui, class| {
-            let close = match class {
-                // Embedded windows share the root's viewport input, including Close.
-                ViewportClass::EmbeddedWindow => ui.button("Close mixer").clicked(),
-                _ => ui.input(|i| i.viewport().close_requested()),
-            };
-            draw(ui);
-            !close
-        })
     }
 
     /// Production immediate driver with class and viewport info.
@@ -91,16 +68,6 @@ impl DetachablePanel {
             let info = ui.ctx().input(|i| i.viewport().clone());
             draw(ui, class, &info)
         })
-    }
-
-    /// Comparator for the W0 experiment only.
-    pub fn deferred(
-        self,
-        ctx: &Context,
-        project: &str,
-        draw: impl Fn(&mut Ui) + Send + Sync + 'static,
-    ) {
-        ctx.show_viewport_deferred(self.id(), self.builder(project), move |ui, _| draw(ui));
     }
 }
 
@@ -193,11 +160,24 @@ impl PanelPlacement {
 /// Restored placement passed to the builder for the first frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowPlan {
-    /// Logical points in egui monitor space. `None` uses compositor placement.
+    /// Target monitor logical coordinates. `None` uses compositor placement.
     pub position: Option<[f32; 2]>,
+    pub target_scale: f32,
     pub inner_size: [f32; 2],
     pub maximized: bool,
     pub fullscreen: bool,
+}
+
+impl WindowPlan {
+    /// egui-winit converts commands to pixels at the receiver's current DPI
+    /// and UI zoom, even for a move to a different monitor.
+    pub(super) fn receiver_position(
+        &self,
+        position: [f32; 2],
+        pixels_per_point: f32,
+    ) -> egui::Pos2 {
+        egui::Pos2::from(position) * (self.target_scale / pixels_per_point)
+    }
 }
 
 /// Per-panel preferences, stored separately from projects.
@@ -296,6 +276,7 @@ pub fn resolve_placement(
     if displays.is_empty() {
         return WindowPlan {
             position: None,
+            target_scale: 1.,
             inner_size: [
                 requested[0].max(MIN_INNER[0]),
                 requested[1].max(MIN_INNER[1]),
@@ -349,6 +330,7 @@ pub fn resolve_placement(
     };
     WindowPlan {
         position: Some([x / scale, y / scale]),
+        target_scale: scale,
         inner_size: inner,
         maximized: flags.0,
         fullscreen: flags.1,
@@ -362,7 +344,7 @@ pub fn capture_placement(
     displays: &[Display],
 ) -> Option<(PanelPlacement, [f32; 2])> {
     let inner = info.inner_rect?;
-    let outer = info.outer_rect?;
+    let outer = info.outer_rect.unwrap_or(inner);
     if !inner.min.is_finite()
         || !inner.max.is_finite()
         || !outer.min.is_finite()
@@ -421,7 +403,10 @@ pub fn capture_placement(
     let origin = [outer.min.x - work_origin[0], outer.min.y - work_origin[1]];
     Some((
         PanelPlacement {
-            origin: origin.iter().all(|v| v.is_finite()).then_some(origin),
+            origin: (info.outer_rect.is_some()
+                && located.is_some()
+                && origin.iter().all(|v| v.is_finite()))
+            .then_some(origin),
             inner_size,
             scale,
             monitor_name,
@@ -507,13 +492,20 @@ mod tests {
         let position = plan.position.unwrap();
         assert!((position[0] - 1395.).abs() < 0.01 && (position[1] - 80.).abs() < 0.01);
         let clamped = resolve_placement(
-            &PanelPlacement { origin: Some([-85., 0.]), ..placement },
+            &PanelPlacement {
+                origin: Some([-85., 0.]),
+                ..placement
+            },
             &displays,
             Some(0),
             MIXER_DEFAULT_INNER,
             decorations,
         );
         assert_eq!(clamped.position.unwrap()[0], 1280.);
+        let pos = clamped.position.unwrap();
+        assert_eq!(clamped.receiver_position(pos, 1.).x, 1920.);
+        assert_eq!(clamped.receiver_position(pos, 1.25).x, 1536.);
+        assert_eq!(clamped.receiver_position(pos, 1.5).x, 1280.);
         assert_eq!(plan.inner_size, [800., 400.]);
         // Same logical placement on a 100% display uses the new scale.
         let primary_only = [primary()];
@@ -536,6 +528,17 @@ mod tests {
 
     fn placements_monitor(placement: &PanelPlacement) -> Option<&str> {
         placement.monitor_name.as_deref()
+    }
+
+    #[test]
+    fn compositor_size_survives_without_absolute_positions() {
+        let info = ViewportInfo {
+            inner_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(700., 350.))),
+            ..Default::default()
+        };
+        let (placement, _) = capture_placement(&info, &[]).unwrap();
+        assert_eq!(placement.origin, None);
+        assert_eq!(placement.inner_size, [700., 350.]);
     }
 
     #[test]

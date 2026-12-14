@@ -44,6 +44,7 @@ pub struct RizzApp {
     files: library::Library,
     takes: comp::Preview,
     fx_copy: Option<rizzdaw_cli::chains::Chain>,
+    last_display_scan: Option<Instant>,
 }
 
 impl RizzApp {
@@ -74,6 +75,7 @@ impl RizzApp {
             files,
             takes: Default::default(),
             fx_copy: None,
+            last_display_scan: None,
         })
     }
 
@@ -158,6 +160,13 @@ impl RizzApp {
         let ideas_were_open = self.ideas.is_some();
         let link_was_open = self.link.dialog_open();
         let studio_was_open = self.studio.visible();
+        if link_was_open || ideas_were_open || (map_was_open && !self.canvas.floating()) {
+            let detached = self.shell.mixer_window_detached();
+            self.shell.show_locked_mixer(&ctx, &mut self.session);
+            if detached && !self.shell.mixer_window_detached() && studio_was_open {
+                self.shell.layout.studio_floating = true;
+            }
+        }
         if self.link.dialog_open() {
             self.link.show(&ctx, &self.session);
         } else if let Some(ideas) = &mut self.ideas {
@@ -225,9 +234,22 @@ impl RizzApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn sync_detached_displays(&mut self, frame: &eframe::Frame) {
+        if !self.shell.mixer_window_detached() {
+            self.last_display_scan = None;
+            return;
+        }
+        if self
+            .last_display_scan
+            .is_some_and(|last| last.elapsed().as_secs() < 2)
+        {
+            return;
+        }
         let Some(window) = frame.winit_window() else {
             return;
         };
+        self.last_display_scan = Some(Instant::now());
+        #[cfg(windows)]
+        let work_areas = windows_work_areas();
         let displays: Vec<Display> = window
             .available_monitors()
             .map(|monitor| {
@@ -240,7 +262,13 @@ impl RizzApp {
                     size.height as f32,
                 ];
                 let name = monitor.name();
-                let work = platform_work_area(bounds, name.as_deref());
+                #[cfg(windows)]
+                let work = work_areas
+                    .iter()
+                    .find(|(monitor, _)| *monitor == bounds)
+                    .map_or(bounds, |(_, work)| *work);
+                #[cfg(not(windows))]
+                let work = bounds;
                 Display {
                     name,
                     bounds,
@@ -263,7 +291,7 @@ impl RizzApp {
                 .position(|display| (0..4).all(|i| (display.bounds[i] - bounds[i]).abs() <= 0.5))
         });
         self.shell
-            .set_detached_displays(displays, root_display, absolute_placement_supported());
+            .set_detached_displays(displays, root_display, window.outer_position().is_ok());
     }
 
     fn link_available(&self) -> bool {
@@ -312,7 +340,8 @@ impl RizzApp {
         }
         let detached = self.shell.mixer_window_detached();
         self.inspect_workspace(ui, workspace);
-        self.shell.finish_mixer_transition(&mut self.session, workspace.locked);
+        self.shell
+            .finish_mixer_transition(&mut self.session, workspace.locked);
         if detached && !self.shell.mixer_window_detached() && workspace.replace_dock {
             self.shell.layout.studio_floating = true;
         }
@@ -618,36 +647,11 @@ fn save_detached_preferences(paths: &AppPaths, prefs: &DetachedPreferences) {
     }
 }
 
-fn absolute_placement_supported() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
-            && std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland");
-        !wayland
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        true
-    }
-}
-
 #[cfg(windows)]
-fn platform_work_area(bounds: [f32; 4], _name: Option<&str>) -> [f32; 4] {
-    windows_work_areas()
-        .into_iter()
-        .find(|(_, monitor, _)| (0..4).all(|i| (monitor[i] - bounds[i]).abs() <= 1.0))
-        .map_or(bounds, |(_, _, work)| work)
-}
-
-#[cfg(not(windows))]
-fn platform_work_area(bounds: [f32; 4], _name: Option<&str>) -> [f32; 4] {
-    bounds
-}
-
-#[cfg(windows)]
-fn windows_work_areas() -> Vec<(Option<String>, [f32; 4], [f32; 4])> {
+fn windows_work_areas() -> Vec<([f32; 4], [f32; 4])> {
     use std::ffi::c_void;
 
+    #[derive(Default)]
     #[repr(C)]
     struct Rect {
         left: i32,
@@ -656,14 +660,14 @@ fn windows_work_areas() -> Vec<(Option<String>, [f32; 4], [f32; 4])> {
         bottom: i32,
     }
     #[repr(C)]
-    struct MonitorInfoExW {
+    struct MonitorInfo {
         cb_size: u32,
         monitor: Rect,
         work: Rect,
         flags: u32,
-        device: [u16; 32],
     }
     type EnumProc = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut Rect, isize) -> i32;
+    #[link(name = "user32")]
     unsafe extern "system" {
         fn EnumDisplayMonitors(
             hdc: *mut c_void,
@@ -671,7 +675,7 @@ fn windows_work_areas() -> Vec<(Option<String>, [f32; 4], [f32; 4])> {
             proc_: EnumProc,
             data: isize,
         ) -> i32;
-        fn GetMonitorInfoW(hmon: *mut c_void, info: *mut MonitorInfoExW) -> i32;
+        fn GetMonitorInfoW(hmon: *mut c_void, info: *mut MonitorInfo) -> i32;
     }
     unsafe extern "system" fn collect(
         hmon: *mut c_void,
@@ -679,29 +683,14 @@ fn windows_work_areas() -> Vec<(Option<String>, [f32; 4], [f32; 4])> {
         _rect: *mut Rect,
         data: isize,
     ) -> i32 {
-        let out = unsafe { &mut *(data as *mut Vec<(Option<String>, [f32; 4], [f32; 4])>) };
-        let zero = Rect {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
-        let mut info = MonitorInfoExW {
-            cb_size: std::mem::size_of::<MonitorInfoExW>() as u32,
-            monitor: Rect {
-                left: zero.left,
-                top: zero.top,
-                right: zero.right,
-                bottom: zero.bottom,
-            },
-            work: Rect {
-                left: zero.left,
-                top: zero.top,
-                right: zero.right,
-                bottom: zero.bottom,
-            },
+        // SAFETY: EnumDisplayMonitors invokes this callback synchronously,
+        // with the exclusive Vec pointer below and a live HMONITOR.
+        let out = unsafe { &mut *(data as *mut Vec<([f32; 4], [f32; 4])>) };
+        let mut info = MonitorInfo {
+            cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+            monitor: Rect::default(),
+            work: Rect::default(),
             flags: 0,
-            device: [0; 32],
         };
         if unsafe { GetMonitorInfoW(hmon, &mut info) } != 0 {
             let rect = |r: &Rect| {
@@ -712,17 +701,7 @@ fn windows_work_areas() -> Vec<(Option<String>, [f32; 4], [f32; 4])> {
                     (r.bottom - r.top) as f32,
                 ]
             };
-            let len = info
-                .device
-                .iter()
-                .position(|c| *c == 0)
-                .unwrap_or(info.device.len());
-            let device = String::from_utf16_lossy(&info.device[..len]);
-            out.push((
-                (!device.is_empty()).then_some(device),
-                rect(&info.monitor),
-                rect(&info.work),
-            ));
+            out.push((rect(&info.monitor), rect(&info.work)));
         }
         1
     }

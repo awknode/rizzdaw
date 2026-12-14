@@ -14,8 +14,7 @@ use rizz_core::{BuiltinKind, DeviceId};
 
 use super::Intents;
 use super::detached::{
-    DetachablePanel, DetachedPreferences, Display, PanelPlacement, WindowPlan, capture_placement,
-    resolve_placement,
+    DetachablePanel, DetachedPreferences, Display, WindowPlan, capture_placement, resolve_placement,
 };
 use super::layout::{BrowserTab, DockTab, LayoutState};
 use crate::keymap::CommandId;
@@ -127,11 +126,7 @@ impl super::RizzUi {
             let state = &mut self.docks.mixer_window;
             state.detached = true;
             state.initial_pending = true;
-            state.measured_decorations = false;
-            state.decorations = ESTIMATED_DECORATIONS;
-            state.recheck_displays = false;
-            state.pending_commit = None;
-            state.dirty_since = None;
+            state.restore_passes = RESTORE_PASSES;
         }
         self.docks.full_mixer = false;
         self.layout.dock_open = true;
@@ -151,171 +146,64 @@ impl super::RizzUi {
         if !self.docks.mixer_window.detached {
             return;
         }
+        if locked {
+            self.finish_mixer_transition(model, true);
+        }
         let panel = DetachablePanel::Mixer;
         let project = model.doc().title.clone();
-        let initial_frame = self.docks.mixer_window.initial_pending;
-        let plan = initial_frame.then(|| {
-            let state = &self.docks.mixer_window;
-            let placement = state.prefs.placement(panel);
-            let displays: &[Display] = if state.absolute_placement {
-                &state.displays
-            } else {
-                &[]
-            };
-            resolve_placement(
-                &placement,
-                displays,
-                state.root_display,
-                panel.default_inner(),
-                state.decorations,
-            )
+        let state = &mut self.docks.mixer_window;
+        let size = std::mem::take(&mut state.initial_pending).then(|| {
+            state.restore_launch = true;
+            state
+                .plan([0.; 2])
+                .inner_size
+                .map(|v| v / ctx.zoom_factor())
         });
-        let builder = panel.window_builder(&project, plan.as_ref());
-        let outcome = {
-            let docks = &mut self.docks;
-            let mut outcome = ChildOutcome::default();
-            panel.show(ctx, builder, |ui, class, info| {
-                let embedded = matches!(class, ViewportClass::EmbeddedWindow);
-                outcome.native = !embedded;
-                if !embedded {
-                    if info.close_requested() {
-                        outcome.close = true;
-                    }
-                    if !locked {
-                        intents
-                            .commands
-                            .extend(crate::keymap::mixer_commands(ui.ctx()));
-                    }
-                    outcome.outer_rect = info.outer_rect;
-                    outcome.inner_rect = info.inner_rect;
-                    if let Some((placement, decorations)) =
-                        observe_mixer_placement(&docks.mixer_window, info)
-                    {
-                        outcome.observed = Some(placement);
-                        outcome.decorations = Some(decorations);
-                    }
+        let builder = panel.window_builder(&project, size);
+        let close = panel.show(ctx, builder, |ui, class, info| {
+            let close = if class == ViewportClass::EmbeddedWindow {
+                ui.horizontal(|ui| {
+                    ui.label(panel.title(&project));
+                    ui.button("Close mixer").clicked()
+                })
+                .inner
+            } else {
+                if !locked {
+                    intents
+                        .commands
+                        .extend(crate::keymap::mixer_commands(ui.ctx()));
                 }
-                if embedded {
-                    ui.horizontal(|ui| {
-                        ui.label(panel.title(&project));
-                        if ui.button("Close mixer").clicked() {
-                            outcome.close = true;
-                        }
-                    });
-                }
-                if locked {
-                    ui.disable();
-                }
-                mixer_panel(ui, docks, model, intents);
-            });
-            outcome
-        };
-        if initial_frame {
-            let state = &mut self.docks.mixer_window;
-            state.initial_pending = false;
-            if let Some(plan) = &plan {
-                if plan.fullscreen {
-                    ctx.send_viewport_cmd_to(panel.id(), ViewportCommand::Fullscreen(true));
-                } else if plan.maximized {
-                    ctx.send_viewport_cmd_to(panel.id(), ViewportCommand::Maximized(true));
-                }
+                self.docks.mixer_window.observe(ui.ctx(), info);
+                info.close_requested()
+            };
+            if locked {
+                ui.disable();
             }
-        }
-        let now = Instant::now();
-        let mut recheck = Vec::new();
-        {
-            let state = &mut self.docks.mixer_window;
-            if outcome.native {
-                if let Some(decorations) = outcome.decorations
-                    && !state.measured_decorations
-                {
-                    state.measured_decorations = true;
-                    state.decorations = decorations;
-                    if !outcome.close {
-                        let placement = state.prefs.placement(panel);
-                        let displays: &[Display] = if state.absolute_placement {
-                            &state.displays
-                        } else {
-                            &[]
-                        };
-                        let plan = resolve_placement(
-                            &placement,
-                            displays,
-                            state.root_display,
-                            panel.default_inner(),
-                            state.decorations,
-                        );
-                        push_placement_commands(&mut recheck, &plan, &outcome);
-                    }
-                } else if let Some(decorations) = outcome.decorations {
-                    state.decorations = decorations;
-                }
-                if state.recheck_displays && !outcome.close {
-                    state.recheck_displays = false;
-                    let placement = state
-                        .pending_commit
-                        .clone()
-                        .unwrap_or_else(|| state.prefs.placement(panel));
-                    let displays: &[Display] = if state.absolute_placement {
-                        &state.displays
-                    } else {
-                        &[]
-                    };
-                    let plan = resolve_placement(
-                        &placement,
-                        displays,
-                        state.root_display,
-                        panel.default_inner(),
-                        state.decorations,
-                    );
-                    push_placement_commands(&mut recheck, &plan, &outcome);
-                }
-                if outcome.close {
-                    state.recheck_displays = false;
-                    if let Some(observed) = outcome.observed.clone() {
-                        state.pending_commit = Some(observed);
-                    }
-                    state.dirty_since = Some(now);
-                } else if let Some(observed) = outcome.observed.clone()
-                    && state.pending_commit.as_ref() != Some(&observed)
-                {
-                    state.pending_commit = Some(observed);
-                    state.dirty_since = Some(now);
-                }
-                if !outcome.close {
-                    let due = state
-                        .dirty_since
-                        .is_some_and(|since| since.elapsed() >= GEOMETRY_DEBOUNCE);
-                    if due {
-                        if let Some(placement) = state.pending_commit.take()
-                            && state.prefs.placement(panel) != placement
-                        {
-                            state.prefs.set_placement(panel, placement);
-                            state.prefs_dirty = true;
-                        }
-                        state.dirty_since = None;
-                    } else if let Some(since) = state.dirty_since {
-                        ctx.request_repaint_after(
-                            GEOMETRY_DEBOUNCE.saturating_sub(since.elapsed()),
-                        );
-                    }
-                }
-            }
-        }
-        for command in recheck {
-            ctx.send_viewport_cmd_to(panel.id(), command);
-        }
-        if outcome.close {
-            intents.commands.retain(|c| *c != CommandId::ToggleMixerWindow);
+            mixer_panel(ui, &mut self.docks, model, intents);
+            close
+        });
+        if close {
+            intents
+                .commands
+                .retain(|c| *c != CommandId::ToggleMixerWindow);
             self.toggle_mixer_window();
         }
+    }
+
+    /// Keep the same immediate child alive while another host view owns input.
+    pub fn show_locked_mixer(&mut self, ctx: &egui::Context, model: &mut dyn UiModel) {
+        self.show_mixer_window(ctx, model, &mut Intents::default(), true);
+        self.finish_mixer_transition(model, true);
     }
 
     /// Called after the shell drains this pass's edits (or drops locked intents).
     /// The previous viewport can no longer deliver the pointer release.
     pub fn finish_mixer_transition(&mut self, model: &mut dyn UiModel, locked: bool) {
         let state = &mut self.docks.mixer_window;
-        if state.gesture_window.is_some_and(|window| locked || window != state.detached) {
+        if state
+            .gesture_window
+            .is_some_and(|window| locked || window != state.detached)
+        {
             state.gesture_window = None;
             // Abandon stale drag IDs but keep routing projection and pending edit.
             let view = &mut self.docks.mixer_view;
@@ -331,34 +219,17 @@ impl super::RizzUi {
 
     fn flush_mixer_geometry(&mut self) {
         let state = &mut self.docks.mixer_window;
-        if let Some(placement) = state.pending_commit.take()
-            && state.prefs.placement(DetachablePanel::Mixer) != placement
-        {
-            state.prefs.set_placement(DetachablePanel::Mixer, placement);
-            state.prefs_dirty = true;
-        }
-        state.dirty_since = None;
+        state.prefs_dirty |= state.dirty_since.take().is_some();
     }
 
     /// Loads persisted placement and applies the launch preference once.
     pub fn set_detached_preferences(&mut self, mut prefs: DetachedPreferences) {
         prefs.sanitize();
-        let launch = prefs.open_mixer_detached_on_launch;
-        {
-            let state = &mut self.docks.mixer_window;
-            state.prefs = prefs;
-            state.prefs_dirty = false;
-            if launch && !state.detached {
-                state.detached = true;
-                state.initial_pending = true;
-                state.measured_decorations = false;
-                state.decorations = ESTIMATED_DECORATIONS;
-            }
-        }
-        if launch && self.docks.mixer_window.detached {
-            self.docks.full_mixer = false;
-            self.layout.dock_open = true;
-            self.layout.dock_tab = DockTab::Mixer;
+        let state = &mut self.docks.mixer_window;
+        state.prefs = prefs;
+        state.prefs_dirty = false;
+        if state.prefs.open_mixer_detached_on_launch && !state.detached {
+            self.toggle_mixer_window();
         }
     }
 
@@ -385,7 +256,7 @@ impl super::RizzUi {
         self.docks.mixer_window.detached
     }
 
-    /// Supplies native monitor work areas from the host each frame.
+    /// Supplies a monitor work-area snapshot from the native host.
     pub fn set_detached_displays(
         &mut self,
         displays: Vec<Display>,
@@ -393,15 +264,12 @@ impl super::RizzUi {
         absolute_placement: bool,
     ) {
         let state = &mut self.docks.mixer_window;
-        if state.displays != displays
-            || state.root_display != root_display
-            || state.absolute_placement != absolute_placement
-        {
+        state.root_display = root_display;
+        if state.displays != displays || state.absolute_placement != absolute_placement {
             state.displays = displays;
-            state.root_display = root_display;
             state.absolute_placement = absolute_placement;
             if state.detached && !state.initial_pending {
-                state.recheck_displays = true;
+                state.restore_passes = RESTORE_PASSES;
             }
         }
     }
@@ -424,7 +292,7 @@ pub struct DockState {
 }
 
 const GEOMETRY_DEBOUNCE: Duration = Duration::from_millis(350);
-const ESTIMATED_DECORATIONS: [f32; 2] = [0.0, 0.0];
+const RESTORE_PASSES: u8 = 4;
 
 /// Window placement and input state for the detached mixer viewport.
 #[derive(Debug, Default)]
@@ -435,84 +303,116 @@ pub(super) struct MixerWindowState {
     root_display: Option<usize>,
     absolute_placement: bool,
     initial_pending: bool,
-    measured_decorations: bool,
-    decorations: [f32; 2],
-    recheck_displays: bool,
-    pending_commit: Option<PanelPlacement>,
+    restore_passes: u8,
+    restore_launch: bool,
     dirty_since: Option<Instant>,
     prefs_dirty: bool,
     gesture_window: Option<bool>, // detached at BeginGesture
 }
 
-#[derive(Default)]
-struct ChildOutcome {
-    close: bool,
-    native: bool,
-    observed: Option<PanelPlacement>,
-    decorations: Option<[f32; 2]>,
-    outer_rect: Option<Rect>,
-    inner_rect: Option<Rect>,
-}
-
-fn observe_mixer_placement(
-    state: &MixerWindowState,
-    info: &egui::ViewportInfo,
-) -> Option<(PanelPlacement, [f32; 2])> {
-    let displays: &[Display] = if state.absolute_placement {
-        &state.displays
-    } else {
-        &[]
-    };
-    let (mut captured, decorations) = capture_placement(info, displays)?;
-    if !state.absolute_placement {
-        captured.origin = None;
-        captured.monitor_name = None;
-        captured.monitor_bounds = None;
-    }
-    let abnormal = info.minimized == Some(true)
-        || info.maximized == Some(true)
-        || info.fullscreen == Some(true);
-    if abnormal {
-        let mut retained = state
-            .pending_commit
-            .clone()
-            .unwrap_or_else(|| state.prefs.placement(DetachablePanel::Mixer));
-        if info.minimized != Some(true) {
-            retained.maximized = info.maximized.unwrap_or(false);
-            retained.fullscreen = info.fullscreen.unwrap_or(false);
-        }
-        return Some((retained, decorations));
-    }
-    captured.maximized = false;
-    captured.fullscreen = false;
-    Some((captured, decorations))
-}
-
-fn push_placement_commands(
-    commands: &mut Vec<ViewportCommand>,
-    plan: &WindowPlan,
-    outcome: &ChildOutcome,
-) {
-    let (Some(outer), Some(inner)) = (outcome.outer_rect, outcome.inner_rect) else {
-        return;
-    };
-    if let Some(position) = plan.position {
-        let moved =
-            (outer.min.x - position[0]).abs() > 1.5 || (outer.min.y - position[1]).abs() > 1.5;
-        if moved {
-            commands.push(ViewportCommand::OuterPosition(Pos2::new(
-                position[0],
-                position[1],
-            )));
+impl MixerWindowState {
+    fn monitors(&self) -> &[Display] {
+        if self.absolute_placement {
+            &self.displays
+        } else {
+            &[]
         }
     }
-    let resized = (inner.width() - plan.inner_size[0]).abs() > 1.5
-        || (inner.height() - plan.inner_size[1]).abs() > 1.5;
-    if resized {
-        commands.push(ViewportCommand::InnerSize(Vec2::new(
-            plan.inner_size[0],
-            plan.inner_size[1],
-        )));
+
+    fn plan(&self, decorations: [f32; 2]) -> WindowPlan {
+        let panel = DetachablePanel::Mixer;
+        resolve_placement(
+            &self.prefs.placement(panel),
+            self.monitors(),
+            self.root_display,
+            panel.default_inner(),
+            decorations,
+        )
+    }
+
+    fn observe(&mut self, ctx: &egui::Context, info: &egui::ViewportInfo) {
+        let panel = DetachablePanel::Mixer;
+        if info.minimized == Some(true) {
+            return;
+        }
+        let abnormal = info.maximized == Some(true) || info.fullscreen == Some(true);
+        let placement = if abnormal {
+            self.restore_launch = false;
+            let mut saved = self.prefs.placement(panel);
+            saved.maximized = info.maximized.unwrap_or(false);
+            saved.fullscreen = info.fullscreen.unwrap_or(false);
+            saved
+        } else {
+            // Viewport rects are in zoomed egui points; persist native logical units.
+            let zoom = ctx.zoom_factor();
+            let mut normal = info.clone();
+            normal.inner_rect = Some(info.inner_rect.unwrap_or_else(|| ctx.viewport_rect()) * zoom);
+            normal.outer_rect = info.outer_rect.map(|rect| rect * zoom);
+            let Some((captured, decorations)) = capture_placement(&normal, self.monitors()) else {
+                return;
+            };
+            if self.restore_passes > 0 && !info.close_requested() {
+                let launch = self.restore_launch;
+                let plan = self.plan(decorations);
+                if Self::correct(ctx, info, &plan) {
+                    self.restore_passes -= 1;
+                    ctx.request_repaint();
+                    return;
+                }
+                self.restore_passes = 0;
+                self.restore_launch = false;
+                if launch && (plan.fullscreen || plan.maximized) {
+                    ctx.send_viewport_cmd(if plan.fullscreen {
+                        ViewportCommand::Fullscreen(true)
+                    } else {
+                        ViewportCommand::Maximized(true)
+                    });
+                    return;
+                }
+            }
+            captured
+        };
+        if self.prefs.panels.get(panel.key()) != Some(&placement) {
+            self.prefs.set_placement(panel, placement);
+            self.dirty_since = Some(Instant::now());
+        }
+        if let Some(since) = self.dirty_since {
+            let remaining = GEOMETRY_DEBOUNCE.saturating_sub(since.elapsed());
+            if remaining.is_zero() {
+                self.prefs_dirty = true;
+                self.dirty_since = None;
+            } else {
+                ctx.request_repaint_after(remaining);
+            }
+        }
+    }
+
+    // A move can itself change DPI. Wait for the receiving monitor's actual
+    // scale and decorations before sizing and then maximizing the window.
+    fn correct(ctx: &egui::Context, info: &egui::ViewportInfo, plan: &WindowPlan) -> bool {
+        if let (Some(pos), Some(outer)) = (plan.position, info.outer_rect) {
+            let target = plan.receiver_position(pos, ctx.pixels_per_point());
+            if outer.min.distance(target) > 1.5 {
+                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(target));
+                return true;
+            }
+            if (info.native_pixels_per_point.unwrap_or(1.) - plan.target_scale).abs() > 0.01 {
+                return true;
+            }
+        }
+        let size = Vec2::from(plan.inner_size) / ctx.zoom_factor();
+        if (info
+            .inner_rect
+            .unwrap_or_else(|| ctx.viewport_rect())
+            .size()
+            - size)
+            .length()
+            > 1.5
+        {
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+            return true;
+        }
+        false
     }
 }
 
