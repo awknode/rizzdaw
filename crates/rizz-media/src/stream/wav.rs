@@ -204,6 +204,12 @@ impl Source {
         self.0.pages.capacity() * size_of::<Hash>()
     }
 
+    /// Has a reader already detected a change to this scan? Shared by all
+    /// clones. This only reads the latch; it does not check the filesystem.
+    pub fn is_invalidated(&self) -> bool {
+        self.0.changed.load(Ordering::Acquire)
+    }
+
     // Simulate a filesystem that cannot distinguish changed bytes by metadata.
     #[cfg(test)]
     pub(super) fn simulate_matching_stamp(&mut self) {
@@ -224,14 +230,14 @@ impl Source {
         if Stamp::new(metadata)? != self.0.stamp {
             return Err(self.changed());
         }
-        if self.0.changed.load(Ordering::Acquire) {
+        if self.is_invalidated() {
             return Err(Error::Changed);
         }
         Ok(())
     }
 
     pub(super) fn validate(&self) -> Result<(), Error> {
-        if self.0.changed.load(Ordering::Acquire) {
+        if self.is_invalidated() {
             return Err(Error::Changed);
         }
         self.check_stamp(fs::metadata(self.path())?)

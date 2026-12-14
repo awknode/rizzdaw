@@ -16,6 +16,13 @@ mod tests;
 
 const STALE: &str = "Clip, source or tempo changed. Select the audio clip and render again.";
 
+struct Ticket {
+    generation: u64,
+    // Keep the exact scan, not a fresh lookup by ID or hash. A live reader
+    // can invalidate it after the worker's final filesystem check.
+    source: Option<rizz_media::stream::Source>,
+}
+
 #[derive(Clone)]
 pub(crate) struct Edit {
     track: TrackId,
@@ -23,7 +30,7 @@ pub(crate) struct Edit {
     media: Arc<MediaRef>,
     // Only the queued publication owns this ticket. Dropping the batch,
     // invalidating the binding or pressing Stop cancels the worker too.
-    ticket: Option<Arc<u64>>,
+    ticket: Option<Arc<Ticket>>,
     pub(super) publish: Option<std::sync::mpsc::SyncSender<()>>,
     tempo: TempoBpm,
     length: Ticks,
@@ -48,15 +55,15 @@ impl Media {
 
     pub(crate) fn stop_stretch(&mut self) {
         if let Some(edit) = self.pending_stretch() {
-            edit.ticket = None;
+            edit.cancel();
         }
     }
 
     pub(crate) fn refresh_stretch(&mut self, doc: &Document, generation: u64) {
         if let Some(edit) = self.pending_stretch()
-            && (edit.ticket.as_deref() != Some(&generation) || !edit.matches(doc))
+            && (!edit.current(generation) || !edit.matches(doc))
         {
-            edit.ticket = None;
+            edit.cancel();
         }
     }
 
@@ -78,7 +85,13 @@ impl Media {
         }
         source.verify(&edit.media)?;
         let snapshot = edit.clone();
-        let ticket = Arc::new(generation);
+        let ticket = Arc::new(Ticket {
+            generation,
+            source: match &source {
+                Native::Resident(_) => None,
+                Native::Paged(binding) => Some(binding.clone()),
+            },
+        });
         let worker = Arc::downgrade(&ticket);
         edit.ticket = Some(ticket);
         self.render_import(DropAt::Stretch(edit), audio, move || {
@@ -92,6 +105,20 @@ impl Media {
 }
 
 impl Edit {
+    fn cancel(&mut self) {
+        // The ticket stops processing; disconnecting the decision channel
+        // releases a finished worker even when polling this batch is deferred.
+        self.ticket = None;
+        self.publish = None;
+    }
+
+    fn current(&self, generation: u64) -> bool {
+        self.ticket.as_ref().is_some_and(|ticket| {
+            ticket.generation == generation
+                && ticket.source.as_ref().is_none_or(|s| !s.is_invalidated())
+        })
+    }
+
     pub(crate) fn new(
         doc: &Document,
         clip: ClipId,
@@ -246,7 +273,7 @@ impl Edit {
         if !self.matches(doc) {
             return Err(STALE.into());
         }
-        if self.ticket.as_deref() != Some(&generation) {
+        if !self.current(generation) {
             return Err("Stretch cancelled or source reloaded. Clip unchanged.".into());
         }
         let scale = |fade: Ticks| {
@@ -289,6 +316,11 @@ impl Edit {
         }
         next.apply(ModelAction::EndGesture)?;
         next.apply(ModelAction::Select(editor.selection()))?;
+        // Building the edit can take time. Recheck the shared atomic latch
+        // at the publication boundary without touching disk on the UI thread.
+        if !self.current(generation) {
+            return Err(STALE.into());
+        }
         // No fallible edits after this point. Only this acknowledgement
         // disarms the file guard held by the print worker.
         self.publish
