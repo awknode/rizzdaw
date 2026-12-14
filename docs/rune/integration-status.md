@@ -16,15 +16,41 @@ All Rune work is confined to `experimental/rune` and `docs/rune`.
 
 | Branch | Assignment | State |
 |---|---|---|
-| task/R-01 | Platform, pin and Linux smoke | dispatched |
-| task/R-02 | Tokens and components | dispatched |
-| task/R-03 | Parameter gestures | dispatched |
-| task/R-04 | Timeline and peaks | dispatched |
-| task/R-05 | Framework-neutral controller | dispatched |
-| task/R-06 | Visual verification | dispatched |
-| preview/rune | R-07 studio integration and three directions | lead |
-| R-08 / R-09 | Mixer and devices | pending model bindings |
-| R-10 / R-11 | Editor feasibility and isolated agent fixtures | queued |
+| task/R-01 | Platform, pin and Linux smoke | c4a9863 · Linux built, policy review open |
+| task/R-02 | Tokens and components | ecad65f · interactive limited gallery |
+| task/R-03 | Parameter gestures | 6a13c1d · logic tested, binding coverage open |
+| task/R-04 | Timeline and peaks | 28944ca · indexed culling used, CPU timings only |
+| task/R-05 | Framework-neutral controller | 8be78f1 · timed null verified |
+| task/R-06 | Visual verification | ff8ef3a · offline HTML, 8 Python tests |
+| task/R-07 | Studio integration and three directions | 1ad92d6 · first integrated Linux build |
+| task/R-08 | Channel mixer | 610c743 · separate process, master inspection |
+| task/R-09 | Device lab | 4320bc6 · offline DSP sample |
+| task/R-10 | Editor feasibility | 3695dbb · ownership model only |
+| task/R-11 | Human review | 710207f · disconnected fixture only |
 
 R0 requires a locked build, native startup, headless output and production
 isolation. Each milestone records unresolved findings separately from passes.
+
+## Integrated Linux pass · 1ad92d6
+
+`cargo build --manifest-path experimental/rune/Cargo.toml --locked --bins`
+passed. `cargo test --manifest-path experimental/rune/Cargo.toml --locked`
+passed 32 tests; one separately invoked timing diagnostic ignored.
+`cargo clippy --locked --manifest-path experimental/rune/Cargo.toml --no-deps --all-targets --quiet -- -D warnings`
+passed after removing an unnecessary cast. `python3 -B -m unittest discover
+-s experimental/rune/tools -v` passed 8. `python3 -B experimental/rune/tools/capture.py`
+validated 13 PNGs including the nine comparison shots. These are Linux software
+Vulkan views, not hardware measurements. Root release gate not run on this branch.
+
+Independent controller review found stale rate-change handles, media replacement
+between hashing and decoding, frozen clip edits and redo loss. Integrated
+`VerifiedSnapshot`, reopen-on-device-failure and no-op/freeze guards. No new
+audio callback work beyond engine delegation. Resident budget, hardware recovery
+and smooth gesture recompilation still need work. Independent dependency review
+confirmed the 13 root members and separate lock, but Windows BSL-1.0 packages,
+Git allowlist, pin age and notices require review before distribution.
+
+Independent visual review selected **Precision Studio** provisionally. Accessibility
+review found repeated labels, weak contrast and 86 keyboard stops. Added position
+and duration, white selection borders, brighter text and one focusable arrangement
+with arrow navigation. Verify AT behavior on each OS. See [polish](polish.md).

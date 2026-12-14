@@ -1,6 +1,6 @@
 # Rune platform smoke (R-01)
 
-`experimental/rune` is a separate Cargo workspace with one Rust 2024 binary,
+`experimental/rune` is a separate Cargo workspace. Its original Rust 2024 smoke binary,
 `rizzdaw-rune`. Use its manifest and lockfile explicitly. The binary uses
 Rune's native window and headless renderer with the same view. The six
 RizzDAW libraries are path dependencies; the smoke opens no audio device.
@@ -17,8 +17,8 @@ for the first time needs GitHub and crates.io access.
 
 ```sh
 cargo build -j 2 --locked --manifest-path experimental/rune/Cargo.toml
-cargo run -j 2 --locked --manifest-path experimental/rune/Cargo.toml -- --snap experimental/rune/target/smoke.png --tree experimental/rune/target/smoke.json
-cargo run -j 2 --locked --manifest-path experimental/rune/Cargo.toml
+cargo run -j 2 --locked --manifest-path experimental/rune/Cargo.toml --bin rizzdaw-rune -- --snap experimental/rune/target/smoke.png --tree experimental/rune/target/smoke.json
+cargo run -j 2 --locked --manifest-path experimental/rune/Cargo.toml --bin rizzdaw-rune
 ```
 
 The snapshot and tree paths are relative to the working directory. If using

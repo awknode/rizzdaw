@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rune workspace comparison · RizzDAW</title>
+<style>
+* { box-sizing: border-box }
+html { color-scheme: dark; background: #0b0d12; color: #f0f2f9 }
+body { margin: auto; max-width: 112rem; padding: clamp(1rem,4vw,4rem); font: 1rem/1.5 system-ui,sans-serif }
+header { border-top: 3px solid #ae96ff; border-image: linear-gradient(90deg,#ad95ff,#ff78aa,#61e3c6) 1;
+         padding-block: 2rem 1rem }
+.brand { font-weight: 750; color: #c7b6ff; letter-spacing: .13em; text-transform: uppercase }
+h1 { margin: .5rem 0; font-size: clamp(2rem,4.5vw,4.25rem); letter-spacing: -.04em; line-height: 1.1 }
+p { color: #bac4d7; margin: .75rem 0 1.5rem }
+a { color: #c7b6ff; text-underline-offset: .2em }
+nav { display: flex; flex-wrap: wrap; gap: .5rem }
+nav a, label { padding: .65rem .9rem; background: #191e2b; border-radius: .5rem }
+label { cursor: pointer; display: inline-block; color: #f0f2f9 }
+input { accent-color: #ad95ff; width: 1.2rem; height: 1.2rem; vertical-align: middle }
+a:hover, label:hover, section:target h2 { color: #61e3c6 }
+:focus-visible { outline: 3px solid #ffcf78; outline-offset: 4px }
+.skip:not(:focus) { position: absolute; clip-path: inset(50%) }
+section { padding-block: 1.75rem 1rem }
+h2 { display: flex; gap: 1rem; margin: 0 0 1rem; font-size: 1.2rem; align-items: center }
+h2::after { content: ''; flex: 1; border-top: 1px solid #364054 }
+nav, h2, small { font-variant-numeric: tabular-nums }
+.grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1.25rem }
+#large:checked ~ section .grid { grid-template-columns: minmax(0,1fr) }
+.shot { --accent: #c7b6ff; display: block; border: 1px solid #364054; border-radius: .8rem;
+        text-decoration: none; color: inherit; background: #161b26; overflow-wrap: anywhere }
+.shot:nth-child(3n+2) { --accent: #ff97bb }
+.shot:nth-child(3n) { --accent: #61e3c6 }
+.shot:hover { border-color: var(--accent) }
+.caption { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap;
+           padding: .85rem 1rem; gap: .25rem; color: var(--accent) }
+small { color: #c6d0e3 }
+img { display: block; width: 100%; height: auto; background: #0b0d12; border-radius: 0 0 .8rem .8rem }
+footer { margin-top: 2rem }
+@media (max-width: 60rem) {
+  .grid { grid-template-columns: minmax(0,1fr) }
+  #large, label { display: none }
+}
+</style>
+</head>
+<body id="top">
+<a class="skip" href="#captures">Skip to captures</a>
+<header>
+<div class="brand">RizzDAW / Rune</div>
+<h1>Workspace comparison</h1>
+<p>Compare the three designs at each resolution. Open any image for the original PNG.</p>
+<nav aria-label="Jump to captures">
+
+<a href="#size-1280x720">1280 × 720</a>
+<a href="#size-1920x1080">1920 × 1080</a>
+<a href="#size-2560x1440">2560 × 1440</a>
+<a href="#components">Components</a>
+</nav></header>
+<main id="captures" tabindex="-1"><input type="checkbox" id="large">
+<label for="large">Expand to one image per row</label>
+<section id="size-1280x720"><h2>1280 × 720</h2><div class="grid">
+<a class="shot" href="precision-1280x720.png" aria-label="Precision, 1280 by 720 pixels · Open PNG">
+<span class="caption"><strong>Precision</strong><small>1280 × 720 · Open PNG</small></span>
+<img src="precision-1280x720.png" alt="Precision at 1280 by 720 pixels" width="1280" height="720" loading="lazy">
+</a>
+<a class="shot" href="instrument-1280x720.png" aria-label="Instrument, 1280 by 720 pixels · Open PNG">
+<span class="caption"><strong>Instrument</strong><small>1280 × 720 · Open PNG</small></span>
+<img src="instrument-1280x720.png" alt="Instrument at 1280 by 720 pixels" width="1280" height="720" loading="lazy">
+</a>
+<a class="shot" href="minimal-1280x720.png" aria-label="Minimal, 1280 by 720 pixels · Open PNG">
+<span class="caption"><strong>Minimal</strong><small>1280 × 720 · Open PNG</small></span>
+<img src="minimal-1280x720.png" alt="Minimal at 1280 by 720 pixels" width="1280" height="720" loading="lazy">
+</a>
+</div></section>
+<section id="size-1920x1080"><h2>1920 × 1080</h2><div class="grid">
+<a class="shot" href="precision-1920x1080.png" aria-label="Precision, 1920 by 1080 pixels · Open PNG">
+<span class="caption"><strong>Precision</strong><small>1920 × 1080 · Open PNG</small></span>
+<img src="precision-1920x1080.png" alt="Precision at 1920 by 1080 pixels" width="1920" height="1080" loading="lazy">
+</a>
+<a class="shot" href="instrument-1920x1080.png" aria-label="Instrument, 1920 by 1080 pixels · Open PNG">
+<span class="caption"><strong>Instrument</strong><small>1920 × 1080 · Open PNG</small></span>
+<img src="instrument-1920x1080.png" alt="Instrument at 1920 by 1080 pixels" width="1920" height="1080" loading="lazy">
+</a>
+<a class="shot" href="minimal-1920x1080.png" aria-label="Minimal, 1920 by 1080 pixels · Open PNG">
+<span class="caption"><strong>Minimal</strong><small>1920 × 1080 · Open PNG</small></span>
+<img src="minimal-1920x1080.png" alt="Minimal at 1920 by 1080 pixels" width="1920" height="1080" loading="lazy">
+</a>
+</div></section>
+<section id="size-2560x1440"><h2>2560 × 1440</h2><div class="grid">
+<a class="shot" href="precision-2560x1440.png" aria-label="Precision, 2560 by 1440 pixels · Open PNG">
+<span class="caption"><strong>Precision</strong><small>2560 × 1440 · Open PNG</small></span>
+<img src="precision-2560x1440.png" alt="Precision at 2560 by 1440 pixels" width="2560" height="1440" loading="lazy">
+</a>
+<a class="shot" href="instrument-2560x1440.png" aria-label="Instrument, 2560 by 1440 pixels · Open PNG">
+<span class="caption"><strong>Instrument</strong><small>2560 × 1440 · Open PNG</small></span>
+<img src="instrument-2560x1440.png" alt="Instrument at 2560 by 1440 pixels" width="2560" height="1440" loading="lazy">
+</a>
+<a class="shot" href="minimal-2560x1440.png" aria-label="Minimal, 2560 by 1440 pixels · Open PNG">
+<span class="caption"><strong>Minimal</strong><small>2560 × 1440 · Open PNG</small></span>
+<img src="minimal-2560x1440.png" alt="Minimal at 2560 by 1440 pixels" width="2560" height="1440" loading="lazy">
+</a>
+</div></section>
+<section id="components"><h2>Components</h2><div class="grid">
+<a class="shot" href="components/device.png" aria-label="device, 1440 by 900 pixels · Open PNG">
+<span class="caption"><strong>device</strong><small>1440 × 900 · Open PNG</small></span>
+<img src="components/device.png" alt="device at 1440 by 900 pixels" width="1440" height="900" loading="lazy">
+</a>
+<a class="shot" href="components/gallery.png" aria-label="gallery, 1440 by 900 pixels · Open PNG">
+<span class="caption"><strong>gallery</strong><small>1440 × 900 · Open PNG</small></span>
+<img src="components/gallery.png" alt="gallery at 1440 by 900 pixels" width="1440" height="900" loading="lazy">
+</a>
+<a class="shot" href="components/mixer.png" aria-label="mixer, 1440 by 900 pixels · Open PNG">
+<span class="caption"><strong>mixer</strong><small>1440 × 900 · Open PNG</small></span>
+<img src="components/mixer.png" alt="mixer at 1440 by 900 pixels" width="1440" height="900" loading="lazy">
+</a>
+<a class="shot" href="components/review.png" aria-label="review, 1440 by 900 pixels · Open PNG">
+<span class="caption"><strong>review</strong><small>1440 × 900 · Open PNG</small></span>
+<img src="components/review.png" alt="review at 1440 by 900 pixels" width="1440" height="900" loading="lazy">
+</a>
+</div></section>
+</main><footer><a href="#top">Back to top</a></footer>
+</body></html>
