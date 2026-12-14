@@ -58,3 +58,19 @@ occurs at −220.8. The new negative test derives its expected tick by
 subtracting the pair from the positive tick, reproducing the rounding.
 Use independently rounded signed boundaries and their predecessors;
 compute the signed boundary in scaled integer units before dividing once.
+
+## Follow-up `3e36ce1..1a3828f` — approve
+
+Closed the signed timing finding. Adding whole ticks to the signed origin
+before the fractional remainder avoids cancellation. The scaled delay is
+bounded by `u32::MAX * 6_000_000`, safely within u64. The corrected 58%
+fixture is stricter: Python confirmed `758.4 - 960` equals `nextafter(-201.6,
+-inf)` (−201.60000000000002). That predecessor must still select the even
+step; the independently rounded −201.6 must select the odd one.
+
+The new sample-based Rust fixture checks all integer percentages at division
+480 across six cycles. An independent Python probe compared the revised
+arithmetic to `float(Fraction(division * (200*cycle + 100 + percent), 100))`
+and its predecessor across all 21 grid divisions, 0–60%, cycles −10⁹, −2,
+−1, 0, 1, 10⁹. All 15,372 comparisons agreed, including 54% and 59%.
+`git diff --check 3e36ce1..1a3828f` exited 0. Rust tests left to the lead.
