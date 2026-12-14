@@ -25,10 +25,19 @@ impl ParamCodec for Builtins {
 }
 
 pub(super) fn load(source: &Path) -> Result<LoadedProject> {
+    let loaded = read_preserving(source)?;
+    reject_plugins(&loaded.document)?;
+    Ok(loaded)
+}
+
+pub(super) fn read_preserving(source: &Path) -> Result<LoadedProject> {
     let loaded =
         open_project(source, &Builtins).with_context(|| format!("opening {}", source.display()))?;
     ensure!(!loaded.read_only, "{}", rizz_persist::READ_ONLY_BANNER);
-    let doc = &loaded.document;
+    Ok(loaded)
+}
+
+fn reject_plugins(doc: &Document) -> Result<()> {
     for device in doc
         .tracks()
         .iter()
@@ -42,7 +51,7 @@ pub(super) fn load(source: &Path) -> Result<LoadedProject> {
             );
         }
     }
-    Ok(loaded)
+    Ok(())
 }
 
 // Serial imports: reserve all resident planes up front, then reuse the remaining

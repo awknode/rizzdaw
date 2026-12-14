@@ -13,7 +13,7 @@ use rizz_engine::{automation::Lanes, freeze};
 use super::DocumentController;
 
 impl DocumentController {
-    fn editable_chain(&self, target: DeviceTarget) -> Result<&[Arc<DeviceSlot>]> {
+    pub(super) fn editable_chain(&self, target: DeviceTarget) -> Result<&[Arc<DeviceSlot>]> {
         match target {
             DeviceTarget::Master => Ok(self.project().master().devices()),
             DeviceTarget::Track(id) => {

@@ -66,7 +66,10 @@ mod guarded {
                 stamp,
                 digest,
             };
-            ensure!(project::load(path)?.document == *ctl.project(), STALE);
+            ensure!(
+                project::read_preserving(path)?.document == *ctl.project(),
+                STALE
+            );
             generation.check(path)?;
             Ok(generation)
         }

@@ -46,7 +46,11 @@ impl DocumentController {
     }
 
     pub fn export_wav_with(&self, range: WavRange, depth: WavDepth) -> Result<PathBuf> {
-        self.wav_snapshot().render(range, depth)
+        if self.plugins_active() || self.offline_inserts() > 0 {
+            let host = self.export_host()?;
+            return self.wav_snapshot().render(range, depth, Some(&host));
+        }
+        self.wav_snapshot().render(range, depth, None)
     }
 
     /// Capture edits now. Poll `is_finished` before joining on the UI thread.
@@ -59,10 +63,14 @@ impl DocumentController {
         range: WavRange,
         depth: WavDepth,
     ) -> Result<JoinHandle<Result<PathBuf>>> {
+        ensure!(
+            !self.plugins_active() && self.offline_inserts() == 0,
+            "External effects require owner-thread export"
+        );
         let snapshot = self.wav_snapshot();
         thread::Builder::new()
             .name("rune-wav".into())
-            .spawn(move || snapshot.render(range, depth))
+            .spawn(move || snapshot.render(range, depth, None))
             .context("starting WAV export")
     }
 
@@ -84,7 +92,12 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn render(self, range: WavRange, depth: WavDepth) -> Result<PathBuf> {
+    fn render(
+        self,
+        range: WavRange,
+        depth: WavDepth,
+        host: Option<&rizz_plugin_clap::host_service::PluginHostService>,
+    ) -> Result<PathBuf> {
         let (from, to) = match range {
             WavRange::Song => {
                 let end = self
@@ -112,11 +125,16 @@ impl Snapshot {
 
         // Never recompile against the live plan: its processors are in use.
         let doc = (*self.doc).clone().with_loop(None, false)?;
+        let external = host.map(rizz_engine::plugin_node::ClapPluginProvider::new);
+        let provider: &dyn rizz_engine::PluginProvider = match &external {
+            Some(p) => p,
+            None => &NoPlugins,
+        };
         let plan = compile(
             &doc,
             &self.media,
             &DspProcessorFactory::new(),
-            &NoPlugins,
+            provider,
             EngineConfig::new(self.rate, BLOCK),
         )
         .context("compiling WAV mix")?;

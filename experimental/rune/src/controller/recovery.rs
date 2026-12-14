@@ -70,7 +70,7 @@ fn discover(source: &Path, original: &Document, before: u128) -> Result<Option<P
     found.sort_unstable();
     // Ignore torn, unsupported or misnamed containers, not all earlier generations.
     for (_, path) in found.into_iter().rev() {
-        if let Ok(loaded) = project::load(&path)
+        if let Ok(loaded) = project::read_preserving(&path)
             && loaded.document.meta().id == id
         {
             return Ok((loaded.document.as_ref() != original).then_some(path));

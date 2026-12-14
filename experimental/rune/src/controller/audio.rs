@@ -96,6 +96,8 @@ pub(super) struct Audio {
     pub cache: Arc<MediaCache>,
     master: Option<MeterFrame>,
     tracks: HashMap<TrackId, MeterFrame>,
+    // Drop only after the engine, pinned plan and retire collector.
+    pub(super) plugins: super::plugins::Rack,
 }
 
 impl Audio {
@@ -168,6 +170,7 @@ impl Audio {
             cache,
             master: None,
             tracks: HashMap::new(),
+            plugins: Default::default(),
         })
     }
 
@@ -253,20 +256,23 @@ impl Audio {
 
     pub fn rebuild(&mut self, doc: &Document) -> Result<()> {
         self.ensure_ready()?;
+        self.plugins.prepare(doc)?;
         let plan = recompile(
             doc,
             &MediaCacheProvider::new(self.cache.clone()),
             &DspProcessorFactory::new(),
-            &NoPlugins,
+            &rizz_engine::plugin_node::ClapPluginProvider::new(&self.plugins.host),
             self.config,
             &self.plan,
         )
         .map_err(|r| anyhow!("recompiling audio: {:?}", r.errors))?;
+        self.plugins.validate(doc, &plan)?;
         let plan = Arc::new(plan);
         self.ensure_ready()?;
         self.handle.submit_plan(plan.clone())?;
         self.map = *plan.time_map();
         self.plan = plan;
+        self.plugins.retire(doc);
         Ok(())
     }
 

@@ -2426,6 +2426,8 @@ dependencies = [
  "rizz-engine",
  "rizz-media",
  "rizz-persist",
+ "rizz-plugin",
+ "rizz-plugin-clap",
  "rune",
  "serde_json",
 ]

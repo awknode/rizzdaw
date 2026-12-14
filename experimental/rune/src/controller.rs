@@ -10,6 +10,7 @@ mod fx;
 mod ingest;
 mod mix;
 mod notes;
+pub mod plugins;
 mod project;
 pub mod recovery;
 mod routing;
@@ -92,8 +93,21 @@ impl DocumentController {
     }
     /// Blocking load. `null_audio` uses the real engine on a timed null driver.
     pub fn open(path: impl AsRef<Path>, null_audio: bool) -> Result<Self> {
+        Self::load(path.as_ref(), null_audio, false)
+    }
+
+    /// Preserve external inserts as offline slots. Only an explicit user action
+    /// in this session may bind a scanned module to one of these slots.
+    pub fn open_preserving(path: &Path, null_audio: bool) -> Result<Self> {
+        Self::load(path, null_audio, true)
+    }
+    fn load(path: &Path, null_audio: bool, allow_offline: bool) -> Result<Self> {
         let source = std::path::absolute(path)?;
-        let loaded = project::load(&source)?;
+        let loaded = if allow_offline {
+            project::read_preserving(&source)?
+        } else {
+            project::load(&source)?
+        };
         let mut warnings = loaded.warnings.iter().map(|w| format!("{w:?}")).collect();
         let audio = Audio::start(&loaded.document, &source, null_audio, &mut warnings)?;
         let import_remaining = project::snapshot_limit(&loaded.document, audio.map.sample_rate())?;
