@@ -61,3 +61,42 @@ The supplied log covers 86f171c, not b38a1e1. Lead: rerun the guarded matrix
 after the storage fix; combine tempo change with resize while old BPM frames
 remain pending, as `clocked_effects.rs` currently exercises them separately.
 No contract or dependency requests. I did not access forbidden sources (§0.2).
+
+## Follow-up at d785cbf — approved for timing and history
+
+**The v1 admission blocker is closed.** This supersedes the request above.
+Reviewed `git diff bba1dc2..d785cbf` (534d27c tests, d785cbf storage).
+No remaining blocker in findings 1–3 or this storage change.
+
+- `rt.rs:151–215,272–300`: exact pages sum to L entries, including a final
+  remainder only when needed. Untimed storage costs L stereo frames again;
+  timed storage costs 2L. The original single-delay case needs 8,388,606
+  frames at L = 2,796,202 and 8,388,609 at L + 1, straddling the 8,388,608
+  cap. Equal lengths swap state; unequal untimed lengths still reset.
+- Up to 1024 entries use just the main ring. At 1025, the first eviction
+  after 1024 valid writes becomes age 1025 in the one-entry older ring.
+  At exact multiples there is no older ring. Reset clears validity, so
+  stale evictions cannot enter the readable suffix. Empty histories receive
+  no writes. Transfers retaining at most 1024 values replay oldest first.
+- For larger transfers (`rt.rs:231–250`), equal cursor offsets modulo 1024
+  align complete age ranges in both main rings even across wrap. Only whole
+  pages inside the shared range move. The leading fragment, trailing fragment
+  and excess beyond the shorter main ring each contain at most 1023 entries.
+  None reads a swapped-out page. The destination older cursor starts at zero;
+  the next eviction therefore follows the copied suffix in circular order.
+  Bound: 3069 scalar copies per history and at most 8192 page swaps combined.
+  Recording and reads remain block-bounded. No new callback allocation,
+  destruction, lock, I/O or panic path identified.
+- Frame and BPM histories transfer by age with independent valid counts.
+  A timed resize preserves stamped audio through the 120 → 150 BPM swap and
+  shrink 413 frames later. On first entry from an untimed plan, unstamped
+  frames still use the predecessor BPM as documented above. The mixed-plan
+  test compares wrapped volume automation at 1023/1024/1025 and 4095/4096/4353
+  frames against uninterrupted playback across all five block sizes.
+
+`git diff --check bba1dc2..d785cbf` exited 0. Supplied `T-247-budget.log`
+lines 121–185 report 42 passes, zero failures: clocked_effects 9, routing_time
+4, rt_safety 19, transport 10, including both admission boundaries and the
+combined tempo/resize case. Static review only; I did not run builds, tests,
+platform gates or callback benchmarks. No contract or dependency requests.
+Finding 4 remains with the lead. I did not access forbidden sources (§0.2).
