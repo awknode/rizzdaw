@@ -30,6 +30,32 @@ new effects. Include the 60-minute soak report and the two perf fixtures
 separately. Identify every intentional reference change before updating a
 snapshot.
 
+## Regression checks for the first expanded preview
+
+Run these on the published preview SHA that includes `3c0ff06`. Keep the
+command output with the SHA. If a check fails, record the first failing
+fixture, audio device and buffer period before changing settings.
+
+```powershell
+cargo test --locked -p rizz-ui --lib palette::
+cargo test --locked -p rizzdaw --lib app::previews::
+cargo test --locked -p rizzdaw-cli --test new_song --test agent --test route_v2 --test listen
+cargo test --locked -p rizz-engine --test synth --test bass_effects --test wobble_inserts --test clocked_effects --test rt_safety
+```
+
+- Open the palette with Ctrl+K. `rewind` must select Return to Start;
+  `detach` must find the mixer. With Night Market playing, use Ctrl+Shift+M
+  to detach, resize, and return it. Compare with the [Linux gallery](../evidence/nl1-visuals/).
+- Create a 64-bar song in an unused folder. Place a short note ending on
+  tick 245760, check the last bar in the arrangement and piano roll, save,
+  reopen and listen across the boundary. Verify a 65-bar request leaves no
+  output folder. Live capture has its own 16-bar limit.
+- Verify Shaper's 120-sample delay through wet and bypass modes. Compare
+  Crush jitter after reopening the same track. Check the Squash mid-solo
+  curves at 600 Hz (−40 → −32 and −6 → −19.5 dBFS, tolerance 0.5 dB).
+  The Auto Filter pink-noise fixture uses 1/8 at 140 BPM (4.667 Hz, ±3%);
+  keep its result separate from J1's Forge 1/8T measurement.
+
 ## Q2 / Q3 · WASAPI stream ownership
 
 Use a non-sensitive test input. These ignored tests open real hardware and
