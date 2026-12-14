@@ -199,7 +199,18 @@ impl<T> RtCell<T> {
 pub(crate) enum DeviceProc {
     Instrument(Box<crate::instrument::Player>),
     Builtin(Box<dyn Processor>),
+    Clocked(rizz_dsp::clocked::Effect),
     Plugin(Effect),
+}
+
+impl DeviceProc {
+    pub(crate) fn reset_detector(&mut self) {
+        match self {
+            Self::Builtin(p) => p.reset(),
+            Self::Clocked(p) => p.processor().reset(),
+            Self::Plugin(_) | Self::Instrument(_) => {}
+        }
+    }
 }
 
 /// Keep timing support on native checkouts without changing the frozen
@@ -1113,8 +1124,20 @@ impl Compiler<'_> {
                 }
             }
         }
+        // Timed inserts need positions without automation too. Check the
+        // signature: a recompile can acquire its running instance at swap.
+        let mut timed = false;
+        for d in tracks.iter().flat_map(|t| &t.devices).chain(&mdevices) {
+            if let DeviceSig::Builtin(kind) = d.sig
+                && rizz_dsp::clocked::Effect::requires_time(kind)
+            {
+                history_len = history_len.max(d.arrival);
+                timed = true;
+            }
+        }
         self.reserve_delay(history_len as u64)?;
         let position_count = if !lanes.is_empty()
+            || timed
             || has_score
             || history_len > 0
             || track_rts.iter().any(|rt| rt.channel.is_some())
@@ -1534,6 +1557,22 @@ impl Compiler<'_> {
             )
         } else {
             match slot.kind() {
+                DeviceKind::Builtin(kind)
+                    if let Some(mut clocked) = self.processors.create_clocked(*kind) =>
+                {
+                    let p = clocked.processor();
+                    p.set_sample_rate(cfg.sample_rate, cfg.max_block);
+                    let descs = p.params();
+                    let latency = p.latency_samples();
+                    let block = Arc::new(draft_params_for(descs));
+                    (
+                        Some(DeviceProc::Clocked(clocked)),
+                        latency,
+                        descs,
+                        block,
+                        true,
+                    )
+                }
                 DeviceKind::Builtin(kind) => match self.processors.create(*kind, slot) {
                     Ok(mut p) => {
                         p.set_sample_rate(cfg.sample_rate, cfg.max_block);

@@ -284,6 +284,70 @@ pub(crate) fn bind(
     valid
 }
 
+fn copy_controls(info: &DeviceInfo, scratch: &ParamBlock) {
+    for i in 0..scratch.len() {
+        scratch.set(i, info.params.get(i));
+    }
+}
+
+fn override_controls(info: &DeviceInfo, scratch: &ParamBlock, at: i64) {
+    if at >= 0 {
+        for c in &info.curves {
+            scratch.set(c.id as usize, c.value(at) as f32);
+        }
+    }
+}
+
+/// Only coalesce contiguous timeline frames. PDC may start a span in the
+/// previous block; loop wraps must restart from the actual transport frame.
+pub(crate) fn clocked<'a>(
+    proc: &mut rizz_dsp::clocked::Effect,
+    info: &DeviceInfo,
+    scratch: &ParamBlock,
+    l: &mut [f32],
+    r: &mut [f32],
+    positions: impl Iterator<Item = &'a i64>,
+    map: &ConstantTempoMap,
+) {
+    if info.curves.is_empty() {
+        let mut span = positions.copied().enumerate().peekable();
+        while let Some((first, start)) = span.next() {
+            let mut end = first + 1;
+            while span
+                .next_if(|&(i, at)| {
+                    if start < 0 {
+                        at < 0
+                    } else {
+                        start.checked_add((i - first) as i64) == Some(at)
+                    }
+                })
+                .is_some()
+            {
+                end += 1;
+            }
+            proc.process_at(
+                &mut l[first..end],
+                &mut r[first..end],
+                &info.params,
+                start,
+                map,
+            );
+        }
+    } else {
+        copy_controls(info, scratch);
+        for ((left, right), &at) in l.iter_mut().zip(r).zip(positions) {
+            override_controls(info, scratch, at);
+            proc.process_at(
+                std::slice::from_mut(left),
+                std::slice::from_mut(right),
+                scratch,
+                at,
+                map,
+            );
+        }
+    }
+}
+
 pub(crate) fn builtin<'a>(
     proc: &mut dyn Processor,
     info: &DeviceInfo,
@@ -295,15 +359,9 @@ pub(crate) fn builtin<'a>(
 ) {
     // Never write into the document's fast-parameter block. Preserve the
     // processor's own smoothing, envelope, and coefficient-update phases.
-    for i in 0..scratch.len() {
-        scratch.set(i, info.params.get(i));
-    }
+    copy_controls(info, scratch);
     for (i, ((left, right), &at)) in l.iter_mut().zip(r).zip(positions).enumerate() {
-        if at >= 0 {
-            for c in &info.curves {
-                scratch.set(c.id as usize, c.value(at) as f32);
-            }
-        }
+        override_controls(info, scratch, at);
         let l = std::slice::from_mut(left);
         let r = std::slice::from_mut(right);
         if let Some((a, b)) = key {

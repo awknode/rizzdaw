@@ -161,7 +161,7 @@ fn run_chain(
     rts: &mut [DeviceRt],
     [l, r]: [&mut [f32]; 2],
     positions: &[i64],
-    time: PluginTransport,
+    (time, map): (PluginTransport, &rizz_core::ConstantTempoMap),
     history: &crate::rt::PositionHistory,
     mut sources: Option<(&[TrackRt], &mut MasterRt)>,
 ) -> bool {
@@ -197,6 +197,32 @@ fn run_chain(
         d.bypass.process(info.enabled, l, r, |l, r| {
             match &mut d.proc {
                 None | Some(DeviceProc::Instrument(_)) => {}
+                Some(DeviceProc::Clocked(p)) if key.is_none() => {
+                    crate::automation::clocked(
+                        p,
+                        info,
+                        &d.automation,
+                        l,
+                        r,
+                        history.delayed(info.arrival, positions),
+                        map,
+                    );
+                }
+                Some(DeviceProc::Clocked(p)) => {
+                    if info.curves.is_empty() {
+                        p.processor().process_with_key(l, r, n, &info.params, key);
+                    } else {
+                        crate::automation::builtin(
+                            p.processor(),
+                            info,
+                            &d.automation,
+                            l,
+                            r,
+                            history.delayed(info.arrival, positions),
+                            key,
+                        );
+                    }
+                }
                 Some(DeviceProc::Builtin(p)) if !info.curves.is_empty() => {
                     crate::automation::builtin(
                         p.as_mut(),
@@ -313,7 +339,7 @@ pub(crate) fn process_graph(
             &mut t.devices,
             [l, r],
             positions,
-            time,
+            (time, plan.time_map()),
             &rt.history,
             Some((done, master)),
         );
@@ -364,7 +390,7 @@ pub(crate) fn process_graph(
         &mut master.devices,
         [l, r],
         positions,
-        time,
+        (time, plan.time_map()),
         &rt.history,
         None,
     );
@@ -572,9 +598,9 @@ pub(crate) fn carry_devices(
             std::mem::swap(&mut od.bypass, &mut nd.bypass);
             if audible
                 && reset_detector
-                && let Some(DeviceProc::Builtin(p)) = &mut nd.proc
+                && let Some(p) = &mut nd.proc
             {
-                p.reset();
+                p.reset_detector();
             }
         }
     }

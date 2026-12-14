@@ -37,7 +37,10 @@ pub fn help(key: &str) -> Option<&'static str> {
 /// Native devices implementing the CR-015 override.
 #[must_use]
 pub fn supports_key(kind: BuiltinKind) -> bool {
-    matches!(kind, BuiltinKind::Compressor | BuiltinKind::Gate)
+    matches!(
+        kind,
+        BuiltinKind::Compressor | BuiltinKind::Gate | BuiltinKind::Pump
+    )
 }
 
 /// Read-only stereo control signal aligned to this processing span.

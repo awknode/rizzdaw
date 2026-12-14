@@ -31,6 +31,7 @@
 mod alloc_guard;
 pub mod chains;
 pub mod chorus;
+pub mod clocked;
 mod compressor;
 pub mod de_esser;
 pub mod delay;
@@ -102,11 +103,11 @@ pub fn builtin_params(kind: BuiltinKind) -> &'static [ParamDesc] {
         BuiltinKind::DeEsser => de_esser::params(),
         BuiltinKind::Limiter => limiter::params(),
         BuiltinKind::Imager => imager::params(),
+        BuiltinKind::Pump => pump::params(),
         BuiltinKind::Squash
         | BuiltinKind::Shaper
         | BuiltinKind::Crush
         | BuiltinKind::AutoFilter
-        | BuiltinKind::Pump
         | BuiltinKind::FreqShift
         | BuiltinKind::Transient
         | BuiltinKind::Formant => &[],
@@ -117,6 +118,7 @@ pub fn builtin_params(kind: BuiltinKind) -> &'static [ParamDesc] {
 /// [`Processor::set_sample_rate`] before processing.
 ///
 /// # Errors
+/// Timed effects require [`clocked::Effect::new`] and a transport clock.
 /// A reserved type has no processor yet. The host reports a missing device
 /// rather than presenting a successful but silent or unity processor.
 pub fn create_builtin(kind: BuiltinKind) -> Result<Box<dyn Processor>, &'static str> {
@@ -137,11 +139,11 @@ pub fn create_builtin(kind: BuiltinKind) -> Result<Box<dyn Processor>, &'static 
         BuiltinKind::DeEsser => de_esser::create(),
         BuiltinKind::Limiter => limiter::create(),
         BuiltinKind::Imager => imager::create(),
+        BuiltinKind::Pump => return Err("Pump requires the transport-aware processor factory"),
         BuiltinKind::Squash
         | BuiltinKind::Shaper
         | BuiltinKind::Crush
         | BuiltinKind::AutoFilter
-        | BuiltinKind::Pump
         | BuiltinKind::FreqShift
         | BuiltinKind::Transient
         | BuiltinKind::Formant => return Err("This effect is not available in this build"),
@@ -175,7 +177,12 @@ mod tests {
             keys.sort_unstable();
             keys.dedup();
             assert_eq!(keys.len(), descs.len(), "duplicate keys in {kind:?}");
-            assert_eq!(create_builtin(kind).unwrap().params(), descs);
+            if let Some(mut effect) = clocked::Effect::new(kind) {
+                assert!(create_builtin(kind).is_err());
+                assert_eq!(effect.processor().params(), descs);
+            } else {
+                assert_eq!(create_builtin(kind).unwrap().params(), descs);
+            }
         }
     }
 }

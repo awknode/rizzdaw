@@ -670,8 +670,8 @@ impl Engine {
                         if let Some(key) = &mut device.key {
                             key.main_delay.reset();
                             key.input.delay.reset();
-                            if let Some(crate::plan::DeviceProc::Builtin(p)) = &mut device.proc {
-                                p.reset();
+                            if let Some(p) = &mut device.proc {
+                                p.reset_detector();
                             }
                         }
                     }

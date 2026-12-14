@@ -60,6 +60,12 @@ pub trait ProcessorFactory {
     /// compile warning is reported.
     fn create(&self, kind: BuiltinKind, slot: &DeviceSlot) -> Result<Box<dyn Processor>, String>;
 
+    /// Allow a native processor to receive the transport timeline. Custom
+    /// factories still control all device creation unless they opt in.
+    fn create_clocked(&self, _kind: BuiltinKind) -> Option<rizz_dsp::clocked::Effect> {
+        None
+    }
+
     /// Resolve the native instrument on a worker. A host opting in must
     /// validate registry keys, render digest and backing media contents.
     ///
