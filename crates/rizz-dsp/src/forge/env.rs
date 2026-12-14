@@ -35,9 +35,13 @@ pub struct Env {
     stage: Stage,
     level: f32,
     start_level: f32,
-    progress: f64,
+    /// Frames elapsed in the current segment.
+    elapsed: u64,
     resume_legato: bool,
 }
+
+/// Levels below this are flushed to zero to keep subnormals out of state.
+const MIN_LEVEL: f32 = 1e-30;
 
 impl Default for Env {
     fn default() -> Self {
@@ -45,7 +49,7 @@ impl Default for Env {
             stage: Stage::Idle,
             level: 0.0,
             start_level: 0.0,
-            progress: 0.0,
+            elapsed: 0,
             resume_legato: false,
         }
     }
@@ -68,7 +72,7 @@ impl Envelope for Env {
             Retrigger::ResetToZero => 0.0,
             _ => current,
         };
-        self.progress = 0.0;
+        self.elapsed = 0;
         self.resume_legato = matches!(mode, Retrigger::Legato);
     }
 
@@ -76,14 +80,14 @@ impl Envelope for Env {
         if matches!(self.stage, Stage::Attack | Stage::Decay | Stage::Sustain) {
             self.stage = Stage::Release;
             self.start_level = clamp_unit(self.level);
-            self.progress = 0.0;
+            self.elapsed = 0;
             self.resume_legato = false;
         }
     }
 
     fn next(&mut self, params: Adsr, sample_rate: u32) -> f32 {
         let rate = f64::from(sample_rate);
-        let sustain = sanitize(params.sustain, 0.0, 1.0);
+        let sustain = clamp_unit(sanitize(params.sustain, 0.0, 1.0));
         let curves = [
             sanitize(params.curves[0], -100.0, 100.0),
             sanitize(params.curves[1], -100.0, 100.0),
@@ -91,8 +95,9 @@ impl Envelope for Env {
         ];
         if self.resume_legato {
             let current = f64::from(clamp_unit(self.level));
+            let frames = segment_frames(params.attack_s, 0.0, 10.0, rate);
             self.start_level = 0.0;
-            self.progress = shape_inverse(current, curves[0]);
+            self.elapsed = (shape_inverse(current, curves[0]) * frames as f64).round() as u64;
             self.resume_legato = false;
         }
 
@@ -102,29 +107,29 @@ impl Envelope for Env {
                 0.0
             }
             Stage::Attack => {
-                let duration = f64::from(sanitize(params.attack_s, 0.0, 10.0)) * rate;
-                if self.advance(duration) {
+                let frames = segment_frames(params.attack_s, 0.0, 10.0, rate);
+                if self.advance(frames) {
                     self.level = 1.0;
                     self.start_level = 1.0;
                     self.stage = Stage::Decay;
                     1.0
                 } else {
                     let s = f64::from(self.start_level);
-                    let shaped = shape(self.progress, curves[0]);
+                    let shaped = shape(self.progress(frames), curves[0]);
                     self.level = clamp_unit((s + (1.0 - s) * shaped) as f32);
                     self.level
                 }
             }
             Stage::Decay => {
-                let duration = f64::from(sanitize(params.decay_s, 0.001, 20.0)) * rate;
-                if self.advance(duration) {
+                let frames = segment_frames(params.decay_s, 0.001, 20.0, rate);
+                if self.advance(frames) {
                     self.level = sustain;
                     self.stage = Stage::Sustain;
                     sustain
                 } else {
                     let s = f64::from(self.start_level);
                     let t = f64::from(sustain);
-                    let shaped = shape(self.progress, curves[1]);
+                    let shaped = shape(self.progress(frames), curves[1]);
                     self.level = clamp_unit((s + (t - s) * shaped) as f32);
                     self.level
                 }
@@ -134,15 +139,15 @@ impl Envelope for Env {
                 sustain
             }
             Stage::Release => {
-                let duration = f64::from(sanitize(params.release_s, 0.001, 20.0)) * rate;
-                if self.advance(duration) {
+                let frames = segment_frames(params.release_s, 0.001, 20.0, rate);
+                if self.advance(frames) {
                     self.level = 0.0;
                     self.start_level = 0.0;
                     self.stage = Stage::Idle;
                     0.0
                 } else {
                     let s = f64::from(self.start_level);
-                    let shaped = shape(self.progress, curves[2]);
+                    let shaped = shape(self.progress(frames), curves[2]);
                     self.level = clamp_unit((s * (1.0 - shaped)) as f32);
                     self.level
                 }
@@ -157,21 +162,29 @@ impl Envelope for Env {
 }
 
 impl Env {
-    /// Advance normalized progress; true on completion. Zero duration snaps.
+    /// Advance one frame; true on completion. Zero frame length snaps.
     #[inline]
-    fn advance(&mut self, duration: f64) -> bool {
-        if duration <= 0.0 {
-            self.progress = 0.0;
-            return true;
-        }
-        self.progress += 1.0 / duration;
-        if self.progress >= 1.0 {
-            self.progress = 0.0;
+    fn advance(&mut self, frames: u64) -> bool {
+        self.elapsed = self.elapsed.saturating_add(1);
+        if frames == 0 || self.elapsed >= frames {
+            self.elapsed = 0;
             true
         } else {
             false
         }
     }
+
+    #[inline]
+    fn progress(&self, frames: u64) -> f64 {
+        (self.elapsed as f64 / frames as f64).clamp(0.0, 1.0)
+    }
+}
+
+/// Round a segment time to an integer number of frames.
+#[inline]
+fn segment_frames(seconds: f32, min: f32, max: f32, rate: f64) -> u64 {
+    let seconds = f64::from(sanitize(seconds, min, max));
+    (seconds * rate).round().max(0.0) as u64
 }
 
 #[inline]
@@ -186,7 +199,8 @@ fn sanitize(value: f32, min: f32, max: f32) -> f32 {
 #[inline]
 fn clamp_unit(value: f32) -> f32 {
     if value.is_finite() {
-        value.clamp(0.0, 1.0)
+        let bounded = value.clamp(0.0, 1.0);
+        if bounded < MIN_LEVEL { 0.0 } else { bounded }
     } else {
         0.0
     }
@@ -201,7 +215,7 @@ fn shape(progress: f64, curve: f32) -> f64 {
     if c == 0.0 {
         return x;
     }
-    let s = 1.0 + 15.0 * c.abs();
+    let s = 1.0 + 3.0 * c.abs();
     if c > 0.0 {
         x / (s + (1.0 - s) * x)
     } else {
@@ -216,7 +230,7 @@ fn shape_inverse(y: f64, curve: f32) -> f64 {
     if c == 0.0 {
         return y;
     }
-    let s = 1.0 + 15.0 * c.abs();
+    let s = 1.0 + 3.0 * c.abs();
     let x = if c > 0.0 {
         s * y / (1.0 + (s - 1.0) * y)
     } else {
@@ -303,23 +317,61 @@ mod tests {
 
     #[test]
     fn v3_release_from_non_sustain_reaches_minus_60_db_on_time() {
+        let release_s = 0.25;
+        for curve in [-100.0, 0.0, 100.0] {
+            let p = Adsr {
+                attack_s: 0.1,
+                decay_s: 1.0,
+                sustain: 0.2,
+                release_s,
+                curves: [0.0, 0.0, curve],
+            };
+            let mut env = Env::default();
+            env.gate_on(Retrigger::Restart);
+            // Gate off halfway through the attack: identical non-sustain level 0.5.
+            let start = run(&mut env, p, 2400);
+            assert!((start - 0.5).abs() < 1e-6, "curve {curve}: {start}");
+            env.gate_off();
+            let crossing = (1..=24_000)
+                .find(|_| env.next(p, 48_000) <= start * 0.001)
+                .expect("reaches -60 dB");
+            let expected = f64::from(release_s) * 48_000.0;
+            assert!(
+                (f64::from(crossing as u32) - expected).abs() <= expected * 0.01,
+                "curve {curve}: {crossing} vs {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn v3_decay_boundaries_are_exact_and_flush_denormals() {
+        let sustain = f32::from_bits(1);
         let p = Adsr {
-            attack_s: 0.05,
-            decay_s: 1.0,
-            sustain: 0.2,
-            release_s: 0.25,
+            attack_s: 0.1,
+            decay_s: 0.001,
+            sustain,
+            release_s: 0.2,
             curves: [0.0; 3],
         };
         let mut env = Env::default();
         env.gate_on(Retrigger::Restart);
-        let start = run(&mut env, p, 2400);
-        assert!((start - 1.0).abs() < 1e-6);
-        env.gate_off();
-        let crossing = (1..=12_000)
-            .find(|_| env.next(p, 48_000) <= start * 0.001)
-            .expect("reaches -60 dB");
-        let expected = 0.25 * 48_000.0;
-        assert!((f64::from(crossing) - expected).abs() <= expected * 0.01);
+        let peak = run(&mut env, p, 4800);
+        assert_eq!(peak, 1.0);
+        // First decay frame (sample 4801) moves immediately.
+        let first = env.next(p, 48_000);
+        assert!((first - (1.0 - 1.0 / 48.0)).abs() < 1e-6, "{first}");
+        assert!(!first.is_subnormal());
+        // Frames 2..=47 continue; sample 4848 completes the 48-frame decay.
+        let before_end = run(&mut env, p, 46);
+        assert!((before_end - 1.0 / 48.0).abs() < 1e-6, "{before_end}");
+        let arrived = env.next(p, 48_000);
+        assert_eq!(arrived, 0.0, "sustain flushes subnormal to zero");
+        assert_eq!(env.next(p, 48_000), 0.0);
+        for _ in 0..96 {
+            let out = env.next(p, 48_000);
+            assert_eq!(out, 0.0);
+            assert!(!out.is_subnormal());
+        }
     }
 
     #[test]
@@ -333,22 +385,33 @@ mod tests {
         assert!(log > linear && linear > exp, "{log} {linear} {exp}");
         assert!(log.is_finite() && exp.is_finite());
 
-        let mut env_a = Env::default();
-        let mut env_b = Env::default();
-        let pa = params([0.0, -100.0, -100.0]);
-        let pb = params([0.0, 100.0, 100.0]);
-        env_a.gate_on(Retrigger::Restart);
-        env_b.gate_on(Retrigger::Restart);
-        run(&mut env_a, pa, 6720);
-        run(&mut env_b, pb, 6720);
-        let (a, b) = (env_a.next(pa, 48_000), env_b.next(pb, 48_000));
-        assert!(a < b, "log decay falls faster: {a} {b}");
-        env_a.gate_off();
-        env_b.gate_off();
-        run(&mut env_a, pa, 1920);
-        run(&mut env_b, pb, 1920);
-        let (a, b) = (env_a.next(pa, 48_000), env_b.next(pb, 48_000));
-        assert!(a < b, "release curves stay separate: {a} {b}");
+        // Compare decay curves with identical attack and release controls.
+        let decay = |curve: f32| {
+            let p = params([0.0, curve, 0.0]);
+            let mut env = Env::default();
+            env.gate_on(Retrigger::Restart);
+            run(&mut env, p, 4800 + 1920)
+        };
+        let (d_log, d_linear, d_exp) = (decay(-100.0), decay(0.0), decay(100.0));
+        assert!(
+            d_log < d_linear && d_linear < d_exp,
+            "{d_log} {d_linear} {d_exp}"
+        );
+
+        // Compare release curves from identical partial attack state.
+        let release = |curve: f32| {
+            let p = params([0.0, 0.0, curve]);
+            let mut env = Env::default();
+            env.gate_on(Retrigger::Restart);
+            run(&mut env, p, 2400);
+            env.gate_off();
+            run(&mut env, p, 6000)
+        };
+        let (r_log, r_linear, r_exp) = (release(-100.0), release(0.0), release(100.0));
+        assert!(
+            r_log < r_linear && r_linear < r_exp,
+            "{r_log} {r_linear} {r_exp}"
+        );
 
         let wild = Adsr {
             attack_s: f32::NAN,
@@ -366,6 +429,29 @@ mod tests {
             }
             env.gate_off();
         }
+    }
+
+    #[test]
+    fn v3_retrigger_modes_differ_at_same_partial_level() {
+        let p = params([0.0; 3]);
+        let mut restart = Env::default();
+        let mut legato = Env::default();
+        let mut reset = Env::default();
+        for env in [&mut restart, &mut legato, &mut reset] {
+            env.gate_on(Retrigger::Restart);
+            let level = run(env, p, 2400);
+            assert!((level - 0.5).abs() < 1e-6);
+        }
+        restart.gate_on(Retrigger::Restart);
+        legato.gate_on(Retrigger::Legato);
+        reset.gate_on(Retrigger::ResetToZero);
+        let a = restart.next(p, 48_000);
+        let b = legato.next(p, 48_000);
+        let c = reset.next(p, 48_000);
+        assert!((a - (0.5 + 0.5 / 4800.0)).abs() < 1e-6, "{a}");
+        assert!((b - (0.5 + 1.0 / 4800.0)).abs() < 1e-6, "{b}");
+        assert!((c - 1.0 / 4800.0).abs() < 1e-7, "{c}");
+        assert!(a < b && c < a, "{a} {b} {c}");
     }
 
     #[test]
@@ -416,19 +502,34 @@ mod tests {
         for block in [256, 480, 512, 4096] {
             assert!(expected == render(block), "block {block} differs");
         }
-        let p = params([25.0, -25.0, 50.0]);
+        let p = Adsr {
+            attack_s: 0.005,
+            decay_s: 0.005,
+            sustain: 0.25,
+            release_s: 0.005,
+            curves: [25.0, -25.0, 50.0],
+        };
         crate::alloc_guard::assert_no_alloc(|| {
             let mut env = Env::default();
-            env.gate_on(Retrigger::Restart);
-            for phase in 0..2 {
-                for _ in 0..2000 {
+            let check = |env: &mut Env, samples: usize| {
+                for _ in 0..samples {
                     let out = env.next(p, 48_000);
                     assert!(out.is_finite() && (0.0..=1.0).contains(&out));
+                    assert!(!out.is_subnormal());
                 }
-                if phase == 0 {
-                    env.gate_off();
-                }
-            }
+            };
+            check(&mut env, 64); // idle
+            env.gate_on(Retrigger::Restart);
+            check(&mut env, 240); // attack
+            check(&mut env, 240); // decay
+            check(&mut env, 240); // sustain
+            env.gate_on(Retrigger::Legato);
+            check(&mut env, 240);
+            env.gate_off();
+            check(&mut env, 120); // release
+            check(&mut env, 120); // idle after release
+            env.gate_on(Retrigger::ResetToZero);
+            check(&mut env, 240);
         });
     }
 }
