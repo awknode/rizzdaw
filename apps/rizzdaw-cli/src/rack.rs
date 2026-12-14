@@ -136,9 +136,18 @@ fn beat(args: &[OsString]) -> Result<Value, Failure> {
         }
         index += 2;
     }
+    let eight_bar_build = operations
+        .iter()
+        .any(|operation| matches!(operation, Operation::Build(8)));
+    if eight_bar_build && operations.len() != 1 {
+        return Err(usage(
+            "An eight-bar build cannot be combined with other beat generators",
+        ));
+    }
     let bpm = tempo.unwrap_or_default().get();
     let mut rack = read_rack(source)?;
     rack.validate().map_err(usage)?;
+    let mut pair = None;
     for operation in operations {
         match operation {
             Operation::Euclidean {
@@ -149,27 +158,63 @@ fn beat(args: &[OsString]) -> Result<Value, Failure> {
                 velocity,
             } => generate::apply_euclidean(&mut rack, pad, k, n, rotation, velocity),
             Operation::Fill { kind, beats } => generate::fill(&mut rack, beats, kind),
-            Operation::Build(bars) => generate::apply_build(&mut rack, bars),
+            Operation::Build(bars) => {
+                let snapshots = generate::apply_build(&mut rack, bars).map_err(usage)?;
+                if snapshots.len() > 1 {
+                    pair = Some(snapshots);
+                }
+                Ok(())
+            }
             Operation::HalfTime => generate::half_time(&mut rack),
         }
         .map_err(usage)?;
     }
-    rack.validate().map_err(usage)?;
-    let rack = if let Some(i) = pad {
-        rack.stem(i).map_err(usage)?
-    } else {
-        rack
-    };
+    let mut racks = pair.unwrap_or_else(|| vec![rack]);
+    if let Some(i) = pad {
+        for snapshot in &mut racks {
+            *snapshot = snapshot.stem(i).map_err(usage)?;
+        }
+    }
+    for snapshot in &racks {
+        snapshot.validate().map_err(usage)?;
+    }
     let sample = sample_path
         .map(|path| load_sample(path, RATE))
         .transpose()
         .map_err(io::Error::other)?;
-    let pcm = rack.render(bpm, RATE, sample.as_deref()).map_err(usage)?;
+    let (pcm, response) = if racks.len() == 1 {
+        let rack = racks.remove(0);
+        let pcm = rack.render(bpm, RATE, sample.as_deref()).map_err(usage)?;
+        let response = json!({
+            "version": 1, "ok": true, "rack": rack, "bpm": bpm, "output": output,
+            "sample_rate": RATE, "frames": pcm.len(), "duration_seconds": pcm.len() as f64 / f64::from(RATE)
+        });
+        (pcm, response)
+    } else {
+        let total_steps: usize = racks.iter().map(Rack::steps).sum();
+        let step_frames = 15.0 * f64::from(RATE) / bpm;
+        let total_frames = (total_steps as f64 * step_frames).round() as usize;
+        let mut pcm = Vec::with_capacity(total_frames);
+        for snapshot in &racks {
+            let part = snapshot
+                .render(bpm, RATE, sample.as_deref())
+                .map_err(usage)?;
+            pcm.extend_from_slice(&part);
+        }
+        if pcm.len() < total_frames {
+            pcm.resize(total_frames, [0.0; 2]);
+        } else {
+            pcm.truncate(total_frames);
+        }
+        let response = json!({
+            "version": 1, "ok": true, "rack": &racks, "racks": &racks, "bpm": bpm,
+            "output": output, "sample_rate": RATE, "frames": pcm.len(),
+            "duration_seconds": pcm.len() as f64 / f64::from(RATE)
+        });
+        (pcm, response)
+    };
     publish(output, &pcm)?;
-    Ok(json!({
-        "version": 1, "ok": true, "rack": rack, "bpm": bpm, "output": output,
-        "sample_rate": RATE, "frames": pcm.len(), "duration_seconds": pcm.len() as f64 / f64::from(RATE)
-    }))
+    Ok(response)
 }
 
 fn parse_euclidean(value: &OsStr) -> Result<Operation, Failure> {
@@ -278,4 +323,141 @@ fn publish(output: &Path, pcm: &[[f32; 2]]) -> io::Result<()> {
             "Could not publish WAV; choose a new file on a filesystem with hard links: {e}"
         ))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new() -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("rizz-beat-test-{}", rizz_core::ProjectId::new()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn beat_at(dir: &Temp, source: &str, output: &str, extra: &[&str]) -> Result<Value, Failure> {
+        let mut args = vec![OsString::from(source), dir.0.join(output).into_os_string()];
+        args.extend(extra.iter().map(|arg| OsString::from(*arg)));
+        beat(&args)
+    }
+
+    #[test]
+    fn eight_bar_build_publishes_one_wav_and_ordered_four_bar_pair() {
+        let plan = generate::build_plan(8).unwrap();
+        let source = Rack::preset("pulse").unwrap();
+        for (bpm, bpm_text, frames) in [(120.0_f64, "120", 768_000_u32), (140.0, "140", 658_286)] {
+            let dir = Temp::new();
+            let name = format!("build-{bpm_text}.wav");
+            let reply =
+                beat_at(&dir, "pulse", &name, &["--bpm", bpm_text, "--build", "8"]).unwrap();
+            assert_eq!(reply["version"], 1);
+            assert_eq!(reply["ok"], true);
+            assert_eq!(reply["bpm"], bpm);
+            assert_eq!(reply["sample_rate"], 48_000);
+            assert_eq!(reply["frames"], frames);
+            assert_eq!(reply["duration_seconds"], f64::from(frames) / 48_000.0);
+            assert_eq!(
+                reply["output"].as_str().unwrap(),
+                dir.0.join(&name).to_str().unwrap()
+            );
+            assert_eq!(reply["rack"], reply["racks"]);
+            let pair = reply["racks"].as_array().unwrap();
+            assert_eq!(pair.len(), 2);
+            for (half, item) in pair.iter().enumerate() {
+                let rack: Rack = serde_json::from_value(item.clone()).unwrap();
+                rack.validate().unwrap();
+                assert_eq!((rack.version, rack.length, rack.steps()), (2, 64, 64));
+                for page in 0..4 {
+                    assert_eq!(rack.pads[1].page(page), &plan[half * 4 + page]);
+                    for col in 0..16 {
+                        let expected = if half == 1 && page == 3 && plan[7][col] > 0 {
+                            2
+                        } else {
+                            1
+                        };
+                        assert_eq!(rack.pads[1].expression[page].ratchets[col], expected);
+                    }
+                }
+                for i in [0, 2, 3] {
+                    assert_eq!(rack.pads[i], source.pads[i]);
+                }
+            }
+            let wav = hound::WavReader::open(dir.0.join(&name)).unwrap();
+            let spec = wav.spec();
+            assert_eq!(
+                (
+                    spec.sample_rate,
+                    spec.channels,
+                    spec.bits_per_sample,
+                    spec.sample_format
+                ),
+                (48_000, 2, 32, hound::SampleFormat::Float)
+            );
+            assert_eq!(wav.duration(), frames);
+            assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
+        }
+    }
+
+    #[test]
+    fn eight_bar_build_supports_pad_stems_and_matches_rack_render() {
+        let dir = Temp::new();
+        let reply = beat_at(&dir, "pulse", "snare.wav", &["--build", "8", "--pad", "2"]).unwrap();
+        assert_eq!(reply["frames"], 768_000);
+        let pair = reply["racks"].as_array().unwrap();
+        let mut expected = Vec::new();
+        for item in pair {
+            let rack: Rack = serde_json::from_value(item.clone()).unwrap();
+            rack.validate().unwrap();
+            for index in [0, 2, 3] {
+                for page in 0..4 {
+                    assert!(rack.pads[index].page(page).iter().all(|&v| v == 0));
+                }
+            }
+            expected.extend(rack.render(120.0, 48_000, None).unwrap());
+        }
+        assert_eq!(expected.len(), 768_000);
+        let mut wav = hound::WavReader::open(dir.0.join("snare.wav")).unwrap();
+        let actual: Vec<f32> = wav.samples::<f32>().map(Result::unwrap).collect();
+        assert!(
+            actual
+                .iter()
+                .zip(expected.iter().flatten())
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+        assert_eq!(actual.len(), expected.len() * 2);
+    }
+
+    #[test]
+    fn eight_bar_build_rejects_ambiguous_generator_combinations() {
+        let dir = Temp::new();
+        for extra in [
+            &["--build", "8", "--fill", "snare:1"][..],
+            &["--build", "8", "--euclid", "1:3/8/0:100"][..],
+            &["--build", "8", "--half-time"][..],
+        ] {
+            let Some(err) = beat_at(&dir, "pulse", "rejected.wav", extra).err() else {
+                panic!("expected {extra:?} to be rejected");
+            };
+            assert_eq!(err.code, EXIT_USAGE);
+            assert!(!dir.0.join("rejected.wav").exists());
+        }
+        let reply = beat_at(&dir, "pulse", "four.wav", &["--build", "4"]).unwrap();
+        assert_eq!(reply["frames"], 384_000);
+        let rack: Rack = serde_json::from_value(reply["rack"].clone()).unwrap();
+        rack.validate().unwrap();
+        assert_eq!((rack.version, rack.length), (2, 64));
+        assert!(reply.get("racks").is_none());
+    }
 }

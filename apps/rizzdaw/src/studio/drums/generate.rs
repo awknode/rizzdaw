@@ -129,35 +129,43 @@ pub fn build_plan(bars: u8) -> Result<Vec<[u8; 16]>, String> {
     Ok(plan)
 }
 
-/// Apply the four-bar build to the snare lane. An eight-bar rack is not part
-/// of the v2 format yet; `build_plan(8)` returns that plan for future racks.
-pub fn apply_build(rack: &mut Rack, bars: u8) -> Result<(), String> {
+/// Apply a snare build. Four bars mutates the rack and returns that single
+/// snapshot; eight bars returns the ordered pair of legal 64-step four-bar
+/// snapshots without changing the source rack.
+pub fn apply_build(rack: &mut Rack, bars: u8) -> Result<Vec<Rack>, String> {
     rack.validate()?;
     let plan = build_plan(bars)?;
-    if plan.len() > 4 {
-        return Err("Rack v2 holds at most 4 bars; an 8-bar build needs a longer rack".into());
-    }
     let index = rack
         .pads
         .iter()
         .position(|p| p.sound == "snare")
         .ok_or("Add a snare pad for builds")?;
-    rack.version = 2;
-    rack.length = (plan.len() * 16) as u8;
-    let lane = &mut rack.pads[index];
-    lane.clear();
-    lane.cycle = 0;
-    for (page, row) in plan.iter().enumerate() {
-        lane.page_mut(page).copy_from_slice(row);
-        if page + 1 == plan.len() {
-            for col in 0..16 {
-                if row[col] > 0 {
-                    lane.expression[page].ratchets[col] = 2;
+    let chunks: Vec<_> = plan.chunks(4).collect();
+    let mut snapshots = Vec::with_capacity(chunks.len());
+    for (chunk_index, chunk) in chunks.iter().enumerate() {
+        let mut snapshot = rack.clone();
+        snapshot.version = 2;
+        snapshot.length = (chunk.len() * 16) as u8;
+        let lane = &mut snapshot.pads[index];
+        lane.clear();
+        lane.cycle = 0;
+        for (page, row) in chunk.iter().enumerate() {
+            lane.page_mut(page).copy_from_slice(row);
+            if chunk_index + 1 == chunks.len() && page + 1 == chunk.len() {
+                for col in 0..16 {
+                    if row[col] > 0 {
+                        lane.expression[page].ratchets[col] = 2;
+                    }
                 }
             }
         }
+        snapshot.validate()?;
+        snapshots.push(snapshot);
     }
-    Ok(())
+    if snapshots.len() == 1 {
+        *rack = snapshots[0].clone();
+    }
+    Ok(snapshots)
 }
 
 /// Half-time feel: collapse each bar's snare hits onto beat 3 (step 8) and
@@ -255,14 +263,12 @@ mod tests {
             .map(|&hit| if hit { 'x' } else { '.' })
             .collect();
         assert_eq!(text, "x..x..x.");
-        assert_eq!(
-            euclidean(3, 8, 1).unwrap(),
-            euclidean(3, 8, 0).unwrap().rotate_right(1)
-        );
-        assert_eq!(
-            euclidean(3, 8, -1).unwrap(),
-            euclidean(3, 8, 0).unwrap().rotate_left(1)
-        );
+        let mut rotated = euclidean(3, 8, 0).unwrap();
+        rotated.rotate_right(1);
+        assert_eq!(euclidean(3, 8, 1).unwrap(), rotated);
+        let mut rotated = euclidean(3, 8, 0).unwrap();
+        rotated.rotate_left(1);
+        assert_eq!(euclidean(3, 8, -1).unwrap(), rotated);
         assert!(euclidean(9, 8, 0).is_err());
         assert!(euclidean(0, 0, 0).is_err());
     }
@@ -335,7 +341,59 @@ mod tests {
             assert_eq!(count, [2, 4, 8, 16][page]);
         }
         assert_eq!(rack.pads[1].expression[3].ratchets[0], 2);
-        assert!(apply_build(&mut rack, 8).is_err());
+        assert_eq!(apply_build(&mut rack, 8).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn eight_bar_build_splits_into_ordered_legal_snapshots() {
+        let mut rack = rack();
+        rack.pads[0].steps[0] = 111;
+        rack.pads[0].steps[8] = 99;
+        rack.pads[2].steps[1] = 88;
+        rack.pads[2].gain_db = -3.0;
+        rack.pads[3].steps[15] = 77;
+        rack.validate().unwrap();
+        let before = rack.clone();
+        let plan = build_plan(8).unwrap();
+        let pair = apply_build(&mut rack, 8).unwrap();
+        assert_eq!(rack, before);
+        assert_eq!(pair.len(), 2);
+        for (half, snapshot) in pair.iter().enumerate() {
+            snapshot.validate().unwrap();
+            assert_eq!(
+                (snapshot.version, snapshot.length, snapshot.steps()),
+                (2, 64, 64)
+            );
+            for page in 0..4 {
+                assert_eq!(snapshot.pads[1].page(page), &plan[half * 4 + page]);
+                for col in 0..16 {
+                    let expected = if half == 1 && page == 3 && plan[7][col] > 0 {
+                        2
+                    } else {
+                        1
+                    };
+                    assert_eq!(snapshot.pads[1].expression[page].ratchets[col], expected);
+                }
+            }
+            for i in [0, 2, 3] {
+                assert_eq!(snapshot.pads[i], before.pads[i]);
+            }
+        }
+        let counts: Vec<Vec<usize>> = pair
+            .iter()
+            .map(|snapshot| {
+                (0..4)
+                    .map(|page| {
+                        snapshot.pads[1]
+                            .page(page)
+                            .iter()
+                            .filter(|&&v| v > 0)
+                            .count()
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(counts, vec![vec![2, 2, 4, 4], vec![8, 8, 16, 16]]);
     }
 
     #[test]
