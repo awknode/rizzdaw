@@ -98,7 +98,7 @@ scheduled separately, at most four jobs across the host.
 | U0 | T-221 | A | A | active | Filter VM `b2c81b3`, review `1721b4f`: close gestures when panel hidden. Night Market captured at 1280×720 and 1024×720; audit pending |
 | K8 | T-222 | F | F | accepted | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; 7 Studio generator tests passed at `fa8e817` |
 | T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
-| D2 | T-224 | I | A | active | Milestone gates; draft Windows worksheet `60e87ee` on task branch |
+| D2 | T-224 | I | A | active | Milestone gates; Windows worksheet `60e87ee` and sidechain screenshot evidence `7425e4f` on task branch |
 
 ### Routing and windows · 2026-12-14
 
@@ -294,11 +294,11 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X4 | T-246 | F | A | review | `42d817a` six DSP tests passed; `b32cf2b` requested free-rate automation and full-scale follower corrections |
 | X5 | T-247 | F | A | review | `560ca80` non-unity and empty-call fixes, 10 DSP tests; `571bb40` approved, transport wiring pending |
 | V6 | T-248 | F | A | review | NL2; oscillator extras `ed2b90b`, 5 tests passed. Review `885f803`: unstable FM near J₀ zeros requires correction |
-| V7 | T-249 | F | A | active | NL2; `208404c` + `67eaf8c`, four post-voice slots |
+| V7 | T-249 | F | A | review | NL2; post-voice slots approved `6641594` → `380d76b`; CR-016 migration `c115927`. 11 tests passed at `060d30a` |
 | V8 | T-250 | A | A | active | `338c208` → `3c27d87` fixed boundary glide, double fade and bank swap. 13 tests passed, [approved](../evidence/T-250-review-linux.md) `6811286` → `2338a7d`. Score and duplication checks pending |
 | M2 | T-251 | A | A | active | From `969b23e` + ledger, modulator compiler and runtime; lead retains plan/render lease |
 | M7 | T-252 | F | A | active | From `969b23e` + ledger, rate pattern clock and absolute seek tests |
-| A4 | T-253 | F | F + A | review | Nine tests passed at `08fddc8`; [re-review](../evidence/T-253-review-linux.md) `206c659`. Blended-peak rule accepted and documented, flat chroma fixed `36ecfe4` → `597dd65`; staged with listening CLI `9bc24e3` |
+| A4 | T-253 | F | F + A | accepted | [Re-review](../evidence/T-253-review-linux.md) `206c659`; blended-peak rule and flat chroma fix `36ecfe4` → `597dd65`. All nine cases passed in `060d30a`, including exact flat chroma. Listening CLI `9bc24e3` |
 | X1 | T-254 | A | A | active | `fa8e817` + `2fbe47d`; Squash crossover, dynamics, key, meters and crest series |
 | X2 | T-255 | F | A | review | Shaper `f629628`, six tests passed. Review `0256877` requests sweep rejection, overflow and interrupted crossfade fixes |
 | X3 | T-256 | F | A | active | `fa8e817` + `86a3a49`; Crush rate, jitter and quantization |
@@ -414,3 +414,16 @@ combined run at `060d30a` covers the corrective work, V7 adaptation and A4.
 T-247 has the clocked dispatch portion of `render.rs`, `rt.rs` and
 `automation.rs` for Astra's timing and history corrections. The integrator
 retains `plan.rs`; serialize M2 host work after these changes.
+
+### A4 · low end and key acceptance
+
+24/64 NL1 cards locally accepted. The CLI ran against all 12 independent
+listening fixtures at `da5abc7` plus the reviewed `08fddc8` analysis files.
+The nine A4 cases also passed with the final flat-chroma fix at `060d30a`.
+Both Linux Devices dock checks passed at `365bc45`. The [corrected
+image](https://github.com/mojomast/rizzdaw/tree/7425e4f/docs/evidence/nl1-visuals)
+is on the Windows worksheet branch. The print worker was independently
+approved at `bbe9fa1` and staged `a8c04e6`. Recheck after raw score changes
+`414268d` and plan guard `23a456b`. The `060d30a` Clippy failure was the
+plan guard, not the A4 tests. X2 escalated to Astra for numerical fixes
+and M2 returned for the 6,857-frame discrete LFO boundary.
