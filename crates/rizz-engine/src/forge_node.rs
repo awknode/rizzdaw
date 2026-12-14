@@ -181,6 +181,91 @@ impl Patch {
         }
     }
 
+    // Worker only. This process-local key includes every control that can
+    // step. Only the seven Matrix bases below may change across a live swap.
+    fn hash_topology(&self, key: &mut DefaultHasher) {
+        let v = self.voices;
+        (
+            v.mode as u8,
+            v.polyphony,
+            v.legato_only,
+            v.constant_rate,
+            self.parallel,
+            self.global,
+        )
+            .hash(key);
+        for bank in &self.tables {
+            bank.content.hash(key);
+        }
+        for o in self.oscillators {
+            (o.warp as u8, o.unison).hash(key);
+            [
+                o.amount,
+                o.detune_cents,
+                o.curve,
+                o.spread,
+                o.blend,
+                o.random,
+            ]
+            .map(f32::to_bits)
+            .hash(key);
+        }
+        for f in self.filters {
+            (f.mode as u8, f.cascade, f.negative_feedback).hash(key);
+            [f.drive_db, f.resonance, f.vowel]
+                .map(f32::to_bits)
+                .hash(key);
+        }
+        for (e, mode) in self.envelopes.iter().zip(self.retrigger) {
+            (mode as u8).hash(key);
+            [e.attack_s, e.decay_s, e.sustain, e.release_s]
+                .map(f32::to_bits)
+                .hash(key);
+            e.curves.map(f32::to_bits).hash(key);
+        }
+        for l in &self.lfos {
+            (
+                l.shape as u8,
+                l.origin as u8,
+                l.bipolar,
+                l.count,
+                l.width.to_bits(),
+            )
+                .hash(key);
+            match l.rate {
+                Rate::FreeHz(hz) => (0u8, hz.to_bits()).hash(key),
+                Rate::Sync(d) => (1u8, d.denominator(), d.feel() as u8).hash(key),
+            }
+            [l.fine, l.phase_deg, l.delay_bars, l.fade_bars]
+                .map(f64::to_bits)
+                .hash(key);
+            for (value, glide) in l.steps {
+                (value.to_bits(), glide.to_bits()).hash(key);
+            }
+        }
+        self.macros.map(f32::to_bits).hash(key);
+        let source = |s| {
+            (
+                std::mem::discriminant(&s),
+                match s {
+                    Source::Lfo(i) | Source::Macro(i) | Source::Env(i) => i,
+                    _ => 0,
+                },
+            )
+        };
+        for slot in self.routes {
+            slot.map(|r| {
+                (
+                    source(r.source),
+                    r.via.map(source),
+                    r.dest.0,
+                    r.depth.to_bits(),
+                )
+            })
+            .hash(key);
+        }
+    }
+
     fn bases(&self) -> [f64; CONTROLS] {
         [
             self.filters[0].cutoff_hz,
@@ -232,7 +317,7 @@ pub struct ForgeNode {
     targets: [Destination; CONTROLS],
     lanes: [Vec<CompiledNote>; SLOTS],
     edges: Vec<Edge>,
-    score_key: u64,
+    compatibility: u64,
     state: Box<State>,
 }
 
@@ -324,6 +409,7 @@ impl ForgeNode {
         }
         let mut key = DefaultHasher::new();
         lanes.hash(&mut key);
+        patch.hash_topology(&mut key);
         edges.sort_unstable_by_key(|e| (e.at, e.on, e.note.lane));
         let slots = (0..patch.voices.polyphony)
             .map(|_| Slot {
@@ -358,7 +444,7 @@ impl ForgeNode {
             targets,
             lanes,
             edges,
-            score_key: key.finish(),
+            compatibility: key.finish(),
             state,
         })
     }
@@ -628,28 +714,7 @@ impl ForgeNode {
     /// Call on a prelinked same-device pair. Swap storage, never drop it.
     /// A different score or topology chases on the next frame instead.
     pub fn transfer_from(&mut self, old: &mut Self) -> bool {
-        use std::mem::discriminant;
-        let a = &self.patch;
-        let b = &old.patch;
-        if self.map != old.map
-            || self.score_key != old.score_key
-            || a.tables
-                .iter()
-                .zip(&b.tables)
-                .any(|(x, y)| x.content != y.content)
-            || a.voices.polyphony != b.voices.polyphony
-            || discriminant(&a.voices.mode) != discriminant(&b.voices.mode)
-            || a.voices.legato_only != b.voices.legato_only
-            || a.voices.constant_rate != b.voices.constant_rate
-            || a.parallel != b.parallel
-            || a.global != b.global
-            || a.filters.iter().zip(b.filters).any(|(x, y)| {
-                discriminant(&x.mode) != discriminant(&y.mode) || x.cascade != y.cascade
-            })
-            || a.oscillators.iter().zip(b.oscillators).any(|(x, y)| {
-                x.unison != y.unison || discriminant(&x.warp) != discriminant(&y.warp)
-            })
-        {
+        if self.map != old.map || self.compatibility != old.compatibility {
             self.state.last = old.state.last;
             self.state.next = Some(-1);
             return false;
