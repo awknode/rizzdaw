@@ -217,6 +217,21 @@ impl Audio {
     }
 
     pub fn transport(&mut self, cmd: TransportCmd) {
+        // A stalled disk may defer submission across many UI frames. Keep
+        // the final scrub point and never accumulate an unbounded backlog.
+        if self.pages.enabled {
+            if matches!(cmd, TransportCmd::Seek(_))
+                && matches!(self.pending_transport.last(), Some(TransportCmd::Seek(_)))
+            {
+                self.pending_transport.pop();
+            }
+            if self.pending_transport.len() >= 64 {
+                self.pending_transport.clear();
+                self.pending_transport.push(TransportCmd::Stop);
+                self.pages.transport_overflow = true;
+                return;
+            }
+        }
         if matches!(cmd, TransportCmd::Play) {
             self.rebuild |= self.pages.retry;
             self.awaiting_play = false;

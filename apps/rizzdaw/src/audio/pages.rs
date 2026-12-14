@@ -40,6 +40,7 @@ pub(crate) struct Pages {
     stopped: Arc<AtomicBool>,
     errors: (mpsc::SyncSender<String>, mpsc::Receiver<String>),
     pub retry: bool,
+    pub transport_overflow: bool,
     last: StreamStats,
     reported: Option<Instant>,
 }
@@ -57,6 +58,7 @@ impl Pages {
             stopped: Arc::new(AtomicBool::new(false)),
             errors: mpsc::sync_channel(WORKERS),
             retry: false,
+            transport_overflow: false,
             last: StreamStats::default(),
             reported: None,
         }
@@ -156,6 +158,11 @@ impl Pages {
     }
 
     pub fn poll(&mut self, plan: Option<&RenderPlan>, notices: &mut Vec<String>) {
+        if std::mem::take(&mut self.transport_overflow) {
+            notices.push(
+                "Paged playback transport queue full. Stop queued; retry after loading.".into(),
+            );
+        }
         while let Some(i) = self.workers.iter().position(JoinHandle::is_finished) {
             if self.workers.swap_remove(i).join().is_err() {
                 self.retry = true;

@@ -127,11 +127,14 @@ fn paged_reject_changed_then_locate_original() {
 #[test]
 fn paged_starvation_reports_and_recovers_on_same_plan() {
     let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
-    let mut s = project(root.path());
-    s.open(root.path().join("song.rizz")).unwrap();
+    // A rename of the WAV itself changes Unix ctime and requires a fresh
+    // scan. Hide the directory to exercise transient I/O loss instead.
+    let path = root.path().join("volume");
+    std::fs::create_dir(&path).unwrap();
+    let mut s = project(&path);
+    s.open(path.join("song.rizz")).unwrap();
     settle(&mut s);
-    let path = root.path().join("source.wav");
-    let offline = root.path().join("offline.wav");
+    let offline = root.path().join("offline");
     let plan = s.audio.plan.clone().unwrap();
     std::fs::rename(&path, &offline).unwrap();
     s.audio.transport(TransportCmd::Seek(Ticks(1200)));
@@ -220,5 +223,47 @@ fn paged_collect_rebinds_without_discarding_history() {
     std::fs::remove_file(root.path().join("source.wav")).unwrap();
     s.apply(ModelAction::Undo).unwrap();
     settle(&mut s);
+    assert!(s.audio.plan.as_ref().unwrap().has_paged_media());
+}
+
+#[test]
+fn paged_short_fallback_coexists_with_long_wav() {
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut s = project(root.path());
+    let path = root.path().join("short.wav");
+    let mut wav = hound::WavWriter::create(
+        &path,
+        hound::WavSpec {
+            sample_rate: 48000,
+            channels: 1,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .unwrap();
+    for _ in 0..8192 {
+        wav.write_sample(4096_i16).unwrap();
+    }
+    wav.finalize().unwrap();
+    s.apply(ModelAction::ImportFiles {
+        paths: vec![path],
+        track: None,
+        at_ticks: 0,
+    })
+    .unwrap();
+    settle(&mut s);
+    let file = root.path().join("mixed.rizz");
+    s.save_as(&file).unwrap();
+    s.finish_save().unwrap();
+    s.open(&file).unwrap();
+    settle(&mut s);
+    let short = s.document().tracks()[1].clips()[0].media();
+    assert!(s.paged_source(short).is_none());
+    assert_eq!(s.audio.cache.native(short).unwrap().frames(), 8192);
+    assert!(
+        s.notices
+            .iter()
+            .any(|n| n.contains("resident audio (Short)"))
+    );
     assert!(s.audio.plan.as_ref().unwrap().has_paged_media());
 }

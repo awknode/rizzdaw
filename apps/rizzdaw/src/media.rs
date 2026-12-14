@@ -142,6 +142,8 @@ struct Batch {
 
 pub(crate) struct Media {
     peaks: Arc<PeakCache>,
+    // Shared across reopen, relative retries and subsequent Locate batches.
+    fallback_bytes: Arc<std::sync::Mutex<u128>>,
     loading: VecDeque<Batch>,
     resampling: Vec<JoinHandle<Result<(), String>>>,
     pub missing: Vec<MediaId>,
@@ -159,6 +161,7 @@ impl Media {
     pub fn new(path: PathBuf) -> Self {
         Self {
             peaks: Arc::new(PeakCache::new(path)),
+            fallback_bytes: Default::default(),
             loading: VecDeque::new(),
             resampling: Vec::new(),
             missing: Vec::new(),
@@ -183,6 +186,7 @@ impl Media {
         self.located.clear();
         self.candidates.clear();
         self.loaded_paths.clear();
+        self.fallback_bytes = Default::default();
         audio.cache = Arc::new(MediaCache::new());
         audio.pages.reset();
         let mut jobs = Vec::new();
@@ -199,10 +203,26 @@ impl Media {
     }
 
     pub fn locate(&mut self, file: PathBuf, media: Arc<MediaRef>, audio: &Audio) {
+        if audio.pages.enabled && self.loading.iter().filter(|b| b.locate).count() >= 8 {
+            self.notices
+                .push("WAV verification queue full. Retry Locate after loading.".into());
+            self.missing.push(media.id());
+            return;
+        }
         self.spawn(vec![(file, Some(media))], None, audio);
         if let Some(batch) = self.loading.back_mut() {
             batch.locate = true;
         }
+    }
+
+    // Preserve the controller and current plan while verifying the new paths.
+    // Unlike Locate, Collect has already committed them to the document.
+    pub fn rebind_collected(&mut self, media: Vec<Arc<MediaRef>>, audio: &Audio) {
+        let jobs = media
+            .into_iter()
+            .map(|m| (PathBuf::from(m.path_absolute()), Some(m)))
+            .collect();
+        self.spawn(jobs, None, audio);
     }
 
     pub fn import(
@@ -282,9 +302,10 @@ impl Media {
         let peaks = self.peaks.clone();
         let cache = audio.cache.clone();
         let paged = audio.pages.enabled && drop.is_none();
+        let budget = Arc::downgrade(&self.fallback_bytes);
         let worker = thread::spawn(move || {
-            let mut fallback_bytes = 0;
             jobs.into_iter()
+                .take_while(|_| !paged || budget.strong_count() != 0)
                 .map(|(path, media)| {
                     let id = media.as_ref().map(|m| m.id());
                     let path = rizz_persist::paths::canonical_path(&path)
@@ -298,7 +319,7 @@ impl Media {
                         cache: None,
                     };
                     if paged && let Some(original) = media.as_deref() {
-                        stream::reopen(&path, original, options, &cache, &mut fallback_bytes)
+                        stream::reopen(&path, original, options, &cache, &budget)
                     } else {
                         decode(&path, media.as_deref(), options, &cache)
                     }

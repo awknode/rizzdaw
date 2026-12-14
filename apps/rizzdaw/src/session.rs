@@ -491,6 +491,9 @@ impl Session {
         if self.is_saving() || self.media.importing() {
             return Err("Finish saving or importing first".into());
         }
+        if kind == SaveKind::Collect && self.audio.pages.enabled && self.media.pending() > 0 {
+            return Err("Finish verifying WAV files before collecting".into());
+        }
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
         // Retain an existing origin so the worker can detect replacement
         // by a symlink before checking the original generation.
@@ -617,14 +620,19 @@ impl Session {
             // File locations are session metadata, keyed by stable ID. Keep
             // the live controller, plugins, history, clipboard and any
             // imports that started while the worker was copying files.
+            let mut rebind = Vec::new();
             for (&id, media) in saved.snapshot.media() {
                 self.media
                     .candidates
                     .insert(id, PathBuf::from(media.path_absolute()));
                 if located.get(&id) == self.media.located.get(&id) {
                     self.media.located.remove(&id);
+                    if saved.kind == SaveKind::Collect && self.paged_source(id).is_some() {
+                        rebind.push(media.clone());
+                    }
                 }
             }
+            self.media.rebind_collected(rebind, &self.audio);
         }
         if saved.kind != SaveKind::Autosave {
             let name = saved.path.file_name().unwrap_or_default().to_string_lossy();
