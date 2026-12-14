@@ -5,6 +5,7 @@ use std::{collections::HashMap, env, path::PathBuf, time::Duration};
 
 use anyhow::{Context, Result};
 use rizz_core::{PPQ, Track, TrackId, engine_api::MeterFrame, time::TICKS_PER_BAR};
+use rizz_engine::VOLUME_FLOOR_DB;
 use rizzdaw_rune::{
     controller::{Controller, Telemetry},
     design::{CAPTION, CONTROL_H, Direction, HAIRLINE, LABEL, NUMBER, SECTION, TITLE, Tokens},
@@ -43,6 +44,7 @@ struct Mixer {
     ctl: Controller,
     frame: Telemetry,
     meters: HashMap<Option<TrackId>, Meter>,
+    preview: Option<(TrackId, Param, f32)>,
     last_poll: Option<f64>,
     message: Option<(String, bool)>,
 }
@@ -53,6 +55,7 @@ impl Mixer {
             frame: ctl.telemetry(),
             ctl,
             meters: HashMap::new(),
+            preview: None,
             last_poll: None,
             message: None,
         }
@@ -72,7 +75,7 @@ impl Mixer {
     }
 
     fn history(&mut self, redo: bool) {
-        if self.ctl.undo_stack().in_gesture() {
+        if self.preview.is_some() {
             return;
         }
         let result = if redo {
@@ -88,6 +91,58 @@ impl Mixer {
             Ok(path) => (format!("Saved {}", path.display()), false),
             Err(err) => (format!("Save failed: {err:#}"), true),
         });
+    }
+
+    fn moving(&self) -> bool {
+        (self.frame.status.playing && !self.frame.status.fault_reset && !self.frame.device_lost)
+            || self
+                .meters
+                .values()
+                .any(|m| m.peak.iter().any(|&p| p > 0.001))
+    }
+
+    /// Consume telemetry even when resting, without invalidating the tree for
+    /// idle callback-load jitter. Redraw the *last* decay frame too.
+    fn update_frame(&mut self, frame: Telemetry, dt: f32) -> bool {
+        let old = self.frame.status;
+        let new = frame.status;
+        let changed = self.moving()
+            || (new.playing && !frame.device_lost && !new.fault_reset)
+            || self.frame.device_lost != frame.device_lost
+            || self.frame.null_audio != frame.null_audio
+            || self.frame.position_ticks != frame.position_ticks
+            || old.fault_reset != new.fault_reset
+            || old.sample_rate != new.sample_rate
+            || old.block_size != new.block_size
+            || old.xrun_count != new.xrun_count
+            || old.master_clip_count != new.master_clip_count;
+        self.frame = frame;
+        if !changed {
+            return false;
+        }
+        let decay = 10.0_f32.powf(-dt); // 20 dB/s, in linear amplitude
+        if self.frame.device_lost || new.fault_reset {
+            // Loss snapshots may have no buses at all, including the master.
+            self.meters.clear();
+        } else if new.playing {
+            for (id, frame) in self
+                .frame
+                .tracks
+                .iter()
+                .map(|(&id, m)| (Some(id), m))
+                .chain(self.frame.master.iter().map(|m| (None, m)))
+            {
+                self.meters
+                    .entry(id)
+                    .or_default()
+                    .update(Some(frame), decay);
+            }
+        } else {
+            for meter in self.meters.values_mut() {
+                meter.update(None, decay);
+            }
+        }
+        true
     }
 }
 
@@ -107,27 +162,14 @@ fn poll(s: &mut Mixer, now: f64, tx: &mut Tx) -> bool {
         return false;
     }
     let dt = (now - s.last_poll.replace(now).unwrap_or(now)).max(0.0) as f32;
-    s.frame = s.ctl.telemetry();
-    let active = s.frame.status.playing && !s.frame.device_lost && !s.frame.status.fault_reset;
-    let decay = 10.0_f32.powf(-dt); // 20 dB/s, in linear amplitude
-    let mut moving = active;
-    for (id, frame) in s
-        .frame
-        .tracks
-        .iter()
-        .map(|(&id, m)| (Some(id), m))
-        .chain(s.frame.master.iter().map(|m| (None, m)))
-    {
-        let meter = s.meters.entry(id).or_default();
-        meter.update(active.then_some(frame), decay);
-        moving |= meter.peak.iter().any(|&p| p > 0.001);
-    }
-    tx.wake_after(if moving {
+    let frame = s.ctl.telemetry();
+    let changed = s.update_frame(frame, dt);
+    tx.wake_after(if s.moving() {
         Duration::ZERO
     } else {
         Duration::from_millis(150)
     });
-    true
+    changed
 }
 
 #[derive(Clone, Copy, Default)]
@@ -207,13 +249,63 @@ fn meter_view(s: &Mixer, id: Option<TrackId>, name: &str, width: f32, t: Tokens)
     row().gap(12.0).center_y().child(bars).child(clear)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Param {
     Volume,
     Pan,
 }
 
 impl Param {
+    fn range(self) -> (f32, f32, f32) {
+        match self {
+            Self::Volume => (VOLUME_FLOOR_DB, MAX_DB, 0.5),
+            Self::Pan => (-1.0, 1.0, 0.01),
+        }
+    }
+
+    // A finite numeric slider minimum represents engine silence. The document
+    // stores it as -inf; neither Rune nor the accessibility tree needs infinity.
+    fn plain(self, v: f32) -> f32 {
+        let (lo, hi, _) = self.range();
+        if self == Self::Volume && v <= lo {
+            f32::NEG_INFINITY
+        } else {
+            v.clamp(lo, hi)
+        }
+    }
+
+    fn nudge(self, value: f32, delta: i32) -> f32 {
+        let (lo, _, step) = self.range();
+        if delta == 0 || (delta < 0 && value <= lo) {
+            return value;
+        }
+        self.plain(value.max(lo) + step * delta as f32)
+    }
+
+    // Give quiet levels their own short section without sacrificing resolution
+    // in the main mixing range. Keyboard and assistive steps stay linear in dB.
+    fn position(self, value: f32) -> f32 {
+        match self {
+            Self::Pan => (value + 1.0) / 2.0,
+            Self::Volume if value <= MIN_DB => {
+                0.1 * (value.max(VOLUME_FLOOR_DB) - VOLUME_FLOOR_DB) / (MIN_DB - VOLUME_FLOOR_DB)
+            }
+            Self::Volume => 0.1 + 0.9 * (value - MIN_DB) / (MAX_DB - MIN_DB),
+        }
+    }
+
+    fn at_position(self, pos: f32) -> f32 {
+        let (_, _, step) = self.range();
+        let v = match self {
+            Self::Pan => 2.0 * pos - 1.0,
+            Self::Volume if pos <= 0.1 => {
+                VOLUME_FLOOR_DB + (pos / 0.1) * (MIN_DB - VOLUME_FLOOR_DB)
+            }
+            Self::Volume => MIN_DB + ((pos - 0.1) / 0.9) * (MAX_DB - MIN_DB),
+        };
+        self.plain((v / step).round() * step)
+    }
+
     fn value(self, track: &Track) -> f32 {
         match self {
             Self::Volume => track.volume_db().get(),
@@ -222,10 +314,11 @@ impl Param {
     }
 
     fn set(self, s: &mut Mixer, id: TrackId, value: f32) {
-        if s.ctl
-            .project()
-            .track(id)
-            .is_some_and(|track| self.value(track) == value)
+        if s.preview.is_some()
+            || s.ctl
+                .project()
+                .track(id)
+                .is_some_and(|track| self.value(track) == value)
         {
             return;
         }
@@ -236,16 +329,18 @@ impl Param {
         s.report(result);
     }
 
-    fn slider(self, track: &Track, width: f32, color: Color, t: Tokens) -> El {
+    fn slider(self, s: &Mixer, track: &Track, width: f32, color: Color, t: Tokens) -> El {
         let id = track.id();
-        let value = self.value(track);
-        let (label, lo, hi, step, readout) = match self {
-            Self::Volume => ("volume", MIN_DB, MAX_DB, 0.5, format!("{value:+.1} dB")),
+        let value = match s.preview {
+            Some((owner, param, value)) if owner == id && param == self => value,
+            _ => self.value(track),
+        };
+        let (lo, hi, step) = self.range();
+        let (label, readout) = match self {
+            Self::Volume if value <= lo => ("volume", "−∞ dB".to_owned()),
+            Self::Volume => ("volume", format!("{value:+.1} dB")),
             Self::Pan => (
                 "pan",
-                -1.0,
-                1.0,
-                0.01,
                 match value {
                     0.0 => "C".into(),
                     v => format!("{} {:.0}", if v < 0.0 { "L" } else { "R" }, v.abs() * 100.0),
@@ -253,7 +348,7 @@ impl Param {
             ),
         };
         let rail = width - 20.0;
-        let x = |v: f32| 10.0 + rail * (v.clamp(lo, hi) - lo) / (hi - lo);
+        let x = |v: f32| 10.0 + rail * self.position(v);
         let start = x(match self {
             Self::Volume => lo,
             Self::Pan => 0.0,
@@ -294,28 +389,30 @@ impl Param {
                 )
                 .on_step(move |s: &mut Mixer, delta, _| {
                     if let Some(track) = s.ctl.project().track(id) {
-                        let next = self.value(track).max(lo) + step * delta as f32;
-                        self.set(s, id, next.clamp(lo, hi));
+                        let next = self.nudge(self.value(track), delta);
+                        self.set(s, id, next);
                     }
                 })
-                .on_set_value(move |s: &mut Mixer, v, _| self.set(s, id, (v as f32).clamp(lo, hi)))
+                .on_set_value(move |s: &mut Mixer, v, _| self.set(s, id, self.plain(v as f32)))
                 .control_click_presses()
                 .on_drag(move |s: &mut Mixer, d, _| {
-                    if d.phase == Phase::Down {
-                        d.data = value;
-                        s.ctl.begin_gesture(format!("Track {label}"));
+                    // UndoStack snapshots use Arc identity. A compensating edit
+                    // on cancellation would still discard the redo branch.
+                    if d.cancelled() {
+                        s.preview = None;
+                        return;
                     }
-                    let next = if d.cancelled() {
-                        d.data
-                    } else if d.press_mods().ctrl || d.clicks == 2 {
+                    let next = if d.press_mods().ctrl || d.clicks == 2 {
                         0.0
                     } else {
                         let pos = ((d.x - 10.0) / (d.w - 20.0).max(1.0)).clamp(0.0, 1.0);
-                        (((lo + pos * (hi - lo)) / step).round() * step).clamp(lo, hi)
+                        self.at_position(pos)
                     };
-                    self.set(s, id, next);
                     if d.phase == Phase::Up {
-                        s.ctl.end_gesture();
+                        s.preview = None;
+                        self.set(s, id, next);
+                    } else {
+                        s.preview = Some((id, self, next));
                     }
                 }),
         );
@@ -501,7 +598,7 @@ fn view(s: &Mixer, cx: &mut Cx<Mixer>) -> El {
     let columns = line()
         .h(20.0)
         .child(heading("Channel").grow(1.0))
-        .child(heading("Volume   /   −60 to +6 dB").w(volume + 84.0))
+        .child(heading("Volume   /   −∞ to +6 dB").w(volume + 84.0))
         .child(heading("Pan   /   L – R").w(pan + 52.0))
         .child(heading("Stereo   /   RMS + peak").w(meter - 4.0))
         .child(heading("Hold dBFS").w(68.0));
@@ -562,8 +659,8 @@ fn view(s: &Mixer, cx: &mut Cx<Mixer>) -> El {
                 .fill(t.panel)
                 .radius(t.panel_radius)
                 .child(channel)
-                .child(Param::Volume.slider(track, volume, color, t))
-                .child(Param::Pan.slider(track, pan, color, t))
+                .child(Param::Volume.slider(s, track, volume, color, t))
+                .child(Param::Pan.slider(s, track, pan, color, t))
                 .child(meter_view(s, Some(track.id()), track.name(), meter, t)),
         );
     }
@@ -603,11 +700,15 @@ mod tests {
     use super::*;
     use rune::{Env, Runtime};
 
-    #[test]
-    fn drag_on_real_track_is_one_undoable_mix_edit() -> Result<()> {
+    fn afterglow() -> Result<Controller> {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/afterglow/Afterglow.rizz.json");
-        let ctl = Controller::open(path, true)?;
+        Controller::open(path, true)
+    }
+
+    #[test]
+    fn drag_on_real_track_is_one_undoable_mix_edit() -> Result<()> {
+        let ctl = afterglow()?;
         let before = ctl.project().clone();
         let track = &before.tracks()[0];
         let mut rt = Runtime::new(Mixer::new(ctl), view, SIZE, Env::new(true, 1.0));
@@ -618,12 +719,96 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_move(x - 30.0, y);
         rt.frame(0.016);
+        assert!(rt.state.preview.is_some());
+        assert!(std::sync::Arc::ptr_eq(rt.state.ctl.project(), &before));
         rt.pointer_move(x + 120.0, y);
         rt.pointer_up(x + 120.0, y);
         rt.frame(0.016);
         assert_eq!(rt.state.ctl.project().tracks()[0].pan(), 1.0);
         assert!(rt.state.ctl.undo()?);
         assert!(std::sync::Arc::ptr_eq(rt.state.ctl.project(), &before));
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_drag_preserves_snapshot_and_redo_branch() -> Result<()> {
+        let mut ctl = afterglow()?;
+        let before = ctl.project().clone();
+        let id = before.tracks()[0].id();
+        ctl.set_volume(id, -81.5)?;
+        let edited = ctl.project().clone();
+        assert!(ctl.undo()?);
+        let mut rt = Runtime::new(Mixer::new(ctl), view, SIZE, Env::new(true, 1.0));
+        rt.frame(0.0);
+        let (x, y) = rt.find(&format!("volume-{id}")).expect("first volume rail");
+        rt.pointer_down(x, y);
+        rt.pointer_move(x - 50.0, y);
+        rt.frame(0.016);
+        assert!(matches!(rt.state.preview, Some((_, Param::Volume, _))));
+        rt.key(KeyEvent::from(Key::Escape));
+        rt.frame(0.016);
+        rt.pointer_up(x - 50.0, y);
+        rt.frame(0.016);
+        assert!(rt.state.preview.is_none());
+        assert!(std::sync::Arc::ptr_eq(rt.state.ctl.project(), &before));
+        assert!(!rt.state.ctl.undo_stack().can_undo());
+        assert!(!rt.state.ctl.undo_stack().is_dirty());
+        assert!(rt.state.ctl.redo()?);
+        assert!(std::sync::Arc::ptr_eq(rt.state.ctl.project(), &edited));
+        Ok(())
+    }
+
+    #[test]
+    fn quiet_volume_steps_and_assistive_floor_agree_with_the_rail() {
+        let volume = Param::Volume;
+        let silent = f32::NEG_INFINITY;
+        assert_eq!(volume.range(), (-150.0, 6.0, 0.5));
+        assert_eq!(volume.plain(-150.0), silent);
+        assert_eq!(volume.nudge(silent, -1), silent);
+        assert_eq!(volume.nudge(silent, 1), -149.5);
+        assert_eq!(volume.nudge(-149.5, -1), silent);
+        assert_eq!(volume.nudge(-85.0, -1), -85.5);
+        assert_eq!(volume.nudge(-60.0, -10), -65.0);
+        for value in [silent, -200.0, -150.0, -149.0, -85.0, -60.0, 0.0, 6.0] {
+            assert!(volume.nudge(value, -10) <= value);
+            assert_eq!(
+                volume.at_position(volume.position(value)),
+                volume.plain(value)
+            );
+        }
+    }
+
+    #[test]
+    fn idle_load_jitter_does_not_redraw_and_device_loss_clears_holds() -> Result<()> {
+        let mut s = Mixer::new(afterglow()?);
+        let mut idle = s.frame.clone();
+        idle.status.callback_load_pct_avg += 1.0;
+        assert!(!s.update_frame(idle.clone(), 0.15));
+
+        let track = s.ctl.project().tracks()[0].id();
+        let clipped = Meter {
+            peak: [1.0, 0.5],
+            rms: [0.5, 0.2],
+            held: 1.0,
+        };
+        s.meters.insert(Some(track), clipped);
+        s.meters.insert(None, clipped);
+        assert!(s.update_frame(idle.clone(), 1.0));
+        assert!((s.meters[&None].peak[0] - 0.1).abs() < 1e-6);
+        assert!(s.update_frame(idle.clone(), 3.0));
+        assert!(!s.update_frame(idle, 0.15));
+        assert_eq!(s.meters[&None].held, 1.0);
+
+        s.meters.insert(Some(track), clipped);
+        let lost = Telemetry {
+            device_lost: true,
+            null_audio: true,
+            ..Default::default()
+        };
+        assert!(s.update_frame(lost.clone(), 0.016));
+        assert!(s.meters.is_empty());
+        assert!(!s.moving());
+        assert!(!s.update_frame(lost, 0.15));
         Ok(())
     }
 }
