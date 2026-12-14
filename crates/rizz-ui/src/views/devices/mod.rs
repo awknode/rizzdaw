@@ -270,7 +270,9 @@ impl DeviceChainView {
                             });
                         })
                         .response
-                        .on_hover_text(format!("Key input: {selected}"));
+                        .on_hover_text(format!(
+                            "Key input: {selected}. Set the Key control to External to use this source."
+                        ));
                     });
                 }
             },

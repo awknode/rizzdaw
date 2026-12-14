@@ -239,10 +239,11 @@ fn mixer_compressor_header_key_uses_native_undo() {
             (s, DeviceChainView::new()),
         );
     h.run_steps(3);
-    for name in ["Key", "Kick"] {
-        h.get_by_label(name).click();
-        h.run_steps(4);
-    }
+    // The separate internal/external detector control is also labelled Key.
+    h.get_by_role_and_label(egui::Role::Button, "Key").click();
+    h.run_steps(4);
+    h.get_by_label("Kick").click();
+    h.run_steps(4);
     let s = &mut h.state_mut().0;
     assert_eq!(s.undo_len(), 1);
     let read = |s: &Session| {
