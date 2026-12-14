@@ -41,8 +41,8 @@ unsafe impl GlobalAlloc for PrintAlloc {
 }
 
 // Set both environment switches before starting threads. Keep this fixture
-// build separate from the two-class module used by the legacy tests.
-fn run(name: &str, extended: bool) -> bool {
+// build separate from the production module used by the other tests.
+fn run(name: &str, policy: Option<&str>) -> bool {
     if env::var("RIZZ_LAYOUT_TEST").as_deref() == Ok(name) {
         return true;
     }
@@ -54,8 +54,8 @@ fn run(name: &str, extended: bool) -> bool {
         .env("RIZZ_VST3_LAYOUTS", "1")
         .env("RIZZ_LAYOUT_TEST", name)
         .env_remove("RIZZ_MAIN_ONLY");
-    if extended {
-        child.env("RIZZ_MAIN_ONLY", "1");
+    if let Some(value) = policy {
+        child.env("RIZZ_MAIN_ONLY", value);
     }
     assert!(child.status().unwrap().success());
     false
@@ -84,10 +84,51 @@ fn clock() -> PluginTransport {
 }
 
 #[test]
+fn production_default_reports_physical_ports_and_accepts_stereo_fallback() {
+    if !run(
+        "production_default_reports_physical_ports_and_accepts_stereo_fallback",
+        None,
+    ) {
+        return;
+    }
+    let cache = scan();
+    for (name, instrument, inputs, outputs) in [
+        ("Key", false, &[2, 1][..], &[2][..]),
+        ("Aux", true, &[1], &[2]),
+        ("Multi", true, &[], &[2, 1, 2]),
+        ("Mandatory", false, &[2, 2], &[2]),
+    ] {
+        let d = cache.plugins().find(|d| d.name == name).unwrap();
+        assert_eq!(d.is_instrument, instrument);
+        assert!(!d.features.iter().any(|tag| tag == "rizz:main-only"));
+        let ports = d.audio_ports.as_ref().unwrap_or_else(|| panic!("{d:?}"));
+        assert_eq!(ports.inputs, inputs);
+        assert_eq!(ports.outputs, outputs);
+    }
+    for name in ["Invalid", "Switch"] {
+        // Negative counts and counts that change during negotiation fail closed.
+        assert!(
+            cache
+                .plugins()
+                .find(|d| d.name == name)
+                .unwrap()
+                .audio_ports
+                .is_none()
+        );
+    }
+    let mut host = PluginHostService::new_with_clap(cache.clone());
+    let id = host.instantiate(&cid(&cache, "Decline")).unwrap();
+    let (mut p, _) = host.checkout_processor(id, 48_000, 4).unwrap();
+    let mut l = [0.; 5];
+    assert_no_alloc(|| p.process_at(&[&[1.; 5]], &mut [&mut l], 5, &[], clock()));
+    assert_eq!(l, [0.5; 5]);
+}
+
+#[test]
 fn decline_reclassifies_from_final_audio_and_event_inputs() {
     if !run(
         "decline_reclassifies_from_final_audio_and_event_inputs",
-        false,
+        Some("0"),
     ) {
         return;
     }
@@ -114,7 +155,7 @@ fn decline_reclassifies_from_final_audio_and_event_inputs() {
 fn io_restart_silences_before_poll_and_recovers_with_new_tables() {
     if !run(
         "io_restart_silences_before_poll_and_recovers_with_new_tables",
-        true,
+        Some("1"),
     ) {
         return;
     }
@@ -145,7 +186,7 @@ fn io_restart_silences_before_poll_and_recovers_with_new_tables() {
 
 #[test]
 fn invalidation_during_activation_blocks_checkout() {
-    if !run("invalidation_during_activation_blocks_checkout", true) {
+    if !run("invalidation_during_activation_blocks_checkout", Some("1")) {
         return;
     }
     let cache = scan();
@@ -163,7 +204,7 @@ fn invalidation_during_activation_blocks_checkout() {
 
 #[test]
 fn print_drains_dense_feedback_each_block() {
-    if !run("print_drains_dense_feedback_each_block", false) {
+    if !run("print_drains_dense_feedback_each_block", None) {
         return;
     }
     let id = cid(&scan(), "Feedback");
@@ -187,8 +228,8 @@ fn print_drains_dense_feedback_each_block() {
 }
 
 #[test]
-fn strict_default_and_verified_fallback() {
-    if !run("strict_default_and_verified_fallback", false) {
+fn strict_rollback_and_verified_fallback() {
+    if !run("strict_rollback_and_verified_fallback", Some("0")) {
         return;
     }
     let cache = scan();
@@ -224,7 +265,7 @@ fn strict_default_and_verified_fallback() {
 fn extended_effects_rollback_latency_automation_and_restore() {
     if !run(
         "extended_effects_rollback_latency_automation_and_restore",
-        true,
+        Some("1"),
     ) {
         return;
     }
@@ -296,7 +337,7 @@ fn extended_effects_rollback_latency_automation_and_restore() {
 
 #[test]
 fn aux_and_multi_trust_live_and_print() {
-    if !run("aux_and_multi_trust_live_and_print", true) {
+    if !run("aux_and_multi_trust_live_and_print", Some("1")) {
         return;
     }
     let cache = scan();

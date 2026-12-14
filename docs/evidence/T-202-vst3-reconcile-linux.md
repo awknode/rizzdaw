@@ -1,0 +1,59 @@
+# T-202 — VST3 bus reconciliation (Linux)
+
+Built on `a03c54d` (`task/T-202-win-vst`), comparing the `7c30ea7..e4dadca`
+VST3 delta and `e4dadca` CR-006, production evidence and code. No Windows
+history merged in this worktree.
+
+| `RIZZ_MAIN_ONLY` | Scanner and processor |
+|---|---|
+| unset / other | CR-006 physical descriptor, up to 32 buses per side, widths 0–16 after negotiation. Only routed bus zero needs main type; accept default metadata on other buses. Propose existing or fallback stereo arrangements on inactive buses. Re-read widths even on decline. Reject changing counts. Preserve mono diagnostics, require stereo at runtime. Zero channels, zero silence flags and null channel array for each inactive slot. |
+| `0` | Explicit strict rollback: reject auxiliary layouts and validate the actual post-negotiation role. |
+| `1` | P2 inventory and sample budgets, main-only descriptor/tag, inactive slots keep full channel count and arrays of null sample pointers. |
+
+The UI prepares tables and moves them into one checkout. Both paths rebind
+entries per segment, activate only stereo mains and the instrument note input,
+and retain reverse-order rollback, the suspension latch and queued edit
+acknowledgment after successful processing. No environment, allocation or
+locking work added in processing. An in-process COM double verifies 32-slot
+tables, including instruments with zero or 32 inputs, and poisons inactive
+entries between chunks. The width tests exercise 0, 16, negative and 17,
+including totals beyond the P2 cumulative limit.
+
+## Commands on Linux
+
+Red before implementation (exit 101): `Key` reported `Extra(Input, 1)` and
+no layout. Green in the combined run below.
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo test --locked -p rizz-plugin-clap --test vst3_layout production_default_reports_physical_ports_and_accepts_stereo_fallback
+```
+
+Final checks, all exit 0. Tests: library 28, `vst3` 3, `vst3_layout` 8;
+the nested child test output is not counted twice. Cargo reported existing
+unused workspace dependency warnings.
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo test --locked -p rizz-plugin-clap --lib --test vst3_layout --test vst3
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo clippy --locked -p rizz-plugin-clap --lib --test vst3_layout --test vst3 -- -D warnings
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo fmt --check -p rizz-plugin-clap
+git diff --check
+```
+
+## Integration boundary
+
+Merge this patch first. When bringing in `e4dadca`, retain this patch's
+complete `src/vst3/{audio.rs,audio/tests.rs,component.rs,mod.rs}` under
+`crates/rizz-plugin-clap` (including for clean textual merges). The adapted
+Windows bus probe and COM checks are already included. Take Windows editor
+changes separately. Keep the 14-class `RIZZ_VST3_LAYOUTS=1` fixture for
+`vst3_layout` and the seven-class production fixture for Windows `vst3`
+tests. The P2 fixture requires full-width inactive arrays, so the new
+default scanner case uses its multi-bus classes only for discovery and
+processes a declined stereo class. Re-run production multi-bus processing
+with the Windows fixture and CR-006 core, host, cache and trust gates in place.
+
+Not run here: integrated Windows additions (including parameter-cap bump),
+native Windows probes, real plugins, full workspace/PowerShell gate, GUI,
+hardware and persistence fault injection. The baseline host still has the
+pre-CR-006 insertion gate. No new contracts or dependencies requested.
+I did not access forbidden sources (§0.2).
