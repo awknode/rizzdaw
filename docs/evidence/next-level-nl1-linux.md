@@ -384,3 +384,24 @@ verification reconstructs key and span against supplied render inputs and
 checks the actual WAV. Tests cover opaque resave, stereo tail, a cutoff edit,
 stale metadata and damaged media. Production input resolution and save wiring
 remain open. The opaque reader fixture runs locally, without native Windows.
+
+## B5 · NightDrive recipe at `08087d9`
+
+`two-astra/acceptance-08087d9.log`: reused the original ten-action `version:1`
+JSON directly from `apps/rizzdaw/src/acceptance_tests.rs`. The following CLI
+sequence exited 0 in a private temporary directory:
+
+```sh
+rizzdaw-cli new-song seed --bars 8 --bpm 96 --root 45 --scale minor
+rizzdaw-cli beat breaks seed/Breaks.wav --bpm 96
+rizzdaw-cli apply seed/Song.rizz recipe.json seed/NightDrive.rizz
+rizzdaw-cli overview seed/NightDrive.rizz
+```
+
+`cargo test --locked -p rizzdaw-cli --test agent --test route_v2 --no-fail-fast`
+passed 11+5, including the exact graph errors, sibling send preservation and
+17/64-bar recipe edit/reopen. The rest of the run passed five generator tests,
+43 MIDI/mixer unit cases, and 12 mixer window cases (one ignored). The engine
+test compilation and Clippy failed at `tests/synth.rs` because the new test
+did not unwrap `with_source_offset`. Corrected in `a3e1eec`; rerun required.
+This recipe check does not run the native plugin portion of NightDrive.

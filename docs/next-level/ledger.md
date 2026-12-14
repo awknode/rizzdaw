@@ -117,7 +117,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B2 | T-227 | F | A | accepted | `227dab1` + [approval](../evidence/T-227-review-linux.md) `07eec8f` → `58182d6`; 10/10 routing v2, 20/20 byte-identical example renders against frozen v1 |
 | B3 | T-228 | A | A | accepted | Detectors `843582e`, plan/render `e128b29`, atomic unbinding `8da8e0a`; stale HP fix `b33dc68` [approved](../evidence/T-228-review-linux.md) `bfea3b1` → `276b729`. Guarded replay and session tests passed |
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
-| B5 | T-230 | F | A | review | [Approved](../evidence/nl1-queue-review.md) `712e143` → `204e18f`; 10 agent + 5 route tests passed, including sibling preservation, exact bounds and v1 send/duck. Full v1 acceptance recipe queued |
+| B5 | T-230 | F | A | accepted | [Approved](../evidence/nl1-queue-review.md) `712e143` → `204e18f`; 11 agent + 5 route tests passed, including sibling preservation, exact bounds and v1 send/duck. Full NightDrive v1 recipe applied and reopened at `08087d9` |
 | B6 | T-231 | F → A | A | active | `9eca225` VM and controls: 18 UI tests passed. Review requests collapsed-row and slider-commit fixes. Studio worker leases host controller, canvas, device picker and shared undo |
 | B7 | T-232 | F | F | blocked | B5 + B6 |
 | B8 | T-233 | F | A | blocked | B2 + B3 + B5; J7 |
@@ -489,3 +489,10 @@ the original NightDrive v1 recipe. The first FX retry passed both Crush
 journeys and all 15 CLI tests; the Shaper fixture had only 8,192 frames of
 media for a 24,000-frame clip. `33bfeb7` supplies a full beat while preserving
 the strict warning and latency checks. Remote `main` still at `745e4ab`.
+
+### B5 Linux acceptance · 29/64 NL1 accepted locally
+
+`08087d9`: original NightDrive acceptance JSON applied and reopened through
+the CLI, plus 16 recipe tests. The new 17/64-bar edit and reopen test passed.
+Checked the fallible test constructor at `a3e1eec` after the engine test build
+failed. Keep K7 and Shaper under verification until those suites complete.
