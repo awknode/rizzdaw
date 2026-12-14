@@ -478,6 +478,16 @@ impl Palette {
         let count = ((h - ruler) / rh + 0.001).floor().max(1.) as usize;
         let first = s.first.min(tracks.len().saturating_sub(count));
         s.visible_rows.set(count);
+        let drop_metrics = ArrangementDropMetrics {
+            sidebar: x,
+            width,
+            ruler,
+            row_height: rh,
+            first,
+            count,
+            left,
+            ppt,
+        };
         let mut body = el()
             .key("arrangement")
             .role("listbox")
@@ -583,28 +593,43 @@ impl Palette {
                 matches!(s.page, super::Page::Arrange | super::Page::Edit)
                     && payload.is::<super::browser::BrowserFileDrag>()
             })
+            .on_payload_hover(move |s: &mut Studio, hover, _tx: &mut rune::Tx| {
+                if hover.left() {
+                    s.edit.file_drop = None;
+                    return;
+                }
+                let Some(point) = hover.point() else {
+                    return;
+                };
+                let target = browser_file_drop_target(
+                    s.song.doc().tracks().len(),
+                    s.track,
+                    point.x,
+                    point.y,
+                    drop_metrics,
+                );
+                if s.edit.file_drop != Some(target) {
+                    s.edit.file_drop = Some(target);
+                }
+            })
             .on_payload_drop_as(
                 move |s: &mut Studio,
                       drag: &super::browser::BrowserFileDrag,
                       point: rune::PointerEvent,
                       tx: &mut rune::Tx| {
-                    let track_count = s.song.doc().tracks().len();
-                    let lane = if track_count == 0 {
-                        None
-                    } else if point.y < ruler {
-                        Some(s.track.min(track_count - 1))
-                    } else {
-                        let row = first + ((point.y - ruler).max(0.) / rh).floor() as usize;
-                        (row < first + count && row < track_count).then_some(row)
-                    };
-                    let tick = (left + (point.x - x).clamp(0., width) / ppt)
-                        .round()
-                        .max(0.) as i64;
+                    let target = browser_file_drop_target(
+                        s.song.doc().tracks().len(),
+                        s.track,
+                        point.x,
+                        point.y,
+                        drop_metrics,
+                    );
+                    s.edit.file_drop = None;
                     super::browser::start_file_import(
                         s,
                         &drag.path,
-                        lane,
-                        tick,
+                        target.lane,
+                        target.tick,
                         super::browser::ImportDestination::Arrange,
                     );
                     tx.instant();
@@ -1019,6 +1044,77 @@ impl Palette {
                 .border(1.5, self.accent),
             );
         }
+        if let Some(target) = s.edit.file_drop {
+            let track_count = tracks.len();
+            // `None` is the import controller's new-track sentinel; visually that
+            // is the first lane after the existing arrangement.
+            let insertion_lane = target.lane.unwrap_or(track_count).min(track_count);
+            let mut lane_y = None;
+            if insertion_lane >= first {
+                let y = ruler + (insertion_lane - first) as f32 * rh;
+                let bottom = (y + rh - 1.).min(h);
+                if y < h && bottom > y + 2. {
+                    lane_y = Some(y);
+                    body = body
+                        .child(
+                            el().key("file-drop-lane")
+                                .absolute(0., y)
+                                .size(w, bottom - y)
+                                .fill(self.accent.alpha(0.065))
+                                .transition(rune::Transition::none())
+                                .a11y_hidden(),
+                        )
+                        .child(
+                            el().key("file-drop-lane-edge")
+                                .absolute(x, y)
+                                .size(width, 1.5 * u)
+                                .fill(self.accent.alpha(0.55))
+                                .transition(rune::Transition::none())
+                                .a11y_hidden(),
+                        )
+                        .child(
+                            el().key("file-drop-lane-edge-bottom")
+                                .absolute(x, bottom - 1.5 * u)
+                                .size(width, 1.5 * u)
+                                .fill(self.accent.alpha(0.35))
+                                .transition(rune::Transition::none())
+                                .a11y_hidden(),
+                        );
+                }
+            }
+            let px = x + ((target.tick as f32 - left) * ppt).clamp(0., width);
+            body = body.child(
+                el().key("file-drop-position")
+                    .absolute(px - 1. * u, 0.)
+                    .size(2. * u, h)
+                    .fill(self.accent.alpha(0.88))
+                    .transition(rune::Transition::none())
+                    .a11y_hidden(),
+            );
+            let bar = 1. + target.tick as f32 / BAR;
+            let caption = if target.lane.is_some() {
+                format!("Bar {bar:.2}")
+            } else {
+                format!("New track  ·  Bar {bar:.2}")
+            };
+            let caption_w = if target.lane.is_some() { 66. } else { 142. } * u;
+            let flag_x = (px + 5. * u).clamp(x, (x + width - caption_w).max(x));
+            let flag_y = lane_y.map_or(6. * u, |y| (y + 4. * u).min((h - 22. * u).max(6. * u)));
+            body = body.child(
+                el().key("file-drop-flag")
+                    .absolute(flag_x, flag_y)
+                    .size(caption_w, 18. * u)
+                    .radius(4. * u)
+                    .fill(self.accent)
+                    .center()
+                    .transition(rune::Transition::none())
+                    .a11y_hidden()
+                    .child(
+                        self.label(caption, 9.5, 720., self.bg)
+                            .transition(rune::Transition::none()),
+                    ),
+            );
+        }
         s.viewport.set((left, ppt, width));
         s.cursor_position();
         body.child(
@@ -1224,6 +1320,47 @@ impl Palette {
     }
 }
 
+/// Viewport geometry needed to turn an arrangement-local browser-file drag
+/// position into the same insertion target used by the drop handler.
+#[derive(Clone, Copy, Debug)]
+struct ArrangementDropMetrics {
+    sidebar: f32,
+    width: f32,
+    ruler: f32,
+    row_height: f32,
+    first: usize,
+    count: usize,
+    left: f32,
+    ppt: f32,
+}
+
+/// Single source of truth for browser-file drop targeting. Dropping over the
+/// ruler targets the selected lane; dropping in the unused rows below the last
+/// lane returns `lane: None`, which the import controller treats as "append a
+/// new track". Keeping this pure lets hover feedback and the eventual drop never
+/// disagree about where the clip will land.
+fn browser_file_drop_target(
+    track_count: usize,
+    selected: usize,
+    x: f32,
+    y: f32,
+    metrics: ArrangementDropMetrics,
+) -> super::edit::FileDropTarget {
+    let lane = if track_count == 0 {
+        None
+    } else if y < metrics.ruler {
+        Some(selected.min(track_count - 1))
+    } else {
+        let row =
+            metrics.first + ((y - metrics.ruler).max(0.) / metrics.row_height).floor() as usize;
+        (row < metrics.first + metrics.count && row < track_count).then_some(row)
+    };
+    let tick = (metrics.left + (x - metrics.sidebar).clamp(0., metrics.width) / metrics.ppt)
+        .round()
+        .max(0.) as i64;
+    super::edit::FileDropTarget { lane, tick }
+}
+
 fn lift(color: Color, min: f32) -> Color {
     let l = color.luminance();
     if l < min {
@@ -1365,4 +1502,116 @@ fn marks(song: &Score, c: &Clip, mut shape: Shape, plot: Plot, detail: bool) -> 
         }
     }
     shape
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Cx, Env, Runtime};
+    use std::path::{Path, PathBuf};
+
+    fn metrics() -> ArrangementDropMetrics {
+        ArrangementDropMetrics {
+            sidebar: 192.,
+            width: 800.,
+            ruler: 30.,
+            row_height: 50.,
+            first: 2,
+            count: 4,
+            left: 960.,
+            ppt: 2.,
+        }
+    }
+
+    #[test]
+    fn browser_file_drop_target_matches_lanes_ruler_blank_space_and_time_clamps() {
+        let m = metrics();
+        let ruler = browser_file_drop_target(8, 5, 192., 10., m);
+        assert_eq!(
+            ruler.lane,
+            Some(5),
+            "the ruler drops onto the selected lane"
+        );
+        assert_eq!(ruler.tick, 960);
+
+        let lane = browser_file_drop_target(8, 5, 292., 80., m);
+        assert_eq!(lane.lane, Some(3));
+        assert_eq!(lane.tick, 1010);
+
+        // Row six is just outside the four-row visible window (rows 2..6).
+        let below = browser_file_drop_target(8, 5, 292., 230., m);
+        assert_eq!(
+            below.lane, None,
+            "unused arrangement space appends a new track"
+        );
+
+        // Row five exists geometrically but not in a five-track document.
+        let missing = browser_file_drop_target(5, 5, 292., 180., m);
+        assert_eq!(missing.lane, None);
+
+        // Horizontal drops clamp to the timeline edges, including drops over the
+        // track-header sidebar (which are still valid arrangement drops).
+        let before = browser_file_drop_target(8, 5, 0., 80., m);
+        assert_eq!(before.tick, 960);
+        let after = browser_file_drop_target(8, 5, 1200., 80., m);
+        assert_eq!(after.tick, 1360);
+    }
+
+    fn arrangement_drag_runtime() -> anyhow::Result<Runtime<Studio>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let song = Score::load(&path, true)?;
+        Ok(Runtime::new(
+            Studio::new(song),
+            |s: &Studio, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 1100., 620., 1.);
+                el().size(1100., 620.)
+                    .child(p.arrangement(s, 1000., 620.).absolute(0., 0.))
+                    .child(
+                        el().key("test-drag-source")
+                            .absolute(1050., 10.)
+                            .size(30., 30.)
+                            .drag_payload(super::super::browser::BrowserFileDrag {
+                                path: PathBuf::from("drag-feedback.wav"),
+                            }),
+                    )
+            },
+            (1100., 620.),
+            Env::new(true, 1.),
+        ))
+    }
+
+    #[test]
+    fn browser_drag_hover_shows_and_clears_arrangement_insertion_feedback() -> anyhow::Result<()> {
+        let mut rt = arrangement_drag_runtime()?;
+        rt.frame(0.0);
+        rt.pointer_down(1065., 25.);
+        rt.pointer_move(1025., 25.);
+        assert!(
+            rt.is_app_dragging(),
+            "test source crosses the payload drag threshold"
+        );
+
+        rt.pointer_move(500., 100.);
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.state.edit.file_drop.is_some(),
+            "hovering the arrangement records an insertion target"
+        );
+        assert!(rt.find("file-drop-lane").is_some());
+        assert!(rt.find("file-drop-position").is_some());
+        assert!(rt.find("file-drop-flag").is_some());
+
+        rt.pointer_move(1050., 100.);
+        rt.frame(2.0 / 60.0);
+        assert_eq!(
+            rt.state.edit.file_drop, None,
+            "leaving the arrangement clears the insertion target"
+        );
+        assert!(rt.find("file-drop-position").is_none());
+        rt.pointer_up(1050., 100.);
+        rt.frame(3.0 / 60.0);
+        assert!(!rt.is_app_dragging());
+        Ok(())
+    }
 }

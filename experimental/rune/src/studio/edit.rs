@@ -14,6 +14,16 @@ pub struct State {
     grid: usize,
     pub ghost: Option<Vec<[f32; 4]>>,
     pub(super) drag: Option<ClipDrag>,
+    /// Arrangement insertion point while a browser file drag is overhead.
+    pub file_drop: Option<FileDropTarget>,
+}
+
+/// Where dropping the hovered browser file would place its clip. `lane == None`
+/// is meaningful: the import completion appends a new track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileDropTarget {
+    pub lane: Option<usize>,
+    pub tick: i64,
 }
 
 pub(super) struct ClipDrag {
