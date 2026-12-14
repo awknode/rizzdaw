@@ -27,7 +27,31 @@ Implementation: `150b432` (Linux-verified: 1,107 tests, 0 failures)
 
 ## Verification gate
 
-<!-- GATE RESULTS GO HERE -->
+`scripts/check.ps1` — **ALL PASSED** (gate run at commit `092f99d`):
+
+| Stage | Result |
+|-------|--------|
+| fmt | PASS |
+| clippy | PASS |
+| test | PASS — 1,127 passed, 0 failed, 8 ignored |
+| test-fault | PASS — persistence fault-injection tests |
+| deny | PASS — advisories, bans, licenses |
+| cleanroom | PASS — repository hygiene |
+
+Note: test compilation required reduced parallelism (`CARGO_BUILD_JOBS=2`) due to
+Windows paging-file exhaustion during parallel linking of large test binaries.
+This is an environment constraint, not a product issue. The linker OOM occurred
+at `LNK1102` when multiple rustc link jobs ran concurrently with heavy system
+commit pressure. Once compiled, all tests execute without issues.
+
+Focused test suites verified:
+- `cargo test --locked -p rizz-plugin -p rizz-plugin-clap` — pass
+- `cargo test --locked -p rizz-engine --test live_instrument` — 4/4 pass
+- `cargo test --locked -p rizzdaw --test instrument_print` — 2/2 pass
+- `cargo test --locked -p rizzdaw-cli --test cli` — 11/11 pass
+- `cargo test --locked --manifest-path test-support/rizz-vst3-fixture/Cargo.toml` — 4/4 pass
+
+Final gate rerun at the release commit is pending; results will be updated.
 
 ## Real VST3 plugin compatibility
 
@@ -103,6 +127,22 @@ PCM output identical at 512 and 4096 frame block sizes:
 - 4096-block SHA-256 fragment: `fa1360fe48e439a8`
 - **Identical output** — no block-size-dependent artifacts.
 
+## Defects found and fixed during Windows verification
+
+1. **VST3 editor pre-attachment size** (`windows.rs`): Many plugins return invalid
+   dimensions from `IPlugView::getSize()` before attachment. The implementation
+   required valid size upfront. Fixed: use fallback size, re-query after
+   `attached()`, adjust window. Verified with NI Massive.
+
+2. **`native_defaults_precede_explicit_folders` test** (`vst3.rs`): Windows does
+   not allow child-process environment overrides of `COMMONPROGRAMFILES`. Test
+   expected redirected paths. Fixed: read actual system value. Test bug, not
+   product defect.
+
+3. **`scan_plugins_child_protocol_and_cached_parent_scan` test** (`cli.rs`): Same
+   `COMMONPROGRAMFILES` root cause — real system plugins leak into scan counts.
+   Fixed: verify cache lifecycle behavior rather than exact totals. Test bug.
+
 ## Known limitations verified on Windows
 
 - No VST2 hosting, no 32-bit bridging
@@ -114,10 +154,11 @@ PCM output identical at 512 and 4096 frame block sizes:
 
 ## Outstanding / deferred items
 
-- Native GUI editor attach/resize/close testing — egui UI automation limited
-  (accesskit incomplete, PostMessage doesn't reach egui, coordinate-based input
-  blocked by window occlusion). Editor availability confirmed programmatically
-  for Massive; native HWND embedding not exercised with a visible window.
+- Native GUI editor attach/resize/close — Massive editor opened and closed
+  cleanly via programmatic test. A pre-attachment size defect was found and fixed
+  (many plugins report valid dimensions only after `attached()`). Interactive
+  resize, DPI scaling, and multi-monitor testing not performed (single monitor,
+  100% scaling, GUI automation limited by egui/accesskit).
 - Physical audio output verification — not performed in this pass.
 - Display scaling at 150% — not available on this machine.
 - Multi-monitor editor testing — single monitor.
