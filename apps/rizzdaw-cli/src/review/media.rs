@@ -65,9 +65,14 @@ fn header(bytes: &[u8], media: &MediaRef) -> Result<hound::WavSpec> {
     }
     let data = 20 + long(16) as usize;
     let (channels, rate, align, bits) = (word(22), long(24), word(32), word(34));
-    if bytes.len() < data + 8
-        || &bytes[data..data + 4] != b"data"
-        || long(data + 4) as usize != bytes.len() - data - 8
+    if bytes.len() < data + 8 || &bytes[data..data + 4] != b"data" {
+        return Err(WAV);
+    }
+    // RIFF word padding belongs to the container, not the declared data.
+    // Also accept existing writers that end immediately after the final sample.
+    let declared = u64::from(long(data + 4));
+    let stored = (bytes.len() - data - 8) as u64;
+    if (stored != declared && stored != declared + (declared & 1))
         || !(1..=2).contains(&channels)
         || !(8000..=192000).contains(&rate)
         || !matches!(bits, 16 | 24 | 32)
@@ -76,7 +81,7 @@ fn header(bytes: &[u8], media: &MediaRef) -> Result<hound::WavSpec> {
         || media.channels() != channels
         || media.native_rate() != rate
         || media.length_frames() == 0
-        || media.length_frames().checked_mul(u64::from(align)) != Some(u64::from(long(data + 4)))
+        || media.length_frames().checked_mul(u64::from(align)) != Some(declared)
     {
         return Err(WAV);
     }
