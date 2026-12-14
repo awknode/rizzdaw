@@ -44,16 +44,13 @@ impl DocumentController {
         self.audio.fast_mix(command)
     }
 
-    /// Whether the first device slot is an activated external instrument. Embedded
+    /// Whether any device slot is an activated external instrument. Embedded
     /// pattern instruments are data-driven and are detected by the presentation layer.
     pub fn has_external_instrument(&self, track: &Track) -> bool {
-        let Some(slot) = track.devices().first() else {
-            return false;
-        };
-        match slot.kind() {
+        track.devices().iter().any(|slot| match slot.kind() {
             DeviceKind::Clap { instance, .. } => self.audio.plugins.host.is_instrument(*instance),
             DeviceKind::Builtin(_) => false,
-        }
+        })
     }
 }
 
