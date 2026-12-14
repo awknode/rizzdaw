@@ -124,3 +124,40 @@ PY
 Exit 0; metaschema accepted, results True, False, False, True respectively.
 Review only: no Cargo, workspace gates, production renders, J1–J3, Windows or
 network checks. I did not access forbidden sources (§0.2).
+
+## Follow-up verification and verdict · a16992f · 2026-12-14
+
+**Astra sign-off for V0 design and executable red contracts.** This supersedes
+the earlier hold. All four design objections are resolved:
+
+- Compared `git show 88a79e7:docs/modulation-design.md` (per-sample order and
+  clock/state) with `forge-design.md:190–218,242–249`. Both pass exact plain
+  base and unclamped ordered f64 offsets, preserve base bits on cancellation,
+  and give Forge sole ownership of final clamp, taper and smoothing. Shared
+  LFO scope and rounded frame 6857 agree. M2 must supply the consumer's delayed
+  timeline position; keep prepared exact seeks distinct from live chase.
+- `forge-design.md:220–240` and `forge/voice.rs` give the renderer synchronous
+  gates, generation IDs, completion/level feedback, live glide and bounded
+  repeat-steal residuals. Lane reuse no longer depends on matching pitch.
+- `forge-design.md:251–271` reserves the closed M7 payload and assigns coordinated
+  enablement; V4 accepts resolved phase. A1 and J1 measurements stay distinct.
+- `forge-design.md:273–end` and the revised draft CR specify one backing clip,
+  bounded editable originals, print invalidation and legacy fallback. V8/V9
+  still need the actual old-reader, automation-only edit and tail-limit tests.
+
+Checks at clean HEAD `a16992f`:
+
+- `git diff --check bc0699a..a16992f` → 0.
+- `python3 -B crates/rizz-dsp/src/forge/schema_contract.py` → 0, two tests
+  passed, including strict token endings (previous newline finding closed).
+- With `d` from Python `tempfile.TemporaryDirectory(dir='/tmp/opencode')`,
+  `TMPDIR` set to it and installed rustc 1.100.1:
+  `rustc --edition 2024 -D warnings --test crates/rizz-dsp/src/forge/harness.rs -o "$d/test"`
+  → 0; `"$d/test" --test-threads=1` → 101 as intended. Both division tests
+  passed; V1/V2/V3 one each, V4 three and V5 eight failed against placeholders
+  (14 red, zero ignored). Temporary directory removed on context exit.
+
+No new callback path. Integrator CR approval and wiring remain pending. No Cargo,
+RT instrumentation, renders, journeys or performance checks run in this review;
+the original downstream verification obligations stand. No new CR or dependency
+requested. I did not access forbidden sources (§0.2).
