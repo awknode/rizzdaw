@@ -3,8 +3,8 @@
 //!
 //! Use [`AutoFilter::process_at`] when the transport is available: it calls
 //! the supplied closure once per frame with the absolute frame number and
-//! passes the returned [`Clock`] unchanged to the V4 LFO (including signed
-//! absolute `Frame`s and optional M7 `PatternPhase`). [`Processor::process`]
+//! preserves its signed absolute `Frame` and optional M7 `PatternPhase`.
+//! Without a pattern, free Hz uses integrated phase. [`Processor::process`]
 //! is the transport-free fallback: free-rate LFOs run from sample elapsed
 //! time, while a synced LFO stays neutral because no project tempo is guessed.
 
@@ -272,6 +272,42 @@ fn lfo_params(values: &[f32; COUNT]) -> LfoParams {
     }
 }
 
+/// V4 assumes supplied patterns have already rounded their discrete edges.
+/// Compare in Hz-frames so exact half-frame ties survive integration. Promote
+/// only the readout, never the accumulator or the interior of a step glide.
+fn free_readout(phase: f64, rate: f64, sr: f64, frame: i64, params: &LfoParams) -> PatternPhase {
+    let position = phase + sr * (params.phase_deg / 360.0);
+    let cycles = position / sr;
+    let boundary = match params.shape {
+        Shape::Square | Shape::Pulse => {
+            let width = if matches!(params.shape, Shape::Square) {
+                0.5
+            } else {
+                f64::from(params.width)
+            };
+            let start = cycles.floor();
+            if cycles < start + width {
+                start + width
+            } else {
+                start + 1.0
+            }
+        }
+        Shape::Hold => cycles.floor() + 1.0,
+        Shape::Steps => {
+            let count = f64::from(params.count);
+            ((cycles * count).floor() + 1.0) / count
+        }
+        _ => return pattern_phase(cycles),
+    };
+    let edge = boundary * sr;
+    let midpoint = position + 0.5 * rate;
+    if edge < midpoint || (edge == midpoint && frame < 0) {
+        pattern_phase(boundary)
+    } else {
+        pattern_phase(cycles)
+    }
+}
+
 fn pattern_phase(cycles: f64) -> PatternPhase {
     if !cycles.is_finite() {
         return PatternPhase {
@@ -377,7 +413,7 @@ pub struct AutoFilter {
     meter: MeterWriter,
     last_cutoff: f32,
     fallback_frame: i64,
-    free_phase: f64,
+    free_phase: f64, // accumulated Hz-frames (one cycle = sample_rate)
     free_last_frame: Option<i64>,
 }
 
@@ -461,30 +497,27 @@ impl AutoFilter {
     ) -> f32 {
         let lfo = match clock {
             Some(mut time) => {
-                let sync_index = values[SYNC].round().clamp(0.0, 21.0) as usize;
-                if sync_index == 0 {
-                    let raw_rate = f64::from(values[RATE_HZ]);
-                    let rate = if raw_rate.is_finite() && raw_rate > 0.0 {
-                        raw_rate
-                    } else {
-                        1.0
-                    };
+                let params = lfo_params(values);
+                if let Rate::FreeHz(rate) = params.rate {
                     let sample_rate = f64::from(self.sample_rate);
                     if self.free_last_frame != Some(absolute.saturating_sub(1)) {
-                        self.free_phase = (absolute as f64 / sample_rate) * rate;
+                        self.free_phase = absolute as f64 * rate;
                     }
                     if time.pattern.is_none() {
-                        let phase_offset = f64::from(values[PHASE_DEG].clamp(0.0, 360.0)) / 360.0;
-                        time.pattern = Some(pattern_phase(self.free_phase + phase_offset));
+                        time.pattern = Some(free_readout(
+                            self.free_phase,
+                            rate,
+                            sample_rate,
+                            absolute,
+                            &params,
+                        ));
                     }
                     self.free_last_frame = Some(absolute);
-                    let lfo = Lfo::value(time, &lfo_params(values));
-                    self.free_phase += rate / sample_rate;
-                    lfo
+                    self.free_phase += rate;
                 } else {
                     self.free_last_frame = None;
-                    Lfo::value(time, &lfo_params(values))
                 }
+                Lfo::value(time, &params)
             }
             None => {
                 self.free_last_frame = None;
@@ -1160,6 +1193,35 @@ mod tests {
                 assert!((meter.load() - expected).abs() < 0.01);
             }
             set(&block, "lfo_rate_hz", 13.0);
+        }
+    }
+
+    #[test]
+    fn x4_free_wrap_rounds_hold_and_steps_but_not_saw() {
+        let block = free_automation_block();
+        set(&block, "lfo_depth", 100.0);
+        set(&block, "lfo_rate_hz", 13.0);
+        let (mut filter, meter) = AutoFilter::with_meter();
+        filter.set_sample_rate(48_000, 1);
+        // At 3692, four Hz-frames remain until the wrap. Hold and the
+        // final step glide should already have reached the next cycle.
+        for shape in ["hold", "steps", "saw_up"] {
+            set_choice(&block, "lfo_shape", shape);
+            filter.reset();
+            let [before, edge, after] = [3691, 3692, 3693].map(|frame| {
+                assert_no_alloc(|| {
+                    filter.process_at(&mut [0.0], &mut [0.0], 1, &block, frame, |f| {
+                        clock_at(f, 140.0, 48_000)
+                    });
+                });
+                meter.load()
+            });
+            if shape == "saw_up" {
+                assert!(before < edge && edge > 7990.0 && after < 126.0);
+            } else {
+                assert_ne!(before, edge);
+                assert_eq!(edge, after);
+            }
         }
     }
 
