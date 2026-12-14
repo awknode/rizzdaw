@@ -88,11 +88,17 @@ impl IAudioProcessorTrait for Plugin {
         outputs: *mut SpeakerArrangement,
         outs: i32,
     ) -> tresult {
-        if ins == i32::from(!self.class.synth)
-            && outs == 1
-            && (ins == 0 || unsafe { inputs.as_ref() } == Some(&STEREO))
-            && unsafe { outputs.as_ref() } == Some(&STEREO)
-        {
+        // Steinberg: arrays cover every bus. A host omitting auxiliary buses
+        // has not implemented the negotiation contract.
+        if ins != self.class.inputs || outs != self.class.outputs {
+            return kResultFalse;
+        }
+        if self.class.mono {
+            return kResultFalse;
+        }
+        let main_in_ok = ins == 0 || unsafe { inputs.as_ref() } == Some(&STEREO);
+        let main_out_ok = outs == 0 || unsafe { outputs.as_ref() } == Some(&STEREO);
+        if main_in_ok && main_out_ok {
             kResultOk
         } else {
             kResultFalse
@@ -105,10 +111,15 @@ impl IAudioProcessorTrait for Plugin {
         index: i32,
         arr: *mut SpeakerArrangement,
     ) -> tresult {
-        if arr.is_null() || index != 0 || self.bus(AUDIO, dir).is_none() {
+        if arr.is_null() || !(0..self.bus_count(AUDIO, dir)).contains(&index) {
             return kInvalidArgument;
         }
-        unsafe { arr.write(STEREO) };
+        let arrangement = if self.class.mono {
+            SpeakerArr::kMono
+        } else {
+            STEREO
+        };
+        unsafe { arr.write(arrangement) };
         kResultOk
     }
 
@@ -161,7 +172,7 @@ impl IAudioProcessorTrait for Plugin {
         let mut automation = points(changes, self.class.id, frames);
         // A parameter flush need not supply any audio buffers.
         if frames == 0
-            || !self.output.load(Relaxed)
+            || !self.audio_out[0].load(Relaxed)
             || (data.numInputs == 0 && data.numOutputs == 0)
         {
             if let Some((_, value)) = automation.last() {
@@ -169,15 +180,60 @@ impl IAudioProcessorTrait for Plugin {
             }
             return kResultOk;
         }
-        let enabled = self.input.load(Relaxed);
-        if data.numOutputs != 1 || (self.class.synth && data.numInputs != 0) {
+        // CR-006 contract: one entry per bus, exactly the reported counts.
+        if data.numInputs != self.class.inputs || data.numOutputs != self.class.outputs {
             return kInvalidArgument;
         }
+        // Deactivated buses must carry zero channels and no buffers; only
+        // main buses are active, since the strict fixture refuses aux
+        // activation. An input entry is present only when input buses exist.
+        for (entries, count, dir) in [
+            (data.inputs, data.numInputs, INPUT),
+            (data.outputs, data.numOutputs, OUTPUT),
+        ] {
+            if count == 0 {
+                continue;
+            }
+            if entries.is_null() {
+                return kInvalidArgument;
+            }
+            for i in 0..count {
+                let entry = unsafe { entries.add(i as usize).as_ref() };
+                let Some(entry) = entry else {
+                    return kInvalidArgument;
+                };
+                // Active buses carry their full channel count with valid
+                // buffers; inactive buses carry none.
+                let active = self
+                    .activation(AUDIO, dir, i)
+                    .is_some_and(|bus| bus.load(Relaxed));
+                let expect = if active {
+                    if self.class.mono {
+                        1
+                    } else {
+                        2
+                    }
+                } else {
+                    0
+                };
+                if entry.numChannels != expect {
+                    return kInvalidArgument;
+                }
+                if entry.numChannels == 0 && !unsafe { entry.__field0.channelBuffers32 }.is_null() {
+                    return kInvalidArgument;
+                }
+            }
+        }
+        let enabled = if self.class.synth {
+            self.events_in.load(Relaxed)
+        } else {
+            self.audio_in[0].load(Relaxed)
+        };
         let Some([left, right]) = (unsafe { stereo(data.outputs) }) else {
             return kInvalidArgument;
         };
         let inputs = if !self.class.synth && enabled {
-            if data.numInputs != 1 {
+            if data.numInputs < 1 {
                 return kInvalidArgument;
             }
             let Some(pair) = (unsafe { stereo(data.inputs) }) else {

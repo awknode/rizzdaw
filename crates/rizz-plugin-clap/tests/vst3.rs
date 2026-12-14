@@ -11,7 +11,7 @@ use rizz_plugin_clap::{
     host_service::{PluginHostService, RestoreOutcome},
     instrument_parameters,
 };
-use vst_fixture::{FX, SYNTH, fixture};
+use vst_fixture::{AUXES, FX, MONO, MULTIOUT, SIDECHAIN, SYNTH, WIDE, fixture};
 
 #[global_allocator]
 static ALLOC: CountingAlloc = CountingAlloc;
@@ -25,7 +25,7 @@ fn cache() -> ScanCache {
         key: FileKey::from_file(path).unwrap(),
         status,
     });
-    assert_eq!(cache.plugins().count(), 2, "{cache:?}");
+    assert_eq!(cache.plugins().count(), 7, "{cache:?}");
     assert!(
         cache
             .plugins()
@@ -33,6 +33,139 @@ fn cache() -> ScanCache {
     );
     assert!(cache.trusted_instrument(SYNTH).is_ok());
     cache
+}
+
+fn layout(cache: &ScanCache, id: &str) -> rizz_core::plugin_api::AudioPortLayout {
+    cache
+        .plugins()
+        .find(|p| p.id == id)
+        .unwrap_or_else(|| panic!("{id} missing"))
+        .audio_ports
+        .clone()
+        .unwrap_or_else(|| panic!("{id} has no probed layout"))
+}
+
+#[test]
+fn scanner_records_complete_bus_layouts() {
+    let cache = cache();
+    // CR-006: the scanner records real topologies, and the shared rules
+    // decide support exactly like the runtime does.
+    assert_eq!(layout(&cache, FX).inputs, [2]);
+    assert_eq!(layout(&cache, SIDECHAIN).inputs, [2, 2]);
+    assert_eq!(layout(&cache, SIDECHAIN).outputs, [2]);
+    assert_eq!(layout(&cache, MULTIOUT).outputs, [2, 2, 2]);
+    assert_eq!(layout(&cache, AUXES).inputs, [2, 2, 2]);
+    assert_eq!(layout(&cache, AUXES).outputs, [2, 2]);
+    assert_eq!(layout(&cache, MONO).inputs, [1]);
+    assert_eq!(layout(&cache, MONO).outputs, [1]);
+    for id in [FX, SIDECHAIN, MULTIOUT, AUXES] {
+        let p = cache.plugins().find(|p| p.id == id).unwrap();
+        assert!(p.is_supported(), "{id} should be supported: {p:?}");
+    }
+    for id in [MONO, WIDE] {
+        let p = cache.plugins().find(|p| p.id == id).unwrap();
+        assert!(!p.is_supported(), "{id} must stay unsupported");
+    }
+    // The excessive fixture is unsound enough to fail enumeration entirely.
+    assert!(
+        cache
+            .plugins()
+            .find(|p| p.id == WIDE)
+            .unwrap()
+            .audio_ports
+            .is_none()
+    );
+}
+
+#[test]
+fn sidechain_effect_processes_main_bus_with_aux_deactivated() {
+    let mut host = PluginHostService::new_with_clap(cache());
+    let id = host.instantiate(SIDECHAIN).unwrap();
+    let mut device = host.processor_for_instance(id, 48_000, 256).unwrap();
+    let mut l = [0.; 4];
+    let mut r = [0.; 4];
+    let input = [&[1.; 4][..], &[0.5; 4][..]];
+    assert_no_alloc(|| {
+        device
+            .processor
+            .process(&input, &mut [&mut l, &mut r], 4, &[])
+    });
+    // Default gain 0.5 applies to the main stereo bus only; the strict
+    // fixture fails processing if any aux entry carries channels.
+    assert_eq!(l, [0.5; 4]);
+    assert_eq!(r, [0.25; 4]);
+    assert!(!host.capture_state(id).unwrap().is_none());
+    drop(device);
+    host.poll();
+    host.remove_instance(id);
+}
+
+#[test]
+fn multiple_inactive_aux_buses_are_tolerated() {
+    let mut host = PluginHostService::new_with_clap(cache());
+    let id = host.instantiate(AUXES).unwrap();
+    let mut device = host.processor_for_instance(id, 48_000, 256).unwrap();
+    let mut l = [0.; 4];
+    let mut r = [0.; 4];
+    let input = [&[1.; 4][..], &[1.; 4][..]];
+    device
+        .processor
+        .process(&input, &mut [&mut l, &mut r], 4, &[]);
+    assert_eq!(l, [0.5; 4]);
+    drop(device);
+    host.poll();
+    host.remove_instance(id);
+}
+
+#[test]
+fn multiout_instrument_renders_primary_output() {
+    let mut host = PluginHostService::new_with_clap(cache());
+    let id = PluginInstanceId::new();
+    host.authorize_instrument(id, MULTIOUT).unwrap();
+    host.instantiate_with_id(MULTIOUT, id).unwrap();
+    let (mut processor, _) = host.checkout_processor(id, 48_000, 256).unwrap();
+    let mut events = InstrumentEvents::with_capacity(2);
+    events.note(0, 7, 60, 127);
+    let mut l = [0.; 4];
+    let mut r = [0.; 4];
+    processor.play(&mut l, &mut r, &events);
+    assert!(l.iter().any(|&s| s != 0.0), "primary output carries signal");
+    drop(processor);
+    host.poll();
+    // State capture and restoration work for multi-bus instruments.
+    let state = host.capture_state(id).unwrap().unwrap();
+    host.remove_instance(id);
+    host.authorize_instrument(id, MULTIOUT).unwrap();
+    assert_eq!(
+        host.restore_instance(MULTIOUT, "Multiout", id, Some(&state)),
+        RestoreOutcome::Restored
+    );
+    host.remove_instance(id);
+}
+
+#[test]
+fn mono_and_excessive_plugins_are_rejected_with_diagnosis() {
+    let mut host = PluginHostService::new_with_clap(cache());
+    let mono = host.instantiate(MONO).err().unwrap().to_string();
+    assert!(mono.contains("stereo"), "{mono}");
+    let wide = host.instantiate(WIDE).err().unwrap().to_string();
+    assert!(!wide.is_empty());
+}
+
+#[test]
+fn repeated_insertion_and_removal_is_stable() {
+    let mut host = PluginHostService::new_with_clap(cache());
+    for _ in 0..8 {
+        let fx = host.instantiate(SIDECHAIN).unwrap();
+        let aux = host.instantiate(AUXES).unwrap();
+        let id = PluginInstanceId::new();
+        host.authorize_instrument(id, MULTIOUT).unwrap();
+        host.instantiate_with_id(MULTIOUT, id).unwrap();
+        host.remove_instance(fx);
+        host.remove_instance(aux);
+        host.remove_instance(id);
+        host.poll();
+    }
 }
 
 #[test]

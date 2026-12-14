@@ -241,6 +241,7 @@ impl PluginTailImpl for Gate {
 
 #[derive(Default)]
 pub struct Gate {
+    steady: u64,
     live: Option<std::sync::Arc<std::sync::atomic::AtomicU8>>,
     gain: f32,
     voices: [Option<(Pckn, f32)>; 16],
@@ -324,10 +325,25 @@ impl<'a> PluginAudioProcessor<'a, (), Main> for Gate {
 
     fn process(
         &mut self,
-        _: Process,
+        process: Process,
         mut audio: Audio,
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
+        // Check the actual CLAP boundary for both live and headless hosts.
+        // Looping and seeking must never rewind the steady sample counter.
+        use clack_plugin::events::event_types::TransportFlags as F;
+        let t = process
+            .transport
+            .ok_or(PluginError::Message("missing transport"))?;
+        if !t
+            .flags
+            .contains(F::HAS_TEMPO | F::HAS_BEATS_TIMELINE | F::HAS_SECONDS_TIMELINE)
+            || process.steady_time != Some(self.steady)
+            || (t.song_pos_seconds.to_float() * t.tempo / 60. - t.song_pos_beats.to_float()).abs()
+                > 1e-7
+        {
+            return Err(PluginError::Message("invalid instrument transport"));
+        }
         let mut port = audio
             .output_port(0)
             .ok_or(PluginError::Message("no port"))?;
@@ -338,6 +354,7 @@ impl<'a> PluginAudioProcessor<'a, (), Main> for Gate {
         let mut iter = channels.iter_mut();
         let left = iter.next().ok_or(PluginError::Message("missing left"))?;
         let right = iter.next().ok_or(PluginError::Message("missing right"))?;
+        self.steady += left.len() as u64;
         let mut pending = events.input.iter().peekable();
         for (frame, (l, r)) in left.iter_mut().zip(right).enumerate() {
             let mut saw_note = false;

@@ -112,12 +112,20 @@ impl Session {
         &self,
         options: WavOptions,
     ) -> Result<impl FnOnce(PathBuf, &Progress) -> Result<Rendered, String> + use<>, String> {
+        self.render_snapshot(options, self.export_snapshot()?)
+    }
+
+    pub(crate) fn render_snapshot(
+        &self,
+        options: WavOptions,
+        snapshot: crate::project::Snapshot,
+    ) -> Result<impl FnOnce(PathBuf, &Progress) -> Result<Rendered, String> + Send + use<>, String>
+    {
         let cli = std::path::absolute(&self.plugins.scanner).map_err(|e| e.to_string())?;
-        let snapshot = self.export_snapshot()?;
         let local = std::path::absolute(&self.paths.local).map_err(|e| e.to_string())?;
         let cache = self.host().cache().clone();
         let mut trust_instruments = false;
-        for slot in crate::plugins::slots(self.document()) {
+        for slot in crate::plugins::slots(&snapshot.doc) {
             if let rizz_core::DeviceKind::Clap {
                 instance,
                 plugin_id,

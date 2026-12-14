@@ -7,6 +7,7 @@
 use std::sync::atomic::Ordering;
 
 use rizz_core::engine_api::{MeterFrame, MeterTarget};
+use rizz_plugin_clap::PluginTransport;
 
 use crate::plan::{
     ClipSource, DevLoc, DeviceInfo, DeviceProc, DeviceRt, Input, MIX_PAN_SLOT, MIX_VOLUME_SLOT,
@@ -128,13 +129,15 @@ fn run_chain(
     l: &mut [f32],
     r: &mut [f32],
     positions: &[i64],
+    time: PluginTransport,
+    history: &crate::rt::PositionHistory,
 ) -> bool {
     let mut monitor = false;
     let n = l.len();
     for (info, d) in infos.iter().zip(rts.iter_mut()) {
         if let (Some(DeviceProc::Instrument(player)), Some(score)) = (&mut d.proc, &info.score) {
             let (a, b) = (&mut d.in_l[..n], &mut d.in_r[..n]);
-            monitor |= player.play(score, positions, info.enabled, a, b);
+            monitor |= player.play(score, positions, info.enabled, a, b, time);
             let bad = scrub(a, b);
             if bad > 0 {
                 info.nonfinite.fetch_add(bad, Ordering::Relaxed);
@@ -152,13 +155,34 @@ fn run_chain(
         d.bypass.process(info.enabled, l, r, |l, r| {
             match &mut d.proc {
                 None | Some(DeviceProc::Instrument(_)) => {}
+                Some(DeviceProc::Builtin(p)) if !info.curves.is_empty() => {
+                    crate::automation::builtin(
+                        p.as_mut(),
+                        info,
+                        &d.automation,
+                        l,
+                        r,
+                        history.delayed(info.arrival, positions),
+                    );
+                }
                 Some(DeviceProc::Builtin(p)) => p.process(l, r, n, &info.params),
                 Some(DeviceProc::Plugin(p)) => {
                     d.in_l[..n].copy_from_slice(l);
                     d.in_r[..n].copy_from_slice(r);
                     let inputs: [&[f32]; 2] = [&d.in_l[..n], &d.in_r[..n]];
                     let mut outputs: [&mut [f32]; 2] = [&mut *l, &mut *r];
-                    p.process(&inputs, &mut outputs, n, &[]);
+                    if info.curves.is_empty() {
+                        p.process(&inputs, &mut outputs, n, &[], time);
+                    } else {
+                        crate::automation::plugin(
+                            p,
+                            &info.curves,
+                            inputs,
+                            outputs,
+                            history.delayed(info.arrival, positions),
+                            time,
+                        );
+                    }
                 }
             }
             let bad = scrub(l, r);
@@ -199,6 +223,7 @@ pub(crate) fn process_graph(
     n: usize,
     tgain: &[f32],
     meters: &mut rtrb::Producer<MeterFrame>,
+    time: PluginTransport,
 ) {
     let master = &mut rt.master;
     let mut monitor = false;
@@ -220,7 +245,15 @@ pub(crate) fn process_graph(
                 *dest += src * input.gain;
             }
         }
-        monitor |= run_chain(&info.devices, &mut t.devices, l, r, positions);
+        monitor |= run_chain(
+            &info.devices,
+            &mut t.devices,
+            l,
+            r,
+            positions,
+            time,
+            &rt.history,
+        );
         if let Some(channel) = &mut t.channel {
             let side = t
                 .side
@@ -231,9 +264,6 @@ pub(crate) fn process_graph(
             channel.process(l, r, side, positions);
         }
         mix_track(info, t, n, meters);
-    }
-    if !rt.positions.is_empty() {
-        rt.history.record(&rt.positions[..n]);
     }
     master.l[..n].fill(0.0);
     master.r[..n].fill(0.0);
@@ -253,7 +283,16 @@ pub(crate) fn process_graph(
     }
 
     let (l, r) = (&mut master.l[..n], &mut master.r[..n]);
-    run_chain(&plan.master.devices, &mut master.devices, l, r, positions);
+    run_chain(
+        &plan.master.devices,
+        &mut master.devices,
+        l,
+        r,
+        positions,
+        time,
+        &rt.history,
+    );
+    rt.history.record(positions);
     master
         .vol
         .set_target(volume_to_linear(plan.master.mix.get(MIX_VOLUME_SLOT)));

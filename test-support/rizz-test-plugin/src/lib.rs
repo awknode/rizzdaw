@@ -98,6 +98,8 @@ pub enum Action {
     /// The plugin itself changes [`PARAM_GAIN`] to [`EMITTED_GAIN`] and reports
     /// it as output events: gesture begin, value, gesture end.
     EmitGainChange = 6,
+    /// Replace audio with block-start beats (left) and seconds (right).
+    MonitorTransport = 7,
 }
 
 impl Action {
@@ -112,6 +114,7 @@ impl Action {
             4 => Some(Self::ParamsRescan),
             5 => Some(Self::MarkStateDirty),
             6 => Some(Self::EmitGainChange),
+            7 => Some(Self::MonitorTransport),
             _ => None,
         }
     }
@@ -258,6 +261,7 @@ impl TestShared<'_> {
     /// host calls are deferred through `request_callback`.
     fn perform(&self, action: Action, output: &mut OutputEvents) {
         match action {
+            Action::MonitorTransport => (), // handled by the processor
             Action::RequestRestart => self.host.request_restart(),
             Action::RequestProcess => self.host.request_process(),
             Action::LatencyChanged => {
@@ -333,6 +337,7 @@ pub struct TestProcessor<'a> {
     /// `activate`, never on the audio thread).
     delay: [Vec<f32>; 2],
     delay_pos: usize,
+    monitor_transport: bool,
 }
 
 impl<'a> PluginAudioProcessor<'a, TestShared<'a>, TestMainThread<'a>> for TestProcessor<'a> {
@@ -356,12 +361,13 @@ impl<'a> PluginAudioProcessor<'a, TestShared<'a>, TestMainThread<'a>> for TestPr
             shared,
             delay: [vec![0.0; len], vec![0.0; len]],
             delay_pos: 0,
+            monitor_transport: false,
         })
     }
 
     fn process(
         &mut self,
-        _process: Process,
+        process: Process,
         mut audio: Audio,
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
@@ -403,6 +409,7 @@ impl<'a> PluginAudioProcessor<'a, TestShared<'a>, TestMainThread<'a>> for TestPr
         for batch in events.input.batch() {
             for event in batch.events() {
                 if let Some(action) = shared.handle_event(event) {
+                    self.monitor_transport |= action == Action::MonitorTransport;
                     shared.perform(action, events.output);
                 }
             }
@@ -414,6 +421,27 @@ impl<'a> PluginAudioProcessor<'a, TestShared<'a>, TestMainThread<'a>> for TestPr
                 .min(frames);
             for (ch, buf) in bufs.iter_mut().enumerate() {
                 let Some(buf) = buf else { continue };
+                if self.monitor_transport {
+                    use clack_plugin::events::event_types::TransportFlags as F;
+                    let t = process
+                        .transport
+                        .ok_or(PluginError::Message("missing transport"))?;
+                    let value = if ch == 0 {
+                        t.song_pos_beats
+                    } else {
+                        t.song_pos_seconds
+                    };
+                    buf[from..to].fill(value.to_float() as f32);
+                    if !t.flags.contains(
+                        F::IS_PLAYING
+                            | F::HAS_TEMPO
+                            | F::HAS_BEATS_TIMELINE
+                            | F::HAS_SECONDS_TIMELINE,
+                    ) {
+                        buf[from..to].fill(0.0);
+                    }
+                    continue;
+                }
                 let line = &mut self.delay[ch];
                 let mut pos = (start_pos + from) % delay_len.max(1);
                 for s in &mut buf[from..to] {
@@ -496,7 +524,7 @@ impl PluginMainThreadParams for TestMainThread<'_> {
                     PARAM_ACTION,
                     b"Action",
                     0.0,
-                    6.0,
+                    7.0,
                     0.0,
                     ParamInfoFlags::IS_STEPPED,
                 ),
@@ -678,7 +706,7 @@ mod tests {
         assert_eq!(Action::from_value(1.0), Some(Action::RequestRestart));
         assert_eq!(Action::from_value(2.2), Some(Action::RequestProcess));
         assert_eq!(Action::from_value(6.0), Some(Action::EmitGainChange));
-        assert_eq!(Action::from_value(7.0), None);
+        assert_eq!(Action::from_value(8.0), None);
         for a in [
             Action::RequestRestart,
             Action::RequestProcess,
@@ -686,6 +714,7 @@ mod tests {
             Action::ParamsRescan,
             Action::MarkStateDirty,
             Action::EmitGainChange,
+            Action::MonitorTransport,
         ] {
             assert_eq!(Action::from_value(f64::from(a as u32)), Some(a));
         }

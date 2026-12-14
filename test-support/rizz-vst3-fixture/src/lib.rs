@@ -30,28 +30,111 @@ struct Descriptor {
     id: ParamID,
     title: &'static str,
     tag: [u8; 4],
+    // Audio bus topology (CR-006 host-negotiation coverage). The main bus is
+    // index 0 in each direction; additional buses are auxiliaries the host
+    // must deactivate. `mono` mains reject stereo arrangements.
+    inputs: i32,
+    outputs: i32,
+    mono: bool,
 }
 
-static CLASSES: [Descriptor; 2] = [
-    Descriptor {
-        cid: uid(0x52495A5A, 0x46585452, 0x4741494E, 1),
-        name: "Rizz Fixture Gain",
-        category: "Fx",
-        synth: false,
-        id: 1,
-        title: "Gain",
-        tag: *b"RFG1",
-    },
-    Descriptor {
-        cid: uid(0x52495A5A, 0x46585452, 0x53594E54, 2),
-        name: "Rizz Fixture Synth",
-        category: "Instrument|Synth",
-        synth: true,
-        id: 2,
-        title: "Level",
-        tag: *b"RFS1",
-    },
-];
+const GAIN: Descriptor = Descriptor {
+    cid: uid(0x52495A5A, 0x46585452, 0x4741494E, 1),
+    name: "Rizz Fixture Gain",
+    category: "Fx",
+    synth: false,
+    id: 1,
+    title: "Gain",
+    tag: *b"RFG1",
+    inputs: 1,
+    outputs: 1,
+    mono: false,
+};
+
+const SYNTH: Descriptor = Descriptor {
+    cid: uid(0x52495A5A, 0x46585452, 0x53594E54, 2),
+    name: "Rizz Fixture Synth",
+    category: "Instrument|Synth",
+    synth: true,
+    id: 2,
+    title: "Level",
+    tag: *b"RFS1",
+    inputs: 0,
+    outputs: 1,
+    mono: false,
+};
+
+// Effect with a stereo sidechain input on aux bus 1 (like TDR Nova).
+const SIDECHAIN: Descriptor = Descriptor {
+    cid: uid(0x52495A5A, 0x46585452, 0x53434455, 3),
+    name: "Rizz Fixture Sidechain",
+    category: "Fx",
+    synth: false,
+    id: 3,
+    title: "Gain",
+    tag: *b"RFS3",
+    inputs: 2,
+    outputs: 1,
+    mono: false,
+};
+
+// Instrument with three stereo outputs (like Surge XT / Kontakt).
+const MULTIOUT: Descriptor = Descriptor {
+    cid: uid(0x52495A5A, 0x46585452, 0x4D554C54, 4),
+    name: "Rizz Fixture Multiout",
+    category: "Instrument|Synth",
+    synth: true,
+    id: 4,
+    title: "Level",
+    tag: *b"RFM4",
+    inputs: 0,
+    outputs: 3,
+    mono: false,
+};
+
+// Mono-only effect: negotiation can never yield stereo mains.
+const MONO: Descriptor = Descriptor {
+    cid: uid(0x52495A5A, 0x46585452, 0x4D4F4E4F, 5),
+    name: "Rizz Fixture Mono",
+    category: "Fx",
+    synth: false,
+    id: 5,
+    title: "Gain",
+    tag: *b"RFM5",
+    inputs: 1,
+    outputs: 1,
+    mono: true,
+};
+
+// More input buses than any host bound permits (33 > MAX_HOST_BUSES).
+const WIDE: Descriptor = Descriptor {
+    cid: uid(0x52495A5A, 0x46585452, 0x57494445, 6),
+    name: "Rizz Fixture Wide",
+    category: "Fx",
+    synth: false,
+    id: 6,
+    title: "Gain",
+    tag: *b"RFW6",
+    inputs: 33,
+    outputs: 1,
+    mono: false,
+};
+
+// Effect with several auxiliary input and output buses to deactivate.
+const AUXES: Descriptor = Descriptor {
+    cid: uid(0x52495A5A, 0x46585452, 0x41555845, 7),
+    name: "Rizz Fixture Auxes",
+    category: "Fx",
+    synth: false,
+    id: 7,
+    title: "Gain",
+    tag: *b"RFA7",
+    inputs: 3,
+    outputs: 2,
+    mono: false,
+};
+
+static CLASSES: [Descriptor; 7] = [GAIN, SYNTH, SIDECHAIN, MULTIOUT, MONO, WIDE, AUXES];
 
 fn ascii<const N: usize>(s: &str) -> [char8; N] {
     let mut buf = [0; N];
@@ -167,8 +250,9 @@ impl IPluginFactoryTrait for Factory {
             class,
             param: AtomicU64::new(DEFAULT.to_bits()),
             voice: AtomicU64::new(0),
-            input: AtomicBool::new(true),
-            output: AtomicBool::new(true),
+            audio_in: std::array::from_fn(|_| AtomicBool::new(true)),
+            audio_out: std::array::from_fn(|_| AtomicBool::new(true)),
+            events_in: AtomicBool::new(true),
         });
         let Some(base) = plugin.as_com_ref::<FUnknown>() else {
             return kNoInterface;
@@ -207,8 +291,12 @@ struct Plugin {
     class: &'static Descriptor,
     param: AtomicU64,
     voice: AtomicU64,
-    input: AtomicBool,
-    output: AtomicBool,
+    // Activation state per bus index. The strict fixture rejects activation
+    // of auxiliary buses outright: a correct host activates main buses only.
+    // Four slots cover every multi-bus fixture; WIDE never reaches activation.
+    audio_in: [AtomicBool; 4],
+    audio_out: [AtomicBool; 4],
+    events_in: AtomicBool,
 }
 
 impl Class for Plugin {
@@ -225,11 +313,21 @@ impl IPluginBaseTrait for Plugin {
 }
 
 impl Plugin {
-    fn bus(&self, media: MediaType, dir: BusDirection) -> Option<&AtomicBool> {
+    fn bus_count(&self, media: MediaType, dir: BusDirection) -> i32 {
         match (media, dir) {
-            (AUDIO, OUTPUT) => Some(&self.output),
-            (AUDIO, INPUT) if !self.class.synth => Some(&self.input),
-            (EVENT, INPUT) if self.class.synth => Some(&self.input),
+            (AUDIO, INPUT) => self.class.inputs,
+            (AUDIO, OUTPUT) => self.class.outputs,
+            (EVENT, INPUT) if self.class.synth => 1,
+            _ => 0,
+        }
+    }
+
+    fn activation(&self, media: MediaType, dir: BusDirection, index: i32) -> Option<&AtomicBool> {
+        let index = index as usize;
+        match (media, dir) {
+            (AUDIO, INPUT) => self.audio_in.get(index),
+            (AUDIO, OUTPUT) => self.audio_out.get(index),
+            (EVENT, INPUT) if index == 0 && self.class.synth => Some(&self.events_in),
             _ => None,
         }
     }
@@ -248,7 +346,7 @@ impl IComponentTrait for Plugin {
     }
 
     unsafe fn getBusCount(&self, media: MediaType, dir: BusDirection) -> i32 {
-        self.bus(media, dir).is_some() as i32
+        self.bus_count(media, dir)
     }
 
     unsafe fn getBusInfo(
@@ -258,13 +356,21 @@ impl IComponentTrait for Plugin {
         index: i32,
         info: *mut BusInfo,
     ) -> tresult {
-        if info.is_null() || index != 0 || self.bus(media, dir).is_none() {
+        if info.is_null() || !(0..self.bus_count(media, dir)).contains(&index) {
             return kInvalidArgument;
         }
         let (name, channels) = match (media, dir) {
             (EVENT, INPUT) => ("Notes", 16),
-            (AUDIO, INPUT) => ("Stereo In", 2),
-            _ => ("Stereo Out", 2),
+            _ if self.class.mono => ("Mono", 1),
+            (AUDIO, INPUT) if index == 0 => ("Stereo In", 2),
+            (AUDIO, INPUT) => ("Aux In", 2),
+            _ if index == 0 => ("Stereo Out", 2),
+            _ => ("Aux Out", 2),
+        };
+        let bus_type = if index == 0 {
+            BusTypes_::kMain as i32
+        } else {
+            BusTypes_::kAux as i32
         };
         unsafe {
             info.write(BusInfo {
@@ -272,7 +378,7 @@ impl IComponentTrait for Plugin {
                 direction: dir,
                 channelCount: channels,
                 name: wide(name),
-                busType: BusTypes_::kMain as i32,
+                busType: bus_type,
                 flags: DEFAULT_ACTIVE,
             })
         };
@@ -290,12 +396,18 @@ impl IComponentTrait for Plugin {
         index: i32,
         state: TBool,
     ) -> tresult {
-        let Some(bus) = self.bus(media, dir) else {
-            return kInvalidArgument;
-        };
-        if index != 0 {
+        if !(0..self.bus_count(media, dir)).contains(&index) {
             return kInvalidArgument;
         }
+        // Strictness is the point of the fixture: activating an auxiliary
+        // bus means the host's deactivation logic is broken. Deactivation
+        // always succeeds, including for never-activated buses.
+        if state != 0 && index != 0 && media == AUDIO {
+            return kResultFalse;
+        }
+        let Some(bus) = self.activation(media, dir, index) else {
+            return kInvalidArgument;
+        };
         bus.store(state != 0, Relaxed);
         if state == 0 {
             self.voice.store(0, Relaxed);

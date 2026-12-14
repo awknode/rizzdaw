@@ -10,7 +10,9 @@ use clack_extensions::params::{ParamInfoBuffer, ParamInfoFlags, PluginParams};
 use super::{Edge, Message, Patch, Prepared, worker};
 
 /// Hard limit on the full table, including parameters we won't automate.
-pub const MAX_INSTRUMENT_PARAMETERS: u32 = 4096;
+/// Kontakt 8 exposes 4145 host-automation parameters; complex workstations
+/// need generous headroom beyond typical effect counts.
+pub const MAX_INSTRUMENT_PARAMETERS: u32 = 16384;
 /// Maximum number of steps in a print, across all parameters.
 pub const MAX_INSTRUMENT_CHANGES: usize = 1024;
 /// (tick within pattern, CLAP ID, normalized 0..=1 value).

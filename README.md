@@ -9,19 +9,23 @@ same project from the app or the command line.
 
 [Build and run](#build-and-run) · [First beat](#make-a-beat) · [Studio](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [MCP setup](docs/mcp.md) · [Shortcuts](#keyboard-controls)
 
-> **[Download RizzDAW 0.7.1 for Windows x64](https://github.com/mojomast/rizzdaw/releases/download/v0.7.1/rizzdaw-0.7.1-windows-x64.zip)**
+> **[Download RizzDAW 0.8.3 for Windows x64](https://github.com/mojomast/rizzdaw/releases/download/v0.8.3/rizzdaw-0.8.3-windows-x64.zip)**
 > — portable ZIP, no installer and no administrator rights needed. Verify it
-> against [SHA256SUMS.txt](https://github.com/mojomast/rizzdaw/releases/download/v0.7.1/SHA256SUMS.txt)
-> and read the [release notes](https://github.com/mojomast/rizzdaw/releases/tag/v0.7.1).
-> New in 0.7.1: **VST3 effect and instrument hosting with native plugin editors**
-> alongside the existing CLAP support. See the
-> [Windows verification evidence](docs/evidence/windows-vst3-071.md).
+> against [SHA256SUMS.txt](https://github.com/mojomast/rizzdaw/releases/download/v0.8.3/SHA256SUMS.txt)
+> and read the [release notes](https://github.com/mojomast/rizzdaw/releases/tag/v0.8.3).
+> New in 0.8.3: the **production series** — effect automation lanes, plugin
+> browser with presets and freeze, time stretching and pitch shifting,
+> groove and velocity tools, the layered Rizz Rack — plus **expanded VST3
+> bus support** that hosts mainstream commercial plugins: sidechain effects,
+> multi-output instruments and aux-bus topologies all load with main-stereo
+> playback. See the
+> [Windows verification evidence](docs/evidence/windows-production-083.md).
 
 ## Install the Windows release
 
-1. [Download `rizzdaw-0.7.1-windows-x64.zip`](https://github.com/mojomast/rizzdaw/releases/download/v0.7.1/rizzdaw-0.7.1-windows-x64.zip).
-2. Optionally verify the download: `certutil -hashfile rizzdaw-0.7.1-windows-x64.zip SHA256`
-   and compare with [SHA256SUMS.txt](https://github.com/mojomast/rizzdaw/releases/download/v0.7.1/SHA256SUMS.txt).
+1. [Download `rizzdaw-0.8.3-windows-x64.zip`](https://github.com/mojomast/rizzdaw/releases/download/v0.8.3/rizzdaw-0.8.3-windows-x64.zip).
+2. Optionally verify the download: `certutil -hashfile rizzdaw-0.8.3-windows-x64.zip SHA256`
+   and compare with [SHA256SUMS.txt](https://github.com/mojomast/rizzdaw/releases/download/v0.8.3/SHA256SUMS.txt).
 3. Extract the entire folder anywhere — paths with spaces are fine.
 4. Run `rizzdaw.exe`. Keep `rizzdaw-cli.exe` beside it: the app uses it for
    plugin scanning and WAV export.
@@ -51,8 +55,40 @@ verified target. macOS is unsupported.
    machine, its bytes are preserved untouched in a placeholder until it is
    installed again. See [docs/vst3.md](docs/vst3.md) for the supported scope:
    stereo float32 processing, note on/off, normalized parameters, latency
-   reporting and state recall — no VST2, no 32-bit bridging, no sidechain or
-   multi-output routing.
+   reporting and state recall. Effects with optional sidechain inputs and
+   instruments with multiple outputs load and play through the stereo main
+   buses — auxiliary buses are safely deactivated but not yet routable.
+   No VST2, no 32-bit bridging.
+
+## Produce with the 0.8 series
+
+The production series adds the tools a finished track needs, all verified
+end-to-end on Windows in the
+[musician's acceptance workflow](docs/evidence/windows-production-083.md):
+
+- **[Automation lanes](docs/flow-automation.md)** — draw step, linear or
+  curved automation for mixer and plugin parameters on tracks and the
+  master, with Read/Touch/Latch/Write modes and last-touched parameter
+  picking.
+- **[Arrange tools](docs/flow-arrange.md)** — ripple editing, audio slip,
+  multi-clip gain and fades, crossfades, markers and sections.
+- **[Plugin library](docs/flow-plugins.md)** — browser with search,
+  favourites, vendor and category filters, presets, A/B comparison,
+  quarantine and retry, and effect-chain reuse.
+- **[Freeze and bounce](docs/flow-print.md)** — freeze a chain into a print
+  to save CPU and thaw it back with full plugin state, or bounce clips in
+  place.
+- **[Stretch](docs/stretch.md)** — independent time stretch and pitch shift
+  with beats/balanced/tonal modes, warp markers, reversal, BPM matching and
+  non-destructive managed printing.
+- **[Groove](docs/groove.md)** — velocity painting and ramps, swing,
+  humanize, timing nudge, deterministic probability, ghost notes, scales,
+  chords, inversions, strum and arpeggiation in the piano roll.
+- **[Rizz Rack](docs/rizz-rack.md)** — layer up to four parallel instrument
+  chains with key and velocity splits, transposition, gain/pan, mute,
+  auto-pan and eight assignable macros; save racks as presets.
+- **[Plugin sync](docs/plugin-sync.md)** — tempo-locked plugins receive the
+  project clock: tempo, position, playback state and loop points.
 
 ## Start with a song
 

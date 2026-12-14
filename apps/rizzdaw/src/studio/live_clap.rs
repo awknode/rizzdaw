@@ -240,11 +240,9 @@ impl Studio {
             .max_height(240.)
             .show(ui, |ui| {
                 let mut count = 0;
-                for (key, p) in candidates(s.host().cache()).filter(|(_, p)| {
-                    p.audio_ports
-                        .as_ref()
-                        .is_some_and(|a| a.outputs.as_slice() == [2])
-                }) {
+                for (key, p) in candidates(s.host().cache())
+                    .filter(|(_, p)| p.is_supported())
+                {
                     count += 1;
                     let suffix = if p.id.starts_with("vst3:") {" · VST3"} else {""};
                     if ui

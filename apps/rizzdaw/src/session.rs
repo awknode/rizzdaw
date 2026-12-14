@@ -21,10 +21,15 @@ use std::time::{Duration, Instant};
 
 const STUDIO: &str = "org.rizzdaw.studio";
 
+pub mod arrange;
 mod freeze;
 mod fx;
+pub mod lanes;
+pub mod library;
 mod live_params;
 mod mix;
+pub mod rack;
+pub mod stretch;
 pub(crate) mod track_tone;
 
 #[cfg(test)]
@@ -126,11 +131,14 @@ struct Saving {
 pub struct Session {
     pub(crate) audio: Audio,
     pub(crate) plugins: Plugins,
+    library: library::Library,
     pub(crate) media: Media,
+    stretch_panel: stretch::Panel,
     editor: DocumentController,
     extensions: Arc<Extensions>,
     saved_extensions: Arc<Extensions>,
     studio_epoch: u64,
+    lanes: lanes::Editor,
     source: Option<PathBuf>,
     saved: Option<Arc<Document>>,
     read_only: bool,
@@ -176,11 +184,14 @@ impl Session {
         let mut s = Self {
             audio,
             plugins,
+            library: library::Library::default(),
             media,
+            stretch_panel: Default::default(),
             editor: DocumentController::new(doc.clone()),
             saved_extensions: extensions.clone(),
             extensions,
             studio_epoch: 1,
+            lanes: lanes::Editor::default(),
             source: None,
             saved: Some(doc),
             read_only: false,
@@ -327,10 +338,12 @@ impl Session {
         for data in ext.tracks.values_mut() {
             data.remove("org.rizzdaw.mix");
             data.remove(track_tone::KEY);
+            data.remove(rizz_engine::mix::MusicRack::KEY);
         }
-        // As with track patches, unlink must survive a subsequent save.
+        // Snapshot-owned removals must survive a subsequent save.
         for data in ext.clips.values_mut() {
             data.remove(rizz_ui::model::linked::KEY);
+            data.remove(arrange::CROSSFADE);
         }
         // Reached only after the open succeeded and the old editor passed
         // the save/discard guard. Save As never goes through this reset.
@@ -341,11 +354,13 @@ impl Session {
         self.audio
             .transport(TransportCmd::Seek(rizz_core::Ticks::ZERO));
         self.plugins.load(&doc);
+        self.library.clear_project();
         self.media.load(&doc, source.as_deref(), &mut self.audio);
         self.audio.rebuild = true;
         self.extensions = Arc::new(ext);
         self.saved_extensions = self.extensions.clone();
         self.studio_epoch += 1;
+        self.stretch_panel = Default::default();
         self.saved = (!recovered).then(|| doc.clone());
         self.editor = DocumentController::new(doc);
         self.source = source;
@@ -628,6 +643,7 @@ impl Session {
     }
 
     pub(crate) fn begin_frame(&mut self) -> Result<(), String> {
+        self.stretch_panel.begin_frame();
         let now = Instant::now();
         let changed = self.audio.poll(self.editor.document())?;
         if changed {
@@ -730,7 +746,7 @@ impl Session {
                     .registry()
                     .plugins()
                     .iter()
-                    .find(|p| p.name == name && p.is_supported_phase1())
+                    .find(|p| p.name == name && p.is_effect && p.is_supported())
                     .ok_or("Plugin unavailable")?;
                 DeviceKind::Clap {
                     plugin_id: plugin.id.clone(),
@@ -844,7 +860,7 @@ impl UiModel for Session {
                 .registry()
                 .plugins()
                 .iter()
-                .filter(|p| p.is_supported_phase1())
+                .filter(|p| p.is_effect && p.is_supported())
                 .map(|p| p.name.clone()),
         );
         names

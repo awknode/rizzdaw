@@ -309,8 +309,9 @@ impl ClapInstance {
         use clack_extensions::note_ports::{NoteDialect, NotePortInfoBuffer, PluginNotePorts};
         let handle = self.instance.get_mut().plugin_handle();
         let mut info = NotePortInfoBuffer::new();
-        if !self.layout.inputs.is_empty()
-            || self.layout.outputs != [2]
+        // CR-006: auxiliary ports are fine — the processor feeds silence to
+        // inactive inputs and the host consumes only the main stereo output.
+        if !self.layout.is_host_instrument()
             || !handle
                 .get_extension::<PluginNotePorts>()
                 .is_some_and(|ports| {
@@ -321,7 +322,8 @@ impl ClapInstance {
                 })
         {
             return Err(PluginError::Unsupported(
-                "Expected a stereo instrument with native CLAP notes on port 0".into(),
+                "Expected an instrument with a stereo main output and native CLAP notes on port 0"
+                    .into(),
             ));
         }
         self.keyboard

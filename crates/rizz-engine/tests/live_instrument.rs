@@ -17,6 +17,78 @@ use std::sync::Arc;
 
 const ID: &str = "org.rizzdaw.test-pulse";
 
+#[test]
+fn master_effect_observes_offline_seek_loop_and_tempo_recompile() {
+    use rizz_test_plugin::{Action, PARAM_ACTION, PLUGIN_ID};
+    let path = fixture::plugin_path(fixture::Variant::Normal);
+    let mut cache = ScanCache::new();
+    cache.upsert(CacheEntry {
+        key: FileKey::from_file(&path).unwrap(),
+        status: EntryStatus::Ok {
+            plugins: scan_one(&path).unwrap(),
+        },
+    });
+    let mut host = PluginHostService::new_with_clap(cache);
+    let instance = host.instantiate(PLUGIN_ID).unwrap();
+    let slot = DeviceSlot::new(
+        DeviceId::new(),
+        DeviceKind::Clap {
+            plugin_id: PLUGIN_ID.into(),
+            plugin_name: "Timing probe".into(),
+            instance,
+            state: None,
+        },
+    );
+    let p = Proj::new();
+    let master = p
+        .doc
+        .master()
+        .as_ref()
+        .clone()
+        .with_devices(vec![Arc::new(slot)]);
+    let doc = p.doc.with_master(Arc::new(master));
+    let provider = ClapPluginProvider::new(&host);
+    let plan =
+        Arc::new(compile(&doc, &p.media, &TestFactory::default(), &provider, cfg(128)).unwrap());
+    host.set_param(
+        instance,
+        PARAM_ACTION,
+        f64::from(Action::MonitorTransport as u32),
+    )
+    .unwrap();
+    let mut render = rizz_engine::OfflineRenderer::new(plan.clone(), 128).unwrap();
+    render.start_at(6050);
+    render
+        .handle_mut()
+        .transport(TransportCmd::SetLoop(Some((Ticks(240), Ticks(244))), true))
+        .unwrap();
+    let (mut beats, mut seconds) = ([0.; 128], [0.; 128]);
+    assert_no_alloc(|| render.render_into(&mut beats, &mut seconds));
+    // The probe emits the actual CLAP process.transport coordinates at sample 0.
+    assert!((beats[0] - 6050. / 24000.).abs() < 1e-6);
+    assert_eq!(beats[49], beats[0]);
+    assert_eq!(beats[50..], [0.25; 78]);
+    assert_eq!(seconds[50..], [0.125; 78]);
+    let doc = doc.with_tempo(rizz_core::TempoBpm::new(90.).unwrap());
+    let next = recompile(
+        &doc,
+        &p.media,
+        &TestFactory::default(),
+        &provider,
+        cfg(128),
+        &plan,
+    )
+    .unwrap();
+    render.handle_mut().submit_plan(Arc::new(next)).unwrap();
+    render
+        .handle_mut()
+        .transport(TransportCmd::Seek(Ticks(720)))
+        .unwrap();
+    assert_no_alloc(|| render.render_into(&mut beats, &mut seconds));
+    assert_eq!(beats, [0.75; 128]);
+    assert_eq!(seconds, [0.5; 128]);
+}
+
 fn cache() -> ScanCache {
     let path = fixture::plugin_path(fixture::Variant::Instrument);
     let mut cache = ScanCache::new();

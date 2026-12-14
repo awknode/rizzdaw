@@ -339,7 +339,34 @@ impl ManagedProcessor {
     /// Process one bounded stereo instrument block, events in sample order.
     pub fn play(&mut self, l: &mut [f32], r: &mut [f32], events: &crate::InstrumentEvents) {
         if let Some(inner) = &mut self.inner {
-            inner.play(l, r, events);
+            inner.play(l, r, events, None);
+        }
+    }
+
+    /// Render an instrument in sync with the project playhead.
+    pub fn play_at(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        events: &crate::InstrumentEvents,
+        time: crate::PluginTransport,
+    ) {
+        if let Some(inner) = &mut self.inner {
+            inner.play(l, r, events, Some(time));
+        }
+    }
+
+    /// Process an effect at the start of a contiguous project segment.
+    pub fn process_at(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        events: &[rizz_core::plugin_api::ParamEvent],
+        time: crate::PluginTransport,
+    ) {
+        if let Some(inner) = &mut self.inner {
+            inner.effect(inputs, outputs, frames, events, time);
         }
     }
 }
@@ -668,6 +695,19 @@ impl PluginHostService {
             .unwrap_or_default()
     }
 
+    /// Continuous automation candidates exposed by the actual effect, never
+    /// inferred solely from whether its generic knob is writable.
+    #[must_use]
+    pub fn effect_automation_ids(&self, instance: PluginInstanceId) -> Vec<u32> {
+        self.instances
+            .borrow()
+            .get(&instance)
+            .and_then(|p| p.real())
+            .filter(|p| p.keyboard().is_none())
+            .map(NativeInstance::automatable)
+            .unwrap_or_default()
+    }
+
     /// Update the live keyboard. Velocity zero releases a note.
     ///
     /// # Errors
@@ -724,10 +764,15 @@ impl PluginHostService {
             {
                 return Err(PluginError::Unsupported("Enable this trusted instrument for this session first (--trust-instruments in CLI render)".into()));
             }
-        } else if !desc.is_effect || !desc.is_supported_phase1() {
-            return Err(PluginError::Unsupported(
-                "not a stereo effect with one stereo input and one stereo output".into(),
-            ));
+        } else if !desc.is_effect || !desc.is_supported() {
+            let reason = match &desc.audio_ports {
+                Some(layout) => format!(
+                    "unsupported audio layout (inputs {:?}, outputs {:?}): need a stereo main input and output; auxiliary buses are fine",
+                    layout.inputs, layout.outputs
+                ),
+                None => "audio layout unknown or unusable: rescan plugins".into(),
+            };
+            return Err(PluginError::Unsupported(reason));
         }
         let vst3 = plugin_id.starts_with("vst3:");
         if vst3 != rizz_plugin::is_vst3_binary(&desc.path) {

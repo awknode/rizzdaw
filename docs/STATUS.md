@@ -1,5 +1,27 @@
 # RizzDAW — implementation status
 
+## v0.8.3 — production series · Windows-verified release
+
+The cumulative production milestones — 0.7.2 Sync, 0.8.0 Flow, 0.8.1
+Stretch, 0.8.2 Groove and 0.8.3 Rizz Rack — integrated and verified on
+native Windows together with the Windows-owned CR-006 VST3 bus negotiation
+expansion. Mainstream commercial plugins now host: effects with sidechain
+or auxiliary inputs and instruments with multiple outputs load with
+main-stereo playback while auxiliary buses are safely deactivated. The
+real-plugin matrix passes 8/8 classes (TDR Nova, Surge XT + Effects,
+Kontakt 8, Maschine 2, Massive, Reaktor 6 + FX) through instantiate,
+processing, state, parameters, editor and removal. The musician's
+acceptance test performs a complete production workflow — composition,
+stretch printing, rack layering, live multi-output VST3 instrument trust
+flow, VST3 effect insertion, freeze/thaw with state, bounce in place,
+save/reopen and stereo export — with bit-exact host render determinism
+isolated from plugin-inherent variance. Full evidence:
+[evidence/windows-production-083.md](evidence/windows-production-083.md).
+Read the production guides: [automation](flow-automation.md),
+[arrange](flow-arrange.md), [plugins](flow-plugins.md),
+[print](flow-print.md), [stretch](stretch.md), [groove](groove.md),
+[rack](rizz-rack.md), [sync](plugin-sync.md).
+
 ## v0.7.1 — VST3 hosting · Windows-verified release
 
 Native VST3 effect and instrument hosting with Windows editor embedding,
