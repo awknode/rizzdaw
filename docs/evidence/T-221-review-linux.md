@@ -46,3 +46,34 @@ Checks: `git diff --stat bc0699a..3cd8c42` → four files, 419 insertions;
 `git diff --check bc0699a..3cd8c42` → exit 0. Static inspection only.
 No builds, tests or GUI runs per review assignment; no red/green results
 claimed. The pre-dispatch ledger predates this code.
+
+## Independent technical re-review · c8382c6..b2c81b3
+
+**Request changes: a hidden Devices panel can strand a Filter gesture.**
+`views/devices/mod.rs:97–137` retires the previous owner only inside
+`DeviceChainView::show`. `app_shell/docks.rs:491–492,637` skips that call
+on Mixer, and `app_shell/mod.rs:347–357,565–576` can hide the dock entirely.
+Start a Filter drag, switch away before release, release there, then make a
+discrete edit before returning. No Filter end marker reaches the controller
+while the panel is absent. The edit can join the Filter undo entry
+(`rizz-core/src/undo.rs:190–207`). The removal/bypass test keeps drawing the
+chain every frame, so it cannot catch this path. Have the shell retire the
+tracked Filter owner once when skipping Devices. Test graph and knob drags
+across a skipped panel, independent undo of the next edit and no second end
+on return.
+
+The other technical findings are addressed in source. `lib.rs` exposes the
+framework-free VM and its five tests. Graph and knobs use descriptor-backed
+intents, hover-only bypass and independent VM rejection. Curve sampling and
+gain policy remain shared. `t21_views.rs` covers silent bypass, removal,
+gain-only movement, an empty release and controller replay with one undo and
+redo restoring both axes. AccessKit descriptions follow mode and ArrowUp
+edits Frequency after explicit focus. That does not establish Tab reachability:
+the shell also binds Tab to ToggleBottomDock (`keymap/mod.rs:874`). Verify the
+advertised route in the shipping shell.
+
+`git diff --check c8382c6..b2c81b3` exited 0. Static inspection only; no
+build, tests or GUI run. **U0 acceptance also requires the lead's live Night
+Market evidence** in `docs/evidence/T-221-ux-audit.md`, including 25 ranked
+findings with severity and keyboard observations. Source hypotheses do not
+satisfy that gate.
