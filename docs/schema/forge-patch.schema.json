@@ -6,19 +6,21 @@
   "required": ["version", "set"],
   "properties": {
     "version": {"const": 1},
-    "preset": {"type": "string", "minLength": 1, "maxLength": 64},
+    "preset": {"$ref":"#/$defs/token", "minLength": 1, "maxLength": 64},
     "set": {
       "type": "object", "maxProperties": 512, "additionalProperties": false,
+      "propertyNames": {"$ref":"#/$defs/token"},
+      "$comment":"M7 owns the coordinated lfoN.pattern registry and schema extension (1–32 rate steps); reject until enabled.",
       "patternProperties": {
         "^(osc[12]\\.(pos|warp\\.amount|detune|curve|spread|blend|random|level)|filter[12]\\.(cutoff|resonance|drive|vowel)|env[123]\\.(attack|decay|sustain|release|(attack|decay|release)_curve)|lfo[1-4]\\.(rate|fine|phase|delay|fade|width|step\\.([1-9]|[12][0-9]|3[0-2])\\.(value|glide))|macro[1-8]|glide\\.time|matrix\\.([1-9]|1[0-6])\\.depth|fm\\.index|ring|sub\\.level|noise\\.level)$": {"type":"number", "minimum":0, "maximum":1},
-        "^osc[12]\\.table$": {"type":"string", "minLength":1, "maxLength":64},
+        "^osc[12]\\.table$": {"$ref":"#/$defs/token", "minLength":1, "maxLength":64},
         "^osc[12]\\.warp\\.mode$": {"enum":["none","bend","sync","mirror","pulse-width"]},
         "^osc[12]\\.unison$": {"type":"integer", "minimum":1, "maximum":16},
         "^filter[12]\\.mode$": {"enum":["off","low","band","high","notch","peak","ladder","comb","formant"]},
         "^(filter[12]\\.(cascade|negative)|lfo[1-4]\\.(bipolar|global)|fm\\.through_zero|noise\\.filtered)$": {"type":"boolean"},
         "^env[123]\\.retrigger$": {"enum":["restart","legato","reset-to-zero"]},
         "^lfo[1-4]\\.shape$": {"enum":["sine","triangle","saw-up","saw-down","square","pulse","hold","smooth-random","steps"]},
-        "^lfo[1-4]\\.sync$": {"type":"string", "pattern":"^(free|1/(1|2|4|8|16|32|64)[DT]?)$"},
+        "^lfo[1-4]\\.sync$": {"$ref":"#/$defs/token", "pattern":"^(free|1/(1|2|4|8|16|32|64)[DT]?)$"},
         "^lfo[1-4]\\.origin$": {"enum":["transport","note","free"]},
         "^lfo[1-4]\\.count$": {"type":"integer","minimum":2,"maximum":32}
       },
@@ -37,6 +39,7 @@
       "type":"array", "maxItems":16,
       "items": {
         "type":"object", "additionalProperties":false, "required":["slot","source","dest","depth"],
+        "allOf":[{"properties":{"dest":{"$ref":"#/$defs/token"}}}],
         "properties": {
           "slot":{"type":"integer","minimum":1,"maximum":16},
           "source":{"$ref":"#/$defs/source"},
@@ -48,6 +51,7 @@
     }
   },
   "$defs": {
-    "source":{"type":"string","pattern":"^(lfo[1-4]|env[1-3]|velocity|key|random|wheel|bend|pressure|macro[1-8]|constant)$"}
+    "token":{"type":"string","not":{"pattern":"[\\r\\n\\u2028\\u2029]"}},
+    "source":{"$ref":"#/$defs/token","pattern":"^(lfo[1-4]|env[1-3]|velocity|key|random|wheel|bend|pressure|macro[1-8]|constant)$"}
   }
 }
