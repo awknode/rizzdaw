@@ -68,6 +68,7 @@ fn strict_default_and_verified_fallback() {
     }
     let cache = scan();
     for d in cache.plugins() {
+        assert!(!d.features.iter().any(|tag| tag == "rizz:main-only"));
         if matches!(
             d.name.as_str(),
             "Key" | "Aux" | "Multi" | "Mandatory" | "Invalid" | "Fail"
@@ -104,8 +105,17 @@ fn extended_effects_rollback_latency_automation_and_restore() {
     }
     let cache = scan();
     for d in cache.plugins() {
+        assert_eq!(
+            d.features.iter().any(|tag| tag == "rizz:main-only"),
+            matches!(d.name.as_str(), "Key" | "Fail" | "Aux" | "Multi")
+        );
         if matches!(d.name.as_str(), "Mandatory" | "Invalid") {
             assert!(d.audio_ports.is_none());
+            assert!(
+                d.features
+                    .iter()
+                    .any(|tag| tag.starts_with("rizz:unsupported:"))
+            );
         } else if matches!(d.name.as_str(), "Key" | "Fail") {
             assert!(d.is_supported_phase1(), "{d:?}");
         }
@@ -139,7 +149,9 @@ fn extended_effects_rollback_latency_automation_and_restore() {
     assert!(host.checkout_processor(fail, 48_000, 4).is_err());
     for rate in [48_000, 44_100] {
         let (mut p, _) = host.checkout_processor(fail, rate, 4).unwrap();
-        assert_no_alloc(|| p.process_at(&[&[1.; 9]], &mut [&mut l], 9, &[], clock()));
+        let map = ConstantTempoMap::new(TempoBpm::new(90.).unwrap(), rate).unwrap();
+        let stopped = PluginTransport::new(&map, 14700, false, None);
+        assert_no_alloc(|| p.process_at(&[&[1.; 9]], &mut [&mut l], 9, &[], stopped));
         assert_eq!(l, [0.5; 9]);
         drop(p);
         host.poll();

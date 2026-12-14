@@ -1,6 +1,7 @@
 //! Exercise the actual COM boundary with a synchronous processor double.
 
 use super::*;
+use rizz_plugin::layout::{Inventory, Kind, Policy, Port, Precision, Role};
 use vst3::Steinberg::Vst::{IParamValueQueueTrait, IParameterChangesTrait, ProcessSetup};
 
 #[derive(Default)]
@@ -29,7 +30,111 @@ impl Probe {
 
 fn checkout(probe: &ComWrapper<Probe>, controls: &Arc<Controls>, instrument: bool) -> VstProcessor {
     let processor = probe.as_com_ref::<IAudioProcessor>().unwrap();
-    VstProcessor::new(processor.as_ptr(), controls.clone(), 4, instrument)
+    let inventory = Inventory::capture(
+        i64::from(!instrument),
+        1,
+        instrument,
+        Precision::F32,
+        |_, _| {
+            Ok::<_, ()>(Port {
+                channels: 2,
+                role: Role::Main,
+                id: None,
+                default_active: true,
+            })
+        },
+    )
+    .unwrap();
+    let kind = if instrument {
+        Kind::Instrument
+    } else {
+        Kind::Effect
+    };
+    let plan = inventory.plan(kind, Policy::Strict, 4).unwrap();
+    VstProcessor::new(processor.as_ptr(), controls.clone(), Tables::new(&plan, 4))
+}
+
+#[test]
+fn suspension_preserves_pending_edits_and_skips_native_processing() {
+    let probe = Probe::load();
+    let controls = Controls::new(&[10]);
+    let mut p = checkout(&probe, &controls, false);
+    let mut out = [1.; 9];
+    p.process(&[], &mut [&mut out], 1, &[]);
+    controls.set(10, 1.).unwrap();
+    controls.suspend(true);
+    p.process(&[&[1.; 9]], &mut [&mut out], 9, &[]);
+    assert_eq!(out, [0.; 9]);
+    assert_eq!(probe.calls.get(), 1);
+    assert!(controls.pending());
+    drop(p);
+    controls.suspend(false);
+    let mut p = checkout(&probe, &controls, false);
+    p.process(&[&[1.; 9]], &mut [&mut out], 9, &[]);
+    assert_eq!(out, [1.; 9]);
+    assert!(!controls.pending());
+}
+
+#[test]
+fn complete_tables_restore_every_pointer_and_silence_flag() {
+    let inventory = Inventory::capture(1, 3, true, Precision::F32, |dir, index| {
+        let main = dir == Direction::Output && index == 0;
+        Ok::<_, ()>(Port {
+            channels: if main {
+                2
+            } else if index == 2 {
+                64
+            } else {
+                1
+            },
+            role: if main { Role::Main } else { Role::Auxiliary },
+            id: None,
+            default_active: true,
+        })
+    })
+    .unwrap();
+    let plan = inventory
+        .plan(Kind::Instrument, Policy::Deactivate, 4)
+        .unwrap();
+    let mut tables = Tables::new(&plan, 4);
+    let mut samples = [vec![0.; 4], vec![0.; 4]];
+    let active = samples.each_mut().map(Vec::as_mut_ptr);
+    let mut addresses = Vec::new();
+    for pass in 0..2 {
+        let ins = tables.inputs.bind(&mut [vec![], vec![]]);
+        let outs = tables.outputs.bind(&mut samples);
+        let mut pointers = vec![];
+        for (table, i, width, mask) in [
+            (ins, 0, 1, 1),
+            (outs, 0, 2, 0),
+            (outs, 1, 1, 1),
+            (outs, 2, 64, u64::MAX),
+        ] {
+            assert!(!table.is_null());
+            // SAFETY: the negotiated tables above have one input and three
+            // outputs and remain borrowed synchronously like process().
+            unsafe {
+                let bus = &mut *table.add(i);
+                assert_eq!((bus.numChannels, bus.silenceFlags), (width, mask));
+                let channels = bus.__field0.channelBuffers32;
+                assert!(!channels.is_null());
+                pointers.push((table, channels));
+                for ch in 0..width as usize {
+                    let ptr = channels.add(ch);
+                    assert_eq!(*ptr, if mask == 0 { active[ch] } else { null_mut() });
+                    *ptr = if mask == 0 { null_mut() } else { active[0] };
+                }
+                bus.silenceFlags = !mask;
+                bus.numChannels = 0;
+                bus.__field0.channelBuffers32 = null_mut();
+            }
+        }
+        if pass == 0 {
+            addresses = pointers;
+        } else {
+            assert_eq!(pointers, addresses);
+        }
+    }
 }
 
 impl IAudioProcessorTrait for Probe {

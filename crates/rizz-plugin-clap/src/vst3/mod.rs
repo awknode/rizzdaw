@@ -30,11 +30,36 @@ pub(crate) fn scan_one(path: &Path) -> Result<Vec<PluginDescriptor>, PluginError
     let module = Module::load(path)?;
     let mut descriptors = Vec::new();
     for class in module.classes()? {
-        let component = Component::new(module.clone(), &class.cid).ok();
-        // Basic factories lack subcategories. Infer an instrument only for
-        // a generator that accepts notes, never from the class name.
-        let instrument = class.instrument || component.as_ref().is_some_and(Component::note_input);
-        let audio_ports = component.and_then(|c| c.layout(instrument).ok());
+        let mut instrument = class.instrument;
+        // Scan has no device block size. Revalidate the exact sample budget
+        // on activation. Keep failure local to the affected factory class.
+        let probe = Component::new(module.clone(), &class.cid, class.instrument)
+            .and_then(|c| c.layout(&mut instrument, 1));
+        let mut features = vec![
+            "vst3".into(),
+            if instrument {
+                "instrument"
+            } else {
+                "audio-effect"
+            }
+            .into(),
+        ];
+        let audio_ports = match probe {
+            Ok(layout) => {
+                if layout.extended() {
+                    features.push("rizz:main-only".into());
+                }
+                Some(layout.effective())
+            }
+            Err(PluginError::Unsupported(reason)) => {
+                features.push(format!("rizz:unsupported:{reason}"));
+                None
+            }
+            Err(error) => {
+                features.push(format!("rizz:probe-failed:{error}"));
+                None
+            }
+        };
         descriptors.push(PluginDescriptor {
             format: PluginFormatId::Clap, // legacy registry carrier
             id: class_id(class.cid),
@@ -42,15 +67,7 @@ pub(crate) fn scan_one(path: &Path) -> Result<Vec<PluginDescriptor>, PluginError
             vendor: class.vendor,
             version: class.version,
             path: path.to_owned(),
-            features: vec![
-                "vst3".into(),
-                if instrument {
-                    "instrument"
-                } else {
-                    "audio-effect"
-                }
-                .into(),
-            ],
+            features,
             is_instrument: instrument,
             is_effect: !instrument,
             audio_ports,
@@ -124,8 +141,7 @@ impl Parameter {
 }
 
 struct Active {
-    block: usize,
-    taken: bool,
+    tables: Option<audio::Tables>,
     retiring: bool,
 }
 
@@ -150,7 +166,10 @@ impl VstInstance {
             .into_iter()
             .find(|class| class_id(class.cid) == plugin_id)
             .ok_or_else(|| PluginError::NotFound(plugin_id.to_owned()))?;
-        let mut component = Component::new(module, &class.cid)?;
+        let mut component = Component::new(module, &class.cid, class.instrument)?;
+        // Do not rely on a cache produced under a different layout policy.
+        let mut instrument = class.instrument;
+        component.layout(&mut instrument, 1)?;
         component.attach_controller()?;
         let params = Parameter::read_all(&component)?;
         let ids: Vec<_> = params.iter().map(|p| p.info.id).collect();
@@ -212,7 +231,7 @@ impl VstInstance {
         if self.is_active() {
             return Err(PluginError::AlreadyActivated);
         }
-        self.component.layout(true)?;
+        self.component.validate(true, 1)?;
         self.keyboard
             .get_or_insert_with(|| Arc::new(Keyboard::new()));
         Ok(())
@@ -220,15 +239,16 @@ impl VstInstance {
 
     pub(crate) fn take_processor(&mut self) -> Result<VstProcessor, PluginError> {
         let active = self.active.as_mut().ok_or(PluginError::NotActivated)?;
-        if active.taken {
-            return Err(PluginError::ProcessorTaken);
+        if self.controls.suspended() {
+            return Err(PluginError::ActivateFailed(
+                "VST3 layout invalidated; reactivate before checkout".into(),
+            ));
         }
-        active.taken = true;
+        let tables = active.tables.take().ok_or(PluginError::ProcessorTaken)?;
         Ok(VstProcessor::new(
             self.component.processor.as_ptr(),
             self.controls.clone(),
-            active.block,
-            self.keyboard.is_some(),
+            tables,
         ))
     }
 
@@ -283,12 +303,14 @@ impl PluginInstance for VstInstance {
                 "Invalid VST3 sample rate or maximum block size".into(),
             ));
         }
-        (self.latency, self.tail) =
+        let (latency, tail, tables) =
             self.component
                 .activate(sample_rate, max_block as i32, self.keyboard.is_some())?;
+        self.latency = latency;
+        self.tail = tail;
+        self.controls.suspend(false);
         self.active = Some(Active {
-            block: max_block as usize,
-            taken: false,
+            tables: Some(tables),
             retiring: false,
         });
         Ok(())
@@ -301,7 +323,7 @@ impl PluginInstance for VstInstance {
         // Two permanent Arc owners (instance and its retained handler).
         // The processor holds a third until after setProcessing(false) and
         // queue return. No new checkout can race this single UI owner.
-        if active.taken && Arc::strong_count(&self.controls) != 2 {
+        if active.tables.is_none() && Arc::strong_count(&self.controls) != 2 {
             active.retiring = true;
             return;
         }
@@ -367,7 +389,11 @@ impl PluginInstance for VstInstance {
             self.component.component(),
             self.component.controller(),
             bytes,
-        )
+        )?;
+        // State can add or repurpose buses. Reject incompatible restores
+        // here, while the host can still preserve the original blob.
+        self.component.validate(self.keyboard.is_some(), 1)?;
+        Ok(())
     }
 
     fn poll_main_thread(&mut self) -> HostRequests {
@@ -399,6 +425,12 @@ impl PluginInstance for VstInstance {
             }
         }
         requests.restart |= requests.latency_changed || self.controls.failed();
+        if requests.restart && self.is_active() {
+            // kIoChanged / kLatencyChanged: stop using the old tables at
+            // the next segment. The host retires this checkout and compiles
+            // with the delay returned by a fresh activation.
+            self.controls.suspend(true);
+        }
         requests
     }
 

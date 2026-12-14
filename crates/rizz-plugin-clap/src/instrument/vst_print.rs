@@ -125,8 +125,11 @@ pub(super) fn render(
         let time = crate::PluginTransport::new(&score.map, pos as i64, true, None);
         audio.play(&mut left[..n], &mut right[..n], &events, Some(time));
         let requests = instance.poll_main_thread();
-        if instance.processing_failed() || requests.restart || requests.latency_changed {
-            return Err("VST3 instrument failed or requested reconfiguration".into());
+        if instance.processing_failed() {
+            return Err("VST3 instrument failed during print".into());
+        }
+        if requests.restart || requests.latency_changed {
+            return Err("VST3 instrument requested a layout or latency restart; retry print after reactivation".into());
         }
         for i in latency.saturating_sub(pos)..n.min((length + latency).saturating_sub(pos)) {
             if !left[i].is_finite() || !right[i].is_finite() {
