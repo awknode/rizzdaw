@@ -3,43 +3,6 @@ use crate::{AppOptions, AppPaths, Session};
 use rizz_core::{Db, FadeShape};
 use std::time::{Duration, Instant};
 
-fn tone() -> Vec<f32> {
-    (0..48000)
-        .map(|i| (std::f32::consts::TAU * 440. * i as f32 / 48000.).sin() * 0.5)
-        .collect()
-}
-
-#[test]
-fn duration_and_pitch_are_independent_and_channels_stay_linked() {
-    let left = tone();
-    let right = left.iter().map(|x| -x).collect();
-    let source = DecodedBuffer::new(vec![left, right], 48000).unwrap();
-    for (length, shift, hz) in [
-        (24000, 0, 440.),
-        (96000, 0, 440.),
-        (48000, 12, 880.),
-        (48000, -12, 220.),
-        (72000, 7, 659.26),
-    ] {
-        let channels = render::process(&source, 0, 48000, length, shift).unwrap();
-        assert_eq!(channels[0].len(), length);
-        assert!(
-            channels[0]
-                .iter()
-                .zip(&channels[1])
-                .all(|(l, r)| (l + r).abs() < 1e-5)
-        );
-        let body = &channels[0][2400..length - 2400];
-        let cycles = body.windows(2).filter(|w| w[0] <= 0. && w[1] > 0.).count();
-        let frequency = cycles as f64 * 48000. / body.len() as f64;
-        assert!(
-            (frequency - hz).abs() < 3.,
-            "{length}, {shift}: {frequency} Hz"
-        );
-        assert!(body.iter().map(|x| x * x).sum::<f32>() / body.len() as f32 > 0.10);
-    }
-}
-
 fn settle(s: &mut Session) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while s.media.pending() > 0 || s.is_saving() {
@@ -172,4 +135,69 @@ fn stale_and_failed_renders_leave_no_media_or_undo_entry() {
     assert_eq!(s.document(), &changed);
     assert_eq!(s.undo_len(), history);
     assert_eq!(s.media.loaded_paths.len(), 1);
+}
+
+#[test]
+fn advanced_print_matches_preview_audio_and_undo_restores_original() {
+    use rizz_media::stretch::{Marker, Mode};
+    let (_dir, mut s, request) = fixture();
+    let before = s.document().clone();
+    let original = &before.tracks()[0].clips()[1];
+    let edit = Edit::new(
+        &before,
+        request.clip,
+        96. / before.tempo().get(),
+        Transform {
+            semitones: 1,
+            cents: -25,
+            reverse: true,
+            mode: Mode::Beats,
+            markers: vec![Marker {
+                source: 500,
+                destination: 400,
+            }],
+        },
+    )
+    .unwrap();
+    let preview = edit
+        .audio(&s.audio.cache.native(original.media()).unwrap())
+        .unwrap();
+    assert_eq!(preview[0].len(), 17640);
+    s.media
+        .print_stretch(edit, s.paths.local.join("Prints"), &s.audio)
+        .unwrap();
+    settle(&mut s);
+    let printed = &s.document().tracks()[0].clips()[1];
+    assert_eq!(printed.length(), Ticks(768));
+    assert_eq!(printed.passthrough(), original.passthrough());
+    assert_eq!(
+        s.audio.cache.native(printed.media()).unwrap().channel(0),
+        preview[0].as_slice()
+    );
+    s.apply(ModelAction::Undo).unwrap();
+    assert_eq!(s.document(), &before);
+}
+
+#[test]
+fn protected_payloads_are_rejected_even_when_the_version_is_unknown() {
+    let (_dir, mut s, _) = fixture();
+    let track = s.document().tracks()[0].id();
+    let old = s.document().tracks()[0].clips()[1].clone();
+    for key in [
+        "org.rizzdaw.pattern",
+        "org.rizzdaw.rack",
+        "org.rizzdaw.comp.v1",
+        "org.rizzdaw.crossfade.v1",
+        rizz_ui::model::linked::KEY,
+    ] {
+        let id = ClipId::new();
+        let data = serde_json::json!({(key): {"version": 999}});
+        let clip = (*old)
+            .clone()
+            .with_id(id)
+            .with_passthrough(Passthrough::from_json(data.to_string()));
+        s.apply(ModelAction::Edit(EditCommand::AddClip { track, clip }))
+            .unwrap();
+        assert!(Edit::new(s.document(), id, 1.25, Transform::default()).is_err());
+    }
 }

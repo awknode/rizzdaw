@@ -20,7 +20,7 @@ impl Workbench {
             .default_height(460.)
             .resizable(true)
             .show(ctx, |ui| {
-                let tabs = ["Print", "Plugin library", "Arrange", "Automation"];
+                let tabs = ["Print", "Plugin library", "Arrange", "Automation", "Stretch"];
                 let mut focus = None;
                 let mut ids = [egui::Id::NULL; 8];
                 ui.horizontal_wrapped(|ui| {
@@ -68,6 +68,7 @@ impl Workbench {
                                 }
                                 s.lanes_ui(ui);
                             }
+                            4 => s.stretch_ui(ui),
                             _ => self.print(ui, s),
                         });
                     });
