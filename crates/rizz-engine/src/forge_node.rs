@@ -653,6 +653,9 @@ impl ForgeNode {
         let state = &mut *self.state;
         for slot in &mut state.slots {
             let Some(id) = slot.id else { continue };
+            // No output existed between synthetic attacks. Only the transport
+            // transition should fade these survivors; real T steals follow.
+            slot.fade = Fade::default();
             state.voices.glide(id, 0.);
             for (env, p) in slot.env.iter_mut().zip(self.patch.envelopes) {
                 // Resolve the two ADSR stage boundaries in constant work.
