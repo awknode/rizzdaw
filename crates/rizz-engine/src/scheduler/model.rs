@@ -140,7 +140,7 @@ impl Drop for Plan {
 
 pub(super) struct Model<T, const N: usize> {
     lanes: [Lane<T>; N],
-    pub active: Plan,
+    active: Plan,
     staged: Option<Plan>,
     holding: Option<Plan>,
     pending: (Producer<Plan>, Consumer<Plan>),
@@ -170,6 +170,10 @@ impl<T: Send + 'static, const N: usize> Model<T, N> {
             last: None,
             mode: Mode::Idle,
         }
+    }
+
+    pub fn active(&self) -> &Plan {
+        &self.active
     }
 
     pub fn begin(&mut self, block: u64, segment: u64) -> bool {

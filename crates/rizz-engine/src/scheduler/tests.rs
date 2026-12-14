@@ -111,7 +111,7 @@ fn rapid_edits_retain_every_plan_until_collected() {
     assert!(crate::alloc_guard::is_installed());
     let mut m = Model::new(1, [0u32]);
     let [p2, p3, p4, p5, p6, p7] = [2, 3, 4, 5, 6, 7].map(Plan::new);
-    let drops = [&m.active, &p2, &p3, &p4, &p5, &p6, &p7].map(|p| p.drops.clone());
+    let drops = [m.active(), &p2, &p3, &p4, &p5, &p6, &p7].map(|p| p.drops.clone());
     let counts = || drops.each_ref().map(|n| n.load(Ordering::Relaxed));
     let mut expected = [0; 7];
     assert!(m.begin(4, 1));
