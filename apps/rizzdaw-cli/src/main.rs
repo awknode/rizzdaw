@@ -82,7 +82,7 @@ REVIEW (local, read-only; JSON on stdout, errors on stderr):
 
 NEW SONG:
     Creates Song.rizz with editable Chords, Bass and Lead plus their WAVs.
-    Choose a new folder, 1-16 bars, MIDI root 24-84 and swing 0-60 percent.
+    Choose a new folder, 1-64 bars, MIDI root 24-84 and swing 0-60 percent.
 
 RENDER:
     Opens the project with rizz-persist, blocking-imports all referenced
