@@ -88,14 +88,14 @@ scheduled separately, at most four jobs across the host.
 | Q2 | T-211 | F → A | A | review | `839fb5e` → `0b5edc0` (FFI, callback acknowledgement and recorder joins); [re-review](../evidence/T-211-review-linux.md) `87b2454`, staged `1c1e8bb` |
 | Q3 | T-212 | F | A | accepted | Linux: `28743e5`, pins `bf13256`, [approval](../evidence/T-212-review-linux.md) `215cd3a`; 74 pristine, 9 pinned at `fa8e817`. Native WASAPI priority checks remain open |
 | Q4 | T-213 | A | A | blocked | Math policy proposed; awaiting owner decision |
-| Q5 | T-214 | F | F | review | `304cbb4` → `41eb63e`: strict metrics, seven Python tests, help `20c6107`; real report pending |
+| Q5 | T-214 | F | F | accepted | Instrumentation: `41eb63e`, help `20c6107`, [real report](../evidence/T-214-linux.md) `a507d16`, [re-review](../evidence/T-214-review-linux.md) `88bf824` → `f0fe11f`. Null run correctly rejected. Physical WASAPI gate open |
 | Q7 | T-215 | F → A | F + A | accepted | Recorder and saved-take journey `28f3cfb`; [approval](../evidence/T-215-review-linux.md) `1f55cfb`, merged `fad2df8`. Merged GUI journeys passed 18/18 at `fa8e817`, including both Q7 cases |
 | V0 | T-216 | A | A | accepted | [Sign-off](../evidence/T-216-review-linux.md) `9092e50`, `4d8ebd5` + `9425809`; [CR-014](../changes/CR-014.md) |
 | M0 | T-217 | A | A | accepted | [Review](../evidence/T-217-review-linux.md) `efd1bd4`; integrated `41a8e09`, [CR-013](../changes/CR-013.md) |
 | X0 | T-218 | A | A | accepted | [Review](../evidence/T-218-review-linux.md) `fd614d9`, helper modules `f711d6d` → `bb05589`, [CR-016](../changes/CR-016.md); catalog batch `c77487f` pending verification |
 | A1 | T-219 | A | A | accepted | `7ec8803` corrected kick gating and shoulders; [re-review](../evidence/T-219-review-linux.md) `91a4730`, merged `022ac44` |
 | G0 | T-220 | A | A | accepted | Validation and budget fixes `25491f5`, [re-review](../evidence/T-220-review-linux.md) `e6f1b8d`, staged `a24c68f` + [CR-017](../changes/CR-017.md) |
-| U0 | T-221 | A | A | active | `3cd8c42`, review `c8382c6`; bypass regression `d1ed512`; Filter integration, undo and live audit pending |
+| U0 | T-221 | A | A | active | Filter VM `b2c81b3`, review `1721b4f`: close gestures when panel hidden. Night Market captured at 1280×720 and 1024×720; audit pending |
 | K8 | T-222 | F | F | accepted | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; 7 Studio generator tests passed at `fa8e817` |
 | T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
 | D2 | T-224 | I | A | active | Milestone gates; draft Windows worksheet `60e87ee` on task branch |
@@ -122,7 +122,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B7 | T-232 | F | F | blocked | B5 + B6 |
 | B8 | T-233 | F | A | blocked | B2 + B3 + B5; J7 |
 | W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
-| W1 | T-235 | F → A | A | review | `a30324b` + shell `0f42aec` → `492084f`; review `601c955` → Astra for monitor FFI, lifecycle and undo; host dialog, delayed restore and strip fixes through `15f1731`. Static approval `78aba61`; Linux tests and J8 open |
+| W1 | T-235 | F → A | A | review | `a30324b` + shell `0f42aec` → `492084f`; review `601c955` → Astra for monitor FFI, lifecycle and undo; host dialog, delayed restore and strip fixes through `15f1731`. Static approval `78aba61`; test harness fixes `6518091` queued after 9 passes, 3 failures and one ignored at `d6ecf0d`. J8 open |
 | W2 | T-236 | F | F | blocked | W1 + B6; serialize shared mixer view-model |
 | W3 | T-237 | F | F | blocked | W1; NL2 extra panels |
 
@@ -293,14 +293,14 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | M1 | T-245 | F → A | A | accepted | `e23d504` signed decimal timing, `1a3828f` independent negative fixture; [re-review](../evidence/T-245-review-linux.md) `1deb7c5` → `969b23e`. 35 tests, strict DSP Clippy passed |
 | X4 | T-246 | F | A | review | `42d817a` six DSP tests passed; `b32cf2b` requested free-rate automation and full-scale follower corrections |
 | X5 | T-247 | F | A | review | `560ca80` non-unity and empty-call fixes, 10 DSP tests; `571bb40` approved, transport wiring pending |
-| V6 | T-248 | F | A | active | NL2; `208404c` + `f07de6c`, oscillator extras |
+| V6 | T-248 | F | A | review | NL2; oscillator extras `ed2b90b`, 5 tests passed. Review `885f803`: unstable FM near J₀ zeros requires correction |
 | V7 | T-249 | F | A | active | NL2; `208404c` + `67eaf8c`, four post-voice slots |
 | V8 | T-250 | A | A | active | `338c208` → `3c27d87` fixed boundary glide, double fade and bank swap. 13 tests passed, [approved](../evidence/T-250-review-linux.md) `6811286` → `2338a7d`. Score and duplication checks pending |
 | M2 | T-251 | A | A | active | From `969b23e` + ledger, modulator compiler and runtime; lead retains plan/render lease |
 | M7 | T-252 | F | A | active | From `969b23e` + ledger, rate pattern clock and absolute seek tests |
-| A4 | T-253 | F | F | active | From `9549c7b` + low-end and key modules `0ab0dfe` |
+| A4 | T-253 | F | F + A | review | Nine tests passed at `08fddc8`; [re-review](../evidence/T-253-review-linux.md) `206c659`. Blended-peak rule accepted and documented, flat chroma fixed `36ecfe4` → `597dd65`; staged with listening CLI `9bc24e3` |
 | X1 | T-254 | A | A | active | `fa8e817` + `2fbe47d`; Squash crossover, dynamics, key, meters and crest series |
-| X2 | T-255 | F | A | review | `fa8e817` + `cfcc675`; Shaper curves and oversampling `f629628`, six tests and Clippy passed |
+| X2 | T-255 | F | A | review | Shaper `f629628`, six tests passed. Review `0256877` requests sweep rejection, overflow and interrupted crossfade fixes |
 | X3 | T-256 | F | A | active | `fa8e817` + `86a3a49`; Crush rate, jitter and quantization |
 | K1 | T-257 | F | F | review | `75b28ac` + `d82a5c6`; scale, snap, key histogram and extension `4743373`, seven tests and Clippy passed |
 
@@ -398,3 +398,19 @@ The [Linux run](../evidence/next-level-nl1-linux.md) completed with 18 of
 Recheck that image, the timed effects and the live Forge integration at
 `c550b5d`. The unpublished `nl1-verify` candidate `da5abc7` also includes the
 listening adapter and the master-clock alignment regression.
+
+### Q5 · Linux instrumentation acceptance
+
+23/64 NL1 cards locally accepted. At `060d30a` the integrated checker passed
+all seven Python tests, then rejected the real 33 s null run, including its
+xrun counts. Windows must collect the physical-device evidence. The Q5, V7
+and A4 task tips are on origin. The published preview still ends at `8761ae8`.
+`origin/main` remains `745e4ab`. No lease released pending preview verification.
+
+`c550b5d` passed 162 engine tests, two ignored, and strict engine Clippy.
+Independent [host](../evidence/T-250-host-review-linux.md) and
+[Pump](../evidence/T-247-host-review-linux.md) findings remain open. A new
+combined run at `060d30a` covers the corrective work, V7 adaptation and A4.
+T-247 has the clocked dispatch portion of `render.rs`, `rt.rs` and
+`automation.rs` for Astra's timing and history corrections. The integrator
+retains `plan.rs`; serialize M2 host work after these changes.

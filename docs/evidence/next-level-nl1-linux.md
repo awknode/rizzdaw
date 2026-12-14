@@ -229,3 +229,33 @@ At `1224cae`, the expanded engine test and Clippy commands both stopped at
 E0599 in `tests/forge_score.rs`: `submit_plan` needed `EngineCommandSink` in
 scope. Correction `c550b5d` is queued for a new run. The planned `6510dd5`
 catalog run was superseded before admission to include the same correction.
+
+## `c550b5d` · first integrated native playback run
+
+`cargo test --locked -p rizz-engine --lib --test clocked_effects --test
+forge_score --test forge_wobble --test synth --test live_instrument --test
+listen_tap --test rt_safety --test transport --test routing_time --test
+routing_keys --no-fail-fast` → 162 passed, 0 failed, 2 ignored. Includes the
+live-or-print selection and guarded voice transfer test. `cargo clippy
+--locked -p rizz-engine --all-targets -- -D warnings` passed. The independent
+[Forge](T-250-host-review-linux.md) and [Pump](T-247-host-review-linux.md)
+reviews identified additional cases outside this run. At `060d30a` a new
+batch includes rack admission, competing patterns, duplicate IDs, detached
+scores and encoded size limits. Production Forge remains opt-in only.
+
+On `9ebe877`, `cargo test --locked -p rizzdaw --lib -- session::arrange::
+studio::drums::generate:: session::mix::` passed 19 tests. `cargo clippy
+--locked -p rizzdaw --all-targets -- -D warnings` stopped because the isolated
+archive omitted `examples/afterglow/glass.mid`. The new batch includes the
+whole Afterglow fixture.
+
+`xvfb-run -a cargo test --locked -p rizzdaw --test mixer_window` at
+`d6ecf0d` had 9 passes, 3 failures and one ignored: two Devices tabs matched,
+the View label included its shortcut, and headless texture deltas were
+dropped. Corrected harness `6518091` queued. Native J8 remains outstanding.
+
+The [Q5 report](T-214-linux.md) was reviewed at `88bf824`. At `060d30a`,
+`python3 -B tools/test_check_soak.py` passed all seven cases. `python3 -B
+tools/check-soak.py docs/evidence/soak/linux-null-20c6107.json` again exited
+1 with the expected device, duration and deadline/xrun reasons. The numeric
+gate needs a separate physical Windows run.
