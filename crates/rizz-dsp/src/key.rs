@@ -140,9 +140,13 @@ mod tests {
         for kind in [Compressor, Gate] {
             let mut device = create_builtin(kind);
             let base = if kind == Compressor { 8 } else { 6 };
-            let p = ParamBlock::new(base + 3);
-            for (i, d) in device.params().iter().enumerate() {
-                p.set(i, d.default);
+            let p = ParamBlock::from_descs(device.params());
+            for (d, name) in device.params()[base..]
+                .iter()
+                .zip(["key", "key_hp", "key_hp_hz"])
+            {
+                assert_eq!(d.key, name);
+                assert!(super::help(name).is_some());
             }
             p.set(0, -20.);
             p.set(base, 1.);
@@ -166,6 +170,73 @@ mod tests {
                     assert_eq!(l[4095], 0.75);
                 }
                 assert!(l.iter().zip(r).all(|(a, b)| *a == -b));
+            }
+        }
+    }
+
+    #[test]
+    fn guarded_filter_is_split_invariant_and_never_mixes_key_audio() {
+        let mut seed = 1u32;
+        let main: Vec<_> = (0..96000)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                seed as i32 as f32 / i32::MAX as f32
+            })
+            .collect();
+        let tone = |hz: f32| {
+            (0..main.len())
+                .map(|i| 0.5 * (std::f32::consts::TAU * hz * i as f32 / 48000.).sin())
+                .collect::<Vec<_>>()
+        };
+        let bass = tone(10.);
+        let treble = tone(2000.);
+        for kind in [Compressor, Gate] {
+            let mut device = create_builtin(kind);
+            let p = ParamBlock::from_descs(device.params());
+            let base = p.len() - 3;
+            p.set(0, -20.);
+            p.set(base + 1, 1.);
+            p.set(base + 2, 500.);
+            let mut render = |block, key: Option<&[f32]>| {
+                let mut l = main.clone();
+                let mut r = vec![0.; l.len()];
+                assert_no_alloc(|| {
+                    device.reset();
+                    for (i, (a, b)) in l.chunks_mut(block).zip(r.chunks_mut(block)).enumerate() {
+                        let n = a.len();
+                        if let Some(k) = key {
+                            let span = &k[i * block..i * block + n];
+                            device.process_with_key(a, b, n, &p, Some((span, span)));
+                        } else {
+                            device.process(a, b, n, &p);
+                        }
+                    }
+                });
+                assert!(r.iter().all(|x| *x == 0.));
+                l
+            };
+            let internal = render(256, None);
+            assert_eq!(internal, render(256, Some(&bass)));
+            p.set(base, 1.);
+            assert_eq!(internal, render(256, None));
+            let reference = render(64, Some(&treble));
+            for n in [256, 480, 512, 4096] {
+                assert_eq!(reference, render(n, Some(&treble)));
+            }
+            let dot = |a: &[f32], b: &[f32]| {
+                a.iter()
+                    .zip(b)
+                    .map(|(&x, &y)| f64::from(x) * f64::from(y))
+                    .sum::<f64>()
+            };
+            let corr = dot(&reference, &treble)
+                / (dot(&reference, &reference) * dot(&treble, &treble)).sqrt();
+            assert!(corr.abs() < 0.01);
+            let low = render(256, Some(&bass));
+            if kind == Compressor {
+                assert_eq!(low, main);
+            } else {
+                assert!(low.iter().all(|x| x.abs() < 0.00011));
             }
         }
     }
