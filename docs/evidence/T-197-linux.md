@@ -107,3 +107,31 @@ git diff --cached --check
 No Cargo builds by assignment; neither red nor green execution claimed.
 Coordinator: rerun `cargo test --locked -p rizzdaw --lib stretch:: -- --test-threads=1`
 alongside desktop rebind tests on the merged candidate.
+
+## Shared invalidation and queued cancellation · 2026-12-14
+
+Base `3ab1795`, regressions `0014ac7`, repair `c0fb09e`.
+
+- A paged print ticket retains a clone of its exact scan. `Source::is_invalidated`
+  reads the existing shared latch with acquire ordering, without I/O. Refresh
+  and commit check it alongside the generation, including just before the
+  publication acknowledgement. Only changes already observed by a reader are
+  visible this way. The regression invalidates a completed print from a second
+  M1 pool, calls `Media::poll` directly without refresh and requires unchanged
+  document, zero undo entries, no additional loaded path and no orphan WAV.
+- Both Stop and stale refresh drop the publication sender as well as the
+  ticket. The test withholds polling after each cancellation and requires the
+  file owner to exit and remove the WAV while its batch is still queued.
+- The blocked-worker test now checks that ordinary open refuses a dirty
+  import, then simulates confirmation with `open_confirmed`. Both test gates
+  have ten-second receive timeouts to bound teardown on failure.
+
+Static checks on Linux (exit 0 each):
+
+```sh
+env PATH="$HOME/.cargo/bin:$PATH" rustfmt --edition 2024 --check --config skip_children=true apps/rizzdaw/src/media/stretch.rs apps/rizzdaw/src/media/stretch/tests.rs crates/rizz-media/src/stream/wav.rs
+git diff --check 3ab1795
+```
+
+No Cargo invocation. Coordinator to verify the stretch and M1 stream suites
+in the combined tree using the existing target.
