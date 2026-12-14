@@ -17,6 +17,22 @@ were identical. Maximum error 0, RMS null 0, zero changed words. Report
 `full/report.json` SHA-256 `cae7e68f0f80c20ef05726d6f9508b87fa2f80ea2f05c23b7603c565ceff6ed0`.
 The result is specific to this build, the default paths and this host.
 
+### PCM24 follow-up at the same candidate
+
+From `arch-delivery`, copied the unchanged `examples/showcase` directory
+to `/tmp/opencode/q1-0030401/pcm24/examples/showcase`. With the working
+directory set to `/tmp/opencode/q1-0030401/pcm24`, the equivalent command
+under `rd-env` was:
+
+```sh
+TMPDIR=$PWD LOCALAPPDATA=$PWD/profile nice -n 10 python3 -B /home/mojo/projects/rizzdaw/rizzdaw-wt/arch-delivery/tools/check-renders.py /tmp/opencode/q1-0030401/rizzdaw-cli
+```
+
+Exit 0: Gravity, Neon Cathedral and Paper Lanterns each matched the original
+Linux PCM24 SHA-256 at 512 and 4096 frames. All six were unclipped. The
+project and reference checker match the baseline source. See the baseline
+digests below. Local log: `/tmp/opencode/q1-0030401/pcm24.log`.
+
 **Linux Float32 and PCM24 baselines complete.** Serial, resident CLI from clean `87327959d0398a707e6cd34f948da75589afded9`,
 build started before any edits. Red test `2af4cf1`, tool `b3fdcdf`, quick diagnosis and
 further tests `643880a`. Candidate build, candidate SHA and review belong to the

@@ -1,5 +1,40 @@
 # T-202 · Linux integration after the Windows 0.8.3 merge
 
+## Verified cumulative checkpoint · `de48e14`
+
+`preview/core-architecture` advanced from `861eab7` to
+`de48e149162f165d366db4d80a88c6b44888ab43` by fast-forward. The exact clean
+source in `arch-recheck` passed the complete Linux gate after the owner
+decision on version 2 pairings. From the worktree root:
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 xvfb-run -a bash scripts/check-linux.sh
+python3 -B tools/check-assets.py --base origin/main
+git diff --check origin/main HEAD
+```
+
+All exited 0. The latter two used the identical commit in `arch-verified`.
+The workspace summaries with zero filtered tests total **1,356 passed, 0
+failed, 28 ignored**. The separate persistence fault-injection stage passed
+**76**. Formatting, strict workspace Clippy, dependency policy and cleanroom
+(1,892 files) passed. Log `/tmp/opencode/core-gate-de48e14.log`, SHA-256
+`1388a05388c331c888efabde009544a395757e32593bf268171832b157b50e55`.
+The separate ignored-test results below identify their exact revisions;
+do not add them to the workspace count. Native Windows checks, commercial
+plugins, device measurements and human listening remain in the
+[Windows handoff](../handoff/core-windows.md).
+
+On the separate `task/T-202-link-proof` branch at `8d1551c`,
+`python3 -B -m unittest discover -s tools -p 'test_*.py'` exited 0 (102 tests).
+The extra tests model recovery after lost replies and workshop snapshot,
+timeout and cache limits. Independent review of the corrected fixtures found
+no remaining in-scope blocker. They do not implement authenticated desktop
+pairing or authorize a production workshop renderer.
+
+I did not access forbidden sources (§0.2).
+
+## Comparison source
+
 Comparison source `8732795`; Windows production history through `eb6a407`.
 The [earlier preflights](T-202-linux.md) cover the individual milestones.
 Results here are tied to the named builds. Commands using Cargo below have

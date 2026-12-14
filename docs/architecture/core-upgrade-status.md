@@ -2,6 +2,12 @@
 
 Development branch `preview/core-architecture`, coordinator T-202. [Packets](../parallel-core/README.md) · [dependencies](../parallel-core/dispatch.json) · [decisions](core-decisions.md) · [Windows handoff](../handoff/core-windows.md).
 
+**Verified preview `de48e14`:** [Linux gate](../evidence/T-202-integration-linux.md)
+passed 1,356 workspace and 76 fault-injection tests; 28 ignored. Windows
+candidate verification remains open. V1 Link pairings are playback-only;
+proposals require authenticated v2. The reviewed test-only workshop and
+recovery additions at `8d1551c` remain on `task/T-202-link-proof`.
+
 Baseline `87327959d0398a707e6cd34f948da75589afded9` combines Windows `87da6e9`, the cumulative Linux production preview `7c30ea7` and the six planning files from PR #1 (`a9f1041`). Keep CR-005 and the released root files; do not reapply the historical T-170 patch. No new product version.
 
 **Windows refresh, 2026-12-14:** `origin/main` advanced to `e4dadca` (0.8.3).
