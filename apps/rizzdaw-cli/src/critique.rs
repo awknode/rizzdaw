@@ -1759,7 +1759,10 @@ mod tests {
         assert!(pack_path("minimal/../../minimal").is_err());
         assert!(pack_path("dubstep").is_err());
         assert!(pack_path("bad name").is_err());
-        assert_eq!(load_pack("minimal").unwrap()["meta"]["name"], "Glass Orchard");
+        assert_eq!(
+            load_pack("minimal").unwrap()["meta"]["name"],
+            "Glass Orchard"
+        );
         assert!(pack_path("examples/styles/minimal").is_ok());
     }
 }
