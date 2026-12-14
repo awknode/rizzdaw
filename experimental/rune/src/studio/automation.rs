@@ -39,6 +39,7 @@ struct Pass {
     value: f64,
     touching: bool,
     played: bool,
+    failure: Option<String>,
 }
 
 impl Pass {
@@ -84,12 +85,17 @@ pub fn cancel(s: &mut Studio) {
 }
 
 fn finish(s: &mut Studio) {
-    let Some(pass) = s.automation.pass.take() else {
+    let Some(mut pass) = s.automation.pass.take() else {
         return;
     };
     s.song.ctl.monitor_automation(&pass.written, None);
     if !pass.written.points.is_empty() {
         s.run(|ctl| ctl.record_automation(&pass.doc, pass.control.target, &pass.written));
+        if !s.notice.is_empty() {
+            pass.failure = Some(s.notice.clone());
+            pass.touching = false;
+            s.automation.pass = Some(pass);
+        }
     }
 }
 
@@ -97,6 +103,11 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     let Some(pass) = &mut s.automation.pass else {
         return false;
     };
+    // Only Retry may resubmit a failed draft. In particular a still-running
+    // transport must neither extend it nor renew its monitor lease.
+    if pass.failure.is_some() {
+        return false;
+    }
     if s.page != Page::Automation
         || s.lost
         || !Arc::ptr_eq(&pass.doc, s.song.doc())
@@ -111,8 +122,9 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     }
     match pass.advance(s.playing, s.position.max(0)) {
         Err(e) => {
-            cancel(s);
-            s.notice = format!("Automation pass cancelled · {e}");
+            s.song.ctl.monitor_automation(&pass.written, None);
+            pass.touching = false;
+            pass.failure = Some(format!("{e} · Retry saves only the captured points"));
         }
         Ok(true) => finish(s),
         Ok(false) => {
@@ -172,6 +184,37 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let u = p.scale;
     let doc = s.song.doc();
     let state = &s.automation;
+    // Keep recovery reachable even when the original device is unavailable.
+    if let Some(pass) = &state.pass
+        && let Some(error) = &pass.failure
+    {
+        return el()
+            .key("automation-panel")
+            .size(w, h)
+            .fill(p.bg)
+            .child(
+                p.label(
+                    format!(
+                        "Pass stopped · {} points retained",
+                        pass.written.points.len()
+                    ),
+                    16.,
+                    700.,
+                    p.accent,
+                )
+                .absolute(24. * u, 24. * u),
+            )
+            .child(p.label(error, 14., 550., p.dim).absolute(24. * u, 60. * u))
+            .child(
+                p.control("auto-retry", "Retry", 100., false, finish)
+                    .disabled(s.lost)
+                    .absolute(24. * u, 100. * u),
+            )
+            .child(
+                p.control("auto-discard", "Discard pass", 120., false, cancel)
+                    .absolute(136. * u, 100. * u),
+            );
+    }
     let track = doc.tracks().get(s.track);
     let (target, slots, name) = match track.filter(|_| !state.master) {
         Some(t) => (DeviceTarget::Track(t.id()), t.devices(), t.name()),
@@ -505,6 +548,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         value,
                         touching: false,
                         played: false,
+                        failure: None,
                     });
                     s.notice.clear();
                 },
@@ -547,6 +591,13 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     .absolute(606. * u, y)
                     .on_drag(move |s: &mut Studio, d, tx| {
                         tx.instant();
+                        if s.automation
+                            .pass
+                            .as_ref()
+                            .is_some_and(|pass| pass.failure.is_some())
+                        {
+                            return;
+                        }
                         if d.cancelled() {
                             cancel(s);
                             return;
@@ -562,6 +613,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                         poll(s, tx);
                         if d.phase == Phase::Up
                             && let Some(pass) = &mut s.automation.pass
+                            && pass.failure.is_none()
                         {
                             pass.touching = false;
                             if pass.mode == Mode::Touch && !pass.written.points.is_empty() {
@@ -800,7 +852,80 @@ mod tests {
             value: 500.,
             touching: false,
             played: false,
+            failure: None,
         }
+    }
+
+    #[test]
+    fn failed_commit_can_be_retried_or_explicitly_discarded() -> anyhow::Result<()> {
+        use crate::{Controller, Score};
+        use rizz_engine::automation::MAX_POINTS;
+        let path = std::env::temp_dir().join(format!("pass-{}.rizz", ProjectId::new()));
+        let file = Controller::create(&path)?;
+        let mut s = Studio::new(Score::load(&file, true)?);
+        let target = DeviceTarget::Master;
+        let id = s.song.ctl.insert_builtin(target, 0, BuiltinKind::Filter)?;
+        let pt = Point {
+            tick: 0,
+            value: 500.,
+            shape: Shape::Linear,
+        };
+        s.song
+            .ctl
+            .edit_automation(target, id, "freq_hz", None, Some(pt))?;
+        let original = s.song.doc().clone();
+        let mut draft = armed(Mode::Write);
+        draft.doc = original.clone();
+        draft.control.device = id;
+        draft.written.device = id;
+        draft.written.points = vec![Point {
+            tick: 120,
+            value: 600.,
+            ..pt
+        }];
+        s.automation.pass = Some(draft);
+        // A concurrent gesture temporarily prevents a history push.
+        s.song.ctl.begin_gesture("busy");
+        finish(&mut s);
+        let held = s.automation.pass.as_ref().unwrap();
+        assert!(held.failure.is_some());
+        assert_eq!(held.written.at(120), Some(600.));
+        assert!(Arc::ptr_eq(&original, s.song.doc()));
+        s.song.ctl.end_gesture();
+        finish(&mut s);
+        assert!(!s.automation.active());
+        assert_eq!(
+            s.song.ctl.automation_lane(target, id, "freq_hz")?.at(120),
+            Some(600.)
+        );
+        assert!(s.song.ctl.undo()?);
+        assert!(Arc::ptr_eq(&original, s.song.doc()));
+
+        let mut draft = armed(Mode::Write);
+        draft.doc = original.clone();
+        draft.control.device = id;
+        draft.written.device = id;
+        draft.written.points = (1..=MAX_POINTS)
+            .map(|i| Point {
+                tick: i as i64,
+                ..pt
+            })
+            .collect();
+        s.automation.pass = Some(draft);
+        finish(&mut s);
+        let held = s.automation.pass.as_ref().unwrap();
+        assert!(
+            held.failure
+                .as_ref()
+                .is_some_and(|e| e.contains("Lane full"))
+        );
+        assert_eq!(held.written.points.len(), MAX_POINTS);
+        cancel(&mut s);
+        assert!(!s.automation.active());
+        assert!(Arc::ptr_eq(&original, s.song.doc()));
+        drop(s);
+        std::fs::remove_file(file)?;
+        Ok(())
     }
 
     #[test]
