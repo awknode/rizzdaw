@@ -152,7 +152,13 @@ impl Modulator for Lfo {
                 let t = frac * frac * (3.0 - 2.0 * frac);
                 a + (b - a) * t
             }
-            Shape::Steps => step_value(params, frac),
+            Shape::Steps => {
+                if time.pattern.is_some() {
+                    step_value_fraction(params, frac)
+                } else {
+                    step_value_at_tick(params, time, anchor, cycles_per_tick, phase_offset, bpm)
+                }
+            }
         };
         let signed = signed.clamp(-1.0, 1.0);
 
@@ -161,7 +167,17 @@ impl Modulator for Lfo {
         let fade = clamp_finite(params.fade_bars, 0.0, 0.0, 4.0);
         let delay_ticks = delay * BARS_TICKS;
         let fade_ticks = fade * BARS_TICKS;
-        let depth = if elapsed < delay_ticks {
+        let gate_open = if let Some(frame) = time.frame {
+            if frame.sample_rate > 0 && time.bpm.is_finite() && (20.0..=999.0).contains(&time.bpm) {
+                let edge = tick_to_frame(anchor + delay_ticks, bpm, frame.sample_rate);
+                frame.absolute >= edge
+            } else {
+                elapsed >= delay_ticks
+            }
+        } else {
+            elapsed >= delay_ticks
+        };
+        let depth = if !gate_open {
             0.0
         } else if fade_ticks <= 0.0 {
             1.0
@@ -240,7 +256,6 @@ fn snap_phase(
         return raw;
     }
     let width = clamp_finite(f64::from(params.width), 0.5, 0.01, 0.99);
-    let count = params.count.clamp(2, 32);
     let mut effective = raw;
     let mut consider = |boundary_offset: f64| {
         let q = raw - boundary_offset;
@@ -268,21 +283,20 @@ fn snap_phase(
             consider(width);
         }
         Shape::Hold => consider(0.0),
-        Shape::Steps => {
-            for step in 0..count {
-                consider(f64::from(step) / f64::from(count));
-            }
-        }
-        Shape::Sine | Shape::Triangle | Shape::SawUp | Shape::SawDown | Shape::SmoothRandom => {}
+        Shape::Sine
+        | Shape::Triangle
+        | Shape::SawUp
+        | Shape::SawDown
+        | Shape::SmoothRandom
+        | Shape::Steps => {}
     }
     effective
 }
 
-fn step_value(params: &LfoParams, frac: f64) -> f64 {
+fn step_table_value(params: &LfoParams, index: usize, local: f64) -> f64 {
     let count = usize::from(params.count.clamp(2, 32));
-    let pos = frac.clamp(0.0, 1.0) * count as f64;
-    let index = (pos.floor() as usize).min(count - 1);
-    let local = (pos - index as f64).clamp(0.0, 1.0);
+    let index = index.min(count - 1);
+    let local = local.clamp(0.0, 1.0);
     let (cur, glide) = params.steps[index];
     let cur = clamp_finite(f64::from(cur), 0.0, -1.0, 1.0);
     let next = clamp_finite(
@@ -298,6 +312,79 @@ fn step_value(params: &LfoParams, frac: f64) -> f64 {
     } else {
         cur
     }
+}
+
+/// Select the step directly from fractional phase without reconstructing the
+/// index from `frac * count`, which can round just below an exact boundary.
+fn step_value_fraction(params: &LfoParams, frac: f64) -> f64 {
+    let count = usize::from(params.count.clamp(2, 32));
+    let frac = frac.clamp(0.0, 1.0);
+    let mut index = ((frac * count as f64).floor() as usize).min(count - 1);
+    if index + 1 < count {
+        let boundary = (index + 1) as f64 / count as f64;
+        if frac >= boundary {
+            index += 1;
+        }
+    }
+    let local = ((frac - index as f64 / count as f64) * count as f64).clamp(0.0, 1.0);
+    step_table_value(params, index, local)
+}
+
+/// Keep the selected integer step separate from the local fractional phase.
+/// Boundary ticks are compared directly and may be promoted by the rounded
+/// absolute frame, so exact and snapped step edges select the new step.
+fn step_value_at_tick(
+    params: &LfoParams,
+    time: Clock,
+    anchor: f64,
+    cycles_per_tick: f64,
+    phase_offset: f64,
+    bpm: f64,
+) -> f64 {
+    let count = usize::from(params.count.clamp(2, 32));
+    let step_ticks = 1.0 / (cycles_per_tick * count as f64);
+    if !step_ticks.is_finite() || step_ticks <= 0.0 {
+        return 0.0;
+    }
+    let offset = phase_offset * count as f64;
+    let frame_allowed = time.frame.filter(|frame| {
+        frame.sample_rate > 0 && time.bpm.is_finite() && (20.0..=999.0).contains(&time.bpm)
+    });
+    let reached = |index: i64| {
+        let boundary = anchor + (index as f64 - offset) * step_ticks;
+        if !boundary.is_finite() {
+            return false;
+        }
+        if time.tick >= boundary {
+            return true;
+        }
+        frame_allowed
+            .is_some_and(|frame| frame.absolute >= tick_to_frame(boundary, bpm, frame.sample_rate))
+    };
+    let approximate = (time.tick - anchor) / step_ticks + offset;
+    let mut selected = if approximate.is_finite() {
+        sat_i64(approximate.floor())
+    } else {
+        0
+    };
+    for _ in 0..4 {
+        if reached(selected.wrapping_add(1)) {
+            selected = selected.wrapping_add(1);
+        } else if !reached(selected) {
+            selected = selected.wrapping_sub(1);
+        } else {
+            break;
+        }
+    }
+    let start = anchor + (selected as f64 - offset) * step_ticks;
+    let next = anchor + (selected.wrapping_add(1) as f64 - offset) * step_ticks;
+    let local = if start.is_finite() && next.is_finite() && next > start {
+        ((time.tick - start) / (next - start)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let index = selected.rem_euclid(count as i64) as usize;
+    step_table_value(params, index, local)
 }
 
 fn splitmix64(mut z: u64) -> u64 {
@@ -769,4 +856,116 @@ fn v4_finite_guard_no_alloc_and_block_size_invariance() {
     p.width = f32::NAN;
     p.rate = Rate::FreeHz(f64::NAN);
     assert!(Lfo::value(c, &p).is_finite());
+}
+
+#[test]
+fn v4_step_edges_preserve_selected_integer_step() {
+    use crate::motion::division::Feel;
+    let mut p = base_params(Shape::Steps);
+    p.rate = Rate::Sync(Division::new(4, Feel::Straight).unwrap());
+    p.count = 3;
+    p.steps[0] = (-1., 0.);
+    p.steps[1] = (1., 0.);
+    p.steps[2] = (0., 0.);
+    let expected = [-1., 1., 0.];
+    for bpm in [140., 150.] {
+        for cycle in [0, 1, 2, 5, 13] {
+            for step in 0..3 {
+                let tick = cycle as f64 * 960. + step as f64 * 320.;
+                let mut exact = at(tick);
+                exact.bpm = bpm;
+                assert_eq!(
+                    Lfo::value(exact, &p),
+                    expected[step],
+                    "exact bpm {bpm} cycle {cycle} step {step}"
+                );
+                let edge = (tick * 3000. / bpm).round() as i64;
+                for (delta, want) in [
+                    (-1, expected[(step + 2) % 3]),
+                    (0, expected[step]),
+                    (1, expected[step]),
+                ] {
+                    let frame = edge + delta;
+                    let clock = Clock {
+                        tick: frame as f64 * bpm / 3000.,
+                        frame: Some(Frame {
+                            absolute: frame,
+                            sample_rate: 48000,
+                        }),
+                        pattern: None,
+                        bpm,
+                        voice_start: 0,
+                        seed: Seed {
+                            note_tick: 0,
+                            key: 60,
+                        },
+                    };
+                    assert_eq!(
+                        Lfo::value(clock, &p),
+                        want,
+                        "frame bpm {bpm} cycle {cycle} step {step} delta {delta}"
+                    );
+                }
+            }
+        }
+    }
+    // Exact rational boundary 4/3 at 150 BPM without frame snapping.
+    let mut exact = at(1280.);
+    exact.bpm = 150.;
+    assert_eq!(Lfo::value(exact, &p), 1.);
+}
+
+#[test]
+fn v4_note_onset_gate_uses_rounded_absolute_frame() {
+    let mut p = triplet_square();
+    p.origin = Origin::Note;
+    let mut edge = at(6857. * 140. / 3000.);
+    edge.frame = Some(Frame {
+        absolute: 6857,
+        sample_rate: 48000,
+    });
+    edge.seed = Seed {
+        note_tick: 320,
+        key: 60,
+    };
+    assert_eq!(Lfo::value(edge, &p), 1.);
+    let mut before = edge;
+    before.tick = 6856. * 140. / 3000.;
+    before.frame = Some(Frame {
+        absolute: 6856,
+        sample_rate: 48000,
+    });
+    assert_eq!(Lfo::value(before, &p), 0.);
+
+    // A zero-fade delay edge rounded down also opens on its rounded frame.
+    p.delay_bars = 0.2; // 768 ticks after note onset 320 -> edge 1088.
+    let edge_frame = (1088.0_f64 * 3000.0 / 140.0).round() as i64;
+    assert_eq!(edge_frame, 23314);
+    let mut delayed = edge;
+    delayed.tick = edge_frame as f64 * 140. / 3000.;
+    delayed.frame = Some(Frame {
+        absolute: edge_frame,
+        sample_rate: 48000,
+    });
+    assert_eq!(Lfo::value(delayed, &p), 1.);
+    let mut before_delay = delayed;
+    before_delay.tick = (edge_frame - 1) as f64 * 140. / 3000.;
+    before_delay.frame = Some(Frame {
+        absolute: edge_frame - 1,
+        sample_rate: 48000,
+    });
+    assert_eq!(Lfo::value(before_delay, &p), 0.);
+
+    // Fade still uses fractional tick time after the gate opens.
+    let mut fade = triplet_square();
+    fade.origin = Origin::Note;
+    fade.fade_bars = 1.0;
+    assert_eq!(Lfo::value(edge, &fade), 0.);
+    let mut half = edge;
+    half.tick = 2240.;
+    half.frame = Some(Frame {
+        absolute: 48000,
+        sample_rate: 48000,
+    });
+    assert!((Lfo::value(half, &fade) - 0.5).abs() < 1e-6);
 }
