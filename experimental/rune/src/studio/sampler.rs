@@ -75,7 +75,7 @@ fn print(s: &mut Studio, source: ClipId, single: bool) {
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let u = p.scale;
     let a = &s.sampler;
-    let mut panel = el().key("sampler").size(w, h).fill(p.panel).child(
+    let mut panel = el().key("slice-editor").size(w, h).fill(p.panel).child(
         p.label("SLICE SAMPLER", 14., 780., p.accent)
             .absolute(20. * u, 20. * u),
     );

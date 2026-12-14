@@ -1,4 +1,5 @@
 use super::{Controller, Palette, Score, Studio};
+use rizzdaw_rune::controller::save::SaveTarget;
 use rune::{CloseResponse, El, FileDialogOptions, QuitResponse, Tx, el};
 use std::path::PathBuf;
 
@@ -10,6 +11,9 @@ pub enum Page {
     Edit,
     Notes,
     Drums,
+    Browser,
+    Routing,
+    Sampler,
     Output,
 }
 pub enum Transition {
@@ -20,6 +24,26 @@ pub enum Transition {
 }
 
 impl Studio {
+    pub fn save_current(&mut self, tx: &mut Tx) {
+        if let Some(target) = &mut self.target {
+            self.notice = match target.save(&mut self.song.ctl) {
+                Ok(()) => "Saved project".into(),
+                Err(e) => format!("Save failed: {e:#} · use Save as"),
+            };
+        } else {
+            save_dialog(self, tx, false);
+        }
+    }
+    pub fn freeze_track(&mut self) {
+        if let Some(id) = self.song.doc().tracks().get(self.track).map(|t| t.id()) {
+            self.run(|c| c.freeze_track(id));
+        }
+    }
+    pub fn thaw_track(&mut self) {
+        if let Some(id) = self.song.doc().tracks().get(self.track).map(|t| t.id()) {
+            self.run(|c| c.thaw_track(id));
+        }
+    }
     pub fn import(&mut self, path: &std::path::Path) {
         let Some(track) = self.song.doc().tracks().get(self.track).map(|t| t.id()) else {
             self.notice = "Add a track before import".into();
@@ -70,6 +94,7 @@ impl Studio {
         }
     }
     fn proceed(&mut self, action: Transition, tx: &mut Tx) {
+        let created = matches!(action, Transition::New(_));
         let path = match action {
             Transition::Open(path) => path,
             Transition::New(path) => match Controller::create(&path) {
@@ -94,6 +119,9 @@ impl Studio {
             Ok(song) => {
                 let style = self.style;
                 *self = Studio::new(song);
+                if created {
+                    self.target = SaveTarget::adopt(&self.song.ctl).ok();
+                }
                 self.style = style;
                 tx.focus("arrangement", false);
                 tx.instant();
@@ -185,7 +213,10 @@ pub fn save_dialog(s: &Studio, tx: &mut Tx, new: bool) {
                     return;
                 }
                 s.notice = match s.song.ctl.save_as(&path) {
-                    Ok(()) => format!("Saved {}", path.display()),
+                    Ok(()) => {
+                        s.target = SaveTarget::adopt(&s.song.ctl).ok();
+                        format!("Saved {}", path.display())
+                    }
                     Err(e) => format!("Save: {e:#}"),
                 };
             }
@@ -202,7 +233,7 @@ pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
         .key("workspaces")
         .role("tablist")
         .label("Workspace")
-        .size(610. * u, 36. * u);
+        .size(664. * u, 36. * u);
     let pages = [
         ("arrange", "Arrange", Page::Arrange),
         ("mixer", "Mixer", Page::Mixer),
@@ -210,11 +241,14 @@ pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
         ("edit", "Edit", Page::Edit),
         ("notes", "MIDI", Page::Notes),
         ("drums", "Drums", Page::Drums),
+        ("browser", "Browser", Page::Browser),
         ("export", "Export", Page::Output),
+        ("routing", "Mix Map", Page::Routing),
+        ("sampler", "Sampler", Page::Sampler),
     ];
     for (i, (key, title, tab)) in pages.into_iter().enumerate() {
         tabs = tabs.child(
-            p.control(key, title, 70., tab == s.page, move |s| s.switch(tab))
+            p.control(key, title, 61., tab == s.page, move |s| s.switch(tab))
                 .role("tab")
                 .focusable(tab == s.page)
                 .focus_selected(tab == s.page)
@@ -233,7 +267,7 @@ pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
                     tx.instant();
                     true
                 })
-                .absolute((14. + 74. * i as f32) * u, 4. * u),
+                .absolute((14. + 65. * i as f32) * u, 4. * u),
         );
     }
     bar = bar.child(tabs.absolute(0., 0.));
@@ -246,23 +280,32 @@ pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
     .enumerate()
     {
         bar = bar.child(
-            p.control(key, name, 61., false, |_| {})
+            p.control(key, name, 55., false, |_| {})
                 .on_press(move |s: &mut Studio, tx: &mut Tx| match i {
                     1 => open(s, tx),
                     _ => save_dialog(s, tx, i == 0),
                 })
-                .absolute((618. + 65. * i as f32) * u, 4. * u),
+                .absolute((677. + 59. * i as f32) * u, 4. * u),
         );
     }
     bar = bar.child(
-        p.control("import", "Import", 61., false, |_| {})
+        p.control("import", "Import", 55., false, |_| {})
             .on_press(|s: &mut Studio, tx: &mut Tx| import_dialog(s, tx))
-            .absolute(813. * u, 4. * u),
+            .absolute(854. * u, 4. * u),
     );
     if s.dirty() {
         bar = bar.child(
-            p.label("Edited", 11., 650., p.accent)
-                .absolute(884. * u, 10. * u),
+            p.label(
+                if w > 990. * u + 163. * u {
+                    "Edited"
+                } else {
+                    "●"
+                },
+                11.,
+                650.,
+                p.accent,
+            )
+            .absolute(918. * u, 10. * u),
         );
     }
     bar.child(super::edit::transport(s, p).absolute(w - 163. * u, 4. * u))
@@ -271,6 +314,8 @@ pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
 pub fn page(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     match s.page {
         Page::Mixer => super::mix::view(s, w, h),
+        Page::Routing => super::routing::view(s, p, w, h),
+        Page::Sampler => super::sampler::view(s, p, w, h),
         Page::Notes => super::notes::view(s, p, w, h),
         Page::Drums => super::drums::view(s, p, w, h),
         Page::Devices => super::fx::view(s, w, h),

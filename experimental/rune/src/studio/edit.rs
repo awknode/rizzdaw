@@ -10,6 +10,7 @@ use rune::{El, Key, KeyEvent, el};
 pub struct State {
     clipboard: ClipboardContents,
     grid: usize,
+    pub ghost: Option<[f32; 4]>,
 }
 const STEPS: [(&str, i64); 5] = [
     ("1/16", PPQ / 4),
@@ -29,7 +30,24 @@ impl Studio {
             .get(self.clip)
             .map(AsRef::as_ref)
     }
-    fn apply_action(&mut self, cmd: &str) {
+    pub(super) fn move_to(&mut self, id: rizz_core::ClipId, from: usize, to: usize, dx: i64) {
+        let Some(track) = self.song.doc().tracks().get(to) else {
+            return;
+        };
+        let dest = (from != to).then_some(track.id());
+        self.run(|c| c.move_clip_to(id, dx, dest));
+        if let Some(index) = self.song.doc().tracks()[to]
+            .clips()
+            .iter()
+            .position(|c| c.id() == id)
+        {
+            self.select_clip(to, index);
+        }
+    }
+    pub(super) fn drag_step(&self) -> i64 {
+        STEPS[self.edit.grid].1
+    }
+    pub(super) fn apply_action(&mut self, cmd: &str) {
         let step = STEPS[self.edit.grid].1;
         let pos = self.position;
         let bpm = self.song.doc().tempo().get();
@@ -298,28 +316,39 @@ pub fn dock(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 
 pub fn transport(s: &Studio, p: &Palette) -> El {
     let u = p.scale;
-    let mut strip = el().size(175. * u, 28. * u);
-    for (i, (cmd, text)) in [("tempo-down", "−"), ("tempo-up", "+"), ("loop", "Loop")]
+    let bpm = s.song.doc().tempo().get();
+    let mut tempo = el()
+        .key("tempo")
+        .role("slider")
+        .label("Tempo in BPM")
+        .focusable(true)
+        .focus_ring(2., 1., p.accent)
+        .size(73. * u, 28. * u)
+        .a11y_value(format!("{bpm:.1} BPM"))
+        .range_value(bpm, 20., 999.)
+        .on_step(|s: &mut Studio, step, _| {
+            let next = (s.song.doc().tempo().get() + step as f64).clamp(20., 999.);
+            s.run(|c| c.set_tempo(next));
+        })
+        .on_set_value(|s: &mut Studio, value, _| s.run(|c| c.set_tempo(value)));
+    for (i, (cmd, text)) in [("tempo-down", "−"), ("tempo-up", "+")]
         .into_iter()
         .enumerate()
     {
-        strip = strip.child(
-            p.control(
-                cmd,
-                text,
-                if i == 2 { 68. } else { 34. },
-                i == 2 && s.song.doc().loop_enabled(),
-                move |s| s.apply_action(cmd),
-            )
-            .label(
-                [
-                    "Decrease tempo by 1 BPM",
-                    "Increase tempo by 1 BPM",
-                    "Toggle loop",
-                ][i],
-            )
-            .absolute(i as f32 * 39. * u, 0.),
+        tempo = tempo.child(
+            p.control(cmd, text, 34., false, move |s| s.apply_action(cmd))
+                .role("presentation")
+                .focusable(false)
+                .absolute(i as f32 * 39. * u, 0.),
         );
     }
-    strip
+    el().size(146. * u, 28. * u)
+        .child(tempo.absolute(0., 0.))
+        .child(
+            p.control("loop", "Loop", 68., s.song.doc().loop_enabled(), |s| {
+                s.apply_action("loop")
+            })
+            .label("Toggle loop")
+            .absolute(78. * u, 0.),
+        )
 }

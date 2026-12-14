@@ -169,7 +169,7 @@ impl DocumentController {
                     .with_tracks(tracks)
                     .with_media(Arc::new(media.clone())),
             );
-            let limit = project::snapshot_limit(&next, engine_rate)?;
+            let limit = project::admission(&next, engine_rate, self.source())?;
             VerifiedSnapshot::capture(&path, &media, limit.min(remaining))?.import(
                 ImportOptions {
                     engine_rate: Some(engine_rate),

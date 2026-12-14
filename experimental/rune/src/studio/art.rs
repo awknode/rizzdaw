@@ -188,18 +188,20 @@ impl Palette {
         if meter_width > 60. * u {
             for (side, level) in s.master.iter().enumerate() {
                 let y = (18. + 9. * side as f32) * u;
-                head = head.child(
-                    el().size(meter_width, 5. * u)
-                        .absolute(800. * u, y)
-                        .fill(self.grid)
-                        .clip_soft(1.)
-                        .child(
-                            el().size(meter_width, 5. * u)
-                                .absolute(0., 0.)
-                                .fill(self.accent)
-                                .live_offset(level),
-                        ),
-                );
+                let mut meter = el()
+                    .size(meter_width, 5. * u)
+                    .absolute(800. * u, y)
+                    .fill(self.grid)
+                    .clip_soft(1.);
+                if s.playing {
+                    meter = meter.child(
+                        el().size(meter_width, 5. * u)
+                            .absolute(0., 0.)
+                            .fill(self.accent)
+                            .live_offset(level),
+                    );
+                }
+                head = head.child(meter);
                 for db in [12., 6., 3.] {
                     head = head.child(
                         el().size(1., 5. * u)
@@ -209,47 +211,100 @@ impl Palette {
                 }
             }
         }
-        let strip = el()
+        let mut strip = el()
             .size(w, 36. * u)
             .absolute(0., 52. * u)
             .fill(self.panel)
             .child(
-                self.label("ARRANGEMENT", 11., 750., self.dim)
-                    .absolute(17. * u, 11. * u),
-            )
-            .child(
-                self.control("tracks-up", "Up", 46., false, |s| s.scroll(-1))
-                    .absolute(169. * u, 4. * u),
-            )
-            .child(
-                self.control("tracks-down", "Down", 56., false, |s| s.scroll(1))
-                    .absolute(220. * u, 4. * u),
-            )
-            .child(
-                self.label(
-                    format!("{} bars   /   {}x", (s.song.end / BAR) as u32, s.zoom),
-                    12.,
-                    550.,
-                    self.dim,
+                self.control(
+                    "commands",
+                    "Commands   Ctrl+K",
+                    139.,
+                    false,
+                    super::commands::open,
                 )
-                .absolute(302. * u, 10. * u),
-            )
-            .child(
-                self.control("zoom-out", "Zoom out", 87., false, |s| {
-                    s.zoom_at(false, None)
-                })
-                .absolute(w - 320. * u, 4. * u),
-            )
-            .child(
-                self.control("zoom-in", "Zoom in", 80., false, |s| s.zoom_at(true, None))
-                    .absolute(w - 228. * u, 4. * u),
-            )
-            .child(
-                self.control("detail", "Clip inspector", 125., s.detail, |s| {
-                    s.detail = !s.detail
+                .absolute(14. * u, 4. * u),
+            );
+        let timeline = matches!(s.page, super::Page::Arrange | super::Page::Edit);
+        if timeline {
+            strip = strip
+                .child(
+                    self.control("tracks-up", "Up", 46., false, |s| s.scroll(-1))
+                        .absolute(169. * u, 4. * u),
+                )
+                .child(
+                    self.control("tracks-down", "Down", 56., false, |s| s.scroll(1))
+                        .absolute(220. * u, 4. * u),
+                )
+                .child(
+                    self.label(
+                        format!("{} bars   /   {}x", (s.song.end / BAR) as u32, s.zoom),
+                        12.,
+                        550.,
+                        self.dim,
+                    )
+                    .absolute(302. * u, 10. * u),
+                )
+                .child(
+                    self.control("zoom-out", "Zoom out", 87., false, |s| {
+                        s.zoom_at(false, None)
+                    })
+                    .absolute(w - 320. * u, 4. * u),
+                )
+                .child(
+                    self.control("zoom-in", "Zoom in", 80., false, |s| s.zoom_at(true, None))
+                        .absolute(w - 228. * u, 4. * u),
+                )
+                .child(
+                    self.control(
+                        "detail",
+                        "Clip inspector",
+                        125.,
+                        s.detail && s.page == super::Page::Arrange,
+                        |s| {
+                            s.detail = s.page == super::Page::Edit || !s.detail;
+                            s.switch(super::Page::Arrange);
+                        },
+                    )
+                    .absolute(w - 143. * u, 4. * u),
+                );
+        } else {
+            if let Some(track) = s.song.doc().tracks().get(s.track) {
+                let frozen = rizz_engine::freeze::is_frozen(track);
+                strip = strip
+                    .child(
+                        self.label(
+                            format!("{:02}    {}", s.track + 1, short(track.name(), 22)),
+                            13.,
+                            600.,
+                            self.ink,
+                        )
+                        .absolute(170. * u, 10. * u),
+                    )
+                    .child(
+                        self.control(
+                            "freeze-toggle",
+                            if frozen { "Thaw" } else { "Freeze" },
+                            81.,
+                            frozen,
+                            move |s| {
+                                if frozen {
+                                    s.thaw_track()
+                                } else {
+                                    s.freeze_track()
+                                }
+                            },
+                        )
+                        .absolute(w - 230. * u, 4. * u),
+                    );
+            }
+            strip = strip.child(
+                self.control("back-arrange", "Arrange   Esc", 125., false, |s| {
+                    s.switch(super::Page::Arrange)
                 })
                 .absolute(w - 143. * u, 4. * u),
             );
+        }
         let mut strip = strip.child(
             self.control("save-copy", "Save copy", 88., false, Studio::save)
                 .absolute(568. * u, 4. * u),
@@ -289,7 +344,7 @@ impl Palette {
             };
             strip = strip.child(button.absolute((440. + 64. * i as f32) * u, 4. * u));
         }
-        if s.zoom > 1 && s.recovery.candidate().is_none() {
+        if timeline && s.zoom > 1 && s.recovery.candidate().is_none() {
             let width = w - 1012. * u;
             if width >= 72. * u {
                 strip = strip.child(self.navigator(s, width).absolute(674. * u, 4. * u));
@@ -442,6 +497,20 @@ impl Palette {
                 }
                 let last = tracks[s.track].clips().len().saturating_sub(1);
                 match ev.key {
+                    rune::Key::Up | rune::Key::Down | rune::Key::Left | rune::Key::Right
+                        if s.page == super::Page::Edit && !ev.mods.alt =>
+                    {
+                        let Some(id) = s.selected().map(|c| c.id()) else {
+                            return false;
+                        };
+                        let (row, dx) = match ev.key {
+                            rune::Key::Up => (s.track.saturating_sub(1), 0),
+                            rune::Key::Down => ((s.track + 1).min(tracks.len() - 1), 0),
+                            rune::Key::Left => (s.track, -s.drag_step()),
+                            _ => (s.track, s.drag_step()),
+                        };
+                        s.move_to(id, s.track, row, dx);
+                    }
                     rune::Key::PageUp if ev.mods.alt => s.select_track(0),
                     rune::Key::PageDown if ev.mods.alt => s.select_track(tracks.len() - 1),
                     rune::Key::Home if ev.mods.alt => s.select_clip(s.track, 0),
@@ -703,6 +772,8 @@ impl Palette {
                 } else {
                     lift(color.mix(self.ink, 0.22), 0.34)
                 };
+                let clip_id = c.id();
+                let original = c.start().get();
                 let mut item = el()
                     .key(format!("clip-{}", c.id()))
                     .size(cw, ch)
@@ -731,6 +802,48 @@ impl Palette {
                         s.select_clip(i, j);
                         tx.instant();
                         tx.focus("arrangement", false);
+                    })
+                    .on_drag(move |s: &mut Studio, d, tx| {
+                        tx.instant();
+                        if d.cancelled() || d.dx.abs().max(d.dy.abs()) <= 4. {
+                            s.edit.ghost = None;
+                            return;
+                        }
+                        let grid = if d.press_mods().shift {
+                            1
+                        } else {
+                            s.drag_step()
+                        };
+                        let delta = (((d.dx / ppt / grid as f32).round() as i64)
+                            .saturating_mul(grid))
+                        .max(-original);
+                        let target = i.saturating_add_signed((d.dy / rh).round() as isize).clamp(
+                            first,
+                            (first + count)
+                                .min(s.song.doc().tracks().len())
+                                .saturating_sub(1)
+                                .max(first),
+                        );
+                        if d.phase == rune::Phase::Up {
+                            s.edit.ghost = None;
+                            if s.song
+                                .doc()
+                                .tracks()
+                                .get(i)
+                                .and_then(|t| t.clip(clip_id))
+                                .is_some_and(|c| c.start().get() == original)
+                            {
+                                s.move_to(clip_id, i, target, delta);
+                            }
+                            tx.focus("arrangement", false);
+                        } else {
+                            s.edit.ghost = Some([
+                                x + start.max(0.) + delta as f32 * ppt,
+                                ruler + (target - first) as f32 * rh + 3. * u,
+                                cw,
+                                ch,
+                            ]);
+                        }
                     });
                 if onset {
                     body = body.child(item);
@@ -796,6 +909,16 @@ impl Palette {
                 item = item.child(leaf);
                 body = body.child(item);
             }
+        }
+        if let Some([gx, gy, gw, gh]) = s.edit.ghost {
+            body = body.child(
+                el().key("clip-ghost")
+                    .absolute(gx, gy)
+                    .size(gw, gh)
+                    .radius(3. * u)
+                    .fill(self.accent.alpha(0.32))
+                    .border(1.5, self.accent),
+            );
         }
         s.viewport.set((left, ppt, width));
         s.cursor_position();

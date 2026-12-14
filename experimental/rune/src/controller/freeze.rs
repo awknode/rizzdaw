@@ -236,7 +236,7 @@ impl DocumentController {
                         "Select a track with native synth patterns"
                     );
                     // A larger pool can lower the file size allowance even for old media.
-                    let limit = project::snapshot_limit(&next, rate)?;
+                    let limit = project::admission(&next, rate, &source)?;
                     for media in next.media().values() {
                         let path = match resolve_verified_media(media, Some(&source))? {
                             MediaLocation::Absolute(p) | MediaLocation::Relative(p) => p,

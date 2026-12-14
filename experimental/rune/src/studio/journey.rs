@@ -232,6 +232,100 @@ fn new_import_save_and_reopen_through_rune_dialogs() -> anyhow::Result<()> {
 }
 
 #[test]
+fn drag_to_another_lane_can_be_cancelled_then_committed_as_one_edit() -> anyhow::Result<()> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/night-market/Night Market.rizz.json");
+    let score = Score::load(&path, true)?;
+    let clip = score.doc().tracks()[2].clips()[0].id();
+    let mut rt = Runtime::new(Studio::new(score), view, (1280., 720.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.settle_all();
+    let (x, y) = rt.find(&format!("clip-{clip}")).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 40., y + 39.);
+    rt.frame(0.016);
+    assert!(rt.state.edit.ghost.is_some());
+    rt.cancel_pointer();
+    rt.frame(0.016);
+    assert!(rt.state.edit.ghost.is_none());
+    assert!(!rt.state.song.ctl.undo_stack().is_dirty());
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 40., y + 39.);
+    rt.pointer_up(x + 40., y + 39.);
+    rt.frame(0.016);
+    assert_eq!(rt.state.track, 3, "{}", rt.state.notice);
+    assert_eq!(rt.state.selected().unwrap().id(), clip);
+    assert!(rt.state.selected().unwrap().start().get() > 0);
+    rt.click("Undo");
+    assert!(rt.state.song.doc().tracks()[2].clip(clip).is_some());
+    assert!(!rt.state.song.ctl.undo_stack().is_dirty());
+    Ok(())
+}
+
+#[test]
+fn showcase_mix_roundtrips_keep_sources_and_clip_recipes() -> anyhow::Result<()> {
+    for example in [
+        "afterglow/Afterglow-Mix.rizz.json",
+        "showcase/gravity/Gravity.rizz.json",
+        "showcase/neon-cathedral/Neon Cathedral.rizz.json",
+        "showcase/paper-lanterns/Paper Lanterns.rizz.json",
+    ] {
+        let original = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join(example);
+        let dir =
+            std::env::temp_dir().join(format!("rune-project-test-{}", rizz_core::ProjectId::new()));
+        fs::create_dir(&dir)?;
+        let _cleanup = CopyFolder(dir.clone());
+        for entry in fs::read_dir(original.parent().unwrap())? {
+            let entry = entry?;
+            if entry.path().is_file() {
+                fs::copy(entry.path(), dir.join(entry.file_name()))?;
+            }
+        }
+        let source = dir.join(original.file_name().unwrap());
+        let before = fs::read(&source)?;
+        let score = Score::load(&source, true)?;
+        let id = score.doc().tracks()[0].id();
+        let mute = !score.doc().tracks()[0].mute();
+        let mut rt = Runtime::new(Studio::new(score), view, (1280., 720.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.click("mixer");
+        rt.click(&format!("mix-mute-{id}"));
+        assert_eq!(
+            rt.state.song.doc().tracks()[0].mute(),
+            mute,
+            "{example}: {}",
+            rt.state.notice
+        );
+        rt.click("Undo");
+        assert!(!rt.state.song.ctl.undo_stack().is_dirty());
+        rt.click("Redo");
+        let saved = dir.join("Mix.rizz");
+        rt.click("save-as");
+        rt.resolve_file_dialog(Some(saved.clone())).unwrap();
+        rt.frame(0.016);
+        assert!(saved.is_file(), "{example}: {}", rt.state.notice);
+        let reopened = Score::load(&saved, true)?;
+        assert_eq!(reopened.doc().tracks()[0].mute(), mute);
+        assert_eq!(reopened.clips, rt.state.song.clips);
+        for (a, b) in rt
+            .state
+            .song
+            .doc()
+            .tracks()
+            .iter()
+            .zip(reopened.doc().tracks())
+        {
+            assert_eq!(a.id(), b.id());
+            assert_eq!(a.clips(), b.clips(), "{example}: {}", a.name());
+        }
+        assert_eq!(before, fs::read(source)?);
+    }
+    Ok(())
+}
+
+#[test]
 fn night_market_from_click_to_reopen() -> anyhow::Result<()> {
     let original = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/night-market");
     let temp = std::env::temp_dir().join(format!("rune-studio-{}", rizz_core::ProjectId::new()));

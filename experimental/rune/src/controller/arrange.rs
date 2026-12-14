@@ -157,15 +157,39 @@ impl DocumentController {
 
     /// Shift a clip on its current track by a signed number of ticks.
     pub fn move_clip(&mut self, clip: ClipId, delta: i64) -> Result<()> {
+        self.move_clip_to(clip, delta, None)
+    }
+
+    pub fn move_clip_to(
+        &mut self,
+        clip: ClipId,
+        delta: i64,
+        to_track: Option<TrackId>,
+    ) -> Result<()> {
         let current = self.arrange_clip(clip, Change::Placement)?;
-        if delta == 0 {
+        if let Some(id) = to_track {
+            let destination = self
+                .project()
+                .track(id)
+                .context("Missing destination track")?;
+            editable(destination)?;
+            ensure!(
+                !destination.clips().iter().any(|c| has_pair_marker(c)),
+                "Resolve destination comp or crossfade first"
+            );
+            ensure!(
+                !unlocked(current.passthrough())?.contains_key("org.rizzdaw.link"),
+                "Unlink before changing tracks"
+            );
+        }
+        if delta == 0 && to_track.is_none() {
             return self.audio.ensure_ready();
         }
         self.check_end(current, delta)?;
         self.edit(EditCommand::MoveClip {
             clip,
             dx: Ticks(delta),
-            to_track: None,
+            to_track,
         })
     }
 

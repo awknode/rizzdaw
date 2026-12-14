@@ -4,12 +4,16 @@ mod arrange;
 mod audio;
 mod drums;
 pub mod export;
+mod freeze;
 mod fx;
 mod ingest;
 mod mix;
 mod notes;
 mod project;
 pub mod recovery;
+mod routing;
+mod sampler;
+pub mod save;
 #[cfg(test)]
 mod tests;
 mod transport;

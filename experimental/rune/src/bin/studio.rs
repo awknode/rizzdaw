@@ -7,6 +7,8 @@ mod journey;
 
 #[path = "../studio/art.rs"]
 mod art;
+#[path = "../studio/commands.rs"]
+mod commands;
 #[path = "../studio/drums.rs"]
 mod drums;
 #[path = "../studio/edit.rs"]
@@ -19,6 +21,10 @@ mod mix;
 mod notes;
 #[path = "../studio/output.rs"]
 mod output;
+#[path = "../studio/routing.rs"]
+mod routing;
+#[path = "../studio/sampler.rs"]
+mod sampler;
 #[path = "../studio/score.rs"]
 mod score;
 #[path = "../studio/session.rs"]
@@ -32,6 +38,10 @@ use std::cell::Cell;
 use std::path::PathBuf;
 
 pub struct Studio {
+    sampler: sampler::State,
+    routing: routing::State,
+    commands: commands::State,
+    target: Option<rizzdaw_rune::controller::save::SaveTarget>,
     notes: notes::State,
     drums: drums::State,
     recovery: rizzdaw_rune::controller::recovery::Recovery,
@@ -85,6 +95,10 @@ impl Studio {
             .and_then(|t| t.clips().get(clip))
             .map_or(0, |c| c.start().get());
         Self {
+            sampler: Default::default(),
+            routing: Default::default(),
+            commands: Default::default(),
+            target: None,
             notes: Default::default(),
             drums: Default::default(),
             recovery: Default::default(),
@@ -364,10 +378,14 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         })
         .on_key_preview(|s: &mut Studio, ev, tx| {
             if ev.key == rune::Key::Escape {
+                if s.commands.is_open() {
+                    s.commands.close();
+                    return true;
+                }
                 if s.prompt.take().is_some() {
                     return true;
                 }
-                s.page = Page::Arrange;
+                s.switch(Page::Arrange);
                 tx.focus("arrangement", true);
                 return true;
             }
@@ -465,6 +483,9 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                     .absolute(w - 205. * scale, 7. * scale),
             ),
     );
+    if s.commands.is_open() && s.prompt.is_none() {
+        tree = tree.child(commands::view(s, &palette, w, h));
+    }
     if s.prompt.is_some() {
         tree = tree.child(session::confirmation(&palette, w, h));
     }
@@ -483,20 +504,26 @@ fn main() -> anyhow::Result<()> {
         min_size: Some((1100., 620.)),
         poll: Some(poll),
         on_key: Some(|s: &mut Studio, event, tx| {
-            if s.prompt.is_some() {
+            if s.prompt.is_some() || s.commands.is_open() {
                 return false;
             }
             match &event.key {
                 rune::Key::Command('o') => session::open(s, tx),
                 rune::Key::Command('i') => session::import_dialog(s, tx),
                 rune::Key::Command('n') => session::save_dialog(s, tx, true),
-                rune::Key::Command('s') => session::save_dialog(s, tx, false),
+                rune::Key::Command('s') if event.mods.shift => session::save_dialog(s, tx, false),
+                rune::Key::Command('s') => s.save_current(tx),
+                rune::Key::Command('k') => commands::open(s),
                 rune::Key::Command('1') => s.switch(Page::Arrange),
                 rune::Key::Command('2') => s.switch(Page::Mixer),
                 rune::Key::Command('3') => s.switch(Page::Devices),
                 rune::Key::Command('4') => s.switch(Page::Edit),
                 rune::Key::Command('5') => s.switch(Page::Notes),
                 rune::Key::Command('6') => s.switch(Page::Drums),
+                rune::Key::Command('7') => s.switch(Page::Browser),
+                rune::Key::Command('9') => s.switch(Page::Routing),
+                rune::Key::Text(k) if event.mods.alt && k == "3" => s.switch(Page::Sampler),
+                rune::Key::Text(k) if event.mods.alt && k == "5" => s.switch(Page::Routing),
                 rune::Key::Text(k) if event.mods.alt && k == "1" => s.switch(Page::Notes),
                 rune::Key::Text(k) if event.mods.alt && k == "2" => s.switch(Page::Drums),
                 rune::Key::Command('e') => s.switch(Page::Edit),
@@ -517,6 +544,10 @@ fn main() -> anyhow::Result<()> {
             ("edit", |s| s.switch(Page::Edit)),
             ("notes", |s| s.switch(Page::Notes)),
             ("drums", |s| s.switch(Page::Drums)),
+            ("commands", commands::open),
+            ("browser", |s| s.switch(Page::Browser)),
+            ("routing", |s| s.switch(Page::Routing)),
+            ("sampler", |s| s.switch(Page::Sampler)),
             ("export", |s| s.switch(Page::Output)),
         ],
         ..AppSpec::without_init("RizzDAW  /  Rune", (1440., 900.), view)
