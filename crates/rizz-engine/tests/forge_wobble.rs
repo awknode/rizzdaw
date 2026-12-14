@@ -94,3 +94,39 @@ fn tempo_changes_filter_and_audio() {
     assert!((slow.cutoff_hz(0) - fast.cutoff_hz(0)).abs() > 50.);
     assert!(a.iter().zip(b).any(|(x, y)| (x[0] - y[0]).abs() > 0.001));
 }
+
+#[test]
+fn guarded_polyphony_wrap_and_invalid_sample_recovery() {
+    use rizz_engine::forge_node::{Hooks, Stereo};
+    struct Bad;
+    impl Hooks for Bad {
+        fn inserts(&mut self, frame: i64, mix: Stereo) -> Stereo {
+            if frame == 3 {
+                [f32::INFINITY, f32::NAN]
+            } else {
+                mix
+            }
+        }
+    }
+    let mut p = Patch::wobble();
+    for osc in &mut p.oscillators {
+        osc.unison = 16;
+        osc.detune_cents = 100.;
+    }
+    let mut score = Vec::new();
+    for lane in 0..32 {
+        score.extend([note(lane, 0, 8), note(lane, 8, 16), note(lane, 16, 900000)]);
+    }
+    let mut n = ForgeNode::prepare(map(120.), p, &score).unwrap();
+    let positions: Vec<_> = (767960..768000).chain(0..100).collect();
+    let mut left = [0.; 140];
+    let mut right = left;
+    alloc_guard::assert_no_alloc(|| n.render_with(&positions, &mut left, &mut right, &mut Bad));
+    assert_eq!(n.invalid_samples(), 2);
+    assert!(
+        left.iter()
+            .chain(&right)
+            .all(|v| v.is_finite() && v.abs() < 100.)
+    );
+    assert!(left[100..].iter().any(|v| v.abs() > 0.001));
+}

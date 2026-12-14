@@ -258,7 +258,7 @@ impl ForgeNode {
                 usize::from(r.dest.0) >= CONTROLS
                     || !(-1.0..=1.).contains(&r.depth)
                     || !valid(r.source)
-                    || !r.via.is_none_or(valid)
+                    || r.via.is_some_and(|via| !valid(via))
             })
         {
             return Err(Error::InvalidPatch);
@@ -563,7 +563,11 @@ impl ForgeNode {
                 osc: &mut slot.osc,
             });
             let amp = 0.16 * gain * slot.sources.env[0];
-            dry[j] = slot.filter(&self.patch, raw).map(|x| x * amp);
+            let safe = clean(raw, &mut state.invalid);
+            dry[j] = clean(
+                slot.filter(&self.patch, safe).map(|x| x * amp),
+                &mut state.invalid,
+            );
         });
         // Feedback is a second pass. Residuals survive ENV1 finish and even
         // immediate reuse of a freed slot, until the last fade sample.
@@ -582,11 +586,185 @@ impl ForgeNode {
                 *out += value;
             }
         }
-        state.last = state.transition.mix(hooks.inserts(at, sum));
+        let inserted = clean(
+            hooks.inserts(at, clean(sum, &mut state.invalid)),
+            &mut state.invalid,
+        );
+        state.last = clean(state.transition.mix(inserted), &mut state.invalid);
         state.last
     }
 
     pub fn cutoff_hz(&self, slot: usize) -> f32 {
         self.state.slots.get(slot).map_or(0., |s| s.values[0])
+    }
+
+    pub fn invalid_samples(&self) -> u64 {
+        self.state.invalid
+    }
+
+    /// Call on a prelinked same-device pair. Swap storage, never drop it.
+    /// A different score or topology chases on the next frame instead.
+    pub fn transfer_from(&mut self, old: &mut Self) -> bool {
+        use std::mem::discriminant;
+        let a = &self.patch;
+        let b = &old.patch;
+        if self.map != old.map
+            || self.score_key != old.score_key
+            || a.voices.polyphony != b.voices.polyphony
+            || discriminant(&a.voices.mode) != discriminant(&b.voices.mode)
+            || a.voices.legato_only != b.voices.legato_only
+            || a.voices.constant_rate != b.voices.constant_rate
+            || a.parallel != b.parallel
+            || a.global != b.global
+            || a.filters.iter().zip(b.filters).any(|(x, y)| {
+                discriminant(&x.mode) != discriminant(&y.mode) || x.cascade != y.cascade
+            })
+            || a.oscillators.iter().zip(b.oscillators).any(|(x, y)| {
+                x.unison != y.unison || discriminant(&x.warp) != discriminant(&y.warp)
+            })
+        {
+            self.state.last = old.state.last;
+            self.state.next = Some(-1);
+            return false;
+        }
+        std::mem::swap(&mut self.state, &mut old.state);
+        true
+    }
+
+    /// Live jump only. Exactly one binary search per lane, then at most 32
+    /// gates in chronological order. No prefix render, even on repeated wraps.
+    fn chase(&mut self, at: i64, hooks: &mut impl Hooks) {
+        let rate = self.map.sample_rate();
+        let state = &mut *self.state;
+        state.transition.replace(state.last, rate);
+        state.voices = Voices::prepare(rate, self.patch.voices);
+        for slot in &mut state.slots {
+            slot.id = None;
+            slot.fade = Fade::default();
+            slot.last = [0.; 2];
+        }
+        hooks.seek(at);
+        state.cursor = self.edges.partition_point(|e| e.at < at);
+        let mut held = [None; SLOTS];
+        for (entry, lane) in held.iter_mut().zip(&self.lanes) {
+            let index = lane.partition_point(|n| n.off <= at);
+            *entry = lane.get(index).copied().filter(|n| n.start < at);
+        }
+        held.sort_unstable_by_key(|n| n.map(|n| (n.start, n.lane)));
+        for note in held.into_iter().flatten() {
+            self.edge(Edge { at, note, on: true }, hooks);
+        }
+        for slot in self.state.slots.iter_mut().filter(|s| s.id.is_some()) {
+            slot.snap_pitch = true;
+            for (env, p) in slot.env.iter_mut().zip(self.patch.envelopes) {
+                // Resolve the two ADSR stage boundaries in constant work.
+                // A logical unit clock makes both segments zero frames.
+                let instant = Adsr {
+                    attack_s: 0.,
+                    decay_s: 0.001,
+                    ..p
+                };
+                env.next(instant, 1);
+                env.next(instant, 1);
+            }
+        }
+    }
+
+    /// Overwrite planar outputs. A negative position means stopped. Exact
+    /// offline ranges must feed the full prefix from zero through this API.
+    pub fn render(&mut self, positions: &[i64], left: &mut [f32], right: &mut [f32]) {
+        self.render_with(positions, left, right, &mut ());
+    }
+
+    pub fn render_with(
+        &mut self,
+        positions: &[i64],
+        left: &mut [f32],
+        right: &mut [f32],
+        hooks: &mut impl Hooks,
+    ) {
+        left.fill(0.);
+        right.fill(0.);
+        for ((&at, l), r) in positions.iter().zip(left).zip(right) {
+            if at < 0 {
+                self.state.next = Some(-1);
+                self.state.last = [0.; 2];
+                continue;
+            }
+            if self.state.next.unwrap_or(0) != at {
+                self.chase(at, hooks);
+            }
+            self.state.next = at.checked_add(1);
+            [*l, *r] = self.sample(at, hooks);
+        }
+    }
+}
+
+fn clean(frame: Stereo, count: &mut u64) -> Stereo {
+    frame.map(|x| {
+        if !x.is_finite() {
+            *count = count.saturating_add(1);
+            0.
+        } else if x.is_subnormal() {
+            0.
+        } else {
+            x
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_core::{TempoBpm, Ticks};
+
+    #[test]
+    fn rounded_grid_edges_and_eight_bar_wrap() {
+        let map = ConstantTempoMap::new(TempoBpm::new(140.).unwrap(), 48000).unwrap();
+        let mut patch = Patch::wobble();
+        patch.lfos[0].shape = Shape::Square;
+        let n = ForgeNode::prepare(map, patch, &[]).unwrap();
+        let tick = |t| map.ticks_to_samples(Ticks(t)).get();
+        let value = |at| n.controls(at, &mut ()).shared[0];
+        assert_eq!(tick(320), 6857);
+        assert!(value(6856) < 0. && value(6857) > 0.);
+        assert_eq!(value(tick(8 * 3840)), value(0));
+    }
+
+    #[test]
+    fn chase_excludes_released_and_replays_boundary_once() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let first = CompiledNote {
+            lane: 0,
+            start: 0,
+            off: 100,
+            key: 60,
+            velocity: 64,
+            note_tick: -10,
+        };
+        let mut n = ForgeNode::prepare(
+            map,
+            Patch::wobble(),
+            &[
+                first,
+                CompiledNote {
+                    lane: 1,
+                    off: 200,
+                    ..first
+                },
+                CompiledNote {
+                    start: 100,
+                    off: 200,
+                    key: 65,
+                    ..first
+                },
+            ],
+        )
+        .unwrap();
+        n.render(&[100], &mut [0.], &mut [0.]);
+        assert_eq!(n.state.slots.iter().filter(|s| s.id.is_some()).count(), 2);
+        assert_eq!(n.state.slots[0].sources.env[0], 0.8);
+        assert_eq!(n.state.slots[1].seed.key, 65);
+        assert!(n.state.slots[1].sources.env[0] < 0.01);
     }
 }
