@@ -32,3 +32,9 @@ for fc in (20,80,500):
 - Inspected lead log `/tmp/opencode/nl1-8894eaf/b3-e128b29.log`: routing 11, routing_keys 3, routing_sends 3, routing_time 4, rt_safety 19, transport 10 and engine unit 73 passed, two diagnostic tests ignored. Builder reports 136 DSP passes. These are not my runs. App tests queued per packet; no Cargo, native UI, listening or performance checks by reviewer.
 
 I did not access forbidden sources (§0.2).
+
+## Re-review · `54fa144..b33dc68`
+
+**Approve on static review.** The previous stale HP finding is resolved. The audible handover checks device compatibility, owner and source IDs, tap and both delay lengths. A compatible swap carries both lines and the running detector. Re-enable carries pending audio but resets the built-in. Binding changes or incompatible edges leave new lines fresh and reset the transferred processor. Seek and completed stop set `reset_mix`; before the next processing chunk it clears both lines and resets bound built-ins. This resets the full dynamics state, including envelopes, not only HP. Gate uses fixed state; Compressor fills existing RMS storage. No new RT allocation found.
+
+Both new tests guard rendering across swaps and check the unused output. The first verifies actual onset, settling, compatible carry and silent rebind. The second distinguishes stale onset from lost delayed input after bypass. Independent timing check: `python3 -B -c 'from math import exp; print(64-32, [0.25*(1-exp(-i/96)) for i in (1,481)])'` → frame 32, approximate pad levels 0.00259 and 0.24833 ignoring the tiny closed floor, consistent with the assertions. `git diff --check 54fa144..b33dc68` → exit 0. Transport reset and latency mismatch were reviewed statically; the two new tests do not directly exercise those branches. No builds or Rust tests run by reviewer; lead owns pending results.
