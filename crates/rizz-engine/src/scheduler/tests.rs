@@ -69,12 +69,17 @@ fn every_identity_component_matters_even_after_slot_reuse() {
         assert!(m.begin(block, segment));
         let job = m.assign(0).unwrap();
         assert_eq!(job.generation, generation);
-        let replay = stale.map(|old| Ticket { generation: old.generation, ..job });
+        let replay = stale.map(|old| Ticket {
+            generation: old.generation,
+            ..job
+        });
         if let Some(old) = replay {
             assert!(!m.start(old, |_| panic!("generation replay")));
         }
         assert!(m.start(job, |s| *s += 1));
-        if let Some(old) = replay { assert!(!m.finish(old)); }
+        if let Some(old) = replay {
+            assert!(!m.finish(old));
+        }
         assert!(m.finish(job));
         for wrong in [
             Ticket { slot: 1, ..job },
@@ -105,7 +110,7 @@ fn rapid_edits_retain_every_plan_until_collected() {
     use crate::alloc_guard::assert_no_alloc;
     assert!(crate::alloc_guard::is_installed());
     let mut m = Model::new(1, [0u32]);
-    let [p2, p3, p4, p5, p6, p7] = [2,3,4,5,6,7].map(Plan::new);
+    let [p2, p3, p4, p5, p6, p7] = [2, 3, 4, 5, 6, 7].map(Plan::new);
     let drops = [&m.active, &p2, &p3, &p4, &p5, &p6, &p7].map(|p| p.drops.clone());
     let counts = || drops.each_ref().map(|n| n.load(Ordering::Relaxed));
     let mut expected = [0; 7];
@@ -113,7 +118,9 @@ fn rapid_edits_retain_every_plan_until_collected() {
     let job = m.assign(0).unwrap();
     assert!(m.start(job, |s| *s += 1));
     m.abort(Abort::Deadline);
-    for plan in [p2, p3, p4] { m.submit(plan).unwrap(); }
+    for plan in [p2, p3, p4] {
+        m.submit(plan).unwrap();
+    }
     assert_no_alloc(|| assert!(!m.swap()));
     assert!(m.finish(job));
     assert_no_alloc(|| assert!(!m.swap()));
@@ -125,7 +132,9 @@ fn rapid_edits_retain_every_plan_until_collected() {
     assert_eq!(m.owners(), (1, None, None, 3));
     assert!(m.recover_serial(|s| *s = 0));
     assert_no_alloc(|| assert!(!m.swap())); // retired 2, held 3, staged 4
-    for plan in [p5, p6, p7] { m.submit(plan).unwrap(); }
+    for plan in [p5, p6, p7] {
+        m.submit(plan).unwrap();
+    }
     for id in 2..=5 {
         let owners = (1, Some(id + 2), Some(id + 1), (5 - id) as usize);
         assert_eq!(m.owners(), owners);
@@ -141,14 +150,14 @@ fn rapid_edits_retain_every_plan_until_collected() {
     assert_eq!(m.owners(), (7, None, Some(1), 0));
     assert!(!m.begin(5, 0)); // stays serial
     assert_eq!(m.home(0), Some(&0));
-    assert_eq!(counts(), [0,1,1,1,1,0,0]);
+    assert_eq!(counts(), [0, 1, 1, 1, 1, 0, 0]);
     assert_eq!(m.collect(), Some(6));
     assert_no_alloc(|| assert!(!m.swap())); // flush old active
-    assert_eq!(counts(), [0,1,1,1,1,1,0]);
+    assert_eq!(counts(), [0, 1, 1, 1, 1, 1, 0]);
     assert_eq!(m.collect(), Some(1));
-    assert_eq!(counts(), [1,1,1,1,1,1,0]);
+    assert_eq!(counts(), [1, 1, 1, 1, 1, 1, 0]);
     m.shutdown_to_collector();
-    assert_eq!(counts(), [1;7]);
+    assert_eq!(counts(), [1; 7]);
 }
 
 struct Probe {
