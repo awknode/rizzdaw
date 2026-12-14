@@ -161,7 +161,7 @@ impl<'a> Selection<'a> {
         })
     }
 
-    fn pass(
+    pub(super) fn pass(
         &self,
         plan: &Arc<RenderPlan>,
         tap: Tap,
@@ -220,7 +220,7 @@ fn output_latency(doc: &Document, plan: &RenderPlan) -> Result<usize> {
     Ok(master + plan.master_latency() as usize)
 }
 
-struct Stereo {
+pub(super) struct Stereo {
     tap: Tap,
     left: Vec<f32>,
     right: Vec<f32>,

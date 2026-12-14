@@ -14,6 +14,69 @@ const RETURN: TrackId = TrackId::from_u128(2);
 const PULSE: TrackId = TrackId::from_u128(3);
 
 #[test]
+fn rejects_fault_silence_during_preroll() {
+    use rizz_engine::{
+        DspProcessorFactory, EngineConfig, MediaBuffer, MediaProvider, NoPlugins, compile,
+    };
+    struct Broken;
+    impl MediaBuffer for Broken {
+        fn channel_count(&self) -> usize {
+            1
+        }
+        fn frames(&self) -> usize {
+            96000
+        }
+        fn channel(&self, _: usize) -> &[f32] {
+            panic!("injected media fault")
+        }
+    }
+    impl MediaProvider for Broken {
+        fn decoded(&self, _: &MediaRef, _: u32) -> Option<Arc<dyn MediaBuffer>> {
+            Some(Arc::new(Broken))
+        }
+    }
+    let f = Fixture::new();
+    let pulse = (**f.doc.track(PULSE).unwrap()).clone().with_mute(false);
+    let doc = f.doc.clone().with_tracks(vec![Arc::new(pulse)]);
+    let plan = compile(
+        &doc,
+        &Broken,
+        &DspProcessorFactory,
+        &NoPlugins,
+        EngineConfig::new(48000, render::BLOCK),
+    )
+    .unwrap();
+    let selection = render::Selection::new(&doc, &f.request().ticks, &[]).unwrap();
+    let result = selection.pass(&Arc::new(plan), review::Tap::Master, 0, &mut || false);
+    assert!(matches!(result, Err(Error("render_fault", _))));
+}
+
+#[test]
+fn rejects_recipe_fallback_even_on_unselected_track_sharing_media() {
+    let f = Fixture::new();
+    for recipe in [json!({"version": 2, "instrument":"synth"}), json!(null)] {
+        let mut tracks = f.doc.tracks().to_vec();
+        let data = json!({"org.rizzdaw.pattern":recipe});
+        let clip = (*tracks[0].clips()[0])
+            .clone()
+            .with_passthrough(Passthrough::from_json(data.to_string()));
+        tracks[0] = Arc::new((*tracks[0]).clone().with_clips(vec![Arc::new(clip)]));
+        let doc = f.doc.clone().with_tracks(tracks);
+        fs::write(
+            &f.project,
+            encode_rizz(&doc, &Extensions::default(), &BuiltinParamCodec).unwrap(),
+        )
+        .unwrap();
+        let mut req = f.request();
+        req.tracks = vec![PULSE];
+        assert!(matches!(
+            req.execute(&mut || false),
+            Err(Error("unsupported_pattern", _))
+        ));
+    }
+}
+
+#[test]
 fn forged_wave_geometry_and_resample_expansion_fail_before_decode() {
     let f = Fixture::new();
     let path = f.dir.join("pulse.wav");
