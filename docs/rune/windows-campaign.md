@@ -252,3 +252,24 @@ Reverse (egui -> Rune):
 
 Conclusion: both frontends read each other's documents and produce identical
 audio through the shared engine on Windows.
+
+
+## Interaction frame-times under stress (scripted, iGPU, release)
+
+Scripted session (page switches, clip selection, zoom x3, play/stop) against
+the deterministic stress fixtures, RUNE_COMMIT_BUDGET_MS=4, snap-mode
+virtual time — per-commit CPU costs are real even though time is virtual:
+
+| fixture | frame cpu p99 | over 16.67ms budget | animating p95 |
+|---|---|---|---|
+| 32 tracks x 256 clips | 5.3 ms | 0/420 | 4.3 ms |
+| 128 x 1024 | 12.0 ms | 1/420 | 9.8 ms |
+| 128 x 10,000 | 24.3 ms | 26/420 (6%) | 19.5 ms |
+
+- Up to 128x1024 the UI holds 60fps through interaction; at the brutal
+  10k-clip extreme, input-driven commits hit 8.7ms+ dominated by apply (38%)
+  and view — visible stutter, worst frame 55ms (first-frame load).
+- Commit cost is view+layout dominated at moderate scale (text layout for
+  meters/labels), shifting to apply-dominated at extreme scale.
+- Numbers are pre-mixer-redesign baselines on the integrated Intel GPU;
+  re-measure after worker integration and on the RTX 4070.
