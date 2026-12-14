@@ -1,7 +1,10 @@
 //! Headless adapter for the desktop capture modules. Keep the contracts below
 //! in sync with apps/rizzdaw/src/capture.rs. Device supervision, audio callbacks,
 //! queue ownership, loss handling and WAV verification live in the shared files.
-use super::{Delivery, Input, InputDevice, Length, MAX_BARS, MAX_PASSES, Pass, Progress, Settings};
+use super::{
+    Delivery, Failure, Input, InputDevice, Length, MAX_BARS, MAX_PASSES, Pass, Progress, Settings,
+    check_pass_sizes,
+};
 use cpal::traits::{DeviceTrait, HostTrait};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -70,36 +73,39 @@ struct Batch {
 
 impl Batch {
     fn delivery(self) -> Delivery {
-        if let Some(reason) = self.fault {
-            return Err(reason);
-        }
         let count = self.files.len();
-        if count == 0 {
-            return Err("No frames recorded".into());
-        }
-        let mut passes = Vec::with_capacity(count);
-        for (i, saved) in self.files.into_iter().enumerate() {
-            // Never offer a prefix after early stop, a split, or filled gaps.
-            if saved.passes != count
+        // Validate before consuming the vector: a bad final part must not hide
+        // any earlier WAVs, even when the worker also reported a stream fault.
+        let incomplete = self.files.iter().enumerate().any(|(i, saved)| {
+            saved.passes != count
                 || saved.pass != i + 1
                 || saved.status != TakeStatus::Saved
                 || saved.part.offset != 0
                 || saved.part.capture_ns.is_some()
                 || !saved.part.silence.is_empty()
-            {
-                return Err(format!(
-                    "Incomplete or split recording · Check {}",
-                    saved.path.display()
-                ));
-            }
-            passes.push(Pass {
+        });
+        if self.fault.is_some() || incomplete || count == 0 {
+            return Err(Failure {
+                reason: self.fault.unwrap_or_else(|| {
+                    if count == 0 {
+                        "No frames recorded".into()
+                    } else {
+                        "Incomplete or split recording · WAVs kept in project folder".into()
+                    }
+                }),
+                paths: self.files.into_iter().map(|saved| saved.path).collect(),
+            });
+        }
+        Ok(self
+            .files
+            .into_iter()
+            .map(|saved| Pass {
                 path: saved.path,
                 tick: saved.ticks,
                 spec: saved.spec,
                 frames: saved.frames,
-            });
-        }
-        Ok(passes)
+            })
+            .collect())
     }
 }
 
@@ -207,7 +213,7 @@ pub(super) fn open(
     settings: Settings,
     punch: Option<(i64, i64)>,
 ) -> anyhow::Result<Box<dyn Input>> {
-    let prefs = Preferences {
+    let mut prefs = Preferences {
         device: settings.device,
         channel: settings.channel,
         stereo: settings.stereo,
@@ -230,7 +236,30 @@ pub(super) fn open(
     let shared = live.clone();
     let worker = thread::Builder::new()
         .name("take-writer".into())
-        .spawn(move || worker::record(folder, prefs, shared, bpm, tick))?;
+        .spawn(move || {
+            // Device discovery may block. Use the writer's actual route selection
+            // and exact pass grid here before opening any stream or creating WAVs.
+            let window = metronome::Window::new(&prefs)?;
+            if window.length > 0 {
+                let (device, config) = worker::input(&prefs)?;
+                let map = rizz_core::TempoBpm::new(bpm)
+                    .and_then(|tempo| rizz_core::ConstantTempoMap::new(tempo, config.sample_rate()))
+                    .map_err(|e| e.to_string())?;
+                check_pass_sizes(
+                    prefs.stereo,
+                    (1..=window.passes).map(|i| window.endpoint(map, i)),
+                )?;
+                // Pin the probed default for the worker's second lookup. A driver
+                // can still reconfigure; the post-close file limit is authoritative.
+                if prefs.device.is_none() {
+                    prefs.device = Some(device.id().map_err(|e| e.to_string())?.to_string());
+                }
+            }
+            if shared.stop.load(Relaxed) {
+                return Err("Recording cancelled".into());
+            }
+            worker::record(folder, prefs, shared, bpm, tick)
+        })?;
     Ok(Box::new(Recorder {
         live,
         trace,
@@ -282,7 +311,7 @@ impl Input for Recorder {
             self.worker.take()?.join().unwrap_or_else(|_| {
                 Err("Recording worker failed; inspect the project folder".into())
             });
-        Some(result.and_then(Batch::delivery))
+        Some(result.map_err(Failure::from).and_then(Batch::delivery))
     }
 
     fn progress(&self, bpm: f64) -> Option<Progress> {

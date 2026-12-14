@@ -6,6 +6,15 @@ use serde_json::{Map, Value};
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
 
+mod compressed;
+
+#[derive(PartialEq, Eq)]
+enum Format {
+    Wav,
+    Flac,
+    Mp3,
+}
+
 // Adding a third clip can invalidate a pair owned by either neighbor. Check
 // both the undoable metadata and any legacy side-map entries before doing I/O.
 fn check_placement(data: &Passthrough, legacy: Option<&Map<String, Value>>) -> Result<()> {
@@ -28,21 +37,30 @@ fn check_placement(data: &Passthrough, legacy: Option<&Map<String, Value>>) -> R
 
 #[derive(PartialEq, Eq)]
 struct Wave {
+    format: Format,
     channels: u16,
     rate: u32,
     frames: u64,
 }
 
-// Only fixed-width WAV gives us an exact frame bound without decoding. Skip
-// payloads by offset, never allocating based on an untrusted chunk length.
+// VerifiedSnapshot enforces this geometry before appending each decoded
+// packet and checks exact equality before resampling or publishing to cache.
 fn preflight(mut input: impl Read + Seek, size: u64) -> Result<Wave> {
     let mut riff = [0; 12];
     input
         .read_exact(&mut riff)
-        .context("Expected a PCM or float WAV file")?;
+        .context("Expected WAV, FLAC or MP3")?;
+    if &riff[..4] == b"fLaC" {
+        input.rewind()?;
+        return compressed::flac(input, size);
+    }
+    if &riff[..3] == b"ID3" || riff[0] == 0xff {
+        input.rewind()?;
+        return compressed::mp3(input, size);
+    }
     ensure!(
         &riff[..4] == b"RIFF" && &riff[8..] == b"WAVE",
-        "Import supports PCM and float WAV only"
+        "Expected PCM or float WAV, native FLAC or MPEG-1 Layer III MP3"
     );
     ensure!(
         u64::from(u32::from_le_bytes(riff[4..8].try_into()?)) + 8 == size,
@@ -105,6 +123,7 @@ fn preflight(mut input: impl Read + Seek, size: u64) -> Result<Wave> {
                     "Invalid WAV data chunk"
                 );
                 wave = Some(Wave {
+                    format: Format::Wav,
                     channels,
                     rate,
                     frames: len / align,
@@ -140,7 +159,7 @@ impl DocumentController {
             "Import exceeds resident budget or 64 MiB per file"
         );
         let rate = self.audio.map.sample_rate();
-        let wave = preflight(File::open(&path)?, size)?;
+        let wave = preflight(std::io::BufReader::new(File::open(&path)?), size)?;
         let mut media = MediaRef::new(
             MediaId::new(),
             absolute,
@@ -200,13 +219,22 @@ impl DocumentController {
             remaining >= size && (engine_frames == 0 || remaining >= cost),
             "Insufficient conversion workspace"
         );
+        if wave.format == Format::Flac {
+            // A corrupt FLAC packet can make the demuxer scan up to 16 MiB
+            // for sync. Allow for geometric growth and a temporary copy.
+            let scratch = 4 * size.min(16 << 20);
+            ensure!(
+                remaining.min(limit) >= size + scratch,
+                "Insufficient FLAC workspace"
+            );
+        }
         let snapshot = VerifiedSnapshot::capture(&path, &media, size.min(limit).min(remaining))?;
         // The path could have changed between probing and hashing. Validate
         // the geometry of the immutable bytes that actually enter the decoder.
         ensure!(
             snapshot.bytes().len() as u64 == size
                 && preflight(Cursor::new(snapshot.bytes()), size)? == wave,
-            "WAV changed during import"
+            "Audio changed during import"
         );
         let options = ImportOptions {
             engine_rate: Some(rate),
@@ -264,6 +292,80 @@ mod tests {
             wav[index] = byte;
             assert!(preflight(Cursor::new(&wav), wav.len() as u64).is_err());
         }
+    }
+
+    // Mono 48 kHz, two constant-zero FLAC frames of 4608 and 192 samples.
+    fn silence_flac() -> Vec<u8> {
+        let mut bytes = b"fLaC\x80\0\0\x22\x12\0\x12\0\0\0\x0b\0\0\x0b".to_vec();
+        bytes.extend(0x0bb8_00f0_0000_12c0u64.to_be_bytes());
+        bytes.extend([0; 16]); // no optional MD5
+        bytes.extend([0xff, 0xf8, 0x5a, 8, 0, 0x81, 0, 0, 0, 0x2b, 0x88]);
+        bytes.extend([0xff, 0xf8, 0x1a, 8, 1, 0, 0, 0, 0, 0x7b, 0xcc]);
+        bytes
+    }
+
+    fn silence_mp3() -> Vec<u8> {
+        // MPEG-1 Layer III, 128 kb/s at 48 kHz, zero spectral coefficients.
+        let mut frame = [0; 384];
+        frame[..4].copy_from_slice(&[0xff, 0xfb, 0x94, 0xc0]);
+        frame.repeat(5)
+    }
+
+    #[test]
+    fn compressed_inputs_enforce_exact_decoded_budget_and_undo() -> Result<()> {
+        let folder = Folder(std::env::temp_dir().join(format!("ingest-{}", ClipId::new())));
+        fs::create_dir(&folder.0)?;
+        let project = Controller::create(&folder.0.join("session.rizz"))?;
+        let mut ctl = Controller::open(project, true)?;
+        let track = ctl.project().tracks()[0].id();
+        let before = ctl.project().clone();
+        let budget = ctl.import_remaining;
+        let path = folder.0.join("silence.flac");
+        for claimed in [0, 4799, 4801, 0xf_ffff_ffffu64] {
+            let mut data = silence_flac();
+            data[18..26].copy_from_slice(&(0x0bb8_00f0_0000_0000 | claimed).to_be_bytes());
+            fs::write(&path, data)?;
+            assert!(ctl.import_audio(&path, track, 0).is_err());
+            assert_eq!(ctl.import_remaining, budget);
+            assert!(Arc::ptr_eq(&before, ctl.project()));
+        }
+        for (name, data, frames) in [
+            ("silence.flac", silence_flac(), 4800),
+            ("silence.mp3", silence_mp3(), 5760),
+        ] {
+            let path = folder.0.join(name);
+            fs::write(&path, data)?;
+            let start = ctl.import_remaining;
+            let clip = ctl.import_audio(&path, track, 0)?;
+            let media = ctl.project().tracks()[0].clip(clip).unwrap().media();
+            let pcm = ctl.native_audio(media).unwrap();
+            assert_eq!((pcm.num_channels(), pcm.frames()), (1, frames));
+            assert_eq!(ctl.import_remaining, start - 4 * frames as u64);
+            assert!(ctl.undo()?);
+            assert!(Arc::ptr_eq(&before, ctl.project()));
+            fs::remove_file(path)?;
+            assert!(ctl.redo()?);
+            assert!(Arc::ptr_eq(&pcm, &ctl.native_audio(media).unwrap()));
+            assert!(ctl.undo()?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn mp3_index_must_match_physical_frames() -> Result<()> {
+        let mut data = silence_mp3();
+        data[21..25].copy_from_slice(b"Info");
+        data[28] = 1;
+        data[32] = 4;
+        data[33..37].copy_from_slice(b"LAME");
+        data[54..57].copy_from_slice(&[0x24, 0x03, 0]); // 576 delay + 768 padding
+        let probe = |bytes: &[u8]| preflight(Cursor::new(bytes), bytes.len() as u64);
+        assert_eq!(probe(&data)?.frames, 3264);
+        data[32] = 5;
+        assert!(probe(&data).is_err());
+        data.pop();
+        assert!(probe(&data).is_err());
+        Ok(())
     }
 
     #[test]

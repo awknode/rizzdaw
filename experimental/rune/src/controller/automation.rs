@@ -240,12 +240,17 @@ impl DocumentController {
             .flatten()
             .filter(|&t| t >= 0)
         {
-            let shape = lane
-                .points
-                .iter()
-                .rev()
-                .find(|p| p.tick <= tick)
-                .map_or(Shape::Step, |p| p.shape);
+            // Smoothstep is parameterized by both endpoints. Inserting a
+            // guard strictly inside it changes even the unpunched side.
+            // Existing knots and complete replacement of a curve are safe.
+            let i = lane.points.partition_point(|p| p.tick <= tick);
+            let previous = i.checked_sub(1).map(|j| lane.points[j]);
+            ensure!(
+                i == lane.points.len()
+                    || !previous.is_some_and(|p| p.tick < tick && p.shape == Shape::Curved),
+                "Punch would split a curved segment · record across the complete curve"
+            );
+            let shape = previous.map_or(Shape::Step, |p| p.shape);
             let value = lane
                 .at(tick)
                 .context("Missing lane")?
@@ -336,6 +341,40 @@ mod tests {
         value: 1500.,
         shape: Shape::Step,
     };
+
+    #[test]
+    fn either_guard_inside_a_curve_rejects_the_whole_punch() -> Result<()> {
+        let (_dir, mut c) = session()?;
+        let target = DeviceTarget::Track(c.project().tracks()[0].id());
+        let id = c.insert_builtin(target, 0, BuiltinKind::Filter)?;
+        let key = "freq_hz";
+        c.edit_automation(
+            target,
+            id,
+            key,
+            None,
+            Some(Point {
+                shape: Shape::Curved,
+                ..A
+            }),
+        )?;
+        c.edit_automation(target, id, key, None, Some(B))?;
+        let doc = c.project().clone();
+        let mut pass = c.automation_lane(target, id, key)?;
+        assert_eq!(pass.at(240), Some(656.25));
+        for (start, end) in [(0, 480), (480, 960), (240, 720)] {
+            pass.points = vec![Point { tick: start, ..A }, Point { tick: end, ..B }];
+            let error = c.record_automation(&doc, target, &pass).unwrap_err();
+            assert!(error.to_string().contains("curved segment"));
+            assert!(Arc::ptr_eq(&doc, c.project()));
+            assert_eq!(c.automation_lane(target, id, key)?.at(240), Some(656.25));
+        }
+        // Guard exactly on the last knot must leave the curve untouched.
+        pass.points = vec![Point { tick: 961, ..A }];
+        c.record_automation(&doc, target, &pass)?;
+        assert_eq!(c.automation_lane(target, id, key)?.at(240), Some(656.25));
+        Ok(())
+    }
 
     #[test]
     fn pass_punches_only_covered_ticks_and_undo_restores_snapshot() -> Result<()> {
