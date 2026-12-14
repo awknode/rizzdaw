@@ -351,10 +351,11 @@ fn strip_width(mode: WidthMode, view_width: f32, count: usize, inset: f32) -> f3
         return base;
     }
     // In the expanded mode, distribute otherwise empty console surface across
-    // the mounted strips. The `+1` accounts for the pinned master, whose width
-    // follows the channel width. Many-channel projects remain at the dense
-    // expanded floor and scroll instead of shrinking below legible geometry.
-    let fill = (view_width - 44.0 - 12.0 - 2.0 * inset) / (count + 1).max(1) as f32;
+    // the mounted strips. The pinned master is capped at 200 points; widening
+    // the channels themselves is more useful than adding empty master chrome.
+    // Many-channel projects remain at the dense expanded floor and scroll
+    // instead of shrinking below legible geometry.
+    let fill = (view_width - 200.0 - 12.0 - 2.0 * inset) / count.max(1) as f32;
     fill.clamp(base, 184.0)
 }
 
@@ -1375,6 +1376,25 @@ fn bank_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if len == 0 {
         return false;
     }
+    if let Key::Text(text) = &event.key {
+        let mute = text.eq_ignore_ascii_case("m");
+        let solo = text.eq_ignore_ascii_case("s");
+        if mute || solo {
+            let Some(track) = s.song.doc().tracks().get(s.track) else {
+                return false;
+            };
+            let id = track.id();
+            let value = if mute { !track.mute() } else { !track.solo() };
+            s.run(|c| {
+                if mute {
+                    c.set_mute(id, value)
+                } else {
+                    c.set_solo(id, value)
+                }
+            });
+            return true;
+        }
+    }
     let index = match event.key {
         Key::Left => s.track.saturating_sub(1),
         Key::Right => (s.track + 1).min(len - 1),
@@ -1404,7 +1424,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let tracks = s.song.doc().tracks();
     let mode = width_mode(w);
     let strip_w = strip_width(mode, w, tracks.len(), t.inset);
-    let master_w = strip_w + if master_w_extra(mode) { 44.0 } else { 34.0 };
+    let master_w = master_width(strip_w, mode);
     let gutter = 12.0;
     let bank_w = (w - master_w - gutter - 2.0 * t.inset).max(160.0);
     let strip_h = (h - 56.0 - t.inset).max(220.0);
@@ -1438,7 +1458,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .focus_ring(2.0, 2.0, t.accent)
         .on_key(move |s: &mut Studio, event, tx| bank_key(s, event, tx))
         .child(strips);
-    let hint = "M mute · S solo · drag · Shift fine · double-click reset · click a value to type";
+    let hint = "M mute · S solo · ←/→ channel · drag · Shift fine · double-click reset · click a value to type";
     el().key("mix-panel")
         .role("group")
         .label("Mixer")
@@ -1472,8 +1492,16 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .child(strip(s, None, master_w, strip_h, mode, t).absolute(t.inset + bank_w + gutter, 56.0))
 }
 
-fn master_w_extra(mode: WidthMode) -> bool {
-    mode != WidthMode::Narrow
+fn master_width(strip_w: f32, mode: WidthMode) -> f32 {
+    let extra = if mode == WidthMode::Narrow {
+        34.0
+    } else {
+        44.0
+    };
+    // Wide projects benefit from adaptive channels, but the output bus only
+    // needs enough extra room for its status text. Cap its growth instead of
+    // turning the pinned strip into a decorative side panel.
+    strip_w.min(156.0) + extra
 }
 
 #[cfg(test)]
@@ -1570,6 +1598,9 @@ mod tests {
         let expanded = strip_width(WidthMode::Expanded, 1920.0, 9, 16.0);
         assert!(expanded > 175.0 && expanded <= 184.0);
         assert_eq!(strip_width(WidthMode::Expanded, 1920.0, 128, 16.0), 156.0);
+        assert_eq!(master_width(104.0, WidthMode::Narrow), 138.0);
+        assert_eq!(master_width(128.0, WidthMode::Standard), 172.0);
+        assert_eq!(master_width(184.0, WidthMode::Expanded), 200.0);
     }
 
     #[test]
@@ -1632,6 +1663,10 @@ mod tests {
         rt.click(&format!("mix-select-{first}"));
         key(&mut rt, Key::Right);
         assert_eq!(rt.state.track, 1);
+        key(&mut rt, Key::Text("m".into()));
+        assert!(rt.state.song.doc().tracks()[1].mute());
+        key(&mut rt, Key::Text("S".into()));
+        assert!(rt.state.song.doc().tracks()[1].solo());
 
         let volume_before = rt.state.song.doc().master().volume_db().get();
         rt.click("mix-volume-master");
