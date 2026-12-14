@@ -228,3 +228,34 @@ both exited 0. Evidence only. No builds, Cargo, runtime tests, fault injection
 or platform gates run (static scope). No contract or dependency requests.
 Lead: regress the three cases before acceptance. I did not access forbidden
 sources (§0.2).
+
+## Final persistence verdict · `af2423241df19accbbaaebeb2a57bfb6ceece790`
+
+**Approve on static review.** `abc369d516ac8f93678295cb4ea08078165ae08d`
+adds the three regressions; `af24232` closes all three. No further CR-002
+passthrough or verified-save blocker found. Paths below are in `crates/rizz-persist/`.
+
+1. **Studio detachment.** `tests/native_slot.rs:115–148` supplies the side
+   map directly. Traced actual desktop detachment (`apps/rizzdaw/src/session.rs:349–353,539–543`):
+   `src/mapping/passthrough.rs:71–85` moves only the project key. On comparison,
+   lines 310–319 now repack the merged clip with its original rejected score
+   token, using the same replacement as reopen (`src/project/score_bounds.rs:53–78,116–140`).
+   Save and recovery share this check (`src/save.rs:280,346`, `src/autosave/session.rs:222`).
+2. **Exact-budget pretty JSON.** `tests/native_slot.rs:150–173` exercises
+   131061 ASCII bytes plus 11 syntax bytes with `NoCodec` and `Known`.
+   Both writers call `for_save` (`src/project.rs:93`, `src/save.rs:308`).
+   Previously rejected spans take precedence; otherwise only the expanded
+   score is compacted and a still-rejected live score fails serialization
+   (`src/project/score_bounds.rs:162–219`).
+3. **Repeated backing clip `id`.** `src/project.rs:185–200` and
+   `src/project/score_bounds.rs:12–34,85–114` check original score-bearing
+   bytes even below 128 KiB. A repeated decoded key now propagates
+   `InvalidValue` before slot lifting, including after container decode.
+   `tests/native_slot.rs:175–191` covers both codecs with and without padding.
+
+Embedded fields still beat stale supplements. Only the direct score token
+is replaced. Verification still requires both snapshot equality and independent
+re-encoding without side data before rename (`src/mapping.rs:281–290`,
+`src/save.rs:346–351,379–393`). `git show --check abc369d af24232` and
+`git diff --check abc369d^..af24232` exited 0. No builds or tests run;
+integrated tests pending. I did not access forbidden sources (§0.2).
