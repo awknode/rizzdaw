@@ -585,6 +585,42 @@ mod tests {
     }
 
     #[test]
+    fn splitter_hover_uses_the_smooth_studio_tween() -> anyhow::Result<()> {
+        let mut rt = full_studio_runtime()?;
+        rt.frame(0.0);
+        let (x, y) = rt
+            .find("resize-bottom")
+            .expect("bottom splitter is visible while the slot is open");
+        rt.pointer_move(x, y);
+        rt.frame(1.0 / 60.0);
+        let hover = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("resize-bottom"))
+            .map(|e| e.hover)
+            .unwrap_or(0.0);
+        assert!(
+            hover > 0.001 && hover < 0.999,
+            "one frame into hover the highlight should be tweening, not instant; hover={hover}"
+        );
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+        rt.pointer_move(x, y - 30.0);
+        rt.frame(1.0 / 60.0);
+        let hover = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("resize-bottom"))
+            .map(|e| e.hover)
+            .unwrap_or(0.0);
+        assert!(
+            hover > 0.001 && hover < 0.999,
+            "one frame after hover ends the highlight should ease out, not cut; hover={hover}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn splitter_drag_updates_only_the_active_tabs_height() -> anyhow::Result<()> {
         let mut rt = full_studio_runtime()?;
         rt.update(|s, _| {

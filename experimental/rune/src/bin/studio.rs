@@ -547,6 +547,10 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .w_full()
         .h_full()
         .fill(palette.bg)
+        // Most studio controls set only hover visuals, not curves. Give the whole
+        // main window the same quick tween the arrangement controls use instead
+        // of letting those stragglers fall back to instant hover flips.
+        .hover_motion_within(hover_enter(), hover_exit())
         .on_drop_files(|s: &mut Studio, paths, tx| {
             if s.prompt.is_none()
                 && !s.commands.is_open()

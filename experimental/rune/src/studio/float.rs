@@ -199,6 +199,9 @@ fn frame(s: &Studio, w: f32, h: f32, panel: Panel, content: El) -> El {
         .key(format!("{}-window", panel.key()))
         .size(w, h)
         .fill(p.bg)
+        // Shared windows have separate roots, so the main window's inherited
+        // hover curves do not reach their embedded panels.
+        .hover_motion_within(super::art::hover_enter(), super::art::hover_exit())
         .child(
             rune::row()
                 .key("float-strip")
