@@ -64,6 +64,7 @@ pub struct Ports {
     restored: AtomicBool,
     disabled: AtomicBool,
     failed_once: AtomicBool,
+    requires_rollback: AtomicBool,
 }
 
 impl Ports {
@@ -102,6 +103,9 @@ impl Ports {
         if CASE == Some("refuse") && !active {
             return false;
         }
+        if active {
+            self.requires_rollback.store(false, Ordering::Relaxed);
+        }
         self.disabled.store(!active, Ordering::Relaxed);
         true
     }
@@ -112,8 +116,12 @@ impl Ports {
             || (matches!(CASE, Some("key" | "change" | "fail"))
                 && self.count(true) == 2
                 && !self.disabled.load(Ordering::Relaxed))
-            || (CASE == Some("fail") && !self.failed_once.swap(true, Ordering::Relaxed))
+            || self.requires_rollback.load(Ordering::Relaxed)
         {
+            return Err(PluginError::Message("layout activation refused"));
+        }
+        if CASE == Some("fail") && !self.failed_once.swap(true, Ordering::Relaxed) {
+            self.requires_rollback.store(true, Ordering::Relaxed);
             return Err(PluginError::Message("layout activation refused"));
         }
         Ok(())

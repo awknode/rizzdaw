@@ -182,8 +182,9 @@ fn inactive_key_still_requires_table_and_latency_is_real() {
         let mut left = [1., 0., 0.];
         let mut right = [-0.5, 0., 0.];
         let mut main = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut out_channels = main;
         let mut inputs = [bus(&mut main), zeroed()];
-        let mut output = bus(&mut main);
+        let mut output = bus(&mut out_channels);
         let mut data = ProcessData {
             numSamples: 3,
             numInputs: 1,
@@ -382,8 +383,9 @@ fn in_place_gain_handles_ramps_steps_and_empty_flush() {
         let mut left = [1.0; 6];
         let mut right = [-0.5; 6];
         let mut buffers = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut out_channels = buffers;
         let mut input = bus(&mut buffers);
-        let mut output = bus(&mut buffers);
+        let mut output = bus(&mut out_channels);
         data.numSamples = 6;
         data.numInputs = 1;
         data.inputs = &mut input;

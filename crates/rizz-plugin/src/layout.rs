@@ -108,11 +108,19 @@ pub struct Inventory {
     inputs: Ports,
     outputs: Ports,
     /// True only for a verified, usable native note input at physical index 0.
-    pub notes: bool,
-    pub precision: Precision,
+    notes: bool,
+    precision: Precision,
 }
 
 impl Inventory {
+    pub fn notes(&self) -> bool {
+        self.notes
+    }
+
+    pub fn precision(&self) -> Precision {
+        self.precision
+    }
+
     /// Call again after state restore, list changes and negotiation (even if
     /// declined). Adapters verify native type, stereo arrangement and flags.
     pub fn capture<E>(
