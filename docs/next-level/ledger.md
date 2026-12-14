@@ -90,10 +90,10 @@ scheduled separately, at most four jobs across the host.
 | Q4 | T-213 | A | A | ready | Next Astra slot; policy draft only |
 | Q5 | T-214 | F | F | review | `88baef9` seven Python tests; Windows pending |
 | Q7 | T-215 | F | F | review | `e404046` fake capture journey runs inside worker tests; GUI case separate |
-| V0 | T-216 | A | A | review | `a16992f` resolves `0b14d42`; signed off `9092e50`; integrator CR pending |
+| V0 | T-216 | A | A | accepted | [Sign-off](../evidence/T-216-review-linux.md) `9092e50`, `4d8ebd5` + `9425809`; [CR-014](../changes/CR-014.md) |
 | M0 | T-217 | A | A | accepted | [Review](../evidence/T-217-review-linux.md) `efd1bd4`; integrated `41a8e09`, [CR-013](../changes/CR-013.md) |
-| X0 | T-218 | A | A | review | `9c71fba` standalone oversampler and template checks |
-| A1 | T-219 | A | A | review | `c1274c1` separates descriptor and acceptance bands |
+| X0 | T-218 | A | A | review | `9c71fba`, review `fd614d9` approved; registration pending |
+| A1 | T-219 | A | A | active | `bdb84ca` requests kick gating and boundary corrections |
 | G0 | T-220 | A | A | ready | Style-pack design; waiting for Astra slot |
 | U0 | T-221 | A | A | ready | UX boundary; waiting for Astra slot |
 | K8 | T-222 | F | F | blocked | `dd96b30` 8-bar build requires split pattern or further wiring |
@@ -112,7 +112,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 
 | Card | Task | Builder | Review | State | Prerequisites / lease |
 |---|---|---|---|---|---|
-| B0 | T-225 | A | A | review | `1420981` → `04aadbb`; red test run pending |
+| B0 | T-225 | A | A | blocked | `1420981` → `04aadbb`; 2 green/7 red; `60fef5f` flags v1 dangling output/send alias |
 | B1 | T-226 | A | A | blocked | B0; exclusive plan.rs/render.rs, sequence V8/M2 hooks |
 | B2 | T-227 | F | A | blocked | B1; add new compatibility tests only |
 | B3 | T-228 | A | A | blocked | B1 + X0; device key interface |
@@ -121,7 +121,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B6 | T-231 | F | F | blocked | B2 + B3 + U0; coordinate U1 and W1 |
 | B7 | T-232 | F | F | blocked | B5 + B6 |
 | B8 | T-233 | F | A | blocked | B2 + B3 + B5; J7 |
-| W0 | T-234 | A | A | review | `1420981` → `0c13c46`; 32 tracks, immediate +2.4% reported; verify and review |
+| W0 | T-234 | A | A | review | `1420981` → `0c13c46`; 32 tracks, immediate +2.4% reported; app/UI tests 583 passed, 23 ignored |
 | W1 | T-235 | F | A | blocked | W0; integrator wires shared app paths |
 | W2 | T-236 | F | F | blocked | W1 + B6; serialize shared mixer view-model |
 | W3 | T-237 | F | F | blocked | W1; NL2 extra panels |
@@ -199,3 +199,24 @@ requires V4. Runtime, allocation, persistence and milestone gates are open.
 After both `task/T-217-nl-m0` (`efd1bd4`) and the preview (`b36bdc7`)
 were pushed, the retirement check passed and T-217's checkout was removed.
 Both branches retain all design and review commits.
+
+### Forge design acceptance and second wave
+
+V0 is accepted as a design, not as playable DSP. Two schema checks passed.
+The standalone `rustc` harness and `cargo test --locked -p rizz-dsp --features
+forge-contracts --test forge_contracts` each reported 2 passed, 14 failed,
+0 ignored, as required on the unimplemented DSP contracts. `cargo test
+--locked -p rizz-dsp --lib motion::division` passed both cases. DSP Clippy
+with `--all-targets --features forge-contracts -- -D warnings`, workspace
+format check and asset check passed. V1–V5 packets reference the relocated
+interfaces. The playback and persistence work in CR-014 is due by V8/V9.
+
+Base `9425809` for all four cards below; same private worktree convention.
+V3 gets an additional Astra DSP review per the RT rule.
+
+| Card | Task | Builder | Review | State | Scope |
+|---|---|---|---|---|---|
+| V1 | T-238 | A | A | active | Tables and oscillator |
+| V2 | T-239 | A | A | active | ZDF filters |
+| V3 | T-240 | F | F + A | active | ADSR envelopes |
+| V4 | T-241 | F | A | active | Musical LFOs; M1 waits on V4 |
