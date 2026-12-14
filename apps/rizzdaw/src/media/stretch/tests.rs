@@ -118,6 +118,10 @@ fn worker_replaces_only_trimmed_audio_in_one_undoable_persistent_edit() {
 #[test]
 fn stale_and_failed_renders_leave_no_media_or_undo_entry() {
     let (_dir, mut s, request) = fixture();
+    // Cancellation can precede directory creation. Start with an empty
+    // directory so remove_dir below always checks for orphaned output.
+    let folder = s.paths.local.join("Prints");
+    fs::create_dir_all(&folder).unwrap();
     s.stretch(request).unwrap();
     s.apply(ModelAction::Edit(EditCommand::SetClipGain {
         clip: request.clip,
@@ -130,7 +134,6 @@ fn stale_and_failed_renders_leave_no_media_or_undo_entry() {
     assert_eq!(s.document(), &changed);
     assert_eq!(s.undo_len(), history);
     assert_eq!(s.media.loaded_paths.len(), 1);
-    let folder = s.paths.local.join("Prints");
     fs::remove_dir(&folder).unwrap();
     fs::write(folder, "not a directory").unwrap();
     s.stretch(request).unwrap();
