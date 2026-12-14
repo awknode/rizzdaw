@@ -375,3 +375,54 @@ Ctrl+5 opens MIDI; every piano-roll cell is semantic
 ("A#4 · tick 0 · Add note"). Scripted: tap empty cell -> "Add note" cell
 count drops 374 -> 372 (note plus its span/handle); Ctrl+Z -> exactly 374
 restored. Note addition and undo numerically verified.
+
+
+## W2 browser integration (cf1ba57)
+
+The production sample browser landed (worker final commit 10c9795):
+persistent filesystem locations, incremental library indexing with
+latest-wins bounded workers, search/filter/sort with BPM+key metadata,
+virtualized rows, bounded cancellable preview decode, independent
+RT-safe audition (atomics-only audio callback), clickable breadcrumbs,
+and asynchronous undoable arrangement imports with verified-snapshot
+TOCTOU re-checking.
+
+Integrator review notes:
+- rizz-media change is additive-only: DecodeLimit/BoundedDecode/
+  decode_file_bounded; the unlimited decode path is behavior-preserving
+  (reviewed line by line). Documented as preview-prefix, never a
+  document source. Byte-identical to the worker's fully-gated tree.
+- Conflicts were trivial and pre-flighted: studio.rs poll ordering
+  (kept both mix and browser polls; browser poll is unconditional by
+  design so audition/imports continue across pages) and freeze.rs test
+  canonicalization (semantically identical both sides; kept HEAD).
+- Import state machine: capture/verify/decode/resample off-thread,
+  document mutation in one undoable gesture on the controller thread,
+  budget re-check at completion, corrupt imports fail atomically.
+- Drag payload is typed (BrowserFileDrag) with cross-page hover
+  handoff; drop coordinate math bounds-checked.
+- Worker ran the full root gate on their branch: fmt/clippy/test/
+  test-fault/deny/cleanroom all PASS (184-file scan). Root workspace
+  content in the integration is byte-identical for shared crates.
+- Worker caveat carried forward: audible audition through real Windows
+  hardware not manually verified; null/cursor-tested only. Integrator
+  to spot-check.
+
+
+## Browser independent verification on the integrated build (cf1ba57)
+
+Scripted against the release binary with a seeded corpus location
+(%LOCALAPPDATA%/RizzDAW-Rune/browser/browser.json):
+
+- render: 42 rows from the seeded corpus, sidebar/places/search/preview
+  panels all present, clickable breadcrumbs visible;
+- search: typing "kick" filtered 42 -> 2 rows, correct rows only;
+- select: row highlights, preview panel shows waveform, duration,
+  rate/channels, persisted 80% volume restored from preferences;
+- import end-to-end: double-click row -> async verified import ->
+  "Kick 128bpm Cm loop, bar 1.00, 0.40 bars" in the arrangement with
+  "Imported ..." completion notice;
+- undo atomicity: one Ctrl+Z removes the entire import gesture;
+- audition on real hardware: RIZZ_AUDIO=1, tap Play -> button flips to
+  Stop (playing), zero errors/panics in stderr. Worker's last open
+  caveat closed.
