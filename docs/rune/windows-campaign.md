@@ -335,3 +335,18 @@ WGPU_ADAPTER_NAME=NVIDIA confirmed discrete selection in the log
 ("NVIDIA GeForce RTX 4070 Laptop GPU ... WGPU_ADAPTER_NAME"). stress-128-1024
 mixer: p99 8.2ms, 1/360 over budget vs Intel p99 5.1ms — frame cost is
 CPU-side dominated (submission/layout), GPU choice is not the UI bottleneck.
+
+
+## Mixer interaction verification (scripted, semantic)
+
+The redesigned mixer exposes complete accessibility semantics per strip:
+mix-volume/mix-mute/mix-solo/mix-pan/mix-peak/mix-select/mix-strip-<trackid>
+keys, slider readouts ("Edit Lanterns volume: -1.00 dB"), toggle states
+(["focused","checked"] + "Currently on. Press to toggle."), peak-reset help.
+
+Scripted verification on Night Market (semantic tree assertions):
+- drag mix-volume-<Lanterns> 60px down: readout -1.00 -> -6.87 dB (single
+  commit gesture model — preview then exactly one edit).
+- tap mix-mute-<Lanterns>: a11y state becomes ["focused","checked"], help
+  "Currently on".
+- Ctrl+Z twice: volume restored to -1.00 dB — undo covers mixer edits.
