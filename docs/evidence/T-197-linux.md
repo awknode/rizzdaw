@@ -69,3 +69,41 @@ and preview length/channel mapping. Verify the actual desktop opt-in path and
 generation updates separately; worker tests inject real M1 handles directly.
 No Cargo, clippy, platform gates, physical audition or memory profiling run
 in this assignment. Broader consumer audits and independent review pending.
+
+## Review repairs on combined desktop · 2026-12-14
+
+Base `f997ce1` contains the desktop connections above. Regression tests first
+(`c5c0b39`), implementation and reset/shutdown cleanup test `35b1ed9`.
+
+- `Media::poll` passes the live `audio.pages.generation` to `Edit::commit`.
+  Refresh still saves work, but an earlier rebind in the same poll can no
+  longer race the final check. The test queues both results before one tick
+  and requires a changed generation, unchanged document/history and no WAV.
+- `Media` owns one print slot and one analysis/preview slot across project
+  resets. A slot refuses reuse until the old worker finishes and is joined.
+  Reset cancels publication without waiting. A regression holds both slots
+  with channels across open, requires refusal, releases them and retries.
+  At most two M3 page buffers (128 KiB PCM total) and two reader scratch
+  buffers (256 KiB total) can coexist per desktop, plus the previously
+  described trim and DSP allocations. No RSS or throughput claim.
+- The stretch worker retains the exclusive `Unpublished` guard. A one-shot
+  result relay satisfies the existing batch join interface via a zero-capacity
+  channel. Only a successful final edit sends a nonblocking acknowledgement
+  (capacity one). Rejection, reset and shutdown disconnect it, so the worker
+  removes the WAV. `pending()` counts retiring print work through cleanup;
+  the reset/shutdown test verifies a ready print disappears while original
+  bytes remain intact. Destination preparation still precedes cancellable DSP
+  in the print worker. Final desktop teardown joins both slots and may wait
+  for outstanding I/O. Filesystem removal remains best effort on OS errors.
+
+Static checks (Linux, all exit 0):
+
+```sh
+env PATH="$HOME/.cargo/bin:$PATH" rustfmt --edition 2024 --check --config skip_children=true apps/rizzdaw/src/{media.rs,media/stretch.rs,media/stretch/workers.rs,media/stretch/tests.rs,media/stretch/tests/native_range.rs,session/stretch.rs,session/stretch/listen.rs}
+git diff --check f997ce1
+git diff --cached --check
+```
+
+No Cargo builds by assignment; neither red nor green execution claimed.
+Coordinator: rerun `cargo test --locked -p rizzdaw --lib stretch:: -- --test-threads=1`
+alongside desktop rebind tests on the merged candidate.
