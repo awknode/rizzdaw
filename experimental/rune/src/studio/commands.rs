@@ -108,6 +108,7 @@ const COMMANDS: &[(&str, &str, Action)] = &[
     ("Copy clip", "Ctrl+C", Edit("copy")),
     ("Cut clip", "Ctrl+X", Edit("cut")),
     ("Paste clip at playhead", "Ctrl+V", Edit("paste")),
+    ("Select all clips", "Ctrl+A", Edit("select-all")),
     ("Duplicate clip", "Ctrl+D", Edit("duplicate")),
     ("Delete clip", "Delete", Edit("delete")),
     ("Split clip at playhead", "S", Edit("split")),

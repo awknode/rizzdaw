@@ -49,8 +49,13 @@ impl DocumentController {
         self.arrange_clip(clip, Change::Fades)
     }
     pub fn copy_clip(&self, id: ClipId) -> Result<rizz_core::edit::ClipboardContents> {
-        self.arrange_clip(id, Change::Membership)?;
-        Ok(rizz_core::edit::copy(self.project(), &[id])?)
+        self.copy_selection(&[id])
+    }
+    pub fn copy_selection(&self, ids: &[ClipId]) -> Result<rizz_core::edit::ClipboardContents> {
+        for &id in ids {
+            self.arrange_clip(id, Change::Membership)?;
+        }
+        Ok(rizz_core::edit::copy(self.project(), ids)?)
     }
 
     pub fn paste_clip(
@@ -65,13 +70,15 @@ impl DocumentController {
             !target.clips().iter().any(|c| has_pair_marker(c)),
             "resolve track comps and crossfades first"
         );
-        ensure!(contents.len() == 1 && at >= 0, "copy one clip first");
-        let clip = &contents.clips()[0];
-        let fields = unlocked(clip.passthrough())?;
-        ensure!(
-            !fields.contains_key("org.rizzdaw.link") && !has_pair_marker(clip),
-            "paired clip"
-        );
+        ensure!(!contents.is_empty() && at >= 0, "copy clips first");
+        for clip in contents.clips() {
+            let fields = unlocked(clip.passthrough())?;
+            ensure!(
+                !fields.contains_key("org.rizzdaw.link") && !has_pair_marker(clip),
+                "paired clip"
+            );
+            self.check_end(clip, at)?;
+        }
         ensure!(
             contents
                 .media()
@@ -79,13 +86,13 @@ impl DocumentController {
                 .all(|m| self.project().media().get(&m.id()) == Some(m)),
             "clipboard source is no longer in this project"
         );
-        self.check_end(clip, at)?;
-        let id = ClipId::new();
+        let new_ids: Vec<_> = (0..contents.len()).map(|_| ClipId::new()).collect();
+        let id = new_ids[0];
         self.edit(EditCommand::PasteClips {
             track,
             at: Ticks(at),
             contents: contents.clone(),
-            new_ids: vec![id],
+            new_ids,
         })?;
         Ok(id)
     }
@@ -253,19 +260,37 @@ impl DocumentController {
 
     /// Copy immediately after the original, sharing its media.
     pub fn duplicate_clip(&mut self, clip: ClipId) -> Result<ClipId> {
-        let current = self.arrange_clip(clip, Change::Membership)?;
-        self.check_end(current, current.length().get())?;
-        let id = ClipId::new();
+        self.duplicate_selection(&[clip])
+    }
+    pub fn duplicate_selection(&mut self, ids: &[ClipId]) -> Result<ClipId> {
+        let selection = self.copy_selection(ids)?;
+        ensure!(
+            selection.len() == ids.len() && !selection.is_empty(),
+            "Choose distinct clips"
+        );
+        let span = selection.span().get();
+        for &id in ids {
+            self.check_end(self.arrange_clip(id, Change::Membership)?, span)?;
+        }
+        let new_ids: Vec<_> = ids.iter().map(|_| ClipId::new()).collect();
+        let id = new_ids[0];
         self.edit(EditCommand::DuplicateClips {
-            clips: vec![clip],
-            new_ids: vec![id],
+            clips: ids.to_vec(),
+            new_ids,
         })?;
         Ok(id)
     }
 
     pub fn delete_clip(&mut self, clip: ClipId) -> Result<()> {
-        self.arrange_clip(clip, Change::Membership)?;
-        self.edit(EditCommand::DeleteClips { clips: vec![clip] })
+        self.delete_selection(&[clip])
+    }
+    pub fn delete_selection(&mut self, ids: &[ClipId]) -> Result<()> {
+        for &id in ids {
+            self.arrange_clip(id, Change::Membership)?;
+        }
+        self.edit(EditCommand::DeleteClips {
+            clips: ids.to_vec(),
+        })
     }
 
     /// Append an empty audio track and return its stable ID.

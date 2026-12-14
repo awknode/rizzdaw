@@ -172,6 +172,7 @@ impl Studio {
                         .unwrap_or(self.clip.min(t.clips().len().saturating_sub(1)))
                 });
                 self.song.reindex();
+                self.edit.group.clear();
                 self.left = self
                     .left
                     .min(self.song.end - self.song.end / self.zoom as f32);
@@ -201,6 +202,7 @@ impl Studio {
     }
 
     fn select_clip(&mut self, track: usize, clip: usize) {
+        self.edit.group.clear();
         if let Some(c) = self.song.doc().tracks()[track].clips().get(clip) {
             self.anchor = c.start().get();
             self.track = track;
@@ -236,6 +238,7 @@ impl Studio {
 
     /// A vertical move keeps musical time even across gaps and empty returns.
     fn select_track(&mut self, track: usize) {
+        self.edit.group.clear();
         self.track = track;
         self.clip = self.song.doc().tracks()[track]
             .clips()
@@ -446,6 +449,11 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         "Rendering WAV snapshot…    /    You can keep editing".to_string()
     } else if !s.notice.is_empty() {
         s.notice.chars().take(82).collect()
+    } else if s.edit.group.len() > 1 && matches!(s.page, Page::Edit | Page::Arrange) {
+        format!(
+            "{} clips selected    /    Ctrl+C  Copy     Ctrl+X  Cut     Ctrl+D  Duplicate     Delete     Click a clip to reset",
+            s.edit.group.len()
+        )
     } else if s.page != Page::Arrange {
         "Ctrl+1  Arrange     Ctrl+2  Mixer     Ctrl+3  Devices     Ctrl+4  Edit     Esc  Return to arrangement".to_owned()
     } else {

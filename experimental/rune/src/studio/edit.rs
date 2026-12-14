@@ -1,4 +1,4 @@
-//! Single-selection edit dock. Keep the live timeline above the commands.
+//! Selection and edit dock. Keep the live timeline above the commands.
 use super::{Page, Palette, Studio};
 use rizz_core::{
     Clip, FadeShape, PPQ,
@@ -8,6 +8,7 @@ use rune::{El, Key, KeyEvent, el};
 
 #[derive(Default)]
 pub struct State {
+    pub group: std::collections::BTreeSet<rizz_core::ClipId>,
     clipboard: ClipboardContents,
     grid: usize,
     pub ghost: Option<[f32; 4]>,
@@ -53,6 +54,28 @@ impl Studio {
         let bpm = self.song.doc().tempo().get();
         let count = self.song.doc().tracks().len();
         match cmd {
+            "select-all" => {
+                self.edit.group = self
+                    .song
+                    .doc()
+                    .tracks()
+                    .iter()
+                    .flat_map(|t| t.clips())
+                    .map(|c| c.id())
+                    .collect();
+                if self.selected().is_none()
+                    && let Some(i) = self
+                        .song
+                        .doc()
+                        .tracks()
+                        .iter()
+                        .position(|t| !t.clips().is_empty())
+                {
+                    self.track = i;
+                    self.clip = 0;
+                }
+                return;
+            }
             "step" => {
                 self.edit.grid = (self.edit.grid + 1) % STEPS.len();
                 return;
@@ -120,7 +143,26 @@ impl Studio {
                 return;
             };
             let id = clip.id();
-            let range = (clip.start().get(), clip.end().get());
+            let mut range = (clip.start().get(), clip.end().get());
+            let mut ids = vec![id];
+            if self.edit.group.len() > 1 {
+                if !matches!(cmd, "copy" | "cut" | "duplicate" | "delete" | "loop-clip") {
+                    self.notice = "Select one clip for this edit".into();
+                    return;
+                }
+                for other in self
+                    .song
+                    .doc()
+                    .tracks()
+                    .iter()
+                    .flat_map(|t| t.clips())
+                    .filter(|c| self.edit.group.contains(&c.id()) && c.id() != id)
+                {
+                    ids.push(other.id());
+                    range.0 = range.0.min(other.start().get());
+                    range.1 = range.1.max(other.end().get());
+                }
+            }
             let (a, b, curve) = (
                 clip.fade_in().get(),
                 clip.fade_out().get(),
@@ -129,22 +171,22 @@ impl Studio {
             let mut copied = None;
             self.run(|c| match cmd {
                 "cut" | "copy" => {
-                    let data = c.copy_clip(id)?;
+                    let data = c.copy_selection(&ids)?;
                     if cmd == "cut" {
-                        c.delete_clip(id)?;
+                        c.delete_selection(&ids)?;
                     }
                     copied = Some(data);
                     Ok(())
                 }
                 "duplicate" => {
-                    select = Some(c.duplicate_clip(id)?);
+                    select = Some(c.duplicate_selection(&ids)?);
                     Ok(())
                 }
                 "split" => {
                     select = Some(c.split_clip(id, pos)?);
                     Ok(())
                 }
-                "delete" => c.delete_clip(id),
+                "delete" => c.delete_selection(&ids),
                 "left" => c.move_clip(id, -step),
                 "right" => c.move_clip(id, step),
                 "start-earlier" => c.trim_clip(id, TrimEdge::Start, -step),
@@ -188,6 +230,7 @@ pub fn shortcut(s: &mut Studio, event: &KeyEvent) -> bool {
         return false;
     }
     let action = match &event.key {
+        Key::Command('a') => "select-all",
         Key::Command('c') => "copy",
         Key::Command('x') => "cut",
         Key::Command('v') => "paste",

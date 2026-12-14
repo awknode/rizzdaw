@@ -732,7 +732,7 @@ impl Palette {
                     span - (span * 0.04).min(2. * u)
                 };
                 let ch = rh - 6. * u;
-                let selected = chosen && j == s.clip;
+                let selected = (chosen && j == s.clip) || s.edit.group.contains(&c.id());
                 let solid = self.style == Style::Instrument;
                 let radius = if compact {
                     0.
@@ -803,6 +803,22 @@ impl Palette {
                         tx.instant();
                         tx.focus("arrangement", false);
                     })
+                    .on_press_with(
+                        rune::Mods::SHIFT,
+                        move |s: &mut Studio, tx: &mut rune::Tx| {
+                            if let Some(id) = s.selected().map(|c| c.id()) {
+                                s.edit.group.insert(id);
+                                if !s.edit.group.insert(clip_id) && clip_id != id {
+                                    s.edit.group.remove(&clip_id);
+                                }
+                                s.notice.clear();
+                            } else {
+                                s.select_clip(i, j);
+                            }
+                            tx.instant();
+                            tx.focus("arrangement", false);
+                        },
+                    )
                     .on_drag(move |s: &mut Studio, d, tx| {
                         tx.instant();
                         if d.cancelled() || d.dx.abs().max(d.dy.abs()) <= 4. {

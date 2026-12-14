@@ -326,6 +326,28 @@ fn showcase_mix_roundtrips_keep_sources_and_clip_recipes() -> anyhow::Result<()>
 }
 
 #[test]
+fn grouped_edits_travel_through_one_undo_step() -> anyhow::Result<()> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/night-market/Night Market.rizz.json");
+    let mut s = Studio::new(Score::load(&path, true)?);
+    let count = s.song.clips;
+    s.apply_action("select-all");
+    assert_eq!(s.edit.group.len(), count);
+    s.apply_action("duplicate");
+    assert_eq!(s.song.clips, 2 * count, "{}", s.notice);
+    s.run(|c| c.undo().map(drop));
+    assert_eq!(s.song.clips, count);
+    assert!(!s.song.ctl.undo_stack().is_dirty());
+    s.apply_action("select-all");
+    s.apply_action("cut");
+    assert_eq!(s.song.clips, 0, "{}", s.notice);
+    s.apply_action("paste");
+    assert_eq!(s.song.clips, count, "{}", s.notice);
+    assert_eq!(s.song.doc().tracks()[s.track].clips().len(), count);
+    Ok(())
+}
+
+#[test]
 fn night_market_from_click_to_reopen() -> anyhow::Result<()> {
     let original = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/night-market");
     let temp = std::env::temp_dir().join(format!("rune-studio-{}", rizz_core::ProjectId::new()));
