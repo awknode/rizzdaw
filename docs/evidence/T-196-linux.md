@@ -1,9 +1,47 @@
 # T-196 / I3 — offline native root experiment
 
 Base `86a383c0a11d5512e3baffc92ed67141f87fb02c`, isolated red `0984ea4`,
-candidate `a152f46`, branch `task/T-196-I3`. Independent review pending.
+original candidate `a152f46`, branch `task/T-196-I3`. See review fixes below.
 Linux 6.12.113+deb13-cloud-amd64 x86_64, AMD EPYC 7742 shared VM, power
 mode unknown, concurrent builds, rustc 1.100.1. **Keep serial in production.**
+
+## Independent review follow-up — `1158b7b`
+
+On `91d046d`, red commit `5f78a9d` reproduced all three parity failures.
+Only the test model changed. **All release performance evidence below is
+historical for `a152f46` and invalidated for `1158b7b`.** No release or
+timing rerun in this targeted debug follow-up. Revised `native.rs` SHA-256:
+`68920c6b8bd2e5861925f02701ca1c366244cdcc7682e971e3579f47a44a4df8`.
+
+- A muted limiter feeding a bus imposes 128 frames of delay. Removing
+  the bus clip let its frozen history survive handover, producing a stale
+  first sample on restoration. Match `Compiler::connect`: an empty schedule
+  has a zero-length clip delay. Restoration starts with 128 silent frames.
+- Tempo replacements now follow the linear `Transport::install_plan`
+  projection. From 180 to 120 bpm, frame 17 is the rounded first tick and
+  becomes 25, while frame 18 becomes 27. Compared both to serial swaps and
+  fresh reference renders starting at those explicit frames. Loops remain
+  unsupported. This and the final-write cases exercise the serial tail of
+  the harness with no eligible device chains.
+- The final write maps NaN and either infinity to zero before clipping finite
+  peaks. Both output channels match the resident reference bit for bit.
+- A real worker exits after DSP without sending a reply. Its batch returns
+  through join for control-side disposal. The missing lane is collected last;
+  despite successful earlier replies the segment publishes nothing, retains
+  both sentinel channels and rejects a retry. Request disconnect and fake
+  cancellation still run in the same test.
+
+Commands with the Cargo prefix below:
+
+```sh
+cargo test --locked -p rizz-engine --lib scheduler::native -- --test-threads=1
+cargo clippy --locked -p rizz-engine --lib --tests -- -D warnings
+```
+
+Red exit 101: 3 failed, 3 passed, 1 ignored. After fixes exit 0: 6 passed,
+0 failed, 1 timing test ignored, 62 filtered. Clippy exit 0, same four
+workspace warnings. `git diff --check` exit 0. Target measured 327 MiB
+before cleanup. The remaining sections describe the original experiment.
 
 ## Boundary and ownership
 
