@@ -231,12 +231,18 @@ fn run_chain(
 /// directly on zero-delay edges, otherwise reuse that scratch for one read.
 fn read_input<'a>(
     input: &mut Input,
+    tap: crate::mix::v2::Tap,
     done: &'a [TrackRt],
     scratch: &'a mut MasterRt,
     n: usize,
 ) -> (&'a [f32], &'a [f32]) {
     let source = &done[input.source];
-    let (l, r) = (&source.l[..n], &source.r[..n]);
+    let start = if tap == crate::mix::v2::Tap::PreFader {
+        source.l.len() / 2
+    } else {
+        0
+    };
+    let (l, r) = (&source.l[start..start + n], &source.r[start..start + n]);
     if input.delay.is_empty() {
         return (l, r);
     }
@@ -269,8 +275,8 @@ pub(crate) fn process_graph(
         if !info.clips.is_empty() {
             t.clip_delay.process(l, r);
         }
-        for input in &mut t.inputs {
-            let (a, b) = read_input(input, done, master, n);
+        for (input, send) in t.inputs.iter_mut().zip(&info.sends) {
+            let (a, b) = read_input(input, send.unwrap_or_default(), done, master, n);
             for (dest, src) in l.iter_mut().zip(a) {
                 *dest += src * input.gain;
             }
@@ -291,10 +297,14 @@ pub(crate) fn process_graph(
             let side = t
                 .side
                 .as_mut()
-                .map(|input| read_input(input, done, master, n));
+                .map(|input| read_input(input, info.side_tap, done, master, n));
             t.signal_delay.process(l, r);
             let positions = rt.history.delayed(info.departure, &rt.positions[..n]);
             channel.process(l, r, side, positions);
+        }
+        if info.pre {
+            t.l.copy_within(..n, plan.config.max_block);
+            t.r.copy_within(..n, plan.config.max_block);
         }
         mix_track(info, t, n, meters);
     }
@@ -398,24 +408,36 @@ pub(crate) fn hand_over(
         };
         let (o, nt) = (&mut old.tracks[oi], &mut new.tracks[ti]);
         nt.vol.continue_from(&o.vol);
+        let old_info = &old_plan.tracks[oi];
+        if info.pre && old_info.pre && new_plan.config.max_block == old_plan.config.max_block {
+            std::mem::swap(&mut nt.l, &mut o.l);
+            std::mem::swap(&mut nt.r, &mut o.r);
+        }
         nt.pan.continue_from(&o.pan);
-        nt.audible.continue_from(&o.audible);
-        nt.pdc.swap_if_same_len(&mut o.pdc);
+        // A hidden reader-only source can have unity gain and pending dry
+        // samples. Don't fade those into a newly connected but silent path.
+        // Previously connected paths still carry their normal fade-out.
+        if old_info.to_master || !info.to_master || info.audible {
+            nt.audible.continue_from(&o.audible);
+            nt.pdc.swap_if_same_len(&mut o.pdc);
+        }
         nt.clip_delay.swap_if_same_len(&mut o.clip_delay);
         nt.signal_delay.swap_if_same_len(&mut o.signal_delay);
         if let (Some(new), Some(old)) = (&mut nt.channel, &mut o.channel) {
             new.carry(old);
         }
         if let (Some(new), Some(old)) = (&mut nt.side, &mut o.side)
+            && info.side_tap == old_info.side_tap
             && new_plan.tracks[new.source].id == old_plan.tracks[old.source].id
         {
             new.delay.swap_if_same_len(&mut old.delay);
         }
-        for input in &mut nt.inputs {
+        for (input, send) in nt.inputs.iter_mut().zip(&info.sends) {
             // Input lists are in predecessor order, not display order.
             if !input.delay.is_empty()
                 && let Some(source) = old_plan.find_track(new_plan.tracks[input.source].id)
                 && let Ok(i) = o.inputs.binary_search_by_key(&source, |edge| edge.source)
+                && *send == old_info.sends[i]
             {
                 input.delay.swap_if_same_len(&mut o.inputs[i].delay);
             }
