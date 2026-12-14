@@ -397,6 +397,9 @@ impl Processor for Pump {
         _params: &ParamBlock,
     ) {
         let frames = frames.min(left.len()).min(right.len());
+        if frames == 0 {
+            return;
+        }
         for i in 0..frames {
             if let Some(l) = left.get_mut(i)
                 && !l.is_finite()
@@ -422,8 +425,10 @@ impl Processor for Pump {
         key: Option<(&[f32], &[f32])>,
     ) {
         let frames = frames.min(left.len()).min(right.len());
+        if frames == 0 {
+            return;
+        }
         if let Some((key_l, key_r)) = key
-            && frames > 0
             && !key_l.is_empty()
             && !key_r.is_empty()
         {
@@ -745,6 +750,73 @@ mod tests {
     }
 
     #[test]
+    fn x5_zero_length_calls_preserve_state() {
+        let block = ParamBlock::from_descs(params());
+        block.set(DEPTH, 100.0);
+        block.set(SMOOTHING, 5.0);
+        let key_l = [1.0_f32];
+        let key_r = [0.0_f32];
+        let (mut pump, meter) = Pump::new_with_meter();
+        pump.set_sample_rate(48_000, 512);
+        pump.reset();
+        let mut l = [1.0_f32];
+        let mut r = [1.0_f32];
+        assert_no_alloc(|| {
+            pump.process_with_key(&mut l, &mut r, 1, &block, Some((&key_l, &key_r)));
+        });
+        assert!(l[0].abs() < 1e-7);
+        assert_eq!(meter.load(), 0.0);
+        let mut empty_l = [0.0_f32; 0];
+        let mut empty_r = [0.0_f32; 0];
+        assert_no_alloc(|| {
+            pump.process_with_key(
+                &mut empty_l,
+                &mut empty_r,
+                0,
+                &block,
+                Some((&key_l, &key_r)),
+            );
+        });
+        assert_eq!(meter.load(), 0.0);
+        let mut untouched_l = [1.0_f32];
+        let mut untouched_r = [1.0_f32];
+        pump.process_with_key(
+            &mut untouched_l,
+            &mut untouched_r,
+            0,
+            &block,
+            Some((&key_l, &key_r)),
+        );
+        assert_eq!((untouched_l[0], untouched_r[0]), (1.0, 1.0));
+        assert_eq!(meter.load(), 0.0);
+        pump.process(&mut untouched_l, &mut untouched_r, 0, &block);
+        assert_eq!(meter.load(), 0.0);
+        let zero = [0.0_f32];
+        let mut next_l = [1.0_f32];
+        let mut next_r = [1.0_f32];
+        pump.process_with_key(&mut next_l, &mut next_r, 1, &block, Some((&zero, &zero)));
+        let with_empty = (next_l[0], next_r[0], meter.load());
+        assert!(with_empty.2 > 0.0 && with_empty.2 < 1.0);
+
+        let (mut fresh, fresh_meter) = Pump::new_with_meter();
+        fresh.set_sample_rate(48_000, 512);
+        fresh.reset();
+        let mut first_l = [1.0_f32];
+        let mut first_r = [1.0_f32];
+        fresh.process_with_key(
+            &mut first_l,
+            &mut first_r,
+            1,
+            &block,
+            Some((&key_l, &key_r)),
+        );
+        let mut last_l = [1.0_f32];
+        let mut last_r = [1.0_f32];
+        fresh.process_with_key(&mut last_l, &mut last_r, 1, &block, Some((&zero, &zero)));
+        assert_eq!(with_empty, (last_l[0], last_r[0], fresh_meter.load()));
+    }
+
+    #[test]
     fn x5_signed_tie_frames_at_44k1() {
         let mut pump = Pump::new();
         let block = ParamBlock::from_descs(params());
@@ -769,49 +841,207 @@ mod tests {
     }
 
     #[test]
-    fn x5_rt_safety_block_partition_and_guards() {
+    fn x5_keyed_partition_non_unity() {
         let block = ParamBlock::from_descs(params());
-        block.set(CURVE, 3.0);
-        block.set(TENSION_BASE, -100.0);
+        block.set(DEPTH, 100.0);
         block.set(SMOOTHING, 5.0);
-        let mut rendered = [0.0_f32; 4096];
-        let mut pump = Pump::new();
+        const N: usize = 4096;
+        let mut keys_l = vec![0.0_f32; N];
+        let mut keys_r = vec![0.0_f32; N];
+        keys_l[100] = 1.0;
+        keys_r[2000] = 0.5;
+        let mut ref_l = vec![0.0_f32; N];
+        let mut ref_r = vec![0.0_f32; N];
+        let (mut ref_pump, ref_meter) = Pump::new_with_meter();
+        ref_pump.set_sample_rate(48_000, 4096);
         assert_no_alloc(|| {
-            pump.reset();
-            for (frame, slot) in rendered.iter_mut().enumerate() {
+            ref_pump.reset();
+            for i in 0..N {
                 let mut l = [1.0_f32];
-                let mut r = [0.5_f32];
-                pump.process_at(&mut l, &mut r, 1, &block, frame as i64, |f| {
-                    clock_at(f, 140.0, 48_000)
-                });
-                *slot = l[0];
-                let _ = r[0];
+                let mut r = [-0.5_f32];
+                let kl = [keys_l[i]];
+                let kr = [keys_r[i]];
+                ref_pump.process_with_key(&mut l, &mut r, 1, &block, Some((&kl, &kr)));
+                ref_l[i] = l[0];
+                ref_r[i] = r[0];
             }
         });
-        assert!(rendered.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
+        assert!(ref_l.iter().any(|&x| x > 0.0 && x < 0.5), "keyed dip");
+        assert!(ref_l.iter().all(|x| x.is_finite()));
         for size in [64usize, 256, 480, 512, 4096] {
-            let mut out = [0.0_f32; 4096];
+            let mut out_l = vec![0.0_f32; N];
+            let mut out_r = vec![0.0_f32; N];
+            let mut chunk_l = vec![1.0_f32; size];
+            let mut chunk_r = vec![-0.5_f32; size];
+            let (mut pump, meter) = Pump::new_with_meter();
+            pump.set_sample_rate(48_000, 4096);
             assert_no_alloc(|| {
                 pump.reset();
                 let mut start = 0;
-                while start < 4096 {
-                    let end = (start + size).min(4096);
-                    let mut l = [1.0_f32; 4096];
-                    let mut r = [0.5_f32; 4096];
-                    let len = end - start;
-                    pump.process_at(
-                        &mut l[..len],
-                        &mut r[..len],
+                while start < N {
+                    let len = size.min(N - start);
+                    let l = &mut chunk_l[..len];
+                    let r = &mut chunk_r[..len];
+                    l.fill(1.0);
+                    r.fill(-0.5);
+                    pump.process_with_key(
+                        l,
+                        r,
                         len,
                         &block,
-                        start as i64,
-                        |f| clock_at(f, 140.0, 48_000),
+                        Some((&keys_l[start..start + len], &keys_r[start..start + len])),
                     );
-                    out[start..end].copy_from_slice(&l[..len]);
-                    start = end;
+                    out_l[start..start + len].copy_from_slice(l);
+                    out_r[start..start + len].copy_from_slice(r);
+                    start += len;
                 }
             });
-            assert_eq!(out, rendered, "block {size}");
+            assert_eq!(out_l, ref_l, "keyed block {size} L");
+            assert_eq!(out_r, ref_r, "keyed block {size} R");
+            assert_eq!(
+                meter.load().to_bits(),
+                ref_meter.load().to_bits(),
+                "block {size}"
+            );
+        }
+    }
+
+    #[test]
+    fn x5_seek_across_boundary_partition() {
+        let block = ParamBlock::from_descs(params());
+        let start = 23_744_i64;
+        const N: usize = 512;
+        let mut ref_l = vec![0.0_f32; N];
+        let mut ref_r = vec![0.0_f32; N];
+        let (mut ref_pump, ref_meter) = Pump::new_with_meter();
+        ref_pump.set_sample_rate(48_000, 4096);
+        assert_no_alloc(|| {
+            ref_pump.reset();
+            for i in 0..N {
+                let mut l = [1.0_f32];
+                let mut r = [-0.5_f32];
+                ref_pump.process_at(&mut l, &mut r, 1, &block, start + i as i64, |f| {
+                    clock_at(f, 120.0, 48_000)
+                });
+                ref_l[i] = l[0];
+                ref_r[i] = r[0];
+            }
+        });
+        let boundary = (24_000 - start) as usize;
+        assert!((ref_l[boundary] - 0.25).abs() < 1e-6);
+        assert!((ref_l[boundary - 1] - 1.0).abs() < 1e-6);
+        assert!(ref_l.iter().any(|&x| x < 0.9), "seek output non-unity");
+        for size in [64usize, 256, 480, 512, 4096] {
+            let mut out_l = vec![0.0_f32; N];
+            let mut out_r = vec![0.0_f32; N];
+            let mut chunk_l = vec![1.0_f32; size];
+            let mut chunk_r = vec![-0.5_f32; size];
+            let (mut pump, meter) = Pump::new_with_meter();
+            pump.set_sample_rate(48_000, 4096);
+            assert_no_alloc(|| {
+                pump.reset();
+                let mut at = 0;
+                while at < N {
+                    let len = size.min(N - at);
+                    let l = &mut chunk_l[..len];
+                    let r = &mut chunk_r[..len];
+                    l.fill(1.0);
+                    r.fill(-0.5);
+                    let pos = start + at as i64;
+                    pump.process_at(l, r, len, &block, pos, |f| clock_at(f, 120.0, 48_000));
+                    out_l[at..at + len].copy_from_slice(l);
+                    out_r[at..at + len].copy_from_slice(r);
+                    at += len;
+                }
+            });
+            assert_eq!(out_l, ref_l, "seek block {size} L");
+            assert_eq!(out_r, ref_r, "seek block {size} R");
+            assert_eq!(
+                meter.load().to_bits(),
+                ref_meter.load().to_bits(),
+                "block {size}"
+            );
+        }
+        for (frame, expected) in [(23_999_i64, 1.0_f32), (24_000, 0.25), (48_000, 0.25)] {
+            let (mut pump, meter) = Pump::new_with_meter();
+            pump.set_sample_rate(48_000, 4096);
+            pump.reset();
+            let mut l = [1.0_f32];
+            let mut r = [-0.5_f32];
+            assert_no_alloc(|| {
+                pump.process_at(&mut l, &mut r, 1, &block, frame, |f| {
+                    clock_at(f, 120.0, 48_000)
+                });
+            });
+            assert!((l[0] - expected).abs() < 1e-6, "seek frame {frame}");
+            assert!((r[0] + expected * 0.5).abs() < 1e-6, "seek frame {frame} R");
+            assert!((meter.load() - expected).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn x5_rt_safety_block_partition_and_guards() {
+        let block = ParamBlock::from_descs(params());
+        block.set(CURVE, 3.0);
+        block.set(SMOOTHING, 5.0);
+        for i in 0..16 {
+            block.set(POINT_BASE + i, if i % 2 == 0 { 0.0 } else { 100.0 });
+            block.set(TENSION_BASE + i, if i % 2 == 0 { 50.0 } else { -50.0 });
+        }
+        const N: usize = 50_000;
+        let mut ref_l = vec![0.0_f32; N];
+        let mut ref_r = vec![0.0_f32; N];
+        let (mut ref_pump, ref_meter) = Pump::new_with_meter();
+        ref_pump.set_sample_rate(48_000, 4096);
+        assert_no_alloc(|| {
+            ref_pump.reset();
+            for i in 0..N {
+                let mut l = [1.0_f32];
+                let mut r = [-0.5_f32];
+                ref_pump.process_at(&mut l, &mut r, 1, &block, i as i64, |f| {
+                    clock_at(f, 120.0, 48_000)
+                });
+                ref_l[i] = l[0];
+                ref_r[i] = r[0];
+            }
+        });
+        assert!(ref_l.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
+        assert!(
+            ref_l.iter().any(|&x| x > 0.0 && x < 0.9),
+            "tempo output non-unity"
+        );
+        assert!(ref_r.iter().all(|x| x.is_finite() && x.abs() <= 0.5 + 1e-6));
+        for size in [64usize, 256, 480, 512, 4096] {
+            let mut out_l = vec![0.0_f32; N];
+            let mut out_r = vec![0.0_f32; N];
+            let mut chunk_l = vec![1.0_f32; size];
+            let mut chunk_r = vec![-0.5_f32; size];
+            let (mut pump, meter) = Pump::new_with_meter();
+            pump.set_sample_rate(48_000, 4096);
+            assert_no_alloc(|| {
+                pump.reset();
+                let mut start = 0;
+                while start < N {
+                    let len = size.min(N - start);
+                    let l = &mut chunk_l[..len];
+                    let r = &mut chunk_r[..len];
+                    l.fill(1.0);
+                    r.fill(-0.5);
+                    pump.process_at(l, r, len, &block, start as i64, |f| {
+                        clock_at(f, 120.0, 48_000)
+                    });
+                    out_l[start..start + len].copy_from_slice(l);
+                    out_r[start..start + len].copy_from_slice(r);
+                    start += len;
+                }
+            });
+            assert_eq!(out_l, ref_l, "tempo block {size} L");
+            assert_eq!(out_r, ref_r, "tempo block {size} R");
+            assert_eq!(
+                meter.load().to_bits(),
+                ref_meter.load().to_bits(),
+                "block {size}"
+            );
         }
         // Invalid clocks and non-finite samples stay finite and neutral.
         let mut l = [f32::NAN, 1.0, f32::INFINITY];
@@ -830,6 +1060,8 @@ mod tests {
                 key: 255,
             },
         };
+        let (mut pump, _) = Pump::new_with_meter();
+        pump.set_sample_rate(48_000, 4096);
         assert_no_alloc(|| {
             pump.reset();
             pump.process_at(&mut l, &mut r, 3, &block, i64::MAX, |_| bad);
