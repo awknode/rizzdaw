@@ -353,3 +353,34 @@ ignored. This includes the post-dismissal positive control and undo. Two
 separate A5 CLI tests in that batch failed. The [independent review](nl1-queue-review.md)
 accepted W1 and the scoped rate-pattern changes. J8 native Windows checks
 and a complete integration gate remain outstanding.
+
+## Studio corrections and Forge compatibility
+
+Studio (`two-astra/nl1-studio-43caed984e.log`) passed 71 tests, one ignored,
+and scoped strict Clippy. The combined command exited 1 on formatting; the
+Studio worker formatted the affected source at `f5610d1` and reported a clean
+changed-file rustfmt check and `git diff --check`. The tests preceded that
+format-only correction. In particular the five critique fixtures now pass.
+
+* `cargo test --locked -p rizz-engine --lib compose::` (4).
+* `cargo test --locked -p rizzdaw-cli --bin rizzdaw-cli -- studio:: critique::` (17).
+* `cargo test --locked -p rizzdaw-cli --test critique --test listen --test agent --no-fail-fast` (5+2+10).
+* `cargo test --locked -p rizz-ui --lib -- vm::mixer views::mixer app_shell::docks` (18).
+* `cargo test --locked -p rizzdaw --lib -- mixer host_modal` (3).
+* `cargo test --locked -p rizzdaw --test mixer_window` (12, one ignored).
+* `cargo clippy --locked -p rizz-engine -p rizzdaw-cli -p rizz-ui -p rizzdaw --all-targets -- -D warnings`.
+
+Print batch (`two-astra/nl1-print-78a5ea1eff.log`, `a807c81` + `0c0b2aa`
+and `7116c8d`): 71 passed, zero failed, zero ignored. `cargo fmt --check`
+and `cargo clippy --locked -p rizz-dsp -p rizz-engine --all-targets -- -D warnings`
+passed. Commands:
+
+* `cargo test --locked -p rizz-engine --lib -- forge_ modulators::` (19).
+* `cargo test --locked -p rizz-engine --test forge_print --test forge_score --test forge_wobble --test rate_pattern_listen --test rt_safety --no-fail-fast` (6+7+11+2+19).
+* `cargo test --locked -p rizz-persist --test native_slot` (7).
+
+Track patterns survive save/reopen and the tick-2000 seek. Forge print
+verification reconstructs key and span against supplied render inputs and
+checks the actual WAV. Tests cover opaque resave, stereo tail, a cutoff edit,
+stale metadata and damaged media. Production input resolution and save wiring
+remain open. The opaque reader fixture runs locally, without native Windows.
