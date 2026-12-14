@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use rizz_core::{DeviceKind, Document};
 use rizz_engine::plugin_node::ClapPluginProvider;
 use rizz_engine::{
-    CompileIssueKind, DspProcessorFactory, EngineConfig, MediaCacheProvider, OfflineRenderer,
-    compile,
+    CompileIssueKind, DspProcessorFactory, EngineConfig, MediaProvider, OfflineRenderer,
+    PagedRenderer, compile,
 };
 use rizz_plugin::{CacheEntry, ScanCache};
 use rizz_plugin_clap::host_service::{PluginHostEvent, PluginHostService, RestoreOutcome};
@@ -20,6 +20,7 @@ use crate::args::RenderArgs;
 use crate::wav::Wav;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+type RenderBlock = dyn FnMut(&mut [f32], &mut [f32]) -> Result<()>;
 
 fn restore(args: &RenderArgs, doc: &Document) -> Result<PluginHostService> {
     let mut cache = ScanCache::new();
@@ -101,7 +102,7 @@ impl Output {
         &mut self,
         host: &mut PluginHostService,
         doc: &Document,
-        media: &MediaCacheProvider,
+        media: &dyn MediaProvider,
         config: EngineConfig,
     ) -> Result<bool> {
         let plan = compile(
@@ -149,7 +150,19 @@ impl Output {
             return Ok(true);
         }
         let block = config.max_block;
-        let mut renderer = OfflineRenderer::new(Arc::new(plan), block)?;
+        // Both drivers remain on the export worker. Errors abort the staged
+        // output before the supervisor's atomic publication step.
+        let mut render: Box<RenderBlock> = if plan.has_paged_media() {
+            let mut driver = PagedRenderer::new(plan, block, 32)?;
+            eprintln!("paged export: verified WAV (32 shared pages)");
+            Box::new(move |l, r| Ok(driver.render_into(l, r)?))
+        } else {
+            let mut driver = OfflineRenderer::new(Arc::new(plan), block)?;
+            Box::new(move |l, r| {
+                driver.render_into(l, r);
+                Ok(())
+            })
+        };
         let mut writer = Wav::new(&mut self.wav, config.sample_rate, self.pcm24)?;
         let (mut left, mut right) = (vec![0.; block], vec![0.; block]);
         let mut last_check = Instant::now();
@@ -157,7 +170,7 @@ impl Output {
         self.progress.set_len(0)?;
         for start in (0..self.frames).step_by(block) {
             let n = block.min(self.frames - start);
-            renderer.render_into(&mut left[..n], &mut right[..n]);
+            render(&mut left[..n], &mut right[..n])?;
             let mut restart = false;
             for event in host.poll() {
                 if let PluginHostEvent::RestartRequested { instance }
@@ -191,7 +204,7 @@ impl Output {
 pub fn run(
     args: &RenderArgs,
     doc: &Document,
-    media: &MediaCacheProvider,
+    media: &dyn MediaProvider,
     config: EngineConfig,
     frames: usize,
 ) -> Result<()> {

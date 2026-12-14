@@ -240,6 +240,51 @@ fn validate_and_info_commands() {
 }
 
 #[test]
+fn verified_paged_export_matches_resident_and_refuses_changed_input() {
+    let temp = TempDir::new("paged-export");
+    let project = dsp_project(&temp.path);
+    let run = |name: &str, setting: &str, block: &str, rate: &str| {
+        let path = temp.path.join(name);
+        let out = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+            .env("RIZZ_PAGED_EXPORT", setting)
+            .arg("render")
+            .arg(&project)
+            .arg(&path)
+            .args(["--range", "1", "--block", block, "--rate", rate])
+            .output()
+            .unwrap();
+        (path, out)
+    };
+    for block in ["64", "256", "480", "512", "4096"] {
+        let (resident, output) = run(&format!("resident-{block}.wav"), "0", block, "48000");
+        assert_success(&output);
+        assert!(!stderr(&output).contains("paged export:"));
+        let (paged, output) = run(&format!("paged-{block}.wav"), "1", block, "48000");
+        assert_success(&output);
+        assert!(
+            stderr(&output).contains("paged export: verified WAV"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(
+            std::fs::read(paged).unwrap() == std::fs::read(resident).unwrap(),
+            "block {block}"
+        );
+    }
+    let (_, output) = run("converted.wav", "1", "512", "44100");
+    assert_success(&output);
+    assert!(stderr(&output).contains("paged export: resident fallback"));
+    let source = temp.path.join("dsp-media.wav");
+    let mut bytes = std::fs::read(&source).unwrap();
+    let i = bytes.len() - 4;
+    bytes[i] ^= 1;
+    std::fs::write(source, bytes).unwrap();
+    let (path, output) = run("changed.wav", "1", "512", "48000");
+    assert_eq!(output.status.code(), Some(4));
+    assert!(!path.exists());
+}
+
+#[test]
 fn render_is_sample_accurate_block_independent_and_deterministic_with_real_dsp() {
     let temp = TempDir::new("render-equivalence");
     let project = dsp_project(&temp.path);
