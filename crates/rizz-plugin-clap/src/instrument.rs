@@ -8,11 +8,12 @@ use std::path::Path;
 use std::sync::{Arc, atomic::Ordering, mpsc};
 use std::time::{Duration, Instant};
 
-use clack_extensions::audio_ports::{AudioPortInfoBuffer, HostAudioPorts, PluginAudioPorts};
+use crate::instance::ports::Ports;
+use crate::processor::PortBuffers;
+use clack_extensions::audio_ports::HostAudioPorts;
 use clack_extensions::latency::{HostLatency, PluginLatency};
 use clack_extensions::note_ports::{
-    HostNotePorts, HostNotePortsImpl, NoteDialect, NoteDialects, NotePortInfoBuffer,
-    NotePortRescanFlags, PluginNotePorts,
+    HostNotePorts, HostNotePortsImpl, NoteDialects, NotePortRescanFlags,
 };
 use clack_extensions::params::HostParams;
 use clack_extensions::state::{HostState, PluginState};
@@ -21,6 +22,7 @@ use clack_host::events::event_types::{NoteOffEvent, NoteOnEvent, ParamValueEvent
 use clack_host::events::io::InputEventBuffer;
 use clack_host::prelude::*;
 use rizz_core::time::{ConstantTempoMap, TempoBpm, Ticks, TimeMap};
+use rizz_plugin::layout::Direction;
 
 use crate::host::{HostFlags, HostMainThread, HostShared, host_info};
 use crate::instance::load_entry;
@@ -112,7 +114,7 @@ impl HostNotePortsImpl for HostMainThread {
 
     fn rescan(&self, flags: NotePortRescanFlags) {
         if flags.contains(NotePortRescanFlags::ALL) {
-            self.flags.restart.store(true, Ordering::Release);
+            self.flags.ports_invalid.store(true, Ordering::Release);
         }
     }
 }
@@ -122,9 +124,9 @@ impl HostNotePortsImpl for HostMainThread {
 /// cannot kill hung native code, and a crash can still terminate the process.
 /// `path` must be an absolute path selected by the user, never project data.
 ///
-/// Notes are (start, duration, key, velocity) at 960 PPQ. The first native
-/// CLAP note input receives channel 0. One mono (duplicated) or stereo output
-/// and zero audio inputs are supported. Returns latency-compensated frames
+/// Notes are (start, duration, key, velocity) at 960 PPQ. Native CLAP note
+/// input zero receives channel 0. Print the stereo main or duplicate a lone mono main; optional ports
+/// require main-only mode. Returns latency-compensated frames
 /// covering at least the pattern and the release after the last note (up to
 /// ten seconds; two seconds if the plugin provides no tail extension).
 ///
@@ -383,8 +385,7 @@ struct Prepared {
     instance: PluginInstance<PrintHost>,
     flags: Arc<HostFlags>,
     state_ext: Option<PluginState>,
-    channels: u32,
-    port: u32,
+    ports: Ports,
 }
 
 impl Prepared {
@@ -426,36 +427,12 @@ impl Prepared {
                 Some(ext)
             }
         };
-        let ports = handle
-            .get_extension::<PluginAudioPorts>()
-            .ok_or("Missing CLAP audio ports")?;
-        if ports.count(&handle, true) != 0 || ports.count(&handle, false) != 1 {
-            return Err("Instrument needs zero audio inputs and one output port".into());
-        }
-        let channels = ports
-            .get(&handle, 0, false, &mut AudioPortInfoBuffer::new())
-            .ok_or("Invalid CLAP output port")?
-            .channel_count;
-        if !matches!(channels, 1 | 2) {
-            return Err("Expected mono or stereo output".into());
-        }
-        let notes = handle
-            .get_extension::<PluginNotePorts>()
-            .ok_or("Missing CLAP note ports")?;
-        let mut info = NotePortInfoBuffer::new();
-        let port = (0..notes.count(&handle, true).min(32768))
-            .find(|&i| {
-                notes
-                    .get(&handle, i, true, &mut info)
-                    .is_some_and(|p| p.supported_dialects.supports(NoteDialect::Clap))
-            })
-            .ok_or("Instrument needs a native CLAP note input")?;
+        let ports = Ports::print(&handle, &flags, BLOCK).map_err(|e| e.to_string())?;
         Ok(Self {
             instance,
             flags,
             state_ext,
-            channels,
-            port,
+            ports,
         })
     }
 }
@@ -478,16 +455,8 @@ impl Score {
             mut instance,
             flags,
             state_ext,
-            channels,
-            port,
+            ports,
         } = prepared;
-        for edge in &mut self.edges {
-            match &mut edge.message {
-                Message::Parameter(_) => (),
-                Message::On(e) => e.set_port_index((port as u16).into()),
-                Message::Off(e) => e.set_port_index((port as u16).into()),
-            }
-        }
         let handle = instance.plugin_handle();
         let latency = handle.get_extension::<PluginLatency>();
         let tail = handle.get_extension::<PluginTail>();
@@ -496,8 +465,8 @@ impl Score {
             min_frames_count: 1,
             max_frames_count: BLOCK as u32,
         };
-        let mut audio: PluginAudioProcessor<_> = instance
-            .activate(|_, _| (), config)
+        let mut audio: PluginAudioProcessor<_> = ports
+            .activate(&mut instance, &flags, config)
             .map_err(|e| format!("CLAP instrument activation failed: {e}"))?
             .into();
         let latency = latency.map_or(0, |ext| ext.get(&instance.plugin_handle()));
@@ -506,7 +475,7 @@ impl Score {
             automated,
             latency: latency as usize,
             tail,
-            channels: channels as usize,
+            ports,
             deadline,
         };
         let result = self.process(&mut instance, &mut audio, &flags, config);
@@ -537,7 +506,7 @@ impl Score {
             automated,
             latency,
             tail,
-            channels,
+            ports,
             deadline,
         } = config;
         let limit = self.rate as usize * 10;
@@ -556,8 +525,8 @@ impl Score {
         let mut out = Vec::new();
         out.try_reserve_exact(self.frames + limit)
             .map_err(|_| "Instrument render too large")?;
-        let mut buffers = [[0.0f32; BLOCK]; 2];
-        let mut ports = AudioPorts::with_capacity(channels, 1);
+        let mut inputs = PortBuffers::new(&ports, Direction::Input, BLOCK);
+        let mut outputs = PortBuffers::new(&ports, Direction::Output, BLOCK);
         let run = || -> Result<_, &'static str> {
             let started = audio
                 .ensure_processing_started()
@@ -575,6 +544,7 @@ impl Score {
                     instance.call_on_main_thread_callback();
                 }
                 if flags.restart.load(Ordering::Acquire)
+                    || flags.ports_invalid.load(Ordering::Acquire)
                     || (automated && flags.params_rescan.load(Ordering::Acquire))
                     || flags.latency_changed.load(Ordering::Acquire)
                 {
@@ -587,16 +557,11 @@ impl Score {
                     pending.split_at(pending.partition_point(|e| e.frame < pos + n));
                 pending = rest;
                 let events = BlockEvents(current);
-                buffers.fill([0.0; BLOCK]);
-                let mut output = ports.with_output_buffers([AudioPortBuffer {
-                    latency: 0,
-                    channels: AudioPortBufferType::f32_output_only(
-                        buffers.iter_mut().take(channels).map(|b| &mut b[..n]),
-                    ),
-                }]);
+                let input = inputs.input(n, &[], 0);
+                let mut output = outputs.output(n);
                 started
                     .process(
-                        &InputAudioBuffers::empty(),
+                        &input,
                         &mut output,
                         &InputEvents::from_buffer(&events),
                         &mut OutputEvents::void(),
@@ -615,12 +580,14 @@ impl Score {
                     end = (self.frames.max(last + release)) + latency;
                 }
                 let finite = |x: f32| if x.is_finite() { x } else { 0.0 };
+                let buffers = outputs.main().ok_or("Missing main output")?;
                 for i in latency.saturating_sub(pos)..n.min(end - pos) {
-                    out.push([finite(buffers[0][i]), finite(buffers[channels - 1][i])]);
+                    out.push([finite(buffers[0][i]), finite(buffers[buffers.len() - 1][i])]);
                 }
                 pos += n;
             }
             if flags.restart.load(Ordering::Acquire)
+                || flags.ports_invalid.load(Ordering::Acquire)
                 || (automated && flags.params_rescan.load(Ordering::Acquire))
                 || flags.latency_changed.load(Ordering::Acquire)
             {
@@ -643,13 +610,13 @@ struct PrintConfig {
     automated: bool,
     latency: usize,
     tail: Option<PluginTail>,
-    channels: usize,
+    ports: Ports,
     deadline: Instant,
 }
 
 #[cfg(test)]
 #[path = "../tests/common/mod.rs"]
-mod common;
+pub(crate) mod common;
 
 #[cfg(test)]
 #[global_allocator]

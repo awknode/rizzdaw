@@ -91,6 +91,7 @@ pub fn scan_one(path: &Path) -> Result<Vec<PluginDescriptor>, PluginError> {
         let features: Vec<String> = d
             .features()
             .map(|f| f.to_string_lossy().into_owned())
+            .filter(|f| !f.starts_with("rizz:"))
             .collect();
         let has = |tag: &str| features.iter().any(|f| f == tag);
         let name = lossy(d.name());
@@ -112,9 +113,19 @@ pub fn scan_one(path: &Path) -> Result<Vec<PluginDescriptor>, PluginError> {
         });
     }
     for desc in &mut out {
-        desc.audio_ports = ClapInstance::from_entry(&entry, path, &desc.id)
-            .ok()
-            .map(|i| i.audio_port_layout().clone());
+        match ClapInstance::from_entry(&entry, path, &desc.id) {
+            Ok(i) => {
+                desc.audio_ports = Some(i.audio_port_layout().clone());
+                if i.main_only() {
+                    desc.features.push("rizz:main-only".into());
+                }
+            }
+            Err(PluginError::Unsupported(reason)) => {
+                desc.audio_ports = Some(Default::default());
+                desc.features.push(format!("rizz:unsupported:{reason}"));
+            }
+            Err(_) => {} // Probe failure, not a layout verdict.
+        }
     }
     Ok(out)
 }

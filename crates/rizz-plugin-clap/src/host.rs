@@ -20,6 +20,7 @@ use clack_host::prelude::*;
 /// Pending plugin requests, set from any thread.
 #[derive(Debug, Default)]
 pub(crate) struct HostFlags {
+    pub ports_invalid: AtomicBool,
     pub restart: AtomicBool,
     pub process: AtomicBool,
     pub callback: AtomicBool,
@@ -139,8 +140,10 @@ impl HostAudioPortsImpl for HostMainThread {
         true
     }
 
-    fn rescan(&self, _flags: AudioPortRescanFlags) {
-        self.flags.restart.store(true, Ordering::Release);
+    fn rescan(&self, flags: AudioPortRescanFlags) {
+        if flags.requires_deactivate() {
+            self.flags.ports_invalid.store(true, Ordering::Release);
+        }
     }
 }
 

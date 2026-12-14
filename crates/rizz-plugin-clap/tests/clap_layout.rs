@@ -75,6 +75,12 @@ fn layouts() {
             d.features.iter().any(|s| s == "rizz:main-only"),
             extra && supported
         );
+        assert_eq!(
+            d.features
+                .iter()
+                .any(|s| s.starts_with("rizz:unsupported:")),
+            !supported
+        );
         let mut cache = ScanCache::new();
         cache.upsert(CacheEntry {
             key: FileKey::from_file(&path).unwrap(),
@@ -85,6 +91,9 @@ fn layouts() {
             synth_case(&mut host, &path, &id, supported);
         } else if supported {
             effect(&path, &id, case, enabled);
+            if matches!(case, "key" | "pass") {
+                measure(&mut host, &id);
+            }
         } else {
             assert!(host.instantiate(&id).is_err());
             assert!(
@@ -96,12 +105,52 @@ fn layouts() {
     }
 }
 
+fn measure(host: &mut PluginHostService, id: &str) {
+    let slot = host.instantiate(id).unwrap();
+    let (mut processor, latency) = host.checkout_processor(slot, 48000, 256).unwrap();
+    assert_eq!(latency, if id.ends_with("key") { 7 } else { 0 });
+    let map = ConstantTempoMap::new(TempoBpm::new(120.).unwrap(), 48000).unwrap();
+    let mut left = [0.; 256];
+    let mut right = [0.; 256];
+    let mut run = |offset: usize| {
+        processor.process_at(
+            &[&[0.5; 256], &[-0.25; 256]],
+            &mut [&mut left, &mut right],
+            256,
+            &[],
+            PluginTransport::new(&map, (offset * 256) as i64, true, None),
+        );
+    };
+    for i in 0..100 {
+        run(i);
+    }
+    let now = std::time::Instant::now();
+    assert_no_alloc(|| {
+        for i in 100..4100 {
+            run(i);
+        }
+    });
+    eprintln!("{id}: 4000 x 256 guarded calls: {:?}", now.elapsed());
+    assert_eq!(left, [0.5; 256]);
+    assert_eq!(right, [-0.25; 256]);
+}
+
 fn effect(path: &Path, id: &str, case: &str, enabled: bool) {
     let mut i = ClapInstance::load(path, id).unwrap();
     let state = i.save_state().unwrap();
-    i.load_state(&state).unwrap();
     if case == "change" && !enabled {
+        assert!(i.load_state(&state).is_err());
         assert!(i.activate(48000, 64).is_err());
+        return;
+    }
+    i.load_state(&state).unwrap();
+    if case == "refuse" {
+        let error = i.activate(48000, 64).unwrap_err();
+        assert!(
+            error.to_string().contains("refused active=false"),
+            "{error}"
+        );
+        assert!(!i.is_active());
         return;
     }
     if case == "fail" {
@@ -152,7 +201,7 @@ fn synth_case(host: &mut PluginHostService, path: &Path, id: &str, supported: bo
         length_ticks: 48,
         bpm: 120.,
         rate: 48000,
-        changes: &[(20, 73, 64.)],
+        changes: &[(20, 73, 0.5)],
     };
     if !supported {
         assert!(host.authorize_instrument(slot, id).is_err());
@@ -182,7 +231,7 @@ fn synth_case(host: &mut PluginHostService, path: &Path, id: &str, supported: bo
     let state = b"RZP1\x20";
     assert_eq!(
         instrument_parameters(path, id, Some(state)).unwrap()[0].current,
-        32.
+        0.25
     );
     let print = seq.render_with_state(path, id, Some(state)).unwrap();
     assert_eq!(print.state, b"RZP1\x40");
