@@ -184,6 +184,23 @@ fn tempo(emitted: &[(u64, bool)], first: u64, last: u64, grid_bpm: Option<f64>) 
     (best > 0.).then_some(best_bpm).flatten()
 }
 
+pub(super) fn grid_alignment(onsets: &[Onset], rate: u32, bpm: f64) -> Option<f64> {
+    if onsets.is_empty() {
+        return None;
+    }
+    let beat = 60. * f64::from(rate) / bpm;
+    let tol = 0.03 * f64::from(rate);
+    let count = onsets
+        .iter()
+        .filter(|o| {
+            let t = o.at_sample as f64;
+            let k = (t / beat).round();
+            (t - k * beat).abs() <= tol
+        })
+        .count();
+    Some(count as f64 / onsets.len() as f64)
+}
+
 fn on_beat3(t: f64, beat: f64, tol: f64) -> bool {
     let m = (t / beat).round() as i64;
     m.rem_euclid(4) == 2 && (t - m as f64 * beat).abs() <= tol
@@ -335,18 +352,7 @@ pub(super) fn analyze_events(
     let (grid_alignment_ratio, half_time_ratio) = match grid_bpm {
         Some(bpm) => {
             let beat = 60. * f64::from(rate) / bpm;
-            let quarter = beat / 4.;
-            let align = (!onsets.is_empty()).then(|| {
-                let count = onsets
-                    .iter()
-                    .filter(|o| {
-                        let t = o.at_sample as f64;
-                        let k = (t / quarter).round();
-                        (t - k * quarter).abs() <= tol
-                    })
-                    .count();
-                count as f64 / onsets.len() as f64
-            });
+            let align = grid_alignment(&onsets, rate, bpm);
             let snare_hits: Vec<&Onset> = onsets.iter().filter(|o| o.snare).collect();
             let half = (!snare_hits.is_empty()).then(|| {
                 let count = snare_hits

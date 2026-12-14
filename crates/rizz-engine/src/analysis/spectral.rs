@@ -494,4 +494,33 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn grid_alignment_uses_absolute_quarter_note_beats() {
+        let rate = 44100_u32;
+        let to = |at_sample| Onset {
+            at_sample,
+            snare: false,
+        };
+        let align = |onsets: &[Onset]| super::super::rhythm::grid_alignment(onsets, rate, 140.);
+        assert_eq!(align(&[to(18900)]), Some(1.0));
+        assert_eq!(align(&[to(4725)]), Some(0.0));
+        assert_eq!(align(&[to(18900 - 1323), to(18900 + 1323)]), Some(1.0));
+        assert_eq!(align(&[to(18900 - 1324), to(18900 + 1324)]), Some(0.0));
+        assert_eq!(
+            align(&[to(18900), to(4725), to(18900 + 1323), to(18900 + 1324)]),
+            Some(0.5)
+        );
+
+        let beat = 18900_u64;
+        let len = 3 * beat as usize;
+        for (offset, expected) in [(0_u64, 1.0), (4725, 0.0)] {
+            let mut mono = vec![0.; len];
+            let at = 2 * beat as usize + offset as usize;
+            for n in 0..57 {
+                mono[at + n] = 0.6;
+            }
+            let report = analyze(&mono, rate, 25000..50000, Some(140.)).unwrap();
+            near(report.grid_alignment_ratio, expected, 0.0);
+        }
+    }
 }
