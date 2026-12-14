@@ -26,6 +26,8 @@ impl DocumentController {
         if self.project().tempo().get() == bpm {
             return self.audio.ensure_ready();
         }
+        // Comp cuts store native sample offsets against tick positions.
+        self.ensure_no_comps()?;
         if let Some((_, end)) = self.project().loop_range() {
             let map = ConstantTempoMap::new(TempoBpm::new(bpm)?, self.audio.map.sample_rate())?;
             check_loop_end(&map, end)?;
