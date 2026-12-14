@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some("--mix-map") => mix_map = true,
             Some("--help" | "-h") => {
                 println!(
-                    "rizzdaw --soak PROJECT --report NEW.json [--minutes 10] [--rate 48000] [--buffer 256] [--device default | --null-audio]"
+                    "rizzdaw --soak PROJECT (--report-to NEW.json | --report NEW.json) [--minutes 10] [--rate 48000] [--buffer 256] [--device default | --null-audio]"
                 );
                 println!(
                     "rizzdaw [--null-audio] [--dev-gallery] [--mix-map] [--no-start-dialog] [--recovery=ask|restore|defer|discard] [project.rizz]"
