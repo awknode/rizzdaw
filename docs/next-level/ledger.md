@@ -290,18 +290,19 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | Card | Task | Builder | Review | State | Scope |
 |---|---|---|---|---|---|
 | V5 | T-244 | A | A | accepted | `06c134f`; [review](../evidence/T-244-review-linux.md) `2e4957f` → `4f10013` + enabled matrix, voice and guarded nonempty route `19f3a7f` |
-| M1 | T-245 | F → A | A | review | `e23d504` signed decimal timing, `1a3828f` corrected independent negative fixture; `1deb7c5` static approval. Rust recheck pending |
-| X4 | T-246 | F | A | review | From `95add37` + Auto Filter module `28bd05d`; `42d817a` six DSP tests passed, transport wiring pending |
+| M1 | T-245 | F → A | A | accepted | `e23d504` signed decimal timing, `1a3828f` independent negative fixture; [re-review](../evidence/T-245-review-linux.md) `1deb7c5` → `969b23e`. 35 tests, strict DSP Clippy passed |
+| X4 | T-246 | F | A | review | `42d817a` six DSP tests passed; `b32cf2b` requested free-rate automation and full-scale follower corrections |
 | X5 | T-247 | F | A | review | `560ca80` non-unity and empty-call fixes, 10 DSP tests; `571bb40` approved, transport wiring pending |
 | V6 | T-248 | F | A | active | NL2; `208404c` + `f07de6c`, oscillator extras |
 | V7 | T-249 | F | A | active | NL2; `208404c` + `67eaf8c`, four post-voice slots |
 | V8 | T-250 | A | A | active | `338c208` standalone voice node, six tests; review `75abd30` requires correction of boundary glide, double fade and table swap. Host wiring follows |
-| M2 | T-251 | A | A | blocked | M1 and serialized engine hooks |
-| M7 | T-252 | F | A | blocked | M1 and V4 |
+| M2 | T-251 | A | A | active | From `969b23e` + ledger, modulator compiler and runtime; lead retains plan/render lease |
+| M7 | T-252 | F | A | active | From `969b23e` + ledger, rate pattern clock and absolute seek tests |
 | A4 | T-253 | F | F | active | From `9549c7b` + low-end and key modules `0ab0dfe` |
 | X1 | T-254 | A | A | active | `fa8e817` + `2fbe47d`; Squash crossover, dynamics, key, meters and crest series |
 | X2 | T-255 | F | A | active | `fa8e817` + `cfcc675`; Shaper curves and oversampling |
 | X3 | T-256 | F | A | active | `fa8e817` + `86a3a49`; Crush rate, jitter and quantization |
+| K1 | T-257 | F | F | active | `75b28ac` + `d82a5c6`; scale, snap, key histogram and extension |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -347,3 +348,12 @@ in the test-only patch comparison. Current preview candidate `fa8e817`
 also includes B3, Q7 and the shared peak estimator. On the next detached
 candidate the plan/render lease passed to the lead for post-fader capture
 at `93da368`. Preserve serialization with the V8 and M2 host hooks.
+
+### M1 · local acceptance
+
+16/64 NL1 cards accepted locally. The rounded subtraction `758.4 - 960`
+is the predecessor of `-201.6`; independently specified signed examples
+check both positions. The reviewer checked 15,372 boundary cases. At
+`1a3828f`, `cargo test --locked -p rizz-dsp --lib motion::` passed 35 tests
+and `cargo clippy --locked -p rizz-dsp --all-targets -- -D warnings` passed.
+M2 and M7 may proceed against the reviewed timing contract.
