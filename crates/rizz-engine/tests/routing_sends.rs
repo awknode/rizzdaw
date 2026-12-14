@@ -8,6 +8,56 @@ use rizz_engine::mix::v2::{Patch, Role, Send, Tap};
 use std::sync::Arc;
 
 #[test]
+fn changing_solo_never_reveals_hidden_dry_audio() {
+    for delayed in [false, true] {
+        let mut p = Proj::new();
+        let device = builtin(BuiltinKind::GainPan);
+        let factory = TestFactory::default().with(device.id(), || Box::new(LatencyProc::new(64)));
+        let mut silent = track(vec![]);
+        if delayed {
+            silent = silent.with_devices(vec![Arc::new(device)]);
+        }
+        let b = p.add_track(silent);
+        let a = p.add_track(
+            Patch {
+                role: Role::Return,
+                ..Default::default()
+            }
+            .apply(&track(vec![]).with_solo(true))
+            .unwrap(),
+        );
+        let media = p.mono(dc(0.25, 24000));
+        p.add_track(
+            Patch {
+                sends: vec![Send {
+                    target: a,
+                    db: 0.,
+                    tap: Tap::PreFader,
+                }],
+                ..Default::default()
+            }
+            .apply(&hard_left(track(vec![clip(media, 0, BEAT)])))
+            .unwrap(),
+        );
+        let mut r = OfflineRenderer::new(Arc::new(p.compile_with(&factory, 97)), 97).unwrap();
+        let (mut l, mut right) = ([0.; 512], [0.; 512]);
+        assert_no_alloc(|| r.render_into(&mut l, &mut right));
+        assert_eq!((l[511], right[511]), (0.25, 0.25));
+        p.replace_track(p.track(a).with_solo(false));
+        p.replace_track(p.track(b).with_solo(true));
+        r.handle_mut()
+            .submit_plan(Arc::new(p.compile_with(&factory, 97)))
+            .unwrap();
+        assert_no_alloc(|| r.render_into(&mut l, &mut right));
+        // Only the stereo return's pending compensation may reach master.
+        let pending = if delayed { 64 } else { 0 };
+        assert!(right[..pending].iter().all(|&s| s == 0.25));
+        assert!(right[pending..].iter().all(|&s| s == 0.));
+        assert_eq!(l, right);
+    }
+}
+
+#[test]
 fn eight_sends_align_at_master_under_allocation_guard() {
     let mut p = Proj::new();
     let device = Arc::new(builtin(BuiltinKind::GainPan));

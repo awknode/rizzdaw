@@ -414,8 +414,13 @@ pub(crate) fn hand_over(
             std::mem::swap(&mut nt.r, &mut o.r);
         }
         nt.pan.continue_from(&o.pan);
-        nt.audible.continue_from(&o.audible);
-        nt.pdc.swap_if_same_len(&mut o.pdc);
+        // A hidden reader-only source can have unity gain and pending dry
+        // samples. Don't fade those into a newly connected but silent path.
+        // Previously connected paths still carry their normal fade-out.
+        if old_info.to_master || !info.to_master || info.audible {
+            nt.audible.continue_from(&o.audible);
+            nt.pdc.swap_if_same_len(&mut o.pdc);
+        }
         nt.clip_delay.swap_if_same_len(&mut o.clip_delay);
         nt.signal_delay.swap_if_same_len(&mut o.signal_delay);
         if let (Some(new), Some(old)) = (&mut nt.channel, &mut o.channel) {
