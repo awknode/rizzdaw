@@ -71,3 +71,42 @@ Returned the gains above and `[0.5, 0.0]`. A separate 48/7 countdown
 spot check gave captures 0,7,14,21,28,35,42,48. No reviewer builds, tests,
 Clippy, gate or audio renders per review scope. No CR or dependency request.
 I did not access forbidden sources (§0.2).
+
+## Independent re-review · ec52e62 → 4eec639
+
+**Verdict: approve X3 DSP.** All three findings above are closed in
+`crates/rizz-dsp/src/crush.rs`. No new module blocker found.
+
+- **Endpoints (89–106, 277–299, 678–729):** Direct wet selection removes
+  cancellation; the regression holds ±0.5 for all eight stereo frames
+  despite extreme intervening inputs, then checks alternating overloads
+  at every capture. Zero mix returns sanitized dry directly. Canonical wet
+  zero avoids counting two zeros in the 256-level ramp. One bit explicitly
+  yields −1 or 0; “bias toward zero” is imprecise: equally frequent ±0.5
+  inputs give mean −0.5. This is a negative DC offset.
+- **Numbers (445–517):** Independent 153/512 midpoint, first and final
+  samples of the 960-frame depth ramp, and all eight stereo hold groups
+  address the old oracle and coverage gaps.
+- **Measurement (341–363, 605–633):** After 4,800 settling frames the
+  24,000-frame projection contains whole cycles at both output frequencies.
+  The on/off ratio cancels the common hold response. The passing test
+  constrains the 11 kHz → 1 kHz fold to within 0.25 dB of approximately
+  −11.696 dB and the 500 Hz passband to within 0.15 dB of approximately
+  −0.145 dB. The log gives no exact measured gains.
+- **Replay and RT:** Stereo bit comparisons cover repeated seeds, jitter
+  off, 64/256/480/512/4096 partitions and timed changes split at identical
+  event frames. Tests also exercise isolated impulses, active vs disabled
+  bypass, and primed reset with the same meter reader. No new allocation,
+  free, lock, I/O or panic path apparent: fixed scalar blend, bounded
+  slices and shifts, wrapping RNG and relaxed atomic meter publication.
+  Populated processing and reset have allocation guards. Integration still
+  needs stable track seeds, save/reopen and plan-swap continuity checks.
+
+Read AGENTS, SPEC §§0.2/2/3/4.1/10.5, STATUS, packet, prior review, source
+and helper excerpts. `git diff --stat ec52e62 HEAD` showed only crush.rs;
+`git diff --check ec52e62 4eec639` exited 0. `grep -vE 'Checking|Compiling'
+/tmp/opencode/nl1-8894eaf/T-256-fix.log` showed builder results: 10 passed,
+0 failed, 106 filtered, dev profile finished, four unused workspace
+dependency warnings per phase, EXIT:0. No reviewer builds, tests, renders
+or gate per scope. No CR or dependency request.
+I did not access forbidden sources (§0.2).
