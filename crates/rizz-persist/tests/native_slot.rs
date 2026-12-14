@@ -15,7 +15,8 @@ impl ParamCodec for Known {
         None
     }
     fn accepts_forge(&self, _: &Document, _: &Track, slot: &NativeInstrumentSlot) -> bool {
-        slot.patch_json == json!({"version":1,"set":{}}).to_string()
+        serde_json::from_str::<Value>(&slot.patch_json)
+            .is_ok_and(|p| p == json!({"version":1,"set":{}}))
     }
 }
 
