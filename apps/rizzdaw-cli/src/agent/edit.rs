@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use rizz_core::{ClipId, Db, Document, Rgb, Samples, TempoBpm, Ticks, Track, TrackId};
-use rizz_engine::mix::{Patch, Point, Role};
+use rizz_engine::mix::{Patch, Point, Role, v2};
 use rizz_persist::Extensions;
 use rizzdaw_cli::clip_gain::ClipGain;
 use serde_json::Value;
@@ -155,7 +155,7 @@ fn legacy_route(doc: &Document, a: &Value, p: &mut Patch) -> Result<(), String> 
     Ok(())
 }
 
-fn automate(a: &Value, p: &mut Patch) -> Result<(), String> {
+fn automate(a: &Value, p: &mut v2::Patch) -> Result<(), String> {
     let (lane, min, max) = match text(a, "lane")? {
         "volume" => (&mut p.volume, -60., 12.),
         "pan" => (&mut p.pan, -1., 1.),
@@ -304,7 +304,7 @@ fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String>
         "mix" => mix(doc, (**t).clone(), a)?,
         "route" => route::patch(doc, t, a)?,
         "automate" => {
-            let mut patch = Patch::read(t)?;
+            let mut patch = v2::Patch::read(t)?;
             automate(a, &mut patch)?;
             patch.apply(t)?
         }

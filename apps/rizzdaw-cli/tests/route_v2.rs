@@ -205,7 +205,10 @@ fn v2_fields_round_trip_and_v1_edits_preserve_v2_siblings() {
     s.apply_to(
         "out.rizz.json",
         "next.rizz.json",
-        json!([{"op":"route","track":"Bass","send_db":-3}]),
+        json!([
+            {"op":"route","track":"Bass","send_db":-3},
+            {"op":"automate","track":"Bass","lane":"pan","points":[{"tick":240,"value":-0.5}]}
+        ]),
         true,
     );
     let next = s.data("next.rizz.json");
@@ -213,6 +216,7 @@ fn v2_fields_round_trip_and_v1_edits_preserve_v2_siblings() {
     assert_eq!(mix["version"], 2);
     assert_eq!(mix["output"], id(&out, "Drum bus"));
     assert_eq!(mix["sends"][0]["db"].as_f64(), Some(-3.));
+    assert_eq!(mix["pan"], json!([{"tick":240,"value":-0.5}]));
     assert_eq!(mix["sends"][1]["target"], id(&out, "Crush bus"));
     assert_eq!(mix["sends"][1]["tap"], "PreFader");
     assert_eq!(mix["duck_from"], ghost);

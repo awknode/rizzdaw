@@ -90,7 +90,8 @@ fn rack_field() -> Value {
 fn definitions() -> Vec<Value> {
     let track = json!({"type":"string","description":"Track UUID or exact unique name"});
     let route = json!({"type":["string","null"],"description":"Track UUID or exact unique name; null disconnects"});
-    let tap = json!({"enum":["pre","post"],"description":"Before or after the source fader and mute"});
+    let tap =
+        json!({"enum":["pre","post"],"description":"Before or after the source fader and mute"});
     let name = json!({"type":"string","minLength":1,"maxLength":128});
     let tick = json!({"type":"integer","minimum":0,"maximum":LAST_TICK});
     let clip = json!({"type":"string","description":"Clip UUID or exact unique name within track"});
@@ -120,7 +121,7 @@ fn definitions() -> Vec<Value> {
             json!({"track":track,"output":route,"send":route,"duck_from":route,
                 "send_db":number(-60.,0.),"duck_db":number(0.,24.),
                 "sends":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,
-                    "required":["to","db","tap"],"properties":{"to":track,"db":number(-60.,0.),"tap":tap}}},
+                    "required":["to","db","tap"],"properties":{"to":track,"db":number(-60.,6.),"tap":tap}}},
                 "duck":{"type":["object","null"],"additionalProperties":false,"required":["from","db","tap"],
                     "properties":{"from":track,"db":number(0.,24.),"attack_ms":number(0.1,50.),"release_ms":number(10.,1000.),"tap":tap}},
                 "key":{"type":"array","items":{"type":"object","additionalProperties":false,
