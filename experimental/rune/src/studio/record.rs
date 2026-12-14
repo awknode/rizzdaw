@@ -1,6 +1,8 @@
-//! Manual takes. Page changes don't stop capture or redirect the armed track.
+//! Manual and bounded takes. Page changes don't redirect the armed track.
 use super::{Page, Palette, Studio};
-use rizzdaw_rune::controller::record::{Capture, InputDevice, Phase, Settings, input_devices};
+use rizzdaw_rune::controller::record::{
+    Capture, InputDevice, Length, MAX_BARS, MAX_PASSES, Phase, Settings, input_devices,
+};
 use rune::{El, Shape, Tx, canvas, el};
 use std::thread::{Builder, JoinHandle};
 use std::time::Duration;
@@ -14,6 +16,25 @@ pub struct State {
 }
 
 impl State {
+    fn next_length(&mut self) {
+        let cfg = &mut self.settings;
+        cfg.length = match cfg.length {
+            Length::Manual => Length::Bars(1),
+            Length::Bars(n) if n < MAX_BARS => Length::Bars(n * 2),
+            Length::Bars(_) => Length::PunchLoop,
+            Length::PunchLoop => Length::Manual,
+        };
+        self.settings.passes = self.settings.passes.min(self.pass_limit());
+    }
+
+    fn pass_limit(&self) -> u16 {
+        match self.settings.length {
+            Length::Manual => 1,
+            Length::Bars(n) => (MAX_BARS / n).min(MAX_PASSES),
+            Length::PunchLoop => MAX_PASSES,
+        }
+    }
+
     /// Block close and project changes until even an unimportable WAV is dismissed.
     pub fn active(&self) -> bool {
         self.take.phase() != Phase::Idle
@@ -76,6 +97,9 @@ fn start(s: &mut Studio) {
         .take
         .start_configured(&mut s.song.ctl, s.record.settings.clone())
     {
+        Ok(()) if s.record.settings.length != Length::Manual => {
+            "Input requested · Recording stops automatically".into()
+        }
         Ok(()) => "Input requested · Return to Record to stop".into(),
         Err(e) => e.to_string(),
     };
@@ -95,6 +119,7 @@ fn cancel(s: &mut Studio) {
 fn commit(s: &mut Studio) {
     // Studio::run handles reindexing, history and dirty-state updates.
     let mut take = std::mem::take(&mut s.record.take);
+    let count = take.pass();
     let mut placed = None;
     s.run(|ctl| {
         placed = Some(take.commit(ctl)?);
@@ -114,7 +139,11 @@ fn commit(s: &mut Studio) {
         s.first = track;
         s.scroll(0);
         s.switch(Page::Arrange);
-        s.notice = "Take added · Save the project to keep the edit".into();
+        s.notice = if count > 1 {
+            format!("{count} takes stacked · Last pass audible · Save to keep the edit")
+        } else {
+            "Take added · Save the project to keep the edit".into()
+        };
     }
 }
 
@@ -152,7 +181,10 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
     } else if s.record.take.running() {
         tx.wake_after(Duration::from_millis(75));
     } else if s.record.take.phase() == Phase::Ready {
-        s.notice = "WAV saved · Commit or cancel in Record".into();
+        s.notice = format!(
+            "{} pass(es) saved · Commit or cancel in Record",
+            s.record.take.pass()
+        );
     }
     true
 }
@@ -178,7 +210,17 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             })
         })
         .unwrap_or_else(|| "No target track".into());
-    let tick = take.tick().unwrap_or(s.position);
+    let cfg = &s.record.settings;
+    let position = if let Some(tick) = take.tick() {
+        format!("Start    /    tick {tick}")
+    } else if cfg.length == Length::PunchLoop {
+        s.song.doc().loop_range().map_or_else(
+            || "Set a loop range in Arrange".to_owned(),
+            |(a, b)| format!("Punch    /    ticks {} – {}", a.get(), b.get()),
+        )
+    } else {
+        format!("Start    /    tick {}", s.position)
+    };
     let (status, hint) = match phase {
         Phase::Idle if offline => (
             "Input unavailable",
@@ -200,6 +242,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             "Opening input…",
             "Waiting for audio from the selected input.",
         ),
+        Phase::Recording if cfg.length != Length::Manual => (
+            "Recording",
+            "Auto-stop after the final pass. Cancel keeps any saved WAVs on disk without placing clips.",
+        ),
         Phase::Recording => (
             "Recording",
             "Stop to finalize the WAV. Cancel skips placement and keeps any saved audio.",
@@ -207,6 +253,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         Phase::Finalizing => (
             "Finalizing…",
             "Closing the input and checking the WAV. Wait for the writer before closing the project.",
+        ),
+        Phase::Ready if take.pass() > 1 => (
+            "Takes saved",
+            "Commit stacks all passes in one undo step. The last pass plays until you choose a comp.",
         ),
         Phase::Ready => (
             "Take saved",
@@ -234,12 +284,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(28. * u, 137. * u),
         )
         .child(
-            p.label(format!("Start    /    tick {tick}"), 14., 550., p.dim)
+            p.label(position, 14., 550., p.dim)
                 .absolute(28. * u, 172. * u),
         )
         .child(
             p.label(
-                "INPUT    /    32-BIT FLOAT    /    NO MONITORING",
+                "32-BIT FLOAT    /    NO MONITORING    /    64 MiB PER WAV",
                 11.,
                 700.,
                 p.dim,
@@ -250,7 +300,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             p.label(status, 20., 700., p.accent)
                 .absolute(442. * u, 109. * u),
         );
-    let cfg = &s.record.settings;
+    let length = match cfg.length {
+        Length::Manual => "Length: Manual".to_owned(),
+        Length::Bars(1) => "Length: 1 bar".to_owned(),
+        Length::Bars(n) => format!("Length: {n} bars"),
+        Length::PunchLoop => "Punch loop range".to_owned(),
+    };
     let device = match s.record.selected() {
         Some(i) => format!(
             "{} · {}",
@@ -285,6 +340,31 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         format!("Level: {}%", cfg.volume)
     };
     if matches!(phase, Phase::Idle | Phase::Armed) && !offline && s.record.scan.is_none() {
+        panel = panel.child(
+            p.control(
+                "rec-length",
+                &format!("{length}  ›"),
+                164.,
+                cfg.length != Length::Manual,
+                |s| s.record.next_length(),
+            )
+            .absolute(442. * u, 344. * u),
+        );
+        if s.record.pass_limit() > 1 {
+            panel = panel.child(
+                p.control(
+                    "rec-passes",
+                    &format!("Passes: {}  ›", cfg.passes),
+                    122.,
+                    cfg.passes > 1,
+                    |s| {
+                        let limit = s.record.pass_limit();
+                        s.record.settings.passes = s.record.settings.passes % limit + 1;
+                    },
+                )
+                .absolute(615. * u, 344. * u),
+            );
+        }
         panel = panel.child(
             p.control("rec-scan", "Scan inputs", 105., false, scan)
                 .absolute(28. * u, 242. * u),
@@ -404,22 +484,36 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .size(width, height)
             .absolute(442. * u, 153. * u),
     );
-    let detail = take
+    if take.running() {
+        panel = panel.child(
+            p.label(
+                format!("{length}    /    Pass {} of {}", take.pass(), cfg.passes),
+                14.,
+                600.,
+                p.dim,
+            )
+            .absolute(442. * u, 350. * u),
+        );
+    } else if let Some(detail) = take
         .path()
         .and_then(|p| p.file_name())
         .and_then(|n| n.to_str())
-        .unwrap_or("New WAV beside the project    /    64 MiB per take for direct import");
-    panel = panel.child(
-        p.label(detail, 13., 500., p.dim)
-            .absolute(442. * u, 350. * u),
-    );
+    {
+        panel = panel.child(
+            p.label(detail, 13., 500., p.dim)
+                .absolute(442. * u, 350. * u),
+        );
+    }
     type Action = (&'static str, &'static str, fn(&mut Studio));
     let action: Option<Action> = match phase {
         Phase::Idle if !offline => Some(("rec-arm", "Arm track", arm)),
         Phase::Armed if !offline && !s.record.missing() && s.record.scan.is_none() => {
             Some(("rec-start", "Start recording", start))
         }
-        Phase::Recording => Some(("rec-stop", "Stop recording", |s| s.record.take.stop())),
+        Phase::Recording if cfg.length == Length::Manual => {
+            Some(("rec-stop", "Stop recording", |s| s.record.take.stop()))
+        }
+        Phase::Ready if take.pass() > 1 => Some(("rec-commit", "Commit takes", commit)),
         Phase::Ready => Some(("rec-commit", "Commit take", commit)),
         _ => None,
     };

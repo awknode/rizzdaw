@@ -1,8 +1,12 @@
-//! Single, manual audio takes. The shipping worker owns the device, callback,
+//! Manual and bounded audio takes. The shipping worker owns the device, callback,
 //! queue, create-new WAV writer, loss checks, final drain and worker join.
-use super::{ClipId, Controller, TrackId};
+use super::{ClipId, Controller, EditCommand, TrackId, apply, project};
 use anyhow::{Context, Result, ensure};
-use rizz_core::{ProjectId, document::Blake3Hex};
+use rizz_core::{
+    Clip, ConstantTempoMap, MediaId, MediaRef, ProjectId, Samples, Ticks, TimeMap,
+    document::Blake3Hex, time::TICKS_PER_BAR,
+};
+use rizz_media::{ImportOptions, import::VerifiedSnapshot};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -27,6 +31,17 @@ pub fn input_devices() -> Result<Vec<InputDevice>, String> {
     Err("Hardware capture disabled in unit tests".into())
 }
 
+pub const MAX_BARS: u16 = 128;
+pub const MAX_PASSES: u16 = 8;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Length {
+    Manual,
+    Bars(u16),
+    /// Take the project loop edges at Start; transport remains stopped.
+    PunchLoop,
+}
+
 #[derive(Clone)]
 pub struct Settings {
     /// None follows the system default. Never fall back from a named device.
@@ -37,6 +52,8 @@ pub struct Settings {
     pub count_bars: u8,
     pub through_take: bool,
     pub volume: u8,
+    pub length: Length,
+    pub passes: u16,
 }
 
 impl Default for Settings {
@@ -48,17 +65,76 @@ impl Default for Settings {
             count_bars: 0,
             through_take: false,
             volume: 50,
+            length: Length::Manual,
+            passes: 1,
         }
     }
 }
 
-type Delivery = Result<(PathBuf, i64), String>;
+#[derive(Clone, Copy)]
+struct Plan {
+    punch: Option<(i64, i64)>,
+    duration: Option<i64>,
+    passes: u16,
+}
+
+impl Settings {
+    fn plan(&self, ctl: &Controller) -> Result<Plan> {
+        ensure!((1..=MAX_PASSES).contains(&self.passes), "Choose 1–8 passes");
+        let (punch, duration) = match self.length {
+            Length::Manual => {
+                ensure!(self.passes == 1, "Multiple passes need a fixed length");
+                (None, None)
+            }
+            Length::Bars(n) => (None, Some(i64::from(n) * TICKS_PER_BAR)),
+            Length::PunchLoop => {
+                let (Ticks(a), Ticks(b)) = ctl
+                    .project()
+                    .loop_range()
+                    .context("Set a loop range before punching")?;
+                ensure!(a >= 0 && b > a, "Invalid punch range");
+                (Some((a, b)), Some(b - a))
+            }
+        };
+        if let Some(len) = duration {
+            let passes = i64::from(self.passes);
+            ensure!(
+                len > 0
+                    && len <= i64::from(MAX_BARS) * TICKS_PER_BAR / passes
+                    && punch.is_none_or(|(start, _)| start.checked_add(len * passes).is_some()),
+                "Choose a positive duration up to 128 bars total"
+            );
+        }
+        Ok(Plan {
+            punch,
+            duration,
+            passes: self.passes,
+        })
+    }
+}
+
+struct Pass {
+    path: PathBuf,
+    tick: i64,
+    spec: hound::WavSpec,
+    frames: u32,
+}
+
+struct Verified {
+    file: Pass,
+    hash: Blake3Hex,
+}
+
+type Delivery = Result<Vec<Pass>, String>;
 type Progress = (i64, i64, &'static str, Arc<[f32]>);
 
 trait Input {
     fn stop(&mut self);
     fn poll(&mut self) -> Option<Delivery>;
     fn progress(&self, bpm: f64) -> Option<Progress>;
+    fn pass(&self) -> u16 {
+        1
+    }
     fn beats_left(&self) -> u8 {
         0
     }
@@ -104,14 +180,16 @@ enum Stage {
         input: Box<dyn Input>,
         tick: i64,
         bpm: f64,
+        plan: Plan,
         stopping: bool,
         cancel: bool,
     },
     Ready {
         target: Target,
         tick: i64,
-        path: PathBuf,
-        hash: Blake3Hex,
+        files: Vec<Verified>,
+        bpm: f64,
+        duration: Option<i64>,
     },
     Unimportable {
         target: Target,
@@ -183,8 +261,17 @@ impl Capture {
 
     pub fn path(&self) -> Option<&Path> {
         match &self.0 {
-            Stage::Ready { path, .. } | Stage::Unimportable { path, .. } => Some(path),
+            Stage::Ready { files, .. } => files.first().map(|v| v.file.path.as_path()),
+            Stage::Unimportable { path, .. } => Some(path),
             _ => None,
+        }
+    }
+
+    pub fn pass(&self) -> u16 {
+        match &self.0 {
+            Stage::Running { input, .. } => input.pass(),
+            Stage::Ready { files, .. } => files.len() as u16,
+            _ => 0,
         }
     }
 
@@ -247,10 +334,11 @@ impl Capture {
         ensure!(settings.channel < 64, "Choose a first channel from 1 to 64");
         ensure!(settings.count_bars <= 2, "Choose up to two count-in bars");
         ensure!(settings.volume <= 100, "Click level exceeds 100%");
-        self.start_with(ctl, move |folder, bpm, tick| {
+        let plan = settings.plan(ctl)?;
+        self.start_plan(ctl, plan, move |folder, bpm, tick| {
             #[cfg(not(test))]
             {
-                native::open(folder, bpm, tick, settings)
+                native::open(folder, bpm, tick, settings, plan.punch)
             }
             #[cfg(test)]
             {
@@ -260,9 +348,20 @@ impl Capture {
         })
     }
 
+    #[cfg(test)]
     fn start_with(
         &mut self,
         ctl: &mut Controller,
+        open: impl FnOnce(PathBuf, f64, i64) -> Result<Box<dyn Input>>,
+    ) -> Result<()> {
+        let plan = Settings::default().plan(ctl)?;
+        self.start_plan(ctl, plan, open)
+    }
+
+    fn start_plan(
+        &mut self,
+        ctl: &mut Controller,
+        plan: Plan,
         open: impl FnOnce(PathBuf, f64, i64) -> Result<Box<dyn Input>>,
     ) -> Result<()> {
         let Stage::Armed(target) = self.0 else {
@@ -275,7 +374,10 @@ impl Capture {
             "Recording requires a live audio device"
         );
         ensure!(!frame.status.playing, "Stop playback before recording");
-        let tick = frame.position_ticks.max(0);
+        let tick = plan.punch.map_or(frame.position_ticks.max(0), |(a, _)| a);
+        if let Some(duration) = plan.duration {
+            check_end(ctl, tick, duration)?;
+        }
         let bpm = ctl.project().tempo().get();
         let folder = ctl
             .source()
@@ -288,6 +390,7 @@ impl Capture {
             input: open(folder, bpm, tick)?,
             tick,
             bpm,
+            plan,
             stopping: false,
             cancel: false,
         };
@@ -325,6 +428,9 @@ impl Capture {
             input,
             target,
             cancel,
+            plan,
+            tick,
+            bpm,
             ..
         } = &mut self.0
         else {
@@ -333,7 +439,7 @@ impl Capture {
         let Some(delivery) = input.poll() else {
             return Ok(());
         };
-        let (target, cancel) = (*target, *cancel);
+        let (target, cancel, plan, tick, bpm) = (*target, *cancel, *plan, *tick, *bpm);
         self.0 = Stage::Idle;
         if cancel {
             return match delivery {
@@ -341,26 +447,36 @@ impl Capture {
                 _ => Ok(()),
             };
         }
-        let (path, tick) = delivery.map_err(anyhow::Error::msg)?;
-        let hash = match fingerprint(&path) {
-            Ok(hash) => hash,
-            Err(error) => {
-                // The writer succeeded. Keep the exact path available for Reveal
-                // until dismissal, but never allow an unverified take to commit.
-                self.0 = Stage::Unimportable {
-                    target,
-                    tick,
-                    path,
-                    reason: format!("{error:#}"),
-                };
-                return Err(error);
-            }
-        };
+        let batch = delivery.map_err(anyhow::Error::msg)?;
+        ensure!(
+            batch.len() == usize::from(plan.passes),
+            "Incomplete pass set"
+        );
+        let mut files = Vec::new();
+        for file in batch {
+            let hash = match fingerprint(&file.path) {
+                Ok(hash) => hash,
+                Err(error) => {
+                    // The writer succeeded. Keep the exact path available for Reveal
+                    // until dismissal, but never allow an unverified take to commit.
+                    self.0 = Stage::Unimportable {
+                        target,
+                        tick,
+                        path: file.path,
+                        reason: format!("{error:#}"),
+                    };
+                    return Err(error);
+                }
+            };
+            ensure!(file.tick == tick, "Unexpected take position");
+            files.push(Verified { file, hash });
+        }
         self.0 = Stage::Ready {
             target,
             tick,
-            path,
-            hash,
+            files,
+            bpm,
+            duration: plan.duration,
         };
         Ok(())
     }
@@ -369,27 +485,194 @@ impl Capture {
         let Stage::Ready {
             target,
             tick,
-            path,
-            hash,
+            files,
+            bpm,
+            duration,
         } = &self.0
         else {
             anyhow::bail!("No finished take")
         };
         target.check(ctl)?;
-        ensure!(fingerprint(path)? == *hash, "Take changed since recording");
-        // Ingest checks placement, budgets and verified snapshot geometry, then
-        // publishes the graph and history together. Leave Ready intact on error.
-        let clip = ctl.import_audio(path, target.track, *tick)?;
+        ensure!(
+            duration.is_none() || ctl.project().tempo().get() == *bpm,
+            "Restore recording tempo before committing"
+        );
+        let clip = commit_files(ctl, target.track, *tick, *duration, files)?;
         self.0 = Stage::Idle;
         Ok(clip)
     }
+}
+
+fn check_end(ctl: &Controller, tick: i64, duration: i64) -> Result<i64> {
+    let end = tick
+        .checked_add(duration)
+        .context("Take end out of range")?;
+    ensure!(
+        tick >= 0
+            && duration > 0
+            && ctl.audio.map.ticks_to_samples(Ticks(end)) < Samples(i64::MAX / 2),
+        "Take out of range"
+    );
+    Ok(end)
+}
+
+// The same placement exclusions as WAV import, including the legacy side map.
+fn placement(
+    data: &rizz_core::Passthrough,
+    legacy: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Result<()> {
+    let fields: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(data.as_json().unwrap_or("{}"))?;
+    for map in std::iter::once(&fields).chain(legacy) {
+        ensure!(
+            ["locked", "org.rizzdaw.locked"]
+                .iter()
+                .all(|k| map.get(*k).is_none_or(|v| v.as_bool() == Some(false))),
+            "Track or clip is locked"
+        );
+        ensure!(
+            !map.contains_key("org.rizzdaw.comp.v1")
+                && !map.contains_key("org.rizzdaw.crossfade.v1"),
+            "Resolve comps and crossfades first"
+        );
+    }
+    Ok(())
+}
+
+// Unlike arbitrary WAV import we already know the exact geometry from the
+// joined writer. Reserve all resident planes before decoding the first pass.
+fn commit_files(
+    ctl: &mut Controller,
+    track: TrackId,
+    tick: i64,
+    duration: Option<i64>,
+    files: &[Verified],
+) -> Result<ClipId> {
+    ctl.audio.ensure_ready()?;
+    let target = ctl.project().track(track).context("Missing track")?;
+    placement(target.passthrough(), ctl.extensions.tracks.get(&track))?;
+    for clip in target.clips() {
+        placement(clip.passthrough(), ctl.extensions.clips.get(&clip.id()))?;
+    }
+    let folder = ctl
+        .source()
+        .parent()
+        .context("Missing project folder")?
+        .canonicalize()?;
+    let mut next = ctl.project().clone();
+    let rate = ctl.audio.map.sample_rate();
+    let mut remaining = ctl.import_remaining;
+    let mut workspace = 0;
+    let mut last = None;
+    let mut ids = Vec::new();
+    for (i, Verified { file, hash }) in files.iter().enumerate() {
+        ensure!(
+            fingerprint(&file.path)? == *hash,
+            "Take changed since recording"
+        );
+        let spec = file.spec;
+        let frames = u64::from(file.frames);
+        let native = ConstantTempoMap::new(next.tempo(), spec.sample_rate)?;
+        let len = native
+            .samples_to_ticks(Samples(i64::from(file.frames)))
+            .get();
+        ensure!(duration.is_none_or(|d| d == len), "Unexpected take length");
+        let end = check_end(ctl, tick, len)?;
+        if files.len() > 1 {
+            ensure!(
+                target.clips().iter().all(|c| c.end().get() <= tick
+                    || c.start().get() >= end
+                    || (c.start().get() == tick && c.end().get() == end)),
+                "Clear partial overlaps before stacking takes"
+            );
+        }
+        let extra = if rate == spec.sample_rate {
+            0
+        } else {
+            (frames * u64::from(rate)).div_ceil(u64::from(spec.sample_rate))
+        };
+        let cost = frames
+            .checked_add(extra)
+            .and_then(|n| n.checked_mul(4 * u64::from(spec.channels)))
+            .context("Recording too large")?;
+        remaining = remaining
+            .checked_sub(cost)
+            .context("Resident import budget exhausted")?;
+        if extra != 0 {
+            workspace = workspace.max(cost);
+        }
+        let id = MediaId::new();
+        let mut media = MediaRef::new(
+            id,
+            file.path.to_str().context("Invalid path")?,
+            hash.clone(),
+            spec.channels,
+            spec.sample_rate,
+            frames,
+        )?;
+        if let Ok(relative) = file.path.strip_prefix(&folder) {
+            media = media.with_path_relative(Some(
+                relative
+                    .to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
+            ));
+        }
+        let name = if files.len() > 1 {
+            format!("Take {}", i + 1)
+        } else {
+            file.path
+                .file_stem()
+                .context("Missing take name")?
+                .to_string_lossy()
+                .into_owned()
+        };
+        let clip = Clip::new(ClipId::new(), id, Ticks(tick), Ticks(len))?.with_name(name);
+        last = Some(clip.id());
+        ids.push(id);
+        next = apply(&next, &EditCommand::AddMedia { media })?;
+        next = apply(&next, &EditCommand::AddClip { track, clip })?;
+    }
+    let last = last.context("No takes")?;
+    ensure!(remaining >= workspace, "Insufficient conversion workspace");
+    let limit = project::admission(&next, rate, ctl.source())?
+        .min(remaining)
+        .min(64 << 20);
+    let mut warnings = Vec::new();
+    let mut publish = || -> Result<()> {
+        for (verified, id) in files.iter().zip(&ids) {
+            let file = &verified.file;
+            let snapshot = VerifiedSnapshot::capture(&file.path, &next.media()[id], limit)?;
+            let wav = hound::WavReader::new(snapshot.bytes())?;
+            ensure!(
+                wav.spec() == file.spec && wav.duration() == file.frames,
+                "Take geometry changed"
+            );
+            let decoded = snapshot.import(ImportOptions {
+                engine_rate: Some(rate),
+                cache: Some(ctl.audio.cache.clone()),
+                ..Default::default()
+            })?;
+            warnings.extend(decoded.warnings.iter().map(ToString::to_string));
+        }
+        ctl.audio.rebuild(&next)
+    };
+    if let Err(error) = publish() {
+        for id in ids {
+            ctl.audio.cache.evict(id);
+        }
+        return Err(error);
+    }
+    ctl.warnings.extend(warnings);
+    ctl.import_remaining = remaining;
+    ctl.history.end_gesture();
+    ctl.history.push("Record audio", next);
+    Ok(last)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use rizz_audio_io::fake::{FakeBackend, FakeDevice};
-    use rizz_core::Ticks;
     use std::fs;
 
     struct Folder(PathBuf);
@@ -445,10 +728,15 @@ mod tests {
     }
 
     fn fake_take(ctl: &mut Controller) -> Result<Capture> {
+        fake_batch(ctl, Settings::default())
+    }
+
+    fn fake_batch(ctl: &mut Controller, settings: Settings) -> Result<Capture> {
         let track = ctl.project().tracks()[0].id();
         let mut take = Capture::default();
         take.arm(ctl, track)?;
-        take.start_with(ctl, |folder, _, tick| {
+        let plan = settings.plan(ctl)?;
+        take.start_plan(ctl, plan, |folder, _, tick| {
             let path = folder.join("Take-test.wav");
             let mut wav = b"RIFF".to_vec();
             wav.extend(19236u32.to_le_bytes());
@@ -463,16 +751,104 @@ mod tests {
             for _ in 0..4800 {
                 wav.extend(0.25f32.to_le_bytes());
             }
-            fs::write(&path, wav).unwrap();
+            let mut files = Vec::new();
+            for i in 0..plan.passes {
+                let path = if i == 0 {
+                    path.clone()
+                } else {
+                    folder.join(format!("Take-{i}.wav"))
+                };
+                wav[44] = i as u8;
+                fs::write(&path, &wav)?;
+                files.push(Pass {
+                    path,
+                    tick,
+                    spec: hound::WavSpec {
+                        channels: 1,
+                        bits_per_sample: 32,
+                        sample_rate: 48000,
+                        sample_format: hound::SampleFormat::Float,
+                    },
+                    frames: 4800,
+                });
+            }
             Ok(Box::new(FakeInput {
                 stopped: false,
-                result: Some(Ok((path, tick))),
+                result: Some(Ok(files)),
             }))
         })?;
         take.poll()?;
         assert!(take.phase() == Phase::Recording);
         assert!(take.commit(ctl).is_err());
         Ok(take)
+    }
+
+    #[test]
+    fn punch_batch_is_one_comp_ready_edit_or_none() -> Result<()> {
+        let (folder, mut ctl, backend) = setup()?;
+        ctl.set_loop(Some((960, 1152)), true)?;
+        backend.render(256).unwrap();
+        let before = ctl.project().clone();
+        let budget = ctl.import_remaining;
+        let mut take = fake_batch(
+            &mut ctl,
+            Settings {
+                length: Length::PunchLoop,
+                passes: 2,
+                ..Default::default()
+            },
+        )?;
+        assert_eq!(take.tick(), Some(960));
+        take.stop();
+        take.poll()?;
+        assert_eq!(take.pass(), 2);
+        let path = folder.0.join("Take-1.wav");
+        let bytes = fs::read(&path)?;
+        fs::write(&path, b"replacement")?;
+        assert!(take.commit(&mut ctl).is_err());
+        fs::write(&path, bytes)?;
+        ctl.import_remaining = 57_643; // two mono buffers plus one WAV, minus one byte
+        assert!(take.commit(&mut ctl).is_err());
+        assert_eq!(ctl.import_remaining, 57_643);
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert!(take.phase() == Phase::Ready);
+        ctl.import_remaining = budget;
+        let id = take.commit(&mut ctl)?;
+        let stack = ctl.take_stack(id)?;
+        assert_eq!(stack.takes.len(), 2);
+        assert_eq!(stack.takes[1].id(), id);
+        assert_eq!(stack.regions, vec![(1, 960..1152)]);
+        assert_eq!(ctl.import_remaining, budget - 38_400);
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(&before, ctl.project()));
+        assert!(ctl.redo()?);
+        assert_eq!(ctl.take_stack(id)?.takes.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn bounded_plans_obey_worker_limits() -> Result<()> {
+        let (_folder, ctl, _backend) = setup()?;
+        let plan = |length, passes| {
+            Settings {
+                length,
+                passes,
+                ..Default::default()
+            }
+            .plan(&ctl)
+        };
+        assert!(!Settings::default().stereo);
+        assert_eq!(plan(Length::Bars(16), 8)?.duration, Some(61_440));
+        for (length, passes) in [
+            (Length::Manual, 2),
+            (Length::Bars(1), 0),
+            (Length::Bars(0), 1),
+            (Length::Bars(17), 8),
+            (Length::Bars(1), 9),
+        ] {
+            assert!(plan(length, passes).is_err());
+        }
+        Ok(())
     }
 
     #[test]
