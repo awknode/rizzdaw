@@ -168,14 +168,19 @@ impl RatePattern {
         // Even i64::MAX repetitions of 32 maximum advances fit in i128.
         let start_units = match self.mode {
             PatternMode::Reset => i128::from(self.hold_units[index]),
-            PatternMode::Continuous => i128::from(loops) * i128::from(self.total_units)
-                + i128::from(self.prefix_units[index]),
+            PatternMode::Continuous => {
+                i128::from(loops) * i128::from(self.total_units)
+                    + i128::from(self.prefix_units[index])
+            }
         };
         // At unity fine keep whole repetitions out of the fractional math,
         // even on long timelines and before the first pattern origin.
         let (whole, start) = if fine == 1.0 {
             let scale = i128::from(UNITS);
-            (start_units.div_euclid(scale), start_units.rem_euclid(scale) as f64)
+            (
+                start_units.div_euclid(scale),
+                start_units.rem_euclid(scale) as f64,
+            )
         } else {
             (0, start_units as f64 * fine)
         };
@@ -194,6 +199,40 @@ impl RatePattern {
         if !raw.is_finite() {
             return split_phase(offset);
         }
+        let step_len = step.length.ticks() as f64;
+        let start_tick = anchor + loops as f64 * loop_ticks + self.prefix_ticks[index] as f64;
+        if matches!(params.shape, Shape::Steps) {
+            // Compare absolute entry starts as ratios, including fractional
+            // ticks. Do not recombine the selected fraction with its cycle:
+            // subtracting a nonzero cycle could put V4 in the previous entry.
+            let count = i64::from(params.count.clamp(2, 32));
+            let denominator = speed * count as f64;
+            let mut phase = split_units(units);
+            let mut entry = sat_i64((units * count as f64 / UNITS as f64).floor());
+            // As in V4, allow multiple entries to round to one frame.
+            for _ in 0..4 {
+                let next = entry.saturating_add(1);
+                let delta = next as f64 * UNITS as f64 - start * count as f64;
+                if !(0.0..step_len * denominator).contains(&delta) {
+                    break;
+                }
+                let numerator = start_tick * denominator + delta;
+                let reached = match frame {
+                    Some(f) => reached_frame(f, clock.bpm, numerator, denominator),
+                    None => clock.tick >= numerator / denominator,
+                };
+                if !reached {
+                    break;
+                }
+                entry = next;
+            }
+            let cycle = entry.div_euclid(count);
+            let fraction = entry.rem_euclid(count) as f64 / count as f64;
+            if cycle > phase.cycle || (cycle == phase.cycle && fraction > phase.fraction) {
+                phase = PatternPhase { cycle, fraction };
+            }
+            return finish(phase);
+        }
         if let Some(frame) = frame {
             let width = clamp_finite(f64::from(params.width), 0.5, 0.01, 0.99);
             let (boundaries, count) = match params.shape {
@@ -202,8 +241,6 @@ impl RatePattern {
                 Shape::Hold => ([0.0, 0.0], 1),
                 _ => return finish(split_units(units)),
             };
-            let step_len = (self.prefix_ticks[index + 1] - self.prefix_ticks[index]) as f64;
-            let start_tick = anchor + loops as f64 * loop_ticks + self.prefix_ticks[index] as f64;
             let mut effective = raw;
             for &boundary in &boundaries[..count] {
                 let mut k = (raw - boundary).floor();
