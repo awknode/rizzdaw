@@ -1,7 +1,7 @@
 use super::DocumentController;
 use anyhow::{Context, Result};
 use rizz_core::edit::{EditCommand, TrackMix};
-use rizz_core::{Db, TrackId};
+use rizz_core::{Db, DeviceKind, Track, TrackId};
 
 impl DocumentController {
     // As with pan and volume, these are downstream of the frozen source.
@@ -35,6 +35,25 @@ impl DocumentController {
         }
         // apply() checks the master ceiling before we submit the replacement plan.
         self.edit(EditCommand::SetMasterVolume { volume_db })
+    }
+
+    /// Write a transient mix preview through the pinned plan's atomic fast-parameter
+    /// blocks. This does not touch document history; callers pair it with one
+    /// validated edit when the gesture commits or with a restore preview on cancel.
+    pub fn preview_mix(&mut self, command: &EditCommand) -> Result<bool> {
+        self.audio.fast_mix(command)
+    }
+
+    /// Whether the first device slot is an activated external instrument. Embedded
+    /// pattern instruments are data-driven and are detected by the presentation layer.
+    pub fn has_external_instrument(&self, track: &Track) -> bool {
+        let Some(slot) = track.devices().first() else {
+            return false;
+        };
+        match slot.kind() {
+            DeviceKind::Clap { instance, .. } => self.audio.plugins.host.is_instrument(*instance),
+            DeviceKind::Builtin(_) => false,
+        }
     }
 }
 

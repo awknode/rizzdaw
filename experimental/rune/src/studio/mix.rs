@@ -1,18 +1,38 @@
-//! Studio's channel bank. Only transient gestures and meter ballistics live here.
-use super::{Studio, Style};
-use rizz_core::{Track, TrackId};
+//! Studio's mixing console. The document controller owns persistent edits;
+//! this module owns gesture state, exact-entry drafts and meter ballistics.
+use super::{Controller, Studio, Style};
+use rizz_core::edit::{EditCommand, TrackMix};
+use rizz_core::{Db, Track, TrackId};
+use rizz_engine::mix::{Patch, Role};
 use rizzdaw_rune::{
     controller::Telemetry,
-    controls::{Control, Input, Meter, Parameter},
+    controls::{Control, EntryError, Input, Meter, Parameter},
     design::{CAPTION, Direction, HAIRLINE, LABEL, NUMBER, SECTION, Tokens},
 };
-use rune::{Color, El, LineCap, Phase, Shape, Tx, canvas, el, row, text};
+use rune::{Color, El, Key, LineCap, Shape, TextEdit, TextStyle, Tx, canvas, el, row, text};
 use std::{cell::RefCell, collections::HashMap, time::Instant};
+
+const MICRO: TextStyle = TextStyle::new(9.0, 600.0).mono().lh(11.0);
+const SMALL_NUMBER: TextStyle = TextStyle::new(11.0, 600.0).mono().lh(14.0);
+const HEADER_H: f32 = 52.0;
+const PAN_Y: f32 = 55.0;
+const PAN_H: f32 = 44.0;
+const BUTTON_Y: f32 = 103.0;
+const BUTTON_H: f32 = 24.0;
+const FADER_TOP: f32 = 137.0;
+const BOTTOM_H: f32 = 68.0;
 
 #[derive(Default)]
 pub struct State {
-    drag: Option<(Target, Control)>,
+    controls: RefCell<HashMap<Target, Control>>,
     meters: RefCell<Meters>,
+    entry: Option<Entry>,
+}
+
+struct Entry {
+    target: Target,
+    edit: TextEdit,
+    error: Option<EntryError>,
 }
 
 #[derive(Default)]
@@ -60,303 +80,948 @@ impl Meters {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Target {
     Pan(TrackId),
     Volume(Option<TrackId>),
 }
 
 impl Target {
-    fn control(self, s: &Studio) -> Option<Control> {
+    fn parameter(self) -> Parameter {
+        match self {
+            Self::Pan(_) => Parameter::Pan,
+            Self::Volume(_) => Parameter::Volume,
+        }
+    }
+
+    fn key(self) -> String {
+        match self {
+            Self::Pan(id) => format!("pan-{id}"),
+            Self::Volume(Some(id)) => format!("volume-{id}"),
+            Self::Volume(None) => "volume-master".into(),
+        }
+    }
+
+    fn value(self, s: &Studio) -> Option<f32> {
         let doc = s.song.doc();
         Some(match self {
-            Self::Pan(id) => Control::new(Parameter::Pan, doc.track(id)?.pan()),
-            Self::Volume(id) => Control::new(
-                Parameter::Volume,
-                match id {
-                    Some(id) => doc.track(id)?.volume_db().get(),
-                    None => doc.master().volume_db().get(),
-                },
-            ),
+            Self::Pan(id) => doc.track(id)?.pan(),
+            Self::Volume(Some(id)) => doc.track(id)?.volume_db().get(),
+            Self::Volume(None) => doc.master().volume_db().get(),
         })
     }
 
-    // Paint from the already resolved track rather than scanning the document
-    // twice per strip on every meter update.
-    fn display<'a>(self, s: &'a Studio, current: &'a Control) -> &'a Control {
-        match &s.mix.drag {
-            Some((target, c)) if *target == self => c,
-            _ => current,
+    fn command(self, value: f32) -> Option<EditCommand> {
+        Some(match self {
+            Self::Pan(track) => EditCommand::SetTrackMix {
+                track,
+                mix: TrackMix::Pan(value),
+            },
+            Self::Volume(Some(track)) => EditCommand::SetTrackMix {
+                track,
+                mix: TrackMix::Volume(Db::new(value)?),
+            },
+            Self::Volume(None) => EditCommand::SetMasterVolume {
+                volume_db: Db::new(value)?,
+            },
+        })
+    }
+
+    fn preview(self, s: &mut Studio, value: f32) {
+        let Some(command) = self.command(value) else {
+            return;
+        };
+        match s.song.ctl.preview_mix(&command) {
+            Ok(true) => s.pending = s.pending.max(2),
+            Ok(false) => {}
+            Err(e) => s.notice = e.to_string(),
         }
     }
 
-    fn apply(self, s: &mut Studio, v: f32) {
+    fn commit(self, s: &mut Studio, value: f32) {
         s.run(|c| match self {
-            Self::Pan(id) => c.set_pan(id, v),
-            Self::Volume(Some(id)) => c.set_volume(id, v),
-            Self::Volume(None) => c.set_master_volume(v),
+            Self::Pan(id) => c.set_pan(id, value),
+            Self::Volume(Some(id)) => c.set_volume(id, value),
+            Self::Volume(None) => c.set_master_volume(value),
         });
-    }
-
-    fn adjust(self, s: &mut Studio, input: Input) {
-        if s.mix.drag.is_none()
-            && let Some(mut c) = self.control(s)
-        {
-            c.input(input, |_| {});
-            self.apply(s, c.value());
-        }
-    }
-
-    fn bind(self, face: El, key: String, label: String, control: &Control, t: Tokens) -> El {
-        let (now, lo, hi) = control.accessible_range();
-        face.key(key)
-            .role("slider")
-            .label(label)
-            .range_value(now, lo, hi)
-            .range_step(if matches!(self, Self::Pan(_)) {
-                0.01
-            } else {
-                0.5
-            })
-            .a11y_value(control.readout())
-            .help(
-                "Drag vertically. Shift for fine adjustment. Double-click or Ctrl-click to reset.",
-            )
-            .focusable(true)
-            .focus_ring(2., 1., t.text)
-            .radius(t.control_radius)
-            .border(HAIRLINE, t.panel)
-            .hover_border(t.accent)
-            .instant_changes()
-            .on_step(move |s: &mut Studio, n, _| self.adjust(s, Input::Step(n)))
-            .on_step_limit(move |s: &mut Studio, upper, _| self.adjust(s, Input::Limit(upper)))
-            .on_set_value(move |s: &mut Studio, v, _| self.adjust(s, Input::Set(v)))
-            .on_key_preview(move |s: &mut Studio, e, _| {
-                use rune::Key;
-                if e.mods.cmd || e.mods.alt || e.mods.ctrl || e.mods.logo {
-                    return false;
-                }
-                let steps = match e.key {
-                    Key::Home => {
-                        self.adjust(s, Input::Reset);
-                        return true;
-                    }
-                    Key::Up | Key::Right => 1,
-                    Key::Down | Key::Left => -1,
-                    Key::PageUp => 10,
-                    Key::PageDown => -10,
-                    _ => return false,
-                };
-                self.adjust(
-                    s,
-                    Input::Key {
-                        steps,
-                        fine: e.mods.shift,
-                    },
-                );
-                true
-            })
-            .control_click_presses()
-            .touch_drag_axis(false)
-            .on_drag(move |s: &mut Studio, d, tx| {
-                tx.instant();
-                if d.cancelled() {
-                    s.mix.drag = None;
-                    return;
-                }
-                if d.phase == Phase::Down {
-                    s.mix.drag = self.control(s).map(|mut c| {
-                        let mods = d.press_mods();
-                        let input = if mods.ctrl || mods.cmd || d.clicks == 2 {
-                            Input::Reset
-                        } else {
-                            Input::Down { travel: d.h - 24. }
-                        };
-                        c.input(input, |_| {});
-                        (self, c)
-                    });
-                    return;
-                }
-                let Some((target, c)) = &mut s.mix.drag else {
-                    return;
-                };
-                if *target != self {
-                    return;
-                }
-                let released = d.phase == Phase::Up;
-                c.input(
-                    Input::Drag {
-                        dy: d.dy,
-                        fine: tx.mods().shift,
-                        released,
-                    },
-                    |_| {},
-                );
-                if released {
-                    // One edit on release. Cancellation never pushes a compensating
-                    // edit, so the user's existing redo branch survives.
-                    let v = c.value();
-                    s.mix.drag = None;
-                    self.apply(s, v);
-                }
-            })
     }
 }
 
-fn pan(s: &Studio, track: &Track, w: f32, t: Tokens) -> El {
-    let id = track.id();
-    let target = Target::Pan(id);
-    let current = Control::new(Parameter::Pan, track.pan());
-    let c = target.display(s, &current);
-    let point = |v: f32, r: f32| {
-        let a = v * std::f32::consts::PI * 0.75;
-        [19. + a.sin() * r, 19. - a.cos() * r]
-    };
-    let arc = |a: f32, b: f32| {
-        (0..=24)
-            .map(|i| point(a + (b - a) * i as f32 / 24., 15.))
-            .collect::<Vec<_>>()
-    };
-    let mut dial = Shape::new().stroke(arc(-1., 1.), 3., t.stroke);
-    if c.value() != 0. {
-        dial = dial.stroke(arc(0., c.value()), 3., t.accent);
+fn input_control(s: &Studio, target: Target) -> Control {
+    let current = target
+        .value(s)
+        .unwrap_or_else(|| target.parameter().reset_value());
+    s.mix
+        .controls
+        .borrow()
+        .get(&target)
+        .cloned()
+        .filter(|control| control.active())
+        .unwrap_or_else(|| Control::new(target.parameter(), current))
+}
+
+fn display_control(s: &Studio, target: Target, current: f32) -> Control {
+    if let Some(control) = s
+        .mix
+        .controls
+        .borrow()
+        .get(&target)
+        .cloned()
+        .filter(|control| control.active())
+    {
+        return control;
     }
-    let dial = dial.line(
-        point(c.value(), 4.),
-        point(c.value(), 12.),
-        3.,
+    let control = Control::new(target.parameter(), current);
+    s.mix.controls.borrow_mut().insert(target, control.clone());
+    control
+}
+
+fn open_entry(s: &mut Studio, target: Target, seed: String, tx: &mut Tx) {
+    s.mix.entry = Some(Entry {
+        target,
+        edit: TextEdit::new(seed),
+        error: None,
+    });
+    let key = entry_key(target);
+    tx.focus(key.clone(), false);
+    tx.select_all_text(key);
+}
+
+fn handle_change(
+    s: &mut Studio,
+    target: Target,
+    change: rizzdaw_rune::controls::Change,
+    tx: &mut Tx,
+) {
+    use rizzdaw_rune::controls::Change;
+    match change {
+        Change::Preview(value) | Change::Restore(value) => target.preview(s, value),
+        Change::Commit { after, .. } => target.commit(s, after),
+        Change::Edit(seed) => open_entry(s, target, seed, tx),
+    }
+}
+
+fn dispatch_input(s: &mut Studio, target: Target, input: Input, tx: &mut Tx) {
+    // The console contract uses double-click as reset on both faders and pan.
+    // Exact fader entry remains available from Enter or the numeric readout.
+    let input = if target.parameter() == Parameter::Volume && matches!(input, Input::DoubleClick) {
+        Input::Reset
+    } else {
+        input
+    };
+    let existing = s.mix.controls.borrow().get(&target).cloned();
+    if matches!(input, Input::Poll(_)) && !existing.as_ref().is_some_and(Control::active) {
+        return;
+    }
+    let mut control = existing
+        .filter(|control| control.active())
+        .unwrap_or_else(|| input_control(s, target));
+    let mut changes = Vec::new();
+    control.input(input, |change| changes.push(change));
+    s.mix.controls.borrow_mut().insert(target, control);
+    for change in changes {
+        handle_change(s, target, change, tx);
+    }
+}
+
+/// Finish idle wheel bursts. Rune wakes this poll from the control adapter.
+pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
+    let now = tx.clock();
+    let active: Vec<_> = s
+        .mix
+        .controls
+        .borrow()
+        .iter()
+        .filter_map(|(&target, control)| control.active().then_some(target))
+        .collect();
+    let had_active = !active.is_empty();
+    for target in active {
+        dispatch_input(s, target, Input::Poll(now), tx);
+    }
+    had_active
+}
+
+fn entry_key(target: Target) -> String {
+    format!("mix-entry-{}", target.key())
+}
+
+fn submit_entry(s: &mut Studio, target: Target, tx: &mut Tx) {
+    let Some(entry) = s.mix.entry.take() else {
+        return;
+    };
+    if entry.target != target {
+        s.mix.entry = Some(entry);
+        return;
+    }
+    let mut control = input_control(s, target);
+    let mut changes = Vec::new();
+    let result = control.submit(&entry.edit.text, |change| changes.push(change));
+    s.mix.controls.borrow_mut().insert(target, control);
+    match result {
+        Ok(()) => {
+            for change in changes {
+                handle_change(s, target, change, tx);
+            }
+            tx.focus(format!("mix-{}", target.key()), false);
+        }
+        Err(error) => {
+            s.notice = match error {
+                EntryError::Invalid => "Enter a number with an optional unit".into(),
+                EntryError::OutsideRange => "Value is outside the control range".into(),
+                EntryError::Busy => "Finish the active adjustment first".into(),
+            };
+            s.mix.entry = Some(Entry {
+                error: Some(error),
+                ..entry
+            });
+            tx.focus(entry_key(target), false);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WidthMode {
+    Narrow,
+    Standard,
+    Expanded,
+}
+
+impl WidthMode {
+    fn strip_width(self) -> f32 {
+        match self {
+            Self::Narrow => 104.0,
+            Self::Standard => 128.0,
+            Self::Expanded => 156.0,
+        }
+    }
+
+    fn meter_labels(self) -> &'static [f32] {
+        match self {
+            Self::Narrow => &[0.0, -24.0],
+            Self::Standard => &[6.0, 0.0, -12.0, -24.0, -48.0],
+            Self::Expanded => &[6.0, 0.0, -6.0, -12.0, -24.0, -36.0, -48.0, -60.0],
+        }
+    }
+
+    fn fader_labels(self) -> &'static [(f32, &'static str)] {
+        match self {
+            Self::Narrow => &[
+                (6.0, "+6"),
+                (0.0, "0"),
+                (-24.0, "-24"),
+                (f32::NEG_INFINITY, "-∞"),
+            ],
+            Self::Standard => &[
+                (6.0, "+6"),
+                (0.0, "0"),
+                (-6.0, "-6"),
+                (-12.0, "-12"),
+                (-24.0, "-24"),
+                (-48.0, "-48"),
+                (f32::NEG_INFINITY, "-∞"),
+            ],
+            Self::Expanded => &[
+                (6.0, "+6"),
+                (0.0, "0"),
+                (-3.0, "-3"),
+                (-6.0, "-6"),
+                (-12.0, "-12"),
+                (-18.0, "-18"),
+                (-24.0, "-24"),
+                (-36.0, "-36"),
+                (-48.0, "-48"),
+                (-60.0, "-60"),
+                (f32::NEG_INFINITY, "-∞"),
+            ],
+        }
+    }
+}
+
+fn width_mode(view_width: f32) -> WidthMode {
+    if view_width < 1180.0 {
+        WidthMode::Narrow
+    } else if view_width < 1700.0 {
+        WidthMode::Standard
+    } else {
+        WidthMode::Expanded
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Geometry {
+    width: f32,
+    fader_top: f32,
+    fader_bottom: f32,
+    fader_x: f32,
+    cap_w: f32,
+    cap_h: f32,
+    meter_x: f32,
+    meter_w: f32,
+    meter_gap: f32,
+    meter_label_x: f32,
+    button_w: f32,
+    button_x: f32,
+    button_gap: f32,
+}
+
+impl Geometry {
+    fn new(width: f32, height: f32, master: bool) -> Self {
+        let narrow = width < 120.0;
+        let expanded = width >= 145.0;
+        let cap_w = if narrow {
+            30.0
+        } else if expanded {
+            38.0
+        } else {
+            34.0
+        } + if master { 4.0 } else { 0.0 };
+        let cap_h = if master { 21.0 } else { 19.0 };
+        let fader_x = (width * 0.43).clamp(43.0, width - 61.0);
+        let meter_x = fader_x + cap_w / 2.0 + 11.0;
+        let meter_w = if narrow {
+            6.0
+        } else if expanded || master {
+            8.0
+        } else {
+            7.0
+        };
+        let meter_gap = if master { 4.0 } else { 2.0 };
+        let meter_label_x = meter_x + meter_w * 2.0 + meter_gap + 4.0;
+        let button_w = if narrow { 25.0 } else { 27.0 };
+        let button_gap = 5.0;
+        let button_x = (width - (button_w * 2.0 + button_gap)) / 2.0;
+        let fader_bottom = (height - BOTTOM_H).max(FADER_TOP + 88.0);
+        Self {
+            width,
+            fader_top: FADER_TOP,
+            fader_bottom,
+            fader_x,
+            cap_w,
+            cap_h,
+            meter_x,
+            meter_w,
+            meter_gap,
+            meter_label_x,
+            button_w,
+            button_x,
+            button_gap,
+        }
+    }
+
+    fn travel(self) -> f32 {
+        (self.fader_bottom - self.fader_top).max(1.0)
+    }
+
+    fn meter_pair_w(self) -> f32 {
+        self.meter_w * 2.0 + self.meter_gap
+    }
+
+    fn name_width(self) -> f32 {
+        (self.width - 24.0).max(24.0)
+    }
+}
+
+fn fader_position(db: f32) -> f32 {
+    Control::new(Parameter::Volume, db).position()
+}
+
+fn fader_y(db: f32, top: f32, travel: f32) -> f32 {
+    top + (1.0 - fader_position(db)) * travel
+}
+
+fn meter_fraction(db: f32) -> f32 {
+    ((db.clamp(-60.0, 6.0) + 60.0) / 66.0).clamp(0.0, 1.0)
+}
+
+fn meter_y(db: f32, top: f32, height: f32) -> f32 {
+    top + (1.0 - meter_fraction(db)) * height
+}
+
+fn arc(cx: f32, cy: f32, radius: f32, from: f32, to: f32) -> Vec<[f32; 2]> {
+    (0..=28)
+        .map(|i| {
+            let v = from + (to - from) * i as f32 / 28.0;
+            let a = v * std::f32::consts::PI * 0.75;
+            [cx + a.sin() * radius, cy - a.cos() * radius]
+        })
+        .collect()
+}
+
+fn pan_point(value: f32, cx: f32, cy: f32, radius: f32) -> [f32; 2] {
+    let a = value * std::f32::consts::PI * 0.75;
+    [cx + a.sin() * radius, cy - a.cos() * radius]
+}
+
+fn paint_pan(mut shape: Shape, pan: f32, width: f32, t: Tokens) -> Shape {
+    let cx = if width < 120.0 { 27.0 } else { 32.0 };
+    let cy = PAN_Y + PAN_H * 0.5 + 1.0;
+    let radius = 15.0;
+    shape = shape.stroke(arc(cx, cy, radius, -1.0, 1.0), 2.4, t.stroke);
+    shape = shape.line(
+        pan_point(0.0, cx, cy, radius + 3.0),
+        pan_point(0.0, cx, cy, radius - 2.0),
+        1.6,
+        LineCap::Round,
+        t.text.alpha(0.72),
+    );
+    for side in [-1.0, 1.0] {
+        shape = shape.line(
+            pan_point(side, cx, cy, radius + 2.0),
+            pan_point(side, cx, cy, radius - 1.0),
+            1.2,
+            LineCap::Round,
+            t.secondary.alpha(0.65),
+        );
+    }
+    if pan != 0.0 {
+        shape = shape.stroke(arc(cx, cy, radius, 0.0, pan), 3.0, t.accent);
+    }
+    shape = shape.line(
+        pan_point(pan, cx, cy, 5.0),
+        pan_point(pan, cx, cy, 13.0),
+        2.8,
         LineCap::Round,
         t.text,
     );
-    let face = row()
-        .size(w, 44.)
-        .center()
-        .gap(6.)
-        .child(canvas(dial).size(38., 38.))
-        .child(text(c.readout()).font(NUMBER).color(t.text));
-    target.bind(
-        face,
-        format!("mix-pan-{id}"),
-        format!("{} pan", track.name()),
-        c,
-        t,
-    )
+    shape.rect([cx - 1.5, cy - 1.5, 3.0, 3.0], t.secondary)
 }
 
-fn level_y(db: f32, height: f32) -> f32 {
-    12. + (1. - Control::new(Parameter::Volume, db.min(6.)).position()) * (height - 24.)
-}
-
-fn fader(c: &Control, w: f32, h: f32, t: Tokens) -> El {
-    let x = w - 21.;
-    let y = level_y(c.value(), h);
-    let mut rail = el()
-        .size(w, h)
-        .child(
-            el().absolute(x - 3., 12.)
-                .size(6., h - 24.)
-                .radius(3.)
-                .fill(t.background),
-        )
-        .child(
-            el().absolute(x - 1., y)
-                .size(2., h - 12. - y)
-                .fill(t.accent),
-        );
-    for db in [6, 0, -6, -12, -24, -48] {
-        let y = level_y(db as f32, h);
-        let ink = if db == 0 { t.accent } else { t.secondary };
-        rail = rail
-            .child(
-                text(db.to_string())
-                    .font(CAPTION)
-                    .color(ink)
-                    .absolute(x - 48., y - 8.),
-            )
-            .child(el().absolute(x - 25., y).size(14., 1.).fill(if db == 0 {
-                ink
-            } else {
-                t.stroke
-            }));
-    }
-    rail.child(
-        el().absolute(x - 15., y - 10.)
-            .size(30., 20.)
-            .radius(4.)
-            .fill(t.text)
-            .center()
-            .child(el().size(24., 2.).fill(t.background)),
-    )
-}
-
-fn bars(m: Meter, h: f32, t: Tokens) -> El {
-    let mut bars = el().size(20., h);
-    let bottom = level_y(-60., h);
-    for side in 0..2 {
-        let x = side as f32 * 11.;
-        let peak = m.peak_db[side];
-        let color = if peak >= 0. {
-            t.danger
-        } else if peak >= -3. {
-            t.warning
+fn paint_button(
+    mut shape: Shape,
+    rect: [f32; 4],
+    active: bool,
+    color: Color,
+    mute: bool,
+    t: Tokens,
+) -> Shape {
+    let [x, y, w, h] = rect;
+    shape = shape.rounded_rect(
+        rect,
+        3.0,
+        if active {
+            color
         } else {
-            t.ok
+            t.raised.mix(t.background, 0.28)
+        },
+    );
+    shape = shape.rounded_rect(
+        [x + 1.0, y + 1.0, w - 2.0, h - 2.0],
+        2.0,
+        if active {
+            color.mix(t.background, 0.08)
+        } else {
+            t.raised.mix(t.panel, 0.18)
+        },
+    );
+    if active {
+        if mute {
+            shape = shape.line(
+                [x + 6.0, y + h - 5.0],
+                [x + w - 6.0, y + 5.0],
+                1.5,
+                LineCap::Round,
+                t.background.alpha(0.85),
+            );
+        } else {
+            shape = shape.rect([x + w / 2.0 - 2.0, y + h - 5.0, 4.0, 2.0], t.background);
+        }
+    } else {
+        shape = shape.rect([x + 5.0, y + h - 4.0, w - 10.0, 1.0], t.stroke.alpha(0.5));
+    }
+    shape
+}
+
+fn paint_fader(mut shape: Shape, g: Geometry, value: f32, color: Color, t: Tokens) -> Shape {
+    let top = g.fader_top;
+    let bottom = g.fader_bottom;
+    let travel = g.travel();
+    let x = g.fader_x;
+    shape = shape.rounded_rect([x - 3.5, top, 7.0, travel], 3.5, t.background);
+    shape = shape.rect([x - 0.5, top + 2.0, 1.0, travel - 4.0], t.stroke.alpha(0.7));
+    for db in [
+        -60.0, -48.0, -36.0, -24.0, -18.0, -12.0, -6.0, -3.0, 0.0, 6.0,
+    ] {
+        let y = fader_y(db, top, travel);
+        let major = matches!(db, -60.0 | -24.0 | -12.0 | -6.0 | 0.0 | 6.0);
+        let len = if major { 10.0 } else { 6.0 };
+        shape = shape.line(
+            [x - len - 8.0, y],
+            [x - 8.0, y],
+            if db == 0.0 { 2.0 } else { 1.0 },
+            LineCap::Butt,
+            if db == 0.0 { t.accent } else { t.stroke },
+        );
+    }
+    let unity = fader_y(0.0, top, travel);
+    shape = shape.line(
+        [x - g.cap_w / 2.0 - 4.0, unity],
+        [x + g.cap_w / 2.0 + 4.0, unity],
+        1.5,
+        LineCap::Butt,
+        t.accent.alpha(0.72),
+    );
+    let y = fader_y(value, top, travel);
+    shape = shape.line(
+        [x, y + g.cap_h * 0.35],
+        [x, bottom - 2.0],
+        2.0,
+        LineCap::Round,
+        color.alpha(0.48),
+    );
+    let cap_x = x - g.cap_w / 2.0;
+    let cap_y = y - g.cap_h / 2.0;
+    shape = shape.rounded_rect(
+        [cap_x + 1.0, cap_y + 2.0, g.cap_w, g.cap_h],
+        4.0,
+        Color::BLACK.alpha(0.32),
+    );
+    shape = shape.rounded_rect([cap_x, cap_y, g.cap_w, g.cap_h], 4.0, t.stroke);
+    shape = shape.rounded_rect(
+        [cap_x + 1.0, cap_y + 1.0, g.cap_w - 2.0, g.cap_h - 2.0],
+        3.0,
+        t.text,
+    );
+    shape = shape.rect([cap_x + 5.0, y - 1.0, g.cap_w - 10.0, 2.0], t.background);
+    shape = shape.rect(
+        [x - 2.0, cap_y + 3.0, 4.0, g.cap_h - 6.0],
+        color.alpha(0.72),
+    );
+    shape
+}
+
+fn paint_meter_level(
+    mut shape: Shape,
+    x: f32,
+    width: f32,
+    top: f32,
+    height: f32,
+    db: f32,
+    alpha: f32,
+    inset: f32,
+    t: Tokens,
+) -> Shape {
+    let bottom = top + height;
+    for (lo, hi, color) in [
+        (-60.0, -12.0, t.ok),
+        (-12.0, 0.0, t.warning),
+        (0.0, 6.0, t.danger),
+    ] {
+        if db <= lo {
+            continue;
+        }
+        let y_top = meter_y(db.min(hi), top, height);
+        let y_bottom = if lo <= -60.0 {
+            bottom
+        } else {
+            meter_y(lo, top, height)
         };
-        let bar = |db: f32, color| {
-            let y = level_y(db, h);
-            el().absolute(x, y)
-                .size(9., (bottom - y).max(0.))
-                .fill(color)
-        };
-        bars = bars
-            .child(bar(6., t.background))
-            .child(bar(peak, color.alpha(0.48)))
-            .child(bar(m.rms_db[side], color));
-        if m.hold_db[side] > -60. {
-            bars = bars.child(
-                el().absolute(x, level_y(m.hold_db[side], h))
-                    .size(9., 2.)
-                    .fill(t.text),
+        if y_bottom > y_top {
+            shape = shape.rect(
+                [
+                    x + inset,
+                    y_top,
+                    (width - inset * 2.0).max(0.5),
+                    y_bottom - y_top,
+                ],
+                color.alpha(alpha),
             );
         }
     }
-    bars.instant_changes()
+    shape
 }
 
-fn switches(track: &Track, w: f32, t: Tokens) -> El {
-    let id = track.id();
-    let button = |label: &str, active: bool, color: Color| {
-        let face = el()
-            .key(format!("mix-{}-{id}", label.to_ascii_lowercase()))
-            .size((w - 6.) / 2., 30.)
-            .center()
-            .role("button")
-            .checked(active)
-            .label(format!("{label} {}", track.name()))
-            .radius(t.control_radius)
-            .fill(if active { color } else { t.raised })
-            .border(HAIRLINE, if active { color } else { t.stroke })
-            .child(text(label.to_owned()).font(LABEL).color(if active {
-                t.background
+fn paint_meter(mut shape: Shape, g: Geometry, meter: Meter, master: bool, t: Tokens) -> Shape {
+    let top = g.fader_top;
+    let height = g.travel();
+    let bottom = top + height;
+    let pair_w = g.meter_pair_w();
+    let x0 = g.meter_x;
+    shape = shape.rounded_rect(
+        [x0 - 2.0, top - 7.0, pair_w + 4.0, height + 9.0],
+        3.0,
+        t.stroke.alpha(0.48),
+    );
+    shape = shape.rect(
+        [x0 - 1.0, top - 6.0, pair_w + 2.0, height + 7.0],
+        t.background,
+    );
+    for (lo, hi, color) in [
+        (-60.0, -12.0, t.ok),
+        (-12.0, 0.0, t.warning),
+        (0.0, 6.0, t.danger),
+    ] {
+        let y0 = meter_y(hi, top, height);
+        let y1 = if lo <= -60.0 {
+            bottom
+        } else {
+            meter_y(lo, top, height)
+        };
+        shape = shape.rect(
+            [x0 - 1.0, y0, pair_w + 2.0, y1 - y0],
+            color.alpha(if master { 0.11 } else { 0.075 }),
+        );
+    }
+    for db in [6.0, 0.0, -6.0, -12.0, -24.0, -36.0, -48.0, -60.0] {
+        let y = meter_y(db, top, height);
+        shape = shape.line(
+            [x0 - 1.0, y],
+            [x0 + pair_w + 1.0, y],
+            if db == 0.0 { 1.2 } else { 0.7 },
+            LineCap::Butt,
+            if db == 0.0 {
+                t.warning.alpha(0.7)
             } else {
-                t.text
-            }));
-        t.interactive(face).press_on_return()
+                t.stroke.alpha(0.58)
+            },
+        );
+    }
+    for side in 0..2 {
+        let x = x0 + side as f32 * (g.meter_w + g.meter_gap);
+        shape = paint_meter_level(
+            shape,
+            x,
+            g.meter_w,
+            top,
+            height,
+            meter.peak_db[side],
+            0.27,
+            0.0,
+            t,
+        );
+        shape = paint_meter_level(
+            shape,
+            x,
+            g.meter_w,
+            top,
+            height,
+            meter.rms_db[side],
+            0.88,
+            1.0,
+            t,
+        );
+        if meter.hold_db[side] > -60.0 {
+            let y = meter_y(meter.hold_db[side], top, height);
+            shape = shape.rect([x - 0.5, y - 0.7, g.meter_w + 1.0, 1.4], t.text);
+        }
+    }
+    let clip_color = if meter.clipped {
+        t.danger
+    } else {
+        t.stroke.alpha(0.55)
     };
-    let (mute, solo) = (track.mute(), track.solo());
-    row()
-        .gap(6.)
-        .child(
-            button("Mute", mute, t.danger)
-                .on_press(move |s: &mut Studio| s.run(|c| c.set_mute(id, !mute))),
-        )
-        .child(
-            button("Solo", solo, t.warning)
-                .on_press(move |s: &mut Studio| s.run(|c| c.set_solo(id, !solo))),
-        )
+    shape = shape.rounded_rect([x0 - 1.0, top - 6.0, pair_w + 2.0, 4.0], 1.5, clip_color);
+    if meter.clipped {
+        shape = shape.line(
+            [x0 + 2.0, top - 5.2],
+            [x0 + pair_w - 2.0, top - 2.9],
+            1.0,
+            LineCap::Butt,
+            t.background,
+        );
+    }
+    shape
 }
 
-fn strip(s: &Studio, channel: Option<(usize, &Track)>, w: f32, h: f32, t: Tokens) -> El {
+#[allow(clippy::too_many_arguments)]
+fn paint_strip(
+    width: f32,
+    height: f32,
+    g: Geometry,
+    color: Color,
+    selected: bool,
+    pan: Option<f32>,
+    mute_solo: Option<(bool, bool)>,
+    volume: f32,
+    meter: Meter,
+    master: bool,
+    t: Tokens,
+) -> Shape {
+    let base = if master {
+        t.panel.mix(t.raised, 0.34)
+    } else {
+        t.panel.mix(t.background, 0.16)
+    };
+    let mut shape = Shape::with_capacity(96).rect([0.0, 0.0, width, height], base);
+    if selected {
+        shape = shape.rect([0.0, 0.0, width, height], t.accent.alpha(0.045));
+    }
+    shape = shape.rect(
+        [0.0, 0.0, width, 3.0],
+        color.alpha(if selected { 1.0 } else { 0.82 }),
+    );
+    shape = shape.rect([width - 1.0, 0.0, 1.0, height], t.stroke.alpha(0.58));
+    shape = shape.rect([0.0, HEADER_H, width, 1.0], t.stroke.alpha(0.36));
+    shape = shape.rect(
+        [0.0, BUTTON_Y + BUTTON_H + 5.0, width, 1.0],
+        t.stroke.alpha(0.24),
+    );
+    shape = shape.rect(
+        [0.0, height - BOTTOM_H + 2.0, width, 1.0],
+        t.stroke.alpha(0.28),
+    );
+    if selected {
+        shape = shape.fill([[4.0, 30.0], [4.0, 39.0], [10.0, 34.5]], t.accent);
+    }
+    if let Some(pan) = pan {
+        shape = paint_pan(shape, pan, width, t);
+    }
+    if let Some((mute, solo)) = mute_solo {
+        shape = paint_button(
+            shape,
+            [g.button_x, BUTTON_Y, g.button_w, BUTTON_H],
+            mute,
+            t.danger,
+            true,
+            t,
+        );
+        shape = paint_button(
+            shape,
+            [
+                g.button_x + g.button_w + g.button_gap,
+                BUTTON_Y,
+                g.button_w,
+                BUTTON_H,
+            ],
+            solo,
+            t.warning,
+            false,
+            t,
+        );
+    }
+    shape = paint_fader(shape, g, volume, color, t);
+    paint_meter(shape, g, meter, master, t)
+}
+
+fn scale_overlay(g: Geometry, mode: WidthMode, height: f32, master: bool, t: Tokens) -> El {
+    let travel = g.travel();
+    let mut overlay = el().absolute(0.0, 0.0).size(g.width, height).a11y_hidden();
+    for (db, label) in mode.fader_labels() {
+        let y = fader_y(*db, g.fader_top, travel);
+        overlay = overlay.child(
+            text(*label)
+                .font(MICRO)
+                .color(if *db == 0.0 { t.accent } else { t.secondary })
+                .absolute(4.0, y - 5.5),
+        );
+    }
+    if mode != WidthMode::Narrow || master {
+        for db in mode.meter_labels() {
+            let y = meter_y(*db, g.fader_top, travel);
+            overlay = overlay.child(
+                text(format!("{db:+.0}"))
+                    .font(MICRO)
+                    .color(if *db == 0.0 {
+                        t.warning
+                    } else {
+                        t.secondary.alpha(0.82)
+                    })
+                    .absolute(g.meter_label_x, y - 5.0),
+            );
+        }
+    }
+    overlay
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChannelKind {
+    Track,
+    Instrument,
+    Group,
+    Echo,
+    Room,
+    Master,
+}
+
+impl ChannelKind {
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Track => "TRK",
+            Self::Instrument => "INST",
+            Self::Group => "GROUP",
+            Self::Echo => "ECHO",
+            Self::Room => "ROOM",
+            Self::Master => "MASTER",
+        }
+    }
+}
+
+fn channel_kind(s: &Studio, track: &Track) -> ChannelKind {
+    match Patch::read(track)
+        .map(|patch| patch.role)
+        .unwrap_or(Role::Track)
+    {
+        Role::Group => ChannelKind::Group,
+        Role::Echo => ChannelKind::Echo,
+        Role::Room => ChannelKind::Room,
+        Role::Track => {
+            let embedded = track
+                .clips()
+                .iter()
+                .any(|clip| Controller::midi_grid(clip).is_ok());
+            if embedded || s.song.ctl.has_external_instrument(track) {
+                ChannelKind::Instrument
+            } else {
+                ChannelKind::Track
+            }
+        }
+    }
+}
+
+fn switch_button(
+    track: TrackId,
+    name: &str,
+    label: &'static str,
+    active: bool,
+    rect: [f32; 4],
+    t: Tokens,
+) -> El {
+    let key_label = label.to_ascii_lowercase();
+    let text_color = if active { t.background } else { t.secondary };
+    let face = el()
+        .key(format!("mix-{key_label}-{track}"))
+        .role("button")
+        .label(format!("{label} {name}"))
+        .checked(active)
+        .size(rect[2], rect[3])
+        .center()
+        .radius(3.0)
+        .fill(Color::TRANSPARENT)
+        .hover_fill(t.text.alpha(0.055))
+        .focus_ring(2.0, 1.0, t.text)
+        .help(format!(
+            "{label} {name}. Currently {}. Press to toggle.",
+            if active { "on" } else { "off" }
+        ))
+        .child(
+            text(if label == "Mute" { "M" } else { "S" })
+                .font(LABEL)
+                .color(text_color),
+        );
+    t.interactive(face)
+        .press_on_return()
+        .on_press(move |s: &mut Studio| {
+            s.run(|c| {
+                if label == "Mute" {
+                    c.set_mute(track, !active)
+                } else {
+                    c.set_solo(track, !active)
+                }
+            })
+        })
+}
+
+fn entry_field(
+    s: &Studio,
+    target: Target,
+    width: f32,
+    height: f32,
+    label: String,
+    t: Tokens,
+) -> Option<El> {
+    let entry = s
+        .mix
+        .entry
+        .as_ref()
+        .filter(|entry| entry.target == target)?;
+    let key = entry_key(target);
+    let error = entry.error.is_some();
+    let field = rune::text_input(&entry.edit, SMALL_NUMBER)
+        .key(key)
+        .label(label)
+        .single_line()
+        .size(width, height)
+        .padding(4.0)
+        .color(t.text)
+        .fill(t.background)
+        .radius(3.0)
+        .border(1.0, if error { t.danger } else { t.accent })
+        .focus_ring(2.0, 1.0, if error { t.danger } else { t.text })
+        .help(if error {
+            "Invalid or out-of-range value. Correct it, or press Escape to cancel."
+        } else {
+            "Type a value and press Enter. Examples: -6.5 dB, C, 25L, 25R, -inf."
+        })
+        .on_edit(|s: &mut Studio| {
+            &mut s
+                .mix
+                .entry
+                .as_mut()
+                .expect("mixer entry field exists only while editing")
+                .edit
+        })
+        .on_submit(move |s: &mut Studio, tx: &mut Tx| submit_entry(s, target, tx))
+        .on_focus_change(move |s: &mut Studio, focused, _| {
+            if !focused
+                && s.mix
+                    .entry
+                    .as_ref()
+                    .is_some_and(|entry| entry.target == target)
+            {
+                s.mix.entry = None;
+            }
+        })
+        .on_key_preview(move |s: &mut Studio, event, tx: &mut Tx| {
+            if event.key == Key::Escape {
+                if s.mix
+                    .entry
+                    .as_ref()
+                    .is_some_and(|entry| entry.target == target)
+                {
+                    s.mix.entry = None;
+                    tx.focus(format!("mix-{}", target.key()), false);
+                }
+                true
+            } else {
+                false
+            }
+        });
+    Some(field)
+}
+
+fn value_control(
+    s: &Studio,
+    target: Target,
+    control: &Control,
+    rect: [f32; 4],
+    label: String,
+    compact: bool,
+    t: Tokens,
+) -> El {
+    if let Some(field) = entry_field(s, target, rect[2], rect[3], label.clone(), t) {
+        return field.absolute(rect[0], rect[1]);
+    }
+    let readout = control.readout();
+    let face = el()
+        .key(format!("mix-readout-{}", target.key()))
+        .role("button")
+        .label(format!("Edit {label}: {readout}"))
+        .size(rect[2], rect[3])
+        .center()
+        .radius(3.0)
+        .fill(t.background.alpha(0.34))
+        .border(HAIRLINE, t.stroke.alpha(0.6))
+        .hover_border(t.text)
+        .focus_ring(2.0, 1.0, t.text)
+        .help("Type an exact value. Enter accepts it; Escape cancels.")
+        .child(
+            text(readout)
+                .font(if compact { SMALL_NUMBER } else { NUMBER })
+                .color(t.text),
+        );
+    t.interactive(face)
+        .press_on_return()
+        .on_press(move |s: &mut Studio, tx: &mut Tx| dispatch_input(s, target, Input::Enter, tx))
+        .absolute(rect[0], rect[1])
+}
+
+fn strip(
+    s: &Studio,
+    channel: Option<(usize, &Track)>,
+    width: f32,
+    h: f32,
+    mode: WidthMode,
+    t: Tokens,
+) -> El {
     let id = channel.map(|(_, track)| track.id());
     let key = id.map_or_else(|| "master".to_owned(), |id| id.to_string());
     let name = channel.map_or("Master", |(_, track)| track.name());
@@ -365,56 +1030,138 @@ fn strip(s: &Studio, channel: Option<(usize, &Track)>, w: f32, h: f32, t: Tokens
         let rgb = track.color();
         Color::srgb_u8(rgb.r, rgb.g, rgb.b)
     });
-    let inner = w - 18.;
+    let kind = channel.map_or(ChannelKind::Master, |(_, track)| channel_kind(s, track));
+    let master = channel.is_none();
+    let g = Geometry::new(width, h, master);
+    let meter = s
+        .mix
+        .meters
+        .borrow()
+        .buses
+        .get(&id)
+        .copied()
+        .unwrap_or_default();
+    let volume_target = Target::Volume(id);
+    let volume_db = channel.map_or_else(
+        || s.song.doc().master().volume_db(),
+        |(_, track)| track.volume_db(),
+    );
+    let volume = display_control(s, volume_target, volume_db.get());
+    let pan_control = channel.map(|(_, track)| {
+        let target = Target::Pan(track.id());
+        (target, display_control(s, target, track.pan()), track)
+    });
+    let shape = paint_strip(
+        width,
+        h,
+        g,
+        color,
+        selected,
+        pan_control.as_ref().map(|(_, control, _)| control.value()),
+        channel.map(|(_, track)| (track.mute(), track.solo())),
+        volume.value(),
+        meter,
+        master,
+        t,
+    );
     let mut body = el()
         .key(format!("mix-strip-{key}"))
         .role("group")
-        .label(name.to_owned())
-        .size(w, h)
-        .min_w(w)
-        .fill(t.panel)
-        .radius(t.panel_radius)
-        .border(HAIRLINE, if selected { t.accent } else { t.stroke })
-        .child(
-            el().absolute(10., 3.)
-                .size(w - 20., 3.)
-                .radius(1.5)
-                .fill(color),
-        );
+        .label(format!("{name}, {} channel", kind.tag()))
+        .size(width, h)
+        .min_w(width)
+        .child(canvas(shape).size(width, h).a11y_hidden())
+        .child(scale_overlay(g, mode, h, master, t));
+
     if let Some((i, track)) = channel {
-        let header = row()
+        let track_id = track.id();
+        let full_name = track.name().to_owned();
+        let header = el()
             .key(format!("mix-select-{key}"))
             .role("button")
-            .label(format!("Select {name}"))
+            .label(format!("Select {full_name}"))
             .checked(selected)
-            .size(inner, 32.)
-            .center_y()
-            .px(4.)
-            .gap(6.)
-            .radius(t.control_radius)
-            .border(HAIRLINE, t.panel)
-            .hover_fill(t.raised)
+            .size(width, HEADER_H)
+            .fill(Color::TRANSPARENT)
+            .hover_fill(t.text.alpha(0.035))
+            .focus_ring(2.0, 1.0, t.text)
+            .help(format!(
+                "{full_name}\n{} channel. Selects this channel in Arrange.",
+                kind.tag()
+            ));
+        body = body
             .child(
                 text(format!("{:02}", i + 1))
-                    .font(NUMBER)
-                    .color(t.secondary),
+                    .font(MICRO)
+                    .color(t.secondary)
+                    .absolute(12.0, 12.0)
+                    .a11y_hidden(),
             )
             .child(
-                text(name.to_owned())
-                    .font(LABEL)
-                    .w(inner - 36.)
+                text(kind.tag())
+                    .font(MICRO)
+                    .color(if kind == ChannelKind::Instrument {
+                        t.accent
+                    } else {
+                        t.secondary
+                    })
+                    .w(48.0)
                     .truncate_fade()
-                    .color(if selected { t.accent } else { t.text }),
-            );
-        body = body
+                    .absolute(width - 54.0, 12.0)
+                    .a11y_hidden(),
+            )
+            .child(
+                text(full_name.clone())
+                    .font(LABEL)
+                    .w(g.name_width())
+                    .truncate_fade()
+                    .help_when_truncated(full_name.clone())
+                    .color(if selected { t.accent } else { t.text })
+                    .absolute(12.0, 29.0),
+            )
             .child(
                 t.interactive(header)
                     .press_on_return()
-                    .on_press(move |s: &mut Studio| s.select_track(i))
-                    .absolute(9., 10.),
+                    .on_press(move |s: &mut Studio| {
+                        if let Some(index) = s
+                            .song
+                            .doc()
+                            .tracks()
+                            .iter()
+                            .position(|track| track.id() == track_id)
+                        {
+                            s.select_track(index);
+                        }
+                    })
+                    .absolute(0.0, 0.0),
             )
-            .child(switches(track, inner, t).absolute(9., 48.))
-            .child(pan(s, track, inner, t).absolute(9., 84.));
+            .child(
+                switch_button(
+                    track_id,
+                    full_name.as_str(),
+                    "Mute",
+                    track.mute(),
+                    [g.button_x, BUTTON_Y, g.button_w, BUTTON_H],
+                    t,
+                )
+                .absolute(g.button_x, BUTTON_Y),
+            )
+            .child(
+                switch_button(
+                    track_id,
+                    full_name.as_str(),
+                    "Solo",
+                    track.solo(),
+                    [
+                        g.button_x + g.button_w + g.button_gap,
+                        BUTTON_Y,
+                        g.button_w,
+                        BUTTON_H,
+                    ],
+                    t,
+                )
+                .absolute(g.button_x + g.button_w + g.button_gap, BUTTON_Y),
+            );
     } else {
         let clips = s.frame.as_ref().map_or(0, |f| f.status.master_clip_count);
         let detail = if s.lost {
@@ -426,91 +1173,181 @@ fn strip(s: &Studio, channel: Option<(usize, &Track)>, w: f32, h: f32, t: Tokens
         };
         body = body
             .child(
-                text("Master")
+                text("MASTER")
                     .font(SECTION)
                     .color(t.accent)
-                    .absolute(15., 16.),
+                    .absolute(13.0, 13.0),
             )
             .child(
-                text(format!("Stereo  /  {detail}"))
-                    .font(CAPTION)
-                    .color(t.text)
-                    .absolute(15., 54.),
+                text(format!("STEREO BUS  /  {detail}"))
+                    .font(MICRO)
+                    .color(t.secondary)
+                    .absolute(13.0, 35.0)
+                    .a11y_hidden(),
             )
             .child(
-                text("Clipped samples")
+                text("Output bus")
                     .font(CAPTION)
                     .color(t.secondary)
-                    .absolute(15., 86.),
+                    .absolute(13.0, PAN_Y + 5.0)
+                    .a11y_hidden(),
             )
             .child(
-                text(clips.to_string())
-                    .font(NUMBER)
-                    .color(if clips > 0 { t.danger } else { t.text })
-                    .absolute(15., 106.),
+                text(format!("Engine clipped samples  {clips}"))
+                    .font(CAPTION)
+                    .color(if clips > 0 { t.danger } else { t.secondary })
+                    .w(width - 24.0)
+                    .truncate_fade()
+                    .absolute(13.0, BUTTON_Y + 4.0),
             );
     }
-    let target = Target::Volume(id);
-    let db = channel.map_or_else(
-        || s.song.doc().master().volume_db(),
-        |(_, track)| track.volume_db(),
+
+    if let Some((target, pan, track)) = pan_control {
+        let pan_face = el()
+            .size(if width < 120.0 { 40.0 } else { 48.0 }, PAN_H)
+            .fill(Color::TRANSPARENT)
+            .hover_fill(t.text.alpha(0.025))
+            .focus_ring(2.0, 1.0, t.text)
+            .help(
+                "Drag vertically. Shift for fine adjustment. Double-click or Ctrl-click to centre.",
+            );
+        body = body.child(
+            rizzdaw_rune::bind_rune_control!(
+                pan_face,
+                &pan,
+                format!("mix-pan-{}", track.id()),
+                format!("{} pan", track.name()),
+                Studio,
+                move |s: &mut Studio, input: Input, tx: &mut Tx| {
+                    dispatch_input(s, target, input, tx)
+                }
+            )
+            .absolute(5.0, PAN_Y),
+        );
+        let readout_x = if width < 120.0 { 49.0 } else { 57.0 };
+        body = body.child(value_control(
+            s,
+            target,
+            &pan,
+            [readout_x, PAN_Y + 10.0, width - readout_x - 9.0, 24.0],
+            format!("{} pan", track.name()),
+            width < 135.0,
+            t,
+        ));
+    }
+
+    let travel = g.travel();
+    let volume_face = el()
+        .size(g.cap_w + 8.0, travel)
+        .fill(Color::TRANSPARENT)
+        .hover_fill(t.text.alpha(0.018))
+        .focus_ring(2.0, 1.0, t.text)
+        .help("Drag vertically. Shift for fine adjustment. Double-click or Ctrl-click resets to unity.");
+    body = body.child(
+        rizzdaw_rune::bind_rune_control!(
+            volume_face,
+            &volume,
+            format!("mix-volume-{key}"),
+            format!("{name} volume"),
+            Studio,
+            move |s: &mut Studio, input: Input, tx: &mut Tx| {
+                dispatch_input(s, volume_target, input, tx)
+            }
+        )
+        .absolute(g.fader_x - (g.cap_w + 8.0) / 2.0, g.fader_top),
     );
-    let current = Control::new(Parameter::Volume, db.get());
-    let c = target.display(s, &current);
-    let travel = h - 211.;
-    let rail = target.bind(
-        fader(c, inner - 28., travel, t),
-        format!("mix-volume-{key}"),
+
+    let readout_w = (width - 18.0).max(54.0);
+    body = body.child(value_control(
+        s,
+        volume_target,
+        &volume,
+        [9.0, h - 60.0, readout_w, 25.0],
         format!("{name} volume"),
-        c,
+        width < 135.0,
         t,
-    );
-    let meter = s
-        .mix
-        .meters
-        .borrow()
-        .buses
-        .get(&id)
-        .copied()
-        .unwrap_or_default();
+    ));
+
     let peak = meter.hold_db[0].max(meter.hold_db[1]);
     let value = if meter.clipped {
         "CLIP".to_owned()
-    } else if peak > -60. {
+    } else if peak > -60.0 {
         format!("{peak:+.1}")
     } else {
         "—".to_owned()
     };
+    let clear_label = format!("Clear {name} peak hold and clip indicator: {value} dBFS");
     let clear = el()
         .key(format!("mix-peak-{key}"))
         .role("button")
-        .label(format!("Clear {name} peak: {value} dBFS"))
-        .size(inner, 28.)
+        .label(clear_label)
+        .size(width - 18.0, 22.0)
         .center()
-        .radius(t.control_radius)
-        .border(HAIRLINE, if meter.clipped { t.danger } else { t.stroke })
-        .fill(t.background)
+        .radius(3.0)
+        .border(
+            HAIRLINE,
+            if meter.clipped {
+                t.danger
+            } else {
+                t.stroke.alpha(0.58)
+            },
+        )
+        .fill(t.background.alpha(0.24))
+        .hover_fill(t.text.alpha(0.04))
+        .focus_ring(2.0, 1.0, t.text)
+        .help("Clear the peak-hold markers and acknowledge the clip indicator.")
         .child(
-            text(format!("PK  {value}"))
-                .font(NUMBER)
-                .color(if meter.clipped { t.danger } else { t.secondary }),
-        );
-    body.child(rail.absolute(9., 136.))
-        .child(bars(meter, travel, t).absolute(w - 31., 136.))
-        .child(
-            el().absolute(9., h - 68.)
-                .size(inner, 22.)
+            row()
                 .center()
-                .child(text(c.readout()).font(NUMBER).color(t.text)),
-        )
-        .child(
-            t.interactive(clear)
-                .press_on_return()
-                .on_press(move |s: &mut Studio| {
-                    s.mix.meters.get_mut().buses.remove(&id);
-                })
-                .absolute(9., h - 38.),
-        )
+                .gap(4.0)
+                .child(text("PK").font(MICRO).color(t.secondary))
+                .child(text(value).font(SMALL_NUMBER).color(if meter.clipped {
+                    t.danger
+                } else {
+                    t.text
+                })),
+        );
+    body.child(
+        t.interactive(clear)
+            .press_on_return()
+            .on_press(move |s: &mut Studio| {
+                s.mix.meters.get_mut().buses.remove(&id);
+            })
+            .absolute(9.0, h - 31.0),
+    )
+}
+
+fn move_selection(s: &mut Studio, index: usize, tx: &mut Tx) {
+    let Some(track) = s.song.doc().tracks().get(index) else {
+        return;
+    };
+    let key = format!("mix-strip-{}", track.id());
+    s.select_track(index);
+    tx.scroll_into_view(key);
+    tx.instant();
+}
+
+fn bank_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if event.mods.cmd || event.mods.alt || event.mods.ctrl || event.mods.logo {
+        return false;
+    }
+    let len = s.song.doc().tracks().len();
+    if len == 0 {
+        return false;
+    }
+    let index = match event.key {
+        Key::Left => s.track.saturating_sub(1),
+        Key::Right => (s.track + 1).min(len - 1),
+        Key::Home => 0,
+        Key::End => len - 1,
+        Key::PageUp => s.track.saturating_sub(8),
+        Key::PageDown => (s.track + 8).min(len - 1),
+        _ => return false,
+    };
+    if index != s.track {
+        move_selection(s, index, tx);
+    }
+    true
 }
 
 pub fn view(s: &Studio, w: f32, h: f32) -> El {
@@ -525,68 +1362,78 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .borrow_mut()
         .update(s.frame.as_ref().filter(|_| !s.lost));
     let tracks = s.song.doc().tracks();
-    let master_w = 168.;
-    let bank_w = w - master_w - 2. * t.inset - 12.;
-    let strip_h = h - 56. - t.inset;
-    let width = ((bank_w + 8.) / tracks.len().max(1) as f32 - 8.).clamp(130., 192.);
-    let mut bank = row().gap(8.).h(strip_h);
-    for (i, track) in tracks.iter().enumerate() {
-        bank = bank.child(strip(s, Some((i, track)), width, strip_h, t));
-    }
-    let hint = "Drag up or down   ·   Shift for fine control   ·   Double-click to reset   ·   Shift + wheel to scroll";
-    let mut panel = el()
-        .key("mix-panel")
+    let mode = width_mode(w);
+    let strip_w = mode.strip_width();
+    let master_w = strip_w + if master_w_extra(mode) { 44.0 } else { 34.0 };
+    let gutter = 12.0;
+    let bank_w = (w - master_w - gutter - 2.0 * t.inset).max(160.0);
+    let strip_h = (h - 56.0 - t.inset).max(220.0);
+    let selected_key = tracks
+        .get(s.track)
+        .map(|track| format!("mix-strip-{}", track.id()));
+    let strips = row()
+        .key("mix-strips")
+        .h_full()
+        .virtual_overscan(1.0, 0.5)
+        .virtual_cols(
+            tracks.len(),
+            strip_w,
+            |s: &Studio, i| format!("mix-strip-{}", s.song.doc().tracks()[i].id()).into(),
+            move |s: &Studio, i| {
+                let track = &s.song.doc().tracks()[i];
+                strip(s, Some((i, track)), strip_w, strip_h, mode, t)
+            },
+        )
+        .reveal_selected(true)
+        .virtual_selected_row(selected_key.as_deref());
+    let bank = row()
+        .key("mix-bank")
+        .role("group")
+        .label("Channel strips. Left and Right select channels; wheel scrolls horizontally.")
+        .size(bank_w, strip_h)
+        .scroll_x()
+        .scroll_x_wheel(true)
+        .scroll_edge_fade(18.0)
+        .focusable(true)
+        .focus_ring(2.0, 2.0, t.accent)
+        .on_key_preview(move |s: &mut Studio, event, tx| bank_key(s, event, tx))
+        .child(strips);
+    let hint = "M/S compact channel states   ·   drag up/down   ·   Shift fine   ·   double-click reset   ·   click values for exact entry";
+    el().key("mix-panel")
         .role("group")
         .label("Mixer")
         .size(w, h)
         .fill(t.background)
         .child(
-            text(format!("Mixer   /   {} tracks", tracks.len()))
+            text(format!("Mixer   /   {} channels", tracks.len()))
                 .font(SECTION)
                 .color(t.text)
-                .absolute(t.inset, 17.),
+                .absolute(t.inset, 17.0),
         )
         .child(
             text(hint)
                 .font(CAPTION)
                 .color(t.secondary)
-                .absolute(t.inset + 198., 20.),
+                .absolute(t.inset + 210.0, 20.0),
         )
         .child(
-            row()
-                .key("mix-bank")
-                .size(bank_w, strip_h)
-                .scroll_x()
-                .child(bank)
-                .absolute(t.inset, 56.),
+            el().absolute(t.inset, 56.0)
+                .size((bank_w + gutter + master_w).min(w - 2.0 * t.inset), strip_h)
+                .fill(t.panel)
+                .a11y_hidden(),
         )
-        .child(strip(s, None, master_w, strip_h, t).absolute(w - t.inset - master_w, 56.));
-    for (dir, key, label) in [(-1, "mix-prev", "Previous"), (1, "mix-next", "Next")] {
-        let button = el()
-            .key(key)
-            .role("button")
-            .label(format!("{label} track"))
-            .size(80., 30.)
-            .radius(t.control_radius)
-            .border(HAIRLINE, t.stroke)
-            .fill(t.raised)
-            .center()
-            .child(text(label).font(LABEL).color(t.text));
-        let i = s.track.saturating_add_signed(dir);
-        let button = if i < tracks.len() && i != s.track {
-            t.interactive(button)
-                .press_on_return()
-                .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                    s.select_track(i);
-                    tx.scroll_into_view(format!("mix-strip-{}", s.song.doc().tracks()[i].id()));
-                })
-        } else {
-            button.disabled(true)
-        };
-        panel =
-            panel.child(button.absolute(w - t.inset - if dir < 0 { master_w } else { 80. }, 13.));
-    }
-    panel
+        .child(bank.absolute(t.inset, 56.0))
+        .child(
+            el().absolute(t.inset + bank_w + 2.0, 56.0)
+                .size(1.0, strip_h)
+                .fill(t.stroke)
+                .a11y_hidden(),
+        )
+        .child(strip(s, None, master_w, strip_h, mode, t).absolute(t.inset + bank_w + gutter, 56.0))
+}
+
+fn master_w_extra(mode: WidthMode) -> bool {
+    mode != WidthMode::Narrow
 }
 
 #[cfg(test)]
@@ -624,6 +1471,40 @@ mod tests {
     }
 
     #[test]
+    fn fader_and_meter_maps_have_correct_endpoints_and_detents() {
+        assert_eq!(fader_position(6.0), 1.0);
+        assert_eq!(fader_position(f32::NEG_INFINITY), 0.0);
+        assert_eq!(fader_y(6.0, 100.0, 200.0), 100.0);
+        assert_eq!(fader_y(f32::NEG_INFINITY, 100.0, 200.0), 300.0);
+        let unity = fader_position(0.0);
+        assert!(
+            unity > 0.8 && unity < 0.9,
+            "unity keeps fine travel: {unity}"
+        );
+        assert!(fader_position(-24.0) < fader_position(-12.0));
+        assert_eq!(meter_y(6.0, 10.0, 330.0), 10.0);
+        assert_eq!(meter_y(-60.0, 10.0, 330.0), 340.0);
+        assert!((meter_y(0.0, 10.0, 330.0) - (10.0 + 330.0 / 11.0)).abs() < 0.001);
+    }
+
+    #[test]
+    fn width_modes_and_geometry_keep_hit_targets_and_text_budgets() {
+        assert_eq!(width_mode(1100.0), WidthMode::Narrow);
+        assert_eq!(width_mode(1440.0), WidthMode::Standard);
+        assert_eq!(width_mode(1920.0), WidthMode::Expanded);
+        for width in [104.0, 128.0, 156.0, 200.0] {
+            let g = Geometry::new(width, 620.0, false);
+            assert!(g.button_w >= 24.0);
+            assert!(BUTTON_H >= 24.0);
+            assert!(g.meter_label_x < width + 8.0);
+            assert!(g.name_width() >= 24.0);
+            assert!(g.travel() > 300.0);
+            assert!(g.fader_x > 30.0 && g.fader_x < width - 35.0);
+        }
+        assert!(WidthMode::Narrow.fader_labels().len() < WidthMode::Expanded.fader_labels().len());
+    }
+
+    #[test]
     fn studio_mixer_commits_once_and_cancel_preserves_redo() -> anyhow::Result<()> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/afterglow/Afterglow.rizz.json");
@@ -655,11 +1536,25 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_move(x, y - 24.);
         rt.frame(0.016);
-        assert!(rt.state.mix.drag.is_some());
+        assert!(
+            rt.state
+                .mix
+                .controls
+                .borrow()
+                .get(&Target::Pan(id))
+                .is_some_and(Control::active)
+        );
         rt.key(KeyEvent::from(Key::Escape));
         rt.pointer_up(x, y - 24.);
         rt.frame(0.016);
-        assert!(rt.state.mix.drag.is_none());
+        assert!(
+            !rt.state
+                .mix
+                .controls
+                .borrow()
+                .get(&Target::Pan(id))
+                .is_some_and(Control::active)
+        );
         assert!(Arc::ptr_eq(rt.state.song.doc(), &before));
         assert!(rt.state.song.ctl.redo()?);
         Ok(())

@@ -195,7 +195,7 @@ enum Source {
     },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Control {
     parameter: Parameter,
     value: f32,
@@ -392,7 +392,6 @@ macro_rules! bind_rune_control {
         let (value, min, max) = control.accessible_range();
         let control_active = control.active();
         let key = $key.to_string();
-        let send = $dispatch;
         let step = |k: &Key| match k {
             Key::Up | Key::Right => Some(1),
             Key::Down | Key::Left => Some(-1),
@@ -406,13 +405,15 @@ macro_rules! bind_rune_control {
             .focusable(true)
             .range_value(value, min, max)
             .a11y_value(control.readout())
-            .on_step(move |s: &mut $state, n, tx| send(s, Input::Step(n), tx))
-            .on_step_limit(move |s: &mut $state, high, tx| send(s, Input::Limit(high), tx))
-            .on_set_value(move |s: &mut $state, v, tx| send(s, Input::Set(v), tx))
+            .on_step(move |s: &mut $state, n, tx| ($dispatch)(s, Input::Step(n), tx))
+            .on_step_limit(move |s: &mut $state, high, tx| ($dispatch)(s, Input::Limit(high), tx))
+            .on_set_value(move |s: &mut $state, v, tx| ($dispatch)(s, Input::Set(v), tx))
             .on_press_with(Mods::CMD, move |s: &mut $state, tx: &mut Tx| {
-                send(s, Input::Reset, tx)
+                ($dispatch)(s, Input::Reset, tx)
             })
-            .on_double_press(move |s: &mut $state, tx: &mut Tx| send(s, Input::DoubleClick, tx))
+            .on_double_press(move |s: &mut $state, tx: &mut Tx| {
+                ($dispatch)(s, Input::DoubleClick, tx)
+            })
             .touch_drag_axis(false)
             .on_drag(move |s: &mut $state, d, tx| {
                 let action = match d.phase {
@@ -424,7 +425,7 @@ macro_rules! bind_rune_control {
                         released: d.phase == Phase::Up,
                     },
                 };
-                send(s, action, tx);
+                ($dispatch)(s, action, tx);
             })
             .on_wheel(move |s: &mut $state, w, tx| {
                 if tx.focused() != Some(key.as_str()) || w.mods.cmd || w.mods.alt || w.touch {
@@ -434,7 +435,7 @@ macro_rules! bind_rune_control {
                     return true;
                 }
                 if w.cancelled {
-                    send(s, Input::WheelCancel, tx);
+                    ($dispatch)(s, Input::WheelCancel, tx);
                     return true;
                 }
                 let ticks = w
@@ -442,7 +443,7 @@ macro_rules! bind_rune_control {
                     .unwrap_or_else(|| w.unrouted_dy.unwrap_or(w.dy) / 40.0);
                 if ticks != 0.0 {
                     let now = tx.clock();
-                    send(
+                    ($dispatch)(
                         s,
                         Input::Wheel {
                             ticks,
@@ -454,7 +455,7 @@ macro_rules! bind_rune_control {
                     tx.wake_at(now + WHEEL_IDLE);
                 }
                 if w.phase == GesturePhase::Ended {
-                    send(s, Input::WheelEnd, tx);
+                    ($dispatch)(s, Input::WheelEnd, tx);
                 }
                 ticks != 0.0 || w.phase == GesturePhase::Ended
             })
@@ -475,19 +476,19 @@ macro_rules! bind_rune_control {
                         None => return false,
                     },
                 };
-                send(s, action, tx);
+                ($dispatch)(s, action, tx);
                 true
             })
             .on_key_up(move |s: &mut $state, e, tx| {
                 if step(&e.key).is_none() {
                     return false;
                 }
-                send(s, Input::KeyUp, tx);
+                ($dispatch)(s, Input::KeyUp, tx);
                 true
             })
             .on_focus_change(move |s: &mut $state, focused, tx| {
                 if !focused {
-                    send(s, Input::Cancel, tx);
+                    ($dispatch)(s, Input::Cancel, tx);
                 }
             })
     }};

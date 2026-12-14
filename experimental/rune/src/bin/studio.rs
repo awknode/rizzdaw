@@ -372,6 +372,9 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     finished |= link::poll(s, tx);
     finished |= plugins::poll(s, tx);
     finished |= record::poll(s, tx);
+    if s.page == Page::Mixer {
+        finished |= mix::poll(s, tx);
+    }
     if let Some(message) = s.recovery.tick(&s.song.ctl) {
         s.notice = message;
         finished = true;
