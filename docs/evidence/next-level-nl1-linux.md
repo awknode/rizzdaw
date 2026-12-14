@@ -445,3 +445,22 @@ owner and reproduced its seeded stereo jitter on reopen. [Host review](nl1-bass-
 (23 passed), `cargo clippy --locked -p rizzdaw-cli --all-targets -- -D warnings`
 all passed. Bass evidence now disagrees with the master in both directions
 in a regression. The route check uses the measured duck and rejects feedback.
+
+### X1, X4 and prepared playback · `608fb6d`
+
+`two-astra/nl1-seek-1b4bf3a6a6.log` passed `cargo fmt --check` and:
+
+```sh
+cargo test --locked -p rizz-engine --lib -- modulators:: engine::
+cargo test --locked -p rizz-engine --test modulation_inserts --test effect_lanes --test transport --test rt_safety --test wobble_inserts --test clocked_effects --test bass_effects --test synth --no-fail-fast
+cargo clippy --locked -p rizz-dsp -p rizz-engine --all-targets -- -D warnings
+```
+
+16 library and 70 integration tests passed. Squash at 600 Hz matched the
+−40→−32 and −6→−19.5 dBFS curves within 0.5 dB. Auto Filter's real A3
+detector found 1/8 at 140 BPM (±3%); wraps and delay compensation passed.
+These supplement the nine Squash and 14 Auto Filter DSP passes at `c8b90d5`.
+[Independent host review](nl1-insert-host-review.md). M7 assignment belongs
+to the structural pattern work. The prepared seek cases cover the resident
+engine only, with a 600 s prefix cap. The desktop still needs cancellation
+before any fast-path parameter or media revision change.

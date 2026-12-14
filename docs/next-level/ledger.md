@@ -291,7 +291,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 |---|---|---|---|---|---|
 | V5 | T-244 | A | A | accepted | `06c134f`; [review](../evidence/T-244-review-linux.md) `2e4957f` → `4f10013` + enabled matrix, voice and guarded nonempty route `19f3a7f` |
 | M1 | T-245 | F → A | A | accepted | `e23d504` signed decimal timing, `1a3828f` independent negative fixture; [re-review](../evidence/T-245-review-linux.md) `1deb7c5` → `969b23e`. 35 tests, strict DSP Clippy passed |
-| X4 | T-246 | F → A | A | active | [DSP approval](../evidence/T-246-review-linux.md) `cbcb6ba` → `dfb0f2e`. Audio worker leases clocked integration and A3 pink-noise checks after X1 |
+| X4 | T-246 | F → A | A | accepted | [DSP approval](../evidence/T-246-review-linux.md) `cbcb6ba`; [clocked host](../evidence/nl1-insert-host-review.md) `79bdfff`. A3 on pink noise and compensated nonintegral wraps passed `608fb6d`. M7 structural assignment remains with M7 |
 | X5 | T-247 | F → A | A | accepted | Pump `560ca80` (10 tests), transport and exact v1 budget `d785cbf` (42 tests). [Timing approval](../evidence/T-247-timing-review-linux.md) `3cb5c04` → `8da74d6`; nine clocked and 19 RT tests passed again in the Audio batch |
 | V6 | T-248 | F → A | A | review | NL2; sine FM correction `ef4d9d6` [approved](../evidence/T-248-review-linux.md) `1333163` → `b68c4a7`. Inactive |
 | V7 | T-249 | F | A | review | NL2; post-voice slots approved `6641594` → `380d76b`; CR-016 migration `c115927`. 11 tests passed at `060d30a` |
@@ -299,7 +299,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | M2 | T-251 | A | A | active | `8e7b9bd` compiler approved; lead insert host slice `aaa95e8` + `69421c9` under verification. Followers, macro and Forge bindings, prepared seek and profiling pending |
 | M7 | T-252 | F → A | A | active | V4→A3 detector `6b93460` passed both tempos. `642a3a6` → `74d6e9f` clocks reviewed and tested. Save/reopen and tick-2000 seek `0c0b2aa` → `fc7921f` passed. Registry and A7 pending |
 | A4 | T-253 | F | F + A | accepted | [Re-review](../evidence/T-253-review-linux.md) `206c659`; blended-peak rule and flat chroma fix `36ecfe4` → `597dd65`. All nine cases passed in `060d30a`, including exact flat chroma. Listening CLI `9bc24e3` |
-| X1 | T-254 | A | A | active | `6784bc9` [DSP approval](../evidence/T-254-review-linux.md) `6c27a5b` → `8aec72f`. Audio worker leases production dispatch and tests |
+| X1 | T-254 | A | A | accepted | [DSP approval](../evidence/T-254-review-linux.md) `6c27a5b`; [host approval](../evidence/nl1-insert-host-review.md) `79bdfff`. Curves, crest and telemetry passed, including production dispatch `8bcbfda` with corrected source span |
 | X2 | T-255 | F → A | A | accepted | `9fd27ee` DSP approved. Shaper through `33bfeb7`. [Host review](../evidence/nl1-bass-host-review.md) `c01a0cb`; 120-frame PDC, bypass and partitions passed `c8b90d5` |
 | X3 | T-256 | F → A | A | accepted | `ddf63f9` DSP approved. Crush through `a5414ef`. [Host review](../evidence/nl1-bass-host-review.md) `c01a0cb`; owner-specific jitter, transfer and reopen passed `c8b90d5` |
 | K1 | T-257 | F | F | accepted | `395bb16` preserves unknown keys and normalizes finite histograms, eight tests and strict Clippy passed; [approval](../evidence/T-257-review-linux.md) `eea60d7` → `21ff222` |
@@ -307,6 +307,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | K7 | T-259 | A | A | review | Seven seeded styles `86ac9ff`. [Review](../evidence/nl1-queue-review.md) found overlap and inconsistent length limit. Admission, trim and desktop fixes `66c0c3b`, `486e0ab`; Reese release `80c8171`. Integrated checks queued |
 | V11 | T-261 | lead | A | active | V1 accepted. Original periodic wave recipes and release build-time checks from `3c0ff06`. T-260 remains unallocated. |
 | G6 | T-263 | A | A | active | Style list, new-song, section insert and CLI tests; Studio queue from `bbc60eb`. Lead owns MCP |
+| G8 | T-264 | A | A | active | Original procedural drums and transitions; Audio queue from `d971ce0` |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -516,3 +517,12 @@ all three `bass_effects` production tests. [Independent review](../evidence/nl1-
 at `c01a0cb` landed in `bbc60eb`. Both task tips verified on origin. The two
 workspace failures were unrelated to these effects. Full rerun pinned at
 `3c0ff06`. The published preview still ends at `8761ae8`.
+
+### Squash and Auto Filter Linux acceptance · 33/64 NL1 accepted locally
+
+`608fb6d`: all 86 scoped tests passed, including the four guarded X1/X4 host
+cases and exact prepared Filter PCM. Task tips `8bcbfda` and `78cc438` are on
+origin. See [scope and commands](../evidence/next-level-nl1-linux.md). M2
+still needs the follower graph, macro and Forge controls and performance
+verification. Audio has exclusive plan/render integration for M2 followers.
+Studio has B8 and G6. Preserve the two-worker ceiling and serialize builds.
