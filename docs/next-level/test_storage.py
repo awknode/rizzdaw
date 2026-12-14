@@ -77,6 +77,16 @@ class Storage(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, 'deferred'):
                 build_slot.run(['must-never-start'])
 
+    def test_workspace_compiler_receives_hyphenated_binary_paths(self):
+        wrapper = Path(build_slot.__file__).with_name('cache_registry.sh')
+        key = 'CARGO_BIN_EXE_rizzdaw-cli'
+        env = dict(os.environ, CARGO_MANIFEST_DIR=str(self.source))
+        env[key] = '/private/debug/rizzdaw-cli'
+        path = subprocess.check_output([wrapper, sys.executable, '-c',
+                                        f'import os;print(os.environ[{key!r}])'],
+                                       env=env, text=True)
+        self.assertEqual(path.strip(), env[key])
+
     def test_quick_lane_reserves_a_cpu_and_falls_back_on_low_space(self):
         for free, locks in [(17, ['quick.lock', 'build.lock']), (12, ['build.lock', 'build.lock'])]:
             space = shutil.disk_usage('.')._replace(free=free * build_slot.GIB)
