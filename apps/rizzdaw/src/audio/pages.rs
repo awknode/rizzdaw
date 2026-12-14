@@ -40,6 +40,7 @@ pub(crate) struct Pages {
     stopped: Arc<AtomicBool>,
     errors: (mpsc::SyncSender<String>, mpsc::Receiver<String>),
     pub retry: bool,
+    pub rate_pending: bool,
     pub transport_overflow: bool,
     last: StreamStats,
     reported: Option<Instant>,
@@ -58,6 +59,7 @@ impl Pages {
             stopped: Arc::new(AtomicBool::new(false)),
             errors: mpsc::sync_channel(WORKERS),
             retry: false,
+            rate_pending: false,
             transport_overflow: false,
             last: StreamStats::default(),
             reported: None,
@@ -66,6 +68,7 @@ impl Pages {
 
     pub fn reset(&mut self) {
         self.cancel();
+        self.rate_pending = false;
         self.bindings.clear();
         self.generation = self.generation.wrapping_add(1);
     }
@@ -240,6 +243,10 @@ mod tests {
         audio.rebuild = false;
         let (disk, rx) = mpsc::sync_channel(1);
         audio.pages.pending = Some(rx);
+        let (release, wait) = mpsc::sync_channel::<()>(1);
+        audio.pages.workers.push(thread::spawn(move || {
+            let _ = wait.recv();
+        }));
         audio.recovery = Recovery::Drain(Instant::now() - Duration::from_secs(3));
         let host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::new());
         let doc = crate::project::untitled();
@@ -248,5 +255,7 @@ mod tests {
         assert!(matches!(audio.recovery, Recovery::Blocked));
         assert!(disk.try_send(Err("late".into())).is_err());
         assert_eq!(audio.submissions, 0);
+        assert_eq!(audio.pages.workers(), 1);
+        drop(release);
     }
 }

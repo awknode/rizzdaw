@@ -270,22 +270,27 @@ fn paged_short_fallback_coexists_with_long_wav() {
     assert!(s.audio.plan.as_ref().unwrap().has_paged_media());
 }
 
-#[test]
-fn paged_device_rate_switch_verifies_resident_and_keeps_ticks() {
+fn device_session(path: &Path) -> (Session, rizz_audio_io::fake::FakeBackend) {
     use rizz_audio_io::{
         AudioSettings,
         fake::{FakeBackend, FakeDevice},
     };
-    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
-    let mut s = project(root.path());
+    let mut s = project(path);
     let fake = FakeBackend::new();
     fake.add_device(FakeDevice::new("test", "Test"));
     fake.set_default(Some("test"));
     s.audio =
         Audio::with_backend(Box::new(fake.clone()), false, &AudioSettings::default()).unwrap();
     s.audio.pages.enabled = true;
-    s.open(root.path().join("song.rizz")).unwrap();
+    s.open(path.join("song.rizz")).unwrap();
     settle(&mut s);
+    (s, fake)
+}
+
+#[test]
+fn paged_device_rate_switch_verifies_resident_and_keeps_ticks() {
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let (mut s, fake) = device_session(root.path());
     let atlas = s.peaks();
     let id = s.document().tracks()[0].clips()[0].media();
     assert!(s.paged_source(id).is_some());
@@ -295,7 +300,7 @@ fn paged_device_rate_switch_verifies_resident_and_keeps_ticks() {
     assert_eq!(s.audio.status().position_samples, 24_000);
     s.audio
         .io
-        .open(AudioSettings {
+        .open(rizz_audio_io::AudioSettings {
             sample_rate: Some(44_100),
             ..Default::default()
         })
@@ -309,6 +314,46 @@ fn paged_device_rate_switch_verifies_resident_and_keeps_ticks() {
     s.audio.transport(TransportCmd::Play);
     settle(&mut s);
     assert!(fake.render(512).unwrap().iter().any(|v| *v > 0.1));
+}
+
+#[test]
+fn paged_rate_fallback_defers_resume_until_verified_and_rejects_replacement() {
+    for changed in [false, true] {
+        let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let (mut s, fake) = device_session(root.path());
+        let id = s.document().tracks()[0].clips()[0].media();
+        s.audio.transport(TransportCmd::Seek(Ticks(960)));
+        s.audio.transport(TransportCmd::Play);
+        settle(&mut s);
+        fake.render(250).unwrap();
+        assert_eq!(s.audio.status().position_samples, 24_250);
+        if changed {
+            write(&root.path().join("source.wav"), 4096);
+        }
+        s.audio
+            .io
+            .open(rizz_audio_io::AudioSettings {
+                sample_rate: Some(44_100),
+                ..Default::default()
+            })
+            .unwrap();
+        s.tick().unwrap();
+        assert!(s.audio.plan.is_none());
+        assert!(!s.audio.status().playing);
+        settle(&mut s);
+        let output = fake.render(256).unwrap();
+        if changed {
+            assert!(s.media.missing.contains(&id));
+            assert!(!s.audio.status().playing);
+            assert!(!s.audio.cache.contains(id, 44_100));
+            assert!(output.iter().all(|sample| *sample == 0.));
+        } else {
+            assert!(s.audio.status().playing);
+            // 24,250 samples = 970 ticks. At 44.1 kHz that rounds to 22,280.
+            assert_eq!(s.audio.status().position_samples, 22_280 + 256);
+            assert!(output.iter().any(|v| *v > 0.1));
+        }
+    }
 }
 
 #[test]
