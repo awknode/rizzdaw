@@ -133,6 +133,13 @@ SCENARIOS = {
         ],
     },
     "transport-space": {
+        # Space only queues a transport command; s.playing flips when the
+        # null-audio thread next publishes telemetry (a 10.7 ms wall-clock
+        # period). Virtual-time frames are unpaced, so a fast release build
+        # can finish the post-Space frames before a single audio callback
+        # lands — realtime pacing synchronizes the harness with the audio
+        # thread instead of racing it.
+        "realtime": True,
         "events": [
             {"t": 1.0, "type": "key", "name": " "},
             {"t": 1.6, "type": "mark", "name": "done"},
@@ -160,6 +167,10 @@ def run_scenario(studio, work, scenario):
     tree_base = work / "tree.json"
     cmd = [
         str(studio),
+    ]
+    if scenario.get("realtime"):
+        cmd.append("--realtime")
+    cmd += [
         "--script", str(script),
         "--tree", str(tree_base),
         "--at", scenario.get("at", "mark:done+0.3"),

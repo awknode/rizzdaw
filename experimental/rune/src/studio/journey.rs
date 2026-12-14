@@ -442,11 +442,22 @@ fn night_market_from_click_to_reopen() -> anyhow::Result<()> {
     key(&mut rt, Key::Down, false);
     assert_eq!(rt.state.track, 3);
     rt.click("save-copy");
-    let copy = fs::read_dir(&temp)?
+    // Select the actual save-copy output by name. Any local autosave
+    // checkpoints (`*.rune_*.rizz`) sitting in the example directory get
+    // copied into the temp dir with everything else, and directory order is
+    // unspecified — a plain `.rizz` extension match can reopen one of those
+    // stale pre-edit snapshots instead of the copy just written.
+    let copies: Vec<_> = fs::read_dir(&temp)?
         .flatten()
         .map(|e| e.path())
-        .find(|p| p.extension().is_some_and(|ext| ext == "rizz"))
-        .expect("published sibling");
+        .filter(|p| p.extension().is_some_and(|ext| ext == "rizz"))
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("Rune Copy "))
+        })
+        .collect();
+    assert_eq!(copies.len(), 1, "expected exactly one save-copy output");
+    let copy = &copies[0];
     drop(rt);
     let reopened = Score::load(&copy, true)?;
     assert_eq!(reopened.doc().tracks()[2].volume_db().get(), -9.);
