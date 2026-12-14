@@ -80,3 +80,24 @@ passing (including 64/256/480/512/4096 and repeat), 104 filtered, dev check
 finished, exit 0; four unused workspace dependency warnings. No builds,
 engine runs or full gate by reviewer per assignment. No contract or dependency
 requests. I did not access forbidden sources (§0.2).
+
+## Independent re-review · `5f20030`
+
+**Approve V7 on its base. Both V7 findings are closed.** `transfer_from`
+checks rate, capacity and all four positions/kinds before any swap. Refusal
+tests compare both chains with controls. Success moves bypass histories but
+keeps each plan's targets and enable flags. Latency still includes disabled
+slots (zero for all seven kinds). Enabled outputs zero and count NaN/±Inf
+per slot, flush signed subnormals without counting them, and leave bypassed
+bits untouched. Fixed arrays, borrowed slices and swaps introduce no callback
+allocation or free. V8 must match owners, chase on refusal and forward call
+deltas: cumulative counters survive reset but stay with each chain. The shared
+compressor follow-ups above remain separate.
+
+**Lead integration blocker:** CR-016's `create_builtin` returns `Result`.
+At `forge/fx.rs:211` pass `create_builtin(slot.kind).map_err(|_| FxError::UnsupportedKind(slot.kind))?`
+to `Bypass::new`; at :497 unwrap the supported fixture before `.params()`.
+Recheck FX tests and Clippy on the merged API. `git diff --check 67eaf8c 5f20030`
+exited 0. Builder `T-249-fix.log:81–93,162–163` records 11 passed, 104 filtered,
+dev check finished, exit 0 (four unused workspace dependencies). Static review
+only; no reviewer build or gate. I did not access forbidden sources (§0.2).
