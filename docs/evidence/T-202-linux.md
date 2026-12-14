@@ -85,3 +85,39 @@ python3 -B tools/test_render_parity.py  # 17 passed
 python3 -B tools/test_check_soak.py  # 3 passed
 pwsh -NoProfile -File scripts/cleanroom-check.ps1
 ```
+
+## Selection, native review and audition checkpoint
+
+L2 re-review accepted `cebb061` for fault silence and synth fallback. It found
+one more boundary: a valid mono PCM24 final sample followed by a RIFF pad.
+`cargo test --locked -p rizzdaw-cli --bin rizzdaw-cli odd_pcm24_data_excludes_the_riff_alignment_byte`
+failed with `unsupported_wav` at `15d1e7f`, then passed at `434ca7c` with
+the single sample decoded as 0.5 and bad data lengths refused. The same
+command with filter `full_float_export_matches_every_frame` failed to compile
+at `17a599e` (missing resident audition API). With [CR-010](../changes/CR-010.md)
+the test matches **23,975 stereo frames** bitwise and rejects cancellation.
+The shared source runs only on an offline worker. Neither form of review
+loads external modules. The desktop must still snapshot the resident media
+and validate its pairing, target and generation before playback.
+
+`/tmp/opencode/core-audition.log`: 16 binary and four integration tests passed;
+fixed a dead field warning before `cargo clippy --locked -p rizzdaw-cli --all-targets --no-deps -- -D warnings`
+and `cargo fmt --all -- --check` passed. Repeated the tests on the committed
+source `1dbb6d7` with the environment above and `RUST_TEST_THREADS=1`.
+All commands exited 0 (`/tmp/opencode/core-smoke-1dbb6d7.log`):
+
+```sh
+cargo test --locked -p rizzdaw-cli --bin rizzdaw-cli --test review  # 16 + 4
+cargo test --locked -p rizzdaw --lib link::  # 13
+cargo test --locked -p rizz-persist --features fault-injection  # 76
+python3 scripts/check-mcp.py --cli /dev/shm/core/debug/rizzdaw-cli
+pwsh -NoProfile -File scripts/cleanroom-check.ps1  # 1827 files
+```
+
+The existing MCP tests cover file operations, status and transport. Separately,
+`python3 -B tools/test_link_proposals.py` failed to import the missing channel
+at `5a68d14` and passed four loopback cases with `fbff474`: opt-in negotiation,
+selection/proposal/receipt, bad arguments and revocation, and peer redaction.
+The desktop peer in these four tests is a fake. [Bridge activation](../changes/CR-draft-T-195.md)
+is pending; no stdio proposal support is claimed. Neither the A/B UI nor
+listening was verified by these tests. These are focused Linux checks.

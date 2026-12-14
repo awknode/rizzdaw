@@ -19,17 +19,17 @@ Each task branch is `task/<number>-<ID>`. Column **Owner** identifies the assign
 | L1 | task/T-183-L1 | Analysis | — | accepted offline | `9ab897a` | DC offset and timing counterexamples fixed | 13 analysis passed | [8 s stereo pair: 11.689 s debug before corrections](../evidence/T-183-linux.md) | listening validation |
 | H1 | task/T-184-H1 | Timing | — | accepted for probes | `5481725` | 4 findings repaired and rechecked; panic recovery regression added | 60 audio I/O, 2 desktop and 3 numeric checks passed | [248 ns paired median](../evidence/T-184-linux.md), null trial missed deadlines | physical device |
 | M1 | task/T-185-M1 | Streaming | — | accepted reader | `ee9b3f1` | coalesced bindings and digest invalidation rechecked | 47 media passed | [196608 pool bytes at both durations](../evidence/T-185-linux.md) | M2 required for playback |
-| P2 | task/T-186-P2 | VST3 | P1 | active | — | — | — | — | P4 before rollout |
-| P3 | task/T-187-P3 | CLAP | P1 | active | — | — | — | — | P4 before rollout |
+| P2 | task/T-186-P2 | VST3 | P1 | revision | `131e669` | invalidate before polling, renegotiated role, print feedback | pending fixes | — | adapter re-review |
+| P3 | task/T-187-P3 | CLAP | P1 | revision | `8b62178` | note-port host ABI finding | 10 dynamic fixtures, 78 plugin tests, 42 engine checks | development probe only | ABI re-review |
 | Q2 | task/T-188-Q2 | Load | Q1 | harness accepted | `07f2fc5` | worst-pair and raw evidence rules revised | 5 Rust before review and 9 comparator passed | [130 exploratory runs](../evidence/T-188-linux.md), sparse paired median +98.01% | unqualified; 19 extra deep misses in losing pairs |
 | A2 | task/T-189-A2 | Proposals | A1 | accepted opt-in | `53411fd` + `fe60e21` | snapshot and framing fixed | [13 Link tests passed](../evidence/T-189-linux.md) | 21.27 s debug suite | A3 for audition and bridge |
-| L2 | task/T-190-L2 | Range | L1 Q1 | revision | `807eea5` | engine fault and synth fallback findings | 17 CLI, 13 analysis passed | 23975 frames exact; two tracks 3.94–4.60 s debug | refusal retest |
+| L2 | task/T-190-L2 | Range | L1 Q1 | accepted CLI | `6719deb` + `434ca7c` | fault silence and synth fallback re-reviewed; PCM24 padding fixed | [20 CLI tests](../evidence/T-190-linux.md) | 23975 frames exact; two tracks 3.94–4.60 s debug | L3 confinement before MCP |
 | I2 | task/T-191-I2 | Ownership | I1 | offline model | `9262a8a` + `cebd2d8` | staged ownership, generation and active privacy | 8 model tests | [640 cases](../evidence/T-191-linux.md) | live exception requires decision |
 | H2 | task/T-192-H2 | Periods | H1 | partial | `350db5e` + `c039447` | default multiple and endpoint ID lifetime fixed | 68 audio I/O before review; 4 periods + MSVC-target Clippy after | [native protocol](../evidence/T-192-linux.md) | Windows hardware |
 | P4 | task/T-193-P4 | — | P2 P3 | queued | — | — | — | — | both adapters |
-| M2 | task/T-194-M2 | Playback | M1 I1 Q1 | active | — | — | — | — | media lifetime review |
-| A3 | task/T-195-A3 | — | A2 L2 | queued | — | — | — | — | permission review |
-| I3 | task/T-196-I3 | Workers | I2 Q1 Q2 | active | — | — | — | — | offline harness only |
+| M2 | task/T-194-M2 | Playback | M1 I1 Q1 | revision | `b903a33` | source failure isolation and stop-fade epoch | — | — | recovery tests |
+| A3 | task/T-195-A3 | Audition | A2 L2 | active | `1dbb6d7` renderer, `fbff474` client | pending | [23975 stereo frames exact, 4 client tests](../evidence/T-202-linux.md) | — | desktop A/B and MCP bridge |
+| I3 | task/T-196-I3 | Workers | I2 Q1 Q2 | active | `a152f46` | pending | — | — | offline harness only |
 | M3 | task/T-197-M3 | — | M2 | queued | — | — | — | — | backing access |
 | L3 | task/T-198-L3 | — | L2 A3 | queued | — | — | — | — | confinement review |
 | I4 | task/T-199-I4 | — | I3 H1 | queued | — | — | — | — | missed-worker contract |
