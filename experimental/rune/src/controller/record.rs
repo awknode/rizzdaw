@@ -1,11 +1,15 @@
-//! Single, manual audio takes. The shipping Recorder owns the device, callback,
+//! Single, manual audio takes. The shipping worker owns the device, callback,
 //! queue, create-new WAV writer, loss checks, final drain and worker join.
 use super::{ClipId, Controller, TrackId};
 use anyhow::{Context, Result, ensure};
 use rizz_core::{ProjectId, document::Blake3Hex};
-use rizzdaw::capture::Recorder;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+// The shared worker's own unit tests depend on the desktop composition root.
+// Rune library tests inject a deterministic input instead of opening hardware.
+#[cfg(not(test))]
+mod native;
 
 type Delivery = Result<(PathBuf, i64), String>;
 type Progress = (i64, i64, &'static str, Arc<[f32]>);
@@ -14,21 +18,6 @@ trait Input {
     fn stop(&mut self);
     fn poll(&mut self) -> Option<Delivery>;
     fn progress(&self, bpm: f64) -> Option<Progress>;
-}
-
-impl Input for Recorder {
-    fn stop(&mut self) {
-        Recorder::stop(self);
-    }
-
-    fn poll(&mut self) -> Option<Delivery> {
-        Recorder::poll(self);
-        self.take_finished()
-    }
-
-    fn progress(&self, bpm: f64) -> Option<Progress> {
-        Recorder::progress(self, bpm)
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -160,17 +149,23 @@ impl Capture {
     }
 
     pub fn start(&mut self, ctl: &mut Controller, stereo: bool) -> Result<()> {
-        self.start_with(ctl, |folder, bpm, tick| {
-            let mut recorder = Recorder::default();
-            recorder.start_take(folder, bpm, tick, stereo);
-            Box::new(recorder)
+        self.start_with(ctl, move |folder, bpm, tick| {
+            #[cfg(not(test))]
+            {
+                native::open(folder, bpm, tick, stereo)
+            }
+            #[cfg(test)]
+            {
+                let _ = (folder, bpm, tick, stereo);
+                anyhow::bail!("Hardware capture disabled in unit tests")
+            }
         })
     }
 
     fn start_with(
         &mut self,
         ctl: &mut Controller,
-        open: impl FnOnce(PathBuf, f64, i64) -> Box<dyn Input>,
+        open: impl FnOnce(PathBuf, f64, i64) -> Result<Box<dyn Input>>,
     ) -> Result<()> {
         let Stage::Armed(target) = self.0 else {
             anyhow::bail!("Arm a track first")
@@ -189,7 +184,7 @@ impl Capture {
         ensure!(folder.to_str().is_some(), "Recording folder must be UTF-8");
         self.0 = Stage::Running {
             target,
-            input: open(folder, bpm, tick),
+            input: open(folder, bpm, tick)?,
             tick,
             bpm,
             stopping: false,
@@ -355,15 +350,37 @@ mod tests {
                 wav.extend(0.25f32.to_le_bytes());
             }
             fs::write(&path, wav).unwrap();
-            Box::new(FakeInput {
+            Ok(Box::new(FakeInput {
                 stopped: false,
                 result: Some(Ok((path, tick))),
-            })
+            }))
         })?;
         take.poll()?;
         assert!(take.phase() == Phase::Recording);
         assert!(take.commit(ctl).is_err());
         Ok(take)
+    }
+
+    #[test]
+    fn failed_start_keeps_arm_and_worker_failure_cannot_commit() -> Result<()> {
+        let (_folder, mut ctl, _backend) = setup()?;
+        let mut take = Capture::default();
+        let track = ctl.project().tracks()[0].id();
+        take.arm(&mut ctl, track)?;
+        let error = take.start_with(&mut ctl, |_, _, _| anyhow::bail!("spawn failed"));
+        assert!(error.is_err());
+        assert!(take.phase() == Phase::Armed);
+        take.start_with(&mut ctl, |_, _, _| {
+            Ok(Box::new(FakeInput {
+                stopped: true,
+                result: Some(Err("Input interrupted".into())),
+            }))
+        })?;
+        assert_eq!(take.poll().unwrap_err().to_string(), "Input interrupted");
+        assert!(take.phase() == Phase::Idle);
+        assert!(take.commit(&mut ctl).is_err());
+        assert!(!ctl.undo_stack().is_dirty());
+        Ok(())
     }
 
     #[test]
