@@ -2,6 +2,7 @@
 //! owns the offline CLAP instances. Only the parent can publish its WAV.
 
 pub mod chains;
+pub mod clip_gain;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read};

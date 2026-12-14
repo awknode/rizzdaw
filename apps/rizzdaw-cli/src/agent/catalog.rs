@@ -3,6 +3,7 @@
 use std::sync::LazyLock;
 
 use rizz_core::{BuiltinKind, PPQ, TempoBpm};
+use rizzdaw_cli::clip_gain::ClipGain;
 use serde_json::{Value, json};
 
 use super::{ACTION_LIMIT, PROJECT_LIMIT, RECIPE_LIMIT};
@@ -164,7 +165,9 @@ fn definitions() -> Vec<Value> {
             &["track", "clip"],
             json!({"track":track,"clip":clip,"name":name,"start_ticks":tick,"length_ticks":length,
                 "source_offset_frames":{"type":"integer","minimum":0,"description":"Exact first frame at the media's native rate; must be inside the source."},
-                "gain_db":{"type":["number","string"],"minimum":-120.,"maximum":24.,"oneOf":[{"type":"number"},{"const":"-inf"}],"description":"Absolute clip dB or -inf for silence"},
+                "gain_db":{"type":["number","string"],"minimum":ClipGain::MIN_DB,"maximum":ClipGain::MAX_DB,
+                    "oneOf":[{"type":"number"},{"const":ClipGain::SILENCE}],
+                    "description":format!("Absolute clip {} or {} for silence", ClipGain::UNIT, ClipGain::SILENCE)},
                 "fade_in_ticks":tick,"fade_out_ticks":tick,"fade_shape":shape,"color":{"type":["string","null"],"format":"#RRGGBB"}}),
             json!({"op":"clip","track":"Lead","clip":"Hook","gain_db":-2.375,"fade_in_ticks":60,"fade_out_ticks":120,"fade_shape":"linear"}),
         ),
@@ -259,7 +262,7 @@ pub(super) fn check(op: &str, value: &Value) -> Result<(), String> {
             None => desc["type"].as_array().is_some_and(|types| {
                 types.iter().any(|kind| match kind.as_str() {
                     Some("number") => in_range(value, desc),
-                    Some("string") if key == "gain_db" => value == "-inf",
+                    Some("string") if key == "gain_db" => value == ClipGain::SILENCE,
                     Some("string") => value.is_string(),
                     Some("null") => value.is_null(),
                     Some("object") => value.is_object(),
