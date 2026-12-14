@@ -17,5 +17,21 @@ applied locally. Version labels here are milestone targets; see CR-draft-T-178.
   -D warnings` passed after merging transport. Adding `-p rizz-engine`
   to a `--lib` cross-check was blocked by missing Microsoft `ml64.exe`.
 
+## Staged integration
+
+With the environment above:
+
+* `cargo test --locked -p rizzdaw --lib project_menu_opens_production` passed
+  after disambiguating the new Plugin library tab from the Plugins button.
+* `cargo test --locked -p rizz-engine --test effect_lanes --test live_instrument --test routing_time --test rt_safety` — 32 passed on the combined engine.
+  The `session::lanes` desktop test filter matched zero tests; it only compiled.
+* `cargo test --locked -p rizzdaw --lib session::arrange` — five passed,
+  including duplication with independent automation device IDs.
+* `cargo test --locked -p rizzdaw --lib stretch` initially failed on constant
+  samples at a marker boundary. Interpolating the difference and pinning the
+  endpoint fixed the rounding error. All six passed without changing the test.
+* `cargo test --locked -p rizzdaw --lib groove` — eight passed including
+  preview and grouped undo.
+
 Windows approval still requires native builds, host sync with external
 effects, instrument trust after reopening, device switching and listening.
