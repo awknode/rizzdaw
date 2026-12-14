@@ -12,17 +12,16 @@
 //! - Rectify half: `max(u, 0)`
 //! - Stair: `0.25·round(4·clamp(u, -1, 1))`
 //!
-//! Oversampling is applied only to the nonlinear stage. The wet signal passes
+//! The nonlinear stage subtracts its zero-input offset before decimation
+//! (only nonzero for Asymmetric), so bias edits don't excite silence.
+//! The wet signal passes
 //! a one-pole DC blocker at 10 Hz (`a = exp(-2π·10/fs)`,
 //! `y[n] = a·(y[n-1] + x[n] - x[n-1])`), then output gain and mix against the
-//! delayed dry signal. Latency is fixed at 120 frames: the 1x path is delayed
-//! 120, the 2x path 40 after its 80-frame oversampler, and the 4x path uses
-//! its 120-frame oversampler directly. All three paths stay warm so switching
-//! oversampling crossfades aligned signals.
+//! delayed dry signal. All modes share 40 frames before shaping and 80
+//! afterwards, keeping both audio and drive/bias/curve timing aligned.
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use crate::oversample::{Factor, Oversampler};
 use crate::{
     Smoother,
     util::{DEFAULT_SAMPLE_RATE, db_to_lin, read_param},
@@ -136,98 +135,98 @@ pub fn transfer(choice: usize, u: f64, bias: f64) -> f64 {
     }
 }
 
-struct Delay {
-    buf: [f32; 120],
-    len: usize,
-    pos: usize,
+// X0's half-band transition straddles Nyquist. Here the nonlinear stage
+// can put a strong third harmonic just *above* Nyquist. Spend more of the
+// 120-frame budget on decimation, with cutoff at 0.475 fs and a four-term
+// Blackman-Harris window (first null at +/- 4/160 fs). Design off-thread.
+struct Filters {
+    up: [[f64; 80]; 3],
+    down: [f64; 321],
 }
 
-impl Delay {
-    const fn new(len: usize) -> Self {
-        Self {
-            buf: [0.0; 120],
-            len,
-            pos: 0,
+impl Filters {
+    fn new() -> Self {
+        fn tap(time: f64, radius: f64, bandwidth: f64) -> f64 {
+            let a = TAU * 0.5 * time / radius;
+            let w =
+                0.35875 + 0.48829 * a.cos() + 0.14128 * (2. * a).cos() + 0.01168 * (3. * a).cos();
+            let x = TAU * 0.5 * time * bandwidth;
+            if time == 0. {
+                bandwidth
+            } else {
+                w * bandwidth * x.sin() / x
+            }
         }
-    }
-
-    fn reset(&mut self) {
-        self.buf.fill(0.0);
-        self.pos = 0;
-    }
-
-    #[inline]
-    fn process(&mut self, x: f32) -> f32 {
-        if self.len == 0 {
-            return x;
-        }
-        let y = self.buf[self.pos];
-        self.buf[self.pos] = x;
-        self.pos += 1;
-        if self.pos == self.len {
-            self.pos = 0;
-        }
-        y
+        let up = std::array::from_fn(|phase| {
+            let taps =
+                std::array::from_fn(|i| tap(i as f64 - 40. + 0.25 * (phase + 1) as f64, 40., 1.));
+            let dc = taps.iter().sum::<f64>();
+            taps.map(|v| v / dc)
+        });
+        // Half of the symmetric 641-tap response, centre first.
+        let down = std::array::from_fn(|i| 0.25 * tap(i as f64 * 0.25, 80., 0.95));
+        Self { up, down }
     }
 }
 
 struct Channel {
-    os2: Oversampler,
-    os4: Oversampler,
-    dry: Delay,
-    one: Delay,
-    two: Delay,
-    hp_x: f64,
-    hp_y: f64,
+    input: [f64; 121],
+    shaped: [f64; 644],
+    dc: f64,
 }
 
 impl Channel {
     fn new() -> Self {
         Self {
-            os2: Oversampler::new(Factor::X2),
-            os4: Oversampler::new(Factor::X4),
-            dry: Delay::new(LATENCY as usize),
-            one: Delay::new(LATENCY as usize),
-            two: Delay::new(40),
-            hp_x: 0.0,
-            hp_y: 0.0,
+            input: [0.; 121],
+            shaped: [0.; 644],
+            dc: 0.,
         }
     }
 
     fn reset(&mut self) {
-        self.os2.reset();
-        self.os4.reset();
-        self.dry.reset();
-        self.one.reset();
-        self.two.reset();
-        self.hp_x = 0.0;
-        self.hp_y = 0.0;
+        *self = Self::new();
     }
 
     #[inline]
     fn sample(
         &mut self,
         x: f32,
-        drive: f64,
-        bias: f64,
-        curve: usize,
+        filters: &Filters,
+        shape: impl Fn(f64) -> f64,
         weights: [f32; 3],
         hp_a: f64,
-    ) -> (f32, f32) {
-        let one = self
-            .one
-            .process(transfer(curve, drive * f64::from(x), bias) as f32);
-        let two = self
-            .two
-            .process(self.os2.process(x, |v| transfer(curve, drive * v, bias)));
-        let four = self.os4.process(x, |v| transfer(curve, drive * v, bias));
-        let wet = f64::from(weights[0]) * f64::from(one)
-            + f64::from(weights[1]) * f64::from(two)
-            + f64::from(weights[2]) * f64::from(four);
-        self.hp_y = hp_a * (self.hp_y + wet - self.hp_x);
-        self.hp_x = wet;
-        let dry = self.dry.process(x);
-        (self.hp_y as f32, dry)
+    ) -> (f64, f64) {
+        self.input.rotate_right(1);
+        self.input[0] = f64::from(x);
+        // Newest first. Integer phase is exact; 2x uses integer and half
+        // phases. Store once, so even a mid-fade reversal has full history.
+        self.shaped.rotate_right(4);
+        self.shaped[3] = shape(self.input[40]);
+        for (slot, taps) in self.shaped[..3].iter_mut().rev().zip(&filters.up) {
+            let v = taps.iter().zip(&self.input).map(|(a, b)| a * b).sum();
+            *slot = shape(v);
+        }
+        let one = self.shaped[323];
+        let mut even = one * filters.down[0];
+        let mut odd = 0.;
+        for i in 1..=160 {
+            let d = 2 * i;
+            even += filters.down[d] * (self.shaped[323 - d] + self.shaped[323 + d]);
+            odd += filters.down[d - 1] * (self.shaped[324 - d] + self.shaped[322 + d]);
+        }
+        let [a, b, c] = weights.map(f64::from);
+        let wet = a * one + b * (2. * even) + c * (even + odd);
+        // Equivalent one-pole in DC-estimate form. Don't integrate corrupt
+        // spikes above the f32 power range into a seconds-long DC tail.
+        let high = hp_a * (wet - self.dc);
+        if wet * wet <= f64::from(f32::MAX) {
+            self.dc = wet - high;
+        }
+        if self.dc.abs() < 1e-30 {
+            self.dc = 0.;
+        }
+        (high, self.input[120])
     }
 }
 
@@ -237,6 +236,8 @@ struct Shaper {
     output: Smoother,
     mix: Smoother,
     weights: [Smoother; 3],
+    mode: Option<usize>,
+    filters: Filters,
     hp_a: f64,
     channels: [Channel; 2],
 }
@@ -251,6 +252,8 @@ pub fn create() -> Box<dyn Processor> {
         output: ramp,
         mix: ramp,
         weights: [ramp; 3],
+        mode: None,
+        filters: Filters::new(),
         hp_a: 0.0,
         channels: [Channel::new(), Channel::new()],
     };
@@ -284,6 +287,7 @@ impl Processor for Shaper {
         self.bias.reset();
         self.output.reset();
         self.mix.reset();
+        self.mode = None;
         for weight in &mut self.weights {
             weight.reset();
         }
@@ -308,8 +312,13 @@ impl Processor for Shaper {
         self.output
             .set_target(db_to_lin(read_param(block, params(), OUTPUT)));
         self.mix.set_target(read_param(block, params(), MIX) * 0.01);
-        for (i, weight) in self.weights.iter_mut().enumerate() {
-            weight.set_target(if i == mode { 1.0 } else { 0.0 });
+        if self.mode != Some(mode) {
+            for (i, weight) in self.weights.iter_mut().enumerate() {
+                // Restart even an outgoing path whose target remains zero.
+                weight.snap(weight.current());
+                weight.set_target(if i == mode { 1.0 } else { 0.0 });
+            }
+            self.mode = Some(mode);
         }
         let frames = frames.min(left.len()).min(right.len());
         for (l, r) in left.iter_mut().zip(right).take(frames) {
@@ -318,12 +327,13 @@ impl Processor for Shaper {
             let output = self.output.next_value();
             let mix = self.mix.next_value();
             let weights = self.weights.each_mut().map(Smoother::next_value);
+            let offset = if curve == 3 { bias.tanh() } else { 0. };
+            let shape = |v| transfer(curve, drive * v, bias) - offset;
             for (sample, channel) in [l, r].into_iter().zip(&mut self.channels) {
                 let x = if sample.is_finite() { *sample } else { 0.0 };
-                let (wet, dry) = channel.sample(x, drive, bias, curve, weights, self.hp_a);
-                let y = f64::from(dry) * (1.0 - f64::from(mix))
-                    + f64::from(wet) * f64::from(output) * f64::from(mix);
-                *sample = if y.is_finite() { y as f32 } else { 0.0 };
+                let (wet, dry) = channel.sample(x, &self.filters, shape, weights, self.hp_a);
+                let y = dry * (1.0 - f64::from(mix)) + wet * f64::from(output) * f64::from(mix);
+                *sample = y.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
             }
         }
     }
@@ -496,6 +506,26 @@ mod tests {
     }
 
     #[test]
+    fn biased_step_follows_ten_hz_pole_with_silent_neighbour() {
+        for mode in [0., 1., 2.] {
+            let (mut p, b) = setup(&[(CURVE, 3.), (BIAS, 0.6), (DRIVE, 0.), (OVERSAMPLE, mode)]);
+            let mut l = [0.25; 4096];
+            let mut r = [0.; 4096];
+            assert_no_alloc(|| p.process(&mut l, &mut r, 4096, &b));
+            assert!(r.iter().all(|&v| v == 0.));
+            // At 1x the first response equals the offset-corrected step
+            // times one pole factor. Once the FIR settles, each mode loses
+            // exp(-pi/2) in amplitude over a quarter of a 10 Hz period.
+            if mode == 0. {
+                let step = 0.85_f64.tanh() - 0.6_f64.tanh();
+                assert!((f64::from(l[120]) - step * (-TAU * 10. / 48000.).exp()).abs() < 1e-6);
+            }
+            assert!(l[300] > 0.1);
+            assert!((f64::from(l[1500] / l[300]) - (-FRAC_PI_2).exp()).abs() < 1e-6);
+        }
+    }
+
+    #[test]
     fn interrupted_mode_fades_preserve_linear_signal() {
         let (mut p, b) = setup(&[(CURVE, 1.), (DRIVE, 0.), (OVERSAMPLE, 0.)]);
         let mut n = 0;
@@ -510,6 +540,53 @@ mod tests {
                     assert!((f64::from(r[i]) + 0.5 * decay).abs() < 1e-5);
                 }
                 n += 1;
+            }
+        }
+    }
+
+    #[test]
+    fn fade_matches_aligned_path_mix_on_both_channels() {
+        // Use fixed-mode audio as basis signals. Integrate away their HP
+        // response, mix using analytic ramp positions, then reapply the pole.
+        let render = |mode: f32, switch: bool| {
+            let (mut p, b) = setup(&[(CURVE, 2.), (DRIVE, 18.), (OVERSAMPLE, mode)]);
+            let mut l = std::array::from_fn::<_, 872, _>(|i| (0.91 * i as f32).sin() * 0.7);
+            let mut r = l.map(|v| -0.61 * v);
+            let mut start = 0;
+            for (end, target) in [(512, 0.), (632, 1.), (872, 2.)] {
+                if switch {
+                    b.set(OVERSAMPLE, target);
+                }
+                assert_no_alloc(|| {
+                    p.process(&mut l[start..end], &mut r[start..end], end - start, &b)
+                });
+                start = end;
+            }
+            [l, r]
+        };
+        let paths = [0., 1., 2.].map(|mode| render(mode, false));
+        let a = (-TAU * 10. / 48000.).exp();
+        for (ch, actual) in render(0., true).iter().enumerate() {
+            let mut sum = [0.; 3];
+            let mut dc = 0.;
+            for (i, &y) in actual.iter().enumerate() {
+                let t = (i.saturating_add(1).saturating_sub(512)) as f64 / 240.;
+                let weights = if t <= 0.5 {
+                    [1. - t, t, 0.]
+                } else {
+                    [(1.5 - t) * 0.5, (1.5 - t) * 0.5, t - 0.5]
+                };
+                let mut wet = 0.;
+                for k in 0..3 {
+                    let v = f64::from(paths[k][ch][i]) / a;
+                    wet += weights[k] * (v + sum[k]);
+                    sum[k] += (1. - a) * v;
+                }
+                assert!(
+                    (f64::from(y) - a * (wet - dc)).abs() < 1e-6,
+                    "channel {ch}, frame {i}"
+                );
+                dc += (1. - a) * (wet - dc);
             }
         }
     }
@@ -645,6 +722,81 @@ mod tests {
             let expected = render(4096, mode);
             for size in [64, 256, 480, 512] {
                 assert_eq!(render(size, mode), expected, "mode {mode} size {size}");
+            }
+        }
+    }
+
+    #[test]
+    fn timed_edits_survive_processor_handover_and_replay() {
+        let (mut p, b) = setup(&[]);
+        let mut spare = create();
+        spare.set_sample_rate(48000, 4096);
+        let mut render = |size: usize, handover: bool| {
+            let mut l: Vec<_> = (0..8197).map(|i| (i as f32 * 0.11).sin() * 0.42).collect();
+            let mut r: Vec<_> = (0..8197).map(|i| (i as f32 * 0.23).cos() * 0.27).collect();
+            assert_no_alloc(|| {
+                p.reset();
+                let mut start = 0;
+                for (end, mode, drive, bias, curve) in [
+                    (1097, 0., 0., -0.7, 3.),
+                    (1217, 1., 12., 0.5, 3.),
+                    (1253, 2., 24., 1., 3.),
+                    (1321, 0., 6., -1., 2.),
+                    (8197, 2., 9., 0.35, 3.),
+                ] {
+                    b.set(OVERSAMPLE, mode);
+                    b.set(DRIVE, drive);
+                    b.set(BIAS, bias);
+                    b.set(CURVE, curve);
+                    b.set(OUTPUT, -0.5 * drive);
+                    b.set(MIX, 75. + 10. * bias);
+                    for (a, c) in l[start..end]
+                        .chunks_mut(size)
+                        .zip(r[start..end].chunks_mut(size))
+                    {
+                        let active = if handover && start >= 1253 {
+                            &mut spare
+                        } else {
+                            &mut p
+                        };
+                        active.process(a, c, a.len(), &b);
+                    }
+                    if handover && end == 1253 {
+                        // As in a plan swap, move the instance (including
+                        // in-flight ramps and filter state), retire later.
+                        std::mem::swap(&mut p, &mut spare);
+                    }
+                    start = end;
+                }
+                if handover {
+                    std::mem::swap(&mut p, &mut spare);
+                }
+            });
+            l.into_iter().chain(r).map(f32::to_bits).collect::<Vec<_>>()
+        };
+        let reference = render(1, false);
+        for size in [64, 256, 480, 512, 4096] {
+            assert_eq!(render(size, true), reference);
+        }
+    }
+
+    #[test]
+    fn delayed_dry_nulls() {
+        for bypassed in [false, true] {
+            let (p, b) = setup(&[
+                (CURVE, 3.),
+                (BIAS, 0.8),
+                (MIX, if bypassed { 100. } else { 0. }),
+            ]);
+            let mut fx = Bypass::new(p);
+            fx.set_enabled(!bypassed);
+            let l = std::array::from_fn::<_, 512, _>(|n| n as f32 / 512.);
+            let r = l.map(|v| 0.4 - v);
+            let (mut a, mut c) = (l, r);
+            assert_no_alloc(|| fx.process(&mut a, &mut c, 512, &b));
+            for (input, output) in [(l, a), (r, c)] {
+                assert_eq!(&output[..120], &[0.; 120]);
+                assert_eq!(&output[120..], &input[..392]);
             }
         }
     }
