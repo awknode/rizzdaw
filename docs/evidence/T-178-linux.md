@@ -50,5 +50,21 @@ With the environment above:
 * Independent VST3 smoke check: `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/tmp/opencode/series-reference-check cargo run --offline --manifest-path /tmp/opencode/series-reference/Cargo.toml` passed. A temporary harness linked this checkout's host and reused the separately built Rust `vst3` 0.3.0 gain example from [T-170](T-170-linux.md). It checked that the separate controller declared parameter 0 automatable. With a playing 120 BPM clock at 48 kHz, three successive 128-frame `process_at` calls with gain events at offset zero (0.25, 0.75, 0.125) returned exact scaled stereo ±1 input on all 384 frames. This example has no extra buses; the check does not demonstrate multi-bus support or prove the plugin interpreted the clock.
 * `git diff --check 61017ba HEAD` and `python3 tools/check-assets.py --base origin/main` passed. Remote preview ancestry was checked with `git ls-remote` and `git merge-base --is-ancestor` at every step from 0.7.1 through 0.8.3.
 
+## Complete Linux preflight
+
+Source `9fe08e5e79258d2c45b1d03ece2aeb34a6c60fcd`, with the T-170 Cargo
+patch applied locally. Subsequent changes on this preview are documentation only.
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/series RUST_TEST_THREADS=1 xvfb-run -a bash scripts/check-linux.sh
+```
+
+Exit 0. Formatting, strict workspace Clippy, workspace tests, persistence
+fault injection, dependency policy and cleanroom all returned 0. The workspace
+reported **1,144 passed, 0 failed, 18 ignored**, excluding filtered child
+reruns. The separate persistence fault-injection run reported **76 passed,
+0 failed**. The two opt-in Flow fixture checks documented above were run
+separately. These results cover the stereo host, not expanded bus handling.
+
 Windows approval still requires native builds, host sync with external
 effects, instrument trust after reopening, device switching and listening.
