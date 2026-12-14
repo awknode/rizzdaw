@@ -17,6 +17,8 @@ run() {
 }
 
 run fmt cargo fmt --all -- --check
+run perf cargo check --locked --manifest-path benches/perf/Cargo.toml
+run journeys cargo check --locked --manifest-path tests/journeys/Cargo.toml --features gui --tests
 run clippy cargo clippy --locked --workspace --all-targets -- -D warnings
 run test cargo test --locked --workspace --no-fail-fast
 run test-fault cargo test --locked -p rizz-persist --features fault-injection

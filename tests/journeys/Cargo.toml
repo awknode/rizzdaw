@@ -6,7 +6,7 @@ rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 publish = false
 
-# Standalone test target. Use the checkout's lock as a seed (see README).
+# Standalone test target with its own committed lock (see README).
 [workspace]
 
 [[test]]

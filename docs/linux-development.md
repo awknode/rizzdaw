@@ -24,6 +24,19 @@ With dependencies and the advisory database already cached, use
 `CARGO_NET_OFFLINE=true` to prevent network access; results then describe
 the cached advisories only.
 
+The preflight also checks the two independent manifests with their committed
+lockfiles: `cargo check --locked --manifest-path benches/perf/Cargo.toml` and
+`cargo check --locked --manifest-path tests/journeys/Cargo.toml --features gui --tests`.
+The journeys package has only a test target, so select it explicitly.
+Use a single `CARGO_TARGET_DIR` within one worktree for the batch. Do not copy
+the root lock into these packages when running the checks. Refresh both
+standalone locks explicitly when changing shared dependencies.
+
+`rizz-perf generate NEW_DIR` retains the R-PERF-01 graph. Use
+`rizz-perf generate-inspire OTHER_DIR` to add Reverb and Multiband to its
+master. The `render`, `engine` and `ui` commands validate the exact stored
+workload before measuring. Report the two fixtures separately.
+
 This preflight reports each exit code, including the separate fault-injection
 suite. It uses the committed workspace lockfile. Standalone suites such as
 `tests/journeys` must also be run from their own instructions when present.
