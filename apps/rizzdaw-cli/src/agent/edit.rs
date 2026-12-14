@@ -13,6 +13,7 @@ use super::catalog;
 mod arrangement;
 mod audio;
 mod device;
+mod route;
 
 pub(super) use arrangement::inspect_crossfade;
 pub(super) use audio::AudioInputs;
@@ -131,7 +132,7 @@ fn bus(doc: &Document, a: &Value) -> Result<Document, String> {
     Ok(doc.clone().with_track(patch.apply(&track)?.into()))
 }
 
-fn route(doc: &Document, a: &Value, p: &mut Patch) -> Result<(), String> {
+fn legacy_route(doc: &Document, a: &Value, p: &mut Patch) -> Result<(), String> {
     for (key, field) in [
         ("output", &mut p.output),
         ("send", &mut p.send),
@@ -301,13 +302,10 @@ fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String>
         "crossfade" => arrangement::crossfade(doc, t, a)?,
         "uncrossfade" => arrangement::uncrossfade(t, a)?,
         "mix" => mix(doc, (**t).clone(), a)?,
-        "route" | "automate" => {
+        "route" => route::patch(doc, t, a)?,
+        "automate" => {
             let mut patch = Patch::read(t)?;
-            if op == "route" {
-                route(doc, a, &mut patch)?;
-            } else {
-                automate(a, &mut patch)?;
-            }
+            automate(a, &mut patch)?;
             patch.apply(t)?
         }
         _ => return Err(format!("unsupported action {op}")),
@@ -340,6 +338,7 @@ pub(super) fn apply(
         "audio" => audio.attach(doc, a),
         "device" | "insert" => device::edit(doc, a, op),
         "bus" => bus(doc, a),
+        "add_return" => route::add_return(doc, a),
         "master" => {
             let master = (**doc.master())
                 .clone()
