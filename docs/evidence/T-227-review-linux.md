@@ -21,3 +21,7 @@ The in-process bit comparison shares the candidate DSP. The ignored CLI test sup
 - Inspected `/tmp/opencode/nl1-8894eaf/T-227.log`: routing 11, compat 3 (1 ignored), sends 3, time 4, v2 10 and DSP 7 passed, including both named B2 cases. Dev check finished with manifest warnings. `common::render` guards rendering. No independent Cargo, CLI, full RT suite or platform runs under this static-only assignment.
 
 I did not access forbidden sources (§0.2).
+
+## Independent follow-up · 30ede4c..227dab1
+
+**Approve B2.** The four added tests close the review findings. At 48 kHz, indices 143 and 16799 correctly sample 144 attack frames and 2400 release frames. The guarded timing swaps check bit continuity for an attack-only edit during release and the new release slope (`1248/2400 + 2400/4800 = 1.02` time constants at index 15647). Switching PostFader to PreFader with the same silent key requires immediate unity after measurable reduction. Both channels are compared bitwise across 64/256/480/512/4096 frames. Only `routing_compat.rs` changed. `git diff --check 30ede4c..227dab1` exited 0; the builder’s `T-227-timing.log` records all four passing. Static review only; frozen CLI parity remains lead-owned.
