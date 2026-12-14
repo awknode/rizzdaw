@@ -61,6 +61,23 @@ fn pair_app(app: &mut RizzApp, allow: bool) -> Value {
 }
 
 #[test]
+fn proposals_require_separate_consent_even_with_transport() {
+    let dir = stage();
+    let mut app = RizzApp::null_audio(&Context::default(), dir.path()).unwrap();
+    let pair = pair_app(&mut app, true);
+    let server = app.link.server.as_mut().unwrap();
+    server.poll(&mut app.session, true);
+    let reply = roundtrip(
+        &pair,
+        json!({"action":"negotiate","capability":"clip_gain.v1"}),
+        || server.poll(&mut app.session, true),
+    );
+    assert_eq!(reply["error"]["code"], "proposals_denied");
+    assert!(reply.get("epoch").is_none());
+    assert!(!app.session.is_dirty());
+}
+
+#[test]
 fn palette_consent_is_keyboard_accessible_and_never_remembered() {
     let dir = stage();
     let mut h = Harness::builder()
