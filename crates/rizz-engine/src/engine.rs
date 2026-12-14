@@ -651,9 +651,14 @@ impl Engine {
                     t.pdc.reset();
                     t.clip_delay.reset();
                     t.signal_delay.reset();
-                    for key in t.devices.iter_mut().filter_map(|d| d.key.as_mut()) {
-                        key.main_delay.reset();
-                        key.input.delay.reset();
+                    for device in &mut t.devices {
+                        if let Some(key) = &mut device.key {
+                            key.main_delay.reset();
+                            key.input.delay.reset();
+                            if let Some(crate::plan::DeviceProc::Builtin(p)) = &mut device.proc {
+                                p.reset();
+                            }
+                        }
                     }
                     for input in t.inputs.iter_mut().chain(&mut t.side) {
                         input.delay.reset();

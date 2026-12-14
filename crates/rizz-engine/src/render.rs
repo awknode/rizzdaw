@@ -520,18 +520,36 @@ pub(crate) fn carry_devices(
             continue;
         };
         let od = device_rt(old, oloc);
-        if audible
-            && let (Some(key), Some(prev)) = (&mut nd.key, &mut od.key)
-            && key.tap == prev.tap
-            && new_plan.tracks[key.input.source].id == old_plan.tracks[prev.input.source].id
-            && loc.track.map(|i| new_plan.tracks[i].id) == oloc.track.map(|i| old_plan.tracks[i].id)
-        {
-            key.main_delay.swap_if_same_len(&mut prev.main_delay);
-            key.input.delay.swap_if_same_len(&mut prev.input.delay);
-        }
+        // Delays advance during bypass, but the detector does not. Reuse
+        // pending input on re-enable without replaying stale filter memory.
+        let reset_detector = match (&mut nd.key, &mut od.key) {
+            (None, None) => false,
+            (Some(key), Some(prev))
+                if key.tap == prev.tap
+                    && new_plan.tracks[key.input.source].id
+                        == old_plan.tracks[prev.input.source].id
+                    && loc.track.map(|i| new_plan.tracks[i].id)
+                        == oloc.track.map(|i| old_plan.tracks[i].id)
+                    && key.main_delay.same_len(&prev.main_delay)
+                    && key.input.delay.same_len(&prev.input.delay) =>
+            {
+                if audible {
+                    key.main_delay.swap_if_same_len(&mut prev.main_delay);
+                    key.input.delay.swap_if_same_len(&mut prev.input.delay);
+                }
+                new_plan.device_info(loc).enabled && !old_plan.device_info(oloc).enabled
+            }
+            _ => true,
+        };
         if od.proc.is_some() {
             std::mem::swap(&mut od.proc, &mut nd.proc);
             std::mem::swap(&mut od.bypass, &mut nd.bypass);
+            if audible
+                && reset_detector
+                && let Some(DeviceProc::Builtin(p)) = &mut nd.proc
+            {
+                p.reset();
+            }
         }
     }
 }
