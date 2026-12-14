@@ -304,46 +304,46 @@ pub(crate) fn clocked<'a>(
     proc: &mut rizz_dsp::clocked::Effect,
     info: &DeviceInfo,
     scratch: &ParamBlock,
-    l: &mut [f32],
-    r: &mut [f32],
+    [l, r]: [&mut [f32]; 2],
     positions: impl Iterator<Item = &'a i64>,
     map: &ConstantTempoMap,
+    key: Option<(&[f32], &[f32])>,
 ) {
-    if info.curves.is_empty() {
-        let mut span = positions.copied().enumerate().peekable();
-        while let Some((first, start)) = span.next() {
-            let mut end = first + 1;
+    let automated = !info.curves.is_empty();
+    if automated {
+        copy_controls(info, scratch);
+    }
+    let mut span = positions.copied().enumerate().peekable();
+    while let Some((first, start)) = span.next() {
+        // Both alignment delays have advanced, but padding must not prime
+        // the key envelope, gain smoother or controls. Keep original indices.
+        if start < 0 {
+            continue;
+        }
+        let mut end = first + 1;
+        let params = if automated {
+            override_controls(info, scratch, start);
+            scratch
+        } else {
             while span
-                .next_if(|&(i, at)| {
-                    if start < 0 {
-                        at < 0
-                    } else {
-                        start.checked_add((i - first) as i64) == Some(at)
-                    }
-                })
+                .next_if(|&(i, at)| start.checked_add((i - first) as i64) == Some(at))
                 .is_some()
             {
                 end += 1;
             }
-            proc.process_at(
-                &mut l[first..end],
-                &mut r[first..end],
-                &info.params,
-                start,
-                map,
+            &info.params
+        };
+        let (left, right) = (&mut l[first..end], &mut r[first..end]);
+        if let Some((a, b)) = key {
+            proc.processor().process_with_key(
+                left,
+                right,
+                end - first,
+                params,
+                Some((&a[first..end], &b[first..end])),
             );
-        }
-    } else {
-        copy_controls(info, scratch);
-        for ((left, right), &at) in l.iter_mut().zip(r).zip(positions) {
-            override_controls(info, scratch, at);
-            proc.process_at(
-                std::slice::from_mut(left),
-                std::slice::from_mut(right),
-                scratch,
-                at,
-                map,
-            );
+        } else {
+            proc.process_at(left, right, params, start, map);
         }
     }
 }

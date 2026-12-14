@@ -197,31 +197,16 @@ fn run_chain(
         d.bypass.process(info.enabled, l, r, |l, r| {
             match &mut d.proc {
                 None | Some(DeviceProc::Instrument(_)) => {}
-                Some(DeviceProc::Clocked(p)) if key.is_none() => {
+                Some(DeviceProc::Clocked(p)) => {
                     crate::automation::clocked(
                         p,
                         info,
                         &d.automation,
-                        l,
-                        r,
+                        [l, r],
                         history.delayed(info.arrival, positions),
                         map,
+                        key,
                     );
-                }
-                Some(DeviceProc::Clocked(p)) => {
-                    if info.curves.is_empty() {
-                        p.processor().process_with_key(l, r, n, &info.params, key);
-                    } else {
-                        crate::automation::builtin(
-                            p.processor(),
-                            info,
-                            &d.automation,
-                            l,
-                            r,
-                            history.delayed(info.arrival, positions),
-                            key,
-                        );
-                    }
                 }
                 Some(DeviceProc::Builtin(p)) if !info.curves.is_empty() => {
                     crate::automation::builtin(
