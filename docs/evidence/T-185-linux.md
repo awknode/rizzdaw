@@ -2,7 +2,7 @@
 
 2026-12-14, `task/T-185-M1`, base `8732795`, red `36e35f2`, implementation
 `aa80ec4`, review fixes `ee9b3f1` below. Re-review pending. Scope: worker prototype only. See
-[draft residency decision](../changes/CR-draft-T-185.md).
+[preview residency decision](../changes/CR-008.md).
 
 ## Research and use
 
