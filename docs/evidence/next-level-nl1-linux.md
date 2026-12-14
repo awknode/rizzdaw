@@ -122,3 +122,37 @@ Branch verification before staging, with the three protected blobs unchanged:
   passed 11. `cargo clippy --locked -p rizzdaw -p rizz-ui --all-targets -- -D warnings` passed.
 * Review `bfea3b1` cleared the detector-history finding. Native window tests
   and the plugin input path remain Windows handoff items.
+
+## `93da368` · simultaneous track and master capture
+
+`cargo test --locked -p rizz-engine --test listen_tap --test routing_keys
+--test rt_safety --test transport --test routing_time --no-fail-fast` passed
+40 tests. A hard-panned key drove a 12 dB duck on a separately panned
+target with a −6 dB fader. The allocation-guarded tap followed the target
+and the master matched the no-tap render at caller sizes 64, 256, 480, 512
+and 4096, including internal 64-frame splits and a short final block.
+`cargo test --locked -p rizz-engine --lib` passed 84 with two ignored.
+`cargo clippy --locked -p rizz-engine --all-targets -- -D warnings` passed.
+
+## `338c208` · standalone Forge audition
+
+The test driver ran as a temporary Cargo example on an isolated archive of
+the V8 branch (`cargo run --locked -p rizz-engine --example forge_demo --
+<new-wav>`). It rendered 18 notes through `Patch::wobble()` at 140 BPM
+and 48 kHz. The stereo float samples were bit-identical across 64, 512 and
+4096 frame partitions; raw peak 0.12499665. For audition the driver applied
+one constant gain and wrote 658,286 stereo PCM16 frames, −3.0 dBFS, zero
+rail samples. SHA-256 of `forge-338c208-140bpm.wav`:
+`c7932986766bc93b2ca63c18b672cbb2d80e325372519f5c0135ee95bd9e33ba`.
+
+The two opening notes (MIDI 34, 29) each sustain for 3,600 ticks starting
+at ticks 0 and 3,840. The 200–2,000 Hz measurement excluded the first 2,304
+and last 1,024 samples of each hold. A3 classified both as `1/8T`:
+
+| Hold | Rate (Hz) | P90−P10 (dB) | Peak-to-trough (dB) |
+|---|---:|---:|---:|
+| 1 | 7.000 | 13.113 | 20.887 |
+| 2 | 7.035 | 14.475 | 23.485 |
+
+J1 remains open for the integrated project, both tempos and its complete
+test protocol. Repeat after the V8 chase and handover corrections.
