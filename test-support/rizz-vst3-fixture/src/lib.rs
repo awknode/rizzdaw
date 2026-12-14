@@ -35,27 +35,78 @@ struct Descriptor {
     tag: [u8; 4],
 }
 
-static CLASSES: [Descriptor; 14] = [
+const GAIN: Descriptor = Descriptor {
+    case: Case::Stereo(1, 1),
+    cid: uid(0x52495A5A, 0x46585452, 0x4741494E, 1),
+    name: "Rizz Fixture Gain",
+    category: "Fx",
+    synth: false,
+    id: 1,
+    title: "Gain",
+    tag: *b"RFG1",
+};
+
+const SYNTH: Descriptor = Descriptor {
+    case: Case::Stereo(0, 1),
+    cid: uid(0x52495A5A, 0x46585452, 0x53594E54, 2),
+    name: "Rizz Fixture Synth",
+    category: "Instrument|Synth",
+    synth: true,
+    id: 2,
+    title: "Level",
+    tag: *b"RFS1",
+};
+
+// Released inventory. Keep both factory orders stable: the optional probes
+// have their own IDs and a different inactive-bus contract.
+static CLASSES: [Descriptor; 7] = [
+    GAIN,
+    SYNTH,
     Descriptor {
-        case: Case::Legacy,
-        cid: uid(0x52495A5A, 0x46585452, 0x4741494E, 1),
-        name: "Rizz Fixture Gain",
-        category: "Fx",
-        synth: false,
-        id: 1,
-        title: "Gain",
-        tag: *b"RFG1",
+        case: Case::Stereo(2, 1),
+        cid: uid(0x52495A5A, 0x46585452, 0x53434455, 3),
+        name: "Rizz Fixture Sidechain",
+        id: 3,
+        tag: *b"RFS3",
+        ..GAIN
     },
     Descriptor {
-        case: Case::Legacy,
-        cid: uid(0x52495A5A, 0x46585452, 0x53594E54, 2),
-        name: "Rizz Fixture Synth",
-        category: "Instrument|Synth",
-        synth: true,
-        id: 2,
-        title: "Level",
-        tag: *b"RFS1",
+        case: Case::Stereo(0, 3),
+        cid: uid(0x52495A5A, 0x46585452, 0x4D554C54, 4),
+        name: "Rizz Fixture Multiout",
+        id: 4,
+        tag: *b"RFM4",
+        ..SYNTH
     },
+    Descriptor {
+        case: Case::Mono,
+        cid: uid(0x52495A5A, 0x46585452, 0x4D4F4E4F, 5),
+        name: "Rizz Fixture Mono",
+        id: 5,
+        tag: *b"RFM5",
+        ..GAIN
+    },
+    Descriptor {
+        case: Case::Stereo(33, 1),
+        cid: uid(0x52495A5A, 0x46585452, 0x57494445, 6),
+        name: "Rizz Fixture Wide",
+        id: 6,
+        tag: *b"RFW6",
+        ..GAIN
+    },
+    Descriptor {
+        case: Case::Stereo(3, 2),
+        cid: uid(0x52495A5A, 0x46585452, 0x41555845, 7),
+        name: "Rizz Fixture Auxes",
+        id: 7,
+        tag: *b"RFA7",
+        ..GAIN
+    },
+];
+
+static LAYOUTS: [Descriptor; 14] = [
+    GAIN,
+    SYNTH,
     layout::descriptor(3, "Key", Case::Key, false),
     layout::descriptor(4, "Aux", Case::Aux, true),
     layout::descriptor(5, "Multi", Case::Multi, true),
@@ -75,9 +126,9 @@ static CLASSES: [Descriptor; 14] = [
 
 fn classes() -> &'static [Descriptor] {
     if option_env!("RIZZ_VST3_LAYOUTS") == Some("1") {
-        &CLASSES
+        &LAYOUTS
     } else {
-        &CLASSES[..2]
+        &CLASSES
     }
 }
 
@@ -191,12 +242,14 @@ impl IPluginFactoryTrait for Factory {
         let Some(class) = classes().iter().find(|c| c.cid == cid) else {
             return kNoInterface;
         };
+        let active = class.case.released();
         let plugin = ComWrapper::new(Plugin {
             class,
             param: AtomicU64::new(DEFAULT.to_bits()),
             voice: AtomicU64::new(0),
-            input: AtomicBool::new(class.case == Case::Legacy),
-            output: AtomicBool::new(class.case == Case::Legacy),
+            audio_in: std::array::from_fn(|_| AtomicBool::new(active)),
+            audio_out: std::array::from_fn(|_| AtomicBool::new(active)),
+            events_in: AtomicBool::new(active),
             layout: layout::State::default(),
         });
         let Some(base) = plugin.as_com_ref::<FUnknown>() else {
@@ -237,8 +290,10 @@ struct Plugin {
     class: &'static Descriptor,
     param: AtomicU64,
     voice: AtomicU64,
-    input: AtomicBool,
-    output: AtomicBool,
+    // Separate activation slots even for same-index auxiliaries in Auxes.
+    audio_in: [AtomicBool; 33],
+    audio_out: [AtomicBool; 3],
+    events_in: AtomicBool,
 }
 
 impl Class for Plugin {
@@ -255,14 +310,11 @@ impl IPluginBaseTrait for Plugin {
 }
 
 impl Plugin {
-    fn main_bus(&self, media: MediaType, dir: BusDirection) -> Option<&AtomicBool> {
-        let synth = self.class.synth
-            && (self.class.case != Case::Switch || self.layout.switched.load(Relaxed));
-        match (media, dir) {
-            (AUDIO, OUTPUT) => Some(&self.output),
-            (AUDIO, INPUT) if !synth => Some(&self.input),
-            (EVENT, INPUT) if synth => Some(&self.input),
-            _ => None,
+    fn input_enabled(&self) -> bool {
+        if self.class.synth {
+            self.events_in.load(Relaxed)
+        } else {
+            self.audio_in[0].load(Relaxed)
         }
     }
 
@@ -295,6 +347,9 @@ impl IComponentTrait for Plugin {
         }
         let aux = self.aux(media, dir, index);
         let (name, channels) = match (media, dir) {
+            (AUDIO, _) if self.class.case == Case::Mono => ("Mono", 1),
+            (AUDIO, INPUT) if aux && self.class.case.released() => ("Aux In", 2),
+            (AUDIO, OUTPUT) if aux && self.class.case.released() => ("Aux Out", 2),
             (AUDIO, _) if aux => ("Extra", if index == 2 { 2 } else { 1 }),
             (EVENT, INPUT) => ("Notes", 16),
             (AUDIO, INPUT) => ("Stereo In", 2),
@@ -311,7 +366,11 @@ impl IComponentTrait for Plugin {
                 } else {
                     BusTypes_::kMain as i32
                 },
-                flags: if aux { 0 } else { DEFAULT_ACTIVE },
+                flags: if aux && !self.class.case.released() {
+                    0
+                } else {
+                    DEFAULT_ACTIVE
+                },
             })
         };
         kResultOk
@@ -344,8 +403,13 @@ impl IComponentTrait for Plugin {
         if self.class.case == Case::Fail && dir == INPUT && state != 0 && bus.load(Relaxed) {
             return kResultFalse;
         }
-        if self.aux(media, dir, index) && state == 0 {
-            self.layout.disabled.fetch_or(1 << index, Relaxed);
+        if self.aux(media, dir, index) {
+            if self.class.case.released() && state != 0 {
+                return kResultFalse;
+            }
+            if state == 0 {
+                self.layout.disabled.fetch_or(1 << index, Relaxed);
+            }
         }
         bus.store(state != 0, Relaxed);
         if state == 0 {
@@ -355,7 +419,7 @@ impl IComponentTrait for Plugin {
     }
 
     unsafe fn setActive(&self, state: TBool) -> tresult {
-        if self.class.case != Case::Legacy {
+        if !self.class.case.released() {
             if state != 0 && !self.ready() {
                 return kResultFalse;
             }
