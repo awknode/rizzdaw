@@ -715,10 +715,9 @@ pub fn bottom_dock(
             if state.mixer_window.detached {
                 state.full_mixer = false;
             } else {
-                let shortcut = crate::keymap::shortcut_text(CommandId::ToggleMixerWindow);
                 if ui
                     .add(egui::Button::new("Pop out").min_size(Vec2::new(0., 26.)))
-                    .on_hover_text(format!("Open the mixer in its own window ({shortcut})"))
+                    .on_hover_text(mixer_toggle_hint("Open the mixer in its own window"))
                     .clicked()
                 {
                     intents.command(CommandId::ToggleMixerWindow);
@@ -850,6 +849,13 @@ pub fn bottom_dock(
     }
 }
 
+fn mixer_toggle_hint(action: &str) -> String {
+    match crate::keymap::shortcut_text(CommandId::ToggleMixerWindow) {
+        Some(shortcut) => format!("{action} ({shortcut})"),
+        None => action.to_owned(),
+    }
+}
+
 fn mixer_detached_placeholder(ui: &mut Ui, intents: &mut Intents) {
     ui.allocate_ui_with_layout(
         ui.available_size(),
@@ -862,10 +868,9 @@ fn mixer_detached_placeholder(ui: &mut Ui, intents: &mut Intents) {
                     .color(TEXT),
             );
             ui.add_space(6.);
-            let shortcut = crate::keymap::shortcut_text(CommandId::ToggleMixerWindow);
             if ui
                 .add(egui::Button::new("Bring back").min_size(Vec2::new(0., 28.)))
-                .on_hover_text(format!("Return the mixer to the dock ({shortcut})"))
+                .on_hover_text(mixer_toggle_hint("Return the mixer to the dock"))
                 .clicked()
             {
                 intents.command(CommandId::ToggleMixerWindow);
