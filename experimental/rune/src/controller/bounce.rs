@@ -13,13 +13,13 @@ use rizz_engine::{
     pan_gains,
 };
 use rizz_media::{ImportOptions, MediaCache, import::VerifiedSnapshot};
-use rizz_persist::paths::{MediaLocation, resolve_verified_media};
+use rizz_persist::paths::{MediaLocation, relocate_media, resolve_verified_media};
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeSet,
     fs,
     io::{BufWriter, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -206,7 +206,7 @@ impl DocumentController {
         let cache = self.audio.cache.clone();
         let source = self.source.clone();
         let original = doc.clone();
-        let (mut pending, next) = std::thread::Builder::new()
+        let (pending, next) = std::thread::Builder::new()
             .name("rune-print".into())
             .spawn(move || -> Result<_> {
                 let plan = compile(
@@ -224,24 +224,19 @@ impl DocumentController {
                 let media = MediaId::new();
                 let name = format!("Rune Print {media}.wav");
                 let path = source.with_file_name(&name);
-                let file = fs::File::create_new(&path)?;
-                let pending = Pending {
-                    path: Some(path.clone()),
-                    media,
-                    cache,
-                };
+                let (pending, file) = PendingPrint::create(&path, media, cache.clone())?;
                 write_wave(file, renderer, rate, frames, (last - first) as u32)?;
                 let reference = MediaRef::new(
                     media,
                     path.to_str().context("Print path must be UTF-8")?,
-                    rizz_media::to_hex(&rizz_media::hash_file(&path)?),
+                    rizz_media::to_hex(&rizz_media::hash_file(&pending.stage)?),
                     2,
                     rate,
                     u64::from(frames),
                 )?
                 .with_path_relative(Some(name));
                 let next = (*original).clone().with_media(Arc::new(reference.clone()));
-                let limit = project::admission(&next, rate, &source)?;
+                let limit = pending.admission(&next, rate, &source)?;
                 // Admission skips the file walk when the snapshot cap hasn't
                 // shrunk. Still require the old media needed for undo/reopen.
                 if limit == 256 << 20 {
@@ -255,14 +250,13 @@ impl DocumentController {
                         );
                     }
                 }
-                VerifiedSnapshot::capture(&path, &reference, limit.min(cost + 58))?.import(
-                    ImportOptions {
+                VerifiedSnapshot::capture(&pending.stage, &reference, limit.min(cost + 58))?
+                    .import(ImportOptions {
                         media_id: Some(media),
                         engine_rate: Some(rate),
-                        cache: Some(pending.cache.clone()),
+                        cache: Some(cache),
                         ..Default::default()
-                    },
-                )?;
+                    })?;
                 Ok((pending, next))
             })?
             .join()
@@ -304,25 +298,73 @@ impl DocumentController {
                 .context("Missing source")? = Arc::new(replacement);
         }
         let next = Arc::new(next.with_tracks(tracks));
-        self.audio.rebuild(&next)?;
-        pending.path = None;
+        pending.publish(|| self.audio.rebuild(&next))?;
         self.import_remaining -= cost;
         self.history.push(label, next);
         Ok(clip_id)
     }
 }
 
-struct Pending {
-    path: Option<PathBuf>,
+/// Both print commands own only the private stage. A public link can be
+/// replaced at any point, even between a successful identity check and unlink.
+pub(super) struct PendingPrint {
+    pub(super) stage: PathBuf,
+    target: PathBuf,
     media: MediaId,
     cache: Arc<MediaCache>,
+    committed: bool,
 }
 
-impl Drop for Pending {
+impl PendingPrint {
+    pub(super) fn create(
+        target: &Path,
+        media: MediaId,
+        cache: Arc<MediaCache>,
+    ) -> Result<(Self, fs::File)> {
+        let folder = target.with_file_name(format!(".rune-{}", MediaId::new()));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.recursive(false).create(&folder)?;
+        let stage = folder.join("print.wav");
+        let file = fs::File::create_new(&stage).inspect_err(|_| {
+            let _ = fs::remove_dir(&folder);
+        })?;
+        Ok((
+            Self {
+                stage,
+                target: target.to_owned(),
+                media,
+                cache,
+                committed: false,
+            },
+            file,
+        ))
+    }
+
+    pub(super) fn admission(&self, next: &Document, rate: u32, source: &Path) -> Result<u64> {
+        // The reduced-budget file walk needs a resolvable WAV before publication.
+        let staged = relocate_media(next, self.media, &self.stage, Some(source));
+        project::admission(&staged, rate, source)
+    }
+
+    pub(super) fn publish(mut self, rebuild: impl FnOnce() -> Result<()>) -> Result<()> {
+        fs::hard_link(&self.stage, &self.target)?;
+        rebuild()
+            .with_context(|| format!("Print not applied · check {}", self.target.display()))?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
+impl Drop for PendingPrint {
     fn drop(&mut self) {
-        if let Some(path) = self.path.take() {
+        let _ = fs::remove_file(&self.stage);
+        if let Some(folder) = self.stage.parent() {
+            let _ = fs::remove_dir(folder);
+        }
+        if !self.committed {
             self.cache.evict(self.media);
-            let _ = fs::remove_file(path);
         }
     }
 }
@@ -465,6 +507,24 @@ mod tests {
         assert!(Arc::ptr_eq(lane.clip(third).unwrap(), &clips[2]));
         assert_same_mix(&before, &mix(&c)?);
         assert!(c.undo()? && Arc::ptr_eq(&original, c.project()));
+        Ok(())
+    }
+
+    #[test]
+    fn failed_rebuild_preserves_replacement_at_public_path() -> Result<()> {
+        let (folder, c, _) = fixture()?;
+        let target = folder.0.join("print.wav");
+        let (pending, file) = PendingPrint::create(&target, MediaId::new(), c.audio.cache.clone())?;
+        drop(file);
+        let stage = pending.stage.clone();
+        let result = pending.publish(|| {
+            fs::remove_file(&target)?;
+            fs::write(&target, b"replacement")?;
+            anyhow::bail!("rebuild rejected")
+        });
+        assert!(result.unwrap_err().to_string().contains("print.wav"));
+        assert_eq!(fs::read(target)?, b"replacement");
+        assert!(!stage.exists());
         Ok(())
     }
 
