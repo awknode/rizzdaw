@@ -23,6 +23,7 @@ const STUDIO: &str = "org.rizzdaw.studio";
 
 mod freeze;
 mod fx;
+pub mod library;
 mod live_params;
 mod mix;
 pub(crate) mod track_tone;
@@ -126,6 +127,7 @@ struct Saving {
 pub struct Session {
     pub(crate) audio: Audio,
     pub(crate) plugins: Plugins,
+    library: library::Library,
     pub(crate) media: Media,
     editor: DocumentController,
     extensions: Arc<Extensions>,
@@ -176,6 +178,7 @@ impl Session {
         let mut s = Self {
             audio,
             plugins,
+            library: library::Library::default(),
             media,
             editor: DocumentController::new(doc.clone()),
             saved_extensions: extensions.clone(),
@@ -341,6 +344,7 @@ impl Session {
         self.audio
             .transport(TransportCmd::Seek(rizz_core::Ticks::ZERO));
         self.plugins.load(&doc);
+        self.library.clear_project();
         self.media.load(&doc, source.as_deref(), &mut self.audio);
         self.audio.rebuild = true;
         self.extensions = Arc::new(ext);
