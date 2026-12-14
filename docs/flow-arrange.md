@@ -1,0 +1,65 @@
+# Flow · Arrange
+
+Select clips on the timeline. Shift-click to add clips across tracks, or use
+**Select track clips** for the active track. Check the counts in Flow before
+applying an edit. Adjusting a number only changes the draft. Each successful
+edit takes one Undo; if any clip fails validation the whole edit is cancelled.
+
+## Move a phrase or close a gap
+
+1. Enter an **Offset** in ticks (960 per beat; 3840 per 4/4 bar). **Reverse**
+   switches direction. Choose a grid and check the start → destination readout.
+2. **Move snap** pulls the earliest selected start toward the nearest grid
+   line. At 0% the raw offset wins; at 100% the start lands on the grid.
+   Halfway ties go forward. Hold **Alt** while clicking to bypass the pull.
+   For example, starting at 10 with offset +180, grid 240 and strength 50%
+   lands at 215. Other clips get the same delta, keeping their spacing.
+   These settings apply to the Flow move buttons; timeline drags have their
+   own grid.
+3. **Move** shifts only the selection. **Ripple move** also shifts every clip
+   starting at or after each affected track's first selected start. Earlier
+   clips stay put. Moving before zero is rejected. Overlaps are allowed.
+
+**Ripple delete** deletes the selection and closes its occupied time on each
+affected track. Overlapping intervals count once, and gaps between cuts stay
+intact. If an unselected clip crosses a cut, select the other layer too or
+use ordinary Delete. Ripple affects clips; markers, loop, automation and
+tracks without a selection stay anchored.
+
+## Adjust the sound
+
+- Trim an audio clip to leave spare material. **Slip** reads a different
+  part of the same file while keeping both timeline edges fixed. Positive
+  offsets read later audio. Slip uses the raw tick offset at each file's
+  native rate. It rejects patterns and slips beyond the source.
+- **Set gain** applies an absolute level (−96 to +24 dB); **Silence** sets
+  −∞. Set 0 dB to return to unity. This does not move the mixer fader.
+- **Set fades** applies both lengths in ticks and the chosen curve. Their
+  sum must fit the shortest selected clip. Set both to zero to clear them.
+- **Crossfade overlaps** blends isolated partial overlaps touching the
+  selection. Use **Remove crossfades** to restore later-clip-wins playback.
+  See [crossfade eligibility and playback](arrange-crossfades.md).
+
+## Duplicate a track
+
+**Duplicate track** inserts a copy after the active source track and selects
+it. Media files are shared. Clips, devices and CLAP instances get fresh IDs;
+source-edit links detach. Crossfades and comp pairs within the copy point at
+the copied clips. The device chain retains order, settings, bypass and
+checkpointed plugin state. Instrument steps target the new instance. A plugin
+must still be available and authorized to play.
+
+The copy inherits folder, mute, level, pan, mix automation, output, send and
+duck source. Solo is off and the Mix Map position resets. Other tracks keep
+their routes. Both tracks can sound together, so check the level. Unfreeze
+first. Groups, returns, invalid routing, unsupported link or plugin automation
+data, and devices with opaque extra settings cannot be copied safely here.
+
+## Navigate and organize
+
+Enter a name, then add a marker at the playhead or make a section spanning
+the selection. Click a name to seek, **Loop** to set a section loop or
+**Remove** to delete a cue. Sections cannot overlap. Use the ruler to refine
+labels, bounds and colors. **New folder** groups the selected clips' tracks
+(or just the active track if no clips are selected). Fold or expand the
+active folder here. Folder membership is visual and leaves routing intact.
