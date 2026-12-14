@@ -30,6 +30,7 @@ mod handle;
 pub mod inspire;
 mod instrument;
 pub mod mix;
+mod music_rack;
 mod null_io;
 mod offline;
 mod plan;
@@ -48,11 +49,11 @@ pub use clock::{Clock, MonotonicClock};
 pub use config::EngineConfig;
 pub use engine::{Engine, EngineError, EngineParts, TRANSPORT_FADE_MS};
 pub use handle::{Collector, EngineHandle, RetireQueue};
+pub use music_rack::{compile, recompile};
 pub use null_io::NullAudioIo;
 pub use offline::OfflineRenderer;
 pub use plan::{
     CompileIssue, CompileIssueKind, CompileReport, MASTER_MIX_PARAMS, MIX_PAN_SLOT,
-    MIX_VOLUME_SLOT, NodeKind, PlanNode, RenderPlan, TRACK_MIX_PARAMS, VOLUME_FLOOR_DB, compile,
-    recompile,
+    MIX_VOLUME_SLOT, NodeKind, PlanNode, RenderPlan, TRACK_MIX_PARAMS, VOLUME_FLOOR_DB,
 };
 pub use rt::pan_gains;

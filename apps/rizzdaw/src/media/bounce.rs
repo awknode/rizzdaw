@@ -42,6 +42,9 @@ fn archive(track: &Track) -> Result<Passthrough, String> {
 fn isolated(doc: &Document, id: TrackId) -> Result<Document, String> {
     let track = doc.track(id).ok_or("Missing track")?;
     rizz_engine::freeze::ensure_editable(track)?;
+    if rizz_engine::mix::MusicRack::read(track)?.is_some_and(|rack| !rack.bypass) {
+        return Err("Bypass Rizz Rack before printing. Use WAV export to include the rack.".into());
+    }
     if track.clips().is_empty() || Patch::read(track)?.role != Role::Track {
         return Err("Select a source track with clips, not a bus".into());
     }

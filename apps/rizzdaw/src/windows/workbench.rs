@@ -20,9 +20,9 @@ impl Workbench {
             .default_height(460.)
             .resizable(true)
             .show(ctx, |ui| {
-                let tabs = ["Print", "Plugin library", "Arrange", "Automation", "Stretch"];
+                let tabs = ["Print", "Plugin library", "Arrange", "Automation", "Stretch", "Rizz Rack"];
                 let mut focus = None;
-                let mut ids = [egui::Id::NULL; 8];
+                let mut ids = tabs.map(|_|egui::Id::NULL);
                 ui.horizontal_wrapped(|ui| {
                     for (i, title) in tabs.iter().enumerate() {
                         let button = ui.selectable_label(self.tab == i, *title);
@@ -69,6 +69,7 @@ impl Workbench {
                                 s.lanes_ui(ui);
                             }
                             4 => s.stretch_ui(ui),
+                            5 => s.rack_ui(ui),
                             _ => self.print(ui, s),
                         });
                     });
