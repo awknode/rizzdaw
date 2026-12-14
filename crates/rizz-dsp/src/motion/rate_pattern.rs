@@ -39,7 +39,7 @@ pub enum PatternError {
     TooManySteps,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RatePattern {
     mode: PatternMode,
     steps: [PatternStep; MAX_STEPS],
