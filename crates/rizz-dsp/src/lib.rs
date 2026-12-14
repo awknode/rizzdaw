@@ -110,11 +110,9 @@ pub fn builtin_params(kind: BuiltinKind) -> &'static [ParamDesc] {
         BuiltinKind::Pump => pump::params(),
         BuiltinKind::Shaper => shaper::params(),
         BuiltinKind::Crush => crush::params(),
-        BuiltinKind::Squash
-        | BuiltinKind::AutoFilter
-        | BuiltinKind::FreqShift
-        | BuiltinKind::Transient
-        | BuiltinKind::Formant => &[],
+        BuiltinKind::Squash => squash::params(),
+        BuiltinKind::AutoFilter => auto_filter::params(),
+        BuiltinKind::FreqShift | BuiltinKind::Transient | BuiltinKind::Formant => &[],
     }
 }
 
@@ -146,11 +144,13 @@ pub fn create_builtin(kind: BuiltinKind) -> Result<Box<dyn Processor>, &'static 
         BuiltinKind::Pump => return Err("Pump requires the transport-aware processor factory"),
         BuiltinKind::Shaper => shaper::create(),
         BuiltinKind::Crush => crush::create(),
-        BuiltinKind::Squash
-        | BuiltinKind::AutoFilter
-        | BuiltinKind::FreqShift
-        | BuiltinKind::Transient
-        | BuiltinKind::Formant => return Err("This effect is not available in this build"),
+        BuiltinKind::Squash => squash::create(),
+        BuiltinKind::AutoFilter => {
+            return Err("Auto Filter requires the transport-aware processor factory");
+        }
+        BuiltinKind::FreqShift | BuiltinKind::Transient | BuiltinKind::Formant => {
+            return Err("This effect is not available in this build");
+        }
     })
 }
 
