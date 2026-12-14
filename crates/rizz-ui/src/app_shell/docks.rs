@@ -132,7 +132,6 @@ impl super::RizzUi {
             state.recheck_displays = false;
             state.pending_commit = None;
             state.dirty_since = None;
-            state.gesture_active = false;
         }
         self.docks.full_mixer = false;
         self.layout.dock_open = true;
@@ -307,25 +306,26 @@ impl super::RizzUi {
             ctx.send_viewport_cmd_to(panel.id(), command);
         }
         if outcome.close {
-            self.push_mixer_gesture_end(intents);
-            self.flush_mixer_geometry();
-            {
-                let state = &mut self.docks.mixer_window;
-                state.detached = false;
-                state.initial_pending = false;
-                state.measured_decorations = false;
-            }
-            self.docks.full_mixer = false;
-            self.layout.dock_open = true;
-            self.layout.dock_tab = DockTab::Mixer;
-            ctx.request_repaint();
+            intents.commands.retain(|c| *c != CommandId::ToggleMixerWindow);
+            self.toggle_mixer_window();
         }
     }
 
-    fn push_mixer_gesture_end(&mut self, intents: &mut Intents) {
-        if self.docks.mixer_window.gesture_active {
-            intents.action(ModelAction::EndGesture);
-            self.docks.mixer_window.gesture_active = false;
+    /// Called after the shell drains this pass's edits (or drops locked intents).
+    /// The previous viewport can no longer deliver the pointer release.
+    pub fn finish_mixer_transition(&mut self, model: &mut dyn UiModel, locked: bool) {
+        let state = &mut self.docks.mixer_window;
+        if state.gesture_window.is_some_and(|window| locked || window != state.detached) {
+            state.gesture_window = None;
+            // Abandon stale drag IDs but keep routing projection and pending edit.
+            let view = &mut self.docks.mixer_view;
+            let routes = view.routes.take();
+            let edit = view.routing_edit.take();
+            *view = MixerView::new();
+            view.routes = routes;
+            view.routing_edit = edit;
+            let result = model.apply(ModelAction::EndGesture);
+            self.report(result);
         }
     }
 
@@ -441,7 +441,7 @@ pub(super) struct MixerWindowState {
     pending_commit: Option<PanelPlacement>,
     dirty_since: Option<Instant>,
     prefs_dirty: bool,
-    gesture_active: bool,
+    gesture_window: Option<bool>, // detached at BeginGesture
 }
 
 #[derive(Default)]
@@ -1013,6 +1013,9 @@ fn mixer_panel(ui: &mut Ui, state: &mut DockState, model: &dyn UiModel, intents:
         }
     }
     let actions = state.mixer_view.show(ui, &data);
+    if !ui.is_enabled() {
+        return;
+    }
     for action in actions {
         match action {
             MixerAction::SelectMaster => {
@@ -1026,12 +1029,13 @@ fn mixer_panel(ui: &mut Ui, state: &mut DockState, model: &dyn UiModel, intents:
             }
             MixerAction::Command(cmd) => intents.action(ModelAction::Edit(cmd)),
             MixerAction::BeginGesture(label) => {
-                state.mixer_window.gesture_active = true;
+                state.mixer_window.gesture_window = Some(state.mixer_window.detached);
                 intents.action(ModelAction::BeginGesture(label));
             }
             MixerAction::EndGesture => {
-                state.mixer_window.gesture_active = false;
-                intents.action(ModelAction::EndGesture);
+                if state.mixer_window.gesture_window.take().is_some() {
+                    intents.action(ModelAction::EndGesture);
+                }
             }
         }
     }

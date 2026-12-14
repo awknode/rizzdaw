@@ -100,6 +100,7 @@ impl RizzApp {
     pub fn command(&mut self, id: CommandId) {
         if self.in_arrangement() {
             self.shell.command(id, &mut self.session);
+            self.shell.finish_mixer_transition(&mut self.session, false);
         }
     }
 
@@ -309,8 +310,12 @@ impl RizzApp {
         if !workspace.locked {
             self.windows.audio_banner(ui, &mut self.session);
         }
+        let detached = self.shell.mixer_window_detached();
         self.inspect_workspace(ui, workspace);
-        self.persist_detached_preferences();
+        self.shell.finish_mixer_transition(&mut self.session, workspace.locked);
+        if detached && !self.shell.mixer_window_detached() && workspace.replace_dock {
+            self.shell.layout.studio_floating = true;
+        }
         if let Some(edit) = self.shell.take_mixer_edit()
             && !workspace.locked
             && let Err(error) = mixer::apply(&mut self.session, edit)

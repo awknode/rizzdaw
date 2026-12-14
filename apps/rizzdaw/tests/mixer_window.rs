@@ -241,10 +241,44 @@ fn typing_space_does_not_drive_transport() {
 }
 
 #[test]
+fn toggle_mid_fader_drag_separates_the_next_undo_step() {
+    use rizz_ui::model::ModelAction;
+    docked(|h| {
+        let depth = h.state().as_ref().unwrap().session.undo_len();
+        let initial = h.state().as_ref().unwrap().session.doc().master_volume_db;
+        let start = h.get_by_label("Master volume").rect().center();
+        let end = start + vec2(0., 24.);
+        h.hover_at(start);
+        h.step();
+        h.drag_at(start);
+        h.step();
+        h.hover_at(end);
+        h.step();
+        let dragged = h.state().as_ref().unwrap().session.document().master().volume_db().get();
+        assert_ne!(dragged, initial);
+        assert_eq!(h.state().as_ref().unwrap().session.undo_len(), depth);
+        h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::M);
+        h.step();
+        h.drop_at(end);
+        h.run_steps(3);
+        let app = h.state_mut().as_mut().unwrap();
+        assert!(app.shell.mixer_window_detached());
+        let session = &mut app.session;
+        assert_eq!(session.undo_len(), depth + 1);
+        session.apply(ModelAction::SetMasterVolume(1.)).unwrap();
+        assert_eq!(session.undo_len(), depth + 2);
+        session.apply(ModelAction::Undo).unwrap();
+        assert_eq!(session.document().master().volume_db().get(), dragged);
+        session.apply(ModelAction::Undo).unwrap();
+        assert_eq!(session.document().master().volume_db().get(), initial);
+    });
+}
+
+#[test]
 fn undo_works_from_docked_and_detached_windows() {
     docked(|h| {
         let app = h.state_mut().as_mut().unwrap();
-        let original = app.session.document().master_volume_db;
+        let original = app.session.doc().master_volume_db;
         let depth = app.session.undo_len();
         app.session
             .apply(rizz_ui::model::ModelAction::SetMasterVolume(-4.5))
@@ -256,10 +290,13 @@ fn undo_works_from_docked_and_detached_windows() {
         h.run_steps(4);
         let app = h.state().as_ref().unwrap();
         assert_eq!(app.session.undo_len(), depth);
-        assert_eq!(app.session.document().master_volume_db, original);
+        assert_eq!(app.session.doc().master_volume_db, original);
         // Redo, detach, then undo from the detached child window.
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Y);
         h.run_steps(4);
+        let app = h.state().as_ref().unwrap();
+        assert_eq!(app.session.undo_len(), depth + 1);
+        assert_eq!(app.session.doc().master_volume_db, -4.5);
         h.get_by_label("Pop out").click();
         h.run_steps(4);
         h.get_by_label("Master output").click();
@@ -268,7 +305,7 @@ fn undo_works_from_docked_and_detached_windows() {
         h.run_steps(4);
         let app = h.state().as_ref().unwrap();
         assert_eq!(app.session.undo_len(), depth);
-        assert_eq!(app.session.document().master_volume_db, original);
+        assert_eq!(app.session.doc().master_volume_db, original);
     });
 }
 
@@ -458,6 +495,7 @@ fn native_child_keyboard_scope_and_text_entry() {
     thread_local! {
         static KEYS: RefCell<Vec<(egui::Key, egui::Modifiers)>> = const { RefCell::new(Vec::new()) };
         static FRAMES: Cell<usize> = const { Cell::new(0) };
+        static CLOSE: Cell<bool> = const { Cell::new(false) };
     }
     let profile = Profile::new();
     let ctx = Context::default();
@@ -465,6 +503,9 @@ fn native_child_keyboard_scope_and_text_entry() {
     Context::set_immediate_viewport_renderer(|ctx, viewport| {
         assert_eq!(viewport.ids.this, Mixer.id());
         let mut raw = input(Mixer.id(), 360.);
+        if CLOSE.replace(false) {
+            raw.viewports.entry(Mixer.id()).or_default().events.push(egui::ViewportEvent::Close);
+        }
         raw.focused = true;
         KEYS.with(|keys| {
             for (key, modifiers) in keys.borrow_mut().drain(..) {
@@ -530,7 +571,7 @@ fn native_child_keyboard_scope_and_text_entry() {
     ctx.memory_mut(|memory| memory.surrender_focus(text_id));
 
     // Undo from the child uses the same native undo stack.
-    let original = app.session.document().master_volume_db;
+    let original = app.session.doc().master_volume_db;
     let depth = app.session.undo_len();
     app.session
         .apply(rizz_ui::model::ModelAction::SetMasterVolume(-4.5))
@@ -541,9 +582,10 @@ fn native_child_keyboard_scope_and_text_entry() {
     });
     root_frame(&mut app);
     assert_eq!(app.session.undo_len(), depth);
-    assert_eq!(app.session.document().master_volume_db, original);
+    assert_eq!(app.session.doc().master_volume_db, original);
 
-    // Ctrl+Shift+M from the child re-docks it and stops submitting the ID.
+    // A native close and toggle on the same pass must not reopen the child.
+    CLOSE.set(true);
     KEYS.with(|keys| {
         keys.borrow_mut().push((
             egui::Key::M,
