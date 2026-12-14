@@ -38,21 +38,29 @@ fn wav(frames: u32) -> Wav {
     Wav(path)
 }
 
-struct Provider<'a>(&'a Proj, MediaId, Source);
+struct Provider<'a>(&'a Proj, &'a [(MediaId, Source)]);
 impl MediaProvider for Provider<'_> {
     fn decoded(&self, m: &MediaRef, sr: u32) -> Option<Arc<dyn MediaBuffer>> {
         self.0.media.decoded(m, sr)
     }
     fn paged(&self, m: &MediaRef, _: u32) -> Option<Source> {
-        (m.id() == self.1).then(|| self.2.clone())
+        self.1
+            .iter()
+            .find(|(id, _)| m.id() == *id)
+            .map(|(_, s)| s.clone())
     }
 }
 
 fn fixture(file: &Wav) -> (Proj, MediaId, Source) {
+    let mut p = Proj::new();
+    let (id, source) = add_source(&mut p, file);
+    (p, id, source)
+}
+
+fn add_source(p: &mut Proj, file: &Wav) -> (MediaId, Source) {
     let Selection::Paged { source, .. } = scan(&file.0, SR, None, |_| true).unwrap() else {
         panic!()
     };
-    let mut p = Proj::new();
     let id = MediaId::new();
     let m = MediaRef::new(
         id,
@@ -63,14 +71,18 @@ fn fixture(file: &Wav) -> (Proj, MediaId, Source) {
         source.frames(),
     )
     .unwrap();
-    p.doc = p.doc.with_media(Arc::new(m));
-    (p, id, source)
+    p.doc = p.doc.clone().with_media(Arc::new(m));
+    (id, source)
 }
 
 fn paged(p: &Proj, id: MediaId, source: &Source, block: usize) -> RenderPlan {
+    paged_sources(p, &[(id, source.clone())], block)
+}
+
+fn paged_sources(p: &Proj, sources: &[(MediaId, Source)], block: usize) -> RenderPlan {
     let plan = compile(
         &p.doc,
-        &Provider(p, id, source.clone()),
+        &Provider(p, sources),
         &TestFactory::default(),
         &TestPlugins::default(),
         cfg(block),
@@ -151,6 +163,81 @@ fn live_stall_hides_earlier_layer_then_recovers_without_rt_frees() {
 }
 
 #[test]
+fn live_read_failure_only_silences_missing_span() {
+    let bad = wav(24000);
+    let good = wav(48000);
+    let (mut p, id, source) = fixture(&bad);
+    let healthy = add_source(&mut p, &good);
+    let under = p.mono(dc(0.25, 48000));
+    p.add_track(hard_left(track(vec![clip(under, 0, 1920), clip(id, 1, 29)])));
+    p.add_track(hard_left(track(vec![clip(healthy.0, 0, 1920)])));
+    let sources = [(id, source), healthy];
+    let build = || paged_sources(&p, &sources, 512);
+    let mut plan = build();
+    let mut worker = StreamWorker::prepare(&mut plan, 12, 0).unwrap();
+    let plan = Arc::new(plan);
+    let mut parts = Engine::create(cfg(512)).unwrap();
+    parts.handle.submit_plan(plan.clone()).unwrap();
+    parts.engine.start_without_fade();
+    let mut l = [0.; 512];
+    let mut r = [0.; 512];
+    assert_no_alloc(|| parts.engine.process_block(&mut [&mut l, &mut r], 512));
+    fs::remove_file(&bad.0).unwrap();
+    assert!(worker.step().is_err());
+    assert_no_alloc(|| parts.engine.process_block(&mut [&mut l, &mut r], 512));
+    // The missing upper clip ends at frame 750. The independent track
+    // continues throughout; only then may the lower clip reappear.
+    for (i, &sample) in l.iter().enumerate() {
+        let frame = 512 + i;
+        let x = (1 + frame % 251) as f32 / 512.;
+        assert_eq!(sample, x + if frame < 750 { 0. } else { 0.25 });
+    }
+    assert!(plan.stream_stats().failed);
+    assert_eq!(plan.stream_stats().missing_frames, 238);
+    assert!(worker.step().unwrap());
+    assert_no_alloc(|| parts.engine.process_block(&mut [&mut l, &mut r], 512));
+    assert_eq!(l[0], (1 + 1024 % 251) as f32 / 512. + 0.25);
+    assert_eq!(plan.stream_stats().recoveries, 1);
+    assert_eq!(parts.engine.position_samples(), 1536);
+
+    let mut offline = PagedRenderer::new(build(), 512, 12).unwrap();
+    offline.start_at(512);
+    let before = (l, r);
+    assert!(offline.render_into(&mut l, &mut r).is_err());
+    assert_eq!((l, r), before);
+}
+
+#[test]
+fn live_stop_return_window_survives_immediate_play() {
+    use rizz_core::engine_api::TransportCmd;
+    let file = wav(48000);
+    let (mut p, id, source) = fixture(&file);
+    p.add_track(hard_left(track(vec![clip(id, 0, 1920)])));
+    let mut plan = paged(&p, id, &source, 512);
+    let mut worker = StreamWorker::prepare(&mut plan, 8, 0).unwrap();
+    let plan = Arc::new(plan);
+    let mut parts = Engine::create(cfg(512)).unwrap();
+    parts.handle.submit_plan(plan.clone()).unwrap();
+    let mut l = [0.; 512];
+    let mut r = [0.; 512];
+    parts.handle.transport(TransportCmd::Play).unwrap();
+    assert_no_alloc(|| parts.engine.process_block(&mut [&mut l, &mut r], 512));
+    let first = l;
+    assert!(first[0] > 0.);
+    worker.step().unwrap();
+    parts.handle.transport(TransportCmd::Stop).unwrap();
+    assert_no_alloc(|| parts.engine.process_block(&mut [&mut l, &mut r], 512));
+    assert!(l[238] > 0. && l[239..].iter().all(|&x| x == 0.));
+    assert_eq!(parts.engine.position_samples(), 0);
+    worker.step().unwrap();
+    parts.handle.transport(TransportCmd::Play).unwrap();
+    assert_no_alloc(|| parts.engine.process_block(&mut [&mut l, &mut r], 512));
+    assert_eq!(plan.stream_stats().missing_frames, 0);
+    assert_eq!(l, first);
+    assert_eq!(parts.engine.position_samples(), 512);
+}
+
+#[test]
 fn rejects_wrong_identity_short_reads_and_over_budget_before_output() {
     use rizz_core::Samples;
     use rizz_media::stream::Error;
@@ -165,7 +252,7 @@ fn rejects_wrong_identity_short_reads_and_over_budget_before_output() {
     assert!(
         compile(
             &p.doc,
-            &Provider(&p, id, other),
+            &Provider(&p, &[(id, other)]),
             &TestFactory::default(),
             &TestPlugins::default(),
             cfg(512)
