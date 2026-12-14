@@ -31,6 +31,29 @@ impl DspProcessorFactory {
 }
 
 impl ProcessorFactory for DspProcessorFactory {
+    fn create_crush(
+        &self,
+        slot: &DeviceSlot,
+        owner: Option<rizz_core::TrackId>,
+    ) -> Result<Box<dyn rizz_core::processor::Processor>, String> {
+        if !matches!(slot.kind(), DeviceKind::Builtin(BuiltinKind::Crush)) {
+            return Err("Crush factory requires a Crush slot".into());
+        }
+        // Stable byte order and fixed FNV-1a constants, independent of track
+        // order, project reloads and randomized process hash keys. Reserve 0
+        // for the master and the ordinary ownerless DSP factory.
+        let seed = owner.map_or(0, |id| {
+            id.as_uuid()
+                .as_bytes()
+                .iter()
+                .fold(0xcbf29ce484222325_u64, |h, &byte| {
+                    (h ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+                })
+                .max(1)
+        });
+        Ok(rizz_dsp::crush::create_with_seed(seed))
+    }
+
     fn create_clocked(&self, kind: BuiltinKind) -> Option<rizz_dsp::clocked::Effect> {
         rizz_dsp::clocked::Effect::new(kind)
     }

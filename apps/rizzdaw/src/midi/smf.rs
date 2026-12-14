@@ -74,7 +74,7 @@ fn decode(bytes: &[u8]) -> Result<(u32, Vec<Note>), String> {
             absolute += u64::from(event.delta.as_int());
             let tick = (absolute * PPQ as u64 + ppq / 2) / ppq;
             if tick > u64::from(BAR * MAX_BARS) {
-                return Err("Import a phrase of up to 16 bars".into());
+                return Err(format!("Import a phrase of up to {MAX_BARS} bars"));
             }
             let tick = tick as u32;
             length = length.max(tick);

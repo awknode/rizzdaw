@@ -106,9 +106,9 @@ pub fn builtin_params(kind: BuiltinKind) -> &'static [ParamDesc] {
         BuiltinKind::Limiter => limiter::params(),
         BuiltinKind::Imager => imager::params(),
         BuiltinKind::Pump => pump::params(),
+        BuiltinKind::Shaper => shaper::params(),
+        BuiltinKind::Crush => crush::params(),
         BuiltinKind::Squash
-        | BuiltinKind::Shaper
-        | BuiltinKind::Crush
         | BuiltinKind::AutoFilter
         | BuiltinKind::FreqShift
         | BuiltinKind::Transient
@@ -142,9 +142,9 @@ pub fn create_builtin(kind: BuiltinKind) -> Result<Box<dyn Processor>, &'static 
         BuiltinKind::Limiter => limiter::create(),
         BuiltinKind::Imager => imager::create(),
         BuiltinKind::Pump => return Err("Pump requires the transport-aware processor factory"),
+        BuiltinKind::Shaper => shaper::create(),
+        BuiltinKind::Crush => crush::create(),
         BuiltinKind::Squash
-        | BuiltinKind::Shaper
-        | BuiltinKind::Crush
         | BuiltinKind::AutoFilter
         | BuiltinKind::FreqShift
         | BuiltinKind::Transient

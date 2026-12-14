@@ -153,44 +153,50 @@ impl Generator {
             ));
         });
         let mut audition = None;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = GRID;
-            let gap = ui.spacing().item_spacing.x;
-            let width = (ui.available_width() + gap) / self.bars as f32 - gap;
-            ui.spacing_mut().button_padding.x = 1.;
-            for (i, &degree) in self.degrees[..self.bars].iter().enumerate() {
-                let chord = triad(degree);
-                let active = self.selected == i;
-                let mut title = egui::text::LayoutJob::default();
-                for part in [
-                    signal::value(format!("{:02}\n", i + 1)).color(if active {
-                        BG
-                    } else {
-                        TEXT_DIM
-                    }),
-                    signal::field(chord_name(chord)).color(if active { BG } else { TEXT }),
-                ] {
-                    part.append_to(
-                        &mut title,
-                        ui.style(),
-                        egui::FontSelection::Default,
-                        Align::Center,
-                    );
-                }
-                let button =
-                    Button::new(title)
-                        .selected(active)
-                        .fill(if active { AQUA } else { RAISED });
-                if ui
-                    .add_sized([width, 40.], button)
-                    .on_hover_text(spell(chord))
-                    .clicked()
-                {
-                    self.selected = i;
-                    audition = Some(chord);
-                }
-            }
-        });
+        // Keep the chord buttons usable in long patterns without widening
+        // the editor. Short patterns still fill the strip in one row.
+        let width = ((ui.available_width() + GRID) / self.bars as f32 - GRID).max(46.);
+        egui::ScrollArea::horizontal()
+            .id_salt("chord-strip")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = GRID;
+                    ui.spacing_mut().button_padding.x = 1.;
+                    for (i, &degree) in self.degrees[..self.bars].iter().enumerate() {
+                        let chord = triad(degree);
+                        let active = self.selected == i;
+                        let mut title = egui::text::LayoutJob::default();
+                        for part in [
+                            signal::value(format!("{:02}\n", i + 1)).color(if active {
+                                BG
+                            } else {
+                                TEXT_DIM
+                            }),
+                            signal::field(chord_name(chord)).color(if active { BG } else { TEXT }),
+                        ] {
+                            part.append_to(
+                                &mut title,
+                                ui.style(),
+                                egui::FontSelection::Default,
+                                Align::Center,
+                            );
+                        }
+                        let button = Button::new(title).selected(active).fill(if active {
+                            AQUA
+                        } else {
+                            RAISED
+                        });
+                        if ui
+                            .add_sized([width, 40.], button)
+                            .on_hover_text(spell(chord))
+                            .clicked()
+                        {
+                            self.selected = i;
+                            audition = Some(chord);
+                        }
+                    }
+                })
+            });
         ui.horizontal(|ui| {
             ui.label(signal::field(format!("Bar {:02} chord", self.selected + 1)).color(AQUA));
             let current = &mut self.degrees[self.selected];

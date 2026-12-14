@@ -32,6 +32,24 @@ fn project(data: Value, start: i64) -> Proj {
 }
 
 #[test]
+fn long_patterns_reach_the_last_bar_under_a_front_trim() {
+    // The backing is silent. Only a valid live pattern can make sound.
+    for bars in [17, 64, 65] {
+        let mut p = Proj::new();
+        let media = p.mono(dc(0., 96_000));
+        let mut data = pattern("Silk", vec![note((bars - 1) * BAR, BEAT, 60, 100)]);
+        data[KEY]["midi"]["bars"] = json!(bars);
+        let trimmed = clip(media, 0, BAR)
+            .with_source_offset(Samples((bars - 1) * 96_000))
+            .with_passthrough(Passthrough::from_json(data.to_string()));
+        p.add_track(hard_left(track(vec![trimmed])));
+        let left = render(p.compile(512), 512, 4096).0;
+        assert_eq!(left.iter().any(|x| x.abs() > 0.03), bars <= 64, "{bars}");
+        assert_eq!(left, render(p.compile(71), 71, 4096).0);
+    }
+}
+
+#[test]
 fn inspire_native_seeks_and_prints_share_the_same_samples() {
     use rizz_engine::inspire::Tone;
     let tone: Tone = serde_json::from_value(

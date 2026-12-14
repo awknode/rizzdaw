@@ -38,7 +38,14 @@ fn number(value: &Value, min: f64, max: f64) -> bool {
 }
 
 pub(in crate::agent) fn midi(m: &Value) -> bool {
-    if !fields(m, 7) || m["version"] != 1 || !integer(&m["bars"], 1, 16) {
+    if !fields(m, 7)
+        || m["version"] != 1
+        || !integer(
+            &m["bars"],
+            1,
+            u64::from(rizz_engine::music::MAX_PATTERN_BARS),
+        )
+    {
         return false;
     }
     let length = m["bars"].as_u64().unwrap_or_default() * rizz_core::time::TICKS_PER_BAR as u64;

@@ -317,7 +317,9 @@ impl MidiStudio {
             ui.separator();
             if ui
                 .button("Import")
-                .on_hover_text("Replace with notes from a .mid file (16 bars max)")
+                .on_hover_text(format!(
+                    "Replace with notes from a .mid file ({MAX_BARS} bars max)"
+                ))
                 .clicked()
             {
                 let before = self.pattern.clone();
