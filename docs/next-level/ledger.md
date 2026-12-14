@@ -303,8 +303,8 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X2 | T-255 | F → A | A | accepted | `9fd27ee` DSP approved. Shaper through `33bfeb7`. [Host review](../evidence/nl1-bass-host-review.md) `c01a0cb`; 120-frame PDC, bypass and partitions passed `c8b90d5` |
 | X3 | T-256 | F → A | A | accepted | `ddf63f9` DSP approved. Crush through `a5414ef`. [Host review](../evidence/nl1-bass-host-review.md) `c01a0cb`; owner-specific jitter, transfer and reopen passed `c8b90d5` |
 | K1 | T-257 | F | F | accepted | `395bb16` preserves unknown keys and normalizes finite histograms, eight tests and strict Clippy passed; [approval](../evidence/T-257-review-linux.md) `eea60d7` → `21ff222` |
-| A5 | T-258 | F → A | F + A | review | Review `722b094` → `20bada3`: bass-only wobble and measured route safety. 42 tests, fmt and strict CLI Clippy passed. Independent re-review pending |
-| K7 | T-259 | A | A | review | Seven seeded styles `86ac9ff`. [Review](../evidence/nl1-queue-review.md) found overlap and inconsistent length limit. Admission, trim and desktop fixes `66c0c3b`, `486e0ab`; Reese release `80c8171`. Integrated checks queued |
+| A5 | T-258 | F → A | F + A | accepted | Review `722b094` → `20bada3`: bass-only wobble and measured route safety. 42 tests, fmt and strict CLI Clippy passed. [Re-review](../evidence/nl1-critique-mixer-review.md) `4c5f3b4` |
+| K7 | T-259 | A | A | accepted | Seven seeded styles `86ac9ff`; [reader and pickup approval](../evidence/nl1-bass-host-review.md), [64-bar boundary approval](../evidence/nl1-bank-review.md) `dbf568f`. `cffe964` passed integrated Linux gate `3c0ff06` |
 | V11 | T-261 | lead | A | active | V1 accepted. Original periodic wave recipes and release build-time checks from `3c0ff06`. T-260 remains unallocated. |
 | G6 | T-263 | A | A | active | Style list, new-song, section insert and CLI tests; Studio queue from `bbc60eb`. Lead owns MCP |
 | G8 | T-264 | A | A | active | Original procedural drums and transitions; Audio queue from `d971ce0` |
@@ -536,3 +536,18 @@ pending. T-231's key display and stereo peak accumulator are staged through
 `24bc6fe`, awaiting real aligned engine taps after the follower lease. MCP
 style discovery `6f8984f` passed a stub-CLI dispatch check in both permission
 modes; verify against the integrated G6 CLI before acceptance.
+
+### Expanded Linux preview · 35/64 NL1 accepted locally
+
+Published `3c0ff06201ff59de2964f36276870a854c2d477b` after the [19-stage
+rerun](../evidence/next-level-nl1-linux.md). Live main stayed at `745e4ab`.
+The published ledger has 29 accepted rows. X1–X4 and K7 are in that build;
+their acceptance records and the A5 correction are on the next integration.
+Both follow-up review commits are integrated at `8e79c20`. B6 needs an
+accurate collapsed send count, a native slider undo regression and key taps.
+
+Release the completed checkout leases for T-210, T-212, T-214, T-215, T-218,
+T-220–222, T-226–228, T-230, T-235, T-238–245, T-247, T-253 and T-257.
+Each passed the individual retirement dry run against the new live preview.
+Keep T-219 with its ignored listening evidence. The current Audio and Studio
+leases cover T-251/T-264 and T-262/T-263 respectively.

@@ -464,3 +464,41 @@ These supplement the nine Squash and 14 Auto Filter DSP passes at `c8b90d5`.
 to the structural pattern work. The prepared seek cases cover the resident
 engine only, with a 600 s prefix cap. The desktop still needs cancellation
 before any fast-path parameter or media revision change.
+
+## `3c0ff06201ff59de2964f36276870a854c2d477b` · published Linux preview
+
+19/19 stages passed with two Cargo jobs, two test threads and Xvfb. Command
+and result log directory: `gate-3c0ff06201/`, service `nl1-gate-3c0ff06`.
+Each log's first line pins the SHA. The release CLI and plugin below used
+`CARGO_PROFILE_RELEASE_DEBUG=0`. No reference images were regenerated.
+
+```sh
+cargo fmt --all -- --check
+cargo check --locked --manifest-path benches/perf/Cargo.toml
+cargo check --locked --manifest-path tests/journeys/Cargo.toml --tests --features gui
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace --no-fail-fast
+cargo test --locked -p rizz-persist --features fault-injection
+cargo deny --offline check licenses bans advisories
+pwsh -NoProfile -File scripts/cleanroom-check.ps1
+python3 tools/check-cpal.py
+python3 tools/check-assets.py --base origin/main
+cargo test --locked --manifest-path benches/perf/Cargo.toml
+cargo build --locked -p rizzdaw-cli -p rizz-test-plugin
+cargo test --locked --manifest-path tests/journeys/Cargo.toml --features gui
+cargo build --release --locked -p rizzdaw-cli -p rizz-test-plugin
+python3 scripts/check-afterglow.py --cli "$cli"
+python3 tools/check-renders.py "$cli"
+python3 tools/render-parity.py "$cli" "$out" --revision 3c0ff06201ff59de2964f36276870a854c2d477b --profile 'release debug=0' --plugin "$plugin"
+python3 -B examples/factory/generate.py "$cli" --check --render
+python3 -B examples/styles/check.py "$cli"
+```
+
+Workspace: 1,755 passed, zero failed, 30 ignored. Both earlier failures
+passed, including the 64-bar reopen and 65-bar rejection checks. Separate
+runs: 83 persistence, six perf, 18 GUI journeys and six style checks passed.
+All 80 renders / 120 parity comparisons, showcase and factory byte checks
+passed. Afterglow matched the original PCM24 SHA-256 `90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af`
+at 64/512/4096. Verified the three protected routing blobs, preview ancestry,
+`git diff --check 8761ae8..3c0ff06`, and the live preview tip after push.
+Native Windows, device soak, milestone journeys and Forge performance remain open.
