@@ -27,7 +27,7 @@ rizz-plugin = { path = "../../crates/rizz-plugin" }
 rizz-plugin-clap = { path = "../../crates/rizz-plugin-clap" }
 rizz-audio-io = { path = "../../crates/rizz-audio-io" }
 rune = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3", default-features = false, features = [
-    "embedded-fonts", "png", "tooling", "wayland-csd-title", "x11",
+    "embedded-fonts", "png", "tooling", "wayland-csd-title", "x11", "native-file-dialog",
 ] }
 
 # Cargo only applies patches declared by the active workspace root.
