@@ -4,12 +4,14 @@ use crate::Session;
 use rizz_audio_io::{AudioSettings, DeviceInfo, IoState};
 use rizz_core::DeviceKind;
 use rizz_ui::UiModel;
+mod workbench;
 
 #[derive(Default)]
 pub(crate) struct Windows {
     pub export: crate::export::ExportDialog,
     pub error: Option<String>,
     pub plugins: bool,
+    pub workbench: workbench::Workbench,
     settings_open: bool,
     devices: Vec<DeviceInfo>,
     audio: AudioSettings,
@@ -45,6 +47,7 @@ impl Windows {
 
     pub fn show(&mut self, ctx: &egui::Context, s: &mut Session) {
         self.export.show(ctx, s);
+        self.workbench.show(ctx, s);
         egui::Window::new("Settings")
             .open(&mut self.settings_open)
             .vscroll(true)

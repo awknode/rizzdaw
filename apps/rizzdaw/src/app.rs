@@ -208,6 +208,7 @@ impl RizzApp {
             && !self.shell.show_about
             && !self.shell.show_gallery
             && !self.windows.plugins
+            && !self.windows.workbench.open
             && self.windows.error.is_none()
             && self.after_save.is_none()
             && self.session.requests.is_empty()
@@ -448,6 +449,7 @@ impl RizzApp {
                 AppMenu::Settings => self.windows.settings(&self.session),
                 AppMenu::ExportWav => self.open_wav_export(),
                 AppMenu::Plugins => self.windows.plugins = true,
+                AppMenu::Workbench => self.windows.workbench.open = true,
                 AppMenu::AddTrack => {
                     let n = self.session.doc().tracks.len();
                     let id = TrackId::new();

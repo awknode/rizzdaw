@@ -18,8 +18,12 @@ impl Session {
         }
         if frozen {
             let track = self.document().track(id).ok_or("Missing track")?;
-            if track.devices().iter().any(|d| matches!(d.kind(),DeviceKind::Clap {instance, ..} if self.host().is_instrument(*instance) || self.host().is_missing(*instance))) {
-                return Err("Freeze supports native tones. Print the CLAP instrument to audio first.".into());
+            if track
+                .devices()
+                .iter()
+                .any(|d| matches!(d.kind(), DeviceKind::Clap { .. }))
+            {
+                return self.bounce(id, true);
             }
             self.media.freeze_track(
                 self.document().clone(),
@@ -28,7 +32,9 @@ impl Session {
                 &self.audio,
             )
         } else {
-            Media::unfreeze_track(&mut self.editor, id)?;
+            if !Media::thaw_chain(&mut self.editor, id)? {
+                Media::unfreeze_track(&mut self.editor, id)?;
+            }
             self.audio.rebuild = true;
             Ok(())
         }

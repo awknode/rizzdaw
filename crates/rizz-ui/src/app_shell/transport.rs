@@ -71,6 +71,7 @@ pub enum AppMenu {
     ExportWav,
     AddTrack,
     Plugins,
+    Workbench,
 }
 
 impl super::RizzUi {
@@ -169,6 +170,7 @@ impl TransportBar {
                             ("Export WAV…", AppMenu::ExportWav),
                             ("Export JSON (debug)…", AppMenu::Export),
                             ("Plugin controls", AppMenu::Plugins),
+                            ("Production tools…", AppMenu::Workbench),
                             ("Settings…", AppMenu::Settings),
                         ] {
                             if ui.button(title).clicked() {
