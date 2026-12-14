@@ -166,6 +166,90 @@ fn filter_removal_or_bypass_closes_capture_once() {
 }
 
 #[test]
+fn skipping_devices_during_a_filter_drag_preserves_independent_undo() {
+    use rizz_ui::app_shell::{Workspace, layout::DockTab};
+    use rizz_ui::model::{DocumentController, ModelAction, UiModel};
+    use rizz_ui::{LayoutState, RizzUi};
+
+    struct State {
+        shell: Option<RizzUi>,
+        editor: DocumentController,
+        workspace: Workspace,
+    }
+    for (control, replace) in [("Filter frequency handle", true), ("Frequency", false)] {
+        let id = rizz_core::DeviceId::new();
+        let mut editor = DocumentController::empty();
+        editor
+            .edit(EditCommand::AddDevice {
+                target: DeviceTarget::Master,
+                index: 0,
+                id,
+                kind: rizz_core::DeviceKind::Builtin(BuiltinKind::Filter),
+            })
+            .unwrap();
+        let start_doc = editor.document().clone();
+        let before = editor.undo_len();
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1280., 800.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, state: &mut State| {
+                    let shell = state.shell.get_or_insert_with(|| {
+                        RizzUi::with_layout(
+                            ui.ctx(),
+                            LayoutState {
+                                dock_tab: DockTab::Devices,
+                                dock_height: 360.,
+                                ..LayoutState::default()
+                            },
+                        )
+                    });
+                    shell.ui_in_workspace(ui, &mut state.editor, state.workspace);
+                },
+                State {
+                    shell: None,
+                    editor,
+                    workspace: Workspace::default(),
+                },
+            );
+        h.run_steps(3);
+        let start = h.get_by_label(control).rect().center();
+        let end = start + egui::vec2(44., -32.);
+        h.drag_at(start);
+        h.run_steps(1);
+        h.hover_at(end);
+        h.run_steps(2);
+        let edited = h.state().editor.document().clone();
+        assert_ne!(edited, start_doc, "{control}");
+        if replace {
+            h.state_mut().workspace.replace_dock = true;
+        } else {
+            h.state_mut().shell.as_mut().unwrap().layout.dock_tab = DockTab::Mixer;
+        }
+        h.run_steps(2);
+        h.drop_at(end);
+        h.run_steps(2);
+        let state = h.state_mut();
+        state
+            .editor
+            .edit(EditCommand::SetDeviceEnabled {
+                device: id,
+                enabled: false,
+            })
+            .unwrap();
+        assert_eq!(state.editor.undo_len(), before + 2);
+        state.editor.apply(ModelAction::Undo).unwrap();
+        assert_eq!(state.editor.document(), &edited);
+        state.workspace.replace_dock = false;
+        state.shell.as_mut().unwrap().layout.dock_tab = DockTab::Devices;
+        h.run_steps(3);
+        assert_eq!(h.state().editor.undo_len(), before + 1);
+        h.state_mut().editor.apply(ModelAction::Undo).unwrap();
+        assert_eq!(h.state().editor.document(), &start_doc);
+    }
+}
+
+#[test]
 fn filter_help_tracks_mode_and_frequency_knob_accepts_keyboard() {
     use egui_kittest::kittest::NodeT;
     let mut h = device_harness();

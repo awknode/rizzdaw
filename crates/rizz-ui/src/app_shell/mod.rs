@@ -212,6 +212,17 @@ impl RizzUi {
         workspace: Workspace,
         inspector: impl FnOnce(&mut Ui, &mut Intents),
     ) {
+        // Close the old owner before dispatching commands or entering a
+        // read-only backdrop which discards ordinary widget intents.
+        if (workspace.locked
+            || workspace.replace_dock
+            || !self.layout.dock_open
+            || self.layout.dock_tab != DockTab::Devices)
+            && self.docks.device_view.interrupt_filter()
+        {
+            let result = model.apply(ModelAction::EndGesture);
+            self.report(result);
+        }
         if workspace.locked {
             ui.disable();
         }

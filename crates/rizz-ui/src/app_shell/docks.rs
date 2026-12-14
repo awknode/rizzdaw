@@ -117,7 +117,7 @@ pub struct DockState {
     mixer_view: MixerView,
     routed: std::sync::Weak<rizz_core::Document>,
     pub(super) full_mixer: bool,
-    device_view: DeviceChainView,
+    pub(super) device_view: DeviceChainView,
     live: Option<DockInput>,
     compressor_readings: std::collections::HashMap<DeviceId, CompressorLiveData>,
     pub(super) actions: Vec<DockAction>,
@@ -488,7 +488,13 @@ pub fn bottom_dock(
     });
     ui.add_space(8.0);
     match layout.dock_tab {
-        DockTab::Mixer => mixer_panel(ui, state, model, intents),
+        DockTab::Mixer => {
+            // The tab can switch inside this frame, after the shell's preflight.
+            if state.device_view.interrupt_filter() {
+                intents.actions.insert(0, ModelAction::EndGesture);
+            }
+            mixer_panel(ui, state, model, intents);
+        }
         DockTab::Devices => device_chain_panel(ui, state, model, intents),
     }
 }

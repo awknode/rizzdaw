@@ -91,6 +91,14 @@ impl DeviceChainView {
         Self::default()
     }
 
+    /// A hidden panel won't receive the pointer release. Only its current
+    /// owner may close the controller gesture, once.
+    pub(crate) fn interrupt_filter(&mut self) -> bool {
+        self.filter_drag
+            .take()
+            .is_some_and(|id| self.gestures.cancel(id))
+    }
+
     /// Draws the horizontal device chain and returns emitted intent.
     pub fn show(&mut self, ui: &mut Ui, data: &DeviceChainData) -> Vec<DeviceChainAction> {
         let mut out = Vec::new();
@@ -410,9 +418,9 @@ impl DeviceChainView {
         let help = if !device.enabled {
             "Filter bypassed. Enable it to edit."
         } else if dual {
-            "Drag horizontally for frequency and vertically for gain. Tab to the Frequency or Gain knob and use arrow keys or Enter."
+            "Drag horizontally for frequency and vertically for gain. Focus the Frequency or Gain knob and use arrow keys or Enter."
         } else {
-            "Drag horizontally for frequency. Tab to the Frequency knob and use arrow keys or Enter."
+            "Drag horizontally for frequency. Focus the Frequency knob and use arrow keys or Enter."
         };
         response
             .widget_info(|| WidgetInfo::slider(device.enabled, f64::from(settings.freq_hz), label));
