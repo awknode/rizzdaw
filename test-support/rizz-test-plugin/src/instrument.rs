@@ -120,6 +120,21 @@ impl DefaultPluginFactory for Pulse {
     }
 
     fn new_main_thread<'a>(host: HostMainThreadHandle<'a>, _: &'a ()) -> Result<Main, PluginError> {
+        // Opt in per instance so ordinary fixture users need no host extensions.
+        let rescan = match host.info().name().map(CStr::to_bytes) {
+            Some(b"Note probe: names") => Some(NotePortRescanFlags::NAMES),
+            Some(b"Note probe: all") => Some(NotePortRescanFlags::ALL),
+            _ => None,
+        };
+        if let Some(flags) = rescan {
+            let ports = host
+                .get_extension::<HostNotePorts>()
+                .ok_or(PluginError::Message("missing host note ports"))?;
+            if ports.supported_dialects(&host) != NoteDialects::CLAP {
+                return Err(PluginError::Message("expected native CLAP notes only"));
+            }
+            ports.rescan(&host, flags);
+        }
         Ok(Main {
             live: host
                 .get_extension::<clack_extensions::gui::HostGui>()

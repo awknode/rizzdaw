@@ -12,7 +12,6 @@ use crate::instance::ports::Ports;
 use crate::processor::PortBuffers;
 use clack_extensions::audio_ports::HostAudioPorts;
 use clack_extensions::latency::{HostLatency, PluginLatency};
-use clack_extensions::note_ports::{HostNotePortsImpl, NoteDialects, NotePortRescanFlags};
 use clack_extensions::params::HostParams;
 use clack_extensions::state::{HostState, PluginState};
 use clack_extensions::tail::{PluginTail, TailLength};
@@ -102,18 +101,6 @@ impl HostHandlers for PrintHost {
             .register::<HostLatency>()
             .register::<HostState>()
             .register::<HostAudioPorts>();
-    }
-}
-
-impl HostNotePortsImpl for HostMainThread {
-    fn supported_dialects(&self) -> NoteDialects {
-        NoteDialects::CLAP
-    }
-
-    fn rescan(&self, flags: NotePortRescanFlags) {
-        if flags.contains(NotePortRescanFlags::ALL) {
-            self.flags.ports_invalid.store(true, Ordering::Release);
-        }
     }
 }
 
@@ -638,6 +625,41 @@ const _: () = {
     const _: () = check::<crate::host::RizzHost>();
     const _: () = check::<PrintHost>();
 };
+
+#[test]
+fn live_and_print_note_ports_abi() {
+    fn probe<H>(entry: &PluginEntry)
+    where
+        for<'a> H: HostHandlers<Shared<'a> = HostShared, MainThread<'a> = HostMainThread>,
+    {
+        for (name, invalid) in [("Note probe: names", false), ("Note probe: all", true)] {
+            let flags = Arc::new(HostFlags::default());
+            // Pulse checks the returned dialect mask and calls rescan during
+            // init. Observe the flag before a fresh port probe clears it.
+            let _instance = PluginInstance::<H>::new(
+                |_| HostShared {
+                    flags: flags.clone(),
+                },
+                |_| HostMainThread {
+                    flags: flags.clone(),
+                },
+                entry,
+                c"org.rizzdaw.test-pulse",
+                &HostInfo::new(name, "RizzDAW", "", "1").unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                flags.ports_invalid.load(Ordering::Acquire),
+                invalid,
+                "{name}"
+            );
+        }
+    }
+
+    let entry = load_entry(&common::plugin_path(common::Variant::Instrument)).unwrap();
+    probe::<crate::host::RizzHost>(&entry);
+    probe::<PrintHost>(&entry);
+}
 
 #[test]
 fn dense_note_print_under_host_allocation_guard() {

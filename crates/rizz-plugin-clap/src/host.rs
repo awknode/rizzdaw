@@ -11,11 +11,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use clack_extensions::audio_ports::{AudioPortRescanFlags, HostAudioPorts, HostAudioPortsImpl};
 use clack_extensions::gui::{GuiSize, HostGui, HostGuiImpl};
 use clack_extensions::latency::{HostLatency, HostLatencyImpl};
-pub(crate) use clack_extensions::note_ports::HostNotePorts;
+use clack_extensions::note_ports::{NoteDialects, NotePortRescanFlags};
 use clack_extensions::params::{
     HostParams, HostParamsImplMainThread, HostParamsImplShared, ParamClearFlags, ParamRescanFlags,
 };
 use clack_extensions::state::{HostState, HostStateImpl};
+use clack_host::extensions::prelude::*;
 use clack_host::prelude::*;
 
 /// Pending plugin requests, set from any thread.
@@ -114,6 +115,61 @@ pub(crate) struct HostMainThread {
 }
 
 impl MainThreadHandler<'_> for HostMainThread {}
+
+// clack-extensions 0.2.0 registers &&clap_host_note_ports, exposing a
+// pointer to the table in place of the first callback. Use a direct table
+// for both hosts until the pinned implementation is fixed.
+#[derive(Clone, Copy)]
+pub(crate) struct HostNotePorts;
+
+// SAFETY: registration-only marker for the host side of ext/note-ports.h.
+unsafe impl Extension for HostNotePorts {
+    type ExtensionSide = HostExtensionSide;
+    const IDENTIFIERS: &[&std::ffi::CStr] = &[c"clap.note-ports"];
+
+    unsafe fn from_raw(_: RawExtension<Self::ExtensionSide>) -> Self {
+        Self
+    }
+}
+
+#[repr(C)]
+struct NotePortCallbacks {
+    supported_dialects: unsafe extern "C" fn(*const clap_host) -> u32,
+    rescan: unsafe extern "C" fn(*const clap_host, u32),
+}
+
+// SAFETY: static clap_host_note_ports layout, in ABI order. The rescan
+// callback is specialized to the same host that registers this table.
+unsafe impl<H> ExtensionImplementation<H> for HostNotePorts
+where
+    for<'a> H: HostHandlers<MainThread<'a> = HostMainThread>,
+{
+    const IMPLEMENTATION: RawExtensionImplementation =
+        RawExtensionImplementation::new(&NotePortCallbacks {
+            supported_dialects,
+            rescan: rescan_notes::<H>,
+        });
+}
+
+unsafe extern "C" fn supported_dialects(_: *const clap_host) -> u32 {
+    NoteDialects::CLAP.bits()
+}
+
+unsafe extern "C" fn rescan_notes<H>(host: *const clap_host, flags: u32)
+where
+    for<'a> H: HostHandlers<MainThread<'a> = HostMainThread>,
+{
+    if NotePortRescanFlags::from_bits_retain(flags).contains(NotePortRescanFlags::ALL) {
+        // SAFETY: CLAP calls rescan on the main thread with the live host
+        // that supplied the extension. Clack owns the instance and handler.
+        unsafe {
+            HostWrapper::<H>::handle_main_thread(host, |main| {
+                main.flags.ports_invalid.store(true, Ordering::Release);
+                Ok(())
+            });
+        }
+    }
+}
 
 impl HostLatencyImpl for HostMainThread {
     fn changed(&self) {
