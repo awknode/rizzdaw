@@ -34,6 +34,8 @@ pub trait Oscillator: Send {
 pub struct Osc {
     phases: [f64; 16],
     starting: bool,
+    separate_energy: f64,
+    mixed_energy: f64,
 }
 
 fn unit(x: f32) -> f32 {
@@ -41,6 +43,8 @@ fn unit(x: f32) -> f32 {
 }
 
 // Return read phase and worst local rate multiplier for mip selection.
+// Mips don't band-limit hard resets or a warped fundamental above Nyquist;
+// the saw alias guarantee applies to unwarped playback.
 fn warp(x: f64, mode: Warp, a: f64) -> (f64, f64) {
     match mode {
         Warp::None => (x, 1.),
@@ -70,6 +74,8 @@ impl Oscillator for Osc {
             *phase = ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64;
         }
         self.starting = true;
+        self.separate_energy = 0.;
+        self.mixed_energy = 0.;
     }
     fn next(&mut self, tables: &Tables, step: f64, p: OscParams) -> [f32; 2] {
         if !step.is_finite() {
@@ -87,7 +93,7 @@ impl Oscillator for Osc {
         let blend = unit(p.blend);
         let mut out = [0.; 2];
         let mut power = 0.;
-        let mut coherent = 0.;
+        let mut separate = 0.;
         for (i, phase) in self.phases[..n].iter_mut().enumerate() {
             // Symmetric grid; the innermost pair shares the centre role
             // for even stacks. A duet blends directly between its two voices.
@@ -112,13 +118,30 @@ impl Oscillator for Osc {
             out[0] += l * sample;
             out[1] += r * sample;
             power += gain * gain;
-            coherent += (l + r) * 0.5;
+            separate += (f64::from(gain) * f64::from(sample)).powi(2);
         }
-        let norm = if cents == 0. && unit(p.random) == 0. {
-            coherent
-        } else {
-            power.sqrt()
-        };
+        // Compare the actual stereo sum with the same voices in isolation.
+        // Three carrier cycles average the waveform but follow slow beating.
+        // Phase scatter is already latched in phases: neither changing random
+        // nor crossing zero detune implies any change in coherence.
+        let mut norm = power.sqrt();
+        if n > 1 {
+            let [l, r] = out.map(f64::from);
+            let mixed = (l * l + r * r) * 0.5;
+            let alpha = (step.abs() / 3.).clamp(1e-6, 0.125);
+            self.separate_energy += alpha * (separate - self.separate_energy);
+            self.mixed_energy += alpha * (mixed - self.mixed_energy);
+            // Bound boost at cancellation nulls; retire silent histories
+            // well before they can reach the subnormal range.
+            if self.separate_energy > 1e-90 {
+                norm *= (self.mixed_energy / self.separate_energy)
+                    .sqrt()
+                    .max(1. / 6.) as f32;
+            } else {
+                self.separate_energy = 0.;
+                self.mixed_energy = 0.;
+            }
+        }
         out.map(|s| {
             let y = s / norm;
             if y.is_normal() { y } else { 0. }
@@ -198,16 +221,89 @@ mod tests {
     #[test]
     fn unison_level() {
         let bank = Tables::build(&[sine()]).unwrap();
-        for unison in 1..=16 {
+        // Two seconds from onset, including the correlated attack and partial
+        // beat periods at low pitches. No warm-up or pitch-dependent window.
+        for hz in [55., 110., 220., 440., 880.] {
+            for unison in 1..=16 {
+                let mut osc = Osc::default();
+                let power: f64 = (0..96000)
+                    .map(|_| {
+                        let [l, r] = osc.next(&bank, hz / 48000., OscParams { unison, ..P });
+                        f64::from(l * l + r * r)
+                    })
+                    .sum();
+                let db = 10. * (power / 96000.).log10();
+                assert!(db.abs() <= 1., "{hz} Hz, {unison}: {db} dB");
+            }
+        }
+    }
+
+    #[test]
+    fn held_note_gain_crossings() {
+        let bank = Tables::build(&[sine()]).unwrap();
+        let seed = Seed {
+            note_tick: 960,
+            key: 57,
+        };
+        let mut osc = Osc::default();
+        let mut reference = Osc::default();
+        let step = 1. / 192.;
+        crate::alloc_guard::assert_no_alloc(|| {
+            for start in [0., 1.] {
+                osc.reset(seed);
+                reference.reset(seed);
+                let mut last = 0.;
+                for i in 0..4800 {
+                    // First crossing exactly at a peak for aligned phases. Hold
+                    // detune long enough to lose alignment before ramping down.
+                    let ramp = ((i as f32 - 47.).min(3900. - i as f32) / 240.).clamp(0., 1.);
+                    let p = OscParams {
+                        unison: 16,
+                        spread: 0.,
+                        random: start,
+                        detune_cents: 10. * ramp,
+                        ..P
+                    };
+                    let actual = osc.next(
+                        &bank,
+                        step,
+                        OscParams {
+                            random: start + (1. - 2. * start) * ramp,
+                            ..p
+                        },
+                    );
+                    assert_eq!(actual, reference.next(&bank, step, p));
+                    if i > 0 {
+                        assert!((actual[0] - last).abs() < 0.08, "sample {i}");
+                    }
+                    if i == 48 && start == 0. {
+                        assert!((actual[0] - 1.).abs() < 1e-5);
+                    }
+                    last = actual[0];
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn fractional_sync_restarts_and_mirror_interpolates() {
+        let bank = Tables::build(&[sine()]).unwrap();
+        for (mode, amount, phase) in [(Warp::Sync, 0.5, 3.375_f64), (Warp::Mirror, 0.5, 0.625)] {
             let mut osc = Osc::default();
-            let power: f64 = (0..96000)
-                .map(|_| {
-                    let [l, r] = osc.next(&bank, 880. / 48000., OscParams { unison, ..P });
-                    f64::from(l * l + r * r)
-                })
-                .sum();
-            let db = 10. * (power / 96000.).log10();
-            assert!(db.abs() <= 1., "{unison}: {db} dB");
+            let p = OscParams {
+                warp: mode,
+                amount,
+                ..P
+            };
+            for _ in 0..96 {
+                osc.next(&bank, 1. / 128., p);
+            }
+            let expected = (phase * std::f64::consts::TAU).sin() as f32;
+            assert!((osc.next(&bank, 1. / 128., p)[0] - expected).abs() < 1e-5);
+            for _ in 97..128 {
+                osc.next(&bank, 1. / 128., p);
+            }
+            assert!(osc.next(&bank, 1. / 128., p)[0].abs() < 1e-5);
         }
     }
 
@@ -256,7 +352,12 @@ mod tests {
                 }
                 assert_eq!(out, reference);
                 assert!(
-                    osc.next(&bank, f64::INFINITY, OscParams { pos: f32::NAN, ..P })
+                    osc.next(&bank, f64::INFINITY, P)
+                        .iter()
+                        .all(|x| x.is_finite())
+                );
+                assert!(
+                    osc.next(&bank, 0.01, OscParams { pos: f32::NAN, ..P })
                         .iter()
                         .all(|x| x.is_finite())
                 );
