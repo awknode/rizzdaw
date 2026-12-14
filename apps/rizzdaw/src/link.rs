@@ -27,7 +27,6 @@ pub(crate) struct Link {
 
 struct Dialog {
     allow: bool,
-    proposals: bool,
     focus: bool,
     error: Option<&'static str>,
 }
@@ -73,12 +72,9 @@ impl Dialog {
                 ui.colored_label(WARNING, "Playback can start without another prompt.");
             });
         }
-        if server.is_none_or(|server| server.review.is_some()) {
+        if server.is_some_and(|server| server.review.is_some()) {
             signal::inset().show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                if server.is_none() {
-                    ui.checkbox(&mut self.proposals, signal::field("Allow clip gain proposals"));
-                }
                 ui.label("Share selected clip and track IDs and gains. Only you can accept a gain change in the arrangement.");
             });
         }
@@ -121,7 +117,6 @@ impl Link {
     pub fn open(&mut self) {
         self.dialog = Some(Dialog {
             allow: false,
-            proposals: false,
             focus: true,
             error: None,
         });
@@ -216,11 +211,7 @@ impl Link {
                     ui.colored_label(DANGER, error);
                 }
                 ui.horizontal_wrapped(|ui| {
-                    let label = if dialog.proposals && dialog.allow {
-                        "Start with transport and proposals…"
-                    } else if dialog.proposals {
-                        "Start with proposals…"
-                    } else if dialog.allow {
+                    let label = if dialog.allow {
                         "Start with transport…"
                     } else {
                         "Start · Status only…"
@@ -235,7 +226,7 @@ impl Link {
         } else if close || result.should_close() {
             self.dialog = None;
         } else if start {
-            match pair(session, dialog.allow, dialog.proposals) {
+            match pair(session, dialog.allow) {
                 Ok(Some(server)) => {
                     self.server = Some(server);
                     self.dialog = None;
@@ -307,7 +298,7 @@ fn local_action(ctx: &Context) -> bool {
     })
 }
 
-fn pair(session: &Session, allow: bool, proposals: bool) -> Result<Option<Server>, &'static str> {
+fn pair(session: &Session, allow: bool) -> Result<Option<Server>, &'static str> {
     let dir = pairing::directory(&session.paths)?;
     let path = rfd::FileDialog::new()
         .set_title("Save a private Agent Link pairing file")
@@ -318,6 +309,5 @@ fn pair(session: &Session, allow: bool, proposals: bool) -> Result<Option<Server
         ))
         .add_filter("Agent Link", &["json"])
         .save_file();
-    path.map(|p| Server::start(session, &p, allow, proposals))
-        .transpose()
+    path.map(|p| Server::start(session, &p, allow)).transpose()
 }

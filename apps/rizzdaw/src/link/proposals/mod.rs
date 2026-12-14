@@ -219,6 +219,7 @@ impl Review {
         Self::paired(Instant::now() + REVIEW_TIME)
     }
 
+    #[cfg(test)]
     pub(super) fn paired(expires: Instant) -> Self {
         Self {
             epoch: Uuid::new_v4(),

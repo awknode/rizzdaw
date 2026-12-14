@@ -97,7 +97,7 @@ Source Git tree IDs at base: `examples/night-market` (project and 38 WAVs)
 - [CLAP layout matrix](../../crates/rizz-plugin-clap/tests/clap_layout.rs)
   `layouts` checks a timed gain event on Key and automated instrument prints
   on Aux/Multi. It requires the full matrix; this one-file setup is insufficient.
-- These existing tests were not rerun. They do not establish live loop timing,
-  lane automation and printing together on this song with Key. Placeholder
-  pass-through audio, GUI indication, physical playback, listening and non-glibc
-  loader evidence remain unverified here.
+- The [desktop continuation](T-202-loop-journey-linux.md) checks automation,
+  two controlled loop wraps and the complete freeze print on Glass canopy.
+  Placeholder pass-through audio, GUI indication, physical playback,
+  listening and non-glibc loader evidence remain unverified here.

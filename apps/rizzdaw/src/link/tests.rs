@@ -64,7 +64,7 @@ fn proposal_round_trip_and_real_local_buttons() {
     let path = pairing::directory(&app.session.paths)
         .unwrap()
         .join("gain.json");
-    app.link.server = Some(Server::start(&app.session, &path, false, true).unwrap());
+    app.link.server = Some(Server::review_fixture(&app.session, &path).unwrap());
     let pair = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     h.run_steps(6);
     let hello = roundtrip(
@@ -216,7 +216,7 @@ fn pair_app(app: &mut RizzApp, allow: bool) -> Value {
     let path = pairing::directory(&app.session.paths)
         .unwrap()
         .join("fresh.json");
-    app.link.server = Some(Server::start(&app.session, &path, allow, false).unwrap());
+    app.link.server = Some(Server::start(&app.session, &path, allow).unwrap());
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
@@ -235,6 +235,34 @@ fn proposals_require_separate_consent_even_with_transport() {
     assert_eq!(reply["error"]["code"], "proposals_denied");
     assert!(reply.get("epoch").is_none());
     assert!(!app.session.is_dirty());
+}
+
+#[test]
+fn legacy_pairings_reject_every_proposal_verb_without_negotiation() {
+    for transport in [false, true] {
+        let dir = stage();
+        let mut app = RizzApp::null_audio(&Context::default(), dir.path()).unwrap();
+        let pair = pair_app(&mut app, transport);
+        let epoch = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        let server = app.link.server.as_mut().unwrap();
+        server.poll(&mut app.session, true);
+        for request in [
+            json!({"action":"negotiate"}),
+            json!({"action":"selection","params":{"epoch":epoch,"offset":0}}),
+            json!({"action":"receipt","params":{"epoch":epoch,"operation_id":id}}),
+            json!({"action":"propose","params":{"epoch":epoch,"operation_id":id,
+                "target":Uuid::new_v4(),"expected_generation":1,"gain_db":-3}}),
+        ] {
+            let mut request = request;
+            request["capability"] = json!("clip_gain.v1");
+            let reply = roundtrip(&pair, request, || server.poll(&mut app.session, true));
+            assert_eq!(reply["error"]["code"], "proposals_denied", "{reply}");
+            assert!(reply.get("epoch").is_none() && reply.get("items").is_none());
+            assert!(server.review.is_none());
+        }
+        assert!(!app.session.is_dirty());
+    }
 }
 
 #[test]
@@ -262,9 +290,7 @@ fn palette_consent_is_keyboard_accessible_and_never_remembered() {
     h.run_steps(3);
     h.key_press(Key::Tab);
     h.run_steps(3);
-    assert!(h.get_by_label("Allow clip gain proposals").is_focused());
-    h.key_press(Key::Tab);
-    h.run_steps(3);
+    assert!(h.query_by_label("Allow clip gain proposals").is_none());
     assert!(h.get_by_label("Start with transport…").is_focused());
     h.key_press(Key::Escape);
     h.run_steps(3);
@@ -360,12 +386,12 @@ fn pairing_and_status_are_private_fresh_and_read_only() {
     let token = pair["token"].as_str().unwrap();
     assert_eq!(token.len(), 32);
     assert_eq!(uuid::Uuid::parse_str(token).unwrap().get_version_num(), 4);
-    assert!(Server::start(&app.session, &path, true, false).is_err());
+    assert!(Server::start(&app.session, &path, true).is_err());
     assert_eq!(
         serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(),
         pair
     );
-    assert!(Server::start(&app.session, &dir.path().join("outside.json"), true, false).is_err());
+    assert!(Server::start(&app.session, &dir.path().join("outside.json"), true).is_err());
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

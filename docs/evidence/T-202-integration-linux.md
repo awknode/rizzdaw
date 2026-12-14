@@ -68,3 +68,107 @@ passed 76. Formatting, Clippy, deny and cleanroom exited 0. Log:
 `6d2c37c`. A temporary Git repository accepted the exact staged PNG and
 rejected both a one-byte change at the same path and the identical blob at
 `other.png` (exit 1 each). The published Windows PNG is byte-identical.
+
+## Reset and asset gate rerun
+
+At `6d2c37c` in `arch-recheck`,
+`bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 xvfb-run -a bash scripts/check-linux.sh`
+exited 0. Workspace: 1,352 passed, 0 failed and 26 ignored. Persistence
+fault injection: 76 passed. Formatting, Clippy, deny and cleanroom (1,884
+files) exited 0. Log: `/tmp/opencode/core-gate-6d2c37c.log`.
+
+In `core`, at `6d2c37c`, with `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/core-clean-0ff9657 CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1`:
+
+```sh
+cargo test --locked -p rizz-audio-io --test hygiene
+cargo test --locked -p rizzdaw --lib -- paged stretch::
+```
+
+Both exited 0 (1 and 38 passed). The target directory name identifies the
+original clean build, not the source revision. At `b265273`, same prefix:
+
+```sh
+cargo test --locked -p rizzdaw --lib -- paged stretch:: capture::preview
+cargo test --locked -p rizz-media
+cargo clippy --locked -p rizz-media -p rizzdaw --lib --tests --no-deps -- -D warnings
+```
+
+All exited 0: 42 desktop and 47 media tests passed, none ignored. Includes
+the replacement between hash and decode, the exact snapshot budget and
+invalidation during device setup. Logs: `/tmp/opencode/core-focused-{6d2c37c,b265273}.log`.
+Independent review at `b2976b3` found no remaining blocker in these changes.
+See [Key export and missing state](T-202-plugin-journey-linux.md) and
+[resident/paged comparisons](T-202-media-journey-linux.md) on this build.
+
+At `29eee54` in `arch-verified`, `python3 -B -m unittest discover -s tools -p 'test_*.py'`
+and `python3 -B benches/perf/test_matrix.py` exited 0 (64 and 9 passed).
+
+## Recovery fixtures with the real scanner policy
+
+From `arch-recheck`, with `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 RIZZ_FLOW_BIN=$PWD/target/debug RIZZ_LIBRARY_FIXTURE=$PWD/target/debug/librizz_test_plugin.so xvfb-run -a`:
+
+```sh
+# 29eee54
+cargo build --locked -p rizzdaw-cli -p rizz-test-plugin -p rizzdaw
+cargo test --locked -p rizzdaw --lib -- --ignored audio::tests:: session::lanes:: session::library::
+# 44da2ad
+cargo test --locked -p rizzdaw --lib -- --ignored audio::tests:: session::lanes::tests::automated_clap session::library::
+cargo test --locked -p rizzdaw --test export --test plugin_state --test journeys --no-fail-fast -- --ignored
+cargo clippy --locked -p rizzdaw --lib --tests --no-deps -- -D warnings
+```
+
+Build exited 0. First run exited 101: two passed, three recovery tests
+failed with `Plugin(NotFound("org.rizzdaw.test-plugin"))`. The helper tried
+to host Cargo's raw library filename. The provenance check expects a module
+named with the `.clap` extension. Each test now copies that library into a
+private staging directory as `recovery.clap` and keeps it until host teardown.
+All original assertions and the production scanner remain in force. Final
+three commands exited 0: five library, three export, seven plugin state and
+one journey test passed. Logs: `/tmp/opencode/core-ignored-29eee54.log` and
+`/tmp/opencode/core-ignored-repair.log`. The new [Night Market loop test](T-202-loop-journey-linux.md)
+uses the optional Key module and runs separately.
+
+The generated parity command above was also run in `arch-delivery` at
+`b2976b3e88cb1b652db201f82bb405fe181fa823` with that `--revision` and fresh
+output directory `/tmp/opencode/q1-b2976b3`. Exit 0, 70 renders, all 140
+comparisons identical to their references. CLI SHA-256
+`1be5108c9fbf756a5f1a81f1ad1f3f23818ed71e5bb96f3b50063a57427d4a4d`.
+
+## Arrange timing and complete retest
+
+`29eee54` in `core`: with `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/core-clean-0ff9657 CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 xvfb-run -a`,
+`bash scripts/check-linux.sh` exited 1. Workspace 1,354 passed, 1 failed,
+27 ignored. All 76 fault tests passed. Arrange zoom sweep p95 was 101.51 ms
+against the 100 ms debug ceiling. At `7f610b8`, same prefix and identical
+UI sources, `cargo test --locked -p rizz-ui --test arrange_perf -- --nocapture`
+passed: p50 19.73, p95 49.42, p99 70.52 and max 102.26 ms. The variation on
+this VM does not establish release performance.
+
+At `7f610b8` in `arch-recheck`, `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 xvfb-run -a bash scripts/check-linux.sh`
+exited 0, with 1,355 passed, 28 ignored, 76 fault tests passed and 1,891 files
+scanned by cleanroom. Logs: `/tmp/opencode/core-gate-{29eee54,7f610b8}.log`.
+
+## Link version boundary
+
+The owner requires fresh v2 keys and both peers authenticated on the same
+connection for proposals. V1 status and optional playback remain available.
+At `c2e14d4`, the dialog still offered proposals. At `74427c5`, the only
+constructor enabling local review is compiled exclusively for tests. The
+production constructor takes no proposal flag. The four verbs are denied
+with either transport setting. The keyboard path goes straight from transport
+consent to the appropriate Start action. Independent review confirmed the
+constructor boundary. The [native v2 implementation](../changes/CR-draft-T-195.md)
+still requires dependency and platform review.
+
+In `core`, with `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/core-clean-0ff9657 CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1`:
+
+```sh
+cargo test --locked -p rizzdaw --lib -- palette_consent_is_keyboard_accessible legacy_pairings_reject_every_proposal_verb  # red: one failed, one passed
+cargo fmt --all -- --check
+cargo test --locked -p rizzdaw --lib link::
+cargo clippy --locked -p rizzdaw --lib --tests --no-deps -- -D warnings
+```
+
+Red exit 101. Last three exited 0; all 20 Link tests passed. In `arch-recheck`,
+`bash /tmp/opencode/rd-env python3 -B scripts/check-mcp.py --cli "$PWD/target/debug/rizzdaw-cli"`
+exited 0, including status and transport. Logs: `/tmp/opencode/core-v1-{red,check}.log`.

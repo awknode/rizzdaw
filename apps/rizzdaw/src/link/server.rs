@@ -39,12 +39,8 @@ pub(super) struct Server {
 }
 
 impl Server {
-    pub fn start(
-        session: &Session,
-        path: &Path,
-        allow: bool,
-        proposals: bool,
-    ) -> Result<Self, &'static str> {
+    /// A v1 bearer permits status and optionally playback, never proposals.
+    pub fn start(session: &Session, path: &Path, allow: bool) -> Result<Self, &'static str> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| START_ERROR)?;
         listener.set_nonblocking(true).map_err(|_| START_ERROR)?;
         let port = listener.local_addr().map_err(|_| START_ERROR)?.port();
@@ -98,8 +94,17 @@ impl Server {
             project: session.project_path().map(Path::to_owned),
             expires,
             allow,
-            review: proposals.then(|| Review::paired(expires)),
+            review: None,
         })
+    }
+
+    // Preserve the original loopback regression harness for local review and
+    // audition. This constructor is absent from shipped desktop binaries.
+    #[cfg(test)]
+    pub(super) fn review_fixture(session: &Session, path: &Path) -> Result<Self, &'static str> {
+        let mut server = Self::start(session, path, false)?;
+        server.review = Some(Review::paired(server.expires));
+        Ok(server)
     }
 
     pub fn active(&self, session: &Session) -> bool {

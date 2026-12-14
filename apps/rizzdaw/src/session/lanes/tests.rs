@@ -3,6 +3,9 @@ use crate::{AppOptions, AppPaths};
 use rizz_ui::model::{ModelAction, Selection, UiModel};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+mod loop_journey;
+
 #[test]
 fn punch_preserves_the_envelope_outside_the_write_and_coalesces_holds() {
     let mut lane = Lane {
