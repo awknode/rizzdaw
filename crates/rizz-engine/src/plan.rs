@@ -198,7 +198,30 @@ impl<T> RtCell<T> {
 pub(crate) enum DeviceProc {
     Instrument(Box<crate::instrument::Player>),
     Builtin(Box<dyn Processor>),
-    Plugin(Box<dyn PluginProcessor>),
+    Plugin(Effect),
+}
+
+/// Keep timing support on native checkouts without changing the frozen
+/// processor contract or requiring custom providers to implement it.
+pub(crate) enum Effect {
+    Managed(Box<rizz_plugin_clap::host_service::ManagedProcessor>),
+    Generic(Box<dyn PluginProcessor>),
+}
+
+impl Effect {
+    pub(crate) fn process(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        events: &[rizz_core::plugin_api::ParamEvent],
+        time: rizz_plugin_clap::PluginTransport,
+    ) {
+        match self {
+            Self::Managed(p) => p.process_at(inputs, outputs, frames, events, time),
+            Self::Generic(p) => p.process(inputs, outputs, frames, events),
+        }
+    }
 }
 
 /// Identity used to decide whether a device instance can carry over.
@@ -435,6 +458,7 @@ pub struct RenderPlan {
     generation: u64,
     pub(crate) config: EngineConfig,
     pub(crate) time_map: ConstantTempoMap,
+    pub(crate) sync_plugins: bool,
     pub(crate) loop_samples: Option<(i64, i64)>,
     pub(crate) loop_enabled: bool,
     pub(crate) tracks: Vec<TrackInfo>,
@@ -967,6 +991,11 @@ impl Compiler<'_> {
             tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
         track_index.sort_by_key(|a| a.0);
 
+        let sync_plugins = tracks
+            .iter()
+            .flat_map(|t| &t.devices)
+            .chain(&master.devices)
+            .any(|d| d.has_instance && matches!(d.sig, DeviceSig::Plugin { .. }));
         let loop_samples = doc.loop_range().map(|(s, e)| {
             (
                 time_map.ticks_to_samples(s).get(),
@@ -978,6 +1007,7 @@ impl Compiler<'_> {
             generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
             config: cfg,
             time_map,
+            sync_plugins,
             loop_samples,
             loop_enabled: doc.loop_enabled(),
             tracks,
@@ -1276,9 +1306,12 @@ impl Compiler<'_> {
                     plugin_id,
                     instance,
                     ..
-                } => match if let Some(host) = instrument_host {
+                } => match if let Some(host) = self.plugins.instrument_host() {
                     host.checkout_processor(*instance, cfg.sample_rate, cfg.max_block)
                         .map(|(p, latency)| {
+                            if instrument_host.is_none() {
+                                return (DeviceProc::Plugin(Effect::Managed(p)), latency);
+                            }
                             (
                                 DeviceProc::Instrument(Box::new(crate::instrument::Player::new(
                                     p,
@@ -1300,7 +1333,12 @@ impl Compiler<'_> {
                 } else {
                     self.plugins
                         .checkout(slot, cfg.sample_rate, cfg.max_block)
-                        .map(|pd| (DeviceProc::Plugin(pd.processor), pd.latency_samples))
+                        .map(|pd| {
+                            (
+                                DeviceProc::Plugin(Effect::Generic(pd.processor)),
+                                pd.latency_samples,
+                            )
+                        })
                 } {
                     Ok((processor, latency)) => (
                         Some(processor),

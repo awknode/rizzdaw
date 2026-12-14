@@ -18,7 +18,7 @@ use vst3::Steinberg::Vst::{
 use vst3::Steinberg::{kInvalidArgument, kNotImplemented, kResultFalse, kResultOk, tresult};
 use vst3::{Class, ComRef, ComWrapper};
 
-use crate::{CHANGE_QUEUE_CAPACITY, InstrumentEvents, PARAM_QUEUE_CAPACITY};
+use crate::{CHANGE_QUEUE_CAPACITY, InstrumentEvents, PARAM_QUEUE_CAPACITY, PluginTransport};
 use params::Changes;
 
 mod params;
@@ -116,7 +116,7 @@ impl Notes {
         })
     }
 
-    fn push(&self, offset: i32, id: i32, pitch: i16, velocity: f32) {
+    fn push(&self, offset: i32, id: i32, pitch: i16, velocity: f32, ppq: f64) {
         let i = self.count.get();
         let Some(slot) = self.events.get(i) else {
             return;
@@ -155,7 +155,7 @@ impl Notes {
         slot.set(Event {
             busIndex: 0,
             sampleOffset: offset,
-            ppqPosition: 0.0,
+            ppqPosition: ppq,
             flags: 0,
             r#type: kind as u16,
             __field0: data,
@@ -241,18 +241,36 @@ impl VstProcessor {
 
     pub(crate) const PRINT_EVENT_LIMIT: usize = BLOCK_EVENTS;
 
-    pub(crate) fn play(&mut self, l: &mut [f32], r: &mut [f32], events: &InstrumentEvents) {
+    pub(crate) fn play(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        events: &InstrumentEvents,
+        time: Option<PluginTransport>,
+    ) {
         let frames = l.len().min(r.len());
-        self.render(&[], &mut [l, r], frames, &[], Some(events));
+        self.process_audio(&[], &mut [l, r], frames, &[], Some(events), time);
     }
 
-    fn render(
+    pub(crate) fn render(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        events: &[ParamEvent],
+        time: Option<PluginTransport>,
+    ) {
+        self.process_audio(inputs, outputs, frames, events, None, time);
+    }
+
+    fn process_audio(
         &mut self,
         inputs: &[&[f32]],
         outputs: &mut [&mut [f32]],
         frames: usize,
         events: &[ParamEvent],
         timeline: Option<&InstrumentEvents>,
+        time: Option<PluginTransport>,
     ) {
         let frames = outputs.iter().map(|b| b.len()).fold(frames, usize::min);
         let mut params = events.iter().take(BLOCK_EVENTS).peekable();
@@ -271,6 +289,8 @@ impl VstProcessor {
                 break;
             }
             let end = offset + n;
+            let block = time.map(|t| t.offset(offset));
+            let mut context = block.map(PluginTransport::vst);
             self.automation.reset(n as i32);
             self.feedback.reset(n as i32);
             self.notes.count.set(0);
@@ -301,6 +321,7 @@ impl VstProcessor {
                 let Some(at) = (e.header().time() as usize).checked_sub(offset) else {
                     continue;
                 };
+                let ppq = block.map_or(0.0, |t| t.offset(at).ppq());
                 match e.as_core_event() {
                     Some(CoreEventSpace::ParamValue(p)) => {
                         if let Some(id) = p.param_id() {
@@ -309,12 +330,17 @@ impl VstProcessor {
                     }
                     Some(CoreEventSpace::NoteOn(on)) => {
                         let note = on.as_raw();
-                        self.notes
-                            .push(at as i32, note.note_id, note.key, note.velocity as f32);
+                        self.notes.push(
+                            at as i32,
+                            note.note_id,
+                            note.key,
+                            note.velocity as f32,
+                            ppq,
+                        );
                     }
                     Some(CoreEventSpace::NoteOff(off)) => {
                         let note = off.as_raw();
-                        self.notes.push(at as i32, note.note_id, note.key, 0.0);
+                        self.notes.push(at as i32, note.note_id, note.key, 0.0, ppq);
                     }
                     _ => {}
                 }
@@ -363,7 +389,7 @@ impl VstProcessor {
                     null_mut()
                 },
                 outputEvents: null_mut(),
-                processContext: null_mut(),
+                processContext: context.as_mut().map_or(null_mut(), std::ptr::from_mut),
             };
             // SAFETY: the checkout retains the active processor, and the
             // buffers, pointers and lists above live for the entire call.

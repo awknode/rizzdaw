@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use crate::{
-    ClapInstance, ClapProcessor, InstrumentEvents,
+    ClapInstance, ClapProcessor, InstrumentEvents, PluginTransport,
     processor::Keyboard,
     vst3::{VstInstance, VstProcessor},
 };
-use rizz_core::plugin_api::{PluginError, PluginInstance, PluginProcessor};
+use rizz_core::plugin_api::{ParamEvent, PluginError, PluginInstance, PluginProcessor};
 
 pub(crate) trait NativeInstance: PluginInstance {
     fn is_active(&self) -> bool;
@@ -21,7 +21,21 @@ pub(crate) trait NativeInstance: PluginInstance {
 }
 
 pub(crate) trait NativeProcessor: PluginProcessor {
-    fn play(&mut self, left: &mut [f32], right: &mut [f32], events: &InstrumentEvents);
+    fn play(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        events: &InstrumentEvents,
+        time: Option<PluginTransport>,
+    );
+    fn effect(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+        events: &[ParamEvent],
+        time: PluginTransport,
+    );
 }
 
 macro_rules! backend {
@@ -53,8 +67,24 @@ macro_rules! backend {
             }
         }
         impl NativeProcessor for $processor {
-            fn play(&mut self, left: &mut [f32], right: &mut [f32], events: &InstrumentEvents) {
-                <$processor>::play(self, left, right, events);
+            fn play(
+                &mut self,
+                left: &mut [f32],
+                right: &mut [f32],
+                events: &InstrumentEvents,
+                time: Option<PluginTransport>,
+            ) {
+                <$processor>::play(self, left, right, events, time);
+            }
+            fn effect(
+                &mut self,
+                inputs: &[&[f32]],
+                outputs: &mut [&mut [f32]],
+                frames: usize,
+                events: &[ParamEvent],
+                time: PluginTransport,
+            ) {
+                <$processor>::render(self, inputs, outputs, frames, events, Some(time));
             }
         }
     };
