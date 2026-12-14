@@ -43,6 +43,7 @@ pub mod linked;
 #[derive(Debug, Clone)]
 pub struct DocumentController {
     undo: UndoStack,
+    generation: Option<u64>,
     view: DocView,
     selection: Selection,
     clipboard: Option<ClipboardContents>,
@@ -62,6 +63,15 @@ pub struct DocumentController {
     pub import_requests: Vec<(Vec<std::path::PathBuf>, Option<TrackId>, i64)>,
 }
 
+// This is a stamp, not synchronization for the document. Cloned controllers
+// stage independent transactions; their first edits must get distinct IDs.
+fn next_generation() -> Option<u64> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .ok()
+}
+
 impl DocumentController {
     /// A controller over `doc`, with a clean undo stack (the document is
     /// treated as just-saved).
@@ -69,6 +79,7 @@ impl DocumentController {
     pub fn new(doc: Arc<Document>) -> Self {
         let mut c = Self {
             undo: UndoStack::new(doc),
+            generation: next_generation(),
             view: DocView::empty(),
             selection: Selection::default(),
             clipboard: None,
@@ -106,6 +117,13 @@ impl DocumentController {
     #[must_use]
     pub fn document(&self) -> &Arc<Document> {
         self.undo.current()
+    }
+
+    /// Opaque in-process stamp for optimistic edits. Recheck alongside the
+    /// session epoch; a gesture in progress has no stable edit baseline.
+    #[must_use]
+    pub fn edit_generation(&self) -> Option<u64> {
+        self.generation.filter(|_| !self.undo.in_gesture())
     }
 
     /// Read-only access to the undo stack (labels, depths).
@@ -339,6 +357,7 @@ impl DocumentController {
     }
 
     fn after_document_change(&mut self) {
+        self.generation = next_generation();
         self.reproject();
         self.prune_selection();
     }
@@ -863,14 +882,20 @@ mod tests {
         let (doc, track, clip, _) = one_clip_doc();
         let mut c = DocumentController::new(doc.clone());
         let start = c.edit_generation().unwrap();
-        c.apply(ModelAction::Select(Selection::single(clip, track))).unwrap();
+        c.apply(ModelAction::Select(Selection::single(clip, track)))
+            .unwrap();
         c.mark_saved();
         c.apply(ModelAction::Undo).unwrap();
         assert_eq!(c.edit_generation(), Some(start));
         let mut draft = c.clone();
-        c.apply(ModelAction::BeginGesture("Move Clip".into())).unwrap();
+        c.apply(ModelAction::BeginGesture("Move Clip".into()))
+            .unwrap();
         assert_eq!(c.edit_generation(), None);
-        let moved = EditCommand::MoveClip { clip, dx: Ticks(240), to_track: None };
+        let moved = EditCommand::MoveClip {
+            clip,
+            dx: Ticks(240),
+            to_track: None,
+        };
         c.edit(moved.clone()).unwrap();
         assert_eq!(c.edit_generation(), None);
         c.apply(ModelAction::EndGesture).unwrap();
