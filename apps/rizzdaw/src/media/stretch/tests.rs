@@ -3,6 +3,8 @@ use crate::{AppOptions, AppPaths, Session};
 use rizz_core::{Db, FadeShape};
 use std::time::{Duration, Instant};
 
+mod native_range;
+
 fn settle(s: &mut Session) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while s.media.pending() > 0 || s.is_saving() {
