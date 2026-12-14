@@ -3200,6 +3200,7 @@ name = "rizz-dsp"
 version = "0.9.0"
 dependencies = [
  "rizz-core",
+ "rustfft",
 ]
 
 [[package]]
