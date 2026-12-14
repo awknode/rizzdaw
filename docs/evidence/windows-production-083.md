@@ -227,3 +227,23 @@ picker-fix and bounce commits) — **ALL PASSED**:
 
 The ignored count includes the crate-internal acceptance test, which is
 run explicitly with `--include-ignored` and passes all stages (above).
+
+## Packaging and publication
+
+- Release binaries built fresh from the tagged tree in the main checkout
+  (`scripts/package.ps1`, release profile, `--locked`): `rizzdaw.exe` and
+  `rizzdaw-cli.exe` both report 0.8.3.
+- Archive `rizzdaw-0.8.3-windows-x64.zip`: 60,907,095 bytes,
+  SHA-256 `442bd03489fcb9d3b239c08545080bd01e958469f206a3e6a87ed0be3c95369c`.
+- Pre-publication clean-directory verification: CLI version/validate/render
+  (384,000 frames, no clipping), scan-plugins 10 classes, GUI launch and
+  clean exit — all pass.
+- Post-publication independent verification: the archive was downloaded
+  from the published GitHub release, checksum matched exactly, extracted
+  into a second fresh directory; CLI validates and renders Night Market
+  (2,688,000 frames), scan finds all 10 plugin classes, GUI launches
+  responding and exits cleanly.
+- Main: merge `f89ea81`, website copy update `e4dadca` (content-only,
+  no Rust source difference; binaries exact for the tag).
+- Tag: `v0.8.3` (annotated) → `f89ea81`. Published release:
+  https://github.com/mojomast/rizzdaw/releases/tag/v0.8.3

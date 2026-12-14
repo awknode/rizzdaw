@@ -19,7 +19,7 @@ RELEASE = f'{GIT}/releases/tag/{TAG}'
 ASSETS = f'{GIT}/releases/download/{TAG}'
 WINDOWS_ZIP = f'{ASSETS}/rizzdaw-{VERSION}-windows-x64.zip'
 CHECKSUMS = f'{ASSETS}/SHA256SUMS.txt'
-PACKAGE_INFO = 'Windows 10/11 x64 · Portable ZIP · 34 MB'
+PACKAGE_INFO = 'Windows 10/11 x64 · Portable ZIP · 58 MB'
 SOURCE_ZIP = f'{GIT}/archive/refs/tags/{TAG}.zip'
 BUILD = f'{GIT}/blob/{TAG}/README.md#build-and-run'
 SESSION = json.loads((ROOT/'content/night-market.json').read_text(encoding='utf8'))
