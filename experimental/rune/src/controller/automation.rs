@@ -4,8 +4,8 @@ use super::DocumentController;
 use anyhow::{Context, Error, Result, ensure};
 use rizz_core::edit::DeviceTarget;
 use rizz_core::params::{ParamDesc, find_param};
-use rizz_core::{DeviceId, DeviceKind, Passthrough, Rgb, Track, TrackId};
-use rizz_engine::automation::{Lane, Lanes, MAX_LANES, PER_DEVICE, Parameter, Point};
+use rizz_core::{DeviceId, DeviceKind, Document, Passthrough, Rgb, Track, TrackId};
+use rizz_engine::automation::{Lane, Lanes, MAX_LANES, PER_DEVICE, Parameter, Point, Shape};
 use serde_json::{Map, Value};
 
 fn unlocked(data: &Passthrough, legacy: Option<&Map<String, Value>>) -> Result<()> {
@@ -177,6 +177,99 @@ impl DocumentController {
         if lane.points == before {
             return self.audio.ensure_ready();
         }
+        self.store_lane(target, owner, lane, "Edit effect automation")
+    }
+
+    /// Renew the engine's short monitoring lease without editing the base
+    /// parameter or compiling a plan for each sample.
+    pub fn monitor_automation(&self, lane: &Lane, value: Option<f64>) {
+        if let Parameter::Builtin { kind, key } = &lane.parameter
+            && let Some((id, _)) = find_param(rizz_dsp::builtin_params(*kind), key)
+        {
+            self.audio.plan.preview_lane(lane.device, id as u32, value);
+        }
+    }
+
+    /// Punch a completed monotonic pass into an existing envelope. Resolve
+    /// locks and ownership again, then submit exactly one plan/history entry.
+    pub fn record_automation(
+        &mut self,
+        snapshot: &std::sync::Arc<Document>,
+        target: DeviceTarget,
+        written: &Lane,
+    ) -> Result<()> {
+        ensure!(
+            std::sync::Arc::ptr_eq(snapshot, self.project()),
+            "Project changed during automation pass"
+        );
+        ensure!(
+            !self.history.in_gesture(),
+            "Finish the current gesture first"
+        );
+        let Parameter::Builtin { key, .. } = &written.parameter else {
+            anyhow::bail!("External automation is read-only");
+        };
+        let Resolved {
+            owner, desc, lane, ..
+        } = self.resolve_automation(target, written.device, key)?;
+        ensure!(
+            lane.parameter == written.parameter && !lane.points.is_empty(),
+            "Create an automation lane first"
+        );
+        let Some(first) = written.points.first() else {
+            return Ok(());
+        };
+        let last = written.points.last().context("Empty pass")?;
+        ensure!(
+            first.tick >= 0
+                && written.points.windows(2).all(|w| w[0].tick < w[1].tick)
+                && written
+                    .points
+                    .iter()
+                    .all(|p| (desc.min as f64..=desc.max as f64).contains(&p.value)),
+            "Invalid automation pass"
+        );
+        let mut merged = lane.clone();
+        merged
+            .points
+            .retain(|p| p.tick < first.tick || p.tick > last.tick);
+        // Return to the original curve immediately outside the punch, even
+        // when the interval replaces the first or last point in the lane.
+        for tick in [Some(first.tick - 1), last.tick.checked_add(1)]
+            .into_iter()
+            .flatten()
+            .filter(|&t| t >= 0)
+        {
+            let shape = lane
+                .points
+                .iter()
+                .rev()
+                .find(|p| p.tick <= tick)
+                .map_or(Shape::Step, |p| p.shape);
+            let value = lane
+                .at(tick)
+                .context("Missing lane")?
+                .clamp(desc.min.into(), desc.max.into());
+            merged
+                .put(Point { tick, value, shape })
+                .map_err(Error::msg)?;
+        }
+        for &point in &written.points {
+            merged.put(point).map_err(Error::msg)?;
+        }
+        if merged == lane {
+            return self.audio.ensure_ready();
+        }
+        self.store_lane(target, owner, merged, "Record effect automation")
+    }
+
+    fn store_lane(
+        &mut self,
+        target: DeviceTarget,
+        owner: Option<TrackId>,
+        lane: Lane,
+        label: &'static str,
+    ) -> Result<()> {
         let mut tracks = self.project().tracks().to_vec();
         let track = if let Some(id) = owner {
             tracks
@@ -194,7 +287,7 @@ impl DocumentController {
         if let Some(i) = data
             .lanes
             .iter()
-            .position(|l| l.device == device && l.parameter == lane.parameter)
+            .position(|l| l.device == lane.device && l.parameter == lane.parameter)
         {
             if lane.points.is_empty() {
                 data.lanes.remove(i);
@@ -208,7 +301,7 @@ impl DocumentController {
         *track = track.as_ref().clone().with_passthrough(payload).into();
         let next = self.project().as_ref().clone().with_tracks(tracks);
         self.audio.rebuild(&next)?;
-        self.history.push("Edit effect automation", next.into());
+        self.history.push(label, next.into());
         Ok(())
     }
 }
@@ -217,7 +310,6 @@ impl DocumentController {
 mod tests {
     use super::*;
     use rizz_core::BuiltinKind;
-    use rizz_engine::automation::Shape;
     use std::{fs, path::PathBuf, sync::Arc};
 
     struct Folder(PathBuf);
@@ -244,6 +336,50 @@ mod tests {
         value: 1500.,
         shape: Shape::Step,
     };
+
+    #[test]
+    fn pass_punches_only_covered_ticks_and_undo_restores_snapshot() -> Result<()> {
+        let (_dir, mut c) = session()?;
+        let t = DeviceTarget::Master;
+        let id = c.insert_builtin(t, 0, BuiltinKind::Filter)?;
+        let key = "freq_hz";
+        c.edit_automation(t, id, key, None, Some(A))?;
+        c.edit_automation(t, id, key, None, Some(B))?;
+        let doc = c.project().clone();
+        let mut pass = c.automation_lane(t, id, key)?;
+        pass.points = vec![
+            Point {
+                tick: 241,
+                value: 2000.,
+                ..A
+            },
+            Point {
+                tick: 719,
+                value: 3000.,
+                ..A
+            },
+        ];
+        c.record_automation(&doc, t, &pass)?;
+        let lane = c.automation_lane(t, id, key)?;
+        assert_eq!(lane.at(240), Some(750.));
+        assert_eq!(lane.at(480), Some(2500.));
+        assert_eq!(lane.at(720), Some(1250.));
+        assert_eq!(lane.points.last(), Some(&B));
+        assert!(c.record_automation(&doc, t, &pass).is_err());
+        assert!(c.undo()?);
+        assert!(Arc::ptr_eq(&doc, c.project()));
+        pass.points.reverse();
+        assert!(c.record_automation(&doc, t, &pass).is_err());
+        pass.points = vec![Point {
+            value: f64::NAN,
+            ..A
+        }];
+        assert!(c.record_automation(&doc, t, &pass).is_err());
+        assert!(Arc::ptr_eq(&doc, c.project()));
+        assert!(c.redo()?);
+        assert_eq!(c.automation_lane(t, id, key)?, lane);
+        Ok(())
+    }
 
     #[test]
     fn track_and_master_edits_are_atomic_and_survive_save() -> Result<()> {
