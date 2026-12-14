@@ -196,3 +196,6 @@ Re-ran the embedded Python schema and Rust contracts on the merged design:
 both block and seek tests rejected constant PCM. No runtime code changed.
 The 98-card validator, diff checks and asset checks passed. M1 still
 requires V4. Runtime, allocation, persistence and milestone gates are open.
+After both `task/T-217-nl-m0` (`efd1bd4`) and the preview (`b36bdc7`)
+were pushed, the retirement check passed and T-217's checkout was removed.
+Both branches retain all design and review commits.
