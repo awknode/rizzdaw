@@ -86,3 +86,19 @@ host changes separate. No frozen contract edited.
   example renders, PCM/hash comparisons, J7 or native gate run by reviewer.
 
 I did not access forbidden sources (§0.2).
+
+## Recheck at `88e91ec` — approve B0
+
+The shared dangling destination finding is closed. `git diff 60fef5f 88e91ec`
+shows output/send collision detection moved to `validate_targets` after
+resolution. An absent shared ID now survives `as_v1` and unchanged `apply`;
+a live Group matching the output is rejected. Send-list uniqueness and self
+checks remain intact. The regression checks identical passthrough bytes,
+two warnings and unity fallback, then restores that same Group and requires
+both target and graph validation to reject the duplicate. B1 must still call
+`validate_targets` during graph construction.
+
+- `git diff --check 1420981 88e91ec`: clean.
+- `git diff --exit-code 745e4ab 88e91ec -- crates/rizz-engine/{tests/routing.rs,tests/routing_time.rs,src/mix/dsp/tests.rs}`: exit 0, all three unchanged.
+- Builder reports `routing_v2`: 3 passed, 7 expected red. No reviewer build
+  or test rerun, per assignment. No remaining B0 blocker.
