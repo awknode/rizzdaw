@@ -51,6 +51,32 @@ impl std::fmt::Display for MediaWarning {
     }
 }
 
+/// Hard decode bounds for browser-style previews.
+///
+/// The decoder stops after `max_frames` source frames per channel or
+/// `max_packets` decoded audio packets, whichever comes first. Unlike a
+/// cancelled full decode, [`decode_file_bounded`] returns the complete prefix
+/// decoded so far and marks it as truncated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecodeLimit {
+    /// Maximum source frames kept per channel.
+    pub max_frames: u64,
+    /// Maximum audio packets decoded.
+    pub max_packets: u64,
+}
+
+/// A bounded prefix decode.
+#[derive(Debug, Clone)]
+pub struct BoundedDecode {
+    /// Decoded audio prefix at the native sample rate.
+    pub audio: DecodedAudio,
+    /// Whether input remained after a decode bound was reached. This is
+    /// conservative when the input ends exactly on a boundary.
+    pub truncated: bool,
+    /// Container-reported total source frames when known.
+    pub expected_frames: Option<u64>,
+}
+
 /// Result of decoding a file at its native sample rate.
 #[derive(Debug, Clone)]
 pub struct DecodedAudio {
@@ -111,6 +137,30 @@ pub fn decode_file_with_progress(
     decode_stream(path, mss, None, progress)
 }
 
+/// Decodes a bounded prefix of the file at `path` on the calling thread.
+///
+/// This is intended for browser audition/waveform workers. It is not a
+/// resident import: callers must treat `truncated` audio as a preview prefix,
+/// never as a complete document source.
+///
+/// # Errors
+/// Same as [`decode_file_with_progress`], plus [`MediaError::Unsupported`]
+/// when either limit is zero.
+pub fn decode_file_bounded(
+    path: &Path,
+    limit: DecodeLimit,
+    progress: &mut dyn FnMut(f32) -> bool,
+) -> Result<BoundedDecode, MediaError> {
+    if limit.max_frames == 0 || limit.max_packets == 0 {
+        return Err(MediaError::Unsupported(
+            "decode limits must be non-zero".to_owned(),
+        ));
+    }
+    let file = File::open(path)?;
+    let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
+    decode_stream_limited(path, mss, None, Some(limit), progress)
+}
+
 pub(crate) fn decode_snapshot(
     path: &Path,
     bytes: Vec<u8>,
@@ -129,6 +179,16 @@ fn decode_stream(
     expected: Option<&rizz_core::MediaRef>,
     progress: &mut dyn FnMut(f32) -> bool,
 ) -> Result<DecodedAudio, MediaError> {
+    Ok(decode_stream_limited(path, mss, expected, None, progress)?.audio)
+}
+
+fn decode_stream_limited(
+    path: &Path,
+    mss: MediaSourceStream,
+    expected: Option<&rizz_core::MediaRef>,
+    limit: Option<DecodeLimit>,
+    progress: &mut dyn FnMut(f32) -> bool,
+) -> Result<BoundedDecode, MediaError> {
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
@@ -172,6 +232,7 @@ fn decode_stream(
     let mut skipped = 0u64;
     let mut decoded_packets = 0u64;
     let mut frames = 0u64;
+    let mut truncated = false;
 
     loop {
         let packet = match format.next_packet() {
@@ -221,16 +282,32 @@ fn decode_stream(
                         }
                     }
                 }
+                let packet_frames = buf.frames() as u64;
+                let keep_frames = limit.map_or(packet_frames, |bound| {
+                    packet_frames.min(bound.max_frames.saturating_sub(frames))
+                });
+                let keep_frames = usize::try_from(keep_frames).unwrap_or(usize::MAX);
                 for (dst, src) in out.iter_mut().zip(scratch.iter()) {
-                    dst.extend_from_slice(src);
+                    dst.extend_from_slice(&src[..keep_frames.min(src.len())]);
                 }
-                frames += buf.frames() as u64;
+                frames += keep_frames as u64;
+                truncated |= u64::try_from(keep_frames).unwrap_or(u64::MAX) < packet_frames;
                 let fraction = match expected_frames {
                     Some(n) if n > 0 => (frames as f64 / n as f64).min(1.0) as f32,
-                    _ => 0.0,
+                    _ => limit.map_or(0.0, |bound| {
+                        (frames as f64 / bound.max_frames as f64).min(1.0) as f32
+                    }),
                 };
                 if !progress(fraction) {
                     return Err(MediaError::Cancelled);
+                }
+                if let Some(bound) = limit
+                    && (truncated
+                        || decoded_packets >= bound.max_packets
+                        || frames >= bound.max_frames)
+                {
+                    truncated = true;
+                    break;
                 }
             }
             Err(SymError::DecodeError(_)) | Err(SymError::IoError(_)) => skipped += 1,
@@ -270,10 +347,14 @@ fn decode_stream(
     progress(1.0);
     let buffer = DecodedBuffer::new(out, sample_rate)
         .ok_or_else(|| MediaError::Corrupt("inconsistent channel data".to_owned()))?;
-    Ok(DecodedAudio {
-        buffer,
-        source_channels,
-        warnings,
+    Ok(BoundedDecode {
+        audio: DecodedAudio {
+            buffer,
+            source_channels,
+            warnings,
+        },
+        truncated,
+        expected_frames,
     })
 }
 

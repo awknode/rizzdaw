@@ -53,9 +53,468 @@ impl DocumentController {
     }
 }
 
+use rizz_media::{ImportOptions, PeakCache, import::VerifiedSnapshot};
+use std::io::Cursor;
+use std::sync::{Arc, mpsc};
+
+/// A browser import whose document edit was applied as one undoable gesture.
+#[derive(Clone, Debug)]
+pub struct BrowserImportDone {
+    pub clip: ClipId,
+    pub track: TrackId,
+    pub created_track: bool,
+    pub path: PathBuf,
+    pub peaks: Option<Arc<rizz_media::PeakPyramid>>,
+}
+
+pub enum BrowserImportPoll {
+    None,
+    Running,
+    Finished(Result<BrowserImportDone, String>),
+}
+
+pub(super) struct BrowserImport {
+    rx: mpsc::Receiver<Result<PreparedImport, String>>,
+    track: Option<TrackId>,
+    new_track: TrackId,
+    clip: ClipId,
+    media: MediaId,
+    tick: i64,
+}
+
+struct PreparedImport {
+    output: rizz_media::ImportOutput,
+    media: rizz_core::MediaRef,
+    size: u64,
+    name: String,
+    flac: bool,
+}
+
+fn validate_browser_target(doc: &Document, extensions: &Extensions, track: TrackId) -> Result<()> {
+    let target = doc.track(track).context("Select a track first")?;
+    rizz_engine::freeze::ensure_editable(target).map_err(anyhow::Error::msg)?;
+    super::ingest::check_placement(target.passthrough(), extensions.tracks.get(&track))?;
+    for clip in target.clips() {
+        super::ingest::check_placement(clip.passthrough(), extensions.clips.get(&clip.id()))?;
+    }
+    Ok(())
+}
+
+fn prepare_import(
+    path: PathBuf,
+    media_id: MediaId,
+    engine_rate: u32,
+    project_dir: Option<PathBuf>,
+    budget: u64,
+    peaks: Option<Arc<PeakCache>>,
+) -> Result<PreparedImport> {
+    let path = path.canonicalize()?;
+    let absolute = path.to_str().context("Import path must be UTF-8")?;
+    let probe = super::ingest::probe_import_path(&path)?;
+    ensure!(
+        probe.size <= budget.min(64 << 20),
+        "Import exceeds resident budget or 64 MiB per file"
+    );
+    // Mirror synchronous ingest's decoded-media admission check before the
+    // worker captures or decodes anything. Completion repeats the full check
+    // against the then-current project budget.
+    let engine_frames = if engine_rate == probe.rate {
+        0
+    } else {
+        probe
+            .frames
+            .checked_mul(u64::from(engine_rate))
+            .context("Conversion too large")?
+            .div_ceil(u64::from(probe.rate))
+    };
+    let decoded_cost = probe
+        .frames
+        .checked_add(engine_frames)
+        .and_then(|n| n.checked_mul(4 * u64::from(probe.channels.min(2))))
+        .context("Import too large")?;
+    ensure!(decoded_cost <= budget, "Resident import budget exhausted");
+    let hash = rizz_media::hash_file(&path)?;
+    let mut media = rizz_core::MediaRef::new(
+        media_id,
+        absolute,
+        rizz_media::to_hex(&hash),
+        probe.channels.min(rizz_media::decode::MAX_CHANNELS as u16),
+        probe.rate,
+        probe.frames,
+    )?;
+    if let Some(dir) = project_dir.and_then(|p| p.canonicalize().ok())
+        && let Ok(relative) = path.strip_prefix(dir)
+        && let Some(name) = relative.to_str()
+    {
+        media = media.with_path_relative(Some(name.replace(std::path::MAIN_SEPARATOR, "/")));
+    }
+    let snapshot = VerifiedSnapshot::capture(&path, &media, probe.size.min(budget))?;
+    ensure!(
+        snapshot.bytes().len() as u64 == probe.size
+            && super::ingest::probe_matches(&probe, Cursor::new(snapshot.bytes()), probe.size),
+        "Audio changed during import"
+    );
+    let flac = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("flac"));
+    let output = snapshot.import(ImportOptions {
+        media_id: Some(media_id),
+        engine_rate: Some(engine_rate),
+        cache: None,
+        peaks,
+    })?;
+    let name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .context("Invalid file name")?
+        .to_owned();
+    Ok(PreparedImport {
+        output,
+        media,
+        size: probe.size,
+        name,
+        flac,
+    })
+}
+
+impl DocumentController {
+    /// Start importing a browser file. Capture, verification, decode and
+    /// resampling run on a worker; completion is collected with
+    /// [`Self::poll_browser_import`] and only then mutates the document.
+    pub fn start_browser_import(
+        &mut self,
+        path: &Path,
+        track: Option<TrackId>,
+        tick: i64,
+        peaks: Option<Arc<PeakCache>>,
+    ) -> Result<()> {
+        ensure!(
+            self.browser_import.is_none(),
+            "Another browser import is still running"
+        );
+        ensure!(tick >= 0, "Negative import position");
+        ensure!(path.to_str().is_some(), "Import path must be UTF-8");
+        self.audio.ensure_ready()?;
+        if let Some(track) = track {
+            validate_browser_target(self.project(), &self.extensions, track)?;
+        }
+        let media = MediaId::new();
+        let clip = ClipId::new();
+        let new_track = TrackId::new();
+        let worker_path = path.to_path_buf();
+        let project_dir = self.source.parent().map(Path::to_path_buf);
+        let rate = self.audio.map.sample_rate();
+        let budget = self.import_remaining;
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("rune-browser-import".into())
+            .spawn(move || {
+                let outcome = prepare_import(worker_path, media, rate, project_dir, budget, peaks)
+                    .map_err(|e| format!("{e:#}"));
+                let _ = tx.send(outcome);
+            })
+            .context("starting browser import worker")?;
+        self.browser_import = Some(BrowserImport {
+            rx,
+            track,
+            new_track,
+            clip,
+            media,
+            tick,
+        });
+        Ok(())
+    }
+
+    pub fn cancel_browser_import(&mut self) {
+        // The verified capture/decode is bounded by the ingest file cap but is
+        // not interruptible inside symphonia. Dropping the receiver abandons
+        // the result before any document mutation or cache publication.
+        self.browser_import = None;
+    }
+
+    pub fn browser_import_active(&self) -> bool {
+        self.browser_import.is_some()
+    }
+
+    /// Collect a pending browser import. Document validation, cache
+    /// publication, engine rebuild and undo publication happen here on the
+    /// controller thread, never on the worker.
+    pub fn poll_browser_import(&mut self) -> BrowserImportPoll {
+        enum Outcome {
+            Empty,
+            Failed(String),
+            Ready(Box<PreparedImport>),
+        }
+        let Some(pending) = &self.browser_import else {
+            return BrowserImportPoll::None;
+        };
+        let outcome = match pending.rx.try_recv() {
+            Ok(Ok(prepared)) => Outcome::Ready(Box::new(prepared)),
+            Ok(Err(error)) => Outcome::Failed(error),
+            Err(mpsc::TryRecvError::Empty) => Outcome::Empty,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Outcome::Failed("browser import worker stopped".into())
+            }
+        };
+        if matches!(outcome, Outcome::Empty) {
+            return BrowserImportPoll::Running;
+        }
+        let Some(pending) = self.browser_import.take() else {
+            return BrowserImportPoll::Finished(Err("browser import state disappeared".into()));
+        };
+        let result = match outcome {
+            Outcome::Ready(prepared) => self.finish_browser_import(pending, *prepared),
+            Outcome::Failed(error) => Err(error),
+            Outcome::Empty => Err("browser import worker stopped".into()),
+        };
+        BrowserImportPoll::Finished(result)
+    }
+
+    fn finish_browser_import(
+        &mut self,
+        pending: BrowserImport,
+        prepared: PreparedImport,
+    ) -> Result<BrowserImportDone, String> {
+        (|| -> Result<BrowserImportDone> {
+            let created_track = pending.track.is_none();
+            let track = pending.track.unwrap_or(pending.new_track);
+            let mut staged = if created_track {
+                let count = self.project().tracks().len();
+                apply(
+                    self.project(),
+                    &EditCommand::AddTrack {
+                        id: track,
+                        name: format!("Audio {}", count + 1),
+                        color: rizz_core::document::Rgb::new(84, 196, 180),
+                        index: None,
+                    },
+                )?
+            } else {
+                self.project().clone()
+            };
+            validate_browser_target(&staged, &self.extensions, track)?;
+            let media = prepared.media;
+            ensure!(media.id() == pending.media, "browser import id mismatch");
+            let native = ConstantTempoMap::new(staged.tempo(), media.native_rate())?;
+            let duration = native.samples_to_ticks(Samples(i64::try_from(media.length_frames())?));
+            let end = pending
+                .tick
+                .checked_add(duration.get())
+                .context("Clip end out of range")?;
+            ensure!(
+                self.audio.map.ticks_to_samples(Ticks(end)) < Samples(i64::MAX / 2),
+                "Clip end out of range"
+            );
+            let clip = Clip::new(pending.clip, media.id(), Ticks(pending.tick), duration)?
+                .with_name(&prepared.name);
+            staged = apply(
+                &staged,
+                &EditCommand::AddMedia {
+                    media: media.clone(),
+                },
+            )?;
+            let next = apply(&staged, &EditCommand::AddClip { track, clip })?;
+            let rate = self.audio.map.sample_rate();
+            let limit = project::admission(&next, rate, self.source())?;
+            let frames = media.length_frames();
+            let engine_frames = if rate == media.native_rate() {
+                0
+            } else {
+                frames
+                    .checked_mul(rate.into())
+                    .context("Conversion too large")?
+                    .div_ceil(media.native_rate().into())
+            };
+            let cost = frames
+                .checked_add(engine_frames)
+                .and_then(|n| n.checked_mul(4 * u64::from(media.channels())))
+                .context("Import too large")?;
+            let remaining = self
+                .import_remaining
+                .checked_sub(cost)
+                .context("Resident import budget exhausted")?;
+            ensure!(
+                remaining >= prepared.size && (engine_frames == 0 || remaining >= cost),
+                "Insufficient conversion workspace"
+            );
+            if prepared.flac {
+                let scratch = 4 * prepared.size.min(16 << 20);
+                ensure!(
+                    remaining.min(limit) >= prepared.size + scratch,
+                    "Insufficient FLAC workspace"
+                );
+            }
+
+            self.audio
+                .cache
+                .insert_native(media.id(), prepared.output.native.clone());
+            if let Some(resampled) = &prepared.output.resampled {
+                self.audio.cache.insert(media.id(), resampled.clone());
+            }
+            if let Err(error) = self.audio.rebuild(&next) {
+                self.audio.cache.evict(media.id());
+                return Err(error);
+            }
+            self.warnings
+                .extend(prepared.output.warnings.iter().map(ToString::to_string));
+            self.import_remaining = remaining;
+            self.history.end_gesture();
+            self.history.push("Import audio", next);
+            Ok(BrowserImportDone {
+                clip: pending.clip,
+                track,
+                created_track,
+                path: prepared.output.path.clone(),
+                peaks: prepared.output.peaks.clone(),
+            })
+        })()
+        .map_err(|e| format!("{e:#}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn write_import_wav(path: &Path, frames: usize) {
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(path, spec).unwrap();
+        for i in 0..frames {
+            let sample = ((i as f32 / 40.0).sin() * 9_000.0) as i16;
+            writer.write_sample(sample).unwrap();
+            writer.write_sample(-sample).unwrap();
+        }
+        writer.finalize().unwrap();
+    }
+
+    #[test]
+    fn filesystem_import_decodes_off_thread_and_finishes_as_one_undoable_placement() -> Result<()> {
+        let base = std::env::temp_dir().join(format!("rune-browser-import-{}", std::process::id()));
+        std::fs::create_dir_all(&base)?;
+        let project_path = base.join("browser-import.rizz");
+        DocumentController::create(&project_path)?;
+        let mut ctl = DocumentController::open(&project_path, true)?;
+        let wav = base.join("import-me.wav");
+        write_import_wav(&wav, 4_800);
+        let track = ctl.add_track("Browser target")?;
+        let peak_cache = Arc::new(PeakCache::new(base.join("peak-cache")));
+        ctl.start_browser_import(&wav, Some(track), 0, Some(peak_cache.clone()))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let done = loop {
+            match ctl.poll_browser_import() {
+                BrowserImportPoll::Finished(result) => break result.map_err(anyhow::Error::msg)?,
+                BrowserImportPoll::None => anyhow::bail!("browser import disappeared"),
+                BrowserImportPoll::Running => {
+                    anyhow::ensure!(std::time::Instant::now() < deadline, "import timed out");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        };
+        assert_eq!(done.track, track);
+        assert!(!done.created_track);
+        assert!(done.peaks.is_some());
+        assert_eq!(peak_cache.build_count(), 1);
+        let target = ctl.project().track(track).unwrap();
+        assert_eq!(target.clips().len(), 1);
+        assert_eq!(target.clips()[0].id(), done.clip);
+        assert_eq!(ctl.project().media().len(), 1);
+        assert!(ctl.native_audio(target.clips()[0].media()).is_some());
+        assert!(ctl.undo()?);
+        let target = ctl.project().track(track).unwrap();
+        assert!(target.clips().is_empty());
+        assert!(ctl.project().media().is_empty());
+        drop(ctl);
+        let _ = std::fs::remove_dir_all(base);
+        Ok(())
+    }
+
+    #[test]
+    fn corrupt_import_fails_without_a_partial_document_edit() -> Result<()> {
+        let base = std::env::temp_dir().join(format!(
+            "rune-browser-corrupt-import-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&base)?;
+        let project_path = base.join("browser-corrupt.rizz");
+        DocumentController::create(&project_path)?;
+        let mut ctl = DocumentController::open(&project_path, true)?;
+        let track = ctl.add_track("Browser target")?;
+        let undo_len_before = ctl.undo_stack().undo_len();
+        let wav = base.join("broken.wav");
+        std::fs::write(&wav, b"not audio")?;
+        ctl.start_browser_import(&wav, Some(track), 0, None)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let error = loop {
+            match ctl.poll_browser_import() {
+                BrowserImportPoll::Finished(Err(error)) => break error,
+                BrowserImportPoll::Finished(Ok(_)) => anyhow::bail!("corrupt import succeeded"),
+                BrowserImportPoll::None => anyhow::bail!("browser import disappeared"),
+                BrowserImportPoll::Running => {
+                    anyhow::ensure!(std::time::Instant::now() < deadline, "import timed out");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        };
+        assert!(!error.is_empty());
+        assert!(ctl.project().track(track).unwrap().clips().is_empty());
+        assert!(ctl.project().media().is_empty());
+        assert_eq!(ctl.undo_stack().undo_len(), undo_len_before);
+        drop(ctl);
+        let _ = std::fs::remove_dir_all(base);
+        Ok(())
+    }
+
+    #[test]
+    fn empty_arrangement_import_creates_track_in_the_same_undo_step() -> Result<()> {
+        let base =
+            std::env::temp_dir().join(format!("rune-browser-new-track-{}", std::process::id()));
+        std::fs::create_dir_all(&base)?;
+        let project_path = base.join("browser-new-track.rizz");
+        DocumentController::create(&project_path)?;
+        let mut ctl = DocumentController::open(&project_path, true)?;
+        let wav = base.join("new-track.wav");
+        write_import_wav(&wav, 1_200);
+        let initial_tracks = ctl.project().tracks().len();
+        ctl.start_browser_import(&wav, None, 0, None)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let done = loop {
+            match ctl.poll_browser_import() {
+                BrowserImportPoll::Finished(result) => break result.map_err(anyhow::Error::msg)?,
+                BrowserImportPoll::None => anyhow::bail!("browser import disappeared"),
+                BrowserImportPoll::Running => {
+                    anyhow::ensure!(std::time::Instant::now() < deadline, "import timed out");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        };
+        assert!(done.created_track);
+        assert_eq!(ctl.project().tracks().len(), initial_tracks + 1);
+        assert_eq!(
+            ctl.project()
+                .tracks()
+                .iter()
+                .find(|track| track.id() == done.track)
+                .unwrap()
+                .clips()
+                .len(),
+            1
+        );
+        assert!(ctl.undo()?);
+        assert_eq!(ctl.project().tracks().len(), initial_tracks);
+        assert!(ctl.project().media().is_empty());
+        drop(ctl);
+        let _ = std::fs::remove_dir_all(base);
+        Ok(())
+    }
 
     #[test]
     fn placement_reuses_resident_audio_in_one_undo_step() -> Result<()> {

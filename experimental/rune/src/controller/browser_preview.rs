@@ -1,0 +1,913 @@
+//! Bounded browser waveform decode and independent preview audition.
+//!
+//! Decode and peak construction happen on a latest-wins worker. Audition uses
+//! its own default-output CPAL stream and never shares the project transport
+//! or engine callback. After stream setup the playback cursor performs no
+//! allocation, locking, I/O or panicking indexing.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SizedSample, SupportedStreamConfig};
+use rizz_media::{
+    DecodeLimit, DecodedBuffer, PeakCache, PeakPyramid, decode_file_bounded, hash_file,
+    resample_buffer,
+};
+
+/// About 32 seconds at 44.1 kHz, and less at higher source rates.
+pub const PREVIEW_MAX_FRAMES: u64 = 1_411_200;
+pub const PREVIEW_MAX_PACKETS: u64 = 2_048;
+pub const PREVIEW_CACHE_BYTES: usize = 32 << 20;
+const NO_SEEK: u64 = u64::MAX;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PreviewKey {
+    pub path: PathBuf,
+    pub size: u64,
+    pub modified_ms: u64,
+}
+
+pub struct PreviewData {
+    pub key: PreviewKey,
+    pub audio: Arc<DecodedBuffer>,
+    /// Playback copy preconverted toward the current default output rate on the
+    /// decode worker. Often this is the same allocation as `audio`.
+    pub playback: Arc<DecodedBuffer>,
+    pub peaks: Arc<PeakPyramid>,
+    pub truncated: bool,
+    pub expected_frames: Option<u64>,
+    pub warnings: Vec<String>,
+}
+
+impl PreviewData {
+    pub fn bytes(&self) -> usize {
+        let audio = self.audio.frames() * self.audio.num_channels() * std::mem::size_of::<f32>();
+        let playback =
+            self.playback.frames() * self.playback.num_channels() * std::mem::size_of::<f32>();
+        audio + usize::from(!Arc::ptr_eq(&self.audio, &self.playback)) * playback
+    }
+
+    pub fn duration_seconds(&self) -> f64 {
+        self.audio.duration_secs()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum PreviewStatus {
+    #[default]
+    Idle,
+    Loading(f32),
+    Ready,
+    Failed(String),
+}
+
+struct DecodeTask {
+    generation: u64,
+    key: PreviewKey,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<AtomicU32>,
+    rx: mpsc::Receiver<Result<PreviewData, String>>,
+    handle: Option<JoinHandle<()>>,
+}
+
+/// Latest-wins preview decoder, small bounded memory cache and audition owner.
+pub struct BrowserPreview {
+    peak_cache: Arc<PeakCache>,
+    generation: u64,
+    task: Option<DecodeTask>,
+    current: Option<Arc<PreviewData>>,
+    status: PreviewStatus,
+    cache: HashMap<PreviewKey, Arc<PreviewData>>,
+    cache_order: VecDeque<PreviewKey>,
+    cache_bytes: usize,
+    audition: Audition,
+    volume: f32,
+    looping: bool,
+    wants_play: bool,
+    start_fraction: f64,
+    playback_error: Option<String>,
+}
+
+impl BrowserPreview {
+    pub fn new(config_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            peak_cache: Arc::new(PeakCache::new(config_dir.into().join("peaks"))),
+            generation: 0,
+            task: None,
+            current: None,
+            status: PreviewStatus::Idle,
+            cache: HashMap::new(),
+            cache_order: VecDeque::new(),
+            cache_bytes: 0,
+            audition: Audition::default(),
+            volume: 0.8,
+            looping: false,
+            wants_play: false,
+            start_fraction: 0.0,
+            playback_error: None,
+        }
+    }
+
+    pub fn volume(&self) -> f32 {
+        self.volume
+    }
+
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0.0, 1.0);
+        self.audition.set_volume(self.volume);
+    }
+
+    pub fn looping(&self) -> bool {
+        self.looping
+    }
+
+    pub fn set_looping(&mut self, looping: bool) {
+        self.looping = looping;
+        self.audition.set_looping(looping);
+    }
+
+    pub fn status(&self) -> &PreviewStatus {
+        &self.status
+    }
+
+    pub fn current(&self) -> Option<&Arc<PreviewData>> {
+        self.current.as_ref()
+    }
+
+    pub fn playback_error(&self) -> Option<&str> {
+        self.playback_error.as_deref()
+    }
+
+    pub fn selected_path(&self) -> Option<&Path> {
+        self.current
+            .as_ref()
+            .map(|data| data.key.path.as_path())
+            .or_else(|| self.task.as_ref().map(|task| task.key.path.as_path()))
+    }
+
+    pub fn peak_cache(&self) -> Arc<PeakCache> {
+        self.peak_cache.clone()
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.task.is_some()
+    }
+
+    /// Select a file. `size` and `modified_ms` come from directory/index
+    /// metadata already collected on a worker, so this method performs no I/O.
+    pub fn select(&mut self, path: impl Into<PathBuf>, size: u64, modified_ms: u64) {
+        self.select_with_output(path, size, modified_ms, true);
+    }
+
+    /// Select a file, optionally allowing output-device probing for playback.
+    /// Silent/null environments must pass `false` so waveform decoding remains
+    /// independent of an unavailable or slow audio device service.
+    pub fn select_with_output(
+        &mut self,
+        path: impl Into<PathBuf>,
+        size: u64,
+        modified_ms: u64,
+        output_enabled: bool,
+    ) {
+        let key = PreviewKey {
+            path: path.into(),
+            size,
+            modified_ms,
+        };
+        if self.current.as_ref().is_some_and(|data| data.key == key)
+            || self.task.as_ref().is_some_and(|task| task.key == key)
+        {
+            return;
+        }
+        self.stop();
+        self.cancel_task();
+        self.generation = self.generation.wrapping_add(1).max(1);
+        self.current = None;
+        self.playback_error = None;
+        self.start_fraction = 0.0;
+        self.wants_play = true;
+        let stamped = key.size != 0 || key.modified_ms != 0;
+        if stamped && let Some(data) = self.cache.get(&key).cloned() {
+            self.current = Some(data);
+            self.status = PreviewStatus::Ready;
+            return;
+        }
+        let generation = self.generation;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(AtomicU32::new(0f32.to_bits()));
+        let (tx, rx) = mpsc::channel();
+        let worker_key = key.clone();
+        let worker_cancel = cancel.clone();
+        let worker_progress = progress.clone();
+        let peaks = self.peak_cache.clone();
+        let handle = std::thread::Builder::new()
+            .name("rune-browser-preview".into())
+            .spawn(move || {
+                decode_preview(
+                    worker_key,
+                    worker_cancel,
+                    worker_progress,
+                    peaks,
+                    output_enabled,
+                    tx,
+                );
+            })
+            .ok();
+        if handle.is_none() {
+            self.status = PreviewStatus::Failed("could not start preview worker".into());
+            self.wants_play = false;
+            return;
+        }
+        self.task = Some(DecodeTask {
+            generation,
+            key,
+            cancel,
+            progress,
+            rx,
+            handle,
+        });
+        self.status = PreviewStatus::Loading(0.0);
+    }
+
+    pub fn clear(&mut self) {
+        self.stop();
+        self.cancel_task();
+        self.current = None;
+        self.status = PreviewStatus::Idle;
+        self.wants_play = false;
+    }
+
+    fn cancel_task(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Collect completed decodes. Returns whether visible state changed.
+    pub fn poll(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(task) = &mut self.task {
+            if matches!(self.status, PreviewStatus::Loading(_)) {
+                let progress = f32::from_bits(task.progress.load(Ordering::Relaxed));
+                self.status = PreviewStatus::Loading(progress);
+            }
+            match task.rx.try_recv() {
+                Ok(result) => {
+                    let current_generation = task.generation == self.generation;
+                    if let Some(handle) = task.handle.take() {
+                        let _ = handle.join();
+                    }
+                    self.task = None;
+                    if current_generation {
+                        match result {
+                            Ok(data) => {
+                                let data = Arc::new(data);
+                                self.insert_cache(data.clone());
+                                self.current = Some(data);
+                                self.status = PreviewStatus::Ready;
+                            }
+                            Err(error) => {
+                                self.status = PreviewStatus::Failed(error);
+                                self.wants_play = false;
+                            }
+                        }
+                        changed = true;
+                    } else if let Ok(data) = result {
+                        // A superseded decode is still useful if its file key is
+                        // exact, but it must never become the visible selection.
+                        self.insert_cache(Arc::new(data));
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.task = None;
+                    self.status = PreviewStatus::Failed("preview worker stopped".into());
+                    self.wants_play = false;
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    fn insert_cache(&mut self, data: Arc<PreviewData>) {
+        let key = data.key.clone();
+        // Zero/zero means the caller did not know the file stamp (for example a
+        // favourite file outside the scanned library). Do not let that sentinel
+        // make later edits of the same path permanently stale.
+        if (key.size == 0 && key.modified_ms == 0) || self.cache.contains_key(&key) {
+            return;
+        }
+        let bytes = data.bytes();
+        if bytes > PREVIEW_CACHE_BYTES {
+            return;
+        }
+        while self.cache_bytes + bytes > PREVIEW_CACHE_BYTES {
+            let Some(old_key) = self.cache_order.pop_front() else {
+                break;
+            };
+            if let Some(old) = self.cache.remove(&old_key) {
+                self.cache_bytes = self.cache_bytes.saturating_sub(old.bytes());
+            }
+        }
+        self.cache_bytes += bytes;
+        self.cache_order.push_back(key.clone());
+        self.cache.insert(key, data);
+    }
+
+    /// Start newly decoded previews when audible output is allowed, update
+    /// volume/loop state, and retire finished streams. Returns true while the
+    /// caller should keep repainting playback position.
+    pub fn sync_playback(&mut self, audible: bool) -> bool {
+        if !audible {
+            self.audition.stop();
+            self.wants_play = false;
+            return false;
+        }
+        if self.wants_play && self.current.is_some() {
+            self.wants_play = false;
+            self.play_current();
+        }
+        self.audition.poll();
+        self.audition.is_playing()
+    }
+
+    pub fn play_current(&mut self) {
+        let Some(data) = self.current.as_ref().cloned() else {
+            return;
+        };
+        let start = (self.start_fraction.clamp(0.0, 1.0) * data.audio.frames() as f64) as usize;
+        match self.audition.play(
+            data.playback.clone(),
+            self.looping,
+            self.volume,
+            start,
+            data.audio.frames(),
+        ) {
+            Ok(()) => self.playback_error = None,
+            Err(error) => self.playback_error = Some(error),
+        }
+    }
+
+    pub fn toggle_playback(&mut self, audible: bool) {
+        if self.audition.is_playing() {
+            if let Some(data) = self.current.as_ref()
+                && let Some(position) = self.audition.position()
+            {
+                self.start_fraction = position as f64 / data.audio.frames().max(1) as f64;
+            }
+            self.stop();
+        } else if audible {
+            self.wants_play = false;
+            self.play_current();
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.audition.stop();
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.audition.is_playing()
+    }
+
+    pub fn position_fraction(&self) -> f64 {
+        if let (Some(data), Some(position)) = (self.current.as_ref(), self.audition.position()) {
+            return (position as f64 / data.audio.frames().max(1) as f64).clamp(0.0, 1.0);
+        }
+        if self.is_playing() {
+            0.0
+        } else {
+            self.start_fraction.clamp(0.0, 1.0)
+        }
+    }
+
+    pub fn seek_fraction(&mut self, fraction: f64) {
+        let fraction = fraction.clamp(0.0, 1.0);
+        self.start_fraction = fraction;
+        if let Some(data) = self.current.as_ref() {
+            let frame = (fraction * data.audio.frames() as f64) as usize;
+            self.audition.seek(frame);
+        }
+    }
+}
+
+fn decode_preview(
+    key: PreviewKey,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<AtomicU32>,
+    peak_cache: Arc<PeakCache>,
+    output_enabled: bool,
+    tx: mpsc::Sender<Result<PreviewData, String>>,
+) {
+    let path = key.path.clone();
+    let outcome = (|| {
+        let limit = DecodeLimit {
+            max_frames: PREVIEW_MAX_FRAMES,
+            max_packets: PREVIEW_MAX_PACKETS,
+        };
+        let decoded = decode_file_bounded(&path, limit, &mut |fraction| {
+            progress.store(fraction.to_bits(), Ordering::Relaxed);
+            !cancel.load(Ordering::Relaxed)
+        })
+        .map_err(|e| e.to_string())?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err("preview cancelled".into());
+        }
+        let audio = Arc::new(decoded.audio.buffer);
+        let peaks = if decoded.truncated {
+            Arc::new(PeakPyramid::from_buffer(&audio))
+        } else {
+            match hash_file(&path) {
+                Ok(hash) => peak_cache.get_or_build(&hash, &audio).0,
+                Err(_) => Arc::new(PeakPyramid::from_buffer(&audio)),
+            }
+        };
+        let playback = if output_enabled {
+            default_output_rate()
+                .filter(|rate| *rate != audio.sample_rate())
+                .and_then(|rate| resample_buffer(&audio, rate).ok())
+                .map(Arc::new)
+        } else {
+            None
+        }
+        .unwrap_or_else(|| audio.clone());
+        progress.store(1f32.to_bits(), Ordering::Relaxed);
+        Ok(PreviewData {
+            key,
+            audio,
+            playback,
+            peaks,
+            truncated: decoded.truncated,
+            expected_frames: decoded.expected_frames,
+            warnings: decoded
+                .audio
+                .warnings
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+        })
+    })();
+    let _ = tx.send(outcome);
+}
+
+struct SharedPlayback {
+    position: AtomicU64,
+    seek: AtomicU64,
+    volume: AtomicU32,
+    looping: AtomicBool,
+    failed: AtomicBool,
+}
+
+struct Cursor {
+    audio: Arc<DecodedBuffer>,
+    index: usize,
+    shared: Arc<SharedPlayback>,
+}
+
+impl Cursor {
+    fn apply_seek(&mut self) {
+        let seek = self.shared.seek.swap(NO_SEEK, Ordering::Relaxed);
+        if seek != NO_SEEK {
+            self.index = (seek as usize).min(self.audio.frames());
+        }
+    }
+
+    fn next(&mut self, volume: f32) -> [f32; 2] {
+        let frames = self.audio.frames();
+        if self.index >= frames {
+            if self.shared.looping.load(Ordering::Relaxed) && frames != 0 {
+                self.index = 0;
+            } else {
+                return [0.0, 0.0];
+            }
+        }
+        let left = finite(
+            self.audio
+                .channel(0)
+                .get(self.index)
+                .copied()
+                .unwrap_or(0.0),
+        );
+        let right = if self.audio.num_channels() > 1 {
+            finite(
+                self.audio
+                    .channel(1)
+                    .get(self.index)
+                    .copied()
+                    .unwrap_or(0.0),
+            )
+        } else {
+            left
+        };
+        self.index = self.index.saturating_add(1);
+        [left * volume, right * volume]
+    }
+
+    fn publish(&self) {
+        self.shared
+            .position
+            .store(self.index as u64, Ordering::Relaxed);
+    }
+}
+
+fn finite(value: f32) -> f32 {
+    if value.is_finite() { value } else { 0.0 }
+}
+
+fn render<T: SizedSample + FromSample<f32>>(cursor: &mut Cursor, data: &mut [T], channels: usize) {
+    cursor.apply_seek();
+    data.fill(T::EQUILIBRIUM);
+    let volume = f32::from_bits(cursor.shared.volume.load(Ordering::Relaxed));
+    for frame in data.chunks_exact_mut(channels.max(1)) {
+        let [left, right] = cursor.next(volume);
+        match frame {
+            [l, r, ..] => {
+                *l = sample(left);
+                *r = sample(right);
+            }
+            [mono] => *mono = sample(0.5 * (left + right)),
+            [] => {}
+        }
+    }
+    cursor.publish();
+}
+
+fn sample<T: SizedSample + FromSample<f32>>(value: f32) -> T {
+    let limit = if T::FORMAT.is_float() {
+        1.0
+    } else {
+        1.0f32.next_down()
+    };
+    T::from_sample_(finite(value).clamp(-1.0, limit))
+}
+
+fn build_stream(
+    device: &cpal::Device,
+    config: &SupportedStreamConfig,
+    cursor: Cursor,
+) -> Result<cpal::Stream, String> {
+    match config.sample_format() {
+        cpal::SampleFormat::F32 => build_typed::<f32>(device, config, cursor),
+        cpal::SampleFormat::F64 => build_typed::<f64>(device, config, cursor),
+        cpal::SampleFormat::I16 => build_typed::<i16>(device, config, cursor),
+        cpal::SampleFormat::U16 => build_typed::<u16>(device, config, cursor),
+        cpal::SampleFormat::I24 => build_typed::<cpal::I24>(device, config, cursor),
+        cpal::SampleFormat::I32 => build_typed::<i32>(device, config, cursor),
+        other => Err(format!("unsupported audio output format: {other}")),
+    }
+}
+
+fn build_typed<T: SizedSample + FromSample<f32>>(
+    device: &cpal::Device,
+    config: &SupportedStreamConfig,
+    mut cursor: Cursor,
+) -> Result<cpal::Stream, String> {
+    let shared = cursor.shared.clone();
+    let channels = usize::from(config.channels());
+    device
+        .build_output_stream(
+            config.config(),
+            move |data: &mut [T], _| render(&mut cursor, data, channels),
+            move |_| shared.failed.store(true, Ordering::Relaxed),
+            Some(Duration::from_secs(5)),
+        )
+        .map_err(|e| e.to_string())
+}
+
+fn scale_source_frame(frame: usize, source_frames: usize, output_frames: usize) -> usize {
+    if source_frames == 0 {
+        return 0;
+    }
+    ((frame as u128 * output_frames as u128) / source_frames as u128).min(output_frames as u128)
+        as usize
+}
+
+fn scale_output_frame(frame: usize, output_frames: usize, source_frames: usize) -> usize {
+    if output_frames == 0 {
+        return 0;
+    }
+    ((frame as u128 * source_frames as u128) / output_frames as u128).min(source_frames as u128)
+        as usize
+}
+
+struct Playing {
+    _stream: cpal::Stream,
+    shared: Arc<SharedPlayback>,
+    frames: usize,
+    source_frames: usize,
+    looping: bool,
+    drain: Option<Instant>,
+}
+
+/// One independent audition stream through the default output device.
+#[derive(Default)]
+pub struct Audition {
+    playing: Option<Playing>,
+}
+
+impl Audition {
+    pub fn play(
+        &mut self,
+        audio: Arc<DecodedBuffer>,
+        looping: bool,
+        volume: f32,
+        start_frame: usize,
+        source_frames: usize,
+    ) -> Result<(), String> {
+        self.stop();
+        if audio.frames() == 0
+            || source_frames == 0
+            || !(1000..=768_000).contains(&audio.sample_rate())
+        {
+            return Err("empty preview or unsupported source rate".into());
+        }
+        let host = audio_host()?;
+        let device = host
+            .default_output_device()
+            .ok_or_else(|| "no default audio output".to_owned())?;
+        let config = device.default_output_config().map_err(|e| e.to_string())?;
+        if !(8000..=384_000).contains(&config.sample_rate()) || config.channels() == 0 {
+            return Err("unsupported output rate or channel count".into());
+        }
+        let converted = if audio.sample_rate() == config.sample_rate() {
+            audio
+        } else {
+            Arc::new(resample_buffer(&audio, config.sample_rate()).map_err(|e| e.to_string())?)
+        };
+        let shared = Arc::new(SharedPlayback {
+            position: AtomicU64::new(0),
+            seek: AtomicU64::new(NO_SEEK),
+            volume: AtomicU32::new(volume.clamp(0.0, 1.0).to_bits()),
+            looping: AtomicBool::new(looping),
+            failed: AtomicBool::new(false),
+        });
+        let start_frame = scale_source_frame(start_frame, source_frames, converted.frames());
+        shared.position.store(start_frame as u64, Ordering::Relaxed);
+        let cursor = Cursor {
+            audio: converted.clone(),
+            index: start_frame,
+            shared: shared.clone(),
+        };
+        let stream = build_stream(&device, &config, cursor)?;
+        stream.play().map_err(|e| e.to_string())?;
+        self.playing = Some(Playing {
+            _stream: stream,
+            shared,
+            frames: converted.frames(),
+            source_frames,
+            looping,
+            drain: None,
+        });
+        Ok(())
+    }
+
+    pub fn stop(&mut self) {
+        self.playing = None;
+    }
+
+    pub fn poll(&mut self) {
+        let Some(playing) = &mut self.playing else {
+            return;
+        };
+        if playing.shared.failed.load(Ordering::Relaxed) {
+            self.playing = None;
+            return;
+        }
+        if !playing.looping
+            && playing.shared.position.load(Ordering::Relaxed) >= playing.frames as u64
+            && playing.drain.get_or_insert_with(Instant::now).elapsed()
+                >= Duration::from_millis(150)
+        {
+            self.playing = None;
+        }
+    }
+
+    pub fn position(&self) -> Option<usize> {
+        let playing = self.playing.as_ref()?;
+        let position =
+            (playing.shared.position.load(Ordering::Relaxed) as usize).min(playing.frames);
+        Some(scale_output_frame(
+            position,
+            playing.frames,
+            playing.source_frames,
+        ))
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.playing.is_some()
+    }
+
+    pub fn seek(&mut self, frame: usize) {
+        if let Some(playing) = &self.playing {
+            playing.shared.seek.store(
+                scale_source_frame(frame, playing.source_frames, playing.frames) as u64,
+                Ordering::Relaxed,
+            );
+        }
+    }
+
+    pub fn set_volume(&mut self, volume: f32) {
+        if let Some(playing) = &self.playing {
+            playing
+                .shared
+                .volume
+                .store(volume.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    pub fn set_looping(&mut self, looping: bool) {
+        if let Some(playing) = &mut self.playing {
+            playing.looping = looping;
+            playing.shared.looping.store(looping, Ordering::Relaxed);
+            playing.drain = None;
+        }
+    }
+}
+
+fn default_output_rate() -> Option<u32> {
+    audio_host()
+        .ok()?
+        .default_output_device()?
+        .default_output_config()
+        .ok()
+        .map(|config| config.sample_rate())
+}
+
+fn audio_host() -> Result<cpal::Host, String> {
+    #[cfg(target_os = "linux")]
+    return cpal::host_from_id(cpal::HostId::Alsa).map_err(|e| e.to_string());
+    #[cfg(windows)]
+    return cpal::host_from_id(cpal::HostId::Wasapi).map_err(|e| e.to_string());
+    #[cfg(not(any(target_os = "linux", windows)))]
+    Ok(cpal::default_host())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_sanitizes_and_loops() {
+        let audio = Arc::new(
+            DecodedBuffer::new(
+                vec![vec![1.0, f32::NAN, 0.5], vec![-1.0, 0.25, 0.5]],
+                48_000,
+            )
+            .unwrap(),
+        );
+        let shared = Arc::new(SharedPlayback {
+            position: AtomicU64::new(0),
+            seek: AtomicU64::new(NO_SEEK),
+            volume: AtomicU32::new(0.5f32.to_bits()),
+            looping: AtomicBool::new(true),
+            failed: AtomicBool::new(false),
+        });
+        let mut cursor = Cursor {
+            audio,
+            index: 0,
+            shared,
+        };
+        assert_eq!(cursor.next(0.5), [0.5, -0.5]);
+        assert_eq!(cursor.next(0.5), [0.0, 0.125]);
+        assert_eq!(cursor.next(0.5), [0.25, 0.25]);
+        assert_eq!(cursor.next(0.5), [0.5, -0.5]);
+    }
+
+    fn write_preview_wav(path: &Path, frames: usize) {
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(path, spec).unwrap();
+        for i in 0..frames {
+            let sample = ((i as f32 / 24.0).sin() * 10_000.0) as i16;
+            writer.write_sample(sample).unwrap();
+            writer.write_sample(sample / 2).unwrap();
+        }
+        writer.finalize().unwrap();
+    }
+
+    fn wait_for_preview(preview: &mut BrowserPreview) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            preview.poll();
+            if matches!(
+                preview.status(),
+                PreviewStatus::Ready | PreviewStatus::Failed(_)
+            ) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn generated_wav_decodes_to_bounded_waveform_preview() {
+        let base =
+            std::env::temp_dir().join(format!("rune-browser-preview-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let wav = base.join("preview.wav");
+        write_preview_wav(&wav, 4_800);
+        let metadata = std::fs::metadata(&wav).unwrap();
+        let modified = metadata
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let mut preview = BrowserPreview::new(base.join("cache"));
+        preview.select_with_output(&wav, metadata.len(), modified, false);
+        wait_for_preview(&mut preview);
+        assert_eq!(preview.status(), &PreviewStatus::Ready);
+        let data = preview.current().unwrap();
+        assert_eq!(data.audio.sample_rate(), 48_000);
+        assert_eq!(data.audio.num_channels(), 2);
+        assert!((data.duration_seconds() - 0.1).abs() < 0.02);
+        assert!(Arc::ptr_eq(&data.audio, &data.playback));
+        assert!(!data.truncated);
+        assert!(data.peaks.frames() >= data.audio.frames() as u64);
+        drop(preview);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn bounded_decode_truncates_prefix_and_reports_expected_length() {
+        let base = std::env::temp_dir().join(format!("rune-browser-bound-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let wav = base.join("bounded.wav");
+        write_preview_wav(&wav, 4_800);
+        let decoded = decode_file_bounded(
+            &wav,
+            DecodeLimit {
+                max_frames: 1_000,
+                max_packets: 64,
+            },
+            &mut |_| true,
+        )
+        .unwrap();
+        assert!(decoded.truncated);
+        assert_eq!(decoded.expected_frames, Some(4_800));
+        assert!(decoded.audio.buffer.frames() <= 1_000);
+        let cancelled = decode_file_bounded(
+            &wav,
+            DecodeLimit {
+                max_frames: 4_800,
+                max_packets: 64,
+            },
+            &mut |_| false,
+        );
+        assert!(cancelled.is_err());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn corrupt_file_becomes_a_preview_error_not_a_worker_failure() {
+        let base =
+            std::env::temp_dir().join(format!("rune-browser-corrupt-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let wav = base.join("corrupt.wav");
+        std::fs::write(&wav, b"definitely not audio").unwrap();
+        let mut preview = BrowserPreview::new(base.join("cache"));
+        preview.select_with_output(&wav, 20, 1, false);
+        wait_for_preview(&mut preview);
+        assert!(matches!(preview.status(), PreviewStatus::Failed(_)));
+        assert!(preview.current().is_none());
+        drop(preview);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn cache_bound_evicts() {
+        let dir = std::env::temp_dir().join(format!("preview-test-{}", std::process::id()));
+        let mut preview = BrowserPreview::new(&dir);
+        for i in 0..8 {
+            let audio = Arc::new(
+                DecodedBuffer::new(vec![vec![0.0; 600_000], vec![0.0; 600_000]], 48_000).unwrap(),
+            );
+            let peaks = Arc::new(PeakPyramid::from_buffer(&audio));
+            preview.insert_cache(Arc::new(PreviewData {
+                key: PreviewKey {
+                    path: PathBuf::from(format!("{i}.wav")),
+                    size: 1,
+                    modified_ms: 1,
+                },
+                playback: audio.clone(),
+                audio,
+                peaks,
+                truncated: false,
+                expected_frames: None,
+                warnings: Vec::new(),
+            }));
+        }
+        assert!(preview.cache_bytes <= PREVIEW_CACHE_BYTES);
+        assert!(preview.cache.len() < 8);
+    }
+}

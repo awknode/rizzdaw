@@ -5,6 +5,9 @@ mod audio;
 mod automation;
 mod bounce;
 mod browser;
+pub mod browser_index;
+pub mod browser_preview;
+pub use browser::{BrowserImportDone, BrowserImportPoll};
 mod collect;
 mod comp;
 mod drums;
@@ -54,6 +57,7 @@ pub struct DocumentController {
     warnings: Vec<String>,
     // PCM stays resident while undo/redo can refer to an imported source.
     import_remaining: u64,
+    browser_import: Option<browser::BrowserImport>,
 }
 
 pub type Controller = DocumentController;
@@ -133,6 +137,7 @@ impl DocumentController {
             extensions: loaded.extensions,
             warnings,
             import_remaining,
+            browser_import: None,
         })
     }
 

@@ -93,6 +93,7 @@ mod tests {
             source,
             extensions: Default::default(),
             warnings,
+            browser_import: None,
         };
         Ok((ctl, backend))
     }

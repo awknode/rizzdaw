@@ -19,8 +19,8 @@ pub struct Palette {
     pub dim: Color,
     pub scale: f32,
     device_scale: f32,
-    ink: Color,
-    grid: Color,
+    pub ink: Color,
+    pub grid: Color,
     style: Style,
 }
 
@@ -302,6 +302,16 @@ impl Palette {
                 self.control("back-arrange", "Arrange   Esc", 125., false, |s| {
                     s.switch(super::Page::Arrange)
                 })
+                .accepts_payload(|_: &Studio, payload| {
+                    payload.is::<super::browser::BrowserFileDrag>()
+                })
+                .on_payload_hover(|s: &mut Studio, hover, tx: &mut rune::Tx| {
+                    if hover.over() && s.page == super::Page::Browser {
+                        s.switch(super::Page::Arrange);
+                        tx.instant();
+                    }
+                })
+                .label("Return to arrangement; while dragging a browser file, hover here then drop on a track")
                 .absolute(w - 143. * u, 4. * u),
             );
         }
@@ -338,7 +348,8 @@ impl Palette {
                     })
                 })
             } else {
-                el().size(59. * u, 28. * u)
+                el().key(name)
+                    .size(59. * u, 28. * u)
                     .center()
                     .child(self.label(name, 12., 500., self.dim))
             };
@@ -558,6 +569,37 @@ impl Palette {
             .size(w, h)
             .clip_soft(0.)
             .fill(self.bg)
+            .accepts_payload(|s: &Studio, payload| {
+                matches!(s.page, super::Page::Arrange | super::Page::Edit)
+                    && payload.is::<super::browser::BrowserFileDrag>()
+            })
+            .on_payload_drop_as(
+                move |s: &mut Studio,
+                      drag: &super::browser::BrowserFileDrag,
+                      point: rune::PointerEvent,
+                      tx: &mut rune::Tx| {
+                    let track_count = s.song.doc().tracks().len();
+                    let lane = if track_count == 0 {
+                        None
+                    } else if point.y < ruler {
+                        Some(s.track.min(track_count - 1))
+                    } else {
+                        let row = first + ((point.y - ruler).max(0.) / rh).floor() as usize;
+                        (row < first + count && row < track_count).then_some(row)
+                    };
+                    let tick = (left + (point.x - x).clamp(0., width) / ppt)
+                        .round()
+                        .max(0.) as i64;
+                    super::browser::start_file_import(
+                        s,
+                        &drag.path,
+                        lane,
+                        tick,
+                        super::browser::ImportDestination::Arrange,
+                    );
+                    tx.instant();
+                },
+            )
             .child(
                 self.label(
                     format!(

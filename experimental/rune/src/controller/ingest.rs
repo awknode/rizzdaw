@@ -18,7 +18,10 @@ enum Format {
 
 // Adding a third clip can invalidate a pair owned by either neighbor. Check
 // both the undoable metadata and any legacy side-map entries before doing I/O.
-fn check_placement(data: &Passthrough, legacy: Option<&Map<String, Value>>) -> Result<()> {
+pub(super) fn check_placement(
+    data: &Passthrough,
+    legacy: Option<&Map<String, Value>>,
+) -> Result<()> {
     let fields: Map<String, Value> = serde_json::from_str(data.as_json().unwrap_or("{}"))?;
     for map in std::iter::once(&fields).chain(legacy) {
         ensure!(
@@ -135,6 +138,35 @@ fn preflight(mut input: impl Read + Seek, size: u64) -> Result<Wave> {
         input.seek(SeekFrom::Start(pos))?;
     }
     anyhow::bail!("Too many WAV chunks")
+}
+
+pub(super) struct ImportProbe {
+    pub channels: u16,
+    pub rate: u32,
+    pub frames: u64,
+    pub size: u64,
+    wave: Wave,
+}
+
+pub(super) fn probe_import_reader(input: impl Read + Seek, size: u64) -> Result<ImportProbe> {
+    let wave = preflight(input, size)?;
+    Ok(ImportProbe {
+        channels: wave.channels,
+        rate: wave.rate,
+        frames: wave.frames,
+        size,
+        wave,
+    })
+}
+
+pub(super) fn probe_import_path(path: &Path) -> Result<ImportProbe> {
+    let metadata = path.metadata()?;
+    ensure!(metadata.is_file(), "Import source is not a regular file");
+    probe_import_reader(std::io::BufReader::new(File::open(path)?), metadata.len())
+}
+
+pub(super) fn probe_matches(probe: &ImportProbe, input: impl Read + Seek, size: u64) -> bool {
+    preflight(input, size).is_ok_and(|wave| wave == probe.wave)
 }
 
 impl DocumentController {

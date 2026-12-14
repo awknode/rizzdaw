@@ -176,6 +176,28 @@ fn print(s: &mut Studio, source: Source, single: bool) {
 }
 
 pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    view_inner(s, p, w, h)
+        .accepts_payload(|_: &Studio, payload| payload.is::<super::browser::BrowserFileDrag>())
+        .on_payload_drop_as(
+            |s: &mut Studio,
+             drag: &super::browser::BrowserFileDrag,
+             _point: rune::PointerEvent,
+             tx: &mut rune::Tx| {
+                let tick = s.position;
+                let track = (!s.song.doc().tracks().is_empty()).then_some(s.track);
+                super::browser::start_file_import(
+                    s,
+                    &drag.path,
+                    track,
+                    tick,
+                    super::browser::ImportDestination::Sampler,
+                );
+                tx.instant();
+            },
+        )
+}
+
+fn view_inner(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let u = p.scale;
     let a = &s.sampler;
     let mut panel = el().key("slice-editor").size(w, h).fill(p.panel).child(

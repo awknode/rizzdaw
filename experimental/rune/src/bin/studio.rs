@@ -126,6 +126,8 @@ pub struct Studio {
 impl Studio {
     fn new(mut song: Score) -> Self {
         let null = song.ctl.telemetry().null_audio;
+        let paths = AppPaths::local();
+        let browser = browser::State::new(&paths.local);
         let clip = usize::from(
             song.doc()
                 .tracks()
@@ -140,7 +142,7 @@ impl Studio {
             .map_or(0, |c| c.start().get());
         Self {
             dock: Default::default(),
-            paths: AppPaths::local(),
+            paths,
             link: Default::default(),
             ideas: Default::default(),
             settings: Default::default(),
@@ -152,7 +154,7 @@ impl Studio {
             comp: Default::default(),
             relink: Default::default(),
             stretch: Default::default(),
-            browser: Default::default(),
+            browser,
             sampler: Default::default(),
             routing: Default::default(),
             commands: Default::default(),
@@ -376,6 +378,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     if s.page == Page::Mixer {
         finished |= mix::poll(s, tx);
     }
+    finished |= browser::poll(s, tx);
     if let Some(message) = s.recovery.tick(&s.song.ctl) {
         s.notice = message;
         finished = true;

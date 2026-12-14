@@ -16,7 +16,7 @@ pub struct Score {
     pub clips: usize,
     pub end: f32,
     pub activity: [f32; BINS],
-    pub peaks: BTreeMap<MediaId, PeakPyramid>,
+    pub peaks: BTreeMap<MediaId, Arc<PeakPyramid>>,
     patterns: BTreeMap<ClipId, Vec<Note>>,
 }
 
@@ -124,7 +124,7 @@ impl Score {
                 continue;
             }
             if let Some(audio) = ctl.native_audio(clip.media()) {
-                peaks.insert(clip.media(), PeakPyramid::from_buffer(&audio));
+                peaks.insert(clip.media(), Arc::new(PeakPyramid::from_buffer(&audio)));
             }
         }
         let end = (end / BAR).ceil() * BAR;
