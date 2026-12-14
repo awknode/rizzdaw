@@ -78,11 +78,14 @@ pub fn slot_descriptors(slot: usize, kind: BuiltinKind) -> Option<Vec<FxParam>> 
     Some(out)
 }
 
-/// Errors from plan-time FX chain construction.
+/// Errors from plan-time FX chain construction and state transfer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FxError {
     UnsupportedKind(BuiltinKind),
     ParamCount { expected: usize, actual: usize },
+    SampleRateMismatch { current: u32, previous: u32 },
+    MaxBlockMismatch { current: usize, previous: usize },
+    TopologyMismatch,
 }
 
 impl fmt::Display for FxError {
@@ -92,6 +95,19 @@ impl fmt::Display for FxError {
             Self::ParamCount { expected, actual } => {
                 write!(f, "parameter block has {actual} slots, expected {expected}")
             }
+            Self::SampleRateMismatch { current, previous } => {
+                write!(
+                    f,
+                    "FX chain at {current} Hz cannot receive {previous} Hz state"
+                )
+            }
+            Self::MaxBlockMismatch { current, previous } => {
+                write!(
+                    f,
+                    "FX chain block capacity {current} cannot receive {previous}"
+                )
+            }
+            Self::TopologyMismatch => write!(f, "FX chain slot topology differs from previous"),
         }
     }
 }
@@ -157,14 +173,22 @@ struct LiveSlot {
 /// Internal serial chain of up to four processors.
 pub struct FxChain {
     slots: [Option<LiveSlot>; SLOTS],
+    sample_rate: u32,
+    max_block: usize,
+    invalid: [u64; SLOTS],
 }
 
-fn scrub(left: &mut [f32], right: &mut [f32]) {
+fn sanitize(left: &mut [f32], right: &mut [f32]) -> u64 {
+    let mut invalid = 0_u64;
     for s in left.iter_mut().chain(right.iter_mut()) {
         if !s.is_finite() {
             *s = 0.0;
+            invalid += 1;
+        } else if s.is_subnormal() {
+            *s = 0.0;
         }
     }
+    invalid
 }
 
 impl FxChain {
@@ -193,31 +217,72 @@ impl FxChain {
                 bypass,
             });
         }
-        Ok(Self { slots: live })
+        Ok(Self {
+            slots: live,
+            sample_rate,
+            max_block,
+            invalid: [0; SLOTS],
+        })
     }
 
-    /// Processes matching stereo slices in slot order (RT-safe).
-    pub fn process(&mut self, left: &mut [f32], right: &mut [f32], frames: usize) {
+    /// Processes matching stereo slices in slot order (RT-safe). Returns the
+    /// non-finite samples replaced in each slot during this call and adds them
+    /// to the per-chain counters. Subnormal outputs are flushed to zero.
+    pub fn process(&mut self, left: &mut [f32], right: &mut [f32], frames: usize) -> [u64; SLOTS] {
+        let mut counts = [0_u64; SLOTS];
         let n = frames.min(left.len()).min(right.len());
         if n == 0 {
-            return;
+            return counts;
         }
-        for slot in self.slots.iter_mut().flatten() {
+        let slots = &mut self.slots;
+        let invalid = &mut self.invalid;
+        for (i, slot) in slots.iter_mut().enumerate() {
+            let Some(slot) = slot.as_mut() else {
+                continue;
+            };
             let enabled = slot.bypass.is_enabled();
             let params: &ParamBlock = &slot.params;
             slot.bypass
                 .process(&mut left[..n], &mut right[..n], n, params);
             if enabled {
-                scrub(&mut left[..n], &mut right[..n]);
+                let bad = sanitize(&mut left[..n], &mut right[..n]);
+                counts[i] = bad;
+                invalid[i] = invalid[i].saturating_add(bad);
             }
         }
+        counts
     }
 
-    /// Clears every slot's history and tails (RT-safe).
+    /// Clears every slot's history and tails (RT-safe). Invalid-sample
+    /// counters are retained for reporting.
     pub fn reset(&mut self) {
         for slot in self.slots.iter_mut().flatten() {
             slot.bypass.reset();
         }
+    }
+
+    /// Sample rate the processors were prepared at.
+    #[must_use]
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Maximum block frames the processors were prepared for.
+    #[must_use]
+    pub fn max_block(&self) -> usize {
+        self.max_block
+    }
+
+    /// Cumulative non-finite samples replaced in every slot.
+    #[must_use]
+    pub fn invalid_counts(&self) -> [u64; SLOTS] {
+        self.invalid
+    }
+
+    /// Cumulative non-finite samples replaced in one slot.
+    #[must_use]
+    pub fn invalid_count(&self, slot: usize) -> u64 {
+        self.invalid.get(slot).copied().unwrap_or(0)
     }
 
     /// Total latency in frames reported for delay compensation.
@@ -269,16 +334,43 @@ impl FxChain {
     }
 
     /// Moves matching processor state from a previous plan into this one.
-    pub fn transfer_from(&mut self, previous: &mut Self) {
-        for (new, old) in self.slots.iter_mut().zip(previous.slots.iter_mut()) {
-            if let (Some(new), Some(old)) = (new, old)
-                && new.kind == old.kind
-            {
-                let enabled = new.bypass.is_enabled();
-                std::mem::swap(&mut new.bypass, &mut old.bypass);
-                new.bypass.set_enabled(enabled);
+    ///
+    /// Requires equal preparation sample rate, block capacity, and slot
+    /// topology (occupied positions and processor kinds). On refusal neither
+    /// chain is modified. Parameters and enable flags stay those of `self`.
+    pub fn transfer_from(&mut self, previous: &mut Self) -> Result<(), FxError> {
+        if self.sample_rate != previous.sample_rate {
+            return Err(FxError::SampleRateMismatch {
+                current: self.sample_rate,
+                previous: previous.sample_rate,
+            });
+        }
+        if self.max_block != previous.max_block {
+            return Err(FxError::MaxBlockMismatch {
+                current: self.max_block,
+                previous: previous.max_block,
+            });
+        }
+        for (new, old) in self.slots.iter().zip(previous.slots.iter()) {
+            let same = match (new, old) {
+                (None, None) => true,
+                (Some(new), Some(old)) => new.kind == old.kind,
+                _ => false,
+            };
+            if !same {
+                return Err(FxError::TopologyMismatch);
             }
         }
+        for (new, old) in self.slots.iter_mut().zip(previous.slots.iter_mut()) {
+            if let (Some(new), Some(old)) = (new, old) {
+                let new_enabled = new.bypass.is_enabled();
+                let old_enabled = old.bypass.is_enabled();
+                std::mem::swap(&mut new.bypass, &mut old.bypass);
+                new.bypass.set_enabled(new_enabled);
+                old.bypass.set_enabled(old_enabled);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -321,16 +413,20 @@ mod tests {
         kinds.map(|k| k.map(|kind| FxSlot::new(kind).unwrap()))
     }
 
-    fn short_delay() -> FxSlot {
+    fn delay_slot(time_ms: f32, feedback: f32, mix: f32) -> FxSlot {
         FxSlot::with_values(
             BuiltinKind::Delay,
             &ParamValues::new()
                 .with("sync", 0.0)
-                .with("time_ms", 12.0)
-                .with("feedback", 60.0)
-                .with("mix", 100.0),
+                .with("time_ms", time_ms)
+                .with("feedback", feedback)
+                .with("mix", mix),
         )
         .unwrap()
+    }
+
+    fn short_delay() -> FxSlot {
+        delay_slot(12.0, 60.0, 100.0)
     }
 
     fn tail_config() -> [Option<FxSlot>; SLOTS] {
@@ -351,6 +447,33 @@ mod tests {
             chain.process(cl, cr, cl.len());
         }
         (l, r)
+    }
+
+    fn check_refusal(
+        build_old: impl Fn() -> FxChain,
+        build_new: impl Fn() -> FxChain,
+        pre_l: &[f32],
+        pre_r: &[f32],
+        probe_l: &[f32],
+        probe_r: &[f32],
+    ) -> FxError {
+        let mut old = build_old();
+        let mut old_ref = build_old();
+        let _ = render(&mut old, 64, pre_l, pre_r);
+        let _ = render(&mut old_ref, 64, pre_l, pre_r);
+        let mut new = build_new();
+        let mut fresh = build_new();
+        let result = assert_no_alloc(|| new.transfer_from(&mut old));
+        let error = result.unwrap_err();
+        let got_new = render(&mut new, 128, probe_l, probe_r);
+        let fresh_new = render(&mut fresh, 128, probe_l, probe_r);
+        assert_eq!(bits(&got_new.0), bits(&fresh_new.0));
+        assert_eq!(bits(&got_new.1), bits(&fresh_new.1));
+        let got_old = render(&mut old, 128, probe_l, probe_r);
+        let ref_old = render(&mut old_ref, 128, probe_l, probe_r);
+        assert_eq!(bits(&got_old.0), bits(&ref_old.0));
+        assert_eq!(bits(&got_old.1), bits(&ref_old.1));
+        error
     }
 
     #[test]
@@ -671,7 +794,7 @@ mod tests {
         let n = a_l.len();
         old_a.process(&mut a_l, &mut a_r, n);
         let mut new = FxChain::build(SR, MAX_BLOCK, tail_config()).unwrap();
-        assert_no_alloc(|| new.transfer_from(&mut old_b));
+        assert_no_alloc(|| new.transfer_from(&mut old_b).unwrap());
         let mut b_l = next_l;
         let mut b_r = next_r;
         let n = b_l.len();
@@ -679,5 +802,277 @@ mod tests {
         assert_eq!(bits(&a_l), bits(&b_l));
         assert_eq!(bits(&a_r), bits(&b_r));
         assert!(b_l.iter().chain(b_r.iter()).any(|x| *x != 0.0));
+    }
+
+    #[test]
+    fn v7_toggled_impulse_pauses_and_resumes_tail() {
+        let build = || {
+            let mut slots: [Option<FxSlot>; SLOTS] = std::array::from_fn(|_| None);
+            slots[0] = Some(delay_slot(12.0, 0.0, 100.0));
+            FxChain::build(SR, MAX_BLOCK, slots).unwrap()
+        };
+        let (mut pre_al, mut pre_ar) = sig(100, 1);
+        let (mut pre_bl, mut pre_br) = sig(100, 1);
+        let mut a = build();
+        let mut b = build();
+        let n = pre_al.len();
+        let _ = a.process(&mut pre_al, &mut pre_ar, n);
+        let _ = b.process(&mut pre_bl, &mut pre_br, n);
+
+        let (sil_l, sil_r) = sig(1000, 0);
+        let mut a_l = sil_l.clone();
+        let mut a_r = sil_r.clone();
+        let n = a_l.len();
+        let _ = assert_no_alloc(|| a.process(&mut a_l, &mut a_r, n));
+        assert!(
+            a_l[..400]
+                .iter()
+                .chain(a_r[..400].iter())
+                .all(|x| *x == 0.0)
+        );
+        assert!(a_l.iter().chain(a_r.iter()).any(|x| *x != 0.0));
+
+        assert!(b.set_slot_enabled(0, false));
+        let mut off_l = sil_l.clone();
+        let mut off_r = sil_r.clone();
+        let n = off_l.len();
+        let off_counts = assert_no_alloc(|| b.process(&mut off_l, &mut off_r, n));
+        assert_eq!(off_counts, [0; SLOTS]);
+        assert!(off_l.iter().chain(off_r.iter()).all(|x| *x == 0.0));
+        let mut skipped_l = [0.5_f32];
+        let mut skipped_r = [-0.5_f32];
+        let zero_counts = assert_no_alloc(|| b.process(&mut skipped_l, &mut skipped_r, 0));
+        assert_eq!(zero_counts, [0; SLOTS]);
+        assert_eq!((skipped_l[0], skipped_r[0]), (0.5, -0.5));
+        assert!(b.set_slot_enabled(0, true));
+        let mut b_l = sil_l;
+        let mut b_r = sil_r;
+        let n = b_l.len();
+        let b_counts = assert_no_alloc(|| b.process(&mut b_l, &mut b_r, n));
+        assert_eq!(b_counts, [0; SLOTS]);
+        assert_eq!(bits(&a_l), bits(&b_l));
+        assert_eq!(bits(&a_r), bits(&b_r));
+    }
+
+    #[test]
+    fn v7_zero_mix_delay_invalid_counts_and_subnormal_flush() {
+        let mut slots: [Option<FxSlot>; SLOTS] = std::array::from_fn(|_| None);
+        slots[1] = Some(delay_slot(12.0, 0.0, 0.0));
+        let mut chain = FxChain::build(SR, MAX_BLOCK, slots).unwrap();
+        let sub = f32::from_bits(1);
+        let mut l = vec![
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            sub,
+            -sub,
+            0.25,
+            -0.5,
+            1.0,
+        ];
+        let mut r = vec![
+            f32::INFINITY,
+            f32::NAN,
+            f32::NEG_INFINITY,
+            -sub,
+            sub,
+            -0.25,
+            0.5,
+            -1.0,
+        ];
+        let n = l.len();
+        let counts = assert_no_alloc(|| chain.process(&mut l, &mut r, n));
+        assert_eq!(counts, [0, 6, 0, 0]);
+        assert_eq!(chain.invalid_counts(), [0, 6, 0, 0]);
+        assert_eq!(chain.invalid_count(1), 6);
+        assert!(
+            l.iter()
+                .chain(r.iter())
+                .all(|x| x.is_finite() && !x.is_subnormal())
+        );
+        assert!(l[..5].iter().all(|x| x.to_bits() == 0));
+        assert!(r[..5].iter().all(|x| x.to_bits() == 0));
+        assert_eq!(bits(&l[5..]), bits(&[0.25, -0.5, 1.0]));
+        assert_eq!(bits(&r[5..]), bits(&[-0.25, 0.5, -1.0]));
+
+        let mut l2 = [f32::NAN, 0.125];
+        let mut r2 = [0.0, f32::INFINITY];
+        let counts = assert_no_alloc(|| chain.process(&mut l2, &mut r2, 2));
+        assert_eq!(counts, [0, 2, 0, 0]);
+        assert_eq!(chain.invalid_counts(), [0, 8, 0, 0]);
+        assert_eq!(chain.invalid_count(0), 0);
+
+        let mut slots: [Option<FxSlot>; SLOTS] = std::array::from_fn(|_| None);
+        let mut slot = delay_slot(12.0, 0.0, 0.0);
+        slot.enabled = false;
+        slots[0] = Some(slot);
+        let mut bypass = FxChain::build(SR, MAX_BLOCK, slots).unwrap();
+        let mut dl = vec![
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            sub,
+            -sub,
+            0.0,
+            1.0,
+        ];
+        let mut dr = vec![f32::NEG_INFINITY, sub, f32::NAN, -sub, sub, -0.0, -1.0];
+        let expected_l = bits(&dl);
+        let expected_r = bits(&dr);
+        let n = dl.len();
+        let counts = assert_no_alloc(|| bypass.process(&mut dl, &mut dr, n));
+        assert_eq!(counts, [0; SLOTS]);
+        assert_eq!(bypass.invalid_counts(), [0; SLOTS]);
+        assert_eq!(bits(&dl), expected_l);
+        assert_eq!(bits(&dr), expected_r);
+    }
+
+    #[test]
+    fn v7_transfer_refuses_incompatible_atomically() {
+        let (pre_l, pre_r) = sig(1000, 64);
+        let (probe_l, probe_r) = sig(2000, 1);
+        let delay_cfg = || {
+            let mut slots: [Option<FxSlot>; SLOTS] = std::array::from_fn(|_| None);
+            slots[0] = Some(short_delay());
+            slots
+        };
+        let err = check_refusal(
+            || FxChain::build(SR, MAX_BLOCK, delay_cfg()).unwrap(),
+            || FxChain::build(SR * 2, MAX_BLOCK, delay_cfg()).unwrap(),
+            &pre_l,
+            &pre_r,
+            &probe_l,
+            &probe_r,
+        );
+        assert_eq!(
+            err,
+            FxError::SampleRateMismatch {
+                current: SR * 2,
+                previous: SR,
+            }
+        );
+
+        let err = check_refusal(
+            || FxChain::build(SR, MAX_BLOCK, delay_cfg()).unwrap(),
+            || FxChain::build(SR, 512, delay_cfg()).unwrap(),
+            &pre_l,
+            &pre_r,
+            &probe_l,
+            &probe_r,
+        );
+        assert_eq!(
+            err,
+            FxError::MaxBlockMismatch {
+                current: 512,
+                previous: MAX_BLOCK,
+            }
+        );
+
+        let old_kind = || {
+            let mut slots: [Option<FxSlot>; SLOTS] = std::array::from_fn(|_| None);
+            slots[0] = Some(short_delay());
+            slots[1] = Some(FxSlot::new(BuiltinKind::Reverb).unwrap());
+            slots
+        };
+        let new_kind = || {
+            let mut slots: [Option<FxSlot>; SLOTS] = std::array::from_fn(|_| None);
+            slots[0] = Some(short_delay());
+            slots[1] = Some(FxSlot::new(BuiltinKind::Saturation).unwrap());
+            slots
+        };
+        let err = check_refusal(
+            || FxChain::build(SR, MAX_BLOCK, old_kind()).unwrap(),
+            || FxChain::build(SR, MAX_BLOCK, new_kind()).unwrap(),
+            &pre_l,
+            &pre_r,
+            &probe_l,
+            &probe_r,
+        );
+        assert_eq!(err, FxError::TopologyMismatch);
+
+        let new_upstream = || {
+            let mut slots: [Option<FxSlot>; SLOTS] = std::array::from_fn(|_| None);
+            slots[1] = Some(FxSlot::new(BuiltinKind::Reverb).unwrap());
+            slots
+        };
+        let err = check_refusal(
+            || FxChain::build(SR, MAX_BLOCK, old_kind()).unwrap(),
+            || FxChain::build(SR, MAX_BLOCK, new_upstream()).unwrap(),
+            &pre_l,
+            &pre_r,
+            &probe_l,
+            &probe_r,
+        );
+        assert_eq!(err, FxError::TopologyMismatch);
+    }
+
+    #[test]
+    fn v7_transfer_compatible_keeps_new_targets_and_enable() {
+        let descs = kind_params(BuiltinKind::Delay).unwrap();
+        let new_values = ParamValues::new()
+            .with("sync", 0.0)
+            .with("time_ms", 20.0)
+            .with("feedback", 30.0)
+            .with("mix", 100.0);
+        let new_params = Arc::new(ParamBlock::from_values(descs, &new_values));
+        let old_cfg = || {
+            let mut slots: [Option<FxSlot>; SLOTS] = std::array::from_fn(|_| None);
+            slots[0] = Some(delay_slot(12.0, 60.0, 100.0));
+            slots
+        };
+        let new_cfg = || {
+            let mut slots: [Option<FxSlot>; SLOTS] = std::array::from_fn(|_| None);
+            slots[0] = Some(
+                FxSlot::with_params(BuiltinKind::Delay, false, Arc::clone(&new_params)).unwrap(),
+            );
+            slots
+        };
+        let (pre_l, pre_r) = sig(1000, 1);
+        let mut old = FxChain::build(SR, MAX_BLOCK, old_cfg()).unwrap();
+        let mut old_ref = FxChain::build(SR, MAX_BLOCK, old_cfg()).unwrap();
+        let _ = render(&mut old, 64, &pre_l, &pre_r);
+        let _ = render(&mut old_ref, 64, &pre_l, &pre_r);
+        let mut new = FxChain::build(SR, MAX_BLOCK, new_cfg()).unwrap();
+        assert_eq!(new.slot_enabled(0), Some(false));
+        assert!(assert_no_alloc(|| new.transfer_from(&mut old).is_ok()));
+        assert_eq!(new.slot_enabled(0), Some(false));
+        assert_eq!(old.slot_enabled(0), Some(true));
+        assert!(Arc::ptr_eq(new.slot_params(0).unwrap(), &new_params));
+        let time_index = descs.iter().position(|d| d.key == "time_ms").unwrap();
+        assert_eq!(new.slot_params(0).unwrap().get(time_index), 20.0);
+
+        assert!(old_ref.set_slot_enabled(0, false));
+        let ref_params = old_ref.slot_params(0).unwrap();
+        for i in 0..descs.len() {
+            ref_params.set(i, new_params.get(i));
+        }
+        let (sil_l, sil_r) = sig(1500, 0);
+        let mut new_l = sil_l.clone();
+        let mut new_r = sil_r.clone();
+        let mut ref_l = sil_l;
+        let mut ref_r = sil_r;
+        let n = new_l.len();
+        let zero = assert_no_alloc(|| new.process(&mut new_l, &mut new_r, n));
+        assert_eq!(zero, [0; SLOTS]);
+        let _ = old_ref.process(&mut ref_l, &mut ref_r, n);
+        assert!(new_l.iter().chain(new_r.iter()).all(|x| *x == 0.0));
+        assert_eq!(bits(&new_l), bits(&ref_l));
+        assert_eq!(bits(&new_r), bits(&ref_r));
+
+        assert!(new.set_slot_enabled(0, true));
+        assert!(old_ref.set_slot_enabled(0, true));
+        let (mut new_tail_l, mut new_tail_r) = sig(1500, 0);
+        let (mut ref_tail_l, mut ref_tail_r) = sig(1500, 0);
+        let n = new_tail_l.len();
+        let _ = assert_no_alloc(|| new.process(&mut new_tail_l, &mut new_tail_r, n));
+        let _ = old_ref.process(&mut ref_tail_l, &mut ref_tail_r, n);
+        assert_eq!(bits(&new_tail_l), bits(&ref_tail_l));
+        assert_eq!(bits(&new_tail_r), bits(&ref_tail_r));
+        assert!(
+            new_tail_l
+                .iter()
+                .chain(new_tail_r.iter())
+                .any(|x| *x != 0.0)
+        );
     }
 }
