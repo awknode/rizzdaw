@@ -92,6 +92,19 @@ impl super::RizzUi {
         }
     }
 
+    /// Lazy projection shared by both mixer placements and the device cards.
+    pub fn project_mixer_strips(
+        &mut self,
+        revision: Option<u64>,
+        read: impl FnOnce() -> Vec<crate::vm::mixer::Strip>,
+    ) {
+        let view = &mut self.docks.mixer_view;
+        if view.revision != revision {
+            view.revision = revision;
+            view.strips = read().into_iter().map(|s| (s.track, s)).collect();
+        }
+    }
+
     pub fn take_mixer_edit(&mut self) -> Option<RoutingEdit> {
         self.docks.mixer_view.routing_edit.take()
     }

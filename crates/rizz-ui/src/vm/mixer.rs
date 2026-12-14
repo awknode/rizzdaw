@@ -1,5 +1,6 @@
 //! Mixer routing projections and semantic intents, shared by both placements.
 use rizz_core::ids::{DeviceId, TrackId};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SendSlot {
@@ -47,13 +48,14 @@ pub struct Intent {
 pub struct Strip {
     pub revision: u64,
     pub track: TrackId,
+    pub output: Option<TrackId>,
     pub sends: Vec<SendSlot>,
     pub duck: Duck,
     /// Only keyable devices, including disconnected ones.
     pub keys: Vec<(DeviceId, Option<TrackId>)>,
     /// Host-filtered destinations and trigger sources. Revalidate graph on apply.
-    pub destinations: Vec<(TrackId, String)>,
-    pub sources: Vec<(TrackId, String)>,
+    pub destinations: Arc<[(TrackId, String)]>,
+    pub sources: Arc<[(TrackId, String)]>,
 }
 impl Strip {
     pub fn visible(&self, expanded: bool) -> usize {
@@ -63,6 +65,7 @@ impl Strip {
         index <= self.sends.len()
             && index < 8
             && id != self.track
+            && Some(id) != self.output
             && self.destinations.iter().any(|d| d.0 == id)
             && !self
                 .sends
@@ -115,6 +118,7 @@ pub(crate) fn fixture() -> Strip {
     let source = TrackId::from_u128(2);
     Strip {
         revision: 4,
+        output: None,
         track: TrackId::from_u128(1),
         sends: vec![SendSlot {
             target: source,
@@ -132,7 +136,7 @@ pub(crate) fn fixture() -> Strip {
         destinations: (2..=10)
             .map(|i| (TrackId::from_u128(i), format!("Bus {i}")))
             .collect(),
-        sources: vec![(source, "Ghost".into())],
+        sources: vec![(source, "Ghost".into())].into(),
     }
 }
 #[cfg(test)]

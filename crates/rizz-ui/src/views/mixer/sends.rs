@@ -24,7 +24,7 @@ impl MixerView {
                                 .map_or("Missing", |d| d.1.as_str())
                         });
                         ui.menu_button(name, |ui| {
-                            for (target, label) in &strip.destinations {
+                            for (target, label) in strip.destinations.iter() {
                                 if strip.permits_send(index, *target) && ui.button(label).clicked()
                                 {
                                     let value = Some(SendSlot {
