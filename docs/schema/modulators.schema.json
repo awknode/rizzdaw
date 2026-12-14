@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "org.rizzdaw.modulators v1 (track extension value)",
+  "type": "object", "additionalProperties": false,
+  "required": ["version", "modulators"],
+  "properties": {
+    "version": {"const": 1},
+    "modulators": {
+      "type": "array", "maxItems": 8,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["slot", "source", "targets"],
+        "properties": {
+          "slot": {"type": "integer", "minimum": 0, "maximum": 7},
+          "source": {"$ref": "#/$defs/source"},
+          "targets": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/target"}}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"},
+    "division": {"type": "string", "pattern": "^1/(1|2|4|8|16|32|64)[DT]?$"},
+    "signed": {"type": "number", "minimum": -1, "maximum": 1},
+    "unit": {"type": "number", "minimum": 0, "maximum": 1},
+    "target": {
+      "type": "object", "unevaluatedProperties": false,
+      "required": ["param", "depth", "polarity"],
+      "properties": {
+        "param": {"type": "string", "maxLength": 128},
+        "depth": {"$ref": "#/$defs/signed"},
+        "polarity": {"enum": ["bipolar", "unipolar"]}
+      },
+      "oneOf": [
+        {"required": ["device"], "properties": {"device": {"$ref": "#/$defs/id"}, "param": {"pattern": "^[a-z][a-z0-9_]*$"}}},
+        {"properties": {"param": {"pattern": "^rack\\.macro\\.[1-8]$"}}},
+        {"properties": {"param": {"pattern": "^forge\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"}}}
+      ]
+    },
+    "source": {
+      "type": "object", "required": ["type"], "unevaluatedProperties": false,
+      "oneOf": [
+        {
+          "required": ["shape", "sync", "retrigger"],
+          "properties": {
+            "type": {"const": "lfo"}, "sync": {"$ref": "#/$defs/division"},
+            "retrigger": {"const": "transport"},
+            "shape": {"enum": ["sine", "triangle", "saw_up", "saw_down", "square", "sample_hold", "smooth_random"]},
+            "phase_deg": {"type": "number", "minimum": 0, "maximum": 360}
+          }
+        },
+        {
+          "required": ["sync", "steps", "swing"],
+          "properties": {
+            "type": {"const": "steps"}, "sync": {"$ref": "#/$defs/division"},
+            "steps": {"type": "array", "minItems": 2, "maxItems": 64, "items": {"$ref": "#/$defs/step"}},
+            "swing": {"type": "number", "minimum": 0, "maximum": 0.6}
+          }
+        },
+        {
+          "required": ["sync", "mode"],
+          "properties": {
+            "type": {"const": "random"}, "sync": {"$ref": "#/$defs/division"},
+            "mode": {"enum": ["stepped", "smooth"]}
+          }
+        },
+        {
+          "required": ["from", "attack_ms", "release_ms", "gain_db"],
+          "properties": {
+            "type": {"const": "follower"}, "from": {"$ref": "#/$defs/id"},
+            "attack_ms": {"type": "number", "minimum": 0.1, "maximum": 500},
+            "release_ms": {"type": "number", "minimum": 1, "maximum": 2000},
+            "gain_db": {"type": "number", "minimum": -24, "maximum": 24},
+            "focus_hz": {"type": "number", "minimum": 20, "maximum": 20000}
+          }
+        }
+      ]
+    },
+    "step": {
+      "type": "object", "additionalProperties": false,
+      "required": ["value", "glide", "probability"],
+      "properties": {
+        "value": {"$ref": "#/$defs/signed"},
+        "glide": {"$ref": "#/$defs/unit"},
+        "probability": {"$ref": "#/$defs/unit"}
+      }
+    }
+  }
+}
