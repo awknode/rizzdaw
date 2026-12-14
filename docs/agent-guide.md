@@ -168,6 +168,32 @@ send the lead to it in one batch:
 ]}
 ```
 
+`route` keeps those v1 fields (`output`, `send`, `send_db`, `duck_from`,
+`duck_db`) and also accepts v2 sends, duck timing and insert keys. Taps are
+`"pre"` (before the source fader and mute) or `"post"`. Arrays replace the
+whole list, so `[]` clears sends or keys; `"duck":null` disconnects the duck
+source while keeping its settings. A key names a local insert UUID or unique
+built-in type (Compressor or Gate). Existing v2 fields stay intact when a
+recipe changes only some fields.
+
+```json
+{"op":"route","track":"Bass",
+ "sends":[{"to":"Verb","db":-14,"tap":"post"},{"to":"Crush bus","db":-6,"tap":"pre"}],
+ "duck":{"from":"Ghost kick","db":10,"attack_ms":2,"release_ms":180,"tap":"pre"},
+ "key":[{"device":"Glue","from":"Kick","tap":"pre"}]}
+```
+
+Create a return bus whose insert chain is the effect with `add_return`:
+
+```json
+{"op":"add_return","name":"Verb","effect":"reverb"}
+```
+
+`effect` is `"reverb"`, `"delay"` or `"none"`. New Reverb and Delay returns
+start 100% wet so they can feed a send directly; add EQ or compression after
+them with `insert` or `device`. Classic `room` and `echo` buses remain
+unchanged. Routing version 2 requires a newer build than 0.9.0.
+
 Operations run in order. A later action can reference a group by its new
 name. The batch limit is 128 actions, with a 1 MiB recipe and a 32 MiB
 project input limit. Use the live `actions` catalog for field constraints.
