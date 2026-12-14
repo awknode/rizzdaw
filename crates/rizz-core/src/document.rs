@@ -949,6 +949,27 @@ pub enum TrackKind {
     Audio,
 }
 
+/// The native source before a track's insert chain (CR-014). The core
+/// preserves the patch, while the compiler interprets its parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NativeInstrumentSlot {
+    /// Stable across patch edits; in the same namespace as insert devices.
+    pub id: DeviceId,
+    /// Disabled sources play the compatibility print.
+    pub enabled: bool,
+    /// Forge v1 patch, in UTF-8. The file adapter embeds it as a JSON object.
+    pub patch_json: String,
+}
+
+impl NativeInstrumentSlot {
+    /// Maximum encoded patch size before parsing.
+    pub const MAX_PATCH_BYTES: usize = 128 * 1024;
+
+    pub(crate) fn bounded(&self) -> bool {
+        (1..=Self::MAX_PATCH_BYTES).contains(&self.patch_json.len())
+    }
+}
+
 /// A track (§3.2).
 ///
 /// Clips are kept sorted by `start` (stable: among equal starts, insertion
@@ -961,6 +982,8 @@ pub struct Track {
     pub(crate) color: Rgb,
     pub(crate) kind: TrackKind,
     pub(crate) clips: Vec<Arc<Clip>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) native_instrument: Option<Arc<NativeInstrumentSlot>>,
     pub(crate) devices: Vec<Arc<DeviceSlot>>,
     pub(crate) volume_db: Db,
     pub(crate) pan: f32,
@@ -982,6 +1005,7 @@ impl Track {
             color,
             kind: TrackKind::Audio,
             clips: Vec::new(),
+            native_instrument: None,
             devices: Vec::new(),
             volume_db: Db::UNITY,
             pan: 0.0,
@@ -1016,6 +1040,19 @@ impl Track {
     pub fn clips(&self) -> &[Arc<Clip>] {
         &self.clips
     }
+    /// Optional native source, independent of the track's insert chain.
+    #[must_use]
+    pub fn native_instrument(&self) -> Option<&NativeInstrumentSlot> {
+        self.native_instrument.as_deref()
+    }
+
+    /// Sets or removes the native source. Use the edit command for undoable edits.
+    #[must_use]
+    pub fn with_native_instrument(mut self, slot: Option<NativeInstrumentSlot>) -> Self {
+        self.native_instrument = slot.map(Arc::new);
+        self
+    }
+
     /// Device chain in processing order.
     #[must_use]
     pub fn devices(&self) -> &[Arc<DeviceSlot>] {
