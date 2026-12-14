@@ -185,3 +185,15 @@ times and GPU timing still required per docs/rune/performance.md.
   visible correct native window content — needs real-app verification.
 - Version alignment: cherry-picked 0.9.0 version bump + Surge acceptance
   fix from main; rune workspace lockfile regenerated (8 rizz crates only).
+
+
+## Interaction performance instrumentation
+
+- RUNE_COMMIT_BUDGET_MS=N logs commit phase breakdowns (view/layout/text/
+  apply) in any build including release — zero-code perf instrumentation.
+- Playback measurement (Night Market, WASAPI live, release, iGPU): at 8 ms
+  budget ZERO over-budget commits in ~12 s; at 1 ms budget worst observed
+  commit 5.1 ms = view 1.5 + layout 2.7 (text 2.2) + apply 0.4, dominated
+  by text relayout for poll-driven meter/position updates. Within 120 Hz
+  budget but text layout is the optimization target for meter-heavy pages.
+- Confirms event-driven architecture: no continuous idle rendering.
