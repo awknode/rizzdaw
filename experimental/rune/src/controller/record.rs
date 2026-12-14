@@ -89,7 +89,7 @@ fn fingerprint(path: &Path) -> Result<Blake3Hex> {
     ensure!(meta.is_file() && meta.len() > 0, "Missing or empty take");
     ensure!(
         meta.len() <= 64 << 20,
-        "WAV saved but exceeds the 64 MiB import limit"
+        "WAV exceeds the 64 MiB import limit. Split a copy into smaller files before importing."
     );
     Ok(rizz_media::to_hex(&rizz_media::hash_file(path)?))
 }
@@ -113,6 +113,12 @@ enum Stage {
         path: PathBuf,
         hash: Blake3Hex,
     },
+    Unimportable {
+        target: Target,
+        tick: i64,
+        path: PathBuf,
+        reason: String,
+    },
 }
 
 #[derive(Default)]
@@ -126,6 +132,7 @@ pub enum Phase {
     Opening,
     Finalizing,
     Ready,
+    Unimportable,
 }
 
 impl Capture {
@@ -140,21 +147,25 @@ impl Capture {
                 _ => Phase::Opening,
             },
             Stage::Ready { .. } => Phase::Ready,
+            Stage::Unimportable { .. } => Phase::Unimportable,
         }
     }
 
     pub fn track(&self) -> Option<TrackId> {
         match &self.0 {
             Stage::Idle => None,
-            Stage::Armed(target) | Stage::Running { target, .. } | Stage::Ready { target, .. } => {
-                Some(target.track)
-            }
+            Stage::Armed(target)
+            | Stage::Running { target, .. }
+            | Stage::Ready { target, .. }
+            | Stage::Unimportable { target, .. } => Some(target.track),
         }
     }
 
     pub fn tick(&self) -> Option<i64> {
         match &self.0 {
-            Stage::Running { tick, .. } | Stage::Ready { tick, .. } => Some(*tick),
+            Stage::Running { tick, .. }
+            | Stage::Ready { tick, .. }
+            | Stage::Unimportable { tick, .. } => Some(*tick),
             _ => None,
         }
     }
@@ -172,7 +183,14 @@ impl Capture {
 
     pub fn path(&self) -> Option<&Path> {
         match &self.0 {
-            Stage::Ready { path, .. } => Some(path),
+            Stage::Ready { path, .. } | Stage::Unimportable { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+
+    pub fn import_error(&self) -> Option<&str> {
+        match &self.0 {
+            Stage::Unimportable { reason, .. } => Some(reason),
             _ => None,
         }
     }
@@ -324,7 +342,20 @@ impl Capture {
             };
         }
         let (path, tick) = delivery.map_err(anyhow::Error::msg)?;
-        let hash = fingerprint(&path).with_context(|| format!("Cannot use {}", path.display()))?;
+        let hash = match fingerprint(&path) {
+            Ok(hash) => hash,
+            Err(error) => {
+                // The writer succeeded. Keep the exact path available for Reveal
+                // until dismissal, but never allow an unverified take to commit.
+                self.0 = Stage::Unimportable {
+                    target,
+                    tick,
+                    path,
+                    reason: format!("{error:#}"),
+                };
+                return Err(error);
+            }
+        };
         self.0 = Stage::Ready {
             target,
             tick,
@@ -512,6 +543,33 @@ mod tests {
         assert!(take.commit(&mut ctl).is_err());
         assert!(ctl.undo()?);
         assert!(Arc::ptr_eq(&before, ctl.project()));
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_take_stays_recoverable_until_dismissed() -> Result<()> {
+        let (folder, mut ctl, _backend) = setup()?;
+        let mut take = fake_take(&mut ctl)?;
+        let path = folder.0.canonicalize()?.join("Take-test.wav");
+        let size = 64 * 1024 * 1024 + 1;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)?
+            .set_len(size)?;
+        take.stop();
+        assert!(take.poll().is_err());
+        take.poll()?;
+        assert!(take.phase() == Phase::Unimportable);
+        assert!(!take.running());
+        assert_eq!(take.path(), Some(path.as_path()));
+        assert!(take.import_error().unwrap().contains("64 MiB"));
+        assert!(take.commit(&mut ctl).is_err());
+        let track = ctl.project().tracks()[0].id();
+        assert!(take.arm(&mut ctl, track).is_err());
+        assert!(!ctl.undo_stack().is_dirty());
+        take.cancel();
+        assert!(take.phase() == Phase::Idle);
+        assert_eq!(fs::metadata(path)?.len(), size);
         Ok(())
     }
 

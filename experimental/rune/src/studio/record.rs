@@ -14,7 +14,7 @@ pub struct State {
 }
 
 impl State {
-    /// Includes a stopped WAV awaiting the user's commit or cancel decision.
+    /// Block close and project changes until even an unimportable WAV is dismissed.
     pub fn active(&self) -> bool {
         self.take.phase() != Phase::Idle
     }
@@ -82,12 +82,12 @@ fn start(s: &mut Studio) {
 }
 
 fn cancel(s: &mut Studio) {
-    let armed = s.record.take.phase() == Phase::Armed;
+    let phase = s.record.take.phase();
     s.record.take.cancel();
-    s.notice = if armed {
-        "Track disarmed"
-    } else {
-        "Cancelled · Any saved WAV stays in the project folder"
+    s.notice = match phase {
+        Phase::Armed => "Track disarmed",
+        Phase::Unimportable => "Dismissed · WAV kept in the project folder",
+        _ => "Cancelled · Any saved WAV stays in the project folder",
     }
     .into();
 }
@@ -144,7 +144,11 @@ pub fn poll(s: &mut Studio, tx: &mut Tx) -> bool {
         return false;
     }
     if let Err(e) = s.record.take.poll() {
-        s.notice = format!("Recording: {e:#}");
+        s.notice = if s.record.take.phase() == Phase::Unimportable {
+            "WAV saved but not imported · Open Record to reveal or dismiss".into()
+        } else {
+            format!("Recording: {e:#}")
+        };
     } else if s.record.take.running() {
         tx.wake_after(Duration::from_millis(75));
     } else if s.record.take.phase() == Phase::Ready {
@@ -207,6 +211,10 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         Phase::Ready => (
             "Take saved",
             "Commit adds one undoable clip to the armed track. Cancel leaves the WAV on disk.",
+        ),
+        Phase::Unimportable => (
+            "WAV saved · Not imported",
+            take.import_error().unwrap_or("Cannot verify this WAV."),
         ),
     };
     let mut panel = el()
@@ -421,11 +429,25 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute(28. * u, 344. * u),
         );
     }
+    if phase == Phase::Unimportable
+        && let Some(path) = take.path()
+    {
+        let path = path.to_owned();
+        panel = panel.child(
+            p.control("rec-reveal", "Reveal WAV", 162., true, |_| {})
+                .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                    if let Err(e) = tx.reveal_path(path.clone()) {
+                        s.notice = format!("Reveal WAV: {e}");
+                    }
+                })
+                .absolute(28. * u, 344. * u),
+        );
+    }
     if phase != Phase::Idle {
-        let label = if phase == Phase::Armed {
-            "Disarm"
-        } else {
-            "Cancel"
+        let label = match phase {
+            Phase::Armed => "Disarm",
+            Phase::Unimportable => "Dismiss",
+            _ => "Cancel",
         };
         panel = panel.child(
             p.control("rec-cancel", label, 124., false, cancel)
