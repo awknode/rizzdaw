@@ -15,6 +15,7 @@ fn group(clip: &Clip) -> Option<ClipId> {
 
 fn reused(media: &MediaRef) -> Decoded {
     Decoded {
+        paged: None,
         media: media.clone(),
         bins: vec![],
         name: String::new(),

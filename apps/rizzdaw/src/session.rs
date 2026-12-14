@@ -33,9 +33,9 @@ pub mod stretch;
 pub(crate) mod track_tone;
 
 #[cfg(test)]
-mod studio_tests;
-#[cfg(test)]
 mod paged_tests;
+#[cfg(test)]
+mod studio_tests;
 
 #[test]
 fn beat_import_is_guarded_atomic_and_scoped_to_one_print() {
@@ -243,6 +243,17 @@ impl Session {
 
     pub(crate) fn edit_generation(&self) -> Option<u64> {
         self.editor.edit_generation()
+    }
+
+    pub(crate) fn paged_source(
+        &self,
+        id: rizz_core::MediaId,
+    ) -> Option<rizz_media::stream::Source> {
+        self.audio.pages.source(id)
+    }
+
+    pub(crate) fn paged_generation(&self) -> u64 {
+        self.audio.pages.generation
     }
 
     pub(crate) fn link_rebuild_failed(&self, generation: Option<u64>) -> bool {
@@ -658,6 +669,9 @@ impl Session {
         self.stretch_panel.begin_frame();
         let now = Instant::now();
         let changed = self.audio.poll(self.editor.document())?;
+        self.audio
+            .pages
+            .poll(self.audio.plan.as_deref(), &mut self.notices);
         if changed {
             self.media.resample(self.editor.document(), &self.audio);
         }
@@ -667,7 +681,18 @@ impl Session {
             self.finish_save()?;
         }
         let previous_missing = self.media.missing.len();
+        let generation = self.paged_generation();
         self.media.poll(&mut self.editor, &mut self.audio)?;
+        if self.paged_generation() != generation
+            && self
+                .editor
+                .document()
+                .media()
+                .keys()
+                .any(|&id| self.paged_source(id).is_some())
+        {
+            self.notices.push("Paged WAV playback enabled. Consolidation, backing recording and resident previews require reopening without RIZZ_PAGED_PLAYBACK.".into());
+        }
         if self.media.missing.len() > previous_missing {
             self.retry_absolute_media(previous_missing);
         }

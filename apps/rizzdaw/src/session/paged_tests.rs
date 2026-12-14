@@ -70,7 +70,8 @@ fn paged_reopen_seek_undo_and_retire() {
     assert!(s.paged_source(id).is_some());
     let plan = s.audio.plan.clone().unwrap();
     assert!(plan.has_paged_media());
-    s.apply(ModelAction::Transport(TransportCmd::Seek(Ticks::new(1920)))).unwrap();
+    s.apply(ModelAction::Transport(TransportCmd::Seek(Ticks(1920))))
+        .unwrap();
     s.apply(ModelAction::Transport(TransportCmd::Play)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -82,9 +83,10 @@ fn paged_reopen_seek_undo_and_retire() {
         std::thread::sleep(Duration::from_millis(3));
     }
     s.apply(ModelAction::Edit(EditCommand::SetLoop {
-        range: Some((Ticks::ZERO, Ticks::new(960))),
+        range: Some((Ticks::ZERO, Ticks(960))),
         enabled: true,
-    })).unwrap();
+    }))
+    .unwrap();
     settle(&mut s);
     s.apply(ModelAction::Undo).unwrap();
     settle(&mut s);
