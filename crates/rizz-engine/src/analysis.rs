@@ -4,6 +4,7 @@ mod loudness;
 pub mod review;
 #[cfg(test)]
 mod tests;
+pub mod wobble;
 
 #[derive(Debug, serde::Serialize)]
 pub struct Analysis {
