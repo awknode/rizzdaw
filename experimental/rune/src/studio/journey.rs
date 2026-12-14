@@ -258,6 +258,7 @@ fn drag_to_another_lane_can_be_cancelled_then_committed_as_one_edit() -> anyhow:
     assert!(rt.state.selected().unwrap().start().get() > 0);
     rt.click("Undo");
     assert!(rt.state.song.doc().tracks()[2].clip(clip).is_some());
+    assert_eq!(rt.state.selected().unwrap().id(), clip);
     assert!(!rt.state.song.ctl.undo_stack().is_dirty());
     Ok(())
 }
@@ -322,6 +323,30 @@ fn showcase_mix_roundtrips_keep_sources_and_clip_recipes() -> anyhow::Result<()>
         }
         assert_eq!(before, fs::read(source)?);
     }
+    Ok(())
+}
+
+#[test]
+fn stale_file_chooser_cannot_replace_a_newer_session() -> anyhow::Result<()> {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/afterglow/Afterglow.rizz.json");
+    let mut rt = Runtime::new(
+        Studio::new(Score::load(&source, true)?),
+        view,
+        (1100., 620.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    rt.click("save-as");
+    // Even reopening the very same file has to invalidate the dialog token.
+    rt.state = Studio::new(Score::load(&source, true)?);
+    let id = rt.state.session_id;
+    let file = source.with_file_name(format!("Stale-{}.rizz", rizz_core::ProjectId::new()));
+    rt.resolve_file_dialog(Some(file.clone())).unwrap();
+    rt.frame(0.016);
+    assert_eq!(id, rt.state.session_id);
+    assert_eq!(rt.state.song.ctl.source(), source.canonicalize()?);
+    assert!(!file.exists());
     Ok(())
 }
 

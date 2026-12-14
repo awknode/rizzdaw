@@ -37,6 +37,9 @@ pub enum WavDepth {
 }
 
 impl DocumentController {
+    pub fn render_rate(&self) -> u32 {
+        self.audio.map.sample_rate()
+    }
     /// Blocking full-song export to a new sibling WAV. Never call from audio.
     pub fn export_wav(&self) -> Result<PathBuf> {
         self.export_wav_with(WavRange::Song, WavDepth::Float32)
@@ -67,7 +70,7 @@ impl DocumentController {
         Snapshot {
             doc: self.project().clone(),
             media: MediaCacheProvider::new(self.audio.cache.clone()),
-            rate: self.audio.map.sample_rate(),
+            rate: self.render_rate(),
             source: self.source().to_owned(),
         }
     }

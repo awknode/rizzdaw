@@ -314,13 +314,14 @@ pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
 pub fn page(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     match s.page {
         Page::Mixer => super::mix::view(s, w, h),
+        Page::Browser => super::browser::view(s, p, w, h),
         Page::Routing => super::routing::view(s, p, w, h),
         Page::Sampler => super::sampler::view(s, p, w, h),
         Page::Notes => super::notes::view(s, p, w, h),
         Page::Drums => super::drums::view(s, p, w, h),
         Page::Devices => super::fx::view(s, w, h),
         Page::Output => super::output::view(s, p, w, h),
-        _ => el().size(w, h).fill(p.panel),
+        Page::Arrange | Page::Edit => p.arrangement(s, w, h),
     }
 }
 

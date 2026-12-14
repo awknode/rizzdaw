@@ -20,7 +20,10 @@ ctl.stop()?;
 let copy = ctl.save_copy()?;
 ```
 
-## API
+## Core API
+
+See [integrated workflows](studio-parity.md) for the additional editing,
+rendering, sequencer and project commands in the controller submodules.
 
 All fallible calls return `anyhow::Result`. Use `{err:#}` for full error
 context. The owner is single-threaded; never call these methods from audio.
@@ -56,7 +59,9 @@ Save a copy to retain any prior edits and reopen to start a new engine.
 - Loading, decoding, graph compilation and saving are synchronous control-side
   operations. Plan for their cost outside the display hot path. All media is
   resident; missing or mismatched media prevents opening. Paths are resolved by
-  hash, relative first. The prototype has no streaming, relink or autosave.
+  hash, relative first. There is no streaming or relink. Rune-only
+  [recovery checkpoints](recovery.md) and [WAV export](export.md) run against
+  immutable snapshots on dedicated workers.
 - Newer read-only schemas and external plugin slots on tracks or master
   (including bypassed ones) are refused before opening output. The compiler
   uses `NoPlugins`. The engine's transitive plugin dependencies still build;

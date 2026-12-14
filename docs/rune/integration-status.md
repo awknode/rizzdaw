@@ -1,5 +1,70 @@
 # Rune integration ledger
 
+## Integrated Studio · task/R-parity
+
+The [test route](studio-parity.md) supersedes the earlier separate-process
+notes below. [Desktop parity baseline](desktop-parity.md) compares the original
+`1ffd283` preview against main `745e4ab` (0.9.0). The base recorded below is
+historical. `git diff 745e4ab HEAD -- crates/rizz-core crates/rizz-engine crates/rizz-persist`
+was empty at `5c8986d`; no main merge or production packaging is required to
+try this preview. Status remains partial, with native and hardware gates open.
+
+- New / Open / Import / Save as and guarded close use Rune dialogs. Immutable
+  history, selection, transport, mixer, FX, editing, native synth and rack
+  recipes, routing, prints, export and recovery now share one owner.
+- Independent review identified Windows sibling paths, reduced snapshot space,
+  lock and pair guards, stale dialog completion, FX cancel under queue pressure
+  and empty-track creation. Follow-ups compare canonical parent directories,
+  check the reduced admission limit, bind callbacks to a per-open ID, update
+  builtin scalar slots directly (also on cancellation) and expose Add track.
+- Linux null-driver tests cover New → import → Undo/Redo → cancel discard →
+  Save as → reopen → move/copy/paste → tempo/loop → mixer → filter → 24-bit
+  loop render → reopen. All five demo songs have save/reopen coverage on copies.
+- At 1280×720 the zoomed 10,000-clip replay initially failed keyboard admission
+  (25 stops). A single keyboard tempo slider with two pointer targets restored
+  24 stops. The 88-frame settled run at `5c8986d` ended with 369 visible clips,
+  no visible selection, 5.421:1 minimum sampled contrast and 19/87 over-budget
+  post-startup frames on software Vulkan. This is not a hardware FPS result.
+- PowerShell Core on Linux exercised `studio.ps1 -BuildOnly`. A stub Cargo
+  command verified all five staging paths and silent default; each staged file
+  was then opened by the real headless binary. Native MSVC, PowerShell on
+  Windows, file dialogs, device playback and GPU timing remain outstanding.
+- The experimental dependency policy still rejects 23 Git sources and two
+  BSL-1.0 licenses (`error-code`, `clipboard-win`). Reproduced with
+  `cargo deny --offline --manifest-path experimental/rune/Cargo.toml check licenses sources`.
+  No changes to the production dependency allowlist. The production Windows
+  gate and fault-injection suite are not part of these nested checks.
+
+### R-parity handoff · partial
+
+Artifacts: `experimental/rune/src/{bin/studio.rs,controller,studio}`,
+`experimental/rune/tools`, and `docs/rune`. No new dependencies or shared
+contract changes. Commands run from the task root with the Linux environment
+wrapper `bash /tmp/opencode/rune-env`:
+
+```sh
+cargo fmt --manifest-path experimental/rune/Cargo.toml --check
+cargo clippy --locked --manifest-path experimental/rune/Cargo.toml --all-targets --quiet -- -D warnings
+cargo test --locked --manifest-path experimental/rune/Cargo.toml --quiet
+python3 -B -m unittest discover -s experimental/rune/tools -q
+python3 -B -m unittest discover -s experimental/rune/tools -p '*_test.py' -q
+python3 -B -m unittest discover -s experimental/rune/tools/tests -q
+python3 -B experimental/rune/tools/capture.py
+pwsh -NoProfile -File scripts/cleanroom-check.ps1
+```
+
+Passed: formatting, strict Clippy, 90 Rust tests (1 ignored), 25 Python tests,
+32 captures including the ten interactive panel/command views, 18 arrangement
+tree checks, clean-room scan. The gallery's first routing assertion expected
+a Next button despite every lane fitting on screen; it now checks the always
+available group-bus action. The earlier 12 pt toolbar overflow was fixed in
+layout. The dependency policy failure above remains open. Next: native desktop
+testing and remaining workflow gaps in [Studio parity](studio-parity.md).
+
+Clean-room attestation: I did not access forbidden sources (§0.2).
+
+## Initial intake
+
 Base: **de48e149162f165d366db4d80a88c6b44888ab43**, `preview/core-architecture`.
 `git fetch origin '+refs/heads/*:refs/remotes/origin/*' --no-tags` followed by
 `git merge-base --is-ancestor origin/main HEAD` succeeded on 2026-12-14.

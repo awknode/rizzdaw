@@ -1,5 +1,14 @@
 # Native validation queue
 
+Use `powershell -NoProfile -ExecutionPolicy Bypass -File experimental/rune/tools/studio.ps1 -Audio`
+from the Rune checkout to stage a fresh Night Market copy with its audio.
+Follow the [integrated Studio route](studio-parity.md), including the native
+New / Open / Save as dialogs and reopening the saved sibling. On Windows
+Ctrl+S should route through Save as. Record failures with the session path,
+build SHA and current driver. Validate the automatic recovery offer after
+leaving a modified project idle for more than two minutes, then closing and
+reopening the original. Recovery must not replace that original.
+
 Use an isolated checkout and MSVC target directory on the RTX 4070 laptop.
 Record Windows build, toolchain, GPU driver and adapter, power mode, DPI,
 refresh and audio configuration. Check the [measurement protocol](performance.md).

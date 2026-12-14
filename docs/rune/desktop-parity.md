@@ -1,5 +1,9 @@
 # Desktop parity baseline: egui 0.9.0 → Rune Studio
 
+> **Historical baseline at `1ffd283`.** See [the integrated Studio test route](studio-parity.md)
+> for the changes since this inventory. The missing-command counts below describe
+> the original build; they are not a current pass count.
+
 **Reference:** shipping `apps/rizzdaw` at `origin/main` **745e4ab**. **Candidate:**
 `experimental/rune` **1ffd283**, `studio` binary. Source audit only, before
 the parity workstreams. No builds or journeys run for this comparison.

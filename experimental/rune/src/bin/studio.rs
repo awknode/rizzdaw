@@ -7,6 +7,8 @@ mod journey;
 
 #[path = "../studio/art.rs"]
 mod art;
+#[path = "../studio/browser.rs"]
+mod browser;
 #[path = "../studio/commands.rs"]
 mod commands;
 #[path = "../studio/drums.rs"]
@@ -38,6 +40,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 
 pub struct Studio {
+    browser: browser::State,
     sampler: sampler::State,
     routing: routing::State,
     commands: commands::State,
@@ -95,6 +98,7 @@ impl Studio {
             .and_then(|t| t.clips().get(clip))
             .map_or(0, |c| c.start().get());
         Self {
+            browser: Default::default(),
             sampler: Default::default(),
             routing: Default::default(),
             commands: Default::default(),
@@ -161,16 +165,26 @@ impl Studio {
                 let id = previous
                     .and_then(|t| t.clips().get(self.clip))
                     .map(|c| c.id());
-                self.track = now
-                    .iter()
-                    .position(|t| previous.is_some_and(|a| a.id() == t.id()))
-                    .unwrap_or(self.track.min(now.len().saturating_sub(1)));
-                self.clip = now.get(self.track).map_or(0, |t| {
-                    t.clips()
+                // Follow a moved clip across tracks, including on undo/redo.
+                if let Some((lane, index)) = id.and_then(|id| {
+                    now.iter().enumerate().find_map(|(lane, t)| {
+                        t.clips()
+                            .iter()
+                            .position(|c| c.id() == id)
+                            .map(|i| (lane, i))
+                    })
+                }) {
+                    self.track = lane;
+                    self.clip = index;
+                } else {
+                    self.track = now
                         .iter()
-                        .position(|c| Some(c.id()) == id)
-                        .unwrap_or(self.clip.min(t.clips().len().saturating_sub(1)))
-                });
+                        .position(|t| previous.is_some_and(|a| a.id() == t.id()))
+                        .unwrap_or(self.track.min(now.len().saturating_sub(1)));
+                    self.clip = now
+                        .get(self.track)
+                        .map_or(0, |t| self.clip.min(t.clips().len().saturating_sub(1)));
+                }
                 self.song.reindex();
                 self.edit.group.clear();
                 self.left = self

@@ -22,6 +22,7 @@ def main():
     binary = Path(json.loads(metadata)['target_directory']) / 'debug'
     (OUTPUT / 'components').mkdir(parents=True, exist_ok=True)
     (OUTPUT / 'sessions').mkdir(exist_ok=True)
+    (OUTPUT / 'studio').mkdir(exist_ok=True)
 
     def snap(app, name, size, *args, project=None):
         exe = binary / (app + ('.exe' if os.name == 'nt' else ''))
@@ -51,9 +52,22 @@ def main():
             snap('studio', f'sessions/{name}', '1280x720', '--tree', tree, project=path)
             trees.append(tree)
         subprocess.run([sys.executable, HERE / 'tree_check.py', *trees], check=True)
+        panels = {'edit': 'edit-dock', 'mixer': 'mix-strip-master', 'devices': 'fx-add-filter',
+                  'notes': 'notes-new', 'drums': 'drum-step-0-0', 'browser': 'media-search',
+                  'routing': 'add-Group', 'sampler': 'sampler-print-bar', 'export': 'render',
+                  'commands': 'command-search'}
+        for scene, control in panels.items():
+            tree = Path(folder) / f'{scene}.json'
+            snap('studio', f'studio/{scene}', '1440x900', '--scene', scene, '--tree', tree)
+            model = json.loads(tree.read_text(encoding='utf-8'))
+            warnings = model['warnings']
+            if warnings:
+                raise RuntimeError(f'{scene}: {warnings}')
+            if not any(node.get('key') == control for node in model['elements']):
+                raise RuntimeError(f'{scene}: missing {control}')
     for app in ['gallery', 'mixer', 'device', 'review']:
         snap(app, f'components/{app}', '1440x900')
-    subprocess.run([sys.executable, HERE / 'gallery.py', '--components', '--sessions'], check=True)
+    subprocess.run([sys.executable, HERE / 'gallery.py', '--components', '--sessions', '--studio'], check=True)
 
 
 if __name__ == '__main__':

@@ -2,6 +2,7 @@
 
 mod arrange;
 mod audio;
+mod browser;
 mod drums;
 pub mod export;
 mod freeze;

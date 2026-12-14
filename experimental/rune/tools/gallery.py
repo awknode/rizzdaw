@@ -164,6 +164,7 @@ def main(argv=None):
     parser.add_argument("--baseline", type=Path, help="compare against approved PNGs in DIR", metavar="DIR")
     parser.add_argument("--components", action="store_true", help="also include components/*.png")
     parser.add_argument("--sessions", action="store_true", help="include showcase and stress sessions")
+    parser.add_argument("--studio", action="store_true", help="include integrated Studio workspaces")
     parser.add_argument("--check", action="store_true", help="validate without writing index.html")
     args = parser.parse_args(argv)
     root = args.screenshots
@@ -185,6 +186,17 @@ def main(argv=None):
         size = f"{w}x{h}"
         captures = [inspect(f"{design.lower()}-{size}.png", design, (w, h)) for design in DESIGNS]
         groups.append((f"size-{size}", f"{w} × {h}", captures))
+
+    if args.studio:
+        names = [('edit', 'Clip and track edits'), ('mixer', 'Mixer'), ('devices', 'Device chain'),
+                 ('notes', 'MIDI'), ('drums', 'Drum steps'), ('browser', 'Browser'),
+                 ('routing', 'Mix Map'), ('sampler', 'Sampler'), ('export', 'WAV mixdown'),
+                 ('commands', 'Command search')]
+        shots = [inspect(f'studio/{name}.png', label) for name, label in names]
+        for shot in shots:
+            if shot and shot.size != (1440, 900):
+                errors.append(f'{shot.name}: expected 1440x900')
+        groups.append(('studio', 'Inside Studio', shots))
 
     if args.sessions:
         for key, title, names in [
