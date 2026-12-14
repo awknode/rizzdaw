@@ -34,7 +34,7 @@ fn stereo_jitter_is_track_stable_across_reopen_and_partitions() {
     assert!(l.iter().any(|x| *x > 0.1));
     assert!(l.windows(2).filter(|w| w[0] == w[1]).count() > 6000);
     let json = to_json_bytes(&p.doc, &Extensions::default(), &NoCodec, false).unwrap();
-    p.doc = decode_json(&json, &NoCodec).unwrap().document;
+    p.doc = (*decode_json(&json, &NoCodec).unwrap().document).clone();
     for block in [64, 256, 480, 512, 4096] {
         assert_eq!(render(plan(&p, block), block, 8192).0, l);
     }
