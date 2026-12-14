@@ -98,7 +98,7 @@ scheduled separately, at most four jobs across the host.
 | U0 | T-221 | A | A | active | `3cd8c42`, review `c8382c6`; bypass regression `d1ed512`; Filter integration, undo and live audit pending |
 | K8 | T-222 | F | F | active | `dd96b30` + CLI help `d86b537`; split 8-bar build into two legal rack patterns |
 | T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
-| D2 | T-224 | I | A | active | Milestone gates and handoff coordination |
+| D2 | T-224 | I | A | active | Milestone gates; draft Windows worksheet `6ca7e6a` on task branch |
 
 ### Routing and windows · 2026-12-14
 
@@ -122,7 +122,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B7 | T-232 | F | F | blocked | B5 + B6 |
 | B8 | T-233 | F | A | blocked | B2 + B3 + B5; J7 |
 | W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
-| W1 | T-235 | F → A | A | active | `a30324b` + shell `0f42aec` → `492084f` + icon `a1ee890`; review `601c955` → Astra `92a90f1` for monitor FFI, lifecycle and undo; root key fix `97df9f5`. J8 open |
+| W1 | T-235 | F → A | A | review | `a30324b` + shell `0f42aec` → `492084f`; review `601c955` → Astra for monitor FFI, lifecycle and undo; host dialog, delayed restore and strip fixes through `15f1731`. Static approval `78aba61`; Linux tests and J8 open |
 | W2 | T-236 | F | F | blocked | W1 + B6; serialize shared mixer view-model |
 | W3 | T-237 | F | F | blocked | W1; NL2 extra panels |
 
@@ -251,7 +251,7 @@ remain open for Q4/Q8, Q6, T1, T3 and U9. Analysis assignments use `a30324b`:
 
 | Card | Task | Builder | Review | State | Scope |
 |---|---|---|---|---|---|
-| A2 | T-242 | F | F + A | review | `a16baf0` → `f9e6866`; seven spectral and rhythm tests and scoped Clippy passed |
+| A2 | T-242 | F | F + A | active | `a16baf0` → `f9e6866`; review `498c51e` requested beat grid fix; clarified 960 ticks in `5ec7b4a` |
 | A3 | T-243 | F | A | review | `f1ba61d` → `2156bb0`, [review](../evidence/T-243-review-linux.md) `91981aa`, staged `8a1e0b9`; six detector tests passed |
 
 By owner request, group related hard steps into a single Astra assignment.
@@ -289,5 +289,5 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 
 | Card | Task | Builder | Review | State | Scope |
 |---|---|---|---|---|---|
-| V5 | T-244 | A | A | ready | Matrix and voice manager, including via dependencies, legato and guarded steals |
-| M1 | T-245 | F | A | ready | Steps, stereo follower and counter-based random modulation |
+| V5 | T-244 | A | A | active | `59a31e4`; G0 Astra builder now on matrix and voice manager, including via dependencies, legato and guarded steals |
+| M1 | T-245 | F | A | active | `59a31e4` + module registration `8a480d3`; steps, stereo follower and counter-based random modulation |
