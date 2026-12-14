@@ -46,10 +46,12 @@ pub mod limiter;
 pub mod meter;
 pub mod motion;
 pub mod multiband;
+pub mod oversample;
 pub mod phaser;
 pub mod reverb;
 pub mod saturation;
 mod smoother;
+pub mod template_effect;
 mod util;
 
 pub use compressor::{Compressor, Detector, compressor_params, static_curve_gain_db};
