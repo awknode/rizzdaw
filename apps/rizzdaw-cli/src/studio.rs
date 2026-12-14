@@ -35,7 +35,7 @@ pub(crate) fn catalog() -> Vec<Value> {
                     "section":{"enum":["intro","build","drop","break","outro"]},
                     "seed":{"type":"integer","minimum":0,"default":0},
                     "scale":{"enum":["major","minor","natural-minor","harmonic-minor","melodic-minor","dorian","phrygian","lydian","mixolydian","locrian","major-pentatonic","minor-pentatonic","blues","whole-tone","chromatic","phrygian-dominant","hungarian-minor"],"default":"major"},
-                    "bars":{"type":"integer","minimum":1,"maximum":64,"description":"Defaults to and must match the existing pattern"},
+                    "bars":{"type":"integer","minimum":1,"maximum":rizz_engine::music::MAX_PATTERN_BARS,"description":"Defaults to and must match the existing pattern"},
                     "swing":{"type":"integer","minimum":0,"maximum":60,"default":0,"description":"Offbeat delay as a percentage of an eighth note"},
                     "tone":tone,
                     "progression":{"type":"array","minItems":1,"default":[1,5,6,4],"description":"Repeating scale degrees, one per bar",

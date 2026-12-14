@@ -40,7 +40,7 @@ pub fn generate(spec: &Value) -> Result<Value, String> {
         })
     };
     let root = integer("root", 60, 24, 84)?;
-    let bars = integer("bars", 4, 1, 64)?;
+    let bars = integer("bars", 4, 1, crate::music::MAX_PATTERN_BARS)?;
     let delay = (integer("swing", 0, 0, 60)? * EIGHTH + 50) / 100;
     let mode: Scale = match fields.get("scale") {
         None => Scale::Major,
@@ -143,7 +143,9 @@ pub fn generate(spec: &Value) -> Result<Value, String> {
                 play(0, 6, r - 12, 112);
                 play(6, 8, fifth - 12, 90);
             }
-            Some("reese") => play(0, 8, r - 12, 98),
+            // The build pickup repeats the root. Leave room for its attack
+            // even at zero swing, when the pickup starts at tick 3360.
+            Some("reese") => play(0, if section == "build" { 7 } else { 8 }, r - 12, 98),
             Some("pluck") => {
                 play(0, 1, r, 94);
                 play(3, 4, third, 80);
@@ -165,7 +167,7 @@ pub fn generate(spec: &Value) -> Result<Value, String> {
             _ => return Err("unknown composition style".into()),
         }
         if matches!(section, "build" | "drop") {
-            // Add a pickup in a separate octave, avoiding overlapping gates.
+            // The build pickup is low, the drop answers above the root.
             let key = if section == "build" { r - 12 } else { r + 24 };
             play(7, 8, key, 104);
         }
@@ -251,6 +253,20 @@ mod tests {
                 generate(&json!({"style":"bass", (key):bad})).is_err(),
                 "{key}"
             );
+        }
+    }
+
+    #[test]
+    fn reese_build_releases_before_the_next_attack() {
+        for (swing, pickup) in [(0, 3360), (60, 3648)] {
+            let pattern = generate(&json!({"style":"reese", "bars":1, "root":60,
+                "section":"build", "swing":swing}))
+            .unwrap();
+            let notes = &pattern["notes"];
+            assert_eq!(notes[0]["key"], 60);
+            assert_eq!(notes[1]["key"], 60);
+            assert_eq!(notes[1]["start"], pickup);
+            assert!(notes[0]["duration"].as_u64().unwrap() < pickup);
         }
     }
 
