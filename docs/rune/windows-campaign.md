@@ -358,3 +358,11 @@ Release build with mixer+platform integration, WASAPI hardware, RIZZ_AUTOPLAY:
 PrintWindow capture shows transport Pause state, position 021.4 advancing in
 real time, master meter -9.6 dB with active fill, playhead cursor tracking in
 the arrangement. Full stack operational end to end on Windows.
+
+
+## Save-copy UI route (VERIFIED)
+
+Scripted tap on the keyed "save-copy" control writes `Rune Copy <uuid>.rizz`
+as a project sibling; the artifact validates clean through the shipping
+0.9.0 rizzdaw-cli. Combined with Windows in-place save (controller-tested),
+the save family is verified: copy/in-place/save-as-native-dialog appearance.
