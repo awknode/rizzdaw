@@ -21,6 +21,7 @@ const BUTTON_Y: f32 = 103.0;
 const BUTTON_H: f32 = 24.0;
 const FADER_TOP: f32 = 137.0;
 const BOTTOM_H: f32 = 68.0;
+const _: () = assert!(BUTTON_H >= 24.0);
 
 #[derive(Default)]
 pub struct State {
@@ -603,15 +604,17 @@ fn paint_fader(mut shape: Shape, g: Geometry, value: f32, color: Color, t: Token
 
 fn paint_meter_level(
     mut shape: Shape,
-    x: f32,
-    width: f32,
-    top: f32,
-    height: f32,
+    g: Geometry,
+    side: usize,
     db: f32,
     alpha: f32,
     inset: f32,
     t: Tokens,
 ) -> Shape {
+    let x = g.meter_x + side as f32 * (g.meter_w + g.meter_gap);
+    let width = g.meter_w;
+    let top = g.fader_top;
+    let height = g.travel();
     let bottom = top + height;
     for (lo, hi, color) in [
         (-60.0, -12.0, t.ok),
@@ -689,28 +692,8 @@ fn paint_meter(mut shape: Shape, g: Geometry, meter: Meter, master: bool, t: Tok
     }
     for side in 0..2 {
         let x = x0 + side as f32 * (g.meter_w + g.meter_gap);
-        shape = paint_meter_level(
-            shape,
-            x,
-            g.meter_w,
-            top,
-            height,
-            meter.peak_db[side],
-            0.27,
-            0.0,
-            t,
-        );
-        shape = paint_meter_level(
-            shape,
-            x,
-            g.meter_w,
-            top,
-            height,
-            meter.rms_db[side],
-            0.88,
-            1.0,
-            t,
-        );
+        shape = paint_meter_level(shape, g, side, meter.peak_db[side], 0.27, 0.0, t);
+        shape = paint_meter_level(shape, g, side, meter.rms_db[side], 0.88, 1.0, t);
         if meter.hold_db[side] > -60.0 {
             let y = meter_y(meter.hold_db[side], top, height);
             shape = shape.rect([x - 0.5, y - 0.7, g.meter_w + 1.0, 1.4], t.text);
@@ -1586,7 +1569,6 @@ mod tests {
         for width in [104.0, 128.0, 156.0, 200.0] {
             let g = Geometry::new(width, 620.0, false);
             assert!(g.button_w >= 24.0);
-            assert!(BUTTON_H >= 24.0);
             assert!(g.meter_label_x < width + 8.0);
             assert!(g.name_width() >= 24.0);
             assert!(g.travel() > 300.0);
