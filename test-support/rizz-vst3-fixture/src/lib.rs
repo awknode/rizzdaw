@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use vst3::{Class, ComPtr, ComRef, ComWrapper, Steinberg::Vst::*, Steinberg::*, uid};
 
 mod controller;
+mod layout;
+use layout::Case;
 mod processor;
 #[cfg(test)]
 mod tests;
@@ -23,6 +25,7 @@ const OUTPUT: i32 = BusDirections_::kOutput as i32;
 const DEFAULT_ACTIVE: u32 = BusInfo_::BusFlags_::kDefaultActive as u32;
 
 struct Descriptor {
+    case: Case,
     cid: TUID,
     name: &'static str,
     category: &'static str,
@@ -32,8 +35,9 @@ struct Descriptor {
     tag: [u8; 4],
 }
 
-static CLASSES: [Descriptor; 2] = [
+static CLASSES: [Descriptor; 11] = [
     Descriptor {
+        case: Case::Legacy,
         cid: uid(0x52495A5A, 0x46585452, 0x4741494E, 1),
         name: "Rizz Fixture Gain",
         category: "Fx",
@@ -43,6 +47,7 @@ static CLASSES: [Descriptor; 2] = [
         tag: *b"RFG1",
     },
     Descriptor {
+        case: Case::Legacy,
         cid: uid(0x52495A5A, 0x46585452, 0x53594E54, 2),
         name: "Rizz Fixture Synth",
         category: "Instrument|Synth",
@@ -51,7 +56,24 @@ static CLASSES: [Descriptor; 2] = [
         title: "Level",
         tag: *b"RFS1",
     },
+    layout::descriptor(3, "Key", Case::Key, false),
+    layout::descriptor(4, "Aux", Case::Aux, true),
+    layout::descriptor(5, "Multi", Case::Multi, true),
+    layout::descriptor(6, "Change", Case::Change, false),
+    layout::descriptor(7, "Mandatory", Case::Mandatory, false),
+    layout::descriptor(8, "Invalid", Case::Invalid, false),
+    layout::descriptor(9, "Fail", Case::Fail, false),
+    layout::descriptor(10, "Decline", Case::Decline, false),
+    layout::descriptor(11, "Pass", Case::Pass, false),
 ];
+
+fn classes() -> &'static [Descriptor] {
+    if option_env!("RIZZ_VST3_LAYOUTS") == Some("1") {
+        &CLASSES
+    } else {
+        &CLASSES[..2]
+    }
+}
 
 fn ascii<const N: usize>(s: &str) -> [char8; N] {
     let mut buf = [0; N];
@@ -123,11 +145,11 @@ impl IPluginFactoryTrait for Factory {
     }
 
     unsafe fn countClasses(&self) -> i32 {
-        CLASSES.len() as i32
+        classes().len() as i32
     }
 
     unsafe fn getClassInfo(&self, index: i32, info: *mut PClassInfo) -> tresult {
-        let Some(class) = CLASSES.get(index as usize) else {
+        let Some(class) = classes().get(index as usize) else {
             return kInvalidArgument;
         };
         if info.is_null() {
@@ -160,15 +182,16 @@ impl IPluginFactoryTrait for Factory {
         // FIDString here is a binary 16-byte ID, not a C string. QueryInterface
         // adds the host reference before our temporary wrapper is dropped.
         let cid = unsafe { cid.cast::<TUID>().read_unaligned() };
-        let Some(class) = CLASSES.iter().find(|c| c.cid == cid) else {
+        let Some(class) = classes().iter().find(|c| c.cid == cid) else {
             return kNoInterface;
         };
         let plugin = ComWrapper::new(Plugin {
             class,
             param: AtomicU64::new(DEFAULT.to_bits()),
             voice: AtomicU64::new(0),
-            input: AtomicBool::new(true),
-            output: AtomicBool::new(true),
+            input: AtomicBool::new(class.case == Case::Legacy),
+            output: AtomicBool::new(class.case == Case::Legacy),
+            layout: layout::State::default(),
         });
         let Some(base) = plugin.as_com_ref::<FUnknown>() else {
             return kNoInterface;
@@ -180,7 +203,7 @@ impl IPluginFactoryTrait for Factory {
 
 impl IPluginFactory2Trait for Factory {
     unsafe fn getClassInfo2(&self, index: i32, info: *mut PClassInfo2) -> tresult {
-        let Some(class) = CLASSES.get(index as usize) else {
+        let Some(class) = classes().get(index as usize) else {
             return kInvalidArgument;
         };
         if info.is_null() {
@@ -204,6 +227,7 @@ impl IPluginFactory2Trait for Factory {
 }
 
 struct Plugin {
+    layout: layout::State,
     class: &'static Descriptor,
     param: AtomicU64,
     voice: AtomicU64,
@@ -225,7 +249,7 @@ impl IPluginBaseTrait for Plugin {
 }
 
 impl Plugin {
-    fn bus(&self, media: MediaType, dir: BusDirection) -> Option<&AtomicBool> {
+    fn main_bus(&self, media: MediaType, dir: BusDirection) -> Option<&AtomicBool> {
         match (media, dir) {
             (AUDIO, OUTPUT) => Some(&self.output),
             (AUDIO, INPUT) if !self.class.synth => Some(&self.input),
@@ -248,7 +272,7 @@ impl IComponentTrait for Plugin {
     }
 
     unsafe fn getBusCount(&self, media: MediaType, dir: BusDirection) -> i32 {
-        self.bus(media, dir).is_some() as i32
+        self.count(media, dir)
     }
 
     unsafe fn getBusInfo(
@@ -258,10 +282,12 @@ impl IComponentTrait for Plugin {
         index: i32,
         info: *mut BusInfo,
     ) -> tresult {
-        if info.is_null() || index != 0 || self.bus(media, dir).is_none() {
+        if info.is_null() || self.bus(media, dir, index).is_none() {
             return kInvalidArgument;
         }
+        let aux = self.aux(media, dir, index);
         let (name, channels) = match (media, dir) {
+            (AUDIO, _) if aux => ("Extra", if index == 2 { 2 } else { 1 }),
             (EVENT, INPUT) => ("Notes", 16),
             (AUDIO, INPUT) => ("Stereo In", 2),
             _ => ("Stereo Out", 2),
@@ -272,8 +298,12 @@ impl IComponentTrait for Plugin {
                 direction: dir,
                 channelCount: channels,
                 name: wide(name),
-                busType: BusTypes_::kMain as i32,
-                flags: DEFAULT_ACTIVE,
+                busType: if aux {
+                    BusTypes_::kAux as i32
+                } else {
+                    BusTypes_::kMain as i32
+                },
+                flags: if aux { 0 } else { DEFAULT_ACTIVE },
             })
         };
         kResultOk
@@ -290,11 +320,24 @@ impl IComponentTrait for Plugin {
         index: i32,
         state: TBool,
     ) -> tresult {
-        let Some(bus) = self.bus(media, dir) else {
+        let Some(bus) = self.bus(media, dir, index) else {
             return kInvalidArgument;
         };
-        if index != 0 {
+        if self.layout.active.load(Relaxed) {
             return kInvalidArgument;
+        }
+        if self.class.case == Case::Fail
+            && dir == OUTPUT
+            && state != 0
+            && !self.layout.failed.swap(true, Relaxed)
+        {
+            return kResultFalse;
+        }
+        if self.class.case == Case::Fail && dir == INPUT && state != 0 && bus.load(Relaxed) {
+            return kResultFalse;
+        }
+        if self.aux(media, dir, index) && state == 0 {
+            self.layout.disabled.fetch_or(1 << index, Relaxed);
         }
         bus.store(state != 0, Relaxed);
         if state == 0 {
@@ -304,14 +347,31 @@ impl IComponentTrait for Plugin {
     }
 
     unsafe fn setActive(&self, state: TBool) -> tresult {
+        if self.class.case != Case::Legacy {
+            if state != 0 && !self.ready() {
+                return kResultFalse;
+            }
+            self.layout.active.store(state != 0, Relaxed);
+            if state == 0 {
+                self.layout.disabled.store(0, Relaxed);
+            }
+        }
         if state == 0 {
             self.voice.store(0, Relaxed);
+            self.layout.pending.store(0, Relaxed);
         }
         kResultOk
     }
 
     unsafe fn setState(&self, stream: *mut IBStream) -> tresult {
-        self.restore(unsafe { ComRef::from_raw(stream) })
+        if self.layout.active.load(Relaxed) {
+            return kResultFalse;
+        }
+        let result = self.restore(unsafe { ComRef::from_raw(stream) });
+        if result == kResultOk {
+            self.layout.restored.store(true, Relaxed);
+        }
+        result
     }
     unsafe fn getState(&self, stream: *mut IBStream) -> tresult {
         self.save(unsafe { ComRef::from_raw(stream) })

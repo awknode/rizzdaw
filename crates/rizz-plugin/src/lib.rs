@@ -15,6 +15,7 @@
 //! [`PluginFormat`]/[`PluginInstance`]/[`PluginProcessor`].
 
 pub mod cache;
+pub mod layout;
 pub mod paths;
 pub mod registry;
 pub mod scan;

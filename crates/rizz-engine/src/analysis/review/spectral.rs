@@ -57,6 +57,7 @@ impl Band {
 // window and channel; the report never retains a spectrogram or the input PCM.
 struct Transform {
     window: Vec<f64>,
+    order: Vec<f32>,
     roots: Vec<(f64, f64)>,
     reversed: Vec<usize>,
     work: Vec<(f64, f64)>,
@@ -67,6 +68,7 @@ impl Transform {
         let angle = |i| TAU * i as f64 / N as f64;
         Self {
             window: (0..N).map(|i| 0.5 - 0.5 * angle(i).cos()).collect(),
+            order: vec![0.; N],
             roots: (0..N / 2).map(|i| (-angle(i)).sin_cos()).collect(),
             reversed: (0..N)
                 .map(|i| i.reverse_bits() >> (usize::BITS - N.ilog2()))
@@ -77,15 +79,20 @@ impl Transform {
 
     fn add_channel(&mut self, samples: &[f32], frame: &mut Frame) {
         let dc = samples.iter().map(|&x| f64::from(x)).sum::<f64>() / N as f64;
+        // For simultaneity, center on the median: a constant baseline between
+        // bursts stays silent even when a partial cycle biases the FFT mean.
+        self.order.copy_from_slice(samples);
+        let (lower, upper, _) = self.order.select_nth_unstable_by(N / 2, f32::total_cmp);
+        let low = lower.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let baseline = (f64::from(low) + f64::from(*upper)) * 0.5;
         // sum(w²) = 3N/8 for this periodic Hann. Parseval for an unscaled
         // forward transform: divide by N * sum(w²), fold negative bins once.
         let w2 = 0.375 * N as f64;
         for (i, &sample) in samples.iter().enumerate() {
             let x = f64::from(sample);
             let w = self.window[i];
-            // Use original samples for simultaneity: detrending must never
-            // turn a silent part of a window into apparently active audio.
-            frame.instant[i] += x * x * w * w / w2;
+            let ac = (x - baseline) * w;
+            frame.instant[i] += ac * ac / w2;
             self.work[self.reversed[i]] = ((x - dc) * w, 0.);
         }
         let mut half = 1;

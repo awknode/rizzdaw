@@ -37,8 +37,8 @@ pub struct Phrase {
     pub occurrences: usize,
 }
 
-/// Nearest distinct B onset to each distinct A onset within an eighth note.
-/// Ties prefer the earlier B. Positive means B is later.
+/// Among B onsets within 480 rounded ticks, take the nearest in frames to
+/// each distinct A onset. Ties prefer the earlier B. Positive means B is later.
 #[derive(Debug, Serialize)]
 pub struct Timing {
     pub track_a: TrackId,
@@ -102,10 +102,9 @@ fn timing(a: &Notes, b: &Notes, left: &[Attack], right: &[Attack], rate: u32) ->
         let i = right.partition_point(|e| e.frame < event.frame);
         let closest = right[i.saturating_sub(1)..right.len().min(i + 1)]
             .iter()
+            .filter(|e| e.tick.abs_diff(event.tick) <= 480)
             .min_by_key(|e| e.frame.abs_diff(event.frame));
-        if let Some(other) = closest
-            && other.tick.abs_diff(event.tick) <= 480
-        {
+        if let Some(other) = closest {
             let delta = other.frame - event.frame;
             compared += 1;
             aligned_frames += usize::from(delta == 0);
