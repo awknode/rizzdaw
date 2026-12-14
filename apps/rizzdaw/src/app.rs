@@ -955,10 +955,11 @@ mod mix_tests {
             info.parent = Some(ViewportId::ROOT);
             info.focused = Some(true);
             let mut draw = viewport.viewport_ui_cb;
-            let _ = ctx.run_ui(raw, |ui| {
+            let mut out = ctx.run_ui(raw, |ui| {
                 assert!(ui.input(|i| i.focused && i.viewport().focused == Some(true)));
                 draw(ui);
             });
+            out.textures_delta.clear();
         });
         let frame = |app: &mut RizzApp, events| {
             queue.replace(events);
@@ -967,7 +968,8 @@ mod mix_tests {
                 screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1440., 900.))),
                 ..Default::default()
             };
-            let _ = ctx.run_ui(raw, |ui| app.ui(ui));
+            let mut out = ctx.run_ui(raw, |ui| app.ui(ui));
+            out.textures_delta.clear();
             assert!(queue.borrow().is_empty());
         };
         let keys = || {
