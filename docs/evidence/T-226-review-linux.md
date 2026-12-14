@@ -71,3 +71,16 @@ failure. Both new tests passed. `ghost_key_ducks_while_muted` reached
 `routing_v2.rs:139` (dB tolerance, after silent right and first linear
 check). B2 still needs the requested 3 ms attack instead of legacy 6 ms.
 No independent workspace, performance or example-render verification.
+
+## Re-review verdict · `9907231` — approve B1
+
+Solo-swap finding resolved. A previously disconnected dry path reconnecting
+silent keeps its fresh zero gain and empty compensation history. Connected
+v1 paths retain normal ramps and compatible delays. The guarded regression
+failed before the fix and passed afterward: at zero and 64 frames of delay,
+no hard-left dry signal escapes; only the stereo return's pending frames
+survive. Guarded eight-send alignment and pending-send swap tests also pass
+in `/tmp/opencode/nl1-8894eaf/T-226-fix.log` (123 passed, two ignored, only
+B2 `ghost_key_ducks_while_muted` failed). No new RT or graph issue found:
+the fix only gates existing state transfers. `git diff --check` clean; three
+protected blobs unchanged from `745e4ab`. Static and log review, no builds.
