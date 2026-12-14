@@ -2,6 +2,8 @@
 
 mod loudness;
 pub mod review;
+pub mod rhythm;
+pub mod spectral;
 #[cfg(test)]
 mod tests;
 

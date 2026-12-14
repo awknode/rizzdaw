@@ -2692,6 +2692,7 @@ dependencies = [
  "rizz-media",
  "rizz-plugin-clap",
  "rtrb",
+ "rustfft",
  "serde",
  "serde_json",
 ]
