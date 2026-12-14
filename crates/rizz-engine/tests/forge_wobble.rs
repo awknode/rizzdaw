@@ -3,12 +3,14 @@ use rizz_dsp::forge::{
     lfo::Shape,
     matrix::{Source, TrackInput},
     params::ParamId,
-    tables::{CYCLE, TableBank, Tables},
+    tables::CYCLE,
     voice::Mode,
 };
 use rizz_engine::{
     alloc_guard,
-    forge_node::{CONTROLS, CompiledNote, Error, ForgeNode, Hooks, Patch, Stereo, VoiceFrame},
+    forge_node::{
+        Bank, CONTROLS, CompiledNote, Error, ForgeNode, Hooks, Patch, Stereo, VoiceFrame,
+    },
 };
 
 #[global_allocator]
@@ -209,7 +211,7 @@ fn bank_transfer_is_by_content_and_incompatible_audio_crossfades() {
     let make = |sign: f32| {
         let mut p = Patch::wobble();
         let cycle = std::array::from_fn::<_, CYCLE, _>(|i| sign * (i as f32 / 1024. - 1.));
-        p.tables[0] = Tables::build(&[cycle]).unwrap();
+        p.tables[0] = Bank::build(&[cycle]).unwrap();
         ForgeNode::prepare(map(120.), p, &[note(0, 0, 5000)]).unwrap()
     };
     let mut old = make(1.);

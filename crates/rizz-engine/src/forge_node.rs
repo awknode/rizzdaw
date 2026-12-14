@@ -45,12 +45,41 @@ pub enum Error {
     ChaseWindowExceeded,
 }
 
+/// Pair the immutable DSP bank with a worker-computed identity. Hash the
+/// complete recipe before V1 hides the frame count and builds its mip levels.
+#[derive(Clone)]
+pub struct Bank {
+    tables: Arc<Tables>,
+    content: u64,
+}
+
+impl Bank {
+    pub fn build(frames: &[[f32; CYCLE]]) -> Option<Self> {
+        let tables = Tables::build(frames)?;
+        let mut key = DefaultHasher::new();
+        for x in frames.iter().flatten() {
+            key.write_u32(x.to_bits());
+        }
+        Some(Self {
+            tables,
+            content: key.finish(),
+        })
+    }
+}
+
+impl std::ops::Deref for Bank {
+    type Target = Tables;
+    fn deref(&self) -> &Tables {
+        &self.tables
+    }
+}
+
 /// Dense node-local IDs: 0/1 cutoff, 2/3 table position, 4/5 oscillator
 /// level, 6 glide seconds. The registry adapter resolves these on the worker.
 pub const CONTROLS: usize = 7;
 pub struct Patch {
     pub voices: VoiceParams,
-    pub tables: [Arc<Tables>; 2],
+    pub tables: [Bank; 2],
     pub oscillators: [OscParams; 2],
     pub levels: Stereo,
     pub filters: [FilterParams; 2],
@@ -70,7 +99,7 @@ impl Patch {
             array::from_fn(|i| 2. * i as f32 / CYCLE as f32 - 1.),
             array::from_fn(|i| (std::f32::consts::TAU * i as f32 / CYCLE as f32).sin()),
         ];
-        let table = Tables::build(&frames).expect("finite two-frame bank");
+        let table = Bank::build(&frames).expect("finite two-frame bank");
         let osc = OscParams {
             pos: 0.,
             warp: Warp::None,
@@ -604,6 +633,10 @@ impl ForgeNode {
         let b = &old.patch;
         if self.map != old.map
             || self.score_key != old.score_key
+            || a.tables
+                .iter()
+                .zip(&b.tables)
+                .any(|(x, y)| x.content != y.content)
             || a.voices.polyphony != b.voices.polyphony
             || discriminant(&a.voices.mode) != discriminant(&b.voices.mode)
             || a.voices.legato_only != b.voices.legato_only
