@@ -3,7 +3,16 @@ use super::{
     score::{BAR, Score},
 };
 use rizz_core::{Clip, Track};
-use rune::{Anim, Color, El, Shape, TextStyle, canvas, el, text};
+use rune::{Anim, Color, Curve, Easing, El, Shape, TextStyle, canvas, el, text};
+
+/// Quick ease-out hovers: fast enough to feel immediate, smooth enough that
+/// the interface reads as alive rather than binary. Enter is snappier than exit.
+pub(super) fn hover_enter() -> Anim {
+    Curve::tween(0.08, Easing::EASE_OUT).into()
+}
+pub(super) fn hover_exit() -> Anim {
+    Curve::tween(0.18, Easing::EASE_OUT).into()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Style {
@@ -89,7 +98,7 @@ impl Palette {
             .focusable(true)
             .focus_ring(2., 1., self.accent)
             .fill(if active { self.accent } else { self.grid })
-            .hover_motion(Anim::INSTANT, Anim::INSTANT)
+            .hover_motion(hover_enter(), hover_exit())
             .hover_fill(if active {
                 self.ink
             } else {
@@ -723,7 +732,7 @@ impl Palette {
                     self.panel
                 })
                 .hover_fill(self.grid)
-                .hover_motion(Anim::INSTANT, Anim::INSTANT)
+                .hover_motion(hover_enter(), hover_exit())
                 .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
                     s.select_track(i);
                     tx.instant();
@@ -844,7 +853,7 @@ impl Palette {
                     .focus_selected(selected)
                     .focusable(false)
                     .focus_ring(2., -2., self.ink)
-                    .hover_motion(Anim::INSTANT, Anim::INSTANT)
+                    .hover_motion(hover_enter(), hover_exit())
                     .hover_fill(if solid || onset {
                         base.mix(self.ink, 0.12)
                     } else {

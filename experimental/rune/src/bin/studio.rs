@@ -115,6 +115,8 @@ pub struct Studio {
     left: f32,
     zoom: usize,
     layout: layout::Layout,
+    /// Live handles of open floating windows, keyed by panel; runtime-only.
+    float_handles: std::collections::HashMap<&'static str, rune::WindowHandle>,
     cursor: Live<[f32; 2]>,
     readout: LiveText,
     viewport: Cell<(f32, f32, f32)>,
@@ -193,6 +195,7 @@ impl Studio {
             left: 0.,
             zoom: 1,
             layout,
+            float_handles: std::collections::HashMap::new(),
             cursor: Live::new([0., 0.]),
             readout: LiveText::new("001.1    /    – dB"),
             viewport: Cell::default(),
@@ -479,6 +482,14 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     finished || was != s.playing || matches!(s.page, Page::Mixer | Page::Settings)
 }
 
+/// Zone reflow spring: panel opens/closes and layout reflows ease over ~0.3s
+/// with no bounce. Splitter drags and zoom/scroll changes force `tx.instant()`
+/// commits, so direct manipulation stays 1:1 while programmatic zone changes
+/// (toggles, tab switches, restore) animate.
+fn zone_spring() -> rune::Spring {
+    rune::Spring::new(0.28, 0.0)
+}
+
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     if s.settings.reduced {
         cx.reduced_motion(true);
@@ -558,19 +569,27 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     if matches!(s.page, Page::Arrange | Page::Edit) {
         let arrange_h = (avail - bottom).max(1.0);
         if browser_w > 0.0 {
-            tree = tree
-                .child(browser::dock_view(s, &palette, browser_w, arrange_h).absolute(0.0, top));
+            tree = tree.child(
+                browser::dock_view(s, &palette, browser_w, arrange_h)
+                    .motion(zone_spring())
+                    .absolute(0.0, top),
+            );
         }
         tree = tree.child(
             palette
                 .arrangement(s, w - browser_w, arrange_h)
+                .motion(zone_spring())
                 .absolute(browser_w, top),
         );
         if s.page == Page::Edit {
             tree = tree.child(edit::dock(s, &palette, w, bottom).absolute(0., h - bottom - footer));
         } else if bottom > 0.0 {
             let slot_y = h - bottom - footer;
-            tree = tree.child(bottom::view(s, &palette, w, bottom).absolute(0., slot_y));
+            tree = tree.child(
+                bottom::view(s, &palette, w, bottom)
+                    .motion(zone_spring())
+                    .absolute(0., slot_y),
+            );
         }
         // Splitters render last: their hit strips overlap zone edges and must win picking.
         if browser_w > 0.0 {
@@ -673,6 +692,18 @@ pub(crate) fn studio_key(s: &mut Studio, event: &rune::KeyEvent, tx: &mut Tx) ->
         }
         rune::Key::Text(k) if event.mods.alt && k == "4" => s.switch(Page::Record),
         rune::Key::Command('1') => s.switch(Page::Arrange),
+        rune::Key::Command('2') if event.mods.shift => {
+            float::toggle_float(s, float::Panel::Mixer, tx)
+        }
+        rune::Key::Command('3') if event.mods.shift => {
+            float::toggle_float(s, float::Panel::Devices, tx)
+        }
+        rune::Key::Command('4') if event.mods.shift => {
+            float::toggle_float(s, float::Panel::Editor, tx)
+        }
+        rune::Key::Command('7') if event.mods.shift => {
+            float::toggle_float(s, float::Panel::Browser, tx)
+        }
         rune::Key::Command('2') => bottom::select(s, layout::BottomTab::Mixer),
         rune::Key::Command('3') => bottom::select(s, layout::BottomTab::Devices),
         rune::Key::Command('4') => s.switch(Page::Edit),

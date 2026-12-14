@@ -11,7 +11,7 @@
 //! twice and closing the float hands polling back to the main window.
 use super::layout::BottomTab;
 use super::{Palette, Studio, browser, fx, mix};
-use rune::{Cx, El, SharedWindowSpec, Tx, el};
+use rune::{Cx, El, SharedWindowSpec, Tx};
 
 /// Which panel a float window hosts. Keys double as shared-window keys.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -156,12 +156,12 @@ fn view_for(panel: Panel) -> fn(&Studio, &mut Cx<Studio>) -> El {
 
 fn mixer_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let (w, h) = cx.window_size();
-    frame(s, w, h, Panel::Mixer, mix::view(s, w, h - 40.))
+    frame(s, w, h, Panel::Mixer, mix::view(s, w, h - 32.))
 }
 
 fn devices_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let (w, h) = cx.window_size();
-    frame(s, w, h, Panel::Devices, fx::view(s, w, h - 40.))
+    frame(s, w, h, Panel::Devices, fx::view(s, w, h - 32.))
 }
 
 fn editor_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
@@ -172,42 +172,46 @@ fn editor_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         w,
         h,
         Panel::Editor,
-        super::bottom::editor_pub(s, &p, w, h - 40.),
+        super::bottom::editor_pub(s, &p, w, h - 32.),
     )
 }
 
 fn browser_view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let (w, h) = cx.window_size();
     let p = Palette::new(s.style, w, h, cx.env().scale);
-    frame(s, w, h, Panel::Browser, browser::view(s, &p, w, h - 40.))
+    frame(s, w, h, Panel::Browser, browser::view(s, &p, w, h - 32.))
 }
 
 /// Shared-window chrome: a slim strip with a dock-back button above the panel.
+/// Flex layout — no absolute pixel math — so the strip is correct at any size
+/// and scale; the panel title lives in the native titlebar, not duplicated here.
 fn frame(s: &Studio, w: f32, h: f32, panel: Panel, content: El) -> El {
+    const STRIP: f32 = 32.0;
     let p = Palette::new(s.style, w, h, 1.);
-    let u = p.scale;
-    el().key(format!("{}-window", panel.key()))
+    rune::col()
+        .key(format!("{}-window", panel.key()))
         .size(w, h)
         .fill(p.bg)
         .child(
-            el().size(w, 40. * u)
+            rune::row()
+                .key("float-strip")
+                .w_full()
+                .h(STRIP)
+                .px(10.0)
+                .center()
                 .fill(p.panel)
-                .absolute(0., 0.)
+                .child(p.label("floating — close or dock to reattach", 11., 500., p.dim))
+                .child(rune::spacer())
                 .child(
-                    p.label(panel.title().replace("RizzDAW — ", ""), 13., 700., p.accent)
-                        .absolute(14. * u, 11. * u),
-                )
-                .child(
-                    p.control("float-dock", "Dock", 72., false, |_| {})
+                    p.control("float-dock", "Dock", 68., false, |_| {})
                         .on_press(|_s: &mut Studio, tx: &mut Tx| {
                             // close_window triggers on_close, which clears the flag.
                             tx.close_window();
                         })
-                        .label("Re-dock this panel into the main window")
-                        .absolute(w - 88. * u, 6. * u),
+                        .label("Re-dock this panel into the main window"),
                 ),
         )
-        .child(content.absolute(0., 40. * u))
+        .child(content)
 }
 
 fn mixer_poll(s: &mut Studio, _dt: f64, tx: &mut Tx) -> bool {
@@ -272,5 +276,21 @@ pub fn float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
     if let Some(saved) = panel.placement(s) {
         spec = spec.window_placement(decode_placement(saved));
     }
-    tx.open_shared_window(spec);
+    let handle = tx.open_shared_window(spec);
+    s.float_handles.insert(panel.key(), handle);
+}
+
+/// Toggle a panel's floating state: detach when docked, close the float window
+/// (which re-docks through `on_close`) when floating. When the float is already
+/// open but its handle was lost (older session restore), falls back to focusing it.
+pub fn toggle_float(s: &mut Studio, panel: Panel, tx: &mut Tx) {
+    if panel.floated(s) {
+        if let Some(handle) = s.float_handles.get(panel.key()) {
+            handle.close();
+        } else {
+            tx.focus_window(panel.key());
+        }
+    } else {
+        float(s, panel, tx);
+    }
 }

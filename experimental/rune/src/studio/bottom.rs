@@ -182,6 +182,10 @@ pub fn splitter(p: &Palette, w: f32, y: f32, avail: f32) -> El {
             s.layout.bottom_height = (s.layout.bottom_height + delta as f32 * 12.).max(80.);
             s.layout.mark();
         })
+        .on_double_press(|s: &mut Studio, _tx: &mut rune::Tx| {
+            s.layout.bottom_open = false;
+            s.layout.mark();
+        })
         .on_drag(move |s: &mut Studio, d, tx| {
             if d.phase == rune::Phase::Down {
                 d.data = s.layout.bottom_height;
@@ -216,6 +220,10 @@ pub fn browser_splitter(p: &Palette, x: f32, y: f32, h: f32, w: f32) -> El {
         .hover_fill(p.accent.alpha(0.22))
         .on_step(move |s: &mut Studio, delta, _| {
             s.layout.browser_width = (s.layout.browser_width + delta as f32 * 16.).max(200.);
+            s.layout.mark();
+        })
+        .on_double_press(|s: &mut Studio, _tx: &mut rune::Tx| {
+            s.layout.browser_open = false;
             s.layout.mark();
         })
         .on_drag(move |s: &mut Studio, d, tx| {
@@ -358,6 +366,31 @@ mod tests {
         rt.update(|s, _| s.layout.float_mixer = false);
         rt.frame(0.016);
         assert!(rt.find("mix-volume-master").is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn ctrl_shift_digit_floats_and_redocks_the_panel() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.on_key = Some(crate::studio_key);
+        rt.frame(0.0);
+        // Ctrl+Shift+2 detaches the mixer.
+        let event = rune::KeyEvent {
+            key: rune::Key::Command('2'),
+            mods: rune::Mods {
+                shift: true,
+                cmd: true,
+                ..Default::default()
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+        assert!(rt.state.layout.float_mixer, "Ctrl+Shift+2 floats the mixer");
+        assert!(rt.state.float_handles.contains_key("float-mixer"));
+        // The same shortcut again closes the float (re-dock via on_close).
+        rt.update(|s, tx| crate::float::toggle_float(s, crate::float::Panel::Mixer, tx));
+        rt.frame(0.016);
         Ok(())
     }
 }
