@@ -54,3 +54,41 @@ Independent visual review selected **Precision Studio** provisionally. Accessibi
 review found repeated labels, weak contrast and 86 keyboard stops. Added position
 and duration, white selection borders, brighter text and one focusable arrangement
 with arrow navigation. Verify AT behavior on each OS. See [polish](polish.md).
+
+## Third pass · 9fd9ad7 · partial R2/R3
+
+Merged `976db70` mixer gesture safety, `1b8bc94` device lab, `7ccd91e` tree
+checks, `b97d4fc` media admission, `692fdb6` Windows harness and `375811f`
+stress tools. Studio `bc50397`, `7dc2244` and `9fd9ad7` add telemetry,
+keyboard editing, timeline navigation and signed source envelopes. The 512 MiB
+media admission estimate covers PCM and serial conversion, not process RSS.
+
+Linux checks from the worktree root with the local environment wrapper
+`bash /tmp/opencode/rune-env` for Cargo and capture commands:
+
+```sh
+cargo build --locked --manifest-path experimental/rune/Cargo.toml --bins
+cargo fmt --manifest-path experimental/rune/Cargo.toml --check
+cargo clippy --locked --manifest-path experimental/rune/Cargo.toml --all-targets --no-deps --quiet -- -D warnings
+cargo test --locked --manifest-path experimental/rune/Cargo.toml --all-targets --quiet
+python3 -B -m unittest discover -s experimental/rune/tools -q
+python3 -B -m unittest discover -s experimental/rune/tools/tests -q
+python3 -B experimental/rune/tools/bench_test.py -q
+python3 -B experimental/rune/tools/stress_test.py -q
+python3 -B experimental/rune/tools/capture.py
+```
+
+Passed: build, format, strict Clippy, 42 Rust tests (one ignored diagnostic),
+8 gallery + 8 tree + 6 benchmark + 3 fixture tests. The click/key journey used
+the real controller, timed null driver and a disposable Night Market copy.
+All five demo projects and five generated stress projects loaded and rendered.
+The one-command gallery validated 22 PNGs and 18 studio trees; tailnet HTTP
+responses matched all images and the index byte for byte.
+The [navigation replay](stress.md) reached the expected viewport and passed
+tree validation, but missed the frame budget. Next: profile dense navigation,
+make loading cancellable and use the [native handoff](windows-handoff.md).
+
+No production workspace gate, PowerShell (unavailable), Windows, hardware
+GPU/audio or screen reader verification in this pass. Dependency distribution
+review remains open. Contract changes and new dependencies: none.
+Clean-room attestation: I did not access forbidden sources (§0.2).
