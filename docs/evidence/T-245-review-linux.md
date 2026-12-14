@@ -40,3 +40,21 @@ and exactly at both boundaries. Check other decimal swing settings too.
   paths. Empty tables and zero divisions are guarded. All three sources
   have allocation-guard tests. Focused construction allocates two boxed
   delay buffers via `Zdf::prepare`; construct and retire off the callback.
+
+## Follow-up `6201757..be4bb0f` — request changes
+
+`git diff --check 6201757..be4bb0f` exited 0. Static review and Python
+f32-to-f64 probe only; no builds. **Closed:** 60% now starts exactly at
+768 and −192 for division 480, with adjacent-tick and glide regressions.
+The seeded counter and quarter-weight fixtures match the references above.
+Follower docs correctly require off-RT construction and retirement. `push`
+does not replace or free buffers; engine plan retirement remains an integration check.
+
+**Open:** probing 54–60% across cycles −1, 0, 1 against integer hundredths
+revealed cancellation at negative ticks. At 59%, `-960 + (480 + 480*0.59)`
+is −196.79999999999995, later than −196.8 (sample −4920 at 48 kHz,
+120 BPM). The previous step still wins at that sample. At 54% the same
+occurs at −220.8. The new negative test derives its expected tick by
+subtracting the pair from the positive tick, reproducing the rounding.
+Use independently rounded signed boundaries and their predecessors;
+compute the signed boundary in scaled integer units before dividing once.
