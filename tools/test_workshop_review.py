@@ -68,9 +68,9 @@ def capture(root, song, revision):
 
 class FakeSession:
     """Exercise hit/publication ordering. No renderer, file writes or transport."""
-    def __init__(self):
+    def __init__(self, *, allow_review=False):
         self.cache = {}
-        self.enabled = True
+        self.enabled = allow_review is True
         self.renders = 0
 
     def revoke(self):
@@ -116,7 +116,7 @@ class Workshop(unittest.TestCase):
             (self.root / name).write_bytes(data)
             item.update(rel_path=name, abs_path=name, blake3=digest(data))
         self.save()
-        self.session = FakeSession()
+        self.session = FakeSession(allow_review=True)
         self.settings = ('master+dry', (self.project['tracks'][0]['id'],), 0, 960,
                          44100, 512, 'build-A', 'range-v1.1', 'dry-centered')
 
@@ -132,10 +132,19 @@ class Workshop(unittest.TestCase):
         for write in (False, True):
             for live in (False, True):
                 for transport in (False, True):
-                    catalog = bridge.tools(write, live, transport)
-                    self.assertIn('rizz_inspect', catalog)
-                    self.assertNotIn('rizz_review', catalog)
-                    self.assertNotIn('rizz_render', catalog)
+                    config = SimpleNamespace(allow_write=write, live_session=live,
+                                             allow_transport=transport)
+                    with patch.object(bridge, 'pairing', return_value=object()):
+                        server = bridge.Server(config)
+                    self.assertIn('rizz_inspect', server.catalog)
+                    self.assertNotIn('rizz_review', server.catalog)
+                    self.assertNotIn('rizz_render', server.catalog)
+                    server.phase = 'ready'
+                    request = dict(jsonrpc='2.0', id=1, method='tools/call',
+                                   params=dict(name='rizz_review', arguments={}))
+                    with patch.object(bridge, 'execute') as execute:
+                        self.assertEqual(server.handle(request)['error']['code'], -32602)
+                        execute.assert_not_called()
 
     def test_direct_review_denied_by_default_before_read(self):
         session = FakeSession()
@@ -145,6 +154,20 @@ class Workshop(unittest.TestCase):
         snapshot.assert_not_called()
         self.assertFalse(session.cache)
         self.assertEqual(session.renders, 0)
+
+    def test_direct_review_requires_separate_explicit_opt_in(self):
+        snapshot = Mock(wraps=self.snapshot)
+        for flag in (False, None, 1, 'yes'):
+            with self.subTest(flag=flag), self.assertRaisesRegex(Refusal, 'disabled'):
+                FakeSession(allow_review=flag).review(snapshot, self.settings)
+        snapshot.assert_not_called()
+        session = FakeSession(allow_review=True)
+        self.assertEqual(session.review(snapshot, self.settings), b'fake report 1')
+        self.assertEqual(snapshot.call_count, 2)
+        session.revoke()
+        with self.assertRaisesRegex(Refusal, 'disabled'):
+            session.review(snapshot, self.settings)
+        self.assertEqual(snapshot.call_count, 2)
 
     def test_nested_paths_and_depth_from_root(self):
         folder = self.root / 'Takes'
@@ -287,7 +310,7 @@ class Workshop(unittest.TestCase):
         self.project['title'] = 'New mix'
         self.save()
         self.assertNotEqual(self.review(), first)
-        self.session = FakeSession()
+        self.session = FakeSession(allow_review=True)
         self.review()
         self.assertEqual(self.session.renders, 1)
 
@@ -328,7 +351,19 @@ def public_levels(reply, revision):
     """Model a narrow projection: only validated numeric readings, no peer text."""
     if reply.get('ok') is not True or reply.get('revision') != revision:
         raise Refusal('unavailable')
-    taps = reply['report']['audio']
+    # Bind this projection to the exact Night Market request. JSON booleans
+    # and floats must not alias integers (notably True == 1 in Python).
+    def require_ints(obj, **expected):
+        if not isinstance(obj, dict) or any(type(obj.get(k)) is not int or obj[k] != v
+                                            for k, v in expected.items()):
+            raise Refusal('context')
+
+    require_ints(reply, version=1, block_frames=512)
+    report = reply.get('report')
+    require_ints(report, version=1, sample_rate_hz=48000, ppq=960)
+    require_ints(report.get('ticks'), start=3840, end=15360)
+    require_ints(report.get('frames'), start=96000, end=384000)
+    taps = report['audio']
     if [row['tap'] for row in taps] != [{'source': 'master'},
                                         {'source': 'independent_dry', 'track_id': TRACK}]:
         raise Refusal('tap')
