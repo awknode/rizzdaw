@@ -206,7 +206,7 @@ pub fn analyze(
     {
         return Err("Audio contains a non-finite sample.".into());
     }
-    let sub = bin_range(rate, 20., 120.);
+    let sub = bin_range(rate, 0., 120.);
     if sub.is_empty() {
         return Ok(Report {
             sub_correlation_ratio: None,
@@ -310,6 +310,28 @@ mod tests {
         let sub_only = analyze(&l, Some(&r), rate, 0..len, Some(&[])).unwrap();
         near(sub_only.sub_correlation_ratio, 1., 0.01);
         near(sub_only.sub_side_mid_ratio, 0., 0.01);
+    }
+
+    #[test]
+    fn low_rate_polarity_includes_positive_bins_below_20hz() {
+        let rate = 8000_u32;
+        let len = rate as usize;
+        let l: Vec<f64> = (0..len)
+            .map(|i| {
+                let t = i as f64 / f64::from(rate);
+                0.5 * (TAU * 10. * t).sin() + 0.5 * (TAU * 70. * t).sin()
+            })
+            .collect();
+        let r: Vec<f64> = (0..len)
+            .map(|i| {
+                let t = i as f64 / f64::from(rate);
+                -0.5 * (TAU * 10. * t).sin() + 0.5 * (TAU * 70. * t).sin()
+            })
+            .collect();
+        let report = analyze(&l, Some(&r), rate, 0..len, Some(&[])).unwrap();
+        let corr = report.sub_correlation_ratio.unwrap();
+        assert!(corr.abs() < 0.05, "sub correlation {corr}");
+        near(report.sub_side_mid_ratio, 1., 0.05);
     }
 
     fn pump(rate: u32, offset: f64, stop: f64, beats: usize) -> Vec<f64> {

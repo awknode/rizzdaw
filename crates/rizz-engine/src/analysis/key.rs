@@ -6,15 +6,9 @@
 
 use std::ops::Range;
 
-use rustfft::{FftPlanner, num_complex::Complex};
-
-use super::spectral::{HALF, N, frame_center};
+use super::spectral::{Analyzer, BINS, N, frame_center};
 
 const FLOOR: f64 = 1e-12;
-// Oversample the 2048-sample frame's DTFT so a nearby strong partial cannot
-// collapse a chord tone's local maximum into the neighbouring semitone.
-const PAD: usize = N * 4;
-const PAD_BINS: usize = PAD / 2 + 1;
 const TIE_EPSILON: f64 = 1e-12;
 const ROOTS: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
@@ -93,6 +87,51 @@ pub fn estimate(chroma: &[f64; 12]) -> Option<String> {
     best.map(|(_, root, m)| format!("{} {}", ROOTS[root], profiles[m].0))
 }
 
+fn accumulate_peaks(power: &[f64], rate: u32, chroma: &mut [f64; 12]) -> usize {
+    let mut peaks = 0;
+    for k in 1..BINS - 1 {
+        let hz = k as f64 * f64::from(rate) / N as f64;
+        if !(65. ..=2000.).contains(&hz) {
+            continue;
+        }
+        if !(power[k] > power[k - 1] && power[k] >= power[k + 1]) {
+            continue;
+        }
+        let y0 = power[k - 1].max(FLOOR).log10();
+        let y1 = power[k].max(FLOOR).log10();
+        let y2 = power[k + 1].max(FLOOR).log10();
+        let denom = y0 - 2. * y1 + y2;
+        let offset = if denom == 0. || !denom.is_finite() {
+            0.
+        } else {
+            (0.5 * (y0 - y2) / denom).clamp(-0.5, 0.5)
+        };
+        let refined = (k as f64 + offset) * f64::from(rate) / N as f64;
+        if !(refined > 0. && refined.is_finite()) {
+            continue;
+        }
+        let bin_midi = 69. + 12. * (hz / 440.).log2();
+        let refined_midi = 69. + 12. * (refined / 440.).log2();
+        // Measured 2048-grid counterexample: on the 44.1 kHz A-minor triad
+        // fixture, a literal 3-bin parabola moves C4's bin-12 maximum
+        // (258.4 Hz) to 247.8 Hz/B3 because the stronger A3 partial sits two
+        // bins away; chroma becomes A/E/B and estimates A major. When another
+        // bin within ±2 holds more power, keep the maximum's own semitone;
+        // isolated peaks still use their refined frequency.
+        let lo = k.saturating_sub(2).max(1);
+        let hi = (k + 2).min(BINS - 2);
+        let blended = (lo..=hi).any(|j| j != k && power[j] > power[k]);
+        let midi = if blended { bin_midi } else { refined_midi }.round();
+        if !midi.is_finite() {
+            continue;
+        }
+        let pc = (midi as i64).rem_euclid(12) as usize;
+        chroma[pc] += power[k].sqrt();
+        peaks += 1;
+    }
+    peaks
+}
+
 /// Chroma and key for one selection of mono source audio.
 /// `mono` is the full source from absolute frame zero.
 pub fn analyze(mono: &[f64], rate: u32, selection: Range<usize>) -> Result<Report, String> {
@@ -107,67 +146,12 @@ pub fn analyze(mono: &[f64], rate: u32, selection: Range<usize>) -> Result<Repor
     }
     let mut chroma = [0.; 12];
     if let Some((first, last)) = frame_bounds(rate, &selection) {
-        let mut planner = FftPlanner::<f64>::new();
-        let fft = planner.plan_fft_forward(PAD);
-        let window: Vec<f64> = (0..N)
-            .map(|n| 0.5 - 0.5 * (std::f64::consts::TAU * n as f64 / N as f64).cos())
-            .collect();
-        let sum_w2: f64 = window.iter().map(|w| w * w).sum();
-        let norm = 1. / (N as f64 * sum_w2);
-        let mut work = vec![Complex::new(0., 0.); PAD];
-        let mut power = vec![0.; PAD_BINS];
-        let lo = selection.start as i64;
-        let hi = selection.end as i64;
+        let mut analyzer = Analyzer::new();
+        let mut power = vec![0.; BINS];
         for i in first..=last {
-            let center = frame_center(i, rate) as i64;
-            let start = center - HALF as i64;
-            for n in 0..PAD {
-                let x = if n < N {
-                    let at = start + n as i64;
-                    if at >= lo && at < hi {
-                        mono[at as usize] * window[n]
-                    } else {
-                        0.
-                    }
-                } else {
-                    0.
-                };
-                work[n] = Complex::new(x, 0.);
-            }
-            fft.process(&mut work);
-            for (k, slot) in power.iter_mut().enumerate() {
-                let z = work[k];
-                let scale = if k == 0 || k == HALF * 4 { 1. } else { 2. } * norm;
-                *slot = scale * (z.re * z.re + z.im * z.im);
-            }
-            for k in 1..PAD_BINS - 1 {
-                let hz = k as f64 * f64::from(rate) / PAD as f64;
-                if !(65. ..=2000.).contains(&hz) {
-                    continue;
-                }
-                if !(power[k] > power[k - 1] && power[k] >= power[k + 1]) {
-                    continue;
-                }
-                let y0 = power[k - 1].max(FLOOR).log10();
-                let y1 = power[k].max(FLOOR).log10();
-                let y2 = power[k + 1].max(FLOOR).log10();
-                let denom = y0 - 2. * y1 + y2;
-                let offset = if denom == 0. || !denom.is_finite() {
-                    0.
-                } else {
-                    (0.5 * (y0 - y2) / denom).clamp(-0.5, 0.5)
-                };
-                let frequency = (k as f64 + offset) * f64::from(rate) / PAD as f64;
-                if !(frequency > 0. && frequency.is_finite()) {
-                    continue;
-                }
-                let midi = (69. + 12. * (frequency / 440.).log2()).round();
-                if !midi.is_finite() {
-                    continue;
-                }
-                let pc = (midi as i64).rem_euclid(12) as usize;
-                chroma[pc] += power[k].sqrt();
-            }
+            let center = frame_center(i, rate);
+            analyzer.power(mono, center, &selection, &mut power);
+            accumulate_peaks(&power, rate, &mut chroma);
         }
     }
     let key = estimate(&chroma);
@@ -225,5 +209,63 @@ mod tests {
         let report = analyze(&silence, rate, 0..len).unwrap();
         assert_eq!(report.key, None);
         assert!(analyze(&silence, rate, 0..0).is_err());
+    }
+
+    #[test]
+    fn standard_2048_grid_440_sine_chroma_and_peak_count() {
+        let rate = 44100_u32;
+        let len = 4096;
+        let mono: Vec<f64> = (0..len)
+            .map(|i| (TAU * 440. * i as f64 / f64::from(rate)).sin())
+            .collect();
+        let mut analyzer = Analyzer::new();
+        let mut power = vec![0.; BINS];
+        analyzer.power(&mono, 2048, &(0..len), &mut power);
+        let mut chroma = [0.; 12];
+        assert_eq!(accumulate_peaks(&power, rate, &mut chroma), 1);
+        assert!((chroma[9] - 0.5106677).abs() < 1e-4);
+        for (pc, value) in chroma.iter().enumerate() {
+            if pc != 9 {
+                assert_eq!(*value, 0.);
+            }
+        }
+    }
+
+    #[test]
+    fn literal_2048_parabola_counterexample_is_measured() {
+        let rate = 44100_u32;
+        let len = rate as usize * 2;
+        let a_minor = render(rate, len, &[(57, 0.35), (60, 0.2), (64, 0.2)]);
+        let mut analyzer = Analyzer::new();
+        let mut power = vec![0.; BINS];
+        let mut literal = [0.; 12];
+        let mut refined_ok = [0.; 12];
+        for i in 0..frame_bounds(rate, &(0..len)).unwrap().1 + 1 {
+            let center = frame_center(i, rate);
+            analyzer.power(&a_minor, center, &(0..len), &mut power);
+            let _ = accumulate_peaks(&power, rate, &mut refined_ok);
+            for k in 1..BINS - 1 {
+                let hz = k as f64 * f64::from(rate) / N as f64;
+                if !(65. ..=2000.).contains(&hz)
+                    || !(power[k] > power[k - 1] && power[k] >= power[k + 1])
+                {
+                    continue;
+                }
+                let y0 = power[k - 1].max(FLOOR).log10();
+                let y1 = power[k].max(FLOOR).log10();
+                let y2 = power[k + 1].max(FLOOR).log10();
+                let denom = y0 - 2. * y1 + y2;
+                let offset = if denom == 0. || !denom.is_finite() {
+                    0.
+                } else {
+                    (0.5 * (y0 - y2) / denom).clamp(-0.5, 0.5)
+                };
+                let f = (k as f64 + offset) * f64::from(rate) / N as f64;
+                let midi = (69. + 12. * (f / 440.).log2()).round();
+                literal[(midi as i64).rem_euclid(12) as usize] += power[k].sqrt();
+            }
+        }
+        assert_eq!(estimate(&literal).as_deref(), Some("A major"));
+        assert_eq!(estimate(&refined_ok).as_deref(), Some("A minor"));
     }
 }
