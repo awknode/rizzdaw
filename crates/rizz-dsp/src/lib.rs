@@ -33,6 +33,7 @@ pub mod chains;
 pub mod chorus;
 pub mod clocked;
 mod compressor;
+pub mod crush;
 pub mod de_esser;
 pub mod delay;
 pub mod distortion;
