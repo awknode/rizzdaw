@@ -135,3 +135,28 @@ git diff --check 3ab1795
 
 No Cargo invocation. Coordinator to verify the stretch and M1 stream suites
 in the combined tree using the existing target.
+
+## Listen worker invalidation · 2026-12-14
+
+Base `b649d98`, regressions `6b9395d`, repair `03b56d9`. Preview and analysis
+retain the exact M1 scan through publication. A shared invalidation stops the
+preview on its next worker check, including during the natural device tail.
+The monitor polls at 15 ms; this is not a device-stop latency guarantee.
+`Job::finish` checks the latch after joining, and the panel clears cached
+estimates for an invalidated binding. These checks require no filesystem I/O.
+
+The two new cases generate 96,000 mono PCM16 frames at 48 kHz with four
+240-frame pulses spaced 24,000 frames apart. One checks 120 BPM before
+invalidating a second completed estimate. The other drives the preview
+monitor with a simulated continuing output. Both use a separate M1 pool to
+detect a truncated file without advancing the session generation.
+
+Linux static checks, exit 0 each:
+
+```sh
+env PATH="$HOME/.cargo/bin:$PATH" rustfmt --edition 2024 --check --config skip_children=true apps/rizzdaw/src/session/stretch.rs apps/rizzdaw/src/session/stretch/listen.rs
+git diff --check b649d98
+```
+
+No Cargo or physical playback run here. Combined-tree command for the
+coordinator: `cargo test --locked -p rizzdaw --lib session::stretch::listen`.
