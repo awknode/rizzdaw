@@ -54,6 +54,10 @@ impl DocumentController {
         &self.source
     }
 
+    pub fn extensions(&self) -> &Extensions {
+        &self.extensions
+    }
+
     pub fn warnings(&self) -> &[String] {
         &self.warnings
     }

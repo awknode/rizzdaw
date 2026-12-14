@@ -1,0 +1,123 @@
+//! Read-only projection. Decode only local, verified audio needed by the arrangement.
+use rizz_core::{Clip, ClipId, Document, MediaId};
+use rizz_media::PeakPyramid;
+use rizzdaw_rune::{
+    controller::Controller,
+    timeline::{ClipIndex, ClipSpan},
+};
+use serde_json::Value;
+use std::{collections::BTreeMap, path::Path, sync::Arc};
+
+pub const BAR: f32 = rizz_core::PPQ as f32 * 4.;
+pub struct Score {
+    pub ctl: Controller,
+    pub index: ClipIndex,
+    pub clips: usize,
+    pub end: f32,
+    pub peaks: BTreeMap<MediaId, PeakPyramid>,
+    patterns: BTreeMap<ClipId, Vec<Note>>,
+}
+
+pub struct Note {
+    pub start: f32,
+    pub len: f32,
+    pub key: u8,
+    pub velocity: u8,
+}
+
+fn notes(fields: &serde_json::Map<String, Value>) -> Vec<Note> {
+    if let Some(rows) = fields
+        .get("org.rizzdaw.pattern")
+        .and_then(|v| v.pointer("/midi/notes"))
+        .and_then(Value::as_array)
+    {
+        return rows
+            .iter()
+            .filter_map(|n| {
+                let key = u8::try_from(n.get("key")?.as_u64()?).ok()?;
+                let velocity = u8::try_from(n.get("velocity")?.as_u64()?).ok()?;
+                (key < 128 && velocity <= 127).then_some(Note {
+                    start: n.get("start")?.as_u64()? as f32,
+                    len: n.get("duration")?.as_u64()? as f32,
+                    key,
+                    velocity,
+                })
+            })
+            .collect();
+    }
+    let mut out = Vec::new();
+    if let Some(pads) = fields
+        .get("org.rizzdaw.rack")
+        .and_then(|v| v.get("pads"))
+        .and_then(Value::as_array)
+    {
+        for (i, pad) in pads.iter().take(16).enumerate() {
+            if let Some(steps) = pad.get("steps").and_then(Value::as_array) {
+                for (j, v) in steps.iter().take(16).enumerate() {
+                    if let Some(velocity) = v.as_u64().filter(|n| (1..=127).contains(n)) {
+                        out.push(Note {
+                            start: j as f32 * BAR / 16.,
+                            len: BAR / 25.,
+                            key: i as u8,
+                            velocity: velocity as u8,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+impl Score {
+    pub fn open(path: &Path) -> anyhow::Result<Self> {
+        let path = path.canonicalize()?;
+        let ctl = Controller::open(path, std::env::var("RIZZ_AUDIO").as_deref() != Ok("1"))?;
+        let doc = ctl.project();
+        let index = ClipIndex::new(doc.tracks().iter().enumerate().flat_map(|(track, t)| {
+            t.clips().iter().enumerate().map(move |(clip, c)| ClipSpan {
+                track,
+                clip,
+                start: c.start().get(),
+                end: c.end().get(),
+            })
+        }));
+        let mut peaks = BTreeMap::new();
+        let mut patterns = BTreeMap::new();
+        let mut clips = 0;
+        let mut end = BAR;
+        for clip in doc.tracks().iter().flat_map(|t| t.clips()) {
+            clips += 1;
+            end = end.max(clip.end().get() as f32);
+            if let Some(fields) = ctl.extensions().clips.get(&clip.id()) {
+                let sequence = notes(fields);
+                if !sequence.is_empty() {
+                    patterns.insert(clip.id(), sequence);
+                    continue;
+                }
+            }
+            if peaks.contains_key(&clip.media()) {
+                continue;
+            }
+            if let Some(audio) = ctl.native_audio(clip.media()) {
+                peaks.insert(clip.media(), PeakPyramid::from_buffer(&audio));
+            }
+        }
+        Ok(Self {
+            ctl,
+            index,
+            clips,
+            end: (end / BAR).ceil() * BAR,
+            peaks,
+            patterns,
+        })
+    }
+
+    pub fn doc(&self) -> &Arc<Document> {
+        self.ctl.project()
+    }
+
+    pub fn events(&self, c: &Clip) -> &[Note] {
+        self.patterns.get(&c.id()).map_or(&[], Vec::as_slice)
+    }
+}

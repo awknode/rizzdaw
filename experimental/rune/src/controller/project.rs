@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use rizz_core::{BuiltinKind, DeviceKind, Document, ProjectId};
-use rizz_media::{ImportOptions, MediaCache, import_blocking};
+use rizz_media::{ImportOptions, MediaCache, import::VerifiedSnapshot};
 use rizz_persist::paths::{MediaLocation, resolve_verified_media};
 use rizz_persist::{Extensions, LoadedProject, ParamCodec, SaveOptions, open_project, save_atomic};
 
@@ -63,7 +63,8 @@ pub(super) fn decode(
             cache: Some(cache.clone()),
             ..Default::default()
         };
-        let decoded = import_blocking(&path, &options)
+        let decoded = VerifiedSnapshot::capture(&path, media, 256 << 20)?
+            .import(options)
             .with_context(|| format!("decoding {}", path.display()))?;
         ensure!(
             &decoded.content_hash == media.content_hash(),

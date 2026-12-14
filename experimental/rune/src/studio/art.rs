@@ -1,0 +1,749 @@
+use super::{
+    Studio,
+    score::{BAR, Score},
+};
+use rizz_core::{Clip, Track};
+use rune::{Color, El, Shape, TextStyle, canvas, el, text};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    Precision,
+    Instrument,
+    Minimal,
+}
+
+pub struct Palette {
+    pub bg: Color,
+    pub panel: Color,
+    pub accent: Color,
+    pub dim: Color,
+    pub scale: f32,
+    ink: Color,
+    grid: Color,
+    style: Style,
+}
+
+fn tint(track: &Track) -> Color {
+    let rgb = track.color();
+    Color::srgb_u8(rgb.r, rgb.g, rgb.b)
+}
+
+fn short(name: &str, max: usize) -> String {
+    if name.chars().count() <= max {
+        return name.to_owned();
+    }
+    format!(
+        "{}…",
+        name.chars().take(max.saturating_sub(1)).collect::<String>()
+    )
+}
+
+impl Palette {
+    pub fn new(style: Style, w: f32, h: f32) -> Self {
+        use rizzdaw_rune::design::Direction;
+        let t = match style {
+            Style::Precision => Direction::Precision,
+            Style::Instrument => Direction::Instrument,
+            Style::Minimal => Direction::Technical,
+        }
+        .tokens();
+        Self {
+            bg: t.background,
+            panel: t.panel,
+            ink: t.text,
+            accent: t.accent,
+            grid: t.stroke,
+            dim: t.secondary,
+            scale: (w / 1440.).min(h / 860.).clamp(1., 1.55),
+            style,
+        }
+    }
+
+    pub fn label(&self, msg: impl AsRef<str>, size: f32, weight: f32, c: Color) -> El {
+        text(msg.as_ref().to_owned())
+            .font(TextStyle::new(size * self.scale, weight))
+            .color(c)
+    }
+
+    fn control(
+        &self,
+        key: &str,
+        name: &str,
+        width: f32,
+        active: bool,
+        action: impl Fn(&mut Studio) + 'static,
+    ) -> El {
+        let u = self.scale;
+        el().key(key.to_owned())
+            .size(width * u, 28. * u)
+            .center()
+            .radius(if self.style == Style::Minimal {
+                0.
+            } else {
+                4. * u
+            })
+            .role("button")
+            .label(name.to_owned())
+            .focusable(true)
+            .focus_ring(2., 1., self.accent)
+            .fill(if active { self.accent } else { self.grid })
+            .hover_fill(if active {
+                self.ink
+            } else {
+                self.grid.mix(self.ink, 0.1)
+            })
+            .on_press(move |s: &mut Studio| action(s))
+            .child(self.label(name, 12., 650., if active { self.bg } else { self.ink }))
+    }
+
+    pub fn header(&self, s: &Studio, w: f32) -> El {
+        let u = self.scale;
+        let mut logo = Shape::new();
+        for (i, height) in [10., 19., 28., 13., 23., 7.].into_iter().enumerate() {
+            logo = logo.rounded_rect(
+                [i as f32 * 5., (28. - height) / 2., 3., height],
+                1.5,
+                self.accent,
+            );
+        }
+        let mut head = el()
+            .size(w, 88. * u)
+            .fill(self.bg)
+            .child(
+                canvas(logo.view_box(30., 28.))
+                    .size(30. * u, 28. * u)
+                    .absolute(16. * u, 12. * u),
+            )
+            .child(
+                self.label("RizzDAW", 20., 780., self.ink)
+                    .absolute(55. * u, 13. * u),
+            )
+            .child(
+                self.label(short(&s.song.doc().meta().title, 21), 16., 600., self.ink)
+                    .absolute(180. * u, 16. * u),
+            )
+            .child(
+                self.label(
+                    format!("{:.1} BPM    /    4:4", s.song.doc().tempo().get()),
+                    13.,
+                    650.,
+                    self.accent,
+                )
+                .absolute(390. * u, 18. * u),
+            );
+        for (i, (name, style)) in [
+            ("Precision", Style::Precision),
+            ("Instrument", Style::Instrument),
+            ("Minimal", Style::Minimal),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            head = head.child(
+                self.control(
+                    &format!("theme-{i}"),
+                    name,
+                    96.,
+                    s.style == style,
+                    move |s| s.style = style,
+                )
+                .absolute(w - (310. - 100. * i as f32) * u, 12. * u),
+            );
+        }
+        head = head
+            .child(
+                self.control(
+                    "play",
+                    if s.playing { "Pause" } else { "Play" },
+                    66.,
+                    s.playing,
+                    |s| {
+                        if s.playing {
+                            s.run(|c| c.stop())
+                        } else {
+                            s.run(|c| c.play())
+                        }
+                    },
+                )
+                .absolute(530. * u, 12. * u),
+            )
+            .child(
+                self.control("stop", "Stop", 58., false, |s| {
+                    s.run(|c| {
+                        c.stop()?;
+                        c.seek(0)
+                    })
+                })
+                .absolute(601. * u, 12. * u),
+            )
+            .child(
+                self.label("001.1    /    – dB", 12., 650., self.accent)
+                    .key("transport-position")
+                    .size(125. * u, 20. * u)
+                    .live_text(&s.readout)
+                    .absolute(671. * u, 18. * u),
+            );
+        let strip = el()
+            .size(w, 36. * u)
+            .absolute(0., 52. * u)
+            .fill(self.panel)
+            .child(
+                self.label("ARRANGEMENT", 11., 750., self.dim)
+                    .absolute(17. * u, 11. * u),
+            )
+            .child(
+                self.control("tracks-up", "Up", 46., false, |s| {
+                    s.first = s.first.saturating_sub(1)
+                })
+                .absolute(169. * u, 4. * u),
+            )
+            .child(
+                self.control("tracks-down", "Down", 56., false, |s| {
+                    s.first = (s.first + 1).min(s.song.doc().tracks().len().saturating_sub(1))
+                })
+                .absolute(220. * u, 4. * u),
+            )
+            .child(
+                self.label(
+                    format!("{} bars   /   {}x", (s.song.end / BAR) as u32, s.zoom),
+                    12.,
+                    550.,
+                    self.dim,
+                )
+                .absolute(302. * u, 10. * u),
+            )
+            .child(
+                self.control("zoom-out", "Zoom out", 87., false, |s| {
+                    s.zoom = (s.zoom / 2).max(1)
+                })
+                .absolute(w - 320. * u, 4. * u),
+            )
+            .child(
+                self.control("zoom-in", "Zoom in", 80., false, |s| {
+                    s.zoom = (s.zoom * 2).min(16)
+                })
+                .absolute(w - 228. * u, 4. * u),
+            )
+            .child(
+                self.control("detail", "Clip inspector", 125., s.detail, |s| {
+                    s.detail = !s.detail
+                })
+                .absolute(w - 143. * u, 4. * u),
+            );
+        let mut strip = strip.child(
+            self.control("save-copy", "Save copy", 88., false, Studio::save)
+                .absolute(568. * u, 4. * u),
+        );
+        for (i, (name, enabled)) in [
+            ("Undo", s.song.ctl.undo_stack().can_undo()),
+            ("Redo", s.song.ctl.undo_stack().can_redo()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let button = if enabled {
+                self.control(name, name, 59., false, move |s| {
+                    s.run(|c| {
+                        if i == 0 {
+                            c.undo()?;
+                        } else {
+                            c.redo()?;
+                        }
+                        Ok(())
+                    })
+                })
+            } else {
+                el().size(59. * u, 28. * u)
+                    .center()
+                    .child(self.label(name, 12., 500., self.dim))
+            };
+            strip = strip.child(button.absolute((440. + 64. * i as f32) * u, 4. * u));
+        }
+        head.child(strip)
+    }
+
+    fn sidebar(&self) -> f32 {
+        self.scale
+            * match self.style {
+                Style::Precision => 192.,
+                Style::Instrument => 212.,
+                Style::Minimal => 145.,
+            }
+    }
+
+    pub fn arrangement(&self, s: &Studio, w: f32, h: f32) -> El {
+        let u = self.scale;
+        let x = self.sidebar();
+        let width = (w - x - 12. * u).max(1.);
+        let song = &s.song;
+        let tracks = song.doc().tracks();
+        let len = song.end / s.zoom as f32;
+        let focus = tracks
+            .get(s.track)
+            .and_then(|t| t.clips().get(s.clip))
+            .map_or(0., |c| c.start().get() as f32);
+        let left = (focus - len * 0.28).clamp(0., song.end - len);
+        let ppt = width / len;
+        let ruler = 30. * u;
+        let rh = ((h - ruler) / tracks.len().max(1) as f32).clamp(40. * u, 100. * u);
+        let count = ((h - ruler) / rh + 0.001).floor().max(1.) as usize;
+        let first = s.first.min(tracks.len().saturating_sub(count));
+        let mut body = el()
+            .key("arrangement")
+            .role("listbox")
+            .label("Arrangement: arrows select clips and tracks; Enter seeks to selection")
+            .focusable(true)
+            .focus_ring(2., -2., self.accent)
+            .on_key(move |s: &mut Studio, ev, _| {
+                let tracks = s.song.doc().tracks();
+                if tracks.is_empty() {
+                    return false;
+                }
+                let last = tracks[s.track].clips().len().saturating_sub(1);
+                match ev.key {
+                    rune::Key::Left => s.clip = s.clip.saturating_sub(1),
+                    rune::Key::Right => s.clip = (s.clip + 1).min(last),
+                    rune::Key::Up => s.track = s.track.saturating_sub(1),
+                    rune::Key::Down => s.track = (s.track + 1).min(tracks.len() - 1),
+                    rune::Key::Enter => {
+                        if let Some(c) = tracks[s.track].clips().get(s.clip) {
+                            s.seek(c.start().get());
+                        }
+                        return true;
+                    }
+                    _ => return false,
+                }
+                s.clip = s.clip.min(tracks[s.track].clips().len().saturating_sub(1));
+                s.first = first.min(s.track).max((s.track + 1).saturating_sub(count));
+                true
+            })
+            .size(w, h)
+            .clip_soft(0.)
+            .fill(self.bg)
+            .child(
+                self.label(
+                    format!(
+                        "TRACKS   {:02} / {:02}",
+                        first + usize::from(!tracks.is_empty()),
+                        tracks.len()
+                    ),
+                    10.,
+                    700.,
+                    self.dim,
+                )
+                .absolute(16. * u, 9. * u),
+            );
+        let mut lines = Shape::new();
+        let step = ((26. * u / (BAR * ppt)).ceil() as usize).max(1);
+        for bar in
+            ((left / BAR).ceil() as usize..((left + len) / BAR).ceil() as usize).step_by(step)
+        {
+            let bx = (bar as f32 * BAR - left) * ppt;
+            if bx < 0. || bx >= width {
+                continue;
+            }
+            let strong = bar % 4 == 0;
+            if strong {
+                lines = lines.rect(
+                    [bx, ruler, (BAR * ppt * 4.).min(width - bx), h - ruler],
+                    self.panel.alpha(if bar % 8 == 0 { 0.42 } else { 0.1 }),
+                );
+            }
+            lines = lines.rect(
+                [bx, 0., 1., h],
+                self.grid.alpha(if strong { 1. } else { 0.65 }),
+            );
+            if bx + 21. * u < width {
+                body = body.child(
+                    self.label(
+                        (bar + 1).to_string(),
+                        11.,
+                        600.,
+                        if strong { self.ink } else { self.dim },
+                    )
+                    .key(format!("bar-{bar}"))
+                    .role("button")
+                    .label(format!("Seek to bar {}", bar + 1))
+                    .focusable(false)
+                    .focus_ring(2., 0., self.accent)
+                    .on_press(move |s: &mut Studio| s.seek((bar as f32 * BAR) as i64))
+                    .size(22. * u, 20. * u)
+                    .absolute(x + bx + 4. * u, 7. * u),
+                );
+            }
+        }
+        if let Some((a, b)) = song.doc().loop_range() {
+            let from = ((a.get() as f32 - left) * ppt).clamp(0., width);
+            let to = ((b.get() as f32 - left) * ppt).clamp(0., width);
+            if to > from {
+                lines = lines.rect(
+                    [from, ruler - 3. * u, to - from, 2. * u],
+                    self.accent
+                        .alpha(if song.doc().loop_enabled() { 1. } else { 0.35 }),
+                );
+            }
+        }
+        body = body.child(
+            canvas(lines.view_box(width, h))
+                .size(width, h)
+                .absolute(x, 0.),
+        );
+        for (row, (i, t)) in tracks
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take(count)
+            .enumerate()
+        {
+            let y = ruler + row as f32 * rh;
+            let color = tint(t);
+            let chosen = i == s.track;
+            let mut header = el()
+                .key(format!("track-{}", t.id()))
+                .absolute(0., y)
+                .size(x - 1., rh - 1.)
+                .role("button")
+                .label(t.name().to_owned())
+                .focusable(false)
+                .focus_selected(chosen)
+                .focus_ring(2., -2., self.accent)
+                .fill(if chosen {
+                    self.panel.mix(color, 0.06)
+                } else {
+                    self.panel
+                })
+                .hover_fill(self.grid)
+                .on_press(move |s: &mut Studio| {
+                    s.track = i;
+                    s.clip = 0;
+                })
+                .child(el().size(3. * u, rh - 1.).fill(color).absolute(0., 0.))
+                .child(
+                    self.label(format!("{:02}", i + 1), 11., 600., color)
+                        .absolute(12. * u, rh * 0.5 - 7. * u),
+                )
+                .child(
+                    self.label(
+                        short(t.name(), if self.style == Style::Minimal { 12 } else { 17 }),
+                        13.,
+                        680.,
+                        self.ink,
+                    )
+                    .absolute(39. * u, rh * 0.5 - 17. * u),
+                );
+            header = header.child(
+                self.label(
+                    format!("{:+.1} dB", t.volume_db().get()),
+                    11.,
+                    550.,
+                    if chosen { self.ink } else { self.dim },
+                )
+                .absolute(39. * u, rh * 0.5 + 3. * u),
+            );
+            if self.style != Style::Minimal && !t.devices().is_empty() {
+                header = header.child(
+                    self.label(format!("{:02} FX", t.devices().len()), 10., 600., self.dim)
+                        .absolute(x - 51. * u, rh * 0.5 + 3. * u),
+                );
+            }
+            body = body.child(header).child(
+                el().size(width, 1.)
+                    .absolute(x, y + rh - 1.)
+                    .fill(self.grid),
+            );
+            let mut visible = Vec::new();
+            song.index.query(
+                i..i + 1,
+                left.floor() as i64..(left + len).ceil() as i64,
+                |span| visible.push(span.clip),
+            );
+            for j in visible {
+                let c = &t.clips()[j];
+                let start = (c.start().get() as f32 - left) * ppt;
+                let end = (c.end().get() as f32 - left) * ppt;
+                if end <= 0. || start >= width {
+                    continue;
+                }
+                let cw = (end.min(width) - start.max(0.) - 2.).max(1.);
+                let ch = rh - 6. * u;
+                let selected = chosen && j == s.clip;
+                let solid = self.style == Style::Instrument;
+                let radius = match self.style {
+                    Style::Precision => 3.,
+                    Style::Instrument => 6.,
+                    Style::Minimal => 0.,
+                } * u;
+                let base = if solid {
+                    self.panel.mix(color, if selected { 0.95 } else { 0.68 })
+                } else if self.style == Style::Minimal {
+                    self.bg
+                } else {
+                    self.panel.mix(color, if selected { 0.23 } else { 0.07 })
+                };
+                let fg = if solid {
+                    self.bg
+                } else if selected {
+                    self.ink
+                } else {
+                    color.mix(self.ink, 0.22)
+                };
+                let mut item = el()
+                    .key(format!("clip-{}", c.id()))
+                    .size(cw, ch)
+                    .absolute(x + start.max(0.), y + 3. * u)
+                    .radius(radius)
+                    .fill(base)
+                    .clip_soft(radius)
+                    .role("option")
+                    .label(format!(
+                        "{}: {}, bar {:.2}, {:.2} bars",
+                        t.name(),
+                        c.name(),
+                        1. + c.start().get() as f32 / BAR,
+                        c.length().get() as f32 / BAR
+                    ))
+                    .focus_selected(selected)
+                    .focusable(false)
+                    .focus_ring(2., -2., self.ink)
+                    .hover_fill(base.mix(self.ink, 0.08))
+                    .on_press(move |s: &mut Studio| {
+                        s.track = i;
+                        s.clip = j;
+                    });
+                let title = if cw > 42. * u { 17. * u } else { 4. * u };
+                if cw > 42. * u {
+                    item = item.child(
+                        self.label(
+                            short(c.name(), ((cw / u - 10.) / 6.3) as usize),
+                            10.5,
+                            680.,
+                            fg,
+                        )
+                        .absolute(5. * u, 3. * u),
+                    );
+                }
+                if self.style != Style::Instrument {
+                    item = item.child(el().absolute(0., 0.).size(cw, 1.6 * u).fill(color));
+                }
+                if selected {
+                    item = item.border(1.5, self.ink);
+                    item = item.child(
+                        el().absolute(0., ch - 2. * u)
+                            .size(cw, 2. * u)
+                            .fill(self.accent),
+                    );
+                }
+                let mut shape = Shape::new();
+                let ch_art = (ch - title - 3. * u).max(2.);
+                shape = marks(
+                    song,
+                    c,
+                    shape,
+                    Plot {
+                        width: cw,
+                        height: ch_art,
+                        ppt,
+                        offset: start.min(0.),
+                        fg,
+                    },
+                    false,
+                );
+                item = item.child(
+                    canvas(shape.view_box(cw, ch_art))
+                        .size(cw, ch_art)
+                        .absolute(0., title),
+                );
+                body = body.child(item);
+            }
+        }
+        s.viewport.set((left, ppt, width));
+        s.cursor_position();
+        body.child(
+            el().absolute(x, 0.).size(width, h).clip_soft(0.).child(
+                el().key("cursor")
+                    .absolute(0., 0.)
+                    .size(1.5 * u, h)
+                    .fill(self.ink)
+                    .live_offset(&s.cursor),
+            ),
+        )
+    }
+
+    pub fn detail(&self, s: &Studio, w: f32, h: f32) -> El {
+        let u = self.scale;
+        let mut panel = el()
+            .key("inspector")
+            .size(w, h)
+            .fill(self.panel)
+            .clip_soft(0.);
+        let Some(t) = s.song.doc().tracks().get(s.track) else {
+            return panel;
+        };
+        let Some(c) = t.clips().get(s.clip) else {
+            return panel.child(
+                self.label(format!("{}   /   No clips", t.name()), 16., 600., self.ink)
+                    .absolute(20., 20.),
+            );
+        };
+        let color = tint(t);
+        let info = if s.song.events(c).is_empty() {
+            "AUDIO".to_owned()
+        } else {
+            format!("{} EVENTS", s.song.events(c).len())
+        };
+        let x = self.sidebar() + 16. * u;
+        panel = panel
+            .child(
+                self.label("CLIP INSPECTOR", 10., 700., self.accent)
+                    .absolute(16. * u, 12. * u),
+            )
+            .child(
+                self.label(short(c.name(), 14), 16., 700., self.ink)
+                    .absolute(16. * u, 31. * u),
+            )
+            .child(
+                self.label(&info, 11., 650., color)
+                    .absolute(16. * u, 57. * u),
+            )
+            .child(
+                self.label(
+                    format!("Gain   {:+.1} dB", c.gain_db().get()),
+                    12.,
+                    500.,
+                    self.dim,
+                )
+                .absolute(16. * u, 79. * u),
+            );
+        for (i, (label, delta)) in [("−1 dB", -1.), ("+1 dB", 1.)].into_iter().enumerate() {
+            let id = c.id();
+            let db = c.gain_db().get();
+            panel = panel.child(
+                self.control(&format!("gain-{i}"), label, 55., false, move |s| {
+                    s.run(|ctl| ctl.set_clip_gain(id, db + delta))
+                })
+                .absolute((13. + 60. * i as f32) * u, 99. * u),
+            );
+            if h > 167. * u {
+                let track = t.id();
+                let volume = t.volume_db().get();
+                panel = panel.child(
+                    self.control(
+                        &format!("volume-{i}"),
+                        if i == 0 { "Vol −" } else { "Vol +" },
+                        55.,
+                        false,
+                        move |s| s.run(|ctl| ctl.set_volume(track, volume + delta)),
+                    )
+                    .absolute((13. + 60. * i as f32) * u, 133. * u),
+                );
+            }
+        }
+        let area = w - x - 16. * u;
+        let height = h - 30. * u;
+        let mut grid = Shape::new().rect([0., 0., area, height], self.bg);
+        let beats = c.length().get() as f32 / (BAR / 4.);
+        for beat in 0..(beats.ceil() as usize).min(128) {
+            let left = beat as f32 * area / beats;
+            grid = grid.rect([left, 0., 1., height], self.grid);
+            if beat % 4 == 0 {
+                panel = panel.child(
+                    self.label(format!("{}.1", beat / 4 + 1), 10., 650., self.dim)
+                        .absolute(x + left, 5. * u),
+                );
+            }
+        }
+        for i in 1..8 {
+            grid = grid.rect([0., height * i as f32 / 8., area, 1.], self.grid.alpha(0.5));
+        }
+        let shape = marks(
+            &s.song,
+            c,
+            grid,
+            Plot {
+                width: area,
+                height,
+                ppt: area / c.length().get() as f32,
+                offset: 0.,
+                fg: color,
+            },
+            true,
+        );
+        panel.child(
+            canvas(shape.view_box(area, height))
+                .size(area, height)
+                .absolute(x, 23. * u),
+        )
+    }
+}
+
+struct Plot {
+    width: f32,
+    height: f32,
+    ppt: f32,
+    offset: f32,
+    fg: Color,
+}
+
+// A single retained Rune canvas per visible clip, never a UI node per note or sample.
+fn marks(song: &Score, c: &Clip, mut shape: Shape, plot: Plot, detail: bool) -> Shape {
+    let Plot {
+        width,
+        height,
+        ppt,
+        offset,
+        fg,
+    } = plot;
+    let notes = song.events(c);
+    if !notes.is_empty() {
+        let lo = notes.iter().map(|n| n.key).min().unwrap_or(0);
+        let hi = notes.iter().map(|n| n.key).max().unwrap_or(0);
+        let span = (hi - lo).max(1) as f32;
+        for n in notes {
+            let start = n.start * ppt + offset;
+            let left = start.max(0.);
+            let end = (start + (n.len * ppt).max(1.8)).min(width);
+            if end <= left {
+                continue;
+            }
+            let y = height * (0.07 + 0.74 * (hi - n.key) as f32 / span);
+            let h = if detail {
+                (height * 0.07).min(12.)
+            } else {
+                (height * 0.12).clamp(1.8, 5.)
+            };
+            shape = shape.rounded_rect(
+                [left, y, end - left, h],
+                1.,
+                fg.alpha(0.6 + n.velocity as f32 / 320.),
+            );
+            if detail {
+                let vel = height * 0.11 * n.velocity as f32 / 127.;
+                shape = shape.rect([left, height - vel, 2., vel], fg);
+            }
+        }
+    } else if let Some(pyramid) = song.peaks.get(&c.media()) {
+        let rate = song.doc().media()[&c.media()].native_rate();
+        let spp =
+            rate as f64 * 60. / (song.doc().tempo().get() * rizz_core::PPQ as f64 * ppt as f64);
+        let Some(level) = pyramid.level(pyramid.level_for_samples_per_pixel(spp)) else {
+            return shape;
+        };
+        let stride = level.samples_per_pair() as f64;
+        for i in 0..width.ceil() as usize {
+            let first = c.source_offset().get() as f64 + (i as f64 - offset as f64) * spp;
+            let start = (first / stride) as usize;
+            let end = (((first + spp) / stride).ceil() as usize).min(level.pairs());
+            let mut amplitude = 0_f32;
+            for pair in start..end {
+                for channel in 0..pyramid.channels() as usize {
+                    if let Some((a, b)) = level.min_max(channel, pair) {
+                        amplitude = amplitude.max(a.abs()).max(b.abs());
+                    }
+                }
+            }
+            let size = height * amplitude.sqrt().clamp(0.02, 1.);
+            shape = shape.rect([i as f32, (height - size) / 2., 1., size], fg);
+        }
+    }
+    shape
+}
