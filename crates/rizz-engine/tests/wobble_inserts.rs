@@ -57,6 +57,28 @@ fn listen_detects_eighth_on_filtered_pink_noise() {
 }
 
 #[test]
+fn auto_filter_clock_follows_delayed_audio_through_loop_wrap() {
+    let tone = (0..153600)
+        .map(|i| 0.1 * (std::f32::consts::TAU * i as f32 / 24.).sin())
+        .collect();
+    let (mut p, id) = auto_filter(tone, 150.);
+    p.set_loop(0, 720);
+    let reference = run(&p, id, 512, 30000);
+    let mut strip = p.track(p.doc.tracks()[0].id());
+    let filter = strip.devices()[0].clone();
+    // Bypassed Shaper is a pure 120-frame delay. At the loop boundary the
+    // final 120 input frames still belong to the previous half-cycle.
+    let delay = Arc::new(builtin(BuiltinKind::Shaper).with_enabled(false));
+    strip = strip.with_devices(vec![delay, filter]);
+    p.replace_track(strip);
+    for block in [64, 256, 480, 512, 4096] {
+        let delayed = run(&p, id, block, 30120);
+        assert!(delayed[..120].iter().all(|x| *x == 0.));
+        assert_eq!(&delayed[120..], reference.as_slice());
+    }
+}
+
+#[test]
 fn filter_reanchors_inside_a_block_at_nonintegral_cycle_wrap() {
     // 150 BPM: 720 ticks = 14400 frames = 1.5 cycles. A free-running
     // oscillator would close on the second pass instead of opening again.
