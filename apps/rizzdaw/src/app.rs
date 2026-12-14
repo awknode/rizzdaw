@@ -332,6 +332,10 @@ impl RizzApp {
             self.files.view.tempo = tempo;
         }
         self.shell
+            .project_mixer_strips(self.session.edit_generation(), || {
+                self.session.mixer_strips()
+            });
+        self.shell
             .project_mixer_routes(self.session.document(), mixer::read);
         self.shell
             .project_docks(dock_input(&self.session, self.files.view.clone()));

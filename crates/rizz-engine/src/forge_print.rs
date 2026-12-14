@@ -92,6 +92,79 @@ fn digest(hash: blake3::Hash) -> Blake3Hex {
 }
 
 impl PrintPlan {
+    /// Worker only. Verify the current document snapshot before lifting a slot
+    /// or reusing its backing. The resolver supplies the media ID corresponding
+    /// to `path` and the registry-validated inputs (including the saved patch).
+    /// Disabled slots may be verified for saving but still play audio only.
+    pub fn verify_track(
+        doc: &Document,
+        owner: TrackId,
+        slot: &rizz_core::NativeInstrumentSlot,
+        rate: u32,
+        inputs: &Inputs,
+        media: MediaId,
+        path: &Path,
+    ) -> Result<Self> {
+        let track = doc
+            .track(owner)
+            .ok_or_else(|| invalid("Missing Forge track"))?;
+        if slot.patch_json.len() > rizz_core::NativeInstrumentSlot::MAX_PATCH_BYTES
+            || inputs.patch["version"] != 1
+            || !inputs.patch["set"].is_object()
+            || serde_json::from_str::<Value>(&slot.patch_json)? != inputs.patch
+            || doc
+                .tracks()
+                .iter()
+                .any(|t| t.id() != owner && t.native_instrument().is_some_and(|s| s.id == slot.id))
+            || doc
+                .tracks()
+                .iter()
+                .flat_map(|t| t.devices())
+                .chain(doc.master().devices())
+                .any(|s| s.id() == slot.id)
+        {
+            return Err(invalid("Invalid Forge patch or device identity"));
+        }
+        // On load the codec sees an opaque extension, before slot promotion.
+        let fields: Value = serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))?;
+        let opaque = fields.get("org.rizzdaw.forge");
+        let matches = match track.native_instrument() {
+            Some(s) => s == slot && opaque.is_none(),
+            None => {
+                opaque
+                    == Some(
+                        &json!({"version":1,"id":slot.id,"enabled":slot.enabled,"patch":inputs.patch}),
+                    )
+            }
+        };
+        if !matches {
+            return Err(invalid("Mismatched Forge slot"));
+        }
+        let map =
+            ConstantTempoMap::new(doc.tempo(), rate).map_err(|_| invalid("Invalid print rate"))?;
+        Span::preflight(&map, 0)?;
+        let saved =
+            forge_score::read(doc, track, slot.id, &map, &mut BTreeSet::new()).map_err(invalid)?;
+        let expected = Self::prepare(doc, slot.id, &saved.clips, rate, inputs, &BTreeSet::new())?;
+        let [wrapper] = track.clips() else {
+            return Err(invalid("Expected one Forge backing"));
+        };
+        let reference = doc
+            .media()
+            .get(&media)
+            .ok_or_else(|| invalid("Missing Forge media"))?;
+        if wrapper.media() != media
+            || reference.id() != media
+            || reference.native_rate() != rate
+            || wrapper.length() != expected.span.ticks
+            || reference.length_frames() != expected.span.frames as u64
+        {
+            return Err(invalid("Mismatched Forge media or span"));
+        }
+        expected.verify(path, &saved.render_key, reference.content_hash())?;
+        Ok(expected)
+    }
+
     /// `occupied` reserves all other ordinary and embedded clip IDs, excluding
     /// the originals being replaced. No existing backing or file is required.
     pub fn prepare(

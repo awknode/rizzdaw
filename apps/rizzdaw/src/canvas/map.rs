@@ -96,6 +96,7 @@ impl Canvas {
                 (Route::Main, "Sound"),
                 (Route::Copy, "Copy"),
                 (Route::Space, "Make space"),
+                (Route::Key, "Key"),
             ] {
                 let (r, _) = tools.allocate_exact_size(vec2(30., 12.), Sense::hover());
                 line(
@@ -244,6 +245,26 @@ impl Canvas {
                     ));
                 }
                 line(p, points, route, Stroke::new(width, color));
+                if route == Route::Copy
+                    && let Some(send) = g.nodes[a]
+                        .routing
+                        .sends
+                        .iter()
+                        .find(|s| Some(s.target) == g.nodes[b].id)
+                {
+                    let marker = if send.tap == rizz_engine::mix::v2::Tap::PreFader {
+                        "Pre"
+                    } else {
+                        "Post"
+                    };
+                    p.text(
+                        mid + vec2(0., -12.),
+                        egui::Align2::CENTER_CENTER,
+                        marker,
+                        theme::medium(11.),
+                        color,
+                    );
+                }
                 let side = dir.rot90() * 5.;
                 p.add(Shape::convex_polygon(
                     vec![mid + dir * 7., mid - dir * 4. + side, mid - dir * 4. - side],
@@ -262,6 +283,7 @@ impl Canvas {
                     Route::Main => -17.,
                     Route::Copy => 18.,
                     Route::Space => 0.,
+                    Route::Key => -8.,
                 },
             ) * self.view.zoom
     }
@@ -570,6 +592,7 @@ fn line(p: &Painter, points: Vec<Pos2>, kind: Route, stroke: Stroke) {
             p.add(Shape::line(points, stroke));
         }
         Route::Copy => p.extend(Shape::dashed_line(&points, stroke, 8., 5.)),
+        Route::Key => p.extend(Shape::dashed_line(&points, stroke, 4., 4.)),
         Route::Space => p.extend(Shape::dotted_line(
             &points,
             stroke.color,

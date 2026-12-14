@@ -353,3 +353,95 @@ ignored. This includes the post-dismissal positive control and undo. Two
 separate A5 CLI tests in that batch failed. The [independent review](nl1-queue-review.md)
 accepted W1 and the scoped rate-pattern changes. J8 native Windows checks
 and a complete integration gate remain outstanding.
+
+## Studio corrections and Forge compatibility
+
+Studio (`two-astra/nl1-studio-43caed984e.log`) passed 71 tests, one ignored,
+and scoped strict Clippy. The combined command exited 1 on formatting; the
+Studio worker formatted the affected source at `f5610d1` and reported a clean
+changed-file rustfmt check and `git diff --check`. The tests preceded that
+format-only correction. In particular the five critique fixtures now pass.
+
+* `cargo test --locked -p rizz-engine --lib compose::` (4).
+* `cargo test --locked -p rizzdaw-cli --bin rizzdaw-cli -- studio:: critique::` (17).
+* `cargo test --locked -p rizzdaw-cli --test critique --test listen --test agent --no-fail-fast` (5+2+10).
+* `cargo test --locked -p rizz-ui --lib -- vm::mixer views::mixer app_shell::docks` (18).
+* `cargo test --locked -p rizzdaw --lib -- mixer host_modal` (3).
+* `cargo test --locked -p rizzdaw --test mixer_window` (12, one ignored).
+* `cargo clippy --locked -p rizz-engine -p rizzdaw-cli -p rizz-ui -p rizzdaw --all-targets -- -D warnings`.
+
+Print batch (`two-astra/nl1-print-78a5ea1eff.log`, `a807c81` + `0c0b2aa`
+and `7116c8d`): 71 passed, zero failed, zero ignored. `cargo fmt --check`
+and `cargo clippy --locked -p rizz-dsp -p rizz-engine --all-targets -- -D warnings`
+passed. Commands:
+
+* `cargo test --locked -p rizz-engine --lib -- forge_ modulators::` (19).
+* `cargo test --locked -p rizz-engine --test forge_print --test forge_score --test forge_wobble --test rate_pattern_listen --test rt_safety --no-fail-fast` (6+7+11+2+19).
+* `cargo test --locked -p rizz-persist --test native_slot` (7).
+
+Track patterns survive save/reopen and the tick-2000 seek. Forge print
+verification reconstructs key and span against supplied render inputs and
+checks the actual WAV. Tests cover opaque resave, stereo tail, a cutoff edit,
+stale metadata and damaged media. Production input resolution and save wiring
+remain open. The opaque reader fixture runs locally, without native Windows.
+
+## B5 · NightDrive recipe at `08087d9`
+
+`two-astra/acceptance-08087d9.log`: reused the original ten-action `version:1`
+JSON directly from `apps/rizzdaw/src/acceptance_tests.rs`. The following CLI
+sequence exited 0 in a private temporary directory:
+
+```sh
+rizzdaw-cli new-song seed --bars 8 --bpm 96 --root 45 --scale minor
+rizzdaw-cli beat breaks seed/Breaks.wav --bpm 96
+rizzdaw-cli apply seed/Song.rizz recipe.json seed/NightDrive.rizz
+rizzdaw-cli overview seed/NightDrive.rizz
+```
+
+`cargo test --locked -p rizzdaw-cli --test agent --test route_v2 --no-fail-fast`
+passed 11+5, including the exact graph errors, sibling send preservation and
+17/64-bar recipe edit/reopen. The rest of the run passed five generator tests,
+43 MIDI/mixer unit cases, and 12 mixer window cases (one ignored). The engine
+test compilation and Clippy failed at `tests/synth.rs` because the new test
+did not unwrap `with_source_offset`. Corrected in `a3e1eec`; rerun required.
+This recipe check does not run the native plugin portion of NightDrive.
+
+## `c8b90d5` · full Linux candidate · 18 of 19 stages passed
+
+Ran the revision-pinned `candidate_gate.py c8b90d5` under Xvfb, two Cargo
+jobs and two test threads in `build_slot.py`. Local stage logs are under
+`/tmp/opencode/nl1-8894eaf/gate-c8b90d5daa/`. Exit 1 after 21 min 31 s.
+
+* `cargo test --locked --workspace --no-fail-fast`: 1,747 passed, two failed,
+  30 ignored. The long-pattern front-trim test, the Shaper host/bypass test,
+  Crush owner and reopen tests and the shell screenshot suite passed.
+* `palette::tests::keywords_match_with_penalty` selected the mixer window
+  for `rewind`. `2064b51` orders explicit words above scattered matches.
+* `refuses_overwrites_traversal_and_bad_options_without_output` still expected
+  17 bars to fail. `cffe964` rejects 65, tests 64 through new-song/reopen and
+  checks a desktop preview note at tick 245759. Both fixes await a rerun.
+* Formatting, performance and journey checks, strict workspace Clippy, 83
+  fault-injection suite tests, dependency/clean-room/CPAL/asset checks, six
+  performance tests, debug and release builds, and all 18 GUI journeys passed.
+* Afterglow, showcase, 80 renders / 120 parity comparisons, factory byte
+  comparison and six style checks passed. No native Windows or hardware results.
+
+### X2 and X3 · host acceptance from `c8b90d5`
+
+`cargo test --locked --workspace --no-fail-fast` above included 14 Shaper
+and ten Crush DSP passes (transfer points, bias, aliasing, bit and rate
+reduction, deterministic jitter), plus all three `bass_effects` host tests.
+The Shaper impulse at 2,000 arrived at 2,120 with exact bypass across all
+three modes and five partitions. Crush carried state only for the same
+owner and reproduced its seeded stereo jitter on reopen. [Host review](nl1-bass-host-review.md)
+`c01a0cb` approved the frozen host diff. Verified origin task tips T-255
+`33bfeb7`, T-256 `a5414ef`.
+
+### A5 · critique follow-up `20bada3`
+
+`two-astra/nl1-critique-12ff2731f1.log`: `cargo fmt --check`,
+`cargo test --locked -p rizzdaw-cli --bin rizzdaw-cli -- critique:: studio::`
+(19 passed), `cargo test --locked -p rizzdaw-cli --test agent --test critique --test route_v2 --test listen --no-fail-fast`
+(23 passed), `cargo clippy --locked -p rizzdaw-cli --all-targets -- -D warnings`
+all passed. Bass evidence now disagrees with the master in both directions
+in a regression. The route check uses the measured duck and rejects feedback.
