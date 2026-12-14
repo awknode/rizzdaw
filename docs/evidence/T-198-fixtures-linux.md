@@ -2,7 +2,8 @@
 
 **Fixtures ready for review; activation blocked on A3 and boundary review.**
 Base `ecb309d`, red `f6ce660`, fixture candidate `93991f2` on `task/T-198-L3`.
-Independent review pending. Review remains [saved-project CLI only](T-190-linux.md).
+Independent review follow-up below; re-review pending. Review remains
+[saved-project CLI only](T-190-linux.md).
 
 ## Reproduce
 
@@ -41,6 +42,26 @@ by unittest cleanup. No rendered artifacts or cache files.
   Sparse checkout reads those two tracked blobs via `git cat-file`. Master,
   revisions and LUFS are prior observations. A narrow fake projection checks
   both reply copies for leaks, preserves nulls and rejects invalid readings.
+
+## Independent review follow-up · base `5fff21c`
+
+`python3 -B tools/test_workshop_review.py -v` on Linux:
+
+- Red `74b6086`: exit 1, 18 tests, 12 failures. Direct review succeeded by
+  default and 11 mismatched report subcases failed to raise `Refusal`.
+- Green `15ae2ad`: exit 0, 19 passed, 0 failed or skipped. `git diff --check
+  5fff21c` exited 0.
+
+The fake now requires explicit `allow_review=True`. Direct calls before
+opt-in and after revocation fail before snapshot access. With pairing mocked,
+all eight write/live/transport combinations rejected a direct `rizz_review`
+call in the existing server (`-32602`, no execution). The fixture projection
+requires integer CLI and report versions 1, block 512, 48 kHz, 960 PPQ and
+the exact tick and frame endpoints above. The nested version comes from the
+L1 schema. All 11 invalid path spellings also passed a separate lexical test:
+the WAV helper rejected each before calling the filesystem predicate, even
+with that predicate set to always succeed. This isolates spelling from missing
+files. No change to the bridge or its capabilities.
 
 ## Integration still required
 
