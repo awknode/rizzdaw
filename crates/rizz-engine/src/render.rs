@@ -203,7 +203,7 @@ fn run_chain(
                         info,
                         &d.automation,
                         [l, r],
-                        history.delayed(info.arrival, positions),
+                        history.clocked(info.arrival, positions, map.tempo()),
                         map,
                         key,
                     );
@@ -379,7 +379,7 @@ pub(crate) fn process_graph(
         &rt.history,
         None,
     );
-    rt.history.record(positions);
+    rt.history.record(positions, plan.time_map().tempo());
     master
         .vol
         .set_target(volume_to_linear(plan.master.mix.get(MIX_VOLUME_SLOT)));
@@ -445,7 +445,8 @@ pub(crate) fn hand_over(
     new_plan: &RenderPlan,
     new: &mut RtState,
 ) {
-    new.history.carry(&mut old.history);
+    new.history
+        .carry(&mut old.history, old_plan.time_map().tempo());
     for (ti, info) in new_plan.tracks.iter().enumerate() {
         let Some(oi) = old_plan.find_track(info.id) else {
             continue;

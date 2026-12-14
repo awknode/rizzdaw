@@ -4,6 +4,8 @@
 
 use std::f64::consts::FRAC_PI_4;
 
+use rizz_core::TempoBpm;
+
 /// Linear ramp smoother (R-DSP-05). The ramp restarts whenever the target
 /// changes; the per-sample evolution does not depend on block boundaries
 /// (R-ENG-06).
@@ -239,21 +241,57 @@ impl<T: Copy> History<T> {
 /// loop wraps, especially if the loop changes with audio still in flight.
 pub(crate) struct PositionHistory {
     frames: History<i64>,
+    // Sample rate is fixed for the engine. BPM is the remaining provenance
+    // needed to reconstruct each frame's exact ConstantTempoMap, even across
+    // several plan swaps within one delay.
+    tempos: History<TempoBpm>,
+    unstamped: TempoBpm,
 }
 
 impl PositionHistory {
     pub(crate) fn new(len: usize) -> Self {
+        Self::for_plan(len, true)
+    }
+
+    /// Charge the padded page storage in stereo f32 frames, including the
+    /// extra eight bytes per position only on transport-aware plans.
+    pub(crate) fn storage_frames(len: usize, timed: bool) -> u64 {
+        history_capacity(len) as u64 * if timed { 2 } else { 1 }
+    }
+
+    pub(crate) fn for_plan(len: usize, timed: bool) -> Self {
+        let frames = History::new(len, -1);
+        let tempos = History::new(if timed { len } else { 0 }, TempoBpm::DEFAULT);
+        debug_assert_eq!(
+            Self::storage_frames(len, timed),
+            (frames.capacity + tempos.capacity) as u64
+        );
         Self {
-            frames: History::new(len, -1),
+            frames,
+            tempos,
+            unstamped: TempoBpm::DEFAULT,
         }
     }
 
     pub(crate) fn reset(&mut self) {
         self.frames.valid = 0;
+        self.tempos.valid = 0;
     }
 
-    pub(crate) fn carry(&mut self, old: &mut Self) {
+    pub(crate) fn carry(&mut self, old: &mut Self, old_tempo: TempoBpm) {
+        if self.tempos.len == 0 && old.tempos.len == 0 && self.frames.len != old.frames.len {
+            // Preserve the legacy (untimed) reset on incompatible lengths.
+            return;
+        }
         self.frames.carry(&mut old.frames);
+        // Adding the first timed insert can acquire previously unstamped
+        // history. Its predecessor's map is the last known clock for it.
+        self.unstamped = if old.tempos.len == 0 {
+            old_tempo
+        } else {
+            old.unstamped
+        };
+        self.tempos.carry(&mut old.tempos);
     }
 
     /// Unprimed samples have no automation. Follow the retained suffix with
@@ -270,9 +308,31 @@ impl PositionHistory {
             .take(block.len())
     }
 
-    pub(crate) fn record(&mut self, block: &[i64]) {
+    pub(crate) fn clocked<'a>(
+        &'a self,
+        delay: usize,
+        block: &'a [i64],
+        current: TempoBpm,
+    ) -> impl Iterator<Item = (i64, TempoBpm)> + 'a {
+        self.delayed(delay, block).enumerate().map(move |(i, &at)| {
+            let age = delay.saturating_sub(i);
+            let tempo = if age == 0 {
+                current
+            } else if age <= self.tempos.valid {
+                *self.tempos.recent(age)
+            } else {
+                self.unstamped
+            };
+            (at, tempo)
+        })
+    }
+
+    pub(crate) fn record(&mut self, block: &[i64], tempo: TempoBpm) {
         for &at in &block[block.len().saturating_sub(self.frames.len)..] {
             self.frames.push(at);
+            if self.tempos.len != 0 {
+                self.tempos.push(tempo);
+            }
         }
     }
 }

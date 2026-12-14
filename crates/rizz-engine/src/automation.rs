@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use rizz_core::plugin_api::ParamEvent;
 use rizz_core::processor::{ParamBlock, Processor};
 use rizz_core::time::{ConstantTempoMap, TimeMap};
-use rizz_core::{BuiltinKind, DeviceId, Passthrough, Ticks, Track};
+use rizz_core::{BuiltinKind, DeviceId, Passthrough, TempoBpm, Ticks, Track};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -145,7 +145,11 @@ impl Lane {
 
 // Same evaluator in the graph (ticks) and renderer (converted sample times).
 fn evaluate(points: &[Point], at: i64) -> Option<f64> {
-    let i = points.partition_point(|p| p.tick <= at);
+    evaluate_at(points, at, |tick| tick)
+}
+
+fn evaluate_at(points: &[Point], at: i64, time: impl Fn(i64) -> i64) -> Option<f64> {
+    let i = points.partition_point(|p| time(p.tick) <= at);
     let a = points.get(i.saturating_sub(1))?;
     let Some(b) = points.get(i) else {
         return Some(a.value);
@@ -153,7 +157,8 @@ fn evaluate(points: &[Point], at: i64) -> Option<f64> {
     if i == 0 || a.shape == Shape::Step {
         return Some(a.value);
     }
-    let mut t = (at - a.tick) as f64 / (b.tick - a.tick) as f64;
+    let start = time(a.tick);
+    let mut t = (at - start) as f64 / (time(b.tick) - start) as f64;
     if a.shape == Shape::Curved {
         t = t * t * (3. - 2. * t);
     }
@@ -164,12 +169,17 @@ pub(crate) struct Curve {
     id: u32,
     bounds: std::ops::RangeInclusive<f64>,
     samples: Vec<Point>,
+    clock_points: Vec<Point>,
     preview: AtomicU64,
     remaining: AtomicUsize,
 }
 
 impl Curve {
     fn value(&self, at: i64) -> f64 {
+        self.value_on(at, None)
+    }
+
+    fn value_on(&self, at: i64, previous: Option<&ConstantTempoMap>) -> f64 {
         let remaining = self.remaining.load(Ordering::Acquire);
         if remaining > 0 {
             let _ = self.remaining.compare_exchange(
@@ -180,7 +190,17 @@ impl Curve {
             );
             return f64::from_bits(self.preview.load(Ordering::Relaxed));
         }
-        evaluate(&self.samples, at).unwrap_or_default()
+        // The new plan's sample table is valid only for its own tempo. Map
+        // original tick anchors in place for in-flight audio, avoiding both
+        // sample-rate quantization of the playhead and a callback-side table.
+        if let Some(map) = previous {
+            evaluate_at(&self.clock_points, at, |t| {
+                map.ticks_to_samples(Ticks(t)).get()
+            })
+        } else {
+            evaluate(&self.samples, at)
+        }
+        .unwrap_or_default()
     }
 }
 
@@ -273,10 +293,17 @@ pub(crate) fn bind(
                 ..*p
             })
             .collect();
+        let clock_points = match device.sig {
+            DeviceSig::Builtin(k) if rizz_dsp::clocked::Effect::requires_time(k) => {
+                lane.points.clone()
+            }
+            _ => Vec::new(),
+        };
         device.curves.push(Curve {
             id,
             bounds: min..=max,
             samples,
+            clock_points,
             preview: AtomicU64::new(0),
             remaining: AtomicUsize::new(0),
         });
@@ -300,12 +327,12 @@ fn override_controls(info: &DeviceInfo, scratch: &ParamBlock, at: i64) {
 
 /// Only coalesce contiguous timeline frames. PDC may start a span in the
 /// previous block; loop wraps must restart from the actual transport frame.
-pub(crate) fn clocked<'a>(
+pub(crate) fn clocked(
     proc: &mut rizz_dsp::clocked::Effect,
     info: &DeviceInfo,
     scratch: &ParamBlock,
     [l, r]: [&mut [f32]; 2],
-    positions: impl Iterator<Item = &'a i64>,
+    positions: impl Iterator<Item = (i64, TempoBpm)>,
     map: &ConstantTempoMap,
     key: Option<(&[f32], &[f32])>,
 ) {
@@ -313,20 +340,29 @@ pub(crate) fn clocked<'a>(
     if automated {
         copy_controls(info, scratch);
     }
-    let mut span = positions.copied().enumerate().peekable();
-    while let Some((first, start)) = span.next() {
+    let mut span = positions.enumerate().peekable();
+    let mut source = *map;
+    while let Some((first, (start, tempo))) = span.next() {
         // Both alignment delays have advanced, but padding must not prime
         // the key envelope, gain smoother or controls. Keep original indices.
         if start < 0 {
             continue;
         }
+        if source.tempo() != tempo {
+            source = ConstantTempoMap::new(tempo, map.sample_rate()).unwrap_or(*map);
+        }
         let mut end = first + 1;
         let params = if automated {
-            override_controls(info, scratch, start);
+            let previous = (tempo != map.tempo()).then_some(&source);
+            for c in &info.curves {
+                scratch.set(c.id as usize, c.value_on(start, previous) as f32);
+            }
             scratch
         } else {
             while span
-                .next_if(|&(i, at)| start.checked_add((i - first) as i64) == Some(at))
+                .next_if(|&(i, (at, bpm))| {
+                    bpm == tempo && start.checked_add((i - first) as i64) == Some(at)
+                })
                 .is_some()
             {
                 end += 1;
@@ -343,7 +379,7 @@ pub(crate) fn clocked<'a>(
                 Some((&a[first..end], &b[first..end])),
             );
         } else {
-            proc.process_at(left, right, params, start, map);
+            proc.process_at(left, right, params, start, &source);
         }
     }
 }
