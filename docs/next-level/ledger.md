@@ -305,6 +305,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | K1 | T-257 | F | F | accepted | `395bb16` preserves unknown keys and normalizes finite histograms, eight tests and strict Clippy passed; [approval](../evidence/T-257-review-linux.md) `eea60d7` → `21ff222` |
 | A5 | T-258 | F → A | F + A | review | Review `2f5fd17` → `f5610d1` role resolution, sections and slug corrections. Five CLI fixtures passed; independent re-review assigned |
 | K7 | T-259 | A | A | review | Seven seeded styles `86ac9ff`. [Review](../evidence/nl1-queue-review.md) found overlap and inconsistent length limit. Admission, trim and desktop fixes `66c0c3b`, `486e0ab`; Reese release `80c8171`. Integrated checks queued |
+| V11 | T-261 | lead | A | active | V1 accepted. Original periodic wave recipes and release build-time checks from `3c0ff06`. T-260 remains unallocated. |
 
 ### Effects and styles design, routing graph · local acceptance
 
