@@ -1,4 +1,14 @@
 //! Squash: stereo-linked three-band upward and downward compression.
+//!
+//! The low band brings up bass tails; a lower treble threshold keeps
+//! cymbal peaks in check. At 100% depth the default knees are -20/-24/-36
+//! dBFS. Time scales the 0.04 ms attack and 5 ms release of the gain stage.
+//! Upward lift tops out at 24 dB and fades to zero from -70 to -90 dBFS.
+//!
+//! Independent 48 kHz reference (cascaded Butterworth SOS, peak-equivalent
+//! RMS over the last 250 ms of a 600 Hz mid solo): -40, -18 and -6 dBFS
+//! gave -32.01, -22.50 and -19.50 dBFS. The synthetic drum bar measured
+//! 16.56 → 11.97 dB crest. See `measurements` for processor checks.
 
 use crate::key::{self, KeyedProcessor, StereoKey};
 use crate::multiband::dynamics::{Envelope, Svf, Tuning, control, switch};
@@ -44,7 +54,7 @@ impl Bank {
 
 const KEY: usize = 28;
 macro_rules! band {
-    ($k:literal,$n:literal) => {
+    ($k:literal,$n:literal,$threshold:expr,$down:expr,$up:expr) => {
         [
             control(
                 concat!($k, "_down_threshold_db"),
@@ -52,7 +62,7 @@ macro_rules! band {
                 Db,
                 -60.,
                 0.,
-                -24.,
+                $threshold,
             ),
             control(
                 concat!($k, "_down_ratio"),
@@ -60,7 +70,7 @@ macro_rules! band {
                 Ratio,
                 1.,
                 20.,
-                4.,
+                $down,
             ),
             control(
                 concat!($k, "_up_threshold_db"),
@@ -68,7 +78,7 @@ macro_rules! band {
                 Db,
                 -80.,
                 0.,
-                -24.,
+                $threshold,
             ),
             control(
                 concat!($k, "_up_ratio"),
@@ -76,7 +86,7 @@ macro_rules! band {
                 Ratio,
                 1.,
                 20.,
-                2.,
+                $up,
             ),
             control(
                 concat!($k, "_gain_db"),
@@ -101,9 +111,9 @@ static PARAMS: [ParamDesc; KEY + 1] = {
     p[5] = control("low_hz", "Low crossover", Hz, 40., 800., 120.);
     p[6] = control("high_hz", "High crossover", Hz, 1000., 12000., 2500.);
     let bands = [
-        band!("low", "Low"),
-        band!("mid", "Mid"),
-        band!("high", "High"),
+        band!("low", "Low", -20., 10., 6.),
+        band!("mid", "Mid", -24., 4., 2.),
+        band!("high", "High", -36., 4., 2.),
     ];
     let mut i = 0;
     while i < 21 {
@@ -226,7 +236,7 @@ impl KeyedProcessor for Squash {
         for (i, s) in self.controls.iter_mut().enumerate() {
             s.set_target(read_param(b, params(), i));
         }
-        let changed = [11, 12, 18, 19, 25, 26]
+        let changed = [2, 3, 11, 12, 18, 19, 25, 26]
             .iter()
             .any(|&i| self.controls[i].target() != 0.);
         let enabled = self.controls[4].target() > 0. && (self.controls[0].target() > 0. || changed);
@@ -265,8 +275,8 @@ impl State {
             let db = env.peak_db(l[i], r[i], sr);
             let down = (db - p[j]).max(0.) * (1. - p[j + 1].recip());
             let up = (p[j + 2] - db).max(0.) * (1. - p[j + 3].recip());
-            let target = up.min(15.) * ((db + 90.) / 20.).clamp(0., 1.) - down;
-            let change = env.smooth(target, 0.04 * time, 35. * time, sr);
+            let target = up.min(24.) * ((db + 90.) / 20.).clamp(0., 1.) - down;
+            let change = env.smooth(target, 0.04 * time, 5. * time, sr);
             self.applied[i] = (change * p[0] * 0.01 + p[j + 4]) * (1. - p[j + 6]);
             f64::from(db_to_lin(self.applied[i]) * (1. - solo + p[j + 5]))
         });
