@@ -36,19 +36,28 @@ From `arch-host-guard`, each cargo test/clippy command below used the prefix
 - `bash /tmp/opencode/rd-env cargo fmt --check -p rizz-plugin-clap` and
   `git diff --check eacb397`: passed.
 
+## Integration follow-up
+
+After merging the `0030401` candidate, `2fd053b` replaces the interim
+`d372249` diagnostic comparison with an explicit expected role. The host and
+instrument-print child check the negotiated VST3 role before attaching the
+controller or restoring state. Regression `dd5ee6b` is retained.
+
+From `arch-host-guard` with `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/tmp/opencode/core-role-guard CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1`:
+
+```sh
+cargo fmt -p rizz-plugin-clap -- --check
+cargo test --locked -p rizz-plugin-clap --test host_service --test vst3 --test vst3_layout --test instrument
+cargo clippy --locked -p rizz-plugin-clap --all-targets --no-deps -- -D warnings
+```
+
+All exited 0, 37 tests passed with one ignored editor check. Log:
+`/tmp/opencode/core-guard.log`.
+
 ## Integration risks
 
 - `FileKey` is path/size/mtime, not a digest or an atomic open. A change
   preserving metadata or racing the loader can still run native code.
-- VST3 adapter edits were outside this task. `d372249` uses the only exposed
-  inactive validator, accepting only the adapter's exact class/slot mismatch
-  when probing an effect against the instrument role. All other errors fail
-  closed. A mislabeled instrument is dropped, including any transient local
-  keyboard, without state, activation or publication. This adds a layout
-  negotiation and depends on a private diagnostic. **Integration follow-up:**
-  have the adapter owner check the detected role directly in `VstInstance`
-  against the expected role during initial negotiation; replace this isolated
-  guard and retain `dd5ee6b`. A diagnostic change alone would block effects.
 - Linux fixtures only. Native Windows/MSVC, commercial plugins, the full
   workspace PowerShell gate (`powershell` unavailable), and the separate
   persistence fault-injection suite were not run here.
