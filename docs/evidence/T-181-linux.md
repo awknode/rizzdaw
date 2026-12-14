@@ -1,0 +1,132 @@
+# T-181 / Q1 — independent Float32 comparison (Linux)
+
+**Partial.** Serial, resident CLI from clean `87327959d0398a707e6cd34f948da75589afded9`,
+build started before any edits. Red test `2af4cf1`, tool `b3fdcdf`, quick diagnosis and
+further tests `643880a`. Candidate build, candidate SHA and review belong to the
+coordinator. This branch changes no runtime path. Revert by omitting the tool.
+
+Linux 6.12.113+deb13-cloud-amd64, x86_64 GNU, glibc 2.41, rustc 1.100.1
+(20ddd0171, LLVM 23.1.5), unoptimized dev, debug info off, incremental off,
+one build job, busy shared VM. Local transient artifacts under `/dev/shm/c181`:
+
+* `debug/rizzdaw-cli` SHA-256 `c916288eaa3ea240d49890914df46a6ed18f452e30bc2fdf71cff21e918e39ee`
+* `debug/librizz_test_plugin.so` SHA-256 `5bb6487701487bea5966de8e198561897aeafe9f89be38df661db893a1f91a2b`
+* `quick/report.json` plus `quick/src` and both WAVs per setting; `self/` and
+  `recheck/` are same-binary controls. `base/` is the longer showcase run.
+
+## Reproduction
+
+From `arch-Q1`. Use fresh output paths. `rd-env` sets up the local offline toolchain;
+the Python tool uses only the standard library. Use only the trusted repository
+fixture binary: the scanner probes it explicitly with `--one`, the tool records its
+descriptor and file identity in a private v1 cache, and the CLI loads native code.
+Keep the **same plugin binary** for both builds on one host.
+
+```bash
+b=/dev/shm/c181
+sha=87327959d0398a707e6cd34f948da75589afded9
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/c181 CARGO_BUILD_JOBS=1 cargo build --locked -p rizzdaw-cli -p rizz-test-plugin
+python3 tools/test_render_parity.py
+bash /tmp/opencode/rd-env python3 tools/render-parity.py "$b/debug/rizzdaw-cli" "$b/base" --revision "$sha" --profile dev-debug0 --examples ../core/examples --plugin "$b/debug/librizz_test_plugin.so"
+bash /tmp/opencode/rd-env python3 tools/render-parity.py "$b/debug/rizzdaw-cli" "$b/quick" --revision "$sha" --profile dev-debug0 --generated-only --plugin "$b/debug/librizz_test_plugin.so"
+```
+
+For immediate candidate comparison, provide the separately built dev CLI and
+its git SHA. The control used this command with the pristine CLI and SHA, outputs
+`$b/self` then `$b/recheck`. To include Gravity use `--examples ../core/examples`
+instead of `--generated-only`, `--baseline "$b/base"` after that run succeeds,
+and another new output directory. Never substitute a candidate as its own reference.
+
+```bash
+bash /tmp/opencode/rd-env python3 tools/render-parity.py "$CANDIDATE_CLI" "$b/candidate" --revision "$CANDIDATE_SHA" --profile dev-debug0 --generated-only --plugin "$b/debug/librizz_test_plugin.so" --baseline "$b/quick"
+```
+
+## Reference and checks
+
+Reviewed Microsoft's [RIFF chunk layout](https://learn.microsoft.com/en-us/windows/win32/xaudio2/resource-interchange-file-format--riff-)
+and [WAVEFORMATEXTENSIBLE](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible).
+Validate little-endian IEEE float (including extensible stereo), chunk boundaries
+and padding, rate, frame stride, count and finite samples. Reject silence or any
+sample at or beyond full scale on these headroom fixtures. Compare **entire WAVs**
+for repeats. For block pairs use R-ENG-06 max absolute error ≤1e-6, checking all
+ten pairs of 64, 256, 480, 512, 4096. No alignment correction, gain fit, dither
+or normalization. A one-frame slip fails even for a quiet shifted vector.
+Same-host candidate checks require exact sample bits per block. `--cross-host`
+labels host/plugin changes and still fails sample-bit drift. Metadata-only changes
+are distinct from sample changes; either breaks repeat determinism. `report.json`
+records settings and source hashes, WAV/data SHA-256, peak, clipping, elapsed
+render time and each null (max, RMS over all samples, changed words including
+signed zero, zero-based first frame/channel). The profile is operator-supplied.
+
+Generated v1 projects use fixed IDs and integer-only mono 48 kHz PCM16: 16384
+frames, first sample 16384, silence until frame 4096, then a 192-sample-period
+decaying triangle hit. Media SHA-256 `acda23f46b4f3c31311e9461349d5c71bedd79bf5d6dba5333d96f31452d29a5`.
+The BLAKE3 in the projects was computed once with the locked Rust dependency.
+At 120 bpm one tick is 25 frames. The gain, impulse and plugin expectations come
+from that timing, 10^(dB/20), the centre-pan law and the test plugin's RZTP
+state. No CLI analyzer, renderer or production WAV parser computes these values.
+
+| Case | Frames | Check | Serial data SHA-256 prefix |
+|---|---:|---|---|
+| gain | 12500 | −6 dB, first hit at 500 | `119dda03fbc28dd8` |
+| impulse | 26000 | one impulse at 24000 | `db6d9619fb8f0854` |
+| compressor | 12500 | −28 dB threshold, 6:1, 1/50 ms | `5869c26805f71afe` |
+| plugin | 26000 | half gain + dry, PDC coincidence at 24064 | `ac0f021f9f78aa3c` |
+| overlap | 12500 | nested impulse replaces hit at 1025, hit resumes at 1525 | `b94e330198b1439b` |
+| automation | 12500 | pan moves left to right then centre | `18b6873d815be7a7` |
+| drums | 4128 | 750 bpm; retriggers at 256, 320, 480, 512, 4096 | `644db303cefb29b1` |
+
+`quick` exit 0: 70 renders, **105 identical** (35 whole-file repeats, 70 block
+pairs), zero clipped, max and RMS null 0, zero differing words, no first mismatch.
+`self` and `recheck` exit 0 each: 70 renders and 140 comparisons including 35
+against `quick`. These exercise the comparison path only. The quick baseline took
+6.56 s summed CLI wall time, not a benchmark. This generated-only fallback omits
+Gravity because even a two-bar debug export took minutes on this host. The first
+Gravity 64-frame run (144 bpm, 160000 frames) parsed successfully, peak
+0.223520294, zero clipped, sample SHA-256 `2d8660a5c5d2be445b94faa3e15d3d607fa9cee12690e93d600fde12ea348227`.
+
+`python3 tools/test_render_parity.py`: red exit 5 (missing tool), then exit 0,
+12 passed. The four-frame vector `(0,0),(.5,-.25),(0,0),(0,0)` delayed by one
+frame has first difference `[1,0]`, four changed words, max .5 and RMS √(.625/8).
+Other mutations cover gain, invalid headers and extension, NaN/±Inf, repeated
+render metadata, partial and truncated frames, clipping, silence, signed zero,
+threshold straddling and incompatible reference settings.
+
+## Existing gates and remaining evidence
+
+Cargo commands below used `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/c181 CARGO_BUILD_JOBS=1`.
+The build above exited 0 (four existing unused workspace dependency warnings).
+The following exited 0 with no failed or ignored tests:
+
+* `cargo test --locked -p rizz-engine --test transport --test routing_time --test playback --test rt_safety`
+  — 47 passed (10 + 4 + 14 + 19), including latency, wrapping and seek during
+  playback, block-size independence, overlap, allocation guards and fallback silence.
+* `cargo test --locked -p rizz-engine --test plugins` — 8 passed including actual
+  fixture latency compensation, half gain and missing-plugin fallback (`plugins.log`).
+* `cargo test --locked -p rizz-persist --features fault-injection` — 76 passed (`fault.log`).
+* `cargo test --locked -p rizz-audio-io` — 52 passed (`audio.log`).
+* `cargo fmt --all -- --check`, `cargo deny --offline check licenses bans advisories`,
+  `bash /tmp/opencode/rd-env pwsh -NoProfile -File scripts/cleanroom-check.ps1`, `git diff --check`.
+
+Separate **unchanged** PCM24 check, disposable copy of all three showcases,
+512/4096, 48 kHz. Run from the sparse checkout with a fresh `b` as above:
+
+```bash
+mkdir -p /dev/shm/c181/pcm24/examples
+cp -r ../core/examples/showcase /dev/shm/c181/pcm24/examples/
+bash /tmp/opencode/rd-env env TMPDIR=/dev/shm/c181 LOCALAPPDATA=/dev/shm/c181/profile python3 -c 'import os,runpy; tool=os.path.abspath("tools/check-renders.py");os.chdir("/dev/shm/c181/pcm24");runpy.run_path(tool,run_name="__main__")' /dev/shm/c181/debug/rizzdaw-cli > /dev/shm/c181/pcm24.log 2>&1
+```
+
+Full Float32 showcase matrix and PCM24 launched; final exits pending at this
+checkpoint. No change to exact references. The historical [cross-machine PCM24
+mismatch](windows-foundation-integration.md#cross-platform-render-investigation-showcase-pcm)
+remains open for owner decision; same-host results cannot settle it.
+
+`timeout 90s bash scripts/check-linux.sh` exited **124** during workspace clippy
+after fmt (`linux.log`); resource-bounded because the sparse worker shares a
+nearly full disk and tmpfs with other builds. `bash /tmp/opencode/rd-env powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1`
+exited **127**, no Windows PowerShell. Pending: full workspace gate, Windows/MSVC,
+cross-host renders, external plugins, GUI/ignored journeys, soak and release perf
+probe. No device or reference-machine measurements, 256-frame acceptance or
+worker/streaming performance claims. Run the integrated verification packet on
+the candidate with the coordinator.
