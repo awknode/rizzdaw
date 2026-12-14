@@ -203,6 +203,17 @@ bars at block 512 with **byte-identical WAVs** in each pair. SHA-256:
   `cargo test --locked --manifest-path tests/journeys/Cargo.toml --features gui`
   passed 18/18, including the clean and lossy punch range with all three
   count-in settings and overdub at frame 384,000. Real WASAPI is Windows-only.
+* `cargo build --locked -p rizzdaw-cli -p rizz-test-plugin` and its `--release`
+  counterpart passed. With `cli` set to that release binary and `plugin` to
+  the matching test plugin, `python3 scripts/check-afterglow.py --cli "$cli"`
+  reproduced `90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af`
+  at 64/512/4096. `python3 tools/check-renders.py "$cli"` passed the showcase.
+  `python3 tools/render-parity.py "$cli" "$CARGO_TARGET_DIR/parity" --revision
+  "$(git rev-parse fa8e817)" --profile 'release debug=0' --plugin "$plugin"`
+  passed 80 renders and 120 comparisons. `python3 -B examples/factory/generate.py
+  "$cli" --check --render` passed byte comparison; `python3 -B examples/styles/check.py
+  "$cli"` passed. Gate exit 1 from the UI snapshot above; all other stages
+  exited zero. These results predate the integrated Forge host and Pump.
 
 ## `9ad1d12` · score compiler
 
@@ -213,3 +224,8 @@ new score tests cover trimmed and overlapping notes, original ticks, malformed
 input rollback, wrapper changes and lane exhaustion. `cargo clippy --locked
 -p rizz-engine --all-targets -- -D warnings` passed. Subsequent live host
 and duplication changes require their own verification.
+
+At `1224cae`, the expanded engine test and Clippy commands both stopped at
+E0599 in `tests/forge_score.rs`: `submit_plan` needed `EngineCommandSink` in
+scope. Correction `c550b5d` is queued for a new run. The planned `6510dd5`
+catalog run was superseded before admission to include the same correction.

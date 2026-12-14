@@ -86,7 +86,7 @@ scheduled separately, at most four jobs across the host.
 |---|---|---|---|---|---|
 | Q1 | T-210 | I | A | accepted | [Independent review](../evidence/T-210-review-linux.md) `a94ba05` → `b4f9aca` + locks `f7741f7`; both locked gates check the separate manifests; 6 perf tests and 16 standalone journeys passed |
 | Q2 | T-211 | F → A | A | review | `839fb5e` → `0b5edc0` (FFI, callback acknowledgement and recorder joins); [re-review](../evidence/T-211-review-linux.md) `87b2454`, staged `1c1e8bb` |
-| Q3 | T-212 | F | A | review | `28743e5`, pins `bf13256`; 74 pristine, 9 pinned; approved `215cd3a`, gates pending |
+| Q3 | T-212 | F | A | accepted | Linux: `28743e5`, pins `bf13256`, [approval](../evidence/T-212-review-linux.md) `215cd3a`; 74 pristine, 9 pinned at `fa8e817`. Native WASAPI priority checks remain open |
 | Q4 | T-213 | A | A | blocked | Math policy proposed; awaiting owner decision |
 | Q5 | T-214 | F | F | review | `304cbb4` → `41eb63e`: strict metrics, seven Python tests, help `20c6107`; real report pending |
 | Q7 | T-215 | F → A | F + A | accepted | Recorder and saved-take journey `28f3cfb`; [approval](../evidence/T-215-review-linux.md) `1f55cfb`, merged `fad2df8`. Merged GUI journeys passed 18/18 at `fa8e817`, including both Q7 cases |
@@ -98,7 +98,7 @@ scheduled separately, at most four jobs across the host.
 | U0 | T-221 | A | A | active | `3cd8c42`, review `c8382c6`; bypass regression `d1ed512`; Filter integration, undo and live audit pending |
 | K8 | T-222 | F | F | accepted | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; 7 Studio generator tests passed at `fa8e817` |
 | T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
-| D2 | T-224 | I | A | active | Milestone gates; draft Windows worksheet `18b4660` on task branch |
+| D2 | T-224 | I | A | active | Milestone gates; draft Windows worksheet `60e87ee` on task branch |
 
 ### Routing and windows · 2026-12-14
 
@@ -300,9 +300,9 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | M7 | T-252 | F | A | active | From `969b23e` + ledger, rate pattern clock and absolute seek tests |
 | A4 | T-253 | F | F | active | From `9549c7b` + low-end and key modules `0ab0dfe` |
 | X1 | T-254 | A | A | active | `fa8e817` + `2fbe47d`; Squash crossover, dynamics, key, meters and crest series |
-| X2 | T-255 | F | A | active | `fa8e817` + `cfcc675`; Shaper curves and oversampling |
+| X2 | T-255 | F | A | review | `fa8e817` + `cfcc675`; Shaper curves and oversampling `f629628`, six tests and Clippy passed |
 | X3 | T-256 | F | A | active | `fa8e817` + `86a3a49`; Crush rate, jitter and quantization |
-| K1 | T-257 | F | F | active | `75b28ac` + `d82a5c6`; scale, snap, key histogram and extension |
+| K1 | T-257 | F | F | review | `75b28ac` + `d82a5c6`; scale, snap, key histogram and extension `4743373`, seven tests and Clippy passed |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -386,3 +386,15 @@ print, digest, verified publication and regression series. Its lease extends
 to `forge_print.rs`, its submodules and `tests/forge_print.rs`. The lead
 registered the module and existing pinned BLAKE3 and WAV dependencies.
 X5 real transport dispatch `a147a8a` and its timed/keyed tests await execution.
+
+### Q3 · Linux-side acceptance
+
+22/64 NL1 cards accepted locally. `python3 tools/check-cpal.py` confirmed
+the modified WASAPI priority error mapping and register match the reviewed
+pins at `fa8e817`. The independent Q3 review found no blocker. Test the
+actual MMCSS, fallback and dual-denial paths in both directions on Windows.
+The [Linux run](../evidence/next-level-nl1-linux.md) completed with 18 of
+19 stages green, including all audio comparisons. The snapshot remains open.
+Recheck that image, the timed effects and the live Forge integration at
+`c550b5d`. The unpublished `nl1-verify` candidate `da5abc7` also includes the
+listening adapter and the master-clock alignment regression.
