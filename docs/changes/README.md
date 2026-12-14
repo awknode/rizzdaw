@@ -48,3 +48,4 @@ Each `CR-nnn.md` must contain these sections:
 | [CR-014](CR-014.md) | Native track instrument slot (T-216) | accepted for NL1 implementation |
 | [CR-015](CR-015.md) | Routing v2 and borrowed key input (T-225) | accepted for NL1 implementation |
 | [CR-016](CR-016.md) | Eight native effect kinds (T-218) | accepted for NL1 implementation |
+| [CR-017](CR-017.md) | Style pack inputs and seeded recipe generation (T-220) | accepted for NL1 implementation |
