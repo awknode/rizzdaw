@@ -52,6 +52,68 @@ never reserialize to verify. Use full HMAC-SHA-256 tags, fixed-length
 constant-time comparisons, and fresh OS randomness. This authenticates the
 exchange; it does not encrypt message bodies or protect a compromised profile.
 
+### Version boundary and session lifetime
+
+On adoption, this replaces CR-009's bearer transport for proposals. Keep its
+selection, intent, local decision and receipt semantics. The existing v1
+proposal prototype is for isolated tests only. A v1 pairing must then reject
+proposal verbs even when addressed directly. Pairing choice is local.
+
+| Pairing | Live status | Transport | Selection, proposal and receipt |
+|---|---|---|---|
+| v1 | Existing `--live-session` | Both playback permissions | Deny |
+| v2 | Authenticated `--live-session` | Authenticated and both playback permissions | Require local permission, `--allow-proposals`, successful authenticated negotiation and the current epoch |
+
+Check the same matrix at discovery and invocation. `--allow-write` grants no
+Link authority. A v2 launch without the proposal flag does not negotiate or
+advertise those tools. Neither version exposes approval. A new pairing gets
+a fresh key and epoch. Disconnect, project replacement, path or editor epoch
+change, worker termination or 30 minutes on the desktop monotonic clock ends
+the session. Check again after local input at UI dispatch and before applying
+an edit. Review and audition end at the earlier of 120 seconds after proposal
+or pairing expiry. Terminal session failure revokes the bridge catalog and
+pending calls; never renegotiate in place.
+
+### Proposed v2 framing
+
+The v2 private file is exactly `{"version":2,"port":P,"key":"K"}` plus LF,
+where P is an integer 1024–65535 and K is 64 lowercase hexadecimal digits.
+Use a fresh, create-new regular file outside the workshop in the private Link
+directory. Reject redirects, symlinks, reparse points and multiple links.
+Require owner-only access on Unix (0700 directory, 0600 file) and verified
+per-user ownership and ACLs on Windows. Reopen securely, compare the handle's
+file identity and contents to startup before and after every transaction,
+and refuse if those checks are unavailable. Do not log credentials, paths,
+proofs or peer text. Native Windows access checks require Windows review.
+
+One transaction per IPv4 loopback socket. Proposed lines in strict order,
+each terminated by a single LF, with literal ASCII spaces as shown:
+
+```text
+client  V2 H <client-nonce>
+server  V2 S <server-nonce> <proof>
+client  V2 C <tag> <request-body>
+server  V2 R <tag> <reply-body>
+```
+
+Nonces, proofs and tags are 64 lowercase hex digits. The body is the entire
+remaining line after the fixed prefix, one UTF-8 JSON object with integer
+`version:2`, no token, no CR/LF, duplicate fields, nonfinite values or extra
+envelope fields. Authenticate the bytes before parsing the body. Client
+half-closes after `C`; await EOF before dispatch. Server closes after `R`;
+await EOF before accepting the reply. Reject trailing bytes. Count all
+prefixes, handshake lines and LF toward the aggregate 16,384 bytes **per
+direction**. The desktop has 750 ms from accept and the bridge two seconds
+from call start, absolute across all phases. Retain the eight-client limit,
+one-slot UI inbox and local-input priority. Legacy playback remains LF-only.
+
+Close silently before authentication on any protocol failure. Require a
+valid tag and validated schema for both success and error replies. Only
+return allowlisted errors. After submission, a missing or invalid reply
+means **outcome unknown**. Query the original operation ID only if the same
+pairing is still valid. Do not auto-retry, rebase, infer rejection, or equate
+an applied edit with audio adoption.
+
 **Decision requested** — versioned pairing and transport, plus review of
 RustCrypto `hmac` and `sha2` (MIT OR Apache-2.0) for the desktop. The bridge
 can use the Python standard library. Dependency selection and lockfile
