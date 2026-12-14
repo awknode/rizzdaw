@@ -160,3 +160,27 @@ git diff --check b649d98
 
 No Cargo or physical playback run here. Combined-tree command for the
 coordinator: `cargo test --locked -p rizzdaw --lib session::stretch::listen`.
+
+## Device-start validity check · 2026-12-14
+
+Base `6d2c37c`, regression `2b0130c`, repair `aeb9cb4`. Stretch now passes its
+worker cancellation and shared-scan predicate to `Audition::play_if`. After
+conversion and speaker construction, the worker checks that predicate directly
+before `device::Stream::play`. Cancellation drops the paused stream on the
+worker. The predicate never enters the callback. Existing `Audition::play`
+callers retain unconditional startup. The running monitor handles invalidation
+after the final check; the check and device start are not atomic.
+
+`invalidation_during_speaker_setup_prevents_device_start` uses real 44.1 → 48 kHz
+conversion (441 → 480 stereo frames). A stub speaker optionally invalidates
+the request during construction. Assertions require zero starts and release of
+the converted frames on cancellation, and exactly one start for valid input.
+
+Linux static checks, exit 0 each:
+
+```sh
+env PATH="$HOME/.cargo/bin:$PATH" rustfmt --edition 2024 --check --config skip_children=true apps/rizzdaw/src/capture/preview.rs apps/rizzdaw/src/session/stretch/listen.rs
+git diff --check 6d2c37c
+```
+
+No Cargo or physical playback run here. Coordinator: `cargo test --locked -p rizzdaw --lib -- capture::preview session::stretch::listen`.
