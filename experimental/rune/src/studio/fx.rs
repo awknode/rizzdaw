@@ -257,6 +257,11 @@ fn knob_sizes(compact: bool) -> (f32, f32, f32) {
     }
 }
 
+fn control_width(label: &str, readout: &str, minimum: f32) -> f32 {
+    let chars = label.chars().count().max(readout.chars().count()) as f32;
+    (chars * 7.0 + 12.0).max(minimum)
+}
+
 /// Points on the pedal-knob arc: 270° from lower left, clockwise, in canvas
 /// coordinates. Forty-eight segments are smooth at the largest knob size and
 /// cheap enough to recompute while views redraw.
@@ -373,12 +378,19 @@ fn wire_parameter_control(control: El, t: Tokens, spec: ParamControl) -> El {
         draggable,
     } = spec;
     let key = desc.key;
+    let boolean = desc.choices.len() == 2
+        && desc.choices.first() == Some(&"off")
+        && desc.choices.get(1) == Some(&"on");
     let mut control = control
         .key(format!("fx-param-{key}"))
-        .role("slider")
+        .role(if boolean { "switch" } else { "slider" })
         .label(desc.name)
-        .a11y_value(readout)
-        .range_value(value.into(), desc.min.into(), desc.max.into());
+        .a11y_value(readout);
+    control = if boolean {
+        control.checked(value >= 0.5)
+    } else {
+        control.range_value(value.into(), desc.min.into(), desc.max.into())
+    };
     if readonly {
         return control.disabled(true);
     }
@@ -796,7 +808,7 @@ impl Rack<'_> {
         );
         col()
             .key(format!("fx-knob-{key}"))
-            .w(size + 34.0)
+            .w(control_width(label, &readout, size + 34.0))
             .center()
             .gap(2.0)
             .child(face)
@@ -873,7 +885,7 @@ impl Rack<'_> {
         }
         col()
             .key(format!("fx-toggle-{key}"))
-            .w(54.0)
+            .w(control_width(label, if on { "On" } else { "Off" }, 54.0))
             .center()
             .gap(2.0)
             .child(face)
@@ -1629,7 +1641,7 @@ impl Rack<'_> {
             s,
             slot,
             find_desc(params, "low_hz"),
-            "Low X-over",
+            if compact { "Low X" } else { "Low X-over" },
             standard,
             colors,
         );
@@ -1637,7 +1649,7 @@ impl Rack<'_> {
             s,
             slot,
             find_desc(params, "high_hz"),
-            "High X-over",
+            if compact { "High X" } else { "High X-over" },
             standard,
             colors,
         );
@@ -1657,19 +1669,23 @@ impl Rack<'_> {
             colors,
             compact,
         );
-        let band_controls = self.control_row(
-            vec![threshold, ratio, attack, release, makeup, solo, bypass],
-            compact,
-        );
         if compact {
-            self.centered_sections(
+            // The bottom strip has enough horizontal room for one dense signal-flow
+            // row but not for two tall rows. Keep crossover, band selection and
+            // the focused dynamics controls on the same line so labels never run
+            // into the footswitch strip.
+            self.control_row(
                 vec![
-                    self.control_row(vec![low_x, high_x, selector], compact),
-                    band_controls,
+                    low_x, high_x, selector, threshold, ratio, attack, release, makeup, solo,
+                    bypass,
                 ],
                 compact,
             )
         } else {
+            let band_controls = self.control_row(
+                vec![threshold, ratio, attack, release, makeup, solo, bypass],
+                compact,
+            );
             self.centered_sections(
                 vec![
                     self.control_row(vec![low_x, high_x], compact),
@@ -1790,7 +1806,7 @@ impl Rack<'_> {
         let movable = !self.locked;
         let params = rizz_dsp::builtin_params(*kind);
         let colors = pedal_colors(*kind);
-        let compact = h < 330.0;
+        let compact = h < 620.0;
         let inset = if compact { 6.0 } else { 10.0 };
         let available_w = (w - 2.0 * inset).max(1.0);
         let available_h = (h - 2.0 * inset).max(1.0);
@@ -1945,7 +1961,7 @@ fn display(desc: ParamDesc, v: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Cx, Env, Runtime};
+    use rune::{Cx, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
 
     #[test]
     fn track_and_master_edits_and_live_drag_history() -> anyhow::Result<()> {
@@ -1988,6 +2004,146 @@ mod tests {
         rt.click("fx-remove");
         assert_eq!(rt.state.song.doc().master().devices().len(), 1);
         assert_eq!(rt.state.song.doc().tracks()[1].devices().len(), 1);
+        Ok(())
+    }
+    fn large_test_view(s: &Studio, _: &mut Cx<Studio>) -> El {
+        view(s, 1100., 760.)
+    }
+
+    fn test_runtime() -> anyhow::Result<Runtime<Studio>> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let score = crate::score::Score::load(&path, true)?;
+        Ok(Runtime::new(
+            Studio::new(score),
+            large_test_view,
+            (1100., 760.),
+            Env::new(true, 1.),
+        ))
+    }
+
+    fn value(rt: &Runtime<Studio>, key: &str) -> f32 {
+        let slot = &rt.state.song.doc().tracks()[1].devices()[0];
+        let DeviceKind::Builtin(kind) = slot.kind() else {
+            panic!("test device should be built in")
+        };
+        let desc = rizz_dsp::builtin_params(*kind)
+            .iter()
+            .copied()
+            .find(|d| d.key == key)
+            .unwrap();
+        slot.params().get(key).unwrap_or(desc.default)
+    }
+
+    fn key_press(rt: &mut Runtime<Studio>, key: Key, shift: bool) {
+        let ev = KeyEvent {
+            key,
+            mods: Mods {
+                shift,
+                ..Mods::default()
+            },
+        };
+        rt.key(ev.clone());
+        rt.key_up(ev);
+        rt.frame(0.016);
+    }
+
+    fn double_press(rt: &mut Runtime<Studio>, x: f32, y: f32) {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+    }
+
+    #[test]
+    fn knob_drag_direction_fine_shift_double_click_and_keyboard() -> anyhow::Result<()> {
+        let mut rt = test_runtime()?;
+        rt.click("fx-next-track");
+        rt.click("fx-add-saturation");
+        let desc = rizz_dsp::builtin_params(BuiltinKind::Saturation)
+            .iter()
+            .copied()
+            .find(|d| d.key == "drive_db")
+            .unwrap();
+        let (x, y) = rt.find("fx-param-drive_db").unwrap();
+        let default = desc.default;
+        assert!((value(&rt, "drive_db") - default).abs() < 0.001);
+
+        // Upward travel increases the value, matching the knob's pointer direction.
+        rt.pointer_down(x, y);
+        rt.pointer_move(x, y - 44.);
+        rt.frame(0.016);
+        rt.pointer_up(x, y - 44.);
+        rt.frame(0.016);
+        let coarse_delta = value(&rt, "drive_db") - default;
+        assert!(coarse_delta > 0.2, "coarse delta {coarse_delta}");
+
+        // A double press restores the descriptor default as one explicit edit.
+        double_press(&mut rt, x, y);
+        assert!((value(&rt, "drive_db") - default).abs() < 0.001);
+
+        // The same physical travel with Shift held is the fine adjustment.
+        rt.physical_input(PhysicalInput::Modifiers(Mods {
+            shift: true,
+            ..Mods::default()
+        }));
+        rt.pointer_down(x, y);
+        rt.pointer_move(x, y - 44.);
+        rt.frame(0.016);
+        rt.pointer_up(x, y - 44.);
+        rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
+        rt.frame(0.016);
+        let fine_delta = value(&rt, "drive_db") - default;
+        assert!(fine_delta > 0.01, "fine delta {fine_delta}");
+        assert!(
+            fine_delta < coarse_delta * 0.2,
+            "fine {fine_delta} coarse {coarse_delta}"
+        );
+
+        // Reset again, then verify focused keyboard stepping uses the shared
+        // slider accessibility path.
+        double_press(&mut rt, x, y);
+        rt.focus_by_role("slider", "Drive");
+        let before = value(&rt, "drive_db");
+        key_press(&mut rt, Key::Right, false);
+        assert!(value(&rt, "drive_db") > before);
+        key_press(&mut rt, Key::Left, false);
+        assert!((value(&rt, "drive_db") - before).abs() < 0.001);
+
+        // One upward wheel tick over the knob is one coarse step upward.
+        rt.wheel_xy(x, y, 0.0, -40.0);
+        rt.frame(0.016);
+        assert!(value(&rt, "drive_db") > before);
+
+        // Boolean parameters expose a switch role but keep the same arrow-key
+        // editing path as the continuous controls.
+        rt.click("fx-remove");
+        rt.click("fx-add-gain_pan");
+        rt.focus_by_role("switch", "Invert L");
+        assert!(value(&rt, "phase_invert_l") < 0.5);
+        key_press(&mut rt, Key::Right, false);
+        assert!(value(&rt, "phase_invert_l") >= 0.5);
+        Ok(())
+    }
+
+    #[test]
+    fn eq_and_multiband_band_selectors_swap_focused_controls() -> anyhow::Result<()> {
+        let mut rt = test_runtime()?;
+        rt.click("fx-next-track");
+        rt.click("fx-add-equalizer");
+        assert!(rt.find("fx-param-band1_freq_hz").is_some());
+        rt.click("fx-eq-band-2");
+        assert!(rt.find("fx-param-band1_freq_hz").is_none());
+        assert!(rt.find("fx-param-band3_freq_hz").is_some());
+
+        rt.click("fx-remove");
+        rt.click("fx-add-multiband");
+        assert!(rt.find("fx-param-low_threshold_db").is_some());
+        rt.click("fx-mb-band-2");
+        assert!(rt.find("fx-param-low_threshold_db").is_none());
+        assert!(rt.find("fx-param-high_threshold_db").is_some());
         Ok(())
     }
 }
