@@ -8,7 +8,7 @@ use rizz_core::{
     Passthrough, Rgb, Samples, Ticks, TimeMap, Track, document::Blake3Hex,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, value::RawValue};
 use std::collections::BTreeSet;
 
 /// Clip extension carrying the editable sources of a single compatibility print.
@@ -79,6 +79,48 @@ fn object(clip: &Clip, limit: usize) -> Result<Map<String, Value>, &'static str>
         return Err(LIMIT);
     }
     serde_json::from_str(text).map_err(|_| INVALID)
+}
+
+// A serde Value drops spacing and normalizes escapes. Bound each original
+// JSON object before constructing its typed representation, including for
+// in-memory paste/duplicate operations that did not go through persistence.
+#[derive(Deserialize)]
+struct RawFields<'a> {
+    #[serde(borrow, rename = "org.rizzdaw.forge-score")]
+    score: &'a RawValue,
+    #[serde(default, rename = "org.rizzdaw.pattern", deserialize_with = "present")]
+    pattern: bool,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    serde::de::IgnoredAny::deserialize(d).map(|_| true)
+}
+
+#[derive(Deserialize)]
+struct RawScore<'a> {
+    device: DeviceId,
+    version: u32,
+    #[serde(borrow)]
+    clips: Vec<&'a RawValue>,
+}
+
+fn raw_score(clip: &Clip) -> Result<(RawFields<'_>, RawScore<'_>), &'static str> {
+    let text = clip.passthrough().as_json().ok_or(BACKING)?;
+    if text.len() > MAX_BYTES + MAX_ENTRY {
+        return Err(LIMIT);
+    }
+    let fields: RawFields<'_> = serde_json::from_str(text).map_err(|_| BACKING)?;
+    if fields.score.get().len() > MAX_BYTES {
+        return Err(LIMIT);
+    }
+    let raw: RawScore<'_> = serde_json::from_str(fields.score.get()).map_err(|_| INVALID)?;
+    if raw.version != 1 {
+        return Err(INVALID);
+    }
+    if raw.clips.len() > MAX_CLIPS || raw.clips.iter().any(|e| e.get().len() > MAX_ENTRY) {
+        return Err(LIMIT);
+    }
+    Ok((fields, raw))
 }
 
 impl Entry {
@@ -199,24 +241,21 @@ pub(crate) fn blocked_ids(doc: &Document) -> BTreeSet<ClipId> {
             if !text.contains(KEY) && !text.contains("\\u") {
                 continue;
             }
-            let Ok(fields) = object(clip, MAX_BYTES + MAX_ENTRY) else {
-                continue;
-            };
-            let Some(score) = fields.get(KEY).filter(|v| v["version"] == 1) else {
+            let Ok((_, score)) = raw_score(clip) else {
                 continue;
             };
             // Include device references even while the slot is still opaque
             // during load. Only nested clip IDs introduce new definitions.
-            if let Some(id) = score["device"].as_str().and_then(|s| s.parse().ok()) {
-                blocked.insert(id);
+            blocked.insert(ClipId::from_uuid(score.device.as_uuid()));
+            #[derive(Deserialize)]
+            struct Identity {
+                id: ClipId,
             }
-            if let Some(entries) = score["clips"].as_array() {
-                for entry in entries {
-                    if let Some(id) = entry["id"].as_str().and_then(|s| s.parse::<ClipId>().ok())
-                        && !nested.insert(id)
-                    {
-                        blocked.insert(id);
-                    }
+            for entry in score.clips {
+                if let Ok(Identity { id }) = serde_json::from_str(entry.get())
+                    && !nested.insert(id)
+                {
+                    blocked.insert(id);
                 }
             }
         }
@@ -282,18 +321,11 @@ pub(crate) fn read_indexed(
     if native.ticks_to_samples(wrapper.length()).get() != print.length_frames() as i64 {
         return Err(BACKING);
     }
-    let mut fields = object(wrapper, MAX_BYTES + 128 * 1024)?;
-    if fields.contains_key(PATTERN) {
+    let (fields, raw) = raw_score(wrapper)?;
+    if fields.pattern || raw.device != device {
         return Err(BACKING);
     }
-    let value = fields.remove(KEY).ok_or(BACKING)?;
-    if serde_json::to_vec(&value).map_err(|_| INVALID)?.len() > MAX_BYTES {
-        return Err(LIMIT);
-    }
-    let wire: Wire = serde_json::from_value(value).map_err(|_| INVALID)?;
-    if wire.device != device {
-        return Err(BACKING);
-    }
+    let wire: Wire = serde_json::from_str(fields.score.get()).map_err(|_| INVALID)?;
     // A caller can supply a new track that isn't in the document yet.
     if wire.clips.iter().any(|entry| {
         entry.id == wrapper.id()

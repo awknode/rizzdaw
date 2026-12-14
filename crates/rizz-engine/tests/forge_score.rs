@@ -134,6 +134,28 @@ fn reject_unsupported_or_malformed_score_atomically() {
 }
 
 #[test]
+fn source_budgets_count_the_encoded_bytes_before_normalization() {
+    let f = Fixture::new();
+    let wire = f.wire(&[original(f.source, 0, vec![note(0, 960, 99)])]);
+    let encoded = json!({(KEY): wire}).to_string();
+    for (prefix, padding) in [
+        ("\"clips\":[{", 128 * 1024),
+        ("\"org.rizzdaw.forge-score\":{", 1024 * 1024),
+    ] {
+        let padded = encoded.replacen(prefix, &format!("{prefix}{}", " ".repeat(padding)), 1);
+        assert_eq!(padded.len(), encoded.len() + padding);
+        let clip = f
+            .print
+            .clone()
+            .with_passthrough(Passthrough::from_json(padded));
+        let mut ids = BTreeSet::new();
+        let error = f.read(&track(vec![clip]), &mut ids).unwrap_err();
+        assert!(error.contains("size"), "{error}");
+        assert!(ids.is_empty());
+    }
+}
+
+#[test]
 fn lane_budget_and_wrapper_edits_require_complete_fallback() {
     let mut f = Fixture::new();
     for n in [32, 33] {
