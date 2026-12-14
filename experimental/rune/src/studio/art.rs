@@ -344,7 +344,7 @@ impl Palette {
             };
             strip = strip.child(button.absolute((440. + 64. * i as f32) * u, 4. * u));
         }
-        if timeline && s.zoom > 1 && s.recovery.candidate().is_none() {
+        if timeline && s.zoom > 1 && !s.settings.hide_overview && s.recovery.candidate().is_none() {
             let width = w - 1012. * u;
             if width >= 72. * u {
                 strip = strip.child(self.navigator(s, width).absolute(674. * u, 4. * u));

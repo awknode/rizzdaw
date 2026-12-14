@@ -11,6 +11,7 @@ mod drums;
 pub mod export;
 mod freeze;
 mod fx;
+pub mod ideas;
 mod ingest;
 mod mix;
 mod notes;
@@ -261,6 +262,7 @@ impl DocumentController {
     }
 
     pub fn save_copy_to(&self, path: impl AsRef<Path>) -> Result<PathBuf> {
+        project::admission(self.project(), self.render_rate(), self.source())?;
         ensure!(
             !self.plugin_changes_pending(),
             "Wait for pending plugin changes before saving"

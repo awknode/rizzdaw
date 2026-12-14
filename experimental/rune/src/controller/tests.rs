@@ -174,6 +174,46 @@ fn rejects_frozen_and_below_floor_gain_even_on_equal_requests() -> Result<()> {
 }
 
 #[test]
+fn save_checks_external_media_before_marking_clean() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut ctl = Controller::open(&fixture.0, true)?;
+    ctl.set_pan(ctl.project().tracks()[0].id(), 0.25)?;
+    fs::write(fixture.0.with_file_name("break.wav"), b"changed")?;
+    let new = fixture.0.with_file_name("new.rizz");
+    assert!(ctl.save_as(&new).is_err());
+    assert!(ctl.undo_stack().is_dirty());
+    assert!(!new.exists());
+    assert_eq!(ctl.source(), fixture.0);
+    Ok(())
+}
+
+#[test]
+fn output_change_keeps_history_and_recovers_after_loss() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut ctl = Controller::open(&fixture.0, true)?;
+    let original = ctl.project().clone();
+    ctl.set_pan(original.tracks()[0].id(), 0.25)?;
+    let backend = FakeBackend::new();
+    assert!(
+        ctl.replace_output(Some(Default::default()), Box::new(backend.clone()))
+            .is_err()
+    );
+    assert!(ctl.telemetry().null_audio);
+    backend.add_device(FakeDevice::new("test", "Test"));
+    backend.set_default(Some("test"));
+    ctl.replace_output(Some(Default::default()), Box::new(backend.clone()))?;
+    backend.render(256).unwrap();
+    assert!(!ctl.telemetry().null_audio);
+    backend.remove_device("test");
+    assert!(ctl.telemetry().device_lost);
+    ctl.configure_output(None)?;
+    assert!(ctl.telemetry().null_audio);
+    assert!(ctl.undo()?);
+    assert_eq!(ctl.project(), &original);
+    Ok(())
+}
+
+#[test]
 fn rate_replacement_or_loss_blocks_edits_before_next_display_poll() -> Result<()> {
     let fixture = Fixture::new()?;
     for lost in [false, true] {

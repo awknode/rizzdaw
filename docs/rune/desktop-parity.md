@@ -3,7 +3,7 @@
 **Shipping desktop:** `apps/rizzdaw` at `745e4ab`. **Integrated Rune:**
 `experimental/rune` at `411d12e`, `studio` binary. Source audit only; no builds
 or UI journeys run for this comparison. See the [Studio walkthrough](studio-parity.md)
-for a session using the integrated tools. [Incoming R2 pages](#incoming-r2-pages)
+for a session using the integrated tools. [R2 additions](#r2-additions)
 are separate from this inventory.
 
 Rune now shares a song and history across Arrange, Edit, Mixer, Devices,
@@ -93,21 +93,28 @@ for basic moves, trims and fades. **Plugin library**, **Automation**,
 **Stretch** and **Rizz Rack** are missing. Recent files, clip following,
 drop targets, local editor keys and dialogs also need separate comparison.
 
-### Incoming R2 pages
+### R2 additions
 
-For each page, use **Ctrl+K**, search the page name and choose the result.
-These are intended integration routes, **absent at `411d12e`**. The notes
-describe incoming scope, not verified palette bindings or acceptance results.
+Use **Tools ›** or **Ctrl+K**. Against the inventory above, Consolidate
+(Ctrl+J), Record (Alt+4), Ideas (Alt+6), ToggleOverview, ToggleReduceMotion
+and About now have routes; Crossfade is available via Comp on isolated pairs.
+That gives **48 direct, 9 alternative and 5 missing** registry entries by
+source inspection. Missing: ToggleAutoCrossfade, AgentLink, ToggleBottomDock
+and the two developer entries. Scope and validation still differ by workflow.
+Collect, track management and hardware configuration are outside this count.
 
 | Route | What to compare with desktop | Boundary |
 |---|---|---|
 | Ctrl+K → Automation | Track/master built-in effect envelopes: add, drag or delete points; Step, Linear and Curved segments. | Read mode for eligible continuous parameters; no Touch/Latch/Write pass or plugin lane claim. |
-| Ctrl+K → Record | Arm a track, start from stopped transport, stop and commit a WAV or cancel. | Live default input, mono 1 or stereo 1+2. No monitoring, punch or calibration; cancel can leave a WAV. Hardware unverified. |
+| Ctrl+K → Record | Choose input and channels, count-in and click. Arm, record, stop and commit a WAV or cancel. | No monitoring, punch or calibration; cancel can leave a WAV. Hardware unverified. |
 | Ctrl+K → Comp | Pick phrases, loop intersections or whole takes; revert. Add/remove an equal-power crossfade on an isolated partial overlap. | Takes must share start and length. Manual transitions do not provide automatic crossfades. |
 | Ctrl+K → Stretch | Estimate BPM/key, adjust duration, pitch, reverse and warp markers, then print to a new WAV. | Draft changes stay local until print; estimation alone is not Match project or audible preview. |
 | Ctrl+K → Relink | Locate exact audio matches for an unavailable project, save and open a repaired sibling. | All missing references need verified matches. No Leave offline or substitution of changed audio. |
 | Ctrl+K → Bounce | Print a muted track copy, bounce in place with built-in inserts, or consolidate a same-track selection dry. | Consolidation produces audio, not editable MIDI. This is separate from master export and synth Freeze/Thaw. |
 | Ctrl+K → Plugins | Review scanned stereo effects, explicitly activate offline inserts or add an approved effect. | Session-local authorization; opening a song alone must not load native code. No instrument, native editor or Windows lifecycle sign-off. |
+| Ctrl+K → Settings | Choose output, buffer, rate and display preferences. | Rate changes require clean history. No live plugin transfer. |
+| Ctrl+K → Tracks | Rename, recolor, lock, reorder and create tracks. | Frozen and protected data restrict editing. |
+| Ctrl+K → Ideas | Choose a phrase, compare alternatives and apply; open or save recipes. | Local planning only. |
 
 ## Acceptance checklist by workflow
 

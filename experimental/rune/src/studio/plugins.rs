@@ -336,12 +336,12 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             .absolute(x * u, 207. * u),
     );
     if let Ok(params) = ctl.effect_params(*instance) {
-        let count = ((h / u - 316.) / 29.).floor().max(1.) as usize;
+        let count = ((h / u - 310.) / 35.).floor().max(1.) as usize;
         let first = rack.param.min(params.len().saturating_sub(1));
         let len = params.len();
         panel = panel
             .child(
-                p.label(format!("PARAMETERS   /   {len} readouts"), 12., 650., p.dim)
+                p.label(format!("PARAMETERS   /   {len}"), 12., 650., p.dim)
                     .absolute(x * u, 258. * u),
             )
             .child(
@@ -359,7 +359,7 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .absolute((x + 360.) * u, 250. * u),
             );
         for (i, param) in params.iter().skip(first).take(count).enumerate() {
-            let y = (295. + 29. * i as f32) * u;
+            let y = (298. + 35. * i as f32) * u;
             let value = param
                 .value_text
                 .clone()
@@ -367,13 +367,33 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 .unwrap_or_else(|| "—".into());
             panel = panel
                 .child(
-                    p.label(short(&param.info.name, 30), 13., 550., p.dim)
+                    p.label(short(&param.info.name, 22), 13., 550., p.dim)
                         .absolute(x * u, y),
                 )
                 .child(
-                    p.label(short(&value, 20), 13., 600., p.accent)
-                        .absolute((x + 269.) * u, y),
+                    p.label(short(&value, 14), 13., 600., p.accent)
+                        .absolute((x + 178.) * u, y),
                 );
+            if enabled
+                && param.is_editable()
+                && let Some(v) = param.normalized
+            {
+                let step = if param.info.is_stepped {
+                    1. / (param.info.max - param.info.min)
+                } else {
+                    0.01
+                };
+                let pid = param.info.id;
+                for (k, label, val) in [(0, "−", v - step), (1, "+", v + step)] {
+                    panel = panel.child(
+                        p.control(&format!("param-{i}-{k}"), label, 38., false, move |s| {
+                            s.run(|ctl| ctl.set_effect_param(target, id, pid, val.clamp(0., 1.)))
+                        })
+                        .label(format!("{} {label}", param.info.name))
+                        .absolute((x + 334. + 44. * k as f32) * u, y - 6. * u),
+                    );
+                }
+            }
         }
     }
     panel

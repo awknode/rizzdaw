@@ -122,6 +122,26 @@ impl Audio {
         warnings: &mut Vec<String>,
         driver: Box<dyn AudioBackend>,
     ) -> Result<Self> {
+        Self::configured(
+            doc,
+            path,
+            null,
+            warnings,
+            driver,
+            AudioSettings::default(),
+            None,
+        )
+    }
+
+    fn configured(
+        doc: &Document,
+        path: &Path,
+        null: bool,
+        warnings: &mut Vec<String>,
+        driver: Box<dyn AudioBackend>,
+        request: AudioSettings,
+        previous: Option<(&Self, bool)>,
+    ) -> Result<Self> {
         let (tx, rx) = mpsc::channel();
         let position_ticks = Arc::new(AtomicI64::new(0));
         let renderer = Box::new(Renderer {
@@ -132,18 +152,23 @@ impl Audio {
         let backend = Arc::new(EngineStatus::new());
         let settings = AudioIoConfig {
             auto_reconnect: false,
-            null_sample_rate: 48_000,
+            null_sample_rate: previous.map_or(48_000, |(old, _)| old.config.sample_rate),
             ..Default::default()
         };
         let mut io = AudioIo::new(driver, renderer, backend.clone(), settings);
         if !null {
-            io.open(AudioSettings::default())
-                .context("opening default output")?;
+            io.open(request).context("opening audio output")?;
         }
         let (config, mut handle, retired) =
             rx.try_iter().last().context("audio not prepared")??;
         let collector = Collector::spawn(retired)?;
-        let cache = super::project::decode(doc, path, config.sample_rate, warnings)?;
+        let cache = match previous {
+            Some((old, _)) if old.config.sample_rate == config.sample_rate => old.cache.clone(),
+            Some((_, true)) => bail!(
+                "Rate change would invalidate undo media. Reopen the saved project before changing rate."
+            ),
+            _ => super::project::decode(doc, path, config.sample_rate, warnings)?,
+        };
         let plan = compile(
             doc,
             &MediaCacheProvider::new(cache.clone()),
@@ -330,5 +355,64 @@ impl Audio {
             ),
             device_lost: false,
         }
+    }
+}
+
+impl super::DocumentController {
+    pub fn output_name(&self) -> &str {
+        match self.audio.io.as_ref().map(AudioIo::state) {
+            Some(IoState::Running { device_name, .. }) => device_name,
+            None | Some(IoState::Lost { .. }) => "Device unavailable",
+            _ => "Silent driver",
+        }
+    }
+
+    pub fn configure_output(&mut self, request: Option<AudioSettings>) -> Result<()> {
+        let driver: Box<dyn AudioBackend> = if request.is_some() {
+            Box::new(CpalBackend::new()?)
+        } else {
+            Box::new(FakeBackend::new())
+        };
+        self.replace_output(request, driver)
+    }
+
+    pub(super) fn replace_output(
+        &mut self,
+        request: Option<AudioSettings>,
+        driver: Box<dyn AudioBackend>,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            !self.needs_plugin_poll(),
+            "Reopen with effects offline to change output"
+        );
+        anyhow::ensure!(!self.history.in_gesture(), "Finish the current edit first");
+        anyhow::ensure!(
+            self.audio.io.is_none() || !self.audio.handle.status().snapshot().playing,
+            "Stop playback to change output"
+        );
+        // Stage the stream, engine, and immutable render plan before touching
+        // the existing output. At the same rate, retain media from undo too.
+        let mut warnings = Vec::new();
+        let mut staged = Audio::configured(
+            self.project(),
+            self.source(),
+            request.is_none(),
+            &mut warnings,
+            driver,
+            request.unwrap_or_default(),
+            Some((
+                &self.audio,
+                self.history.can_undo() || self.history.can_redo(),
+            )),
+        )?;
+        staged.ensure_ready()?;
+        if !Arc::ptr_eq(&staged.cache, &self.audio.cache) {
+            self.import_remaining =
+                super::project::snapshot_limit(self.project(), staged.config.sample_rate)?;
+        }
+        staged.plugins.host.adopt_cache(self.plugin_cache().clone());
+        self.audio = staged;
+        self.warnings = warnings;
+        Ok(())
     }
 }

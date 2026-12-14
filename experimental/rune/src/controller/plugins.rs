@@ -208,7 +208,8 @@ impl DocumentController {
                 _ => {}
             }
         }
-        if !rack.dirty.is_empty()
+        let pending = !rack.dirty.is_empty();
+        if pending
             && !self.history.in_gesture()
             && rack
                 .dirty
@@ -240,6 +241,9 @@ impl DocumentController {
                 }
                 .into(),
             );
+        }
+        if pending && self.audio.plugins.dirty.is_empty() {
+            return Some("Effect changes committed".into());
         }
         None
     }
@@ -422,6 +426,51 @@ impl DocumentController {
         Ok(self.audio.plugins.host.generic_params(instance)?)
     }
 
+    pub fn set_effect_param(
+        &mut self,
+        target: DeviceTarget,
+        id: DeviceId,
+        param: u32,
+        normalized: f64,
+    ) -> Result<()> {
+        self.audio.ensure_ready()?;
+        let device = self
+            .editable_chain(target)?
+            .iter()
+            .find(|d| d.id() == id)
+            .context("Missing effect")?;
+        ensure!(device.enabled(), "Enable this insert to edit it");
+        let DeviceKind::Clap { instance, .. } = device.kind() else {
+            anyhow::bail!("Select an external effect")
+        };
+        let instance = *instance;
+        ensure!(
+            self.plugin_live(instance) && !self.audio.plugins.restart.contains(&instance),
+            "Wait for the effect to become active"
+        );
+        ensure!(
+            (0.0..=1.0).contains(&normalized),
+            "Invalid parameter position"
+        );
+        let params = self.effect_params(instance)?;
+        ensure!(
+            params.iter().any(|p| p.info.id == param
+                && p.is_editable()
+                && !p.info.is_hidden
+                && p.normalized.is_some()),
+            "Parameter is unavailable"
+        );
+        self.audio
+            .plugins
+            .host
+            .set_param_normalized(instance, param, normalized)?;
+        self.audio
+            .plugins
+            .dirty
+            .insert(instance, std::time::Instant::now());
+        Ok(())
+    }
+
     pub(super) fn export_host(&self) -> Result<PluginHostService> {
         ensure!(
             !self.plugin_changes_pending() && self.audio.plugins.restart.is_empty(),
@@ -468,6 +517,20 @@ mod tests {
     use rizz_plugin::{CacheEntry, EntryStatus};
     use std::fs;
     struct Dir(PathBuf);
+    fn settle(ctl: &mut Controller) -> Result<()> {
+        let start = std::time::Instant::now();
+        loop {
+            let message = ctl.poll_plugins();
+            if ctl.offline_inserts() == 0 && !ctl.plugin_changes_pending() {
+                return Ok(());
+            }
+            ensure!(
+                start.elapsed().as_secs() < 4,
+                "Plugin did not settle: {message:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
     impl Drop for Dir {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
@@ -525,6 +588,38 @@ mod tests {
         assert!(ctl.export_wav()?.metadata()?.len() > 44);
         ctl.change_effect(target, id, None)?;
         assert!(ctl.project().tracks()[0].devices().is_empty());
+        assert!(ctl.undo()?);
+        settle(&mut ctl)?;
+        assert!(ctl.plugin_live(*instance));
+        assert!(ctl.redo()?);
+        assert!(ctl.undo()?);
+        settle(&mut ctl)?;
+        ctl.play()?;
+        ctl.set_effect_param(target, id, 1, 0.125)?;
+        assert!(ctl.save_copy().is_err());
+        settle(&mut ctl)?;
+        let gain = |ctl: &Controller| {
+            ctl.effect_params(*instance)
+                .unwrap()
+                .into_iter()
+                .find(|p| p.info.id == 1)
+                .unwrap()
+                .value
+        };
+        assert_eq!(gain(&ctl), Some(0.25));
+        assert!(ctl.undo()?);
+        settle(&mut ctl)?;
+        assert_eq!(gain(&ctl), Some(1.));
+        assert!(ctl.redo()?);
+        settle(&mut ctl)?;
+        assert_eq!(gain(&ctl), Some(0.25));
+        let updated = ctl.save_copy()?;
+        let cache = ctl.plugin_cache().clone();
+        drop(ctl);
+        let mut ctl = Controller::open_preserving(&updated, true)?;
+        ctl.adopt_scan(cache);
+        ctl.activate_effect(id)?;
+        assert_eq!(gain(&ctl), Some(0.25));
         Ok(())
     }
 }

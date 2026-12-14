@@ -23,6 +23,8 @@ pub enum Page {
     Record,
     Plugins,
     Tracks,
+    Settings,
+    Ideas,
 }
 pub enum Transition {
     Open(PathBuf),
@@ -140,7 +142,10 @@ impl Studio {
         match Score::load(&path, self.null) {
             Ok(song) => {
                 let style = self.style;
+                let (reduced, hide) = (self.settings.reduced, self.settings.hide_overview);
                 *self = Studio::new(song);
+                self.settings.reduced = reduced;
+                self.settings.hide_overview = hide;
                 if created {
                     self.target = SaveTarget::adopt(&self.song.ctl).ok();
                 }
@@ -259,7 +264,7 @@ pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
         .key("workspaces")
         .role("tablist")
         .label("Workspace")
-        .size(664. * u, 36. * u);
+        .size(666. * u, 36. * u);
     let pages = [
         ("arrange", "Arrange", Page::Arrange),
         ("mixer", "Mixer", Page::Mixer),
@@ -279,6 +284,8 @@ pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
         ("record", "Record", Page::Record),
         ("plugins", "Plugins", Page::Plugins),
         ("tracks", "Tracks", Page::Tracks),
+        ("settings", "Setup", Page::Settings),
+        ("ideas", "Ideas", Page::Ideas),
     ];
     let tools = pages[10..].iter().any(|p| p.2 == s.page);
     let start = if tools { 10 } else { 0 };
@@ -367,6 +374,8 @@ pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
 
 pub fn page(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     match s.page {
+        Page::Ideas => super::ideas::view(s, p, w, h),
+        Page::Settings => super::settings::view(s, p, w, h),
         Page::Tracks => super::tracks::view(s, p, w, h),
         Page::Plugins => super::plugins::view(s, p, w, h),
         Page::Record => super::record::view(s, p, w, h).key("record-panel"),

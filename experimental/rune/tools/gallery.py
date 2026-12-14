@@ -194,7 +194,8 @@ def main(argv=None):
                  ('automation', 'Automation'), ('bounce', 'Bounce and consolidate'),
                  ('stretch', 'Stretch and pitch'), ('comp', 'Comp and crossfade'),
                  ('relink', 'Repair media'), ('record', 'Record audio'),
-                 ('plugins', 'Plugin library'), ('tracks', 'Track management'), ('commands', 'Command search')]
+                 ('plugins', 'Plugin library'), ('tracks', 'Track management'),
+                 ('settings', 'Output and display'), ('ideas', 'Ideas'), ('commands', 'Command search')]
         shots = [inspect(f'studio/{name}.png', label) for name, label in names]
         for shot in shots:
             if shot and shot.size != (1440, 900):

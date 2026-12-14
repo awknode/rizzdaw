@@ -34,8 +34,11 @@ clock without speakers. Set `RIZZ_AUDIO=1` to request the default hardware
 device. Start with a low monitor level. Click a bar number to seek. Select a
 clip, change its gain, undo or redo, then **Save as** to write a new sibling.
 Use **Open** to reopen. Keep the source WAVs nearby. **Ctrl+K** searches commands.
-The current loader uses resident media, rejects external plugins, and loads
-and saves synchronously. Open disposable copies of trusted material only.
+Click **Tools ›** to reach automation, stretch, bounce, comping, media repair,
+recording, plugins, tracks, output setup and Ideas. **‹ Studio** returns to
+the main tabs. The loader uses resident media and opens external inserts
+offline. Scan a trusted folder and explicitly activate supported stereo
+effects in Plugins. Loading and saving are synchronous. Use disposable copies.
 
 The arrangement has initial focus. Left/right select clips, up/down find the
 containing or nearest clip at the same time, Enter seeks, and Escape returns

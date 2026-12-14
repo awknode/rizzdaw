@@ -25,6 +25,8 @@ mod drums;
 mod edit;
 #[path = "../studio/fx.rs"]
 mod fx;
+#[path = "../studio/ideas.rs"]
+mod ideas;
 #[path = "../studio/mix.rs"]
 mod mix;
 #[path = "../studio/notes.rs"]
@@ -45,6 +47,8 @@ mod sampler;
 mod score;
 #[path = "../studio/session.rs"]
 mod session;
+#[path = "../studio/settings.rs"]
+mod settings;
 #[path = "../studio/stretch.rs"]
 mod stretch;
 #[path = "../studio/tracks.rs"]
@@ -58,6 +62,8 @@ use std::cell::Cell;
 use std::path::PathBuf;
 
 pub struct Studio {
+    ideas: ideas::State,
+    settings: settings::State,
     tracks: tracks::State,
     plugins: plugins::State,
     record: record::State,
@@ -124,6 +130,8 @@ impl Studio {
             .and_then(|t| t.clips().get(clip))
             .map_or(0, |c| c.start().get());
         Self {
+            ideas: Default::default(),
+            settings: Default::default(),
             tracks: Default::default(),
             plugins: Default::default(),
             record: Default::default(),
@@ -340,7 +348,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
         s.frame = None;
         s.lost = true;
         s.playing = false;
-        s.notice = "Audio unavailable. Save a copy and reopen the session.".into();
+        s.notice = "Audio unavailable · open Settings to retry or use the silent driver".into();
         for side in &s.master {
             side.set([-512., 0.]);
         }
@@ -388,10 +396,13 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     } else if !s.null {
         tx.wake_after(std::time::Duration::from_millis(550));
     }
-    finished || was != s.playing || s.page == Page::Mixer
+    finished || was != s.playing || matches!(s.page, Page::Mixer | Page::Settings)
 }
 
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    if s.settings.reduced {
+        cx.reduced_motion(true);
+    }
     let (w, h) = cx.window_size();
     let palette = Palette::new(s.style, w, h, cx.env().scale);
     let scale = palette.scale;
@@ -599,6 +610,12 @@ fn main() -> anyhow::Result<()> {
                 rune::Key::Command('s') if event.mods.shift => session::save_dialog(s, tx, false),
                 rune::Key::Command('s') => s.save_current(tx),
                 rune::Key::Command('k') => commands::open(s),
+                rune::Key::Command('j')
+                    if matches!(s.page, Page::Arrange | Page::Edit | Page::Bounce) =>
+                {
+                    bounce::consolidate(s)
+                }
+                rune::Key::Text(k) if event.mods.alt && k == "4" => s.switch(Page::Record),
                 rune::Key::Command('1') => s.switch(Page::Arrange),
                 rune::Key::Command('2') => s.switch(Page::Mixer),
                 rune::Key::Command('3') => s.switch(Page::Devices),
@@ -609,6 +626,7 @@ fn main() -> anyhow::Result<()> {
                 rune::Key::Command('9') => s.switch(Page::Routing),
                 rune::Key::Text(k) if event.mods.alt && k == "3" => s.switch(Page::Sampler),
                 rune::Key::Text(k) if event.mods.alt && k == "5" => s.switch(Page::Routing),
+                rune::Key::Text(k) if event.mods.alt && k == "6" => s.switch(Page::Ideas),
                 rune::Key::Text(k) if event.mods.alt && k == "1" => s.switch(Page::Notes),
                 rune::Key::Text(k) if event.mods.alt && k == "2" => s.switch(Page::Drums),
                 rune::Key::Command('e') => s.switch(Page::Edit),
@@ -642,6 +660,8 @@ fn main() -> anyhow::Result<()> {
             ("record", |s| s.switch(Page::Record)),
             ("plugins", |s| s.switch(Page::Plugins)),
             ("tracks", |s| s.switch(Page::Tracks)),
+            ("ideas", |s| s.switch(Page::Ideas)),
+            ("settings", |s| s.switch(Page::Settings)),
         ],
         ..AppSpec::without_init("RizzDAW  /  Rune", (1440., 900.), view)
     }

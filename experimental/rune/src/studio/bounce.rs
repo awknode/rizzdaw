@@ -24,6 +24,14 @@ fn selection(s: &Studio) -> Vec<ClipId> {
     ids.into_iter().collect()
 }
 
+pub fn consolidate(s: &mut Studio) {
+    if let Some(track) = s.song.doc().tracks().get(s.track).map(|t| t.id()) {
+        s.bounce.target = Target::Join;
+        let ids = selection(s);
+        render(s, track, Target::Join, &ids);
+    }
+}
+
 fn render(s: &mut Studio, track: TrackId, target: Target, ids: &[ClipId]) {
     if s.song
         .doc()

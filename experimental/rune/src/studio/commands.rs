@@ -101,8 +101,25 @@ const COMMANDS: &[(&str, &str, Action)] = &[
     ("Browser", "", Show(Page::Browser)),
     ("Routing", "", Show(Page::Routing)),
     ("Sampler", "", Show(Page::Sampler)),
+    ("Ideas / recipe preview", "Alt+6", Show(Page::Ideas)),
+    ("Settings / audio output / About", "", Show(Page::Settings)),
+    (
+        "Toggle reduced motion",
+        "",
+        Run(|s, _| super::settings::motion(s)),
+    ),
+    (
+        "Toggle song overview",
+        "",
+        Run(|s, _| super::settings::overview(s)),
+    ),
     ("Tracks / rename / color / lock", "", Show(Page::Tracks)),
-    ("Record audio / takes", "", Show(Page::Record)),
+    ("Record audio / takes", "Alt+4", Show(Page::Record)),
+    (
+        "Consolidate selected clips",
+        "Ctrl+J",
+        Run(|s, _| super::bounce::consolidate(s)),
+    ),
     ("Plugins / scan CLAP and VST3", "", Show(Page::Plugins)),
     ("Automation / effect lanes", "", Show(Page::Automation)),
     ("Stretch / pitch / reverse", "", Show(Page::Stretch)),
@@ -310,6 +327,57 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
 mod tests {
     use super::*;
     use rune::{Env, KeyEvent, Runtime};
+
+    #[test]
+    fn tools_bank_and_palette_share_the_session() -> anyhow::Result<()> {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let mut rt = Runtime::new(
+            Studio::new(crate::Score::load(&path, true)?),
+            crate::view,
+            (1100., 620.),
+            Env::new(true, 1.),
+        );
+        let original = rt.state.song.doc().clone();
+        rt.frame(0.);
+        rt.click("tab-bank");
+        rt.frame(0.016);
+        assert!(rt.state.page == Page::Automation);
+        for (key, page) in [
+            ("stretch", Page::Stretch),
+            ("comp", Page::Comp),
+            ("bounce", Page::Bounce),
+            ("plugins", Page::Plugins),
+            ("tracks", Page::Tracks),
+            ("record", Page::Record),
+            ("relink", Page::Relink),
+            ("settings", Page::Settings),
+            ("ideas", Page::Ideas),
+        ] {
+            rt.click(key);
+            rt.frame(0.016);
+            assert!(rt.state.page == page, "{key}");
+        }
+        rt.click("ideas-chip-0");
+        rt.frame(0.016);
+        rt.click("ideas-choice-2");
+        rt.frame(0.016);
+        assert!(std::sync::Arc::ptr_eq(&original, rt.state.song.doc()));
+        rt.click("ideas-apply");
+        rt.frame(0.016);
+        assert!(
+            rt.state.song.ctl.undo_stack().is_dirty(),
+            "{}",
+            rt.state.notice
+        );
+        rt.click("tab-bank");
+        rt.frame(0.016);
+        rt.click("Undo");
+        rt.frame(0.016);
+        assert!(rt.state.page == Page::Arrange);
+        assert_eq!(rt.state.song.doc(), &original);
+        Ok(())
+    }
 
     #[test]
     fn search_submits_by_shortcut_and_clicks_filtered_results() -> anyhow::Result<()> {
