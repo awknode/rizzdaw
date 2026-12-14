@@ -20,15 +20,14 @@
       "type":"object","additionalProperties":false,"required":["role","source","chain","mix"],
       "properties":{
         "role":{"$ref":"#/$defs/role"},"chain":{"$ref":"#/$defs/chain"},
-        "modulators":{"$ref":"modulators.schema.json"},
+        "modulators":false,
         "source":{"oneOf":[
           {"type":"object","additionalProperties":false,"required":["compose"],"properties":{
             "compose":{"$ref":"#/$defs/compose"},
-            "forge":{"type":"object","additionalProperties":false,"required":["version","preset","set"],
-              "properties":{"version":{"const":1},"preset":{"$ref":"#/$defs/text","maxLength":64},"set":{"const":{}}}}}},
+            "forge":false}},
           {"type":"object","additionalProperties":false,"required":["sample"],"properties":{"sample":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,64}\\.wav$"}}},
           {"type":"object","additionalProperties":false,"required":["rack"],"properties":{"rack":{
-            "type":"object","required":["version","length","pads","swing"],"properties":{"version":{"const":2},"length":{"enum":[16,32,64]},"swing":{"type":"integer","minimum":0,"maximum":60},"pads":{"type":"array","minItems":4,"maxItems":16,"items":{"type":"object"}}}}}}
+            "type":"object","required":["version","length","pads","swing"],"properties":{"version":{"const":2},"length":{"enum":[16,32,64]},"swing":{"type":"integer","minimum":0,"maximum":60},"pads":{"type":"array","minItems":4,"maxItems":16,"items":{"$ref":"#/$defs/pad"}}}}}}
         ]},
         "mix":{"type":"object","additionalProperties":false,"required":["gain_db","pan"],"properties":{
           "gain_db":{"$ref":"#/$defs/db"},"pan":{"type":"number","minimum":-1,"maximum":1},"bus":{"$ref":"#/$defs/text"}}}
@@ -59,6 +58,11 @@
     }}}
   },
   "$defs":{
+    "pad":{"type":"object","required":["sound","gain_db","steps"],"properties":{
+      "sound":{"type":"string","pattern":"^(kick|snare|hat|clap|perc)$"},
+      "gain_db":{"type":"number","minimum":-60,"maximum":6},
+      "steps":{"type":"array","minItems":16,"maxItems":16,"items":{"type":"integer","minimum":0,"maximum":127}}
+    }},
     "text":{"type":"string","minLength":1,"maxLength":128,"pattern":"\\S"},
     "bpm":{"type":"number","minimum":20,"maximum":999},"db":{"type":"number","minimum":-120,"maximum":6},
     "role":{"enum":["kick","snare","hats","perc","sub","bass","lead","pad","chords","fx"]},

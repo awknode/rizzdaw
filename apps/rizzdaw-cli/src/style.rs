@@ -123,7 +123,7 @@ fn shape(root: &Value, s: &Value, v: &Value, path: &str) -> Result<()> {
         let def = reference
             .strip_prefix('#')
             .and_then(|p| root.pointer(p))
-            .ok_or_else(|| format!("{path}: modulators require the modulate op"))?;
+            .ok_or_else(|| format!("{path}: unresolved schema reference {reference}"))?;
         shape(root, def, v, path)?;
     }
     if let Some(branches) = s["oneOf"].as_array() {
@@ -161,6 +161,9 @@ fn shape(root: &Value, s: &Value, v: &Value, path: &str) -> Result<()> {
                     .get(key)
                     .unwrap_or(&s["additionalProperties"]);
                 if child == false {
+                    if s["properties"].get(key).is_some() {
+                        return Err(format!("{path}.{key}: unavailable in this version"));
+                    }
                     return Err(format!("{path}.{key}: unknown field"));
                 }
                 if child.is_object() {
@@ -322,9 +325,6 @@ pub(crate) fn generate(pack: &Value, seed: u64) -> Result<Value> {
             return Err(format!("tracks: duplicate role {role}"));
         }
         let source = &t["source"];
-        if source.get("forge").is_some() {
-            return Err(format!("{role}.source.forge: forge op unavailable"));
-        }
         if let Some(file) = source["sample"].as_str()
             && !file.strip_suffix(".wav").is_some_and(|s| {
                 (1..=64).contains(&s.len())

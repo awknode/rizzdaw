@@ -15,6 +15,8 @@ from generate import build, canonical, run
 HERE = Path(__file__).resolve().parent
 PACK = HERE / 'minimal'
 CLI = sys.argv.pop() if len(sys.argv) == 2 else None
+RESERVED = [(('tracks', 0, 'modulators'), {}),
+            (('tracks', 0, 'source', 'forge'), dict(version=1, preset='Probe', set={}))]
 
 
 def rack_track(role, sound):
@@ -52,13 +54,27 @@ class StyleTests(unittest.TestCase):
             self.assertEqual(clip['org.rizzdaw.rack'], pack['tracks'][0]['source']['rack'])
             self.assertAudible(song, root / 'rack.wav')
 
+    @unittest.skipUnless(CLI, 'pass a wired rizzdaw-cli path')
+    def test_reserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for path, value in RESERVED:
+                pack = json.loads((PACK / 'style.json').read_bytes())
+                obj = pack
+                for k in path[:-1]:
+                    obj = obj[k]
+                obj[path[-1]] = value
+                self.assertRejected(Path(tmp), pack, path[-1] + ': unavailable')
+
     def test_schema(self):
         schema = json.loads((HERE.parents[1] / 'docs/schema/style.schema.json').read_bytes())
         jsonschema.Draft202012Validator.check_schema(schema)
         validator = jsonschema.Draft202012Validator(schema)
         pack = json.loads((PACK / 'style.json').read_bytes())
         validator.validate(pack)
+        validator.validate(dict(pack, tracks=[rack_track('kick', 'kick')]))
         for path, bad in [
+            *RESERVED,
+            (('tracks', 0), rack_track('kick', 'slice:1')),
             (('tracks', 0, 'source'), {'sample': '../other.wav'}),
             (('tracks', 0, 'source', 'compose', 'root'), 85),
             (('tracks', 1, 'mix', 'pan'), 1.01),
