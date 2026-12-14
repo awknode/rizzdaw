@@ -130,7 +130,12 @@ fn dock_placeholder() {
     embedded(|h| {
         h.get_by_label("Mixer is open in its own window");
         // The other dock tab remains usable while the mixer is detached.
-        h.get_by_label("Devices").click();
+        // The library also has a Devices tab. Target the one in the dock.
+        let mixer_y = h.get_by_label("Mixer").rect().center().y;
+        h.query_all_by_label("Devices")
+            .find(|tab| tab.rect().y_range().contains(mixer_y))
+            .expect("Devices tab on the Mixer row")
+            .click();
         h.run_steps(4);
         assert!(
             h.query_by_label("Mixer is open in its own window")
@@ -190,7 +195,8 @@ fn view_menu_shortcut_and_help_expose_the_toggle() {
     docked(|h| {
         h.get_by_label("View").click();
         h.run_steps(3);
-        h.get_by_label("Mixer in separate window").click();
+        h.get_by_label("Mixer in separate window Ctrl+Shift+M")
+            .click();
         h.run_steps(4);
         h.get_by_label("Close mixer");
         // The same toggle shortcut returns the mixer to the dock.
@@ -220,7 +226,7 @@ fn view_menu_shortcut_and_help_expose_the_toggle() {
         // Help lists the command and its binding.
         h.get_by_label("Help").click();
         h.run_steps(3);
-        h.get_by_label("Keyboard Shortcuts").click();
+        h.get_by_label("Keyboard Shortcuts ").click();
         h.run_steps(4);
         h.get_by_label("Mixer in separate window");
         h.get_by_label("Ctrl+Shift+M");
@@ -460,7 +466,8 @@ fn input(viewport_id: ViewportId, height: f32) -> RawInput {
 
 fn child(ctx: &Context, draw: impl FnMut(&mut Ui)) {
     let start = Instant::now();
-    let out = ctx.run_ui(input(Mixer.id(), 360.), draw);
+    let mut out = ctx.run_ui(input(Mixer.id(), 360.), draw);
+    out.textures_delta.clear();
     std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
     CHILD.set(CHILD.get() + start.elapsed());
 }
@@ -474,7 +481,7 @@ enum Mode {
 
 fn frame(ctx: &Context, mode: Mode) {
     let height = if mode == Mode::Docked { 1080. } else { 720. };
-    let out = ctx.run_ui(input(ViewportId::ROOT, height), |ui| {
+    let mut out = ctx.run_ui(input(ViewportId::ROOT, height), |ui| {
         PROBE.with_borrow_mut(|p| {
             let probe = p.as_mut().unwrap();
             if mode == Mode::Docked {
@@ -495,6 +502,7 @@ fn frame(ctx: &Context, mode: Mode) {
             }
         });
     });
+    out.textures_delta.clear();
     std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
     if mode == Mode::Deferred {
         let cb = out.viewport_output[&Mixer.id()]
@@ -557,7 +565,7 @@ fn native_child_keyboard_scope_and_text_entry() {
             }
         });
         let mut draw = viewport.viewport_ui_cb;
-        let out = ctx.run_ui(raw, |ui| {
+        let mut out = ctx.run_ui(raw, |ui| {
             assert_eq!(ctx.viewport_id(), Mixer.id());
             assert!(ui.input(|i| i.focused && i.viewport().focused == Some(true)));
             let field = ui.text_edit_singleline(&mut String::new());
@@ -569,6 +577,8 @@ fn native_child_keyboard_scope_and_text_entry() {
             }
             draw(ui);
         });
+        // These CPU-only contexts never submit textures to a GPU renderer.
+        out.textures_delta.clear();
         std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
         FRAMES.with(|frames| frames.set(frames.get() + 1));
     });
@@ -581,7 +591,8 @@ fn native_child_keyboard_scope_and_text_entry() {
         let mut raw = input(ViewportId::ROOT, 900.);
         raw.focused = false;
         raw.viewports.entry(ViewportId::ROOT).or_default().focused = Some(false);
-        let out = ctx.run_ui(raw, |ui| app.ui(ui));
+        let mut out = ctx.run_ui(raw, |ui| app.ui(ui));
+        out.textures_delta.clear();
         std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
     };
     root_frame(&mut app);
