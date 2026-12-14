@@ -102,6 +102,35 @@ class TestChannel(unittest.TestCase):
             self.assertFalse(result['ok'])
             self.assertNotIn(self.token, json.dumps(result))
 
+    def test_reformatted_token_never_becomes_a_public_identifier(self):
+        secret = str(uuid.UUID(hex=self.token))
+        _, channel = self.transaction(dict(self.hello, epoch=secret),
+                                      lambda: Channel.open(bridge, self.path, enabled=True))
+        self.assertIsNone(channel)
+        channel = self.open()
+        page = dict(self.base, snapshot=self.snapshot, generation=7, next_offset=None, unit='dB',
+                    min=-120, max=24, silence='-inf', items=[dict(target=self.clip, track=secret, gain_db=0)])
+        _, read = self.transaction(page, lambda: channel.call('rizz_selection', {'offset': 0}))
+        self.assertFalse(read['ok'])
+        self.assertNotIn(secret, json.dumps(read))
+
+    def test_existing_quiet_gain_is_readable_but_not_a_valid_proposal(self):
+        channel = self.open()
+        page = dict(self.base, snapshot=self.snapshot, generation=7, next_offset=None, unit='dB',
+                    min=-120, max=24, silence='-inf', items=[dict(target=self.clip, track=self.op, gain_db=-130)])
+        _, read = self.transaction(page, lambda: channel.call('rizz_selection', {'offset': 0}))
+        self.assertTrue(read['ok'])
+        self.assertEqual(read['items'][0]['gain_db'], -130)
+        self.assertFalse(channel.call('rizz_propose_gain', dict(self.payload, gain_db=-130))['ok'])
+
+    def test_permission_loss_invalidates_negotiated_tools(self):
+        channel = self.open()
+        denied = dict(version=1, ok=False, error=dict(code='proposals_denied', message=self.token))
+        _, result = self.transaction(denied, lambda: channel.call('rizz_propose_gain', self.payload))
+        self.assertFalse(result['ok'])
+        self.assertFalse(channel.catalog)
+        self.assertFalse(channel.call('rizz_propose_gain', self.payload)['ok'])
+
 
 if __name__ == '__main__':
     unittest.main()
