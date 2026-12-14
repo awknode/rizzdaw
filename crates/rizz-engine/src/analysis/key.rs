@@ -48,7 +48,8 @@ fn frame_bounds(rate: u32, range: &Range<usize>) -> Option<(u64, u64)> {
 /// Correlate a 12-bin chroma histogram with rotated major/minor profiles.
 /// Null for empty/flat chroma. Ties prefer lower root from C, then major.
 pub fn estimate(chroma: &[f64; 12]) -> Option<String> {
-    if chroma.iter().any(|&x| !x.is_finite()) {
+    // A constant such as 0.1 need not equal its rounded arithmetic mean.
+    if chroma.iter().any(|&x| !x.is_finite()) || chroma.iter().all(|&x| x == chroma[0]) {
         return None;
     }
     let c_mean = chroma.iter().sum::<f64>() / 12.;
@@ -176,6 +177,7 @@ mod tests {
         }
         assert_eq!(estimate(&[0.; 12]), None);
         assert_eq!(estimate(&[5.; 12]), None);
+        assert_eq!(estimate(&[0.1; 12]), None);
     }
 
     fn render(rate: u32, len: usize, notes: &[(i32, f64)]) -> Vec<f64> {

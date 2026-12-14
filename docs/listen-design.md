@@ -185,7 +185,12 @@ synthetic acceptance uses `wobble`. Keep both in the same report.
   20 log10 or null on silence. Always label this **estimate** in dBTP.
 * Chroma: local power maxima (strict left, non-strict right) 65–2000 Hz,
   refine bin by parabolic interpolation of three log powers (floor 1e−12,
-  offset clamped ±0.5). Round `69+12 log2(f/440)` to nearest MIDI pitch,
+  offset clamped ±0.5). For blended peaks, use the unrefined bin frequency
+  when any other positive, non-Nyquist bin within two bins has strictly
+  greater power. This prevents a stronger partial from pulling a weaker
+  neighbor across a semitone (C4 to B3 on the 44.1 kHz A-minor fixture;
+  [independent measurements](evidence/T-253-review-linux.md)). Keep the same
+  peak set and weights. Round `69+12 log2(f/440)` to nearest MIDI pitch,
   accumulate peak magnitude by pitch class over frames. Use K1's rotated
   major/minor profiles and Pearson correlation (Krumhansl, *Cognitive
   Foundations of Musical Pitch*, 1990). Highest wins; ties by ascending
