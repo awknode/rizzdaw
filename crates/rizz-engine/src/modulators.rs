@@ -18,6 +18,7 @@ use rizz_core::{
 use rizz_dsp::motion::{
     division::{Division, Feel},
     lfo::Shape,
+    rate_pattern::{MAX_STEPS, PatternMode, PatternStep, RatePattern, StepRate},
     steps::Step,
 };
 use serde_json::Value;
@@ -39,7 +40,7 @@ struct Target {
 }
 #[derive(PartialEq)]
 enum Source {
-    Lfo(Division, Wave, f64),
+    Lfo(Division, Wave, f64, Option<Box<RatePattern>>),
     Steps(Division, Vec<Step>, f32),
     Random(Division, bool),
     Follower(TrackId, f32, f32, f32, Option<f32>),
@@ -105,6 +106,41 @@ fn division(s: &str) -> Option<Division> {
     }
     Division::new(d, feel)
 }
+/// Compile one structural rate pattern off the audio thread. Shared by the
+/// track LFO and the instrument patch editor. Paths point into the caller's wire object.
+///
+/// # Errors
+/// Unknown fields, unsupported divisions, or an invalid step count.
+pub fn rate_pattern(v: &Value, path: &str) -> Result<RatePattern, String> {
+    fields(v, path, &["mode", "steps"])?;
+    let mode = match v.get("mode") {
+        None => PatternMode::Reset,
+        Some(s) if s == "reset" => PatternMode::Reset,
+        Some(s) if s == "continuous" => PatternMode::Continuous,
+        _ => return Err(format!("{path}.mode: expected reset or continuous")),
+    };
+    let steps = list(v, path, "steps", 1, MAX_STEPS)?;
+    let mut compiled = Vec::with_capacity(steps.len());
+    for (i, step) in steps.iter().enumerate() {
+        let p = format!("{path}.steps[{i}]");
+        fields(step, &p, &["length", "rate"])?;
+        let read = |key: &str| {
+            step[key]
+                .as_str()
+                .and_then(division)
+                .ok_or_else(|| format!("{p}.{key}: invalid division"))
+        };
+        let length = read("length")?;
+        let rate = if step["rate"] == "hold" {
+            StepRate::Hold
+        } else {
+            StepRate::Sync(read("rate")?)
+        };
+        compiled.push(PatternStep::new(length, rate));
+    }
+    RatePattern::compile(mode, &compiled).map_err(|e| format!("{path}.steps: {e:?}"))
+}
+
 fn source(v: &Value, p: &str) -> Result<Source, String> {
     let sync = || {
         v["sync"]
@@ -163,7 +199,11 @@ fn source(v: &Value, p: &str) -> Result<Source, String> {
             )
         }
         Some("lfo") => {
-            fields(v, p, &["type", "sync", "retrigger", "shape", "phase_deg"])?;
+            fields(
+                v,
+                p,
+                &["type", "sync", "retrigger", "shape", "phase_deg", "pattern"],
+            )?;
             if v["retrigger"] != "transport" {
                 return Err(format!("{p}.retrigger"));
             }
@@ -178,6 +218,9 @@ fn source(v: &Value, p: &str) -> Result<Source, String> {
                     .map(|_| number(v, p, "phase_deg", 0., 360.))
                     .transpose()?
                     .unwrap_or(0.),
+                v.get("pattern")
+                    .map(|pattern| rate_pattern(pattern, &format!("{p}.pattern")).map(Box::new))
+                    .transpose()?,
             )
         }
         _ => return Err(format!("{p}.type")),
@@ -699,7 +742,7 @@ impl Resolved {
                     };
                     tap = Some((i, taps[i].1))
                 }
-                Source::Lfo(d, wave, phase) => {
+                Source::Lfo(d, wave, phase, _) => {
                     let (_, shape) = WAVES
                         .into_iter()
                         .find(|(name, _)| wave.0 == *name)
@@ -845,8 +888,9 @@ impl State {
         let x = match &self.config {
             Source::Steps(d, t, s) => step_value(t, *s, pos(*d)),
             Source::Random(d, s) => random(pos(*d), *s),
-            Source::Lfo(d, ..) => Lfo::value(
-                Clock {
+            Source::Lfo(d, _, _, pattern) => {
+                let params = self.lfo.as_ref()?;
+                let mut clock = Clock {
                     tick: pos(*d).tick,
                     // V4 also compares half-cycles and phase-shifted edges to
                     // their rounded frames. Continuous waves retain the tick.
@@ -861,9 +905,12 @@ impl State {
                         note_tick: self.seed as i64,
                         key: self.slot,
                     },
-                },
-                self.lfo.as_ref()?,
-            ),
+                };
+                if let Some(pattern) = pattern {
+                    clock.pattern = Some(pattern.phase(clock, params));
+                }
+                Lfo::value(clock, params)
+            }
             Source::Follower(..) => self.follower.as_mut()?.push(*keys.get(self.tap?.0)?),
         };
         x.is_finite().then_some(x)
@@ -1022,6 +1069,44 @@ mod tests {
         resolve(&track(), v, &[])
             .compile(48000, bpm, 34, &[])
             .unwrap()
+    }
+
+    #[test]
+    fn patterned_lfo_uses_absolute_steps_and_reports_bad_fields() {
+        let steps = json!([{"length":"1/4","rate":"1/8T"},{"length":"1/4","rate":"hold"}]);
+        let mut v = payload();
+        v["modulators"][0]["source"] = json!({"type":"lfo","shape":"square","sync":"1/4","retrigger":"transport","pattern":{"steps":steps}});
+        let mut plan = resolve(&track(), v, &[])
+            .compile(48000, 140., 8, &[])
+            .unwrap();
+        crate::alloc_guard::assert_no_alloc(|| {
+            // First beat: 3 cycles. Hold the endpoint throughout the second.
+            for (at, expected) in [(6856, -1.), (6857, 1.), (32000, 1.), (6856, -1.)] {
+                plan.push(at, &[]);
+                assert_eq!(plan.states[0].get(0).unwrap().value, expected);
+            }
+        });
+        let path = "source.pattern";
+        for (bad, field) in [
+            (json!({"mode":null, "steps":steps}), "mode"),
+            (json!({"steps":[]}), "steps"),
+            (json!({"steps":vec![steps[0].clone();33]}), "steps"),
+            (
+                json!({"steps":[{"length":"free","rate":"hold"}]}),
+                "steps[0].length",
+            ),
+            (
+                json!({"steps":[{"length":"1/4","rate":"1/08"}]}),
+                "steps[0].rate",
+            ),
+            (
+                json!({"steps":[{"length":"1/4","rate":"hold","extra":0}]}),
+                "steps[0].extra",
+            ),
+        ] {
+            let error = rate_pattern(&bad, path).unwrap_err();
+            assert!(error.starts_with(&format!("{path}.{field}:")), "{error}");
+        }
     }
 
     #[test]

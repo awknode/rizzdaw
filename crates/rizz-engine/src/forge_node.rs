@@ -13,7 +13,10 @@ use rizz_dsp::{
         tables::{CYCLE, TableBank, Tables},
         voice::{self, Fade, Gate, StealFade, VoiceId, VoiceManager, VoiceParams, Voices},
     },
-    motion::division::{Division, Feel},
+    motion::{
+        division::{Division, Feel},
+        rate_pattern::{RatePattern, StepRate},
+    },
 };
 use std::{
     array,
@@ -95,6 +98,8 @@ pub struct Patch {
     pub envelopes: [Adsr; 3],
     pub retrigger: [Retrigger; 3],
     pub lfos: [LfoParams; 4],
+    /// Off-thread compiled structural timing. Each voice supplies its own note anchor.
+    pub patterns: [Option<Box<RatePattern>>; 4],
     pub global: [bool; 4],
     pub macros: [f32; 8],
     pub routes: [Option<Route>; 16],
@@ -183,10 +188,19 @@ impl Patch {
                 steps: [(0., 0.); 32],
                 count: 1,
             }),
+            patterns: array::from_fn(|_| None),
             global: [true; 4],
             macros: [0.; 8],
             routes,
         }
+    }
+
+    fn lfo(&self, i: usize, mut clock: Clock) -> f32 {
+        let params = &self.lfos[i];
+        if let Some(pattern) = &self.patterns[i] {
+            clock.pattern = Some(pattern.phase(clock, params));
+        }
+        Lfo::value(clock, params)
     }
 
     fn valid_constants(&self) -> bool {
@@ -212,24 +226,31 @@ impl Patch {
                         .all(|v| (0.001..=20.).contains(v))
                     && e.curves.iter().all(|v| (-100.0..=100.).contains(v))
             })
-            && self.lfos.iter().zip(self.global).all(|(l, global)| {
-                let valid_rate = match l.rate {
-                    Rate::Sync(_) => !matches!(l.origin, Origin::Free),
-                    Rate::FreeHz(hz) => (0.01..=40.).contains(&hz),
-                };
-                valid_rate
-                    && (!global || matches!(l.origin, Origin::Transport))
-                    && (0.5..=2.).contains(&l.fine)
-                    && (0.0..=360.).contains(&l.phase_deg)
-                    && [l.delay_bars, l.fade_bars]
-                        .iter()
-                        .all(|v| (0.0..=4.).contains(v))
-                    && (0.01..=0.99).contains(&l.width)
-                    && (1..=32).contains(&l.count)
-                    && l.steps
-                        .iter()
-                        .all(|&(value, glide)| (-1.0..=1.).contains(&value) && unit(glide))
-            })
+            && self
+                .lfos
+                .iter()
+                .zip(self.global)
+                .enumerate()
+                .all(|(i, (l, global))| {
+                    let valid_rate = match l.rate {
+                        Rate::Sync(_) => !matches!(l.origin, Origin::Free),
+                        Rate::FreeHz(hz) => {
+                            self.patterns[i].is_none() && (0.01..=40.).contains(&hz)
+                        }
+                    };
+                    valid_rate
+                        && (!global || matches!(l.origin, Origin::Transport))
+                        && (0.5..=2.).contains(&l.fine)
+                        && (0.0..=360.).contains(&l.phase_deg)
+                        && [l.delay_bars, l.fade_bars]
+                            .iter()
+                            .all(|v| (0.0..=4.).contains(v))
+                        && (0.01..=0.99).contains(&l.width)
+                        && (1..=32).contains(&l.count)
+                        && l.steps
+                            .iter()
+                            .all(|&(value, glide)| (-1.0..=1.).contains(&value) && unit(glide))
+                })
     }
 
     // Worker only. This process-local key includes every control that can
@@ -274,7 +295,17 @@ impl Patch {
                 .hash(key);
             e.curves.map(f32::to_bits).hash(key);
         }
-        for l in &self.lfos {
+        for (i, l) in self.lfos.iter().enumerate() {
+            if let Some(pattern) = &self.patterns[i] {
+                (i, pattern.mode() as u8, pattern.len()).hash(key);
+                for step in (0..pattern.len()).filter_map(|s| pattern.step(s)) {
+                    (step.length.denominator(), step.length.feel() as u8).hash(key);
+                    match step.rate {
+                        StepRate::Hold => 0u8.hash(key),
+                        StepRate::Sync(d) => (d.denominator(), d.feel() as u8).hash(key),
+                    }
+                }
+            }
             (
                 l.shape as u8,
                 l.origin as u8,
@@ -593,7 +624,7 @@ impl Slot {
             if patch.global[i] {
                 frame.shared[i]
             } else {
-                Lfo::value(clock, &patch.lfos[i])
+                patch.lfo(i, clock)
             }
         });
         self.sources.env = array::from_fn(|i| self.env[i].next(patch.envelopes[i], frame.rate));
@@ -668,7 +699,7 @@ impl ForgeNode {
         };
         let shared = array::from_fn(|i| {
             if self.patch.global[i] {
-                Lfo::value(clock, &self.patch.lfos[i])
+                self.patch.lfo(i, clock)
             } else {
                 0.
             }
@@ -881,6 +912,39 @@ fn clean(frame: Stereo, count: &mut u64) -> Stereo {
 mod tests {
     use super::*;
     use rizz_core::{TempoBpm, Ticks};
+
+    #[test]
+    fn patterned_oscillator_restarts_on_notes_and_invalidates_changed_topology() {
+        let map = ConstantTempoMap::new(TempoBpm::new(140.).unwrap(), 48000).unwrap();
+        let make = |rate| {
+            let mut patch = Patch::wobble();
+            patch.lfos[0].shape = Shape::Square;
+            patch.lfos[0].rate = Rate::Sync(Division::new(4, Feel::Straight).unwrap());
+            let value = serde_json::json!({"steps":[{"length":"1/4", "rate":rate}]});
+            patch.patterns[0] = Some(Box::new(
+                crate::modulators::rate_pattern(&value, "lfo1.pattern").unwrap(),
+            ));
+            patch
+        };
+        let mut original = ForgeNode::prepare(map, make("1/8T"), &[]).unwrap();
+        let mut same = ForgeNode::prepare(map, make("1/8T"), &[]).unwrap();
+        let mut changed = ForgeNode::prepare(map, make("1/8"), &[]).unwrap();
+        let mut local = make("1/8T");
+        local.global[0] = false;
+        local.lfos[0].origin = Origin::Note;
+        crate::alloc_guard::assert_no_alloc(|| {
+            assert_eq!(original.controls(6856, &mut ()).shared[0], -1.);
+            let frame = original.controls(6857, &mut ());
+            assert_eq!(frame.shared[0], 1.);
+            let mut clock = frame.clock;
+            clock.seed.note_tick = 80;
+            assert_eq!(local.lfo(0, clock), -1.);
+            assert!(same.transfer_from(&mut original));
+            assert!(!changed.transfer_from(&mut same));
+        });
+        local.lfos[0].rate = Rate::FreeHz(4.);
+        assert!(ForgeNode::prepare(map, local, &[]).is_err());
+    }
 
     #[test]
     fn rounded_grid_edges_and_eight_bar_wrap() {
