@@ -13,6 +13,9 @@ use crate::{MIX_PAN_SLOT, MIX_VOLUME_SLOT, RenderPlan, TRACK_MIX_PARAMS};
 use rizz_core::{Document, processor::ParamBlock};
 
 pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'static str> {
+    if plan.has_paged_media() {
+        return Err("worker fixtures require resident media");
+    }
     let sr = plan.config.sample_rate;
     let n = plan.config.max_block;
     let audio = || vec![0.; n].into_boxed_slice();
@@ -102,6 +105,7 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
         }
     }
     Ok(RtState {
+        stream: None,
         tracks,
         master: MasterRt {
             devices: plan
