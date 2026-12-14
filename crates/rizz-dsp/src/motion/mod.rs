@@ -3,4 +3,5 @@ pub mod division;
 pub mod follower;
 pub mod lfo;
 pub mod random;
+pub mod rate_pattern;
 pub mod steps;
