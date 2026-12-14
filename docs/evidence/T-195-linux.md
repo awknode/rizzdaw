@@ -1,7 +1,32 @@
 # T-195 · Desktop gain A/B · Linux static handoff
 
+## Independent review follow-up
+
+Integrated base `5c80117` includes the shared renderer. Red fixture `5637a2c`,
+desktop revision `514c8b9`. Awaiting integrated build and regression run.
+
+- Preparing Link A/B stops take playback and cancels browser audio, including
+  completed decodes awaiting collection. A new local take or browser preview
+  discards A/B without deciding the request.
+- Pending requests expire at the earlier of pairing expiry and the two-minute
+  review cutoff. That absolute deadline bounds the worker and the comparison
+  cursor. Even without UI polling, each leased audio buffer checks the monotonic
+  clock and silences frames beyond the remaining budget. Audio already submitted
+  to a device is subject to its buffering. Acceptance checks the same cutoff after
+  player teardown and immediately before mutation.
+- A/B requires at least two output channels, checked before measurement and again
+  when opening playback. No stereo level match is promised through a mono fold.
+- `PATH="$HOME/.cargo/bin:$PATH" rustfmt --edition 2024 --check apps/rizzdaw/src/link.rs apps/rizzdaw/src/capture/comparison.rs apps/rizzdaw/src/app.rs` → 0.
+- `git diff --check 5c80117` → 0 on the desktop changes.
+- `tail -50 /tmp/opencode/core-a3-link.log` → 0. The **prior** integrator run
+  reports 17 passed, 0 failed, 0 ignored, 283 filtered. It predates this revision.
+  No Cargo compilation here by request (space). Rerun `cargo test --locked -p rizzdaw --lib`
+  with filters `link::`, `capture::comparison::` and `app::library::tests::` separately.
+  Hardware, endpoint changes and Windows remain unverified.
+
+## Original static handoff
+
 Base `985e87b`, red fixture `337ef35`, desktop candidate `7f967a4`.
-**Partial: awaiting shared renderer and build clearance.** Independent review pending.
 
 With [CR-009](../changes/CR-009.md) proposals enabled, choose **Review gain →
 Prepare full-mix A/B**. The UI rechecks the active pairing, pending receipt,
@@ -21,7 +46,7 @@ mix when both readings exist. Uncheck to compare original relative gain. Both
 modes share any necessary attenuation within the pair for −1 dBFS sample-peak
 headroom after rate conversion. Null audio is visual only.
 
-## Static checks run
+### Static checks run on the original candidate
 
 - `PATH="$HOME/.cargo/bin:$PATH" rustfmt --edition 2024 --check apps/rizzdaw/src/link.rs` → 0.
 - `git diff --cached --check 985e87b` → 0 on the staged desktop candidate.
@@ -31,7 +56,7 @@ headroom after rate conversion. Null audio is visual only.
 - Inspected `rizz_engine::MediaCacheProvider` re-export and `From<MediaCache>`.
   Requires integrator's `rizzdaw_cli::audition::render` entry point. No stub.
 
-## Pending verification
+### Pending verification at original handoff
 
 No compilation, Clippy, tests (including red), runtime artifacts or listening
 results. Build deferred by coordinator for storage and shared interface. After

@@ -98,7 +98,7 @@ impl Server {
             project: session.project_path().map(Path::to_owned),
             expires,
             allow,
-            review: proposals.then(Review::new),
+            review: proposals.then(|| Review::paired(expires)),
         })
     }
 
@@ -151,6 +151,7 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.quit.store(true, Ordering::Release);
+        self.review = None;
         if let Some(worker) = self.worker.take() {
             worker.thread().unpark();
             let _ = worker.join();

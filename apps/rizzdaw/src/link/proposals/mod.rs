@@ -182,6 +182,7 @@ impl Receipt {
 
 pub(super) struct Review {
     epoch: Uuid,
+    expires: Instant,
     selection: Option<(Uuid, u64, Vec<ClipId>)>,
     receipts: Vec<Receipt>,
     reviewing: Option<Uuid>,
@@ -213,9 +214,15 @@ fn plan(session: &Session, payload: Payload) -> Option<ClipGain> {
 }
 
 impl Review {
+    #[cfg(test)]
     pub(super) fn new() -> Self {
+        Self::paired(Instant::now() + REVIEW_TIME)
+    }
+
+    pub(super) fn paired(expires: Instant) -> Self {
         Self {
             epoch: Uuid::new_v4(),
+            expires,
             selection: None,
             receipts: Vec::new(),
             reviewing: None,
@@ -282,7 +289,9 @@ impl Review {
             id,
             payload,
             state: State::Pending {
-                until: Instant::now() + REVIEW_TIME,
+                // One absolute cutoff follows this request into the render
+                // worker and comparison stream, even while the UI is stalled.
+                until: self.expires.min(Instant::now() + REVIEW_TIME),
                 change,
             },
         };
@@ -390,8 +399,9 @@ impl Review {
             return;
         };
         self.reviewing = None;
-        self.prepare = None;
-        self.preview = None;
+        // Closing a device can take time. Recheck both deadlines after
+        // teardown and again immediately before applying the edit.
+        self.cancel_preview();
         let Some(r) = self.receipts.iter_mut().find(|r| r.id == id) else {
             return;
         };

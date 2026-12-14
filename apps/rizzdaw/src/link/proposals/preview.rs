@@ -57,9 +57,12 @@ impl Preview {
         let job = thread::Builder::new()
             .name("gain-preview".into())
             .spawn(move || {
-                input.render(change, &mut || {
-                    cancel.load(Ordering::Acquire) || Instant::now() >= deadline
-                })
+                let mut stopped = || cancel.load(Ordering::Acquire) || Instant::now() >= deadline;
+                let mix = input.render(change, &mut stopped)?;
+                if stopped() {
+                    return Err("Cancelled or timed out");
+                }
+                Ok(mix)
             })
             .map_err(|_| "Cannot start preview worker")?;
         Ok(Self {
@@ -114,7 +117,7 @@ impl Preview {
         }
     }
 
-    fn poll(&mut self) {
+    fn poll(&mut self, until: Instant) {
         if matches!(&self.stage, Stage::Rendering(job) if job.is_finished()) {
             let failed = Stage::Failed("Worker stopped");
             if let Stage::Rendering(job) = std::mem::replace(&mut self.stage, failed) {
@@ -128,7 +131,7 @@ impl Preview {
             && !self.source.null
             && let Stage::Ready(mix) = &self.stage
         {
-            match Player::start(mix.monitor(self.matched).pair(), self.after) {
+            match Player::start_until(mix.monitor(self.matched).pair(), self.after, until) {
                 Ok(p) => self.player = Some(p),
                 Err(_) => self.stage = Stage::Failed("Check the default output and prepare again"),
             }
@@ -147,6 +150,15 @@ impl Preview {
 }
 
 impl Review {
+    pub(in crate::link) fn preparing_preview(&self) -> bool {
+        self.prepare.is_some()
+    }
+
+    pub(in crate::link) fn cancel_preview(&mut self) {
+        self.prepare = None;
+        self.preview = None;
+    }
+
     pub(super) fn show_preview(&mut self, ui: &mut egui::Ui, session: &Session, id: Uuid) {
         ui.horizontal_wrapped(|ui| {
             if let Some(p) = self.preview.as_mut().filter(|p| p.id == id) {
@@ -202,7 +214,7 @@ impl Review {
             }
         } else if let Some(p) = &mut self.preview {
             if p.source.current(s) {
-                p.poll();
+                p.poll(until);
             } else {
                 self.preview = None;
             }

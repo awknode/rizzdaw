@@ -45,6 +45,7 @@ fn preview_requires_local_intent_and_rechecks_on_every_poll() {
         "selection",
         "expired",
         "evict",
+        "other preview",
         "reject",
         "disconnect",
     ] {
@@ -83,6 +84,13 @@ fn preview_requires_local_intent_and_rechecks_on_every_poll() {
                 }
             }
             "evict" => s.audio.cache.evict(before.tracks()[0].clips()[0].media()),
+            "other preview" => {
+                review.cancel_preview();
+                assert_eq!(
+                    review.execute(s, Request::Poll(epoch, id))["state"],
+                    "pending"
+                );
+            }
             "reject" => {
                 review.decision = Some((id, false));
                 review.decide(s, true);

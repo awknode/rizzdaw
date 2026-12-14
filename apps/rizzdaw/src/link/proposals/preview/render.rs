@@ -223,7 +223,7 @@ impl Snapshot {
         let rate = if self.null {
             self.rate
         } else {
-            comparison::output_rate().map_err(|_| "No preview output")?
+            comparison::stereo_output_rate()?
         };
         if !(8000..=96000).contains(&rate) {
             return Err("Unsupported preview output rate");
