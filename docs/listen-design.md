@@ -106,7 +106,11 @@ inclusive. Report slope in dB/octave, null for fewer than two points.
    zero-extended delayed copy, divided by total energy. Multiply by
    `1 + 0.05 exp(−0.5 ((BPM−grid_bpm)/2)²)` when a grid exists. Choose
    maximum, lower BPM on ties. Null for fewer than three hits or zero score.
-3. Grid alignment = fraction of all onsets within 30 ms of a quarter beat.
+3. Grid alignment = fraction of all onsets within 30 ms (inclusive) of a
+   quarter-note beat (960 ticks), measured from the project origin. At
+   140 BPM and 44.1 kHz the beat spacing is 18,900 samples; a sixteenth
+   note at sample 4,725 is off the beat. Selecting a range does not reset
+   the beat grid.
    Half-time = fraction of snare hits within 30 ms of beat 3. No denominator
    → null. Separately set `snare_on_three` per bar for **any** such hit.
    J2/J3 count bars with a hit (≥90%); a single well-placed snare in 16 bars

@@ -35,7 +35,8 @@ fill in.
      time, and spectral tilt (a dB/oct regression from 100 Hz to 10 kHz).
   2. **Rhythm** (A2): onsets by flux peak-picking with an adaptive
      threshold; tempo (60–200 BPM) by onset autocorrelation, biased to the
-     project tempo when known; beat-grid alignment; and **half-time
+     project tempo when known; beat-grid alignment (±30 ms around absolute
+     960-tick beats, including the endpoints); and **half-time
      score** (the fraction of snare-band onsets within 30 ms of beat 3).
   3. **Modulation and wobble** (A3): per bar and per beat, the dominant
      periodicity of the wobble-band envelope (in dB, detrended), scored
