@@ -27,9 +27,17 @@ class FixtureSession:
         self.cache.clear()
 
     def remember(self, key, metadata, result):
+        # Make room before inserting. A single uncacheable record must not
+        # displace an otherwise usable session.
+        remaining = (4 << 20) - len(key) - len(metadata) - len(result)
+        if remaining < 0:
+            return
+        used = sum(len(k) + len(m) + len(r) for k, (m, r) in self.cache.items())
+        while len(self.cache) >= 16 or used > remaining:
+            oldest = next(iter(self.cache))
+            meta, body = self.cache.pop(oldest)
+            used -= len(oldest) + len(meta) + len(body)
         self.cache[key] = (metadata, result)
-        while len(self.cache) > 16 or sum(len(r) for _, r in self.cache.values()) > 4 << 20:
-            del self.cache[next(iter(self.cache))]
 
     def publish(self, request_id, identity, report=None, *, source='fixture', before_publish=None):
         if not self.enabled:
@@ -42,7 +50,7 @@ class FixtureSession:
             metadata = encoded(dict(version=1, source=source))
             result = result_bytes(report)
         line = b'{"jsonrpc":"2.0","id":' + encoded(request_id) + b',"result":' + result + b'}\n'
-        if len(result) > 1 << 20:
+        if len(line) > 1 << 20:
             raise ValueError('line budget')
         if before_publish:
             before_publish()
@@ -90,12 +98,19 @@ class ReportBudget(unittest.TestCase):
 
     def test_one_byte_over_on_miss_emits_and_retains_nothing(self):
         # Error has two false fields and one true, reversing success's lengths.
-        for ok, request_id, padding in [(True, 10, 524181), (False, 1, 524181)]:
+        for ok, request_id in [(True, 10), (False, 1)]:
             with self.subTest(ok=ok):
                 with self.assertRaisesRegex(ValueError, 'line budget'):
-                    self.session.publish(request_id, identity(), payload(padding, ok=ok))
+                    self.session.publish(request_id, identity(), payload(524181, ok=ok))
                 self.assertEqual(self.session.output.getvalue(), b'')
                 self.assertFalse(self.session.cache)
+
+    def test_error_at_limit_can_be_sent_but_never_cached(self):
+        self.session.publish(10, identity(), payload(524180, ok=False))
+        line = self.session.output.getvalue()
+        self.assertEqual(len(line), 1048576)
+        self.assertTrue(json.loads(line)['result']['isError'])
+        self.assertFalse(self.session.cache)
 
     def test_unicode_request_id_uses_outer_escaping(self):
         # Quoted supplementary character takes 14 wire bytes, not 6 UTF-8 bytes.
@@ -128,9 +143,19 @@ class ReportBudget(unittest.TestCase):
             self.session.publish(i, identity(i), payload())
         self.assertEqual(list(self.session.cache), [encoded(identity(i)) for i in range(1, 17)])
 
+    def test_single_oversized_record_bypasses_without_flushing(self):
+        self.session.publish(1, identity(), payload())
+        before = self.session.cache.copy()
+        key = identity(1)
+        key['settings']['tag'] = '🎵' * 350000  # 4,200,000 ASCII escape bytes alone
+        self.session.publish(2, key, payload())
+        self.assertEqual(self.session.cache, before)
+        self.assertEqual([json.loads(line)['id'] for line in
+                          self.session.output.getvalue().splitlines()], [1, 2])
+
     def test_nonfinite_never_reaches_output_or_cache(self):
         for value in (float('nan'), float('inf'), float('-inf')):
-            for field in ('key', 'metadata', 'report'):
+            for field in ('id', 'key', 'metadata', 'report'):
                 with self.subTest(value=value, field=field):
                     key, report = identity(), payload()
                     if field == 'key':
@@ -139,7 +164,7 @@ class ReportBudget(unittest.TestCase):
                         report['audio'] = [{'peak': value}]
                     source = value if field == 'metadata' else 'fixture'
                     with self.assertRaises(ValueError):
-                        self.session.publish(1, key, report, source=source)
+                        self.session.publish(value if field == 'id' else 1, key, report, source=source)
                     self.assertEqual(self.session.output.getvalue(), b'')
                     self.assertFalse(self.session.cache)
 
