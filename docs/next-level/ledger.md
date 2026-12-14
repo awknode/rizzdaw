@@ -445,3 +445,27 @@ Production Forge activation still requires verified print content.
   case. M7 `0c0b3e7` and X4 `5360d06` escalated for discrete edges. Pump
   `d785cbf` restores exact v1 admission at 2,796,202 samples of latency;
   42 tests passed in isolation, pending re-review.
+
+### Two Astra queues · owner scheduling change
+
+Supersedes per-card scheduling for this wave. Two Astra builders total, no
+additional concurrent reviewers or Flash jobs. Keep each task on its own
+branch, checkpoint each local commit, then test and hand off once per queue.
+Independent reviews follow in the same two-worker limit before acceptance.
+
+| Queue | Existing task worktrees in order | Combined checks |
+|---|---|---|
+| Audio | T-254 Squash → T-246 Auto Filter → T-252 M7/A3 rate measurements → T-248 V6 FM (NL2) | DSP, detector, Pump transport, RT, strict Clippy |
+| Studio | T-235 W1 modal gesture → T-259 K7 generators → T-258 A5 corrections → T-231 B6 mixer VM and controls | Composition, critique, agent, mixer UI and host, strict Clippy |
+
+Coordinator files: `/tmp/opencode/nl1-8894eaf/two-astra/` (README, queue
+checkpoints, original dirty patches and `batch.py`). Both initial overlays
+passed `--check-overlay` on `70f8608`. Each batch freezes its four heads and
+uses the shared heavy build lock with two compile jobs. No quick lane.
+On restart recover the recorded heads and named service logs before resuming.
+
+Pre-cutover: Pump re-review `3cb5c04` → `8da74d6`, M2 `8e7b9bd` → `d43999f`,
+M7 `86aa736` → `70f8608`. `cfa3b9b` combined Linux run: 237 passed, seven
+failed (six shell images and one modal fader test), one ignored; scoped
+strict Clippy and all three new save regressions passed. B5 `6870dae` passed
+10 agent and five v2 cases plus strict CLI Clippy. No new card acceptance.
