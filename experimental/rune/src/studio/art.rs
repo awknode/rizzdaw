@@ -124,7 +124,7 @@ impl Palette {
             )
             .child(
                 self.label(
-                    format!("{:.1} BPM    /    4:4", s.song.doc().tempo().get()),
+                    format!("{:.1} BPM    /    4/4", s.song.doc().tempo().get()),
                     13.,
                     650.,
                     self.accent,
@@ -147,6 +147,7 @@ impl Palette {
                     s.style == style,
                     move |s| s.style = style,
                 )
+                .focus_selected(s.style == style)
                 .absolute(w - (310. - 100. * i as f32) * u, 12. * u),
             );
         }
@@ -157,13 +158,7 @@ impl Palette {
                     if s.playing { "Pause" } else { "Play" },
                     66.,
                     s.playing,
-                    |s| {
-                        if s.playing {
-                            s.run(|c| c.stop())
-                        } else {
-                            s.run(|c| c.play())
-                        }
-                    },
+                    Studio::toggle,
                 )
                 .absolute(530. * u, 12. * u),
             )
@@ -183,6 +178,32 @@ impl Palette {
                     .live_text(&s.readout)
                     .absolute(671. * u, 18. * u),
             );
+        let meter_width = (w - 1128. * u).clamp(0., 230. * u);
+        s.meter_width.set(meter_width);
+        if meter_width > 60. * u {
+            for (side, level) in s.master.iter().enumerate() {
+                let y = (18. + 9. * side as f32) * u;
+                head = head.child(
+                    el().size(meter_width, 5. * u)
+                        .absolute(800. * u, y)
+                        .fill(self.grid)
+                        .clip_soft(1.)
+                        .child(
+                            el().size(meter_width, 5. * u)
+                                .absolute(0., 0.)
+                                .fill(self.accent)
+                                .live_offset(level),
+                        ),
+                );
+                for db in [12., 6., 3.] {
+                    head = head.child(
+                        el().size(1., 5. * u)
+                            .absolute(800. * u + meter_width * (1. - db / 60.), y)
+                            .fill(self.bg),
+                    );
+                }
+            }
+        }
         let strip = el()
             .size(w, 36. * u)
             .absolute(0., 52. * u)
@@ -345,21 +366,31 @@ impl Palette {
             let strong = bar % 4 == 0;
             if strong {
                 lines = lines.rect(
+                    [bx, 0., (4. * BAR * ppt).min(width - bx), 2. * u],
+                    self.accent.alpha(0.54),
+                );
+            }
+            if strong {
+                lines = lines.rect(
                     [bx, ruler, (BAR * ppt * 4.).min(width - bx), h - ruler],
                     self.panel.alpha(if bar % 8 == 0 { 0.42 } else { 0.1 }),
                 );
             }
             lines = lines.rect(
-                [bx, 0., 1., h],
-                self.grid.alpha(if strong { 1. } else { 0.65 }),
+                [bx, 0., if strong { 1.5 } else { 1. }, h],
+                if strong {
+                    self.dim.alpha(0.46)
+                } else {
+                    self.grid.alpha(0.65)
+                },
             );
             if bx + 21. * u < width {
                 body = body.child(
                     self.label(
                         (bar + 1).to_string(),
-                        11.,
-                        600.,
-                        if strong { self.ink } else { self.dim },
+                        if strong { 13. } else { 11. },
+                        if strong { 750. } else { 550. },
+                        if strong { self.accent } else { self.dim },
                     )
                     .key(format!("bar-{bar}"))
                     .role("button")
@@ -367,8 +398,8 @@ impl Palette {
                     .focusable(false)
                     .focus_ring(2., 0., self.accent)
                     .on_press(move |s: &mut Studio| s.seek((bar as f32 * BAR) as i64))
-                    .size(22. * u, 20. * u)
-                    .absolute(x + bx + 4. * u, 7. * u),
+                    .size(24. * u, 24. * u)
+                    .absolute(x + bx + 4. * u, 6. * u),
                 );
             }
         }
@@ -591,7 +622,12 @@ impl Palette {
         } else {
             format!("{} EVENTS", s.song.events(c).len())
         };
-        let x = self.sidebar() + 16. * u;
+        let notes = s.song.events(c);
+        let mut pitches: Vec<_> = notes.iter().map(|n| n.key).collect();
+        pitches.sort_unstable();
+        pitches.dedup();
+        let x = self.sidebar() + 44. * u;
+        panel = panel.child(el().size(3. * u, h).fill(color).absolute(0., 0.));
         panel = panel
             .child(
                 self.label("CLIP INSPECTOR", 10., 700., self.accent)
@@ -652,8 +688,39 @@ impl Palette {
                 );
             }
         }
-        for i in 1..8 {
-            grid = grid.rect([0., height * i as f32 / 8., area, 1.], self.grid.alpha(0.5));
+        if let (Some(low), Some(high)) = (pitches.first(), pitches.last()) {
+            let span = (high - low).max(1) as f32;
+            let mut prev = -20. * u;
+            for key in pitches.iter().rev() {
+                let y =
+                    height * (0.07 + 0.74 * (high - key) as f32 / span) + (height * 0.035).min(6.);
+                grid = grid.rect([0., y, area, 1.], self.grid.alpha(0.55));
+                if y - prev >= 13. * u {
+                    let name = if *high < 16 {
+                        format!("P{:02}", key + 1)
+                    } else {
+                        let pc = [
+                            "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+                        ][usize::from(*key) % 12];
+                        format!("{pc}{}", i16::from(*key) / 12 - 1)
+                    };
+                    panel = panel.child(
+                        self.label(name, 10., 650., self.dim)
+                            .absolute(x - 32. * u, y + 17. * u),
+                    );
+                    prev = y;
+                }
+            }
+            grid = grid.rect(
+                [0., height * 0.88, area, height * 0.12],
+                self.grid.alpha(0.24),
+            );
+            panel = panel.child(
+                self.label("VEL", 9., 700., self.dim)
+                    .absolute(x - 32. * u, 18. * u + height * 0.94),
+            );
+        } else {
+            grid = grid.rect([0., height * 0.5, area, 1.], self.grid);
         }
         let shape = marks(
             &s.song,
@@ -670,6 +737,7 @@ impl Palette {
         );
         panel.child(
             canvas(shape.view_box(area, height))
+                .label(format!("{}: {} over {:.2} beats", c.name(), info, beats))
                 .size(area, height)
                 .absolute(x, 23. * u),
         )

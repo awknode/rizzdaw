@@ -71,8 +71,11 @@ fn notes(fields: &serde_json::Map<String, Value>) -> Vec<Note> {
 
 impl Score {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
-        let path = path.canonicalize()?;
-        let ctl = Controller::open(path, std::env::var("RIZZ_AUDIO").as_deref() != Ok("1"))?;
+        Self::load(path, std::env::var("RIZZ_AUDIO").as_deref() != Ok("1"))
+    }
+
+    pub fn load(path: &Path, null: bool) -> anyhow::Result<Self> {
+        let ctl = Controller::open(path.canonicalize()?, null)?;
         let doc = ctl.project();
         let index = ClipIndex::new(doc.tracks().iter().enumerate().flat_map(|(track, t)| {
             t.clips().iter().enumerate().map(move |(clip, c)| ClipSpan {

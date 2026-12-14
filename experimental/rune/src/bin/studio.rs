@@ -1,6 +1,10 @@
 //! Interactive arrangement explorer, using the real document and native Rune shapes.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+#[path = "../studio/journey.rs"]
+mod journey;
+
 #[path = "../studio/art.rs"]
 mod art;
 #[path = "../studio/score.rs"]
@@ -25,6 +29,10 @@ pub struct Studio {
     viewport: Cell<(f32, f32, f32)>,
     playing: bool,
     position: i64,
+    master: [Live<[f32; 2]>; 2],
+    meter_width: Cell<f32>,
+    lost: bool,
+    inspector_offset: f32,
     null: bool,
     pending: u8,
     notice: String,
@@ -52,6 +60,10 @@ impl Studio {
             viewport: Cell::default(),
             playing: false,
             position: 0,
+            master: std::array::from_fn(|_| Live::new([-512., 0.])),
+            meter_width: Cell::default(),
+            lost: false,
+            inspector_offset: 0.,
             null,
             pending: 0,
             notice: String::new(),
@@ -67,6 +79,14 @@ impl Studio {
 
     fn seek(&mut self, tick: i64) {
         self.run(|ctl| ctl.seek(tick));
+    }
+
+    fn toggle(&mut self) {
+        if self.playing {
+            self.run(Controller::stop);
+        } else {
+            self.run(Controller::play);
+        }
     }
 
     fn save(&mut self) {
@@ -88,16 +108,39 @@ impl Studio {
 }
 
 fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
-    if !s.playing && s.pending == 0 {
+    if s.lost {
         return false;
     }
     let info = s.song.ctl.telemetry();
+    if info.device_lost || info.status.fault_reset {
+        s.lost = true;
+        s.playing = false;
+        s.notice = "Audio unavailable. Save a copy and reopen the session.".into();
+        for side in &s.master {
+            side.set([-512., 0.]);
+        }
+        return true;
+    }
     let was = s.playing;
     s.playing = info.status.playing;
+    if !was && !s.playing && s.pending == 0 {
+        if !s.null {
+            tx.wake_after(std::time::Duration::from_millis(550));
+        }
+        return false;
+    }
     s.position = info.position_ticks;
     s.cursor_position();
     let beat = s.position / rizz_core::PPQ;
-    let peak = info.master.map_or(0., |m| m.peak_l.max(m.peak_r));
+    let levels = info
+        .master
+        .filter(|_| s.playing)
+        .map_or([0., 0.], |m| [m.peak_l, m.peak_r]);
+    for (binding, amp) in s.master.iter().zip(levels) {
+        let fraction = ((20. * amp.max(0.001).log10() + 60.) / 60.).clamp(0., 1.);
+        binding.set([(fraction - 1.) * s.meter_width.get(), 0.]);
+    }
+    let peak = levels[0].max(levels[1]);
     let level = if peak > 0.00001 {
         format!("{:.1}", 20. * peak.log10())
     } else {
@@ -112,6 +155,8 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     s.pending = s.pending.saturating_sub(1);
     if s.playing || s.pending > 0 {
         tx.wake_after(std::time::Duration::from_millis(24));
+    } else if !s.null {
+        tx.wake_after(std::time::Duration::from_millis(550));
     }
     was != s.playing
 }
@@ -125,11 +170,13 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let bottom = if !s.detail {
         0.0
     } else {
-        h * match s.style {
-            Style::Precision => 0.265,
-            Style::Instrument => 0.33,
-            Style::Minimal => 0.19,
-        }
+        (s.inspector_offset
+            + h * match s.style {
+                Style::Precision => 0.265,
+                Style::Instrument => 0.33,
+                Style::Minimal => 0.19,
+            })
+        .clamp(134. * scale, h * 0.56)
     };
     let song = &s.song;
     let mut tree = el().key("studio").w_full().h_full().fill(palette.bg);
@@ -144,6 +191,37 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             palette
                 .detail(s, w, bottom)
                 .absolute(0.0, h - bottom - footer),
+        );
+        tree = tree.child(
+            el().key("resize-inspector")
+                .role("slider")
+                .label("Inspector height")
+                .focusable(true)
+                .focus_ring(2., -2., palette.accent)
+                .size(w, 10. * scale)
+                .absolute(0., h - bottom - footer - 5. * scale)
+                .center()
+                .hover_fill(palette.accent.alpha(0.22))
+                .on_step(move |s: &mut Studio, delta, _| {
+                    s.inspector_offset =
+                        (s.inspector_offset + delta as f32 * 12.).clamp(-h * 0.15, h * 0.25)
+                })
+                .on_drag(move |s: &mut Studio, d, tx| {
+                    if d.phase == rune::Phase::Down {
+                        d.data = s.inspector_offset;
+                    }
+                    s.inspector_offset = if d.cancelled() {
+                        d.data
+                    } else {
+                        (d.data - d.dy).clamp(-h * 0.15, h * 0.25)
+                    };
+                    tx.instant();
+                })
+                .child(
+                    el().size(52. * scale, 3. * scale)
+                        .radius(1.5)
+                        .fill(palette.dim),
+                ),
         );
     }
     let footer_text = if !s.notice.is_empty() {
@@ -169,7 +247,9 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             .child(
                 palette
                     .label(
-                        if s.null {
+                        if s.lost {
+                            "AUDIO OFFLINE"
+                        } else if s.null {
                             "NULL AUDIO    /    LINK OFFLINE"
                         } else {
                             "DEVICE    /    LINK OFFLINE"
@@ -194,6 +274,15 @@ fn main() -> anyhow::Result<()> {
     AppSpec {
         min_size: Some((1100., 620.)),
         poll: Some(poll),
+        on_key: Some(|s: &mut Studio, event, _| {
+            match &event.key {
+                rune::Key::Text(k) if k == " " && !event.mods.cmd => s.toggle(),
+                rune::Key::Command('z') if !event.mods.shift => s.run(|c| c.undo().map(|_| ())),
+                rune::Key::Command('z' | 'y') => s.run(|c| c.redo().map(|_| ())),
+                _ => return false,
+            }
+            true
+        }),
         scenes: &[
             ("precision", |s: &mut Studio| s.style = Style::Precision),
             ("instrument", |s| s.style = Style::Instrument),
