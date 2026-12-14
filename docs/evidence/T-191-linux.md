@@ -1,7 +1,7 @@
 # T-191 / I2 — strip ownership and deadline model
 
 Base `d87451eab8bc2c5a9a1428314bdf3b0a0023fe84`, red `20f9569`, code
-`01c16b6`, branch `task/T-191-I2`. Independent review pending. Linux
+`01c16b6`, branch `task/T-191-I2`. Review follow-up below. Linux
 6.12.113+deb13-cloud-amd64 x86_64, debug tests, shared host. The entire
 module is `cfg(test)`. Both builds ship the same serial path; zero worker
 threads, no production scheduler storage or callback operations, no format,
@@ -109,3 +109,27 @@ callback deadline or R-PERF evidence. No release worker path to benchmark.
 Targeted dispatch only: app/CLI, persistence fault injection, full Linux and
 Windows gates, Q1/Q2, device/soak, listening, actual worker shutdown,
 cross-thread stress, DSP re-prime/fade and live telemetry not run.
+
+## Independent review follow-up
+
+From `debf175`, tests `f1984fa`, implementation `9262a8a`. Revised tests.rs
+SHA-256 `deaa2ad79ca40712692449bf8bbb9942e36b2425f121ccf1ebb64baa831674f0`.
+Generation must advance 1 → 2 → 3 across segment and block reuse, continue
+through 32 swaps and stay unspent on failed enqueue. Replay with only the
+previous generation substituted must fail at start, finish and reclaim.
+
+Replaced the external retirement flag with non-clone plan owners, pending
+SPSC capacity 3, retired SPSC capacity 1 and fixed active/staged/held slots.
+The seven-plan test checks a rejected submission during a miss, then two
+bursts with the collector stalled. The first stall leaves 1 active, 2 retired,
+3 held and 4 staged. Each drain advances the staged winner until 7 installs
+and 1 occupies the hold. Guarded swaps have no allocator calls. Per-owner
+counters check no early drops and exactly one collector drop each in order
+2,3,4,5,6,1,7 (last at clean shutdown). This is a deterministic compatible
+plan model; no live threads or production queue changes.
+
+Same prefix as above. On the revised code `cargo test --locked -p rizz-engine
+--lib scheduler --quiet` exited 0 (8 passed, 0 ignored, 52 filtered),
+`cargo clippy --locked -p rizz-engine --lib --tests --quiet -- -D warnings`,
+`cargo fmt -p rizz-engine -- --check` and `git diff --check` exited 0.
+Broader results above apply to the original candidate. Target removed.
