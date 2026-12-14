@@ -1,11 +1,19 @@
 """T-198: saved-project workshop fixtures only. No CLI or tool registration."""
 import hashlib
 import importlib.util
+import io
 import json
+import math
+import os
 from pathlib import Path
+import stat
+import struct
+import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import wave
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,13 +32,72 @@ def digest(data):
 
 
 def capture(root, song, revision):
+    """Test double for known JSON fixtures in a private tree, not a safe opener."""
+    if not bridge.ordinary(root, directory=True):
+        raise Refusal('root')
     path = bridge.workshop_path(root, song, bridge.project_name)
     if not path or not bridge.ordinary(path):
         raise Refusal('project')
     data = path.read_bytes()
     if digest(data) != revision:
         raise Refusal('stale')
-    return data
+    doc = json.loads(data, object_pairs_hook=bridge.unique_object)['project']
+    for bus in [doc['master'], *doc['tracks']]:
+        if any(not d['type'].startswith('builtin.') for d in bus['devices']):
+            raise Refusal('device')
+    if doc['extensions']:
+        raise Refusal('unknown dependencies')
+    # Conservative subset: portable identical spellings, never try a fallback.
+    # Count depth from the workshop, not from the project directory.
+    prefix = song.rpartition('/')[0]
+    assets = []
+    for item in doc['media']:
+        rel = item.get('rel_path')
+        if not rel or rel != item['abs_path']:
+            raise Refusal('path')
+        wav = bridge.input_wav(root, f'{prefix}/{rel}' if prefix else rel)
+        if not wav:
+            raise Refusal('path')
+        raw = wav.read_bytes()
+        # The fake substitutes SHA-256 for both BLAKE3 fields. Never send to CLI.
+        if digest(raw) != item['blake3']:
+            raise Refusal('media changed')
+        assets.append((item['id'], raw))
+    return data, tuple(assets)
+
+
+class FakeSession:
+    """Exercise hit/publication ordering. No renderer, file writes or transport."""
+    def __init__(self):
+        self.cache = {}
+        self.enabled = True
+        self.renders = 0
+
+    def revoke(self):
+        self.enabled = False
+        self.cache.clear()
+
+    def remember(self, key, report):
+        self.cache[key] = report
+        while len(self.cache) > 16 or sum(map(len, self.cache.values())) > 4 << 20:
+            del self.cache[next(iter(self.cache))]
+
+    def review(self, snapshot, settings, before_publish=lambda: None):
+        if not self.enabled:
+            raise Refusal('disabled')
+        project, media = snapshot()
+        key = (digest(project), tuple((mid, digest(raw)) for mid, raw in media), settings)
+        result = self.cache.get(key)
+        if result is None:
+            self.renders += 1
+            result = f'fake report {self.renders}'.encode()
+        before_publish()
+        if not self.enabled:
+            raise Refusal('disabled')
+        if snapshot() != (project, media):
+            raise Refusal('changed')
+        self.remember(key, result)
+        return result
 
 
 class Workshop(unittest.TestCase):
@@ -49,6 +116,9 @@ class Workshop(unittest.TestCase):
             (self.root / name).write_bytes(data)
             item.update(rel_path=name, abs_path=name, blake3=digest(data))
         self.save()
+        self.session = FakeSession()
+        self.settings = ('master+dry', (self.project['tracks'][0]['id'],), 0, 960,
+                         44100, 512, 'build-A', 'range-v1.1', 'dry-centered')
 
     def save(self):
         data = bridge.encode(self.doc).encode()
@@ -58,12 +128,288 @@ class Workshop(unittest.TestCase):
     def snapshot(self):
         return capture(self.root, self.song.relative_to(self.root).as_posix(), self.revision)
 
+    def test_existing_permissions_do_not_advertise_review(self):
+        for write in (False, True):
+            for live in (False, True):
+                for transport in (False, True):
+                    catalog = bridge.tools(write, live, transport)
+                    self.assertIn('rizz_inspect', catalog)
+                    self.assertNotIn('rizz_review', catalog)
+                    self.assertNotIn('rizz_render', catalog)
+
+    def test_nested_paths_and_depth_from_root(self):
+        folder = self.root / 'Takes'
+        folder.mkdir()
+        (self.root / 'Pads.wav').rename(folder / 'Pads.wav')
+        self.media[1].update(rel_path='Takes/Pads.wav', abs_path='Takes/Pads.wav')
+        self.save()
+        self.assertEqual(self.snapshot()[1][1][1], b'fixture:Pads.wav')
+        for name in ('../Pads.wav', '/Pads.wav', 'Takes/../Pads.wav', 'Takes//Pads.wav',
+                     'Takes/./Pads.wav', 'Takes/deep/Pads.wav', r'C:\Pads.wav',
+                     r'\\host\Pads.wav', 'Takes/NUL.wav', 'Takes/Pads.wav:x', '.hidden.wav'):
+            with self.subTest(name=name):
+                self.media[1].update(rel_path=name, abs_path=name)
+                self.save()
+                with self.assertRaisesRegex(Refusal, 'path'):
+                    self.snapshot()
+        self.song = self.song.rename(folder / self.song.name)
+        (self.root / 'Kick.wav').rename(folder / 'Kick.wav')
+        self.media[1].update(rel_path='Pads.wav', abs_path='Pads.wav')
+        self.save()
+        self.assertEqual(len(self.snapshot()[1]), 2)
+        (folder / 'Extra').mkdir()
+        (folder / 'Pads.wav').rename(folder / 'Extra/Pads.wav')
+        self.media[1].update(rel_path='Extra/Pads.wav', abs_path='Extra/Pads.wav')
+        self.save()
+        with self.assertRaisesRegex(Refusal, 'path'):
+            self.snapshot()
+
     def test_even_unused_absolute_fallback_refused(self):
         self.project['tracks'][1]['clips'].clear()
         self.media[1]['abs_path'] = str(self.root.parent / 'Pads.wav')
         self.save()
         with self.assertRaisesRegex(Refusal, 'path'):
             self.snapshot()
+
+    def test_external_disabled_and_unknown_dependencies_before_media(self):
+        (self.root / 'Kick.wav').unlink()
+        for bus in [self.project['master'], *self.project['tracks']]:
+            bus['devices'].append(self.plugin)
+            self.save()
+            with self.assertRaisesRegex(Refusal, 'device'):
+                self.snapshot()
+            bus['devices'].pop()
+        self.project['extensions']['unknown'] = {'sample': {'path': '../Pads.wav'}}
+        self.save()
+        with self.assertRaisesRegex(Refusal, 'unknown'):
+            self.snapshot()
+
+    def test_project_and_muted_media_links_even_with_identical_bytes(self):
+        for path, reason in [(self.song, 'project'), (self.root / 'Pads.wav', 'path')]:
+            other = path.rename(self.root.parent / path.name)
+            for link in (path.hardlink_to, path.symlink_to):
+                with self.subTest(path=path.name, kind=link.__name__):
+                    link(other)
+                    with self.assertRaisesRegex(Refusal, reason):
+                        self.snapshot()
+                    path.unlink()
+            other.rename(path)
+
+    def test_redirected_parent_and_simulated_reparse(self):
+        folder = self.root / 'Takes'
+        (self.root / 'Pads.wav').rename(self.root.parent / 'Pads.wav')
+        folder.symlink_to(self.root.parent, target_is_directory=True)
+        self.media[1].update(rel_path='Takes/Pads.wav', abs_path='Takes/Pads.wav')
+        self.save()
+        with self.assertRaisesRegex(Refusal, 'path'):
+            self.snapshot()
+        redirected = SimpleNamespace(st_mode=stat.S_IFDIR, st_nlink=1,
+                                     st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        with patch.object(type(folder), 'lstat', return_value=redirected):
+            self.assertFalse(bridge.ordinary(folder, directory=True))
+
+    def review(self, **kwargs):
+        return self.session.review(self.snapshot, self.settings, **kwargs)
+
+    def test_hits_rehash_same_size_same_timestamp_and_check_moved_files(self):
+        for path, reason in [(self.song, 'stale'), (self.root / 'Pads.wav', 'media changed')]:
+            with self.subTest(path=path.name):
+                self.review()
+                original, stamp = path.read_bytes(), path.stat()
+                path.write_bytes(original[:-1] + b'!')
+                os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                self.assertEqual(path.stat().st_mtime_ns, stamp.st_mtime_ns)
+                with self.assertRaisesRegex(Refusal, reason):
+                    self.review()
+                path.write_bytes(original)
+        (self.root / 'Pads.wav').rename(self.root / 'Moved.wav')
+        with self.assertRaisesRegex(Refusal, 'path'):
+            self.review()
+        self.assertEqual(self.session.renders, 1)
+
+    def test_revalidate_before_publication_on_miss_and_hit(self):
+        wav = self.root / 'Pads.wav'
+        original = wav.read_bytes()
+        with self.assertRaisesRegex(Refusal, 'media changed'):
+            self.review(before_publish=lambda: wav.write_bytes(b'changed'))
+        self.assertFalse(self.session.cache)
+        wav.write_bytes(original)
+        self.review()
+        with self.assertRaisesRegex(Refusal, 'stale'):
+            self.review(before_publish=lambda: self.song.write_bytes(b'new revision'))
+        self.assertEqual(self.session.renders, 2)
+
+    def test_new_link_blocks_cached_report_even_if_bytes_match(self):
+        self.review()
+        wav = self.root / 'Pads.wav'
+        alias = self.root.parent / 'alias.wav'
+        with self.assertRaisesRegex(Refusal, 'path'):
+            self.review(before_publish=lambda: alias.hardlink_to(wav))
+        with self.assertRaisesRegex(Refusal, 'path'):
+            self.review()
+        self.assertEqual(self.session.renders, 1)
+
+    def test_revocation_and_cancellation_discard_work(self):
+        def cancel():
+            raise Refusal('cancelled')
+
+        with self.assertRaisesRegex(Refusal, 'cancelled'):
+            self.review(before_publish=cancel)
+        self.assertFalse(self.session.cache)
+        self.review()
+        with self.assertRaisesRegex(Refusal, 'disabled'):
+            self.review(before_publish=self.session.revoke)
+        self.assertFalse(self.session.cache)
+        with self.assertRaisesRegex(Refusal, 'disabled'):
+            self.review()
+
+    def test_cache_key_and_session_isolation(self):
+        first = self.review()
+        self.assertEqual(self.review(), first)
+        changes = ('mix', (), 1, 1920, 48000, 256, 'build-B', 'range-v2', 'other')
+        for i, value in enumerate(changes):
+            variant = self.settings[:i] + (value,) + self.settings[i + 1:]
+            self.assertNotEqual(self.session.review(self.snapshot, variant), first)
+        self.project['title'] = 'New mix'
+        self.save()
+        self.assertNotEqual(self.review(), first)
+        self.session = FakeSession()
+        self.review()
+        self.assertEqual(self.session.renders, 1)
+
+    def test_cache_count_and_payload_bytes_evict_oldest(self):
+        for i in range(17):
+            self.session.remember(i, b'ok')
+        self.assertEqual(list(self.session.cache), list(range(1, 17)))
+        for i in range(17, 25):
+            self.session.remember(i, b'x' * (512 << 10))
+        self.assertEqual(list(self.session.cache), list(range(17, 25)))
+        self.session.remember(25, b'x')
+        self.assertEqual(list(self.session.cache), list(range(18, 26)))
+
+
+# Selected CLI fields from docs/evidence/T-202-musical-linux.md (six decimals).
+# These are observations, not complete CLI responses or new render results.
+TRACK = '5b23d5cd-5ee4-5a18-81be-a8968a04c103'
+OBSERVATIONS = (
+    ('144fe8dadcb8aea626b3fa2f4c801c51ad24e2fa5f13506f335adb2841bc0903', -2,
+     (-5.756011, -18.561187, -17.572530), (-7.989719, -21.578091, -18.965080)),
+    ('5552df1d10bafbaf44caedd0089ee0d38319f5c47797a7a5c4eaef896f106c4c', -3,
+     (-5.804706, -18.666235, -17.724585), (-8.989719, -22.578091, -19.965080)),
+)
+METERS = ('sample_peak_dbfs', 'rms_dbfs', 'integrated_lufs')
+
+
+def observed_report(observation):
+    revision, _, master, dry = observation
+    return dict(ok=True, version=1, revision=revision, block_frames=512, report=dict(
+        sample_rate_hz=48000, ppq=960, ticks=dict(start=3840, end=15360),
+        frames=dict(start=96000, end=384000), audio=[
+            dict(tap={'source': 'master'}, **dict(zip(METERS, master))),
+            dict(tap={'source': 'independent_dry', 'track_id': TRACK}, **dict(zip(METERS, dry))),
+        ]))
+
+
+def public_levels(reply, revision):
+    """Model a narrow projection: only validated numeric readings, no peer text."""
+    if reply.get('ok') is not True or reply.get('revision') != revision:
+        raise Refusal('unavailable')
+    taps = reply['report']['audio']
+    if [row['tap'] for row in taps] != [{'source': 'master'},
+                                        {'source': 'independent_dry', 'track_id': TRACK}]:
+        raise Refusal('tap')
+    levels = [{k: row[k] for k in METERS} for row in taps]
+    for row in levels:
+        for value in row.values():
+            if value is not None and (type(value) not in (float, int) or not math.isfinite(value)):
+                raise Refusal('reading')
+    return dict(ok=True, master=levels[0], independent_dry=levels[1])
+
+
+def night_market(name):
+    # Read tracked bytes without expanding sparse worktrees.
+    path = 'examples/night-market/' + name
+    if (ROOT / path).is_file():
+        return (ROOT / path).read_bytes()
+    return subprocess.check_output(['git', 'cat-file', 'blob', 'HEAD:' + path], cwd=ROOT, timeout=30)
+
+
+class Reports(unittest.TestCase):
+    def test_existing_timeout_is_sanitized_without_retry(self):
+        command = ['fixture', '/private/hidden.wav']
+        timeout = subprocess.TimeoutExpired(command, 30, stderr=b'secret-token')
+        with patch.object(bridge.subprocess, 'run', side_effect=timeout) as run:
+            with patch.object(bridge, 'execute', side_effect=lambda *_: bridge.invoke(command)):
+                result = bridge.call(None, 'fixture', {})
+        run.assert_called_once_with(command, input=b'', capture_output=True, timeout=30)
+        self.assertTrue(result['isError'])
+        self.assertEqual(result['structuredContent']['error']['code'], 'timeout')
+        for secret in (command[1], 'secret-token'):
+            self.assertNotIn(secret, bridge.encode(result))
+
+    def test_real_project_and_independent_pcm_levels(self):
+        source = night_market('Night Market.rizz.json')
+        self.assertEqual(digest(source), '37ca8816bb0d8f980e212ce43ce771388ad50b0a4d2639e900714841d165b996')
+        project = json.loads(source)['project']
+        track, = [t for t in project['tracks'] if t['id'] == TRACK]
+        clip = track['clips'][0]
+        media, = [m for m in project['media'] if m['id'] == clip['media']]
+        self.assertEqual(media['rel_path'], 'glass-tide.wav')
+        self.assertEqual([clip[k] for k in ('gain_db', 'start_ticks', 'length_ticks',
+                         'source_offset_frames', 'fade_in_ticks', 'fade_out_ticks')], [-2, 0, 15360, 0, 0, 0])
+        self.assertEqual((project['tempo_bpm'], project['ppq']), (120, 960))
+        with wave.open(io.BytesIO(night_market('glass-tide.wav'))) as wav:
+            self.assertEqual((wav.getnchannels(), wav.getframerate(), wav.getsampwidth(),
+                              wav.getnframes()), (2, 48000, 2, 384000))
+            wav.setpos(96000)
+            pcm = wav.readframes(288000)
+        self.assertEqual(len(pcm), 288000 * 4)
+        peak = power = 0
+        for sample, in struct.iter_unpack('<h', pcm):
+            peak = max(peak, abs(sample))
+            power += sample * sample
+        # Stereo PCM16, centre balance sends each channel at 1/sqrt(2).
+        for obs in OBSERVATIONS:
+            dry = public_levels(observed_report(obs), obs[0])['independent_dry']
+            self.assertAlmostEqual(dry['sample_peak_dbfs'], 20 * math.log10(peak / 32768 / math.sqrt(2))
+                                   + obs[1], delta=0.0001)
+            self.assertAlmostEqual(dry['rms_dbfs'], 10 * math.log10(power / 576000 / 32768**2 / 2)
+                                   + obs[1], delta=0.0001)
+
+    def test_redact_both_representations_and_refuse_untrusted_readings(self):
+        revision = OBSERVATIONS[0][0]
+        reply = observed_report(OBSERVATIONS[0])
+        secret = '/private/hidden.wav'
+        reply['report']['audio'][1].update(samples=[123456789], warnings=[secret], integrated_lufs=None)
+        reply.update(path=secret, plugin_state='secret-token')
+        clean = public_levels(reply, revision)
+        with patch.object(bridge, 'execute', return_value=clean):
+            result = bridge.call(None, 'fixture', {})
+        self.assertEqual(json.loads(result['content'][0]['text']), result['structuredContent'])
+        self.assertIsNone(result['structuredContent']['independent_dry']['integrated_lufs'])
+        for marker in (secret, '123456789', 'secret-token'):
+            self.assertNotIn(marker, bridge.encode(result))
+        with self.assertRaisesRegex(Refusal, 'unavailable'):
+            public_levels(observed_report(OBSERVATIONS[1]), revision)
+        with self.assertRaisesRegex(Refusal, 'unavailable'):
+            public_levels(bridge.failure('io', secret), revision)
+        for bad in (secret, False, float('nan'), float('inf'), [0, 1]):
+            reply['report']['audio'][0]['rms_dbfs'] = bad
+            with self.assertRaisesRegex(Refusal, 'reading'):
+                public_levels(reply, revision)
+
+    def test_line_limit_counts_both_copies_and_newline(self):
+        self.assertEqual((bridge.MAX_LINE, bridge.TIMEOUT), (1048576, 30))
+
+        def wire_size(size):
+            with patch.object(bridge, 'execute', return_value=dict(ok=True, padding='x' * size)):
+                result = bridge.call(None, 'fixture', {})
+            envelope = dict(jsonrpc='2.0', id=1, result=result)
+            return len(json.dumps(envelope, separators=(',', ':')).encode('ascii') + b'\n')
+
+        room = (1048576 - wire_size(0)) // 2
+        self.assertLessEqual(wire_size(room), 1048576)
+        self.assertGreater(wire_size(room + 1), 1048576)
 
 
 if __name__ == '__main__':
