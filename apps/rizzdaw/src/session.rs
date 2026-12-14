@@ -25,6 +25,7 @@ mod freeze;
 mod fx;
 mod live_params;
 mod mix;
+pub mod rack;
 pub(crate) mod track_tone;
 
 #[cfg(test)]
@@ -327,6 +328,7 @@ impl Session {
         for data in ext.tracks.values_mut() {
             data.remove("org.rizzdaw.mix");
             data.remove(track_tone::KEY);
+            data.remove(rizz_engine::mix::MusicRack::KEY);
         }
         // As with track patches, unlink must survive a subsequent save.
         for data in ext.clips.values_mut() {

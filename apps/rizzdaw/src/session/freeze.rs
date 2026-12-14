@@ -18,6 +18,9 @@ impl Session {
         }
         if frozen {
             let track = self.document().track(id).ok_or("Missing track")?;
+            if rizz_engine::mix::MusicRack::read(track)?.is_some_and(|rack| !rack.bypass) {
+                return Err("Bypass Rizz Rack before freezing the source instrument.".into());
+            }
             if track.devices().iter().any(|d| matches!(d.kind(),DeviceKind::Clap {instance, ..} if self.host().is_instrument(*instance) || self.host().is_missing(*instance))) {
                 return Err("Freeze supports native tones. Print the CLAP instrument to audio first.".into());
             }
