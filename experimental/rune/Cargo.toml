@@ -39,6 +39,10 @@ winit = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6
 sctk-adwaita = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3" }
 parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "be411453add75cc6c9fae62d627a54d7a4e9a8a3" }
 
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
 [profile.dev]
 debug = 0
 incremental = false

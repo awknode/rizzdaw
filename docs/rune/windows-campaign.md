@@ -214,3 +214,18 @@ times and GPU timing still required per docs/rune/performance.md.
   (RIZZ_AUTOPLAY evidence already covers real-clock playback).
 - Script event format: {"t": secs, "type": "key", "name": "k", "cmd": true};
   one-character names map to Key::Text; "space" is not a named key — use " ".
+
+
+## Native plugin editor verification (CLOSED)
+
+- `experimental/rune/src/bin/editor_probe.rs`: builds a project around an
+  externally supplied VST3, opens its native editor through the real Rune
+  controller path, and pumps the thread message loop so the editor renders
+  without the full Studio shell.
+- TDR Nova (commercial JUCE VST3): editor opened as a visible top-level
+  window "Audio 1 - TDR Nova" (class RizzDawPluginEditorWindow, 846x637),
+  fully painted UI verified by PrintWindow capture
+  (docs/rune/screenshots/windows/tdr-nova-editor.png): EQ curve, four bands,
+  all knobs crisp. Window closed cleanly afterwards.
+- Controller-level lifecycle (open/is_open/close/is_closed) also asserted in
+  the commercial_vst3_effect_activates_and_reopens test with RIZZ_TEST_EDITOR.
