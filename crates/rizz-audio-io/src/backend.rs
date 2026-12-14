@@ -79,7 +79,9 @@ pub enum StreamFault {
 pub(crate) struct StreamSignals {
     pub(crate) active: AtomicBool,
     pub(crate) skipped: AtomicU64,
-    pub(crate) failed: AtomicBool,
+    pub(crate) stream_failed: AtomicBool,
+    // Zero is unprepared; live driver generations start at one.
+    pub(crate) renderer_failed_generation: AtomicU64,
     fault: AtomicU8,
     frames: AtomicU32,
 }
@@ -141,28 +143,30 @@ impl StreamCallbacks {
         {
             self.signals.frames.store(frames, Ordering::Relaxed);
         }
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            self.slot.try_with(|bridge| {
-                // A callback retained after close must not enter another
-                // generation's renderer or timing probe. Check inside the slot.
-                if !self.signals.active.load(Ordering::Acquire) {
-                    fill_silence(out);
-                } else {
-                    bridge.render_interleaved(out, channels);
-                }
-            })
-        }));
-        match result {
-            Ok(Some(())) => {}
-            Ok(None) => {
-                self.signals.skipped.fetch_add(1, Ordering::Relaxed);
+        let result = self.slot.try_with(|bridge| {
+            // Check again inside the slot: a retained callback must not enter
+            // a replacement stream's renderer.
+            if !self.signals.active.load(Ordering::Acquire) {
                 fill_silence(out);
+                return;
             }
-            Err(_) => {
-                self.signals.failed.store(true, Ordering::Relaxed);
+            if catch_unwind(AssertUnwindSafe(|| {
+                bridge.render_interleaved(out, channels)
+            }))
+            .is_err()
+            {
+                // Publish both before releasing the slot. A reprepare can then
+                // acknowledge this panic without racing the next generation.
+                self.signals
+                    .renderer_failed_generation
+                    .store(bridge.generation, Ordering::Relaxed);
                 self.status.set_fault_reset(true);
                 fill_silence(out);
             }
+        });
+        if result.is_none() {
+            self.signals.skipped.fetch_add(1, Ordering::Relaxed);
+            fill_silence(out);
         }
     }
 
@@ -182,7 +186,7 @@ impl StreamCallbacks {
             StreamFault::Invalidated => 2,
             StreamFault::DeviceNotAvailable => 3,
         };
-        self.signals.failed.store(true, Ordering::Relaxed);
+        self.signals.stream_failed.store(true, Ordering::Relaxed);
         self.signals.fault.fetch_max(priority, Ordering::Relaxed);
     }
 }
