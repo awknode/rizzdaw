@@ -1,7 +1,10 @@
 //! W1: the mixer's own OS window, embedded fallback and native shortcut scope.
 
 use egui::{Context, RawInput, Ui, ViewportId, vec2};
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
 use rizz_ui::app_shell::detached::{DetachablePanel::Mixer, DetachedPreferences};
 use rizz_ui::app_shell::{Intents, LayoutState, docks};
 use rizz_ui::keymap::CommandId;
