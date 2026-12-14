@@ -60,7 +60,7 @@ fn listen_detects_eighth_on_filtered_pink_noise() {
 fn filter_reanchors_inside_a_block_at_nonintegral_cycle_wrap() {
     // 150 BPM: 720 ticks = 14400 frames = 1.5 cycles. A free-running
     // oscillator would close on the second pass instead of opening again.
-    let tone = (0..14400)
+    let tone = (0..153600)
         .map(|i| 0.1 * (std::f32::consts::TAU * i as f32 / 24.).sin())
         .collect();
     let (mut p, id) = auto_filter(tone, 150.);
@@ -107,7 +107,7 @@ fn squash_mid_solo_matches_upward_and_downward_curves() {
     for (level, expected) in [(-40., -32.), (-6., -19.5)] {
         let mut p = Proj::new();
         let media = p.mono(
-            (0..48000)
+            (0..96000)
                 .map(|i| 10_f32.powf(level / 20.) * (std::f32::consts::TAU * i as f32 / 80.).sin())
                 .collect(),
         );
