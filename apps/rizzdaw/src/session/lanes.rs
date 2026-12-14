@@ -524,7 +524,7 @@ impl Take {
 }
 
 impl Session {
-    fn commit_lane(&mut self, target: &Target, lane: Lane) -> Result<(), String> {
+    pub(crate) fn commit_lane(&mut self, target: &Target, lane: Lane) -> Result<(), String> {
         let mut owner = target.owner;
         let mut count = 0;
         let mut existing = false;
@@ -593,7 +593,7 @@ impl Session {
         self.lanes = editor;
     }
 
-    fn lane_targets(&self) -> Vec<Target> {
+    pub(crate) fn lane_targets(&self) -> Vec<Target> {
         let mut out = Vec::new();
         let doc = self.document();
         for (owner, name, slots) in doc

@@ -12,7 +12,7 @@ use std::{
 };
 
 mod controls;
-mod factory;
+pub(crate) mod factory;
 #[cfg(test)]
 mod tests;
 
@@ -94,7 +94,11 @@ impl Draft {
 }
 
 impl Session {
-    fn commit_rack(&mut self, id: TrackId, rack: Option<&MusicRack>) -> Result<(), String> {
+    pub(crate) fn commit_rack(
+        &mut self,
+        id: TrackId,
+        rack: Option<&MusicRack>,
+    ) -> Result<(), String> {
         let track = self.document().track(id).ok_or("Missing track")?;
         let previous = MusicRack::read(track)?;
         if let Some(rack) = rack {
