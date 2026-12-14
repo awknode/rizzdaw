@@ -366,3 +366,12 @@ Scripted tap on the keyed "save-copy" control writes `Rune Copy <uuid>.rizz`
 as a project sibling; the artifact validates clean through the shipping
 0.9.0 rizzdaw-cli. Combined with Windows in-place save (controller-tested),
 the save family is verified: copy/in-place/save-as-native-dialog appearance.
+
+
+## MIDI editor interaction (VERIFIED)
+
+Ctrl+5 opens MIDI; every piano-roll cell is semantic
+(`notes-cell-<clipid>-<pitch>-<tick>`) with full a11y labels
+("A#4 · tick 0 · Add note"). Scripted: tap empty cell -> "Add note" cell
+count drops 374 -> 372 (note plus its span/handle); Ctrl+Z -> exactly 374
+restored. Note addition and undo numerically verified.
