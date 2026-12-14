@@ -78,7 +78,7 @@ impl SynthBudget {
         let notes = midi.get("notes")?.as_array()?;
         if midi.len() != 7
             || midi.get("version")?.as_u64()? != 1
-            || !(1..=16).contains(&bars)
+            || !(1..=u64::from(crate::music::MAX_PATTERN_BARS)).contains(&bars)
             || midi.get("root")?.as_u64()? >= 12
             || !matches!(
                 midi.get("step")?.as_u64()?,
