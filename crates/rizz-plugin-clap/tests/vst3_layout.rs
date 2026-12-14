@@ -70,7 +70,7 @@ fn scan() -> ScanCache {
             .probe(path)
             .into_status(),
     });
-    assert_eq!(cache.plugins().count(), 17, "{cache:?}");
+    assert_eq!(cache.plugins().count(), 18, "{cache:?}");
     cache
 }
 
@@ -99,10 +99,37 @@ fn review_activation_role_change_rolls_back_all_buses() {
     if !run("review_activation_role_change_rolls_back_all_buses", None) {
         return;
     }
+    check_activation_rollback("ActiveRole");
+    check_activation_rollback("ActiveWidth");
+}
+
+#[test]
+fn review_activation_strict_rechecks_main_after_set_active() {
+    if run(
+        "review_activation_strict_rechecks_main_after_set_active",
+        Some("0"),
+    ) {
+        check_activation_rollback("ActiveRole");
+        check_activation_rollback("ActiveWidth");
+    }
+}
+
+#[test]
+fn review_activation_extended_rechecks_main_after_set_active() {
+    if run(
+        "review_activation_extended_rechecks_main_after_set_active",
+        Some("1"),
+    ) {
+        check_activation_rollback("ActiveWidth");
+        check_activation_rollback("ActiveRole");
+    }
+}
+
+fn check_activation_rollback(name: &str) {
     let cache = scan();
     let mut host = PluginHostService::new_with_clap(cache.clone());
-    let id = host.instantiate(&cid(&cache, "ActiveRole")).unwrap();
-    assert!(host.checkout_processor(id, 48_000, 4).is_err());
+    let id = host.instantiate(&cid(&cache, name)).unwrap();
+    assert!(host.checkout_processor(id, 48_000, 4).is_err(), "{name}");
     let (mut p, _) = host.checkout_processor(id, 48_000, 4).unwrap();
     let mut l = [0.; 5];
     assert_no_alloc(|| p.process_at(&[&[1.; 5]], &mut [&mut l], 5, &[], clock()));
@@ -123,6 +150,13 @@ fn review_parameter_remap_requires_reinstantiation_after_retirement() {
     let id = host.instantiate(&class).unwrap();
     let (mut p, _) = host.checkout_processor(id, 48_000, 4).unwrap();
     host.set_param(id, 1, 0.25).unwrap();
+    // The handler has notified us but the UI has not polled yet.
+    let mut before_poll = [1.; 5];
+    assert_no_alloc(|| p.process_at(&[&[1.; 5]], &mut [&mut before_poll], 5, &[], clock()));
+    assert_eq!(before_poll, [0.; 5]);
+    assert!(host.set_param(id, 1, 0.75).is_err());
+    assert!(host.generic_params(id).unwrap().is_empty());
+    assert!(host.capture_state(id).is_err());
     let events = host.poll();
     assert!(
         events

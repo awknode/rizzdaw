@@ -74,7 +74,7 @@ fn poll_restarts(
     Ok(!requested.is_empty())
 }
 
-fn restore(args: &RenderArgs, doc: &Document) -> Result<PluginHostService> {
+fn load_cache(args: &RenderArgs, doc: &Document) -> Result<ScanCache> {
     let mut cache = ScanCache::new();
     if doc
         .tracks()
@@ -94,12 +94,16 @@ fn restore(args: &RenderArgs, doc: &Document) -> Result<PluginHostService> {
             return Err("Use an absolute path for the trusted plugin cache".into());
         }
         cache = ScanCache::load(&path)?;
-        // Do not resolve relative binaries against the working directory,
-        // or load a stale or redirected entry. Only scanner results count.
+        // Pin the initially trusted entries for all attempts. Never reread
+        // a replaced cache or let a newly current entry affect a retry.
         cache.entries.retain(CacheEntry::is_current);
     }
+    Ok(cache)
+}
+
+fn restore(cache: ScanCache, trust_instruments: bool, doc: &Document) -> Result<PluginHostService> {
     let mut host = PluginHostService::new_with_clap(cache);
-    if args.trust_instruments {
+    if trust_instruments {
         for track in doc.tracks() {
             if let Some(slot) = track.devices().first()
                 && let DeviceKind::Clap {
@@ -196,6 +200,11 @@ impl Output {
             let mut driver = OfflineRenderer::new(Arc::new(plan), block)?;
             Box::new(move |l, r| {
                 driver.render_into(l, r);
+                // Live processing falls back to silence on a fault. Offline
+                // that silence must never be committed to the exported WAV.
+                if driver.engine_mut().is_faulted() {
+                    return Err("Offline engine fault during resident render".into());
+                }
                 Ok(())
             })
         };
@@ -244,17 +253,35 @@ pub fn run(
     };
     // Import reports the aggregate fallback decision before plugin startup.
     // The supervisor retains that prefix even when the log is truncated.
-    render(output, restore(args, doc)?, doc, media, config)
+    let cache = load_cache(args, doc)?;
+    let mut retry = false;
+    render(
+        output,
+        || {
+            if retry && !cache.entries.iter().all(CacheEntry::is_current) {
+                return Err("Plugin installation changed during export. Rescan plugins.".into());
+            }
+            retry = true;
+            restore(cache.clone(), args.trust_instruments, doc)
+        },
+        doc,
+        media,
+        config,
+    )
 }
 
-fn render(
+fn render<H: WorkerHost>(
     mut output: Output,
-    mut host: impl WorkerHost,
+    mut fresh_host: impl FnMut() -> Result<H>,
     doc: &Document,
     media: &dyn MediaProvider,
     config: EngineConfig,
 ) -> Result<()> {
     for _ in 0..3 {
+        // Deactivation does not undo automation, counters or other plugin
+        // state. Drop the retired host between attempts and restore every
+        // instance from the immutable project before rendering frame zero.
+        let mut host = fresh_host()?;
         let result = output.pass(&mut host, doc, media, config);
         // The offline engine and all its plan Arcs are gone, even on error.
         // Retirement synchronously drains all releases. Deactivation callbacks

@@ -20,6 +20,7 @@ pub(super) enum Case {
     Feedback,
     SetupWidth,
     ActiveRole,
+    ActiveWidth,
     Remap,
 }
 
@@ -118,6 +119,10 @@ impl Plugin {
 
     pub(super) fn arrangement(&self, dir: BusDirection, i: i32) -> SpeakerArrangement {
         if self.class.case == Case::Mono
+            || (self.class.case == Case::ActiveWidth
+                && dir == OUTPUT
+                && self.layout.active.load(Relaxed)
+                && !self.layout.switched.load(Relaxed))
             || (!self.class.case.released() && self.aux(AUDIO, dir, i) && i != 2)
         {
             SpeakerArr::kMono

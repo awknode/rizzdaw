@@ -204,8 +204,9 @@ impl StreamRt {
 }
 
 enum Delivery {
-    Complete,
+    LivePrime,
     LiveUpdate,
+    Offline(usize),
 }
 
 /// Worker half of one plan. Prepare off-thread before submission. Move this
@@ -214,7 +215,7 @@ pub struct StreamWorker {
     pool: PagePool,
     reader: Reader,
     limit: usize,
-    required_frames: usize,
+    max_block: usize,
     spans: Vec<Span>,
     ready: Producer<Window>,
     retired: Consumer<Window>,
@@ -236,7 +237,7 @@ impl StreamWorker {
             pos: start.max(0),
             range: range.filter(|_| enabled),
         };
-        if let Err(e) = worker.publish(demand, 2 * PAGE_FRAMES, Delivery::Complete) {
+        if let Err(e) = worker.publish(demand, Delivery::LivePrime) {
             *plan.stream_slot() = None;
             return Err(e);
         }
@@ -297,12 +298,7 @@ impl StreamWorker {
             pool,
             reader,
             limit: if offline { pages } else { pages / 2 },
-            // Every requested offline frame is mandatory, even across a wrap.
-            required_frames: if offline {
-                usize::MAX
-            } else {
-                plan.config.max_block
-            },
+            max_block: plan.config.max_block,
             spans,
             ready,
             retired,
@@ -341,7 +337,7 @@ impl StreamWorker {
             latest = self.demands.pop().ok();
         }
         if let Some(demand) = latest
-            && let Err(e) = self.publish(demand, 2 * PAGE_FRAMES, Delivery::LiveUpdate)
+            && let Err(e) = self.publish(demand, Delivery::LiveUpdate)
         {
             self.counters.failed.store(true, Relaxed);
             return Err(e);
@@ -368,19 +364,24 @@ impl StreamWorker {
                 pos,
                 range,
             },
-            frames,
-            Delivery::Complete,
+            Delivery::Offline(frames),
         )
     }
 
-    fn publish(&mut self, d: Demand, frames: usize, delivery: Delivery) -> Result<(), Error> {
+    fn publish(&mut self, d: Demand, delivery: Delivery) -> Result<(), Error> {
         if self.epoch != d.epoch {
             self.pool.invalidate();
             self.epoch = d.epoch;
         }
         let mut pages = Vec::new();
         let mut first_error = None;
-        let required = frames.min(self.required_frames);
+        // Two pages are a prefetch target, never a ceiling on the next block.
+        let (required, frames) = match delivery {
+            Delivery::LivePrime | Delivery::LiveUpdate => {
+                (self.max_block, self.max_block.max(2 * PAGE_FRAMES))
+            }
+            Delivery::Offline(frames) => (frames, frames),
+        };
         'window: for (range, speculative) in d.segments(frames, required) {
             for span in &self.spans {
                 let a = range.start.max(span.start);
@@ -397,16 +398,18 @@ impl StreamWorker {
                     else {
                         continue;
                     };
-                    let frame = (page * PAGE_FRAMES) as i64;
-                    let result = if pages.len() >= self.limit {
+                    if pages.len() >= self.limit {
                         if speculative {
                             break 'window;
                         }
-                        Err(Error::Busy)
-                    } else {
-                        load_page(&mut self.pool, &mut self.reader, &span.source, frame)
-                    };
-                    match result {
+                        if matches!(delivery, Delivery::LiveUpdate) {
+                            first_error.get_or_insert(Error::Busy);
+                            break 'window;
+                        }
+                        return Err(Error::Busy);
+                    }
+                    let frame = (page * PAGE_FRAMES) as i64;
+                    match load_page(&mut self.pool, &mut self.reader, &span.source, frame) {
                         Ok(lease) => pages.insert(i, (key, lease)),
                         Err(e) if matches!(delivery, Delivery::LiveUpdate) => {
                             first_error.get_or_insert(e);

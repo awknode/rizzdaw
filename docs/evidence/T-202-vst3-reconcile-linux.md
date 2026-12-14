@@ -112,3 +112,46 @@ are on the UI thread. Real-plugin compatibility with post-activation queries,
 Windows probes, PowerShell/workspace gate, GUI and hardware remain unverified.
 No contract, dependency or host-service changes. I did not access forbidden
 sources (§0.2).
+
+## Final activation review — `3146754` (0.8.3)
+
+Both explicit policies now compare the post-`setActive` inspection with
+the exact physical inventory, speaker masks and event counts used for table
+construction. A failed query or mismatch unwinds activation before checkout.
+`ActiveWidth` (optional class 18) changes the main output to mono on first
+activation. Tests cover width and role changes under unset, `0` and `1`,
+including successful retries after reverse deactivation.
+
+`kParamIDMappingChanged` now invalidates the current parameter generation
+and suspends processing in the UI callback itself. Before polling, the
+regression checks silence under the allocator guard, refused edits and
+state capture, and hidden stale parameters. Rescan and restart events still
+reach the host. Re-instantiation is required even if a later enumeration
+would return the same IDs. An already running native call cannot be revoked.
+
+Red/green (same command): exit 101 before the fix, 2 passed and 3 failed:
+strict accepted `ActiveRole`, extended accepted `ActiveWidth`, and pre-poll
+output was five samples of 0.25. After the fix 5/5 passed, exit 0.
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo test --locked -p rizz-plugin-clap --test vst3_layout review_
+```
+
+Linux checks below exited 0. Host: library 28, `host_service` 14 (including
+the stale VST3 role regression), `vst3` 9, `vst3_layout` 13 passed; two
+existing tests ignored (mono CLAP fixture and Xvfb editor). Optional fixture
+reported 11/11 with mode-specific early returns. Existing Cargo workspace
+dependency warnings remain.
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo test --locked -p rizz-plugin-clap --lib --test vst3 --test vst3_layout --test host_service
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RIZZ_VST3_LAYOUTS=1 cargo test --locked --manifest-path test-support/rizz-vst3-fixture/Cargo.toml
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo clippy --locked -p rizz-plugin-clap --all-targets -- -D warnings
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RIZZ_VST3_LAYOUTS=1 cargo clippy --locked --manifest-path test-support/rizz-vst3-fixture/Cargo.toml --all-targets -- -D warnings
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo fmt --check -p rizz-plugin-clap
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo fmt --check --manifest-path test-support/rizz-vst3-fixture/Cargo.toml
+```
+
+Explicit policies fail closed if an active plugin refuses inspection.
+Native Windows/real-plugin behavior, hardware and the full workspace gate
+were not verified here. I did not access forbidden sources (§0.2).

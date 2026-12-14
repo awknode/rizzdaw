@@ -113,6 +113,76 @@ fn offline_requires_checked_driver_and_matches_resident() {
 }
 
 #[test]
+fn live_large_block_covers_prime_refill_and_unaligned_seek() {
+    const BLOCK: usize = 32_768;
+    let file = wav(96_000);
+    let (mut p, id, source) = fixture(&file);
+    p.add_track(hard_left(track(vec![clip(id, 0, BAR)])));
+    let mut plan = paged(&p, id, &source, BLOCK);
+    let mut worker = StreamWorker::prepare(&mut plan, 32, 0).unwrap();
+    let plan = Arc::new(plan);
+    let mut parts = Engine::create(cfg(BLOCK)).unwrap();
+    parts.handle.submit_plan(plan.clone()).unwrap();
+    parts.engine.start_without_fade();
+    let mut l = vec![0.; BLOCK];
+    let mut r = vec![0.; BLOCK];
+    for pos in [0, BLOCK, 123] {
+        if pos == 123 {
+            parts.engine.set_position_samples(pos as i64);
+            assert_no_alloc(|| parts.engine.process_block(&mut [], 0));
+        }
+        if pos != 0 {
+            assert!(worker.step().unwrap());
+        }
+        assert_no_alloc(|| parts.engine.process_block(&mut [&mut l, &mut r], BLOCK));
+        assert_eq!(plan.stream_stats().missing_frames, 0, "block at {pos}");
+        for (i, &sample) in l.iter().enumerate() {
+            assert_eq!(sample, (1 + (pos + i) % 251) as f32 / 512.);
+        }
+        assert!(r.iter().all(|&x| x == 0.));
+    }
+    let stats = plan.stream_stats();
+    assert_eq!(stats.queue_pressure, 0);
+    assert_eq!(stats.recoveries, 0);
+    assert!(!stats.failed);
+}
+
+#[test]
+fn live_large_block_refuses_insufficient_prime_and_reports_partial_refill() {
+    use rizz_media::stream::Error;
+
+    const BLOCK: usize = 32_768;
+    let file = wav(96_000);
+    let (mut p, id, source) = fixture(&file);
+    p.add_track(hard_left(track(vec![clip(id, 0, BAR)])));
+    let mut plan = paged(&p, id, &source, BLOCK);
+    // Three slots cannot prime four pages. Retry the same plan with four.
+    assert!(matches!(
+        StreamWorker::prepare(&mut plan, 6, 0),
+        Err(Error::Busy)
+    ));
+    let mut worker = StreamWorker::prepare(&mut plan, 8, 0).unwrap();
+    let plan = Arc::new(plan);
+    let mut parts = Engine::create(cfg(BLOCK)).unwrap();
+    parts.handle.submit_plan(plan.clone()).unwrap();
+    parts.engine.start_without_fade();
+    let mut l = vec![0.; BLOCK];
+    let mut r = vec![0.; BLOCK];
+    // Moving by one frame makes the next full block touch a fifth page.
+    assert_no_alloc(|| parts.engine.process_block(&mut [&mut l, &mut r], 1));
+    assert!(matches!(worker.step(), Err(Error::Busy)));
+    let pool = worker.pool_stats();
+    assert_eq!(pool.pcm_bytes, 8 * 65_536);
+    assert_eq!(pool.leases, 8);
+    assert_eq!(pool.outstanding, 0);
+    assert_no_alloc(|| parts.engine.process_block(&mut [&mut l, &mut r], BLOCK));
+    assert!(l[..BLOCK - 1].iter().all(|&x| x > 0.));
+    assert_eq!(l[BLOCK - 1], 0.);
+    assert_eq!(plan.stream_stats().missing_frames, 1);
+    assert!(plan.stream_stats().failed);
+}
+
+#[test]
 fn live_eight_tracks_prioritize_audible_pages_over_prefetch() {
     use rizz_media::stream::Error;
 
