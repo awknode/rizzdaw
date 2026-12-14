@@ -54,6 +54,7 @@ pub mod phaser;
 pub mod pump;
 pub mod reverb;
 pub mod saturation;
+pub mod shaper;
 mod smoother;
 pub mod template_effect;
 mod util;
