@@ -107,8 +107,10 @@ exactly as each card's `tier` in `dispatch.json` says.
    `requires` are all `accepted`.
    - Respect `max_parallel` (12 Flash, 4 Astra) and **path leases**: two
      active cards never own the same path.
-   - Each builder works in `git worktree add -b task/T-<n>-<slug>
-     ../rizzdaw-wt/T-<n> <base>`, with its own `CARGO_TARGET_DIR`.
+   - Create a private checkout with `python3 docs/next-level/task_tree.py
+     T-<n> <card> <base>` on dispatch. Resume existing worktrees in place.
+     Include the [storage handoff](ledger.md#storage-and-restart-policy) in
+     every brief, including reviews. Use `build_slot.py` for Cargo builds.
    - Keep total `CARGO_BUILD_JOBS` at or below the core count, and never
      run more than three full workspace test runs at once.
 4. **Brief.** Each builder gets:
@@ -135,6 +137,9 @@ exactly as each card's `tier` in `dispatch.json` says.
      and dispatch tables.
    - Accept `cr: "preapproved"` CRs: renumber them to the next `CR-nnn` and
      update the index in `docs/changes/README.md`.
+   - After verification, push the task and preview, release the lease and
+     use `retire_tree.py` for the completed checkout. Record retirement or
+     the reason to keep it. Never force removal or discard unpushed work.
 8. **Gate.** After each merge, run the per-card checks for what changed.
    Run the full milestone gate in `verification.md` at milestone end, and
    whenever a high-risk card lands (RT, format, CR, vendored audio).

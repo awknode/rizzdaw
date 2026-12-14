@@ -74,7 +74,7 @@ the detached `nl-flash-check` worktree verified `git rev-parse --short HEAD`
 
 All rows start at `bc0699a61b0bbf230f79dacbd715498df39c6751` (base + ledger).
 Task `T-N` uses worktree `rizzdaw-wt/T-N`, branch `task/T-N-nl-<lowercase card>`
-and `CARGO_TARGET_DIR=/dev/shm/nl-T-N`. Task IDs started at the plan's
+and an isolated target (initially `/dev/shm/nl-T-N`, now `build_slot.py`). Task IDs started at the plan's
 unassigned lower bound. Only its two numbering instructions mentioned T-210.
 Builders are one per task: F = DeepSeek Flash high; A = GPT-6.3 Astra;
 I = Linux integrator. Reviews are fresh instances. No initial escalations.
@@ -85,19 +85,19 @@ scheduled separately, at most four jobs across the host.
 | Card | Task | Builder | Review | State | Scope / evidence |
 |---|---|---|---|---|---|
 | Q1 | T-210 | I | A | active | Standalone gates, fixture, standalone locks |
-| Q2 | T-211 | F | A | active | WASAPI cycles; Windows pending |
-| Q3 | T-212 | F | A | review | `28743e5`; integrator owns checker pins |
+| Q2 | T-211 | F | A | review | `83bf752`, capture seam and strict drop bound pending |
+| Q3 | T-212 | F | A | review | `28743e5`, pins `bf13256`; check-cpal: 74 pristine, 9 pinned |
 | Q4 | T-213 | A | A | ready | Next Astra slot; policy draft only |
-| Q5 | T-214 | F | F | active | Soak reporting; Windows pending |
+| Q5 | T-214 | F | F | review | `88baef9` seven Python tests; Windows pending |
 | Q7 | T-215 | F | F | blocked | `f9bd323` partial. Needs fake capture seam; excludes standalone lock |
-| V0 | T-216 | A | A | active | Forge design |
-| M0 | T-217 | A | A | active | Modulation design |
-| X0 | T-218 | A | A | active | Effects platform |
-| A1 | T-219 | A | A | active | Listening design; report both packet and acceptance bands separately |
+| V0 | T-216 | A | A | active | `89152e9`; review `0b14d42` requests corrections to smoothing, lifecycle, patterns and compatibility |
+| M0 | T-217 | A | A | active | `c592c4f`; review `f971eef` requests observable red fixtures and full timing/routing inputs |
+| X0 | T-218 | A | A | review | `9c71fba` standalone oversampler and template checks |
+| A1 | T-219 | A | A | review | `c1274c1` separates descriptor and acceptance bands |
 | G0 | T-220 | A | A | ready | Style-pack design; waiting for Astra slot |
 | U0 | T-221 | A | A | ready | UX boundary; waiting for Astra slot |
-| K8 | T-222 | F | F | active | Drum generators |
-| T5 | T-223 | F | F | active | Time edits |
+| K8 | T-222 | F | F | ready | Interrupted; resume same task |
+| T5 | T-223 | F | F | ready | Interrupted; resume same task |
 | D2 | T-224 | I | A | active | Milestone gates and handoff coordination |
 
 ### Routing and windows · 2026-12-14
@@ -112,7 +112,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 
 | Card | Task | Builder | Review | State | Prerequisites / lease |
 |---|---|---|---|---|---|
-| B0 | T-225 | A | A | ready | Routing v2 CR and red tests |
+| B0 | T-225 | A | A | active | `1420981`, routing v2 CR and red tests |
 | B1 | T-226 | A | A | blocked | B0; exclusive plan.rs/render.rs, sequence V8/M2 hooks |
 | B2 | T-227 | F | A | blocked | B1; add new compatibility tests only |
 | B3 | T-228 | A | A | blocked | B1 + X0; device key interface |
@@ -121,7 +121,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B6 | T-231 | F | F | blocked | B2 + B3 + U0; coordinate U1 and W1 |
 | B7 | T-232 | F | F | blocked | B5 + B6 |
 | B8 | T-233 | F | A | blocked | B2 + B3 + B5; J7 |
-| W0 | T-234 | A | A | ready | Release-build viewport comparison |
+| W0 | T-234 | A | A | active | `1420981`, release-build viewport comparison |
 | W1 | T-235 | F | A | blocked | W0; integrator wires shared app paths |
 | W2 | T-236 | F | F | blocked | W1 + B6; serialize shared mixer view-model |
 | W3 | T-237 | F | F | blocked | W1; NL2 extra panels |
@@ -131,3 +131,48 @@ byte-identical renders and v1 writes for representable patches. B2's board
 lease on `mix/dsp/tests.rs` was removed to enforce the owner's restriction.
 Compare `crates/rizz-engine/{tests/routing.rs,tests/routing_time.rs,src/mix/dsp/tests.rs}`
 against `745e4ab` before every routing merge. B cards only add tests.
+
+### Storage and restart policy
+
+Use [task_tree.py](task_tree.py) for new checkouts. The first 15 task trees
+occupied 478 MiB together; a complete checkout measured 188 MiB. Shared Git
+objects and registry downloads are reused. Each working file stays private.
+Media, website assets and screenshots can be omitted for code-only work;
+use `--full` for media-dependent checks. For an existing sparse task tree,
+materialize a needed file with `git update-index --no-skip-worktree -- PATH`
+and `git checkout-index -- PATH` only if the file is missing. Keep the full
+preview for end-to-end verification.
+
+The baseline Cargo target alone used 5.3 GiB. All builders now use the
+integration copy of [build_slot.py](build_slot.py) for heavy checks. It
+serializes batches under `rizzdaw-target/next-level/`, creates a fresh
+private target and cleans that target on success or failure. Admission
+requires 11 GiB free. During a build it samples free space every two seconds
+and stops the batch below 4 GiB. Keep evidence outside the target. After
+an abrupt host failure check for orphan targets before the next launch;
+preserve logs and active worktrees. Never share writable Cargo artifacts.
+
+**Every builder and reviewer:** use `python3 ../nl1/docs/next-level/build_slot.py
+<command>` from the assigned checkout (substitute the current preview name).
+Batch commands in one foreground shell; no target overrides or detached
+children. Keep evidence outside temporary directories. At handoff stop
+your processes, remove only your disposable scratch, and report HEAD and
+`git status -sb --ignored`, including any leftover output. Never clean
+another worker's files, remove a checkout, or delete a branch.
+
+**Integrator, at every accepted card:** finish review and checks, push the
+task branch and the preview containing the merge and accepted ledger row,
+then release all worker leases. From the preview, dry-run `python3
+docs/next-level/retire_tree.py T-<n>`; after confirming the approved SHA,
+repeat with `--retire <full-task-SHA>`. It queries live origin, checks
+ancestry, local Git state (including ignored files), and visible process
+usage. Keep anything unpushed, in progress or ambiguous. Record the result.
+No forced removal, bulk cleanup, or branch deletion. The branch remains
+available for `git worktree add` if follow-up is needed.
+
+Recovery audit: retired only completed legacy checkouts `L-PRE` and
+`arch-{link-proof,review-cache,timeout,vectors,verified,workshop}` after
+live same-branch tip, local state, history and activity checks. Their
+checkout sizes totaled 1,068 MiB. All seven local branch tips were verified
+again after removal. Standalone storage checks: `python3 -B
+docs/next-level/test_storage.py` passed (7 tests).

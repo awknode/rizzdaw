@@ -110,7 +110,9 @@ Template:
 <SPEC §10.2 standard instruction, verbatim>
 
 TASK T-<n> · card <ID> · base <sha> · worktree ../rizzdaw-wt/T-<n> · branch task/T-<n>-<slug>
-Use CARGO_TARGET_DIR=../rizzdaw-target/T-<n> and CARGO_BUILD_JOBS=<k>.
+For builds use `python3 ../nl1/docs/next-level/build_slot.py <command>`
+from your assigned tree (substitute the active preview for nl1). It owns
+CARGO_TARGET_DIR and CARGO_BUILD_JOBS. Do not override either or use --target-dir.
 
 GOAL
 <card outcome>
@@ -130,6 +132,8 @@ DO THIS
 2. Implement the smallest change that makes them pass.
 3. Run: <commands>. All must pass.
 4. Commit each logical step separately.
+5. Stop your processes, remove only scratch you created, preserve evidence,
+   and report `git status -sb --ignored` and HEAD. Leave retirement to the lead.
 
 STOP AND REPORT INSTEAD OF GUESSING IF
 - a file outside YOU OWN must change;
@@ -183,6 +187,9 @@ packet and the design questions to settle. Astra cards produce:
   Cap total `CARGO_BUILD_JOBS` at about the core count.
 - Give each worktree its own `CARGO_TARGET_DIR`. Shared target directories
   have produced stale-artifact false results in this project before.
+- All builders and reviewers follow the [storage handoff](ledger.md#storage-and-restart-policy).
+  Batch related checks in one build slot to reuse dependencies. The Linux
+  slot serializes heavy batches while source work continues in parallel.
 - Don't run more than three full workspace test runs at the same time.
   Earlier passes exhausted memory and disk.
 - Builders run Linux checks only. Windows verification belongs to the
