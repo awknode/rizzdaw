@@ -237,7 +237,7 @@ fn close(a: f32, b: f32) -> bool {
 }
 
 fn matching_display(placement: &PanelPlacement, displays: &[Display]) -> Option<usize> {
-    let mut matches = Vec::new();
+    let mut matched = None;
     for (index, display) in displays.iter().enumerate() {
         let by_bounds = placement.monitor_bounds.is_some_and(|bounds| {
             valid_bounds(bounds)
@@ -249,17 +249,20 @@ fn matching_display(placement: &PanelPlacement, displays: &[Display]) -> Option<
             .as_deref()
             .is_some_and(|name| !name.is_empty() && display.name.as_deref() == Some(name));
         if by_bounds || by_name {
-            matches.push(index);
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some(index);
         }
     }
-    (matches.len() == 1).then_some(matches[0])
+    matched
 }
 
 fn clamp_axis(position: f32, start: f32, span: f32, size: f32) -> f32 {
     if size >= span {
         start
     } else {
-        position.clamp(start, start + span - size)
+        position.clamp(start, start + (span - size))
     }
 }
 
@@ -486,8 +489,8 @@ mod tests {
     fn capture_round_trips_work_relative_origin_across_scales() {
         let displays = [primary(), side()];
         let info = ViewportInfo {
-            inner_rect: Some(Rect::from_min_size(pos2(1200., 100.), vec2(800., 400.))),
-            outer_rect: Some(Rect::from_min_size(pos2(1195., 80.), vec2(810., 435.))),
+            inner_rect: Some(Rect::from_min_size(pos2(1400., 100.), vec2(800., 400.))),
+            outer_rect: Some(Rect::from_min_size(pos2(1395., 80.), vec2(810., 435.))),
             native_pixels_per_point: Some(1.5),
             ..Default::default()
         };
@@ -502,7 +505,15 @@ mod tests {
             decorations,
         );
         let position = plan.position.unwrap();
-        assert!((position[0] - 1195.).abs() < 0.01 && (position[1] - 80.).abs() < 0.01);
+        assert!((position[0] - 1395.).abs() < 0.01 && (position[1] - 80.).abs() < 0.01);
+        let clamped = resolve_placement(
+            &PanelPlacement { origin: Some([-85., 0.]), ..placement },
+            &displays,
+            Some(0),
+            MIXER_DEFAULT_INNER,
+            decorations,
+        );
+        assert_eq!(clamped.position.unwrap()[0], 1280.);
         assert_eq!(plan.inner_size, [800., 400.]);
         // Same logical placement on a 100% display uses the new scale.
         let primary_only = [primary()];
@@ -563,7 +574,7 @@ mod tests {
                 inner_size: [800., 400.],
                 ..Default::default()
             },
-            &[primary(), left],
+            &[primary(), left.clone()],
             Some(0),
             [800., 400.],
             [0., 0.],
@@ -603,6 +614,14 @@ mod tests {
     #[test]
     fn missing_monitor_and_invalid_bounds_fall_back_safely() {
         let displays = [primary(), side()];
+        let first = resolve_placement(
+            &PanelPlacement::default(),
+            &displays,
+            Some(0),
+            MIXER_DEFAULT_INNER,
+            [0., 0.],
+        );
+        assert_eq!(first.position, Some([240., 340.]));
         let missing = PanelPlacement {
             origin: Some([500., 500.]),
             inner_size: [800., 400.],
