@@ -11,6 +11,11 @@ fn level_limits_distinguish_clips_from_tracks() {
     assert!(db("6.01", 6.).is_err());
     assert!(db("NaN", 24.).is_err());
     assert_eq!(db("-inf", 6.).unwrap(), Db::NEG_INF);
+    for invalid in ["-121", "24.0000001", "-1e99", "NaN", "inf"] {
+        assert!(clips::clip_level(invalid).is_err(), "{invalid}");
+    }
+    assert_eq!(clips::clip_level("-inf").unwrap(), Db::NEG_INF);
+    assert_eq!(clips::clip_level("-120").unwrap().get(), -120.);
 }
 
 fn populate(s: &mut Session) -> (TrackId, [ClipId; 2]) {
@@ -85,6 +90,12 @@ fn selection_edits_are_precise_and_atomic_in_the_native_workspace() {
             h.key_press(Key::Enter);
             h.run_steps(2);
         }};
+    }
+    for invalid in ["-121", "24.0000001", "-1e99"] {
+        input!("Gain", invalid);
+        let s = &h.state().as_ref().unwrap().session;
+        assert!(Arc::ptr_eq(&original, s.document()));
+        assert_eq!(s.undo_len(), depth);
     }
     input!("Fade in", "970");
     let s = &h.state().as_ref().unwrap().session;

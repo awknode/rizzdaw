@@ -37,3 +37,4 @@ Each `CR-nnn.md` must contain these sections:
 | CR-001 | Plugin host contract refinements (T-16) | accepted, implemented |
 | CR-002 | Unknown-field passthrough on `Document` (T-12) | accepted, implemented by T-34 |
 | CR-003 | Sound built-in device catalog | accepted for Inspire |
+| CR-006 | Shared application clip gain (T-182) | accepted for core preview |
