@@ -238,6 +238,34 @@ fn proposals_require_separate_consent_even_with_transport() {
 }
 
 #[test]
+fn legacy_pairings_reject_every_proposal_verb_without_negotiation() {
+    for transport in [false, true] {
+        let dir = stage();
+        let mut app = RizzApp::null_audio(&Context::default(), dir.path()).unwrap();
+        let pair = pair_app(&mut app, transport);
+        let epoch = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        let server = app.link.server.as_mut().unwrap();
+        server.poll(&mut app.session, true);
+        for request in [
+            json!({"action":"negotiate"}),
+            json!({"action":"selection","params":{"epoch":epoch,"offset":0}}),
+            json!({"action":"receipt","params":{"epoch":epoch,"operation_id":id}}),
+            json!({"action":"propose","params":{"epoch":epoch,"operation_id":id,
+                "target":Uuid::new_v4(),"expected_generation":1,"gain_db":-3}}),
+        ] {
+            let mut request = request;
+            request["capability"] = json!("clip_gain.v1");
+            let reply = roundtrip(&pair, request, || server.poll(&mut app.session, true));
+            assert_eq!(reply["error"]["code"], "proposals_denied", "{reply}");
+            assert!(reply.get("epoch").is_none() && reply.get("items").is_none());
+            assert!(server.review.is_none());
+        }
+        assert!(!app.session.is_dirty());
+    }
+}
+
+#[test]
 fn palette_consent_is_keyboard_accessible_and_never_remembered() {
     let dir = stage();
     let mut h = Harness::builder()
@@ -262,9 +290,7 @@ fn palette_consent_is_keyboard_accessible_and_never_remembered() {
     h.run_steps(3);
     h.key_press(Key::Tab);
     h.run_steps(3);
-    assert!(h.get_by_label("Allow clip gain proposals").is_focused());
-    h.key_press(Key::Tab);
-    h.run_steps(3);
+    assert!(h.query_by_label("Allow clip gain proposals").is_none());
     assert!(h.get_by_label("Start with transport…").is_focused());
     h.key_press(Key::Escape);
     h.run_steps(3);
