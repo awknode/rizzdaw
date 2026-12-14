@@ -39,6 +39,56 @@ fn envelope() -> Value {
 }
 
 #[test]
+fn raw_entry_and_score_limits_apply_before_compaction_to_the_affected_track_only() {
+    use rizz_core::{Clip, ClipId, MediaId, MediaRef, Passthrough, Ticks, document::Blake3Hex};
+    use rizz_persist::decode_json;
+    let media = MediaId::new();
+    let wav = MediaRef::new(
+        media,
+        "/print.wav",
+        Blake3Hex::new("ab".repeat(32)).unwrap(),
+        2,
+        48000,
+        96000,
+    )
+    .unwrap();
+    let mut doc = project().with_media(Arc::new(wav));
+    let other = Track::new(TrackId::new(), "Other", Rgb::new(3, 4, 5));
+    let mut extra = Extensions::default();
+    let first = doc.tracks()[0].id();
+    for id in [first, other.id()] {
+        extra
+            .tracks
+            .entry(id)
+            .or_default()
+            .insert(KEY.into(), envelope());
+    }
+    let score = json!({"org.rizzdaw.forge-score":{"version":1,"clips":[{"name":"source"}]}});
+    let print = Clip::new(ClipId::new(), media, Ticks(0), Ticks(3840))
+        .unwrap()
+        .with_passthrough(Passthrough::from_json(score.to_string()));
+    let t = (*doc.tracks()[0]).clone().with_clip(Arc::new(print));
+    doc = doc.with_tracks(vec![Arc::new(t), Arc::new(other)]);
+    let json = String::from_utf8(to_json_bytes(&doc, &extra, &NoCodec, false).unwrap()).unwrap();
+    let loaded = decode_json(json.as_bytes(), &Known).unwrap();
+    assert!(loaded.document.tracks()[0].native_instrument().is_some());
+    for (prefix, padding) in [
+        ("{\"name\":\"source\"", 128 * 1024),
+        ("\"org.rizzdaw.forge-score\":{", 1024 * 1024),
+    ] {
+        let padded = json.replacen(prefix, &format!("{prefix}{}", " ".repeat(padding)), 1);
+        assert_eq!(padded.len(), json.len() + padding);
+        let loaded = decode_json(padded.as_bytes(), &Known).unwrap();
+        assert!(loaded.document.tracks()[0].native_instrument().is_none());
+        assert_eq!(
+            loaded.extensions.tracks[&first][KEY],
+            extra.tracks[&first][KEY]
+        );
+        assert!(loaded.document.tracks()[1].native_instrument().is_some());
+    }
+}
+
+#[test]
 fn old_reader_round_trip_consumes_only_the_recognized_source() {
     let doc = project();
     let id = doc.tracks()[0].id();

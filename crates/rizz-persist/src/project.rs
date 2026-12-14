@@ -13,6 +13,8 @@ use crate::error::{LoadWarning, PersistError};
 use crate::mapping::{Extensions, ParamCodec, SCHEMA_VERSION, from_dto, to_dto};
 use crate::migrate::{detect_version, migrate};
 
+mod score_bounds;
+
 /// On-disk encoding of a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FileFormat {
@@ -87,7 +89,15 @@ pub fn to_json_bytes(
     } else {
         serde_json::to_vec(&dto)
     };
-    r.map_err(|e| PersistError::Schema(e.to_string()))
+    let bytes = r.map_err(|e| PersistError::Schema(e.to_string()))?;
+    if doc.tracks().iter().any(|t| t.native_instrument().is_some())
+        && !score_bounds::fits_document(&bytes, doc)
+    {
+        return Err(PersistError::InvalidValue(
+            "Encoded Forge score exceeds its byte budget".into(),
+        ));
+    }
+    Ok(bytes)
 }
 
 /// Encodes a document as a `.rizz` container (compact JSON, zstd level 9).
@@ -180,9 +190,10 @@ pub fn decode_json_value(
 /// # Errors
 /// [`PersistError::Json`] for invalid JSON, else see [`decode_json_value`].
 pub fn decode_json(bytes: &[u8], codec: &dyn ParamCodec) -> Result<LoadedProject, PersistError> {
+    let checked = score_bounds::CheckedCodec::new(bytes, codec);
     let root: Value =
         serde_json::from_slice(bytes).map_err(|e| PersistError::Json(e.to_string()))?;
-    decode_json_value(root, codec)
+    decode_json_value(root, &checked)
 }
 
 /// Decodes `.rizz` container bytes (all container checks first).
