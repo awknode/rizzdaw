@@ -13,19 +13,19 @@ Each task branch is `task/<number>-<ID>`. Column **Owner** identifies the assign
 | ID | Branch | Owner | Needs | State | Implementation | Review | Tests | Performance | Blocker |
 |---|---|---|---|---|---|---|---|---|---|
 | P1 | task/T-179-P1 | Layout | — | active | — | — | — | — | — |
-| I1 | task/T-180-I1 | Timeline | — | active | — | — | — | — | — |
-| Q1 | task/T-181-Q1 | Parity | — | active | — | — | — | — | — |
-| A1 | task/T-182-A1 | Commands | — | active | — | — | — | — | — |
-| L1 | task/T-183-L1 | Analysis | — | active | — | — | — | — | — |
-| H1 | task/T-184-H1 | Timing | — | revision | `041b8b2` | 4 findings at `89a40b6` | 56 audio I/O passed, 1 opt-in | [536 ns paired median with probe](../evidence/T-184-linux.md), noisy VM | missed callbacks, stale handles, shutdown faults and start boundary |
+| I1 | task/T-180-I1 | Timeline | — | accepted opt-in | `ea95553` | `3eb9db4` no blockers | 199 engine/media pass; 6 release PCM | [10k → 16 checks, p99 43652 → 220 ns](../evidence/T-180-linux.md) | near-dense, reservation fault and Q2 before promotion |
+| Q1 | task/T-181-Q1 | Parity | — | generated oracle accepted | `9bd41d1` | shifted channels and signed zero repaired | 17 tests; 70 candidate renders / 140 comparisons | [debug diagnostic](../evidence/T-181-linux.md) | full showcase and PCM24 matrix outstanding |
+| A1 | task/T-182-A1 | Commands | — | accepted gain | `0170575` + `9000260` | inspector findings fixed | 60 CLI, 76 persistence, 6 Arrange and 2 Inspector passed | [operation measurements](../evidence/T-182-linux.md) | integrated musical journey |
+| L1 | task/T-183-L1 | Analysis | — | revision | `6a23c94` | DC offset and timing counterexamples | 11 analysis passed before review | [8 s stereo pair: 11.689 s debug](../evidence/T-183-linux.md) | calibration retest |
+| H1 | task/T-184-H1 | Timing | — | accepted for probes | `5481725` | 4 findings repaired and rechecked; panic recovery regression added | 60 audio I/O passed, 1 opt-in | [248 ns paired median](../evidence/T-184-linux.md), noisy VM | integrated JSON and physical device |
 | M1 | task/T-185-M1 | Streaming | — | active | — | — | — | — | — |
 | P2 | task/T-186-P2 | — | P1 | queued | — | — | — | — | policy |
 | P3 | task/T-187-P3 | — | P1 | queued | — | — | — | — | policy |
-| Q2 | task/T-188-Q2 | — | Q1 | queued | — | — | — | — | parity |
+| Q2 | task/T-188-Q2 | Load | Q1 | active | — | — | — | — | quiet machine for promotion |
 | A2 | task/T-189-A2 | — | A1 | queued | — | — | — | — | semantic parity |
 | L2 | task/T-190-L2 | — | L1 Q1 | queued | — | — | — | — | calibrated report |
-| I2 | task/T-191-I2 | — | I1 | queued | — | — | — | — | serial reference |
-| H2 | task/T-192-H2 | — | H1 | queued | — | — | — | — | periods and hardware |
+| I2 | task/T-191-I2 | Ownership | I1 | active | — | — | — | — | live exception requires decision |
+| H2 | task/T-192-H2 | Periods | H1 | active | — | — | — | — | Windows hardware |
 | P4 | task/T-193-P4 | — | P2 P3 | queued | — | — | — | — | both adapters |
 | M2 | task/T-194-M2 | — | M1 I1 Q1 | queued | — | — | — | — | residency contract |
 | A3 | task/T-195-A3 | — | A2 L2 | queued | — | — | — | — | permission review |
