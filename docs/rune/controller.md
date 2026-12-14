@@ -55,7 +55,7 @@ Save a copy to retain any prior edits and reopen to start a new engine.
 
 - Loading, decoding, graph compilation and saving are synchronous control-side
   operations. Plan for their cost outside the display hot path. All media is
-  resident; missing or mismatched media fails open. Paths are resolved by
+  resident; missing or mismatched media prevents opening. Paths are resolved by
   hash, relative first. The prototype has no streaming, relink or autosave.
 - Newer read-only schemas and external plugin slots on tracks or master
   (including bypassed ones) are refused before opening output. The compiler
@@ -74,6 +74,27 @@ Save a copy to retain any prior edits and reopen to start a new engine.
   publishes it without replacing an existing entry, even in a race. Filesystems
   without hard links fail rather than falling back to overwrite. Directory sync
   and staging cleanup are best effort.
+
+## Resident media admission
+
+Each project has a **512 MiB** admission budget for resident audio and import
+buffers. Before decoding, reserve 8 MiB for scratch and charge every media ID
+for native PCM (frames × channels × 4 bytes). When rates differ, also charge
+the engine-rate PCM, rounding `frames × engine_rate / native_rate` up to a
+whole frame. Equal rates share the native buffer. Arithmetic overflow, zero
+rates and upsampling beyond 96× fail admission.
+
+Imports run serially. The remaining space must fit temporary planar copies of
+the largest converted item (native plus output). The same space is available
+for one `VerifiedSnapshot` at a time, capped at 256 MiB per file, because the
+decoder releases the snapshot before resampling. Capture checks actual file
+size and digest; import checks the saved audio geometry. This is a conservative
+admission estimate, not a limit on process memory, decoder internals or UI data.
+
+`demo_projects_fit_resident_budget` checks the 48 kHz reservation and captures
+every verified file in Night Market, Afterglow Mix, Gravity, Neon Cathedral
+and Paper Lanterns. The largest PCM reservation is Paper Lanterns at 187,142,908
+bytes (about 178.5 MiB).
 
 Direct dependencies: `rizz-core`, `rizz-dsp`, `rizz-media`, `rizz-engine`,
 `rizz-audio-io`, `rizz-persist`, `anyhow`, and `serde_json` for tests. A
