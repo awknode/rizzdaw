@@ -34,6 +34,12 @@ def worker(mode):
         out.flush()
         time.sleep(5)
         report = report[1:]
+    if mode == 'trickle':
+        # A sliding one-second timeout would allow the entire report through.
+        for _ in range(80):
+            out.write(b' ')
+            out.flush()
+            time.sleep(0.05)
     out.write(report)
     out.flush()
     if mode == 'combined_overflow':
@@ -105,8 +111,10 @@ class ReviewTimeout(unittest.TestCase):
         received = 0
 
         def cancelled(count):
-            nonlocal received
-            received = count
+            nonlocal received, last_progress
+            if count > received:
+                last_progress = time.monotonic()
+                received = count
             return cancel and count > 0
 
         with tempfile.TemporaryDirectory(dir=ROOT) as folder:
@@ -114,9 +122,10 @@ class ReviewTimeout(unittest.TestCase):
             source.write_bytes(b'\0\x01\x02\x03')
             source.chmod(0o400)
             before = source.stat()
-            start = time.monotonic()
+            start = last_progress = time.monotonic()
             child, result = run_worker(folder, mode, timeout, cancelled)
-            elapsed = time.monotonic() - start
+            end = time.monotonic()
+            elapsed = end - start
             with self.assertRaises(ChildProcessError):
                 os.waitpid(child.pid, os.WNOHANG)
             self.assertTrue(child.stdout.closed and child.stderr.closed)
@@ -128,6 +137,10 @@ class ReviewTimeout(unittest.TestCase):
             self.assertLess(elapsed, timeout + 1)
             if status == 'timeout':
                 self.assertGreaterEqual(elapsed, timeout)
+            if mode == 'trickle':
+                # Even including reap time, a full idle interval never elapsed
+                # after the last observed byte. Pipe reads may coalesce writes.
+                self.assertLess(end - last_progress, timeout)
             if cancel:
                 self.assertLess(elapsed, timeout)
         self.assertFalse(Path(folder).exists())
@@ -141,6 +154,10 @@ class ReviewTimeout(unittest.TestCase):
 
     def test_timeout_before_late_reply(self):
         self.assertEqual(self.exercise('late', 'timeout', -signal.SIGKILL, timeout=0.5), 1)
+
+    def test_progress_does_not_extend_total_deadline(self):
+        received = self.exercise('trickle', 'timeout', -signal.SIGKILL, timeout=1)
+        self.assertGreaterEqual(received, 2)
 
     def test_timeout_after_report_and_pipe_eof(self):
         self.assertEqual(self.exercise('closed', 'timeout', -signal.SIGKILL, timeout=0.5), 13)

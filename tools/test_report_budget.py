@@ -119,28 +119,40 @@ class ReportBudget(unittest.TestCase):
         self.assertFalse(self.session.cache)
         self.assertEqual(self.session.output.getvalue(), b'')
 
+    def hit_oldest(self, session, expected):
+        start = session.output.tell()
+        session.publish('hit', identity(0))  # No replacement report supplied.
+        reply = json.loads(session.output.getvalue()[start:])
+        self.assertEqual(reply['id'], 'hit')
+        self.assertEqual(reply['result']['structuredContent'], expected)
+
     def test_four_mib_exact_then_one_extra_key_or_metadata_byte(self):
         # Per entry: 309 key + 32 metadata + 179 result + 2 * 524028 padding.
         for extra in ('none', 'key', 'metadata'):
             with self.subTest(extra=extra):
                 session = FixtureSession(allow_review=True)
-                for i in range(4):
-                    key = identity(i)
-                    source = 'fixture'
-                    if i == 3 and extra == 'key':
-                        key['settings']['tag'] += 'x'
-                    if i == 3 and extra == 'metadata':
-                        source += 'x'
-                    session.publish(i, key, payload(524028), source=source)
+                report = payload(524028)
+                for i in range(3):
+                    session.publish(i, identity(i), report)
+                key = identity(3)
+                if extra == 'key':
+                    key['settings']['tag'] += 'x'
+                source = 'fixturex' if extra == 'metadata' else 'fixture'
+                if extra != 'none':
+                    self.hit_oldest(session, report)
+                session.publish(3, key, report, source=source)
                 rows = session.cache
                 expected = [0, 1, 2, 3] if extra == 'none' else [1, 2, 3]
                 self.assertEqual([int(json.loads(k)['revision'], 16) for k in rows], expected)
                 retained = b''.join(k + m + r for k, (m, r) in rows.items())
                 self.assertEqual(len(retained), 4194304 if extra == 'none' else 3145729)
 
-    def test_seventeenth_small_entry_evicts_oldest(self):
-        for i in range(17):
+    def test_seventeenth_small_entry_evicts_oldest_even_after_hit(self):
+        for i in range(16):
             self.session.publish(i, identity(i), payload())
+        self.assertEqual(len(self.session.cache), 16)
+        self.hit_oldest(self.session, payload())
+        self.session.publish(16, identity(16), payload())
         self.assertEqual(list(self.session.cache), [encoded(identity(i)) for i in range(1, 17)])
 
     def test_single_oversized_record_bypasses_without_flushing(self):
