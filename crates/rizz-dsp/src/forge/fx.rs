@@ -208,7 +208,9 @@ impl FxChain {
                     actual: slot.params.len(),
                 });
             }
-            let mut bypass = Bypass::new(create_builtin(slot.kind));
+            let processor =
+                create_builtin(slot.kind).map_err(|_| FxError::UnsupportedKind(slot.kind))?;
+            let mut bypass = Bypass::new(processor);
             bypass.set_sample_rate(sample_rate, max_block);
             bypass.set_enabled(slot.enabled);
             live[i] = Some(LiveSlot {
@@ -494,7 +496,7 @@ mod tests {
             assert!(supports(kind));
             let descs = crate::builtin_params(kind);
             assert_eq!(kind_params(kind), Some(descs));
-            assert_eq!(crate::create_builtin(kind).params(), descs);
+            assert_eq!(crate::create_builtin(kind).unwrap().params(), descs);
             let slot = FxSlot::new(kind).unwrap();
             assert_eq!(slot.params.len(), descs.len());
             assert_eq!(slot.params.get(0), descs[0].default);
