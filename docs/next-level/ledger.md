@@ -96,7 +96,7 @@ scheduled separately, at most four jobs across the host.
 | A1 | T-219 | A | A | accepted | `7ec8803` corrected kick gating and shoulders; [re-review](../evidence/T-219-review-linux.md) `91a4730`, merged `022ac44` |
 | G0 | T-220 | A | A | accepted | Validation and budget fixes `25491f5`, [re-review](../evidence/T-220-review-linux.md) `e6f1b8d`, staged `a24c68f` + [CR-017](../changes/CR-017.md) |
 | U0 | T-221 | A | A | active | `3cd8c42`, review `c8382c6`; bypass regression `d1ed512`; Filter integration, undo and live audit pending |
-| K8 | T-222 | F | F | active | `dd96b30` + CLI help `d86b537`; split 8-bar build into two legal rack patterns |
+| K8 | T-222 | F | F | review | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; Studio execution pending |
 | T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
 | D2 | T-224 | I | A | active | Milestone gates; draft Windows worksheet `6ca7e6a` on task branch |
 
@@ -114,8 +114,8 @@ after the ready wobble critical path. Bases are pinned at assignment.
 |---|---|---|---|---|---|
 | B0 | T-225 | A | A | accepted | `1420981` → `88e91ec`, [re-review](../evidence/T-225-review-linux.md) `b4f270e`, integrated `c602792` with CR-015 |
 | B1 | T-226 | A | A | accepted | `8761ae8` → `064853c`; solo fix `9907231`, [re-review](../evidence/T-226-review-linux.md) `4fa8147`, staged `8992b07`; plan/render lease released |
-| B2 | T-227 | F | A | ready | B1; add new compatibility tests only |
-| B3 | T-228 | A | A | ready | B1 + X0; device key interface |
+| B2 | T-227 | F | A | active | B1 + lead hook `8b6c632`; new compatibility tests only |
+| B3 | T-228 | A | A | active | B1 + X0; detectors `843582e`, insert regressions `d5a5c52`, exclusive plan/render hooks `e128b29` |
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
 | B5 | T-230 | F | F | blocked | B2 + B3 |
 | B6 | T-231 | F | F | blocked | B2 + B3 + U0; coordinate U1 and W1 |
@@ -251,7 +251,7 @@ remain open for Q4/Q8, Q6, T1, T3 and U9. Analysis assignments use `a30324b`:
 
 | Card | Task | Builder | Review | State | Scope |
 |---|---|---|---|---|---|
-| A2 | T-242 | F | F + A | active | `a16baf0` → `f9e6866`; review `498c51e` requested beat grid fix; clarified 960 ticks in `5ec7b4a` |
+| A2 | T-242 | F → A | F + A | review | Quarter-note fix `72c2a71`, inclusive fractional beats and bounds `8f0a933`; [approved](../evidence/T-242-review-linux.md) `2e90257`, merged `9549c7b` |
 | A3 | T-243 | F | A | review | `f1ba61d` → `2156bb0`, [review](../evidence/T-243-review-linux.md) `91981aa`, staged `8a1e0b9`; six detector tests passed |
 
 By owner request, group related hard steps into a single Astra assignment.
@@ -289,8 +289,16 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 
 | Card | Task | Builder | Review | State | Scope |
 |---|---|---|---|---|---|
-| V5 | T-244 | A | A | active | `59a31e4`; G0 Astra builder now on matrix and voice manager, including via dependencies, legato and guarded steals |
-| M1 | T-245 | F | A | active | `59a31e4` + module registration `8a480d3`; steps, stereo follower and counter-based random modulation |
+| V5 | T-244 | A | A | accepted | `06c134f`; [review](../evidence/T-244-review-linux.md) `2e4957f` → `4f10013` + enabled matrix, voice and guarded nonempty route `19f3a7f` |
+| M1 | T-245 | F | A | active | `19c0bda`; review `6201757` requested precise swing boundaries |
+| X4 | T-246 | F | A | active | From `95add37` + Auto Filter module `28bd05d` |
+| X5 | T-247 | F | A | active | From `95add37` + Pump module `15e8eae` |
+| V6 | T-248 | F | A | ready | V5; oscillator extras |
+| V7 | T-249 | F | A | ready | V5; four post-voice slots |
+| V8 | T-250 | A | A | ready | V5; prepare and exercise native voice node first. Plan/render wiring waits for B3 |
+| M2 | T-251 | A | A | blocked | M1 and serialized engine hooks |
+| M7 | T-252 | F | A | blocked | M1 and V4 |
+| A4 | T-253 | F | F | active | From `9549c7b` + low-end and key modules `0ab0dfe` |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -310,3 +318,11 @@ cover the following additions to the candidate. The full gate remains open.
 `nl1-next` continues from `7a58725` while `nl1-verify` is pinned for its
 gate. Keep both until all candidate commits are reachable from the pushed
 preview and all local evidence has been accounted for.
+
+### Voice engine · local acceptance
+
+13/64 NL1 cards accepted locally, including V5 following [the integrated
+DSP checks](../evidence/next-level-nl1-linux.md) at `19f3a7f` and workspace
+Clippy at `9549c7b`. The V8 node may now build against the voice API. V8
+still needs actual score, engine and document integration, plus continuity
+and allocation checks through the renderer. [PR #2 checkpoint at 12 cards](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7710350589).

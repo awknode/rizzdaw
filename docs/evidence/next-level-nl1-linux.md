@@ -54,3 +54,27 @@ check against `origin/main` passed. In one private build slot:
 
 Still needed: wire the detector into `listen`, confirm the new start/stop
 cycles on Windows, and run the full candidate gate before handoff.
+
+## `19f3a7f` · V5 matrix and voices
+
+* `cargo fmt --check`, `git diff --check 95add37` passed.
+* `cargo test --locked -p rizz-dsp --no-fail-fast` passed 148.
+* `cargo test --locked -p rizz-dsp --features forge-contracts --test forge_contracts`
+  passed all 56, none filtered. This overlaps the DSP suite. It covers
+  32 voices × 16 unison, repeated steals across block edges, and a populated
+  log-cutoff route with a wheel multiplier and order-sensitive cancellation.
+* `cargo clippy --locked -p rizz-dsp --all-targets --features forge-contracts -- -D warnings` passed.
+* `cargo test --locked -p rizz-engine --test rt_safety --test routing_time --test transport`
+  passed 33. V8 still owns the full renderer demonstration.
+
+## `9549c7b` · A2, A3 and K8 together
+
+`cargo fmt --check`, `git diff --check 7a58725..HEAD` and
+`cargo clippy --locked --workspace --all-targets -- -D warnings` passed.
+`cargo test --locked -p rizz-engine --lib analysis::` passed 29;
+`cargo test --locked -p rizzdaw-cli --bin rizzdaw-cli rack::` passed 10;
+`cargo test --locked -p rizzdaw-cli --test rack` passed 7. The same three
+engine targets as above passed 33 again. These are targeted results.
+
+On the earlier frozen `a30324b`, `python3 tools/check-renders.py <cli>`
+completed successfully for all three showcase projects at 512 and 4096.
