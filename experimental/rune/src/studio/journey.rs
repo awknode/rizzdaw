@@ -25,6 +25,19 @@ fn await_audio(rt: &mut Runtime<Studio>, ready: impl Fn(&Studio) -> bool) {
     }
 }
 
+fn key(rt: &mut Runtime<Studio>, key: rune::Key, shift: bool) {
+    let event = rune::KeyEvent {
+        key,
+        mods: rune::Mods {
+            shift,
+            ..Default::default()
+        },
+    };
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(0.016);
+}
+
 #[test]
 fn night_market_from_click_to_reopen() -> anyhow::Result<()> {
     let original = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/night-market");
@@ -44,12 +57,34 @@ fn night_market_from_click_to_reopen() -> anyhow::Result<()> {
     let mut rt = Runtime::new(Studio::new(score), view, (1280., 720.), Env::new(true, 1.));
     rt.poll = Some(poll);
     rt.frame(0.);
+    use rune::Key;
+    key(&mut rt, Key::Down, false);
+    assert_eq!(rt.state.track, 1);
+    let selected = &rt.state.song.doc().tracks()[1].clips()[rt.state.clip];
+    assert_eq!(selected.name(), "Arcade");
+    assert_eq!(selected.start().get(), 15360);
+    for _ in 0..7 {
+        key(&mut rt, Key::Down, false);
+    }
+    assert_eq!(rt.state.track, 8);
+    for _ in 0..7 {
+        key(&mut rt, Key::Up, false);
+    }
+    assert_eq!(rt.state.anchor, 15360);
+    key(&mut rt, Key::Enter, false);
+    await_audio(&mut rt, |s| s.position == 15360);
     rt.click(&format!("clip-{glass}"));
     assert_eq!((rt.state.track, rt.state.clip), (2, 0));
+    key(&mut rt, Key::Enter, false);
+    await_audio(&mut rt, |s| s.position == 0);
     rt.click("bar-4");
     await_audio(&mut rt, |s| s.position == 15360);
     rt.click("play");
     await_audio(&mut rt, |s| s.playing && s.position > 15360);
+    rt.click("play");
+    await_audio(&mut rt, |s| !s.playing && s.position > 15360);
+    rt.click("play");
+    await_audio(&mut rt, |s| s.playing);
     rt.click("stop");
     await_audio(&mut rt, |s| !s.playing && s.position == 0);
     rt.click("gain-0");
@@ -62,6 +97,13 @@ fn night_market_from_click_to_reopen() -> anyhow::Result<()> {
     rt.click("Undo");
     assert_eq!(rt.state.song.doc().tracks()[2].volume_db().get(), -10.);
     rt.click("Redo");
+    rt.update(|_, tx| tx.focus("volume-1", true));
+    key(&mut rt, Key::Up, true);
+    assert_eq!(rt.state.song.doc().tracks()[2].volume_db().get(), -8.9);
+    key(&mut rt, Key::Down, true);
+    key(&mut rt, Key::Escape, false);
+    key(&mut rt, Key::Down, false);
+    assert_eq!(rt.state.track, 3);
     rt.click("save-copy");
     let copy = fs::read_dir(&temp)?
         .flatten()

@@ -131,26 +131,22 @@ impl Palette {
                 )
                 .absolute(390. * u, 18. * u),
             );
-        for (i, (name, style)) in [
-            ("Precision", Style::Precision),
-            ("Instrument", Style::Instrument),
-            ("Minimal", Style::Minimal),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            head = head.child(
-                self.control(
-                    &format!("theme-{i}"),
-                    name,
-                    96.,
-                    s.style == style,
-                    move |s| s.style = style,
-                )
-                .focus_selected(s.style == style)
-                .absolute(w - (310. - 100. * i as f32) * u, 12. * u),
-            );
-        }
+        let (name, next) = match s.style {
+            Style::Precision => ("Precision", Style::Instrument),
+            Style::Instrument => ("Instrument", Style::Minimal),
+            Style::Minimal => ("Minimal", Style::Precision),
+        };
+        head = head.child(
+            self.control(
+                "appearance",
+                &format!("View    {name}   ›"),
+                142.,
+                false,
+                move |s| s.style = next,
+            )
+            .label(format!("Cycle appearance, currently {name}"))
+            .absolute(w - 158. * u, 12. * u),
+        );
         head = head
             .child(
                 self.control(
@@ -178,7 +174,7 @@ impl Palette {
                     .live_text(&s.readout)
                     .absolute(671. * u, 18. * u),
             );
-        let meter_width = (w - 1128. * u).clamp(0., 230. * u);
+        let meter_width = (w - 980. * u).clamp(0., 230. * u);
         s.meter_width.set(meter_width);
         if meter_width > 60. * u {
             for (side, level) in s.master.iter().enumerate() {
@@ -299,10 +295,7 @@ impl Palette {
         let song = &s.song;
         let tracks = song.doc().tracks();
         let len = song.end / s.zoom as f32;
-        let focus = tracks
-            .get(s.track)
-            .and_then(|t| t.clips().get(s.clip))
-            .map_or(0., |c| c.start().get() as f32);
+        let focus = s.anchor as f32;
         let left = (focus - len * 0.28).clamp(0., song.end - len);
         let ppt = width / len;
         let ruler = 30. * u;
@@ -314,6 +307,7 @@ impl Palette {
             .role("listbox")
             .label("Arrangement: arrows select clips and tracks; Enter seeks to selection")
             .focusable(true)
+            .on_mount(|_: &mut Studio, tx| tx.focus("arrangement", false))
             .focus_ring(2., -2., self.accent)
             .on_key(move |s: &mut Studio, ev, _| {
                 let tracks = s.song.doc().tracks();
@@ -322,10 +316,10 @@ impl Palette {
                 }
                 let last = tracks[s.track].clips().len().saturating_sub(1);
                 match ev.key {
-                    rune::Key::Left => s.clip = s.clip.saturating_sub(1),
-                    rune::Key::Right => s.clip = (s.clip + 1).min(last),
-                    rune::Key::Up => s.track = s.track.saturating_sub(1),
-                    rune::Key::Down => s.track = (s.track + 1).min(tracks.len() - 1),
+                    rune::Key::Left => s.select_clip(s.track, s.clip.saturating_sub(1)),
+                    rune::Key::Right => s.select_clip(s.track, (s.clip + 1).min(last)),
+                    rune::Key::Up => s.select_track(s.track.saturating_sub(1)),
+                    rune::Key::Down => s.select_track((s.track + 1).min(tracks.len() - 1)),
                     rune::Key::Enter => {
                         if let Some(c) = tracks[s.track].clips().get(s.clip) {
                             s.seek(c.start().get());
@@ -334,7 +328,6 @@ impl Palette {
                     }
                     _ => return false,
                 }
-                s.clip = s.clip.min(tracks[s.track].clips().len().saturating_sub(1));
                 s.first = first.min(s.track).max((s.track + 1).saturating_sub(count));
                 true
             })
@@ -444,9 +437,9 @@ impl Palette {
                     self.panel
                 })
                 .hover_fill(self.grid)
-                .on_press(move |s: &mut Studio| {
-                    s.track = i;
-                    s.clip = 0;
+                .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                    s.select_track(i);
+                    tx.focus("arrangement", false);
                 })
                 .child(el().size(3. * u, rh - 1.).fill(color).absolute(0., 0.))
                 .child(
@@ -537,9 +530,9 @@ impl Palette {
                     .focusable(false)
                     .focus_ring(2., -2., self.ink)
                     .hover_fill(base.mix(self.ink, 0.08))
-                    .on_press(move |s: &mut Studio| {
-                        s.track = i;
-                        s.clip = j;
+                    .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+                        s.select_clip(i, j);
+                        tx.focus("arrangement", false);
                     });
                 let title = if cw > 42. * u { 17. * u } else { 4. * u };
                 if cw > 42. * u {
@@ -626,51 +619,98 @@ impl Palette {
         let mut pitches: Vec<_> = notes.iter().map(|n| n.key).collect();
         pitches.sort_unstable();
         pitches.dedup();
-        let x = self.sidebar() + 44. * u;
+        let x = 267. * u;
+        let compact = h < 165. * u;
         panel = panel.child(el().size(3. * u, h).fill(color).absolute(0., 0.));
         panel = panel
             .child(
-                self.label("CLIP INSPECTOR", 10., 700., self.accent)
-                    .absolute(16. * u, 12. * u),
+                self.label(short(c.name(), 15), 16., 700., self.ink)
+                    .absolute(14. * u, if compact { 9. } else { 20. } * u),
             )
             .child(
-                self.label(short(c.name(), 14), 16., 700., self.ink)
-                    .absolute(16. * u, 31. * u),
-            )
-            .child(
-                self.label(&info, 11., 650., color)
-                    .absolute(16. * u, 57. * u),
+                self.label(&info, 10., 650., self.accent)
+                    .absolute(151. * u, if compact { 14. } else { 25. } * u),
             )
             .child(
                 self.label(
-                    format!("Gain   {:+.1} dB", c.gain_db().get()),
+                    format!(
+                        "Bar {:.2}    /    {:.2} bars",
+                        1. + c.start().get() as f32 / BAR,
+                        c.length().get() as f32 / BAR
+                    ),
                     12.,
                     500.,
                     self.dim,
                 )
-                .absolute(16. * u, 79. * u),
+                .absolute(14. * u, if compact { 34. } else { 48. } * u),
             );
-        for (i, (label, delta)) in [("−1 dB", -1.), ("+1 dB", 1.)].into_iter().enumerate() {
-            let id = c.id();
-            let db = c.gain_db().get();
-            panel = panel.child(
-                self.control(&format!("gain-{i}"), label, 55., false, move |s| {
-                    s.run(|ctl| ctl.set_clip_gain(id, db + delta))
-                })
-                .absolute((13. + 60. * i as f32) * u, 99. * u),
-            );
-            if h > 167. * u {
-                let track = t.id();
-                let volume = t.volume_db().get();
+        let id = c.id();
+        let track = t.id();
+        for (row, (key, scope, db, floor)) in [
+            ("gain", "Clip gain", c.gain_db().get(), -120.),
+            (
+                "volume",
+                "Track volume",
+                t.volume_db().get(),
+                rizz_engine::VOLUME_FLOOR_DB,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = ((if compact { 56. } else { 77. }) + row as f32 * 34.) * u;
+            let value = if db.is_finite() {
+                format!("{db:+.1} dB")
+            } else {
+                "−∞ dB".into()
+            };
+            panel = panel
+                .child(
+                    self.label(scope, 11.5, 550., self.dim)
+                        .absolute(14. * u, y + 6. * u),
+                )
+                .child(
+                    self.label(&value, 12., 650., self.ink)
+                        .absolute(95. * u, y + 6. * u),
+                );
+            let step = move |s: &mut Studio, delta: f32| {
+                let next = if db < floor && delta > 0. {
+                    floor
+                } else if db + delta < floor {
+                    f32::NEG_INFINITY
+                } else {
+                    db + delta
+                };
+                s.run(|ctl| {
+                    if row == 0 {
+                        ctl.set_clip_gain(id, next)
+                    } else {
+                        ctl.set_volume(track, next)
+                    }
+                });
+            };
+            for (i, (label, delta)) in [("−", -1.), ("+", 1.)].into_iter().enumerate() {
                 panel = panel.child(
-                    self.control(
-                        &format!("volume-{i}"),
-                        if i == 0 { "Vol −" } else { "Vol +" },
-                        55.,
-                        false,
-                        move |s| s.run(|ctl| ctl.set_volume(track, volume + delta)),
-                    )
-                    .absolute((13. + 60. * i as f32) * u, 133. * u),
+                    self.control(&format!("{key}-{i}"), label, 28., false, move |s| {
+                        step(s, delta)
+                    })
+                    .label(format!(
+                        "{scope} {value}, {} by 1 dB",
+                        if i == 0 { "decrease" } else { "increase" }
+                    ))
+                    .on_key_preview(move |s: &mut Studio, ev, _| {
+                        if ev.mods.cmd || ev.mods.alt || ev.mods.ctrl || ev.mods.logo {
+                            return false;
+                        }
+                        let delta = match ev.key {
+                            rune::Key::Left | rune::Key::Down => -1.,
+                            rune::Key::Right | rune::Key::Up => 1.,
+                            _ => return false,
+                        };
+                        step(s, if ev.mods.shift { delta * 0.1 } else { delta });
+                        true
+                    })
+                    .absolute((161. + 32. * i as f32) * u, y),
                 );
             }
         }

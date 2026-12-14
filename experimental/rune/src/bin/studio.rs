@@ -21,6 +21,7 @@ pub struct Studio {
     style: Style,
     track: usize,
     clip: usize,
+    anchor: i64,
     first: usize,
     zoom: usize,
     detail: bool,
@@ -47,8 +48,15 @@ impl Studio {
                 .first()
                 .is_some_and(|t| t.clips().len() > 1),
         );
+        let anchor = song
+            .doc()
+            .tracks()
+            .first()
+            .and_then(|t| t.clips().get(clip))
+            .map_or(0, |c| c.start().get());
         Self {
             song,
+            anchor,
             style: Style::Precision,
             track: 0,
             clip,
@@ -83,10 +91,41 @@ impl Studio {
 
     fn toggle(&mut self) {
         if self.playing {
-            self.run(Controller::stop);
+            // Stop alone rewinds to the play start. Pause at the displayed tick.
+            let tick = self.position;
+            self.run(|c| {
+                c.stop()?;
+                c.seek(tick)
+            });
         } else {
             self.run(Controller::play);
         }
+    }
+
+    fn select_clip(&mut self, track: usize, clip: usize) {
+        if let Some(c) = self.song.doc().tracks()[track].clips().get(clip) {
+            self.anchor = c.start().get();
+            self.track = track;
+            self.clip = clip;
+        }
+    }
+
+    /// A vertical move keeps musical time even across gaps and empty returns.
+    fn select_track(&mut self, track: usize) {
+        self.track = track;
+        self.clip = self.song.doc().tracks()[track]
+            .clips()
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, c)| {
+                let start = c.start().get();
+                let end = c.end().get();
+                (
+                    self.anchor.abs_diff(self.anchor.clamp(start, end - 1)),
+                    self.anchor.abs_diff(start),
+                )
+            })
+            .map_or(0, |(i, _)| i);
     }
 
     fn save(&mut self) {
@@ -179,7 +218,18 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .clamp(134. * scale, h * 0.56)
     };
     let song = &s.song;
-    let mut tree = el().key("studio").w_full().h_full().fill(palette.bg);
+    let mut tree = el()
+        .key("studio")
+        .w_full()
+        .h_full()
+        .fill(palette.bg)
+        .on_key_preview(|_: &mut Studio, ev, tx| {
+            if ev.key == rune::Key::Escape {
+                tx.focus("arrangement", true);
+                return true;
+            }
+            false
+        });
     tree = tree.child(palette.header(s, w));
     tree = tree.child(
         palette
@@ -228,7 +278,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         s.notice.chars().take(82).collect()
     } else {
         format!(
-            "{} tracks    /    {} clips    /    {:.1} kHz    /    {} verified waveforms",
+            "{} tracks    /    {} clips    /    {:.1} kHz    /    {} verified waveforms      ·      Arrows  Select      Enter  Seek      Space  Play / pause      Esc  Arrangement",
             song.doc().tracks().len(),
             song.clips,
             song.doc().sample_rate_hint() as f32 / 1000.0,
