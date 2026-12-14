@@ -2,8 +2,9 @@
 mod common;
 use common::{Proj, clip};
 use rizz_core::{Clip, ConstantTempoMap, DeviceId, Passthrough, Samples, TempoBpm, TimeMap};
-use rizz_engine::forge_node::{ForgeNode, Patch};
-use rizz_engine::forge_print::{Inputs, PrintPlan, Span};
+use rizz_dsp::forge::matrix::TrackInput;
+use rizz_engine::forge_node::{CONTROLS, ForgeNode, Hooks, Patch, Stereo};
+use rizz_engine::forge_print::{Inputs, PrintHooks, PrintPlan, Span};
 use serde_json::json;
 use std::{fs, path::PathBuf};
 
@@ -51,6 +52,135 @@ fn print_matches_shared_voice_render_and_reopens() {
         assert_eq!(samples.next().unwrap().unwrap().to_bits(), r.to_bits());
     }
     assert!(samples.all(|v| v.unwrap() == 0.));
+
+    // Reopen through a real single wrapper, not a second pattern on the print.
+    use rizz_core::{MediaId, MediaRef};
+    use rizz_engine::forge_score;
+    let media = MediaId::new();
+    let reference = MediaRef::new(
+        media,
+        path.to_str().unwrap(),
+        hash,
+        2,
+        48000,
+        plan.span().frames as u64,
+    )
+    .unwrap();
+    let doc = p.doc.with_media(std::sync::Arc::new(reference));
+    let wrapper = clip(media, 0, plan.span().ticks.get()).with_passthrough(Passthrough::from_json(
+        json!({(forge_score::KEY):plan.score()}).to_string(),
+    ));
+    let track = common::track(vec![wrapper]);
+    let reopened = forge_score::read(
+        &doc,
+        &track,
+        id,
+        &ConstantTempoMap::new(doc.tempo(), 48000).unwrap(),
+        &mut Default::default(),
+    )
+    .unwrap();
+    assert_eq!(reopened.clips, clips);
+    assert_eq!(reopened.notes, plan.notes());
+    assert_eq!(&reopened.render_key, plan.render_key());
+}
+
+struct Cutoff(f64);
+impl Hooks for Cutoff {
+    fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+        inputs[0].base_plain = self.0;
+    }
+}
+impl PrintHooks for Cutoff {
+    fn tail_pending(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn deterministic_bytes_stale_automation_and_independent_damage() {
+    let (p, id, clips, mut inputs) = fixture();
+    let prepare = |inputs: &Inputs| {
+        PrintPlan::prepare(&p.doc, id, &clips, 48000, inputs, &Default::default()).unwrap()
+    };
+    let plan = prepare(&inputs);
+    let tmp = Temp::new();
+    let a = tmp.0.join("a.wav");
+    let b = tmp.0.join("b.wav");
+    let c = tmp.0.join("c.wav");
+    let hash = plan
+        .publish(&a, Patch::wobble(), &mut Cutoff(800.))
+        .unwrap();
+    let again = prepare(&inputs)
+        .publish(&b, Patch::wobble(), &mut Cutoff(800.))
+        .unwrap();
+    assert_eq!(again, hash);
+    let mut bytes = fs::read(&a).unwrap();
+    assert!(bytes == fs::read(&b).unwrap());
+    inputs.automation = json!([200]);
+    let changed = prepare(&inputs);
+    assert!(changed.verify(&a, plan.render_key(), &hash).is_err());
+    let different = changed
+        .publish(&c, Patch::wobble(), &mut Cutoff(200.))
+        .unwrap();
+    assert_ne!(different, hash);
+    changed
+        .verify(&c, changed.render_key(), &different)
+        .unwrap();
+    assert!(plan.verify(&a, plan.render_key(), &different).is_err());
+    // Change a single low bit inside a sample, preserving format and duration.
+    bytes[80000] ^= 1;
+    fs::write(&a, &bytes).unwrap();
+    assert!(plan.verify(&a, plan.render_key(), &hash).is_err());
+    bytes.truncate(bytes.len() - 8);
+    fs::write(&a, &bytes).unwrap();
+    assert!(plan.verify(&a, plan.render_key(), &hash).is_err());
+    fs::remove_file(&a).unwrap();
+    assert!(plan.verify(&a, plan.render_key(), &hash).is_err());
+    assert_eq!(fs::read_dir(&tmp.0).unwrap().count(), 2);
+}
+
+#[test]
+fn failures_leave_no_partial_files_or_clobbered_media() {
+    struct Fault {
+        stuck: bool,
+        frames: usize,
+    }
+    impl Hooks for Fault {
+        fn inserts(&mut self, frame: i64, mix: Stereo) -> Stereo {
+            self.frames += 1;
+            if !self.stuck && frame == 9000 {
+                [f32::NAN; 2]
+            } else {
+                mix
+            }
+        }
+    }
+    impl PrintHooks for Fault {
+        fn tail_pending(&self) -> bool {
+            self.stuck
+        }
+    }
+    let (p, id, clips, inputs) = fixture();
+    let plan = PrintPlan::prepare(&p.doc, id, &clips, 48000, &inputs, &Default::default()).unwrap();
+    let tmp = Temp::new();
+    let path = tmp.0.join("new.wav");
+    for stuck in [false, true] {
+        let mut fault = Fault { stuck, frames: 0 };
+        let mut patch = Patch::wobble();
+        patch.voices.polyphony = 2;
+        assert!(plan.publish(&path, patch, &mut fault).is_err());
+        if stuck {
+            assert_eq!(fault.frames as i64, plan.span().frames);
+        } else {
+            assert!(fault.frames > 9000);
+        }
+        assert_eq!(fs::read_dir(&tmp.0).unwrap().count(), 0);
+    }
+    fs::write(&path, b"prior verified media").unwrap();
+    let error = plan.publish(&path, Patch::wobble(), &mut ()).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(&path).unwrap(), b"prior verified media");
+    assert_eq!(fs::read_dir(&tmp.0).unwrap().count(), 1);
 }
 
 fn fixture() -> (Proj, DeviceId, [Clip; 2], Inputs) {

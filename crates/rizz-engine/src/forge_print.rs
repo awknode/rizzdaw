@@ -282,14 +282,10 @@ impl PrintPlan {
                 left.fill(0.);
                 right.fill(0.);
             }
-            for (i, bytes) in buf[..8 * n].chunks_exact_mut(8).enumerate() {
-                for (x, dest) in [left[i], right[i]]
-                    .into_iter()
-                    .zip(bytes.chunks_exact_mut(4))
-                {
-                    dest.copy_from_slice(&x.to_le_bytes());
-                    writer.write_sample(x).map_err(io::Error::other)?;
-                }
+            let samples = (0..n).flat_map(|i| [left[i], right[i]]);
+            for (dest, x) in buf.as_chunks_mut::<4>().0.iter_mut().zip(samples) {
+                *dest = x.to_le_bytes();
+                writer.write_sample(x).map_err(io::Error::other)?;
             }
             pcm.update(&buf[..8 * n]);
             at += n as i64;
