@@ -45,12 +45,48 @@ pub(super) fn load(source: &Path) -> Result<LoadedProject> {
     Ok(loaded)
 }
 
+// Serial imports: reserve all resident planes up front, then reuse the remaining
+// space for each verified file and (after decode) temporary resampling planes.
+pub(super) fn snapshot_limit(doc: &Document, rate: u32) -> Result<u64> {
+    const LIMIT: &str = "Resident audio exceeds the 512 MiB project budget";
+    const SCRATCH: u64 = 8 << 20;
+    let mut free = (512u64 << 20) - SCRATCH;
+    let mut workspace = 0;
+    for media in doc.media().values() {
+        let native = media.length_frames();
+        let from = u64::from(media.native_rate());
+        let to = u64::from(rate);
+        // Bound fixed-input resampler chunk sizes even for tiny files.
+        ensure!(
+            from > 0 && to > 0 && to <= 96 * from,
+            "Unsupported media rate conversion: {from} to {to} Hz"
+        );
+        let extra = if from == to {
+            0 // the engine cache shares the native Arc
+        } else {
+            native.checked_mul(to).context(LIMIT)?.div_ceil(from)
+        };
+        let bytes = native
+            .checked_add(extra)
+            .and_then(|frames| frames.checked_mul(4 * u64::from(media.channels())))
+            .context(LIMIT)?;
+        free = free.checked_sub(bytes).context(LIMIT)?;
+        if from != to {
+            // Planar native copy and output buffer during conversion to boxes.
+            workspace = workspace.max(bytes);
+        }
+    }
+    ensure!(free >= workspace, LIMIT);
+    Ok(free.min(256 << 20))
+}
+
 pub(super) fn decode(
     doc: &Document,
     source: &Path,
     rate: u32,
     warnings: &mut Vec<String>,
 ) -> Result<Arc<MediaCache>> {
+    let limit = snapshot_limit(doc, rate)?;
     let cache = Arc::new(MediaCache::new());
     for media in doc.media().values() {
         let path = match resolve_verified_media(media, Some(source))? {
@@ -63,7 +99,7 @@ pub(super) fn decode(
             cache: Some(cache.clone()),
             ..Default::default()
         };
-        let decoded = VerifiedSnapshot::capture(&path, media, 256 << 20)?
+        let decoded = VerifiedSnapshot::capture(&path, media, limit)?
             .import(options)
             .with_context(|| format!("decoding {}", path.display()))?;
         ensure!(

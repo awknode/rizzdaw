@@ -238,6 +238,83 @@ fn audio_fault_rejects_edits_and_preserves_history() -> Result<()> {
 }
 
 #[test]
+fn resident_budget_checks_aggregate_conversion_and_overflow_before_decode() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let base = project::load(&fixture.0)?.document;
+    let original = base.media().values().next().unwrap();
+    let media = |id, frames, rate| {
+        Arc::new(
+            rizz_core::MediaRef::new(
+                id,
+                "unused.wav",
+                original.content_hash().clone(),
+                2,
+                rate,
+                frames,
+            )
+            .unwrap(),
+        )
+    };
+    let doc = |frames, rate| {
+        (*base)
+            .clone()
+            .with_media(media(original.id(), frames, rate))
+    };
+    // Two individually admissible stereo sources of 256 MiB each.
+    let one = doc(32 << 20, 48_000);
+    assert_eq!(project::snapshot_limit(&one, 48_000)?, 248 << 20);
+    let both = one.with_media(media(MediaId::new(), 32 << 20, 48_000));
+    assert!(project::snapshot_limit(&both, 48_000).is_err());
+    // 96 MiB native + 192 MiB converted fits, but not the conversion workspace.
+    let converted = doc(12 << 20, 24_000);
+    assert!(project::snapshot_limit(&converted, 48_000).is_err());
+    assert!(project::snapshot_limit(&doc(u64::MAX, 48_000), 48_000).is_err());
+    assert!(project::snapshot_limit(&doc(u64::MAX, 44_100), 48_000).is_err());
+    assert!(project::snapshot_limit(&doc(8, 1), 48_000).is_err());
+    Ok(())
+}
+
+#[test]
+fn snapshot_must_fit_after_pcm_reservation() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut file: Value = serde_json::from_slice(&fs::read(&fixture.0)?)?;
+    // Leave four bytes for the verified WAV. Reject before reserving its
+    // claimed native frames, even though the file is below the per-file cap.
+    file["project"]["media"][0]["frames"] = json!((126 << 20) - 1);
+    fs::write(&fixture.0, serde_json::to_vec(&file)?)?;
+    let Err(err) = Controller::open(&fixture.0, true) else {
+        panic!("accepted oversized snapshot")
+    };
+    assert!(format!("{err:#}").contains("snapshot budget"), "{err:#}");
+    Ok(())
+}
+
+#[test]
+fn demo_projects_fit_resident_budget() -> Result<()> {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/controller")
+        .canonicalize()?
+        .join("../../../../examples");
+    for name in [
+        "night-market/Night Market.rizz.json",
+        "afterglow/Afterglow-Mix.rizz.json",
+        "showcase/gravity/Gravity.rizz.json",
+        "showcase/neon-cathedral/Neon Cathedral.rizz.json",
+        "showcase/paper-lanterns/Paper Lanterns.rizz.json",
+    ] {
+        let source = examples.join(name);
+        let doc = project::load(&source)?.document;
+        let limit = project::snapshot_limit(&doc, 48_000).context(name)?;
+        assert!(!doc.media().is_empty());
+        for media in doc.media().values() {
+            let path = source.with_file_name(media.path_relative().context("missing demo path")?);
+            rizz_media::import::VerifiedSnapshot::capture(&path, media, limit).context(name)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn refuses_plugins_and_wrong_media() -> Result<()> {
     let fixture = Fixture::new()?;
     fs::write(fixture.0.with_file_name("break.wav"), b"wrong")?;
