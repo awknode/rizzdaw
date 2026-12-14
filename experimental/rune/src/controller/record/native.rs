@@ -1,7 +1,7 @@
 //! Headless adapter for the desktop capture modules. Keep the contracts below
 //! in sync with apps/rizzdaw/src/capture.rs. Device supervision, audio callbacks,
 //! queue ownership, loss handling and WAV verification live in the shared files.
-use super::{Delivery, Input, InputDevice, Progress, Settings};
+use super::{Delivery, Input, InputDevice, Length, MAX_BARS, MAX_PASSES, Pass, Progress, Settings};
 use cpal::traits::{DeviceTrait, HostTrait};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,8 +22,6 @@ mod progress;
 mod worker;
 
 type Frame = [f32; 2];
-const MAX_BARS: u16 = 128;
-const MAX_PASSES: u16 = 8;
 
 #[derive(Default)]
 struct Preferences {
@@ -71,27 +69,37 @@ struct Batch {
 }
 
 impl Batch {
-    fn delivery(mut self) -> Delivery {
+    fn delivery(self) -> Delivery {
         if let Some(reason) = self.fault {
             return Err(reason);
         }
-        let saved = self.files.pop().ok_or("No frames recorded")?;
-        // Manual mode only. Never present a single part of a split or damaged
-        // take as complete, even if an earlier part was verified successfully.
-        if !self.files.is_empty()
-            || saved.passes != 1
-            || saved.pass != 1
-            || saved.status != TakeStatus::Saved
-            || saved.part.offset != 0
-            || saved.part.capture_ns.is_some()
-            || !saved.part.silence.is_empty()
-        {
-            return Err(format!(
-                "Interrupted or split take · Check {}",
-                saved.path.display()
-            ));
+        let count = self.files.len();
+        if count == 0 {
+            return Err("No frames recorded".into());
         }
-        Ok((saved.path, saved.ticks))
+        let mut passes = Vec::with_capacity(count);
+        for (i, saved) in self.files.into_iter().enumerate() {
+            // Never offer a prefix after early stop, a split, or filled gaps.
+            if saved.passes != count
+                || saved.pass != i + 1
+                || saved.status != TakeStatus::Saved
+                || saved.part.offset != 0
+                || saved.part.capture_ns.is_some()
+                || !saved.part.silence.is_empty()
+            {
+                return Err(format!(
+                    "Incomplete or split recording · Check {}",
+                    saved.path.display()
+                ));
+            }
+            passes.push(Pass {
+                path: saved.path,
+                tick: saved.ticks,
+                spec: saved.spec,
+                frames: saved.frames,
+            });
+        }
+        Ok(passes)
     }
 }
 
@@ -197,11 +205,18 @@ pub(super) fn open(
     bpm: f64,
     tick: i64,
     settings: Settings,
+    punch: Option<(i64, i64)>,
 ) -> anyhow::Result<Box<dyn Input>> {
     let prefs = Preferences {
         device: settings.device,
         channel: settings.channel,
         stereo: settings.stereo,
+        bars: match settings.length {
+            Length::Bars(n) => n,
+            _ => 0,
+        },
+        punch,
+        extra_passes: settings.passes - 1,
         click: metronome::Settings {
             count_bars: settings.count_bars,
             through_take: settings.through_take,
@@ -237,6 +252,10 @@ impl Recorder {
 }
 
 impl Input for Recorder {
+    fn pass(&self) -> u16 {
+        self.trace.pass + 1
+    }
+
     fn beats_left(&self) -> u8 {
         self.live.beats_left.load(Relaxed)
     }
