@@ -1,0 +1,505 @@
+//! Read-mode effect envelope editor. Drag previews stay local until release.
+use super::{Palette, Studio};
+use rizz_core::edit::DeviceTarget;
+use rizz_core::params::{ParamDesc, ParamUnit};
+use rizz_core::{DeviceId, DeviceKind, Document, PPQ};
+use rizz_engine::automation::{Lane, Lanes, Parameter, Point, Shape};
+use rune::{El, Phase, canvas, el};
+use std::sync::Arc;
+
+#[derive(Default)]
+pub struct State {
+    master: bool,
+    selected: Option<Control>,
+    tick: Option<i64>,
+    start: i64,
+    zoom: u32,
+    drag: Option<Drag>,
+}
+
+struct Drag {
+    doc: Arc<Document>,
+    control: Control,
+    old: Option<Point>,
+    point: Point,
+    origin: [f32; 2],
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Control {
+    target: DeviceTarget,
+    device: DeviceId,
+    desc: &'static ParamDesc,
+}
+
+impl Control {
+    fn commit(self, s: &mut Studio, old: Option<Point>, new: Option<Point>) {
+        s.run(|c| c.edit_automation(self.target, self.device, self.desc.key, old, new));
+        if s.notice.is_empty() {
+            s.automation.selected = Some(self);
+            s.automation.tick = new.map(|p| p.tick);
+        }
+    }
+
+    fn value(self, v: f64) -> String {
+        let unit = match self.desc.unit {
+            ParamUnit::Db => " dB",
+            ParamUnit::Hz => " Hz",
+            ParamUnit::Ratio => ":1",
+            ParamUnit::Ms => " ms",
+            ParamUnit::Percent => "%",
+            ParamUnit::Pan | ParamUnit::None => "",
+        };
+        format!("{v:.2}{unit}")
+    }
+}
+
+pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    let u = p.scale;
+    let doc = s.song.doc();
+    let state = &s.automation;
+    let track = doc.tracks().get(s.track);
+    let (target, slots, name) = match track.filter(|_| !state.master) {
+        Some(t) => (DeviceTarget::Track(t.id()), t.devices(), t.name()),
+        None => (
+            DeviceTarget::Master,
+            doc.master().devices(),
+            "Master output",
+        ),
+    };
+    let master = target == DeviceTarget::Master;
+    let mut panel = el()
+        .key("automation-panel")
+        .size(w, h)
+        .fill(p.bg)
+        .child(
+            el().size(254. * u, h - 24. * u)
+                .fill(p.panel)
+                .radius(7. * u)
+                .absolute(12. * u, 12. * u),
+        )
+        .child(
+            p.label(
+                name.chars().take(24).collect::<String>(),
+                15.,
+                700.,
+                p.accent,
+            )
+            .absolute(24. * u, 65. * u),
+        );
+    for (key, title, x, is_master) in [
+        ("auto-track", "Track", 24., false),
+        ("auto-master", "Master", 142., true),
+    ] {
+        panel = panel.child(
+            p.control(key, title, 112., master == is_master, move |s| {
+                s.automation = State {
+                    master: is_master,
+                    ..Default::default()
+                };
+            })
+            .disabled(!is_master && track.is_none())
+            .absolute(x * u, 24. * u),
+        );
+    }
+    for (key, title, x, i) in [
+        ("auto-prev-track", "‹ Track", 24., s.track.checked_sub(1)),
+        ("auto-next-track", "Track ›", 142., Some(s.track + 1)),
+    ] {
+        let dest = i.filter(|&i| i < doc.tracks().len());
+        panel = panel.child(
+            p.control(key, title, 112., false, move |s| {
+                if let Some(i) = dest.filter(|&i| i < s.song.doc().tracks().len()) {
+                    s.select_track(i);
+                    s.automation = State::default();
+                }
+            })
+            .disabled(dest.is_none())
+            .absolute(x * u, h - 52. * u),
+        );
+    }
+    let mut active = Vec::new();
+    for t in doc.tracks() {
+        if let Ok(data) = Lanes::read(t) {
+            for lane in data.lanes {
+                if let Parameter::Builtin { key, .. } = lane.parameter {
+                    active.push((lane.device, key));
+                }
+            }
+        }
+    }
+    let mut choices = Vec::new();
+    for (i, slot) in slots.iter().enumerate() {
+        let DeviceKind::Builtin(kind) = slot.kind() else {
+            continue;
+        };
+        for desc in rizz_dsp::builtin_params(*kind)
+            .iter()
+            .filter(|d| !d.is_discrete() && d.key != "bpm")
+        {
+            let control = Control {
+                target,
+                device: slot.id(),
+                desc,
+            };
+            let marked = active
+                .iter()
+                .any(|(id, key)| *id == slot.id() && key == desc.key);
+            let title = format!(
+                "{}{:02}  {} / {}",
+                if marked { "• " } else { "" },
+                i + 1,
+                kind.label(),
+                desc.name
+            );
+            choices.push((
+                control,
+                title,
+                marked,
+                slot.params().get(desc.key).unwrap_or(desc.default),
+            ));
+        }
+    }
+    if choices.is_empty() {
+        return panel.child(
+            p.label(
+                "Add a built-in effect in the FX rack to automate this channel.",
+                15.,
+                600.,
+                p.dim,
+            )
+            .absolute(300. * u, 42. * u),
+        );
+    }
+    let index = choices
+        .iter()
+        .position(|c| Some(c.0) == state.selected)
+        .or_else(|| choices.iter().position(|c| c.2))
+        .unwrap_or(0);
+    let rows = ((h / u - 200.) / 34.).floor().max(1.) as usize;
+    let offset = index / rows * rows;
+    for (i, (control, title, _, _)) in choices.iter().enumerate().skip(offset).take(rows) {
+        let control = *control;
+        panel = panel.child(
+            p.control(
+                &format!("auto-param-{i}"),
+                &title.chars().take(30).collect::<String>(),
+                230.,
+                index == i,
+                move |s| {
+                    s.automation.selected = Some(control);
+                    s.automation.tick = None;
+                    s.automation.drag = None;
+                },
+            )
+            .absolute(24. * u, (100. + (i - offset) as f32 * 34.) * u),
+        );
+    }
+    if choices.len() > rows {
+        for (key, title, x, i) in [
+            ("auto-prev", "‹ Previous", 24., offset.checked_sub(rows)),
+            ("auto-next", "Next ›", 142., Some(offset + rows)),
+        ] {
+            let next = i.and_then(|i| choices.get(i)).map(|c| c.0);
+            panel = panel.child(
+                p.control(key, title, 112., false, move |s| {
+                    s.automation.selected = next;
+                    s.automation.tick = None;
+                    s.automation.drag = None;
+                })
+                .disabled(next.is_none())
+                .absolute(x * u, h - 92. * u),
+            );
+        }
+    }
+    let (control, title, _, base) = &choices[index];
+    let c = *control;
+    panel = panel.child(
+        p.label(title, 16., 700., p.accent)
+            .absolute(288. * u, 25. * u),
+    );
+    let mut lane = match s.song.ctl.automation_lane(target, c.device, c.desc.key) {
+        Ok(lane) => lane,
+        Err(e) => {
+            return panel.child(
+                p.label(e.to_string(), 14., 600., p.dim)
+                    .absolute(288. * u, 75. * u),
+            );
+        }
+    };
+    let span = (16 * PPQ) >> state.zoom;
+    let start = state.start.min(i64::MAX - span);
+    let graph = Graph {
+        control: c,
+        start,
+        span,
+        w: w - 400. * u,
+        h: h - 212. * u,
+        pad: 10. * u,
+    };
+    let drag = state
+        .drag
+        .as_ref()
+        .filter(|d| d.control == c && Arc::ptr_eq(&d.doc, doc));
+    let mut tick = state.tick;
+    if let Some(d) = drag {
+        lane.points.retain(|x| Some(*x) != d.old);
+        let _ = lane.put(d.point);
+        tick = Some(d.point.tick);
+    }
+    let selected = lane.points.iter().find(|p| Some(p.tick) == tick).copied();
+    let hint = selected.map_or_else(
+        || {
+            format!(
+                "{} points   ·   Click to add, drag to move",
+                lane.points.len()
+            )
+        },
+        |pt| format!("Tick {}    /    {}", pt.tick, c.value(pt.value)),
+    );
+    panel = panel.child(
+        p.label(hint, 13., 600., p.dim)
+            .absolute(w - 330. * u, 27. * u),
+    );
+    for (key, label, x, next) in [
+        (
+            "auto-back",
+            "‹ Range",
+            288.,
+            start.saturating_sub(span).max(0),
+        ),
+        ("auto-forward", "Range ›", 384., start.saturating_add(span)),
+    ] {
+        panel = panel.child(
+            p.control(key, label, 90., false, move |s| s.automation.start = next)
+                .absolute(x * u, 62. * u),
+        );
+    }
+    panel = panel.child(
+        p.control("auto-locate", "At playhead", 110., false, |s| {
+            s.automation.start = s.position.max(0) / PPQ * PPQ
+        })
+        .absolute(480. * u, 62. * u),
+    );
+    for (key, label, x, zoom) in [
+        ("auto-out", "−", 596., state.zoom.saturating_sub(1)),
+        ("auto-in", "+", 642., (state.zoom + 1).min(4)),
+    ] {
+        panel = panel.child(
+            p.control(key, label, 40., false, move |s| s.automation.zoom = zoom)
+                .absolute(x * u, 62. * u),
+        );
+    }
+    let base = f64::from(*base);
+    panel = panel.child(
+        p.control("auto-capture", "+ At playhead", 130., false, move |s| {
+            let tick = s.position.max(0);
+            s.automation.start = tick / PPQ * PPQ;
+            c.commit(
+                s,
+                None,
+                Some(Point {
+                    tick,
+                    value: base,
+                    shape: Shape::Linear,
+                }),
+            );
+        })
+        .absolute(w - 154. * u, 62. * u),
+    );
+    for i in 0..=4 {
+        let y = graph.pad + (graph.h - 2. * graph.pad) * i as f32 / 4.;
+        let value = c.desc.denormalize(1. - i as f32 / 4.);
+        panel = panel.child(
+            p.label(c.value(value.into()), 11., 550., p.dim)
+                .absolute(284. * u, 120. * u + y),
+        );
+    }
+    for i in 0..8 {
+        let beat = (start + span * i / 8) as f64 / PPQ as f64 + 1.;
+        panel = panel.child(p.label(format!("{beat:.2}"), 11., 550., p.dim).absolute(
+            370. * u + graph.pad + (graph.w - 2. * graph.pad) * i as f32 / 8.,
+            103. * u,
+        ));
+    }
+    panel = panel.child(
+        graph
+            .draw(p, lane, selected, base)
+            .absolute(370. * u, 126. * u),
+    );
+    if let Some(pt) = selected {
+        for (key, label, x, shape) in [
+            ("auto-step", "Step", 288., Shape::Step),
+            ("auto-linear", "Linear", 376., Shape::Linear),
+            ("auto-curve", "Curved", 464., Shape::Curved),
+        ] {
+            panel = panel.child(
+                p.control(key, label, 82., pt.shape == shape, move |s| {
+                    c.commit(s, Some(pt), Some(Point { shape, ..pt }))
+                })
+                .absolute(x * u, h - 60. * u),
+            );
+        }
+        panel = panel.child(
+            p.control("auto-delete", "Delete point", 110., false, move |s| {
+                c.commit(s, Some(pt), None)
+            })
+            .absolute(w - 140. * u, h - 60. * u),
+        );
+        for (key, label, x, delta) in [
+            ("auto-earlier", "−1 tick", 558., -1_i64),
+            ("auto-later", "+1 tick", 640., 1),
+        ] {
+            let tick = pt.tick.saturating_add(delta).max(0);
+            panel = panel.child(
+                p.control(key, label, 76., false, move |s| {
+                    c.commit(s, Some(pt), Some(Point { tick, ..pt }))
+                })
+                .absolute(x * u, h - 60. * u),
+            );
+        }
+    } else {
+        panel=panel.child(p.label("Select a point to edit its outgoing curve or delete it.   •   Marks an automated parameter.",13.,550.,p.dim).absolute(288.*u,h-54.*u));
+    }
+    panel
+}
+
+#[derive(Clone, Copy)]
+struct Graph {
+    control: Control,
+    start: i64,
+    span: i64,
+    w: f32,
+    h: f32,
+    pad: f32,
+}
+
+impl Graph {
+    fn xy(self, tick: i64, value: f64) -> [f32; 2] {
+        [
+            self.pad + (tick - self.start) as f32 / self.span as f32 * (self.w - 2. * self.pad),
+            self.pad + (1. - self.control.desc.normalize(value as f32)) * (self.h - 2. * self.pad),
+        ]
+    }
+
+    fn point(self, x: f32, y: f32, shape: Shape) -> Point {
+        let frac = ((x - self.pad) / (self.w - 2. * self.pad)).clamp(0., 1.);
+        Point {
+            tick: self.start + (frac * self.span as f32).round() as i64,
+            value: self
+                .control
+                .desc
+                .denormalize(1. - (y - self.pad) / (self.h - 2. * self.pad))
+                .into(),
+            shape,
+        }
+    }
+
+    fn draw(self, p: &Palette, lane: Lane, selected: Option<Point>, base: f64) -> El {
+        let u = p.scale;
+        let mut art = rune::Shape::new();
+        for i in 0..=16 {
+            let x = self.pad + (self.w - 2. * self.pad) * i as f32 / 16.;
+            art = art.rect(
+                [x, self.pad, 1., self.h - 2. * self.pad],
+                p.dim.alpha(if i % 4 == 0 { 0.36 } else { 0.13 }),
+            );
+        }
+        for i in 0..=4 {
+            let y = self.pad + (self.h - 2. * self.pad) * i as f32 / 4.;
+            art = art.rect([self.pad, y, self.w - 2. * self.pad, 1.], p.dim.alpha(0.24));
+        }
+        let path: Vec<_> = (0..=512)
+            .map(|i| {
+                let tick = self.start + self.span * i / 512;
+                self.xy(tick, lane.at(tick).unwrap_or(base))
+            })
+            .collect();
+        art = art.stroke(
+            path,
+            2. * u,
+            if lane.points.is_empty() {
+                p.dim
+            } else {
+                p.accent
+            },
+        );
+        for pt in &lane.points {
+            if !(self.start..=self.start + self.span).contains(&pt.tick) {
+                continue;
+            }
+            let [x, y] = self.xy(pt.tick, pt.value);
+            let r = if Some(*pt) == selected {
+                8. * u
+            } else {
+                5. * u
+            };
+            art = art
+                .rounded_rect([x - r, y - r, r * 2., r * 2.], r, p.accent)
+                .rounded_rect([x - 2. * u, y - 2. * u, 4. * u, 4. * u], 2. * u, p.bg);
+        }
+        el().key("automation-graph")
+            .size(self.w, self.h)
+            .radius(6. * u)
+            .fill(p.panel)
+            .child(canvas(art.view_box(self.w, self.h)).size(self.w, self.h))
+            .on_drag(move |s: &mut Studio, d, tx| {
+                tx.instant();
+                if d.cancelled() {
+                    s.automation.drag = None;
+                    return;
+                }
+                if d.phase == Phase::Down {
+                    let old = lane
+                        .points
+                        .iter()
+                        .filter(|p| (self.start..=self.start + self.span).contains(&p.tick))
+                        .filter_map(|p| {
+                            let [x, y] = self.xy(p.tick, p.value);
+                            let dist = (x - d.x).hypot(y - d.y);
+                            (dist <= self.pad).then_some((dist, *p))
+                        })
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                        .map(|(_, pt)| pt);
+                    s.automation.drag = Some(Drag {
+                        doc: s.song.doc().clone(),
+                        control: self.control,
+                        old,
+                        point: old.unwrap_or_else(|| self.point(d.x, d.y, Shape::Linear)),
+                        origin: [d.x, d.y],
+                    });
+                }
+                let Some(mut drag) = s.automation.drag.take() else {
+                    return;
+                };
+                if drag.control != self.control || !Arc::ptr_eq(&drag.doc, s.song.doc()) {
+                    return;
+                }
+                let dx = d.x - drag.origin[0];
+                let dy = d.y - drag.origin[1];
+                drag.point = if let Some(pt) = drag.old {
+                    let [x, y] = self.xy(pt.tick, pt.value);
+                    let mut moved = self.point(x + dx, y + dy, pt.shape);
+                    if dx.abs() < 2. * u {
+                        moved.tick = pt.tick;
+                    }
+                    if dy.abs() < 2. * u {
+                        moved.value = pt.value;
+                    }
+                    moved
+                } else {
+                    self.point(d.x, d.y, Shape::Linear)
+                };
+                if d.phase == Phase::Up {
+                    if drag.old == Some(drag.point) {
+                        s.automation.selected = Some(self.control);
+                        s.automation.tick = Some(drag.point.tick);
+                    } else {
+                        self.control.commit(s, drag.old, Some(drag.point));
+                    }
+                } else {
+                    s.automation.drag = Some(drag);
+                }
+            })
+    }
+}
