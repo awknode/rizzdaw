@@ -32,3 +32,11 @@ PY
 ```
 
 Harness exit 0: schema assertions completed, both fences compiled, M1 0 passed/4 failed and M2 0 passed/7 failed (both exit 101 as required). Mutation exit 0: 2 passed, 5 filtered out. No Cargo, platform gates, runtime audio or journey checks: docs-only review packet.
+
+## Follow-up · 88a79e7 — approve M0 handoff
+
+Both blockers closed. The revised fixtures exercise Flow plus signed steps, removal/restore with a surviving route, depth-zero comparisons and 512 active links (264–315, 372–387). Stereo state, compile context, delayed positions, transfer, the frame-6857 boundary, separate keys and wrap history now have explicit contracts (154–164, 209–253, 293–301, 319–353).
+
+`git show a16992f:docs/forge-design.md` (88–93, 190–218) matches the 320-tick triplet and Forge handoff (69–76, 354–368): pair the delayed sample with the exact plain base and unclamped ordered f64 offset; Forge alone finalizes. At integration test cancellation and delayed sample identity through V5. Nonblocking: `stereo_focus` (184–195) also admits a bypassed filter; add off-band attenuation coverage in M1.
+
+`git diff --check f971eef..88a79e7` produced no diagnostics. With PATH/TMPDIR above, `sed -n '/^```python$/,/^```$/p' docs/modulation-design.md | sed '1d;$d' | python3 -B` exited 0: schema checks passed, M1 5/5 and M2 12/12 expected failures, both render tests rejected constant PCM. TemporaryDirectory cleaned up under `/tmp/opencode`. No Cargo or runtime gates.
