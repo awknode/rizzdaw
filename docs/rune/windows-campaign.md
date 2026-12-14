@@ -290,3 +290,26 @@ tree verification at the post-switch mark (Night Market, snap mode):
 
 Method note: script names are case-sensitive ("Right" not "right");
 one-character names map to Key::Text; " " is space.
+
+
+## W1 mixer integration (COMPLETE)
+
+All 7 worker commits integrated into task/windows-rune; one conflict in
+freeze.rs where both W1 and W3 independently fixed the same Windows
+canonical-path test expectation — resolved by keeping the already-integrated
+W3 spelling (content-identical semantics, suite green).
+
+Verification after integration:
+- fmt clean, clippy -D warnings clean, full suite 169 passed / 0 failed
+  (7 new tests from the mixer work).
+- Release build clean; scripted session capture
+  docs/rune/screenshots/windows/mixer-live-playback.png shows the redesigned
+  mixer during playback: live meter ballistics, peak-hold readouts
+  (PK -25.0/-21.2/-33.0, master PK -15.7), full track names, compact M/S,
+  typed channel strips (INST/TRK/ECHO/ROOM), MASTER with clipped-samples
+  counter.
+- Mixer performance: Night Market p99 2.96ms, 0/360 over budget;
+  stress-128-1024 mixer page p99 5.1ms, 0/360 over budget — 128 strips hold
+  60fps with headroom.
+- Regression sweep: devices/edit/browser/sampler/routing/export/record
+  scenes all capture cleanly.

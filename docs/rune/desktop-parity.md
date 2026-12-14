@@ -47,7 +47,7 @@ navigation and nudges; the palette and text fields have their own key handling.
 | Shipping `CommandId` | Keys | R3 Studio route and scope |
 |---|---|---|
 | `NewProject`, `OpenProject` | Ctrl+N, Ctrl+O | Direct · New asks for a file and creates one track. Dirty replacement offers Discard or Cancel. |
-| `Save` | Ctrl+S | Alternative · Save as on opened files and Windows; in-place only for eligible Unix targets created this session. |
+| `Save` | Ctrl+S | Alternative · Save as on opened files; in-place for eligible targets created this session on Unix and Windows alike (Windows share-pin verification implemented and tested — see windows-campaign.md). |
 | `SaveAs` | Ctrl+Shift+S | Direct · adopts a fresh `.rizz` sibling. Save copy leaves target and dirty state alone. |
 | `ImportAudio` | — | Alternative · Ctrl+I imports WAV and supported FLAC/MP3 at the playhead on the selected track, not tick zero. |
 | `PlayStop` | Space | Direct · Space plays/stops. Shift+Space pauses. The separate Stop button seeks zero. |
