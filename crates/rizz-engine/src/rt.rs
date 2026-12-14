@@ -249,6 +249,7 @@ pub(crate) struct PositionHistory {
 }
 
 impl PositionHistory {
+    #[cfg(test)]
     pub(crate) fn new(len: usize) -> Self {
         Self::for_plan(len, true)
     }
