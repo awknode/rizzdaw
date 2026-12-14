@@ -1,0 +1,138 @@
+//! CR-014 worker-only compatibility prints. Caller owns patch resolution,
+//! upstream dependencies and the subsequent atomic document replacement.
+use crate::forge_score::{self, CompiledNote};
+use rizz_core::{
+    Clip, ClipId, ConstantTempoMap, DeviceId, Document, MediaId, MediaRef, Passthrough, Rgb,
+    Samples, Ticks, TimeMap, Track, TrackId, document::Blake3Hex,
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet,
+    io::{self, Result},
+    sync::Arc,
+};
+
+/// Bump whenever the instrument renderer, edge compiler or print policy changes.
+pub const REVISION: &str = "org.rizzdaw.forge-print/1";
+
+/// Resolved, validated instrument inputs. Include all effective defaults, table
+/// identities, macro mappings and values, hook revisions and upstream content
+/// digests. Array order matters; object member order does not.
+#[derive(Clone, Serialize)]
+pub struct Inputs {
+    pub patch: Value,
+    pub automation: Value,
+    pub macros: Value,
+    pub modulators: Value,
+    pub upstream: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    pub frames: i64,
+    pub ticks: Ticks,
+}
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+impl Span {
+    /// Check both limits *after* padding to the first representable tick.
+    pub fn preflight(map: &ConstantTempoMap, last_off: i64) -> Result<Self> {
+        let rate = i64::from(map.sample_rate());
+        if !(44100..=192000).contains(&rate) || !(0..=3570 * rate).contains(&last_off) {
+            return Err(invalid("Forge rate or duration out of range"));
+        }
+        let end = last_off + 30 * rate;
+        let mut ticks = map.samples_to_ticks(Samples(end));
+        if map.ticks_to_samples(ticks).get() < end {
+            ticks = Ticks(ticks.get() + 1);
+        }
+        let frames = map.ticks_to_samples(ticks).get();
+        if frames > 3600 * rate || frames * 8 > 2_i64 << 30 {
+            return Err(invalid("Forge print exceeds 3600 seconds or 2 GiB"));
+        }
+        Ok(Self { frames, ticks })
+    }
+}
+
+pub struct PrintPlan {
+    map: ConstantTempoMap,
+    span: Span,
+    score: Value,
+    render_key: Blake3Hex,
+    notes: Vec<CompiledNote>,
+}
+
+fn digest(hash: blake3::Hash) -> Blake3Hex {
+    Blake3Hex::new(hash.to_hex().to_string()).expect("BLAKE3 produces 64 hex digits")
+}
+
+impl PrintPlan {
+    /// `occupied` reserves all other ordinary and embedded clip IDs, excluding
+    /// the originals being replaced. No existing backing or file is required.
+    pub fn prepare(
+        doc: &Document,
+        device: DeviceId,
+        clips: &[Clip],
+        rate: u32,
+        inputs: &Inputs,
+        occupied: &BTreeSet<ClipId>,
+    ) -> Result<Self> {
+        let map =
+            ConstantTempoMap::new(doc.tempo(), rate).map_err(|_| invalid("Invalid print rate"))?;
+        Span::preflight(&map, 0)?;
+        let placeholder = digest(blake3::hash(&[]));
+        let mut score =
+            forge_score::extension(doc, device, clips, placeholder.clone()).map_err(invalid)?;
+        score
+            .as_object_mut()
+            .ok_or_else(|| invalid("Expected score object"))?
+            .remove("renderKey");
+        let mut key_data = json!({"revision":REVISION,"score":score,"inputs":inputs,"tempoBits":map.tempo().get().to_bits(),"sampleRate":rate});
+        key_data.sort_all_objects();
+        let mut hash = blake3::Hasher::new();
+        serde_json::to_writer(&mut hash, &key_data)?;
+        let render_key = digest(hash.finalize());
+        score["renderKey"] = json!(render_key.as_str());
+
+        // Exercise the exact reopen compiler with a private, one-tick media
+        // reference. Ephemeral identities are never hashed, saved or published.
+        let media = MediaId::new();
+        let frames = map.ticks_to_samples(Ticks(1)).get() as u64;
+        let reference = MediaRef::new(media, "", placeholder, 2, rate, frames)
+            .map_err(|_| invalid("Invalid provisional media"))?;
+        let shadow = doc.clone().with_media(Arc::new(reference));
+        let fields = json!({(forge_score::KEY):score});
+        let wrapper = Clip::new(ClipId::new(), media, Ticks::ZERO, Ticks(1))
+            .map_err(|_| invalid("Invalid provisional wrapper"))?
+            .with_passthrough(Passthrough::from_json(fields.to_string()));
+        let track = Track::new(TrackId::new(), "", Rgb::new(0, 0, 0)).with_clip(Arc::new(wrapper));
+        let prepared = forge_score::read(&shadow, &track, device, &map, &mut occupied.clone())
+            .map_err(invalid)?;
+        let last_off = prepared.notes.iter().map(|n| n.off).max().unwrap_or(0);
+        Ok(Self {
+            map,
+            span: Span::preflight(&map, last_off)?,
+            score,
+            render_key,
+            notes: prepared.notes,
+        })
+    }
+
+    pub fn span(&self) -> Span {
+        self.span
+    }
+    pub fn notes(&self) -> &[CompiledNote] {
+        &self.notes
+    }
+    pub fn render_key(&self) -> &Blake3Hex {
+        &self.render_key
+    }
+    /// Value for the wrapper's `org.rizzdaw.forge-score` field.
+    pub fn score(&self) -> &Value {
+        &self.score
+    }
+}
