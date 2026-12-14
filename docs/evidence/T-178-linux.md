@@ -1,0 +1,21 @@
+# T-178 · Production tools and integration checks
+
+Baseline `61017ba`. Commands run under `bash /tmp/opencode/rd-env env
+CARGO_TARGET_DIR=/dev/shm/series` with the proposed T-170 Cargo patch
+applied locally. Version labels here are milestone targets; see CR-draft-T-178.
+
+* `cargo test --locked -p rizzdaw --lib media::bounce` — passed. A frozen
+  track with an opaque future clip field and external device blob survives
+  serde, thaw and undo. An old worker cannot apply twice.
+* `cargo build --locked -p rizz-test-plugin` followed by
+  `RIZZ_LIBRARY_FIXTURE=/dev/shm/series/debug/librizz_test_plugin.so cargo test --locked -p rizzdaw --lib session::library -- --include-ignored`
+  — six passed, including capture/recall and chain duplication with a real
+  CLAP module. Initial compile failures during wiring (missing module,
+  private editor field and an unreferenced library panel) were resolved.
+* With `CARGO_TARGET_DIR=/tmp/opencode/series-msvc`, `cargo clippy --locked
+  -p rizz-plugin-clap --all-targets --target x86_64-pc-windows-msvc --
+  -D warnings` passed after merging transport. Adding `-p rizz-engine`
+  to a `--lib` cross-check was blocked by missing Microsoft `ml64.exe`.
+
+Windows approval still requires native builds, host sync with external
+effects, instrument trust after reopening, device switching and listening.

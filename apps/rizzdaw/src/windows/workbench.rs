@@ -20,9 +20,9 @@ impl Workbench {
             .default_height(460.)
             .resizable(true)
             .show(ctx, |ui| {
-                let tabs = ["Print", "Plugins"];
+                let tabs = ["Print", "Plugin library"];
                 let mut focus = None;
-                let mut ids = [egui::Id::NULL; 2];
+                let mut ids = [egui::Id::NULL; 8];
                 ui.horizontal_wrapped(|ui| {
                     for (i, title) in tabs.iter().enumerate() {
                         let button = ui.selectable_label(self.tab == i, *title);

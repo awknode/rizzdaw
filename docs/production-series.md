@@ -28,4 +28,9 @@ apply `git apply docs/changes/T-170-cargo.patch` once before locked builds.
   visible and support navigation among sections, following the
   [W3C tab interaction pattern](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/).
 
-Milestone-specific notes and checks are added as their implementations land.
+## Starting points
+
+* [Plugin timing and loop semantics](plugin-sync.md)
+* [Production tools → Print](flow-print.md)
+* [Production tools → Plugin library](flow-plugins.md)
+* [Integration checks](evidence/T-178-linux.md)
