@@ -1,0 +1,179 @@
+//! Exact playback handoff. The private replay engine relinquishes its entire
+//! claimed plan. No one unclaims it or borrows its RT cell on the producer.
+use crate::{
+    DspProcessorFactory, Engine, EngineConfig, EngineHandle, MediaProvider, NoPlugins, RenderPlan,
+    compile,
+};
+use rizz_core::{DeviceKind, Document};
+use rtrb::{Consumer, Producer, RingBuffer};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SeekError {
+    Stale,
+    Unsupported,
+    InvalidPlan,
+    QueueFull,
+    Disconnected,
+}
+
+pub(crate) struct Sender {
+    tx: Producer<Entry>,
+    epoch: Arc<AtomicU64>,
+    cfg: EngineConfig,
+}
+
+pub(crate) struct Receiver {
+    rx: Consumer<Entry>,
+    epoch: Arc<AtomicU64>,
+}
+
+struct Entry {
+    plan: Arc<RenderPlan>,
+    ticket: u64,
+    sample: i64,
+}
+
+pub(crate) fn channel(cfg: EngineConfig) -> (Sender, Receiver) {
+    let (tx, rx) = RingBuffer::new(1);
+    let epoch = Arc::new(AtomicU64::new(0));
+    (
+        Sender {
+            tx,
+            epoch: epoch.clone(),
+            cfg,
+        },
+        Receiver { rx, epoch },
+    )
+}
+
+impl Receiver {
+    pub(crate) fn invalidate(&self) {
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn pending(&mut self) -> bool {
+        self.rx.slots() != 0
+    }
+
+    // Transfer the Arc even on rejection: only the collector may release it.
+    pub(crate) fn take(&mut self) -> Option<(Arc<RenderPlan>, Option<i64>)> {
+        let entry = self.rx.pop().ok()?;
+        let current = self.epoch.load(Ordering::Acquire) == entry.ticket;
+        Some((entry.plan, current.then_some(entry.sample)))
+    }
+}
+
+/// Single-use worker job, bound to a particular engine and document snapshot.
+pub struct SeekRequest {
+    document: Arc<Document>,
+    revision: u64,
+    epoch: Arc<AtomicU64>,
+    ticket: u64,
+    cfg: EngineConfig,
+    sample: i64,
+}
+
+/// Ready to play from the requested sample. Submit only to the originating handle.
+pub struct PreparedPlayback {
+    entry: Entry,
+    epoch: Arc<AtomicU64>,
+    revision: u64,
+}
+
+impl EngineHandle {
+    /// Begin a new exact play request. The revision must cover the document,
+    /// resolved media and fast parameter edits. Samples are absolute, before PDC.
+    pub fn request_playback(
+        &mut self,
+        document: Arc<Document>,
+        revision: u64,
+        sample: i64,
+    ) -> SeekRequest {
+        let sender = &self.prepared;
+        let ticket = sender.epoch.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        SeekRequest {
+            document,
+            revision,
+            epoch: sender.epoch.clone(),
+            ticket,
+            cfg: sender.cfg,
+            sample,
+        }
+    }
+
+    /// Call before a revision change without a plan submission (including
+    /// fast control writes). Ordinary plan and transport submissions cancel
+    /// outstanding jobs automatically, including already queued results.
+    pub fn cancel_prepared(&mut self) {
+        self.prepared.epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Submit off-thread. Rejected results are released on this caller.
+    pub fn submit_prepared(
+        &mut self,
+        ready: PreparedPlayback,
+        revision: u64,
+    ) -> Result<(), SeekError> {
+        let sender = &mut self.prepared;
+        if !Arc::ptr_eq(&sender.epoch, &ready.epoch)
+            || ready.revision != revision
+            || sender.epoch.load(Ordering::Acquire) != ready.entry.ticket
+        {
+            return Err(SeekError::Stale);
+        }
+        if sender.tx.is_abandoned() {
+            return Err(SeekError::Disconnected);
+        }
+        sender
+            .tx
+            .push(ready.entry)
+            .map_err(|_| SeekError::QueueFull)
+    }
+}
+
+impl SeekRequest {
+    /// Worker only. Use a fresh, complete production graph, never a prelink.
+    /// Reject degraded media/device admission and prefixes beyond ten minutes.
+    pub fn prepare(self, media: &dyn MediaProvider) -> Result<PreparedPlayback, SeekError> {
+        let current = || self.epoch.load(Ordering::Acquire) == self.ticket;
+        if !current() {
+            return Err(SeekError::Stale);
+        }
+        if !(0..=600 * i64::from(self.cfg.sample_rate)).contains(&self.sample)
+            || self
+                .document
+                .tracks()
+                .iter()
+                .flat_map(|t| t.devices())
+                .chain(self.document.master().devices())
+                .any(|slot| matches!(slot.kind(), DeviceKind::Clap { .. }))
+        {
+            return Err(SeekError::Unsupported);
+        }
+        let plan = compile(
+            &self.document,
+            media,
+            &DspProcessorFactory::new(),
+            &NoPlugins,
+            self.cfg,
+        )
+        .map_err(|_| SeekError::InvalidPlan)?;
+        if plan.has_paged_media() || plan.sync_plugins || !plan.report().warnings.is_empty() {
+            return Err(SeekError::Unsupported);
+        }
+        let plan = Engine::replay(plan, self.sample, current)?;
+        Ok(PreparedPlayback {
+            entry: Entry {
+                plan,
+                ticket: self.ticket,
+                sample: self.sample,
+            },
+            epoch: self.epoch,
+            revision: self.revision,
+        })
+    }
+}

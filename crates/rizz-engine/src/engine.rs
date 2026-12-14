@@ -301,6 +301,7 @@ impl Transport {
 /// [`crate::NullAudioIo`] / [`crate::OfflineRenderer`]) and call
 /// [`Engine::process_block`] once per callback.
 pub struct Engine {
+    prepared: crate::prepared::Receiver,
     cfg: EngineConfig,
     plans: Consumer<Arc<RenderPlan>>,
     cmds: Consumer<(u64, TransportCmd)>,
@@ -360,6 +361,7 @@ impl Engine {
             return Err(EngineError::InvalidConfig);
         }
         let (plan_tx, plan_rx) = RingBuffer::new(cfg.plan_queue_capacity);
+        let (prepared_tx, prepared) = crate::prepared::channel(cfg);
         let (cmd_tx, cmd_rx) = RingBuffer::new(cfg.command_queue_capacity);
         let (retire_tx, retire_rx) = RingBuffer::new(cfg.retire_queue_capacity);
         let (meter_tx, meter_rx) = RingBuffer::new(cfg.meter_queue_capacity);
@@ -367,6 +369,7 @@ impl Engine {
         let status = Arc::new(EngineStatus::new());
         status.set_stream_format(cfg.sample_rate, cfg.max_block as u32);
         let engine = Self {
+            prepared,
             cfg,
             plans: plan_rx,
             cmds: cmd_rx,
@@ -388,7 +391,7 @@ impl Engine {
         };
         Ok(EngineParts {
             engine,
-            handle: EngineHandle::new(plan_tx, cmd_tx, status, meter_rx, scope_rx),
+            handle: EngineHandle::new(prepared_tx, plan_tx, cmd_tx, status, meter_rx, scope_rx),
             retired: RetireQueue::new(retire_rx),
         })
     }
@@ -439,6 +442,7 @@ impl Engine {
     /// Driver helper: sets the playhead in samples (not while the audio
     /// thread runs elsewhere; the engine is `&mut`).
     pub fn set_position_samples(&mut self, pos: i64) {
+        self.prepared.invalidate();
         self.transport.seek_samples(pos);
     }
 
@@ -446,6 +450,7 @@ impl Engine {
     /// position **without** the start fade, so the very first sample is at
     /// full gain (R-ENG-06; the fade exists to avoid clicks in live play).
     pub fn start_without_fade(&mut self) {
+        self.prepared.invalidate();
         self.transport.playing = true;
         self.transport.stopping = false;
         self.transport.play_start = self.transport.position;
@@ -600,6 +605,68 @@ impl Engine {
         self.faulted = false;
     }
 
+    /// Private worker engine. Install once, replay linearly, and relinquish
+    /// exclusive access without ever reopening the plan's one-shot claim.
+    pub(crate) fn replay(
+        plan: RenderPlan,
+        target: i64,
+        current: impl Fn() -> bool,
+    ) -> Result<Arc<RenderPlan>, crate::SeekError> {
+        use crate::SeekError;
+        use rizz_core::engine_api::EngineCommandSink;
+        let cfg = plan.config();
+        let EngineParts {
+            mut engine,
+            mut handle,
+            ..
+        } = Self::create(cfg).map_err(|_| SeekError::InvalidPlan)?;
+        handle
+            .submit_plan(Arc::new(plan))
+            .map_err(|_| SeekError::InvalidPlan)?;
+        engine.process_block(&mut [], 0);
+        engine.transport.loop_samples = None;
+        engine.start_without_fade();
+        let mut discard = vec![0.; cfg.max_block];
+        while engine.position_samples() < target {
+            if !current() {
+                return Err(SeekError::Stale);
+            }
+            let before = engine.position_samples();
+            let n = (target - before).min(cfg.max_block as i64) as usize;
+            engine.process_block(&mut [&mut discard], n);
+            if engine.is_faulted() || engine.position_samples() != before + n as i64 {
+                return Err(SeekError::InvalidPlan);
+            }
+        }
+        engine.active.take().ok_or(SeekError::InvalidPlan)
+    }
+
+    fn install_prepared(&mut self) {
+        if self.holding.is_some() {
+            return;
+        }
+        let Some((plan, sample)) = self.prepared.take() else {
+            return;
+        };
+        let Some(sample) = sample else {
+            self.retire_plan(plan);
+            return;
+        };
+        // The worker already claimed and primed every device. Neither hand_over
+        // nor seek_samples is appropriate: both would destroy replayed history.
+        let mut transport = Transport::new(self.cfg.sample_rate);
+        transport.install_plan(None, &plan);
+        transport.position = sample;
+        transport.play_start = sample;
+        transport.playing = true;
+        transport.fade_pos = transport.fade_len;
+        self.transport = transport;
+        if let Some(old) = self.active.replace(plan) {
+            self.retire_plan(old);
+        }
+        self.faulted = false;
+    }
+
     fn process_inner(
         &mut self,
         out: &mut [&mut [f32]],
@@ -608,6 +675,7 @@ impl Engine {
     ) {
         // 1. Bound both drains even under concurrent refills. Snapshot
         // commands first so plans submitted before them are visible too.
+        let prepared = self.prepared.pending();
         let commands = self.cmds.slots();
         let ready = self.swap_plans(self.plans.slots());
         // 2. Transport commands.
@@ -620,6 +688,9 @@ impl Engine {
                 break;
             };
             self.transport.apply(order, cmd, plan, self.installed);
+        }
+        if prepared && ready {
+            self.install_prepared();
         }
         // 3. Never-stall fallback (R-RT-03).
         if self.faulted || self.active.is_none() {
@@ -638,8 +709,8 @@ impl Engine {
         let Some(plan) = active.as_deref() else {
             return;
         };
-        // SAFETY: the active plan was claimed by this engine in `swap_plans` and
-        // no other reference into its state exists during this call.
+        // SAFETY: the active plan was claimed in swap_plans or moved from
+        // the consumed private replay engine. No other RT borrow survives.
         let rt = unsafe { plan.rt_mut() };
         if let Some(stream) = &mut rt.stream {
             stream.begin(transport.seek_serial);
