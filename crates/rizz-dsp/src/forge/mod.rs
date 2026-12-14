@@ -1,5 +1,6 @@
 //! Forge oscillators, filters, modulation and voice state.
 pub mod env;
+pub mod fx;
 pub use crate::motion::lfo;
 pub use crate::zdf as filter;
 pub mod matrix;
