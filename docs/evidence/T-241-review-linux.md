@@ -83,3 +83,25 @@ identified the ties. Repeated the standalone `rustc` command above and ran
 `"$s/check"` (exit 0): original cases asserted, tie diagnostics printed
 `[-1,+1,+1]` at expected frame −2, −1, 0 instead of `[-1,-1,+1]` for both.
 Scratch removed. No Cargo runs per scope.
+
+## Re-review `22525e0` — approve V4 for constant-tempo integration
+
+Both remaining 44.1 kHz ties now switch on frames 263 and 6143. At each
+adjacent lower binary64 BPM the frame stays unchanged; at the adjacent
+higher BPM it moves one frame earlier. All six before/on/after assertions
+passed, as did signed onset ties (−368 and +63), earlier onset, delay and
+three-step probes, descending square sweeps and shared-seed S&H comparisons.
+
+`reached_frame` uses strict comparison for nonnegative frames and includes
+equality for negative frames. The unchecked factors fit i128: sample rate
+times 2^48 is below 2^80, scaled BPM times 8 times denominator (≤64) below
+2^67, and doubled signed frame plus one fits 65 signed bits. Both larger
+products use checked multiplication. Overflow or nonintegral grid operands
+use bounded floating-point rounding, without an exact-rational guarantee.
+Step correction still takes at most four iterations. No new RT blocker.
+
+`git diff --check 483dbf5..22525e0` clean. Standalone `rustc --edition=2024
+-Awarnings -C overflow-checks=yes -o "$s/check" -` and `"$s/check"` exited 0,
+including finite-output probes at signed frame and seed extremes, maximum
+sample rate, 999 BPM, 32 steps and fine 2. Scratch removed. All-shape guard
+coverage is now present by inspection; no Cargo, allocator or CPU run here.
