@@ -156,3 +156,176 @@ fn pump_phase_and_automation_both_follow_delayed_audio() {
         assert_eq!(first, None, "phase/automation drift with {block} frames");
     }
 }
+
+const BLOCKS: [usize; 5] = [64, 256, 480, 512, 4096];
+
+fn depth_lane(t: rizz_core::Track, id: rizz_core::DeviceId) -> rizz_core::Track {
+    use rizz_engine::automation::{Lane, Lanes, Parameter, Point, Shape};
+    let mut lanes = Lanes::default();
+    lanes.lanes.push(Lane {
+        device: id,
+        parameter: Parameter::Builtin {
+            kind: BuiltinKind::Pump,
+            key: "depth".into(),
+        },
+        // The second step is in flight during the tempo swap: sample 24100
+        // at 120 BPM, but 19280 at 150 BPM.
+        points: [(0, 100.), (964, 0.), (984, 100.)]
+            .into_iter()
+            .map(|(tick, value)| Point {
+                tick,
+                value,
+                shape: Shape::Step,
+            })
+            .collect(),
+    });
+    let extra = lanes.apply(&t).unwrap();
+    t.with_passthrough(extra)
+}
+
+// TestPlugins supplies sample-exact delays; Pump uses the shipping factory.
+fn delayed_plan(p: &Proj, block: usize) -> rizz_engine::RenderPlan {
+    let plan = compile(
+        &p.doc,
+        &p.media,
+        &DspProcessorFactory::new(),
+        &TestPlugins::default(),
+        cfg(block),
+    )
+    .unwrap();
+    assert!(plan.report().warnings.is_empty(), "{:?}", plan.report());
+    plan
+}
+
+fn assert_null(out: &[f32], reference: &[f32], block: usize) {
+    assert_eq!(out.len(), reference.len());
+    let first = out
+        .iter()
+        .zip(reference)
+        .position(|(x, y)| x.to_bits() != y.to_bits());
+    assert_eq!(first, None, "first mismatch with {block} frames");
+}
+
+#[test]
+fn padding_does_not_prime_keyed_pump_or_its_depth_control() {
+    for automated in [false, true] {
+        let mut p = Proj::new();
+        let key = p.add_media(vec![dc(0., 24000), impulse(24000)]);
+        let source = p.add_track(track(vec![clip(key, 0, BEAT)]).with_mute(true));
+        let main = p.mono(dc(0.5, 24000));
+        let params = ParamValues::new()
+            .with("depth", if automated { 0. } else { 100. })
+            .with("smoothing_ms", 5.);
+        let device = Arc::new(pump().with_params(params));
+        let patch = Patch {
+            device_keys: vec![DeviceKey {
+                device: device.id(),
+                source,
+                tap: Tap::PreFader,
+            }],
+            ..Default::default()
+        };
+        let t = hard_left(track(vec![clip(main, 0, BEAT)])).with_devices(vec![device.clone()]);
+        let mut t = patch.apply(&t).unwrap();
+        if automated {
+            t = depth_lane(t, device.id());
+        }
+        p.add_track(t.clone());
+        let reference = run(&p, 512, 9017);
+        assert_eq!(reference[0], 0.);
+        assert!(reference[9000] > 0. && reference[9000] < 0.5);
+        p.replace_track(t.with_devices(vec![Arc::new(plugin_slot("test.latency337")), device]));
+        for block in BLOCKS {
+            let (out, r) = render(delayed_plan(&p, block), block, 337 + reference.len());
+            assert!(nonzero(&r).is_empty() && nonzero(&out[..337]).is_empty());
+            assert_eq!(out[337], 0., "automated={automated}, block={block}");
+            assert_null(&out[337..], &reference, block);
+        }
+    }
+}
+
+fn pad(delay: usize, automated: bool) -> Proj {
+    let mut p = Proj::new();
+    let main = p.mono(dc(0.5, 96000));
+    let device = pump();
+    let id = device.id();
+    let mut chain = vec![];
+    if delay != 0 {
+        chain.push(Arc::new(plugin_slot(&format!("test.latency{delay}"))));
+    }
+    chain.push(Arc::new(device));
+    let t = hard_left(track(vec![clip(main, 0, BAR)])).with_devices(chain);
+    p.add_track(if automated { depth_lane(t, id) } else { t });
+    p
+}
+
+fn swap_render(
+    p: &mut Proj,
+    block: usize,
+    frames: usize,
+    edits: &[(usize, rizz_core::Document)],
+) -> Vec<f32> {
+    use rizz_core::engine_api::EngineCommandSink;
+    let plan = Arc::new(delayed_plan(p, block));
+    let mut renderer = rizz_engine::OfflineRenderer::new(plan, block).unwrap();
+    let (mut l, mut r) = (vec![0.; frames], vec![0.; frames]);
+    let mut start = 0;
+    for (at, doc) in edits {
+        assert_no_alloc(|| renderer.render_into(&mut l[start..*at], &mut r[start..*at]));
+        p.doc = doc.clone();
+        renderer
+            .handle_mut()
+            .submit_plan(Arc::new(delayed_plan(p, block)))
+            .unwrap();
+        start = *at;
+    }
+    assert_no_alloc(|| renderer.render_into(&mut l[start..], &mut r[start..]));
+    assert!(!renderer.engine_mut().is_faulted());
+    assert!(nonzero(&r).is_empty());
+    l
+}
+
+#[test]
+fn disabled_master_pump_does_not_erase_track_history_on_growth_or_shrink() {
+    for looping in [false, true] {
+        for block in BLOCKS {
+            let mut p = pad(337, false);
+            if looping {
+                p.set_loop(0, 966); // Wrap at 24150, inside the pending suffix.
+            }
+            let delay = Arc::new(plugin_slot("test.latency64"));
+            let master = (**p.doc.master()).clone().with_devices(vec![delay.clone()]);
+            p.doc = p.doc.with_master(Arc::new(master.clone()));
+            let (reference, _) = render(delayed_plan(&p, block), block, 26000);
+            assert_eq!(reference[24401], 0.);
+            let extra = master.with_devices(vec![delay, Arc::new(pump().with_enabled(false))]);
+            let edits = [
+                (24337, p.doc.clone().with_master(Arc::new(extra))),
+                (24750, p.doc.clone()),
+            ];
+            let out = swap_render(&mut p, block, reference.len(), &edits);
+            assert_eq!(out[24401], 0.);
+            assert_null(&out, &reference, block);
+        }
+    }
+}
+
+#[test]
+fn pending_pump_phase_and_depth_keep_the_tempo_that_generated_the_audio() {
+    for automated in [false, true] {
+        let run = |block, delay| {
+            let mut p = pad(delay, automated);
+            let faster = p.doc.clone().with_tempo(TempoBpm::new(150.).unwrap());
+            swap_render(&mut p, block, 27000 + delay, &[(24337, faster)])
+        };
+        let reference = run(512, 0);
+        assert_eq!(reference[24000], 0.);
+        for delay in [337, 4353] {
+            for block in BLOCKS {
+                let out = run(block, delay);
+                assert_eq!(out[24000 + delay], 0.);
+                assert_null(&out[delay..], &reference, block);
+            }
+        }
+    }
+}
