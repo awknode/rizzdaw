@@ -1111,7 +1111,11 @@ fn strip(
     let mut body = el()
         .key(format!("mix-strip-{key}"))
         .role("group")
-        .label(format!("{name}, {} channel", kind.tag()))
+        .label(if master {
+            "Master output bus".to_owned()
+        } else {
+            format!("{name}, {} channel", kind.tag())
+        })
         .size(width, h)
         .min_w(width)
         .child(canvas(shape).size(width, h).a11y_hidden())
@@ -1257,7 +1261,7 @@ fn strip(
             .hover_fill(t.text.alpha(0.025))
             .focus_ring(2.0, 1.0, t.text)
             .help(
-                "Drag vertically. Shift for fine adjustment. Double-click or Ctrl-click to centre.",
+                "Drag vertically. Shift for fine adjustment. Focused wheel steps. Double-click or Ctrl-click to centre.",
             );
         body = body.child(
             rizzdaw_rune::bind_rune_control!(
@@ -1290,7 +1294,7 @@ fn strip(
         .fill(Color::TRANSPARENT)
         .hover_fill(t.text.alpha(0.018))
         .focus_ring(2.0, 1.0, t.text)
-        .help("Drag vertically. Shift for fine adjustment. Double-click or Ctrl-click resets to unity.");
+        .help("Drag vertically. Shift for fine adjustment. Focused wheel steps. Double-click or Ctrl-click resets to unity.");
     body = body.child(
         rizzdaw_rune::bind_rune_control!(
             volume_face,

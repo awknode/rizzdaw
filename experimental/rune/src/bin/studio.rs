@@ -434,7 +434,10 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     s.frame = Some(info);
     if s.playing || s.pending > 0 {
         tx.wake_after(std::time::Duration::from_millis(if s.page == Page::Mixer {
-            50
+            // Thirty Hz keeps meter attack and peak-hold motion visibly smooth
+            // without continuously repainting the virtualized console faster
+            // than its measured release cost justifies.
+            33
         } else {
             24
         }));
