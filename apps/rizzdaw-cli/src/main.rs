@@ -15,6 +15,7 @@ mod render;
 mod review;
 mod scan;
 mod studio;
+mod style;
 mod wav;
 
 use std::process::ExitCode;
@@ -36,6 +37,8 @@ pub(crate) const EXIT_USAGE: u8 = 64;
 const HELP: &str = r##"RizzDAW headless tools
 
 USAGE:
+    rizzdaw-cli style --check DIR
+    rizzdaw-cli style --generate DIR --seed N
     rizzdaw-cli beat <pulse|breaks|house|empty|rack.json|-> <new.wav> [--bpm N] [--sample audio] [--pad N]
     rizzdaw-cli chains ["Factory name" ["Track name"]]
     rizzdaw-cli analyze <audio.wav>
@@ -55,6 +58,7 @@ USAGE:
     rizzdaw-cli --version
 
 RHYTHM AND ANALYSIS:
+    style checks a directory containing style.json or prints a seeded recipe as JSON.
     beat prints the complete Studio drum rack. Use - for a rack on stdin.
     chains lists native settings or emits a plan/apply recipe (default: master).
     analyze reads a WAV and reports measured audio levels as JSON.
@@ -162,6 +166,7 @@ fn run() -> u8 {
         }
         Some("analyze") => return analyze::run(&argv[1..]),
         Some("review") => return review::run(&argv[1..]),
+        Some("style") => return style::run(&argv[1..]),
         Some("align") => return alignment::run(&argv[1..]),
         _ => {}
     }
