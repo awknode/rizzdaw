@@ -62,11 +62,9 @@ impl Change {
                 }
                 Self::Slip(delta) => slip(doc, track, &ids, delta, &mut commands)?,
                 Self::Gain(gain_db) => {
-                    for c in clips.into_iter().filter(|c| c.gain_db() != gain_db) {
-                        commands.push(Edit::SetClipGain {
-                            clip: c.id(),
-                            gain_db,
-                        });
+                    for c in clips {
+                        let gain = rizzdaw_cli::clip_gain::ClipGain::plan(track, c.id(), gain_db)?;
+                        commands.extend(gain.command());
                     }
                 }
                 Self::Fades(fade_in, fade_out, shape) => {

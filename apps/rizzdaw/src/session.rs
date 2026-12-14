@@ -1039,6 +1039,18 @@ impl Session {
     fn apply_editor(&mut self, action: ModelAction) -> ActionResult {
         use ModelAction as A;
         self.check_frozen(&action)?;
+        if let A::Edit(EditCommand::SetClipGain { clip, gain_db }) = &action {
+            let track = self
+                .document()
+                .tracks()
+                .iter()
+                .find(|t| t.clip(*clip).is_some())
+                .ok_or("Clip not found")?;
+            let change = rizzdaw_cli::clip_gain::ClipGain::plan(track, *clip, *gain_db)?;
+            if change.command().is_none() {
+                return Ok(None);
+            }
+        }
         let old = self.document().clone();
         if let A::Edit(EditCommand::RemoveTrack { track }) = &action {
             self.check_mix_removal(*track)?;

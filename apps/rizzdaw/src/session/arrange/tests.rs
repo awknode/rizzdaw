@@ -43,6 +43,34 @@ fn select(editor: &mut DocumentController, indices: &[usize]) {
 }
 
 #[test]
+fn gain_control_matches_file_recipe_limits_and_silence_with_one_undo() {
+    let mut editor = fixture(&[(0, 100), (100, 100)]);
+    select(&mut editor, &[0, 1]);
+    let before = editor.document().clone();
+    for invalid in [-120.01, 24.01] {
+        assert!(batch(&mut editor, Change::Gain(Db::new(invalid).unwrap())).is_err());
+        assert_eq!(editor.undo_len(), 0);
+    }
+    for gain in [
+        Db::new(-3.).unwrap(),
+        Db::new(-120.).unwrap(),
+        Db::new(24.).unwrap(),
+        Db::NEG_INF,
+    ] {
+        batch(&mut editor, Change::Gain(gain)).unwrap();
+        assert!(
+            editor.document().tracks()[0]
+                .clips()
+                .iter()
+                .all(|c| c.gain_db() == gain)
+        );
+        assert_eq!(editor.undo_len(), 1);
+        editor.apply(ModelAction::Undo).unwrap();
+        assert!(Arc::ptr_eq(&before, editor.document()));
+    }
+}
+
+#[test]
 fn ripple_uses_union_and_keeps_gaps_one_undo() {
     let mut editor = fixture(&[(0, 100), (80, 100), (200, 30), (300, 100), (420, 30)]);
     let before = editor.document().clone();
