@@ -10,6 +10,7 @@
 mod interaction;
 mod levels;
 mod routing;
+mod sends;
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
 pub use routing::{Bus, Route, RoutingEdit};
