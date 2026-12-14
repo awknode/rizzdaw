@@ -3,6 +3,7 @@
 
 mod crash;
 mod handoff;
+mod recording;
 
 use std::env;
 use std::path::{Path, PathBuf};
