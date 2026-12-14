@@ -121,9 +121,9 @@ const COMMANDS: &[(&str, &str, Action)] = &[
     ("Import MIDI file", "", Run(super::notes::import)),
     ("Export MIDI file", "", Run(super::notes::export)),
     (
-        "Toggle bottom dock",
+        "Toggle bottom panel",
         "Tab",
-        Run(|s, _| super::dock::toggle(s)),
+        Run(|s, _| super::bottom::toggle(s)),
     ),
     (
         "Help / keyboard shortcuts",
@@ -203,12 +203,9 @@ const COMMANDS: &[(&str, &str, Action)] = &[
     ("Reset clip fades", "", Edit("reset-fades")),
     ("Toggle clip fade curve", "", Edit("curve")),
     (
-        "Toggle inspector",
+        "Toggle clip editor panel",
         "I",
-        Run(|s, _| {
-            s.detail = !s.detail;
-            s.switch(Page::Arrange);
-        }),
+        Run(|s, _| super::bottom::select_keep_editor(s)),
     ),
     (
         "Zoom in",

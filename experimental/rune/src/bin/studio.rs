@@ -6,6 +6,8 @@ mod dock;
 #[cfg(test)]
 #[path = "../studio/journey.rs"]
 mod journey;
+#[path = "../studio/layout.rs"]
+mod layout;
 #[path = "../studio/link.rs"]
 mod link;
 use link::AppPaths;
@@ -15,6 +17,8 @@ type Session = Studio;
 mod art;
 #[path = "../studio/automation.rs"]
 mod automation;
+#[path = "../studio/bottom.rs"]
+mod bottom;
 #[path = "../studio/bounce.rs"]
 mod bounce;
 #[path = "../studio/browser.rs"]
@@ -108,7 +112,7 @@ pub struct Studio {
     scroll_remainder: f32,
     left: f32,
     zoom: usize,
-    detail: bool,
+    layout: layout::Layout,
     cursor: Live<[f32; 2]>,
     readout: LiveText,
     viewport: Cell<(f32, f32, f32)>,
@@ -117,7 +121,6 @@ pub struct Studio {
     master: [Live<[f32; 2]>; 2],
     meter_width: Cell<f32>,
     lost: bool,
-    inspector_offset: f32,
     null: bool,
     pending: u8,
     notice: String,
@@ -128,6 +131,12 @@ impl Studio {
         let null = song.ctl.telemetry().null_audio;
         let paths = AppPaths::local();
         let browser = browser::State::new(&paths.local);
+        // Tests must be hermetic: never load the user's real layout state.
+        let layout = if cfg!(test) {
+            layout::Layout::default()
+        } else {
+            layout::Layout::load(&paths.local)
+        };
         let clip = usize::from(
             song.doc()
                 .tracks()
@@ -181,7 +190,7 @@ impl Studio {
             scroll_remainder: 0.,
             left: 0.,
             zoom: 1,
-            detail: true,
+            layout,
             cursor: Live::new([0., 0.]),
             readout: LiveText::new("001.1    /    – dB"),
             viewport: Cell::default(),
@@ -190,7 +199,6 @@ impl Studio {
             master: std::array::from_fn(|_| Live::new([-512., 0.])),
             meter_width: Cell::default(),
             lost: false,
-            inspector_offset: 0.,
             null,
             pending: 0,
             notice: String::new(),
@@ -291,11 +299,19 @@ impl Studio {
     }
 
     fn toggle_browser(&mut self) {
-        self.switch(if self.page == Page::Browser {
-            Page::Arrange
-        } else {
-            Page::Browser
-        });
+        if self.page == Page::Browser {
+            self.switch(Page::Arrange);
+            return;
+        }
+        self.layout.browser_open = !self.layout.browser_open;
+        self.layout.mark();
+        if self.layout.browser_open && self.page != Page::Arrange {
+            self.switch(Page::Arrange);
+        }
+    }
+
+    fn bottom_tab_visible(&self, tab: layout::BottomTab) -> bool {
+        self.page == Page::Arrange && self.layout.bottom_open && self.layout.bottom_tab == tab
     }
 
     fn select_clip(&mut self, track: usize, clip: usize) {
@@ -375,10 +391,14 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     finished |= link::poll(s, tx);
     finished |= plugins::poll(s, tx);
     finished |= record::poll(s, tx);
-    if s.page == Page::Mixer {
+    if s.page == Page::Mixer || s.bottom_tab_visible(layout::BottomTab::Mixer) {
         finished |= mix::poll(s, tx);
     }
     finished |= browser::poll(s, tx);
+    if s.layout.dirty {
+        let dir = s.paths.local.clone();
+        s.layout.save(&dir);
+    }
     if let Some(message) = s.recovery.tick(&s.song.ctl) {
         s.notice = message;
         finished = true;
@@ -459,21 +479,21 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let scale = palette.scale;
     let top = 124.0 * scale;
     let footer = 27.0 * scale;
+    let home = s.page == Page::Arrange;
+    let avail = (h - top - footer).max(1.0);
     let bottom = if s.page == Page::Edit {
         164. * scale
-    } else if s.dock.open() {
-        205. * scale
-    } else if !s.detail {
-        0.0
+    } else if home && s.layout.bottom_open {
+        s.layout.bottom_height(scale, avail)
     } else {
-        (s.inspector_offset
-            + h * match s.style {
-                Style::Precision => 0.265,
-                Style::Instrument => 0.33,
-                Style::Minimal => 0.19,
-            })
-        .clamp(134. * scale, h * 0.56)
+        0.0
     };
+    let browser_w =
+        if home && s.layout.browser_open && s.layout.floating != layout::Floating::Browser {
+            s.layout.browser_width(scale, w)
+        } else {
+            0.0
+        };
     let song = &s.song;
     let mut tree = el()
         .key("studio")
@@ -528,52 +548,25 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     tree = tree.child(palette.header(s, w));
     tree = tree.child(session::toolbar(s, &palette, w).absolute(0., 88. * scale));
     if matches!(s.page, Page::Arrange | Page::Edit) {
+        let arrange_h = (avail - bottom).max(1.0);
+        if browser_w > 0.0 {
+            tree = tree
+                .child(browser::dock_view(s, &palette, browser_w, arrange_h).absolute(0.0, top));
+            tree = tree.child(bottom::browser_splitter(
+                &palette, browser_w, top, arrange_h, w,
+            ));
+        }
         tree = tree.child(
             palette
-                .arrangement(s, w, (h - top - bottom - footer).max(1.0))
-                .absolute(0.0, top),
+                .arrangement(s, w - browser_w, arrange_h)
+                .absolute(browser_w, top),
         );
         if s.page == Page::Edit {
             tree = tree.child(edit::dock(s, &palette, w, bottom).absolute(0., h - bottom - footer));
-        } else if s.dock.open() {
-            tree = tree.child(dock::view(s, &palette, w, bottom).absolute(0., h - bottom - footer));
-        } else if s.detail {
-            tree = tree.child(
-                palette
-                    .detail(s, w, bottom)
-                    .absolute(0.0, h - bottom - footer),
-            );
-            tree = tree.child(
-                el().key("resize-inspector")
-                    .role("slider")
-                    .label("Inspector height")
-                    .focusable(true)
-                    .focus_ring(2., -2., palette.accent)
-                    .size(w, 10. * scale)
-                    .absolute(0., h - bottom - footer - 5. * scale)
-                    .center()
-                    .hover_fill(palette.accent.alpha(0.22))
-                    .on_step(move |s: &mut Studio, delta, _| {
-                        s.inspector_offset =
-                            (s.inspector_offset + delta as f32 * 12.).clamp(-h * 0.15, h * 0.25)
-                    })
-                    .on_drag(move |s: &mut Studio, d, tx| {
-                        if d.phase == rune::Phase::Down {
-                            d.data = s.inspector_offset;
-                        }
-                        s.inspector_offset = if d.cancelled() {
-                            d.data
-                        } else {
-                            (d.data - d.dy).clamp(-h * 0.15, h * 0.25)
-                        };
-                        tx.instant();
-                    })
-                    .child(
-                        el().size(52. * scale, 3. * scale)
-                            .radius(1.5)
-                            .fill(palette.dim),
-                    ),
-            );
+        } else if bottom > 0.0 {
+            let slot_y = h - bottom - footer;
+            tree = tree.child(bottom::view(s, &palette, w, bottom).absolute(0., slot_y));
+            tree = tree.child(bottom::splitter(&palette, w, slot_y, avail));
         }
     } else {
         tree = tree.child(session::page(s, &palette, w, h - top - footer).absolute(0., top));
@@ -704,8 +697,8 @@ fn main() -> anyhow::Result<()> {
                 }
                 rune::Key::Text(k) if event.mods.alt && k == "4" => s.switch(Page::Record),
                 rune::Key::Command('1') => s.switch(Page::Arrange),
-                rune::Key::Command('2') => s.switch(Page::Mixer),
-                rune::Key::Command('3') => s.switch(Page::Devices),
+                rune::Key::Command('2') => bottom::select(s, layout::BottomTab::Mixer),
+                rune::Key::Command('3') => bottom::select(s, layout::BottomTab::Devices),
                 rune::Key::Command('4') => s.switch(Page::Edit),
                 rune::Key::Command('5') => s.switch(Page::Notes),
                 rune::Key::Command('6') => s.switch(Page::Drums),
@@ -735,7 +728,7 @@ fn main() -> anyhow::Result<()> {
             ("drums", |s| s.switch(Page::Drums)),
             ("commands", commands::open),
             ("link", link::show),
-            ("dock", dock::toggle),
+            ("dock", bottom::toggle),
             ("help", dock::help),
             ("styles", dock::styles),
             ("diagnostics", dock::diagnostics),

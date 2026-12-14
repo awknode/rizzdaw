@@ -1478,6 +1478,367 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     tree
 }
 
+/// Compact vertical-stack browser for the left dock of the unified window.
+///
+/// The full-page browser spreads horizontally (sidebar / list columns /
+/// preview panel); the dock compresses to a single column: navigation and
+/// mode controls on top, search, two compact filter rows, the virtualized
+/// file list, and the preview panel pinned to the bottom edge. Drag-to-
+/// arrange, double-click import, audition, and search semantics are shared
+/// with the full page because the same row-selection and preview machinery
+/// backs both layouts.
+pub fn dock_view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    let u = p.scale;
+    let row_h = 34. * u;
+    s.browser.row_height.set(row_h);
+    let preview_h = if s.browser.selected_path.is_some() || s.browser.preview.current().is_some() {
+        (232. * u).min(h * 0.38)
+    } else {
+        0.0
+    };
+    let rows_y = 158. * u;
+    let rows_h = (h - rows_y - preview_h - 18. * u).max(row_h);
+    let visible_rows = (rows_h / row_h).ceil().max(1.) as usize + 2;
+    let first_row = (s.browser.row_scroll.get() / row_h).floor().max(0.) as usize;
+    let (total_rows, rows) = collect_rows_window(s, first_row, visible_rows);
+    let list_w = w - 4. * u;
+
+    let mut tree = el()
+        .key("browser-dock")
+        .size(w, h)
+        .fill(p.panel)
+        .child(
+            el().size(1., h)
+                .fill(p.dim)
+                .absolute(w - 1., 0.)
+                .a11y_hidden(),
+        )
+        .child(
+            p.control("browser-up", "Up", 34., false, |s| {
+                s.browser.mode = Mode::Files;
+                s.browser.core.navigate_up();
+                s.browser.row_scroll.set(0.0);
+                s.browser.polled_row = 0;
+            })
+            .absolute(8. * u, 6. * u),
+        )
+        .child(
+            p.control("browser-refresh", "↻", 30., false, |s| {
+                s.browser.core.refresh()
+            })
+            .label("Refresh current folder")
+            .absolute(46. * u, 6. * u),
+        );
+    let favourite_path = s
+        .browser
+        .selected_path
+        .clone()
+        .unwrap_or_else(|| s.browser.core.current_folder().to_path_buf());
+    let favoured = s.browser.core.is_favourite(&favourite_path);
+    tree = tree.child(
+        p.control("browser-favourite", "Fav", 40., favoured, move |s| {
+            s.browser.core.toggle_favourite(&favourite_path)
+        })
+        .label("Toggle favourite for the selected file or current folder")
+        .absolute(80. * u, 6. * u),
+    );
+    // Mode cycle: Files → Library → Project. Compact replacement for the sidebar.
+    let mode_name = match s.browser.mode {
+        Mode::Files => "Files",
+        Mode::Library => "Library",
+        Mode::Project => "Project",
+    };
+    tree = tree.child(
+        p.control("browser-mode-cycle", mode_name, 66., false, |s| {
+            s.browser.mode = match s.browser.mode {
+                Mode::Files => Mode::Library,
+                Mode::Library => Mode::Project,
+                Mode::Project => Mode::Files,
+            };
+            s.browser.row_scroll.set(0.0);
+            s.browser.polled_row = 0;
+        })
+        .label("Switch browser mode: files, indexed library, project media")
+        .absolute(124. * u, 6. * u),
+    );
+    tree = tree
+        .child(
+            p.control("browser-dock-zoom", "⤢", 30., false, |s| {
+                s.switch(super::Page::Browser)
+            })
+            .label("Open the browser as a full page")
+            .absolute(w - 76. * u, 6. * u),
+        )
+        .child(
+            p.control("browser-dock-close", "×", 30., false, |s| {
+                s.layout.browser_open = false;
+                s.layout.mark();
+            })
+            .label("Close the browser panel  ·  Ctrl+7 reopens it")
+            .absolute(w - 40. * u, 6. * u),
+        );
+    // Current location, truncated to fit — the compact breadcrumb.
+    let folder = s.browser.core.current_folder().to_path_buf();
+    tree = tree.child(
+        p.label(
+            short(&display_path(&folder), ((w / u) as usize / 8).max(18)),
+            10.5,
+            560.,
+            p.dim,
+        )
+        .absolute(10. * u, 40. * u),
+    );
+    tree = tree.child(
+        text_input(&s.browser.search, TextStyle::new(12.5 * u, 500.))
+            .key("browser-search")
+            .label("Search browser files")
+            .single_line()
+            .placeholder("Search name, BPM or key", p.dim)
+            .size(w - 16. * u, 30. * u)
+            .padding(7. * u)
+            .color(p.ink)
+            .fill(p.bg)
+            .radius(4. * u)
+            .focus_ring(1., 1., p.accent)
+            .on_edit(|s: &mut Studio| {
+                s.browser.row_scroll.set(0.0);
+                s.browser.polled_row = 0;
+                &mut s.browser.search
+            })
+            .absolute(8. * u, 60. * u),
+    );
+    // Two compact filter rows.
+    let fy1 = 96. * u;
+    let fy2 = 126. * u;
+    tree = tree
+        .child(
+            p.control(
+                "browser-sort",
+                &format!("Sort: {}", sort_name(s.browser.query.sort)),
+                100.,
+                false,
+                |s| {
+                    s.browser.query.sort = cycle_sort(s.browser.query.sort);
+                    persist_query(s);
+                },
+            )
+            .absolute(8. * u, fy1),
+        )
+        .child(
+            p.control(
+                "browser-sort-dir",
+                if s.browser.query.ascending {
+                    "↑"
+                } else {
+                    "↓"
+                },
+                30.,
+                false,
+                |s| {
+                    s.browser.query.ascending = !s.browser.query.ascending;
+                    persist_query(s);
+                },
+            )
+            .absolute(112. * u, fy1),
+        )
+        .child(
+            p.control(
+                "browser-type-filter",
+                filter_name(s.browser.query.type_filter),
+                76.,
+                false,
+                |s| {
+                    s.browser.query.type_filter = cycle_type(s.browser.query.type_filter);
+                    persist_query(s);
+                },
+            )
+            .absolute(146. * u, fy1),
+        )
+        .child(
+            p.control(
+                "browser-length-filter",
+                length_name(s.browser.query.length_filter),
+                76.,
+                false,
+                |s| {
+                    s.browser.query.length_filter = cycle_length(s.browser.query.length_filter);
+                    persist_query(s);
+                },
+            )
+            .absolute(8. * u, fy2),
+        )
+        .child(
+            p.control(
+                "browser-bpm-filter",
+                bpm_name(s.browser.query.bpm_filter),
+                72.,
+                false,
+                |s| {
+                    s.browser.query.bpm_filter = cycle_bpm(s.browser.query.bpm_filter);
+                    persist_query(s);
+                },
+            )
+            .absolute(88. * u, fy2),
+        )
+        .child(
+            p.control(
+                "browser-key-filter",
+                &format!(
+                    "Key: {}",
+                    if s.browser.query.key.is_empty() {
+                        "Any"
+                    } else {
+                        s.browser.query.key.as_str()
+                    }
+                ),
+                64.,
+                false,
+                |s| {
+                    s.browser.query.key = cycle_key_filter(&s.browser.query.key);
+                    persist_query(s);
+                },
+            )
+            .absolute(164. * u, fy2),
+        );
+    // Rows.
+    let total_h = (total_rows as f32 * row_h).max(rows_h);
+    let mut content = el().key("browser-row-content").size(list_w, total_h);
+    for (index, row) in rows {
+        content = content.child(compact_row_view(
+            s,
+            p,
+            row,
+            index,
+            index as f32 * row_h,
+            list_w,
+        ));
+    }
+    let scroll_state = s.browser.row_scroll.clone();
+    tree = tree.child(
+        el().key("browser-rows-viewport")
+            .size(list_w, rows_h)
+            .absolute(2. * u, rows_y)
+            .clip_soft(0.)
+            .scroll(ScrollSpec::default())
+            .on_scroll_offset(move |pos| scroll_state.set(pos.offset[1]))
+            .child(content),
+    );
+    // Status line tucked above the preview.
+    let status = match s.browser.core.scan_status() {
+        ScanStatus::Idle => match s.browser.mode {
+            Mode::Library => format!("{} indexed files", total_rows),
+            Mode::Project => format!("{} project media files", total_rows),
+            Mode::Files => format!("{} entries", total_rows),
+        },
+        ScanStatus::Running { files, entries } => {
+            format!("Scanning: {files} files / {entries} entries")
+        }
+        ScanStatus::Ready {
+            files,
+            entries,
+            partial,
+            errors,
+        } => format!(
+            "Indexed {files} files / {entries} entries{}{}",
+            if *partial { " / partial" } else { "" },
+            if errors.is_empty() {
+                String::new()
+            } else {
+                format!(" / {} unreadable", errors.len())
+            }
+        ),
+        ScanStatus::Cancelled => "Scan cancelled".into(),
+    };
+    tree = tree.child(
+        p.label(short(&status, 40), 10., 560., p.dim)
+            .absolute(8. * u, h - preview_h - 15. * u),
+    );
+    if preview_h > 0.0 {
+        tree = tree.child(
+            el().size(w, preview_h)
+                .absolute(0., h - preview_h)
+                .child(preview_panel(s, p, 0., w, preview_h)),
+        );
+    }
+    tree
+}
+
+/// Single-line compact row: name, then BPM/key/size trailing meta. The
+/// interaction contract (click select, double-click import, drag payload,
+/// accessibility labels) matches the full-width rows exactly.
+fn compact_row_view(s: &Studio, p: &Palette, row: Row, index: usize, y: f32, width: f32) -> El {
+    let u = p.scale;
+    let selected = s.browser.selected_path.as_ref() == Some(&row.path)
+        || (s.browser.selected_media.is_some() && s.browser.selected_media == row.media);
+    let text_color = if row.is_dir { p.accent } else { p.ink };
+    let row_height = 34. * u;
+    let click = row.clone();
+    let double = row.clone();
+    let meta = if row.is_dir {
+        "folder".to_owned()
+    } else {
+        let mut parts = vec![format_size(row.size)];
+        if let Some(bpm) = row.bpm {
+            parts.push(format!("{bpm:.0}"));
+        }
+        if let Some(key) = &row.musical_key {
+            parts.push(key.clone());
+        }
+        parts.join(" · ")
+    };
+    let meta_w = (meta.len() as f32 * 5.6 + 10.) * u;
+    let name_chars = (((width - meta_w - 20. * u) / u) as usize / 6).max(8);
+    let mut element = el()
+        .key(format!("browser-row-{index}"))
+        .size(width, row_height)
+        .absolute(0., y)
+        .radius(3. * u)
+        .role("button")
+        .label(if row.is_dir {
+            format!("Open folder {}", row.name)
+        } else {
+            format!("Select {}", row.name)
+        })
+        .focusable(true)
+        .focus_ring(1., 1., p.accent)
+        .fill(if selected { p.grid } else { p.panel })
+        .hover_fill(p.grid.alpha(0.75))
+        .on_press(move |s: &mut Studio, tx: &mut Tx| {
+            select_row(s, &click);
+            tx.instant();
+        })
+        .on_double_press(move |s: &mut Studio, tx: &mut Tx| {
+            if double.audio() {
+                let tick = s.position;
+                start_file_import(s, &double.path, None, tick, s.browser.import_destination);
+                tx.instant();
+            }
+        })
+        .child(
+            p.label(
+                format!(
+                    "{}{}",
+                    if row.is_dir { "▸ " } else { "" },
+                    short(&row.name, name_chars)
+                ),
+                11.5,
+                if row.is_dir { 720. } else { 560. },
+                text_color,
+            )
+            .absolute(8. * u, 9. * u),
+        )
+        .child(
+            p.label(meta, 9.5, 520., p.dim)
+                .absolute((width - meta_w - 4. * u).max(width * 0.5), 11. * u),
+        );
+    if row.audio() {
+        element = element.drag_payload(BrowserFileDrag {
+            path: row.path.clone(),
+        });
+    }
+    element
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

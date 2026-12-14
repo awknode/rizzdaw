@@ -1,0 +1,310 @@
+//! Tabbed bottom slot — the multi-purpose lower zone of the unified window.
+//!
+//! One slot, three tabs: Editor (contextual clip editor following the
+//! selection), Mixer, Devices. Mirrors the Studio One / Bitwig bottom-pane
+//! pattern: content swaps rather than stacking, because vertical space is
+//! the scarcest resource. Each tab can zoom to its full-page form.
+use super::layout::BottomTab;
+use super::{Page, Palette, Studio, drums, fx, mix, notes};
+use rizzdaw_rune::controller::Controller;
+use rune::{El, el};
+
+/// Tab strip height in points at scale 1.0.
+pub const TAB_STRIP: f32 = 36.0;
+
+pub fn toggle(s: &mut Studio) {
+    s.layout.bottom_open = !s.layout.bottom_open;
+    s.layout.mark();
+}
+
+pub fn select(s: &mut Studio, tab: BottomTab) {
+    let was = s.layout.bottom_open && s.layout.bottom_tab == tab;
+    s.layout.bottom_tab = tab;
+    s.layout.bottom_open = true;
+    s.layout.mark();
+    if s.page != Page::Arrange {
+        s.switch(Page::Arrange);
+    }
+    if was {
+        // Pressing the shortcut for the already-active tab zooms to the full page.
+        zoom(s, tab);
+    }
+}
+
+pub fn zoom(s: &mut Studio, tab: BottomTab) {
+    match tab {
+        BottomTab::Mixer => s.switch(Page::Mixer),
+        BottomTab::Devices => s.switch(Page::Devices),
+        BottomTab::Editor => s.edit_selected(),
+    }
+}
+
+pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    let u = p.scale;
+    let strip_h = TAB_STRIP * u;
+    let content_h = (h - strip_h).max(1.0);
+    let tab = s.layout.bottom_tab;
+    let mut tree = el()
+        .key("bottom-slot")
+        .size(w, h)
+        .fill(p.panel)
+        .child(el().size(w, 1.).fill(p.dim).absolute(0., 0.).a11y_hidden());
+    let mut x = 10.0 * u;
+    for t in BottomTab::ALL {
+        tree = tree.child(
+            p.control(
+                &format!("bottom-tab-{}", t.name().to_lowercase()),
+                t.name(),
+                84.,
+                t == tab,
+                move |s| select_keep(s, t),
+            )
+            .absolute(x, 5.0 * u),
+        );
+        x += 90.0 * u;
+    }
+    // Context hint for the editor tab: what the editor is editing.
+    if tab == BottomTab::Editor
+        && let Some(track) = s.song.doc().tracks().get(s.track)
+    {
+        let clip = track.clips().get(s.clip);
+        let what = clip.map_or_else(
+            || "No clip selected".to_owned(),
+            |c| format!("{}  /  {}", track.name(), c.name()),
+        );
+        tree = tree.child(
+            p.label(what.chars().take(48).collect::<String>(), 11.5, 500., p.dim)
+                .absolute(x + 10.0 * u, 11.0 * u),
+        );
+    }
+    tree = tree
+        .child(
+            p.control("bottom-zoom", "Zoom", 64., false, move |s| zoom(s, tab))
+                .label("Open this panel as a full page")
+                .absolute(w - 232.0 * u, 5.0 * u),
+        )
+        .child(
+            p.control("bottom-close", "Close", 64., false, |s| {
+                s.layout.bottom_open = false;
+                s.layout.mark();
+            })
+            .label("Close the bottom panel  ·  Tab reopens it")
+            .absolute(w - 82.0 * u, 5.0 * u),
+        );
+    let content = match tab {
+        BottomTab::Mixer => mix::view(s, w, content_h).absolute(0., strip_h),
+        BottomTab::Devices => fx::view(s, w, content_h).absolute(0., strip_h),
+        BottomTab::Editor => editor(s, p, w, content_h).absolute(0., strip_h),
+    };
+    tree.child(content)
+}
+
+/// Toggle the editor tab specifically: close the slot when it is already
+/// showing the editor, otherwise open the slot on the editor tab.
+pub fn select_keep_editor(s: &mut Studio) {
+    if s.layout.bottom_open && s.layout.bottom_tab == BottomTab::Editor {
+        s.layout.bottom_open = false;
+    } else {
+        s.layout.bottom_tab = BottomTab::Editor;
+        s.layout.bottom_open = true;
+    }
+    s.layout.mark();
+    if s.layout.bottom_open && s.page != Page::Arrange {
+        s.switch(Page::Arrange);
+    }
+}
+
+fn select_keep(s: &mut Studio, tab: BottomTab) {
+    s.layout.bottom_tab = tab;
+    s.layout.mark();
+}
+
+/// The editor tab follows the selection: MIDI clips get the piano roll,
+/// drum-rack clips the step sequencer, audio clips the clip inspector.
+fn editor(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
+    let clip = s
+        .song
+        .doc()
+        .tracks()
+        .get(s.track)
+        .and_then(|t| t.clips().get(s.clip));
+    match clip {
+        Some(c) if Controller::midi_grid(c).is_ok() => notes::view(s, p, w, h),
+        Some(c) if s.song.ctl.drum_rack(c.id()).is_ok() => drums::view(s, p, w, h),
+        _ => p.detail(s, w, h),
+    }
+}
+
+/// Horizontal splitter above the slot: drag to resize, arrows when focused,
+/// double-click to collapse or restore.
+pub fn splitter(p: &Palette, w: f32, y: f32, avail: f32) -> El {
+    let u = p.scale;
+    el().key("resize-bottom")
+        .role("slider")
+        .label("Bottom panel height")
+        .focusable(true)
+        .focus_ring(2., -2., p.accent)
+        .size(w, 10. * u)
+        .absolute(0., y - 5. * u)
+        .center()
+        .hover_fill(p.accent.alpha(0.22))
+        .on_step(move |s: &mut Studio, delta, _| {
+            s.layout.bottom_height = (s.layout.bottom_height + delta as f32 * 12.).max(80.);
+            s.layout.mark();
+        })
+        .on_drag(move |s: &mut Studio, d, tx| {
+            if d.phase == rune::Phase::Down {
+                d.data = s.layout.bottom_height;
+            }
+            s.layout.bottom_height = if d.cancelled() {
+                d.data
+            } else {
+                (d.data - d.dy / u).clamp(80., (avail / u) * 0.8)
+            };
+            s.layout.mark();
+            tx.instant();
+        })
+        .child(
+            el().size(52. * u, 3. * u)
+                .radius(1.5)
+                .fill(p.dim)
+                .a11y_hidden(),
+        )
+}
+
+/// Vertical splitter at the browser dock's right edge.
+pub fn browser_splitter(p: &Palette, x: f32, y: f32, h: f32, w: f32) -> El {
+    let u = p.scale;
+    el().key("resize-browser")
+        .role("slider")
+        .label("Browser width")
+        .focusable(true)
+        .focus_ring(2., -2., p.accent)
+        .size(10. * u, h)
+        .absolute(x - 5. * u, y)
+        .center()
+        .hover_fill(p.accent.alpha(0.22))
+        .on_step(move |s: &mut Studio, delta, _| {
+            s.layout.browser_width = (s.layout.browser_width + delta as f32 * 16.).max(200.);
+            s.layout.mark();
+        })
+        .on_drag(move |s: &mut Studio, d, tx| {
+            if d.phase == rune::Phase::Down {
+                d.data = s.layout.browser_width;
+            }
+            s.layout.browser_width = if d.cancelled() {
+                d.data
+            } else {
+                (d.data + d.dx / u).clamp(200., (w / u) * 0.5)
+            };
+            s.layout.mark();
+            tx.instant();
+        })
+        .child(
+            el().size(3. * u, 52. * u)
+                .radius(1.5)
+                .fill(p.dim)
+                .a11y_hidden(),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Score;
+    use crate::layout::Layout;
+    use rune::{Cx, Env, Runtime};
+    use std::path::Path;
+
+    fn studio_runtime() -> anyhow::Result<Runtime<Studio>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let song = Score::load(&path, true)?;
+        Ok(Runtime::new(
+            Studio::new(song),
+            |s, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 1100., 620., 1.);
+                super::view(s, &p, 1100., 300.)
+            },
+            (1100., 300.),
+            Env::new(true, 1.),
+        ))
+    }
+
+    #[test]
+    fn tabs_swap_between_mixer_devices_and_editor() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        // Default tab is the contextual editor.
+        assert_eq!(rt.state.layout.bottom_tab, BottomTab::Editor);
+        rt.click("bottom-tab-mixer");
+        rt.frame(0.016);
+        assert_eq!(rt.state.layout.bottom_tab, BottomTab::Mixer);
+        assert!(
+            rt.find("mix-volume-master").is_some(),
+            "the full mixer embeds into the bottom slot"
+        );
+        rt.click("bottom-tab-devices");
+        rt.frame(0.016);
+        assert_eq!(rt.state.layout.bottom_tab, BottomTab::Devices);
+        assert!(
+            rt.find("fx-track").is_some(),
+            "the full device rack embeds into the bottom slot"
+        );
+        rt.click("bottom-tab-editor");
+        rt.frame(0.016);
+        assert_eq!(rt.state.layout.bottom_tab, BottomTab::Editor);
+        Ok(())
+    }
+
+    #[test]
+    fn embedded_mixer_edits_and_undoes() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.state.layout.bottom_tab = BottomTab::Mixer;
+        rt.frame(0.0);
+        let id = rt.state.song.doc().tracks()[1].id();
+        let muted = rt.state.song.doc().tracks()[1].mute();
+        rt.click(&format!("mix-mute-{id}"));
+        rt.frame(0.016);
+        assert_ne!(rt.state.song.doc().tracks()[1].mute(), muted);
+        rt.state.run(|c| c.undo().map(drop));
+        assert_eq!(rt.state.song.doc().tracks()[1].mute(), muted);
+        Ok(())
+    }
+
+    #[test]
+    fn close_and_tab_keys_reopen() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        rt.click("bottom-close");
+        rt.frame(0.016);
+        assert!(!rt.state.layout.bottom_open);
+        toggle(&mut rt.state);
+        assert!(rt.state.layout.bottom_open);
+        Ok(())
+    }
+
+    #[test]
+    fn layout_persists_round_trip() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("rune-layout-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        let mut layout = Layout::default();
+        layout.browser_open = true;
+        layout.browser_width = 377.0;
+        layout.bottom_open = false;
+        layout.bottom_height = 251.0;
+        layout.bottom_tab = BottomTab::Devices;
+        layout.mark();
+        // Bypass the debounce: first save has no prior instant.
+        layout.save(&dir);
+        let loaded = Layout::load(&dir);
+        assert!(loaded.browser_open);
+        assert_eq!(loaded.browser_width, 377.0);
+        assert!(!loaded.bottom_open);
+        assert_eq!(loaded.bottom_height, 251.0);
+        assert_eq!(loaded.bottom_tab, BottomTab::Devices);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+}

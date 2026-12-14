@@ -303,8 +303,7 @@ pub fn shortcut(s: &mut Studio, event: &KeyEvent) -> bool {
         Key::Text(k) if k == "s" => "split",
         Key::Text(k) if k == "l" => "loop",
         Key::Text(k) if k == "i" => {
-            s.detail = !s.detail;
-            s.switch(Page::Arrange);
+            super::bottom::select_keep_editor(s);
             return true;
         }
         Key::Command('+' | '=') => {

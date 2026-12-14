@@ -1,0 +1,118 @@
+//! Unified-window zone layout: left browser dock, tabbed bottom slot, floating panels.
+//!
+//! Follows the Studio One / Bitwig zone model: the arrangement is always central,
+//! the bottom slot swaps between Mixer / Editor / Devices, and the browser docks
+//! left. Zones are resizable, toggleable, and persisted to `layout.json` in the
+//! app's local data directory. Panels can additionally detach into floating
+//! shared windows for dual-monitor work.
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum BottomTab {
+    Editor,
+    Mixer,
+    Devices,
+}
+
+impl BottomTab {
+    pub fn name(self) -> &'static str {
+        match self {
+            BottomTab::Editor => "Editor",
+            BottomTab::Mixer => "Mixer",
+            BottomTab::Devices => "Devices",
+        }
+    }
+    pub const ALL: [BottomTab; 3] = [BottomTab::Editor, BottomTab::Mixer, BottomTab::Devices];
+}
+
+/// Which panel, if any, is currently detached into a floating window.
+/// Only one floating window per panel kind; the docked zone hides while floated.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Floating {
+    #[default]
+    None,
+    Mixer,
+    Devices,
+    Editor,
+    Browser,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    pub browser_open: bool,
+    /// Browser dock width in points at scale 1.0.
+    pub browser_width: f32,
+    pub bottom_open: bool,
+    /// Bottom slot height in points at scale 1.0.
+    pub bottom_height: f32,
+    pub bottom_tab: BottomTab,
+    pub floating: Floating,
+    /// Runtime-only: layout changed since last save; poll() flushes at most every 1.5s.
+    #[serde(skip)]
+    pub dirty: bool,
+    #[serde(skip)]
+    last_save: Option<std::time::Instant>,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            browser_open: false,
+            browser_width: 320.0,
+            bottom_open: true,
+            bottom_height: 300.0,
+            bottom_tab: BottomTab::Editor,
+            floating: Floating::None,
+            dirty: false,
+            last_save: None,
+        }
+    }
+}
+
+impl Layout {
+    pub fn load(dir: &Path) -> Self {
+        let path = dir.join("layout.json");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return Self::default();
+        };
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    pub fn save(&mut self, dir: &Path) {
+        if !self.dirty {
+            return;
+        }
+        if self
+            .last_save
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1500))
+        {
+            return;
+        }
+        self.dirty = false;
+        self.last_save = Some(std::time::Instant::now());
+        let _ = std::fs::create_dir_all(dir);
+        if let Ok(text) = serde_json::to_string_pretty(self) {
+            let path = dir.join("layout.json");
+            let tmp = dir.join("layout.json.tmp");
+            if std::fs::write(&tmp, &text).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
+    }
+
+    pub fn mark(&mut self) {
+        self.dirty = true;
+    }
+
+    /// Clamp browser width in points to a sane range for the window.
+    pub fn browser_width(&self, u: f32, w: f32) -> f32 {
+        (self.browser_width * u).clamp(240.0 * u, (w * 0.45).max(240.0 * u))
+    }
+
+    /// Clamp bottom height in points to a sane range for the window.
+    pub fn bottom_height(&self, u: f32, avail: f32) -> f32 {
+        (self.bottom_height * u).clamp(150.0 * u, (avail * 0.68).max(150.0 * u))
+    }
+}

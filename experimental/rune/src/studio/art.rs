@@ -260,10 +260,11 @@ impl Palette {
                         "detail",
                         "Clip inspector",
                         125.,
-                        s.detail && s.page == super::Page::Arrange,
+                        s.layout.bottom_open
+                            && s.layout.bottom_tab == super::layout::BottomTab::Editor
+                            && s.page == super::Page::Arrange,
                         |s| {
-                            s.detail = s.page == super::Page::Edit || !s.detail;
-                            s.switch(super::Page::Arrange);
+                            super::bottom::select_keep_editor(s);
                         },
                     )
                     .absolute(w - 143. * u, 4. * u),
@@ -508,7 +509,7 @@ impl Palette {
                     && !ev.mods.alt
                     && s.page == super::Page::Arrange
                 {
-                    super::dock::toggle(s);
+                    super::bottom::toggle(s);
                     tx.instant();
                     return true;
                 }

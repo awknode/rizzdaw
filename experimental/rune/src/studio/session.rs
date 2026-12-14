@@ -323,8 +323,35 @@ pub fn toolbar(s: &Studio, p: &Palette, w: f32) -> El {
         .absolute(606. * u, 4. * u),
     );
     for (i, (key, title, tab)) in pages.into_iter().enumerate().skip(start).take(10) {
+        // In the unified window the mixer, devices and browser live in zones:
+        // their tabs steer the zone (and still zoom to the full page on a
+        // second activation) rather than replacing the arrangement outright.
+        let active = match tab {
+            Page::Mixer => {
+                (s.page == Page::Arrange
+                    && s.layout.bottom_open
+                    && s.layout.bottom_tab == super::layout::BottomTab::Mixer)
+                    || s.page == Page::Mixer
+            }
+            Page::Devices => {
+                (s.page == Page::Arrange
+                    && s.layout.bottom_open
+                    && s.layout.bottom_tab == super::layout::BottomTab::Devices)
+                    || s.page == Page::Devices
+            }
+            Page::Browser => {
+                (s.page == Page::Arrange && s.layout.browser_open) || s.page == Page::Browser
+            }
+            _ => tab == s.page,
+        };
+        let action = move |s: &mut Studio| match tab {
+            Page::Mixer => super::bottom::select(s, super::layout::BottomTab::Mixer),
+            Page::Devices => super::bottom::select(s, super::layout::BottomTab::Devices),
+            Page::Browser => s.toggle_browser(),
+            _ => s.switch(tab),
+        };
         tabs = tabs.child(
-            p.control(key, title, 56., tab == s.page, move |s| s.switch(tab))
+            p.control(key, title, 56., active, action)
                 .role("tab")
                 .focusable(tab == s.page)
                 .focus_selected(tab == s.page)
