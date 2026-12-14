@@ -1,7 +1,8 @@
 # T-190 · L2 · Saved range review (Linux)
 
 Assigned `task/T-190-L2`, HEAD `61a7606` including L1 `7d9e218`;
-red `e7a4d59`, implementation and fixtures `807eea5`. Independent review pending.
+red `e7a4d59`, implementation and fixtures `807eea5`. Re-review pending.
+See the follow-up below for the two subsequent independent review fixes.
 Baseline `render --range` is a duration from zero and can load external effects;
 `analyze` needs a WAV. The new local action is opt-in:
 
@@ -147,3 +148,26 @@ master sample peak 0.22934257984161377, dry peaks 0.0944088026881218 and 0.
 Diagnostic only. No release speed, Windows, hardware, listening, live plugins,
 cross-rate parity, complete CLI/workspace or OS gates, persistence injection,
 UI, MCP or integrated journey checks in this targeted sparse assignment.
+
+## Independent review follow-up
+
+Base `311e2e6`, red `a5a337e`, fix `6719deb`. An injected media fault in
+pre-roll exercised the real engine's caught panic and silence substitution.
+The CLI now checks fault state, active plan and exact playhead advance after
+each block before trimming any tap. A failure discards the review with
+`render_fault` (exit 4). A future-version or null live recipe on an unselected
+track sharing a WAV with a regular clip now returns `unsupported_pattern`
+(exit 2). A single extra compile of only pattern-tagged clips with no cached
+audio exposes backing fallback via the actual synth parser. No additional
+render pass or engine changes. Earlier timings predate this extra compile.
+
+Same Cargo prefix as above:
+
+- `test --locked -q -p rizzdaw-cli --bin rizzdaw-cli review::tests::rejects_` → red exit 101, 2 failed, 13 filtered.
+- `test --locked -p rizzdaw-cli --bin rizzdaw-cli --test review` → exit 0, 15 unit + 4 integration passed, 0 failed/ignored/filtered.
+- `clippy --locked -q -p rizzdaw-cli --tests -- -D warnings`, `fmt -p rizzdaw-cli` and `fmt --check -p rizzdaw-cli` → exit 0; same workspace dependency warnings.
+- `git diff --check 311e2e6` → exit 0. Updated unit fixture SHA-256 `6864b06bf217fe39813d5f4ac98db39f32bb3c4b252f8b1f10d0c4070f7070dd`.
+
+No new Windows, release, performance or workspace gate runs. For rollback
+remove the follow-up and original L2 commits together; do not enable the
+earlier review implementation with these two known fallback paths.
