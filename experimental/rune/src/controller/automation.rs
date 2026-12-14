@@ -1,0 +1,329 @@
+//! Effect lanes are part of the track snapshot, including the master carrier.
+//! Resolve the slot and storage owner independently on every commit.
+use super::DocumentController;
+use anyhow::{Context, Error, Result, ensure};
+use rizz_core::edit::DeviceTarget;
+use rizz_core::params::{ParamDesc, find_param};
+use rizz_core::{DeviceId, DeviceKind, Passthrough, Rgb, Track, TrackId};
+use rizz_engine::automation::{Lane, Lanes, MAX_LANES, PER_DEVICE, Parameter, Point};
+use serde_json::{Map, Value};
+
+fn unlocked(data: &Passthrough, legacy: Option<&Map<String, Value>>) -> Result<()> {
+    let fields: Map<String, Value> = serde_json::from_str(data.as_json().unwrap_or("{}"))?;
+    for map in std::iter::once(&fields).chain(legacy) {
+        for key in ["locked", "org.rizzdaw.locked"] {
+            ensure!(
+                map.get(key).is_none_or(|v| v.as_bool() == Some(false)),
+                "Automation is locked"
+            );
+        }
+    }
+    Ok(())
+}
+
+struct Resolved {
+    owner: Option<TrackId>,
+    desc: &'static ParamDesc,
+    lane: Lane,
+    full: bool,
+}
+
+impl DocumentController {
+    fn resolve_automation(
+        &self,
+        target: DeviceTarget,
+        device: DeviceId,
+        key: &str,
+    ) -> Result<Resolved> {
+        let doc = self.project();
+        let ext = self.extensions();
+        ensure!(ext.newer_schema.is_none(), "Newer project is read-only");
+        let (slots, mut owner) = match target {
+            DeviceTarget::Track(id) => {
+                let track = doc.track(id).context("Track no longer exists")?;
+                (track.devices(), Some(id))
+            }
+            DeviceTarget::Master => {
+                unlocked(doc.master().passthrough(), Some(&ext.master))?;
+                (doc.master().devices(), None)
+            }
+        };
+        let slot = slots
+            .iter()
+            .find(|d| d.id() == device)
+            .context("Effect no longer in this chain")?;
+        unlocked(slot.passthrough(), ext.devices.get(&device))?;
+        let DeviceKind::Builtin(kind) = slot.kind() else {
+            anyhow::bail!("External automation is read-only");
+        };
+        let (_, desc) =
+            find_param(rizz_dsp::builtin_params(*kind), key).context("Unknown parameter")?;
+        ensure!(
+            !desc.is_discrete() && key != "bpm",
+            "Select a continuous effect control"
+        );
+        ensure!(
+            !ext.params.get(&device).is_some_and(|m| m.contains_key(key)),
+            "Unknown parameter data is read-only"
+        );
+        let parameter = Parameter::Builtin {
+            kind: *kind,
+            key: key.into(),
+        };
+        let mut count = 0;
+        let mut on_device = 0;
+        let mut found = None;
+        for track in doc.tracks() {
+            let data = Lanes::read(track).map_err(Error::msg)?;
+            if owner.is_none() && data.master {
+                owner = Some(track.id());
+            }
+            count += data.lanes.len();
+            for lane in data.lanes.into_iter().filter(|l| l.device == device) {
+                on_device += 1;
+                if lane.parameter == parameter {
+                    ensure!(found.is_none(), "Duplicate lane · original preserved");
+                    ensure!(
+                        target == DeviceTarget::Master || owner == Some(track.id()),
+                        "Unexpected lane owner · original preserved"
+                    );
+                    owner = Some(track.id());
+                    found = Some(lane);
+                }
+            }
+        }
+        if let Some(id) = owner {
+            let track = doc.track(id).context("Missing automation carrier")?;
+            rizz_engine::freeze::ensure_editable(track).map_err(Error::msg)?;
+            unlocked(track.passthrough(), ext.tracks.get(&id))?;
+            if let Some(raw) = ext.tracks.get(&id) {
+                let fields: Value =
+                    serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))?;
+                ensure!(
+                    raw.keys().all(|k| fields.get(k).is_some()),
+                    "Metadata outside undo snapshot · original preserved"
+                );
+            }
+        }
+        let lane = found.unwrap_or(Lane {
+            device,
+            parameter,
+            points: vec![],
+        });
+        ensure!(
+            lane.points
+                .iter()
+                .all(|p| (desc.min as f64..=desc.max as f64).contains(&p.value)),
+            "Unsupported envelope range · original preserved"
+        );
+        Ok(Resolved {
+            owner,
+            desc,
+            lane,
+            full: count >= MAX_LANES || on_device >= PER_DEVICE,
+        })
+    }
+
+    /// An empty point list is an eligible but as yet unautomated control.
+    pub fn automation_lane(
+        &self,
+        target: DeviceTarget,
+        device: DeviceId,
+        key: &str,
+    ) -> Result<Lane> {
+        Ok(self.resolve_automation(target, device, key)?.lane)
+    }
+
+    /// Insert, move/reshape or delete a point. The original point must still
+    /// match; a stale drag may not erase another edit. Coincident ticks replace.
+    pub fn edit_automation(
+        &mut self,
+        target: DeviceTarget,
+        device: DeviceId,
+        key: &str,
+        old: Option<Point>,
+        new: Option<Point>,
+    ) -> Result<()> {
+        ensure!(
+            !self.history.in_gesture(),
+            "Finish the current gesture first"
+        );
+        let Resolved {
+            owner,
+            desc,
+            mut lane,
+            full,
+        } = self.resolve_automation(target, device, key)?;
+        let before = lane.points.clone();
+        if let Some(p) = old {
+            let i = lane
+                .points
+                .iter()
+                .position(|x| *x == p)
+                .context("Point changed · select again")?;
+            lane.points.remove(i);
+        }
+        if let Some(p) = new {
+            ensure!(
+                !before.is_empty() || !full,
+                "Automation limit · 64 lanes per project, 8 per device"
+            );
+            ensure!(
+                (desc.min as f64..=desc.max as f64).contains(&p.value),
+                "Invalid automation value"
+            );
+            lane.put(p).map_err(Error::msg)?;
+        }
+        if lane.points == before {
+            return self.audio.ensure_ready();
+        }
+        let mut tracks = self.project().tracks().to_vec();
+        let track = if let Some(id) = owner {
+            tracks
+                .iter_mut()
+                .find(|t| t.id() == id)
+                .context("Missing automation carrier")?
+        } else {
+            tracks.push(
+                Track::new(TrackId::new(), "Master automation", Rgb::new(54, 178, 183)).into(),
+            );
+            tracks.last_mut().context("Missing master track")?
+        };
+        let mut data = Lanes::read(track).map_err(Error::msg)?;
+        data.master |= target == DeviceTarget::Master;
+        if let Some(i) = data
+            .lanes
+            .iter()
+            .position(|l| l.device == device && l.parameter == lane.parameter)
+        {
+            if lane.points.is_empty() {
+                data.lanes.remove(i);
+            } else {
+                data.lanes[i] = lane;
+            }
+        } else {
+            data.lanes.push(lane);
+        }
+        let payload = data.apply(track).map_err(Error::msg)?;
+        *track = track.as_ref().clone().with_passthrough(payload).into();
+        let next = self.project().as_ref().clone().with_tracks(tracks);
+        self.audio.rebuild(&next)?;
+        self.history.push("Edit effect automation", next.into());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_core::BuiltinKind;
+    use rizz_engine::automation::Shape;
+    use std::{fs, path::PathBuf, sync::Arc};
+
+    struct Folder(PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn session() -> Result<(Folder, DocumentController)> {
+        let dir = Folder(std::env::temp_dir().join(format!("automation-{}", TrackId::new())));
+        fs::create_dir(&dir.0)?;
+        let path = DocumentController::create(&dir.0.join("lane.rizz"))?;
+        Ok((dir, DocumentController::open(path, true)?))
+    }
+
+    const A: Point = Point {
+        tick: 0,
+        value: 500.,
+        shape: Shape::Linear,
+    };
+    const B: Point = Point {
+        tick: 960,
+        value: 1500.,
+        shape: Shape::Step,
+    };
+
+    #[test]
+    fn track_and_master_edits_are_atomic_and_survive_save() -> Result<()> {
+        let (_dir, mut c) = session()?;
+        let t = DeviceTarget::Track(c.project().tracks()[0].id());
+        let m = DeviceTarget::Master;
+        let id = c.insert_builtin(t, 0, BuiltinKind::Filter)?;
+        let master = c.insert_builtin(m, 0, BuiltinKind::Filter)?;
+        let key = "freq_hz";
+        c.edit_automation(t, id, key, None, Some(B))?;
+        c.edit_automation(t, id, key, None, Some(A))?;
+        assert_eq!(c.automation_lane(t, id, key)?.at(480), Some(1000.));
+        let before = c.project().clone();
+        c.edit_automation(m, master, key, None, Some(A))?;
+        assert_eq!(c.project().tracks().len(), 2);
+        assert!(
+            Lanes::read(&c.project().tracks()[1])
+                .map_err(Error::msg)?
+                .master
+        );
+        assert!(c.undo()?);
+        assert!(Arc::ptr_eq(&before, c.project()));
+        c.edit_automation(t, id, key, None, Some(A))?;
+        assert!(c.redo()?);
+        let moved = Point {
+            tick: B.tick,
+            shape: Shape::Curved,
+            ..A
+        };
+        c.edit_automation(t, id, key, Some(A), Some(moved))?;
+        assert_eq!(c.automation_lane(t, id, key)?.points, [moved]);
+        assert!(c.edit_automation(t, id, key, Some(A), None).is_err());
+        c.edit_automation(t, id, key, Some(moved), None)?;
+        assert!(c.automation_lane(t, id, key)?.points.is_empty());
+        assert!(c.undo()?);
+        let reopened = DocumentController::open(c.save_copy()?, true)?;
+        assert_eq!(reopened.automation_lane(t, id, key)?.points, [moved]);
+        assert_eq!(reopened.automation_lane(m, master, key)?.points, [A]);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_controls_locks_and_unknown_versions_do_not_change_history() -> Result<()> {
+        let (_dir, mut c) = session()?;
+        let t = DeviceTarget::Track(c.project().tracks()[0].id());
+        let id = c.insert_builtin(t, 0, BuiltinKind::Filter)?;
+        let before = c.project().clone();
+        for (key, point) in [
+            ("mode", A),
+            (
+                "freq_hz",
+                Point {
+                    value: f64::NAN,
+                    ..A
+                },
+            ),
+            ("freq_hz", Point { value: 19., ..A }),
+            ("freq_hz", Point { tick: -1, ..A }),
+        ] {
+            assert!(c.edit_automation(t, id, key, None, Some(point)).is_err());
+        }
+        assert!(
+            c.edit_automation(DeviceTarget::Master, id, "freq_hz", None, Some(A))
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(&before, c.project()));
+        for raw in [
+            r#"{"locked":true}"#,
+            r#"{"org.rizzdaw.locked":true}"#,
+            r#"{"org.rizzdaw.effect-lanes":{"version":99,"lanes":[],"master":false}}"#,
+        ] {
+            let track = before.tracks()[0]
+                .as_ref()
+                .clone()
+                .with_passthrough(Passthrough::from_json(raw));
+            let doc = Arc::new(before.as_ref().clone().with_tracks(vec![track.into()]));
+            c.history.push("fixture", doc.clone());
+            assert!(c.edit_automation(t, id, "freq_hz", None, Some(A)).is_err());
+            assert!(Arc::ptr_eq(&doc, c.project()));
+        }
+        Ok(())
+    }
+}
