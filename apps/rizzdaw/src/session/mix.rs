@@ -8,6 +8,48 @@ use rizz_engine::mix::{Patch, Role, validate_graph};
 #[cfg(test)]
 mod tests;
 
+/// Stage the key removal against the original chain, where the insert still
+/// exists. A failed move must leave both the binding and undo stack intact.
+pub(super) fn apply_edit(editor: &mut DocumentController, action: &ModelAction) -> ActionResult {
+    let (cmd, id, destination) = match action {
+        ModelAction::Edit(cmd @ EditCommand::RemoveDevice { device }) => (cmd, device, None),
+        ModelAction::Edit(cmd @ EditCommand::MoveDevice { device, target, .. }) => {
+            (cmd, device, Some(*target))
+        }
+        _ => return track_tone::apply(editor, action),
+    };
+    let Some(owner) = editor.document().tracks().iter().find(|t| {
+        destination != Some(DeviceTarget::Track(t.id()))
+            && t.devices().iter().any(|slot| slot.id() == *id)
+    }) else {
+        return editor.apply(action.clone());
+    };
+    let mut patch = rizz_engine::mix::v2::Patch::read(owner)?;
+    if !patch.device_keys.iter().any(|key| key.device == *id) {
+        return editor.apply(action.clone());
+    }
+    patch.device_keys.retain(|key| key.device != *id);
+    let unbound = patch.apply(owner)?;
+    let mut next = editor.clone();
+    let gesture = !next.undo_stack().in_gesture();
+    if gesture {
+        next.apply(ModelAction::BeginGesture(cmd.label().into()))?;
+    }
+    next.edit_recipes(
+        cmd.label(),
+        owner.id(),
+        unbound.passthrough().clone(),
+        |_| Ok(None),
+    )?;
+    let result = next.apply(action.clone())?;
+    validate_graph(next.document())?;
+    if gesture {
+        next.apply(ModelAction::EndGesture)?;
+    }
+    *editor = next;
+    Ok(result)
+}
+
 impl Session {
     pub(super) fn commit_mix(
         &mut self,
