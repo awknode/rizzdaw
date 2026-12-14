@@ -38,7 +38,7 @@ fn invalid(e: serde_json::Error) -> PersistError {
     PersistError::InvalidValue(format!("invalid passthrough: {e}"))
 }
 
-fn pack(data: &impl Serialize) -> Result<Passthrough, PersistError> {
+pub(super) fn pack(data: &impl Serialize) -> Result<Passthrough, PersistError> {
     let mut value = serde_json::to_value(data).map_err(invalid)?;
     if value.as_object().is_some_and(JsonMap::is_empty) {
         return Ok(Passthrough::default());

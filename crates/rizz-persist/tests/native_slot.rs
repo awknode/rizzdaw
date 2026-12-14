@@ -1,0 +1,97 @@
+//! CR-014 wire compatibility, independent of the host's Forge registry.
+use rizz_core::{
+    DeviceId, Document, NativeInstrumentSlot, ProjectId, ProjectMeta, Rgb, Track, TrackId,
+};
+use rizz_persist::{Extensions, NoCodec, ParamCodec, decode_rizz, encode_rizz, to_json_bytes};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+const KEY: &str = "org.rizzdaw.forge";
+
+// Recognize one minimal patch. Real hosts also verify the backing print.
+struct Known;
+impl ParamCodec for Known {
+    fn choices(&self, _: &str, _: &str) -> Option<&'static [&'static str]> {
+        None
+    }
+    fn accepts_forge(&self, _: &Document, _: &Track, slot: &NativeInstrumentSlot) -> bool {
+        slot.patch_json == json!({"version":1,"set":{}}).to_string()
+    }
+}
+
+fn project() -> Document {
+    Document::new(ProjectMeta::new(
+        ProjectId::new(),
+        "Source",
+        "2026-01-01T00:00:00Z",
+        "0.9.0",
+    ))
+    .with_tracks(vec![Arc::new(Track::new(
+        TrackId::new(),
+        "Sub",
+        Rgb::new(11, 22, 33),
+    ))])
+}
+
+fn envelope() -> Value {
+    json!({"id":DeviceId::new(),"enabled":true,"version":1,"patch":{"version":1,"set":{}}})
+}
+
+#[test]
+fn old_reader_round_trip_consumes_only_the_recognized_source() {
+    let doc = project();
+    let id = doc.tracks()[0].id();
+    let mut extra = Extensions::default();
+    let fields = extra.tracks.entry(id).or_default();
+    fields.insert(KEY.into(), envelope());
+    fields.insert("future".into(), json!({"keep":42}));
+    let bytes = encode_rizz(&doc, &extra, &NoCodec).unwrap();
+    let old = decode_rizz(&bytes, &NoCodec).unwrap();
+    assert!(old.document.tracks()[0].native_instrument().is_none());
+    let resaved = encode_rizz(&old.document, &Extensions::default(), &NoCodec).unwrap();
+    let new = decode_rizz(&resaved, &Known).unwrap();
+    let slot = new.document.tracks()[0].native_instrument().unwrap();
+    assert_eq!(json!(slot.id), extra.tracks[&id][KEY]["id"]);
+    assert!(slot.enabled);
+    assert_eq!(new.extensions.tracks[&id].len(), 1);
+    assert_eq!(new.extensions.tracks[&id]["future"]["keep"], 42);
+    let bytes = encode_rizz(&new.document, &new.extensions, &Known).unwrap();
+    let old_again = decode_rizz(&bytes, &NoCodec).unwrap();
+    assert_eq!(old_again.extensions, extra);
+    assert!(encode_rizz(&new.document, &extra, &Known).is_err());
+    assert!(encode_rizz(&new.document, &new.extensions, &NoCodec).is_err());
+
+    let track = (**new.document.track(id).unwrap())
+        .clone()
+        .with_native_instrument(None);
+    let cleared = (*new.document).clone().with_tracks(vec![Arc::new(track)]);
+    let bytes = to_json_bytes(&cleared, &new.extensions, &Known, false).unwrap();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(value["project"]["tracks"][0].get(KEY).is_none());
+    assert_eq!(value["project"]["tracks"][0]["future"]["keep"], 42);
+}
+
+#[test]
+fn unknown_malformed_and_conflicting_id_stay_opaque() {
+    let doc = project();
+    let id = doc.tracks()[0].id();
+    for (field, value) in [
+        ("id", json!(id)),
+        ("version", json!(2)),
+        ("patch", json!(false)),
+        ("extra", json!(1)),
+        ("enabled", json!(0)),
+        ("patch", json!({"version":1,"set":{"unknown":0.4}})),
+    ] {
+        let mut raw = envelope();
+        raw[field] = value;
+        let mut extra = Extensions::default();
+        extra.tracks.entry(id).or_default().insert(KEY.into(), raw);
+        let bytes = encode_rizz(&doc, &extra, &NoCodec).unwrap();
+        let read = decode_rizz(&bytes, &Known).unwrap();
+        assert!(read.document.tracks()[0].native_instrument().is_none());
+        assert_eq!(read.extensions, extra);
+        let again = encode_rizz(&read.document, &Extensions::default(), &Known).unwrap();
+        assert_eq!(decode_rizz(&again, &NoCodec).unwrap().extensions, extra);
+    }
+}
