@@ -25,6 +25,9 @@ pub enum Tap {
 }
 
 /// Planar, range-trimmed Float32 samples. None means genuine mono.
+/// Each tap's sample `i` must represent output frame `range_start + i` at
+/// the plan rate. The caller ensures latency alignment; lengths alone cannot
+/// detect shifted audio, resampling or a mismatched source.
 #[derive(Clone, Copy)]
 pub struct Signal<'a> {
     pub tap: Tap,
@@ -77,6 +80,9 @@ pub struct LevelWindow {
 /// plan and aligned slices from that same snapshot. Identity, render pre-roll,
 /// external-slot refusal and media verification belong to the caller. Pick
 /// symbolic track IDs independently of the audio taps, even for master-only.
+/// The difference of the rounded absolute endpoints may be at most
+/// `min(MAX_FRAMES, MAX_TOTAL_FRAMES / signals.len())` frames, including the
+/// master in the signal count. Budget render pre-roll separately.
 pub fn review(
     snapshot_id: &str,
     doc: &Document,
@@ -143,7 +149,7 @@ pub fn review(
     check(&mut cancelled)?;
     Ok(Report {
         version: 1,
-        algorithm: "range-v1",
+        algorithm: "range-v1.1",
         snapshot_id: snapshot_id.to_owned(),
         sample_rate_hz: rate,
         tempo_bpm: map.tempo().get(),
