@@ -6,7 +6,7 @@ pub mod chains;
 pub mod clip_gain;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -174,11 +174,7 @@ impl RenderArgs {
         drop(command);
         let status = supervise(&mut child, &wav, progress)?;
         // Do not pipe plugin diagnostics into a blocking, undrained pipe.
-        let mut diagnostics = Vec::new();
-        File::open(log)?
-            .take(16 * 1024)
-            .read_to_end(&mut diagnostics)?;
-        let warnings = String::from_utf8_lossy(&diagnostics).trim().to_owned();
+        let warnings = render_warnings(File::open(log)?)?;
         if !status.success() {
             return Err(Failure {
                 code: match status.code() {
@@ -212,6 +208,47 @@ impl RenderArgs {
         })?;
         Ok(result)
     }
+}
+
+// Keep initial warnings and the worker's final summary/error. Never interpret
+// plugin stderr as a status signal, or read an unbounded log into memory.
+fn render_warnings(mut log: File) -> io::Result<String> {
+    const LIMIT: usize = 16 * 1024;
+    const GAP: &str = "\n[diagnostics truncated]\n";
+    const HALF: usize = LIMIT / 2;
+    let mut bytes = Vec::new();
+    let truncated = log.metadata()?.len() > LIMIT as u64;
+    if truncated {
+        (&mut log).take(HALF as u64).read_to_end(&mut bytes)?;
+        log.seek(SeekFrom::End(-(HALF as i64)))?;
+        log.take(HALF as u64).read_to_end(&mut bytes)?;
+    } else {
+        log.take(LIMIT as u64).read_to_end(&mut bytes)?;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    // Lossy conversion itself can expand arbitrary native diagnostics.
+    if text.len() < LIMIT || (text.len() == LIMIT && !truncated) {
+        return Ok(text.trim().to_owned());
+    }
+    let keep = (LIMIT - GAP.len()) / 2;
+    let head = &text[..text.floor_char_boundary(keep)];
+    let tail = &text[text.ceil_char_boundary(text.len() - keep)..];
+    Ok(format!("{}{GAP}{}", head.trim_start(), tail.trim_end()))
+}
+
+#[cfg(test)]
+#[test]
+fn render_warnings_keep_final_paging_decision_after_noisy_diagnostics() {
+    let staging = Staging::new(&std::env::temp_dir()).unwrap();
+    let path = staging.path().join("render.log");
+    let mut log = b"initial warning\n".to_vec();
+    log.extend([0xff; 32 * 1024]);
+    log.extend(b"\npaged export: resident fallback (sources: 1)\n");
+    fs::write(&path, log).unwrap();
+    let warnings = render_warnings(File::open(path).unwrap()).unwrap();
+    assert!(warnings.starts_with("initial warning"));
+    assert!(warnings.ends_with("paged export: resident fallback (sources: 1)"));
+    assert!(warnings.len() <= 16 * 1024);
 }
 
 fn supervise(

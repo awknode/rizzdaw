@@ -1,13 +1,14 @@
 //! Offline worker. This process's main thread owns every CLAP object; only
 //! the actual render_into call below enters the allocation-free engine.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rizz_core::{DeviceKind, Document};
+use rizz_core::{DeviceKind, Document, PluginInstanceId};
 use rizz_engine::plugin_node::ClapPluginProvider;
 use rizz_engine::{
     CompileIssueKind, DspProcessorFactory, EngineConfig, MediaProvider, OfflineRenderer,
@@ -21,6 +22,57 @@ use crate::wav::Wav;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 type RenderBlock = dyn FnMut(&mut [f32], &mut [f32]) -> Result<()>;
+
+#[cfg(test)]
+mod tests;
+
+// Keep the callback boundary separate from plan compilation so tests can
+// deliver exact batches, including callbacks during processor retirement.
+trait WorkerHost {
+    fn service(&self) -> &PluginHostService;
+    fn poll(&mut self) -> Vec<PluginHostEvent>;
+    fn restart_instance(&mut self, instance: PluginInstanceId) -> Result<()>;
+}
+
+impl WorkerHost for PluginHostService {
+    fn service(&self) -> &PluginHostService {
+        self
+    }
+
+    fn poll(&mut self) -> Vec<PluginHostEvent> {
+        PluginHostService::poll(self)
+    }
+
+    fn restart_instance(&mut self, instance: PluginInstanceId) -> Result<()> {
+        PluginHostService::restart_instance(self, instance)?;
+        Ok(())
+    }
+}
+
+/// A poll consumes the entire batch. Service all affected instances even if
+/// one restart fails, coalescing restart + latency for the same instance.
+fn poll_restarts(
+    host: &mut impl WorkerHost,
+    activated_latency: impl Fn(PluginInstanceId) -> Option<u32>,
+) -> Result<bool> {
+    let mut requested = BTreeSet::new();
+    let mut result = Ok(());
+    for event in host.poll() {
+        let instance = match event {
+            PluginHostEvent::RestartRequested { instance } => instance,
+            PluginHostEvent::LatencyChanged {
+                instance,
+                latency_samples,
+            } if activated_latency(instance) != Some(latency_samples) => instance,
+            _ => continue,
+        };
+        if requested.insert(instance) {
+            result = result.and(host.restart_instance(instance));
+        }
+    }
+    result?;
+    Ok(!requested.is_empty())
+}
 
 fn restore(args: &RenderArgs, doc: &Document) -> Result<PluginHostService> {
     let mut cache = ScanCache::new();
@@ -100,7 +152,7 @@ impl Output {
     /// transitional (bypassed) plan into an export after a latency change.
     fn pass(
         &mut self,
-        host: &mut PluginHostService,
+        host: &mut impl WorkerHost,
         doc: &Document,
         media: &dyn MediaProvider,
         config: EngineConfig,
@@ -109,7 +161,7 @@ impl Output {
             doc,
             media,
             &DspProcessorFactory,
-            &ClapPluginProvider::new(host),
+            &ClapPluginProvider::new(host.service()),
             config,
         )?;
         for warning in &plan.report().warnings {
@@ -123,30 +175,14 @@ impl Output {
         }
         // CLAP allows latency notifications during activation. If the plan
         // already queried that exact latency, restarting would loop forever.
-        for event in host.poll() {
-            let instance = match event {
-                PluginHostEvent::RestartRequested { instance } => instance,
-                PluginHostEvent::LatencyChanged {
-                    instance,
-                    latency_samples,
-                } => {
-                    let slot = doc
-                        .tracks()
-                        .iter()
-                        .flat_map(|t| t.devices())
-                        .chain(doc.master().devices())
-                        .find(|s| {
-                            matches!(s.kind(),
-                            DeviceKind::Clap { instance: id, .. } if *id == instance)
-                        });
-                    if slot.and_then(|s| plan.device_latency(s.id())) == Some(latency_samples) {
-                        continue;
-                    }
-                    instance
-                }
-                _ => continue,
-            };
-            host.restart_instance(instance)?;
+        if poll_restarts(host, |instance| {
+            doc.tracks()
+                .iter()
+                .flat_map(|t| t.devices())
+                .chain(doc.master().devices())
+                .find(|s| matches!(s.kind(), DeviceKind::Clap { instance: id, .. } if *id == instance))
+                .and_then(|s| plan.device_latency(s.id()))
+        })? {
             return Ok(true);
         }
         let block = config.max_block;
@@ -171,16 +207,7 @@ impl Output {
         for start in (0..self.frames).step_by(block) {
             let n = block.min(self.frames - start);
             render(&mut left[..n], &mut right[..n])?;
-            let mut restart = false;
-            for event in host.poll() {
-                if let PluginHostEvent::RestartRequested { instance }
-                | PluginHostEvent::LatencyChanged { instance, .. } = event
-                {
-                    host.restart_instance(instance)?;
-                    restart = true;
-                }
-            }
-            if restart {
+            if poll_restarts(host, |_| None)? {
                 return Ok(true);
             }
             writer.write(&left[..n], &right[..n])?;
@@ -208,23 +235,49 @@ pub fn run(
     config: EngineConfig,
     frames: usize,
 ) -> Result<()> {
-    let mut output = Output {
+    let output = Output {
         wav: File::create_new(&args.output)?,
         progress: File::create_new(args.output.with_extension("progress"))?,
         cancel: args.output.with_extension("cancel"),
         frames,
         pcm24: args.pcm24,
     };
-    let mut host = restore(args, doc)?;
+    // The importer's individual reasons may fall in the truncated middle of
+    // stderr. Summarize the actual selection after plugin teardown as well.
+    let paged = std::env::var_os("RIZZ_PAGED_EXPORT").as_deref() == Some(std::ffi::OsStr::new("1"));
+    render(output, restore(args, doc)?, doc, media, config)?;
+    if paged {
+        let resident = rizzdaw_cli::export_media_ids(doc)
+            .iter()
+            .filter_map(|id| doc.media().get(id))
+            .filter(|source| media.paged(source, config.sample_rate).is_none())
+            .count();
+        if resident != 0 {
+            eprintln!("paged export: resident fallback (sources: {resident})");
+        }
+    }
+    Ok(())
+}
+
+fn render(
+    mut output: Output,
+    mut host: impl WorkerHost,
+    doc: &Document,
+    media: &dyn MediaProvider,
+    config: EngineConfig,
+) -> Result<()> {
     for _ in 0..3 {
         let result = output.pass(&mut host, doc, media, config);
         // The offline engine and all its plan Arcs are gone, even on error.
-        // Retirement is synchronous here: one poll drains all releases.
-        let _ = host.poll();
-        if !host.checked_out_instances().is_empty() {
+        // Retirement synchronously drains all releases. Deactivation callbacks
+        // can still invalidate a finished WAV, even after the last block poll.
+        let retirement = poll_restarts(&mut host, |_| None);
+        if !host.service().checked_out_instances().is_empty() {
             return Err("Plugin processor not retired".into());
         }
-        if !result? {
+        let retry = result?;
+        let late_retry = retirement?;
+        if !retry && !late_retry {
             drop(host);
             output.wav.sync_all()?;
             output.progress.set_len(100)?;
