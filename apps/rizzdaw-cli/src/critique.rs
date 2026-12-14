@@ -1074,7 +1074,7 @@ fn evaluate(report: &Value, pack: &Value, project: &ProjectContext) -> Result<Va
                     "missing",
                     Value::Null,
                     target,
-                    place,
+                    &place,
                     Value::Null,
                     Some("no project track matches style role \"bass\"; reserved action 'wobble' (A7) is not yet implementable"),
                 ));
@@ -1099,7 +1099,7 @@ fn evaluate(report: &Value, pack: &Value, project: &ProjectContext) -> Result<Va
                         "missing",
                         Value::Null,
                         target,
-                        place,
+                        &place,
                         Value::Null,
                         Some("no matching per-bar wobble window was measured; reserved action 'wobble' (A7) is not yet implementable"),
                     ));
@@ -1126,7 +1126,7 @@ fn evaluate(report: &Value, pack: &Value, project: &ProjectContext) -> Result<Va
                             "max_depth_db": round2(max_depth)
                         }),
                         target,
-                        place,
+                        &place,
                         fix,
                         note,
                     ));
