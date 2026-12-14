@@ -1,0 +1,56 @@
+# NL1 Linux integration checks
+
+## `a30324b` · Q1, Q3, X0, V1 and V2
+
+`bash scripts/check-linux.sh` completed formatting, both locked standalone
+checks (including GUI test targets) and `cargo clippy --locked --workspace
+--all-targets -- -D warnings` before a restart interrupted compilation. The
+remaining steps ran individually against the same commit with Xvfb and
+without snapshot updates.
+
+| Check | Result |
+|---|---|
+| `cargo test --locked --workspace --no-fail-fast` | Exit 101: 1,408 passed, 7 failed, 33 ignored. Only `rizz-engine --test routing_v2` failed: the seven outstanding graph contracts recorded at B0. |
+| `cargo test --locked -p rizz-persist --features fault-injection` | 76 passed. |
+| `cargo deny --offline check licenses bans advisories` | Initially unavailable. Retried with the 0.22.3 Linux musl release verified against upstream archive SHA-256 `f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c`. Licenses, bans and cached advisories passed. |
+| `pwsh -NoProfile -File scripts/cleanroom-check.ps1` | Passed, 1,964 files. |
+| `cargo build --locked -p rizzdaw-cli -p rizz-test-plugin` | Passed. |
+| `cargo test --locked --manifest-path benches/perf/Cargo.toml` | 6 passed. No throughput claim. |
+| `cargo test --locked --manifest-path tests/journeys/Cargo.toml --features gui` | 16 passed. These are existing standalone journeys; the NL1 acceptance journeys remain open. |
+| `python3 scripts/check-afterglow.py --cli <cli>` | 384,000 stereo PCM24 frames at 48 kHz; same bytes at blocks 64/512/4096, SHA-256 `90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af`. |
+| `python3 tools/check-cpal.py` and `python3 tools/check-assets.py --base origin/main` | 74 pristine and 9 locally pinned; asset check passed. |
+
+## `9905318` · V3, V4 and B1 candidate
+
+Separate checkout based on `a30324b` so the earlier CLI renders stay on their
+original revision. Merges `0ac60da`, `69f48a8` and `8992b07`, followed by
+production registration of `forge::env` and `motion::lfo`.
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check`, `git diff --check a30324b`, `python3 tools/check-assets.py --base origin/main` | Passed. |
+| `cargo test --locked -p rizz-dsp --no-fail-fast` | 134 passed. |
+| `cargo test --locked -p rizz-dsp --features forge-contracts --test forge_contracts -- --skip forge::voice:: --skip forge::matrix::` | 42 passed; 8 V5 contracts explicitly filtered. This harness exercises some of the same code as the DSP suite. |
+| `cargo clippy --locked -p rizz-dsp -p rizz-engine --all-targets -- -D warnings` | Passed. |
+| `cargo test --locked -p rizz-engine --no-fail-fast` | Exit 101: 211 passed, 1 failed, 4 ignored. Routing v2: 9/10, remaining failure `ghost_key_ducks_while_muted` (B2). |
+
+Compared `crates/rizz-engine/{tests/routing.rs,tests/routing_time.rs,src/mix/dsp/tests.rs}`
+with `745e4ab` using `git diff --exit-code`; all three matched. No Windows
+verification, real-device run or playable milestone sign-off in these results.
+
+## `282d656` · G0, A3 and Q2 candidate
+
+`cargo fmt --all -- --check`, `git diff --check 9905318` and the asset
+check against `origin/main` passed. In one private build slot:
+
+* `cargo build --locked -p rizzdaw-cli` and `python3 -B examples/styles/check.py <cli>`
+  passed all six checks, including a rendered synthesized rack and repeatable
+  project generation. The six-section, 64-bar fixture uses 99/128 actions.
+* `cargo test --locked -p rizz-engine --lib analysis::wobble::` passed six.
+* `cargo test --locked -p rizzdaw-cli -p rizz-audio-io --no-fail-fast`
+  passed 165, ignored two. Windows-only tests are excluded on this host.
+* `cargo clippy --locked -p rizz-engine -p rizz-audio-io -p rizzdaw-cli
+  --all-targets -- -D warnings` passed.
+
+Still needed: wire the detector into `listen`, confirm the new start/stop
+cycles on Windows, and run the full candidate gate before handoff.
