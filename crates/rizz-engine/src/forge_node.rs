@@ -21,7 +21,7 @@ use std::{
     sync::Arc,
 };
 
-type Stereo = [f32; 2];
+pub type Stereo = [f32; 2];
 const SLOTS: usize = 32;
 
 /// Absolute trimmed half-open frame interval; note_tick is the *original*
@@ -178,6 +178,7 @@ struct Slot {
     fade: Fade,
     last: Stereo,
     released: bool,
+    snap_pitch: bool,
 }
 
 struct State {
@@ -312,6 +313,7 @@ impl ForgeNode {
                 fade: Fade::default(),
                 last: [0.; 2],
                 released: false,
+                snap_pitch: false,
             })
             .collect();
         let state = Box::new(State {
@@ -346,5 +348,245 @@ impl ForgeNode {
     /// Base-rate V1–V5 path only. Add any later oversampler/insert latency in the host.
     pub fn latency_frames(&self) -> u32 {
         0
+    }
+}
+
+/// Preallocated host extensions. Methods run synchronously on the render thread.
+/// Keep one instance per node and transfer compatible extension state alongside it.
+pub trait Hooks {
+    fn seek(&mut self, _frame: i64) {}
+    fn gate(&mut self, _event: Gate) {}
+    /// Supply exact plain automation bases and unclamped normalized offsets.
+    fn controls(&mut self, _inputs: &mut [TrackInput; CONTROLS]) {}
+    /// V6 may render oscillator two first, perform FM/ring and add sub/noise.
+    fn oscillators(&mut self, frame: VoiceFrame<'_>) -> Stereo {
+        let mut mix = [0.; 2];
+        for (i, osc) in frame.osc.iter_mut().enumerate() {
+            let mut params = frame.patch.oscillators[i];
+            params.pos = frame.values[i + 2];
+            let raw = osc.next(&frame.patch.tables[i], frame.cycles, params);
+            for (sum, x) in mix.iter_mut().zip(raw) {
+                *sum += frame.values[i + 4] * x;
+            }
+        }
+        mix
+    }
+    /// V7 after summation, before transport transition. Host adds its latency.
+    fn inserts(&mut self, _frame: i64, mix: Stereo) -> Stereo {
+        mix
+    }
+}
+impl Hooks for () {}
+
+pub struct VoiceFrame<'a> {
+    pub id: VoiceId,
+    pub cycles: f64,
+    pub patch: &'a Patch,
+    pub values: &'a [f32; CONTROLS],
+    pub osc: &'a mut [Osc; 2],
+}
+
+impl Slot {
+    fn gate(&mut self, event: Gate, patch: &Patch, rate: u32) {
+        let (note, trigger) = match event {
+            Gate::Start { id, note, stolen } => {
+                if stolen.is_some() {
+                    self.fade.replace(self.last, rate);
+                }
+                self.id = Some(id);
+                self.released = false;
+                self.snap_pitch = false;
+                self.matrix = array::from_fn(|_| Matrix::default());
+                self.env = [Env::default(); 3];
+                for filter in self.filters.iter_mut().flatten() {
+                    filter.reset();
+                }
+                for osc in &mut self.osc {
+                    osc.reset(note.seed);
+                }
+                (note, true)
+            }
+            Gate::Retarget {
+                note, retrigger, ..
+            } => (note, retrigger),
+            Gate::Release(_) => {
+                self.released = true;
+                for env in &mut self.env {
+                    env.gate_off();
+                }
+                return;
+            }
+            Gate::None => return,
+        };
+        self.seed = note.seed;
+        self.sources.note(note);
+        if trigger {
+            for (env, mode) in self.env.iter_mut().zip(patch.retrigger) {
+                env.gate_on(mode);
+            }
+        }
+    }
+
+    fn modulate(&mut self, patch: &Patch, targets: &[Destination; CONTROLS], frame: &ControlFrame) {
+        let clock = Clock {
+            seed: self.seed,
+            voice_start: self.seed.note_tick,
+            ..frame.clock
+        };
+        self.sources.macros = patch.macros;
+        self.sources.lfo = array::from_fn(|i| {
+            if patch.global[i] {
+                frame.shared[i]
+            } else {
+                Lfo::value(clock, &patch.lfos[i])
+            }
+        });
+        self.sources.env = array::from_fn(|i| self.env[i].next(patch.envelopes[i], frame.rate));
+        self.values = array::from_fn(|i| {
+            self.matrix[i].evaluate(&targets[i], frame.inputs[i], &patch.routes, |s| {
+                self.sources.read(s)
+            }) as f32
+        });
+    }
+
+    fn filter(&mut self, patch: &Patch, raw: Stereo) -> Stereo {
+        let mut params = patch.filters;
+        params[0].cutoff_hz = self.values[0];
+        params[1].cutoff_hz = self.values[1];
+        array::from_fn(|ch| {
+            let a = self.filters[0][ch].process(raw[ch], params[0]);
+            if patch.parallel {
+                0.5 * (a + self.filters[1][ch].process(raw[ch], params[1]))
+            } else {
+                self.filters[1][ch].process(a, params[1])
+            }
+        })
+    }
+}
+
+struct ControlFrame {
+    clock: Clock,
+    rate: u32,
+    inputs: [TrackInput; CONTROLS],
+    shared: [f32; 4],
+}
+
+impl ForgeNode {
+    fn edge(&mut self, e: Edge, hooks: &mut impl Hooks) {
+        let n = e.note;
+        let event = if e.on {
+            self.state.voices.on(
+                n.lane,
+                Seed {
+                    note_tick: n.note_tick,
+                    key: n.key,
+                },
+                f32::from(n.velocity) / 127.,
+            )
+        } else {
+            self.state.voices.off(n.lane)
+        };
+        let id = match event {
+            Gate::Start { id, .. } | Gate::Retarget { id, .. } | Gate::Release(id) => id,
+            Gate::None => return,
+        };
+        self.state.slots[usize::from(id.slot)].gate(event, &self.patch, self.map.sample_rate());
+        hooks.gate(event);
+    }
+
+    fn controls(&self, sample: i64, hooks: &mut impl Hooks) -> ControlFrame {
+        let rate = self.map.sample_rate();
+        let bpm = self.map.tempo().get();
+        let clock = Clock {
+            frame: Some(Frame {
+                absolute: sample,
+                sample_rate: rate,
+            }),
+            tick: sample as f64 * bpm * 960. / (60. * f64::from(rate)),
+            bpm,
+            pattern: None,
+            voice_start: 0,
+            seed: Seed {
+                note_tick: 0,
+                key: 0,
+            },
+        };
+        let shared = array::from_fn(|i| {
+            if self.patch.global[i] {
+                Lfo::value(clock, &self.patch.lfos[i])
+            } else {
+                0.
+            }
+        });
+        let mut inputs = self.patch.bases().map(|base_plain| TrackInput {
+            sample,
+            base_plain,
+            offset: 0.,
+        });
+        hooks.controls(&mut inputs);
+        ControlFrame {
+            clock,
+            rate,
+            inputs,
+            shared,
+        }
+    }
+
+    fn sample(&mut self, at: i64, hooks: &mut impl Hooks) -> Stereo {
+        while let Some(&edge) = self.edges.get(self.state.cursor)
+            && edge.at == at
+        {
+            self.edge(edge, hooks);
+            self.state.cursor += 1;
+        }
+        let frame = self.controls(at, hooks);
+        let state = &mut *self.state;
+        for slot in &mut state.slots {
+            if let Some(id) = slot.id {
+                slot.modulate(&self.patch, &self.targets, &frame);
+                state
+                    .voices
+                    .glide(id, if slot.snap_pitch { 0. } else { slot.values[6] });
+                slot.snap_pitch = false;
+            }
+        }
+        let mut dry = [[0.; 2]; SLOTS];
+        state.voices.advance(|id, pitch, gain| {
+            let j = usize::from(id.slot);
+            let slot = &mut state.slots[j];
+            let cycles = 440. * 2f64.powf((f64::from(pitch) - 69.) / 12.) / f64::from(frame.rate);
+            let raw = hooks.oscillators(VoiceFrame {
+                id,
+                cycles,
+                patch: &self.patch,
+                values: &slot.values,
+                osc: &mut slot.osc,
+            });
+            let amp = 0.16 * gain * slot.sources.env[0];
+            dry[j] = slot.filter(&self.patch, raw).map(|x| x * amp);
+        });
+        // Feedback is a second pass. Residuals survive ENV1 finish and even
+        // immediate reuse of a freed slot, until the last fade sample.
+        let mut sum = [0.; 2];
+        for (slot, audio) in state.slots.iter_mut().zip(dry) {
+            if let Some(id) = slot.id {
+                let level = slot.sources.env[0];
+                let finished = slot.released && level == 0.;
+                state.voices.feedback(id, level, finished);
+                if finished {
+                    slot.id = None;
+                }
+            }
+            slot.last = slot.fade.mix(audio);
+            for (out, value) in sum.iter_mut().zip(slot.last) {
+                *out += value;
+            }
+        }
+        state.last = state.transition.mix(hooks.inserts(at, sum));
+        state.last
+    }
+
+    pub fn cutoff_hz(&self, slot: usize) -> f32 {
+        self.state.slots.get(slot).map_or(0., |s| s.values[0])
     }
 }
