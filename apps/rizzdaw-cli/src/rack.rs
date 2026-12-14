@@ -136,12 +136,12 @@ fn beat(args: &[OsString]) -> Result<Value, Failure> {
         }
         index += 2;
     }
-    let eight_bar_build = operations
+    let build = operations
         .iter()
-        .any(|operation| matches!(operation, Operation::Build(8)));
-    if eight_bar_build && operations.len() != 1 {
+        .any(|operation| matches!(operation, Operation::Build(_)));
+    if build && operations.len() != 1 {
         return Err(usage(
-            "An eight-bar build cannot be combined with other beat generators",
+            "A build cannot be combined with other beat generators",
         ));
     }
     let bpm = tempo.unwrap_or_default().get();
@@ -191,6 +191,11 @@ fn beat(args: &[OsString]) -> Result<Value, Failure> {
         });
         (pcm, response)
     } else {
+        // The eight-bar print is two independent four-bar rack renders joined
+        // at the four-bar seam. Each half keeps Rack::render's own boundary
+        // release, so tails do not cross the seam. Round the full absolute
+        // length once and absorb any one-frame half-rounding difference at the
+        // end rather than moving the seam.
         let total_steps: usize = racks.iter().map(Rack::steps).sum();
         let step_frames = 15.0 * f64::from(RATE) / bpm;
         let total_frames = (total_steps as f64 * step_frames).round() as usize;
@@ -207,7 +212,7 @@ fn beat(args: &[OsString]) -> Result<Value, Failure> {
             pcm.truncate(total_frames);
         }
         let response = json!({
-            "version": 1, "ok": true, "rack": &racks, "racks": &racks, "bpm": bpm,
+            "version": 1, "ok": true, "racks": &racks, "bpm": bpm,
             "output": output, "sample_rate": RATE, "frames": pcm.len(),
             "duration_seconds": pcm.len() as f64 / f64::from(RATE)
         });
@@ -372,7 +377,7 @@ mod tests {
                 reply["output"].as_str().unwrap(),
                 dir.0.join(&name).to_str().unwrap()
             );
-            assert_eq!(reply["rack"], reply["racks"]);
+            assert!(reply.get("rack").is_none());
             let pair = reply["racks"].as_array().unwrap();
             assert_eq!(pair.len(), 2);
             for (half, item) in pair.iter().enumerate() {
@@ -443,9 +448,18 @@ mod tests {
     fn eight_bar_build_rejects_ambiguous_generator_combinations() {
         let dir = Temp::new();
         for extra in [
+            &["--build", "4", "--fill", "snare:1"][..],
+            &["--fill", "snare:1", "--build", "4"][..],
+            &["--build", "4", "--euclid", "1:3/8/0:100"][..],
+            &["--euclid", "1:3/8/0:100", "--build", "4"][..],
+            &["--build", "4", "--half-time"][..],
+            &["--half-time", "--build", "4"][..],
             &["--build", "8", "--fill", "snare:1"][..],
+            &["--fill", "snare:1", "--build", "8"][..],
             &["--build", "8", "--euclid", "1:3/8/0:100"][..],
+            &["--euclid", "1:3/8/0:100", "--build", "8"][..],
             &["--build", "8", "--half-time"][..],
+            &["--half-time", "--build", "8"][..],
         ] {
             let Some(err) = beat_at(&dir, "pulse", "rejected.wav", extra).err() else {
                 panic!("expected {extra:?} to be rejected");

@@ -67,6 +67,7 @@ pub fn apply_euclidean(
 }
 
 /// Write one of the fill figures into the final 1 or 2 beats (4 or 8 steps).
+/// The edited lane drops any shorter cycle so the figure actually plays.
 pub fn fill(rack: &mut Rack, beats: u8, kind: FillKind) -> Result<(), String> {
     rack.validate()?;
     if !(1..=2).contains(&beats) {
@@ -88,6 +89,7 @@ pub fn fill(rack: &mut Rack, beats: u8, kind: FillKind) -> Result<(), String> {
     rack.version = 2;
     rack.length = steps as u8;
     let lane = &mut rack.pads[index];
+    lane.cycle = 0;
     for offset in 0..length {
         let step = start + offset;
         let (page, col) = page_col(step);
@@ -131,7 +133,9 @@ pub fn build_plan(bars: u8) -> Result<Vec<[u8; 16]>, String> {
 
 /// Apply a snare build. Four bars mutates the rack and returns that single
 /// snapshot; eight bars returns the ordered pair of legal 64-step four-bar
-/// snapshots without changing the source rack.
+/// snapshots without changing the source rack. The two snapshots are
+/// independent four-bar prints: each has its own release at the four-bar
+/// seam rather than sharing one continuous tail.
 pub fn apply_build(rack: &mut Rack, bars: u8) -> Result<Vec<Rack>, String> {
     rack.validate()?;
     let plan = build_plan(bars)?;
@@ -169,7 +173,8 @@ pub fn apply_build(rack: &mut Rack, bars: u8) -> Result<Vec<Rack>, String> {
 }
 
 /// Half-time feel: collapse each bar's snare hits onto beat 3 (step 8) and
-/// keep kick hits only on beats 1 and 3. Other lanes are unchanged.
+/// keep kick hits only on beats 1 and 3. Other lanes are unchanged. The snare
+/// and kick lanes drop shorter cycles so their moved hits play.
 pub fn half_time(rack: &mut Rack) -> Result<(), String> {
     rack.validate()?;
     let snare = rack
@@ -185,6 +190,7 @@ pub fn half_time(rack: &mut Rack) -> Result<(), String> {
     let steps = rack.steps();
     let bars = rack.bars() as usize;
     let lane = &mut rack.pads[snare];
+    lane.cycle = 0;
     for bar in 0..bars {
         let old = *lane.page(bar);
         let expr = lane.expression[bar];
@@ -207,6 +213,7 @@ pub fn half_time(rack: &mut Rack) -> Result<(), String> {
         }
     }
     let lane = &mut rack.pads[kick];
+    lane.cycle = 0;
     for bar in 0..bars {
         for col in 0..16 {
             if col != 0 && col != 8 {
@@ -318,6 +325,34 @@ mod tests {
         rack.validate().unwrap();
         fill(&mut rack, 2, FillKind::KickDrop).unwrap();
         assert_eq!(active(&rack, 0), (0..8).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn fill_and_half_time_clear_shorter_cycles_so_written_hits_play() {
+        let mut filled = rack();
+        filled.resize(4, 32).unwrap();
+        filled.pads[1].cycle = 4;
+        filled.validate().unwrap();
+        fill(&mut filled, 1, FillKind::SnareRoll).unwrap();
+        filled.validate().unwrap();
+        assert_eq!(filled.pads[1].cycle, 0);
+        assert_eq!(active(&filled, 1), (28..32).collect::<Vec<_>>());
+        assert!(filled.active(1));
+
+        let mut halved = rack();
+        halved.resize(4, 32).unwrap();
+        halved.pads[0].cycle = 4;
+        halved.pads[1].cycle = 4;
+        halved.pads[0].steps[8] = 100;
+        halved.pads[1].steps[4] = 110;
+        halved.validate().unwrap();
+        half_time(&mut halved).unwrap();
+        halved.validate().unwrap();
+        assert_eq!(halved.pads[0].cycle, 0);
+        assert_eq!(halved.pads[1].cycle, 0);
+        assert_eq!(active(&halved, 1), vec![8]);
+        assert!(halved.active(0));
+        assert!(halved.active(1));
     }
 
     #[test]
