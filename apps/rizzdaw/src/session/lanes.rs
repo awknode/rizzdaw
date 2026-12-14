@@ -5,6 +5,9 @@ use egui::{Color32, Pos2, Stroke, Ui, pos2};
 use rizz_core::{Rgb, TrackId};
 use rizz_engine::automation::{Lane, Lanes, MAX_LANES, Parameter, Point, Shape};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Mode {
     #[default]
