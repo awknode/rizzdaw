@@ -12,6 +12,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+blake3.workspace = true
+hound.workspace = true
 rizz-core = { workspace = true }
 rizz-dsp = { workspace = true }
 rizz-media = { workspace = true }
