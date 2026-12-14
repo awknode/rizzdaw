@@ -1,7 +1,6 @@
 //! Keep preview DSP, rate conversion and device lifetime on the same worker.
 use super::*;
 use crate::capture::Audition;
-use rizz_media::{DecodedBuffer, stretch::estimate};
 use std::sync::mpsc::{self, Sender, TryRecvError};
 
 pub(super) struct Job {
@@ -12,29 +11,19 @@ pub(super) struct Job {
 }
 
 impl Job {
-    pub(super) fn start(
-        edit: Edit,
-        source: Arc<DecodedBuffer>,
-        analyze: bool,
-    ) -> Result<Self, String> {
+    pub(super) fn start(edit: Edit, source: Native, analyze: bool) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
         let worker = std::thread::Builder::new()
             .name("stretch-preview".into())
             .spawn(move || {
-                if analyze {
-                    let (offset, input, _) = edit.range(&source)?;
-                    return Ok(Some(estimate(&source, offset, input)));
-                }
-                let audio = edit.audio(&source)?;
-                let rate = source.sample_rate();
-                let frames = audio[0]
-                    .iter()
-                    .zip(&audio[audio.len() - 1])
-                    .take((rate as usize).saturating_mul(12))
-                    .map(|(&l, &r)| [l, r])
-                    .collect();
-                drop(audio);
                 let active = || matches!(rx.try_recv(), Err(TryRecvError::Empty));
+                if analyze {
+                    return edit.estimate(&source, &active).map(Some);
+                }
+                let audio = edit.audio(&source, &active)?;
+                let rate = edit.rate();
+                let frames = preview_frames(&audio, rate);
+                drop(audio);
                 if active() {
                     let mut player = Audition::default();
                     player.play(frames, rate, false)?;
@@ -81,4 +70,28 @@ impl Job {
             Ok(None)
         }
     }
+}
+
+// Limit the transformed output, never the source of a reversed or warped edit.
+fn preview_frames(audio: &[Vec<f32>], rate: u32) -> Vec<[f32; 2]> {
+    audio[0]
+        .iter()
+        .zip(&audio[audio.len() - 1])
+        .take((rate as usize).saturating_mul(12))
+        .map(|(&l, &r)| [l, r])
+        .collect()
+}
+
+#[test]
+fn preview_limits_native_output_and_duplicates_mono_only_for_playback() {
+    let mut mono = vec![0.; 529_201];
+    mono[529_199] = 0.5;
+    mono[529_200] = -1.;
+    let frames = preview_frames(&[mono], 44_100);
+    assert_eq!(frames.len(), 529_200);
+    assert_eq!(frames.last(), Some(&[0.5, 0.5]));
+    assert_eq!(
+        preview_frames(&[vec![0.25], vec![-0.5]], 48_000),
+        [[0.25, -0.5]]
+    );
 }
