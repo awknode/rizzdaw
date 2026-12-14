@@ -438,7 +438,9 @@ macro_rules! bind_rune_control {
                     ($dispatch)(s, Input::WheelCancel, tx);
                     return true;
                 }
-                let ticks = w
+                // Rune wheel deltas are positive in the content-down direction;
+                // control steps are positive toward the top/end of the control.
+                let ticks = -w
                     .ticks
                     .unwrap_or_else(|| w.unrouted_dy.unwrap_or(w.dy) / 40.0);
                 if ticks != 0.0 {

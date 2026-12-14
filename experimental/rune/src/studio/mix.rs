@@ -1,6 +1,6 @@
 //! Studio's mixing console. The document controller owns persistent edits;
 //! this module owns gesture state, exact-entry drafts and meter ballistics.
-use super::{Controller, Studio, Style};
+use super::{Studio, Style};
 use rizz_core::edit::{EditCommand, TrackMix};
 use rizz_core::{Db, Track, TrackId};
 use rizz_engine::mix::{Patch, Role};
@@ -299,7 +299,7 @@ impl WidthMode {
         match self {
             Self::Narrow => &[0.0, -24.0],
             Self::Standard => &[6.0, 0.0, -12.0, -24.0, -48.0],
-            Self::Expanded => &[6.0, 0.0, -6.0, -12.0, -24.0, -36.0, -48.0, -60.0],
+            Self::Expanded => &[6.0, 0.0, -12.0, -24.0, -48.0, -60.0],
         }
     }
 
@@ -323,10 +323,8 @@ impl WidthMode {
             Self::Expanded => &[
                 (6.0, "+6"),
                 (0.0, "0"),
-                (-3.0, "-3"),
                 (-6.0, "-6"),
                 (-12.0, "-12"),
-                (-18.0, "-18"),
                 (-24.0, "-24"),
                 (-36.0, "-36"),
                 (-48.0, "-48"),
@@ -345,6 +343,19 @@ fn width_mode(view_width: f32) -> WidthMode {
     } else {
         WidthMode::Expanded
     }
+}
+
+fn strip_width(mode: WidthMode, view_width: f32, count: usize, inset: f32) -> f32 {
+    let base = mode.strip_width();
+    if mode != WidthMode::Expanded {
+        return base;
+    }
+    // In the expanded mode, distribute otherwise empty console surface across
+    // the mounted strips. The `+1` accounts for the pinned master, whose width
+    // follows the channel width. Many-channel projects remain at the dense
+    // expanded floor and scroll instead of shrinking below legible geometry.
+    let fill = (view_width - 44.0 - 12.0 - 2.0 * inset) / (count + 1).max(1) as f32;
+    fill.clamp(base, 184.0)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -387,7 +398,7 @@ impl Geometry {
         };
         let meter_gap = if master { 4.0 } else { 2.0 };
         let meter_label_x = meter_x + meter_w * 2.0 + meter_gap + 4.0;
-        let button_w = if narrow { 25.0 } else { 27.0 };
+        let button_w = if narrow { 26.0 } else { 29.0 };
         let button_gap = 5.0;
         let button_x = (width - (button_w * 2.0 + button_gap)) / 2.0;
         let fader_bottom = (height - BOTTOM_H).max(FADER_TOP + 88.0);
@@ -501,7 +512,7 @@ fn paint_button(
         if active {
             color
         } else {
-            t.raised.mix(t.background, 0.28)
+            t.secondary.alpha(0.44)
         },
     );
     shape = shape.rounded_rect(
@@ -510,7 +521,7 @@ fn paint_button(
         if active {
             color.mix(t.background, 0.08)
         } else {
-            t.raised.mix(t.panel, 0.18)
+            t.raised.mix(t.text, 0.035)
         },
     );
     if active {
@@ -564,9 +575,9 @@ fn paint_fader(mut shape: Shape, g: Geometry, value: f32, color: Color, t: Token
     shape = shape.line(
         [x, y + g.cap_h * 0.35],
         [x, bottom - 2.0],
-        2.0,
+        1.2,
         LineCap::Round,
-        color.alpha(0.48),
+        color.alpha(0.22),
     );
     let cap_x = x - g.cap_w / 2.0;
     let cap_y = y - g.cap_h / 2.0;
@@ -658,7 +669,7 @@ fn paint_meter(mut shape: Shape, g: Geometry, meter: Meter, master: bool, t: Tok
         };
         shape = shape.rect(
             [x0 - 1.0, y0, pair_w + 2.0, y1 - y0],
-            color.alpha(if master { 0.11 } else { 0.075 }),
+            color.alpha(if master { 0.038 } else { 0.026 }),
         );
     }
     for db in [6.0, 0.0, -6.0, -12.0, -24.0, -36.0, -48.0, -60.0] {
@@ -719,6 +730,16 @@ fn paint_meter(mut shape: Shape, g: Geometry, meter: Meter, master: bool, t: Tok
             t.background,
         );
     }
+    if master || g.width >= 120.0 {
+        for side in 0..2 {
+            let x = x0 + side as f32 * (g.meter_w + g.meter_gap);
+            shape = shape.rounded_rect(
+                [x - 1.0, bottom - 14.0, g.meter_w + 2.0, 11.0],
+                2.0,
+                t.background.alpha(0.86),
+            );
+        }
+    }
     shape
 }
 
@@ -760,6 +781,7 @@ fn paint_strip(
         t.stroke.alpha(0.28),
     );
     if selected {
+        shape = shape.rect([0.0, 3.0, 2.0, height - 3.0], t.accent.alpha(0.72));
         shape = shape.fill([[4.0, 30.0], [4.0, 39.0], [10.0, 34.5]], t.accent);
     }
     if let Some(pan) = pan {
@@ -818,6 +840,15 @@ fn scale_overlay(g: Geometry, mode: WidthMode, height: f32, master: bool, t: Tok
                     .absolute(g.meter_label_x, y - 5.0),
             );
         }
+        for (side, label) in ["L", "R"].iter().enumerate() {
+            let x = g.meter_x + side as f32 * (g.meter_w + g.meter_gap) + g.meter_w * 0.5 - 2.0;
+            overlay = overlay.child(
+                text(*label)
+                    .font(MICRO)
+                    .color(t.text.alpha(0.58))
+                    .absolute(x, g.fader_bottom - 13.0),
+            );
+        }
     }
     overlay
 }
@@ -854,10 +885,11 @@ fn channel_kind(s: &Studio, track: &Track) -> ChannelKind {
         Role::Echo => ChannelKind::Echo,
         Role::Room => ChannelKind::Room,
         Role::Track => {
-            let embedded = track
-                .clips()
-                .iter()
-                .any(|clip| Controller::midi_grid(clip).is_ok());
+            let embedded = track.clips().iter().any(|clip| {
+                clip.passthrough().as_json().is_some_and(|raw| {
+                    raw.contains("\"org.rizzdaw.pattern\"") || raw.contains("\"org.rizzdaw.rack\"")
+                })
+            });
             if embedded || s.song.ctl.has_external_instrument(track) {
                 ChannelKind::Instrument
             } else {
@@ -876,7 +908,7 @@ fn switch_button(
     t: Tokens,
 ) -> El {
     let key_label = label.to_ascii_lowercase();
-    let text_color = if active { t.background } else { t.secondary };
+    let text_color = if active { t.background } else { t.text };
     let face = el()
         .key(format!("mix-{key_label}-{track}"))
         .role("button")
@@ -1165,11 +1197,11 @@ fn strip(
     } else {
         let clips = s.frame.as_ref().map_or(0, |f| f.status.master_clip_count);
         let detail = if s.lost {
-            "Offline"
+            "OFFLINE"
         } else if s.null {
-            "Null audio"
+            "NULL AUDIO"
         } else {
-            "Device"
+            "DEVICE"
         };
         body = body
             .child(
@@ -1193,12 +1225,16 @@ fn strip(
                     .a11y_hidden(),
             )
             .child(
-                text(format!("Engine clipped samples  {clips}"))
-                    .font(CAPTION)
+                text("CLIPPED SAMPLES")
+                    .font(MICRO)
                     .color(if clips > 0 { t.danger } else { t.secondary })
-                    .w(width - 24.0)
-                    .truncate_fade()
                     .absolute(13.0, BUTTON_Y + 4.0),
+            )
+            .child(
+                text(clips.to_string())
+                    .font(SMALL_NUMBER)
+                    .color(if clips > 0 { t.danger } else { t.text })
+                    .absolute(width - 34.0, BUTTON_Y + 3.0),
             );
     }
 
@@ -1276,7 +1312,11 @@ fn strip(
     } else {
         "—".to_owned()
     };
-    let clear_label = format!("Clear {name} peak hold and clip indicator: {value} dBFS");
+    let clear_label = if meter.clipped || peak > -60.0 {
+        format!("Clear {name} peak hold and clip indicator: {value} dBFS")
+    } else {
+        format!("Clear {name} peak hold and clip indicator: no peak held")
+    };
     let clear = el()
         .key(format!("mix-peak-{key}"))
         .role("button")
@@ -1363,7 +1403,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .update(s.frame.as_ref().filter(|_| !s.lost));
     let tracks = s.song.doc().tracks();
     let mode = width_mode(w);
-    let strip_w = mode.strip_width();
+    let strip_w = strip_width(mode, w, tracks.len(), t.inset);
     let master_w = strip_w + if master_w_extra(mode) { 44.0 } else { 34.0 };
     let gutter = 12.0;
     let bank_w = (w - master_w - gutter - 2.0 * t.inset).max(160.0);
@@ -1396,9 +1436,9 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .scroll_edge_fade(18.0)
         .focusable(true)
         .focus_ring(2.0, 2.0, t.accent)
-        .on_key_preview(move |s: &mut Studio, event, tx| bank_key(s, event, tx))
+        .on_key(move |s: &mut Studio, event, tx| bank_key(s, event, tx))
         .child(strips);
-    let hint = "M/S compact channel states   ·   drag up/down   ·   Shift fine   ·   double-click reset   ·   click values for exact entry";
+    let hint = "M mute · S solo · drag · Shift fine · double-click reset · click a value to type";
     el().key("mix-panel")
         .role("group")
         .label("Mixer")
@@ -1440,8 +1480,31 @@ fn master_w_extra(mode: WidthMode) -> bool {
 mod tests {
     use super::*;
     use rizz_core::engine_api::{MeterFrame, MeterTarget};
-    use rune::{Env, Key, KeyEvent, Runtime};
+    use rune::{Env, GesturePhase, Key, KeyEvent, Runtime, WheelEvent};
     use std::{path::Path, sync::Arc};
+
+    fn test_view(s: &Studio, _: &mut rune::Cx<Studio>) -> El {
+        view(s, 1100.0, 430.0)
+    }
+
+    fn studio_runtime() -> anyhow::Result<Runtime<Studio>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/afterglow/Afterglow.rizz.json");
+        let song = super::super::score::Score::load(&path, true)?;
+        Ok(Runtime::new(
+            Studio::new(song),
+            test_view,
+            (1100.0, 430.0),
+            Env::new(true, 1.),
+        ))
+    }
+
+    fn key(rt: &mut Runtime<Studio>, key: Key) {
+        let event = KeyEvent::from(key);
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    }
 
     #[test]
     fn acknowledgements_ignore_repeat_frames_and_stop_silences_bars() {
@@ -1502,6 +1565,107 @@ mod tests {
             assert!(g.fader_x > 30.0 && g.fader_x < width - 35.0);
         }
         assert!(WidthMode::Narrow.fader_labels().len() < WidthMode::Expanded.fader_labels().len());
+        assert_eq!(strip_width(WidthMode::Narrow, 1100.0, 9, 16.0), 104.0);
+        assert_eq!(strip_width(WidthMode::Standard, 1440.0, 9, 16.0), 128.0);
+        let expanded = strip_width(WidthMode::Expanded, 1920.0, 9, 16.0);
+        assert!(expanded > 175.0 && expanded <= 184.0);
+        assert_eq!(strip_width(WidthMode::Expanded, 1920.0, 128, 16.0), 156.0);
+    }
+
+    #[test]
+    fn exact_entry_validates_then_commits_one_edit() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        let id = rt.state.song.doc().tracks()[1].id();
+        let before = rt.state.song.doc().tracks()[1].volume_db().get();
+        rt.frame(0.0);
+        rt.click(&format!("mix-readout-volume-{id}"));
+        rt.frame(0.016);
+        assert!(rt.state.mix.entry.as_ref().is_some_and(|entry| {
+            entry.target == Target::Volume(Some(id)) && entry.error.is_none()
+        }));
+
+        rt.paste("loud");
+        rt.frame(0.016);
+        key(&mut rt, Key::Enter);
+        assert_eq!(rt.state.song.doc().tracks()[1].volume_db().get(), before);
+        assert!(
+            rt.state
+                .mix
+                .entry
+                .as_ref()
+                .is_some_and(|entry| { entry.error == Some(EntryError::Invalid) })
+        );
+
+        key(&mut rt, Key::Command('a'));
+        rt.paste("-3.5 dB");
+        rt.frame(0.016);
+        key(&mut rt, Key::Enter);
+        assert!(rt.state.mix.entry.is_none());
+        assert_eq!(rt.state.song.doc().tracks()[1].volume_db().get(), -3.5);
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(rt.state.song.doc().tracks()[1].volume_db().get(), before);
+        assert!(!rt.state.song.ctl.undo()?);
+        Ok(())
+    }
+
+    #[test]
+    fn exact_entry_escape_discards_the_draft_without_an_edit() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        let id = rt.state.song.doc().tracks()[1].id();
+        let before = rt.state.song.doc().clone();
+        rt.frame(0.0);
+        rt.click(&format!("mix-readout-volume-{id}"));
+        rt.frame(0.016);
+        rt.paste("-20 dB");
+        rt.frame(0.016);
+        key(&mut rt, Key::Escape);
+        assert!(rt.state.mix.entry.is_none());
+        assert!(Arc::ptr_eq(rt.state.song.doc(), &before));
+        Ok(())
+    }
+
+    #[test]
+    fn strip_keys_navigate_only_when_controls_do_not_claim_them() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        let first = rt.state.song.doc().tracks()[0].id();
+        rt.frame(0.0);
+        rt.click(&format!("mix-select-{first}"));
+        key(&mut rt, Key::Right);
+        assert_eq!(rt.state.track, 1);
+
+        let volume_before = rt.state.song.doc().master().volume_db().get();
+        rt.click("mix-volume-master");
+        key(&mut rt, Key::Up);
+        assert!(rt.state.song.doc().master().volume_db().get() > volume_before);
+        key(&mut rt, Key::Right);
+        assert_eq!(
+            rt.state.track, 1,
+            "a focused fader owns Right as a value adjustment"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn focused_fader_wheel_gestures_preview_then_commit_once() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        let before_doc = rt.state.song.doc().clone();
+        let before = before_doc.master().volume_db().get();
+        rt.click("mix-volume-master");
+        let (x, y) = rt.find("mix-volume-master").unwrap();
+        rt.wheel_xy(x, y, 0.0, -40.0);
+        rt.frame(0.016);
+        assert!(Arc::ptr_eq(rt.state.song.doc(), &before_doc));
+        rt.wheel_event(
+            WheelEvent::new(0.0, 0.0)
+                .at(x, y)
+                .phase(GesturePhase::Ended),
+        );
+        rt.frame(0.016);
+        assert!(rt.state.song.doc().master().volume_db().get() > before);
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(rt.state.song.doc().master().volume_db().get(), before);
+        Ok(())
     }
 
     #[test]
