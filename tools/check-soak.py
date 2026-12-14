@@ -28,8 +28,8 @@ def parse_samples(data):
         raise ValueError('expected process sample list')
     parsed = []
     for sample in samples:
-        parsed.append((number(sample['elapsed_ms']), number(sample['memory_bytes']),
-                       number(sample['handles'])))
+        parsed.append((count(sample['elapsed_ms']), count(sample['memory_bytes']),
+                       count(sample['handles'])))
     return parsed
 
 

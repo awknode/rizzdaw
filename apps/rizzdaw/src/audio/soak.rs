@@ -31,7 +31,9 @@ fn process_snapshot() -> ResultOf<Sample> {
         .and_then(|s| s.split_whitespace().next())
         .ok_or("No VmRSS")?;
     // Exclude the directory descriptor opened by read_dir itself.
-    let handles = std::fs::read_dir("/proc/self/fd")?.count().saturating_sub(1);
+    let handles = std::fs::read_dir("/proc/self/fd")?
+        .count()
+        .saturating_sub(1);
     Ok(Sample {
         memory_bytes: kb.parse::<u64>()? * 1024,
         handles: handles as u64,
@@ -60,7 +62,13 @@ fn process_snapshot() -> ResultOf<Sample> {
         fn GetProcessHandleCount(process: *mut std::ffi::c_void, count: *mut u32) -> i32;
     }
     let size = std::mem::size_of::<Counters>() as u32;
-    let mut c = Counters { size, faults: 0, peak: 0, working: 0, rest: [0; 7] };
+    let mut c = Counters {
+        size,
+        faults: 0,
+        peak: 0,
+        working: 0,
+        rest: [0; 7],
+    };
     let mut handles = 0u32;
     // SAFETY: the pseudo-handle is valid for these calls; c has the documented
     // C layout, matching size, and exclusive access until the function returns.

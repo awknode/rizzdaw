@@ -99,10 +99,10 @@ class Soak(unittest.TestCase):
 
     def test_nan_rejection(self):
         for key in ('elapsed_ms', 'memory_bytes', 'handles'):
-            for value in (float('nan'), float('inf'), -1):
+            for value in (float('nan'), float('inf'), float('-inf'), -1, 1.5, True, False):
                 case = fixture()
                 case['process_metrics']['samples'][5][key] = value
-                with self.assertRaises(ValueError):
+                with self.assertRaises(ValueError, msg=(key, value)):
                     check(case)
 
     def test_explicit_zero_and_known_nonzero_slope(self):
