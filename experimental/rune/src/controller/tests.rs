@@ -2,6 +2,7 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use super::*;
+use rizz_audio_io::fake::{FakeBackend, FakeDevice};
 use serde_json::{Value, json};
 
 struct Fixture(PathBuf);
@@ -123,6 +124,116 @@ fn edits_history_and_verified_sibling_round_trip() -> Result<()> {
     assert_eq!(track.pan(), 0.25);
     assert_eq!(track.clips()[0].gain_db().get(), 1.0);
     assert_eq!(reopened.project().passthrough(), before.passthrough());
+    Ok(())
+}
+
+#[test]
+fn equal_edits_preserve_redo_and_empty_steps_close_gestures() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut ctl = Controller::open(&fixture.0, true)?;
+    let before = ctl.project().clone();
+    let track = &before.tracks()[0];
+    let clip = &track.clips()[0];
+    ctl.begin_gesture("empty");
+    assert!(!ctl.undo()?);
+    assert!(!ctl.undo_stack().in_gesture());
+    ctl.begin_gesture("gain");
+    ctl.set_clip_gain(clip.id(), -120.0)?;
+    assert!(!ctl.redo()?);
+    assert!(!ctl.undo_stack().in_gesture());
+    assert!(ctl.undo()?);
+    ctl.set_clip_gain(clip.id(), clip.gain_db().get())?;
+    ctl.set_volume(track.id(), track.volume_db().get())?;
+    ctl.set_pan(track.id(), track.pan())?;
+    assert!(Arc::ptr_eq(&before, ctl.project()));
+    assert!(!ctl.undo_stack().is_dirty());
+    assert!(ctl.redo()?);
+    Ok(())
+}
+
+#[test]
+fn rejects_frozen_and_below_floor_gain_even_on_equal_requests() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut file: Value = serde_json::from_slice(&fs::read(&fixture.0)?)?;
+    let clip = &mut file["project"]["tracks"][0]["clips"][0];
+    clip["gain_db"] = json!(-121.0);
+    fs::write(&fixture.0, serde_json::to_vec(&file)?)?;
+    let mut ctl = Controller::open(&fixture.0, true)?;
+    let id = ctl.project().tracks()[0].clips()[0].id();
+    assert!(ctl.set_clip_gain(id, -121.0).is_err());
+    assert!(ctl.set_clip_gain(id, -120.1).is_err());
+    assert!(!ctl.undo_stack().is_dirty());
+    file["project"]["tracks"][0]["clips"][0]["gain_db"] = json!(0.0);
+    file["project"]["tracks"][0]["clips"][0]["org.rizzdaw.freeze"] = json!({});
+    fs::write(&fixture.0, serde_json::to_vec(&file)?)?;
+    let mut frozen = Controller::open(&fixture.0, true)?;
+    assert!(frozen.set_clip_gain(id, 0.0).is_err());
+    assert!(frozen.set_clip_gain(id, -6.0).is_err());
+    assert!(!frozen.undo_stack().is_dirty());
+    Ok(())
+}
+
+#[test]
+fn rate_replacement_or_loss_blocks_edits_before_next_display_poll() -> Result<()> {
+    let fixture = Fixture::new()?;
+    for lost in [false, true] {
+        let mut ctl = Controller::open(&fixture.0, true)?;
+        let before = ctl.project().clone();
+        let track = &before.tracks()[0];
+        let backend = FakeBackend::new();
+        backend.add_device(FakeDevice::new("test", "Test"));
+        backend.set_default(Some("test"));
+        ctl.audio = Audio::with_backend(
+            &before,
+            &fixture.0,
+            false,
+            &mut vec![],
+            Box::new(backend.clone()),
+        )?;
+        backend.render(256).unwrap();
+        if lost {
+            backend.remove_device("test");
+        } else {
+            backend.set_device_rate("test", 44_100);
+        }
+        // No intervening telemetry call: the fast parameter path itself must poll.
+        assert!(ctl.set_pan(track.id(), -1.0).is_err());
+        assert!(backend.active_stream().is_none());
+        assert!(ctl.set_pan(track.id(), track.pan()).is_err());
+        assert!(ctl.set_volume(track.id(), -33.0).is_err());
+        assert!(ctl.set_clip_gain(track.clips()[0].id(), -33.0).is_err());
+        assert!(ctl.play().is_err());
+        assert!(ctl.seek(960).is_err());
+        let frame = ctl.telemetry();
+        assert_eq!(frame.device_lost, lost);
+        assert_eq!(frame.status.fault_reset, !lost);
+        assert!(!frame.status.playing);
+        assert!(frame.master.is_none());
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        assert!(!ctl.undo_stack().is_dirty());
+    }
+    Ok(())
+}
+
+#[test]
+fn audio_fault_rejects_edits_and_preserves_history() -> Result<()> {
+    let fixture = Fixture::new()?;
+    for backend in [false, true] {
+        let mut ctl = Controller::open(&fixture.0, true)?;
+        let track = ctl.project().tracks()[0].id();
+        ctl.set_volume(track, -23.0)?;
+        ctl.set_pan(track, -1.0)?;
+        assert!(ctl.undo()?);
+        let before = ctl.project().clone();
+        ctl.audio.inject_fault(backend);
+        assert!(ctl.set_volume(track, -33.0).is_err());
+        assert!(ctl.undo().is_err());
+        assert!(ctl.redo().is_err());
+        assert!(ctl.undo_stack().can_undo());
+        assert!(ctl.undo_stack().can_redo());
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        assert!(ctl.telemetry().status.fault_reset);
+    }
     Ok(())
 }
 

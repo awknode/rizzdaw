@@ -33,7 +33,7 @@ context. The owner is single-threaded; never call these methods from audio.
 | `native_audio(MediaId)` | `Option<Arc<rizz_media::DecodedBuffer>>`; native-rate channels for waveforms. |
 | `play()`, `stop()`, `seek(i64)` | `Result<()>`; queued transport. Seek uses nonnegative ticks (960 per beat). Stop returns to the play start after the engine fade. |
 | `telemetry()` | `Telemetry`; polls device state and drains the engine queues. |
-| `set_volume(TrackId, f32)`, `set_pan(TrackId, f32)`, `set_clip_gain(ClipId, f32)` | `Result<()>`; absolute values. Track dB through +6, pan -1 to +1, clip dB through +24. Negative infinity is silence. |
+| `set_volume(TrackId, f32)`, `set_pan(TrackId, f32)`, `set_clip_gain(ClipId, f32)` | `Result<()>`; absolute values. Track dB through +6, pan -1 to +1, clip dB -120 through +24. Negative infinity is silence. |
 | `begin_gesture(impl Into<String>)`, `end_gesture()` | `()`; bracket a continuous drag to coalesce history. |
 | `undo()`, `redo()` | `Result<bool>`; false when nothing to restore. |
 | `undo_stack()` | `&UndoStack` for dirty state, labels and availability. |
@@ -46,7 +46,10 @@ xruns, clip count and fault flag), `position_ticks: i64`, latest linear meters
 new mono `scope: Vec<f32>` samples, `null_audio: bool` and `device_lost: bool`.
 Poll even when stopped. Commands take effect at block boundaries; telemetry is
 observed state, not an immediate acknowledgment. Report queue errors and retry
-on a later frame. Device loss requests stop; reopen for a new output or reset.
+on a later frame. Device loss (`device_lost`), an audio fault or an engine
+replacement after a rate change (`status.fault_reset`) closes the stream and
+clears live readings. Transport, mix, clip and history changes then fail.
+Save a copy to retain any prior edits and reopen to start a new engine.
 
 ## Boundaries
 
@@ -59,6 +62,9 @@ on a later frame. Device loss requests stop; reopen for a new output or reset.
   uses `NoPlugins`. The engine's transitive plugin dependencies still build;
   there is no plugin scanner or host in this controller.
 - Mix edits use validated commands and the engine's atomic parameter slots.
+  CR-011 rejects clip gain on frozen tracks and finite requests below -120 dB,
+  even for equal values. Existing lower levels remain readable. Valid equal
+  edits preserve redo and dirty state. Even an empty undo or redo ends a gesture.
   Clip gain, undo and redo recompile against the submitted plan. History is
   committed only after successful submission. The engine, null/device stream
   and retired-plan collector are released by dropping the controller.
