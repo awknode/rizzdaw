@@ -41,7 +41,11 @@ impl Session {
             "0.1.0",
         ));
         for (name, devices, passthrough) in [
-            ("Bass", vec![Arc::new(compressor)], None),
+            (
+                "Bass",
+                vec![Arc::new(compressor)],
+                Some(r#"{"future":{"keep":true}}"#),
+            ),
             (
                 "Lead",
                 vec![Arc::new(reverb)],
@@ -161,6 +165,7 @@ fn v2_fields_round_trip_and_v1_edits_preserve_v2_siblings() {
         .to_owned();
     let kick = id(&input, "Kick");
     let ghost = id(&input, "Ghost kick");
+    assert_eq!(track(&input, "Bass")["future"]["keep"], true);
     s.apply_to(
         "in.rizz.json",
         "out.rizz.json",
