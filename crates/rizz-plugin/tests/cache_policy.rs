@@ -126,11 +126,63 @@ fn legacy_success_including_stereo_is_revisited_once_but_current_and_quarantine_
 }
 
 #[test]
+fn released_cache_migrates_without_reauthorizing_quarantined_modules() {
+    let root = env::temp_dir().join(format!("rizz-version-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let files = ["mixed.vst3", "quarantine.vst3", "mono.clap"].map(|f| root.join(f));
+    for path in &files {
+        fs::write(path, b"module").unwrap();
+    }
+    let [mixed, bad, mono] = &files;
+    let mut synth = descriptor(mixed, SYNTH);
+    synth.audio_ports = Some(AudioPortLayout {
+        inputs: vec![2, 1],
+        outputs: vec![2, 2],
+    });
+    let mut fx = descriptor(mixed, "vst3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    fx.audio_ports.as_mut().unwrap().inputs.push(2);
+    let entries = [
+        success(mixed, vec![synth, fx]),
+        CacheEntry {
+            key: FileKey::from_file(bad).unwrap(),
+            status: EntryStatus::Failed {
+                reason: "timeout".into(),
+                retry: false,
+            },
+        },
+        success(mono, vec![descriptor(mono, "legacy")]),
+    ];
+    let read = |version| {
+        let json = serde_json::json!({"format_version": version, "entries": entries});
+        ScanCache::from_json(&json.to_string(), &root.join("cache.json")).unwrap()
+    };
+    let old = read(1);
+    assert_eq!(old.format_version, 2);
+    assert!(old.entry_for_path(mixed).is_none());
+    let current = read(2);
+    for cache in [&old, &current] {
+        assert_eq!(cache.entry_for_path(bad), Some(&entries[1]));
+        assert!(!cache.needs_probe(&entries[1].key));
+        assert_eq!(cache.entry_for_path(mono), Some(&entries[2]));
+    }
+    if matches!(env::var("RIZZ_MAIN_ONLY").as_deref(), Ok("0" | "1")) {
+        assert!(current.trusted_instrument(SYNTH).is_err());
+    } else {
+        assert!(current.trusted_instrument(SYNTH).is_ok());
+        for d in current.plugins().take(2) {
+            assert!(d.is_supported());
+            assert_eq!(layout_status(d), LayoutStatus::MainOnly);
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn policy_transition() {
     let Some(root) = env::var_os("RIZZ_P4_TEST_ROOT") else {
         let root = env::temp_dir().join(format!("rizz-policy-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
-        for policy in ["0", "1", "true"] {
+        for policy in ["0", "1", "true", "0", "1", "true"] {
             let status = Command::new(env::current_exe().unwrap())
                 .args(["--exact", "policy_transition"])
                 .env("RIZZ_MAIN_ONLY", policy)
@@ -155,7 +207,8 @@ fn policy_transition() {
     ];
     let path = root.join("cache.json");
     let mut cache = ScanCache::load(&path).unwrap();
-    if mode == "0" {
+    let initial = !path.exists();
+    if initial {
         for file in &files {
             fs::write(file, b"data").unwrap();
         }
@@ -193,7 +246,7 @@ fn policy_transition() {
                 )]);
             }
             if p == files[1] {
-                assert_eq!(mode, "0");
+                assert!(initial);
                 return ProbeOutcome::Failed("crash".into());
             }
             let mut d = descriptor(p, SYNTH);
@@ -210,7 +263,7 @@ fn policy_transition() {
         },
         |_, _, _| {},
     );
-    assert_eq!(scan.probed, if mode == "0" { 3 } else { 2 });
+    assert_eq!(scan.probed, if initial { 3 } else { 2 });
     assert_eq!(
         layout_status(cache.plugins().nth(2).unwrap()),
         LayoutStatus::FullyRouted
@@ -275,7 +328,12 @@ fn explicit_class_failure_cannot_supply_an_effective_layout_in_a_successful_modu
     fs::write(&file, b"multiclass").unwrap();
     let mut d = descriptor(&file, SYNTH);
     d.features.push("rizz:probe-failed:query failed".into());
-    let json = serde_json::json!({"format_version": 1, "entries": [success(&file, vec![d])]});
+    let json = serde_json::json!({"format_version": 2, "entries": [success(&file, vec![d])]});
+    let mut old = json.clone();
+    old["format_version"] = 1.into();
+    let migrated = ScanCache::from_json(&old.to_string(), &file).unwrap();
+    assert!(migrated.plugins().next().is_none());
+    assert!(migrated.needs_probe(&FileKey::from_file(&file).unwrap()));
     let cache = ScanCache::from_json(&json.to_string(), &file).unwrap();
     let d = cache.plugins().next().unwrap();
     assert_eq!(layout_status(d), LayoutStatus::ProbeFailed("query failed"));
