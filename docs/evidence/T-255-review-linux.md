@@ -72,3 +72,62 @@ Builder `/tmp/opencode/nl1-8894eaf/T-255.log`: six passed, zero failed,
 106 filtered; Clippy finished, four unused workspace dependency warnings,
 `EXIT:0`. No builds, Rust tests or integration gates rerun per assignment.
 I did not access forbidden sources (§0.2).
+
+## Independent re-review · `0256877..faccebb`
+
+**Approve X2 at `faccebb` for integration.** All three blockers above are
+resolved for the packet cases. Only `shaper.rs` changed. `bf97494` adds
+regressions before the fix; I did not verify a red run.
+
+### Independent numerical checks
+
+`python3 -B -` (NumPy, stdin, no Rust execution) compared the 63 literals
+against the documented formulas: maximum error `4.516e-10`. The additional
+±0.2 cases now distinguish Stair from Hard. At 1× the offset-corrected
+Asymmetric step at frame 120 should be 0.15381842; over 1200 samples at
+48 kHz its amplitude ratio is exp(−π/2), as tested in all modes.
+
+For J4 I used periodic zero insertion, full symmetric windowed-sinc
+convolutions rather than the split phase loops, an analytic HP frequency
+response and direct one-sided FFT power summation outside DC and integer
+harmonics. Same 180 tones (100 Hz steps to 18 kHz), 48 kHz, 0.5 peak,
++6 dB. Model results before output narrowing:
+
+| Path | Worst residual dBFS | At 8.1 kHz |
+|---|---:|---:|
+| Fold 1× control | −20.26 | −20.26 |
+| Fold 4× | −127.48 | −144.82 |
+| Soft 4× | −114.37 | −152.48 |
+
+Fold 4× at 1 kHz gives H3/H5/H7 powers `0.009399`, `9.84e-6`, `2.22e-9`.
+The Rust test (436–493) instead cancels the HP startup across two settled
+periods, subtracts legal projections from total power, checks fundamental
+presence and gates the worst channel/tone at −70 dBFS. This covers the
+former transition failure. Aliases coinciding with legal bins are invisible;
+the result does not generalize to arbitrary drives, curves or 2×.
+
+### Transfer, recovery and RT
+
+- The integer centre is `3 + 4 × 80 = 323` after 40 input frames. All modes
+  share that timeline. Restarting all three weights together yields
+  `(0.25, 0.25, 0.5)` at the old failure point. The nonlinear fade test
+  uses processor outputs as bases, so it checks blending, not independent
+  path accuracy. The linear decay test supplies an independent reference.
+- Offset subtraction preserves silent starts and switches. Wide histories,
+  finite input handling and clamping before narrowing prevent the old
+  permanent Rectify mute. The DC guard is not a general spike limiter:
+  at 1× full Rectify, unity gains, a finite `2^63` impulse still enters
+  the estimator (223) and leaves about `−6.17e15` after 512 more samples.
+  This is finite normal pole decay, unlike the prior poisoned state.
+- FIR indices stay within 0–320 and 3–643. No apparent callback allocation,
+  free, lock, I/O or panic. Guarded stereo replay now includes timed edits,
+  a boxed instance swap and all five partitions; delayed dry nulls cover
+  both bypass and zero mix. The swap is not an engine integration test.
+  Profile before broad deployment: even 1× rotates both histories and
+  evaluates all phases. Dispatch, PDC and project reopening remain lead work.
+
+`git diff --check 0256877 faccebb` exited 0. Builder evidence only:
+`/tmp/opencode/nl1-8894eaf/T-255-fix.log` records 14 passed, 0 failed,
+106 filtered, a finished dev check and four unused workspace dependencies.
+No printed residuals or explicit exit marker. Static assignment: no builds,
+tests, Clippy or platform gates rerun. I did not access forbidden sources (§0.2).
