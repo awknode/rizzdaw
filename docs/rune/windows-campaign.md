@@ -350,3 +350,11 @@ Scripted verification on Night Market (semantic tree assertions):
 - tap mix-mute-<Lanterns>: a11y state becomes ["focused","checked"], help
   "Currently on".
 - Ctrl+Z twice: volume restored to -1.00 dB — undo covers mixer edits.
+
+
+## Windowed real-time playback, integrated build (VERIFIED)
+
+Release build with mixer+platform integration, WASAPI hardware, RIZZ_AUTOPLAY:
+PrintWindow capture shows transport Pause state, position 021.4 advancing in
+real time, master meter -9.6 dB with active fill, playhead cursor tracking in
+the arrangement. Full stack operational end to end on Windows.
