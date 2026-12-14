@@ -3458,6 +3458,7 @@ dependencies = [
  "rizz-plugin-clap",
  "rizz-test-plugin",
  "rtrb",
+ "rustfft",
  "serde",
  "serde_json",
 ]
