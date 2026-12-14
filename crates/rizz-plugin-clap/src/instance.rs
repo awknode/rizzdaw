@@ -191,6 +191,7 @@ pub struct ClapInstance {
     deactivate_pending: bool,
     changes: RefCell<Vec<PluginParamChange>>,
     stats: Arc<ProcessorStats>,
+    reported_errors: u64,
 }
 
 impl std::fmt::Debug for ClapInstance {
@@ -321,6 +322,7 @@ impl ClapInstance {
             deactivate_pending: false,
             changes: RefCell::new(Vec::new()),
             stats: Arc::new(ProcessorStats::default()),
+            reported_errors: 0,
         })
     }
 
@@ -658,6 +660,7 @@ impl PluginInstance for ClapInstance {
         let (to_proc, from_host) = rtrb::RingBuffer::new(PARAM_QUEUE_CAPACITY);
         let (to_host, from_proc) = rtrb::RingBuffer::new(CHANGE_QUEUE_CAPACITY);
         self.stats = Arc::new(ProcessorStats::default());
+        self.reported_errors = 0;
         self.active = Some(Active {
             pending: RefCell::new(PendingEdits {
                 to_proc,
@@ -816,8 +819,15 @@ impl PluginInstance for ClapInstance {
             self.deactivate();
         }
         self.service_editor();
+        // Failed chunks are silenced on the audio thread. Invalidate the
+        // offline pass via the same restart path as live recovery, without
+        // consuming the diagnostic count or repeating stale errors on poll.
+        let errors = self.stats.errors.load(std::sync::atomic::Ordering::Relaxed);
+        let process_failed = errors != self.reported_errors;
+        self.reported_errors = errors;
         let requests = HostRequests {
             restart: HostFlags::take(&f.restart)
+                || process_failed
                 || f.ports_invalid.load(std::sync::atomic::Ordering::Acquire),
             process: HostFlags::take(&f.process),
             latency_changed: HostFlags::take(&f.latency_changed),
@@ -902,6 +912,52 @@ impl Drop for ClapInstance {
             PluginInstance::deactivate(self);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn process_failure_requests_restart_once_and_reactivation_recovers() {
+    use crate::instrument::common::{Variant, alloc_guard::assert_no_alloc, plugin_path};
+    use crate::{InstrumentEvents, PluginTransport};
+    use rizz_core::{ConstantTempoMap, TempoBpm};
+
+    let path = plugin_path(Variant::Instrument);
+    let mut instance = ClapInstance::load(&path, "org.rizzdaw.test-pulse").unwrap();
+    instance.enable_instrument().unwrap();
+    let map = ConstantTempoMap::new(TempoBpm::new(120.).unwrap(), 48000).unwrap();
+    let time = PluginTransport::new(&map, 0, true, None);
+    let mut events = InstrumentEvents::with_capacity(17);
+    for key in 60..77 {
+        events.note(0, u32::from(key), key, 4);
+    }
+    let mut left = [1.; 64];
+    let mut right = [1.; 64];
+    instance.activate(48000, 64).unwrap();
+    let mut processor = instance.take_processor().unwrap();
+    assert!(!instance.poll_main_thread().restart);
+    assert_no_alloc(|| processor.play(&mut left, &mut right, &events, Some(time)));
+    assert_eq!(left, [0.; 64]);
+    assert_eq!(right, [0.; 64]);
+    assert!(instance.poll_main_thread().restart);
+    assert!(!instance.poll_main_thread().restart);
+    assert_eq!(
+        instance
+            .processor_stats()
+            .errors
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
+    drop(processor);
+    instance.deactivate();
+    assert!(!instance.poll_main_thread().restart);
+
+    instance.activate(48000, 64).unwrap();
+    let mut processor = instance.take_processor().unwrap();
+    events.clear();
+    events.note(0, 1, 60, 127);
+    assert_no_alloc(|| processor.play(&mut left, &mut right, &events, Some(time)));
+    assert!(left.contains(&1.));
+    assert!(!instance.poll_main_thread().restart);
 }
 
 #[cfg(test)]
