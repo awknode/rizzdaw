@@ -1,52 +1,169 @@
 //! Isolation harness for the handle-growth finding in `wasapi_cycles.rs`:
-//! cycles raw vendored-cpal output streams with no rizz-audio-io controller,
-//! null driver or renderer involvement. A leak here is inside vendored cpal
-//! (or the OS); a clean result points at the controller layer.
+//! cycles raw vendored-cpal output, input and rejected-configuration streams
+//! with no rizz-audio-io controller, null driver or renderer involvement.
+//! A leak here is inside vendored cpal (or the OS); a clean result points at
+//! the controller layer.
 //!
 //! ```sh
-//! cargo test -p rizz-audio-io --test wasapi_cpal_raw -- --ignored --nocapture
+//! cargo test -p rizz-audio-io --test wasapi_cpal_raw -- --ignored --nocapture --test-threads=1
 //! ```
 
 #![cfg(windows)]
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{InputCallbackInfo, SampleFormat, SizedSample, Stream, StreamConfig};
 
 fn handle_count() -> u32 {
-    unsafe extern "C" {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
         fn GetProcessHandleCount(process: isize, count: *mut u32) -> i32;
         fn GetCurrentProcess() -> isize;
     }
-    unsafe {
-        let mut count = 0u32;
-        if GetProcessHandleCount(GetCurrentProcess(), &mut count) == 0 {
-            return 0;
-        }
-        count
+    let mut count = 0;
+    // SAFETY: the current-process pseudo-handle is valid and count is writable.
+    let ok = unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) };
+    assert_ne!(
+        ok,
+        0,
+        "GetProcessHandleCount: {}",
+        std::io::Error::last_os_error()
+    );
+    count
+}
+
+fn assert_two_phase_slope(label: &str, after_50: u32, after_150: u32) {
+    let delta = after_150.abs_diff(after_50);
+    eprintln!(
+        "{label}: handles after 50 cycles {after_50}, after 150 cycles {after_150} (delta {delta})"
+    );
+    assert!(
+        delta <= 2,
+        "{label}: handle count moved {after_50} -> {after_150} between 50 and 150 cycles (allowed ±2)"
+    );
+}
+
+fn measure_two_phase(label: &str, mut cycle: impl FnMut()) {
+    for _ in 0..5 {
+        cycle();
     }
+    sleep(Duration::from_millis(300));
+    let baseline = handle_count();
+    let mut after_50 = 0;
+    let mut after_150 = 0;
+    for i in 0..150 {
+        cycle();
+        if i == 49 {
+            sleep(Duration::from_millis(300));
+            after_50 = handle_count();
+            eprintln!("cycle 50: handles {after_50} (baseline {baseline})");
+        } else if i == 149 {
+            sleep(Duration::from_millis(300));
+            after_150 = handle_count();
+        } else if i % 25 == 24 {
+            eprintln!("cycle {}: handles {}", i + 1, handle_count());
+        }
+    }
+    assert_two_phase_slope(label, after_50, after_150);
 }
 
 fn one_cycle(host: &cpal::Host) {
     let device = host.default_output_device().expect("default output");
     let supported = device.default_output_config().expect("default config");
     let config = supported.config();
+    let failed = Arc::new(AtomicBool::default());
+    let error = failed.clone();
     let stream = device
         .build_output_stream(
             config,
             |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                 data.fill(0.0);
             },
-            |err| {
-                eprintln!("stream error: {err}");
-            },
+            move |_| error.store(true, Relaxed),
             None,
         )
         .expect("build output stream");
     stream.play().expect("play");
     sleep(Duration::from_millis(20));
     drop(stream);
+    assert!(!failed.load(Relaxed), "output stream reported an error");
+}
+
+fn default_input(host: &cpal::Host) -> (cpal::Device, cpal::SupportedStreamConfig) {
+    let device = host.default_input_device().expect("default input");
+    let supported = device.default_input_config().expect("default input config");
+    (device, supported)
+}
+
+#[derive(Default)]
+struct Progress {
+    received: AtomicBool,
+    failed: AtomicBool,
+}
+
+fn build_capture_typed<T: SizedSample>(
+    device: &cpal::Device,
+    config: StreamConfig,
+) -> Result<(Stream, Arc<Progress>), cpal::Error> {
+    let progress = Arc::new(Progress::default());
+    let input = progress.clone();
+    let error = progress.clone();
+    let stream = device.build_input_stream::<T, _, _>(
+        config,
+        move |data: &[T], _: &InputCallbackInfo| {
+            if !data.is_empty() {
+                input.received.store(true, Relaxed);
+            }
+        },
+        move |_| error.failed.store(true, Relaxed),
+        None,
+    )?;
+    Ok((stream, progress))
+}
+
+fn build_capture(
+    device: &cpal::Device,
+    config: StreamConfig,
+    format: SampleFormat,
+) -> Result<(Stream, Arc<Progress>), cpal::Error> {
+    match format {
+        SampleFormat::F32 => build_capture_typed::<f32>(device, config),
+        SampleFormat::F64 => build_capture_typed::<f64>(device, config),
+        SampleFormat::I16 => build_capture_typed::<i16>(device, config),
+        SampleFormat::I24 => build_capture_typed::<cpal::I24>(device, config),
+        SampleFormat::I32 => build_capture_typed::<i32>(device, config),
+        other => Err(cpal::Error::with_message(
+            cpal::ErrorKind::UnsupportedConfig,
+            format!("unsupported capture format {other}"),
+        )),
+    }
+}
+
+fn input_cycle(device: &cpal::Device, supported: &cpal::SupportedStreamConfig, settle: bool) {
+    let (stream, progress) = build_capture(device, supported.config(), supported.sample_format())
+        .expect("build input stream");
+    stream.play().expect("play input");
+    // play only queues a command. Require data before initiating teardown.
+    let start = Instant::now();
+    while !progress.received.load(Relaxed) && !progress.failed.load(Relaxed) {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "no input callback"
+        );
+        sleep(Duration::from_millis(1));
+    }
+    if settle {
+        sleep(Duration::from_millis(20));
+    }
+    drop(stream);
+    assert!(
+        !progress.failed.load(Relaxed),
+        "input stream reported an error"
+    );
 }
 
 /// One host instance reused across cycles (the controller's usage pattern).
@@ -54,22 +171,71 @@ fn one_cycle(host: &cpal::Host) {
 #[ignore]
 fn cpal_raw_cycles_shared_host() {
     let host = cpal::host_from_id(cpal::HostId::Wasapi).expect("wasapi host");
-    for _ in 0..5 {
-        one_cycle(&host);
-    }
-    sleep(Duration::from_millis(300));
-    let baseline = handle_count();
-    for cycle in 0..100 {
-        one_cycle(&host);
-        if cycle % 25 == 24 {
-            eprintln!("cycle {}: handles {}", cycle + 1, handle_count());
-        }
-    }
-    sleep(Duration::from_millis(500));
-    let after = handle_count();
-    eprintln!("shared host: baseline {baseline}, after {after}");
-    assert!(
-        after <= baseline + 10,
-        "handle growth {baseline} -> {after} over 100 raw cpal cycles"
-    );
+    measure_two_phase("raw output cycles", || one_cycle(&host));
+}
+
+/// Input-direction counterpart of `cpal_raw_cycles_shared_host`.
+#[test]
+#[ignore]
+fn cpal_raw_input_cycles_shared_host() {
+    let host = cpal::host_from_id(cpal::HostId::Wasapi).expect("wasapi host");
+    measure_two_phase("raw input cycles", || {
+        let (device, supported) = default_input(&host);
+        input_cycle(&device, &supported, true);
+    });
+}
+
+/// Capture start-then-immediate-stop cycles (input direction).
+#[test]
+#[ignore]
+fn cpal_raw_input_start_immediate_stop_cycles() {
+    let host = cpal::host_from_id(cpal::HostId::Wasapi).expect("wasapi host");
+    measure_two_phase("capture immediate-stop cycles", || {
+        let (device, supported) = default_input(&host);
+        input_cycle(&device, &supported, false);
+    });
+}
+
+/// A rejected capture configuration that passes cpal's front-door validation
+/// and reaches `IAudioClient::Initialize` inside the WASAPI worker: the
+/// shared-mode capture stream refuses the unsupported channel count.
+#[test]
+#[ignore]
+fn cpal_raw_rejected_capture_config_initializes_in_worker() {
+    let host = cpal::host_from_id(cpal::HostId::Wasapi).expect("wasapi host");
+    let (device, supported) = default_input(&host);
+    let format = supported.sample_format();
+    let initialize_failure = |error: &cpal::Error| {
+        error.kind() == cpal::ErrorKind::UnsupportedConfig
+            && error
+                .message()
+                .is_some_and(|m| m.contains("Failed to initialize audio client"))
+    };
+    let rejected = (1..=32)
+        .filter(|&channels| channels != supported.channels())
+        .find_map(|channels| {
+            let mut config = supported.config();
+            config.channels = channels;
+            match build_capture(&device, config, format) {
+                Err(error) if initialize_failure(&error) => Some(config),
+                Err(error) => {
+                    eprintln!("{channels} channels: not a worker Initialize rejection: {error}");
+                    None
+                }
+                Ok(_) => None,
+            }
+        })
+        .expect("no 1..=32 channel candidate produced UnsupportedConfig in worker Initialize");
+    eprintln!("worker Initialize rejects {} channels", rejected.channels);
+    measure_two_phase("rejected capture Initialize", || {
+        let error = build_capture(&device, rejected, format)
+            .err()
+            .expect("unsupported capture channels must fail in worker Initialize");
+        assert!(
+            initialize_failure(&error),
+            "expected worker Initialize failure, got {error}"
+        );
+    });
+    // Recover on the same endpoint even if the system default changed.
+    input_cycle(&device, &supported, true);
 }
