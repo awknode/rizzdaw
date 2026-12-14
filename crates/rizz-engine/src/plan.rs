@@ -268,6 +268,7 @@ pub(crate) struct DeviceInfo {
 
 /// Mutable per-device state.
 pub(crate) struct DeviceRt {
+    pub(crate) key: Option<Box<InsertKey>>,
     pub(crate) automation: ParamBlock,
     pub(crate) proc: Option<DeviceProc>,
     /// Running dry history and wet warmup (R-DSP-04).
@@ -392,6 +393,14 @@ pub(crate) struct Input {
     pub(crate) source: usize,
     pub(crate) gain: f32,
     pub(crate) delay: StereoDelay,
+}
+
+/// A detector joins the main signal at the input to one insert. At most
+/// one of the two compensation lines has storage.
+pub(crate) struct InsertKey {
+    pub(crate) input: Input,
+    pub(crate) tap: Tap,
+    pub(crate) main_delay: StereoDelay,
 }
 
 /// Mutable per-track state.
@@ -1167,12 +1176,29 @@ impl Compiler<'_> {
         let mut arrivals = vec![0; n + 1];
         let mut departures = vec![0; n];
         for (i, route) in routes.iter().enumerate() {
-            nodes[i].deps.extend(route.keys.iter().map(|k| k.0));
-            let signal = arrivals[i] + tracks[i].latency;
-            let mut arrival = arrivals[i] as usize;
-            for d in &mut tracks[i].devices {
-                d.arrival = arrival;
-                arrival += d.latency as usize;
+            let mut signal = arrivals[i];
+            for &(source, key) in &route.keys {
+                nodes[i].deps.push(source);
+                tracks[source].pre |= key.tap == Tap::PreFader;
+            }
+            for (d, rt) in tracks[i].devices.iter_mut().zip(&mut states[i].devices) {
+                if let Some(&(source, key)) = route.keys.iter().find(|(_, k)| k.device == d.id) {
+                    let aligned = signal.max(departures[source]);
+                    rt.key = Some(Box::new(InsertKey {
+                        input: Input {
+                            source,
+                            gain: 1.,
+                            delay: self.delay(aligned - departures[source])?,
+                        },
+                        tap: key.tap,
+                        main_delay: self.delay(aligned - signal)?,
+                    }));
+                    signal = aligned;
+                }
+                d.arrival = signal as usize;
+                // All intrinsic latency has already been charged to the
+                // bounded delay budget, even on bypassed inserts.
+                signal += d.latency;
             }
             let key = route.side.map_or(0, |j| departures[j]);
             departures[i] = signal.max(key);
@@ -1536,6 +1562,7 @@ impl Compiler<'_> {
                 nonfinite,
             },
             DeviceRt {
+                key: None,
                 automation: ParamBlock::new(0),
                 proc,
                 bypass: rizz_dsp::BypassState::new(latency),

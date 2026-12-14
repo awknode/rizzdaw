@@ -36,6 +36,7 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
             return Err("unsupported device");
         }
         Ok(DeviceRt {
+            key: None,
             automation: ParamBlock::new(d.descs.len()),
             proc: Some(DeviceProc::Builtin(p)),
             bypass: rizz_dsp::BypassState::new(d.latency),
@@ -51,6 +52,9 @@ pub(super) fn runtime(doc: &Document, plan: &RenderPlan) -> Result<RtState, &'st
     let mut tracks = Vec::new();
     let mut arrivals = vec![0; routes.len()];
     for (i, (route, t)) in routes.iter().zip(&plan.tracks).enumerate() {
+        if !route.keys.is_empty() {
+            return Err("worker fixtures require unkeyed inserts");
+        }
         if t.id != doc.tracks()[route.document_index].id() {
             return Err("expanded graph");
         }

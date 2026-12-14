@@ -291,24 +291,27 @@ pub(crate) fn builtin<'a>(
     l: &mut [f32],
     r: &mut [f32],
     positions: impl Iterator<Item = &'a i64>,
+    key: Option<(&[f32], &[f32])>,
 ) {
     // Never write into the document's fast-parameter block. Preserve the
     // processor's own smoothing, envelope, and coefficient-update phases.
     for i in 0..scratch.len() {
         scratch.set(i, info.params.get(i));
     }
-    for ((left, right), &at) in l.iter_mut().zip(r).zip(positions) {
+    for (i, ((left, right), &at)) in l.iter_mut().zip(r).zip(positions).enumerate() {
         if at >= 0 {
             for c in &info.curves {
                 scratch.set(c.id as usize, c.value(at) as f32);
             }
         }
-        proc.process(
-            std::slice::from_mut(left),
-            std::slice::from_mut(right),
-            1,
-            scratch,
-        );
+        let l = std::slice::from_mut(left);
+        let r = std::slice::from_mut(right);
+        if let Some((a, b)) = key {
+            // The key and main planes cover the same complete processing span.
+            proc.process_with_key(l, r, 1, scratch, Some((&a[i..=i], &b[i..=i])));
+        } else {
+            proc.process(l, r, 1, scratch);
+        }
     }
 }
 

@@ -88,7 +88,15 @@ impl Slot {
                 if positions.is_empty() {
                     p.process(l, r, n, &d.params);
                 } else {
-                    automation::builtin(p.as_mut(), d, &state.automation, l, r, positions.iter());
+                    automation::builtin(
+                        p.as_mut(),
+                        d,
+                        &state.automation,
+                        l,
+                        r,
+                        positions.iter(),
+                        None,
+                    );
                 }
                 let bad = render::scrub(l, r);
                 if bad > 0 {

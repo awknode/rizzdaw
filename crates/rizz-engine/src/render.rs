@@ -159,11 +159,11 @@ pub(crate) fn render_clips(
 fn run_chain(
     infos: &[DeviceInfo],
     rts: &mut [DeviceRt],
-    l: &mut [f32],
-    r: &mut [f32],
+    [l, r]: [&mut [f32]; 2],
     positions: &[i64],
     time: PluginTransport,
     history: &crate::rt::PositionHistory,
+    mut sources: Option<(&[TrackRt], &mut MasterRt)>,
 ) -> bool {
     let mut monitor = false;
     let n = l.len();
@@ -185,6 +185,15 @@ fn run_chain(
             }
             continue;
         }
+        // Advance both histories even while bypassed. The master's scratch
+        // is free again as soon as this insert finishes its synchronous call.
+        let key = match (&mut d.key, &mut sources) {
+            (Some(edge), Some((done, scratch))) => {
+                edge.main_delay.process(l, r);
+                Some(read_input(&mut edge.input, edge.tap, done, scratch, n))
+            }
+            _ => None,
+        };
         d.bypass.process(info.enabled, l, r, |l, r| {
             match &mut d.proc {
                 None | Some(DeviceProc::Instrument(_)) => {}
@@ -196,7 +205,11 @@ fn run_chain(
                         l,
                         r,
                         history.delayed(info.arrival, positions),
+                        key,
                     );
+                }
+                Some(DeviceProc::Builtin(p)) if key.is_some() => {
+                    p.process_with_key(l, r, n, &info.params, key);
                 }
                 Some(DeviceProc::Builtin(p)) => p.process(l, r, n, &info.params),
                 Some(DeviceProc::Plugin(p)) => {
@@ -287,11 +300,11 @@ pub(crate) fn process_graph(
         monitor |= run_chain(
             &info.devices,
             &mut t.devices,
-            l,
-            r,
+            [l, r],
             positions,
             time,
             &rt.history,
+            Some((done, master)),
         );
         if let Some(channel) = &mut t.channel {
             let side = t
@@ -329,11 +342,11 @@ pub(crate) fn process_graph(
     run_chain(
         &plan.master.devices,
         &mut master.devices,
-        l,
-        r,
+        [l, r],
         positions,
         time,
         &rt.history,
+        None,
     );
     rt.history.record(positions);
     master
@@ -507,6 +520,15 @@ pub(crate) fn carry_devices(
             continue;
         };
         let od = device_rt(old, oloc);
+        if audible
+            && let (Some(key), Some(prev)) = (&mut nd.key, &mut od.key)
+            && key.tap == prev.tap
+            && new_plan.tracks[key.input.source].id == old_plan.tracks[prev.input.source].id
+            && loc.track.map(|i| new_plan.tracks[i].id) == oloc.track.map(|i| old_plan.tracks[i].id)
+        {
+            key.main_delay.swap_if_same_len(&mut prev.main_delay);
+            key.input.delay.swap_if_same_len(&mut prev.input.delay);
+        }
         if od.proc.is_some() {
             std::mem::swap(&mut od.proc, &mut nd.proc);
             std::mem::swap(&mut od.bypass, &mut nd.bypass);

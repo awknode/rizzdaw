@@ -136,7 +136,7 @@ impl Patch {
 /// Control-side model. Separate names keep legacy literals and exhaustive matches valid.
 pub mod v2 {
     use super::{KEY, Patch as Legacy, Point, Role as LegacyRole};
-    use rizz_core::{BuiltinKind, DeviceId, DeviceKind, Passthrough, Track, TrackId};
+    use rizz_core::{DeviceId, DeviceKind, Passthrough, Track, TrackId};
     use serde::{Deserialize, Serialize};
     use serde_json::Value;
     use std::collections::BTreeSet;
@@ -335,7 +335,7 @@ pub mod v2 {
                     .ok_or_else(|| format!("Key device {} is not on this track", key.device))?;
                 if !matches!(
                     slot.kind(),
-                    DeviceKind::Builtin(BuiltinKind::Compressor | BuiltinKind::Gate)
+                    DeviceKind::Builtin(kind) if rizz_dsp::key::supports_key(*kind)
                 ) {
                     return Err(format!("Device {} does not support a key", key.device));
                 }
