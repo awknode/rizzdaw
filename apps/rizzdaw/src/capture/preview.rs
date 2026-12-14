@@ -91,8 +91,8 @@ impl device::Source for Cursor {
     }
 }
 
-struct Playing {
-    stream: device::Playing,
+struct Playing<S = device::Playing> {
+    stream: S,
     // Keep the final references on the controller until stream teardown.
     frames: Arc<Vec<Frame>>,
     counter: Arc<AtomicU64>,
@@ -108,29 +108,32 @@ pub struct Audition(Option<Playing>);
 impl Audition {
     /// Replaces any current preview. Rate conversion precedes stream creation.
     pub fn play(&mut self, frames: Vec<Frame>, rate: u32, repeat: bool) -> Result<(), String> {
+        self.play_if(frames, rate, repeat, || true)
+    }
+
+    /// Check validity on the calling worker at the last point before play.
+    /// The predicate is never stored in the stream or sent to the callback.
+    pub(crate) fn play_if(
+        &mut self,
+        frames: Vec<Frame>,
+        rate: u32,
+        repeat: bool,
+        active: impl FnOnce() -> bool,
+    ) -> Result<(), String> {
         self.stop();
         if frames.is_empty() || !(1000..=768000).contains(&rate) {
             return Err("Empty preview or unsupported source rate".into());
         }
         let (output, config) = device::output()?;
-        let device_rate = config.sample_rate();
-        let frames = Arc::new(convert(frames, rate, device_rate)?);
-        let counter = Arc::new(AtomicU64::default());
-        let cursor = Cursor {
-            frames: frames.clone(),
-            counter: counter.clone(),
-            index: 0,
-            repeat,
-        };
-        let stream = device::speaker(&output, config, cursor)?.play()?;
-        self.0 = Some(Playing {
-            stream,
+        self.0 = Some(prepare_and_play(
             frames,
-            counter,
-            source_rate: rate,
-            device_rate,
-            drain: None,
-        });
+            rate,
+            config.sample_rate(),
+            repeat,
+            |cursor| device::speaker(&output, config, cursor),
+            active,
+            device::Stream::play,
+        )?);
         Ok(())
     }
 
@@ -160,6 +163,37 @@ impl Audition {
             }
         }
     }
+}
+
+fn prepare_and_play<S, P>(
+    frames: Vec<Frame>,
+    source_rate: u32,
+    device_rate: u32,
+    repeat: bool,
+    speaker: impl FnOnce(Cursor) -> Result<S, String>,
+    active: impl FnOnce() -> bool,
+    play: impl FnOnce(S) -> Result<P, String>,
+) -> Result<Playing<P>, String> {
+    let frames = Arc::new(convert(frames, source_rate, device_rate)?);
+    let counter = Arc::new(AtomicU64::default());
+    let stream = speaker(Cursor {
+        frames: frames.clone(),
+        counter: counter.clone(),
+        index: 0,
+        repeat,
+    })?;
+    if !active() {
+        return Err("Preview cancelled.".into());
+    }
+    let stream = play(stream)?;
+    Ok(Playing {
+        stream,
+        frames,
+        counter,
+        source_rate,
+        device_rate,
+        drain: None,
+    })
 }
 
 pub(super) fn convert(frames: Vec<Frame>, from: u32, to: u32) -> Result<Vec<Frame>, String> {
