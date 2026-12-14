@@ -1,0 +1,409 @@
+//! Single-clip arrangement commands. Only the document travels through undo.
+
+use anyhow::{Context, Result, ensure};
+use rizz_core::edit::{EditCommand, TrimEdge};
+use rizz_core::{
+    Clip, ClipId, ConstantTempoMap, FadeShape, Passthrough, Rgb, Samples, Ticks, TimeMap, Track,
+    TrackId,
+};
+use serde_json::{Map, Value};
+
+use super::DocumentController;
+
+enum Change {
+    Fades,
+    Placement,
+    // Split, duplicate and delete change the set of IDs.
+    Membership,
+}
+
+fn unlocked(data: &Passthrough) -> Result<Map<String, Value>> {
+    let fields: Map<String, Value> = serde_json::from_str(data.as_json().unwrap_or("{}"))
+        .context("invalid arrangement metadata")?;
+    ensure!(
+        !["locked", "org.rizzdaw.locked"]
+            .iter()
+            .any(|key| fields.get(*key) == Some(&Value::Bool(true))),
+        "track or clip is locked"
+    );
+    Ok(fields)
+}
+
+fn editable(track: &Track) -> Result<()> {
+    rizz_engine::freeze::ensure_editable(track).map_err(anyhow::Error::msg)?;
+    unlocked(track.passthrough())?;
+    Ok(())
+}
+
+fn has_pair_marker(clip: &Clip) -> bool {
+    const KEYS: [&str; 2] = ["org.rizzdaw.comp.v1", "org.rizzdaw.crossfade.v1"];
+    clip.passthrough().as_json().is_some_and(|s| {
+        KEYS.iter().any(|key| s.contains(*key))
+            && serde_json::from_str::<Value>(s)
+                .is_ok_and(|v| KEYS.iter().any(|key| v.get(*key).is_some()))
+    })
+}
+
+impl DocumentController {
+    fn arrange_clip(&self, id: ClipId, change: Change) -> Result<&Clip> {
+        let (track, clip) = self
+            .project()
+            .tracks()
+            .iter()
+            .find_map(|t| t.clip(id).map(|c| (t, c)))
+            .context("clip not found")?;
+        editable(track)?;
+        let fields = unlocked(clip.passthrough())?;
+        // CR-002: the embedded recipe (including MIDI/rack data) is cloned by
+        // core. A legacy-only field would be missing on a new ID and in undo.
+        if let Some(legacy) = self.extensions.clips.get(&id) {
+            ensure!(
+                legacy.keys().all(|key| fields.contains_key(key)),
+                "clip has metadata outside the undo snapshot"
+            );
+        }
+        if matches!(change, Change::Membership) {
+            ensure!(
+                !fields.contains_key("org.rizzdaw.link"),
+                "unlink the clip before splitting, duplicating or deleting it"
+            );
+        }
+        if !matches!(change, Change::Fades) {
+            // The OTHER clip may own the pair marker. Even inserting a third
+            // clip in the overlap can invalidate a comp or crossfade.
+            ensure!(
+                !track.clips().iter().any(|c| has_pair_marker(c)),
+                "resolve track comps and crossfades before changing clip placement"
+            );
+        }
+        Ok(clip)
+    }
+
+    // Core computes Clip::end and the split source offset with plain addition.
+    // Check these before applying UI deltas or compiling a replacement plan.
+    fn check_end(&self, clip: &Clip, delta: i64) -> Result<()> {
+        let end = clip
+            .start()
+            .get()
+            .checked_add(clip.length().get())
+            .and_then(|end| end.checked_add(delta))
+            .context("clip end out of range")?;
+        ensure!(
+            end > 0 && self.audio.map.ticks_to_samples(Ticks(end)) < Samples(i64::MAX / 2),
+            "clip end out of range"
+        );
+        Ok(())
+    }
+
+    fn check_offset(&self, clip: &Clip, delta: i64) -> Result<()> {
+        let doc = self.project();
+        let media = doc.media().get(&clip.media()).context("missing media")?;
+        let map = ConstantTempoMap::new(doc.tempo(), media.native_rate())?;
+        let shift = map.ticks_to_samples(Ticks(delta)).get();
+        ensure!(
+            clip.source_offset()
+                .get()
+                .checked_add(shift)
+                .is_some_and(|n| n >= 0),
+            "source offset out of range"
+        );
+        Ok(())
+    }
+
+    /// Shift a clip on its current track by a signed number of ticks.
+    pub fn move_clip(&mut self, clip: ClipId, delta: i64) -> Result<()> {
+        let current = self.arrange_clip(clip, Change::Placement)?;
+        if delta == 0 {
+            return self.audio.ensure_ready();
+        }
+        self.check_end(current, delta)?;
+        self.edit(EditCommand::MoveClip {
+            clip,
+            dx: Ticks(delta),
+            to_track: None,
+        })
+    }
+
+    /// Move one edge by `delta` ticks. Positive moves right on either edge.
+    pub fn trim_clip(&mut self, clip: ClipId, edge: TrimEdge, delta: i64) -> Result<()> {
+        let current = self.arrange_clip(clip, Change::Placement)?;
+        if delta == 0 {
+            return self.audio.ensure_ready();
+        }
+        match edge {
+            TrimEdge::Start => self.check_offset(current, delta)?,
+            TrimEdge::End => self.check_end(current, delta)?,
+        }
+        self.edit(EditCommand::TrimClip {
+            clip,
+            edge,
+            delta: Ticks(delta),
+        })
+    }
+
+    /// Set both fade lengths in ticks and their shared shape.
+    pub fn set_fade(
+        &mut self,
+        clip: ClipId,
+        fade_in: i64,
+        fade_out: i64,
+        shape: FadeShape,
+    ) -> Result<()> {
+        let current = self.arrange_clip(clip, Change::Fades)?;
+        let (fade_in, fade_out) = (Ticks(fade_in), Ticks(fade_out));
+        if (current.fade_in(), current.fade_out(), current.fade_shape())
+            == (fade_in, fade_out, shape)
+        {
+            return self.audio.ensure_ready();
+        }
+        self.edit(EditCommand::SetFade {
+            clip,
+            fade_in,
+            fade_out,
+            shape,
+        })
+    }
+
+    /// Split at an absolute project tick, returning the right-hand clip ID.
+    pub fn split_clip(&mut self, clip: ClipId, at: i64) -> Result<ClipId> {
+        let current = self.arrange_clip(clip, Change::Membership)?;
+        self.check_end(current, 0)?;
+        ensure!(
+            current.start() < Ticks(at) && Ticks(at) < current.end(),
+            "split must be inside the clip"
+        );
+        self.check_offset(current, at - current.start().get())?;
+        let new_id = ClipId::new();
+        self.edit(EditCommand::SplitClip {
+            clip,
+            at: Ticks(at),
+            new_id,
+        })?;
+        Ok(new_id)
+    }
+
+    /// Copy immediately after the original, sharing its media.
+    pub fn duplicate_clip(&mut self, clip: ClipId) -> Result<ClipId> {
+        let current = self.arrange_clip(clip, Change::Membership)?;
+        self.check_end(current, current.length().get())?;
+        let id = ClipId::new();
+        self.edit(EditCommand::DuplicateClips {
+            clips: vec![clip],
+            new_ids: vec![id],
+        })?;
+        Ok(id)
+    }
+
+    pub fn delete_clip(&mut self, clip: ClipId) -> Result<()> {
+        self.arrange_clip(clip, Change::Membership)?;
+        self.edit(EditCommand::DeleteClips { clips: vec![clip] })
+    }
+
+    /// Append an empty audio track and return its stable ID.
+    pub fn add_track(&mut self, name: &str) -> Result<TrackId> {
+        let name = name.trim();
+        ensure!(
+            !name.is_empty() && !name.contains(char::is_control),
+            "invalid track name"
+        );
+        let id = TrackId::new();
+        self.edit(EditCommand::AddTrack {
+            id,
+            name: name.to_owned(),
+            color: Rgb::new(84, 196, 180),
+            index: None,
+        })?;
+        Ok(id)
+    }
+
+    /// Move a track to a zero-based final display index.
+    pub fn reorder_track(&mut self, track: TrackId, to_index: usize) -> Result<()> {
+        let current = self.project().track(track).context("track not found")?;
+        editable(current)?;
+        if self
+            .project()
+            .tracks()
+            .get(to_index)
+            .is_some_and(|t| t.id() == track)
+        {
+            return self.audio.ensure_ready();
+        }
+        self.edit(EditCommand::MoveTrack { track, to_index })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::{fs, path::PathBuf, sync::Arc};
+
+    struct Folder(PathBuf);
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn open(configure: impl FnOnce(&mut Value)) -> Result<(Folder, DocumentController, ClipId)> {
+        let folder = Folder(std::env::temp_dir().join(format!("arrange-{}", ClipId::new())));
+        fs::create_dir(&folder.0)?;
+        let mut file: Value = serde_json::from_str(include_str!(
+            "../../../../examples/afterglow/Afterglow.rizz.json"
+        ))?;
+        let project = &mut file["project"];
+        project["media"] = json!([project["media"][0]]);
+        project["tracks"] = json!([project["tracks"][0]]);
+        project["extensions"]["future"] = json!([1, "opaque"]);
+        configure(&mut project["tracks"][0]);
+        fs::write(
+            folder.0.join("break.wav"),
+            include_bytes!("../../../../examples/afterglow/break.wav"),
+        )?;
+        let path = folder.0.join("song.rizz.json");
+        fs::write(&path, serde_json::to_vec(&file)?)?;
+        let ctl = DocumentController::open(path, true)?;
+        let id = ctl.project().tracks()[0].clips()[0].id();
+        Ok((folder, ctl, id))
+    }
+
+    #[test]
+    fn placement_fades_and_tracks_round_trip() -> Result<()> {
+        let (_folder, mut ctl, id) = open(|_| {})?;
+        let source = ctl.project().tracks()[0].id();
+        ctl.move_clip(id, 480)?;
+        ctl.trim_clip(id, TrimEdge::Start, 960)?;
+        ctl.trim_clip(id, TrimEdge::End, -480)?;
+        ctl.set_fade(id, 120, 240, FadeShape::EqualPower)?;
+        let right = ctl.split_clip(id, 2400)?;
+        let added = ctl.add_track(" New ")?;
+        ctl.reorder_track(added, 0)?;
+        assert!(ctl.undo()?);
+        assert_eq!(ctl.project().tracks()[0].id(), source);
+        assert!(ctl.redo()?);
+        let copy = DocumentController::open(ctl.save_copy()?, true)?;
+        let tracks = copy.project().tracks();
+        assert_eq!(tracks[0].id(), added);
+        assert_eq!(tracks[0].name(), "New");
+        assert_eq!(tracks[1].id(), source);
+        let left = tracks[1].clip(id).unwrap();
+        let right = tracks[1].clip(right).unwrap();
+        assert_eq!((left.start(), left.end()), (Ticks(1440), Ticks(2400)));
+        assert_eq!((right.start(), right.end()), (Ticks(2400), Ticks(7680)));
+        assert_eq!(left.source_offset(), Samples(24_000));
+        assert_eq!(right.source_offset(), Samples(48_000));
+        assert_eq!((left.fade_in(), left.fade_out()), (Ticks(120), Ticks(0)));
+        assert_eq!((right.fade_in(), right.fade_out()), (Ticks(0), Ticks(240)));
+        assert_eq!(right.fade_shape(), FadeShape::EqualPower);
+        Ok(())
+    }
+
+    #[test]
+    fn musical_copy_split_delete_and_undo_keep_embedded_recipes() -> Result<()> {
+        let (_folder, mut ctl, id) = open(|track| {
+            track["clips"] = json!([track["clips"][0]]);
+            let clip = &mut track["clips"][0];
+            clip["future"] = json!({"nested":[false, 7]});
+            clip["org.rizzdaw.pattern"] = json!({
+                "version": 1, "instrument": "synth",
+                "midi": {"version":1,"bars":2,"root":0,"scale":"Major","step":240,
+                    "tone":"Silk","notes":[{"start":0,"key":60,"duration":960,"velocity":88}]}
+            });
+        })?;
+        let original = ctl.project().clone();
+        let legacy = ctl.extensions().clone();
+        let duplicate = ctl.duplicate_clip(id)?;
+        assert!(ctl.undo()?);
+        assert!(Arc::ptr_eq(ctl.project(), &original));
+        assert!(ctl.redo()?);
+        let right = ctl.split_clip(duplicate, 8640)?;
+        ctl.delete_clip(id)?;
+        let deleted = DocumentController::open(ctl.save_copy()?, true)?;
+        assert!(!deleted.extensions().clips.contains_key(&id));
+        assert!(ctl.undo()?);
+        assert_eq!(ctl.extensions(), &legacy);
+        let reopened = DocumentController::open(ctl.save_copy()?, true)?;
+        let track = &reopened.project().tracks()[0];
+        assert_eq!(track.clip(duplicate).unwrap().start(), Ticks(7680));
+        assert_eq!(track.clip(right).unwrap().source_offset(), Samples(24_000));
+        for key in [id, duplicate, right] {
+            assert_eq!(reopened.extensions().clips[&key], legacy.clips[&id]);
+        }
+        assert_eq!(reopened.project().passthrough(), original.passthrough());
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_and_equal_requests_preserve_redo() -> Result<()> {
+        let (_folder, mut ctl, id) = open(|_| {})?;
+        let before = ctl.project().clone();
+        let track = before.tracks()[0].id();
+        ctl.move_clip(id, 240)?;
+        assert!(ctl.undo()?);
+        assert!(ctl.move_clip(id, -1).is_err());
+        assert!(ctl.move_clip(id, i64::MAX).is_err());
+        assert!(ctl.trim_clip(id, TrimEdge::End, i64::MAX).is_err());
+        assert!(ctl.trim_clip(id, TrimEdge::Start, -1).is_err());
+        assert!(ctl.split_clip(id, 7680).is_err());
+        assert!(ctl.set_fade(id, 7680, 1, FadeShape::Linear).is_err());
+        assert!(ctl.delete_clip(ClipId::new()).is_err());
+        assert!(ctl.reorder_track(track, 1).is_err());
+        assert!(ctl.add_track("  ").is_err());
+        ctl.move_clip(id, 0)?;
+        ctl.trim_clip(id, TrimEdge::End, 0)?;
+        ctl.set_fade(id, 0, 0, FadeShape::Linear)?;
+        ctl.reorder_track(track, 0)?;
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        assert!(ctl.redo()?);
+        Ok(())
+    }
+
+    #[test]
+    fn frozen_sibling_locks_the_track_even_for_equal_requests() -> Result<()> {
+        let (_folder, mut ctl, id) = open(|t| t["clips"][1]["org.rizzdaw.freeze"] = json!({}))?;
+        let track = ctl.project().tracks()[0].id();
+        assert!(ctl.move_clip(id, 0).is_err());
+        assert!(ctl.trim_clip(id, TrimEdge::Start, 0).is_err());
+        assert!(ctl.set_fade(id, 0, 0, FadeShape::Linear).is_err());
+        assert!(ctl.split_clip(id, 960).is_err());
+        assert!(ctl.duplicate_clip(id).is_err());
+        assert!(ctl.delete_clip(id).is_err());
+        assert!(ctl.reorder_track(track, 0).is_err());
+        assert!(!ctl.undo_stack().can_undo());
+        Ok(())
+    }
+
+    #[test]
+    fn locked_clip_and_pair_owned_by_a_neighbor_are_protected() -> Result<()> {
+        let (_folder, mut ctl, id) = open(|t| {
+            t["clips"][1]["locked"] = json!(true);
+            t["clips"][1]["org.rizzdaw.crossfade.v1"] = t["clips"][0]["id"].clone();
+        })?;
+        let other = ctl.project().tracks()[0].clips()[1].id();
+        assert!(ctl.set_fade(other, 120, 120, FadeShape::Linear).is_err());
+        assert!(ctl.move_clip(id, 120).is_err());
+        assert!(ctl.delete_clip(id).is_err());
+        assert!(!ctl.undo_stack().can_undo());
+        Ok(())
+    }
+
+    #[test]
+    fn linked_and_side_map_only_data_cannot_be_blindly_copied() -> Result<()> {
+        let (_folder, mut ctl, id) = open(|track| {
+            track["clips"][0]["org.rizzdaw.link"] = json!({"version":2});
+        })?;
+        assert!(ctl.duplicate_clip(id).is_err());
+        assert!(ctl.split_clip(id, 960).is_err());
+        let other = ctl.project().tracks()[0].clips()[1].id();
+        ctl.extensions
+            .clips
+            .entry(other)
+            .or_default()
+            .insert("org.rizzdaw.pattern".into(), json!({"midi":{"notes":[]}}));
+        assert!(ctl.duplicate_clip(other).is_err());
+        assert!(ctl.delete_clip(other).is_err());
+        assert!(!ctl.undo_stack().can_undo());
+        Ok(())
+    }
+}
