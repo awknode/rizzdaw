@@ -1,11 +1,20 @@
 # T-202 · Night Market automation, loop and freeze/thaw (Linux)
 
-**Partial: execution and independent review pending.** Base
+**Passed on Linux; independent review found no timing or isolation issues.** Base
 `29eee5466805f99963e9b92a2ae4696dca2753d6`, [desktop test](../../apps/rizzdaw/src/session/lanes/tests/loop_journey.rs)
 `579db9fb5775624e8bf43d55bdcc0a8f0c794fc3`. This extends [journey step 3](../parallel-core/verification.md#integrated-musical-journey)
 alongside the [CLI review/export/missing-state test](T-202-plugin-journey-linux.md).
 
-## Coordinator command (not run here)
+## Coordinator verification
+
+At `4377298` in `arch-recheck`, the following command ran with prefix
+`bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 RIZZ_CLAP_MATRIX=/tmp/opencode/journey-185549b RIZZ_FLOW_BIN=$PWD/target/debug`.
+Exit 0: one passed in 13.74 s, 343 filtered out. Both controlled loop
+checks, the entire printed stereo WAV comparison and thaw checks below
+passed. Log: `/tmp/opencode/core-journey-4377298.log`.
+
+* CLI SHA-256 `1a277bc972204e8f2ec6ab2d951bbe1ca4d3c4737cc225db947726b824cc868a`.
+* Key SHA-256 `7e17353a1e026b8de8845e84209a042cb58fdd715837d8415c79a1f96c066383`.
 
 Use the combined checkout's CLI and the original `RIZZ_CLAP_LAYOUT=key`
 build of `rizz-test-plugin` from the CLI journey. Set `RIZZ_CLAP_MATRIX`

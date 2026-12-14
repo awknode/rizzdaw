@@ -102,3 +102,34 @@ See [Key export and missing state](T-202-plugin-journey-linux.md) and
 
 At `29eee54` in `arch-verified`, `python3 -B -m unittest discover -s tools -p 'test_*.py'`
 and `python3 -B benches/perf/test_matrix.py` exited 0 (64 and 9 passed).
+
+## Recovery fixtures with the real scanner policy
+
+From `arch-recheck`, with `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 RIZZ_FLOW_BIN=$PWD/target/debug RIZZ_LIBRARY_FIXTURE=$PWD/target/debug/librizz_test_plugin.so xvfb-run -a`:
+
+```sh
+# 29eee54
+cargo build --locked -p rizzdaw-cli -p rizz-test-plugin -p rizzdaw
+cargo test --locked -p rizzdaw --lib -- --ignored audio::tests:: session::lanes:: session::library::
+# 44da2ad
+cargo test --locked -p rizzdaw --lib -- --ignored audio::tests:: session::lanes::tests::automated_clap session::library::
+cargo test --locked -p rizzdaw --test export --test plugin_state --test journeys --no-fail-fast -- --ignored
+cargo clippy --locked -p rizzdaw --lib --tests --no-deps -- -D warnings
+```
+
+Build exited 0. First run exited 101: two passed, three recovery tests
+failed with `Plugin(NotFound("org.rizzdaw.test-plugin"))`. The helper tried
+to host Cargo's raw library filename. The provenance check expects a module
+named with the `.clap` extension. Each test now copies that library into a
+private staging directory as `recovery.clap` and keeps it until host teardown.
+All original assertions and the production scanner remain in force. Final
+three commands exited 0: five library, three export, seven plugin state and
+one journey test passed. Logs: `/tmp/opencode/core-ignored-29eee54.log` and
+`/tmp/opencode/core-ignored-repair.log`. The new [Night Market loop test](T-202-loop-journey-linux.md)
+uses the optional Key module and runs separately.
+
+The generated parity command above was also run in `arch-delivery` at
+`b2976b3e88cb1b652db201f82bb405fe181fa823` with that `--revision` and fresh
+output directory `/tmp/opencode/q1-b2976b3`. Exit 0, 70 renders, all 140
+comparisons identical to their references. CLI SHA-256
+`1be5108c9fbf756a5f1a81f1ad1f3f23818ed71e5bb96f3b50063a57427d4a4d`.
