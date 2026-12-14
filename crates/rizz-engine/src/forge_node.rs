@@ -178,7 +178,6 @@ struct Slot {
     fade: Fade,
     last: Stereo,
     released: bool,
-    snap_pitch: bool,
 }
 
 struct State {
@@ -313,7 +312,6 @@ impl ForgeNode {
                 fade: Fade::default(),
                 last: [0.; 2],
                 released: false,
-                snap_pitch: false,
             })
             .collect();
         let state = Box::new(State {
@@ -395,7 +393,6 @@ impl Slot {
                 }
                 self.id = Some(id);
                 self.released = false;
-                self.snap_pitch = false;
                 self.matrix = array::from_fn(|_| Matrix::default());
                 self.env = [Env::default(); 3];
                 for filter in self.filters.iter_mut().flatten() {
@@ -544,10 +541,7 @@ impl ForgeNode {
         for slot in &mut state.slots {
             if let Some(id) = slot.id {
                 slot.modulate(&self.patch, &self.targets, &frame);
-                state
-                    .voices
-                    .glide(id, if slot.snap_pitch { 0. } else { slot.values[6] });
-                slot.snap_pitch = false;
+                state.voices.glide(id, slot.values[6]);
             }
         }
         let mut dry = [[0.; 2]; SLOTS];
@@ -654,8 +648,12 @@ impl ForgeNode {
         for note in held.into_iter().flatten() {
             self.edge(Edge { at, note, on: true }, hooks);
         }
-        for slot in self.state.slots.iter_mut().filter(|s| s.id.is_some()) {
-            slot.snap_pitch = true;
+        // Settle the final held pitch before a real edge at T can retarget it.
+        // This advances only the inline glide state, never the sample clock or DSP.
+        let state = &mut *self.state;
+        for slot in &mut state.slots {
+            let Some(id) = slot.id else { continue };
+            state.voices.glide(id, 0.);
             for (env, p) in slot.env.iter_mut().zip(self.patch.envelopes) {
                 // Resolve the two ADSR stage boundaries in constant work.
                 // A logical unit clock makes both segments zero frames.
@@ -668,6 +666,7 @@ impl ForgeNode {
                 env.next(instant, 1);
             }
         }
+        state.voices.advance(|_, _, _| {});
     }
 
     /// Overwrite planar outputs. A negative position means stopped. Exact
