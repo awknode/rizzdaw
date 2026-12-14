@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use clack_extensions::audio_ports::{AudioPortRescanFlags, HostAudioPorts, HostAudioPortsImpl};
 use clack_extensions::gui::{GuiSize, HostGui, HostGuiImpl};
 use clack_extensions::latency::{HostLatency, HostLatencyImpl};
+pub(crate) use clack_extensions::note_ports::HostNotePorts;
 use clack_extensions::params::{
     HostParams, HostParamsImplMainThread, HostParamsImplShared, ParamClearFlags, ParamRescanFlags,
 };
@@ -50,7 +51,7 @@ impl HostHandlers for RizzHost {
 
     fn declare_extensions(builder: &mut HostExtensions<Self>, _shared: &Self::Shared<'_>) {
         builder
-            .register::<clack_extensions::note_ports::HostNotePorts>()
+            .register::<HostNotePorts>()
             .register::<HostParams>()
             .register::<HostLatency>()
             .register::<HostState>()

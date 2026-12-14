@@ -12,9 +12,7 @@ use crate::instance::ports::Ports;
 use crate::processor::PortBuffers;
 use clack_extensions::audio_ports::HostAudioPorts;
 use clack_extensions::latency::{HostLatency, PluginLatency};
-use clack_extensions::note_ports::{
-    HostNotePorts, HostNotePortsImpl, NoteDialects, NotePortRescanFlags,
-};
+use clack_extensions::note_ports::{HostNotePortsImpl, NoteDialects, NotePortRescanFlags};
 use clack_extensions::params::HostParams;
 use clack_extensions::state::{HostState, PluginState};
 use clack_extensions::tail::{PluginTail, TailLength};
@@ -24,7 +22,7 @@ use clack_host::prelude::*;
 use rizz_core::time::{ConstantTempoMap, TempoBpm, Ticks, TimeMap};
 use rizz_plugin::layout::Direction;
 
-use crate::host::{HostFlags, HostMainThread, HostShared, host_info};
+use crate::host::{HostFlags, HostMainThread, HostNotePorts, HostShared, host_info};
 use crate::instance::load_entry;
 
 mod parameters;
@@ -621,6 +619,25 @@ pub(crate) mod common;
 #[cfg(test)]
 #[global_allocator]
 static GUARD: common::alloc_guard::CountingAlloc = common::alloc_guard::CountingAlloc;
+
+// Both slots of clap_host_note_ports must fit in the registered allocation.
+// Check in const evaluation only: a pointer-to-table fails compilation before
+// the fixture can possibly call through it. No callback or slot is read here.
+#[cfg(test)]
+const _: () = {
+    use clack_host::extensions::ExtensionImplementation;
+    const fn check<H>()
+    where
+        HostNotePorts: ExtensionImplementation<H>,
+    {
+        let table = <HostNotePorts as ExtensionImplementation<H>>::IMPLEMENTATION.as_ptr();
+        // SAFETY: the extension contract guarantees two C callback slots;
+        // const evaluation rejects an out-of-bounds one-past-end pointer.
+        let _ = unsafe { table.byte_add(2 * size_of::<extern "C" fn()>()) };
+    }
+    const _: () = check::<crate::host::RizzHost>();
+    const _: () = check::<PrintHost>();
+};
 
 #[test]
 fn dense_note_print_under_host_allocation_guard() {
