@@ -251,8 +251,8 @@ remain open for Q4/Q8, Q6, T1, T3 and U9. Analysis assignments use `a30324b`:
 
 | Card | Task | Builder | Review | State | Scope |
 |---|---|---|---|---|---|
-| A2 | T-242 | F → A | F + A | review | Quarter-note fix `72c2a71`, inclusive fractional beats and bounds `8f0a933`; [approved](../evidence/T-242-review-linux.md) `2e90257`, merged `9549c7b` |
-| A3 | T-243 | F | A | review | `f1ba61d` → `2156bb0`, [review](../evidence/T-243-review-linux.md) `91981aa`, staged `8a1e0b9`; six detector tests passed |
+| A2 | T-242 | F → A | F + A | accepted | Quarter-note fix `72c2a71`, inclusive fractional beats and bounds `8f0a933`; [approved](../evidence/T-242-review-linux.md) `2e90257`, merged `9549c7b`; all four external A2 fixtures passed |
+| A3 | T-243 | F | A | accepted | `f1ba61d` → `2156bb0`, [review](../evidence/T-243-review-linux.md) `91981aa`, staged `8a1e0b9`; six detector tests and all four external A3 fixtures passed |
 
 By owner request, group related hard steps into a single Astra assignment.
 Keep one private branch per card, logical commits and fresh independent
@@ -357,3 +357,11 @@ check both positions. The reviewer checked 15,372 boundary cases. At
 `1a3828f`, `cargo test --locked -p rizz-dsp --lib motion::` passed 35 tests
 and `cargo clippy --locked -p rizz-dsp --all-targets -- -D warnings` passed.
 M2 and M7 may proceed against the reviewed timing contract.
+
+### A2 and A3 · local acceptance
+
+18/64 NL1 cards accepted locally. The executable A1 fixtures passed against
+an isolated CLI integration snapshot (`d196ad4` plus A4 sources), including
+separate wobble and journey measurements. The CLI adapter and A4 remain
+under review. The U0 technical review at `1721b4f` requested a skipped-panel
+gesture regression before the Filter boundary can be accepted.

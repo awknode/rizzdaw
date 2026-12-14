@@ -156,3 +156,19 @@ and last 1,024 samples of each hold. A3 classified both as `1/8T`:
 
 J1 remains open for the integrated project, both tempos and its complete
 test protocol. Repeat after the V8 chase and handover corrections.
+
+## A2 / A3 · executable listening fixtures
+
+The CLI integration tree `d196ad40af076702d40a17974b6bbad35f44e349`
+plus the two A4 modules (`lowend.rs` SHA-256 prefix `49abd499fb`, `key.rs`
+prefix `3346222597`) was built in an isolated private target.
+`cargo build --locked -p rizzdaw-cli` and `cargo test --locked -p rizzdaw-cli
+--test listen --test review --no-fail-fast` passed, two new executable tests
+and four existing native review regressions. The [A1 Python suite](../listen-design.md)
+run with `RIZZ_LISTEN_CLI` pointing at that debug binary passed 12/12:
+centroid/grid, tilt, snare placement, unbiased tempo; band/depth separation,
+flat envelopes, per-beat rate changes, triplets; duck, keys, real kick
+shoulders and polarity/crest. It checks repeated JSON bytes for each fixture.
+`cargo clippy --locked -p rizz-engine -p rizzdaw-cli --all-targets -- -D warnings`
+also passed on this snapshot.
+Recheck after the low-rate polarity fix, key review and timeline validation.
