@@ -163,7 +163,13 @@ fn segment(input: &[&[f32]], output: &mut [Vec<f32>], target: usize, hop: usize)
         for i in 0..hop {
             let x = &mut dst[base + target - hop + i];
             let weight = (i + 1) as f32 / hop as f32;
-            *x = *x * (1. - weight) + src[n - hop + i] * weight;
+            // Interpolate the difference, preserving identical samples exactly.
+            let end = src[n - hop + i];
+            *x = if i + 1 == hop {
+                end
+            } else {
+                *x + (end - *x) * weight
+            };
         }
     }
 }
