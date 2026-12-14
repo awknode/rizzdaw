@@ -19,6 +19,9 @@ without snapshot updates.
 | `cargo test --locked --manifest-path tests/journeys/Cargo.toml --features gui` | 16 passed. These are existing standalone journeys; the NL1 acceptance journeys remain open. |
 | `python3 scripts/check-afterglow.py --cli <cli>` | 384,000 stereo PCM24 frames at 48 kHz; same bytes at blocks 64/512/4096, SHA-256 `90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af`. |
 | `python3 tools/check-cpal.py` and `python3 tools/check-assets.py --base origin/main` | 74 pristine and 9 locally pinned; asset check passed. |
+| `python3 tools/check-renders.py <cli>` | Passed all three showcase oracles. Matching hashes at 512/4096: Gravity `93e029c36347…`, Neon Cathedral `0740e2755f8a…`, Paper Lanterns `1704522f2a1b…`. |
+| `python3 tools/render-parity.py <cli> <out> --revision <sha> --profile 'dev debug=0' --plugin <test-plugin>` | Passed 80 renders and 120 comparisons on Linux. |
+| `python3 -B examples/factory/generate.py <cli> --check --render` | Passed all 13 reported levels and the byte comparison. |
 
 ## `9905318` · V3, V4 and B1 candidate
 
@@ -76,5 +79,18 @@ cycles on Windows, and run the full candidate gate before handoff.
 `cargo test --locked -p rizzdaw-cli --test rack` passed 7. The same three
 engine targets as above passed 33 again. These are targeted results.
 
-On the earlier frozen `a30324b`, `python3 tools/check-renders.py <cli>`
-completed successfully for all three showcase projects at 512 and 4096.
+## `58182d6` · B2 and native source groundwork
+
+* `270d95c`: `cargo test --locked -p rizz-core` passed 87 unit tests and one
+  doctest. `cargo clippy --locked -p rizz-core --all-targets -- -D warnings`
+  passed. Native slot ownership, bounded opaque patch, duplicate identities,
+  edit/undo/redo and core serialization covered. `a9cc7ee` adds the opt-in
+  file adapter. Production readers still use the ordinary audio backing
+  until the host verifies the actual score, registry and print.
+* B2 branch `227dab1` + review `07eec8f`: `cargo test --locked -p rizz-engine
+  --test routing --test routing_time --test routing_v2 --test routing_sends
+  --test routing_compat` passed 35 tests including all 10 routing v2 tests;
+  one external CLI comparison ignored in that batch. `--lib mix::dsp` passed
+  7. Scoped Clippy passed. The protected three v1 blobs match `745e4ab` in
+  the merged tree. Full-candidate checks and the external CLI comparison
+  are separate from these results.

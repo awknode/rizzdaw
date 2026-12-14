@@ -114,8 +114,8 @@ after the ready wobble critical path. Bases are pinned at assignment.
 |---|---|---|---|---|---|
 | B0 | T-225 | A | A | accepted | `1420981` → `88e91ec`, [re-review](../evidence/T-225-review-linux.md) `b4f270e`, integrated `c602792` with CR-015 |
 | B1 | T-226 | A | A | accepted | `8761ae8` → `064853c`; solo fix `9907231`, [re-review](../evidence/T-226-review-linux.md) `4fa8147`, staged `8992b07`; plan/render lease released |
-| B2 | T-227 | F | A | active | B1 + lead hook `8b6c632`; new compatibility tests only |
-| B3 | T-228 | A | A | active | B1 + X0; detectors `843582e`, insert regressions `d5a5c52`, exclusive plan/render hooks `e128b29` |
+| B2 | T-227 | F | A | review | `227dab1` + [approval](../evidence/T-227-review-linux.md) `07eec8f` → `58182d6`; 10/10 routing v2, full CLI parity queued |
+| B3 | T-228 | A | A | review | Detectors `843582e`, plan/render `e128b29`, atomic unbinding `8da8e0a`; stale HP fix `b33dc68` reviewed `bfea3b1`. Guarded replay and UI execution pending |
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
 | B5 | T-230 | F | F | blocked | B2 + B3 |
 | B6 | T-231 | F | F | blocked | B2 + B3 + U0; coordinate U1 and W1 |
@@ -293,9 +293,9 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | M1 | T-245 | F | A | active | `19c0bda`; review `6201757` requested precise swing boundaries |
 | X4 | T-246 | F | A | active | From `95add37` + Auto Filter module `28bd05d` |
 | X5 | T-247 | F | A | active | From `95add37` + Pump module `15e8eae` |
-| V6 | T-248 | F | A | ready | V5; oscillator extras |
-| V7 | T-249 | F | A | ready | V5; four post-voice slots |
-| V8 | T-250 | A | A | ready | V5; prepare and exercise native voice node first. Plan/render wiring waits for B3 |
+| V6 | T-248 | F | A | active | NL2; `208404c` + `f07de6c`, oscillator extras |
+| V7 | T-249 | F | A | active | NL2; `208404c` + `67eaf8c`, four post-voice slots |
+| V8 | T-250 | A | A | active | `208404c` + `c91b16d`; G0/V5 builder prepares and exercises the native voice node. Plan/render wiring waits for B3 |
 | M2 | T-251 | A | A | blocked | M1 and serialized engine hooks |
 | M7 | T-252 | F | A | blocked | M1 and V4 |
 | A4 | T-253 | F | F | active | From `9549c7b` + low-end and key modules `0ab0dfe` |
@@ -326,3 +326,12 @@ DSP checks](../evidence/next-level-nl1-linux.md) at `19f3a7f` and workspace
 Clippy at `9549c7b`. The V8 node may now build against the voice API. V8
 still needs actual score, engine and document integration, plus continuity
 and allocation checks through the renderer. [PR #2 checkpoint at 12 cards](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7710350589).
+
+### Preview fast-forward · 2026-12-14
+
+The `a30324b` gate finished: all render comparisons passed, with the earlier
+seven B0 failures still recorded at their original SHA. The unstarted
+`7a58725` batch was superseded by a full run on the preview containing B2.
+Fast-forwarded the local preview to `58182d6`, including `270d95c` (CR-014
+slot/edit) and `a9cc7ee` (file adapter). Keep `nl1-verify` and `nl1-next`
+until live backup and evidence checks. No native handoff or J1 sign-off yet.
