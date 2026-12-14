@@ -43,6 +43,103 @@ fn select(editor: &mut DocumentController, indices: &[usize]) {
 }
 
 #[test]
+fn duplicate_native_score_rebinds_nested_identities_in_one_atomic_step() {
+    use rizz_core::{ConstantTempoMap, NativeInstrumentSlot};
+    use rizz_engine::forge_score;
+    let original = fixture(&[(0, 1920)]);
+    let t = &original.document().tracks()[0];
+    let slot = NativeInstrumentSlot {
+        id: DeviceId::new(),
+        enabled: true,
+        patch_json: json!({"version":1,"set":{}}).to_string(),
+    };
+    let fields = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+        "version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Chromatic",
+        "notes":[{"start":0,"duration":960,"key":43,"velocity":100}]
+    }},"future":{"preserve":true}});
+    let c = (*t.clips()[0])
+        .clone()
+        .with_passthrough(Passthrough::from_json(fields.to_string()));
+    let value = forge_score::extension(
+        original.document(),
+        slot.id,
+        std::slice::from_ref(&c),
+        Blake3Hex::new("b".repeat(64)).unwrap(),
+    )
+    .unwrap();
+    let print = MediaRef::new(
+        MediaId::new(),
+        "/audio/print.wav",
+        Blake3Hex::new("c".repeat(64)).unwrap(),
+        2,
+        48000,
+        1_536_000,
+    )
+    .unwrap();
+    let wrapper = Clip::new(ClipId::new(), print.id(), Ticks(0), Ticks(61440))
+        .unwrap()
+        .with_passthrough(Passthrough::from_json(
+            json!({(forge_score::KEY):value,"vendor":7}).to_string(),
+        ));
+    let t = (**t)
+        .clone()
+        .with_native_instrument(Some(slot.clone()))
+        .with_clips(vec![Arc::new(wrapper)]);
+    let before = Arc::new(
+        (**original.document())
+            .clone()
+            .with_media(Arc::new(print))
+            .with_tracks(vec![Arc::new(t)]),
+    );
+    let mut editor = DocumentController::new(before.clone());
+    select(&mut editor, &[0]);
+    duplicate::track(&mut editor).unwrap();
+    assert_eq!(editor.undo_len(), 1);
+    let doc = editor.document();
+    let copy = &doc.tracks()[1];
+    let fresh = copy.native_instrument().unwrap();
+    assert_ne!(fresh.id, slot.id);
+    assert_eq!(fresh.patch_json, slot.patch_json);
+    let map = ConstantTempoMap::new(doc.tempo(), 48000).unwrap();
+    let mut occupied = doc
+        .tracks()
+        .iter()
+        .flat_map(|t| t.clips())
+        .map(|c| c.id())
+        .collect();
+    let a = forge_score::read(doc, &doc.tracks()[0], slot.id, &map, &mut occupied).unwrap();
+    let b = forge_score::read(doc, copy, fresh.id, &map, &mut occupied).unwrap();
+    assert_ne!(a.clips[0].id(), b.clips[0].id());
+    assert_eq!(a.clips[0].media(), b.clips[0].media());
+    assert_eq!(a.clips[0].passthrough(), b.clips[0].passthrough());
+    assert_eq!(a.notes, b.notes);
+    let after = doc.clone();
+    editor.apply(ModelAction::Undo).unwrap();
+    assert_eq!(editor.document(), &before);
+    editor.apply(ModelAction::Redo).unwrap();
+    assert_eq!(editor.document(), &after);
+}
+
+#[test]
+fn unsupported_forge_duplicate_is_atomic() {
+    let original = fixture(&[(0, 1920)]);
+    let fields = json!({"org.rizzdaw.forge":{"version":2,"future":true}});
+    let track = (*original.document().tracks()[0])
+        .clone()
+        .with_passthrough(Passthrough::from_json(fields.to_string()));
+    let before = Arc::new(
+        (**original.document())
+            .clone()
+            .with_tracks(vec![Arc::new(track)]),
+    );
+    let mut editor = DocumentController::new(before.clone());
+    select(&mut editor, &[0]);
+    assert!(duplicate::track(&mut editor).is_err());
+    assert_eq!(editor.undo_len(), 0);
+    assert_eq!(editor.document(), &before);
+}
+
+#[test]
 fn gain_control_matches_file_recipe_limits_and_silence_with_one_undo() {
     let mut editor = fixture(&[(0, 100), (100, 100)]);
     select(&mut editor, &[0, 1]);
