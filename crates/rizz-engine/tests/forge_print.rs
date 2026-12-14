@@ -2,8 +2,56 @@
 mod common;
 use common::{Proj, clip};
 use rizz_core::{Clip, ConstantTempoMap, DeviceId, Passthrough, Samples, TempoBpm, TimeMap};
+use rizz_engine::forge_node::{ForgeNode, Patch};
 use rizz_engine::forge_print::{Inputs, PrintPlan, Span};
 use serde_json::json;
+use std::{fs, path::PathBuf};
+
+struct Temp(PathBuf);
+impl Temp {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("forge-print-{}", DeviceId::new()));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn print_matches_shared_voice_render_and_reopens() {
+    let (p, id, clips, inputs) = fixture();
+    let plan = PrintPlan::prepare(&p.doc, id, &clips, 48000, &inputs, &Default::default()).unwrap();
+    let tmp = Temp::new();
+    let path = tmp.0.join("first.wav");
+    let hash = plan.publish(&path, Patch::wobble(), &mut ()).unwrap();
+    plan.verify(&path, plan.render_key(), &hash).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert_eq!(hash.as_str(), blake3::hash(&bytes).to_hex().as_str());
+    let mut reader = hound::WavReader::open(&path).unwrap();
+    assert_eq!(i64::from(reader.duration()), plan.span().frames);
+    assert_eq!(reader.spec().sample_format, hound::SampleFormat::Float);
+    let mut live = ForgeNode::prepare(
+        ConstantTempoMap::new(p.doc.tempo(), 48000).unwrap(),
+        Patch::wobble(),
+        plan.notes(),
+    )
+    .unwrap();
+    let mut left = vec![0.; 24000];
+    let mut right = left.clone();
+    live.render(&(0..24000).collect::<Vec<_>>(), &mut left, &mut right);
+    assert!(left[..6000].iter().all(|&x| x == 0.));
+    assert!(left[12000..].iter().any(|x| x.abs() > 0.001));
+    let mut samples = reader.samples::<f32>();
+    for (l, r) in left.into_iter().zip(right) {
+        assert_eq!(samples.next().unwrap().unwrap().to_bits(), l.to_bits());
+        assert_eq!(samples.next().unwrap().unwrap().to_bits(), r.to_bits());
+    }
+    assert!(samples.all(|v| v.unwrap() == 0.));
+}
 
 fn fixture() -> (Proj, DeviceId, [Clip; 2], Inputs) {
     let mut p = Proj::new();

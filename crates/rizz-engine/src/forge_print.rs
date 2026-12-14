@@ -1,5 +1,6 @@
 //! CR-014 worker-only compatibility prints. Caller owns patch resolution,
 //! upstream dependencies and the subsequent atomic document replacement.
+use crate::forge_node::{ForgeNode, Hooks, Patch};
 use crate::forge_score::{self, CompiledNote};
 use rizz_core::{
     Clip, ClipId, ConstantTempoMap, DeviceId, Document, MediaId, MediaRef, Passthrough, Rgb,
@@ -9,12 +10,32 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
-    io::{self, Result},
+    fs::{self, File},
+    io::{self, BufWriter, Read, Result, Seek},
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
 /// Bump whenever the instrument renderer, edge compiler or print policy changes.
 pub const REVISION: &str = "org.rizzdaw.forge-print/1";
+
+/// The worker may pad with zeros once all voices and effects are quiescent.
+/// Return true even between echoes or before a delayed effect can sound.
+pub trait PrintHooks: Hooks {
+    fn tail_pending(&self) -> bool;
+}
+impl PrintHooks for () {
+    fn tail_pending(&self) -> bool {
+        false
+    }
+}
+
+struct Staged(PathBuf);
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
 
 /// Resolved, validated instrument inputs. Include all effective defaults, table
 /// identities, macro mappings and values, hook revisions and upstream content
@@ -51,7 +72,7 @@ impl Span {
             ticks = Ticks(ticks.get() + 1);
         }
         let frames = map.ticks_to_samples(ticks).get();
-        if frames > 3600 * rate || frames * 8 > 2_i64 << 30 {
+        if frames > 3600 * rate || frames * 8 > (2_i64 << 30) {
             return Err(invalid("Forge print exceeds 3600 seconds or 2 GiB"));
         }
         Ok(Self { frames, ticks })
@@ -134,5 +155,150 @@ impl PrintPlan {
     /// Value for the wrapper's `org.rizzdaw.forge-score` field.
     pub fn score(&self) -> &Value {
         &self.score
+    }
+
+    fn spec(&self) -> hound::WavSpec {
+        hound::WavSpec {
+            channels: 2,
+            sample_rate: self.map.sample_rate(),
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        }
+    }
+
+    /// Recheck both provenance and the complete file digest before reusing
+    /// a print. Call on a freshly prepared plan with the saved key and hash.
+    pub fn verify(
+        &self,
+        path: &Path,
+        saved_key: &Blake3Hex,
+        content_hash: &Blake3Hex,
+    ) -> Result<()> {
+        if saved_key != &self.render_key {
+            return Err(invalid("Stale Forge render key"));
+        }
+        if self.inspect(path, None)? != *content_hash {
+            return Err(invalid("Damaged Forge print"));
+        }
+        Ok(())
+    }
+
+    fn inspect(&self, path: &Path, expected_pcm: Option<blake3::Hash>) -> Result<Blake3Hex> {
+        if !path.symlink_metadata()?.is_file() {
+            return Err(invalid("Expected a regular Forge WAV"));
+        }
+        let mut file = File::open(path)?;
+        let length = file.metadata()?.len();
+        let payload = self.span.frames as u64 * 8;
+        if !(payload + 44..=payload + 4096).contains(&length) {
+            return Err(invalid("Incorrect Forge print length"));
+        }
+        {
+            let reader = hound::WavReader::new(&mut file).map_err(io::Error::other)?;
+            if reader.spec() != self.spec() || i64::from(reader.duration()) != self.span.frames {
+                return Err(invalid("Incorrect Forge WAV format or duration"));
+            }
+        }
+        let header = file.stream_position()?;
+        if header + payload != length {
+            return Err(invalid("Truncated or trailing Forge data"));
+        }
+        file.rewind()?;
+        let mut full = blake3::Hasher::new();
+        let mut pcm = blake3::Hasher::new();
+        let mut buf = [0; 16384];
+        file.read_exact(&mut buf[..header as usize])?;
+        full.update(&buf[..header as usize]);
+        let mut remaining = payload;
+        while remaining != 0 {
+            let n = remaining.min(buf.len() as u64) as usize;
+            file.read_exact(&mut buf[..n])?;
+            full.update(&buf[..n]);
+            if expected_pcm.is_some() {
+                pcm.update(&buf[..n]);
+            }
+            remaining -= n as u64;
+        }
+        if expected_pcm.is_some_and(|expected| expected != pcm.finalize()) {
+            return Err(invalid("Forge PCM read-back mismatch"));
+        }
+        Ok(digest(full.finalize()))
+    }
+
+    /// Supply the verified patch and fresh hooks matching `Inputs`. Returns
+    /// the whole-file media digest; the destination must be a new filename.
+    pub fn publish(
+        &self,
+        path: &Path,
+        patch: Patch,
+        hooks: &mut impl PrintHooks,
+    ) -> Result<Blake3Hex> {
+        if path.try_exists()? {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let mut node = ForgeNode::prepare(self.map, patch, &self.notes)
+            .map_err(|_| invalid("Invalid Forge patch or schedule"))?;
+        let temp = path.with_file_name(format!(".forge-{}.tmp", MediaId::new()));
+        let file = File::create_new(&temp)?;
+        let staged = Staged(temp);
+        let rendered = self.stream(file, &mut node, hooks)?;
+        let hash = self.inspect(&staged.0, Some(rendered))?;
+        // Same-directory hard link creates one complete name or fails without
+        // replacing a racing publisher's media. Never fall back to a copy.
+        fs::hard_link(&staged.0, path)?;
+        Ok(hash)
+    }
+
+    fn stream(
+        &self,
+        file: File,
+        node: &mut ForgeNode,
+        hooks: &mut impl PrintHooks,
+    ) -> Result<blake3::Hash> {
+        const BLOCK: usize = 1024;
+        let mut writer =
+            hound::WavWriter::new(BufWriter::new(&file), self.spec()).map_err(io::Error::other)?;
+        let mut pcm = blake3::Hasher::new();
+        let mut left = [0.; BLOCK];
+        let mut right = left;
+        let mut buf = [0; BLOCK * 8];
+        let off = self.notes.iter().map(|n| n.off).max().unwrap_or(0);
+        let end = off + 30 * i64::from(self.map.sample_rate());
+        let mut at = 0;
+        while at < self.span.frames {
+            let active = at < off || node.has_pending_tail() || hooks.tail_pending();
+            if at >= end && active {
+                return Err(invalid("Forge tail exceeds 30 seconds"));
+            }
+            let limit = if active { end } else { self.span.frames };
+            let n = (limit - at).min(BLOCK as i64) as usize;
+            if active {
+                let positions: [i64; BLOCK] = std::array::from_fn(|i| at + i as i64);
+                node.render_with(&positions[..n], &mut left[..n], &mut right[..n], hooks);
+                if node.invalid_samples() != 0 {
+                    return Err(invalid("Nonfinite Forge output"));
+                }
+            } else {
+                left.fill(0.);
+                right.fill(0.);
+            }
+            for (i, bytes) in buf[..8 * n].chunks_exact_mut(8).enumerate() {
+                for (x, dest) in [left[i], right[i]]
+                    .into_iter()
+                    .zip(bytes.chunks_exact_mut(4))
+                {
+                    dest.copy_from_slice(&x.to_le_bytes());
+                    writer.write_sample(x).map_err(io::Error::other)?;
+                }
+            }
+            pcm.update(&buf[..8 * n]);
+            at += n as i64;
+        }
+        if node.has_pending_tail() || hooks.tail_pending() {
+            return Err(invalid("Forge tail exceeds 30 seconds"));
+        }
+        writer.finalize().map_err(io::Error::other)?;
+        file.sync_all()?;
+        Ok(pcm.finalize())
     }
 }

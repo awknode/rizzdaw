@@ -765,6 +765,16 @@ impl ForgeNode {
         self.state.invalid
     }
 
+    /// After the final off, even a silent held voice or a steal residual
+    /// prevents a worker from padding the remainder with digital silence.
+    /// The hook owner must check its insert state independently.
+    pub fn has_pending_tail(&self) -> bool {
+        self.state
+            .slots
+            .iter()
+            .any(|slot| slot.id.is_some() || slot.last != [0.; 2])
+    }
+
     /// Call on a prelinked same-device pair. Swap storage, never drop it.
     /// A different score or topology chases on the next frame instead.
     pub fn transfer_from(&mut self, old: &mut Self) -> bool {
