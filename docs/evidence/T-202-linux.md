@@ -238,3 +238,51 @@ at `e4dadca`. `git merge-tree --write-tree --name-only HEAD e4dadca` first
 reported 11 conflicting paths. Renumbering the preview records at `9ab2d76`
 resolved the two contract collisions. Nine files remain for source and
 documentation reconciliation. Retest the merged build before promotion.
+
+## Windows 0.8.3 reconciliation · Linux checks
+
+`18a4a77` merged `e4dadca`, retaining the released core predicates, workspace
+version, Windows probes, editor and production tests. The reconciled
+[VST3 adapter](T-202-vst3-reconcile-linux.md) and [fixture](T-202-fixture-linux.md)
+support a production default and the explicit strict and experimental policies.
+The released guide supersedes the baseline's unresolved text. `be21ec5`
+incorporates the upstream [publication evidence](windows-production-083.md)
+from `eb6a407`. The following exited 0:
+
+```sh
+git diff --exit-code eb6a407 -- docs/evidence/windows-production-083.md website/build.py Cargo.lock Cargo.toml docs/STATUS.md README.md scripts/package.ps1 crates/rizz-core/src/plugin_api.rs
+git diff --check eb6a407 HEAD
+```
+
+`e62d8b4` exposed two failures: a released physical multi-output instrument
+was labelled unsupported, and explicit strict rollback reused a production
+scan. `bd5dd14` separates probe generations, preserves v2 physical layouts
+and keeps mono CLAP in the print picker. The version test checks migration
+of successful v1 VST3 files and preservation of failures and CLAP records.
+Commands below use `bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=/dev/shm/core CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1` before each Cargo command.
+
+```sh
+cargo test --locked -p rizz-plugin --test cache_policy  # red: 4 passed, 2 failed; green: 6 passed
+cargo fmt --all -- --check
+cargo test --locked -p rizz-plugin -p rizz-plugin-clap --no-fail-fast
+cargo test --locked -p rizzdaw-cli --test cli --test review
+cargo test --locked -p rizzdaw --lib -- night_market_paired_gain_journey session::library:: instrument:: studio::tests:: --nocapture
+cargo clippy --locked -p rizz-plugin -p rizz-plugin-clap -p rizzdaw --lib --tests --no-deps -- -D warnings
+```
+
+All green runs exited 0. Logs: `/tmp/opencode/core-v2-{red,check}.log`
+and `/tmp/opencode/core-083-bd5dd14.log`. Unfiltered plugin suite summaries
+total 103 passes, 4 ignored (filtered child invocations excluded), including
+9 production VST3 tests and 8 layout tests. CLI: 16 passed. Filtered desktop:
+39 passed, 2 ignored. Native Windows-only probes run zero cases on Linux.
+`python3 -B tools/test_link_proposals.py` passed 9 prototype cases including
+pairing replacement during a call and stale receipt checks. At `eacb397`,
+`python3 -B tools/test_workshop_review.py` passed 19 isolated fixtures.
+
+**Review follow-up before promotion:** revalidate routed widths and roles
+after VST3 setup; handle changed parameter IDs after retirement; recheck
+cached effects before state restoration; preserve GUI-only quarantine on CLI
+scans. Paged export also needs strict resident fallback identity, completeness,
+budget enforcement and final restart handling. The MCP prototype remains
+blocked on same-connection peer proof. Windows verification of this merged
+architecture is outstanding.

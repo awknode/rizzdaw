@@ -397,7 +397,7 @@ impl Component {
     fn production_events(&self) -> Result<[usize; 2], PluginError> {
         let mut counts = [0; 2];
         for (side, (dir, native)) in SIDES.into_iter().enumerate() {
-            // SAFETY: UI thread before activation. Windows bounds event
+            // SAFETY: UI thread before checkout. Windows bounds event
             // activation separately; event buses never need audio tables.
             let count = unsafe { self.component.getBusCount(EVENT, native) };
             if !(0..=256).contains(&count) {
@@ -445,10 +445,29 @@ impl Component {
                 "VST3 audio bus count changed during negotiation".into(),
             ));
         }
-        let actual =
-            Layout::production(counts, |dir, i| Ok(self.bus(AUDIO, dir, i)?.channelCount))?;
-        if *instrument {
-            if self.production_events()?[0] == 0 {
+        self.production_snapshot(counts, *instrument)
+            .map(|(layout, _)| layout)
+    }
+
+    // Read-only: safe after setup and setActive, before handing out a processor.
+    // Do not renegotiate or require meaningful roles for deactivated buses.
+    fn production_snapshot(
+        &self,
+        counts: [usize; 2],
+        instrument: bool,
+    ) -> Result<(Layout, [usize; 2]), PluginError> {
+        let actual = Layout::production(counts, |dir, i| {
+            let bus = self.bus(AUDIO, dir, i)?;
+            if i == 0 && (dir == OUTPUT || !instrument) && bus.busType != MAIN {
+                return Err(PluginError::Unsupported(
+                    "VST3 routed bus is no longer main".into(),
+                ));
+            }
+            Ok(bus.channelCount)
+        })?;
+        let events = self.production_events()?;
+        if instrument {
+            if events[0] == 0 {
                 return Err(unsupported(Unsupported::MissingNotes));
             }
             let notes = self.bus(EVENT, INPUT, 0)?;
@@ -456,7 +475,21 @@ impl Component {
                 return Err(unsupported(Unsupported::MissingNotes));
             }
         }
-        Ok(actual)
+        Ok((actual, events))
+    }
+
+    fn verify_production(
+        &self,
+        negotiated: &Layout,
+        instrument: bool,
+    ) -> Result<[usize; 2], PluginError> {
+        let (actual, events) = self.production_snapshot(self.audio_counts()?, instrument)?;
+        if actual.ports != negotiated.ports {
+            return Err(PluginError::ActivateFailed(
+                "VST3 audio topology changed after negotiation".into(),
+            ));
+        }
+        Ok(events)
     }
 
     fn propose(
@@ -570,20 +603,14 @@ impl Component {
                     layout.events,
                 )
             } else {
-                let counts = self.audio_counts()?;
-                if counts
-                    != [
-                        negotiated.ports.inputs.len(),
-                        negotiated.ports.outputs.len(),
-                    ]
-                {
-                    return Err(PluginError::ActivateFailed(
-                        "VST3 bus count changed during setup".into(),
-                    ));
-                }
+                let events = self.verify_production(&negotiated, instrument)?;
+                let counts = [
+                    negotiated.ports.inputs.len(),
+                    negotiated.ports.outputs.len(),
+                ];
                 (
                     super::audio::Tables::production(counts, instrument, block as usize),
-                    self.production_events()?,
+                    events,
                 )
             };
             if instrument && events[0] == 0 {
@@ -607,12 +634,13 @@ impl Component {
                 self.disable_buses();
                 return Err(PluginError::ActivateFailed("VST3 setActive failed".into()));
             }
-            // Match the production checkout's final physical-count query.
-            // A changed topology would invalidate both activation and tables.
-            if self.policy.is_none() && self.audio_counts().ok() != Some(tables.counts()) {
+            // Even a failed query must unwind setActive and enabled buses.
+            if self.policy.is_none()
+                && self.verify_production(&negotiated, instrument).ok() != Some(events)
+            {
                 self.deactivate();
                 return Err(PluginError::ActivateFailed(
-                    "VST3 bus count changed during activation".into(),
+                    "VST3 bus topology changed or unreadable during activation".into(),
                 ));
             }
             // A plugin may finalize its delay line only in setActive(true).

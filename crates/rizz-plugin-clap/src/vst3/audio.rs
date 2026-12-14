@@ -49,6 +49,7 @@ pub(crate) struct Controls {
     ui: Mutex<UiQueues>,
     failed: AtomicBool,
     suspended: AtomicBool,
+    invalid_parameters: AtomicBool,
 }
 
 impl Controls {
@@ -70,6 +71,7 @@ impl Controls {
             }),
             failed: AtomicBool::new(false),
             suspended: AtomicBool::new(false),
+            invalid_parameters: AtomicBool::new(false),
         })
     }
 
@@ -79,6 +81,7 @@ impl Controls {
 
     /// VST3 parameters use normalized values throughout, including automation.
     pub(crate) fn set(&self, id: u32, value: f64) -> Result<(), PluginError> {
+        self.check_parameters()?;
         if !(0.0..=1.0).contains(&value) || self.ids.binary_search(&id).is_err() {
             return Err(PluginError::Other("Invalid VST3 parameter or value".into()));
         }
@@ -108,6 +111,22 @@ impl Controls {
 
     pub(super) fn suspended(&self) -> bool {
         self.suspended.load(Ordering::Acquire)
+    }
+
+    // The retained editor handler and the checked-out processor share this
+    // ID generation. An ordinary restart cannot safely retarget queued edits.
+    pub(super) fn invalidate_parameters(&self) {
+        self.suspend(true);
+        self.invalid_parameters.store(true, Ordering::Release);
+    }
+
+    pub(super) fn check_parameters(&self) -> Result<(), PluginError> {
+        if self.invalid_parameters.load(Ordering::Acquire) {
+            return Err(PluginError::Unsupported(
+                "VST3 parameter IDs changed or unreadable; re-instantiate the plugin".into(),
+            ));
+        }
+        Ok(())
     }
 }
 

@@ -240,6 +240,7 @@ impl VstInstance {
     }
 
     pub(crate) fn take_processor(&mut self) -> Result<VstProcessor, PluginError> {
+        self.controls.check_parameters()?;
         let active = self.active.as_mut().ok_or(PluginError::NotActivated)?;
         if self.controls.suspended() {
             return Err(PluginError::ActivateFailed(
@@ -266,6 +267,7 @@ impl VstInstance {
     }
 
     pub(crate) fn try_set_param(&self, id: u32, value: f64) -> Result<(), PluginError> {
+        self.controls.check_parameters()?;
         let param = self
             .params
             .iter()
@@ -293,6 +295,25 @@ impl VstInstance {
             unsafe { controller.setParamNormalized(id, value) };
         }
     }
+
+    fn refresh_parameters(&mut self) -> Result<(), PluginError> {
+        self.controls.check_parameters()?;
+        if let Ok(new) = Parameter::read_all(&self.component)
+            && new
+                .iter()
+                .map(|p| p.info.id)
+                .eq(self.params.iter().map(|p| p.info.id))
+        {
+            self.params = new;
+            return Ok(());
+        }
+        // Keep the old queues alive until retirement, but never reuse their
+        // bindings or forward stale feedback to the remapped controller.
+        self.controls.invalidate_parameters();
+        self.params.clear();
+        self.changes.clear();
+        self.controls.check_parameters()
+    }
 }
 
 impl PluginInstance for VstInstance {
@@ -307,10 +328,15 @@ impl PluginInstance for VstInstance {
         }
         // No old checkout survives deactivation. Clear its latch *before*
         // negotiation so a reentrant restart cannot be erased on return.
+        self.controls.check_parameters()?;
         self.controls.suspend(false);
         let (latency, tail, tables) =
             self.component
                 .activate(sample_rate, max_block as i32, self.keyboard.is_some())?;
+        if let Err(error) = self.refresh_parameters() {
+            self.component.deactivate();
+            return Err(error);
+        }
         if self.controls.suspended() {
             self.component.deactivate();
             return Err(PluginError::ActivateFailed(
@@ -380,6 +406,7 @@ impl PluginInstance for VstInstance {
     }
 
     fn save_state(&mut self) -> Result<Vec<u8>, PluginError> {
+        self.controls.check_parameters()?;
         if self.controls.pending() || self.controls.failed() {
             return Err(PluginError::State(
                 "VST3 edits pending or processing failed; retry after processing".into(),
@@ -389,6 +416,7 @@ impl PluginInstance for VstInstance {
     }
 
     fn load_state(&mut self, bytes: &[u8]) -> Result<(), PluginError> {
+        self.controls.check_parameters()?;
         if self.is_active() {
             return Err(PluginError::AlreadyActivated);
         }
@@ -413,25 +441,19 @@ impl PluginInstance for VstInstance {
         if self.editor.as_mut().is_some_and(|editor| !editor.poll()) {
             self.close_editor();
         }
-        self.changes.extend(self.handler.changes());
-        for change in self.controls.take_changes() {
-            if let PluginParamChange::Value(id, value) = change {
-                self.update_controller(id, value);
-            }
-            self.changes.push(change);
-        }
         let mut requests = self.handler.requests();
-        if requests.params_rescan
-            && let Ok(new) = Parameter::read_all(&self.component)
-        {
-            if new
-                .iter()
-                .map(|p| p.info.id)
-                .eq(self.params.iter().map(|p| p.info.id))
-            {
-                self.params = new;
-            } else {
-                requests.restart = true;
+        if requests.params_rescan && self.refresh_parameters().is_err() {
+            requests.restart = true;
+        }
+        let edits = self.handler.changes();
+        let feedback = self.controls.take_changes();
+        if self.controls.check_parameters().is_ok() {
+            self.changes.extend(edits);
+            for change in feedback {
+                if let PluginParamChange::Value(id, value) = change {
+                    self.update_controller(id, value);
+                }
+                self.changes.push(change);
             }
         }
         requests.restart |= requests.latency_changed || self.controls.failed();

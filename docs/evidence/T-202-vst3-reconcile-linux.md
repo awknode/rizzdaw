@@ -57,3 +57,58 @@ native Windows probes, real plugins, full workspace/PowerShell gate, GUI,
 hardware and persistence fault injection. The baseline host still has the
 pre-CR-006 insertion gate. No new contracts or dependencies requested.
 I did not access forbidden sources (§0.2).
+
+## Post-integration review — `eacb397` (0.8.3)
+
+The earlier integration boundary above describes the initial patch. This
+follow-up used the merged CR-006 gates and all seven production classes.
+Three additional **optional** cases bring `RIZZ_VST3_LAYOUTS=1` to 17 classes.
+
+- `SetupWidth` changes output width 2 → 4 in setup without changing counts.
+  `ActiveRole` changes main → aux in `setActive(true)` at the same width.
+  Production re-reads physical audio widths, routed main roles and the
+  instrument note input after negotiation, setup and activation. It compares
+  all audio widths to the negotiated layout and checks event counts across
+  activation. Failure after `setActive` deactivates and unwinds enabled buses
+  in reverse order. `ActiveRole` rejects retries with buses left on; the test
+  verifies that retry renders the expected signal under the allocator guard.
+- `Remap` reports a new parameter ID with an edit pending. On rescan or
+  activation, changed or unreadable ID tables permanently suspend that
+  instance. Stale feedback is drained without forwarding, parameter metadata
+  is cleared, and state, edits and checkout fail until **re-instantiation**.
+  This avoids reinterpreting queued edits or replacing controls underneath an
+  editor handler or processor. An ordinary restart cannot clear the latch.
+  The test checks silence under the allocation guard, retirement, failed
+  restart checkout, rejected edits and successful fresh-instance playback.
+
+Red and green (same command): exit 101 before fixes, with both invalid
+topologies accepted and stale checkout succeeding after retirement; then
+exit 0, all three passed.
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo test --locked -p rizz-plugin-clap --test vst3_layout review_
+```
+
+Integrated Linux checks, all exit 0. Library 28 passed, one existing optional
+mono CLAP test ignored (`RIZZ_MONO_PULSE`); `vst3` 9/9 and `vst3_layout`
+11/11. Both fixture runs reported 11/11 (mode-specific tests return early
+in the other configuration). Cargo still reports unused workspace entries.
+
+```sh
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo test --locked -p rizz-plugin-clap --lib --test vst3 --test vst3_layout
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo test --locked --manifest-path test-support/rizz-vst3-fixture/Cargo.toml
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RIZZ_VST3_LAYOUTS=1 cargo test --locked --manifest-path test-support/rizz-vst3-fixture/Cargo.toml
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo clippy --locked -p rizz-plugin-clap --all-targets -- -D warnings
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 RIZZ_VST3_LAYOUTS=1 cargo clippy --locked --manifest-path test-support/rizz-vst3-fixture/Cargo.toml --all-targets -- -D warnings
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo fmt --check -p rizz-plugin-clap
+bash /tmp/opencode/rd-env env CARGO_TARGET_DIR=$PWD/target CARGO_BUILD_JOBS=1 cargo fmt --check --manifest-path test-support/rizz-vst3-fixture/Cargo.toml
+git diff --check
+```
+
+Risks: ID remaps are detected at UI rescan or activation. In-flight calls
+cannot be revoked. Parameter order changes also require re-instantiation;
+pending edits cannot be carried to a new instance. Extra metadata queries
+are on the UI thread. Real-plugin compatibility with post-activation queries,
+Windows probes, PowerShell/workspace gate, GUI and hardware remain unverified.
+No contract, dependency or host-service changes. I did not access forbidden
+sources (§0.2).

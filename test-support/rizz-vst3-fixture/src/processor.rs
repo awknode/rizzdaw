@@ -144,6 +144,9 @@ impl IAudioProcessorTrait for Plugin {
     }
 
     unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
+        if self.class.case == Case::SetupWidth {
+            self.layout.switched.store(true, Relaxed);
+        }
         let Some(setup) = (unsafe { setup.as_ref() }) else {
             return kInvalidArgument;
         };

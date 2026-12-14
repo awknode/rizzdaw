@@ -11,6 +11,9 @@ hosting. Its eight commercial classes passed the Windows matrix per
 Those results apply to the release. T-202 merged that history at `18a4a77`,
 including the released VST3 guide, CR-006/007, cache v2, editor and production defaults. The
 architecture gain and experimental layout decisions are now CR-011/012.
+`be21ec5` includes the upstream [0.8.3 publication record](../evidence/windows-production-083.md)
+from `eb6a407`. See [merged tests and review findings](../evidence/T-202-linux.md#windows-083-reconciliation--linux-checks)
+for the remaining adapter, quarantine and export checks before preview promotion.
 
 ## Dispatch
 

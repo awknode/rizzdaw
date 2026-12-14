@@ -27,7 +27,7 @@ fn factory_bus_and_parameter_contracts() {
             .cast::<IPluginFactory2>()
             .unwrap();
         let layouts = option_env!("RIZZ_VST3_LAYOUTS") == Some("1");
-        let count = if layouts { 14 } else { 7 };
+        let count = if layouts { 17 } else { 7 };
         assert_eq!(factory.countClasses(), count);
         let mut info: PClassInfo2 = zeroed();
         assert_ne!(factory.getClassInfo2(count, &mut info), kResultOk);
@@ -268,6 +268,9 @@ fn optional_layout_inventory() {
             (11, 1, 1, 0), // switches to notes on decline
             (12, 1, 1, 0), // I/O restart
             (13, 0, 1, 1), // dense feedback
+            (14, 1, 1, 0), // width changes during setup
+            (15, 1, 1, 0), // role changes during activation
+            (16, 1, 1, 0), // parameter IDs change
         ] {
             let c = instance(index);
             assert_eq!(c.getBusCount(AUDIO, INPUT), ins);

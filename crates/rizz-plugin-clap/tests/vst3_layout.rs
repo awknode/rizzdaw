@@ -70,7 +70,7 @@ fn scan() -> ScanCache {
             .probe(path)
             .into_status(),
     });
-    assert_eq!(cache.plugins().count(), 14, "{cache:?}");
+    assert_eq!(cache.plugins().count(), 17, "{cache:?}");
     cache
 }
 
@@ -81,6 +81,80 @@ fn cid(cache: &ScanCache, name: &str) -> String {
 fn clock() -> PluginTransport {
     let map = ConstantTempoMap::new(TempoBpm::new(120.).unwrap(), 48_000).unwrap();
     PluginTransport::new(&map, 23_994, true, Some((0, 48_000)))
+}
+
+#[test]
+fn review_setup_width_change_blocks_checkout() {
+    if !run("review_setup_width_change_blocks_checkout", None) {
+        return;
+    }
+    let cache = scan();
+    let mut host = PluginHostService::new_with_clap(cache.clone());
+    let id = host.instantiate(&cid(&cache, "SetupWidth")).unwrap();
+    assert!(host.checkout_processor(id, 48_000, 4).is_err());
+}
+
+#[test]
+fn review_activation_role_change_rolls_back_all_buses() {
+    if !run("review_activation_role_change_rolls_back_all_buses", None) {
+        return;
+    }
+    let cache = scan();
+    let mut host = PluginHostService::new_with_clap(cache.clone());
+    let id = host.instantiate(&cid(&cache, "ActiveRole")).unwrap();
+    assert!(host.checkout_processor(id, 48_000, 4).is_err());
+    let (mut p, _) = host.checkout_processor(id, 48_000, 4).unwrap();
+    let mut l = [0.; 5];
+    assert_no_alloc(|| p.process_at(&[&[1.; 5]], &mut [&mut l], 5, &[], clock()));
+    assert_eq!(l, [0.5; 5]);
+}
+
+#[test]
+fn review_parameter_remap_requires_reinstantiation_after_retirement() {
+    if !run(
+        "review_parameter_remap_requires_reinstantiation_after_retirement",
+        None,
+    ) {
+        return;
+    }
+    let cache = scan();
+    let mut host = PluginHostService::new_with_clap(cache.clone());
+    let class = cid(&cache, "Remap");
+    let id = host.instantiate(&class).unwrap();
+    let (mut p, _) = host.checkout_processor(id, 48_000, 4).unwrap();
+    host.set_param(id, 1, 0.25).unwrap();
+    let events = host.poll();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, PluginHostEvent::RestartRequested {instance} if *instance == id))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, PluginHostEvent::ParamsRescan {instance} if *instance == id))
+    );
+    let mut l = [1.; 5];
+    assert_no_alloc(|| p.process_at(&[&[1.; 5]], &mut [&mut l], 5, &[], clock()));
+    assert_eq!(l, [0.; 5]);
+    host.restart_instance(id).unwrap();
+    drop(p);
+    host.poll();
+    let error = host
+        .checkout_processor(id, 48_000, 4)
+        .err()
+        .expect("stale checkout");
+    assert!(error.to_string().contains("re-instantiate"), "{error}");
+    assert!(host.generic_params(id).unwrap().is_empty());
+    assert!(host.set_param(id, 1, 0.5).is_err());
+    assert!(host.set_param(id, 42, 0.5).is_err());
+    assert!(host.capture_state(id).is_err());
+    host.remove_instance(id);
+    let fresh = host.instantiate(&class).unwrap();
+    assert_eq!(host.generic_params(fresh).unwrap()[0].info.id, 1);
+    let (mut p, _) = host.checkout_processor(fresh, 48_000, 4).unwrap();
+    assert_no_alloc(|| p.process_at(&[&[1.; 5]], &mut [&mut l], 5, &[], clock()));
+    assert_eq!(l, [0.5; 5]);
 }
 
 #[test]

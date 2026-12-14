@@ -3,47 +3,65 @@
 use super::*;
 use rizz_core::TempoBpm;
 use rizz_media::DecodedBuffer;
-use rizz_media::stretch::{Transform, process};
-use rizz_ui::views::arrange::Stretch;
+use rizz_media::stretch::{Estimate, Transform, estimate, process};
 use std::{fs, io::BufWriter};
+
+mod native;
+pub(crate) use native::Native;
 
 #[cfg(test)]
 mod tests;
 
-const STALE: &str = "Clip or tempo changed. Select the audio clip and render again.";
+const STALE: &str = "Clip, source or tempo changed. Select the audio clip and render again.";
 
 #[derive(Clone)]
 pub(crate) struct Edit {
     track: TrackId,
     original: Arc<Clip>,
+    media: Arc<MediaRef>,
+    // Only the queued publication owns this ticket. Dropping the batch,
+    // invalidating the binding or pressing Stop cancels the worker too.
+    ticket: Option<Arc<u64>>,
     tempo: TempoBpm,
     length: Ticks,
     transform: Transform,
 }
 
 impl Media {
-    pub(crate) fn stretch(
-        &mut self,
-        request: Stretch,
-        doc: &Document,
-        folder: PathBuf,
-        audio: &Audio,
-    ) -> Result<(), String> {
-        let edit = Edit::new(
-            doc,
-            request.clip,
-            f64::from(request.percent) / 100.,
-            Transform {
-                semitones: request.semitones,
-                ..Default::default()
-            },
-        )?;
-        self.print_stretch(edit, folder, audio)
+    fn pending_stretch(&mut self) -> Option<&mut Edit> {
+        self.loading
+            .iter_mut()
+            .find_map(|batch| match &mut batch.drop {
+                Some(DropAt::Stretch(edit)) => Some(edit),
+                _ => None,
+            })
+    }
+
+    pub(crate) fn printing_stretch(&self) -> bool {
+        self.loading.iter().any(
+            |batch| matches!(&batch.drop, Some(DropAt::Stretch(edit)) if edit.ticket.is_some()),
+        )
+    }
+
+    pub(crate) fn stop_stretch(&mut self) {
+        if let Some(edit) = self.pending_stretch() {
+            edit.ticket = None;
+        }
+    }
+
+    pub(crate) fn refresh_stretch(&mut self, doc: &Document, generation: u64) {
+        if let Some(edit) = self.pending_stretch()
+            && (edit.ticket.as_deref() != Some(&generation) || !edit.matches(doc))
+        {
+            edit.ticket = None;
+        }
     }
 
     pub(crate) fn print_stretch(
         &mut self,
-        edit: Edit,
+        mut edit: Edit,
+        source: Native,
+        generation: u64,
         folder: PathBuf,
         audio: &Audio,
     ) -> Result<(), String> {
@@ -55,14 +73,14 @@ impl Media {
         {
             return Err("Choose a different duration, pitch, direction or warp position.".into());
         }
-        let source = audio
-            .cache
-            .native(edit.original.media())
-            .ok_or("Wait for audio to load or locate the missing file.")?;
+        source.verify(&edit.media)?;
         let snapshot = edit.clone();
+        let ticket = Arc::new(generation);
+        let worker = Arc::downgrade(&ticket);
+        edit.ticket = Some(ticket);
         self.render_import(DropAt::Stretch(edit), audio, move || {
             snapshot
-                .render(&source, folder)
+                .render(&source, folder, &|| worker.strong_count() != 0)
                 .map_err(|error| format!("Audio clip unchanged · {error}"))
         })
     }
@@ -108,6 +126,8 @@ impl Edit {
             .ok_or("Clip is too long")?;
         Ok(Self {
             track: track.id(),
+            media: doc.media().get(&original.media()).ok_or(STALE)?.clone(),
+            ticket: None,
             original,
             tempo: doc.tempo(),
             length,
@@ -115,9 +135,25 @@ impl Edit {
         })
     }
 
-    pub(crate) fn range(&self, source: &DecodedBuffer) -> Result<(usize, usize, usize), String> {
-        let map =
-            ConstantTempoMap::new(self.tempo, source.sample_rate()).map_err(|e| e.to_string())?;
+    pub(crate) fn rate(&self) -> u32 {
+        self.media.native_rate()
+    }
+
+    pub(crate) fn media_id(&self) -> MediaId {
+        self.original.media()
+    }
+
+    fn matches(&self, doc: &Document) -> bool {
+        doc.tempo() == self.tempo
+            && doc.media().get(&self.media_id()) == Some(&self.media)
+            && doc
+                .track(self.track)
+                .and_then(|lane| lane.clip(self.original.id()))
+                == Some(&self.original)
+    }
+
+    fn range(&self) -> Result<(usize, usize, usize), String> {
+        let map = ConstantTempoMap::new(self.tempo, self.rate()).map_err(|e| e.to_string())?;
         let start = self.original.start();
         let frames = |length| {
             let n = map.ticks_to_samples(start + length).get() - map.ticks_to_samples(start).get();
@@ -130,28 +166,65 @@ impl Edit {
         let offset = usize::try_from(self.original.source_offset().get()).map_err(|_| STALE)?;
         let input = frames(self.original.length())?;
         let output = frames(self.length)?;
-        if offset >= source.frames() {
+        if offset as u64 >= self.media.length_frames() {
             return Err("The clip starts past the end of its media. Trim the clip first.".into());
         }
         Ok((offset, input, output))
     }
 
-    pub(crate) fn audio(&self, source: &DecodedBuffer) -> Result<Vec<Vec<f32>>, String> {
-        let (offset, input, output) = self.range(source)?;
-        process(source, offset, input, output, &self.transform)
+    pub(crate) fn estimate(
+        &self,
+        source: &Native,
+        active: &dyn Fn() -> bool,
+    ) -> Result<Estimate, String> {
+        source.verify(&self.media)?;
+        let (offset, input, _) = self.range()?;
+        let frames = input.min((self.rate() as usize).saturating_mul(30));
+        source.with_trim(offset, frames, active, |buffer, start| {
+            Ok(estimate(buffer, start, frames))
+        })
     }
 
-    fn render(&self, source: &DecodedBuffer, folder: PathBuf) -> Result<PathBuf, String> {
-        let channels = self.audio(source)?;
-        let folder = std::path::absolute(folder).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-        let path = folder.join(format!("Stretch {}.wav", uuid::Uuid::new_v4()));
-        let file = fs::File::create_new(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut partial = Unpublished(Some(path.clone()));
-        write(file, source.sample_rate(), &channels)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        partial.0 = None;
-        Ok(path)
+    fn transform<T>(
+        &self,
+        source: &Native,
+        active: &dyn Fn() -> bool,
+        finish: impl FnOnce(Vec<Vec<f32>>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        source.verify(&self.media)?;
+        let (offset, input, output) = self.range()?;
+        source.with_trim(offset, input, active, |buffer, start| {
+            let channels = process(buffer, start, input, output, &self.transform)?;
+            native::check(active)?;
+            finish(channels)
+        })
+    }
+
+    pub(crate) fn audio(
+        &self,
+        source: &Native,
+        active: &dyn Fn() -> bool,
+    ) -> Result<Vec<Vec<f32>>, String> {
+        self.transform(source, active, Ok)
+    }
+
+    fn render(
+        &self,
+        source: &Native,
+        folder: PathBuf,
+        active: &dyn Fn() -> bool,
+    ) -> Result<PathBuf, String> {
+        let mut partial = self.transform(source, active, |channels| {
+            let folder = std::path::absolute(folder).map_err(|e| e.to_string())?;
+            fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            let path = folder.join(format!("Stretch {}.wav", uuid::Uuid::new_v4()));
+            let file =
+                fs::File::create_new(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let partial = Unpublished(Some(path.clone()));
+            write(file, self.rate(), &channels).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok(partial)
+        })?;
+        partial.0.take().ok_or_else(|| STALE.into())
     }
 
     pub(super) fn commit(
@@ -163,8 +236,11 @@ impl Edit {
         let old = &self.original;
         let lane = doc.track(self.track).ok_or(STALE)?;
         rizz_engine::freeze::ensure_editable(lane)?;
-        if doc.tempo() != self.tempo || lane.clip(old.id()) != Some(old) {
+        if !self.matches(doc) {
             return Err(STALE.into());
+        }
+        if self.ticket.is_none() {
+            return Err("Stretch cancelled or source reloaded. Clip unchanged.".into());
         }
         let scale = |fade: Ticks| {
             let n = i128::from(old.length().get());
