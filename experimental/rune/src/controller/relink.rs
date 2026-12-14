@@ -1,0 +1,181 @@
+//! A failed Open has no controller. Keep its repair draft independent of the
+//! live project, and publish only through the create-new sibling writer.
+use super::project;
+use anyhow::{Context, Result, ensure};
+use rizz_core::{MediaRef, ProjectId};
+use rizz_persist::LoadedProject;
+use rizz_persist::paths::{
+    MediaLocation, RelocateCheck, canonical_path, check_relocated, hash_file, project_dir,
+    relative_path, resolve_verified_media,
+};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+pub struct Issue {
+    pub media: Arc<MediaRef>,
+    pub reason: &'static str,
+    pub replacement: Option<PathBuf>,
+}
+
+pub struct Repair {
+    source: PathBuf,
+    digest: String,
+    loaded: LoadedProject,
+    issues: Vec<Issue>,
+}
+
+impl Repair {
+    pub fn inspect(path: &Path) -> Result<Option<Self>> {
+        let source = std::path::absolute(path)?;
+        let name = source
+            .file_name()
+            .context("Missing filename")?
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        ensure!(
+            source.is_file() && (name.ends_with(".rizz") || name.ends_with(".rizz.json")),
+            "Expected a project file"
+        );
+        let digest = hash_file(&source)?;
+        let loaded = project::load(&source)?;
+        let mut issues = Vec::new();
+        for media in loaded.document.media().values() {
+            let reason = match resolve_verified_media(media, Some(&source)) {
+                Ok(MediaLocation::Missing) => "Missing",
+                Err(_) => "Changed or unreadable",
+                Ok(_) => continue,
+            };
+            issues.push(Issue {
+                media: media.clone(),
+                reason,
+                replacement: None,
+            });
+        }
+        issues.sort_by(|a, b| a.media.path_absolute().cmp(b.media.path_absolute()));
+        Ok((!issues.is_empty()).then_some(Self {
+            source,
+            digest,
+            loaded,
+            issues,
+        }))
+    }
+
+    pub fn source(&self) -> &Path {
+        &self.source
+    }
+
+    pub fn issues(&self) -> &[Issue] {
+        &self.issues
+    }
+
+    pub fn locate(&mut self, index: usize, path: &Path) -> Result<()> {
+        let issue = self.issues.get_mut(index).context("Unknown media")?;
+        let path = canonical_path(path)?;
+        ensure!(
+            path.is_file() && path.to_str().is_some(),
+            "Choose a regular file with a UTF-8 path"
+        );
+        ensure!(
+            check_relocated(&issue.media, &path)? == RelocateCheck::Match,
+            "Hash mismatch. Choose an exact copy of the original audio."
+        );
+        issue.replacement = Some(path);
+        Ok(())
+    }
+
+    pub fn publish(&self, rate: u32) -> Result<PathBuf> {
+        let dir = canonical_path(&project_dir(&self.source))?;
+        let mut doc = (*self.loaded.document).clone();
+        for item in &self.issues {
+            let path = item
+                .replacement
+                .as_deref()
+                .context("Locate all missing audio first")?;
+            let media = (*item.media)
+                .clone()
+                .with_path_absolute(path.to_str().context("Invalid path")?)
+                .with_path_relative(relative_path(path, &dir));
+            doc = doc.with_media(Arc::new(media));
+        }
+        let target = dir.join(format!("Rune Relinked {}.rizz", ProjectId::new()));
+        // Recheck every reference (including previously healthy ones) and
+        // validate native metadata from the same bytes used for decoding.
+        project::decode(&doc, &target, rate, &mut Vec::new())?;
+        ensure!(
+            hash_file(&self.source)? == self.digest,
+            "Project changed. Open it again."
+        );
+        project::publish(&self.source, &target, &doc, &self.loaded.extensions)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::controller::Controller;
+    use serde_json::{Value, json};
+    use std::fs;
+
+    struct Folder(PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn repair_json_and_binary_only_with_original_bytes() -> Result<()> {
+        let dir = Folder(std::env::temp_dir().join(format!("relink-{}", ProjectId::new())));
+        fs::create_dir(&dir.0)?;
+        let source = dir.0.join("song.rizz.json");
+        let mut file: Value = serde_json::from_str(include_str!(
+            "../../../../examples/afterglow/Afterglow.rizz.json"
+        ))?;
+        let project = &mut file["project"];
+        project["tracks"] = json!([project["tracks"][0]]);
+        project["media"] = json!([project["media"][0]]);
+        project["extensions"]["test"] = json!("keep");
+        fs::write(&source, serde_json::to_vec(&file)?)?;
+        let original = fs::read(&source)?;
+        let wav = include_bytes!("../../../../examples/afterglow/break.wav");
+        let moved = dir.0.join("renamed.wav");
+        let mut repair = Repair::inspect(&source)?.unwrap();
+        assert!(repair.publish(48000).is_err());
+        fs::write(&moved, b"wrong")?;
+        assert!(repair.locate(0, &moved).is_err());
+        fs::write(&moved, wav)?;
+        repair.locate(0, &moved)?;
+        fs::write(&moved, b"changed after selection")?;
+        assert!(repair.publish(48000).is_err());
+        assert_eq!(fs::read_dir(&dir.0)?.count(), 2);
+        fs::write(&moved, wav)?;
+        let copy = repair.publish(48000)?;
+        assert!(Repair::inspect(&copy)?.is_none());
+        let ctl = Controller::open(&copy, true)?;
+        let id = repair.issues()[0].media.id();
+        assert_eq!(ctl.native_audio(id).unwrap().frames(), 192000);
+        assert_eq!(
+            ctl.project().media()[&id].path_relative(),
+            Some("renamed.wav")
+        );
+        assert_eq!(
+            ctl.project().passthrough(),
+            repair.loaded.document.passthrough()
+        );
+        drop(ctl);
+        let saved = fs::read(&copy)?;
+        let second = dir.0.join("again.wav");
+        fs::rename(&moved, &second)?;
+        fs::write(&moved, b"different")?;
+        let mut repair = Repair::inspect(&copy)?.unwrap();
+        repair.locate(0, &second)?;
+        let next = repair.publish(48000)?;
+        assert_ne!(next, copy);
+        assert!(Repair::inspect(&next)?.is_none());
+        assert_eq!(fs::read(&copy)?, saved);
+        assert_eq!(fs::read(&source)?, original);
+        assert_eq!(fs::read(&moved)?, b"different");
+        assert_eq!(fs::read(&second)?.as_slice(), wav.as_slice());
+        Ok(())
+    }
+}
