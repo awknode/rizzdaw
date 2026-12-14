@@ -61,10 +61,10 @@ fn origin(id: ClipId, map: &Fields) -> Result<Option<ClipId>> {
     ))
 }
 
-fn overlay(doc: &Document, source: &Clip, span: Range<i64>) -> Result<Clip> {
+fn overlay_offset(doc: &Document, source: &Clip, start: i64) -> Result<Samples> {
     let media = doc.media().get(&source.media()).context("Missing take")?;
     let map = ConstantTempoMap::new(doc.tempo(), media.native_rate())?;
-    let delta = map.ticks_to_samples(Ticks(span.start - source.start().get()));
+    let delta = map.ticks_to_samples(Ticks(start - source.start().get()));
     let offset = source
         .source_offset()
         .get()
@@ -74,6 +74,10 @@ fn overlay(doc: &Document, source: &Clip, span: Range<i64>) -> Result<Clip> {
         offset >= 0 && (offset as u64) < media.length_frames(),
         "Outside take media"
     );
+    Ok(Samples(offset))
+}
+
+fn overlay_fades(source: &Clip, span: Range<i64>) -> (Ticks, Ticks) {
     let len = span.end - span.start;
     let head = if span.start == source.start().get() {
         source.fade_in().get().min(len)
@@ -85,13 +89,20 @@ fn overlay(doc: &Document, source: &Clip, span: Range<i64>) -> Result<Clip> {
     } else {
         0
     };
+    (Ticks(head), Ticks(tail))
+}
+
+fn overlay(doc: &Document, source: &Clip, span: Range<i64>) -> Result<Clip> {
+    let len = span.end - span.start;
+    let offset = overlay_offset(doc, source, span.start)?;
+    let (head, tail) = overlay_fades(source, span.clone());
     let id = ClipId::new();
     let data = json!({(COMP): [id.to_string(), source.id().to_string()]});
     Ok(
         Clip::new(id, source.media(), Ticks(span.start), Ticks(len))?
-            .with_source_offset(Samples(offset))?
+            .with_source_offset(offset)?
             .with_gain_db(source.gain_db())?
-            .with_fades(Ticks(head), Ticks(tail), source.fade_shape())?
+            .with_fades(head, tail, source.fade_shape())?
             .with_color(source.color())
             .with_name(format!("Comp · {}", source.name()))
             .with_passthrough(Passthrough::from_json(data.to_string())),
@@ -99,6 +110,23 @@ fn overlay(doc: &Document, source: &Clip, span: Range<i64>) -> Result<Clip> {
 }
 
 impl DocumentController {
+    pub(super) fn ensure_no_comps(&self) -> Result<()> {
+        for clip in self.project().tracks().iter().flat_map(|t| t.clips()) {
+            let embedded = clip
+                .passthrough()
+                .as_json()
+                .map(serde_json::from_str::<Value>)
+                .transpose()?;
+            let legacy = self.extensions.clips.get(&clip.id());
+            ensure!(
+                legacy.is_none_or(|m| !m.contains_key(COMP))
+                    && embedded.is_none_or(|m| m.get(COMP).is_none()),
+                "Revert comps before changing tempo"
+            );
+        }
+        Ok(())
+    }
+
     fn comp_track(&self, id: ClipId) -> Result<(usize, &Track, usize)> {
         let (n, track, index) = self
             .project()
@@ -117,7 +145,7 @@ impl DocumentController {
         Ok((n, track, index))
     }
 
-    fn pass_fields(&self, clip: &Clip) -> Result<Fields> {
+    fn check_coverage(&self, clip: &Clip) -> Result<()> {
         let media = self
             .project()
             .media()
@@ -133,6 +161,11 @@ impl DocumentController {
                 .is_some_and(|n| n >= 0 && (n as u64) < media.length_frames()),
             "Clip extends beyond its recording"
         );
+        Ok(())
+    }
+
+    fn pass_fields(&self, clip: &Clip) -> Result<Fields> {
+        self.check_coverage(clip)?;
         fields(clip.passthrough(), self.extensions.clips.get(&clip.id()))
     }
 
@@ -223,7 +256,8 @@ impl DocumentController {
     pub fn take_stack(&self, selected: ClipId) -> Result<TakeStack<'_>> {
         let (n, track, i) = self.comp_track(selected)?;
         let clips = track.clips();
-        let id = origin(selected, &self.pass_fields(&clips[i])?)?.unwrap_or(selected);
+        let metadata = |c: &Clip| fields(c.passthrough(), self.extensions.clips.get(&c.id()));
+        let id = origin(selected, &metadata(&clips[i])?)?.unwrap_or(selected);
         let source = track.clip(id).context("Missing comp source")?;
         let start = source.start().get();
         let end = source.end().get();
@@ -238,7 +272,7 @@ impl DocumentController {
         let mut regions = Vec::new();
         let mut index = BTreeMap::new();
         for c in &clips[first..stop] {
-            let map = self.pass_fields(c)?;
+            let map = metadata(c)?;
             ensure!(!map.contains_key(XFADE), "Resolve crossfade first");
             if let Some(from) = origin(c.id(), &map)? {
                 let take: usize = *index.get(&from).context("Unknown comp source")?;
@@ -270,6 +304,13 @@ impl DocumentController {
         if cursor < end {
             regions.push((takes.len() - 1, cursor..end));
         }
+        // Keep Revert reachable for older projects retimed after comping.
+        // Without cuts there is nothing to recover; require playable takes.
+        if first + takes.len() == stop {
+            for take in &takes {
+                self.check_coverage(take)?;
+            }
+        }
         Ok(TakeStack {
             track: n,
             overlays: first + takes.len()..stop,
@@ -291,6 +332,23 @@ impl DocumentController {
         let full = base.start().get()..base.end().get();
         let (take, span, label) = match range {
             Some(span) => {
+                if !stack.overlays.is_empty() {
+                    for pass in &stack.takes {
+                        self.check_coverage(pass)?;
+                    }
+                    let cuts =
+                        &self.project().tracks()[stack.track].clips()[stack.overlays.clone()];
+                    let picks = stack.regions.iter().filter(|(p, _)| *p != latest);
+                    for ((pass, region), cut) in picks.zip(cuts) {
+                        self.check_coverage(cut)?;
+                        let offset =
+                            overlay_offset(self.project(), stack.takes[*pass], region.start)?;
+                        ensure!(
+                            cut.source_offset() == offset,
+                            "Comp timing changed; revert comp first"
+                        );
+                    }
+                }
                 ensure!(
                     !span.is_empty() && span.start >= full.start && span.end <= full.end,
                     "Region outside take"
@@ -338,9 +396,16 @@ impl DocumentController {
                 clips.push(Arc::new(overlay(self.project(), stack.takes[pass], r)?));
             }
         }
-        for c in old.values() {
+        for (&(pass, start, end), c) in &old {
+            let take = stack.takes[pass];
             ensure!(
-                self.pass_fields(c)?.len() == 1,
+                c.gain_db() == take.gain_db()
+                    && c.fade_shape() == take.fade_shape()
+                    && (c.fade_in(), c.fade_out()) == overlay_fades(take, start..end),
+                "Restore the cut's original gain and fades before replacing it"
+            );
+            ensure!(
+                fields(c.passthrough(), self.extensions.clips.get(&c.id()))?.len() == 1,
                 "Cut has additional metadata; cannot replace safely"
             );
         }
@@ -412,6 +477,56 @@ mod tests {
         assert_eq!(copy.project().tracks()[0].clips().len(), 2);
         assert!(copy.undo()?);
         assert_eq!(copy.take_stack(a)?.regions.len(), 5);
+        Ok(())
+    }
+
+    #[test]
+    fn customized_cuts_survive_unrelated_picks_and_block_replacement() -> Result<()> {
+        let (_dir, mut ctl, a, b) = fixture(0, |_| {})?;
+        ctl.comp_take(a, Some(960..3840))?;
+        let cut = ctl.project().tracks()[0].clips()[2].id();
+        ctl.set_clip_gain(cut, -9.)?;
+        ctl.comp_take(a, Some(4800..5760))?;
+        assert_eq!(
+            ctl.project().tracks()[0].clip(cut).unwrap().gain_db().get(),
+            -9.
+        );
+        let before = ctl.project().clone();
+        assert!(ctl.comp_take(b, Some(1920..2880)).is_err());
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        ctl.set_clip_gain(cut, -3.)?;
+        ctl.set_fade(cut, 120, 240, rizz_core::FadeShape::Linear)?;
+        let before = ctl.project().clone();
+        assert!(ctl.comp_take(b, Some(1920..2880)).is_err());
+        assert!(ctl.comp_take(a, None).is_err());
+        assert!(Arc::ptr_eq(ctl.project(), &before));
+        Ok(())
+    }
+
+    #[test]
+    fn tempo_guard_tracks_live_markers_and_allows_recovery() -> Result<()> {
+        for bpm in [60., 180.] {
+            let (_dir, mut ctl, a, b) = fixture(0, |_| {})?;
+            ctl.comp_take(a, Some(960..6720))?;
+            let before = ctl.project().clone();
+            ctl.set_tempo(120.)?;
+            assert!(ctl.set_tempo(bpm).is_err());
+            assert!(Arc::ptr_eq(ctl.project(), &before));
+
+            // Simulate a legacy tempo edit: either past EOF or still within
+            // the recording but at the wrong native offset.
+            ctl.edit(rizz_core::edit::EditCommand::SetTempo { bpm })?;
+            let mut loaded = DocumentController::open(ctl.save_copy()?, true)?;
+            let cut = loaded.project().tracks()[0].clips()[2].id();
+            assert_eq!(loaded.take_stack(cut)?.takes.len(), 2);
+            assert!(loaded.comp_take(b, Some(1920..2880)).is_err());
+            assert!(loaded.set_tempo(120.).is_err());
+            assert!(!loaded.undo_stack().can_undo());
+            loaded.comp_take(a, None)?;
+            assert_eq!(loaded.project().tracks()[0].clips().len(), 2);
+            loaded.set_tempo(120.)?;
+            assert_eq!(loaded.project().tempo().get(), 120.);
+        }
         Ok(())
     }
 
