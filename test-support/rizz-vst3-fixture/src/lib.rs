@@ -104,7 +104,7 @@ static CLASSES: [Descriptor; 7] = [
     },
 ];
 
-static LAYOUTS: [Descriptor; 17] = [
+static LAYOUTS: [Descriptor; 18] = [
     GAIN,
     SYNTH,
     layout::descriptor(3, "Key", Case::Key, false),
@@ -125,6 +125,7 @@ static LAYOUTS: [Descriptor; 17] = [
     layout::descriptor(15, "SetupWidth", Case::SetupWidth, false),
     layout::descriptor(16, "ActiveRole", Case::ActiveRole, false),
     layout::descriptor(17, "Remap", Case::Remap, false),
+    layout::descriptor(18, "ActiveWidth", Case::ActiveWidth, false),
 ];
 
 fn classes() -> &'static [Descriptor] {
@@ -360,6 +361,9 @@ impl IComponentTrait for Plugin {
                 ("Changed", 4)
             }
             (AUDIO, OUTPUT) if self.class.case == Case::ActiveRole => ("Changed", 2),
+            (AUDIO, OUTPUT) if self.class.case == Case::ActiveWidth => {
+                ("Changed", self.arrangement(dir, index).count_ones() as i32)
+            }
             (AUDIO, _) if self.class.case == Case::Mono => ("Mono", 1),
             (AUDIO, INPUT) if aux && self.class.case.released() => ("Aux In", 2),
             (AUDIO, OUTPUT) if aux && self.class.case.released() => ("Aux Out", 2),
@@ -407,7 +411,10 @@ impl IComponentTrait for Plugin {
             return kInvalidArgument;
         }
         // A retry must find both buses off after reversing activation.
-        if self.class.case == Case::ActiveRole && state != 0 && bus.load(Relaxed) {
+        if matches!(self.class.case, Case::ActiveRole | Case::ActiveWidth)
+            && state != 0
+            && bus.load(Relaxed)
+        {
             return kResultFalse;
         }
         if self.class.case == Case::Fail
@@ -441,7 +448,7 @@ impl IComponentTrait for Plugin {
                 return kResultFalse;
             }
             self.layout.active.store(state != 0, Relaxed);
-            if self.class.case == Case::ActiveRole && state == 0 {
+            if matches!(self.class.case, Case::ActiveRole | Case::ActiveWidth) && state == 0 {
                 self.layout.switched.store(true, Relaxed);
             }
             if self.class.case == Case::Restart {

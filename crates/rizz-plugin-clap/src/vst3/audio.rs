@@ -120,8 +120,12 @@ impl Controls {
         self.invalid_parameters.store(true, Ordering::Release);
     }
 
+    pub(super) fn parameters_valid(&self) -> bool {
+        !self.invalid_parameters.load(Ordering::Acquire)
+    }
+
     pub(super) fn check_parameters(&self) -> Result<(), PluginError> {
-        if self.invalid_parameters.load(Ordering::Acquire) {
+        if !self.parameters_valid() {
             return Err(PluginError::Unsupported(
                 "VST3 parameter IDs changed or unreadable; re-instantiate the plugin".into(),
             ));

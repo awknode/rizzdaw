@@ -77,6 +77,7 @@ impl Layout {
     }
 }
 
+#[derive(PartialEq, Eq)]
 struct Inspection {
     inventory: Inventory,
     arrangements: [[SpeakerArrangement; MAX_PORTS]; 2],
@@ -595,12 +596,13 @@ impl Component {
                     "VST3 setupProcessing failed".into(),
                 ));
             }
-            let (tables, events) = if let Some(policy) = self.policy {
+            let (tables, events, inspected) = if let Some(policy) = self.policy {
                 let layout = self.inspect()?;
                 let plan = layout.plan(instrument, policy, block as usize)?;
                 (
                     super::audio::Tables::new(&plan, block as usize),
                     layout.events,
+                    Some(layout),
                 )
             } else {
                 let events = self.verify_production(&negotiated, instrument)?;
@@ -611,6 +613,7 @@ impl Component {
                 (
                     super::audio::Tables::production(counts, instrument, block as usize),
                     events,
+                    None,
                 )
             };
             if instrument && events[0] == 0 {
@@ -634,10 +637,13 @@ impl Component {
                 self.disable_buses();
                 return Err(PluginError::ActivateFailed("VST3 setActive failed".into()));
             }
-            // Even a failed query must unwind setActive and enabled buses.
-            if self.policy.is_none()
-                && self.verify_production(&negotiated, instrument).ok() != Some(events)
-            {
+            // Compare the physical inventory that produced the tables, not
+            // the projected mains. Even a failed query must unwind activation.
+            let unchanged = match inspected {
+                Some(before) => self.inspect().is_ok_and(|after| after == before),
+                None => self.verify_production(&negotiated, instrument).ok() == Some(events),
+            };
+            if !unchanged {
                 self.deactivate();
                 return Err(PluginError::ActivateFailed(
                     "VST3 bus topology changed or unreadable during activation".into(),

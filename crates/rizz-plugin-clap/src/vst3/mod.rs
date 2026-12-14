@@ -236,8 +236,18 @@ impl VstInstance {
         state::save(self.component.component(), self.component.controller()).is_ok()
     }
 
+    // The callback can invalidate the table synchronously, before UI poll
+    // has a chance to discard metadata or a pending feedback batch.
+    fn valid_params(&self) -> &[Parameter] {
+        if self.controls.parameters_valid() {
+            &self.params
+        } else {
+            &[]
+        }
+    }
+
     pub(crate) fn automatable(&self) -> Vec<u32> {
-        self.params
+        self.valid_params()
             .iter()
             .filter(|p| p.automatable)
             .map(|p| p.info.id)
@@ -312,8 +322,9 @@ impl VstInstance {
     }
 
     fn refresh_parameters(&mut self) -> Result<(), PluginError> {
-        self.controls.check_parameters()?;
-        if let Ok(new) = Parameter::read_all(&self.component)
+        if self.controls.parameters_valid()
+            && let Ok(new) = Parameter::read_all(&self.component)
+            && self.controls.parameters_valid()
             && new
                 .iter()
                 .map(|p| p.info.id)
@@ -388,12 +399,12 @@ impl PluginInstance for VstInstance {
     }
 
     fn params(&self) -> Vec<PluginParamInfo> {
-        self.params.iter().map(|p| p.info.clone()).collect()
+        self.valid_params().iter().map(|p| p.info.clone()).collect()
     }
 
     fn param_value(&self, id: u32) -> Option<f64> {
         let controller = self.component.controller.as_ref()?;
-        self.params.iter().find(|p| p.info.id == id)?;
+        self.valid_params().iter().find(|p| p.info.id == id)?;
         // SAFETY: UI thread, validated parameter ID.
         let value = unsafe { controller.getParamNormalized(id) };
         (0.0..=1.0).contains(&value).then_some(value)
@@ -404,7 +415,7 @@ impl PluginInstance for VstInstance {
         if !(0.0..=1.0).contains(&value) {
             return None;
         }
-        self.params.iter().find(|p| p.info.id == id)?;
+        self.valid_params().iter().find(|p| p.info.id == id)?;
         let mut text = [0; 128];
         // SAFETY: UI thread, validated input and writable String128.
         (unsafe { controller.getParamStringByValue(id, value, &mut text) } == kResultOk)
@@ -462,11 +473,15 @@ impl PluginInstance for VstInstance {
         }
         let edits = self.handler.changes();
         let feedback = self.controls.take_changes();
-        if self.controls.check_parameters().is_ok() {
+        if self.controls.parameters_valid() {
             self.changes.extend(edits);
             for change in feedback {
                 if let PluginParamChange::Value(id, value) = change {
                     self.update_controller(id, value);
+                    if !self.controls.parameters_valid() {
+                        self.changes.clear();
+                        break;
+                    }
                 }
                 self.changes.push(change);
             }
