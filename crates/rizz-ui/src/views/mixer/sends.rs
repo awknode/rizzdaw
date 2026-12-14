@@ -9,11 +9,9 @@ impl MixerView {
         let mut edit = None;
         ui.push_id((strip.track, strip.revision), |ui| {
             let visible = strip.visible(*expanded);
-            for index in 0..=visible {
+            let append = visible == strip.sends.len() && visible < 8;
+            for index in 0..visible + usize::from(append) {
                 let old = strip.sends.get(index).copied();
-                if old.is_none() && (index == 8 || index != strip.sends.len()) {
-                    break;
-                }
                 ui.push_id(index, |ui| {
                     ui.horizontal(|ui| {
                         let name = old.map_or("+ Send", |slot| {
@@ -107,6 +105,50 @@ mod tests {
                 vec![],
             )
     }
+    #[test]
+    fn collapsed_count_matches_hidden_send_controls() {
+        for count in [3, 8] {
+            let mut strip = crate::vm::mixer::fixture();
+            strip.sends = strip
+                .destinations
+                .iter()
+                .take(count)
+                .map(|(target, _)| SendSlot {
+                    target: *target,
+                    db: -12.,
+                    pre: false,
+                })
+                .collect();
+            let mut h = Harness::builder()
+                .with_size(egui::vec2(420., 600.))
+                .with_context_setup(crate::theme::install)
+                .build_ui_state(
+                    move |ui, expanded| {
+                        assert!(MixerView::send_controls(ui, &strip, expanded).is_none());
+                    },
+                    false,
+                );
+            h.run_steps(3);
+            for visible in [2, count, 2] {
+                for index in 1..=8 {
+                    let label = format!("Send {index} level");
+                    assert_eq!(h.query_by_label(&label).is_some(), index <= visible);
+                }
+                assert_eq!(
+                    h.query_by_label("+ Send").is_some(),
+                    visible == count && count < 8
+                );
+                let button = if visible == 2 {
+                    format!("+{}", count - 2)
+                } else {
+                    "Less".into()
+                };
+                h.get_by_label(&button).click();
+                h.run_steps(3);
+            }
+        }
+    }
+
     #[test]
     fn drag_defers_the_single_level_edit_until_release() {
         let mut h = harness();
