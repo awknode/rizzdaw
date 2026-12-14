@@ -158,6 +158,7 @@ pub struct MidiStudio {
     triggers: Vec<(u8, u8)>,
     input: input::Input,
     generator: Option<generate::Generator>,
+    groove: Option<roll::groove::Edit>,
     view: roll::View,
     editor_inactive: bool,
     message: String,
@@ -237,6 +238,7 @@ impl MidiStudio {
     }
 
     fn changed(&mut self) {
+        self.groove = None;
         self.revision = self.revision.wrapping_add(1);
     }
 

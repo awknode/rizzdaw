@@ -592,6 +592,7 @@ impl MidiStudio {
             || !self.input.keyboard
             || !ui.is_enabled()
             || self.generator.is_some()
+            || self.groove.is_some()
             || ui.ctx().egui_wants_keyboard_input()
             || egui::Popup::is_any_open(ui.ctx())
             || !ui.input(|i| i.focused && i.modifiers.is_none())

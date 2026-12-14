@@ -5,6 +5,7 @@ use egui::{
 };
 use rizz_ui::theme::tokens::*;
 
+pub(super) mod groove;
 mod note_menu;
 #[cfg(test)]
 mod tests;
@@ -28,10 +29,18 @@ enum Action {
 }
 struct Drag {
     before: Pattern,
-    original: Note,
-    origin: Pos2,
-    action: Action,
-    index: usize,
+    gesture: Gesture,
+}
+enum Gesture {
+    Paint {
+        last: Pos2,
+    },
+    Note {
+        original: Note,
+        origin: Pos2,
+        action: Action,
+        index: usize,
+    },
 }
 
 pub(super) struct View {
@@ -40,6 +49,7 @@ pub(super) struct View {
     bar: u32,
     zoom: bool,
     velocity: u8,
+    paint_velocity: bool,
     selected: Option<usize>,
     drag: Option<Drag>,
     menu: Option<note_menu::Target>,
@@ -54,6 +64,7 @@ impl Default for View {
             bar: 0,
             zoom: false,
             velocity: 100,
+            paint_velocity: false,
             selected: None,
             drag: None,
             menu: None,
@@ -106,11 +117,40 @@ impl Grid {
         let r = self.bounds(note);
         p.x > r.right() - 7f32.min(r.width() * 0.4)
     }
+
+    fn velocity(&self, y: f32) -> u8 {
+        ((self.lane.bottom() - y) / self.lane.height() * 127.)
+            .round()
+            .clamp(1., 127.) as u8
+    }
+
+    fn stroke(&self, notes: &mut [Note], last: Pos2, p: Pos2) -> bool {
+        // Interpolate between pointer samples; fast sweeps must not skip notes.
+        let mut changed = false;
+        for note in notes {
+            if !(self.start..self.start + self.ticks).contains(&note.start) {
+                continue;
+            }
+            let x = self.x(note.start);
+            if x < last.x.min(p.x) - 3. || x > last.x.max(p.x) + 3. {
+                continue;
+            }
+            let t = if last.x == p.x {
+                1.
+            } else {
+                ((x - last.x) / (p.x - last.x)).clamp(0., 1.)
+            };
+            let velocity = self.velocity(last.y + (p.y - last.y) * t);
+            changed |= note.velocity != velocity;
+            note.velocity = velocity;
+        }
+        changed
+    }
 }
 
 impl MidiStudio {
     pub(super) fn keys_ready(&self) -> bool {
-        self.generator.is_none() && self.view.drag.is_none()
+        self.generator.is_none() && self.groove.is_none() && self.view.drag.is_none()
     }
 
     pub(super) fn play_keys(&mut self, ui: &Ui) {
@@ -160,7 +200,11 @@ impl MidiStudio {
         song: Option<u32>,
     ) {
         egui::ScrollArea::both()
-            .id_salt(("piano_roll", self.generator.is_some()))
+            .id_salt((
+                "piano_roll",
+                self.generator.is_some(),
+                self.groove.is_some(),
+            ))
             .min_scrolled_height(0.)
             .min_scrolled_width(0.)
             .scroll_source(egui::scroll_area::ScrollSource {
@@ -171,6 +215,10 @@ impl MidiStudio {
                 ui.spacing_mut().item_spacing = vec2(5., 4.);
                 ui.spacing_mut().button_padding = vec2(6., 3.);
                 ui.spacing_mut().interact_size.y = 24.;
+                if self.groove.is_some() {
+                    self.groove_panel(ui, playhead.or(song));
+                    return;
+                }
                 if self.generator.is_some() {
                     ui.set_min_width(820.);
                     self.generator_panel(ui);
@@ -182,6 +230,9 @@ impl MidiStudio {
                     ui.spacing_mut().button_padding = vec2(4., 2.);
                     ui.spacing_mut().item_spacing.x = 4.;
                     let width = ui.available_width();
+                    // Keep the short dock's single toolbar and the narrow
+                    // dock's velocity lane visible. Edit carries the tools there.
+                    let inline_groove = width >= 720. && ui.available_height() >= 245.;
                     ui.horizontal_wrapped(|ui| {
                         self.input_bar(ui, bpm, playhead);
                         ui.menu_button("MIDI", |ui| {
@@ -196,13 +247,15 @@ impl MidiStudio {
                         } else {
                             ui.separator();
                         }
-                        ui.add_enabled_ui(!self.recording(), |ui| self.tools(ui, true));
+                        ui.add_enabled_ui(!self.recording(), |ui| {
+                            self.tools(ui, true, inline_groove)
+                        });
                         if width < 940. {
                             ui.end_row();
                         } else {
                             ui.separator();
                         }
-                        self.navigation(ui, true);
+                        self.navigation(ui, true, inline_groove);
                     });
                 } else {
                     ui.horizontal(|ui| {
@@ -215,9 +268,9 @@ impl MidiStudio {
                         self.voice_and_files(ui, bpm);
                     });
                     ui.horizontal(|ui| {
-                        ui.add_enabled_ui(!self.recording(), |ui| self.tools(ui, false));
+                        ui.add_enabled_ui(!self.recording(), |ui| self.tools(ui, false, true));
                     });
-                    ui.horizontal(|ui| self.navigation(ui, false));
+                    ui.horizontal(|ui| self.navigation(ui, false, true));
                 }
                 let status = ui.available_height() >= 208. || !self.message.is_empty();
                 self.canvas(ui, playhead.or(song), status, popup_open);
@@ -313,7 +366,7 @@ impl MidiStudio {
         }
     }
 
-    fn tools(&mut self, ui: &mut Ui, compact: bool) {
+    fn tools(&mut self, ui: &mut Ui, compact: bool, inline_groove: bool) {
         if !compact {
             ui.colored_label(MINT, "Edit");
         }
@@ -351,10 +404,23 @@ impl MidiStudio {
         if compact {
             ui.menu_button("Edit", |ui| {
                 ui.set_width(300.);
+                if !inline_groove {
+                    ui.horizontal(|ui| {
+                        self.groove_button(ui);
+                        self.paint_button(ui);
+                        if self.groove.is_some() {
+                            ui.close();
+                        }
+                    });
+                }
                 ui.horizontal_wrapped(|ui| self.pitch_tools(ui, true));
             })
             .response
-            .on_hover_text("Quantize, scale, transpose and clear");
+            .on_hover_text(if inline_groove {
+                "Quantize, scale, transpose and clear"
+            } else {
+                "Groove, velocity painting, quantize, scale, transpose and clear"
+            });
         } else {
             self.pitch_tools(ui, false);
         }
@@ -447,7 +513,11 @@ impl MidiStudio {
         self.checkpoint(before);
     }
 
-    fn navigation(&mut self, ui: &mut Ui, compact: bool) {
+    fn navigation(&mut self, ui: &mut Ui, compact: bool, inline_groove: bool) {
+        if inline_groove {
+            self.groove_button(ui);
+            ui.separator();
+        }
         ui.colored_label(MINT, "Bars");
         let min = self
             .pattern
@@ -470,6 +540,41 @@ impl MidiStudio {
                 .on_hover_text("Length cannot trim existing notes");
         });
         self.checkpoint(before);
+        self.pages(ui, compact);
+        if inline_groove {
+            self.paint_button(ui);
+        }
+        let v = &mut self.view;
+        if compact {
+            ui.add(
+                egui::DragValue::new(&mut v.velocity)
+                    .range(1..=127)
+                    .prefix("Vel "),
+            )
+            .on_hover_text("Velocity for new notes");
+            return;
+        }
+        let velocity = ui.colored_label(TEXT_DIM, "New velocity");
+        ui.add(egui::Slider::new(&mut v.velocity, 1..=127))
+            .labelled_by(velocity.id);
+        ui.separator();
+        ui.colored_label(LILAC, "960 PPQ");
+    }
+
+    fn paint_button(&mut self, ui: &mut Ui) {
+        if ui
+            .add_enabled(
+                !self.recording() && self.view.drag.is_none(),
+                Button::new("Paint velocity").selected(self.view.paint_velocity),
+            )
+            .on_hover_text("Sweep across the velocity lane to shape all notes under the stroke")
+            .clicked()
+        {
+            self.view.paint_velocity = !self.view.paint_velocity;
+        }
+    }
+
+    fn pages(&mut self, ui: &mut Ui, compact: bool) {
         let v = &mut self.view;
         ui.separator();
         if !compact {
@@ -526,20 +631,6 @@ impl MidiStudio {
             v.low = (v.low + step).min(128 - v.rows);
         }
         ui.separator();
-        if compact {
-            ui.add(
-                egui::DragValue::new(&mut v.velocity)
-                    .range(1..=127)
-                    .prefix("Vel "),
-            )
-            .on_hover_text("Velocity for new notes");
-            return;
-        }
-        let velocity = ui.colored_label(TEXT_DIM, "New velocity");
-        ui.add(egui::Slider::new(&mut v.velocity, 1..=127))
-            .labelled_by(velocity.id);
-        ui.separator();
-        ui.colored_label(LILAC, "960 PPQ");
     }
 
     fn canvas(&mut self, ui: &mut Ui, head: Option<u32>, status: bool, popup_open: bool) {
@@ -574,6 +665,10 @@ impl MidiStudio {
             low: self.view.low,
             rows,
         };
+        if self.groove.is_some() {
+            self.paint(&ui.painter_at(area), area, &grid, head);
+            return;
+        }
         let blocked = popup_open
             || egui::Popup::is_any_open(ui.ctx())
             || ui.ctx().text_edit_focused()
@@ -582,6 +677,8 @@ impl MidiStudio {
         if !blocked && let Some(p) = response.hover_pos() {
             let cursor = if p.x < rect.left() {
                 CursorIcon::PointingHand
+            } else if grid.lane.contains(p) && self.view.paint_velocity {
+                CursorIcon::Crosshair
             } else if grid.lane.contains(p) {
                 CursorIcon::ResizeVertical
             } else if let Some(i) = grid.hit(p, &self.pattern.notes) {
@@ -647,6 +744,11 @@ impl MidiStudio {
     }
 
     fn paint(&self, p: &Painter, area: Rect, g: &Grid, head: Option<u32>) {
+        let pattern = self
+            .groove
+            .as_ref()
+            .and_then(|edit| edit.candidate.as_ref().ok())
+            .unwrap_or(&self.pattern);
         let text = |pos, value: &str, color| {
             p.text(
                 pos,
@@ -659,15 +761,20 @@ impl MidiStudio {
         p.rect_filled(area, 6., PANEL);
         let ruler_y = (area.top() + g.rect.top()) / 2.;
         text(pos2(area.left() + 8., ruler_y), "PITCH", LILAC);
-        text(pos2(area.left() + 8., g.lane.center().y), "VEL", MINT);
+        let lane_label = if self.view.paint_velocity && self.groove.is_none() {
+            "PAINT"
+        } else {
+            "VEL"
+        };
+        text(pos2(area.left() + 8., g.lane.center().y), lane_label, MINT);
         for key in g.low..g.low + g.rows {
             let y = g.y(key);
             let black = matches!(key % 12, 1 | 3 | 6 | 8 | 10);
             let row = Rect::from_min_size(pos2(g.rect.left(), y), vec2(g.rect.width(), g.height()));
-            let root = key % 12 == self.pattern.root;
+            let root = key % 12 == pattern.root;
             let fill = if root {
                 Color32::from_rgb(42, 37, 67)
-            } else if !self.pattern.in_scale(key) {
+            } else if !pattern.in_scale(key) {
                 BG
             } else if black {
                 PANEL
@@ -722,11 +829,23 @@ impl MidiStudio {
         p.hline(g.rect.x_range(), g.rect.bottom(), Stroke::new(1., STROKE));
         let notes = p.with_clip_rect(g.rect);
         let lane = p.with_clip_rect(g.lane.expand(3.));
-        for (i, &n) in self.pattern.notes.iter().enumerate() {
+        if self.groove.is_some() {
+            for &n in &self.pattern.notes {
+                notes.rect_stroke(
+                    g.bounds(n),
+                    2.,
+                    Stroke::new(1., TEXT_DIM),
+                    egui::StrokeKind::Inside,
+                );
+                let y = g.lane.bottom() - n.velocity as f32 * g.lane.height() / 127.;
+                lane.circle_stroke(pos2(g.x(n.start), y), 4., Stroke::new(1., TEXT_DIM));
+            }
+        }
+        for (i, &n) in pattern.notes.iter().enumerate() {
             if n.start >= g.start + g.ticks || n.start + n.duration <= g.start {
                 continue;
             }
-            let selected = self.view.selected == Some(i);
+            let selected = self.groove.is_none() && self.view.selected == Some(i);
             let color = if selected {
                 MINT
             } else if head.is_some_and(|t| (n.start..n.start + n.duration).contains(&t)) {
@@ -811,6 +930,12 @@ impl MidiStudio {
                 self.changed();
                 (self.pattern.notes.len() - 1, Action::Draw)
             }
+        } else if grid.lane.contains(p) && self.view.paint_velocity {
+            self.view.drag = Some(Drag {
+                before,
+                gesture: Gesture::Paint { last: p },
+            });
+            return;
         } else if grid.lane.contains(p) {
             let Some((i, _)) = self
                 .pattern
@@ -834,44 +959,59 @@ impl MidiStudio {
         self.view.selected = Some(index);
         self.view.drag = Some(Drag {
             before,
-            original: self.pattern.notes[index],
-            origin: p,
-            action,
-            index,
+            gesture: Gesture::Note {
+                original: self.pattern.notes[index],
+                origin: p,
+                action,
+                index,
+            },
         });
     }
 
     fn update_drag(&mut self, grid: &Grid, p: Pos2) {
-        let Some(d) = &self.view.drag else {
+        let len = self.length_ticks();
+        let Some(d) = &mut self.view.drag else {
             return;
         };
-        let mut n = d.original;
+        let (mut n, origin, action, index) = match &mut d.gesture {
+            Gesture::Paint { last } => {
+                let changed = grid.stroke(&mut self.pattern.notes, *last, p);
+                *last = p;
+                if changed {
+                    self.changed();
+                }
+                return;
+            }
+            Gesture::Note {
+                original,
+                origin,
+                action,
+                index,
+            } => (*original, *origin, action, *index),
+        };
         let step = self.pattern.step;
-        let len = self.length_ticks();
-        match d.action {
+        match action {
             Action::Draw => {
                 n.duration = ((grid.tick(p.x) / step + 1) * step)
                     .saturating_sub(n.start)
                     .clamp(step, len - n.start);
             }
             Action::Velocity => {
-                n.velocity = ((grid.lane.bottom() - p.y) / grid.lane.height() * 127.)
-                    .round()
-                    .clamp(1., 127.) as u8;
+                n.velocity = grid.velocity(p.y);
             }
-            _ if p.distance(d.origin) < 2. => {}
+            _ if p.distance(origin) < 2. => {}
             Action::Resize => {
                 n.duration = nearest(grid.tick(p.x), step)
                     .saturating_sub(n.start)
                     .clamp(1, len - n.start);
             }
             Action::Move => {
-                let x = grid.x(n.start) + p.x - d.origin.x;
+                let x = grid.x(n.start) + p.x - origin.x;
                 n.start = nearest(grid.tick(x) + 1, step).min(len - n.duration);
                 n.key = grid.key(p.y);
             }
         }
-        if let Some(old) = self.pattern.notes.get_mut(d.index)
+        if let Some(old) = self.pattern.notes.get_mut(index)
             && *old != n
         {
             let sound = old.key != n.key;

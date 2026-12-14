@@ -157,8 +157,12 @@ impl Studio {
                         let song = self.song_head(session);
                         match self.tab {
                             Some(Tab::Midi) => {
+                                let groove = self.midi.groove_generation();
                                 self.midi.set_editor_focus(self.editor_focus);
                                 self.midi.ui_with_song(ui, bpm, head, song);
+                                if groove != self.midi.groove_generation() && self.timeline.is_some() {
+                                    self.stop();
+                                }
                             }
                             Some(Tab::Sampler) => {
                                 self.sampler.ui(ui, bpm, head.or(song));
@@ -467,6 +471,13 @@ impl Studio {
             || self.tab == Some(Tab::Record)
             || (self.tab == Some(Tab::Drums) && self.drums.protected.is_some())
         {
+            return;
+        }
+        if self.tab == Some(Tab::Midi) && self.midi.groove_generation().is_some() {
+            ui.horizontal_wrapped(|ui| {
+                self.audition_controls(ui, session, false);
+                ui.colored_label(AQUA, "Groove preview · Commit to edit draft");
+            });
             return;
         }
         if self.tab == Some(Tab::Midi) && !self.sampled {
