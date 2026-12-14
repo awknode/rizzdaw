@@ -2,11 +2,15 @@
 use super::*;
 use crate::capture::Audition;
 use crate::media::stretch::Workers;
+use rizz_media::stream::Source;
 use std::sync::mpsc::{self, Sender, TryRecvError};
+
+pub(super) const CHANGED: &str = "Source changed. Locate the original audio.";
 
 pub(super) struct Job {
     // Dropping this on Stop, editor reset or shutdown cancels publication.
     keep: Option<Sender<()>>,
+    binding: Option<Source>,
     analyze: bool,
 }
 
@@ -17,10 +21,35 @@ impl Job {
         source: Native,
         analyze: bool,
     ) -> Result<Self, String> {
+        Self::start_with(workers, edit, source, analyze, |frames, rate, active| {
+            let mut player = Audition::default();
+            player.play(frames, rate, false)?;
+            monitor(active, || {
+                player.poll();
+                player.position().is_some()
+            });
+            player.stop();
+            Ok(())
+        })
+    }
+
+    fn start_with(
+        workers: &mut Workers,
+        edit: Edit,
+        source: Native,
+        analyze: bool,
+        play: impl FnOnce(Vec<[f32; 2]>, u32, &dyn Fn() -> bool) -> Result<(), String> + Send + 'static,
+    ) -> Result<Self, String> {
+        let binding = match &source {
+            Native::Resident(_) => None,
+            Native::Paged(scan) => Some(scan.clone()),
+        };
         let (tx, rx) = mpsc::channel();
         workers.listen.start("stretch-preview", move |lifetime| {
             let active = || {
-                lifetime.strong_count() != 0 && matches!(rx.try_recv(), Err(TryRecvError::Empty))
+                lifetime.strong_count() != 0
+                    && matches!(rx.try_recv(), Err(TryRecvError::Empty))
+                    && !matches!(&source, Native::Paged(scan) if scan.is_invalidated())
             };
             if analyze {
                 return edit.estimate(&source, &active).map(Some);
@@ -30,19 +59,13 @@ impl Job {
             let frames = preview_frames(&audio, rate);
             drop(audio);
             if active() {
-                let mut player = Audition::default();
-                player.play(frames, rate, false)?;
-                while active() && player.position().is_some() {
-                    player.poll();
-                    std::thread::sleep(Duration::from_millis(15));
-                }
-                // Let the device play its tail on natural completion only.
-                let _ = rx.recv_timeout(Duration::from_millis(250));
+                play(frames, rate, &active)?;
             }
             Ok(None)
         })?;
         Ok(Self {
             keep: Some(tx),
+            binding,
             analyze,
         })
     }
@@ -63,11 +86,28 @@ impl Job {
 
     pub(super) fn finish(self, workers: &mut Workers) -> Result<Option<Estimate>, String> {
         let result = workers.listen.finish()?;
-        if self.keep.is_some() {
-            result
-        } else {
+        if self.keep.is_none() {
             Ok(None)
+        } else if self.binding.as_ref().is_some_and(Source::is_invalidated) {
+            // The worker can finish before another reader detects a change.
+            Err(CHANGED.into())
+        } else {
+            result
         }
+    }
+}
+
+// Keep checking the same cancellation predicate while the device drains.
+// A changed binding or Stop must not wait out the natural 250 ms tail.
+fn monitor(active: &dyn Fn() -> bool, mut playing: impl FnMut() -> bool) {
+    let mut drain = None;
+    while active() {
+        if !playing()
+            && drain.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(250)
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
     }
 }
 
@@ -98,7 +138,7 @@ fn preview_limits_native_output_and_duplicates_mono_only_for_playback() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rizz_media::stream::{Error, PagePool, Selection, Source, scan};
+    use rizz_media::stream::{Error, PagePool, Selection, scan};
     use rizzdaw_cli::Staging;
 
     fn fixture() -> (Staging, Edit, Source) {
@@ -195,8 +235,15 @@ mod tests {
             move |frames, rate, active| {
                 assert_eq!(rate, 48_000);
                 assert_eq!(frames[0], [0.5; 2]);
-                started.send(()).unwrap();
-                monitor(active, || true);
+                let mut first = Some(started);
+                let deadline = Instant::now() + Duration::from_secs(10);
+                monitor(active, || {
+                    if let Some(started) = first.take() {
+                        started.send(()).unwrap();
+                    }
+                    assert!(Instant::now() < deadline, "preview failed to stop");
+                    true
+                });
                 ended.send(()).unwrap();
                 Ok(())
             },

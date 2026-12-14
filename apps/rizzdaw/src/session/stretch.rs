@@ -167,6 +167,13 @@ impl Session {
             ui.label("Wait for audio to load or locate the missing file.");
             return;
         };
+        if matches!(&source, Native::Paged(scan) if scan.is_invalidated()) {
+            // A cached estimate can outlive its job and the generation may
+            // not advance until the user locates a replacement.
+            panel.result = None;
+            ui.label(listen::CHANGED);
+            return;
+        }
         ui.label(format!("{} · {:.2} BPM project", clip.name(), tempo.get()));
         if let Some(job) = &mut panel.job {
             ui.horizontal_wrapped(|ui| {
