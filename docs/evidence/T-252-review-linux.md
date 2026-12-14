@@ -18,3 +18,7 @@
 Read AGENTS, SPEC §§0.2/2/3/4.1/10.5, STATUS, the task packet, relevant design sections, module and V4/division code. `git show --stat -1` showed only the owned source file; `git diff --check 58cfd6a 8491449` exited 0. `cat /tmp/opencode/nl1-8894eaf/T-252.log` showed five filtered M7 tests passed (132 filtered out), subsequent dev check finished, four unused workspace dependency warnings and `EXIT:0`. Builder evidence only. No reviewer builds, tests, Clippy, format or platform gates; static-only assignment.
 
 I did not access forbidden sources (§0.2).
+
+## Re-review · `543cd2c` — approve both fixes
+
+Both blockers are closed. Integer phase units preserve the reset and continuous hold endpoints across signed loops. Steps now selects the new entry at frame 6857 and retains its fraction independently of the cycle. Static inspection found no new RT or API blocker. `git diff --check 0c0b3e7 543cd2c` passed. Builder `T-252-fix.log` reports eight tests passed, including both regressions and sequential/seek parity, and a completed dev check. No reviewer builds or tests. A3 remains lead-owned.
