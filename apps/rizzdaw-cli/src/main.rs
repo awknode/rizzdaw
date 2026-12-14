@@ -37,6 +37,7 @@ const HELP: &str = r##"RizzDAW headless tools
 
 USAGE:
     rizzdaw-cli beat <pulse|breaks|house|empty|rack.json|-> <new.wav> [--bpm N] [--sample audio] [--pad N]
+        [--euclid PAD:K/N/ROT:VEL] [--fill snare|tom|kick:1|2] [--build 4|8] [--half-time]
     rizzdaw-cli chains ["Factory name" ["Track name"]]
     rizzdaw-cli analyze <audio.wav>
     rizzdaw-cli review <project> --revision HASH --start TICKS --end TICKS [--track ID ...] [--cancel-file PATH]
@@ -56,6 +57,7 @@ USAGE:
 
 RHYTHM AND ANALYSIS:
     beat prints the complete Studio drum rack. Use - for a rack on stdin.
+    An eight-bar build uses two four-bar rack patterns in one audio file.
     chains lists native settings or emits a plan/apply recipe (default: master).
     analyze reads a WAV and reports measured audio levels as JSON.
     align compares the first two seconds of same-rate WAVs (8–192 kHz).
