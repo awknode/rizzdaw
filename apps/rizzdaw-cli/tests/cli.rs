@@ -660,6 +660,80 @@ fn scan_plugins_child_protocol_and_cached_parent_scan() {
 }
 
 #[test]
+fn scan_plugins_preserves_gui_quarantine_without_reporting_or_retrying_it() {
+    use rizz_plugin::{CacheEntry, EntryStatus, FileKey, ProbeOutcome, ScanCache, scan_with_cache};
+
+    let temp = TempDir::new("shared-cache");
+    let gui = temp.path.join("gui-only");
+    let cli = temp.path.join("cli");
+    std::fs::create_dir(&gui).unwrap();
+    std::fs::create_dir(&cli).unwrap();
+    let cache_path = temp.path.join("RizzDAW/plugins/clap-cache.json");
+    let locked = gui.join("locked.clap");
+    let pending = gui.join("pending.vst3");
+    let removed = gui.join("removed.clap");
+    let changed = gui.join("changed.clap");
+    let stale = gui.join("stale.clap");
+    let visible = cli.join("visible.clap");
+    let mut before = ScanCache::new();
+    for path in [&locked, &pending, &removed, &changed, &stale, &visible] {
+        std::fs::write(path, b"invalid module").unwrap();
+        before.upsert(CacheEntry {
+            key: FileKey::from_file(path).unwrap(),
+            status: if path == &stale {
+                EntryStatus::Ok { plugins: vec![] }
+            } else {
+                EntryStatus::Failed {
+                    reason: "previous timeout".into(),
+                    retry: false,
+                }
+            },
+        });
+    }
+    assert!(before.mark_retry(&pending));
+    assert!(before.mark_retry(&visible));
+    before.save(&cache_path).unwrap();
+    std::fs::remove_file(&removed).unwrap();
+    std::fs::write(&changed, b"replacement").unwrap();
+    std::fs::write(&stale, b"replacement").unwrap();
+
+    let scan = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+        .arg("scan-plugins")
+        .env("HOME", &temp.path)
+        .env("COMMONPROGRAMFILES", &temp.path)
+        .env("LOCALAPPDATA", &temp.path)
+        .env("CLAP_PATH", &cli)
+        .output()
+        .unwrap();
+    assert_success(&scan);
+    let mut after = ScanCache::load(&cache_path).unwrap();
+    for path in [&locked, &pending] {
+        assert_eq!(after.entry_for_path(path), before.entry_for_path(path));
+    }
+    for path in [&removed, &changed, &stale] {
+        assert!(after.entry_for_path(path).is_none());
+    }
+    assert!(!after.needs_probe(&FileKey::from_file(&visible).unwrap()));
+    assert!(stderr(&scan).contains("visible.clap"));
+    assert!(!stderr(&scan).contains("gui-only"));
+    assert!(!stderr(&scan).contains("previous timeout"));
+    // System roots may contribute other failures on developer machines.
+    let failed = format!("failed={}", after.failed().count() - 2);
+    assert!(stdout(&scan).split_whitespace().any(|s| s == failed));
+
+    let summary = scan_with_cache(
+        &[locked, pending.clone()],
+        &mut after,
+        |path| {
+            assert_eq!(path, pending, "only explicit Retry can lift quarantine");
+            ProbeOutcome::Failed("retried".into())
+        },
+        |_, _, _| {},
+    );
+    assert_eq!((summary.probed, summary.cached), (1, 1));
+}
+
+#[test]
 fn help_documents_commands_and_exit_codes() {
     let help = cli(&[OsStr::new("--help")]);
     assert_success(&help);
