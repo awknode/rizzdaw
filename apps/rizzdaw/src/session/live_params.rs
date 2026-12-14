@@ -81,6 +81,60 @@ fn data(track: &Track) -> Result<Map<String, Value>, String> {
     serde_json::from_str(track.passthrough().as_json().unwrap_or("{}")).map_err(|e| e.to_string())
 }
 
+/// Shift instrument steps for a timeline edit without touching other fields.
+/// Absent or unknown data is left opaque; unsupported versions block the edit.
+pub(super) fn edit_timeline(
+    track: &Track,
+    edit: impl FnOnce(&mut Vec<(i64, u32, f64)>) -> Result<bool, String>,
+) -> Result<Option<Passthrough>, String> {
+    let mut data = data(track)?;
+    let Some(raw) = data.get(KEY) else {
+        return Ok(None);
+    };
+    let mut steps: Steps = serde_json::from_value(raw.clone())
+        .map_err(|_| "Unknown automation data · original preserved")?;
+    if steps.version != 1
+        || steps.points.len() > LIMIT
+        || steps
+            .points
+            .iter()
+            .any(|p| p.tick < 0 || !p.value.is_finite())
+        || steps
+            .points
+            .windows(2)
+            .any(|p| (p[0].tick, p[0].id) >= (p[1].tick, p[1].id))
+    {
+        return Err("Unsupported automation · original preserved".into());
+    }
+    let mut points: Vec<_> = steps
+        .points
+        .iter()
+        .map(|p| (p.tick, p.id, p.value))
+        .collect();
+    if !edit(&mut points)? {
+        return Ok(None);
+    }
+    if points.len() > LIMIT
+        || points.iter().any(|p| p.0 < 0 || !p.2.is_finite())
+        || points
+            .windows(2)
+            .any(|p| (p[0].0, p[0].1) >= (p[1].0, p[1].1))
+    {
+        return Err("Unsupported automation · original preserved".into());
+    }
+    steps.points = points
+        .into_iter()
+        .map(|(tick, id, value)| Point { tick, id, value })
+        .collect();
+    data.insert(
+        KEY.into(),
+        serde_json::to_value(steps).map_err(|e| e.to_string())?,
+    );
+    Ok(Some(Passthrough::from_json(
+        Value::Object(data).to_string(),
+    )))
+}
+
 impl Session {
     fn instrument_track(&self, instance: PluginInstanceId) -> Result<&Track, String> {
         self.document()

@@ -1,0 +1,453 @@
+use super::time::{self, TimeOp};
+use super::*;
+use rizz_core::document::Blake3Hex;
+use rizz_core::{
+    BuiltinKind, DeviceId, MediaId, MediaRef, Passthrough, PluginInstanceId, Rgb, TrackId,
+};
+use rizz_engine::automation::{Lane, Lanes, Parameter, Point, Shape};
+use rizz_engine::mix::{Patch, Point as MixPoint};
+use serde_json::{Value, json};
+
+fn make_editor(clips: &[(i64, i64)], cues: bool) -> DocumentController {
+    let media_id = MediaId::new();
+    let media = MediaRef::new(
+        media_id,
+        "/audio/test.wav",
+        Blake3Hex::new("a".repeat(64)).unwrap(),
+        2,
+        44100,
+        44100 * 60,
+    )
+    .unwrap();
+    let mut track = Track::new(TrackId::new(), "Lead", Rgb::new(1, 2, 3));
+    for &(start, len) in clips {
+        let clip = Clip::new(ClipId::new(), media_id, Ticks(start), Ticks(len))
+            .unwrap()
+            .with_passthrough(Passthrough::from_json(r#"{"opaque":42}"#));
+        track = track.with_clip(Arc::new(clip));
+    }
+    let instance = PluginInstanceId::new();
+    let live = json!({
+        "future": {"keep": [7, 8]},
+        "org.rizzdaw.live-params": {"version": 1, "instance": instance, "points": [
+            {"tick": 960, "id": 1, "value": 0.25},
+            {"tick": 3840, "id": 1, "value": 0.5},
+            {"tick": 7000, "id": 1, "value": 0.75},
+            {"tick": 9000, "id": 1, "value": 0.9}
+        ]}
+    });
+    track = track.with_passthrough(Passthrough::from_json(live.to_string()));
+    let mut lanes = Lanes::default();
+    lanes.lanes.push(Lane {
+        device: DeviceId::new(),
+        parameter: Parameter::Builtin {
+            kind: BuiltinKind::GainPan,
+            key: "gain_db".into(),
+        },
+        points: vec![
+            Point {
+                tick: 960,
+                value: -6.,
+                shape: Shape::Linear,
+            },
+            Point {
+                tick: 3840,
+                value: -3.,
+                shape: Shape::Linear,
+            },
+            Point {
+                tick: 7000,
+                value: 0.,
+                shape: Shape::Step,
+            },
+        ],
+    });
+    let lane_data = lanes.apply(&track).unwrap();
+    track = track.with_passthrough(lane_data);
+    let mut patch = Patch::default();
+    patch.volume = vec![
+        MixPoint {
+            tick: 0,
+            value: -3.,
+        },
+        MixPoint {
+            tick: 3840,
+            value: 0.,
+        },
+    ];
+    patch.pan = vec![MixPoint {
+        tick: 7000,
+        value: 0.5,
+    }];
+    patch.cutoff = vec![MixPoint {
+        tick: 960,
+        value: 1000.,
+    }];
+    let track = patch.apply(&track).unwrap();
+    let mut doc = (**DocumentController::empty().document()).clone();
+    doc = doc
+        .with_media(Arc::new(media))
+        .with_track(Arc::new(track))
+        .with_loop(Some((Ticks(0), Ticks(7680))), true)
+        .unwrap();
+    let envelope = if cues {
+        json!({
+            "future": {"keep": true},
+            "org.other": 9,
+            "extensions": {
+                "org.example.future": {"x": 1},
+                "org.rizzdaw.sections": {"version": 1, "cues": [
+                    {"label": "M1", "color": 0, "start_ticks": 960},
+                    {"label": "M2", "color": 0, "start_ticks": 3840},
+                    {"label": "A", "color": 1, "start_ticks": 3000, "end_ticks": 5000},
+                    {"label": "B", "color": 2, "start_ticks": 6000, "end_ticks": 7680}
+                ]}
+            }
+        })
+    } else {
+        json!({"future": {"keep": true}, "org.other": 9})
+    };
+    DocumentController::new(Arc::new(
+        doc.with_passthrough(Passthrough::from_json(envelope.to_string())),
+    ))
+}
+
+fn spans(editor: &DocumentController) -> Vec<(i64, i64)> {
+    let track = &editor.document().tracks()[0];
+    track
+        .clips()
+        .iter()
+        .map(|c| (c.start().get(), c.length().get()))
+        .collect()
+}
+
+fn json_of(text: Option<&str>) -> Value {
+    serde_json::from_str(text.unwrap_or("{}")).unwrap()
+}
+
+fn live_ticks(editor: &DocumentController) -> Vec<i64> {
+    let track = &editor.document().tracks()[0];
+    json_of(track.passthrough().as_json())["org.rizzdaw.live-params"]["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["tick"].as_i64().unwrap())
+        .collect()
+}
+
+fn cue_spans(editor: &DocumentController) -> Vec<(i64, Option<i64>)> {
+    let doc = json_of(editor.document().passthrough().as_json());
+    let mut cues: Vec<_> = doc["extensions"]["org.rizzdaw.sections"]["cues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["start_ticks"].as_i64().unwrap(), c["end_ticks"].as_i64()))
+        .collect();
+    cues.sort();
+    cues
+}
+
+#[test]
+fn insert_bar_splits_crossing_clip_and_moves_every_anchor() {
+    let mut editor = make_editor(&[(0, 960), (2000, 4000), (3840, 960), (6000, 1680)], true);
+    time::apply(
+        &mut editor,
+        TimeOp::Insert {
+            at: 3840,
+            len: 3840,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        spans(&editor),
+        vec![
+            (0, 960),
+            (2000, 1840),
+            (7680, 2160),
+            (7680, 960),
+            (9840, 1680)
+        ]
+    );
+    let track = &editor.document().tracks()[0];
+    let map = ConstantTempoMap::new(editor.document().tempo(), 44100).unwrap();
+    let right = track
+        .clips()
+        .iter()
+        .find(|c| c.start().get() == 7680 && c.length().get() == 2160)
+        .unwrap();
+    assert_eq!(right.source_offset(), map.ticks_to_samples(Ticks(1840)));
+    assert!(
+        track
+            .clips()
+            .iter()
+            .all(|c| c.passthrough().as_json().unwrap().contains("opaque"))
+    );
+    let lanes = Lanes::read(track).unwrap();
+    assert_eq!(
+        lanes.lanes[0]
+            .points
+            .iter()
+            .map(|p| p.tick)
+            .collect::<Vec<_>>(),
+        [960, 7680, 10840]
+    );
+    let patch = Patch::read(track).unwrap();
+    assert_eq!(
+        patch.volume.iter().map(|p| p.tick).collect::<Vec<_>>(),
+        [0, 7680]
+    );
+    assert_eq!(
+        patch.pan.iter().map(|p| p.tick).collect::<Vec<_>>(),
+        [10840]
+    );
+    assert_eq!(
+        patch.cutoff.iter().map(|p| p.tick).collect::<Vec<_>>(),
+        [960]
+    );
+    assert_eq!(live_ticks(&editor), [960, 7680, 10840, 12840]);
+    assert_eq!(
+        editor.document().loop_range(),
+        Some((Ticks(0), Ticks(11520)))
+    );
+    assert_eq!(
+        cue_spans(&editor),
+        vec![
+            (960, None),
+            (3000, Some(8840)),
+            (7680, None),
+            (9840, Some(11520))
+        ]
+    );
+    let doc = json_of(editor.document().passthrough().as_json());
+    assert_eq!(doc["future"], json!({"keep": true}));
+    assert_eq!(doc["org.other"], json!(9));
+    assert_eq!(doc["extensions"]["org.example.future"], json!({"x": 1}));
+    let track = &editor.document().tracks()[0];
+    let meta = json_of(track.passthrough().as_json());
+    assert_eq!(meta["future"], json!({"keep": [7, 8]}));
+}
+
+#[test]
+fn clip_and_automation_edit_is_one_undo_without_project_cues() {
+    let mut editor = make_editor(&[(0, 960), (2000, 4000), (3840, 960)], false);
+    let before = editor.document().clone();
+    time::apply(
+        &mut editor,
+        TimeOp::Insert {
+            at: 3840,
+            len: 3840,
+        },
+    )
+    .unwrap();
+    assert_eq!(editor.undo_len(), 1);
+    editor.apply(ModelAction::Undo).unwrap();
+    assert!(Arc::ptr_eq(&before, editor.document()));
+    editor.apply(ModelAction::Redo).unwrap();
+    assert_eq!(editor.undo_len(), 1);
+    assert_eq!(
+        spans(&editor),
+        vec![(0, 960), (2000, 1840), (7680, 2160), (7680, 960)]
+    );
+}
+
+#[test]
+fn delete_bar_splits_crossing_clip_and_removes_covered_anchors() {
+    let mut editor = make_editor(&[(0, 10000), (8000, 400)], true);
+    time::apply(
+        &mut editor,
+        TimeOp::Delete {
+            at: 3840,
+            len: 3840,
+        },
+    )
+    .unwrap();
+    assert_eq!(spans(&editor), vec![(0, 3840), (3840, 2320), (4160, 400)]);
+    let track = &editor.document().tracks()[0];
+    let map = ConstantTempoMap::new(editor.document().tempo(), 44100).unwrap();
+    let right = track
+        .clips()
+        .iter()
+        .find(|c| c.start().get() == 3840 && c.length().get() == 2320)
+        .unwrap();
+    assert_eq!(right.source_offset(), map.ticks_to_samples(Ticks(7680)));
+    let lanes = Lanes::read(track).unwrap();
+    assert_eq!(
+        lanes.lanes[0]
+            .points
+            .iter()
+            .map(|p| p.tick)
+            .collect::<Vec<_>>(),
+        [960]
+    );
+    let patch = Patch::read(track).unwrap();
+    assert_eq!(patch.volume.iter().map(|p| p.tick).collect::<Vec<_>>(), [0]);
+    assert!(patch.pan.is_empty());
+    assert_eq!(
+        patch.cutoff.iter().map(|p| p.tick).collect::<Vec<_>>(),
+        [960]
+    );
+    assert_eq!(live_ticks(&editor), [960, 5160]);
+    assert_eq!(
+        editor.document().loop_range(),
+        Some((Ticks(0), Ticks(3840)))
+    );
+    assert_eq!(cue_spans(&editor), vec![(960, None), (3000, Some(3840))]);
+    let meta = json_of(track.passthrough().as_json());
+    assert_eq!(meta["future"], json!({"keep": [7, 8]}));
+}
+
+#[test]
+fn duplicate_section_copies_clips_cues_and_automation_with_fresh_ids() {
+    let mut editor = make_editor(
+        &[(4000, 1000), (7000, 2000), (1000, 500), (8000, 500)],
+        true,
+    );
+    let old_ids: Vec<_> = editor.document().tracks()[0]
+        .clips()
+        .iter()
+        .map(|c| c.id())
+        .collect();
+    time::apply(
+        &mut editor,
+        TimeOp::Duplicate {
+            start: 3840,
+            end: 7680,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        spans(&editor),
+        vec![
+            (1000, 500),
+            (4000, 1000),
+            (7000, 680),
+            (7840, 1000),
+            (10840, 680),
+            (11520, 1320),
+            (11840, 500)
+        ]
+    );
+    let clips = &editor.document().tracks()[0].clips();
+    assert_eq!(clips[0].id(), old_ids[0]);
+    assert_eq!(clips[1].id(), old_ids[1]);
+    assert_eq!(clips[2].id(), old_ids[2]);
+    assert_eq!(clips[6].id(), old_ids[3]);
+    assert!(!old_ids.contains(&clips[3].id()));
+    assert!(!old_ids.contains(&clips[4].id()));
+    assert!(!old_ids.contains(&clips[5].id()));
+    assert!(
+        clips
+            .iter()
+            .all(|c| c.passthrough().as_json().unwrap().contains("opaque"))
+    );
+    let track = &editor.document().tracks()[0];
+    let lanes = Lanes::read(track).unwrap();
+    assert_eq!(
+        lanes.lanes[0]
+            .points
+            .iter()
+            .map(|p| p.tick)
+            .collect::<Vec<_>>(),
+        [960, 3840, 7000, 7680, 10840]
+    );
+    let patch = Patch::read(track).unwrap();
+    assert_eq!(
+        patch.volume.iter().map(|p| p.tick).collect::<Vec<_>>(),
+        [0, 3840, 7680]
+    );
+    assert_eq!(
+        patch.pan.iter().map(|p| p.tick).collect::<Vec<_>>(),
+        [7000, 10840]
+    );
+    assert_eq!(live_ticks(&editor), [960, 3840, 7000, 7680, 10840, 12840]);
+    assert_eq!(
+        editor.document().loop_range(),
+        Some((Ticks(0), Ticks(7680)))
+    );
+    assert_eq!(
+        cue_spans(&editor),
+        vec![
+            (960, None),
+            (3000, Some(5000)),
+            (3840, None),
+            (6000, Some(7680)),
+            (7680, None),
+            (9840, Some(11520))
+        ]
+    );
+    let doc = json_of(editor.document().passthrough().as_json());
+    assert_eq!(doc["extensions"]["org.example.future"], json!({"x": 1}));
+    assert_eq!(doc["future"], json!({"keep": true}));
+}
+
+#[test]
+fn empty_effect_lane_is_removed_but_other_data_is_kept() {
+    let mut editor = make_editor(&[(0, 3840)], false);
+    let doc = editor.document().clone();
+    let track = &doc.tracks()[0];
+    let mut data = json_of(track.passthrough().as_json());
+    data["org.rizzdaw.effect-lanes"]["lanes"][0]["points"] =
+        json!([{"tick": 5000, "value": 0.5, "shape": "step"}]);
+    let updated = (**track)
+        .clone()
+        .with_passthrough(Passthrough::from_json(data.to_string()));
+    let next = (**doc).clone().with_tracks(vec![Arc::new(updated)]);
+    editor = DocumentController::new(Arc::new(next));
+    time::apply(
+        &mut editor,
+        TimeOp::Delete {
+            at: 3840,
+            len: 3840,
+        },
+    )
+    .unwrap();
+    let track = &editor.document().tracks()[0];
+    assert!(Lanes::read(track).unwrap().lanes.is_empty());
+    let meta = json_of(track.passthrough().as_json());
+    assert_eq!(meta["future"], json!({"keep": [7, 8]}));
+    assert!(meta.get("org.rizzdaw.mix").is_some());
+}
+
+#[test]
+fn unsupported_or_unavailable_formats_block_without_changing_the_document() {
+    let base = make_editor(&[(0, 3840)], false);
+    let doc = base.document().clone();
+    let track = &doc.tracks()[0];
+    let op = TimeOp::Insert { at: 0, len: 3840 };
+
+    let mut audio = json_of(track.passthrough().as_json());
+    audio["org.rizzdaw.effect-lanes"] = json!({"version": 2, "master": false, "lanes": []});
+    let bad = (**doc).clone().with_tracks(vec![Arc::new(
+        (**track)
+            .clone()
+            .with_passthrough(Passthrough::from_json(audio.to_string())),
+    )]);
+    let mut editor = DocumentController::new(Arc::new(bad));
+    let before = editor.document().clone();
+    assert!(time::apply(&mut editor, op).is_err());
+    assert!(Arc::ptr_eq(&before, editor.document()));
+    assert_eq!(editor.undo_len(), 0);
+
+    let mut mods = json_of(track.passthrough().as_json());
+    mods["org.rizzdaw.modulators"] = json!({"version": 1, "items": []});
+    let bad = (**doc).clone().with_tracks(vec![Arc::new(
+        (**track)
+            .clone()
+            .with_passthrough(Passthrough::from_json(mods.to_string())),
+    )]);
+    let mut editor = DocumentController::new(Arc::new(bad));
+    let before = editor.document().clone();
+    let error = time::apply(&mut editor, op).unwrap_err();
+    assert!(error.contains("modulation"));
+    assert!(Arc::ptr_eq(&before, editor.document()));
+    assert_eq!(editor.undo_len(), 0);
+
+    let bad = (**doc).clone().with_passthrough(Passthrough::from_json(
+        json!({"extensions": {"org.rizzdaw.sections": {"version": 2, "cues": []}}}).to_string(),
+    ));
+    let mut editor = DocumentController::new(Arc::new(bad));
+    let before = editor.document().clone();
+    assert!(time::apply(&mut editor, op).is_err());
+    assert!(Arc::ptr_eq(&before, editor.document()));
+    assert_eq!(editor.undo_len(), 0);
+}

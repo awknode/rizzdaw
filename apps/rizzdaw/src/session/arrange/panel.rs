@@ -1,3 +1,4 @@
+use super::time::TimeOp;
 use super::{Change, Db, FadeShape, ModelAction, Session, Ticks, UiModel};
 use egui::{DragValue, Ui};
 use rizz_ui::model::{
@@ -11,6 +12,7 @@ struct Draft {
     delta: i64,
     grid: i64,
     strength: i64,
+    bars: i64,
     gain: f32,
     fade_in: i64,
     fade_out: i64,
@@ -25,6 +27,7 @@ impl Default for Draft {
             delta: 240,
             grid: 240,
             strength: 100,
+            bars: 1,
             gain: 0.,
             fade_in: 30,
             fade_out: 30,
@@ -49,6 +52,7 @@ pub(super) fn snapped(anchor: i64, delta: i64, grid: i64, strength: i64, bypass:
 enum Intent {
     Clips(Change),
     Duplicate,
+    Time(TimeOp),
     Action(ModelAction),
 }
 
@@ -212,6 +216,26 @@ impl Session {
         ui.add_enabled_ui(selected, |ui| {
             draft.clips(ui, if selected { start } else { 0 }, &sel, &mut intent)
         });
+        let at_bar = self.editor.playhead_ticks().max(0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Timeline bars");
+            ui.add(egui::DragValue::new(&mut draft.bars).range(1..=64));
+            let len = draft.bars * 3840;
+            if ui
+                .button("Insert bars")
+                .on_hover_text("Insert this many bars at the playhead across every track")
+                .clicked()
+            {
+                intent = Some(Intent::Time(TimeOp::Insert { at: at_bar, len }));
+            }
+            if ui
+                .button("Delete bars")
+                .on_hover_text("Delete this many bars at the playhead across every track")
+                .clicked()
+            {
+                intent = Some(Intent::Time(TimeOp::Delete { at: at_bar, len }));
+            }
+        });
         ui.separator();
         let at = self.editor.playhead_ticks().max(0);
         ui.horizontal_wrapped(|ui| {
@@ -297,6 +321,18 @@ impl Session {
                                             ),
                                         )));
                                     }
+                                    if ui
+                                        .button("Duplicate")
+                                        .on_hover_text(
+                                            "Duplicate this section's time and contents after it",
+                                        )
+                                        .clicked()
+                                    {
+                                        intent = Some(Intent::Time(TimeOp::Duplicate {
+                                            start: cue.start_ticks,
+                                            end: stop,
+                                        }));
+                                    }
                                 }
                                 if ui.button("Remove").clicked() {
                                     intent = Some(Intent::Action(ModelAction::Cue(
@@ -316,6 +352,7 @@ impl Session {
             let result = match intent {
                 Intent::Clips(change) => self.arrange_change(change),
                 Intent::Duplicate => self.duplicate_track(),
+                Intent::Time(op) => self.time_edit(op),
                 Intent::Action(action) => self.arrange_action(action),
             };
             draft.message = result.err().unwrap_or_default();

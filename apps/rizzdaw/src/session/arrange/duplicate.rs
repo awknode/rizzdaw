@@ -13,7 +13,7 @@ fn encoded(fields: Map<String, Value>) -> Passthrough {
     Passthrough::from_json(data.to_string())
 }
 
-fn copy_clip(c: &Clip, ids: &HashMap<ClipId, ClipId>) -> Result<Clip, String> {
+pub(super) fn copy_clip(c: &Clip, ids: &HashMap<ClipId, ClipId>) -> Result<Clip, String> {
     let mut copy = c.clone().with_id(ids[&c.id()]);
     let Some(text) = c.passthrough().as_json() else {
         return Ok(copy);
