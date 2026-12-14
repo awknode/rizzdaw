@@ -76,6 +76,23 @@ fn gesture_counts(actions: &[DeviceChainAction], label: &str) -> (usize, usize) 
 }
 
 #[test]
+fn bypassed_peak_drag_does_not_edit_or_begin_a_gesture() {
+    let mut h = device_harness();
+    h.state_mut().chain.devices[1].enabled = false;
+    h.run_steps(2);
+    let rect = h.get_by_label("Filter frequency and gain handle").rect();
+    let end = rect.center() + egui::vec2(36.0, -14.0);
+    h.drag_at(rect.center());
+    h.run_steps(1);
+    h.hover_at(end);
+    h.run_steps(1);
+    h.drop_at(end);
+    h.run_steps(2);
+    let actions = &h.state().actions;
+    assert!(actions.is_empty(), "bypassed filter emitted {actions:?}");
+}
+
+#[test]
 fn filter_handle_drag_emits_frequency_and_gain_in_one_gesture() {
     let mut h = device_harness();
     h.run_steps(2);
