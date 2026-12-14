@@ -3,6 +3,10 @@ use super::division::Division;
 use super::lfo::{Clock, Frame, LfoParams, Origin, PatternPhase, Shape};
 
 pub const MAX_STEPS: usize = 32;
+// LCM of the straight, dotted and triplet whole notes (3840, 5760,
+// 2560 ticks). Every supported division therefore advances an integer
+// number of these phase units per tick.
+const UNITS: i64 = 23_040;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PatternMode {
@@ -41,10 +45,10 @@ pub struct RatePattern {
     steps: [PatternStep; MAX_STEPS],
     count: u8,
     prefix_ticks: [i64; MAX_STEPS + 1],
-    prefix_cycles: [f64; MAX_STEPS + 1],
-    hold_cycles: [f64; MAX_STEPS],
+    prefix_units: [i64; MAX_STEPS + 1],
+    hold_units: [i64; MAX_STEPS],
     total_ticks: i64,
-    total_cycles: f64,
+    total_units: i64,
 }
 
 impl RatePattern {
@@ -59,34 +63,35 @@ impl RatePattern {
         let mut copy = [steps[0]; MAX_STEPS];
         copy[..count].copy_from_slice(steps);
         let mut prefix_ticks = [0i64; MAX_STEPS + 1];
-        let mut prefix_cycles = [0.0f64; MAX_STEPS + 1];
+        let mut prefix_units = [0; MAX_STEPS + 1];
+        let mut hold_units = [0; MAX_STEPS];
+        let mut last_run = 0;
         for i in 0..count {
             let ticks = copy[i].length.ticks();
             prefix_ticks[i + 1] = prefix_ticks[i] + ticks;
-            let cycles = match copy[i].rate {
-                StepRate::Sync(rate) => ticks as f64 / rate.ticks() as f64,
-                StepRate::Hold => 0.0,
+            let advance = match copy[i].rate {
+                StepRate::Sync(rate) => {
+                    last_run = ticks * (UNITS / rate.ticks());
+                    last_run
+                }
+                StepRate::Hold => {
+                    hold_units[i] = last_run;
+                    0
+                }
             };
-            prefix_cycles[i + 1] = prefix_cycles[i] + cycles;
+            prefix_units[i + 1] = prefix_units[i] + advance;
         }
         let total_ticks = prefix_ticks[count];
-        let total_cycles = prefix_cycles[count];
-        let mut hold_cycles = [0.0f64; MAX_STEPS];
-        for i in 1..count {
-            hold_cycles[i] = match copy[i - 1].rate {
-                StepRate::Sync(_) => prefix_cycles[i] - prefix_cycles[i - 1],
-                StepRate::Hold => hold_cycles[i - 1],
-            };
-        }
+        let total_units = prefix_units[count];
         Ok(Self {
             mode,
             steps: copy,
             count: count as u8,
             prefix_ticks,
-            prefix_cycles,
-            hold_cycles,
+            prefix_units,
+            hold_units,
             total_ticks,
-            total_cycles,
+            total_units,
         })
     }
 
@@ -115,7 +120,7 @@ impl RatePattern {
     }
 
     pub const fn total_cycles(&self) -> f64 {
-        self.total_cycles
+        self.total_units as f64 / UNITS as f64
     }
 
     pub fn phase(&self, clock: Clock, params: &LfoParams) -> PatternPhase {
@@ -160,30 +165,43 @@ impl RatePattern {
             }
         }
         let step = self.steps[index];
-        let start_base = match self.mode {
-            PatternMode::Reset => 0.0,
-            PatternMode::Continuous => loops as f64 * self.total_cycles + self.prefix_cycles[index],
+        // Even i64::MAX repetitions of 32 maximum advances fit in i128.
+        let start_units = match self.mode {
+            PatternMode::Reset => i128::from(self.hold_units[index]),
+            PatternMode::Continuous => i128::from(loops) * i128::from(self.total_units)
+                + i128::from(self.prefix_units[index]),
         };
-        let base = match step.rate {
-            StepRate::Hold => match self.mode {
-                PatternMode::Reset => self.hold_cycles[index],
-                PatternMode::Continuous => start_base,
-            },
-            StepRate::Sync(rate) => start_base + local / rate.ticks() as f64,
+        // At unity fine keep whole repetitions out of the fractional math,
+        // even on long timelines and before the first pattern origin.
+        let (whole, start) = if fine == 1.0 {
+            let scale = i128::from(UNITS);
+            (start_units.div_euclid(scale), start_units.rem_euclid(scale) as f64)
+        } else {
+            (0, start_units as f64 * fine)
         };
-        let mut raw = offset + base * fine;
+        let start = start + offset * UNITS as f64;
+        let finish = |mut phase: PatternPhase| {
+            phase.cycle = (whole + i128::from(phase.cycle))
+                .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+            phase
+        };
+        let StepRate::Sync(rate) = step.rate else {
+            return finish(split_units(start));
+        };
+        let speed = (UNITS / rate.ticks()) as f64 * fine;
+        let units = start + local * speed;
+        let mut raw = units / UNITS as f64;
         if !raw.is_finite() {
             return split_phase(offset);
         }
-        if let (StepRate::Sync(rate), Some(frame)) = (step.rate, frame) {
+        if let Some(frame) = frame {
             let width = clamp_finite(f64::from(params.width), 0.5, 0.01, 0.99);
             let (boundaries, count) = match params.shape {
                 Shape::Square => ([0.0, 0.5], 2),
                 Shape::Pulse => ([0.0, width], 2),
                 Shape::Hold => ([0.0, 0.0], 1),
-                _ => return split_phase(raw),
+                _ => return finish(split_units(units)),
             };
-            let period = rate.ticks() as f64;
             let step_len = (self.prefix_ticks[index + 1] - self.prefix_ticks[index]) as f64;
             let start_tick = anchor + loops as f64 * loop_ticks + self.prefix_ticks[index] as f64;
             let mut effective = raw;
@@ -195,7 +213,7 @@ impl RatePattern {
                     candidate = k + boundary;
                 }
                 if candidate > raw && candidate.is_finite() {
-                    let local_tick = ((candidate - offset) / fine - start_base) * period;
+                    let local_tick = (candidate * UNITS as f64 - start) / speed;
                     if (0.0..step_len).contains(&local_tick) {
                         let tick = start_tick + local_tick;
                         if reached_frame(frame, clock.bpm, tick, 1.0) && candidate > effective {
@@ -206,7 +224,7 @@ impl RatePattern {
             }
             raw = effective;
         }
-        split_phase(raw)
+        finish(split_phase(raw))
     }
 }
 
@@ -227,6 +245,17 @@ fn sat_i64(value: f64) -> i64 {
         return 0;
     }
     value.clamp(i64::MIN as f64, i64::MAX as f64) as i64
+}
+
+// Split before dividing so e.g. cycle 1 plus one third still returns
+// exactly the same fraction as cycle 0 plus one third.
+fn split_units(units: f64) -> PatternPhase {
+    let cycle = (units / UNITS as f64).floor();
+    let fraction = (units - cycle * UNITS as f64) / UNITS as f64;
+    PatternPhase {
+        cycle: sat_i64(cycle),
+        fraction: fraction.clamp(0.0, 1.0f64.next_down()),
+    }
 }
 
 fn split_phase(phase: f64) -> PatternPhase {
