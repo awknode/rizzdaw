@@ -232,6 +232,104 @@ fn sends_delayed_automation_and_hidden_dry_history_survive_repeated_edits() {
 }
 
 #[test]
+fn restored_bus_clip_starts_with_empty_delay() {
+    let mut f = fixture(2, 0);
+    let tracks = f.doc.tracks();
+    let bus = Patch {
+        role: Role::Group,
+        ..Patch::default()
+    }
+    .apply(&tracks[0])
+    .unwrap();
+    // A silent incoming edge still imposes 128 frames of compensation on
+    // the bus clip. Removing only the clip must discard pending samples.
+    let source = Patch {
+        output: Some(bus.id()),
+        ..Patch::default()
+    }
+    .apply(&tracks[1])
+    .unwrap()
+    .with_mute(true)
+    .with_devices(vec![device(BuiltinKind::Limiter)]);
+    let with_clip = f
+        .doc
+        .clone()
+        .with_tracks(vec![Arc::new(bus.clone()), Arc::new(source.clone())]);
+    let empty = f
+        .doc
+        .clone()
+        .with_tracks(vec![Arc::new(bus.with_clips(vec![])), Arc::new(source)]);
+    f.doc = with_clip.clone();
+    let mut reference = f.oracle(128);
+    let mut h = Harness::new(&f.doc, &f, 128, 1).unwrap();
+    for step in 0..4 {
+        if step == 1 || step == 2 {
+            f.doc = if step == 1 {
+                empty.clone()
+            } else {
+                with_clip.clone()
+            };
+            reference
+                .handle_mut()
+                .submit_plan(Arc::new(f.plan(128)))
+                .unwrap();
+            h.replace(Harness::new(&f.doc, &f, 128, 1).unwrap())
+                .unwrap();
+        }
+        let expected = reference.render(128);
+        assert_eq!(expected.0.iter().any(|&x| x != 0.), step == 3);
+        let (mut l, mut r) = ([0.; 128], [0.; 128]);
+        h.render(&mut l, &mut r).unwrap();
+        exact(&l, &r, &expected);
+    }
+}
+
+#[test]
+fn tempo_edit_preserves_rounded_tick_and_fractional_head() {
+    // At 180 bpm tick 1 rounds to frame 17. At 120 bpm the same tick
+    // starts at 25 (not 26). Frame 18 is between ticks and maps to 27.
+    for (start, mapped) in [(17, 25), (18, 27)] {
+        let mut f = fixture(1, 0);
+        f.doc = f.doc.with_master(Arc::new(MasterBus::new()));
+        let at_120 = f.doc.clone();
+        f.doc = f.doc.with_tempo(rizz_core::TempoBpm::new(180.).unwrap());
+        let mut reference = f.oracle(64);
+        let mut h = Harness::new(&f.doc, &f, 64, 1).unwrap();
+        let (mut l, mut r) = ([0.; 64], [0.; 64]);
+        h.render(&mut l[..start], &mut r[..start]).unwrap();
+        exact(&l[..start], &r[..start], &reference.render(start));
+        f.doc = at_120;
+        reference
+            .handle_mut()
+            .submit_plan(Arc::new(f.plan(64)))
+            .unwrap();
+        h.replace(Harness::new(&f.doc, &f, 64, 1).unwrap()).unwrap();
+        let mut fresh = f.oracle(64);
+        fresh.start_at(mapped);
+        h.render(&mut l, &mut r).unwrap();
+        exact(&l, &r, &reference.render(64));
+        exact(&l, &r, &fresh.render(64));
+    }
+}
+
+#[test]
+fn final_write_silences_nonfinite_samples_and_clips_finite_peaks() {
+    let mut f = fixture(1, 0);
+    f.doc = f.doc.with_master(Arc::new(MasterBus::new()));
+    let mut samples = vec![0.; 48_000];
+    samples[..5].copy_from_slice(&[f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 10., -10.]);
+    f.pcm = Arc::new(VecMediaBuffer::new(vec![samples.clone(), samples]));
+    let expected = f.oracle(64).render(5);
+    assert_eq!(expected.0, [0., 0., 0., 1., -1.]);
+    let (mut l, mut r) = ([0.; 5], [0.; 5]);
+    Harness::new(&f.doc, &f, 64, 1)
+        .unwrap()
+        .render(&mut l, &mut r)
+        .unwrap();
+    exact(&l, &r, &expected);
+}
+
+#[test]
 fn cancelled_fake_batch_and_disconnected_worker_abort_before_publish() {
     let f = fixture(3, 1);
     for fake in [true, false] {
