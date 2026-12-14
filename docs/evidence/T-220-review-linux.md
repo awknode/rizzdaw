@@ -32,3 +32,7 @@ PY
 ```
 
 No Cargo, CLI execution, audio or Windows checks in this review. I did not access forbidden sources (§0.2).
+
+## Follow-up verdict · `25491f5`
+
+**Approve G0.** The schema and both CLI paths reject slice pads and reserved Forge/modulator inputs. Rerunning the probe above returned `False schema does not allow {}` without a reference error. `python3 -B examples/styles/check.py` passed two offline tests and skipped four CLI tests. The builder’s `g0-corrections.log` reports all six passed; I did not rerun the CLI. The 64-bar fixture rejects one-bar racks and fits four-bar cyclic racks: 48 drum placements + 36 compose/clip actions + 15 setup/mix actions = 99/128. This resolves the budget concern for the tested arrangement. G1 still needs Forge, modulation and section-specific pattern changes.
