@@ -7,16 +7,14 @@ use rizz_core::{
     Clip, ClipId, ConstantTempoMap, Db, DeviceId, DeviceKind, Document, FadeShape, MediaId,
     Passthrough, Rgb, Samples, Ticks, TimeMap, Track, document::Blake3Hex,
 };
+use rizz_score_wire::{MAX_BYTES, MAX_CLIPS, MAX_ENTRY, field};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, value::RawValue};
+use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
 /// Clip extension carrying the editable sources of a single compatibility print.
-pub const KEY: &str = "org.rizzdaw.forge-score";
+pub use rizz_score_wire::KEY;
 const PATTERN: &str = "org.rizzdaw.pattern";
-const MAX_BYTES: usize = 1024 * 1024;
-const MAX_ENTRY: usize = 128 * 1024;
-const MAX_CLIPS: usize = 256;
 const MAX_NOTES: usize = 4096;
 
 /// Absolute trimmed half-open frame interval; note_tick is the *original*
@@ -84,43 +82,34 @@ fn object(clip: &Clip, limit: usize) -> Result<Map<String, Value>, &'static str>
 // A serde Value drops spacing and normalizes escapes. Bound each original
 // JSON object before constructing its typed representation, including for
 // in-memory paste/duplicate operations that did not go through persistence.
-#[derive(Deserialize)]
-struct RawFields<'a> {
-    #[serde(borrow, rename = "org.rizzdaw.forge-score")]
-    score: &'a RawValue,
-    #[serde(default, rename = "org.rizzdaw.pattern", deserialize_with = "present")]
-    pattern: bool,
-}
-
-fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-    serde::de::IgnoredAny::deserialize(d).map(|_| true)
-}
-
-#[derive(Deserialize)]
 struct RawScore<'a> {
+    score: &'a str,
+    pattern: bool,
     device: DeviceId,
-    version: u32,
-    #[serde(borrow)]
-    clips: Vec<&'a RawValue>,
+    clips: Vec<&'a str>,
 }
 
-fn raw_score(clip: &Clip) -> Result<(RawFields<'_>, RawScore<'_>), &'static str> {
+fn raw_score(clip: &Clip) -> Result<RawScore<'_>, &'static str> {
     let text = clip.passthrough().as_json().ok_or(BACKING)?;
     if text.len() > MAX_BYTES + MAX_ENTRY {
         return Err(LIMIT);
     }
-    let fields: RawFields<'_> = serde_json::from_str(text).map_err(|_| BACKING)?;
-    if fields.score.get().len() > MAX_BYTES {
-        return Err(LIMIT);
-    }
-    let raw: RawScore<'_> = serde_json::from_str(fields.score.get()).map_err(|_| INVALID)?;
-    if raw.version != 1 {
+    let score = field(text, KEY).map_err(|_| BACKING)?.ok_or(BACKING)?;
+    let clips = rizz_score_wire::entries(score).map_err(|_| LIMIT)?;
+    let pattern = field(text, PATTERN).map_err(|_| INVALID)?.is_some();
+    if field(score, "version") != Ok(Some("1")) {
         return Err(INVALID);
     }
-    if raw.clips.len() > MAX_CLIPS || raw.clips.iter().any(|e| e.get().len() > MAX_ENTRY) {
-        return Err(LIMIT);
-    }
-    Ok((fields, raw))
+    let id = field(score, "device")
+        .map_err(|_| INVALID)?
+        .ok_or(INVALID)?;
+    let device = serde_json::from_str(id).map_err(|_| INVALID)?;
+    Ok(RawScore {
+        score,
+        pattern,
+        device,
+        clips,
+    })
 }
 
 impl Entry {
@@ -241,7 +230,7 @@ pub(crate) fn blocked_ids(doc: &Document) -> BTreeSet<ClipId> {
             if !text.contains(KEY) && !text.contains("\\u") {
                 continue;
             }
-            let Ok((_, score)) = raw_score(clip) else {
+            let Ok(score) = raw_score(clip) else {
                 continue;
             };
             // Include device references even while the slot is still opaque
@@ -252,7 +241,7 @@ pub(crate) fn blocked_ids(doc: &Document) -> BTreeSet<ClipId> {
                 id: ClipId,
             }
             for entry in score.clips {
-                if let Ok(Identity { id }) = serde_json::from_str(entry.get())
+                if let Ok(Identity { id }) = serde_json::from_str(entry)
                     && !nested.insert(id)
                 {
                     blocked.insert(id);
@@ -321,11 +310,11 @@ pub(crate) fn read_indexed(
     if native.ticks_to_samples(wrapper.length()).get() != print.length_frames() as i64 {
         return Err(BACKING);
     }
-    let (fields, raw) = raw_score(wrapper)?;
-    if fields.pattern || raw.device != device {
+    let raw = raw_score(wrapper)?;
+    if raw.pattern || raw.device != device {
         return Err(BACKING);
     }
-    let wire: Wire = serde_json::from_str(fields.score.get()).map_err(|_| INVALID)?;
+    let wire: Wire = serde_json::from_str(raw.score).map_err(|_| INVALID)?;
     // A caller can supply a new track that isn't in the document yet.
     if wire.clips.iter().any(|entry| {
         entry.id == wrapper.id()

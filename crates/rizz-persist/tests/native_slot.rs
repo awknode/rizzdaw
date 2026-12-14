@@ -1,4 +1,5 @@
 //! CR-014 wire compatibility, independent of the host's Forge registry.
+mod common;
 use rizz_core::{
     DeviceId, Document, NativeInstrumentSlot, ProjectId, ProjectMeta, Rgb, Track, TrackId,
 };
@@ -85,6 +86,45 @@ fn raw_entry_and_score_limits_apply_before_compaction_to_the_affected_track_only
             extra.tracks[&first][KEY]
         );
         assert!(loaded.document.tracks()[1].native_instrument().is_some());
+        let mut meta = loaded.document.meta().clone();
+        meta.title = "Unrelated edit".into();
+        let edited = (*loaded.document).clone().with_meta(meta);
+        let dir = common::TempDir::new("over-budget");
+        for filename in ["saved.rizz", "saved.rizz.json"] {
+            let path = dir.join(filename);
+            rizz_persist::save_atomic(
+                &path,
+                &edited,
+                &loaded.extensions,
+                &Known,
+                &Default::default(),
+            )
+            .unwrap();
+            let reopened = rizz_persist::open_project(&path, &Known).unwrap();
+            assert_eq!(*reopened.document, edited);
+            assert!(reopened.document.tracks()[0].native_instrument().is_none());
+        }
+    }
+}
+
+#[test]
+fn ordinary_vendor_fields_remain_literal_objects_in_both_formats() {
+    let doc = common::sample_document();
+    let clip = doc.tracks()[0].clips()[0].id();
+    for value in ["42", "not-json"] {
+        let mut extra = Extensions::default();
+        let vendor = json!({"$serde_json::private::RawValue":value});
+        extra
+            .clips
+            .entry(clip)
+            .or_default()
+            .insert("vendor".into(), vendor.clone());
+        let compact = encode_rizz(&doc, &extra, &NoCodec).unwrap();
+        let pretty = to_json_bytes(&doc, &extra, &NoCodec, true).unwrap();
+        for bytes in [compact, pretty] {
+            let loaded = rizz_persist::decode_any(&bytes, &NoCodec).unwrap();
+            assert_eq!(loaded.extensions.clips[&clip]["vendor"], vendor);
+        }
     }
 }
 

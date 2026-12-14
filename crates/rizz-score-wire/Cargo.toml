@@ -1,0 +1,16 @@
+[package]
+name = "rizz-score-wire"
+description = "Worker-only CR-014 raw score bounds shared by persistence and plan compilation."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

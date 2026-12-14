@@ -18,7 +18,8 @@ rizz-media = { workspace = true }
 rizz-plugin-clap = { workspace = true }
 rtrb = { workspace = true }
 rustfft.workspace = true
-serde_json = { workspace = true, features = ["raw_value"] }
+rizz-score-wire.workspace = true
+serde_json.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
