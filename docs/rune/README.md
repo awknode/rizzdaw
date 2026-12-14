@@ -31,6 +31,15 @@ and use arrows for 1 dB, Shift+arrows for 0.1 dB. Wheel scrolls tracks,
 Shift+wheel pans, and Ctrl+wheel zooms at the pointer. Drag the inspector
 divider or use its arrow keys. The top-right View button cycles appearances.
 
+Zoom in to reveal the **song overview** between Save copy and Zoom out.
+The bars show clip density. Drag the highlighted window to pan, click outside
+it to jump, or use arrows and Home/End when focused. Selection and transport
+stay put. [Night Market at 4×](screenshots/overview.png) · [10,000 clips at 2×](screenshots/dense-overview.png).
+
+For faster painting in dev, run `cargo --config experimental/rune/paint.toml
+run --locked --manifest-path experimental/rune/Cargo.toml --bin studio`.
+Allow extra time for the first Rune compile. See [measurements](performance.md).
+
 The second command needs Pillow and creates the [offline comparison](screenshots/index.html),
 including a [semantic tree check](tree.md) for all nine studio captures.
 Select `--bin mixer`, `--bin gallery`, `--bin device` or `--bin review` in place

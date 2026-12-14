@@ -279,7 +279,94 @@ impl Palette {
             };
             strip = strip.child(button.absolute((440. + 64. * i as f32) * u, 4. * u));
         }
+        if s.zoom > 1 {
+            let width = w - 1012. * u;
+            if width >= 72. * u {
+                strip = strip.child(self.navigator(s, width).absolute(674. * u, 4. * u));
+            }
+        }
         head.child(strip)
+    }
+
+    fn navigator(&self, s: &Studio, width: f32) -> El {
+        let u = self.scale;
+        let span = s.song.end / s.zoom as f32;
+        let max = s.song.end - span;
+        let step = BAR.min(span / 4.);
+        let height = 28. * u;
+        let thumb = (width / s.zoom as f32).max(6. * u);
+        let travel = width - thumb;
+        let start = travel * s.left / max;
+        let mut overview = Shape::new();
+        let bin = width / s.song.activity.len() as f32;
+        for (i, &v) in s.song.activity.iter().enumerate() {
+            if v > 0. {
+                let x = i as f32 * bin;
+                let h = (3. + v * 15.) * u;
+                let color = if x + bin > start && x < start + thumb {
+                    self.accent
+                } else {
+                    self.dim.alpha(0.4)
+                };
+                overview = overview.rect([x, (height - h) / 2., bin * 0.76, h], color);
+            }
+        }
+        el().key("song-overview")
+            .role("slider")
+            .focusable(true)
+            .label("Visible timeline start, in bars")
+            .a11y_value(format!(
+                "Bar {:.2} of {}",
+                1. + s.left / BAR,
+                (s.song.end / BAR) as u32
+            ))
+            .range_value((1. + s.left / BAR) as f64, 1., (1. + max / BAR) as f64)
+            .range_step((step / BAR) as f64)
+            .focus_ring(2., 1., self.accent)
+            .size(width, height)
+            .radius(4. * u)
+            .fill(self.bg)
+            .child(
+                canvas(overview.view_box(width, height))
+                    .size(width, height)
+                    .absolute(0., 0.),
+            )
+            .child(
+                el().size(thumb, height)
+                    .absolute(start, 0.)
+                    .border(1.5, self.accent)
+                    .radius(3. * u)
+                    .fill(self.accent.alpha(0.09)),
+            )
+            .on_step(move |s: &mut Studio, d, tx| {
+                s.left = (s.left + d as f32 * step).clamp(0., max);
+                tx.instant();
+            })
+            .on_step_limit(move |s: &mut Studio, end, tx| {
+                s.left = if end { max } else { 0. };
+                tx.instant();
+            })
+            .on_set_value(move |s: &mut Studio, bar, tx| {
+                s.left = ((bar as f32 - 1.) * BAR).clamp(0., max);
+                tx.instant();
+            })
+            .on_drag(move |s: &mut Studio, d, tx| {
+                if d.phase == rune::Phase::Down {
+                    let grab = if (start..=start + thumb).contains(&d.x) {
+                        d.x - start
+                    } else {
+                        thumb / 2.
+                    };
+                    d.set_data_xy([s.left, grab]);
+                }
+                let [original, grab] = d.data_xy();
+                s.left = if d.cancelled() {
+                    original
+                } else {
+                    ((d.x - grab) / travel).clamp(0., 1.) * max
+                };
+                tx.instant();
+            })
     }
 
     fn sidebar(&self) -> f32 {

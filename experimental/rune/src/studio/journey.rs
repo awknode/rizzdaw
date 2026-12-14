@@ -90,6 +90,41 @@ fn wheel_accumulates_without_rebuilding_and_preserves_the_tick_under_the_pointer
 }
 
 #[test]
+fn overview_pans_without_moving_selection_or_playhead() -> anyhow::Result<()> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+    let mut rt = Runtime::new(
+        Studio::new(Score::load(&path, true)?),
+        view,
+        (1280., 720.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    assert!(rt.find("song-overview").is_none());
+    let anchor = rt.state.anchor;
+    rt.click("zoom-in");
+    rt.update(|_, tx| tx.focus("song-overview", true));
+    let (x, y) = rt.find("song-overview").unwrap();
+    key(&mut rt, rune::Key::Home, false);
+    assert_eq!(rt.state.left, 0.);
+    key(&mut rt, rune::Key::Right, false);
+    assert!(rt.state.left > 0.);
+    key(&mut rt, rune::Key::End, false);
+    assert_eq!(rt.state.left, rt.state.song.end / 2.);
+    rt.pointer_down(x + 40., y);
+    rt.pointer_move(x - 200., y);
+    rt.frame(0.016);
+    assert_eq!(rt.state.left, 0.);
+    rt.pointer_up(x - 200., y);
+    rt.frame(0.016);
+    assert_eq!(rt.state.zoom, 2);
+    assert_eq!(rt.state.anchor, anchor);
+    assert_eq!(rt.state.position, 0);
+    assert!(!rt.state.song.ctl.undo_stack().can_undo());
+    Ok(())
+}
+
+#[test]
 fn night_market_from_click_to_reopen() -> anyhow::Result<()> {
     let original = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/night-market");
     let temp = std::env::temp_dir().join(format!("rune-studio-{}", rizz_core::ProjectId::new()));

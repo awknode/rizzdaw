@@ -112,6 +112,40 @@ button. A trial forcing immediate press motion did not help (146.12 ms average
 paint) and was discarded. Next isolate paint invalidation and instance reuse
 while holding controls, including the cost of independently clipped canvases.
 
+## R-paint · six alternating pairs
+
+The pinned [paint reuse implementation](https://github.com/anomalyco/rune/blob/be411453add75cc6c9fae62d627a54d7a4e9a8a3/crates/rune/src/runtime/paint/keep/copy.rs)
+verifies reusable spans by painting again in debug. We retained the assertions
+and tested `opt-level=2` for the Rune crate alone on `0e9ba73`, before adding
+the song overview. Same Linux software Vulkan, timed null driver, 10k fixture,
+28 forced submission frames, 1280×720, frame profiler on, motion gate off.
+The [per-frame data](paint-six.json) includes hashes, inputs and run summaries.
+
+| Median across six runs per build | Stock dev | Optimized Rune dev |
+|---|---:|---:|
+| Mean paint CPU, excluding first frame | 132.28 ms | 13.14 ms |
+| Median paint CPU while held, frames 10–13 | 228.73 ms | 22.09 ms |
+| Median input frame time | 287.82 ms | 88.34 ms |
+| Mean encode/submit, excluding first frame | 28.92 ms | 39.91 ms |
+| Missed 60 Hz deadlines | 27/27 | 27/27 |
+
+The paired median input change was −202.21 ms. Encoding became more expensive;
+the hardware target is still open. The first experimental build took 5m25s,
+so the override is opt-in. Both builds produced the same settled 10k PNG and
+tree hashes documented above. With the overview included, the default and
+optimized 4× Night Market replays also matched each other byte for byte.
+
+Build and retain the first binary as `$before` before building `$after`:
+
+```sh
+cargo build --locked --manifest-path experimental/rune/Cargo.toml --features rune/frame-profile --bin studio
+cargo --config experimental/rune/paint.toml build --locked --manifest-path experimental/rune/Cargo.toml --features rune/frame-profile --bin studio
+python3 -B experimental/rune/tools/paint_bench.py "$before" "$after" "$tmp/projects/stress-128-10000.rizz.json" "$tmp/paint"
+```
+
+Use matching UI revisions for pixel comparisons. The overview intentionally
+changes zoomed screenshots and accessibility trees compared with `0e9ba73`.
+
 ## Linux development build: mixed-rate project loading
 
 Stock dev exceeded a 120 s capture timeout on both Paper Lanterns and Neon

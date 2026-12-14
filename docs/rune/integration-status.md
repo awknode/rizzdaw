@@ -109,3 +109,21 @@ none /tmp/opencode/dense-cache.json` passed. The initial combined comparison
 failed on an in-motion frame; corrected replay, profiler commands and findings
 are in the performance report. Root PowerShell checks unavailable on this host.
 No contract or dependency requests. I did not access forbidden sources (§0.2).
+
+## R-paint · overview and profiling
+
+The overview follows [WAI slider keyboard guidance](https://www.w3.org/WAI/ARIA/apg/patterns/slider/).
+It projects clip occupancy into 96 bins once on load, with one slider per
+zoomed view. Runtime tests exercise keyboard and pointer panning without
+changing selection, playhead, zoom or history. Structural edits will require
+updating this projection alongside the existing clip index.
+
+Linux: same format, strict Clippy and all-target commands above passed with
+44 tests and one ignored diagnostic. The [paint benchmark](performance.md)
+completed all six pairs. Replayed `--script experimental/rune/tools/overview.json`
+at `--scale 1 --size 1280x720 --settle` with `--snap` and `--tree`; PNG and
+tree matched under both profiles. `tree_check.py` passed for Night Market
+and with `--selected none` for the offscreen 10k selection. Both new PNGs
+matched over tailnet HTTP. Windows, physical audio and root PowerShell gate
+not run. No dependencies or contract requests. I did not access forbidden
+sources (§0.2).

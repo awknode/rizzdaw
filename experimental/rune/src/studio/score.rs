@@ -9,11 +9,13 @@ use serde_json::Value;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 pub const BAR: f32 = rizz_core::PPQ as f32 * 4.;
+const BINS: usize = 96;
 pub struct Score {
     pub ctl: Controller,
     pub index: ClipIndex,
     pub clips: usize,
     pub end: f32,
+    pub activity: [f32; BINS],
     pub peaks: BTreeMap<MediaId, PeakPyramid>,
     patterns: BTreeMap<ClipId, Vec<Note>>,
 }
@@ -106,11 +108,30 @@ impl Score {
                 peaks.insert(clip.media(), PeakPyramid::from_buffer(&audio));
             }
         }
+        let end = (end / BAR).ceil() * BAR;
+        // Project clip occupancy once, independent of zoom and of waveform gain.
+        // The current edits change levels, never the clip boundaries.
+        let mut edges = [0_i64; BINS + 1];
+        let bin = |tick: i64| (tick as f64 * BINS as f64 / end as f64).clamp(0., BINS as f64);
+        for c in doc.tracks().iter().flat_map(|t| t.clips()) {
+            edges[bin(c.start().get()).floor() as usize] += 1;
+            edges[bin(c.end().get()).ceil() as usize] -= 1;
+        }
+        let mut count = 0;
+        let mut activity: [f32; BINS] = std::array::from_fn(|i| {
+            count += edges[i];
+            count as f32
+        });
+        let peak = activity.iter().copied().fold(1., f32::max);
+        for v in &mut activity {
+            *v /= peak;
+        }
         Ok(Self {
             ctl,
             index,
             clips,
-            end: (end / BAR).ceil() * BAR,
+            end,
+            activity,
             peaks,
             patterns,
         })

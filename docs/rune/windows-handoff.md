@@ -21,8 +21,9 @@ Windows before using its numbers.
 ### 10,000-clip navigation
 
 Generate the fixtures with the PowerShell instructions in [stress](stress.md).
-Use separate targets for the previous `4e7bc8d` and candidate `09035d3` or
-later. Build both with `cargo build --release --locked --bin studio
+For the historical pan comparison use separate targets for `4e7bc8d` and
+`09035d3`. For subsequent pairs use matching UI layouts: the new overview
+intentionally changes zoomed screenshots. Build both with `cargo build --release --locked --bin studio
 --manifest-path experimental/rune/Cargo.toml`. Keep `$before` and `$after`
 as absolute paths to the corresponding trusted executables. In the newer tree:
 
