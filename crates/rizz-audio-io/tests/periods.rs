@@ -33,6 +33,7 @@ fn malformed_responses_cannot_advertise_periods() {
         (32, 4, 48, 480),
         (512, 4, 48, 480),
         (65, 16, 65, 79),
+        (481, 16, 64, 496),
     ] {
         assert!(SharedPeriods::new(default, step, min, max).is_none());
     }

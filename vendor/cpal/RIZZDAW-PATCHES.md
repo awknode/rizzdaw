@@ -10,6 +10,11 @@ does not authenticate this path dependency.
 
 ## Differences
 
+- T-192 review, `src/host/wasapi/device.rs`: guard the endpoint ID returned
+  by `IMMDevice::GetId` during `Device::id` conversion, including errors.
+  This matches the existing RAII ownership in the adjacent lookup paths.
+  [Allocation contract](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-immdevice-getid).
+
 - `src/host/wasapi/{device,stream}.rs`: build the stream client and obtain, use
   and release capture/render and clock services on the COM-initialized worker.
   Resolve pinned endpoints by ID; bypass the config cache; move monitor ownership;

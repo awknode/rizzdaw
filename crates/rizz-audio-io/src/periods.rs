@@ -22,7 +22,7 @@ impl SharedPeriods {
         if min == 0
             || fundamental == 0
             || !(min..=max).contains(&default)
-            || max / fundamental < min.div_ceil(fundamental)
+            || !default.is_multiple_of(fundamental)
         {
             return None;
         }

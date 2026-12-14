@@ -107,3 +107,13 @@ switch, unplug, reconnect and repeated drop; check handle growth and the
 known fast-drop race. Only consider a direct backend trial after observing
 a useful supported period missed by CPAL. Physical round trip needs a safe
 calibrated loopback; no latency claim. Hour run deferred by owner.
+## T-202 independent review follow-up
+
+Review at `00ce99f` found that a 481-frame default with 16-frame granularity
+could pass validation despite not being a multiple. The bounds constructor now
+checks this explicitly. The WASAPI endpoint lookup also returned a COM-owned
+ID without a guard; the existing `ComString` now releases it even on conversion
+error. See the local CPAL patch register. No change to playback configuration.
+
+`bash /tmp/opencode/rd-env env CARGO_BUILD_JOBS=1 CARGO_TARGET_DIR=/tmp/opencode/c192r cargo test --locked -p rizz-audio-io --test periods` passed 4.
+With that prefix, `cargo clippy --locked -p rizz-audio-io --target x86_64-pc-windows-msvc --all-targets -- -D warnings` exited 0. This was a Linux cross-check only; repeat endpoint enumeration and monitor memory on Windows.
