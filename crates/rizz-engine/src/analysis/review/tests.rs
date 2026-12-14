@@ -101,6 +101,90 @@ fn plan(doc: &Document) -> crate::RenderPlan {
 }
 
 #[test]
+fn dc_offset_does_not_connect_alternating_half_windows() {
+    // Three 2048-frame windows, starting every 512 frames. Each voice has
+    // the same DC bias throughout, including the other voice's half-window.
+    for hz in [937.5, 440.25] {
+        let x = tone(3072, hz, 0.5);
+        let part = |half| {
+            x.iter()
+                .enumerate()
+                .map(|(i, &v)| 0.002 + if i / 1024 % 2 == half { v } else { 0. })
+                .collect::<Vec<f32>>()
+        };
+        let a = part(0);
+        let b = part(1);
+        let compare = |other: &[f32]| {
+            let tracks = [
+                (
+                    A,
+                    Signal {
+                        tap: Tap::IndependentDry(A),
+                        left: &a,
+                        right: None,
+                    },
+                ),
+                (
+                    B,
+                    Signal {
+                        tap: Tap::IndependentDry(B),
+                        left: other,
+                        right: None,
+                    },
+                ),
+            ];
+            super::spectral::compare(&tracks, 48000, &(0..3072), &mut || false)
+                .unwrap()
+                .pairs
+                .remove(0)
+        };
+        let pair = compare(&b);
+        assert_eq!((pair.active_windows_a, pair.active_windows_b), (3, 3));
+        assert_eq!(pair.coincident_windows, 0, "{hz} Hz");
+        assert_eq!(pair.shared_windows, 0);
+        assert_eq!(compare(&a).shared_windows, 3);
+    }
+}
+
+#[test]
+fn tick_cutoff_precedes_frame_distance_for_trimmed_attacks() {
+    use rizz_core::{Passthrough, Samples, TempoBpm};
+    use serde_json::json;
+    let doc = score(125., 0);
+    let track = |id, trim, starts: &[i64]| {
+        let source = doc.track(id).unwrap().as_ref().clone();
+        let notes = starts
+            .iter()
+            .map(|start| json!({"start":start,"duration":24,"key":60,"velocity":90}))
+            .collect::<Vec<_>>();
+        let data = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+            "version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Chromatic","notes":notes
+        }}});
+        let clip = source.clips()[0]
+            .as_ref()
+            .clone()
+            .with_start(Ticks(0))
+            .unwrap()
+            .with_source_offset(Samples(trim))
+            .unwrap()
+            .with_passthrough(Passthrough::from_json(data.to_string()));
+        Arc::new(source.with_clips(vec![Arc::new(clip)]))
+    };
+    // At 24 frames/tick, A=23051 (960 ticks). B=11509 (480 ticks)
+    // and 34573 (1441 ticks). The closer B is one tick outside the gate.
+    let tracks = vec![track(A, 13, &[961]), track(B, 11, &[480, 1441])];
+    let doc = doc
+        .with_tempo(TempoBpm::new(125.).unwrap())
+        .with_tracks(tracks);
+    let summary =
+        super::notes::summarize(&doc, &plan(&doc), &(0..46080), &[A, B], &mut || false).unwrap();
+    let delta = &summary.timing[0];
+    assert_eq!(delta.compared, 1);
+    assert_eq!(delta.mean_delta_ticks, Some(-480.));
+    assert_eq!(delta.mean_delta_ms, Some(-11542. / 48.));
+}
+
+#[test]
 fn levels_preserve_nulls_timing_and_sample_units() {
     let doc = project();
     let plan = plan(&doc);
