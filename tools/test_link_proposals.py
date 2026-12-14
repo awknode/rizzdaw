@@ -34,7 +34,7 @@ class TestChannel(unittest.TestCase):
         self.payload = dict(epoch=self.epoch, target=self.clip, operation_id=self.op, expected_generation=7, gain_db=-3)
         self.pending = dict(self.base, operation_id=self.op, state='pending', applied_generation=None, audio=None)
 
-    def transaction(self, reply, call):
+    def transaction(self, reply, call, *, before_reply=None):
         def desktop():
             conn, _ = self.sock.accept()
             with conn:
@@ -46,6 +46,8 @@ class TestChannel(unittest.TestCase):
                 command = json.loads(raw)
                 self.assertEqual(command.pop('token'), self.token)
                 self.assertEqual(command['capability'], 'clip_gain.v1')
+                if before_reply is not None:
+                    before_reply()
                 conn.sendall(reply if isinstance(reply, bytes) else json.dumps(reply).encode() + b'\n')
                 return command
         with ThreadPoolExecutor(1) as pool:
@@ -130,6 +132,30 @@ class TestChannel(unittest.TestCase):
         self.assertFalse(result['ok'])
         self.assertFalse(channel.catalog)
         self.assertFalse(channel.call('rizz_propose_gain', self.payload)['ok'])
+
+    def test_replacement_while_waiting_discards_receipt_and_revokes_catalog(self):
+        channel = self.open()
+        replacement = self.path.with_name('replacement.json')
+        replacement.touch(mode=0o600)
+        replacement.write_text(json.dumps(dict(version=1, port=self.sock.getsockname()[1], token=uuid.uuid4().hex)))
+        _, result = self.transaction(self.pending, lambda: channel.call('rizz_propose_gain', self.payload),
+                                     before_reply=lambda: replacement.replace(self.path))
+        self.assertEqual(result['error']['code'], 'invalid_pairing')
+        self.assertFalse(channel.catalog)
+        self.assertIsNone(channel.epoch)
+
+    def test_stale_receipt_never_confirms_an_edit(self):
+        channel = self.open()
+        args = dict(epoch=self.epoch, operation_id=self.op)
+        stale = dict(self.pending, state='stale')
+        _, result = self.transaction(stale, lambda: channel.call('rizz_receipt', args))
+        self.assertEqual(result['state'], 'stale')
+        self.assertIsNone(result['applied_generation'])
+        self.assertIsNone(result['audio'])
+        for reply in (dict(stale, applied_generation=8), dict(stale, audio='submitted'),
+                      dict(stale, epoch=self.snapshot), dict(stale, operation_id=self.snapshot)):
+            _, result = self.transaction(reply, lambda: channel.call('rizz_receipt', args))
+            self.assertEqual(result['error']['code'], 'invalid_reply')
 
 
 if __name__ == '__main__':
