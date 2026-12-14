@@ -53,18 +53,27 @@ earlier path; keep dependent work serial. No previous-callback feedback.
    the unmodulated manual value. Preserve endpoint holds and segment shapes.
    Mix-map volume, pan and cutoff still operate separately. Never record the
    modulated output or feed the previous frame's result into the base.
-2. Bound base to descriptor range (default if nonfinite), then `normalize`.
+2. For a valid plain base use the exact value. Replace invalid input with
+   descriptor default. Defer `normalize` until destination composition.
    For signed sources clip x to [-1,1]; bipolar uses x and unipolar (x+1)/2.
    For follower envelope e clipped to [0,1], use 2e-1 and e respectively.
    Drop nonfinite samples before polarity conversion. Multiply by signed
    depth in fractions of full travel. Sum offsets in f64 by ascending slot.
-3. Clamp **once after addition** to [0,1]. Thus .8 + .6 − .5 gives .9,
+3. Clamp `normalize(base) + total_offset` **once after addition** to [0,1].
+   Thus .8 + .6 − .5 gives .9,
    not .5. Apply descriptor `denormalize` once (log included); zero total
    offset returns the exact plain base. Feed Flow's private parameter block
    before the device's existing smoothing, never the shared UI atomics.
    Macro travel is linear [0,1]; map the composed position through existing
    rack ranges (including reversed ranges), smoothing at destination only.
-   Forge receives one global control stream before its internal voice matrix.
+   This finalization belongs to the destination. For Forge, **do not finalize
+   in the track engine**. Send the exact plain base and unclamped f64 sum of
+   normalized offsets (ascending track slots) per target and absolute sample.
+   Forge adds internal offsets in ascending matrix slot order to that sum,
+   then clamps the normalized result once, applies taper once and smooths
+   once at the destination. If combined offset is zero, preserve the plain
+   base bit-for-bit without a normalize/denormalize round trip. Global LFO
+   controls are computed once per sample; reject per-voice routes into them.
 
 ## Clock and state
 
@@ -78,15 +87,22 @@ source per timeline sample, retaining history for latency differences.
 Use the tempo map from tick zero, PPQ 960. Division `1/n` = 3840/n ticks,
 D ×3/2, T ×2/3. Convert absolute boundaries with SPEC §3.1 rounding,
 never add rounded periods. The boundary sample belongs to the new interval;
-phase is fractional musical distance within it, snapped to zero on that
-sample. V4 uses transport sync, phase default zero, unity rate, no delay
+M2 chooses the interval by comparing the frame against rounded absolute
+starts (including swung starts), then supplies M1/V4 its snapped start tick
+on equality, otherwise the inverse-map fractional tick within that interval.
+For example frame 6857 at 48 kHz/140 BPM starts tick 320 despite inverse
+319.9933… . V4 uses transport sync, phase default zero, unity rate, no delay
 or fade. No note retrigger here. Loop wraps chase the destination tick;
 continuous audio histories (including follower) flow through wraps.
 
 For exact seek PCM and offline ranges, restore complete state immediately
 before the requested frame by silent replay from origin off callback, or
 from an equivalent checkpoint (including PDC, filter, voice, smoother and
-follower histories). Install at a block boundary. Phase alone cannot restore
+follower histories). Install the prepared plan at a block boundary only if
+its revision and transport request still match; skip normal state transfer
+so live histories cannot overwrite it. Compare PCM before transport fades.
+Existing live `TransportCmd::Seek` alone only chases position, not historical
+PCM; exact playback requires this prepared-seek path. Phase alone cannot restore
 filter memory. Carry unchanged source state by track, slot, source config,
 rate and key path across edits; new or reactivated followers start silent.
 Keep unchanged devices by ID. Retire old storage via collector. Preallocate
@@ -112,6 +128,21 @@ at release. Sanitize nonfinite input to silence and flush denormal state.
 Authoring defaults: gain 0, attack 10 ms, release 100 ms, no focus;
 steps glide/swing zero, probability one; polarity unipolar for follower,
 bipolar otherwise. Resolve names and fill defaults before validation.
+M5 resolves unique track/device names to UUIDs, qualifies `forge:k` as
+`forge.k` and `rack:macro.n` as `rack.macro.n` (validate 1–8 **before**
+subtracting one for the internal index). Expand numeric steps to objects;
+default sync `1/4`, random stepped, LFO sine/transport, depth required.
+Assign lowest free slot. Validate against shared registry keys, flags,
+units, defaults and ranges, not UI labels. M7 owns a coordinated pattern
+schema, reader, writer and phase extension; do not emit patterns before
+that revision. This closed subset treats them as opaque for the whole track
+extension, never as a fallback constant rate.
+
+Integration gates: test slot/address duplicates, 131072/131073 bytes,
+unrepresentable numerics, graph validation and registry failures in compiler
+tests; verify opaque and dormant save/edit/reopen with persistence. Test
+bounded ring wrap and plan transfer, denormals, finite output, repeats,
+range parity, RT guard and release CPU separately from these red fixtures.
 
 ## Standalone red contracts
 
@@ -123,9 +154,14 @@ pub struct Step { pub value: f32, pub glide: f32, pub probability: f32 }
 pub struct Position { pub tick: f64, pub division: u32, pub seed: u64 }
 pub fn steps(_: &[Step], _: f32, _: Position) -> f32 { 0.0 }
 pub fn random(_: Position, _: bool) -> f32 { 0.0 } // smooth flag
-pub struct Follower { pub rate: u32, pub attack_ms: f32, pub release_ms: f32,
-                      pub gain_db: f32, pub focus_hz: Option<f32>, pub state: f32 }
-impl Follower { pub fn push(&mut self, _: [f32; 2]) -> f32 { self.state } }
+pub struct Follower { envelope: f32, _svf: [[f64; 2]; 2] }
+impl Follower {
+    pub fn new(_rate: u32, _attack_ms: f32, _release_ms: f32,
+               _gain_db: f32, _focus_hz: Option<f32>) -> Self {
+        Self { envelope: 0.0, _svf: [[0.0; 2]; 2] }
+    }
+    pub fn push(&mut self, _: [f32; 2]) -> f32 { self.envelope }
+}
 fn at(tick: f64) -> Position { Position { tick, division: 480, seed: 0 } }
 fn pair(glide: f32) -> [Step; 2] {
     [-1.0, 1.0].map(|value| Step { value, glide, probability: 1.0 })
@@ -141,10 +177,21 @@ fn pair(glide: f32) -> [Step; 2] {
     assert_eq!(steps(&pair(1.0), 0.0, at(480.0)), 1.0);
 }
 #[test] fn attack() {
-    let mut f = Follower { rate: 48000, attack_ms: 10.0, release_ms: 100.0,
-                           gain_db: 0.0, focus_hz: None, state: 0.0 };
+    let mut f = Follower::new(48000, 10.0, 100.0, 0.0, None);
     let crossing = (1..=505).find(|_| f.push([1.0; 2]) >= 0.70794576);
     assert!(matches!(crossing, Some(456..=504)));
+}
+#[test] fn stereo_focus() {
+    let mut a = Follower::new(48000, 1.0, 100.0, 0.0, Some(1000.0));
+    let mut b = Follower::new(48000, 1.0, 100.0, 0.0, Some(1000.0));
+    let mut peak = 0.0f32;
+    for i in 0..2400 {
+        let x = (std::f32::consts::TAU * i as f32 / 48.0).sin();
+        let y = a.push([x, -x]);
+        assert!((y - b.push([0.0, x])).abs() < 1e-5);
+        peak = peak.max(y);
+    }
+    assert!(peak > 0.5);
 }
 #[test] fn repeat() {
     let x = random(at(0.0), false);
@@ -155,11 +202,29 @@ fn pair(glide: f32) -> [Step; 2] {
 ```
 
 M2 adapter: `render` drives a 48 kHz, 120 BPM sustained saw through a
-Filter with transport sine 1/8T depth .3 on freq_hz. Return mono PCM bits.
-`guarded` must measure process_block allocations and frees using the engine
-guard, with all routes live. `resolve` returns active device IDs in route order.
+Filter with transport sine 1/8T on freq_hz. Return pre-fade mono PCM bits
+after prepared seek to `start`. `guarded` must count **active** routes and
+measure process_block allocations and frees using the engine guard.
+
+`Context` borrows compiled graph inputs after cycle pruning: eligible local
+registry destinations (fixture devices are Filters), plain manual values,
+Flow linear point lists in ticks, and available stereo taps. Production
+substitutes compiled Flow curves and tempo map. Compile copies/resolves
+these off RT. Each process call handles one sample within a grid fragment.
+Fixed buffers use destination order (≤64) and tap order (≤8 distinct key
+tracks); no name lookup. For history size H = 1 + maximum compensated
+consumer lag, retain H samples per source plus actual transport positions.
+Frame `now` is the common PDC-aligned source evaluation position. Each
+`keys[i]` is tap i aligned to `now` using its compiled path latency. Read
+control history `lag` frames back for each destination at `at[i]` (actual
+delayed frame, **not** `now-lag` across wraps). Compute Flow there. Empty
+history gives no modulation. Return a fresh assignment write per destination
+or None for inactive; Flow still runs independently. Prevalidate lengths and
+H against engine capacity off RT. `transfer` swaps matching histories into
+an ordinary replacement plan; retired storage remains on the old plan.
 
 ```rust
+#[derive(Clone, Copy)]
 pub enum Address<'a> { Device(u128, &'a str), Macro(u8), Forge(&'a str) }
 pub struct Route<'a> { pub slot: u8, pub target: Address<'a>, pub depth: f32, pub bipolar: bool }
 pub enum Source<'a> {
@@ -168,51 +233,163 @@ pub enum Source<'a> {
     Follower { from: u128, attack_ms: f32, release_ms: f32, gain_db: f32, focus_hz: Option<f32> },
     Random { division_ticks: u32, smooth: bool },
 }
-pub trait Plan {
-    fn compile(track: u128, slots: &[Option<Source<'_>>; 8], routes: &[Route<'_>])
-        -> Result<Self, String> where Self: Sized;
-    fn process(&mut self, absolute: i64, keys: &[[f32; 2]], bases: &[f32], out: &mut [f32]);
+pub struct Dest<'a> {
+    pub address: Address<'a>, pub lag: usize, pub manual: f32, pub lane: &'a [(i64, f32)],
 }
-fn resolve(_: &[u128], _: &[u128]) -> Vec<u128> { vec![] }
+pub struct Context<'a> {
+    pub track: u128, pub rate: u32, pub bpm: f64, pub taps: &'a [(u128, usize)],
+    pub destinations: &'a [Dest<'a>], pub slots: &'a [Option<Source<'a>>; 8],
+    pub routes: &'a [Route<'a>],
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Write { Plain(f32), Forge { base: f32, offset: f64 } }
+pub struct Plan;
+impl Plan {
+    pub fn compile(_: Context<'_>) -> Result<Self, String> { Ok(Self) }
+    pub fn transfer(&mut self, _old: &mut Self) {}
+    pub fn active(&self) -> usize { 0 }
+    pub fn process(&mut self, _now: i64, _at: &[i64], _keys: &[[f32; 2]],
+                   _out: &mut [Option<Write>]) {}
+}
 fn followers(_: &[(u8,u8)], _: &[(u8,u8)]) -> Vec<bool> { vec![] }
 fn compose(plain: f64, _: &[f64]) -> f64 { plain } // log descriptor 10..1000
 fn span(_: usize, remaining: usize) -> usize { remaining }
-fn render(_: usize, _: usize, frames: usize) -> Vec<u32> { vec![0; frames] }
-fn guarded(_: usize, _: usize, _: usize) -> Option<usize> { None }
+fn render(_block: usize, _start: usize, frames: usize, _depth: f32) -> Vec<u32> { vec![0; frames] }
+fn guarded(_: usize, _: usize, _: usize) -> Option<(usize,usize,usize)> { None }
 #[test] fn normalized_sum() {
     assert!((compose(100.0, &[0.75, -0.5]) - 316.227766).abs() < 0.001);
     assert_eq!(compose(100.0, &[0.8]), 1000.0);
     assert_eq!(compose(100.0, &[-0.8]), 10.0);
 }
+fn device(id: u128) -> Address<'static> { Address::Device(id, "freq_hz") }
+fn fixture(ids: &[u128], bpm: f64) -> Plan {
+    let destinations: Vec<_> = ids.iter().map(|&id| Dest { address: device(id), lag: 0,
+        manual: 800.0, lane: &[(0,200.0),(960,600.0)] }).collect();
+    let mut slots = std::array::from_fn(|_| None);
+    slots[3] = Some(Source::Steps { table: &[(1.,0.,1.),(-1.,0.,1.)],
+        division_ticks: 320, swing: 0.0 });
+    let routes = [7,8].map(|id| Route { slot: 3, target: device(id),
+        depth: 1.0/3.0, bipolar: true });
+    Plan::compile(Context { track: 1, rate: 48000, bpm, taps: &[],
+        destinations: &destinations, slots: &slots, routes: &routes }).unwrap()
+}
+fn check(x: Option<Write>, expected: f32) {
+    assert!(matches!(x, Some(Write::Plain(v)) if (v-expected).abs() < 0.02), "{x:?}");
+}
+#[test] fn flow_plus_steps() {
+    // Filter 20..20000 Hz: ±1/3 travel multiplies by 10 or 0.1.
+    let mut plan = fixture(&[7],120.0);
+    let mut out = [None];
+    for t in 0..=12000 {
+        plan.process(t,&[t],&[],&mut out);
+        match t {
+            0 => check(out[0],2000.0),
+            6000 => check(out[0],3000.0),
+            12000 => check(out[0],40.0),
+            _ => (),
+        }
+    }
+}
+#[test] fn rounded_start() {
+    let mut plan = fixture(&[7],140.0);
+    let mut out = [None];
+    for t in 0..=6857 {
+        plan.process(t,&[t],&[],&mut out);
+        if t == 6856 { assert!(matches!(out[0],Some(Write::Plain(v)) if v > 3300.0)); }
+    }
+    check(out[0],33.3333);
+}
 #[test] fn dormant_and_undo() {
-    let routes = [7, 8];
-    assert_eq!(resolve(&routes, &[9, 8]), [8]);
-    assert_eq!(resolve(&routes, &[8, 7]), routes);
+    let mut plan = fixture(&[7,8],120.0);
+    let mut out = [None;2];
+    for (t,ids) in [[7,8],[9,8],[7,8]].into_iter().enumerate() {
+        let mut next = fixture(&ids,120.0);
+        next.transfer(&mut plan);
+        plan = next;
+        plan.process(t as i64,&[t as i64;2],&[],&mut out);
+        assert_eq!(plan.active(), if t == 1 {1} else {2});
+        let expected = 2000.0 + t as f32 / 6.0;
+        if t == 1 { assert_eq!(out[0],None); } else { check(out[0],expected); }
+        check(out[1],expected);
+    }
 }
 #[test] fn feedback() {
     assert_eq!(followers(&[(1,2)], &[(2,1),(3,3),(1,4)]), [false,false,true]);
+}
+#[test] fn separate_keys() {
+    let mut slots = std::array::from_fn(|_| None);
+    for (i,from) in [2,3].into_iter().enumerate() {
+        slots[i] = Some(Source::Follower { from, attack_ms: 1., release_ms: 100.,
+            gain_db: 0., focus_hz: None });
+    }
+    let routes = [0,1].map(|slot| Route { slot, target: device(7+slot as u128),
+        depth: 0.5, bipolar: false });
+    let destinations = [7,8].map(|id| Dest { address: device(id), lag: 0,
+        manual: 200., lane: &[] });
+    let mut plan = Plan::compile(Context { track: 1, rate: 48000, bpm: 120.,
+        taps: &[(3,0),(2,64)], destinations: &destinations, slots: &slots, routes: &routes }).unwrap();
+    let mut out = [None;2];
+    for t in 0..480 {
+        plan.process(t,&[t,t],&[[0.,0.],[0.,1.]],&mut out);
+    }
+    assert!(matches!(out[0],Some(Write::Plain(v)) if v > 6000.0));
+    check(out[1],200.0);
+}
+#[test] fn lag_across_wrap() {
+    let mut slots = std::array::from_fn(|_| None);
+    slots[0] = Some(Source::Steps { table: &[(1.,0.,1.),(-1.,0.,1.)],
+        division_ticks: 320, swing: 0. });
+    let routes = [7,8].map(|id| Route { slot: 0, target: device(id),
+        depth: 1.0/3.0, bipolar: true });
+    let destinations = [7,8].map(|id| Dest { address: device(id), lag: (id-7) as usize,
+        manual: 400., lane: &[] });
+    let mut plan = Plan::compile(Context { track: 1, rate: 48000, bpm: 120., taps: &[],
+        destinations: &destinations, slots: &slots, routes: &routes }).unwrap();
+    let mut out = [None;2];
+    for t in 0..12000 { plan.process(t,&[t,t-1],&[],&mut out); }
+    plan.process(0,&[0,11999],&[],&mut out);
+    check(out[0],4000.);
+    check(out[1],40.);
+}
+#[test] fn forge_unclamped() {
+    let target = Address::Forge("forge.filter1.cutoff");
+    let mut slots = std::array::from_fn(|_| None);
+    let routes = [1,0].map(|slot| {
+        slots[slot as usize] = Some(Source::Steps { table: &[(1.,0.,1.),(-1.,0.,1.)],
+            division_ticks: 320, swing: 0. });
+        Route { slot, target, depth: 0.75, bipolar: true }
+    });
+    let mut plan = Plan::compile(Context { track: 1, rate: 48000, bpm: 120., taps: &[],
+        destinations: &[Dest { address: target, lag: 0, manual: 743.125, lane: &[] }],
+        slots: &slots, routes: &routes }).unwrap();
+    let mut out = [None];
+    plan.process(0,&[0],&[],&mut out);
+    assert_eq!(out[0],Some(Write::Forge { base: 743.125, offset: 1.5 }));
 }
 #[test] fn absolute_grid() {
     assert_eq!([span(31,64), span(32,64), span(35,3)], [1,32,3]);
 }
 #[test] fn blocks() {
-    let reference = render(64,0,16001);
-    assert!(reference.iter().any(|&x| x != 0));
+    let reference = render(64,0,16001,0.3);
+    assert_eq!(reference.len(),16001);
+    assert_ne!(reference,render(64,0,16001,0.0));
+    assert!(reference.windows(2).any(|x| x[0] != x[1]));
     for n in [17,256,480,512,4096] {
-        assert_eq!(reference, render(n,0,16001));
+        assert_eq!(reference, render(n,0,16001,0.3));
     }
 }
 #[test] fn seek() {
-    let tail = render(480,8003,1024);
-    assert!(tail.iter().any(|&x| x != 0));
-    assert_eq!(tail, render(256,0,9027)[8003..]);
+    let tail = render(480,8003,1024,0.3);
+    assert_ne!(tail,render(480,8003,1024,0.0));
+    assert!(tail.windows(2).any(|x| x[0] != x[1]));
+    assert_eq!(tail, render(256,0,9027,0.3)[8003..]);
 }
-#[test] fn full_plan() { assert_eq!(guarded(8,8,8), Some(0)); }
+#[test] fn full_plan() { assert_eq!(guarded(8,8,8), Some((512,0,0))); }
 ```
 
 Run from the worktree root:
 
-    sed -n '/^```python$/,/^```$/p' docs/modulation-design.md | sed '1d;$d' | python3
+    sed -n '/^```python$/,/^```$/p' docs/modulation-design.md | sed '1d;$d' | python3 -B
 
 This M0 check expects all cases red; remove that expectation when wiring adapters.
 
@@ -233,17 +410,37 @@ for source in [dict(type='random', sync='1/4D', mode='smooth'),
                     **{'from':mod['targets'][0]['device']})]:
     mod['source'] = source
     v.validate(example)
-assert not v.is_valid(dict(version=1, modulators=[mod]*9))
+def reject(value, keyword):
+    assert any(e.validator == keyword for e in v.iter_errors(value)), keyword
+# Probe only the cardinality keyword; slot uniqueness is a compiler rule.
+limit = schema['properties']['modulators']['maxItems']
+assert limit == 8 and not Validator({'maxItems':limit}).is_valid(list(range(9)))
+def package(**changes):
+    return dict(version=1, modulators=[dict(mod, **changes)])
+device = mod['targets'][0]
+reject(package(targets=[dict(device, param=f'key{i}') for i in range(9)]), 'maxItems')
+reject(package(targets=[dict(device, param='rack.macro.1')]), 'unevaluatedProperties')
+reject(package(extra=True), 'additionalProperties')
+for n in (1,65):
+    reject(package(source=dict(type='steps', sync='1/4', swing=0,
+        steps=[dict(value=0, glide=0, probability=1)]*n)), 'oneOf')
 mod['targets'][0]['depth'] = 1.01
 assert not v.is_valid(example)
 blocks = re.findall(r'```rust\n(.*?)```', doc, re.S)
 assert len(blocks) == 2
-with tempfile.TemporaryDirectory(dir='.') as d:
-    for name, code, count in zip(['m1','m2'], blocks, [4,7]):
+with tempfile.TemporaryDirectory(dir='/tmp/opencode') as d:
+    for name, code, count in zip(['m1','m2'], blocks, [5,12]):
         exe = d+'/'+name
         subprocess.run(['rustc','--edition=2021','--test','-','-o',exe],
                        input=code, text=True, check=True)
         result = subprocess.run([exe], capture_output=True, text=True)
         print(name, result.stdout.strip().splitlines()[-1])
         assert result.returncode == 101 and f'0 passed; {count} failed;' in result.stdout
+    mutant = blocks[1].replace('vec![0; frames]', 'vec![0.25f32.to_bits(); frames]')
+    assert mutant != blocks[1]
+    subprocess.run(['rustc','--edition=2021','--test','-','-o',d+'/constant'],
+                   input=mutant, text=True, check=True)
+    probe = subprocess.run([d+'/constant','blocks','seek'], capture_output=True, text=True)
+    assert probe.returncode == 101 and '0 passed; 2 failed;' in probe.stdout
+    print('Constant PCM rejected by both render tests')
 ```

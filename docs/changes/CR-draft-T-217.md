@@ -13,6 +13,9 @@ Reserve `org.rizzdaw.modulators` v1 per track per the [schema](../schema/modulat
 and [execution contract](../modulation-design.md). Compile up to eight
 sources with eight local targets each. Validate follower dependencies with
 audio routing. Add offsets in normalized space before taper and smoothing.
+Pass Forge the exact plain base and unclamped f64 track sum per target/sample.
+Forge combines internal routes before the only clamp, taper and destination
+smoothing; preserve exact base on cancellation. No voice-to-global LFO links.
 
 ## Affected crates and tasks
 `rizz-dsp` (V0/V4/M1/M7), `rizz-engine` (M2/M3 and integrator plan/render
