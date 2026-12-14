@@ -229,3 +229,26 @@ times and GPU timing still required per docs/rune/performance.md.
   all knobs crisp. Window closed cleanly afterwards.
 - Controller-level lifecycle (open/is_open/close/is_closed) also asserted in
   the commercial_vst3_effect_activates_and_reopens test with RIZZ_TEST_EDITOR.
+
+
+## Cross-frontend round-trip verification (CLOSED)
+
+Protocol: Rune controller writes/renders -> shipping 0.9.0 rizzdaw-cli
+validates/renders -> byte comparison; then reverse with a CLI-applied edit
+recipe opened/rendered through the Rune controller. Probe:
+`experimental/rune/src/bin/roundtrip_probe.rs`.
+
+Forward (Rune -> egui):
+- `rune-saved.rizz` (Rune write path, Night Market): `rizzdaw-cli validate`
+  prints "valid".
+- Rune `export_wav` vs CLI `render --rate 48000` of the same project:
+  21,504,000 data bytes, **0 differing bytes — bit-exact**.
+
+Reverse (egui -> Rune):
+- CLI `apply` (mix -3 dB/pan +0.2 + volume automation on Lanterns) wrote
+  `egui-edited.rizz`; Rune controller opened it cleanly, re-saved, exported.
+- Rune export vs CLI render of the edited project: **bit-exact** again.
+- vs the unedited render: 16.9M differing bytes — edits genuinely applied.
+
+Conclusion: both frontends read each other's documents and produce identical
+audio through the shared engine on Windows.
