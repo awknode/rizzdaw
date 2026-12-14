@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 const STUDIO: &str = "org.rizzdaw.studio";
 
+pub mod arrange;
 mod freeze;
 mod fx;
 mod live_params;
@@ -328,9 +329,10 @@ impl Session {
             data.remove("org.rizzdaw.mix");
             data.remove(track_tone::KEY);
         }
-        // As with track patches, unlink must survive a subsequent save.
+        // Snapshot-owned removals must survive a subsequent save.
         for data in ext.clips.values_mut() {
             data.remove(rizz_ui::model::linked::KEY);
+            data.remove(arrange::CROSSFADE);
         }
         // Reached only after the open succeeded and the old editor passed
         // the save/discard guard. Save As never goes through this reset.
