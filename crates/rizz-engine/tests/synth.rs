@@ -41,6 +41,7 @@ fn long_patterns_reach_the_last_bar_under_a_front_trim() {
         data[KEY]["midi"]["bars"] = json!(bars);
         let trimmed = clip(media, 0, BAR)
             .with_source_offset(Samples((bars - 1) * 96_000))
+            .expect("nonnegative full-bar trim")
             .with_passthrough(Passthrough::from_json(data.to_string()));
         p.add_track(hard_left(track(vec![trimmed])));
         let left = render(p.compile(512), 512, 4096).0;
