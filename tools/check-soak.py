@@ -4,6 +4,10 @@ import json
 import math
 from pathlib import Path
 
+MB = 1024 * 1024
+SAMPLE_INTERVAL_MS = 10000
+MAX_SAMPLE_GAP_MS = 11000
+
 
 def number(value):
     if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
@@ -15,6 +19,70 @@ def count(value):
     if type(value) is not int or value < 0:
         raise ValueError('expected nonnegative integer')
     return value
+
+
+def parse_samples(data):
+    metrics = data['process_metrics']
+    samples = metrics['samples']
+    if type(samples) is not list:
+        raise ValueError('expected process sample list')
+    parsed = []
+    for sample in samples:
+        parsed.append((number(sample['elapsed_ms']), number(sample['memory_bytes']),
+                       number(sample['handles'])))
+    return parsed
+
+
+def check_metrics(data, failures):
+    metrics = data['process_metrics']
+    platform = metrics['platform']
+    memory_kind, handle_kind = metrics['memory_metric'], metrics['handle_metric']
+    if platform == 'linux':
+        valid = memory_kind == 'rss' and handle_kind == 'open_fds'
+    elif platform == 'windows':
+        valid = memory_kind in ('PrivateUsage', 'PagefileUsage') and handle_kind == 'process_handles'
+    else:
+        valid = False
+    if not valid:
+        failures.append('process metric fields do not match platform')
+    if count(metrics['interval_ms']) != SAMPLE_INTERVAL_MS:
+        failures.append('process samples must be taken every 10 seconds')
+    samples = parse_samples(data)
+    if not samples:
+        failures.append('missing process samples')
+        return
+    elapsed_ms = number(data['elapsed_s']) * 1000
+    previous = None
+    for index, (elapsed, _, _) in enumerate(samples):
+        if previous is None:
+            if elapsed > 1000:
+                failures.append('first process sample not at start')
+        else:
+            gap = elapsed - previous
+            if gap <= 0:
+                failures.append('process sample times not increasing')
+            elif gap > MAX_SAMPLE_GAP_MS:
+                failures.append('process sample cadence exceeds 10 seconds')
+            elif gap < SAMPLE_INTERVAL_MS - 1000:
+                final_sample = index == len(samples) - 1 and elapsed >= elapsed_ms - 1000
+                if not final_sample:
+                    failures.append('process sample cadence not 10 seconds')
+        previous = elapsed
+    if samples[-1][0] < elapsed_ms - 1000 or samples[-1][0] > elapsed_ms + 1000:
+        failures.append('process samples do not cover the run')
+
+
+def memory_slope_mb_per_hour(data):
+    samples = parse_samples(data)
+    if len(samples) < 2:
+        return 0.0
+    xs = [elapsed / 3_600_000.0 for elapsed, _, _ in samples]
+    ys = [memory / MB for _, memory, _ in samples]
+    mean_x, mean_y = sum(xs) / len(xs), sum(ys) / len(ys)
+    variance = sum((x - mean_x) ** 2 for x in xs)
+    if variance == 0:
+        return 0.0
+    return sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys)) / variance
 
 
 def check(data):
@@ -33,6 +101,7 @@ def check(data):
         failures.append('incomplete or variable 256-frame period')
     if number(data['elapsed_s']) < 600 or frames < 600 * 48000:
         failures.append('less than 600 seconds of measured playback')
+    check_metrics(data, failures)
     for name in ('backend_xruns', 'engine_xruns', 'bridge_deadline_misses', 'missed_plans'):
         if count(delta[name]):
             failures.append(name)
@@ -48,16 +117,23 @@ def check(data):
     return failures
 
 
+def evaluate(data):
+    failures = check(data)
+    return dict(numeric_gate=not failures, reasons=failures,
+                null_audio=data['actual']['null'] is not False,
+                memory_slope_mb_per_hour=memory_slope_mb_per_hour(data))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('report', type=Path)
     args = parser.parse_args()
     try:
-        failures = check(json.loads(args.report.read_text(encoding='utf-8')))
+        result = evaluate(json.loads(args.report.read_text(encoding='utf-8')))
     except (OSError, KeyError, TypeError, ValueError, OverflowError) as exc:
         parser.error(f'invalid H1 report: {exc}')
-    print(json.dumps(dict(numeric_gate=not failures, reasons=failures)))
-    return int(bool(failures))
+    print(json.dumps(result))
+    return int(not result['numeric_gate'])
 
 
 if __name__ == '__main__':

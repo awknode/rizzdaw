@@ -11,27 +11,43 @@ use std::{ffi::OsString, path::PathBuf, sync::atomic::Ordering::Relaxed, thread}
 
 type ResultOf<T> = Result<T, Box<dyn std::error::Error>>;
 
+struct Sample {
+    memory_bytes: u64,
+    handles: u64,
+}
 #[cfg(target_os = "linux")]
-fn rss() -> ResultOf<u64> {
+const PROCESS_METRICS: (&str, &str, &str) = ("linux", "rss", "open_fds");
+#[cfg(windows)]
+const PROCESS_METRICS: (&str, &str, &str) = ("windows", "PrivateUsage", "process_handles");
+#[cfg(not(any(windows, target_os = "linux")))]
+const PROCESS_METRICS: (&str, &str, &str) = ("unsupported", "none", "none");
+
+#[cfg(target_os = "linux")]
+fn process_snapshot() -> ResultOf<Sample> {
     let status = std::fs::read_to_string("/proc/self/status")?;
     let kb = status
         .lines()
         .find_map(|s| s.strip_prefix("VmRSS:"))
         .and_then(|s| s.split_whitespace().next())
         .ok_or("No VmRSS")?;
-    Ok(kb.parse::<u64>()? * 1024)
+    // Exclude the directory descriptor opened by read_dir itself.
+    let handles = std::fs::read_dir("/proc/self/fd")?.count().saturating_sub(1);
+    Ok(Sample {
+        memory_bytes: kb.parse::<u64>()? * 1024,
+        handles: handles as u64,
+    })
 }
 
 #[cfg(windows)]
-fn rss() -> ResultOf<u64> {
-    // PROCESS_MEMORY_COUNTERS (psapi.h): cb, PageFaultCount, then eight SIZE_Ts.
+fn process_snapshot() -> ResultOf<Sample> {
+    // PROCESS_MEMORY_COUNTERS_EX (psapi.h): cb, PageFaultCount, then nine SIZE_Ts.
     #[repr(C)]
     struct Counters {
         size: u32,
         faults: u32,
         peak: usize,
         working: usize,
-        rest: [usize; 6],
+        rest: [usize; 7],
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -41,28 +57,28 @@ fn rss() -> ResultOf<u64> {
             out: *mut Counters,
             size: u32,
         ) -> i32;
+        fn GetProcessHandleCount(process: *mut std::ffi::c_void, count: *mut u32) -> i32;
     }
     let size = std::mem::size_of::<Counters>() as u32;
-    let mut c = Counters {
-        size,
-        faults: 0,
-        peak: 0,
-        working: 0,
-        rest: [0; 6],
-    };
-    // SAFETY: the pseudo-handle is valid for this call; c has the documented
+    let mut c = Counters { size, faults: 0, peak: 0, working: 0, rest: [0; 7] };
+    let mut handles = 0u32;
+    // SAFETY: the pseudo-handle is valid for these calls; c has the documented
     // C layout, matching size, and exclusive access until the function returns.
-    if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, size) } == 0 {
+    if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, size) } == 0
+        || unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut handles) } == 0
+    {
         return Err(std::io::Error::last_os_error().into());
     }
-    Ok(c.working as u64)
+    Ok(Sample {
+        memory_bytes: c.rest[6] as u64,
+        handles: u64::from(handles),
+    })
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn rss() -> ResultOf<u64> {
-    Err("Memory sampling requires Windows or Linux".into())
+fn process_snapshot() -> ResultOf<Sample> {
+    Err("Process sampling requires Windows or Linux".into())
 }
-
 struct Options {
     project: PathBuf,
     report: PathBuf,
@@ -76,7 +92,8 @@ struct Options {
 fn parse(mut args: impl Iterator<Item = OsString>) -> ResultOf<Options> {
     let project = PathBuf::from(args.next().ok_or("Expected project after --soak")?);
     let (mut rate, mut buffer, mut minutes) = (48000, 256, 10.0_f64);
-    let (mut device, mut null, mut report) = (String::from("default"), false, None);
+    let (mut device, mut null) = (String::from("default"), false);
+    let (mut report, mut report_to) = (None, None);
     while let Some(flag) = args.next() {
         if flag == "--null-audio" {
             null = true;
@@ -85,6 +102,10 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> ResultOf<Options> {
         let v = args.next().ok_or("Missing soak option value")?;
         if flag == "--report" {
             report = Some(PathBuf::from(v));
+            continue;
+        }
+        if flag == "--report-to" {
+            report_to = Some(PathBuf::from(v));
             continue;
         }
         let v = v.to_str().ok_or("Invalid option value")?;
@@ -103,9 +124,14 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> ResultOf<Options> {
     {
         return Err("Use 0.01–1440 minutes, 44100/48000 Hz, 64–2048 frames, and one output".into());
     }
+    let report = match (report, report_to) {
+        (Some(_), Some(_)) => return Err("Use only one of --report or --report-to".into()),
+        (Some(path), None) | (None, Some(path)) => path,
+        (None, None) => return Err("Missing --report or --report-to".into()),
+    };
     Ok(Options {
         project,
-        report: report.ok_or("Missing --report")?,
+        report,
         duration: Duration::from_secs_f64(minutes * 60.),
         rate,
         buffer,
@@ -251,7 +277,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ResultOf<()> {
     let start = Instant::now();
     let mut previous = 0;
     let mut xruns = Vec::new();
-    let mut memory = Vec::new();
+    let mut metrics = Vec::new();
     let mut next_sample = Duration::ZERO;
     let mut last_frame = 0;
     let mut last_change = start;
@@ -285,7 +311,9 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ResultOf<()> {
             previous = count;
         }
         if elapsed >= next_sample || elapsed >= o.duration {
-            memory.push((elapsed.as_millis(), rss()?));
+            let sample = process_snapshot()?;
+            metrics.push(json!({"elapsed_ms": elapsed.as_millis(),
+                "memory_bytes": sample.memory_bytes, "handles": sample.handles}));
             next_sample += Duration::from_secs(10);
         }
         if elapsed >= o.duration {
@@ -329,7 +357,12 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ResultOf<()> {
         "counter_deltas":{"backend_xruns":delta.backend,"engine_xruns":delta.engine,
             "bridge_deadline_misses":summary.deadline_misses,"missed_plans":delta.missed_plans,"master_clips":delta.master_clips},
         "xrun_count_scope":"backend + engine counter increments; sources may overlap; not distinct dropouts",
-        "xrun_count":count,"xruns_ms_delta":xruns,"memory_ms_rss_bytes":memory});
+        "xrun_count":count,"xruns_ms_delta":xruns,
+        "process_metrics":{"platform":PROCESS_METRICS.0,"memory_metric":PROCESS_METRICS.1,
+            "handle_metric":PROCESS_METRICS.2,"interval_ms":10000,"samples":metrics}});
+    if let Some(parent) = o.report.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
     let file = std::fs::File::create_new(o.report)?;
     serde_json::to_writer_pretty(&file, &report)?;
     file.sync_all()?;
@@ -358,11 +391,9 @@ fn bounded_measurements() {
     let options = |s: &str| parse(s.split_whitespace().map(OsString::from));
     assert!(options("file --report new --minutes NaN").is_err());
     assert!(options("file --report new --device wrong --null-audio").is_err());
-    assert_eq!(
-        options("file --report new --minutes 60")
-            .unwrap()
-            .duration
-            .as_secs(),
-        3600
-    );
+    let run = options("file --report new --minutes 60").unwrap();
+    assert_eq!(run.duration.as_secs(), 3600);
+    let to = options("file --report-to docs/evidence/soak/run.json").unwrap();
+    assert_eq!(to.report, PathBuf::from("docs/evidence/soak/run.json"));
+    assert!(options("file --report a --report-to b").is_err());
 }
