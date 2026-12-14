@@ -88,3 +88,50 @@ returned 60.00025/60.012/66 for glide samples 1/48/24000, fade weights
 reference calculations, not Rust execution. Static review only; no builds,
 tests, timing measurements or WAV generation. I did not access forbidden
 sources (§0.2).
+
+## Independent Astra re-review · Linux · 75abd30..3c27d87
+
+**Approve the standalone V1–V5 node.** All three requested fixes are in
+place. This verdict does not cover engine integration.
+
+- **Boundary glide:** `chase` (forge_node.rs:791–835) reconstructs only
+  strictly held notes, sets zero glide and advances the manager once with
+  an empty visitor, before `sample` processes T. No oscillator, filter or
+  clock sample is consumed. The guarded pitch hook checks Mono and Legato,
+  one and multiple held notes, direct seek and wrap: 60.00025 → 66 → 72,
+  then 71.99975 → 60 on release. The old deferred snap is gone.
+- **Synthetic fades:** reconstruction clears survivor fades before real T
+  gates, leaving the single transport transition. The polyphony-one test
+  compares all 48 stereo frames against the survivor alone and guards
+  against a silent midpoint. Normal steals still capture `slot.last`.
+- **Transfer:** worker-built `Bank` hashes all frame sample bits. The
+  compatibility key includes sorted lanes, banks, structural settings,
+  non-ramped constants and ordered routes; the map is compared separately.
+  Only the seven smoothed bases may vary. Equal rebuilt banks transfer;
+  inverted content, drive, shape, source, macro and curve edits refuse.
+  The negative bank test checks the old left sample's declining contribution
+  through frame 48. This process-local u64 fingerprint is not a print key.
+- **Controls:** `control_id` maps exact unprefixed cutoff, position, level
+  pairs and glide only. `prepare` validates local IDs, source/via indices,
+  depth, bases and physical constants. Invalid hook bases fall back to patch
+  values; nonfinite offsets become zero. The +1/−0.75 test checks 1124.68265
+  Hz and every step of the 240-sample ramp across a compatible base edit.
+  Callers must reject unmapped names; raw registry ordinals can alias local IDs.
+- **RT and blocks:** hashing and storage construction stay off callback;
+  transfer swaps boxes, chase uses bounded arrays and in-place ordering.
+  No new callback allocation, free, lock, I/O, logging or panic path found.
+  Guarded tests cover repeated steals, 32 voices, comb resets, maximum drive
+  and resonance at 44.1/192 kHz, invalid oscillator and insert output and
+  subsequent finite signal. Absolute edges remain off-first. `exact_prefix_and_swap`
+  compares stereo samples across 64/256/480/512/4096, including the frame
+  24000 handoff, and repeats live seek at two sizes. Equality is numeric,
+  not signed-zero bit inspection. The eight-bar phase assertion remains a
+  clock test; no release CPU timing or all-size wrap audio comparison supplied.
+
+`git diff --check 75abd30..3c27d87` exited 0. Reviewed the supplied
+`/tmp/opencode/nl1-8894eaf/T-250-chase.log` with lines ≥250 characters
+filtered out: initial integration run 5 passed/5 failed (glide, fade, bank,
+constants, validation); final node units 2/2 and integration 11/11 passed,
+followed by a completed dev check. No independent Cargo run. Host hooks,
+retirement and full-graph verification remain lead-owned. I did not access
+forbidden sources (§0.2).
