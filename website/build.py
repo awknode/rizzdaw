@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent
 OUT = ROOT / 'dist'
 HOST = 'https://daw.rizz.click'
 GIT = 'https://github.com/mojomast/rizzdaw'
-VERSION = '0.7.1'
+VERSION = '0.8.3'
 TAG = f'v{VERSION}'
 SRC = f'{GIT}/tree/{TAG}'
 RELEASE = f'{GIT}/releases/tag/{TAG}'
@@ -42,12 +42,12 @@ TRACKS = [
     ('moonrise', 'Moonrise', 8, 'A minor', 120),
 ]
 FAQ = [
-    ('What’s new in this release?', f'Version {VERSION} adds <strong>VST3 effect and instrument hosting</strong> with native plugin editors on Windows, alongside the existing CLAP support. The <a href="inspire.html">illustrated Inspire tour</a> covers arrangement editing, MIDI, rhythm, takes, mixing, mastering and the sound library that shipped in 0.7.0. Read the <a href="{RELEASE}">release notes</a> for verification details. Projects saved in {VERSION} may not open in the older 0.1.0 download.'),
+    ('What’s new in this release?', f'Version {VERSION} ships the <strong>production series</strong>: automation lanes for mixer and plugin parameters, a plugin browser with presets/freeze/A-B comparison, time stretching and pitch shifting, groove and velocity tools, and the layered Rizz Rack with macros. VST3 hosting expands to mainstream commercial plugins — effects with sidechain inputs and instruments with multiple outputs now load with main-stereo playback. Read the <a href="{RELEASE}">release notes</a> for verification details. Projects saved in {VERSION} may not open in the older 0.1.0 download.'),
     ('Is RizzDAW free?', f'Yes. RizzDAW is open source under your choice of the MIT or Apache 2.0 license. You can read, build and modify the <a href="{SRC}">source code</a>.'),
     (f'How do I install RizzDAW {VERSION}?', f'<a href="{WINDOWS_ZIP}">Download the Windows x64 ZIP</a>, extract the entire folder and run <strong>rizzdaw.exe</strong>. Keep rizzdaw-cli.exe beside it for export and plugin scanning. No installer or administrator access is needed. The app is unsigned, so Windows may show a warning. See the <a href="{RELEASE}">release notes</a> for instructions on verifying the <a href="{CHECKSUMS}">SHA-256 checksum</a>.'),
     ('Can I use RizzDAW on Linux?', f'Yes. Linux x86-64 users can <a href="{SOURCE_ZIP}">download the source</a> and follow the <a href="{BUILD}">build instructions</a>. The prebuilt ZIP is for Windows only.'),
     ('Which systems are supported?', f'RizzDAW targets Windows 10 and 11 x64 and Linux x86-64. You’ll need a working GPU driver. Version {VERSION} passed the native Windows 11 checks. See the <a href="{SRC}/docs/evidence/windows-signal-integration.md">Windows test report</a> and <a href="{SRC}/docs/linux-development.md">Linux setup guide</a>.'),
-    ('Can I use my own samples and plugins?', 'Import WAV, FLAC, MP3 or Ogg audio and play slices with the sampler. Scan trusted VST3 or CLAP effects for the mix, or print MIDI notes through a compatible instrument to a new audio track.'),
+    ('Can I use my own samples and plugins?', 'Import WAV, FLAC, MP3 or Ogg audio and play slices with the sampler. Scan trusted VST3 or CLAP effects and instruments — including commercial plugins with sidechain inputs or multiple outputs, which play through their stereo main buses. Automate effect parameters with lanes, freeze chains to save CPU, and print MIDI notes through an instrument to a new audio track.'),
     ('Do I need an AI agent to make music?', f'No. All of the music tools run locally. If you choose to connect an agent, it can propose edits to a saved project and create a new version. Live playback control requires a separate opt-in. Read the <a href="{SRC}/docs/agent-guide.md">agent guide</a>.'),
     ('How do I open the demo project?', 'Download <a href="media/audio/night-market.zip" download>Night Market</a>, extract the entire folder and follow the <a href="night-market.html">guided session</a>. Keep the WAV files beside the project. For the shorter lessons, use the <a href="media/audio/afterglow.zip" download>Afterglow project pack</a>.'),
     ('What happens when I click a clip?', 'The matching editor opens below the timeline. MIDI opens the piano roll, a drum print with a saved pattern opens Drums, and other audio opens Sampler. Choose Float to see the mixer alongside the editor. Browsing alone leaves the song unchanged.'),
