@@ -1,13 +1,16 @@
 //! Opt-in, single-writer timing. Read after stream teardown on the control thread.
-use std::sync::OnceLock;
+use crate::backend::StreamSignals;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// Largest exact frame bin; larger callbacks still contribute to all totals.
 pub const FRAME_BIN_MAX: usize = 8192;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct Format {
+    signals: Arc<StreamSignals>,
+    skipped_at_start: u64,
     generation: u64,
     rate: u32,
     null: bool,
@@ -27,6 +30,8 @@ pub struct CallbackSummary {
     pub max: u64,
     pub frames: u64,
     pub callbacks: u64,
+    /// Busy-slot silence; excluded from service and frame totals.
+    pub skipped: u64,
     pub service_ns: u64,
     pub deadline_misses: u64,
 }
@@ -34,7 +39,11 @@ pub struct CallbackSummary {
 impl CallbackSummary {
     /// Observed fixed size, never inferred from the request or last callback.
     pub fn fixed_size(&self) -> Option<u64> {
-        (!self.interrupted && self.min > 0 && self.min == self.max && self.overflow == 0)
+        (!self.interrupted
+            && self.skipped == 0
+            && self.min > 0
+            && self.min == self.max
+            && self.overflow == 0)
             .then_some(self.min)
     }
 
@@ -82,9 +91,17 @@ impl Default for CallbackTiming {
 
 impl CallbackTiming {
     // Control thread only. A probe cannot be reused across streams or writers.
-    pub(crate) fn bind(&self, generation: u64, rate: u32, null: bool) -> bool {
+    pub(crate) fn bind(
+        &self,
+        generation: u64,
+        rate: u32,
+        null: bool,
+        signals: Arc<StreamSignals>,
+    ) -> bool {
         self.format
             .set(Format {
+                skipped_at_start: signals.skipped.load(Relaxed),
+                signals,
                 generation,
                 rate,
                 null,
@@ -98,6 +115,10 @@ impl CallbackTiming {
 
     pub fn interrupted(&self) -> bool {
         self.interrupted.load(Relaxed)
+            || self
+                .format
+                .get()
+                .is_some_and(|f| f.signals.failed.load(Relaxed))
     }
 
     pub(crate) fn record(&self, frames: usize, rate: u32, elapsed: Duration) {
@@ -124,7 +145,7 @@ impl CallbackTiming {
 
     /// Aggregates and allocates off RT. Read after teardown for coherent totals.
     pub fn summary(&self) -> CallbackSummary {
-        let format = self.format.get().copied().unwrap_or_default();
+        let format = self.format.get();
         let bins: Vec<_> = self
             .frame_bins
             .iter()
@@ -135,9 +156,15 @@ impl CallbackTiming {
         let overflow = self.overflow.load(Relaxed);
         let callbacks = bins.iter().map(|&(_, n)| n).sum::<u64>() + overflow;
         CallbackSummary {
-            generation: format.generation,
-            rate: format.rate,
-            null: format.null,
+            generation: format.map_or(0, |f| f.generation),
+            rate: format.map_or(0, |f| f.rate),
+            null: format.is_some_and(|f| f.null),
+            skipped: format.map_or(0, |f| {
+                f.signals
+                    .skipped
+                    .load(Relaxed)
+                    .saturating_sub(f.skipped_at_start)
+            }),
             interrupted: self.interrupted(),
             bins,
             callbacks,
@@ -171,7 +198,7 @@ impl CallbackTiming {
 #[test]
 fn weighted_load_and_exact_deadlines() {
     let t = CallbackTiming::default();
-    assert!(t.bind(1, 48_000, false));
+    assert!(t.bind(1, 48_000, false, Arc::default()));
     assert_eq!(t.summary().mean_load_percent(), None);
     // 864 frames = 18 ms. Only the short callback exceeds its budget.
     for (n, ms) in [(128, 3), (480, 5), (256, 1)] {
@@ -191,7 +218,7 @@ fn weighted_load_and_exact_deadlines() {
 #[test]
 fn overflow_keeps_exact_totals_and_extrema() {
     let t = CallbackTiming::default();
-    assert!(t.bind(1, 44_100, false));
+    assert!(t.bind(1, 44_100, false, Arc::default()));
     for n in [8193, 9000, 8192, 8192] {
         t.record(n, 44_100, Duration::from_secs(1));
     }
