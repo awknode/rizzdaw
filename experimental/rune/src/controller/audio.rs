@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, mpsc};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -35,6 +36,7 @@ type Prepared = (EngineConfig, EngineHandle, RetireQueue);
 struct Renderer {
     engine: Option<Engine>,
     prepared: mpsc::Sender<Result<Prepared>>,
+    position_ticks: Arc<AtomicI64>,
 }
 
 impl AudioRenderer for Renderer {
@@ -66,6 +68,14 @@ impl AudioRenderer for Renderer {
     fn process(&mut self, out: &mut [&mut [f32]], frames: usize) {
         if let Some(engine) = &mut self.engine {
             engine.process_block(out, frames);
+            // A submitted tempo may still be queued or skipped. Publish the
+            // head using the installed map, borrowing the plan only in place.
+            if let Some(plan) = engine.active_plan() {
+                let ticks = plan
+                    .time_map()
+                    .samples_to_ticks(Samples(engine.position_samples()));
+                self.position_ticks.store(ticks.get(), Ordering::Release);
+            }
         }
     }
 }
@@ -80,6 +90,8 @@ pub(super) struct Audio {
     _collector: Collector,
     backend: Arc<EngineStatus>,
     config: EngineConfig,
+    position_ticks: Arc<AtomicI64>,
+    // Validate queued seeks against the most recently submitted plan.
     pub map: ConstantTempoMap,
     pub cache: Arc<MediaCache>,
     master: Option<MeterFrame>,
@@ -109,9 +121,11 @@ impl Audio {
         driver: Box<dyn AudioBackend>,
     ) -> Result<Self> {
         let (tx, rx) = mpsc::channel();
+        let position_ticks = Arc::new(AtomicI64::new(0));
         let renderer = Box::new(Renderer {
             engine: None,
             prepared: tx,
+            position_ticks: position_ticks.clone(),
         });
         let backend = Arc::new(EngineStatus::new());
         let settings = AudioIoConfig {
@@ -127,7 +141,6 @@ impl Audio {
         let (config, mut handle, retired) =
             rx.try_iter().last().context("audio not prepared")??;
         let collector = Collector::spawn(retired)?;
-        let map = ConstantTempoMap::new(doc.tempo(), config.sample_rate)?;
         let cache = super::project::decode(doc, path, config.sample_rate, warnings)?;
         let plan = compile(
             doc,
@@ -138,6 +151,7 @@ impl Audio {
         )
         .map_err(|r| anyhow!("compiling audio: {:?}", r.errors))?;
         warnings.extend(plan.report().warnings.iter().map(|w| w.message.clone()));
+        let map = *plan.time_map();
         let plan = Arc::new(plan);
         handle.submit_plan(plan.clone())?;
         Ok(Self {
@@ -149,6 +163,7 @@ impl Audio {
             _collector: collector,
             backend,
             config,
+            position_ticks,
             map,
             cache,
             master: None,
@@ -223,6 +238,7 @@ impl Audio {
         let plan = Arc::new(plan);
         self.ensure_ready()?;
         self.handle.submit_plan(plan.clone())?;
+        self.map = *plan.time_map();
         self.plan = plan;
         Ok(())
     }
@@ -239,6 +255,7 @@ impl Audio {
                 ..Default::default()
             };
         }
+        let position_ticks = self.position_ticks.load(Ordering::Acquire);
         let mut status = self.handle.status().snapshot();
         let backend = self.backend.snapshot();
         status.sample_rate = self.config.sample_rate;
@@ -259,10 +276,7 @@ impl Audio {
         }
         Telemetry {
             status,
-            position_ticks: self
-                .map
-                .samples_to_ticks(Samples(status.position_samples))
-                .get(),
+            position_ticks,
             tracks: self.tracks.clone(),
             master: self.master,
             scope,
