@@ -291,7 +291,19 @@ impl Studio {
     fn preview(&mut self, session: &Session) -> Result<(), String> {
         self.stop();
         let rate = session.engine().sample_rate;
-        let frames = self.render(session.doc().tempo_bpm, rate)?;
+        let bpm = session.doc().tempo_bpm;
+        let frames = if self.tab == Some(Tab::Midi)
+            && let Some(roll) = self.midi.groove_preview()?
+        {
+            if self.sampled {
+                self.sampler
+                    .render_notes(&roll.notes(), roll.length_ticks(), bpm, rate)?
+            } else {
+                roll.render(bpm, rate)?
+            }
+        } else {
+            self.render(bpm, rate)?
+        };
         if frames.is_empty() {
             return Err("Nothing to preview".into());
         }
