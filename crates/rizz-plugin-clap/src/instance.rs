@@ -322,7 +322,8 @@ impl ClapInstance {
                 })
         {
             return Err(PluginError::Unsupported(
-                "Expected an instrument with a stereo main output and native CLAP notes on port 0".into(),
+                "Expected an instrument with a stereo main output and native CLAP notes on port 0"
+                    .into(),
             ));
         }
         self.keyboard

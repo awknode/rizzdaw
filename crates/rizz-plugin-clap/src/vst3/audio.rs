@@ -219,9 +219,7 @@ unsafe impl Send for VstProcessor {}
 fn bus_entries(count: usize) -> Vec<AudioBusBuffers> {
     // SAFETY: zero is a valid inactive AudioBusBuffers: no channels, no
     // silence flags, null channel pointers. Entry 0 is rewritten per block.
-    (0..count)
-        .map(|_| unsafe { std::mem::zeroed() })
-        .collect()
+    (0..count).map(|_| unsafe { std::mem::zeroed() }).collect()
 }
 
 impl VstProcessor {
@@ -423,7 +421,7 @@ impl VstProcessor {
             }
             // Silence flags belong to the main output bus entry the plugin
             // just wrote through ProcessData.
-            let silence = self.out_entries.first().map_or(0,|e| e.silenceFlags);
+            let silence = self.out_entries.first().map_or(0, |e| e.silenceFlags);
             for (ch, dst) in outputs.iter_mut().enumerate() {
                 let dst = &mut dst[offset..end];
                 if let Some(src) = self

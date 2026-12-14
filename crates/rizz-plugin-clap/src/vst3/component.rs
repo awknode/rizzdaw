@@ -164,7 +164,10 @@ impl Component {
     unsafe fn arrangement(&self, dir: BusDirection, index: i32) -> SpeakerArrangement {
         let mut arrangement = 0;
         // SAFETY: arrangement is a writable integer; read only on success.
-        if unsafe { self.processor.getBusArrangement(dir, index, &mut arrangement) } == kResultOk
+        if unsafe {
+            self.processor
+                .getBusArrangement(dir, index, &mut arrangement)
+        } == kResultOk
             && arrangement != 0
         {
             arrangement
@@ -205,9 +208,13 @@ impl Component {
                     "VST3 effect has no audio input bus".into(),
                 ));
             }
-            // Bus 0 must be the main bus: the shared layout contract requires
-            // the main port first, and reordering positional VST3 buses would
-            // corrupt ProcessData indexing.
+            // Bus 0 must be the main bus wherever the host routes audio:
+            // the output always, and the input for effects. Instrument
+            // inputs are never activated, so their bus types are irrelevant
+            // (Surge XT types its instrument input as a kAux sidechain).
+            // The shared layout contract requires the main port first, and
+            // reordering positional VST3 buses would corrupt ProcessData
+            // indexing.
             let propose = |dir, count| -> Result<Vec<SpeakerArrangement>, PluginError> {
                 let mut arrangements = Vec::with_capacity(count as usize);
                 for index in 0..count {
@@ -217,12 +224,13 @@ impl Component {
                             "VST3 audio bus {index} enumeration failed"
                         )));
                     }
-                    if index == 0 && bus.busType != MAIN {
+                    let routed = dir == OUTPUT || !instrument;
+                    if routed && index == 0 && bus.busType != MAIN {
                         return Err(PluginError::Unsupported(
-                            "VST3 first audio bus is not the main bus".into(),
+                            "VST3 first routed audio bus is not the main bus".into(),
                         ));
                     }
-                    arrangements.push(if index == 0 {
+                    arrangements.push(if index == 0 && routed {
                         SpeakerArr::kStereo
                     } else {
                         self.arrangement(dir, index)
@@ -274,7 +282,13 @@ impl Component {
             };
             let inputs = collect(INPUT, in_count)?;
             let outputs = collect(OUTPUT, out_count)?;
-            if instrument && (!self.note_input() || self.bus(EVENT, INPUT)?.channelCount <= 0) {
+            // Instruments need an event input, regardless of any audio
+            // input buses (those stay deactivated): samplers and workstations
+            // like Maschine and Reaktor expose both. CR-006.
+            if instrument
+                && (self.component.getBusCount(EVENT, INPUT) == 0
+                    || self.bus(EVENT, INPUT)?.channelCount <= 0)
+            {
                 return Err(PluginError::Unsupported(
                     "Expected VST3 note input on event bus 0".into(),
                 ));
@@ -463,6 +477,97 @@ mod tests {
             drop(connection);
             assert!(a.peer.get().is_null());
             assert!(b.peer.get().is_null());
+        }
+    }
+}
+
+#[cfg(test)]
+mod probe_tests {
+    //! Raw bus enumeration diagnostics for installed system plugins.
+    //! Run: cargo test -p rizz-plugin-clap --lib probe_tests -- --ignored --nocapture
+    #![cfg(windows)]
+
+    use super::*;
+
+    #[test]
+    #[ignore = "requires installed VST3 plugins"]
+    fn enumerate_system_plugin_buses() {
+        let roots = [
+            std::path::Path::new(r"C:\Program Files\Common Files\VST3"),
+            std::path::Path::new(r"C:\Users\kyle\AppData\Local\Programs\Common\VST3"),
+        ];
+        for entry in roots
+            .iter()
+            .flat_map(|r| std::fs::read_dir(r).into_iter().flatten().flatten())
+        {
+            let path = entry.path();
+            if path.extension().is_none_or(|e| e != "vst3") {
+                continue;
+            }
+            let binaries = rizz_plugin::find_hosted_plugin_files(std::slice::from_ref(&path));
+            for binary in &binaries {
+                let Ok(module) = Module::load(binary) else {
+                    continue;
+                };
+                let Ok(classes) = module.classes() else {
+                    continue;
+                };
+                for class in classes {
+                    let Ok(module) = Module::load(binary) else {
+                        continue;
+                    };
+                    let Some(component) = Component::new(module, &class.cid).ok() else {
+                        eprintln!("{}: no component", class.name);
+                        continue;
+                    };
+                    let mut line = format!("{} (inst={}):", class.name, class.instrument);
+                    for (media, dir, label) in [
+                        (
+                            MediaTypes_::kAudio as i32,
+                            BusDirections_::kInput as i32,
+                            "ain",
+                        ),
+                        (
+                            MediaTypes_::kAudio as i32,
+                            BusDirections_::kOutput as i32,
+                            "aout",
+                        ),
+                        (
+                            MediaTypes_::kEvent as i32,
+                            BusDirections_::kInput as i32,
+                            "ein",
+                        ),
+                    ] {
+                        // SAFETY: diagnostic enumeration before activation.
+                        let count = unsafe { component.component.getBusCount(media, dir) };
+                        let mut buses = Vec::new();
+                        for i in 0..count {
+                            let mut bus: BusInfo = unsafe { std::mem::zeroed() };
+                            let ok =
+                                unsafe { component.component.getBusInfo(media, dir, i, &mut bus) };
+                            if ok == kResultOk {
+                                buses
+                                    .push(format!("{}:ch{}:t{}", i, bus.channelCount, bus.busType));
+                            } else {
+                                buses.push(format!("{i}:ERR{ok:x}"));
+                            }
+                        }
+                        line.push_str(&format!(" {label}={count}[{}]", buses.join(",")));
+                    }
+                    match component.layout(class.instrument) {
+                        Ok(l) => line.push_str(&format!(" -> in{:?} out{:?}", l.inputs, l.outputs)),
+                        Err(e) => line.push_str(&format!(" -> ERR {e}")),
+                    }
+                    let mut probe = component;
+                    if probe.attach_controller().is_ok()
+                        && let Some(ctrl) = &probe.controller
+                    {
+                        // SAFETY: diagnostic read on the UI thread.
+                        line.push_str(&format!(" params={}", unsafe { ctrl.getParameterCount() }));
+                    }
+                    eprintln!("{line}");
+                }
+            }
         }
     }
 }
