@@ -37,8 +37,10 @@ Each `CR-nnn.md` must contain these sections:
 | CR-001 | Plugin host contract refinements (T-16) | accepted, implemented |
 | CR-002 | Unknown-field passthrough on `Document` (T-12) | accepted, implemented by T-34 |
 | CR-003 | Sound built-in device catalog | accepted for Inspire |
-| CR-006 | Shared application clip gain (T-182) | accepted for core preview |
-| CR-007 | Bounded main-only layout policy (T-179) | accepted for adapter development |
+| CR-006 | Expanded VST3 host audio buses | accepted on Windows 0.8.3 |
+| CR-007 | Production milestones T-171–178 | accepted on Windows 0.8.3 |
 | CR-008 | Opt-in verified native WAV pages (T-185) | accepted for bounded experiments |
 | CR-009 | Redacted selection and local gain approval (T-189) | accepted for opt-in Link preview |
 | CR-010 | Full-mix resident audition (T-195) | accepted for opt-in desktop preview |
+| CR-011 | Shared application clip gain (T-182) | accepted for core preview |
+| CR-012 | Bounded main-only layout policy (T-179) | accepted for adapter development |

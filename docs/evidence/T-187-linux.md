@@ -22,7 +22,7 @@ CLAP references: [ports](https://raw.githubusercontent.com/free-audio/clap/main/
 Physical index order, roles, IDs and defined flags retained. Explicit stereo
 main at zero; native note input zero and instrument feature required for
 instruments. Lone mono main duplication remains print-only. No auxiliary
-routing. Float32 required by CLAP. CR-007 count, width and direction bounds
+routing. Float32 required by CLAP. CR-012 count, width and direction bounds
 apply during probing, actual sample budgets before activation. Restore and
 activation re-probe while inactive. A LIST rescan invalidates activation;
 never reuse invalidated indices. The two activation IDs use the same C ABI.

@@ -136,7 +136,7 @@ impl Ports {
         })?;
         // Legacy standalone print also accepts a lone mono main duplicated
         // to stereo. Never advertise this exception to the live mixer, or
-        // use it to admit extras. Its fixed 512-frame block fits CR-007.
+        // use it to admit extras. Its fixed 512-frame block fits CR-012.
         if standalone_print
             && mono
             && notes

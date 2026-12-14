@@ -25,7 +25,7 @@ clients retain the original framing. MCP and audible preview belong to A3.
   proposals**, then **Review gain** → **Reject** or **Accept gain**. The banner
   captures the request ID; dispatch after local input checks the still-active
   pairing, arrangement, modal and recording guards, controller generation,
-  selection and shared CR-006 planner. One inspector batch, normal end-frame
+  selection and shared CR-011 planner. One inspector batch, normal end-frame
   flush. Receipt distinguishes submitted plan from confirmed engine adoption;
   no adoption acknowledgment exists. No gain audition (A3).
 - [RFC 8259 §§4,6](https://www.rfc-editor.org/rfc/rfc8259.txt): reject duplicate

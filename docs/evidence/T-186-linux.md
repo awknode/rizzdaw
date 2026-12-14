@@ -2,7 +2,7 @@
 
 Linux x86_64 6.12.113+deb13-cloud-amd64, 2026-12-14. Base `0f16699`,
 red `615238f`, adapter `131e669caf111999f064bda7cb3055ed3e8d8585`.
-Independent review pending. [CR-007](../changes/CR-007.md) and the
+Independent review pending. [CR-012](../changes/CR-012.md) and the
 [T-179 cases](T-179-linux.md) define the limits and fixture oracle.
 
 ## P4 interface and rollback

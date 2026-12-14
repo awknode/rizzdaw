@@ -21,7 +21,7 @@ def generation(value):
 
 
 def gain(value, *, existing=False):
-    # CR-006 limits new edits. A loaded clip can be quieter than the edit floor.
+    # CR-011 limits new edits. A loaded clip can be quieter than the edit floor.
     floor = -3.4028235e38 if existing else -120
     return value == '-inf' or (type(value) in (int, float) and floor <= value <= 24)
 

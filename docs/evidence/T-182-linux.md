@@ -10,7 +10,7 @@ without debug info, offline, one build job. No callback or engine changes.
 The old `agent/edit.rs` rebuilt a clip even for gain alone. `session/arrange.rs`
 and `app/inspector/clips.rs` build `SetClipGain`, `session.rs` checks permissions,
 and `DocumentController::edit_batch` pushes only after all commands succeed.
-The new [application API](../changes/CR-006.md) uses that core command
+The new [application API](../changes/CR-011.md) uses that core command
 and its stable-ID replacement in `crates/rizz-core/src/edit/mod.rs`. Keep
 `Session` guards and use the existing batch path on the same snapshot. Arrange's
 base slider starts at −96; the shared v1 request floor is −120. The core model

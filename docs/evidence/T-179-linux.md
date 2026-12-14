@@ -30,7 +30,7 @@ returns `Plan` borrowing the inventory. `main(dir)`, `note_input()` and
 Keep the original tables; present only the usable stereo path to the mixer.
 No inferred consent. Reprobe after restore, negotiation (including declines)
 and rescans. `Strict` refuses extras, also the rollback switch. See
-[accepted preview caps and rollback](../changes/CR-007.md).
+[accepted preview caps and rollback](../changes/CR-012.md).
 
 Direct public references consulted: VST3 [component](https://raw.githubusercontent.com/steinbergmedia/vst3_pluginterfaces/master/vst/ivstcomponent.h)
 and [processor](https://raw.githubusercontent.com/steinbergmedia/vst3_pluginterfaces/master/vst/ivstaudioprocessor.h);
