@@ -148,45 +148,47 @@ impl DelayLine {
     }
 }
 
-// Short histories fit in one exact-sized page. For long histories reserve
-// space for a partial leading page: a suffix can then move by swapping page
-// owners even when the two ring sizes and write cursors differ.
+// Full pages form the recent ring. Its evictions feed a separate short ring
+// for the oldest frames. Thus a wrap never shifts the full pages relative to
+// one another, even when the exact history length isn't a multiple of PAGE.
 const PAGE: usize = 1024;
-
-fn history_capacity(len: usize) -> usize {
-    if len <= PAGE {
-        len
-    } else {
-        (len + PAGE - 1).next_multiple_of(PAGE)
-    }
-}
 
 struct History<T> {
     pages: Box<[Box<[T]>]>,
     len: usize,
-    capacity: usize,
+    main_len: usize,
     next: usize,
+    older_next: usize,
     valid: usize,
 }
 
 impl<T: Copy> History<T> {
     fn new(len: usize, init: T) -> Self {
-        let capacity = history_capacity(len);
         Self {
-            pages: (0..capacity.div_ceil(PAGE))
-                .map(|_| vec![init; capacity.min(PAGE)].into_boxed_slice())
+            pages: (0..len)
+                .step_by(PAGE)
+                .map(|i| vec![init; (len - i).min(PAGE)].into_boxed_slice())
                 .collect(),
             len,
-            capacity,
+            // Keep short histories entirely in the first page.
+            main_len: if len <= PAGE { len } else { len - len % PAGE },
             next: 0,
+            older_next: 0,
             valid: 0,
         }
     }
 
-    // age is in 1..=valid, hence at most one wrap.
+    // Age is in 1..=len, hence at most one wrap in the selected ring.
     fn index(&self, age: usize) -> usize {
-        if age > self.next {
-            self.capacity - (age - self.next)
+        if age > self.main_len {
+            let older = age - self.main_len;
+            if older > self.older_next {
+                self.len - (older - self.older_next)
+            } else {
+                self.main_len + (self.older_next - older)
+            }
+        } else if age > self.next {
+            self.main_len - (age - self.next)
         } else {
             self.next - age
         }
@@ -198,9 +200,16 @@ impl<T: Copy> History<T> {
     }
 
     fn push(&mut self, value: T) {
-        self.pages[self.next / PAGE][self.next % PAGE] = value;
+        let evicted = std::mem::replace(&mut self.pages[self.next / PAGE][self.next % PAGE], value);
+        if self.len > self.main_len && self.valid >= self.main_len {
+            self.pages[self.main_len / PAGE][self.older_next] = evicted;
+            self.older_next += 1;
+            if self.older_next == self.len - self.main_len {
+                self.older_next = 0;
+            }
+        }
         self.next += 1;
-        if self.next == self.capacity {
+        if self.next == self.main_len {
             self.next = 0;
         }
         self.valid = self.len.min(self.valid + 1);
@@ -219,19 +228,25 @@ impl<T: Copy> History<T> {
             }
             return;
         }
-        let start = old.index(keep);
-        let (head, tail) = old.pages.split_at_mut(start / PAGE);
+        // Align the write cursors *within* a page. Walking back by age now
+        // hits both main rings' page boundaries at the same time, including
+        // across wraps. Neither ring's short page can change owners here.
+        self.next = old.next % PAGE;
+        self.older_next = 0;
         self.valid = keep;
-        self.next = start % PAGE + keep;
-        // Both rings have room for the leading offset plus `keep` frames.
-        // The plan's 64 MiB limit bounds this to <=8192 pointer swaps.
-        let count = self.next.div_ceil(PAGE);
-        let sources = tail.iter_mut().chain(head).take(count);
-        for (dst, src) in self.pages.iter_mut().zip(sources) {
-            std::mem::swap(dst, src);
+        let shared = keep.min(self.main_len).min(old.main_len);
+        let mut moved = self.next;
+        while moved + PAGE <= shared {
+            moved += PAGE;
+            let dst = self.index(moved) / PAGE;
+            let src = old.index(moved) / PAGE;
+            std::mem::swap(&mut self.pages[dst], &mut old.pages[src]);
         }
-        if self.next == self.capacity {
-            self.next = 0;
+        // At most two incomplete main pages and one short page remain.
+        // The 64 MiB plan limit bounds full-page swaps to 8192 in aggregate.
+        for age in (1..=self.next).chain(moved + 1..=keep) {
+            let i = self.index(age);
+            self.pages[i / PAGE][i % PAGE] = *old.recent(age);
         }
     }
 }
@@ -254,10 +269,10 @@ impl PositionHistory {
         Self::for_plan(len, true)
     }
 
-    /// Charge the padded page storage in stereo f32 frames, including the
-    /// extra eight bytes per position only on transport-aware plans.
+    /// Exact payload in stereo f32 frames: one i64 per position, plus one
+    /// f64 tempo only for transport-aware plans. No padding at either end.
     pub(crate) fn storage_frames(len: usize, timed: bool) -> u64 {
-        history_capacity(len) as u64 * if timed { 2 } else { 1 }
+        len as u64 * if timed { 2 } else { 1 }
     }
 
     pub(crate) fn for_plan(len: usize, timed: bool) -> Self {
@@ -265,7 +280,8 @@ impl PositionHistory {
         let tempos = History::new(if timed { len } else { 0 }, TempoBpm::DEFAULT);
         debug_assert_eq!(
             Self::storage_frames(len, timed),
-            (frames.capacity + tempos.capacity) as u64
+            (frames.pages.iter().map(|p| p.len()).sum::<usize>()
+                + tempos.pages.iter().map(|p| p.len()).sum::<usize>()) as u64
         );
         Self {
             frames,
