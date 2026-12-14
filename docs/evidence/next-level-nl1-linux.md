@@ -259,3 +259,42 @@ The [Q5 report](T-214-linux.md) was reviewed at `88bf824`. At `060d30a`,
 tools/check-soak.py docs/evidence/soak/linux-null-20c6107.json` again exited
 1 with the expected device, duration and deadline/xrun reasons. The numeric
 gate needs a separate physical Windows run.
+
+## `365bc45` · Devices dock visual approval
+
+On `c550b5d` the previous reference differed by 5,802 pixels at threshold
+0.6. All changed RGB pixels are inside (996,432)–(1219,649) exclusive, on
+the Compressor controls. The dock starts at y=326 again. Key, Key high-pass
+and Key cutoff are separately legible. Replaced only that Linux reference
+after visual inspection (SHA-256 `c7c2ef4cabcae83cd1a25d657754c19c25cf9fb8353ad3dec14ae57ee3707f48`).
+`xvfb-run -a cargo test --locked -p rizz-ui --test t21_views --test shell
+--no-fail-fast -- compressor_key_controls_fit snapshot_devices_dock
+--test-threads=1` passed both checks at `365bc45`, without snapshot updates.
+
+## A4 · listening and integration
+
+On `da5abc7` plus `08fddc8` key and low-end analysis sources, `cargo build
+--locked -p rizzdaw-cli`, `cargo test --locked -p rizzdaw-cli --test listen
+--test review --no-fail-fast` (2+4), `cargo test --locked -p rizz-engine
+--test listen_tap` (3), the Python oracle from `docs/listen-design.md`
+with `RIZZ_LISTEN_CLI` set to the debug executable (12/12) and `cargo clippy
+--locked -p rizz-engine -p rizzdaw-cli --all-targets -- -D warnings` passed.
+
+The `060d30a` batch (`/tmp/opencode/nl1-8894eaf/host-060d30a.log`) passed
+190 tests, two ignored, including nine A4 cases, the nested bus tap, V7's
+11 FX tests, 19 arrangement/Studio/mix cases and seven score tests.
+`cargo clippy --locked -p rizzdaw -p rizz-dsp -p rizz-persist -p rizz-engine
+-p rizzdaw-cli --all-targets -- -D warnings` stopped at `obfuscated_if_else`
+in the plan guard, corrected at `23a456b`. Recheck the revised score reader
+and [print worker](T-250-print-review-linux.md) after `a8c04e6`.
+
+## `a8c04e6` · print worker and wire limits
+
+The frozen Linux batch `print-a8c04e6.log` passed 124 tests, zero failures
+or ignores. Commands: `cargo test --locked -p rizz-score-wire` (2),
+`cargo test --locked -p rizz-persist --features fault-injection --no-fail-fast`
+(80), `cargo test --locked -p rizz-engine --test forge_score --test forge_print
+--test forge_wobble --test rt_safety --no-fail-fast` (7+5+11+19) and
+`cargo clippy --locked -p rizz-score-wire -p rizzdaw -p rizz-dsp -p rizz-persist
+-p rizz-engine -p rizzdaw-cli --all-targets -- -D warnings` (passed). These
+checks predate the three new [save regressions](T-250-host-review-linux.md).

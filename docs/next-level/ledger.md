@@ -95,10 +95,10 @@ scheduled separately, at most four jobs across the host.
 | X0 | T-218 | A | A | accepted | [Review](../evidence/T-218-review-linux.md) `fd614d9`, helper modules `f711d6d` → `bb05589`, [CR-016](../changes/CR-016.md); catalog batch `c77487f` pending verification |
 | A1 | T-219 | A | A | accepted | `7ec8803` corrected kick gating and shoulders; [re-review](../evidence/T-219-review-linux.md) `91a4730`, merged `022ac44` |
 | G0 | T-220 | A | A | accepted | Validation and budget fixes `25491f5`, [re-review](../evidence/T-220-review-linux.md) `e6f1b8d`, staged `a24c68f` + [CR-017](../changes/CR-017.md) |
-| U0 | T-221 | A | A | active | Filter VM `b2c81b3`, review `1721b4f`: close gestures when panel hidden. Night Market captured at 1280×720 and 1024×720; audit pending |
+| U0 | T-221 | A | A | accepted | Hidden Filter gesture `4adba94`, 24 unit and 11 view tests; [25 ranked findings](../evidence/T-221-ux-audit.md) and [re-review](../evidence/T-221-review-linux.md) `fcad558`; `291875b` → `06f889c` |
 | K8 | T-222 | F | F | accepted | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; 7 Studio generator tests passed at `fa8e817` |
 | T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
-| D2 | T-224 | I | A | active | Milestone gates; Windows worksheet `60e87ee` and sidechain screenshot evidence `7425e4f` on task branch |
+| D2 | T-224 | I | A | active | Milestone gates; Windows worksheet `60e87ee` and [sidechain and mixer captures](https://github.com/mojomast/rizzdaw/tree/ef99035/docs/evidence/nl1-visuals) on task branch |
 
 ### Routing and windows · 2026-12-14
 
@@ -117,12 +117,12 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B2 | T-227 | F | A | accepted | `227dab1` + [approval](../evidence/T-227-review-linux.md) `07eec8f` → `58182d6`; 10/10 routing v2, 20/20 byte-identical example renders against frozen v1 |
 | B3 | T-228 | A | A | accepted | Detectors `843582e`, plan/render `e128b29`, atomic unbinding `8da8e0a`; stale HP fix `b33dc68` [approved](../evidence/T-228-review-linux.md) `bfea3b1` → `276b729`. Guarded replay and session tests passed |
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
-| B5 | T-230 | F | F | active | From `2338a7d` plus B2 ledger; agent route v2, Return creation, integration tests and guide; lead owns dispatch and catalog |
-| B6 | T-231 | F | F | blocked | B2 + B3 + U0; coordinate U1 and W1 |
+| B5 | T-230 | F | F | active | `f331046` route v2 and Return recipes; two failures on legacy state reader. Lead v2 read, automation regression and catalog `80bb1e6` queued |
+| B6 | T-231 | F | F | ready | B2 + B3 + U0 accepted. Start on staged W1 `cfa3b9b`; VM and routing controls, lead retains shell and module dispatch |
 | B7 | T-232 | F | F | blocked | B5 + B6 |
 | B8 | T-233 | F | A | blocked | B2 + B3 + B5; J7 |
 | W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
-| W1 | T-235 | F → A | A | review | `a30324b` + shell `0f42aec` → `492084f`; review `601c955` → Astra for monitor FFI, lifecycle and undo; host dialog, delayed restore and strip fixes through `15f1731`. Static approval `78aba61`; test harness fixes `6518091` queued after 9 passes, 3 failures and one ignored at `d6ecf0d`. J8 open |
+| W1 | T-235 | F → A | A | review | Static approval `78aba61`. `78c2363`: 12 mixer journeys passed, one ignored; Linux detach, resize and return captured. `dfb8e70`: 23 UI tests passed; modal test texture cleanup `b1f42e2` → `cfa3b9b` under verification. J8 open |
 | W2 | T-236 | F | F | blocked | W1 + B6; serialize shared mixer view-model |
 | W3 | T-237 | F | F | blocked | W1; NL2 extra panels |
 
@@ -302,7 +302,9 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X1 | T-254 | A | A | active | `fa8e817` + `2fbe47d`; Squash crossover, dynamics, key, meters and crest series |
 | X2 | T-255 | F | A | review | Shaper `f629628`, six tests passed. Review `0256877` requests sweep rejection, overflow and interrupted crossfade fixes |
 | X3 | T-256 | F | A | active | `fa8e817` + `86a3a49`; Crush rate, jitter and quantization |
-| K1 | T-257 | F | F | review | `75b28ac` + `d82a5c6`; scale, snap, key histogram and extension `4743373`, seven tests and Clippy passed |
+| K1 | T-257 | F | F | accepted | `395bb16` preserves unknown keys and normalizes finite histograms, eight tests and strict Clippy passed; [approval](../evidence/T-257-review-linux.md) `eea60d7` → `21ff222` |
+| A5 | T-258 | F | F | review | `abd2161` + `62eb4d5` shared listening adapter; `f2b8119` 7+3 tests passed. Review `2f5fd17` requests role resolution, sections and evidence corrections |
+| K7 | T-259 | F | F | ready | K1 accepted. Lease `compose.rs` generators and CLI `studio.rs` schema from `906aa07` |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -427,3 +429,19 @@ approved at `bbe9fa1` and staged `a8c04e6`. Recheck after raw score changes
 `414268d` and plan guard `23a456b`. The `060d30a` Clippy failure was the
 plan guard, not the A4 tests. X2 escalated to Astra for numerical fixes
 and M2 returned for the 6,857-frame discrete LFO boundary.
+
+### Filter VM and key model · 26/64 accepted locally
+
+U0 and K1 are accepted. Independent review `c0df4f4` closes the three
+remaining score persistence findings after `abc369d` and `af24232`; the
+integrated batch at `cfa3b9b` includes those new regressions. The earlier
+print run at `a8c04e6` passed all 124 checks and scoped strict Clippy.
+Production Forge activation still requires verified print content.
+
+* X2 (promoted to Astra) `faccebb` and X3 `4eec639`: 14 and 10 tests,
+  independently approved `9fd27ee` and `ddf63f9`, staged `0959a8a` and
+  `a2744de`; host factories still pending.
+* M2 `232a0e5` passed 13 cases, but `f4a938c` found another tick rounding
+  case. M7 `0c0b3e7` and X4 `5360d06` escalated for discrete edges. Pump
+  `d785cbf` restores exact v1 admission at 2,796,202 samples of latency;
+  42 tests passed in isolation, pending re-review.
