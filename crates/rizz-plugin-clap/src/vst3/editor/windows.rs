@@ -192,8 +192,9 @@ impl Editor {
     fn attach(view: ComPtr<IPlugView>, parent: EditorParent) -> Result<Self, PluginError> {
         // SAFETY: controller and view live on this UI thread.
         let resizable = unsafe { view.canResize() } == kResultTrue;
-        let size =
-            view_size(&view).ok_or_else(|| PluginError::Editor("invalid VST3 view size".into()))?;
+        // Many plugins report a valid size only after attached(). Use a
+        // fallback and re-query once the view is attached to a real HWND.
+        let size = view_size(&view).unwrap_or((1024, 768));
         let (window, hwnd) = match parent.raw() {
             RawEditorParent::Floating => {
                 let window =
@@ -253,6 +254,13 @@ impl Editor {
         }
         editor.attached = true;
         editor.update_scale();
+        // Re-query size now that the view is attached; plugins that returned
+        // invalid dimensions before attachment often report correctly now.
+        if let Some(actual) = view_size(&editor.view)
+            && actual != size
+        {
+            editor.frame.size.set(actual);
+        }
         if let Some(window) = &editor.window {
             if !fit_window(hwnd, editor.frame.size.get()) {
                 return Err(PluginError::Editor("could not size VST3 window".into()));
