@@ -1,0 +1,144 @@
+use std::fs;
+use std::time::{Duration, Instant};
+
+use super::*;
+use serde_json::{Value, json};
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Result<Self> {
+        let folder =
+            std::env::temp_dir().join(format!("controller-{}", rizz_core::ProjectId::new()));
+        fs::create_dir(&folder)?;
+        let source = folder.join("song.rizz.json");
+        let mut file: Value = serde_json::from_str(include_str!(
+            "../../../../examples/afterglow/Afterglow.rizz.json"
+        ))?;
+        let project = &mut file["project"];
+        project["media"] = json!([project["media"][0]]);
+        project["tracks"] = json!([project["tracks"][0]]);
+        project["extensions"]["test"] = json!("preserve");
+        fs::write(
+            folder.join("break.wav"),
+            include_bytes!("../../../../examples/afterglow/break.wav"),
+        )?;
+        fs::write(&source, serde_json::to_vec(&file)?)?;
+        Ok(Self(source))
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(self.0.parent().unwrap());
+    }
+}
+
+fn wait(controller: &mut Controller, check: impl Fn(&Telemetry) -> bool) -> Telemetry {
+    let start = Instant::now();
+    loop {
+        let t = controller.telemetry();
+        if check(&t) {
+            return t;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "timeout: {:?}, {:?}",
+            t.status,
+            t.master
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn null_driver_renders_verified_media_and_applies_edits() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut ctl = Controller::open(&fixture.0, true)?;
+    let track = ctl.project().tracks()[0].clone();
+    let clip = &track.clips()[0];
+    assert_eq!(ctl.native_audio(clip.media()).unwrap().frames(), 192_000);
+    ctl.seek(960)?;
+    let t = wait(&mut ctl, |t| t.position_ticks == 960);
+    assert_eq!(t.status.position_samples, 24_000);
+    assert!(t.null_audio);
+    ctl.play()?;
+    wait(&mut ctl, |t| {
+        t.status.playing
+            && t.position_ticks > 960
+            && t.master.is_some_and(|m| m.peak_r > 0.01)
+            && t.scope.iter().any(|s| s.abs() > 0.001)
+    });
+    ctl.set_pan(track.id(), -1.0)?;
+    wait(&mut ctl, |t| {
+        t.master
+            .is_some_and(|m| m.peak_l > 0.01 && m.peak_r < 0.0001)
+    });
+    ctl.set_clip_gain(clip.id(), f32::NEG_INFINITY)?;
+    wait(&mut ctl, |t| t.master.is_some_and(|m| m.peak_l == 0.0));
+    assert!(ctl.undo()?);
+    wait(&mut ctl, |t| t.master.is_some_and(|m| m.peak_l > 0.01));
+    ctl.stop()?;
+    wait(&mut ctl, |t| !t.status.playing && t.position_ticks == 960);
+    Ok(())
+}
+
+#[test]
+fn edits_history_and_verified_sibling_round_trip() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let original = fs::read(&fixture.0)?;
+    let mut ctl = Controller::open(&fixture.0, true)?;
+    let before = ctl.project().clone();
+    let track = before.tracks()[0].id();
+    let clip = before.tracks()[0].clips()[0].id();
+    assert!(ctl.set_volume(track, 7.0).is_err());
+    assert!(ctl.set_pan(track, f32::NAN).is_err());
+    assert!(ctl.set_clip_gain(clip, 25.0).is_err());
+    assert!(ctl.seek(-1).is_err());
+    assert!(!ctl.undo_stack().can_undo());
+    ctl.begin_gesture("Volume");
+    ctl.set_volume(track, -10.0)?;
+    ctl.set_volume(track, -11.0)?;
+    ctl.end_gesture();
+    assert!(ctl.undo()?);
+    assert!(Arc::ptr_eq(ctl.project(), &before));
+    assert!(ctl.redo()?);
+    ctl.set_pan(track, 0.25)?;
+    ctl.set_clip_gain(clip, 1.0)?;
+    let copy = ctl.save_copy()?;
+    assert!(ctl.undo_stack().is_dirty());
+    assert!(ctl.save_copy_to(&fixture.0).is_err());
+    assert!(
+        ctl.save_copy_to(fixture.0.with_file_name("../outside.rizz"))
+            .is_err()
+    );
+    let bytes = fs::read(&copy)?;
+    assert!(ctl.undo()?);
+    assert!(ctl.save_copy_to(&copy).is_err());
+    assert_eq!(fs::read(&copy)?, bytes);
+    assert_eq!(fs::read(&fixture.0)?, original);
+    let reopened = Controller::open(copy, true)?;
+    let track = &reopened.project().tracks()[0];
+    assert_eq!(track.volume_db().get(), -11.0);
+    assert_eq!(track.pan(), 0.25);
+    assert_eq!(track.clips()[0].gain_db().get(), 1.0);
+    assert_eq!(reopened.project().passthrough(), before.passthrough());
+    Ok(())
+}
+
+#[test]
+fn refuses_plugins_and_wrong_media() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fs::write(fixture.0.with_file_name("break.wav"), b"wrong")?;
+    let Err(err) = Controller::open(&fixture.0, true) else {
+        panic!("accepted changed media")
+    };
+    assert!(err.to_string().contains("hash mismatch"));
+    let plugin = include_bytes!("../../../../tests/fixtures/projects/sample-v1.rizz");
+    fs::write(&fixture.0, plugin)?;
+    let Err(err) = Controller::open(&fixture.0, true) else {
+        panic!("accepted plugin")
+    };
+    assert!(err.to_string().contains("External plugins"), "{err:#}");
+    Ok(())
+}
