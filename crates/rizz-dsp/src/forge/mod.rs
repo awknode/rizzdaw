@@ -1,7 +1,5 @@
 //! Forge building blocks. Pending voice contracts are opt-in until implemented.
-#[cfg(feature = "forge-contracts")]
 pub mod env;
-#[cfg(feature = "forge-contracts")]
 pub use crate::motion::lfo;
 pub use crate::zdf as filter;
 #[cfg(feature = "forge-contracts")]
