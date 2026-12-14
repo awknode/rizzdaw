@@ -4,23 +4,55 @@
 
 **Make a loop, turn it into a song, and take the mix with you.** RizzDAW is a
 desktop audio workstation built in Rust. Arrange clips on a GPU-drawn timeline,
-shape the sound with native effects and CLAP plugins, and export the same
-project from the app or the command line.
+shape the sound with native effects and VST3 or CLAP plugins, and export the
+same project from the app or the command line.
 
 [Build and run](#build-and-run) · [First beat](#make-a-beat) · [Studio](docs/studio.md) · [Agent guide](docs/agent-guide.md) · [MCP setup](docs/mcp.md) · [Shortcuts](#keyboard-controls)
 
-> **[Inspire development preview](docs/inspire.md)** · Explore the [factory library](examples/factory/README.md),
-> play layered samples, mix with [native effects](docs/sound.md) and [master a render](docs/mastering.md).
-> Includes [Performance](docs/performance.md): build a four-bar beat,
-> print pads to separate mixer channels, record several passes and pick the best phrases.
-> Includes the [Compose editing and instrument tools](docs/compose.md).
-> The [published Windows download](https://github.com/mojomast/rizzdaw/releases/tag/v0.1.0) is version 0.1.0.
+> **[Download RizzDAW 0.7.1 for Windows x64](https://github.com/mojomast/rizzdaw/releases/download/v0.7.1/rizzdaw-0.7.1-windows-x64.zip)**
+> — portable ZIP, no installer and no administrator rights needed. Verify it
+> against [SHA256SUMS.txt](https://github.com/mojomast/rizzdaw/releases/download/v0.7.1/SHA256SUMS.txt)
+> and read the [release notes](https://github.com/mojomast/rizzdaw/releases/tag/v0.7.1).
+> New in 0.7.1: **VST3 effect and instrument hosting with native plugin editors**
+> alongside the existing CLAP support. See the
+> [Windows verification evidence](docs/evidence/windows-vst3-071.md).
 
-> **[Signal](docs/signal.md) is verified on main.** Timeline Takes, Studio Flow, Clip View, Sessions,
-> Workspace and the Signal redesign are integrated and verified on native
-> Windows — see the [integration evidence](docs/evidence/windows-signal-integration.md).
-> [Try the illustrated workflow](docs/signal.md) or
-> [the Studio workflow](docs/flow.md).
+## Install the Windows release
+
+1. [Download `rizzdaw-0.7.1-windows-x64.zip`](https://github.com/mojomast/rizzdaw/releases/download/v0.7.1/rizzdaw-0.7.1-windows-x64.zip).
+2. Optionally verify the download: `certutil -hashfile rizzdaw-0.7.1-windows-x64.zip SHA256`
+   and compare with [SHA256SUMS.txt](https://github.com/mojomast/rizzdaw/releases/download/v0.7.1/SHA256SUMS.txt).
+3. Extract the entire folder anywhere — paths with spaces are fine.
+4. Run `rizzdaw.exe`. Keep `rizzdaw-cli.exe` beside it: the app uses it for
+   plugin scanning and WAV export.
+5. The binaries are not code-signed, so Windows SmartScreen may warn on first
+   launch. Choose **More info → Run anyway** if you trust the verified checksum.
+
+Requires Windows 10/11 x64, any standard WASAPI audio device and a working
+GPU driver. No other dependencies. Linux x86-64 users can
+[build from source](#build-and-run); Linux is tested but not yet a packaged,
+verified target. macOS is unsupported.
+
+## Use VST3 and CLAP plugins
+
+1. Install a trusted 64-bit plugin normally, or copy its bundle into
+   `%LOCALAPPDATA%\Programs\Common\VST3` (VST3) or the matching `CLAP`
+   folder — no administrator rights needed for the per-user locations.
+2. In RizzDAW open the **Plugins** browser and scan. Scanning runs each
+   module in a separate process, so a defective plugin cannot take down the
+   session — though process isolation is crash containment, not a security
+   sandbox.
+3. **Effects** insert onto audio tracks or the master from the device chain,
+   marked `· VST3` or `· CLAP`. **Instruments** load from the piano roll with
+   **Live plugins…** and play from notes, the computer keyboard or MIDI input.
+   Plugins with a compatible editor open their own native window on Windows;
+   every plugin also has host-generated parameter controls.
+4. Plugin state saves inside the project. If a plugin is missing on another
+   machine, its bytes are preserved untouched in a placeholder until it is
+   installed again. See [docs/vst3.md](docs/vst3.md) for the supported scope:
+   stereo float32 processing, note on/off, normalized parameters, latency
+   reporting and state recall — no VST2, no 32-bit bridging, no sidechain or
+   multi-output routing.
 
 ## Start with a song
 
@@ -161,7 +193,7 @@ divider for more room, or choose **Float** to keep the mixer in view.
 | [Fit a loop](docs/studio.md#fit-a-loop-to-your-tempo) | Check the detected BPM and fit a sample to a musical duration with independent pitch control. |
 | [Chop a break](docs/studio.md#chop-the-drums) | Detect transients or set your own cuts, play 16 pads, then rearrange the hits on a one-bar sequencer. |
 | [Write a melody](docs/studio.md#make-a-melody) | Draw notes in the piano roll, overdub from MIDI or the computer keyboard, and play the synth or your own sampled sound. |
-| [Print a CLAP instrument](docs/studio.md#print-a-clap-instrument) | Recall a saved patch or change one named parameter in up to 16 musical steps during a print. |
+| [Print a VST3 or CLAP instrument](docs/studio.md#print-a-clap-instrument) | Recall a saved patch or change one named parameter in up to 16 musical steps during a print. |
 | [Loop the song](docs/studio.md#three-things-you-can-loop) | Select clips or pick a 1/2/4/8-bar range from the Studio strip. |
 
 **Edit a timeline melody:** click the **MIDI · Glass keys** clip and move
@@ -204,9 +236,12 @@ an output device, use `cargo run --locked -p rizzdaw -- --null-audio`.
 - **Mix.** Shape tracks with gain and pan, a seven-mode filter and a
   soft-knee compressor. Plugin delay compensation aligns tracks with
   different processing latencies.
-- **Add a plugin.** Scan trusted CLAP folders. Scanning runs in a separate
-  process. Active plugins run in the app. Missing plugins retain their
-  saved state. [Linux discovery and editors](docs/linux-development.md#clap-on-linux).
+- **Add a plugin.** Scan trusted VST3 and CLAP folders — including the
+  standard system locations. Scanning runs in a separate process. Active
+  plugins run in the app; on Windows, plugins with a compatible editor open
+  their own native window. Missing plugins retain their saved state.
+  [VST3 hosting scope and limits](docs/vst3.md) ·
+  [Linux discovery and editors](docs/linux-development.md#clap-on-linux).
 - **Move a project.** A `.rizz` project references media. Use **Project →
   Collect and Save…** to gather the audio before transferring the project.
   Keep the collected project and its media together.
@@ -237,7 +272,7 @@ cargo run --locked -p rizzdaw-cli -- render examples/afterglow/Afterglow.rizz.js
 ```
 
 The last command renders 384,000 stereo frames: exactly eight seconds.
-For projects with CLAP effects, run `cargo run --locked -p rizzdaw-cli -- scan-plugins`
+For projects with plugins, run `cargo run --locked -p rizzdaw-cli -- scan-plugins`
 first. The renderer checks the scan cache and reports missing or changed
 plugins instead of silently omitting their effect.
 

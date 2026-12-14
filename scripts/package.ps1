@@ -64,7 +64,7 @@ try {
             Copy-Item -LiteralPath 'docs/agent-guide.md','docs/mcp.md','docs/pulse.md','docs/pulse-design.md' -Destination $guideDir.FullName
             Copy-Item -LiteralPath 'docs/link.md','docs/link-design.md' -Destination $guideDir.FullName
             Copy-Item -LiteralPath 'docs/signal.md','docs/studio.md','docs/flow.md','docs/workspace.md' -Destination $guideDir.FullName
-            Copy-Item -LiteralPath 'docs/compose.md','docs/performance.md','docs/sound.md','docs/inspire.md' -Destination $guideDir.FullName
+            Copy-Item -LiteralPath 'docs/compose.md','docs/performance.md','docs/sound.md','docs/inspire.md','docs/vst3.md' -Destination $guideDir.FullName
             Copy-Item -Path 'docs/sound-*.md','docs/inspire-*.md','docs/mastering.md' -Destination $guideDir.FullName
             $tools = New-Item -ItemType Directory -Path (Join-Path $tmp 'scripts')
             Copy-Item -LiteralPath 'scripts/rizz-mcp.py' -Destination $tools.FullName

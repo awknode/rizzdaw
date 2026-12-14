@@ -1,4 +1,4 @@
-# Using VST3 plugins · production previews
+# Using VST3 plugins
 
 1. Install a trusted native 64-bit plugin. Keep its whole `.vst3` bundle
    together, including its resources. In Settings → Plugins, add the parent
@@ -36,6 +36,7 @@ latency reporting and component/controller state. Stereo instruments and
 effects share the existing project slot, so older tools may call these slots
 CLAP. VST3 IDs start with `vst3:`; the state envelope is specific to RizzDAW.
 Combined state is limited to 8 MiB per instance. A print limits release tails
+<<<<<<< HEAD
 to ten seconds. These previews do not provide VST2, cross-architecture
 bridging, MIDI output, sidechain routing, multi-output routing or sandboxing
 of live processors.
@@ -54,3 +55,9 @@ of live processors.
   (instrument). Even an optional sidechain or extra output can prevent a
   plugin from being selected. Rescanning alone cannot change this limit.
   A disabled entry can also mean that probing the component failed.
+=======
+to ten seconds. This release does not provide VST2, cross-architecture
+bridging, MIDI output, sidechain routing, multi-output routing, sample-accurate
+host transport context or sandboxing of live processors. Check tempo-synced
+plugins and special bus layouts before relying on a render.
+>>>>>>> origin/main
