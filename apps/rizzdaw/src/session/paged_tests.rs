@@ -102,6 +102,64 @@ fn paged_reopen_seek_undo_and_retire() {
 }
 
 #[test]
+fn paged_first_wrong_rate_fallback_checks_digest_before_decode() {
+    let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut s = project(root.path());
+    let id = s.document().tracks()[0].clips()[0].media();
+    let path = root.path().join("source.wav");
+    let mut wav = hound::WavWriter::create(
+        &path,
+        hound::WavSpec {
+            sample_rate: 44_100,
+            channels: 1,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .unwrap();
+    for _ in 0..144_000 {
+        wav.write_sample(2048_i16).unwrap();
+    }
+    wav.finalize().unwrap();
+    let digest = rizz_media::hash_file(&path).unwrap();
+    // The resident importer writes peaks before returning its digest to
+    // the caller. A post-decode rejection alone would leave this artifact.
+    let peaks = rizz_media::peaks::peaks_path(&s.paths.local.join("cache/peaks"), &digest);
+    s.open(root.path().join("song.rizz")).unwrap();
+    for attempt in 0..2 {
+        if attempt == 1 {
+            let media = s.document().media()[&id].clone();
+            s.media.locate(path.clone(), media, &s.audio);
+        }
+        settle(&mut s);
+        assert_eq!(s.media.missing.pop(), Some(id));
+        assert!(s.audio.cache.native(id).is_none());
+        assert!(!s.media.loaded_paths.contains_key(&id));
+        assert!(!peaks.exists());
+    }
+
+    // A matching digest does not make an understated native length valid.
+    let bad = rizz_core::MediaRef::new(
+        id,
+        path.to_string_lossy(),
+        rizz_media::to_hex(&digest),
+        1,
+        44_100,
+        96_000,
+    )
+    .unwrap();
+    let doc = (*crate::project::untitled())
+        .clone()
+        .with_media(Arc::new(bad));
+    s.reset(Arc::new(doc), Extensions::default(), None, false, false)
+        .unwrap();
+    settle(&mut s);
+    assert_eq!(s.media.missing.pop(), Some(id));
+    assert!(s.audio.cache.native(id).is_none());
+    assert!(!s.audio.cache.contains(id, 48_000));
+}
+
+#[test]
 fn paged_reject_changed_then_locate_original() {
     let root = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let mut s = project(root.path());
