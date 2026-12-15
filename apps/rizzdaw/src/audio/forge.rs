@@ -5,13 +5,13 @@ use rizz_engine::{DspProcessorFactory, forge_node::Patch};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{Arc, mpsc},
 };
 
 pub(super) type Patches = HashMap<DeviceId, (TrackId, Patch)>;
 
 struct Job {
-    doc: Document,
+    doc: Arc<Document>,
     source: PathBuf,
     result: mpsc::Receiver<Patches>,
 }
@@ -19,40 +19,43 @@ struct Job {
 #[derive(Default)]
 pub(super) struct Verifier {
     job: Option<Job>,
+    // Keep only the completion handle after cancellation. No obsolete
+    // document or patch map remains pinned by an idle UI session.
+    worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Verifier {
     /// Never queue a second disk scan behind an obsolete edit. Retain the
-    /// receiver until its worker exits, discard stale results and then
+    /// worker handle until it exits, discard stale results and then
     /// verify the most recent document and project-relative media base.
     pub(super) fn poll(&mut self, doc: &Document, project: Option<&Path>) -> Option<Patches> {
-        let Some(project) = project.filter(|_| {
+        let project = project.filter(|_| {
             doc.tracks()
                 .iter()
                 .any(|t| t.native_instrument().is_some_and(|s| s.enabled))
-        }) else {
-            // A non-native replacement must never wait for the old job.
-            if let Some(job) = self.job.as_mut() {
-                job.source.clear();
-                if !matches!(job.result.try_recv(), Err(mpsc::TryRecvError::Empty)) {
-                    self.job = None;
-                }
-            }
+        });
+        // Invalidate on first divergence, even if undo returns to an equal
+        // document before the worker finishes. Dropping the receiver also
+        // releases any result that raced the cancellation.
+        if self
+            .job
+            .as_ref()
+            .is_some_and(|job| Some(job.source.as_path()) != project || job.doc.as_ref() != doc)
+        {
+            self.job = None;
+        }
+        let Some(project) = project else {
             return Some(Patches::new());
         };
-        if let Some(job) = &self.job {
-            let result = match job.result.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => return None,
-                Err(mpsc::TryRecvError::Disconnected) => Patches::new(),
-                Ok(result) => result,
-            };
-            let current = job.source == project && job.doc == *doc;
-            self.job = None;
-            if current {
-                return Some(result);
-            }
+        if self.worker.as_ref().is_some_and(|w| !w.is_finished()) {
+            return None;
         }
-        let input = doc.clone();
+        self.worker = None;
+        if let Some(job) = self.job.take() {
+            return Some(job.result.try_recv().unwrap_or_default());
+        }
+        let snapshot = Arc::new(doc.clone());
+        let input = snapshot.clone();
         let path = project.to_owned();
         let (tx, result) = mpsc::sync_channel(1);
         let worker = std::thread::Builder::new()
@@ -63,6 +66,11 @@ impl Verifier {
                     rizzdaw_cli::forge::ProjectForge::new(&path, &rizz_persist::NoCodec, &dsp);
                 let mut verified = Patches::new();
                 for track in input.tracks() {
+                    // A replaced or dropped session cannot interrupt a file
+                    // read, but must not start another after that read ends.
+                    if Arc::strong_count(&input) == 1 {
+                        return;
+                    }
                     if let Some(slot) = track.native_instrument().filter(|s| s.enabled)
                         && let Ok(Some(patch)) = host.verify(&input, track, slot)
                     {
@@ -71,11 +79,12 @@ impl Verifier {
                 }
                 let _ = tx.send(verified);
             });
-        if worker.is_err() {
+        let Ok(worker) = worker else {
             return Some(Patches::new());
-        }
+        };
+        self.worker = Some(worker);
         self.job = Some(Job {
-            doc: doc.clone(),
+            doc: snapshot,
             source: project.to_owned(),
             result,
         });
@@ -136,6 +145,11 @@ fn forge_desktop_rejects_stale_job_and_plays_verified_source_without_decoded_med
     ]);
     let mut verifier = Verifier::default();
     assert!(verifier.poll(&live, Some(&path)).is_none());
+    let first = Arc::downgrade(&verifier.job.as_ref().unwrap().doc);
+    assert!(verifier.poll(&edited, Some(&path)).is_none());
+    assert!(verifier.poll(&live, Some(&path)).is_none());
+    assert!(verifier.poll(&doc, None).unwrap().is_empty());
+    assert!(verifier.job.is_none());
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         if let Some(patches) = verifier.poll(&edited, Some(&path)) {
@@ -148,11 +162,16 @@ fn forge_desktop_rejects_stale_job_and_plays_verified_source_without_decoded_med
         assert!(Instant::now() < deadline);
         std::thread::yield_now();
     }
+    assert!(first.upgrade().is_none());
     let (fake, mut audio) = super::tests::fake_audio();
     let host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::new());
     audio.poll(&live).unwrap();
     audio.transport(super::TransportCmd::Play);
     audio.flush_project(&live, &host, Some(&path)).unwrap();
+    assert!(audio.plan.is_none());
+    // Editing while the first rebuild waits must retain Play but discard
+    // the old patch. Restore the original before the next callback.
+    audio.flush_project(&edited, &host, Some(&path)).unwrap();
     assert!(audio.plan.is_none());
     let deadline = Instant::now() + Duration::from_secs(15);
     while audio.plan.is_none() {
@@ -168,4 +187,48 @@ fn forge_desktop_rejects_stale_job_and_plays_verified_source_without_decoded_med
     let callback = fake.callbacks().unwrap();
     alloc_guard::assert_no_alloc(|| callback.render(&mut out, 2));
     assert!(out.iter().all(|s| s.is_finite()) && out.iter().any(|s| s.abs() > 0.001));
+    let reference = out;
+    let backing = &live.media()[&live.tracks()[0].clips()[0].media()];
+    let wav = path.with_file_name(backing.path_relative().unwrap());
+    // A valid resident compatibility copy remains usable after the disk
+    // source changes. Neither missing nor substituted bytes authorize DSP.
+    for missing in [true, false] {
+        let (fake, mut audio) = super::tests::fake_audio();
+        if missing {
+            rizz_media::import_blocking(
+                &wav,
+                &rizz_media::ImportOptions {
+                    media_id: Some(backing.id()),
+                    engine_rate: Some(48000),
+                    peaks: None,
+                    cache: Some(audio.cache.clone()),
+                },
+            )
+            .unwrap();
+            std::fs::rename(&wav, wav.with_extension("offline")).unwrap();
+        } else {
+            std::fs::write(&wav, b"wrong content").unwrap();
+        }
+        audio.poll(&live).unwrap();
+        audio.transport(super::TransportCmd::Play);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while audio.plan.is_none() {
+            assert!(Instant::now() < deadline);
+            audio.flush_project(&live, &host, Some(&path)).unwrap();
+            std::thread::yield_now();
+        }
+        assert_eq!(audio.plan.as_ref().unwrap().device_available(device), None);
+        let cb = fake.callbacks().unwrap();
+        alloc_guard::assert_no_alloc(|| cb.render(&mut out, 2));
+        if missing {
+            assert_eq!(
+                out.iter()
+                    .zip(reference)
+                    .position(|(x, y)| x.to_bits() != y.to_bits()),
+                None
+            );
+        } else {
+            assert!(out.iter().all(|x| *x == 0.));
+        }
+    }
 }
