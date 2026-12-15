@@ -149,7 +149,7 @@ pub(crate) fn evaluate(points: &[Point], at: i64) -> Option<f64> {
     evaluate_at(points, at, |tick| tick)
 }
 
-fn evaluate_at(points: &[Point], at: i64, time: impl Fn(i64) -> i64) -> Option<f64> {
+pub(crate) fn evaluate_at(points: &[Point], at: i64, time: impl Fn(i64) -> i64) -> Option<f64> {
     let i = points.partition_point(|p| time(p.tick) <= at);
     let a = points.get(i.saturating_sub(1))?;
     let Some(b) = points.get(i) else {
@@ -359,7 +359,7 @@ pub(crate) fn clocked(
             for c in &info.curves {
                 scratch.set(c.id as usize, c.value_on(start, previous) as f32);
             }
-            controls.apply(info, start, l.len() - first - 1);
+            controls.apply(info, start, l.len() - first - 1, previous);
             scratch
         } else {
             while span
@@ -387,6 +387,27 @@ pub(crate) fn clocked(
     }
 }
 
+pub(crate) fn builtin_timed(
+    proc: &mut dyn Processor,
+    info: &DeviceInfo,
+    controls: Controls<'_>,
+    l: &mut [f32],
+    r: &mut [f32],
+    clock: (impl Iterator<Item = (i64, TempoBpm)>, &ConstantTempoMap),
+    key: Option<(&[f32], &[f32])>,
+) {
+    let (positions, map) = clock;
+    let mut source = *map;
+    let frames = positions.map(|(at, tempo)| {
+        if tempo != source.tempo() {
+            source = ConstantTempoMap::new(tempo, map.sample_rate()).unwrap_or(*map);
+        }
+        (at, (tempo != map.tempo()).then_some(source))
+    });
+    process_builtin(proc, info, controls, l, r, frames, key);
+}
+
+#[cfg(test)]
 pub(crate) fn builtin<'a>(
     proc: &mut dyn Processor,
     info: &DeviceInfo,
@@ -396,14 +417,34 @@ pub(crate) fn builtin<'a>(
     positions: impl Iterator<Item = &'a i64>,
     key: Option<(&[f32], &[f32])>,
 ) {
+    process_builtin(
+        proc,
+        info,
+        controls,
+        l,
+        r,
+        positions.map(|&at| (at, None)),
+        key,
+    );
+}
+
+fn process_builtin(
+    proc: &mut dyn Processor,
+    info: &DeviceInfo,
+    controls: Controls<'_>,
+    l: &mut [f32],
+    r: &mut [f32],
+    positions: impl Iterator<Item = (i64, Option<ConstantTempoMap>)>,
+    key: Option<(&[f32], &[f32])>,
+) {
     // Never write into the document's fast-parameter block. Preserve the
     // processor's own smoothing, envelope, and coefficient-update phases.
     let scratch = controls.scratch;
     let frames = l.len();
     copy_controls(info, scratch);
-    for (i, ((left, right), &at)) in l.iter_mut().zip(r).zip(positions).enumerate() {
+    for (i, ((left, right), (at, previous))) in l.iter_mut().zip(r).zip(positions).enumerate() {
         override_controls(info, scratch, at);
-        controls.apply(info, at, frames - i - 1);
+        controls.apply(info, at, frames - i - 1, previous.as_ref());
         let l = std::slice::from_mut(left);
         let r = std::slice::from_mut(right);
         if let Some((a, b)) = key {

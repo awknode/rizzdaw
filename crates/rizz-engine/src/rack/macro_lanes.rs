@@ -120,6 +120,102 @@ impl Lanes {
     }
 }
 
+use rizz_core::{ConstantTempoMap, Ticks, TimeMap};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU32, AtomicUsize, Ordering},
+};
+
+pub(crate) struct Table {
+    manual: f32,
+    ticks: Vec<Point>,
+    samples: Vec<Point>,
+}
+pub(crate) fn compile(track: &Track, map: &ConstantTempoMap) -> Option<[Option<Arc<Table>>; 8]> {
+    let lanes = Lanes::read(track).ok()?;
+    if lanes.lanes.is_empty() {
+        return None;
+    }
+    let rack = MusicRack::read(track).ok()??;
+    let mut bank: [Option<Arc<Table>>; 8] = Default::default();
+    for lane in lanes.lanes {
+        let i = index(&lane.target).ok()?;
+        let samples = lane
+            .points
+            .iter()
+            .map(|p| Point {
+                tick: map.ticks_to_samples(Ticks(p.tick)).get(),
+                ..*p
+            })
+            .collect();
+        bank[i] = Some(Arc::new(Table {
+            manual: rack.macros[i],
+            samples,
+            ticks: lane.points,
+        }));
+    }
+    Some(bank)
+}
+
+// Each consumer has its own lease clock. Two parallel stages must not
+// consume a 250 ms monitor twice as fast. Only immutable tables are shared.
+pub(crate) struct Playback {
+    table: Arc<Table>,
+    remaining: AtomicUsize,
+    monitor: AtomicU32,
+    base: AtomicU32,
+}
+impl Playback {
+    pub(crate) fn new(table: &Arc<Table>) -> Self {
+        Self {
+            table: table.clone(),
+            remaining: AtomicUsize::new(0),
+            monitor: AtomicU32::new(0),
+            base: AtomicU32::new(table.manual.to_bits()),
+        }
+    }
+    pub(crate) fn manual(&self) -> f32 {
+        self.table.manual
+    }
+    pub(crate) fn base(&self) -> f32 {
+        f32::from_bits(self.base.load(Ordering::Relaxed))
+    }
+    pub(crate) fn preview(&self, value: Option<f32>, rate: u32) {
+        let frames = if let Some(v) = value.filter(|v| (0.0..=1.).contains(v)) {
+            self.monitor.store(v.to_bits(), Ordering::Relaxed);
+            rate as usize / 4
+        } else {
+            0
+        };
+        self.remaining.store(frames, Ordering::Release);
+    }
+    pub(crate) fn value(&self, at: i64, previous: Option<&ConstantTempoMap>, publish: bool) -> f32 {
+        let left = self.remaining.load(Ordering::Acquire);
+        let v = if left > 0 {
+            let _ = self.remaining.compare_exchange(
+                left,
+                left - 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+            f32::from_bits(self.monitor.load(Ordering::Relaxed))
+        } else {
+            let v = if let Some(map) = previous {
+                automation::evaluate_at(&self.table.ticks, at, |tick| {
+                    map.ticks_to_samples(Ticks(tick)).get()
+                })
+            } else {
+                automation::evaluate(&self.table.samples, at)
+            };
+            v.map_or(self.table.manual, |v| v as f32)
+        };
+        if publish {
+            self.base.store(v.to_bits(), Ordering::Relaxed);
+        }
+        v
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

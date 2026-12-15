@@ -5,7 +5,9 @@ use crate::forge_node::{CONTROLS, Hooks, control_id};
 use crate::mix::Route;
 use crate::music_rack::{Layers, RackChain, RackControl};
 use crate::plan::{DeviceInfo, DeviceRt, TrackInfo, TrackRt};
+use crate::rack::macro_lanes::{self, Playback};
 use crate::rt::{PositionHistory, StereoDelay};
+use rizz_core::ConstantTempoMap;
 use rizz_core::{DeviceId, Document, TrackId, processor::ParamBlock};
 use rizz_dsp::forge::{
     matrix::TrackInput,
@@ -455,7 +457,14 @@ struct Mapping {
     control: RackControl,
 }
 
-pub(crate) fn bind_layers(tracks: &mut [TrackInfo], states: &mut [TrackRt], layers: &Layers) {
+pub(crate) fn bind_layers(
+    tracks: &mut [TrackInfo],
+    states: &mut [TrackRt],
+    layers: &Layers,
+    doc: &Document,
+    map: &ConstantTempoMap,
+) {
+    let mut banks = BTreeMap::new();
     for i in 0..tracks.len() {
         let Some((id, chain)) = layers.get(&tracks[i].id) else {
             continue;
@@ -464,16 +473,28 @@ pub(crate) fn bind_layers(tracks: &mut [TrackInfo], states: &mut [TrackRt], laye
             continue;
         };
         let (before, after) = states.split_at_mut(owner);
-        let (Some(lane), Some(plan)) = (before.get_mut(i), after[0].modulation.as_deref()) else {
+        let Some(lane) = before.get_mut(i) else {
             continue;
         };
+        let plan = after[0].modulation.as_deref();
+        let bank = banks
+            .entry(*id)
+            .or_insert_with(|| doc.track(*id).and_then(|t| macro_lanes::compile(t, map)));
         for (m, stage, param, control) in mappings(chain, &tracks[i]) {
-            let Some((output, manual)) =
+            let route = plan.and_then(|plan| {
                 plan.destinations().enumerate().find_map(|(o, d)| match d {
-                    Destination::Macro { index, manual } if index == m => Some((o, manual)),
+                    Destination::Macro { index, manual } if index == m => {
+                        Some((o, manual, DisplayRange::new(&plan.outputs[o])))
+                    }
                     _ => None,
                 })
-            else {
+            });
+            let playback = bank.as_ref().and_then(|b| b[m].as_ref()).map(Playback::new);
+            let (output, manual, display) = if let Some(route) = route {
+                route
+            } else if let Some(p) = &playback {
+                (usize::MAX, p.manual(), None)
+            } else {
                 continue;
             };
             let d = &mut tracks[i].devices[stage];
@@ -481,7 +502,8 @@ pub(crate) fn bind_layers(tracks: &mut [TrackInfo], states: &mut [TrackRt], laye
                 output,
                 param,
                 automated: false,
-                display: DisplayRange::new(&plan.outputs[output]),
+                display,
+                playback,
                 mapping: Some(Mapping {
                     owner,
                     manual,
@@ -503,11 +525,17 @@ pub(crate) fn rack_owner(info: &TrackInfo) -> Option<usize> {
 }
 
 pub(crate) struct Binding {
+    playback: Option<Playback>,
     mapping: Option<Mapping>,
     output: usize,
     param: usize,
     automated: bool,
     display: Option<DisplayRange>,
+}
+impl Binding {
+    pub(crate) fn has_macro_lane(&self) -> bool {
+        self.playback.is_some()
+    }
 }
 
 /// Immutable sum of the possible offsets on one live destination. Only a
@@ -541,6 +569,27 @@ impl DisplayRange {
 }
 
 impl crate::RenderPlan {
+    /// Renew a quarter-second monitor override for a one-based rack address.
+    pub fn preview_macro(&self, owner: TrackId, target: &str, value: Option<f32>) {
+        let Ok(index) = macro_lanes::index(target) else {
+            return;
+        };
+        for b in self
+            .tracks
+            .iter()
+            .flat_map(|t| &t.devices)
+            .flat_map(|d| &d.modulation)
+        {
+            if let (Some(m), Some(p)) = (b.mapping, &b.playback)
+                && self.tracks.get(m.owner).is_some_and(|t| t.id == owner)
+                && m.control
+                    .mapping
+                    .is_some_and(|(i, _, _)| usize::from(i) == index)
+            {
+                p.preview(value, self.config().sample_rate);
+            }
+        }
+    }
     /// Possible normalized [low, applied base, high] per rack macro. Read
     /// each destination once even if many stages map it in opposite directions.
     pub fn rack_macro_ranges(&self, owner: TrackId) -> [Option<[f32; 3]>; 8] {
@@ -552,13 +601,18 @@ impl crate::RenderPlan {
             .filter(|d| d.enabled && d.has_instance)
             .flat_map(|d| &d.modulation)
         {
-            if let (Some(m), Some(display)) = (binding.mapping, &binding.display)
+            if let Some(m) = binding.mapping
                 && self.tracks.get(m.owner).is_some_and(|t| t.id == owner)
                 && let Some((index, _, _)) = m.control.mapping
                 && let Some(slot) = ranges.get_mut(usize::from(index))
                 && slot.is_none()
             {
-                *slot = Some(display.bounds(m.manual));
+                let base = binding.playback.as_ref().map_or(m.manual, Playback::base);
+                *slot = binding
+                    .display
+                    .as_ref()
+                    .map(|d| d.bounds(base))
+                    .or_else(|| binding.playback.as_ref().map(|_| [base; 3]));
             }
         }
         ranges
@@ -662,6 +716,7 @@ pub(crate) fn prepare(
         {
             d.modulation.push(Binding {
                 mapping: None,
+                playback: None,
                 output,
                 param: index,
                 automated: d.curves.iter().any(|c| c.id as usize == index),
@@ -737,17 +792,32 @@ pub(crate) struct Controls<'a> {
 }
 
 impl Controls<'_> {
-    pub fn apply(&self, info: &DeviceInfo, at: i64, suffix: usize) {
-        let Some(plan) = self.plan else { return };
+    pub fn apply(
+        &self,
+        info: &DeviceInfo,
+        at: i64,
+        suffix: usize,
+        previous: Option<&ConstantTempoMap>,
+    ) {
         for binding in &info.modulation {
             if let Some(m) = binding.mapping {
-                let value = match plan.write(binding.output, info.arrival + suffix, at, m.manual) {
-                    Some(Write::Plain(x)) => m.control.resolve(&info.descs[binding.param], &[x; 8]),
-                    _ => info.params.get(binding.param),
+                let base = binding
+                    .playback
+                    .as_ref()
+                    .filter(|_| at >= 0)
+                    .map_or(m.manual, |p| p.value(at, previous, suffix == 0));
+                let x = match self
+                    .plan
+                    .and_then(|plan| plan.write(binding.output, info.arrival + suffix, at, base))
+                {
+                    Some(Write::Plain(x)) => x,
+                    _ => base,
                 };
+                let value = m.control.resolve(&info.descs[binding.param], &[x; 8]);
                 self.scratch.set(binding.param, value);
                 continue;
             }
+            let Some(plan) = self.plan else { continue };
             // Flow overwrote a lane in this frame. A manual value must always
             // be read from the actual controls, never the previous result.
             let base = if binding.automated && at >= 0 {

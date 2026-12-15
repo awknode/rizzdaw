@@ -1238,11 +1238,21 @@ impl Compiler<'_> {
             };
             modulated |= rt.modulation.is_some();
         }
-        crate::modulators::inserts::bind_layers(&mut tracks, &mut track_rts, layers);
+        crate::modulators::inserts::bind_layers(
+            &mut tracks,
+            &mut track_rts,
+            layers,
+            original,
+            &time_map,
+        );
         // Timed inserts need positions without automation too. Check the
         // signature: a recompile can acquire its running instance at swap.
         let mut timed = false;
         for d in tracks.iter().flat_map(|t| &t.devices).chain(&mdevices) {
+            if d.modulation.iter().any(|b| b.has_macro_lane()) {
+                history_len = history_len.max(d.arrival);
+                timed = true;
+            }
             if let DeviceSig::Builtin(kind) = d.sig
                 && rizz_dsp::clocked::Effect::requires_time(kind)
             {
