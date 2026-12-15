@@ -397,3 +397,38 @@ the dry case also exceeded it. The separate diagnostic full chain measured
 percentiles, stereo host handover tests `badc1fc0` and combined preview tree.
 Those changes joined the optimization at `90457467` and the integration
 candidate at `65353cb6`. Obtain fresh timing evidence for that combination.
+
+## Isolated Shaper history experiment · `c8e3e9c8`
+
+Private experiment from `90457467`. The shaped delay line is mirrored:
+write four new phases to both halves instead of rotating 644 doubles per
+channel per frame. The input history, decimation order and quality transitions
+are unchanged. Independent review identified 10,320 extra bytes per stereo
+instance on 64-bit builds, including both cursors. Reset clears the larger
+arrays. The scalar reference retains the original rotation and checks logical
+history plus the two copies, including signed zeros.
+
+`nl1-shaper-c8e3e9c868` ran `cargo test --locked -p rizz-dsp --lib -- shaper::
+--include-ignored --test-threads=1` in debug and with `--release`: 15/15 in
+each, including the alias floor, harmonics, 120-frame latency, partitioning,
+handover, fade and bitwise scalar checks. `cargo clippy --locked -p rizz-dsp
+--all-targets -- -D warnings` passed.
+
+`nl1-window-c8e3e9c868` compiled the baseline and candidate into the same
+release test executable in an isolated source archive. The private test
+`shaper_compare::compare_histories` used eight processors per variant at
+factory defaults, 48 kHz, 480 stereo frames, 32 warmup blocks, then 1,000
+paired blocks. The first variant alternated every block. Input synthesis,
+buffer copying and comparison were outside the timers. All 7,925,760 output
+samples per variant (including warmup) matched bit for bit.
+
+| Eight Shapers only | Median ms | p95 | p99 | p99.9 | Max |
+|---|---:|---:|---:|---:|---:|
+| Rotating | 3.236874 | 5.516052 | 8.004384 | 12.094335 | 15.483227 |
+| Mirrored | 2.894631 | 4.403475 | 7.083206 | 11.463576 | 11.756344 |
+
+The median paired saving was 0.319772 ms. Mirroring won 880/1,000 pairs:
+431/500 when measured second and 449/500 when first. Both variants reached
+10 ms even in isolation. This measures wall time for eight Shapers, without
+Forge, Squash, other graph work or device I/O. Private `2286dac7` adds just
+this experiment to the `d6006efb` source for full workload comparisons.
