@@ -14,7 +14,7 @@ another frontend. Proposed extraction is marked separately.
 | Modulation, automation and parameter display | [FilterCard](../../crates/rizz-ui/src/vm/filter.rs), [help::card / hover](../../crates/rizz-ui/src/vm/help.rs), [Forge draft modulation](../../crates/rizz-ui/src/vm/forge/modulation.rs) | `FilterCard::commands(Intent::Drag / Set)` yields `EditCommand`s for a `DeviceId`. `Draft::pattern` / `route` use key / matrix slot. Persist effect lanes by device and `Parameter` (builtin kind/key or plugin ID/parameter ID); Forge by owner, slot and registry key; rack macro by owner and target. | [Session::arm_lane / commit_lane](../../apps/rizzdaw/src/session/lanes.rs), [touch_forge_control / commit_forge_lane](../../apps/rizzdaw/src/session/lanes/forge.rs), [rack lanes::commit](../../apps/rizzdaw/src/session/rack/lanes.rs) | **Partial.** Graph gestures and write passes live in egui editors. Preserve point validation, direct vs mapped ownership, discard/preview reset and Forge reprint guards. Forge matrix editing does not provide a general track modulation editor. |
 | Mixer, sends, returns and sidechains | [mixer::Strip, SendSlot, Duck](../../crates/rizz-ui/src/vm/mixer.rs); [Layout::arrange](../../crates/rizz-ui/src/vm/mixer/layout.rs) folds by `TrackId` | `Intent { revision, track, action }`: `Send` index plus optional target/dB/pre, `Duck` source and tap, `Key` device and optional source track, `Add(ReturnKind)`. Index valid only for the checked strip revision. | [Session::mixer_strips / apply_mixer_intent](../../apps/rizzdaw/src/session/mix.rs) → `Strip::accepts`, `v2::Patch::read`, `commit_mix` / `add_return`; `apply_routing_recipe` and `set_mix_patch` are separate paths. | **Routing VM available.** Host resolves selection, output edits, recipes and window placement. Revalidate device/key capability and graph before history; retain all sends and tap modes. Never reconstruct v2 from a single displayed send. |
 | MIDI editing and composition | [music::pattern](../../crates/rizz-engine/src/music/pattern.rs) supplies the shared v1 draft. [MidiStudio](../../apps/rizzdaw/src/midi.rs) owns `revision`, `save` / `restore`; [Generator::pattern](../../apps/rizzdaw/src/midi/generate.rs) uses [compose::generate](../../crates/rizz-engine/src/compose.rs). | Edit pitch, start/duration ticks and velocity in the draft. Bind updates to `ClipId` and original `Source(Arc<Clip>)`, destination to `TrackId`; note indices are local to one draft revision. | [Studio::open_selected_midi / submit_midi / add_midi_to_track / poll_pattern](../../apps/rizzdaw/src/studio/pattern.rs) → `Session::import_pattern` | **Draft reusable.** [Roll](../../apps/rizzdaw/src/midi/roll.rs) hit tests and draft history are desktop-owned. Retain linked-source checks, timeline rebase, freeze protection and asynchronous backing publication in the controller. |
-| Agent proposals and review | No proposal VM. [Review](../../apps/rizzdaw/src/link/proposals/mod.rs) owns receipts for `clip_gain.v1`; [ClipGain](../../apps/rizzdaw-cli/src/clip_gain.rs) supplies the planned change. | `Request::parse` / `Review::execute`: page, submit or poll. Pairing epoch and operation UUID scope a receipt; expected generation and `ClipId` bind the gain. Only local review decides. | `Review::show` / `refresh` / `decide` → `ClipGain::command` → `Session::edit_clip_properties`; [preview](../../apps/rizzdaw/src/link/proposals/preview.rs) has separate cancellation. | **App-local.** Split egui decision controls from authenticated pairing, deadlines and re-planning. Four pending, 128 receipts, 120 s review window. Cancel preview before deciding; report audio update separately from edit acceptance. |
+| Agent proposals and review | [GainReview](../../crates/rizz-ui/src/vm/proposal.rs) projects `clip_gain.v1` from the local document. [Review](../../apps/rizzdaw/src/link/proposals/mod.rs) owns receipts; [ClipGain](../../apps/rizzdaw-cli/src/clip_gain.rs) supplies the planned change. | `Request::parse` / `Review::execute`: page, submit or poll. Local `Intent` carries `Decision::Accept` or `Reject` and a `Target` bound to pairing, operation, generation and clip. | `Review::show` / `refresh` / `decide` → `ClipGain::command` → `Session::edit_clip_properties`; [preview](../../apps/rizzdaw/src/link/proposals/preview.rs) has separate cancellation. | **Local projection available.** Production pairing still disables proposal review. The test host enforces four pending, 128 receipts and a 120 s review window. |
 
 ## Proposed frontend-independent controller contract
 
@@ -81,6 +81,20 @@ at the end. `transpose` checks every pitch first. `conform` uses K1 pitch
 sets with downward ties, mapping v1 Minor to NaturalMinor and Pentatonic
 to MajorPentatonic. Recheck `valid()` after direct draft edits. Compare
 against the original before publishing in the guarded history transaction.
+
+## Local gain review
+
+Use the full pairing and operation UUIDs as `u128` values. Bind controls to
+the complete `proposal::Target`. `GainReview::project` resolves bounded local
+labels and the half-open tick range; it hides missing clips, changed gain
+baselines and no-ops. Keep action text and audio state in the host. The local
+intent carries no transport credentials and has no wire representation.
+
+Before cancelling comparison playback, match the active pending receipt.
+Recheck the deadline after teardown, then permissions, selection, generation
+and the exact re-planned gain before one history edit. Report audio submission
+separately from edit acceptance. A submitted plan does not prove playback.
+The existing production Agent Link and Rune paths continue to deny proposals.
 
 ## What can be displayed today
 
