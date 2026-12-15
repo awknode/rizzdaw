@@ -727,3 +727,29 @@ overlapping UI selection passed 15. Formatting and strict Clippy passed.
 The unsaved-dialog assertion after importing MIDI and clicking a project
 failed. The [Q2 and W2 review](nl1-audition-review.md) clears the specific
 test and layout changes, leaving the actual Windows journeys open.
+
+### Native worker export · `nl1-nativeexport-332781d63c`
+
+On `d9bc148`, `cargo test --locked -p rizzdaw-cli --test forge_export -- --nocapture --test-threads=1`
+passed. `cargo test --locked -p rizzdaw-cli --bin rizzdaw-cli -- render:: project::`
+passed nine tests. Formatting and strict CLI all-target Clippy passed.
+The supervisor launched its worker with `RIZZ_FORGE_EXPORT=1`. At 44.1 kHz
+its output differed from resampling a 48 kHz print and matched an independent
+256-frame synthesis run on every sample. After a legacy tempo edit, the
+worker used the same samples as compatibility playback. Default exports
+still read the backing; this result covers trusted local projects only.
+
+`nl1-thaw-fe680b7da7` also passed the `d2785a2` frozen-source regression.
+The prepared-playback failure occurred on an unchanged-rate device reopen.
+`5b58e02` moves cancellation to the exclusive bridge transition and adds
+an automatic restart case. It requires a fresh run.
+
+### M7 · wide C1 sweep limitation
+
+`nl1-retime-9bdb90ebbc` measured the first quarter at 3.4125 Hz instead of
+2.333 Hz. `nl1-retime-9f1eece137` kept the original saw phase and changed
+only its rate pattern. At both tempos only the eighth beat division cleared
+the detector's confidence floor. The full J1 holds measured 7 and 7.5 Hz,
+27.55 dB swing, and all range comparisons passed. A successful full hold
+does not establish one-beat detection. Keep these failures with the later
+measurements when choosing rate-pattern presets.
