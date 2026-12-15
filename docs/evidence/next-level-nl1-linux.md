@@ -838,3 +838,22 @@ cargo test --locked -p rizz-engine --test forge_print --test forge_wobble --test
 cargo test --locked -p rizzdaw-cli --test forge_host --no-fail-fast
 cargo clippy --locked -p rizz-engine -p rizz-audio-io -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D warnings
 ```
+
+### Device actions and trusted reader · `nl1-controls-b84765e04f`
+
+`e3ba5ee` plus `258531f` and `a29693a`: 80 passed, two ignored. All commands
+below exited successfully. The CLI integration tests covered device motion,
+six generator shapes, plan/apply/reopen, legacy lanes and atomic rejection.
+The CLI binary filter selected zero tests. Desktop coverage included the
+verified project reader and refusal after a project change, unsaved edit
+or damaged backing. The final picker and catalog hooks require a separate
+run with `ea93fb2` and `1cdc388`.
+
+```sh
+cargo fmt --check
+cargo test --locked -p rizzdaw-cli --test modulation --test agent --test route_v2 --test forge_host --no-fail-fast
+cargo test --locked -p rizzdaw-cli --bin rizzdaw-cli -- agent::
+cargo test --locked -p rizzdaw --lib -- project:: snapshot forge prepared_playback --test-threads=1
+cargo test --locked -p rizz-engine --test modulation_inserts --test forge_print --test rt_safety --no-fail-fast
+cargo clippy --locked -p rizz-engine -p rizz-audio-io -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D warnings
+```
