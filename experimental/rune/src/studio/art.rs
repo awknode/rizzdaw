@@ -659,9 +659,7 @@ impl Palette {
         };
         let mut body = el()
             .key("arrangement")
-            .size(w, h)
             .hit()
-            .fill(self.bg)
             .role("listbox")
             .label("Arrangement: arrows select clips and tracks; Enter seeks to selection")
             .focusable(true)
@@ -1072,6 +1070,8 @@ impl Palette {
                     lift(color.mix(self.ink, 0.22), 0.34)
                 };
                 let clip_id = c.id();
+                let editable = !s.song.ctl.track_locked(t.id()).unwrap_or(true)
+                    && !rizz_engine::freeze::is_frozen(t);
                 let item_x = x + start.max(0.);
                 let item_y = y + 3. * u;
                 let mut item = el()
@@ -1255,7 +1255,7 @@ impl Palette {
                 // resize grips. The move gesture still owns the middle of the
                 // clip; the grips preview one bounded trim and commit a single
                 // undoable trim command on release.
-                if cw >= 24. * u {
+                if cw >= 24. * u && editable {
                     let grip = (8. * u).min(cw * 0.25);
                     for (edge, suffix, edge_x) in [
                         (rizz_core::edit::TrimEdge::Start, "start", 0.),
@@ -1274,11 +1274,6 @@ impl Palette {
                                     s.edit.ghost = None;
                                     if d.phase == rune::Phase::Down {
                                         s.edit.drag = None;
-                                        let editable =
-                                            s.song.doc().tracks().get(i).is_some_and(|track| {
-                                                !s.song.ctl.track_locked(track.id()).unwrap_or(true)
-                                                    && !rizz_engine::freeze::is_frozen(track)
-                                            });
                                         s.edit.trim_drag = if editable {
                                             super::edit::ClipTrim::begin(s, clip_id, i, edge)
                                         } else {
@@ -2349,6 +2344,16 @@ mod tests {
     fn empty_arrangement_menu_marks_unavailable_paste_disabled() -> anyhow::Result<()> {
         let mut rt = arrangement_drag_runtime()?;
         rt.frame(0.);
+        let arrangement = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("arrangement"))
+            .expect("arrangement element exists");
+        assert!(
+            arrangement.rect[2] > 0. && arrangement.rect[3] > 0.,
+            "the arrangement surface itself participates in hit-testing: {:?}",
+            arrangement.rect
+        );
         // Far below the four-track fixture is unused arrangement space.
         right_click(&mut rt, 520., 500.);
         assert!(rt.find("ctx-menu-popup").is_some(), "empty-area menu opens");
