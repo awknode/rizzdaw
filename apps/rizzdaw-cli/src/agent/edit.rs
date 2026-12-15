@@ -14,6 +14,8 @@ use super::catalog;
 
 mod arrangement;
 mod audio;
+mod automate;
+mod modulate;
 
 pub(super) use arrangement::inspect_crossfade;
 pub(super) use audio::AudioInputs;
@@ -174,6 +176,8 @@ fn change_track(doc: &Document, a: &Value, op: &str) -> Result<Document, String>
         "uncrossfade" => arrangement::uncrossfade(t, a)?,
         "mix" => mix(doc, (**t).clone(), a)?,
         "route" => route::patch(doc, t, a)?,
+        "modulate" => modulate::append(doc, t, a)?,
+        "automate" if a.get("target").is_some() => automate::device(t, a)?,
         "automate" => {
             let mut patch = v2::Patch::read(t)?;
             automate(a, &mut patch)?;

@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 
 use super::{ACTION_LIMIT, PROJECT_LIMIT, RECIPE_LIMIT};
 
+mod motion;
+
 pub(super) const LAST_TICK: i64 = 1_000_000_000;
 pub(super) const WAV_LIMIT: u64 = 16 << 20;
 pub(super) const AUDIO_LIMIT: u64 = 64 << 20;
@@ -152,13 +154,24 @@ fn definitions() -> Vec<Value> {
             json!({"op":"routing_recipe","name":"kick_bass_duck","tracks":["Kick","Bass"]}),
         ),
         action(
-            "Replace a curve in increasing tick order. Volume/pan are offsets; cutoff in Hz. [] clears.",
-            &["track", "lane", "points"],
+            "Append a track modulator to continuous built-in controls. Use a local insert UUID or unique name.",
+            &["track", "source", "targets"],
+            json!({"track":track,
+                "source":motion::source(&track),
+                "targets":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,
+                    "required":["device","param","depth"],"properties":{"device":{"type":"string"},"param":{"type":"string"},"depth":number(-1.,1.),"polarity":{"enum":["unipolar","bipolar"]}}}}}),
+            json!({"op":"modulate","track":"Bass","source":{"type":"lfo","shape":"sine","sync":"1/8T","retrigger":"transport"},"targets":[{"device":"Filter","param":"freq_hz","depth":0.7}]}),
+        ),
+        motion::alternatives(action(
+            "Replace a curve. Use lane + points for volume/pan offsets or cutoff in Hz. For device:<insert>/<parameter> use target and either points or a generator. [] clears.",
+            &["track"],
             json!({"track":track,"lane":{"enum":["volume","pan","cutoff"]},
-                "points":{"type":"array","maxItems":1024,"items":{"type":"object","required":["tick","value"],
+                "target":{"type":"string","description":"device:Filter/freq_hz, local insert UUID or unique name"},
+                "generator":motion::generator(&tick),
+                "points":{"type":"array","maxItems":1024,"items":{"type":"object","additionalProperties":false,"required":["tick","value"],
                     "properties":{"tick":tick,"value":{"type":"number","ranges":{"volume":[-60,12],"pan":[-1,1],"cutoff":[20,20000]}}}}}}),
             json!({"op":"automate","track":"Lead","lane":"cutoff","points":[{"tick":0,"value":300},{"tick":3840,"value":8000}]}),
-        ),
+        )),
         action(
             "Set constant tempo (does not stretch audio)",
             &["bpm"],
@@ -261,6 +274,27 @@ pub(super) fn check(op: &str, value: &Value) -> Result<(), String> {
         .find(|s| s["op"] == op)
         .ok_or_else(|| format!("unknown op {op:?}; see actions"))?;
     let fields = value.as_object().ok_or("expected an action object")?;
+    if op == "automate" {
+        if fields.contains_key("target") {
+            if fields.contains_key("lane")
+                || fields.contains_key("points") == fields.contains_key("generator")
+            {
+                return Err(
+                    "automate: target requires exactly one of points or generator, without lane"
+                        .into(),
+                );
+            }
+        } else {
+            for key in ["lane", "points"] {
+                if !fields.contains_key(key) {
+                    return Err(format!("automate: missing field {key}"));
+                }
+            }
+            if fields.contains_key("generator") {
+                return Err("automate: generator requires target".into());
+            }
+        }
+    }
     let required = spec["required"].as_array().ok_or("invalid catalog")?;
     for key in required {
         if !fields.contains_key(key.as_str().ok_or("invalid field")?) {
