@@ -75,11 +75,16 @@ struct Renderer {
 }
 
 impl AudioRenderer for Renderer {
+    // The bridge calls this even when the format is unchanged and prepare
+    // is skipped. Invalidate work before a replacement's first callback.
+    fn driver_changed(&mut self) {
+        self.engine.invalidate_playback();
+    }
+
     // AudioIo calls prepare exclusively, *off* the callback, before stream.play().
     // The engine internally chunks large device buffers. A size-only change
     // therefore needs neither a new engine nor a new plugin activation.
     fn prepare(&mut self, rate: u32, _: usize) {
-        self.engine.invalidate_playback();
         if self.engine.config().sample_rate != rate || self.engine.status().snapshot().fault_reset {
             let next = engine(rate).map(|(new, parts)| {
                 self.engine = new;
@@ -94,44 +99,11 @@ impl AudioRenderer for Renderer {
     }
 }
 
-// AudioIo skips Renderer::prepare for an unchanged rate and buffer size.
-// Invalidate before close_stream can hand the engine to the null driver.
-pub(crate) struct DesktopIo {
-    inner: AudioIo,
-    invalidate: Box<dyn Fn() + Send + Sync>,
-}
-impl std::ops::Deref for DesktopIo {
-    type Target = AudioIo;
-    fn deref(&self) -> &AudioIo {
-        &self.inner
-    }
-}
-impl std::ops::DerefMut for DesktopIo {
-    fn deref_mut(&mut self) -> &mut AudioIo {
-        &mut self.inner
-    }
-}
-impl DesktopIo {
-    pub(crate) fn open(
-        &mut self,
-        settings: AudioSettings,
-    ) -> Result<rizz_audio_io::StreamFormat, rizz_audio_io::AudioIoError> {
-        (self.invalidate)();
-        self.inner.open(settings)
-    }
-    pub(crate) fn reconnect(
-        &mut self,
-    ) -> Result<rizz_audio_io::StreamFormat, rizz_audio_io::AudioIoError> {
-        (self.invalidate)();
-        self.inner.reconnect()
-    }
-}
-
 /// Drop in declaration order: close stream / join null driver (drops Engine),
 /// release the queued and last-submitted plans, then stop and drain collector.
 /// The UI host in `Session` outlives this entire object.
 pub(crate) struct Audio {
-    pub io: DesktopIo,
+    pub io: AudioIo,
     handle: EngineHandle,
     pub plan: Option<Arc<RenderPlan>>,
     pub(crate) bass: bass::Readings,
@@ -209,10 +181,7 @@ impl Audio {
             tracing::warn!("Opening output failed: {e}");
         }
         Ok(Self {
-            io: DesktopIo {
-                inner: io,
-                invalidate: Box::new(handle.playback_invalidator()),
-            },
+            io,
             handle,
             plan: None,
             bass: Default::default(),
@@ -309,7 +278,6 @@ impl Audio {
         // Renderer::prepare has already destroyed the old consumer. Drop
         // the producer (queued plans), UI pin and finally drain the collector.
         self.handle = next.handle;
-        self.io.invalidate = Box::new(self.handle.playback_invalidator());
         self.pages.cancel();
         self.checkout = Checkout::Ready;
         self.plan = None;
@@ -1180,6 +1148,18 @@ mod tests {
         assert!(Arc::ptr_eq(&pin, audio.plan.as_ref().unwrap()));
         // The temporary null driver can advance the same loop during open.
         assert!((5000..6100).contains(&audio.status().position_samples));
+        // A backend fault takes the internal restart path without calling
+        // open or reconnect. Exercise the replacement before any UI poll.
+        queue(&mut audio);
+        let opens = fake.open_count();
+        assert!(fake.inject_fault(rizz_audio_io::StreamFault::Invalidated));
+        audio.io.poll();
+        assert_eq!(fake.open_count(), opens + 1);
+        let restarted = fake.callbacks().unwrap();
+        alloc_guard::assert_no_alloc(|| restarted.render(&mut [0f32; 512], 2));
+        audio.poll(&doc).unwrap();
+        assert!(Arc::ptr_eq(&pin, audio.plan.as_ref().unwrap()));
+        assert_eq!(pin.track_mix_params(id).unwrap().get(MIX_PAN_SLOT), 1.);
     }
 
     #[test]

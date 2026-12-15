@@ -125,15 +125,6 @@ impl PreparedPlayback {
 }
 
 impl EngineHandle {
-    /// Control-side cancellation for a stream owner that cannot borrow the
-    /// command producer. Rebind when replacing the engine, never on callback.
-    pub fn playback_invalidator(&self) -> impl Fn() + Send + Sync + 'static + use<> {
-        let epoch = self.prepared.epoch.clone();
-        move || {
-            epoch.fetch_add(1, Ordering::AcqRel);
-        }
-    }
-
     /// Only this handle produces entries, so an available slot remains free
     /// until its next submission. Keep a completed job off RT under pressure.
     pub fn prepared_capacity(&self) -> bool {
