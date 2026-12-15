@@ -19,13 +19,15 @@
 //! - Long menus (View carries every workspace and tool page) fit the window
 //!   and scroll, rather than growing columns or nested submenus.
 use super::{Page, Palette, Studio, session};
-use rune::{Align, El, HasPopup, Key, Side, Transition, Tx, el};
+use rizzdaw_rune::design::{Accent, Direction, tooltip_keys};
+use rune::{Align, Color, El, HasPopup, Key, KeyEvent, Side, Transition, Tx, el};
 use std::cell::Cell;
 
 const ROW: f32 = 28.;
 const SEP: f32 = 9.;
 const PAD: f32 = 6.;
 const WIDTH: f32 = 252.;
+const APPEARANCE_WIDTH: f32 = 218.;
 const BAR_H: f32 = 32.;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -62,6 +64,15 @@ fn trigger_rects(u: f32) -> [(Menu, [f32; 4]); 5] {
     out
 }
 
+fn trigger_key(menu: Menu) -> String {
+    let name = MENUS
+        .into_iter()
+        .find(|(m, _)| *m == menu)
+        .map(|(_, n)| n)
+        .unwrap_or("Menu");
+    format!("menu-{}", name.to_ascii_lowercase())
+}
+
 pub struct State {
     open: Option<Menu>,
     /// Keyboard/hover highlight position within the open menu's items.
@@ -72,6 +83,21 @@ pub struct State {
     /// scroll-into-view during keyboard navigation. Mirrors the arrangement's
     /// `visible_rows` write-during-layout pattern.
     viewport: Cell<f32>,
+    /// View → Appearance's flyout is open.
+    appearance: bool,
+    /// Keyboard/hover highlight within the Appearance flyout.
+    appearance_hot: usize,
+    /// Opening came from a keyboard menu-bar walk/mnemonic, so focus belongs
+    /// on the trigger with a visible ring rather than being stolen by the
+    /// first menu item's mount behavior.
+    trigger_focus: bool,
+    /// Trigger position while the menu bar itself is active after an Alt tap.
+    bar_hot: usize,
+    /// Alt is down and no non-modifier key has chorded with it yet.
+    alt_tap: bool,
+    /// Windows-style access-key mode: Alt was tapped, a trigger has the focus
+    /// ring, and bare F/E/V/T/H letters open their menus.
+    menu_keys: bool,
 }
 
 impl Default for State {
@@ -81,6 +107,12 @@ impl Default for State {
             hot: 0,
             scroll: 0.,
             viewport: Cell::new(200.),
+            appearance: false,
+            appearance_hot: 0,
+            trigger_focus: false,
+            bar_hot: 0,
+            alt_tap: false,
+            menu_keys: false,
         }
     }
 }
@@ -89,18 +121,230 @@ impl State {
     pub fn is_open(&self) -> bool {
         self.open.is_some()
     }
+    pub fn access_keys_active(&self) -> bool {
+        self.menu_keys
+    }
     pub fn close(&mut self) {
         self.open = None;
+        self.appearance = false;
+        self.trigger_focus = false;
+        self.alt_tap = false;
+        self.menu_keys = false;
     }
 }
 
 pub fn open(s: &mut Studio, menu: Menu) {
     if s.prompt.is_none() && !s.commands.is_open() && !s.dock.modal() && !s.link.open {
+        let bar_hot = MENUS.iter().position(|(m, _)| *m == menu).unwrap_or(0);
         s.menus = State {
             open: Some(menu),
+            bar_hot,
             ..Default::default()
         };
     }
+}
+
+/// Open a menu as the Windows access-key pattern does: the trigger owns
+/// keyboard focus and shows its ring. Pointer opening keeps the historical
+/// behavior of highlighting the first item without a ring.
+pub fn open_keyboard(s: &mut Studio, tx: &mut Tx, menu: Menu) {
+    open(s, menu);
+    if s.menus.open == Some(menu) {
+        s.menus.trigger_focus = true;
+        s.menus.menu_keys = false;
+        tx.focus(trigger_key(menu), true);
+        tx.instant();
+    }
+}
+
+/// Focus a menu-bar trigger without opening it. This is the state a bare Alt
+/// tap enters on Windows: letters are now menu access keys rather than text.
+fn focus_trigger(s: &mut Studio, tx: &mut Tx, index: usize) {
+    if s.prompt.is_some() || s.commands.is_open() || s.dock.modal() || s.link.open {
+        return;
+    }
+    let index = index % MENUS.len();
+    s.menus.bar_hot = index;
+    s.menus.menu_keys = true;
+    tx.focus(trigger_key(MENUS[index].0), true);
+    tx.instant();
+}
+
+fn menu_for_letter(letter: char) -> Option<Menu> {
+    MENUS
+        .into_iter()
+        .find(|(_, name)| {
+            name.chars()
+                .next()
+                .is_some_and(|c| c.eq_ignore_ascii_case(&letter))
+        })
+        .map(|(menu, _)| menu)
+}
+
+fn bar_walk(s: &mut Studio, tx: &mut Tx, menu: Menu, dir: isize) {
+    let pos = MENUS.iter().position(|(m, _)| *m == menu).unwrap_or(0) as isize;
+    let n = MENUS.len() as isize;
+    let (next, _) = MENUS[(pos + dir).rem_euclid(n) as usize];
+    open_keyboard(s, tx, next);
+}
+
+fn alt_letter(event: &KeyEvent) -> Option<char> {
+    if !event.mods.alt || event.mods.cmd || event.mods.ctrl || event.mods.logo {
+        return None;
+    }
+    match &event.key {
+        Key::Text(text) => {
+            let mut chars = text.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) if c.is_ascii_alphabetic() => Some(c.to_ascii_lowercase()),
+                _ => None,
+            }
+        }
+        Key::Command(c) if c.is_ascii_alphabetic() => Some(c.to_ascii_lowercase()),
+        _ => None,
+    }
+}
+
+fn text_letter(event: &KeyEvent) -> Option<char> {
+    if event.mods.alt || event.mods.cmd || event.mods.ctrl || event.mods.logo {
+        return None;
+    }
+    match &event.key {
+        Key::Text(text) => {
+            let mut chars = text.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) if c.is_ascii_alphabetic() => Some(c.to_ascii_lowercase()),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn is_alt_modifier(key: &Key) -> bool {
+    matches!(
+        key,
+        Key::Modifier {
+            modifier: rune::Modifier::AltLeft | rune::Modifier::AltRight,
+            ..
+        }
+    )
+}
+
+/// Windows-style menu access keys. Three related sequences are supported:
+///
+/// * `Alt+F` (or E/V/T/H) opens that menu immediately;
+/// * tapping and releasing `Alt` or pressing `F10` focuses the menu bar with
+///   a visible ring, after which bare `F`/`E`/`V`/`T`/`H` opens a menu and
+///   arrows move between triggers;
+/// * once a menu is open, bare letters activate matching items (handled by
+///   the popup key layer below).
+///
+/// Alt+digit page shortcuts remain untouched: chorded keys cancel the tap
+/// candidate, so releasing Alt after Alt+3 does not unexpectedly focus the
+/// menu bar.
+pub fn keyboard(s: &mut Studio, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if let Key::Modifier { pressed, .. } = event.key
+        && is_alt_modifier(&event.key)
+    {
+        if pressed {
+            // A press only becomes a tap if no non-modifier key arrives before
+            // release. Do not consume it: there is no visible transition yet.
+            s.menus.alt_tap = true;
+            return false;
+        }
+        let was_tap = s.menus.alt_tap;
+        s.menus.alt_tap = false;
+        if tx.key_inferred() {
+            return false;
+        }
+        if was_tap {
+            if s.menus.is_open() {
+                dismiss(s, tx, true);
+            } else {
+                focus_trigger(s, tx, s.menus.bar_hot);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    // Any non-modifier key makes the held Alt a chord rather than a tap. The
+    // chord itself is handled below only when it is a menu letter; otherwise
+    // it falls through to the app's existing shortcuts (notably Alt+digit).
+    if s.menus.alt_tap && !matches!(event.key, Key::Modifier { .. }) {
+        s.menus.alt_tap = false;
+    }
+
+    if let Key::Function(10) = event.key
+        && event.mods == rune::Mods::NONE
+    {
+        if s.menus.is_open() {
+            dismiss(s, tx, true);
+        } else {
+            focus_trigger(s, tx, s.menus.bar_hot);
+        }
+        return true;
+    }
+
+    if let Some(letter) = alt_letter(event)
+        && let Some(menu) = menu_for_letter(letter)
+    {
+        open_keyboard(s, tx, menu);
+        return s.menus.open == Some(menu);
+    }
+
+    if s.menus.menu_keys && !s.menus.is_open() {
+        // Clicking or tabbing away from the menu bar cancels access-key mode,
+        // as it does in native Windows menu bars. Without this check an Alt
+        // tap followed by a click in the arrangement would keep swallowing
+        // bare F/E/V/T/H letters long after the bar had visibly lost focus.
+        let trigger_focused = tx.focused().is_some_and(|focused| {
+            MENUS
+                .into_iter()
+                .any(|(menu, _)| trigger_key(menu) == focused)
+        });
+        if !trigger_focused {
+            s.menus.menu_keys = false;
+            return false;
+        }
+        match event.key {
+            Key::Escape => {
+                s.menus.menu_keys = false;
+                return true;
+            }
+            Key::Left | Key::Right => {
+                let dir = if event.key == Key::Left { -1 } else { 1 };
+                let n = MENUS.len() as isize;
+                let next = (s.menus.bar_hot as isize + dir).rem_euclid(n) as usize;
+                focus_trigger(s, tx, next);
+                return true;
+            }
+            Key::Enter | Key::Down => {
+                open_keyboard(s, tx, MENUS[s.menus.bar_hot].0);
+                return true;
+            }
+            Key::Text(ref text) if text == " " => {
+                open_keyboard(s, tx, MENUS[s.menus.bar_hot].0);
+                return true;
+            }
+            Key::Text(_) | Key::Command(_) => {
+                if let Some(letter) = text_letter(event)
+                    && let Some(menu) = menu_for_letter(letter)
+                {
+                    open_keyboard(s, tx, menu);
+                    return true;
+                }
+                // Not a menu access key: leave access-key mode and let the key
+                // keep its ordinary meaning.
+                s.menus.menu_keys = false;
+            }
+            _ => {
+                s.menus.menu_keys = false;
+            }
+        }
+    }
+    false
 }
 
 fn toggle(s: &mut Studio, tx: &mut Tx, menu: Menu) {
@@ -124,6 +368,9 @@ struct Item {
     shortcut: &'static str,
     role: Role,
     enabled: bool,
+    /// Accent choices carry a trailing swatch so hue selection is visible
+    /// rather than a list of abstract color names.
+    swatch: Option<Color>,
 }
 
 enum Entry {
@@ -144,6 +391,7 @@ impl Entry {
             shortcut,
             role: Role::Action,
             enabled,
+            swatch: None,
         })
     }
     fn check(
@@ -158,6 +406,7 @@ impl Entry {
             shortcut,
             role: Role::Check(on),
             enabled: true,
+            swatch: None,
         })
     }
     fn radio(
@@ -172,6 +421,7 @@ impl Entry {
             shortcut,
             role: Role::Radio(on),
             enabled: true,
+            swatch: None,
         })
     }
 }
@@ -286,6 +536,21 @@ fn entries(s: &Studio, menu: Menu) -> Vec<Entry> {
                 .into_iter()
                 .map(|(key, page, keys, active)| radio(key, page_name(page), keys, active))
                 .collect();
+            let style = match s.style {
+                super::Style::Precision => "Precision",
+                super::Style::Instrument => "Instrument",
+                super::Style::Minimal => "Minimal",
+            };
+            // Keep Appearance inside the always-visible portion of this long
+            // menu. Putting a flyout parent at the bottom of a scrollable
+            // menu would make pointer discovery depend on scrolling first.
+            list.push(Sep);
+            list.push(Entry::item(
+                "appearance",
+                format!("Appearance: {style}   ›"),
+                "",
+                true,
+            ));
             list.push(Sep);
             for (key, page) in [
                 ("automation", Page::Automation),
@@ -302,11 +567,6 @@ fn entries(s: &Studio, menu: Menu) -> Vec<Entry> {
                 list.push(radio(key, page_name(page), "", page == s.page));
             }
             list.push(Sep);
-            let style = match s.style {
-                super::Style::Precision => "Precision",
-                super::Style::Instrument => "Instrument",
-                super::Style::Minimal => "Minimal",
-            };
             list.extend([
                 item("menu-zoom-in", "Zoom in", "Ctrl++", true),
                 item("menu-zoom-out", "Zoom out", "Ctrl+−", true),
@@ -339,8 +599,6 @@ fn entries(s: &Studio, menu: Menu) -> Vec<Entry> {
                     "",
                     s.settings.reduced,
                 ),
-                Sep,
-                Entry::item("appearance", format!("Appearance: {style}   ›"), "", true),
             ]);
             list
         }
@@ -367,11 +625,80 @@ fn entries(s: &Studio, menu: Menu) -> Vec<Entry> {
     }
 }
 
+fn swatched(mut entry: Entry, color: Color) -> Entry {
+    if let Entry::Item(item) = &mut entry {
+        item.swatch = Some(color);
+    }
+    entry
+}
+
+fn accent_key(accent: Accent) -> &'static str {
+    match accent {
+        Accent::Aqua => "accent-aqua",
+        Accent::Violet => "accent-violet",
+        Accent::Peach => "accent-peach",
+        Accent::Sky => "accent-sky",
+        Accent::Rose => "accent-rose",
+        Accent::Lime => "accent-lime",
+    }
+}
+
+fn accent_from_key(key: &str) -> Option<Accent> {
+    Accent::ALL
+        .into_iter()
+        .find(|accent| accent_key(*accent) == key)
+}
+
+/// View → Appearance. Directions are radio choices; accent hues form a
+/// separate radio group whose default is the Direction-authored accent.
+fn appearance_entries(s: &Studio) -> Vec<Entry> {
+    use Entry::Separator as Sep;
+    let mut list = Vec::new();
+    for (key, direction) in [
+        ("appearance-precision", Direction::Precision),
+        ("appearance-instrument", Direction::Instrument),
+        ("appearance-technical", Direction::Technical),
+    ] {
+        list.push(Entry::radio(
+            key,
+            direction.name(),
+            "",
+            s.direction() == direction,
+        ));
+    }
+    list.push(Sep);
+    list.push(Entry::radio(
+        "accent-theme",
+        "Theme default accent",
+        "",
+        s.layout.accent.is_none(),
+    ));
+    for accent in Accent::ALL {
+        list.push(swatched(
+            Entry::radio(
+                accent_key(accent),
+                accent.name(),
+                "",
+                s.layout.accent == Some(accent),
+            ),
+            accent.color(),
+        ));
+    }
+    list
+}
+
 /// Every action a menu item can run. Item activation closes the menu first,
 /// then performs the same operation the consolidated chrome buttons and
 /// command palette entries already exposed — this is a reorganization of
 /// existing functionality, not new behaviour.
 fn execute(s: &mut Studio, tx: &mut Tx, key: &str) {
+    // Appearance is a flyout parent, not an action: pressing it opens the
+    // flyout in place instead of dismissing the menu it belongs to.
+    if key == "appearance" {
+        let ring = tx.focus_visible();
+        open_appearance(s, tx, ring);
+        return;
+    }
     s.menus.close();
     tx.instant();
     match key {
@@ -425,13 +752,10 @@ fn execute(s: &mut Studio, tx: &mut Tx, key: &str) {
         "menu-bottom-panel" => super::bottom::toggle(s),
         "menu-inspector" => super::bottom::select_keep_editor(s),
         "menu-reduced-motion" => super::settings::motion(s),
-        "appearance" => {
-            s.style = match s.style {
-                super::Style::Precision => super::Style::Instrument,
-                super::Style::Instrument => super::Style::Minimal,
-                super::Style::Minimal => super::Style::Precision,
-            };
-        }
+        "appearance-precision" => s.set_style(session::style_for_direction(Direction::Precision)),
+        "appearance-instrument" => s.set_style(session::style_for_direction(Direction::Instrument)),
+        "appearance-technical" => s.set_style(session::style_for_direction(Direction::Technical)),
+        "accent-theme" => s.set_accent(None),
         "menu-play-stop" => s.play_stop(),
         "menu-play-pause" => s.toggle(),
         "menu-return" => s.seek(0),
@@ -445,6 +769,9 @@ fn execute(s: &mut Studio, tx: &mut Tx, key: &str) {
         "menu-link" => super::link::show(s),
         "menu-diagnostics" => super::dock::diagnostics(s),
         "menu-about" => s.switch(Page::Settings),
+        page_key if accent_from_key(page_key).is_some() => {
+            s.set_accent(accent_from_key(page_key));
+        }
         page_key => {
             if let Some((_, page, _, _)) = pages(s).into_iter().find(|(k, _, _, _)| *k == page_key)
             {
@@ -528,6 +855,93 @@ fn item_keys(entries: &[Entry]) -> Vec<&'static str> {
         .collect()
 }
 
+/// Menu-item access key. Where a first letter is unambiguous it is used;
+/// crowded menus assign the conventional or next mnemonic explicitly. The
+/// keys are interaction affordances only — semantic element keys and shortcut
+/// chords are unchanged.
+fn item_mnemonic(item: &Item) -> Option<char> {
+    let explicit = match item.key {
+        "new-project" => 'n',
+        "open-project" => 'o',
+        "menu-save" => 's',
+        "save-as" => 'a',
+        "save-copy" => 'c',
+        "import" => 'i',
+        "menu-import-midi" => 'm',
+        "export" => 'e',
+        "recover" => 'r',
+        "menu-quit" => 'q',
+        "edit-undo" => 'u',
+        "edit-redo" => 'r',
+        "menu-cut" => 'x',
+        "menu-copy" => 'c',
+        "menu-paste" => 'v',
+        "menu-duplicate" => 'd',
+        "menu-delete" => 'l',
+        "menu-select-all" => 'a',
+        "menu-split" => 's',
+        "menu-consolidate" => 'j',
+        "arrange" => 'a',
+        "mixer" => 'm',
+        "devices" => 'd',
+        "edit" => 'e',
+        "notes" => 'n',
+        "drums" => 'r',
+        "browser" => 'b',
+        "routing" => 'g',
+        "sampler" => 's',
+        "menu-zoom-in" => 'z',
+        "menu-zoom-out" => 'u',
+        "menu-zoom-fit" => 't',
+        "menu-follow" => 'f',
+        "menu-overview" => 'o',
+        "menu-bottom-panel" => 'b',
+        "menu-inspector" => 'i',
+        "menu-reduced-motion" => 'r',
+        "appearance" => 'p',
+        "menu-play-stop" => 'p',
+        "menu-play-pause" => 'a',
+        "menu-return" => 'r',
+        "menu-loop" => 'l',
+        "menu-tempo-up" => 'u',
+        "menu-tempo-down" => 'd',
+        "menu-record" => 'c',
+        "menu-commands" => 'c',
+        "menu-help" => 'k',
+        "menu-styles" => 's',
+        "menu-link" => 'l',
+        "menu-diagnostics" => 'd',
+        "menu-about" => 'a',
+        "accent-theme" => 'd',
+        _ => '\0',
+    };
+    if explicit != '\0' {
+        return Some(explicit);
+    }
+    item.label
+        .chars()
+        .find(|c| c.is_ascii_alphabetic())
+        .map(|c| c.to_ascii_lowercase())
+}
+
+fn activate_mnemonic(s: &mut Studio, tx: &mut Tx, menu: Menu, letter: char) -> bool {
+    let list = if s.menus.appearance {
+        appearance_entries(s)
+    } else {
+        entries(s, menu)
+    };
+    for entry in &list {
+        let Entry::Item(item) = entry else { continue };
+        if item_mnemonic(item) == Some(letter) {
+            if item.enabled {
+                execute(s, tx, item.key);
+            }
+            return true;
+        }
+    }
+    false
+}
+
 /// Move keyboard focus to the item at `target` in items-only order, then
 /// scroll the focused row into view. Disabled items stay focusable per the
 /// ARIA menu pattern: they are discoverable, read as unavailable, and simply
@@ -539,6 +953,7 @@ fn focus_item(s: &mut Studio, tx: &mut Tx, menu: Menu, target: usize) {
         return;
     }
     let next = target.min(keys.len() - 1);
+    s.menus.trigger_focus = false;
     s.menus.hot = next;
     let key = keys[next];
     tx.focus(key, true);
@@ -570,6 +985,83 @@ fn activate_hot(s: &mut Studio, tx: &mut Tx, menu: Menu) {
     }
 }
 
+fn current_hot_key(s: &Studio, menu: Menu) -> Option<&'static str> {
+    item_keys(&entries(s, menu)).get(s.menus.hot).copied()
+}
+
+/// Open View's Appearance flyout. Keyboard invocation focuses the current
+/// theme row; pointer hover merely opens the flyout while the parent row
+/// remains the hovered/focused control.
+fn open_appearance(s: &mut Studio, tx: &mut Tx, ring: bool) {
+    if s.menus.open != Some(Menu::View) {
+        return;
+    }
+    s.menus.appearance = true;
+    s.menus.appearance_hot = match s.direction() {
+        Direction::Precision => 0,
+        Direction::Instrument => 1,
+        Direction::Technical => 2,
+    };
+    if ring {
+        let keys = item_keys(&appearance_entries(s));
+        if let Some(key) = keys.get(s.menus.appearance_hot) {
+            tx.focus(*key, true);
+        }
+    }
+    tx.instant();
+}
+
+fn focus_appearance_item(s: &mut Studio, tx: &mut Tx, target: usize, ring: bool) {
+    let keys = item_keys(&appearance_entries(s));
+    if keys.is_empty() {
+        return;
+    }
+    let next = target.min(keys.len() - 1);
+    s.menus.appearance_hot = next;
+    tx.focus(keys[next], ring);
+    tx.instant();
+}
+
+fn step_appearance_focus(s: &mut Studio, tx: &mut Tx, step: isize) {
+    let count = item_keys(&appearance_entries(s)).len();
+    if count == 0 {
+        return;
+    }
+    let n = count as isize;
+    let hot = s.menus.appearance_hot.min(count - 1) as isize;
+    let next = (hot + step).rem_euclid(n) as usize;
+    focus_appearance_item(s, tx, next, true);
+}
+
+fn activate_appearance_hot(s: &mut Studio, tx: &mut Tx) {
+    let keys = item_keys(&appearance_entries(s));
+    if let Some(key) = keys.get(s.menus.appearance_hot).copied() {
+        execute(s, tx, key);
+    }
+}
+
+fn activate_current(s: &mut Studio, tx: &mut Tx, menu: Menu) {
+    if s.menus.appearance {
+        activate_appearance_hot(s, tx);
+    } else if menu == Menu::View && current_hot_key(s, menu) == Some("appearance") {
+        open_appearance(s, tx, true);
+    } else {
+        activate_hot(s, tx, menu);
+    }
+}
+
+/// Left from an open flyout returns keyboard focus to its parent row, as in
+/// Windows and macOS submenu navigation.
+fn close_appearance_to_parent(s: &mut Studio, tx: &mut Tx) {
+    s.menus.appearance = false;
+    let keys = item_keys(&entries(s, Menu::View));
+    if let Some(index) = keys.iter().position(|key| *key == "appearance") {
+        focus_item(s, tx, Menu::View, index);
+    } else {
+        tx.instant();
+    }
+}
+
 /// Arrow stepping wraps; Home/End and the page keys clamp through the wrap.
 fn step_focus(s: &mut Studio, tx: &mut Tx, menu: Menu, step: isize) {
     let count = item_keys(&entries(s, menu)).len();
@@ -580,6 +1072,122 @@ fn step_focus(s: &mut Studio, tx: &mut Tx, menu: Menu, step: isize) {
     let hot = s.menus.hot.min(count - 1) as isize;
     let next = (hot + step).rem_euclid(n) as usize;
     focus_item(s, tx, menu, next);
+}
+
+/// Render one menu row. The same row contract is shared by top-level menus
+/// and the Appearance flyout; `in_appearance` only changes which roving
+/// highlight the row reports to and how hover opens/closes the flyout.
+fn item_row(
+    p: &Palette,
+    width: f32,
+    menu: Menu,
+    item: &Item,
+    y: f32,
+    in_appearance: bool,
+    autofocus: bool,
+) -> El {
+    let u = p.scale;
+    let key = item.key;
+    let (role, checked) = match item.role {
+        Role::Action => ("menuitem", None),
+        Role::Check(on) => ("menuitemcheckbox", Some(on)),
+        Role::Radio(on) => ("menuitemradio", Some(on)),
+    };
+    let mut row = el()
+        .key(key)
+        .role(role)
+        .label(if item.shortcut.is_empty() {
+            item.label.clone()
+        } else {
+            format!("{} {}", item.label, item.shortcut)
+        })
+        .size((width - 12.) * u, (ROW - 4.) * u)
+        .radius(4. * u)
+        .focusable(true)
+        .aria_disabled(!item.enabled)
+        .hover_fill(if item.enabled {
+            p.accent.alpha(0.16)
+        } else {
+            p.panel
+        })
+        .focus_fill(if item.enabled {
+            p.accent.alpha(0.22)
+        } else {
+            p.grid.alpha(0.35)
+        })
+        .on_focus_change(move |s: &mut Studio, focused, _| {
+            if focused {
+                let keys = if in_appearance {
+                    item_keys(&appearance_entries(s))
+                } else {
+                    item_keys(&entries(s, menu))
+                };
+                if let Some(pos) = keys.iter().position(|k| *k == key) {
+                    if in_appearance {
+                        s.menus.appearance_hot = pos;
+                    } else {
+                        s.menus.hot = pos;
+                    }
+                }
+            }
+        })
+        .on_hover_change(move |s: &mut Studio, hovering, tx| {
+            if hovering {
+                if in_appearance {
+                    let keys = item_keys(&appearance_entries(s));
+                    if let Some(pos) = keys.iter().position(|k| *k == key) {
+                        s.menus.appearance_hot = pos;
+                    }
+                } else {
+                    s.menus.trigger_focus = false;
+                    if key == "appearance" {
+                        open_appearance(s, tx, false);
+                    } else if s.menus.appearance {
+                        s.menus.appearance = false;
+                        tx.instant();
+                    }
+                }
+                tx.focus(key, false);
+            }
+        })
+        .on_mount(move |s: &mut Studio, tx| {
+            if autofocus && !s.menus.trigger_focus {
+                tx.focus(key, false);
+            }
+        });
+    if let Some(on) = checked {
+        row = row.checked(on);
+    }
+    if item.enabled {
+        row = row.on_press(move |s: &mut Studio, tx: &mut Tx| execute(s, tx, key));
+    }
+    let ink = if item.enabled { p.ink } else { p.dim };
+    // Checkzone: checkboxes and radios draw a tick when on; the column stays
+    // reserved so labels align across the whole menu.
+    let mut children = el().size((width - 12.) * u, (ROW - 4.) * u);
+    if checked == Some(true) {
+        children = children.child(p.label("✓", 12., 700., p.accent).absolute(6. * u, 4. * u));
+    }
+    children = children.child(
+        p.label(&item.label, 12.5, 550., ink)
+            .absolute(22. * u, 5. * u),
+    );
+    if !item.shortcut.is_empty() {
+        children = children.child(
+            p.label(item.shortcut, 10.5, 550., p.dim)
+                .absolute((width - 12. - 86.) * u, 7. * u),
+        );
+    }
+    if let Some(swatch) = item.swatch {
+        children = children.child(
+            el().size(11. * u, 11. * u)
+                .radius(5.5 * u)
+                .fill(swatch)
+                .border(1., p.panel)
+                .absolute((width - 40.) * u, 6. * u),
+        );
+    }
+    row.child(children.absolute(0., 0.)).absolute(6. * u, y)
 }
 
 /// The menu bar row: triggers on the left, quick-edit and the command palette
@@ -625,6 +1233,14 @@ pub fn bar(s: &Studio, p: &Palette, w: f32) -> El {
                 }
             })
             .child(p.label(name, 12.5, 650., if shown { p.bg } else { p.ink }));
+        let access = match menu {
+            Menu::File => "F",
+            Menu::Edit => "E",
+            Menu::View => "V",
+            Menu::Transport => "T",
+            Menu::Help => "H",
+        };
+        let trigger = tooltip_keys(trigger, format!("Open the {name} menu"), ["Alt", access]);
         row = row.child(trigger.absolute(rect[0], 4. * u));
     }
     // Right cluster: undo/redo quick access, dirty state, palette entry.
@@ -632,12 +1248,16 @@ pub fn bar(s: &Studio, p: &Palette, w: f32) -> El {
     let commands_w = 132. * u;
     right -= commands_w;
     row = row.child(
-        p.control(
-            "commands",
-            "Commands   Ctrl+K",
-            132.,
-            false,
-            super::commands::open,
+        tooltip_keys(
+            p.control(
+                "commands",
+                "Commands   Ctrl+K",
+                132.,
+                false,
+                super::commands::open,
+            ),
+            "Open the command palette",
+            ["Ctrl", "K"],
         )
         .absolute(right, 2. * u),
     );
@@ -670,6 +1290,15 @@ pub fn bar(s: &Studio, p: &Palette, w: f32) -> El {
                 ))
                 .child(p.label(name, 12., 500., p.dim))
         };
+        let button = tooltip_keys(
+            button,
+            if undo {
+                "Undo the last edit"
+            } else {
+                "Redo the last undone edit"
+            },
+            if undo { ["Ctrl", "Z"] } else { ["Ctrl", "Y"] },
+        );
         row = row.child(button.absolute(right, 2. * u));
     }
     if s.song.ctl.undo_stack().is_dirty() || s.song.ctl.plugin_changes_pending() {
@@ -686,7 +1315,8 @@ pub fn bar(s: &Studio, p: &Palette, w: f32) -> El {
 /// Dismiss the open menu, returning focus to its trigger with `tx` when the
 /// dismissal came from the keyboard.
 pub fn dismiss(s: &mut Studio, tx: &mut Tx, ring: bool) {
-    if let Some(menu) = s.menus.open.take() {
+    if let Some(menu) = s.menus.open {
+        s.menus.close();
         let name = MENUS
             .into_iter()
             .find(|(m, _)| *m == menu)
@@ -805,21 +1435,71 @@ pub fn overlay(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                 // Activation resolves through the roving position rather than
                 // focus activation semantics (AppKit sends Return to the
                 // default button); disabled items simply do not activate.
-                Key::Enter => activate_hot(s, tx, menu),
-                Key::Text(ref k) if k == " " => activate_hot(s, tx, menu),
-                Key::Down => step_focus(s, tx, menu, 1),
-                Key::Up => step_focus(s, tx, menu, -1),
-                Key::Home => focus_item(s, tx, menu, 0),
-                Key::End => focus_item(s, tx, menu, usize::MAX),
-                Key::PageDown => step_focus(s, tx, menu, 8),
-                Key::PageUp => step_focus(s, tx, menu, -8),
-                Key::Right | Key::Left => {
-                    let dir = if ev.key == Key::Right { 1 } else { -1 };
-                    let pos = MENUS.iter().position(|(m, _)| *m == menu).unwrap_or(0) as isize;
-                    let n = MENUS.len() as isize;
-                    let (next, _) = MENUS[(pos + dir).rem_euclid(n) as usize];
-                    open(s, next);
-                    tx.instant();
+                Key::Enter => activate_current(s, tx, menu),
+                Key::Text(ref k) if k == " " => activate_current(s, tx, menu),
+                Key::Down => {
+                    if s.menus.appearance {
+                        step_appearance_focus(s, tx, 1);
+                    } else {
+                        step_focus(s, tx, menu, 1);
+                    }
+                }
+                Key::Up => {
+                    if s.menus.appearance {
+                        step_appearance_focus(s, tx, -1);
+                    } else {
+                        step_focus(s, tx, menu, -1);
+                    }
+                }
+                Key::Home => {
+                    if s.menus.appearance {
+                        focus_appearance_item(s, tx, 0, true);
+                    } else {
+                        focus_item(s, tx, menu, 0);
+                    }
+                }
+                Key::End => {
+                    if s.menus.appearance {
+                        focus_appearance_item(s, tx, usize::MAX, true);
+                    } else {
+                        focus_item(s, tx, menu, usize::MAX);
+                    }
+                }
+                Key::PageDown => {
+                    if s.menus.appearance {
+                        step_appearance_focus(s, tx, 8);
+                    } else {
+                        step_focus(s, tx, menu, 8);
+                    }
+                }
+                Key::PageUp => {
+                    if s.menus.appearance {
+                        step_appearance_focus(s, tx, -8);
+                    } else {
+                        step_focus(s, tx, menu, -8);
+                    }
+                }
+                Key::Right => {
+                    if s.menus.appearance {
+                        // Already at the deepest level: Right has no target in
+                        // the flyout, matching native submenu behavior.
+                    } else if menu == Menu::View && current_hot_key(s, menu) == Some("appearance") {
+                        open_appearance(s, tx, true);
+                    } else {
+                        bar_walk(s, tx, menu, 1);
+                    }
+                }
+                Key::Left => {
+                    if s.menus.appearance {
+                        close_appearance_to_parent(s, tx);
+                    } else {
+                        bar_walk(s, tx, menu, -1);
+                    }
+                }
+                Key::Text(_) => {
+                    if let Some(letter) = text_letter(ev) {
+                        activate_mnemonic(s, tx, menu, letter);
+                    }
                 }
                 _ => return false,
             }
@@ -841,98 +1521,85 @@ pub fn overlay(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         if y + ROW * u < 0. || y > height {
             continue;
         }
-        let key = item.key;
-        let (role, checked) = match item.role {
-            Role::Action => ("menuitem", None),
-            Role::Check(on) => ("menuitemcheckbox", Some(on)),
-            Role::Radio(on) => ("menuitemradio", Some(on)),
-        };
-        let mut row = el()
-            .key(key)
-            .role(role)
-            .label(if item.shortcut.is_empty() {
-                item.label.clone()
-            } else {
-                format!("{} {}", item.label, item.shortcut)
-            })
-            .size((WIDTH - 12.) * u, (ROW - 4.) * u)
-            .radius(4. * u)
-            .focusable(true)
-            .aria_disabled(!item.enabled)
-            .hover_fill(if item.enabled {
-                p.accent.alpha(0.16)
-            } else {
-                p.panel
-            })
-            .focus_fill(if item.enabled {
-                p.accent.alpha(0.22)
-            } else {
-                p.grid.alpha(0.35)
-            })
-            .on_focus_change(move |s: &mut Studio, focused, _| {
-                if focused {
-                    let keys = item_keys(&entries(s, menu));
-                    if let Some(pos) = keys.iter().position(|k| *k == key) {
-                        s.menus.hot = pos;
-                    }
-                }
-            })
-            .on_hover_change(move |_: &mut Studio, hovering, tx| {
-                if hovering {
-                    tx.focus(key, false);
-                }
-            })
-            .on_mount(move |_: &mut Studio, tx| {
-                if index == 0 {
-                    tx.focus(key, false);
-                }
-            });
-        if let Some(on) = checked {
-            row = row.checked(on);
-        }
-        if item.enabled {
-            row = row.on_press(move |s: &mut Studio, tx: &mut Tx| execute(s, tx, key));
-        }
-        let ink = if item.enabled { p.ink } else { p.dim };
-        // Checkzone: checkboxes and radios draw a tick when on; the column
-        // stays reserved so labels align across the whole menu.
-        let mut children = el().size((WIDTH - 12.) * u, (ROW - 4.) * u);
-        if checked == Some(true) {
-            children = children.child(p.label("✓", 12., 700., p.accent).absolute(6. * u, 4. * u));
-        }
-        children = children.child(
-            p.label(&item.label, 12.5, 550., ink)
-                .absolute(22. * u, 5. * u),
-        );
-        if !item.shortcut.is_empty() {
-            children = children.child(
-                p.label(item.shortcut, 10.5, 550., p.dim)
-                    .absolute((WIDTH - 12. - 86.) * u, 7. * u),
-            );
-        }
-        popup = popup.child(row.child(children.absolute(0., 0.)).absolute(6. * u, y));
+        popup = popup.child(item_row(p, WIDTH, menu, item, y, false, index == 0));
     }
-    el().key("menu-layer")
+
+    let mut layer = el()
+        .key("menu-layer")
         .absolute(0., 0.)
         .size(w, h)
         .child(scrim)
-        .child(popup)
+        .child(popup);
+
+    if menu == Menu::View && s.menus.appearance {
+        let sublist = appearance_entries(s);
+        let subheight = content_height(&sublist) * u;
+        let mut subpopup = el()
+            .key("appearance-popup")
+            .role("menu")
+            .label("Appearance")
+            .on_press(|_: &mut Studio, _: &mut Tx| {})
+            .on_escape(|s: &mut Studio, tx| dismiss(s, tx, true))
+            .on_wheel(|_: &mut Studio, _, _| true)
+            .size(APPEARANCE_WIDTH * u, subheight)
+            .fill(p.panel)
+            .radius(7. * u)
+            .border(1., p.grid)
+            .clip_rounded(7. * u)
+            .shadow(8., 24., p.bg.alpha(0.5))
+            .anchored_fit("appearance", Side::Right, Align::Start, 2. * u)
+            .anchored_margin(6. * u)
+            .transition(
+                Transition::scale_anchor(0.97, rune::Vec2::new(0.0, 0.15))
+                    .combined(Transition::opacity()),
+            )
+            .transition_motion(
+                rune::Curve::tween(0.1, rune::Easing::EASE_OUT),
+                rune::Curve::tween(0.06, rune::Easing::EASE_IN),
+            );
+        for (index, entry) in sublist.iter().enumerate() {
+            let Entry::Item(item) = entry else {
+                let (top, _) = entry_y(&sublist, index);
+                subpopup = subpopup.child(
+                    el().size((APPEARANCE_WIDTH - 20.) * u, 1.)
+                        .absolute(10. * u, (top + SEP / 2.) * u)
+                        .fill(p.grid),
+                );
+                continue;
+            };
+            let (top, _) = entry_y(&sublist, index);
+            subpopup = subpopup.child(item_row(
+                p,
+                APPEARANCE_WIDTH,
+                menu,
+                item,
+                top * u,
+                true,
+                false,
+            ));
+        }
+        layer = layer.child(subpopup);
+    }
+    layer
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Env, KeyEvent, Runtime};
+    use rune::{Env, KeyEvent, Modifier, Mods, Runtime};
 
     fn runtime() -> anyhow::Result<Runtime<Studio>> {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/afterglow/Afterglow-Mix.rizz.json");
-        Ok(Runtime::new(
+        let mut rt = Runtime::new(
             Studio::new(crate::Score::load(&path, true)?),
             crate::view,
             (1280., 720.),
             Env::new(true, 1.),
-        ))
+        );
+        rt.set_modifier_keys(true);
+        rt.on_key = Some(crate::studio_key);
+        Ok(rt)
     }
 
     fn key(rt: &mut Runtime<Studio>, k: Key) {
@@ -940,6 +1607,35 @@ mod tests {
         rt.key(event.clone());
         rt.key_up(event);
         rt.frame(0.016);
+    }
+
+    fn chord(rt: &mut Runtime<Studio>, text: &str, mods: Mods) {
+        let event = KeyEvent {
+            key: Key::Text(text.into()),
+            mods,
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.016);
+    }
+
+    fn alt(rt: &mut Runtime<Studio>, pressed: bool) {
+        rt.key(KeyEvent {
+            key: Key::Modifier {
+                modifier: Modifier::AltLeft,
+                pressed,
+            },
+            mods: if pressed { Mods::ALT } else { Mods::NONE },
+        });
+        rt.frame(0.016);
+    }
+
+    fn focused(rt: &Runtime<Studio>, key: &str) -> (bool, bool) {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .map(|e| (e.focused, e.focus_visible))
+            .unwrap_or((false, false))
     }
 
     #[test]
@@ -993,14 +1689,111 @@ mod tests {
         key(&mut rt, Key::Left);
         assert!(rt.find("new-project").is_some(), "left returns to File");
         // In the View menu, Up from the first item (Arrange) wraps to the
-        // last (Appearance), and Enter cycles the style.
+        // last (Appearance). Enter opens its flyout with focus on the current
+        // theme; Down then Enter chooses Modern Instrument.
         rt.click("menu-view");
         assert!(matches!(rt.state.style, super::super::Style::Precision));
-        key(&mut rt, Key::Up);
+        for _ in 0..9 {
+            key(&mut rt, Key::Down);
+        }
+        key(&mut rt, Key::Enter);
+        assert!(rt.find("appearance-popup").is_some());
+        assert_eq!(rt.presented_focus_key(), Some("appearance-precision"));
+        key(&mut rt, Key::Down);
+        assert_eq!(rt.presented_focus_key(), Some("appearance-instrument"));
         key(&mut rt, Key::Enter);
         rt.frame(0.016);
         assert!(matches!(rt.state.style, super::super::Style::Instrument));
         assert!(!rt.state.menus.is_open());
+        assert_eq!(rt.state.layout.theme, Direction::Instrument);
+        Ok(())
+    }
+
+    #[test]
+    fn appearance_flyout_selects_accent_and_marks_preferences_dirty() -> anyhow::Result<()> {
+        let mut rt = runtime()?;
+        rt.frame(0.);
+        rt.click("menu-view");
+        rt.click("appearance");
+        rt.frame(0.016);
+        assert!(rt.find("appearance-popup").is_some());
+        assert!(rt.find("accent-violet").is_some());
+        rt.click("accent-violet");
+        rt.frame(0.016);
+        assert_eq!(rt.state.layout.accent, Some(Accent::Violet));
+        assert!(
+            rt.state.layout.dirty,
+            "accent choice is queued for persistence"
+        );
+        assert!(!rt.state.menus.is_open());
+        // Reopening shows the choice as the checked radio row, with a swatch
+        // element in the row for hue-first scanning.
+        rt.click("menu-view");
+        rt.click("appearance");
+        rt.frame(0.016);
+        let row = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("accent-violet"))
+            .expect("violet accent row");
+        assert_eq!(row.role, "menuitemradio");
+        Ok(())
+    }
+
+    #[test]
+    fn alt_letter_opens_menu_and_item_mnemonic_activates() -> anyhow::Result<()> {
+        let mut rt = runtime()?;
+        rt.frame(0.);
+        chord(&mut rt, "v", Mods::ALT);
+        assert!(rt.find("menu-popup").is_some());
+        assert_eq!(focused(&rt, "menu-view"), (true, true));
+        key(&mut rt, Key::Text("n".into()));
+        rt.frame(0.016);
+        assert!(rt.state.page == Page::Notes);
+        assert!(!rt.state.menus.is_open());
+        Ok(())
+    }
+
+    #[test]
+    fn alt_tap_arms_access_keys_and_alt_digit_does_not() -> anyhow::Result<()> {
+        let mut rt = runtime()?;
+        rt.frame(0.);
+        alt(&mut rt, true);
+        alt(&mut rt, false);
+        assert_eq!(
+            focused(&rt, "menu-file"),
+            (true, true),
+            "Alt tap focuses the first trigger with its keyboard ring"
+        );
+        key(&mut rt, Key::Right);
+        assert_eq!(focused(&rt, "menu-edit"), (true, true));
+        key(&mut rt, Key::Text("v".into()));
+        assert!(rt.find("menu-popup").is_some());
+        assert_eq!(focused(&rt, "menu-view"), (true, true));
+        key(&mut rt, Key::Escape);
+        rt.frame(0.016);
+        assert!(!rt.state.menus.is_open());
+
+        // Moving focus out of the bar cancels the armed access-key state: a
+        // later bare V is ordinary input, not a hidden View-menu shortcut.
+        alt(&mut rt, true);
+        alt(&mut rt, false);
+        assert!(rt.state.menus.access_keys_active());
+        rt.click("arrangement");
+        rt.frame(0.016);
+        key(&mut rt, Key::Text("v".into()));
+        rt.frame(0.016);
+        assert!(rt.find("menu-popup").is_none());
+        assert!(!rt.state.menus.access_keys_active());
+
+        // Alt+1 remains the existing Notes-page shortcut: the digit cancels
+        // tap detection, so releasing Alt must not arm the menu bar afterwards.
+        alt(&mut rt, true);
+        chord(&mut rt, "1", Mods::ALT);
+        alt(&mut rt, false);
+        assert!(rt.state.page == Page::Notes);
+        assert!(!rt.state.menus.access_keys_active());
+        assert_ne!(focused(&rt, "menu-file"), (true, true));
         Ok(())
     }
 
@@ -1010,7 +1803,16 @@ mod tests {
         rt.frame(0.);
         assert!(rt.state.follow);
         rt.click("menu-view");
-        rt.click("menu-follow");
+        // Follow is below the fold at 720px tall. Keyboard navigation uses
+        // the menu's scroll-into-view path, so this also exercises the long
+        // View menu rather than depending on every row being clickable at
+        // once.
+        key(&mut rt, Key::End);
+        for _ in 0..4 {
+            key(&mut rt, Key::Up);
+        }
+        assert_eq!(rt.presented_focus_key(), Some("menu-follow"));
+        key(&mut rt, Key::Enter);
         rt.frame(0.016);
         assert!(!rt.state.follow);
         assert!(!rt.state.menus.is_open());

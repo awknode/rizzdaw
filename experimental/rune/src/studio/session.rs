@@ -1,5 +1,6 @@
-use super::{Controller, Palette, Score, Studio};
+use super::{Controller, Palette, Score, Studio, Style};
 use rizzdaw_rune::controller::save::SaveTarget;
+use rizzdaw_rune::design::{Accent, Direction, tooltip, tooltip_keys};
 use rune::{CloseResponse, El, FileDialogOptions, QuitResponse, Tx, el};
 use std::path::PathBuf;
 
@@ -33,7 +34,51 @@ pub enum Transition {
     Quit,
 }
 
+pub fn style_for_direction(direction: Direction) -> Style {
+    match direction {
+        Direction::Precision => Style::Precision,
+        Direction::Instrument => Style::Instrument,
+        Direction::Technical => Style::Minimal,
+    }
+}
+
+pub fn direction_for_style(style: Style) -> Direction {
+    match style {
+        Style::Precision => Direction::Precision,
+        Style::Instrument => Direction::Instrument,
+        Style::Minimal => Direction::Technical,
+    }
+}
+
 impl Studio {
+    pub fn direction(&self) -> Direction {
+        direction_for_style(self.style)
+    }
+
+    /// Apply a visual direction and remember it as an app preference. Style
+    /// is user chrome, not project data, so it lives in layout.json and must
+    /// survive opening or creating a project.
+    pub fn set_style(&mut self, style: Style) {
+        if self.style == style {
+            return;
+        }
+        self.style = style;
+        self.layout.theme = direction_for_style(style);
+        self.layout.mark();
+    }
+
+    /// Apply an accent override process-wide and remember it. Floating shared
+    /// windows construct their own palettes, but every palette reads the same
+    /// token override on its next frame.
+    pub fn set_accent(&mut self, accent: Option<Accent>) {
+        if self.layout.accent == accent {
+            return;
+        }
+        self.layout.accent = accent;
+        rizzdaw_rune::design::set_accent_override(accent);
+        self.layout.mark();
+    }
+
     pub fn save_current(&mut self, tx: &mut Tx) {
         if let Some(target) = &mut self.target {
             self.notice = match target.save(&mut self.song.ctl) {
@@ -154,6 +199,7 @@ impl Studio {
         match Score::load(&path, self.null) {
             Ok(song) => {
                 let style = self.style;
+                let accent = self.layout.accent;
                 let (reduced, hide) = (self.settings.reduced, self.settings.hide_overview);
                 *self = Studio::new(song);
                 self.settings.reduced = reduced;
@@ -161,7 +207,11 @@ impl Studio {
                 if created {
                     self.target = SaveTarget::adopt(&self.song.ctl).ok();
                 }
-                self.style = style;
+                // Theme/accent are application preferences, not part of the
+                // project being opened; keep the user's current choices across
+                // the session reset even if layout.json has not flushed yet.
+                self.set_style(style);
+                self.set_accent(accent);
                 tx.focus("arrangement", false);
                 tx.instant();
             }
@@ -321,22 +371,91 @@ pub fn confirmation(p: &Palette, w: f32, h: f32) -> El {
             .absolute(22. * u, 52. * u),
         )
         .child(
-            p.control("cancel-discard", "Cancel", 96., true, |s| s.prompt = None)
-                .autofocus()
-                .absolute(194. * u, 96. * u),
+            tooltip_keys(
+                p.control("cancel-discard", "Cancel", 96., true, |s| s.prompt = None),
+                "Keep editing this project",
+                ["Esc"],
+            )
+            .autofocus()
+            .absolute(194. * u, 96. * u),
         )
         .child(
-            p.control("discard", "Discard", 96., false, |_| {})
-                .on_press(|s: &mut Studio, tx: &mut Tx| {
-                    if let Some(action) = s.prompt.take() {
-                        s.proceed(action, tx);
-                    }
-                })
-                .absolute(302. * u, 96. * u),
+            tooltip(
+                p.control("discard", "Discard", 96., false, |_| {})
+                    .on_press(|s: &mut Studio, tx: &mut Tx| {
+                        if let Some(action) = s.prompt.take() {
+                            s.proceed(action, tx);
+                        }
+                    }),
+                "Discard unsaved changes and continue",
+            )
+            .absolute(302. * u, 96. * u),
         );
     el().absolute(0., 0.)
         .size(w, h)
         .center()
         .fill(p.bg.alpha(0.72))
         .child(dialog)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Cx, Env, Runtime};
+
+    fn root() -> PathBuf {
+        std::env::temp_dir().join(format!("rune-appearance-transition-{}", std::process::id()))
+    }
+
+    fn transition_view(_: &Studio, _: &mut Cx<Studio>) -> El {
+        let open_for_button = root().join("open-target.rizz");
+        let new_for_button = root().join("new-target.rizz");
+        el().size(200., 80.)
+            .child(el().key("test-open-project").size(80., 30.).on_press(
+                move |s: &mut Studio, tx: &mut Tx| {
+                    s.proceed(Transition::Open(open_for_button.clone()), tx);
+                },
+            ))
+            .child(
+                el().key("test-new-project")
+                    .size(80., 30.)
+                    .absolute(0., 40.)
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                        s.proceed(Transition::New(new_for_button.clone()), tx);
+                    }),
+            )
+    }
+
+    /// Opening and creating projects replace the whole Studio state. Theme
+    /// and accent are app preferences, so they must be carried across that
+    /// replacement rather than reverting to layout defaults.
+    #[test]
+    fn appearance_survives_project_open_and_new() -> anyhow::Result<()> {
+        let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source = manifest.join("../../examples/afterglow/Afterglow-Mix.rizz.json");
+        let root = root();
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let open_path = root.join("open-target.rizz");
+        Controller::create(&open_path)?;
+
+        let mut studio = Studio::new(Score::load(&source, true)?);
+        studio.set_style(Style::Instrument);
+        studio.set_accent(Some(Accent::Rose));
+        let mut rt = Runtime::new(studio, transition_view, (200., 80.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.click("test-open-project");
+        rt.frame(0.016);
+        assert!(matches!(rt.state.style, Style::Instrument));
+        assert_eq!(rt.state.layout.theme, Direction::Instrument);
+        assert_eq!(rt.state.layout.accent, Some(Accent::Rose));
+
+        rt.click("test-new-project");
+        rt.frame(0.016);
+        assert!(matches!(rt.state.style, Style::Instrument));
+        assert_eq!(rt.state.layout.theme, Direction::Instrument);
+        assert_eq!(rt.state.layout.accent, Some(Accent::Rose));
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
 }
