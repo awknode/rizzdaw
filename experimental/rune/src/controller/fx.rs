@@ -8,7 +8,7 @@ use rizz_core::edit::{DeviceTarget, EditCommand};
 use rizz_core::params::find_param;
 use rizz_core::{BuiltinKind, DeviceId, DeviceKind, DeviceSlot, Document};
 use rizz_dsp::builtin_params;
-use rizz_engine::{automation::Lanes, freeze};
+use rizz_engine::{automation::Lanes, freeze, mix::v2, mix::validate_graph};
 
 use super::DocumentController;
 
@@ -41,6 +41,68 @@ impl DocumentController {
         Ok((index, slot, *kind))
     }
 
+    /// Locate a built-in in whichever chain currently owns it. `MoveDevice`'s
+    /// target is the destination chain, so unlike the same-chain convenience
+    /// path above, cross-chain moves cannot use the destination as proof of
+    /// the current owner.
+    fn builtin_location(&self, device: DeviceId) -> Result<(DeviceTarget, usize, BuiltinKind)> {
+        let mut found = None;
+        for (target, slots) in [(DeviceTarget::Master, self.project().master().devices())]
+            .into_iter()
+            .chain(
+                self.project()
+                    .tracks()
+                    .iter()
+                    .map(|track| (DeviceTarget::Track(track.id()), track.devices())),
+            )
+        {
+            if let Some(index) = slots.iter().position(|slot| slot.id() == device) {
+                ensure!(found.is_none(), "Device id appears in multiple chains");
+                found = Some((target, index, slots[index].clone()));
+            }
+        }
+        let (target, index, slot) = found.context("Device not found in this chain")?;
+        self.editable_chain(target)?;
+        let DeviceKind::Builtin(kind) = slot.kind() else {
+            bail!("External devices are read-only");
+        };
+        Ok((target, index, *kind))
+    }
+
+    /// Apply a device removal or chain move together with removal of that
+    /// device's key binding on its original track. Unlike a begin/end gesture
+    /// pair this produces one history entry: undo and redo atomically restore
+    /// or remove both the device and the binding, and a validation/audio-plan
+    /// failure leaves the current document untouched.
+    fn edit_device_with_key_unbind(
+        &mut self,
+        command: EditCommand,
+        device: DeviceId,
+        destination: Option<DeviceTarget>,
+    ) -> Result<()> {
+        let doc = self.project().clone();
+        let Some((owner_index, owner)) = doc.tracks().iter().enumerate().find(|(_, track)| {
+            destination != Some(DeviceTarget::Track(track.id()))
+                && track.devices().iter().any(|slot| slot.id() == device)
+        }) else {
+            return self.edit(command);
+        };
+        let mut patch = v2::Patch::read(owner).map_err(anyhow::Error::msg)?;
+        if !patch.device_keys.iter().any(|key| key.device == device) {
+            return self.edit(command);
+        }
+        patch.device_keys.retain(|key| key.device != device);
+        let unbound = patch.apply(owner).map_err(anyhow::Error::msg)?;
+        let mut tracks = doc.tracks().to_vec();
+        tracks[owner_index] = Arc::new(unbound);
+        let intermediate = Arc::new(doc.as_ref().clone().with_tracks(tracks));
+        let next = rizz_core::edit::apply(&intermediate, &command)?;
+        validate_graph(&next).map_err(anyhow::Error::msg)?;
+        self.audio.rebuild(&next)?;
+        self.history.push(command.label(), next);
+        Ok(())
+    }
+
     pub fn insert_builtin(
         &mut self,
         target: DeviceTarget,
@@ -58,22 +120,29 @@ impl DocumentController {
         Ok(id)
     }
 
-    /// `index` is the final position within the same chain.
+    /// `target` is the destination chain and `index` the final position after
+    /// removal. Same-chain moves keep their key binding; moving away from the
+    /// owning track atomically unbinds it with the move.
     pub fn move_builtin(
         &mut self,
         target: DeviceTarget,
         device: DeviceId,
         index: usize,
     ) -> Result<()> {
-        let (old, ..) = self.builtin_slot(target, device)?;
-        if index == old {
+        let (source, old, ..) = self.builtin_location(device)?;
+        self.editable_chain(target)?;
+        if target == source && index == old {
             return self.audio.ensure_ready();
         }
-        self.edit(EditCommand::MoveDevice {
+        self.edit_device_with_key_unbind(
+            EditCommand::MoveDevice {
+                device,
+                target,
+                index,
+            },
             device,
-            target,
-            index,
-        })
+            Some(target),
+        )
     }
 
     pub fn remove_builtin(&mut self, target: DeviceTarget, device: DeviceId) -> Result<()> {
@@ -96,7 +165,7 @@ impl DocumentController {
                 "Device has automation · bypass it instead"
             );
         }
-        self.edit(EditCommand::RemoveDevice { device })
+        self.edit_device_with_key_unbind(EditCommand::RemoveDevice { device }, device, None)
     }
 
     pub fn set_builtin_enabled(
@@ -182,13 +251,24 @@ impl DocumentController {
             value,
         })
     }
+
+    /// Real normalized modulation travel `[low, applied base, high]` from the
+    /// pinned render plan. This is M2 display metadata, not a UI-side depth
+    /// estimate: absent, invalid, disabled, external, or unmodulated targets
+    /// return `None`, exactly as required for omitting decorative range rings.
+    pub fn builtin_modulation_range(&self, device: DeviceId, key: &str) -> Option<[f32; 3]> {
+        self.audio.plan.modulation_range(device, key)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{Value, json};
-    use std::{fs, path::PathBuf};
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+    };
 
     struct Folder(PathBuf);
 
@@ -251,6 +331,123 @@ mod tests {
         assert_eq!(reopened.project().master(), before.master());
         assert_eq!(reopened.extensions().params, ctl.extensions().params);
         assert_eq!(reopened.extensions().devices, ctl.extensions().devices);
+        Ok(())
+    }
+
+    fn afterglow_controller() -> Result<(Folder, DocumentController)> {
+        let dir =
+            Folder(std::env::temp_dir().join(format!("fx-key-{}", rizz_core::ProjectId::new())));
+        fs::create_dir(&dir.0)?;
+        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow");
+        for file in [
+            "Afterglow.rizz.json",
+            "break.wav",
+            "sub.wav",
+            "chords.wav",
+            "glass.wav",
+        ] {
+            fs::copy(example.join(file), dir.0.join(file))?;
+        }
+        let ctl = DocumentController::open(dir.0.join("Afterglow.rizz.json"), true)?;
+        Ok((dir, ctl))
+    }
+
+    fn bind_key(
+        ctl: &mut DocumentController,
+        owner: rizz_core::TrackId,
+        source: rizz_core::TrackId,
+        device: DeviceId,
+    ) -> Result<()> {
+        let strip = ctl
+            .mixer_strips()
+            .into_iter()
+            .find(|strip| strip.track == owner)
+            .context("missing mixer strip")?;
+        let intent = strip
+            .intent(crate::mixer::Action::Key {
+                device,
+                source: Some(source),
+            })
+            .context("key intent rejected")?;
+        ctl.apply_mixer_intent(intent)
+    }
+
+    fn key_source(
+        ctl: &DocumentController,
+        owner: rizz_core::TrackId,
+        device: DeviceId,
+    ) -> Option<rizz_core::TrackId> {
+        let track = ctl.project().track(owner).unwrap();
+        v2::Patch::read(track)
+            .unwrap()
+            .device_keys
+            .iter()
+            .find(|key| key.device == device)
+            .map(|key| key.source)
+    }
+
+    #[test]
+    fn device_key_unbinds_atomically_with_remove_and_undo_restores_both() -> Result<()> {
+        let (_dir, mut ctl) = afterglow_controller()?;
+        let source = ctl.project().tracks()[0].id();
+        let owner = ctl.project().tracks()[1].id();
+        let chain = DeviceTarget::Track(owner);
+        let device = ctl.insert_builtin(chain, 0, BuiltinKind::Compressor)?;
+        bind_key(&mut ctl, owner, source, device)?;
+        assert_eq!(key_source(&ctl, owner, device), Some(source));
+        let undo_len = ctl.undo_stack().undo_len();
+
+        ctl.remove_builtin(chain, device)?;
+        assert!(ctl.project().track(owner).unwrap().devices().is_empty());
+        assert_eq!(key_source(&ctl, owner, device), None);
+        assert_eq!(ctl.undo_stack().undo_len(), undo_len + 1);
+
+        assert!(ctl.undo()?);
+        assert_eq!(ctl.project().track(owner).unwrap().devices().len(), 1);
+        assert_eq!(key_source(&ctl, owner, device), Some(source));
+        assert!(ctl.redo()?);
+        assert!(ctl.project().track(owner).unwrap().devices().is_empty());
+        assert_eq!(key_source(&ctl, owner, device), None);
+        Ok(())
+    }
+
+    #[test]
+    fn moving_away_from_owner_unbinds_key_but_same_chain_move_retains_it() -> Result<()> {
+        let (_dir, mut ctl) = afterglow_controller()?;
+        let source = ctl.project().tracks()[0].id();
+        let owner = ctl.project().tracks()[1].id();
+        let chain = DeviceTarget::Track(owner);
+        let device = ctl.insert_builtin(chain, 0, BuiltinKind::Compressor)?;
+        ctl.insert_builtin(chain, 0, BuiltinKind::GainPan)?;
+        bind_key(&mut ctl, owner, source, device)?;
+
+        // Compressor starts after GainPan. Moving it to the front of the same
+        // chain is a reorder, not a change of control-input owner.
+        ctl.move_builtin(chain, device, 0)?;
+        assert_eq!(key_source(&ctl, owner, device), Some(source));
+
+        let undo_len = ctl.undo_stack().undo_len();
+        ctl.move_builtin(DeviceTarget::Master, device, 0)?;
+        assert!(
+            ctl.project()
+                .master()
+                .devices()
+                .iter()
+                .any(|slot| slot.id() == device)
+        );
+        assert_eq!(key_source(&ctl, owner, device), None);
+        assert_eq!(ctl.undo_stack().undo_len(), undo_len + 1);
+
+        assert!(ctl.undo()?);
+        assert!(
+            ctl.project()
+                .track(owner)
+                .unwrap()
+                .devices()
+                .iter()
+                .any(|slot| slot.id() == device)
+        );
+        assert_eq!(key_source(&ctl, owner, device), Some(source));
         Ok(())
     }
 }
