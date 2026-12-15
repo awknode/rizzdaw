@@ -201,6 +201,45 @@ fn demo_picker_opens_the_factory_mix_instead_of_its_starter() {
 }
 
 #[test]
+fn real_companion_preview_creation_and_existing_target() {
+    let Some(cli) = std::env::var_os("RIZZ_TEST_CLI").map(PathBuf::from) else {
+        return;
+    };
+    assert!(cli.is_absolute() && cli.is_file(), "{}", cli.display());
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let root = dir.path().join("Style songs");
+    let cancel = AtomicBool::new(false);
+    let Ready::Preview(version, frames) = generate(&cli, &root, true, &cancel).unwrap() else {
+        panic!("expected stereo preview")
+    };
+    assert_eq!(frames.len(), 480_000);
+    assert!(frames.iter().flatten().any(|v| v.abs() > 0.001));
+    assert_eq!(frames.last(), Some(&[0., 0.]));
+    let mut w = Welcome::new(&profile(dir.path()), false);
+    w.cli = cli.clone();
+    w.cache = Some((version, frames));
+    w.invalidate();
+    assert!(w.cache.is_some());
+    w.cli = dir.path().join("other companion");
+    std::fs::write(&w.cli, b"replacement").unwrap();
+    w.invalidate();
+    assert!(w.cache.is_none());
+    let Ready::Song(path) = generate(&cli, &root, false, &cancel).unwrap() else {
+        panic!("expected project")
+    };
+    let before = std::fs::read(&path).unwrap();
+    let mut app = RizzApp::null_audio(&egui::Context::default(), dir.path()).unwrap();
+    app.session.open(&path).unwrap();
+    assert!(!app.session.document().tracks().is_empty());
+    assert_eq!(app.session.document().tempo().get(), 114.);
+    assert_eq!(
+        generate_at(&cli, path.parent().unwrap(), false, &cancel, version).unwrap_err(),
+        "Style output already exists"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
 fn stereo_preview_is_bounded_fades_and_expires_with_companion() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let mut w = Welcome::new(&profile(dir.path()), false);
