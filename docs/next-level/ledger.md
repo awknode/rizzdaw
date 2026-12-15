@@ -118,9 +118,9 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B3 | T-228 | A | A | accepted | Detectors `843582e`, plan/render `e128b29`, atomic unbinding `8da8e0a`; stale HP fix `b33dc68` [approved](../evidence/T-228-review-linux.md) `bfea3b1` → `276b729`. Guarded replay and session tests passed |
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
 | B5 | T-230 | F | A | accepted | [Approved](../evidence/nl1-queue-review.md) `712e143` → `204e18f`; 11 agent + 5 route tests passed, including sibling preservation, exact bounds and v1 send/duck. Full NightDrive v1 recipe applied and reopened at `08087d9` |
-| B6 | T-231 | F → A | A | active | Shared controls through `4367321` → `bbc60eb`. [Review](../evidence/nl1-critique-mixer-review.md) → `e7cbb0e` collapsed rows and native drag regression. Verify with aligned key level when the M2 lease returns |
+| B6 | T-231 | F → A | A | review | Shared controls through `4367321` → `bbc60eb`. [Review](../evidence/nl1-critique-mixer-review.md) → `e7cbb0e` collapsed rows and native drag regression. `57c5658` aligned per-device meter, awaiting batch and re-review |
 | B7 | T-232 | F | F | blocked | B5 + B6 |
-| B8 | T-233 | F → A | A | active | B2, B3, B5 accepted. J7 engine and CLI journeys from `bbc60eb`. Studio is using local checkout alias `T-262` for this reservation; one assignment only |
+| B8 | T-233 | F → A | A | review | J7 engine and four-call CLI journeys `dc09dac` → `0bdb035`. Actual branch `task/T-262-nl-b8` for this reservation; one assignment only. GainPan and native container fixes queued |
 | W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
 | W1 | T-235 | F → A | A | accepted | Local Linux: `7b4c632` → `3150398`, [review](../evidence/nl1-queue-review.md), 3 host + 12 mixer journeys passed, 1 ignored; 31 UI cases passed at `74d6e9f`. [Detach and return capture](https://github.com/mojomast/rizzdaw/tree/ef9903522cfcff96b415cf91844af3e212cdfe2f/docs/evidence/nl1-visuals). J8 native Windows still open |
 | W2 | T-236 | F | F | blocked | W1 + B6; serialize shared mixer view-model |
@@ -296,7 +296,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | V6 | T-248 | F → A | A | review | NL2; sine FM correction `ef4d9d6` [approved](../evidence/T-248-review-linux.md) `1333163` → `b68c4a7`. Inactive |
 | V7 | T-249 | F | A | review | NL2; post-voice slots approved `6641594` → `380d76b`; CR-016 migration `c115927`. 11 tests passed at `060d30a` |
 | V8 | T-250 | A | A | active | [Node approval](../evidence/T-250-review-linux.md) `6811286`. `f7dff53` worker checks slot, score, key, media and bytes. `7116c8d` → `4ada107` opaque resave and stereo tail tests passed. Registry, resolver and application save wiring pending |
-| M2 | T-251 | A | A | active | `8e7b9bd` compiler approved; clocks and [prepared playback](../evidence/T-251-prepared-review.md) `608fb6d` → `e141d84`, 86 tests passed. Followers, macro and Forge bindings, desktop invalidation and profiling pending |
+| M2 | T-251 | A | A | active | `8e7b9bd` compiler approved; [prepared playback](../evidence/T-251-prepared-review.md) `608fb6d` → `e141d84`. Stereo follower taps `f315732` → `51f175a` passed 88 tests. Audio leases plan/render for Forge destinations; macro bindings, desktop invalidation and profiling pending |
 | M7 | T-252 | F → A | A | active | V4→A3 detector `6b93460` passed both tempos. `642a3a6` → `74d6e9f` clocks reviewed and tested. Save/reopen and tick-2000 seek `0c0b2aa` → `fc7921f` passed. Registry and A7 pending |
 | A4 | T-253 | F | F + A | accepted | [Re-review](../evidence/T-253-review-linux.md) `206c659`; blended-peak rule and flat chroma fix `36ecfe4` → `597dd65`. All nine cases passed in `060d30a`, including exact flat chroma. Listening CLI `9bc24e3` |
 | X1 | T-254 | A | A | accepted | [DSP approval](../evidence/T-254-review-linux.md) `6c27a5b`; [host approval](../evidence/nl1-insert-host-review.md) `79bdfff`. Curves, crest and telemetry passed, including production dispatch `8bcbfda` with corrected source span |
@@ -306,8 +306,11 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | A5 | T-258 | F → A | F + A | accepted | Review `722b094` → `20bada3`: bass-only wobble and measured route safety. 42 tests, fmt and strict CLI Clippy passed. [Re-review](../evidence/nl1-critique-mixer-review.md) `4c5f3b4` |
 | K7 | T-259 | A | A | accepted | Seven seeded styles `86ac9ff`; [reader and pickup approval](../evidence/nl1-bass-host-review.md), [64-bar boundary approval](../evidence/nl1-bank-review.md) `dbf568f`. `cffe964` passed integrated Linux gate `3c0ff06` |
 | V11 | T-261 | lead | A | accepted | [Review](../evidence/nl1-bank-review.md) `dbf568f`. `10752b9` → `cc59768`. All 48 recipes under 5.6 ms each in release, with mip levels. T-260 remains unallocated. |
-| G6 | T-263 | A | A | active | Style list, new-song, section insert and CLI tests; Studio queue from `bbc60eb`. Lead owns MCP |
-| G8 | T-264 | A | A | active | Original procedural drums and transitions; Audio queue from `d971ce0` |
+| G6 | T-263 | A | A | review | `688b5fb` → `19a5554` style list, new-song and section insertion for minimal pack. Real MCP check queued |
+| G8 | T-264 | A | A | review | `64a3242` → `900742f` procedural drum and FX generator, phase-independent snare test; integrated verification queued |
+| X9 | T-265 | A | A | active | Studio from `efc81d5`: effect chains, docs and visualizations |
+| U3 | T-266 | A | A | active | Studio from `efc81d5`: registry help and view-model |
+| U5 | T-267 | A | A | active | Studio from `efc81d5`: widget ergonomics; live ranges depend on M2 |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -563,3 +566,13 @@ The two release recipe tests passed, including all eight families, 48
 distinct nine-frame banks and the 50 ms individual budget. [Linux results](../evidence/next-level-nl1-linux.md).
 The separate V8 malformed test JSON was still present in the frozen batch;
 the corrected `0ef0bc4` is in the follow-up with `9f2977b`.
+
+### Second combined handoffs · integration `57c5658`
+
+[Daily report](https://github.com/mojomast/rizzdaw/pull/2#issuecomment-7718118248)
+at 36. All 36 checks in the `9f2977b` batch passed, including the corrected
+bypass fixture and changed table fingerprint. `de481b2` adds the real worker
+bank cache. B6 key meters now observe the actual compensated stereo detector
+inputs. Integrated `gesture` tests are pinned to `57c5658`. The next Studio
+queue is T-265/266/267. Audio leases T-252 pattern controls followed by
+T-251 Forge modulation, from `57c5658`. See [checks](../evidence/next-level-nl1-linux.md).

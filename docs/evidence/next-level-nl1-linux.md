@@ -518,3 +518,23 @@ rizz-persist -p rizz-engine --all-targets -- -D warnings` passed.
 * `cargo test --locked -p rizz-engine --test forge_print --test forge_wobble --test forge_score --no-fail-fast`:
   26 passed, one failed before DSP in the previously identified malformed
   bypass test fixture (`forge_wobble.rs:124`). The corrected input was not in this pin.
+
+### Combined worker handoffs before `57c5658`
+
+* `nl1-source-9404b02025.log` (`840a346` + `9f2977b`): `cargo fmt --check`,
+  `cargo test --locked -p rizz-engine --test forge_print --test forge_wobble --test modulation_inserts --no-fail-fast`
+  (28 passed), `cargo test --locked -p rizz-persist --test native_slot` (8 passed),
+  `cargo clippy --locked -p rizz-persist -p rizz-engine --all-targets -- -D warnings`
+  passed. This closes the malformed fixture and exercises both changed and
+  unchanged table contents for enabled and disabled slots.
+* `nl1-followers-8c83b309c1.log` (`d971ce0` + `f315732`, `64a3242`): 88 Rust
+  passes across `cargo test --locked -p rizz-engine --lib -- modulators:: engine::`
+  and `cargo test --locked -p rizz-engine --test modulation_inserts --test effect_lanes --test transport --test rt_safety --test wobble_inserts --test clocked_effects --test routing --test routing_time --no-fail-fast`.
+  Formatting, strict engine Clippy and `python3 -B tools/check-assets.py --base d971ce0`
+  passed. `python3 -B examples/styles/test_sound.py` failed the snare body test.
+  `900742f` measures the 185 Hz component with both quadratures at the same threshold.
+* `nl1-journey-764d584497.log` (`bbc60eb` + `dc09dac`, `688b5fb`): 62 passes
+  including the mixer Key selector and style tests. J7 wet gain compared a
+  center-panned signal with a unity-pan reference; `listen` expected native
+  input rather than JSON. `0bdb035` changes the fixtures. Formatting and strict
+  CLI/engine Clippy passed. The four-call CLI journey is separate from model trials.
