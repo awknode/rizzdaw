@@ -219,3 +219,61 @@ fn satisfied_and_refused_have_distinct_outcomes() {
     assert_eq!(a["recipe"], b["recipe"]);
     assert_eq!(a["recipe"]["actions"][0]["params"]["band3_freq_hz"], 310);
 }
+
+#[test]
+fn catalog_and_revision_checks_apply_to_changes_and_no_ops() {
+    let song = Song::new(true);
+    let invoke = |args: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_rizzdaw-cli"))
+            .current_dir(song.root.path())
+            .arg("intents")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(fs::read_dir(song.root.path()).unwrap().count(), 1);
+        assert_eq!(
+            fs::read(song.root.path().join("source.rizz.json")).unwrap(),
+            song.bytes
+        );
+        result
+    };
+    let list = invoke(&[]);
+    assert!(list.status.success());
+    let catalog: Value = serde_json::from_slice(&list.stdout).unwrap();
+    let rows = catalog["intents"].as_array().unwrap();
+    assert_eq!(rows.len(), 8);
+    assert!(
+        rows.iter()
+            .all(|r| r["phrase"].is_string() && r["params"].is_object())
+    );
+
+    let pin = blake3::hash(&song.bytes).to_string();
+    let stale = blake3::hash(b"older snapshot").to_string();
+    for (id, changed) in [("clear-mud", true), ("sidechain-bass", false)] {
+        let request = |options: &[&str]| {
+            let mut args = vec!["apply", id, "source.rizz.json"];
+            args.extend_from_slice(options);
+            invoke(&args)
+        };
+        let output = request(&["--revision", &pin]);
+        assert!(output.status.success(), "{output:?}");
+        let plan: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(plan["changed"], changed);
+        assert_eq!(plan["dry_run"], true);
+        assert_eq!(plan["source_revision"], pin);
+        assert_eq!(plan["recipe"].is_object(), changed);
+        for (args, expected) in [
+            (vec!["--revision", stale.as_str()], "stale_revision"),
+            (vec!["--revision", &pin, "--revision", &pin], "usage"),
+            (vec!["--out", "unrequested.rizz"], "usage"),
+            (vec!["unrequested.rizz"], "usage"),
+            (vec!["--param"], "usage"),
+        ] {
+            let output = request(&args);
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(failure["error"]["code"], expected);
+        }
+    }
+}
