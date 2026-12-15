@@ -805,3 +805,17 @@ and strict Clippy passed. The two overlapping UI selections passed 19 and
 15 respectively, each failing the same 200-point browser test at x=203.
 `d07f902` bounds rows by the original viewport. Recheck that assertion and
 the stale-key guard together. [Independent review](nl1-shelf-review.md).
+
+### Desktop playback · `nl1-nativeplay-04a2c8a03d`
+
+`b303d6c` plus `51f5a69` and `aecb222`: 105 passed, seven ignored. All
+commands below passed. The [review](nl1-nativeplay-host-review.md) covers
+the verified native handoff and bounds on exact resident playback.
+
+```sh
+cargo fmt --check
+cargo test --locked -p rizzdaw --lib -- audio:: project:: snapshot freeze thaw bounce forge --test-threads=1
+cargo test --locked -p rizz-engine --test forge_print --test forge_wobble --test modulation_inserts --test rt_safety --test transport --test routing_time --no-fail-fast
+cargo test --locked -p rizzdaw-cli --test forge_host --no-fail-fast
+cargo clippy --locked -p rizz-engine -p rizz-audio-io -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D warnings
+```

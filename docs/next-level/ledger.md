@@ -295,8 +295,8 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X5 | T-247 | F → A | A | accepted | Pump `560ca80` (10 tests), transport and exact v1 budget `d785cbf` (42 tests). [Timing approval](../evidence/T-247-timing-review-linux.md) `3cb5c04` → `8da74d6`; nine clocked and 19 RT tests passed again in the Audio batch |
 | V6 | T-248 | F → A | A | review | NL2; sine FM correction `ef4d9d6` [approved](../evidence/T-248-review-linux.md) `1333163` → `b68c4a7`. Inactive |
 | V7 | T-249 | F | A | review | NL2; post-voice slots approved `6641594` → `380d76b`; CR-016 migration `c115927`. 11 tests passed at `060d30a` |
-| V8 | T-250 | A | A | active | [Node](../evidence/T-250-review-linux.md), [local modulation and export](../evidence/nl1-export-review.md) and [snapshot/freeze](../evidence/nl1-snapshot-host-review.md) reviews. `13dff73` desktop playback under verification. External sources remain gated |
-| M2 | T-251 | A | A | active | [Prepared engine](../evidence/T-251-prepared-review.md), [rack](../evidence/nl1-welcome-preflight-review.md) and [bridge](../evidence/nl1-snapshot-review.md) approvals. Both prepared playback regressions and guarded release profile passed. Native Forge seek review pending |
+| V8 | T-250 | A | A | active | [Node](../evidence/T-250-review-linux.md), [local modulation and export](../evidence/nl1-export-review.md) and [snapshot/freeze](../evidence/nl1-snapshot-host-review.md) reviews. `13dff73` → `51f5a69` desktop verification passed. Native reader selection and external sources remain gated |
+| M2 | T-251 | A | A | accepted | [Prepared engine](../evidence/T-251-prepared-review.md), [bridge](../evidence/nl1-snapshot-review.md) and [native seek review](../evidence/nl1-nativeplay-host-review.md). `aecb222` resident seek parity, stale media, rack/follower controls and 512-route profile passed |
 | M7 | T-252 | F → A | A | accepted | Structural binding `7a579a7` and [C1 probe review](../evidence/nl1-shelf-review.md). `69c0714` passed all eight beats at 140/150 BPM on the square patch; the wide saw passed sustained J1 only. [Results](../evidence/next-level-nl1-linux.md). A7 owns the agent operation |
 | A4 | T-253 | F | F + A | accepted | [Re-review](../evidence/T-253-review-linux.md) `206c659`; blended-peak rule and flat chroma fix `36ecfe4` → `597dd65`. All nine cases passed in `060d30a`, including exact flat chroma. Listening CLI `9bc24e3` |
 | X1 | T-254 | A | A | accepted | [DSP approval](../evidence/T-254-review-linux.md) `6c27a5b`; [host approval](../evidence/nl1-insert-host-review.md) `79bdfff`. Curves, crest and telemetry passed, including production dispatch `8bcbfda` with corrected source span |
@@ -313,6 +313,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | U5 | T-267 | A → lead | A | active | `234e339` device controls passed. [EQ finding](../evidence/nl1-profile-review.md) corrected in `ed47484` + `d093666`. [Relative drag review](../evidence/nl1-snapshot-review.md) and EQ range, reset, exact entry and Shift tests passed. Rack/Forge range coverage pending |
 | U1 | T-268 | F → A | A | accepted | [Factory chooser review](../evidence/nl1-shelf-review.md). Eight startup tests passed at `6409db5`, including Signal Hill full mix, real companion preview, creation and target protection. [First-run guide](../first-run.md) |
 | U2 | T-269 | F → A | A | active | [Unsaved-project guard](../evidence/nl1-snapshot-host-review.md) passed twice. `e3ac4ff` adds rack and kit sources. `d07f902` narrows controls after a three-point overflow; recheck pending. Forge presets await V12 |
+| M5 | T-270 | A | lead | active | M2 accepted. Device-target modulation and generated automation first; Forge and macro targets require their actual bindings. Lead owns catalog integration |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -661,3 +662,10 @@ the factory full mix. Per-beat detector results after regeneration and reopen
 passed at both tempos; retain the wider saw's single-beat limitation in V12.
 U2's desktop rack and kit checks passed but the narrow browser still needs
 the corrected layout test. The native hardware worksheet remains open.
+
+### M2 · 47/64 NL1 accepted locally
+
+`7a4baed` integrates the corrected handoff. The verifier drops superseded
+results before testing for completion and rechecks the project-relative
+base during prepared playback. Both native regressions passed. M3 and M5
+may proceed against these interfaces. M4 still needs V9.
