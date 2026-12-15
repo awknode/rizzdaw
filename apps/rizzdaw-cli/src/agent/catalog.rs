@@ -109,9 +109,29 @@ fn definitions() -> Vec<Value> {
     let params = json!({"type":"object","description":"See builtins. Plain numbers or exact choice tokens (also accepts choice indices)."});
     vec![
         action(
+            "Start a new Forge FX rise at a one-based bar. Sweep cutoff and level to the drop. Snare roll adds a separate four- or eight-bar K8 build.",
+            &["at_bar", "bars", "style"],
+            json!({"at_bar":{"type":"integer","minimum":1,"maximum":LAST_TICK/3840},
+                "bars":{"type":"integer","minimum":1,"maximum":64},"style":{"enum":["noise","pitch","both"]},
+                "to":{"enum":["drop"]},"snare_roll":boolean}),
+            json!({"op":"riser","at_bar":25,"bars":8,"style":"both","to":"drop"}),
+        ),
+        action(
+            "Add a transport-synced wobble to a Forge instrument or a local Auto Filter. Bar range is one-based and inclusive. Omit bars for the whole timeline.",
+            &["track", "pattern"],
+            json!({"track":track,"pattern":{"type":"array","minItems":1,"maxItems":32,"items":{"oneOf":[motion::division(),{"const":"hold"}]},"contains":motion::division(),"description":"At least one synced division such as 1/8T; hold freezes phase"},
+                "step":{"allOf":[motion::division()],"type":"string","default":"1/4"},"depth":{"type":"number","exclusiveMinimum":0,"maximum":1,"default":0.7},"vowel":boolean,
+                "bars":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":1,"maximum":LAST_TICK/3840}}}),
+            json!({"op":"wobble","track":"Bass","pattern":["1/4","1/8","1/8T","1/16"],"step":"1/4","depth":0.7,"vowel":false,"bars":[33,48]}),
+        ),
+        action(
             "Convert an editable synth track to Forge or edit a supported saved score. Edits in this recipe share one final print per track. Plan validates the score without saving; apply writes up to 64 MiB of compatibility audio beside the new project.",
             &["track"],
-            json!({"track":track,"preset":{"type":"string"},"set":{"type":"object","description":"Exact Forge keys; continuous values normalized to 0..1"},
+            json!({"track":track,"preset":{"type":"string","description":"Exact name from forge_presets; replaces the patch before set and route"},
+                "macros":{"type":"object","minProperties":1,"additionalProperties":false,
+                    "description":"With a Wobble or Bass preset only. M1 replaces rate patterns. M3 also sets the one enabled local Shaper, if present.",
+                    "properties":{"M1":number(0.,1.),"M2":number(0.,1.),"M3":number(0.,1.),"M4":number(0.,1.)}},
+                "set":{"type":"object","description":"Exact Forge keys; continuous values normalized to 0..1"},
                 "route":{"type":"array","maxItems":16,"description":"Replace the full matrix. Depth is signed, from -1 to 1."}}),
             json!({"op":"forge","track":"Bass","preset":"Wobble 1/8T"}),
         ),
@@ -296,6 +316,16 @@ fn forge_parameters() -> Value {
 }
 
 pub(super) fn describe() -> Value {
+    use rizz_dsp::forge::presets::{ALL, MACROS, RATES};
+    let presets: Vec<_> = ALL
+        .iter()
+        .map(|p| {
+            json!({
+                "name":p.name,"bank":p.bank,"genre":p.genre,"character":p.character,
+                "tags":p.tags,"key_range":p.key_range,"rates":p.rates,"macros":p.has_macros()
+            })
+        })
+        .collect();
     let mut actions = DEFINITIONS.clone();
     actions.extend(crate::studio::catalog());
     let mut builtins = json!({});
@@ -304,6 +334,13 @@ pub(super) fn describe() -> Value {
     }
     json!({
         "actions":actions,"ppq":PPQ,"builtins":builtins,"forge":forge_parameters(),
+        "forge_presets":presets,
+        "forge_macros":{
+            "M1":{"name":MACROS[0],"divisions":RATES,"starts":[0,0.25,0.5,0.75]},
+            "M2":{"name":MACROS[1],"cutoff_depth":[0,0.5]},
+            "M3":{"name":MACROS[2],"filter_drive_db":[0,18],"shaper_drive_db":[0,36]},
+            "M4":{"name":MACROS[3],"osc1.pos":[0,1]}
+        },
         "recipe":{"version":1,"actions":[{"op":"master","volume_db":-3}]},
         "revision":"Optional recipe field: BLAKE3 of original project bytes from inspect",
         "selectors":"Track and clip UUIDs must match an ID and cannot also name another item. Use non-UUID names.",

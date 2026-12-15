@@ -38,7 +38,8 @@ const PHASE_DEG: usize = 9;
 const F_AMOUNT: usize = 10;
 const F_ATTACK: usize = 11;
 const F_RELEASE: usize = 12;
-const COUNT: usize = 13;
+const MIX: usize = 13;
+const COUNT: usize = 14;
 
 const MAX_OCTAVES: f32 = 3.0;
 /// Reference tempo for the free-rate `Processor::process` fallback only.
@@ -207,6 +208,9 @@ static PARAMS: [ParamDesc; COUNT] = [
         100.0,
         20.0,
     ),
+    // Keep the appended control fully wet in existing projects. A bounded
+    // insertion can use a sample-exact dry step while keeping the filter warm.
+    linear("mix", "Mix", ParamUnit::Percent, 0., 100., 100., 0.),
 ];
 
 /// Stable Auto Filter parameter descriptors (snake_case keys and choices).
@@ -583,8 +587,14 @@ impl AutoFilter {
         };
         let out_l = self.filters[0].process(*l, filter_params);
         let out_r = self.filters[1].process(*r, filter_params);
-        *l = out_l;
-        *r = out_r;
+        if values[MIX] >= 100. {
+            *l = out_l;
+            *r = out_r;
+        } else if values[MIX] > 0. {
+            let wet = values[MIX] * 0.01;
+            *l += wet * (out_l - *l);
+            *r += wet * (out_r - *r);
+        }
         cutoff
     }
 
@@ -705,6 +715,22 @@ mod tests {
                 note_tick: 0,
                 key: 60,
             },
+        }
+    }
+
+    #[test]
+    fn bounded_insert_returns_bit_exact_dry_stereo_at_both_edges() {
+        let mut filter = AutoFilter::new();
+        filter.set_sample_rate(48000, 4);
+        let params = ParamBlock::from_descs(filter.params());
+        assert_eq!(params.get(MIX), 100.);
+        for mix in [0., 100., 0.] {
+            set(&params, "mix", mix);
+            let mut l = [0.7, -0., 0.3, -0.1];
+            let mut r = [-0., 0.1, -0.5, 0.8];
+            let dry = (l.map(f32::to_bits), r.map(f32::to_bits));
+            filter.process(&mut l, &mut r, 4, &params);
+            assert_eq!((l.map(f32::to_bits), r.map(f32::to_bits)) == dry, mix == 0.);
         }
     }
 

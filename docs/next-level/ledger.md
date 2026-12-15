@@ -312,7 +312,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | U3 | T-266 | A | A | accepted | `71a4fa9` registry help and offline guide packaging. Hover, F1 and registry coverage passed. 16 offline anchors checked; [review](../evidence/nl1-playback-host-review.md) `ea09167` |
 | U5 | T-267 | A → lead | A | accepted | [Relative drag review](../evidence/nl1-snapshot-review.md) and [rack controls review](../evidence/nl1-rack-controls-review.md). All 11 targeted results confirmed on `5b3f25d`, including `7b0040c` exact percentage entry and reset. V10 consumes shared controls for the Forge editor |
 | U1 | T-268 | F → A | A | accepted | [Factory chooser review](../evidence/nl1-shelf-review.md). Eight startup tests passed at `6409db5`, including Signal Hill full mix, real companion preview, creation and target protection. [First-run guide](../first-run.md) |
-| U2 | T-269 | F → A | A | active | [Keyboard preview and cancellation](../evidence/nl1-boundaries-listening.md) `edaabb0` passed Space, clean Enter, project changes and late preview checks. Forge presets await V12 |
+| U2 | T-269 | F → A | A | active | [Keyboard preview and cancellation](../evidence/nl1-boundaries-listening.md) `edaabb0` passed Space, clean Enter, project changes and late preview checks. Forge discovery available at `b9e405f`; audition and application pending |
 | M5 | T-270 | A | lead | accepted | [Flow project limit, discovery](../evidence/nl1-boundaries-review.md), [rack automation](../evidence/nl1-rackcurve-review.md) `7304e93` and [Forge integration](../evidence/T-276-review-linux.md) `6bfc35a` passed, including 6 generators and legacy lane bytes |
 | M3 | T-271 | A | lead | accepted | [Recording and playback](../evidence/nl1-rack-lanes-host-review.md) `91f8f92`: 139 passed, one ignored. Monitor expiry, 512-frame playback and dormant mappings passed. `546f3aa` passed stale pass rejection, fresh session epoch and final lane deletion after reopen |
 | X6 | T-272 | A | lead | review | NL2 `93f9dd7` [image rejection and latency](../evidence/nl2-effects-review-linux.md) passed through 192 kHz. Factory integration pending |
@@ -320,11 +320,18 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Effects + Audio | accepted | [Review](../evidence/T-276-review-linux.md): 66 registry tests, 209 combined passes at `2d5d355`, 170 CLI passes and both MCP probes at `6bfc35a`. Saved edits and reprints, all controls, rack mappings and graph guards |
-| V13 | T-277 | A | Audio | active | Studio: [second optimization](../evidence/T-277-review-linux.md) reaches 4.211% J1 callback load. 23.142× offline remains short of 40×. Heavy averages 14.061 ms |
-| K2 | T-278 | F → A | Audio | active | NL2 scale lock, highlight, fold and degree transpose |
-| K3 | T-279 | F → A | Audio | active | NL2 chord stamps, progressions and strum. Tempo passed through the roll menu at `1eadd40` |
-| K6 | T-280 | F → A | Audio | active | NL2 step editing and round trip. Recording and drag guard `455c477`; slide waits on K4 |
-| K9 | T-281 | F → A | Audio | active | NL2 variation compare, F1–F3 and undo. Module registration `9480b95` |
+| V13 | T-277 | A | Audio | active | Studio: [third optimization](../evidence/T-277-review-linux.md) reaches 3.915% J1 callback load. 25.403× offline remains short of 40×. Heavy averages 13.653 ms |
+| K2 | T-278 | F → A | Studio | review | NL2 `8021bdc` scale lock, raw releases, fold, degree transpose and medium-width Generate access |
+| K3 | T-279 | F → A | Studio | review | NL2 `90bfdf7` chord stamps, pentatonic triads, progressions and strum |
+| K6 | T-280 | F → A | Studio | review | NL2 `167700d` step editing, project-scoped drafts and round trip. Slide waits on K4 |
+| K9 | T-281 | F → A | Studio | review | NL2 `9af59bf` variation compare, distinct alternates, F1–F3 and undo |
+| V12 | T-282 | F → A | lead | accepted | [Factory bank review](../evidence/T-282-review-linux.md) `0d377bf` → `e64baae2`: 384 renders, 128 named presets, 48 with performance mappings, 84 discovery checks and both MCP probes |
+| M4 | T-283 | lead | Studio | accepted | [Desktop automation](../evidence/T-283-review-linux.md) `54e29ea` → `500b861`: 108 tests passed. Selector, interpolation, verified print and undo, reopen, replacement and cache reclamation covered |
+| V10 | T-284 | F → A | lead | active | Effects: Simple, Oscillators, Filter and Mod pages with visual captures. Registration `ab0faac` on `cd34ad1` |
+| A7 | T-285 | lead | Audio | accepted | [Sound design review](../evidence/T-285-review-linux.md) `a9c84a4`: 154 passed, one ignored. All eight interior rates passed. Activation beat diagnostic remains biased. |
+| G1 | T-286 | Studio + lead | A | active | `db74442c` validates Forge and M5 inputs. `31650a9d` adds native song creation. `b167413` registers Pressure Lock with 47 placements. J2 verification pending |
+| A6 | T-287 | Studio | lead | active | Model-agnostic agent trials and offline replay at `c1ad7c3` after A7. Live trials outstanding |
+| A9 | T-288 | F → A | lead | active | Agent guide and MCP extension based on `c1ad7c3` after A7 |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -941,3 +948,71 @@ V9 completes the Forge targets for M5. Full CLI and MCP checks confirmed
 the assembled action catalog, automation, rack and modulation behavior.
 T-270 `7304e93` remains an ancestor of the integration and is backed up on
 origin. A7 now has all three prerequisites: M5, V9 and M7.
+
+### 52-card verification and preset dispatch · 2026-12-15
+
+The 23-stage Linux gate was submitted for `cd34ad1` after preflight. It
+includes the two release MCP probes. The published baseline is `b75e376`.
+V13 is still on its task branch: the [second comparison](../evidence/T-277-review-linux.md)
+matched all 432,416 samples. Audio now owns V12 on `cd34ad1`, which
+includes accepted V9 and V11. The V12 lease covers `forge/presets/` and
+the CLI `forge_presets` listening test.
+
+### Automation, MIDI and sound design · 2026-12-15
+
+M4 uses the existing Flow graph and the seven live registry destinations.
+The edit is a generation-bound transaction on a trusted track; the new
+wrapper, edited lane bank and WAV enter history together. The host lease
+covers `session/lanes*`, media publication, the controller, and worker-side
+Forge automation. V10 owns the separate Forge VM and view directories.
+
+The NL2 MIDI branches are backed up at `9725fc8`, `4127123`, `c6e616f` and
+`47f54a6`. The first combined run reported three failures in compact layout
+and variation activation plus two Clippy findings. The corrected pins are
+in `nl1-composer-df46c181f7` for recheck. Studio has the frozen M4 and MIDI
+reviews. The third V13 optimization is backed up at `6a24588`; combined
+testing with V9 uses a new merged tree, separate from the first 66 passes.
+
+### Published `cd34ad1` · 52/64 NL1 · 2026-12-15
+
+[All 23 Linux stages](../evidence/next-level-nl1-linux.md) passed on the
+exact SHA now on origin. The workspace passed 1,932 tests with 32 ignored.
+Both release MCP probes and the J1/M7 audio regressions passed. T-270
+`7304e93` and T-276 `6bfc35a` cleared the retirement dry runs after live
+branch and preview checks. SHA-pinned retirement released 88,860 KiB;
+both task branches remain available. The preview's tracked checkout is
+clean. The native Windows checks are outstanding.
+
+Studio's M4 review found a displayed/inserted point mismatch, a missing
+test import and a stale-file cleanup risk. `7541513` uses the displayed
+value and pins both the old and fresh WAVs, with cache eviction on reset
+and stale output. A7 `6639b0c` stages bar-bounded patterns, an Auto Filter
+mix control and an optional K8 build in the same rollback directory as
+the generated Forge score. Both task tips are backed up on origin.
+
+### V12 · 53/64 NL1 accepted locally · 2026-12-15
+
+`b9e405f` integrates the factory banks and CLI/MCP expansion. G1 can use
+the V12 library alongside G0, K7, K8 and M7. The published preview remains
+`cd34ad1` (52/64). [V13's third comparison](../evidence/T-277-review-linux.md)
+matched all 432,416 samples. Its separate V9 integration build passed 84 tests.
+
+For NL2, `nl1-composer-4e2e2039cd` passed 141 tests, zero failures and one
+ignored hardware test at the four MIDI tips above. The Generate journey at
+920×460 now passes. `cargo fmt --check`, `cargo test --locked -p rizz-engine
+--lib -- music:: compose::`, `cargo test --locked -p rizzdaw --lib -- midi::
+studio:: --test-threads=1` and `cargo clippy --locked -p rizzdaw --all-targets
+-- -D warnings` succeeded. The branches stay staged pending J5 and native checks.
+
+### A7 · 54/64 NL1 accepted locally · 2026-12-15
+
+`d7c3424` integrates bounded wobble and riser generation. Audio reviewed
+the original implementation and corrected the reused-effect guards, final
+tempo and endpoint calculations. A6 and A9 can now use the recipe surface.
+The published preview remains `cd34ad1` (52/64).
+
+### M4 · 55/64 NL1 accepted locally · 2026-12-15
+
+`500b861` integrates the verified automation worker, seven direct controls,
+the Flow graph and the last-touch selector. The local count includes V12,
+A7 and M4 since `cd34ad1`. The next full preview gate is still required.

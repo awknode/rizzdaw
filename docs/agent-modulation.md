@@ -1,5 +1,10 @@
 # Track modulation and device automation
 
+See [wobble and riser recipes](agent-sound-design.md) for bounded filter
+motion, a Forge build and an optional snare roll. A transport LFO can also
+take `depth_window` with integer `start_tick` (inclusive) and `end_tick`
+(exclusive); step one starts at the window origin.
+
 Use `plan` before `apply`. These actions accept a track UUID or unique name
 and enabled local built-in inserts by UUID, palette name or stable type.
 Use UUIDs for repeated inserts. Only continuous registry keys are eligible;
@@ -76,6 +81,36 @@ the plain base before modulation: `forge:filter1.cutoff` and
 0–2 seconds. Supply `points` or a generator. An empty points array clears
 the selected curve. Each change participates in the compatibility print key.
 
+### Find and shape a factory sound
+
+Run `actions` (MCP: `rizz_actions`). Filter `forge_presets` by `bank`,
+`genre`, `character`, `tags` and inclusive MIDI `key_range`. `rates` gives
+the initial division or the sequence of one-beat divisions. Use the exact
+`name` to select a sound. For example, start from a Wobble preset and
+change the speed, depth and table position:
+
+```json
+{"version":1,"actions":[
+  {"op":"forge","track":"Bass","preset":"Wobble 1/8T",
+   "macros":{"M1":0.75,"M2":0.6,"M4":0.45}}
+]}
+```
+
+Presets marked `macros: true` take these optional performance controls in
+the same action as `preset`. Values run from 0 to 1. Omit a key to keep
+its factory setting. See `forge_macros` for the machine-readable ranges.
+
+| Key | Effect |
+|---|---|
+| M1 · Wobble Rate | 1/4 at 0, 1/8 at 0.25, 1/8T at 0.5, 1/16 at 0.75 through 1. Replaces a rate pattern with a single division. |
+| M2 · Wobble Depth | Sweep depth from 0 to 0.5. |
+| M3 · Grit | Filter drive from 0 to 18 dB and the enabled local Shaper from 0 to 36 dB. Multiple enabled Shapers require individual device edits. |
+| M4 · Vowel/Table | Scan oscillator one's table from start to end. |
+
+The order is preset, performance controls, then explicit `set` and `route`.
+The project saves the expanded patch. Later `set` edits keep all other
+settings; supplying `preset` again starts over from the factory sound.
+
 ### Map a rack macro to Forge
 
 Run `forge_rack` after `forge`, or on a supported saved Forge track. This
@@ -132,6 +167,8 @@ The example writes 200, 800, 200 Hz at ticks 0, 480, 960. The endpoint is
 inclusive. Periods use `1/1` through `1/64` powers of two with optional D/T.
 Sine starts midrange rising, sampled at 16 subdivisions; triangle starts low;
 square starts high. Ramps reach the opposite extreme one tick before reset.
+For one rise or fall, `ramp_up` and `ramp_down` also accept `period: "span"`
+to put the exact extrema at the two requested ticks without a reset.
 `steps` takes 2–64 normalized 0…1 fractions of min…max. Square and steps
 hold their values. Subdivision ticks round down from each cycle origin.
 Reject colliding steps or more than 1,024 points before expansion.

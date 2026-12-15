@@ -77,6 +77,10 @@ fn step(
         return Err(format!("duplicate field {key:?}"));
     }
     let next = edit::apply(doc, &action.value, audio, extensions)?;
+    checked(next)
+}
+
+fn checked(next: Arc<Document>) -> std::result::Result<Arc<Document>, String> {
     if let Some(issue) = validate(&next)
         .iter()
         .find(|i| i.severity == Severity::Error)
@@ -145,6 +149,13 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         let cost = if action.value["op"] == "routing_recipe" {
             rizzdaw_cli::patch::routing_recipe::cost(&action.value)
                 .map_err(|message| invalid_action(index, message))?
+        } else if action.value["op"] == "riser" {
+            // Track, patch, three curves, and any four-bar rack prints.
+            5 + if action.value["snare_roll"] == true {
+                if action.value["bars"] == 8 { 2 } else { 1 }
+            } else {
+                0
+            }
         } else {
             1
         };
@@ -154,6 +165,31 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
                 format!("Expanded recipe exceeds {ACTION_LIMIT} actions"),
             )
         })?;
+        if action.value["op"] == "riser" {
+            if let Some(key) = &action.duplicate {
+                return Err(invalid_action(index, format!("duplicate field {key:?}")));
+            }
+            doc = super::catalog::check("riser", &action.value)
+                .and_then(|()| edit::riser::prepare(&doc, &action.value))
+                .and_then(|rise| forge.rise(index, rise))
+                .and_then(|next| checked(Arc::new(next)))
+                .map_err(|message| invalid_action(index, message))?;
+            timing_change = Some(index);
+            continue;
+        }
+        if action.value["op"] == "wobble" {
+            if let Some(key) = &action.duplicate {
+                return Err(invalid_action(index, format!("duplicate field {key:?}")));
+            }
+            doc = super::catalog::check("wobble", &action.value)
+                .and_then(|()| forge.instrument(&doc, index, &action.value))
+                .and_then(|instrument| {
+                    edit::wobble(&doc, &action.value, instrument, &mut remaining)
+                })
+                .and_then(checked)
+                .map_err(|message| invalid_action(index, message))?;
+            continue;
+        }
         if action.value["op"] == "forge" {
             if let Some(key) = &action.duplicate {
                 return Err(invalid_action(index, format!("duplicate field {key:?}")));
@@ -161,6 +197,19 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
             super::catalog::check("forge", &action.value)
                 .and_then(|()| forge.edit(&doc, index, &action.value))
                 .map_err(|message| invalid_action(index, message))?;
+            if let Some(grit) = action.value["macros"]["M3"].as_f64() {
+                let owner =
+                    edit::track_index(&doc, action.value["track"].as_str().unwrap_or_default())
+                        .map_err(|why| invalid_action(index, why))?;
+                if let Some(track) =
+                    rizzdaw_cli::forge_edit::shaper_grit(&doc.tracks()[owner], grit)
+                        .map_err(|why| invalid_action(index, why))?
+                {
+                    let mut tracks = doc.tracks().to_vec();
+                    tracks[owner] = track.into();
+                    doc = Arc::new((*doc).clone().with_tracks(tracks));
+                }
+            }
             continue;
         }
         let forge_lane = action.value["op"] == "automate"

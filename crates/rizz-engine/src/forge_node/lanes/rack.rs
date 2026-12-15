@@ -86,6 +86,11 @@ pub struct RackInputs {
 }
 
 impl RackInputs {
+    /// Active mappings own their plain base. Bypassed mappings are dormant.
+    pub fn drives(&self, target: &str) -> bool {
+        !self.bypass && self.map.mappings.iter().any(|m| m.target == target)
+    }
+
     pub fn read(track: &Track) -> Result<Option<Self>, String> {
         let rack = MusicRack::read(track)?;
         let Some(map) = Mappings::read(track)? else {

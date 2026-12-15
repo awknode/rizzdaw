@@ -341,6 +341,68 @@ impl DocumentController {
         self.view = project(self.undo.current(), &self.media_order);
     }
 
+    /// Install a verified instrument print in one history entry. An intervening
+    /// edit followed by Undo can restore the same Arc, but not its generation.
+    pub fn replace_forge_print(
+        &mut self,
+        expected: &Arc<Document>,
+        generation: u64,
+        replacement: &rizz_core::Track,
+        media: &rizz_core::MediaRef,
+        label: &str,
+    ) -> Result<(), String> {
+        if !Arc::ptr_eq(expected, self.document())
+            || self.edit_generation() != Some(generation)
+            || self.undo.in_gesture()
+        {
+            return Err("Project changed during Forge render".into());
+        }
+        let mut tracks = expected.tracks().to_vec();
+        let current = tracks
+            .iter_mut()
+            .find(|t| t.id() == replacement.id())
+            .ok_or("Missing Forge owner")?;
+        let ([before], [after], Some(slot), Some(next_slot)) = (
+            current.clips(),
+            replacement.clips(),
+            current.native_instrument(),
+            replacement.native_instrument(),
+        ) else {
+            return Err("Expected a single verified Forge instrument".into());
+        };
+        if !slot.enabled
+            || !next_slot.enabled
+            || slot.id != next_slot.id
+            || before.id() != after.id()
+            || after.media() != media.id()
+            || expected.media().contains_key(&media.id())
+        {
+            return Err("Forge identity or media conflict".into());
+        }
+        // Only the printed clip and instrument inputs may change. Keep all
+        // mixer settings, inserts, selection and previous media for undo.
+        let updated = (**current)
+            .clone()
+            .with_native_instrument(Some(next_slot.clone()))
+            .with_passthrough(replacement.passthrough().clone())
+            .with_clips(vec![after.clone()]);
+        if updated != *replacement {
+            return Err("Unrelated changes in Forge print".into());
+        }
+        *current = Arc::new(updated);
+        let next = expected
+            .as_ref()
+            .clone()
+            .with_tracks(tracks)
+            .with_media(Arc::new(media.clone()));
+        if rizz_core::validate::has_errors(&rizz_core::validate(&next)) {
+            return Err("Invalid Forge edit · original preserved".into());
+        }
+        self.undo.push(label, Arc::new(next));
+        self.after_document_change();
+        Ok(())
+    }
+
     /// Install one offline track render or restore its original sources.
     /// Keep live mixer settings and reject stale work and invalid IDs before
     /// either history or selection changes.
