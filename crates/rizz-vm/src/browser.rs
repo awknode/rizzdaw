@@ -206,15 +206,14 @@ mod tests {
         let doc = document();
         for kind in BuiltinKind::ALL {
             let result = SoundKind::Device(kind).plan_insert(&doc, DeviceTarget::Master, None);
-            match kind {
-                BuiltinKind::FreqShift | BuiltinKind::Transient | BuiltinKind::Formant => {
-                    assert_eq!(result.unwrap_err(), InsertError::Unsupported);
-                }
-                _ => assert!(
+            if rizz_dsp::available_builtins().any(|k| k == kind) {
+                assert!(
                     matches!(result.unwrap().as_slice(), [EditCommand::AddDevice {
                     target: DeviceTarget::Master, index: 0, kind: DeviceKind::Builtin(k), ..
                 }] if *k == kind)
-                ),
+                );
+            } else {
+                assert_eq!(result.unwrap_err(), InsertError::Unsupported);
             }
         }
         for item in [
