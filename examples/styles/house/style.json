@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "meta": {
+    "name": "Courtyard Keys", "description": "Short gold organ chords answer a plucked low line over four even kicks and a tumbling rim pattern.",
+    "bpm": {"min":122,"default":124,"max":126}, "feel":"straight",
+    "keys":["Am","Gm","Bm"], "tags":["house","organ","four-on-the-floor"]
+  },
+  "tracks": [
+    {"role":"kick", "source":{"rack":{"version":2,"length":64,"swing":0,"pads":[
+      {"sound":"kick","gain_db":0,"cycle":16,"steps":[122,0,0,0,113,0,0,0,119,0,0,0,115,0,0,0]},
+      {"sound":"clap","gain_db":-4,"cycle":16,"steps":[0,0,0,0,98,0,0,0,0,0,0,0,107,0,0,0]},
+      {"sound":"snare","gain_db":-12,"pitch":4,"cycle":16,"steps":[0,0,0,0,75,0,0,0,0,0,0,0,86,0,0,0]},
+      {"sound":"perc","gain_db":-11,"pitch":-4,"cycle":16,"steps":[0,0,0,39,0,0,0,0,0,0,0,0,0,0,0,62]}
+    ]}}, "chain":[], "mix":{"gain_db":-4,"pan":0}},
+    {"role":"hats", "source":{"rack":{"version":2,"length":64,"swing":0,"pads":[
+      {"sound":"hat","gain_db":-3,"decay_ms":148,"cycle":16,"steps":[0,0,105,0,0,0,92,0,0,0,111,0,0,0,98,0]},
+      {"sound":"hat","gain_db":-10,"pitch":5,"cycle":16,"steps":[0,38,0,0,0,0,0,53,0,41,0,0,0,0,0,0]},
+      {"sound":"perc","gain_db":-8,"pitch":7,"pan":-36,"cycle":16,"steps":[0,0,0,0,0,69,0,0,0,0,0,80,0,0,0,0]},
+      {"sound":"perc","gain_db":-8,"pitch":2,"pan":32,"steps":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"extra":[
+        [0,0,0,0,0,0,0,0,0,0,0,0,0,57,0,71],
+        [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+        [0,0,0,0,0,0,0,0,0,0,40,0,0,76,59,85]]}
+    ]}}, "chain":[], "mix":{"gain_db":-8,"pan":0.08}},
+    {"role":"bass", "source":{
+      "compose":{"style":"bass","tone":"Hollow","root":45,"scale":"minor","progression":[1,4,6,3]},
+      "forge":{"version":1,"preset":"Bowline","set":{"mode":"mono","osc1.level":0.82,"env1.decay":0.53,"env1.sustain":0.18}}
+    }, "chain":[], "mix":{"gain_db":-1,"pan":0}},
+    {"role":"chords", "source":{
+      "compose":{"style":"chords","tone":"Silk","root":57,"scale":"minor","progression":[1,4,6,3]},
+      "forge":{"version":1,"preset":"Pocket Pipes","set":{"osc1.level":0.32,"osc2.level":0,"env1.sustain":1,"env1.release":0.31}}
+    }, "modulators":[{"source":{"type":"steps","sync":"1/16","swing":0,
+      "steps":[-1,-1,0.8,-1, -1,0.25,0.55,-1, -1,-1,1,-1, -1,0.4,-1,-1]},
+      "targets":[{"param":"forge:osc1.level","depth":0.36}]}],
+      "chain":[{"type":"builtin.pump","enabled":true,"params":{"curve":0,"depth":78,"offset":5,"smoothing_ms":4}}],
+      "mix":{"gain_db":-5,"pan":-0.07}}
+  ],
+  "sections":[
+    {"name":"Doorway","bars":4,"energy":0.45,"active":["kick","chords"],"variations":[0,2]},
+    {"name":"Courtyard","bars":4,"energy":0.9,"active":["kick","hats","bass","chords"],"variations":[0,1]},
+    {"name":"Low Rail","bars":4,"energy":0.66,"active":["kick","hats","bass"],"variations":[3,1]},
+    {"name":"Lanterns","bars":4,"energy":1,"active":["kick","hats","bass","chords"],"variations":[2,3]}
+  ],
+  "mix":{
+    "buses":[],"sends":[],"ducks":[],
+    "master":[{"type":"builtin.limiter","enabled":true,"params":{}}],
+    "targets":{"integrated_lufs":[-19,-12],"true_peak_estimate_dbtp":-1,"sub_mono_below_hz":110,"tilt_db_per_octave":[-7,-1],"sidechain_dip_db":[0,6]}
+  },
+  "agent":[{"request":"Let the organ answer more softly","actions":[{"op":"mix","track":"chords","volume_db":-8}]}]
+}
