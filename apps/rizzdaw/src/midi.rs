@@ -1,6 +1,7 @@
 //! UI-owned pattern editor. All methods, including rendering, run off the audio thread.
 use std::collections::VecDeque;
 
+use rizz_engine::music::MAX_PATTERN_BARS as MAX_BARS;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -14,7 +15,6 @@ pub(crate) mod synth;
 mod tests;
 
 const BAR: u32 = rizz_core::time::TICKS_PER_BAR as u32;
-const MAX_BARS: u32 = 16;
 const MAX_NOTES: usize = 4096;
 const STEPS: [(u32, &str); 6] = [
     (960, "1/4"),

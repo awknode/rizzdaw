@@ -1,0 +1,111 @@
+# T-277 · V13 independent release comparison
+
+Audio reviewed `f0538fc..fa2ff27` for cache invalidation, muted oscillator
+phase, matrix accumulation order, independent voice smoothing, transfer and
+chase. No static blocker was found. Two coverage gaps mattered: a reset
+cache still used the optimized arithmetic, and a matrix test discarded its
+right reference. The second pass restores both channels in that test.
+
+## Published `b75e376` against `fa2ff27`
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/compare_forge.py fa2ff2724e10e761f6a4c2c933722f0bf26df435`
+completed in `nl1-forgeab-f3295fbc50`. Two isolated Git archives received
+the same external `crates/rizz-engine/tests/forge_ab.rs`. Each ran
+`cargo test --locked --release -p rizz-engine --test forge_ab -- --nocapture --test-threads=1`.
+The reference was `b75e376ed65804752c323f2fcde22b476d9104f5`. The probe wrote
+finite stereo samples as interleaved little-endian f32 bit patterns. The
+comparison includes signed zero and does not use an amplitude tolerance.
+
+| Case | Files | Stereo frames per file | Different samples |
+|---|---:|---:|---:|
+| Unison 1/2/7/16; five warp modes, seeded resets, forward and reverse mip sweeps, detune and spread changes | 4 | 20,480 | 0 |
+| Same four unison counts at 44.1/48 kHz, serial and parallel filters, 7/32 voices | 16 | 8,393 | 0 |
+
+All **432,416 samples** matched. The node probe uses 143 BPM, a second
+gate, an envelope via source, silent-to-audible transitions and discontinuous
+play positions. Each build also compared 64-frame rendering with 480-frame
+rendering including a compatible mid-ramp swap. These checks establish
+equivalence on the specified inputs, not a performance result.
+
+SHA-256 of the probe: `dd156ace34c2d8afe92a7fbe1b36b7c145bb4c360526e84141b57b09dc44618f`.
+SHA-256 of concatenated reference bytes in sorted filename order:
+`1f85cbc214f97ebc0bcf0a48a927fa1185a9df4053fc649afd0ce8cc0d754acf`.
+Subsequent passes reuse this reference only after checking both hashes,
+the file set and per-file sizes.
+
+## Second cost pass · `5912355` on `c857268`
+
+In `nl1-forgehot-6e99d72cbf`, **201 test executions passed**, zero failed,
+one release-only profile was ignored. Both formatting checks and strict
+Clippy passed. The five workloads ran three times each using the original
+live note counts, warmup, callback count and 48 kHz / 480-frame clock.
+
+| Workload | Median offline | Median mean callback | Period used |
+|---|---:|---:|---:|
+| Four notes, Wobble 1/8T | 23.142× | 0.421083 ms | 4.211% |
+| Eight tracks, 48 notes, Shaper and Squash | 0.679× | 14.061230 ms | 140.612% |
+
+J1 consumed 4.074%, 4.301% and 4.211%, all within the 5% mean target.
+Offline rates were 24.132×, 23.142× and 21.700×, all short of 40×. The
+heavy workload missed its deadline on average. Full results are on the
+[task branch](https://github.com/mojomast/rizzdaw/blob/5f0034bca76e8c6de5933dd120cd252706d053d1/docs/evidence/T-277-forge-cost-linux.md).
+
+Audio reviewed the new stereo filter path, occupied voice traversal and
+ramp masks. The shared transition requires bit-identical inputs and active
+filter states. The scalar reference now keeps and checks both channels.
+The lead added a separate integration case at `8dcfc2a`: exact cancellation
+of external and internal offsets, two 300 Hz jumps, a transfer just before
+sample 240 of the first ramp, a base change on the next transfer, then a
+loop to the same target. The test checks both channels against continuous
+playback and cutoff against a 1.25 Hz-per-sample calculation.
+
+## Second stereo comparison · `5912355`
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/compare_forge.py 5912355b835e9b9730761d1d749a61a1cf051a0a`
+completed in `nl1-forgeab-38bf959ee5`. The release probe checked the
+archived `b75e376` reference and the probe hashes above, then compiled
+the second optimization in isolation. All 20 outputs matched: **216,208
+stereo frames, 0 of 432,416 samples different**. A second SHA-256 check
+of the concatenated candidate files reproduced the reference digest.
+
+## V9 integration check and third cost pass
+
+`nl1-forgejoin-0e6c3e21c0` tested the combined tree `87f6142` from `8dcfc2a`
+and `5f0034b`. **66 passed, zero failed or ignored.** This includes the
+independent 240-sample endpoint test across swaps, the allocation guard,
+transport, routing timing, and the Forge action and print cases.
+
+```sh
+cargo fmt --check
+cargo test --locked -p rizz-engine --test forge_wobble --test forge_print --test rt_safety --test routing_time --test transport --no-fail-fast
+cargo test --locked -p rizzdaw-cli --test agent --test forge --no-fail-fast -- forge
+cargo clippy --locked -p rizz-engine -p rizz-dsp -p rizzdaw-cli --all-targets -- -D warnings
+```
+
+Studio's subsequent `nl1-forgepulse-359ebdbced` tested `b5a56c9` separately
+on `c857268`. Formatting and strict Clippy passed. **241 test executions
+passed, zero failed, one ignored**. The third pass avoids repeated work on
+sustained envelopes, single oscillators, shared destinations and glide.
+The high-slot release, stereo cascade and sustain tests ran on this pin.
+
+| Workload | Median offline | Median mean callback | Period used |
+|---|---:|---:|---:|
+| Four notes, Wobble 1/8T | 25.403× | 0.391506 ms | 3.915% |
+| Eight tracks, 48 notes | 0.733× | 13.653280 ms | 136.533% |
+
+The four-note mean passed the 5% limit in each run. The largest observed
+callback increased from 1.088 to 1.343 ms. The 40× offline target and
+heavy 10 ms deadline remain open. [All 15 measurements and commands](https://github.com/mojomast/rizzdaw/blob/6a245885861f5cf191e3357cf72a18641195e008/docs/evidence/T-277-forge-cost-linux.md).
+
+## Third stereo comparison and V9 integration
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/compare_forge.py b5a56c9fbb4495082c5647898956c0ad06a779c1`
+completed in `nl1-forgeab-b140b5d558`. The probe verified the frozen
+`b75e376` baseline, then compared all 20 files. **0 of 432,416 samples
+differed**, including both stereo channels and signed zeros.
+
+`nl1-forgeunion-dcdc4ecd83` ran the V9 integration commands above on
+tree `0c8a5626743cc44205f66a61cfcfe449861c2b11` (`bb0902c` plus `6a24588`),
+also running `cargo test --locked --release -p rizz-engine --test forge_wobble -- --test-threads=1`.
+**84 passed, zero failed or ignored**; formatting and strict Clippy passed.
+This was a separate build. The preview at `cd34ad1` still uses the earlier DSP.

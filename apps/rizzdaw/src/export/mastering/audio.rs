@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rizz_engine::analysis::{Analysis, analyze_with_hops};
+use rizz_engine::analysis::{Analysis, analyze_with_hops, true_peak_estimate};
 use rizzdaw_cli::{Staging, wav::Wav};
 
 pub(super) struct Take {
@@ -87,7 +87,7 @@ impl Take {
                 });
             },
         )?;
-        let peak = true_peak(&samples, levels.sample_peak, stop)?;
+        let peak = true_peak_estimate(&samples, levels.sample_peak, || cancelled(stop))?;
         Ok(Self {
             samples,
             levels,
@@ -113,44 +113,6 @@ fn cancelled(stop: &AtomicBool) -> Result<(), String> {
     } else {
         Ok(())
     }
-}
-
-// Estimate inter-sample peaks at 4×. Three fractional-delay phases plus
-// the measured samples; Hann-windowed sinc with unity DC gain per phase.
-// Zero extension includes start/end transients without allocating 4× PCM.
-fn true_peak(samples: &[[f32; 2]], mut max: f64, stop: &AtomicBool) -> Result<Option<f64>, String> {
-    const N: usize = 24;
-    let phases = [0.25, 0.5, 0.75].map(|offset| {
-        let w: [f64; N] = std::array::from_fn(|i| {
-            let x = std::f64::consts::PI * (i as f64 - (N / 2 - 1) as f64 - offset);
-            x.sin() / x * (0.5 + 0.5 * (x / (N / 2) as f64).cos())
-        });
-        let sum = w.iter().sum::<f64>();
-        w.map(|v| v / sum)
-    });
-    let mut block = Vec::with_capacity(8192 + 2 * N);
-    block.resize(N - 1, [0.; 2]);
-    for (i, chunk) in samples.chunks(8192).enumerate() {
-        cancelled(stop)?;
-        block.extend_from_slice(chunk);
-        if (i + 1) * 8192 >= samples.len() {
-            block.resize(block.len() + N - 1, [0.; 2]);
-        }
-        for window in block.windows(N) {
-            for phase in &phases {
-                let (mut l, mut r) = (0_f64, 0_f64);
-                for (&[a, b], &k) in window.iter().zip(phase) {
-                    l += f64::from(a) * k;
-                    r += f64::from(b) * k;
-                }
-                max = max.max(l.abs()).max(r.abs());
-            }
-        }
-        let tail = block.len() - (N - 1);
-        block.copy_within(tail.., 0);
-        block.truncate(N - 1);
-    }
-    Ok((max > 0.).then(|| 20. * max.log10()))
 }
 
 #[derive(Default, PartialEq, Clone, Copy)]

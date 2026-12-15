@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RizzDAW listen v1 — offline measurements",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "tap", "track", "sample_rate_hz", "start_sample", "end_sample", "grid_bpm", "summary", "frames", "onsets", "kicks", "per_bar", "per_beat"],
+  "properties": {
+    "version": {"const": 1},
+    "tap": {"enum": ["master", "track_post_fader", "wav"]},
+    "track": {"type": ["string", "null"], "minLength": 1},
+    "sample_rate_hz": {"type": "integer", "minimum": 8000, "maximum": 384000},
+    "start_sample": {"$ref": "#/$defs/count"},
+    "end_sample": {"type": "integer", "minimum": 1},
+    "grid_bpm": {"type": ["number", "null"], "minimum": 20, "maximum": 999},
+    "summary": {"$ref": "#/$defs/summary"},
+    "frames": {"type": "array", "items": {"$ref": "#/$defs/frame"}},
+    "onsets": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+      "required": ["at_sample", "snare"],
+      "properties": {"at_sample": {"$ref": "#/$defs/count"}, "snare": {"type": "boolean"}}}},
+    "kicks": {"type": ["array", "null"], "description": "Null when no kick bin; [] when measured but no kicks found.", "items": {"type": "object", "additionalProperties": false,
+      "required": ["at_sample", "dip_db"],
+      "properties": {"at_sample": {"$ref": "#/$defs/count"}, "dip_db": {"$ref": "#/$defs/reading"}}}},
+    "per_bar": {"type": "array", "items": {"$ref": "#/$defs/bar"}},
+    "per_beat": {"type": "array", "items": {"$ref": "#/$defs/beat"}}
+  },
+  "allOf": [
+    {"if": {"properties": {"sample_rate_hz": {"minimum": 245760}}},
+     "then": {"properties": {
+       "kicks": {"type": "null"},
+       "frames": {"items": {"properties": {"sub_dbfs": {"type": "null"}}}},
+       "summary": {"properties": {"sub_correlation_ratio": {"type": "null"}, "sub_side_mid_ratio": {"type": "null"}, "sidechain_dip_db": {"type": "null"}}}
+     }},
+     "else": {"properties": {
+       "kicks": {"type": "array"},
+       "frames": {"items": {"properties": {"sub_dbfs": {"type": "number"}}}}
+     }}},
+    {"if": {"properties": {"kicks": {"type": "array", "contains": {"properties": {"dip_db": {"type": "number"}}}}}},
+     "then": {"properties": {"summary": {"properties": {"sidechain_dip_db": {"type": "number"}}}}},
+     "else": {"properties": {"summary": {"properties": {"sidechain_dip_db": {"type": "null"}}}}}},
+    {"if": {"properties": {"tap": {"const": "track_post_fader"}}},
+     "then": {"properties": {"track": {"type": "string"}}},
+     "else": {"properties": {"track": {"type": "null"}}}},
+    {"if": {"properties": {"grid_bpm": {"type": "null"}}},
+     "then": {"properties": {
+       "tap": {"const": "wav"}, "start_sample": {"const": 0},
+       "per_bar": {"maxItems": 0}, "per_beat": {"maxItems": 0},
+       "summary": {"properties": {"grid_alignment_ratio": {"type": "null"}, "half_time_ratio": {"type": "null"}}}
+     }}}
+  ],
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "reading": {"type": ["number", "null"]},
+    "fraction": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+    "frequency": {"type": ["number", "null"], "minimum": 0},
+    "summary": {
+      "type": "object", "additionalProperties": false,
+      "required": ["centroid_hz", "flux_ratio", "rolloff85_hz", "tilt_db_per_octave", "tempo_bpm", "grid_alignment_ratio", "half_time_ratio", "sub_correlation_ratio", "sub_side_mid_ratio", "sidechain_dip_db", "crest_db", "sample_peak_dbfs", "clipped_samples", "integrated_lufs", "true_peak_estimate_dbtp", "key"],
+      "properties": {
+        "centroid_hz": {"$ref": "#/$defs/frequency"},
+        "flux_ratio": {"$ref": "#/$defs/fraction"},
+        "rolloff85_hz": {"$ref": "#/$defs/frequency"},
+        "tilt_db_per_octave": {"$ref": "#/$defs/reading"},
+        "tempo_bpm": {"type": ["number", "null"], "minimum": 60, "maximum": 200},
+        "grid_alignment_ratio": {"$ref": "#/$defs/fraction"},
+        "half_time_ratio": {"$ref": "#/$defs/fraction"},
+        "sub_correlation_ratio": {"type": ["number", "null"], "minimum": -1, "maximum": 1},
+        "sub_side_mid_ratio": {"type": ["number", "null"], "minimum": 0},
+        "sidechain_dip_db": {"$ref": "#/$defs/reading"},
+        "crest_db": {"type": ["number", "null"], "minimum": 0},
+        "sample_peak_dbfs": {"$ref": "#/$defs/reading"},
+        "clipped_samples": {"$ref": "#/$defs/count"},
+        "integrated_lufs": {"$ref": "#/$defs/reading"},
+        "true_peak_estimate_dbtp": {"$ref": "#/$defs/reading"},
+        "key": {"type": ["string", "null"], "pattern": "^(C|C#|D|D#|E|F|F#|G|G#|A|A#|B) (major|minor)$"}
+      }
+    },
+    "frame": {
+      "type": "object", "additionalProperties": false,
+      "required": ["at_sample", "centroid_hz", "flux_ratio", "rolloff85_hz", "sub_dbfs", "low_mid_dbfs", "mid_dbfs", "presence_dbfs", "air_dbfs", "wobble_dbfs", "journey_dbfs"],
+      "properties": {
+        "at_sample": {"$ref": "#/$defs/count"},
+        "centroid_hz": {"$ref": "#/$defs/frequency"},
+        "flux_ratio": {"$ref": "#/$defs/fraction"},
+        "rolloff85_hz": {"$ref": "#/$defs/frequency"},
+        "sub_dbfs": {"$ref": "#/$defs/reading"}, "low_mid_dbfs": {"type": "number"},
+        "mid_dbfs": {"type": "number"}, "presence_dbfs": {"type": "number"},
+        "air_dbfs": {"type": "number"},
+        "wobble_dbfs": {"type": "number", "description": "A1: 150–2000 Hz RMS"},
+        "journey_dbfs": {"type": "number", "description": "J1–J3: 200–2000 Hz RMS"}
+      }
+    },
+    "modulation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["division", "rate_hz", "confidence_ratio", "depth_db", "peak_to_trough_db"],
+      "properties": {
+        "division": {"enum": ["none", "1/2", "1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32"]},
+        "rate_hz": {"type": ["number", "null"], "exclusiveMinimum": 0},
+        "confidence_ratio": {"type": "number", "minimum": 0, "maximum": 1},
+        "depth_db": {"type": "number", "minimum": 0, "description": "RMS envelope dB P90 minus P10"},
+        "peak_to_trough_db": {"type": "number", "minimum": 0, "description": "RMS envelope dB maximum minus minimum"}
+      },
+      "if": {"properties": {"division": {"const": "none"}}},
+      "then": {"properties": {"rate_hz": {"type": "null"}, "confidence_ratio": {"exclusiveMaximum": 0.3}}},
+      "else": {"properties": {"rate_hz": {"type": "number"}, "confidence_ratio": {"minimum": 0.3}}}
+    },
+    "interval": {
+      "type": "object", "required": ["bar", "wobble", "journey"],
+      "properties": {
+        "bar": {"type": "integer", "minimum": 1},
+        "wobble": {"$ref": "#/$defs/modulation", "description": "A1 150–2000 Hz"},
+        "journey": {"$ref": "#/$defs/modulation", "description": "J1–J3 200–2000 Hz"}
+      }
+    },
+    "bar": {"$ref": "#/$defs/interval", "unevaluatedProperties": false,
+      "required": ["snare_on_three"], "properties": {"snare_on_three": {"type": "boolean"}}},
+    "beat": {"$ref": "#/$defs/interval", "unevaluatedProperties": false,
+      "required": ["beat"], "properties": {"beat": {"type": "integer", "minimum": 1, "maximum": 4}}}
+  }
+}

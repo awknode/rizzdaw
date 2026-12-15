@@ -11,7 +11,24 @@ Select a **track or master effect** and a continuous control in the automation w
 - Select a point and choose how to reach the next one: **Step** holds, **Linear** interpolates in plain parameter units, **Curved** eases in and out. Outside the points the nearest endpoint holds. Undo and redo use the project history, with one entry per completed graph drag.
 - The first master edit creates a visible **Master automation** track. Keep it: deleting this track deletes the master lanes, too. Undo restores them. Track effect data lives on the original track. Removing a device makes its lanes dormant; the same stable ID is required to play them again.
 
-## Recording one control
+## Forge instrument lanes
+
+Open your own project with **Project → Open trusted Forge project…**. In
+**Automation**, choose a `Forge` control on an enabled instrument track.
+The two filter cutoffs use Hz, oscillator positions and levels use 0–1,
+and glide uses seconds. Active macro mappings own their targets; those
+controls are omitted from the direct lane list. Ordinary Open plays the
+compatibility audio and doesn't offer instrument edits.
+
+Choose **Point value** and **Create lane** or **Add at playhead**. You can
+also click or drag in the graph. **Use last touched Forge control** returns
+to the last eligible control you changed. The graph edits the base value
+before modulation. Each completed edit renders a new backing WAV beside the
+project. Wait for that render to finish before the next edit. Undo and
+redo switch both the curve and audio. Keep the generated WAVs for history.
+If the source changes during rendering, the edit is cancelled.
+
+## Recording one effect control
 
 Create the lane first. Keep the automation window visible while playing. Move **Write value** or the matching generic device control. The editor samples gestures at UI cadence at the reported playhead tick. Playback evaluates the resulting envelope at audio sample resolution.
 
@@ -23,6 +40,29 @@ Create the lane first. Keep the automation window visible while playing. Move **
 | Write | Start immediately and overwrite the covered interval, even without movement. |
 
 Stop playback or select Read to commit. A backward seek or loop wrap ends the pass. Discard pass abandons the draft. Finish before saving, closing or switching projects: drafts are local to the window and only committed edits are persisted. A busy plug-in checkpoint can delay commit. Generic device edits may also produce their normal separate undo entries. Native plug-in editor gestures are not a recording source. Monitoring expires after 250 ms of processed audio without renewal.
+
+## Rack macro lanes
+
+Apply a musical rack, then select M1–M8 in **Macro lanes**. Set **Write
+value** (0–1) and the outgoing shape. **Create lane** or **Set point** writes
+at the current tick; **Delete lane** removes that macro's envelope. A dot
+marks stored lanes. Unmapped stages have no audible target.
+
+Use the same four modes above on an existing lane. Record with **Write value**
+while the rack is visible; the normal rack knobs still edit the manual preset.
+Touch commits on release. Stop, Read or a backwards transport jump finishes a
+pass in one undo entry. Discard before switching tracks or saving. Edits to
+the project invalidate a pending pass. Monitoring expires after 250 ms of
+processed audio without renewal. No graph drag or external controller capture
+is provided for rack lanes.
+
+The `org.rizzdaw.rack-macro-lanes` track field uses version 1 and a `lanes`
+array. Each entry has `target` (`rack.macro.1` through `rack.macro.8`) and
+1–4096 Flow points in ascending tick order. Unknown versions remain dormant.
+Lanes belong to the rack slot and remain on the track when the rack is removed.
+Playback reads the monitored or stored base at each stage's compensated time,
+adds M2 offsets, clamps to 0–1, then maps to each destination. The outer dot
+shows an applied base from a mapped stage; the arc is possible travel.
 
 ## Format and execution
 

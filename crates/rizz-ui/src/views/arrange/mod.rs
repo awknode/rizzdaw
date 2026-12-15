@@ -1931,7 +1931,9 @@ impl ArrangeView {
         lanes_resp: &egui::Response,
         alt: bool,
     ) {
-        let browser = lanes_resp.dnd_hover_payload::<FileDragPayload>().is_some();
+        use crate::app_shell::docks::{LibraryAction, LibraryTarget, SoundKind};
+        let native = lanes_resp.dnd_hover_payload::<SoundKind>().is_some();
+        let browser = native || lanes_resp.dnd_hover_payload::<FileDragPayload>().is_some();
         let (hovering, dropping) = ui.input(|i| {
             (
                 !i.raw.hovered_files.is_empty(),
@@ -1964,6 +1966,14 @@ impl ArrangeView {
                 Stroke::new(1.5, ACCENT_A.gamma_multiply(0.6)),
                 StrokeKind::Inside,
             );
+        }
+        if native {
+            if let Some(track) = track_at(pos.y)
+                && let Some(kind) = lanes_resp.dnd_release_payload::<SoundKind>()
+            {
+                LibraryAction::send(ui.ctx(), *kind, LibraryTarget::Track(track));
+            }
+            return;
         }
         let mut emit = |paths| {
             // Empty space requests new tracks (R-UI-02).

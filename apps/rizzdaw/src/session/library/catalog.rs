@@ -65,13 +65,14 @@ impl<'a> Source<'a> {
                 "Effects",
                 match k {
                     GainPan | Imager => "utility",
-                    Filter => "filter",
-                    Compressor | Multiband | Gate | DeEsser | Limiter => "dynamics",
+                    Filter | AutoFilter | Formant => "filter",
+                    Compressor | Multiband | Gate | DeEsser | Limiter | Squash | Pump
+                    | Transient => "dynamics",
                     Equalizer => "equalizer",
                     Delay => "delay",
                     Reverb => "reverb",
-                    Chorus | Flanger | Phaser => "modulation",
-                    Saturation | Distortion => "distortion",
+                    Chorus | Flanger | Phaser | FreqShift => "modulation",
+                    Saturation | Distortion | Shaper | Crush => "distortion",
                 },
             ],
             Self::Plugin(d) => {
@@ -178,8 +179,7 @@ impl Filter {
         }
         let search = self.search.to_lowercase();
         let mut rows = Vec::new();
-        for source in BuiltinKind::ALL
-            .into_iter()
+        for source in rizz_dsp::available_builtins()
             .map(Source::Builtin)
             .chain(plugins.iter().map(Source::Plugin))
         {
@@ -258,8 +258,7 @@ impl Filter {
         });
         ui.horizontal_wrapped(|ui| {
             let all = || {
-                BuiltinKind::ALL
-                    .into_iter()
+                rizz_dsp::available_builtins()
                     .map(Source::Builtin)
                     .chain(plugins.iter().map(Source::Plugin))
             };

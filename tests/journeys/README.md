@@ -1,20 +1,18 @@
 # T-30 journey harness
 
 Run from the checkout root in PowerShell or bash. Refresh the binaries and
-seed the stand-alone test package's **local** ignored lock on each checkout
-or change to the workspace dependencies. The root lock stays read-only.
+use the standalone package's committed lockfile. The root lock stays read-only.
 
 ```sh
 cargo build --locked --target-dir target -p rizzdaw-cli -p rizz-test-plugin
-cp Cargo.lock tests/journeys/Cargo.lock
-cargo test --manifest-path tests/journeys/Cargo.toml --target-dir target
+cargo test --locked --manifest-path tests/journeys/Cargo.toml --target-dir target
 ```
 
 With the T-22 application library present, add `--features gui` to include
 seven more tests driving the actual `RizzApp`:
 
 ```sh
-cargo test --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui -- --nocapture
+cargo test --locked --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui -- --nocapture
 cargo clippy --manifest-path tests/journeys/Cargo.toml --target-dir target --features gui --locked --all-targets -- -D warnings
 ```
 
@@ -25,15 +23,17 @@ is opened: paths are provided via startup options or `session.save_as`.
 Use `-- gui::` after the feature flag to select the app checks alone. Allow
 over 30 seconds for the app kill case: it waits a full autosave interval.
 
-The runner uses `target/debug` for the native CLI and test plugin. It writes
+The runner uses `target/debug` for the native CLI and test plugin. For an
+isolated build, export one absolute `CARGO_TARGET_DIR` for the whole batch
+and omit `--target-dir target` in all commands. The runner uses that root
+for both binaries and temporary cases. By default it writes
 to unique subfolders of `target/journeys` and removes them on success. Set
 `RIZZ_JOURNEYS_KEEP=1` and append `-- --nocapture` to the test command to
 keep the generated fixtures and print their locations. No third-party audio,
 plugins, shell utilities, physical device or global plugin cache required.
 
 Use `-- j7 --nocapture` for the kill cases alone, or `-- j5` for the test
-CLAP round trip. The first test command prunes the local lock to the
-package's dependencies. On subsequent runs use `--locked` before `--`.
+CLAP round trip. Use `--locked` before `--`.
 
 ```sh
 cargo fmt --manifest-path tests/journeys/Cargo.toml --check

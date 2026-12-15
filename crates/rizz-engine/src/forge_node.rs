@@ -1,0 +1,1062 @@
+//! Worker-compiled Forge instrument. The host supplies absolute frame positions
+//! (including wraps) and retains ownership of the node through retirement.
+use rizz_core::{ConstantTempoMap, TimeMap};
+use rizz_dsp::{
+    forge::{
+        Seed,
+        env::{Adsr, Env, Envelope, Retrigger},
+        filter::{Filter, FilterParams, Mode, Zdf},
+        lfo::{Clock, Frame, Lfo, LfoParams, Modulator, Origin, Rate, Shape},
+        matrix::{Destination, Matrix, ModMatrix, Route, Source, Sources, TrackInput},
+        osc::{Osc, OscParams, Oscillator, Warp},
+        params::{DESCRIPTORS, Descriptor, ParamId, Registry, V1},
+        tables::{CYCLE, TableBank, Tables},
+        voice::{self, Fade, Gate, StealFade, VoiceId, VoiceManager, VoiceParams, Voices},
+    },
+    motion::{
+        division::{Division, Feel},
+        rate_pattern::{RatePattern, StepRate},
+    },
+};
+use std::{
+    array,
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
+};
+
+pub type Stereo = [f32; 2];
+const SLOTS: usize = 32;
+
+pub use crate::forge_score::CompiledNote;
+pub mod lanes;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    InvalidPatch,
+    InvalidNote,
+    TooManyNotes,
+    OverlappingLane,
+    ChaseWindowExceeded,
+}
+
+/// Pair the immutable DSP bank with a worker-computed identity. Hash the
+/// complete recipe before V1 hides the frame count and builds its mip levels.
+#[derive(Clone)]
+pub struct Bank {
+    tables: Arc<Tables>,
+    content: blake3::Hash,
+}
+
+impl Bank {
+    pub fn build(frames: &[[f32; CYCLE]]) -> Option<Self> {
+        let tables = Tables::build(frames)?;
+        let mut key = blake3::Hasher::new();
+        for x in frames.iter().flatten() {
+            key.update(&x.to_le_bytes());
+        }
+        Some(Self {
+            tables,
+            content: key.finalize(),
+        })
+    }
+
+    /// Content identity of the source frames, independent of the bank's name
+    /// or the address of its cached mip levels. Computed once on the worker.
+    pub fn fingerprint(&self) -> blake3::Hash {
+        self.content
+    }
+}
+
+impl std::ops::Deref for Bank {
+    type Target = Tables;
+    fn deref(&self) -> &Tables {
+        &self.tables
+    }
+}
+
+/// Dense node-local IDs: 0/1 cutoff, 2/3 table position, 4/5 oscillator
+/// level, 6 glide seconds. The registry adapter resolves these on the worker.
+pub const CONTROLS: usize = rizz_dsp::forge::params::DESTINATIONS;
+
+/// Worker mapping for unprefixed registry keys. Reject `None` before building
+/// a route; raw registry ordinals are not node-local IDs.
+pub fn control_id(key: &str) -> Option<ParamId> {
+    V1::destination(key)
+}
+
+/// M2 addresses add a namespace. Playback, authoring and print workers use
+/// the same prefix of the v1 table, in exactly the order of `Patch::bases`.
+pub struct Controls;
+impl Registry for Controls {
+    fn resolve(&self, key: &str) -> Option<ParamId> {
+        control_id(key.strip_prefix("forge.")?)
+    }
+    fn descriptors(&self) -> &[Descriptor] {
+        static TABLE: [Descriptor; CONTROLS] = {
+            let keys = [
+                "forge.filter1.cutoff",
+                "forge.filter2.cutoff",
+                "forge.osc1.pos",
+                "forge.osc2.pos",
+                "forge.osc1.level",
+                "forge.osc2.level",
+                "forge.glide.time",
+            ];
+            let mut table = [DESCRIPTORS[0]; CONTROLS];
+            let mut i = 0;
+            while i < CONTROLS {
+                table[i] = Descriptor {
+                    key: keys[i],
+                    ..DESCRIPTORS[i]
+                };
+                i += 1;
+            }
+            table
+        };
+        &TABLE
+    }
+}
+
+pub struct Patch {
+    pub voices: VoiceParams,
+    pub tables: [Bank; 2],
+    pub oscillators: [OscParams; 2],
+    pub levels: Stereo,
+    pub filters: [FilterParams; 2],
+    pub filter_enabled: [bool; 2],
+    pub parallel: bool,
+    pub envelopes: [Adsr; 3],
+    pub retrigger: [Retrigger; 3],
+    pub lfos: [LfoParams; 4],
+    /// Off-thread compiled structural timing. Each voice supplies its own note anchor.
+    pub patterns: [Option<Box<RatePattern>>; 4],
+    /// Worker-owned plain base curves, in ticks until node preparation.
+    pub automation: lanes::Lanes,
+    pub rack: Option<lanes::RackInputs>,
+    pub global: [bool; 4],
+    pub macros: [f32; 8],
+    pub routes: [Option<Route>; 16],
+}
+
+impl Patch {
+    /// Worker-only example: transport triplet moving a resonant low-pass.
+    pub fn wobble() -> Self {
+        let frames = [
+            array::from_fn(|i| 2. * i as f32 / CYCLE as f32 - 1.),
+            array::from_fn(|i| (std::f32::consts::TAU * i as f32 / CYCLE as f32).sin()),
+        ];
+        let table = Bank::build(&frames).expect("finite two-frame bank");
+        let mut p = Self::defaults([table.clone(), table]);
+        p.voices.legato_only = true;
+        for osc in &mut p.oscillators {
+            osc.detune_cents = 15.;
+            osc.spread = 0.85;
+            osc.blend = 0.6;
+            osc.random = 0.4;
+        }
+        p.oscillators[0].unison = 3;
+        p.oscillators[1].pos = 1.;
+        p.levels = [0.75, 0.25];
+        p.filters[0].cutoff_hz = 800.;
+        p.filters[0].resonance = 0.5;
+        p.filters[1].cutoff_hz = 16000.;
+        p.filter_enabled[1] = true;
+        for env in &mut p.envelopes {
+            env.decay_s = 0.12;
+        }
+        for lfo in &mut p.lfos {
+            lfo.rate = Rate::Sync(Division::new(8, Feel::Triplet).expect("1/8T"));
+        }
+        p.global.fill(true);
+        p.routes[0] = Some(Route {
+            source: Source::Lfo(1),
+            via: None,
+            dest: ParamId(0),
+            depth: 0.32,
+        });
+        p
+    }
+
+    /// V0 wire defaults, independent of the audition preset and bank recipes.
+    pub(crate) fn defaults(tables: [Bank; 2]) -> Self {
+        let osc = OscParams {
+            pos: 0.,
+            warp: Warp::None,
+            amount: 0.,
+            unison: 1,
+            detune_cents: 10.,
+            curve: 1.,
+            spread: 0.5,
+            blend: 0.5,
+            random: 0.,
+        };
+        let filter = FilterParams {
+            mode: Mode::Low,
+            cascade: false,
+            cutoff_hz: 1000.,
+            resonance: 0.,
+            drive_db: 0.,
+            vowel: 0.,
+            negative_feedback: false,
+        };
+        Self {
+            voices: VoiceParams {
+                mode: voice::Mode::Poly,
+                polyphony: 32,
+                glide_s: 0.,
+                legato_only: false,
+                constant_rate: false,
+            },
+            tables,
+            oscillators: [osc; 2],
+            levels: [0.5, 0.],
+            filters: [filter; 2],
+            filter_enabled: [true, false],
+            parallel: false,
+            envelopes: [Adsr {
+                attack_s: 0.005,
+                decay_s: 0.2,
+                sustain: 0.8,
+                release_s: 0.2,
+                curves: [0.; 3],
+            }; 3],
+            retrigger: [Retrigger::Restart; 3],
+            lfos: array::from_fn(|_| LfoParams {
+                shape: Shape::Sine,
+                rate: Rate::Sync(Division::new(4, Feel::Straight).expect("quarter note")),
+                fine: 1.,
+                phase_deg: 0.,
+                origin: Origin::Transport,
+                delay_bars: 0.,
+                fade_bars: 0.,
+                bipolar: true,
+                width: 0.5,
+                steps: [(0., 0.); 32],
+                count: 2,
+            }),
+            patterns: array::from_fn(|_| None),
+            automation: lanes::Lanes::default(),
+            rack: None,
+            global: [false; 4],
+            macros: [0.; 8],
+            routes: [None; 16],
+        }
+    }
+
+    fn lfo(&self, i: usize, mut clock: Clock) -> f32 {
+        let params = &self.lfos[i];
+        if let Some(pattern) = &self.patterns[i] {
+            clock.pattern = Some(pattern.phase(clock, params));
+        }
+        Lfo::value(clock, params)
+    }
+
+    fn valid_constants(&self) -> bool {
+        let unit = |v: f32| (0.0..=1.).contains(&v);
+        self.macros.iter().copied().all(unit)
+            && self.oscillators.iter().all(|o| {
+                (1..=16).contains(&o.unison)
+                    && (0.25..=4.).contains(&o.curve)
+                    && (0.0..=100.).contains(&o.detune_cents)
+                    && [o.amount, o.spread, o.blend, o.random]
+                        .into_iter()
+                        .all(unit)
+            })
+            && self
+                .filters
+                .iter()
+                .all(|f| unit(f.resonance) && unit(f.vowel) && (0.0..=36.).contains(&f.drive_db))
+            && self.envelopes.iter().all(|e| {
+                (0.0..=10.).contains(&e.attack_s)
+                    && unit(e.sustain)
+                    && [e.decay_s, e.release_s]
+                        .iter()
+                        .all(|v| (0.001..=20.).contains(v))
+                    && e.curves.iter().all(|v| (-100.0..=100.).contains(v))
+            })
+            && self
+                .lfos
+                .iter()
+                .zip(self.global)
+                .enumerate()
+                .all(|(i, (l, global))| {
+                    let valid_rate = match l.rate {
+                        Rate::Sync(_) => !matches!(l.origin, Origin::Free),
+                        Rate::FreeHz(hz) => {
+                            self.patterns[i].is_none() && (0.01..=40.).contains(&hz)
+                        }
+                    };
+                    valid_rate
+                        && (!global || matches!(l.origin, Origin::Transport))
+                        && (0.5..=2.).contains(&l.fine)
+                        && (0.0..=360.).contains(&l.phase_deg)
+                        && [l.delay_bars, l.fade_bars]
+                            .iter()
+                            .all(|v| (0.0..=4.).contains(v))
+                        && (0.01..=0.99).contains(&l.width)
+                        && (1..=32).contains(&l.count)
+                        && l.steps
+                            .iter()
+                            .all(|&(value, glide)| (-1.0..=1.).contains(&value) && unit(glide))
+                })
+    }
+
+    // Worker only. This process-local key includes every control that can
+    // step. Only the seven Matrix bases below may change across a live swap.
+    fn hash_topology(&self, key: &mut DefaultHasher) {
+        let v = self.voices;
+        (
+            v.mode as u8,
+            v.polyphony,
+            v.legato_only,
+            v.constant_rate,
+            self.parallel,
+            self.filter_enabled,
+            self.global,
+        )
+            .hash(key);
+        for bank in &self.tables {
+            bank.content.hash(key);
+        }
+        for o in self.oscillators {
+            (o.warp as u8, o.unison).hash(key);
+            [
+                o.amount,
+                o.detune_cents,
+                o.curve,
+                o.spread,
+                o.blend,
+                o.random,
+            ]
+            .map(f32::to_bits)
+            .hash(key);
+        }
+        for f in self.filters {
+            (f.mode as u8, f.cascade, f.negative_feedback).hash(key);
+            [f.drive_db, f.resonance, f.vowel]
+                .map(f32::to_bits)
+                .hash(key);
+        }
+        for (e, mode) in self.envelopes.iter().zip(self.retrigger) {
+            (mode as u8).hash(key);
+            [e.attack_s, e.decay_s, e.sustain, e.release_s]
+                .map(f32::to_bits)
+                .hash(key);
+            e.curves.map(f32::to_bits).hash(key);
+        }
+        for (i, l) in self.lfos.iter().enumerate() {
+            if let Some(pattern) = &self.patterns[i] {
+                (i, pattern.mode() as u8, pattern.len()).hash(key);
+                for step in (0..pattern.len()).filter_map(|s| pattern.step(s)) {
+                    (step.length.denominator(), step.length.feel() as u8).hash(key);
+                    match step.rate {
+                        StepRate::Hold => 0u8.hash(key),
+                        StepRate::Sync(d) => (d.denominator(), d.feel() as u8).hash(key),
+                    }
+                }
+            }
+            (
+                l.shape as u8,
+                l.origin as u8,
+                l.bipolar,
+                l.count,
+                l.width.to_bits(),
+            )
+                .hash(key);
+            match l.rate {
+                Rate::FreeHz(hz) => (0u8, hz.to_bits()).hash(key),
+                Rate::Sync(d) => (1u8, d.denominator(), d.feel() as u8).hash(key),
+            }
+            [l.fine, l.phase_deg, l.delay_bars, l.fade_bars]
+                .map(f64::to_bits)
+                .hash(key);
+            for (value, glide) in l.steps {
+                (value.to_bits(), glide.to_bits()).hash(key);
+            }
+        }
+        self.macros.map(f32::to_bits).hash(key);
+        let source = |s| {
+            (
+                std::mem::discriminant(&s),
+                match s {
+                    Source::Lfo(i) | Source::Macro(i) | Source::Env(i) => i,
+                    _ => 0,
+                },
+            )
+        };
+        for slot in self.routes {
+            slot.map(|r| {
+                (
+                    source(r.source),
+                    r.via.map(source),
+                    r.dest.0,
+                    r.depth.to_bits(),
+                )
+            })
+            .hash(key);
+        }
+    }
+
+    fn bases(&self) -> [f64; CONTROLS] {
+        [
+            self.filters[0].cutoff_hz,
+            self.filters[1].cutoff_hz,
+            self.oscillators[0].pos,
+            self.oscillators[1].pos,
+            self.levels[0],
+            self.levels[1],
+            self.voices.glide_s,
+        ]
+        .map(f64::from)
+    }
+}
+
+struct Slot {
+    id: Option<VoiceId>,
+    seed: Seed,
+    sources: Sources,
+    env: [Env; 3],
+    osc: [Osc; 2],
+    filters: [[Zdf; 2]; 2],
+    matrix: [Matrix; CONTROLS],
+    values: [f32; CONTROLS],
+    fade: Fade,
+    last: Stereo,
+    released: bool,
+}
+
+struct State {
+    slots: Box<[Slot]>,
+    voices: Voices,
+    next: Option<i64>,
+    cursor: usize,
+    last: Stereo,
+    transition: Fade,
+    invalid: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Edge {
+    at: i64,
+    note: CompiledNote,
+    on: bool,
+}
+
+pub struct ForgeNode {
+    patch: Patch,
+    automation: Vec<lanes::Curve>,
+    map: ConstantTempoMap,
+    targets: [Destination; CONTROLS],
+    lanes: [Vec<CompiledNote>; SLOTS],
+    edges: Vec<Edge>,
+    compatibility: u64,
+    state: Box<State>,
+}
+
+impl ForgeNode {
+    /// Compile once off the audio thread. On error use the whole-track backing.
+    pub fn prepare(
+        map: ConstantTempoMap,
+        mut patch: Patch,
+        notes: &[CompiledNote],
+    ) -> Result<Self, Error> {
+        if notes.len() > 4096 {
+            return Err(Error::TooManyNotes);
+        }
+        let rate = map.sample_rate();
+        if !(44100..=192000).contains(&rate) {
+            return Err(Error::InvalidPatch);
+        }
+        let targets = array::from_fn(|i| {
+            let desc = &DESCRIPTORS[i];
+            Destination {
+                id: ParamId(i as u16),
+                min: f64::from(desc.min),
+                max: f64::from(desc.max),
+                taper: desc.taper,
+                ramp_samples: (rate + 100) / 200,
+            }
+        });
+        let valid = |s| match s {
+            Source::Lfo(n) => (1..=4).contains(&n),
+            Source::Env(n) => (1..=3).contains(&n),
+            Source::Macro(n) => (1..=8).contains(&n),
+            _ => true,
+        };
+        if !(1..=32).contains(&patch.voices.polyphony)
+            || patch
+                .bases()
+                .iter()
+                .zip(&targets)
+                .any(|(base, d)| !(d.min..=d.max).contains(base))
+            || !patch.valid_constants()
+            || patch.routes.iter().flatten().any(|r| {
+                usize::from(r.dest.0) >= CONTROLS
+                    || !(-1.0..=1.).contains(&r.depth)
+                    || !valid(r.source)
+                    || r.via.is_some_and(|via| !valid(via))
+            })
+        {
+            return Err(Error::InvalidPatch);
+        }
+        let automation = std::mem::take(&mut patch.automation)
+            .compile(map, patch.rack.take())
+            .ok_or(Error::InvalidPatch)?;
+        let mut lanes: [Vec<CompiledNote>; SLOTS] = array::from_fn(|_| Vec::new());
+        let mut edges = Vec::with_capacity(notes.len() * 2);
+        for &note in notes {
+            let lane = lanes
+                .get_mut(usize::from(note.lane))
+                .ok_or(Error::InvalidNote)?;
+            if note.start < 0
+                || note.start >= note.off
+                || note.key > 127
+                || !(1..=127).contains(&note.velocity)
+            {
+                return Err(Error::InvalidNote);
+            }
+            lane.push(note);
+            edges.push(Edge {
+                at: note.start,
+                note,
+                on: true,
+            });
+            edges.push(Edge {
+                at: note.off,
+                note,
+                on: false,
+            });
+        }
+        for lane in &mut lanes {
+            lane.sort_unstable_by_key(|n| n.start);
+            if lane.windows(2).any(|w| w[0].off > w[1].start) {
+                return Err(Error::OverlappingLane);
+            }
+        }
+        let mut key = DefaultHasher::new();
+        lanes.hash(&mut key);
+        patch.hash_topology(&mut key);
+        edges.sort_unstable_by_key(|e| (e.at, e.on, e.note.lane));
+        let slots = (0..patch.voices.polyphony)
+            .map(|_| Slot {
+                id: None,
+                seed: Seed {
+                    note_tick: 0,
+                    key: 0,
+                },
+                sources: Sources::default(),
+                env: [Env::default(); 3],
+                osc: array::from_fn(|_| Osc::default()),
+                filters: array::from_fn(|_| array::from_fn(|_| Zdf::prepare(rate))),
+                matrix: array::from_fn(|_| Matrix::default()),
+                values: [0.; CONTROLS],
+                fade: Fade::default(),
+                last: [0.; 2],
+                released: false,
+            })
+            .collect();
+        let state = Box::new(State {
+            slots,
+            voices: Voices::prepare(rate, patch.voices),
+            next: None,
+            cursor: 0,
+            last: [0.; 2],
+            transition: Fade::default(),
+            invalid: 0,
+        });
+        Ok(Self {
+            patch,
+            automation,
+            map,
+            targets,
+            lanes,
+            edges,
+            compatibility: key.finish(),
+            state,
+        })
+    }
+
+    /// Preflight before replaying the entire graph from origin, never just this node.
+    pub fn check_prefix(rate: u32, frames: u64) -> Result<(), Error> {
+        if frames > 600 * u64::from(rate) {
+            Err(Error::ChaseWindowExceeded)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Base-rate V1–V5 path only. Add any later oversampler/insert latency in the host.
+    pub fn latency_frames(&self) -> u32 {
+        0
+    }
+}
+
+/// Preallocated host extensions. Methods run synchronously on the render thread.
+/// Keep one instance per node and transfer compatible extension state alongside it.
+pub trait Hooks {
+    fn seek(&mut self, _frame: i64) {}
+    fn gate(&mut self, _event: Gate) {}
+    /// Supply exact plain automation bases and unclamped normalized offsets.
+    fn controls(&mut self, _inputs: &mut [TrackInput; CONTROLS]) {}
+    /// V6 may render oscillator two first, perform FM/ring and add sub/noise.
+    fn oscillators(&mut self, frame: VoiceFrame<'_>) -> Stereo {
+        let mut mix = [0.; 2];
+        for (i, osc) in frame.osc.iter_mut().enumerate() {
+            let mut params = frame.patch.oscillators[i];
+            params.pos = frame.values[i + 2];
+            let raw = osc.next(&frame.patch.tables[i], frame.cycles, params);
+            for (sum, x) in mix.iter_mut().zip(raw) {
+                *sum += frame.values[i + 4] * x;
+            }
+        }
+        mix
+    }
+    /// V7 after summation, before transport transition. Host adds its latency.
+    fn inserts(&mut self, _frame: i64, mix: Stereo) -> Stereo {
+        mix
+    }
+}
+impl Hooks for () {}
+
+pub struct VoiceFrame<'a> {
+    pub id: VoiceId,
+    pub cycles: f64,
+    pub patch: &'a Patch,
+    pub values: &'a [f32; CONTROLS],
+    pub osc: &'a mut [Osc; 2],
+}
+
+impl Slot {
+    fn gate(&mut self, event: Gate, patch: &Patch, rate: u32) {
+        let (note, trigger) = match event {
+            Gate::Start { id, note, stolen } => {
+                if stolen.is_some() {
+                    self.fade.replace(self.last, rate);
+                }
+                self.id = Some(id);
+                self.released = false;
+                self.matrix = array::from_fn(|_| Matrix::default());
+                self.env = [Env::default(); 3];
+                for filter in self.filters.iter_mut().flatten() {
+                    filter.reset();
+                }
+                for osc in &mut self.osc {
+                    osc.reset(note.seed);
+                }
+                (note, true)
+            }
+            Gate::Retarget {
+                note, retrigger, ..
+            } => (note, retrigger),
+            Gate::Release(_) => {
+                self.released = true;
+                for env in &mut self.env {
+                    env.gate_off();
+                }
+                return;
+            }
+            Gate::None => return,
+        };
+        self.seed = note.seed;
+        self.sources.note(note);
+        if trigger {
+            for (env, mode) in self.env.iter_mut().zip(patch.retrigger) {
+                env.gate_on(mode);
+            }
+        }
+    }
+
+    fn modulate(&mut self, patch: &Patch, targets: &[Destination; CONTROLS], frame: &ControlFrame) {
+        let clock = Clock {
+            seed: self.seed,
+            voice_start: self.seed.note_tick,
+            ..frame.clock
+        };
+        self.sources.macros = patch.macros;
+        self.sources.lfo = array::from_fn(|i| {
+            if patch.global[i] {
+                frame.shared[i]
+            } else {
+                patch.lfo(i, clock)
+            }
+        });
+        self.sources.env = array::from_fn(|i| self.env[i].next(patch.envelopes[i], frame.rate));
+        self.values = array::from_fn(|i| {
+            self.matrix[i].evaluate(&targets[i], frame.inputs[i], &patch.routes, |s| {
+                self.sources.read(s)
+            }) as f32
+        });
+    }
+
+    fn filter(&mut self, patch: &Patch, raw: Stereo) -> Stereo {
+        let mut params = patch.filters;
+        params[0].cutoff_hz = self.values[0];
+        params[1].cutoff_hz = self.values[1];
+        array::from_fn(|ch| {
+            let a = if patch.filter_enabled[0] {
+                self.filters[0][ch].process(raw[ch], params[0])
+            } else {
+                raw[ch]
+            };
+            if !patch.filter_enabled[1] {
+                a
+            } else if patch.parallel && patch.filter_enabled[0] {
+                0.5 * (a + self.filters[1][ch].process(raw[ch], params[1]))
+            } else {
+                self.filters[1][ch].process(a, params[1])
+            }
+        })
+    }
+}
+
+struct ControlFrame {
+    clock: Clock,
+    rate: u32,
+    inputs: [TrackInput; CONTROLS],
+    shared: [f32; 4],
+}
+
+impl ForgeNode {
+    fn edge(&mut self, e: Edge, hooks: &mut impl Hooks) {
+        let n = e.note;
+        let event = if e.on {
+            self.state.voices.on(
+                n.lane,
+                Seed {
+                    note_tick: n.note_tick,
+                    key: n.key,
+                },
+                f32::from(n.velocity) / 127.,
+            )
+        } else {
+            self.state.voices.off(n.lane)
+        };
+        let id = match event {
+            Gate::Start { id, .. } | Gate::Retarget { id, .. } | Gate::Release(id) => id,
+            Gate::None => return,
+        };
+        self.state.slots[usize::from(id.slot)].gate(event, &self.patch, self.map.sample_rate());
+        hooks.gate(event);
+    }
+
+    fn controls(&self, sample: i64, hooks: &mut impl Hooks) -> ControlFrame {
+        let rate = self.map.sample_rate();
+        let bpm = self.map.tempo().get();
+        let clock = Clock {
+            frame: Some(Frame {
+                absolute: sample,
+                sample_rate: rate,
+            }),
+            tick: sample as f64 * bpm * 960. / (60. * f64::from(rate)),
+            bpm,
+            pattern: None,
+            voice_start: 0,
+            seed: Seed {
+                note_tick: 0,
+                key: 0,
+            },
+        };
+        let shared = array::from_fn(|i| {
+            if self.patch.global[i] {
+                self.patch.lfo(i, clock)
+            } else {
+                0.
+            }
+        });
+        let mut bases = self.patch.bases();
+        // Absolute sample lookup also covers loop wraps and chase. Leave
+        // offsets, taper and smoothing to the existing M2 / voice path.
+        for curve in &self.automation {
+            curve.apply(sample, &mut bases);
+        }
+        let mut inputs = bases.map(|base_plain| TrackInput {
+            sample,
+            base_plain,
+            offset: 0.,
+        });
+        hooks.controls(&mut inputs);
+        // Matrix preserves the exact base at zero offset. Enforce the host
+        // contract here without clipping any finite normalized contributions.
+        for ((input, d), fallback) in inputs.iter_mut().zip(&self.targets).zip(bases) {
+            if !(d.min..=d.max).contains(&input.base_plain) {
+                input.base_plain = fallback;
+            }
+            if !input.offset.is_finite() {
+                input.offset = 0.;
+            }
+        }
+        ControlFrame {
+            clock,
+            rate,
+            inputs,
+            shared,
+        }
+    }
+
+    fn sample(&mut self, at: i64, hooks: &mut impl Hooks) -> Stereo {
+        while let Some(&edge) = self.edges.get(self.state.cursor)
+            && edge.at == at
+        {
+            self.edge(edge, hooks);
+            self.state.cursor += 1;
+        }
+        let frame = self.controls(at, hooks);
+        let state = &mut *self.state;
+        for slot in &mut state.slots {
+            if let Some(id) = slot.id {
+                slot.modulate(&self.patch, &self.targets, &frame);
+                state.voices.glide(id, slot.values[6]);
+            }
+        }
+        let mut dry = [[0.; 2]; SLOTS];
+        state.voices.advance(|id, pitch, gain| {
+            let j = usize::from(id.slot);
+            let slot = &mut state.slots[j];
+            let cycles = 440. * 2f64.powf((f64::from(pitch) - 69.) / 12.) / f64::from(frame.rate);
+            let raw = hooks.oscillators(VoiceFrame {
+                id,
+                cycles,
+                patch: &self.patch,
+                values: &slot.values,
+                osc: &mut slot.osc,
+            });
+            let amp = 0.16 * gain * slot.sources.env[0];
+            let safe = clean(raw, &mut state.invalid);
+            dry[j] = clean(
+                slot.filter(&self.patch, safe).map(|x| x * amp),
+                &mut state.invalid,
+            );
+        });
+        // Feedback is a second pass. Residuals survive ENV1 finish and even
+        // immediate reuse of a freed slot, until the last fade sample.
+        let mut sum = [0.; 2];
+        for (slot, audio) in state.slots.iter_mut().zip(dry) {
+            if let Some(id) = slot.id {
+                let level = slot.sources.env[0];
+                let finished = slot.released && level == 0.;
+                state.voices.feedback(id, level, finished);
+                if finished {
+                    slot.id = None;
+                }
+            }
+            slot.last = slot.fade.mix(audio);
+            for (out, value) in sum.iter_mut().zip(slot.last) {
+                *out += value;
+            }
+        }
+        let inserted = clean(
+            hooks.inserts(at, clean(sum, &mut state.invalid)),
+            &mut state.invalid,
+        );
+        state.last = clean(state.transition.mix(inserted), &mut state.invalid);
+        state.last
+    }
+
+    pub fn cutoff_hz(&self, slot: usize) -> f32 {
+        self.state.slots.get(slot).map_or(0., |s| s.values[0])
+    }
+
+    pub fn invalid_samples(&self) -> u64 {
+        self.state.invalid
+    }
+
+    /// After the final off, even a silent held voice or a steal residual
+    /// prevents a worker from padding the remainder with digital silence.
+    /// The hook owner must check its insert state independently.
+    pub fn has_pending_tail(&self) -> bool {
+        self.state
+            .slots
+            .iter()
+            .any(|slot| slot.id.is_some() || slot.last != [0.; 2])
+    }
+
+    /// Call on a prelinked same-device pair. Swap storage, never drop it.
+    /// A different score or topology chases on the next frame instead.
+    pub fn transfer_from(&mut self, old: &mut Self) -> bool {
+        if self.map != old.map || self.compatibility != old.compatibility {
+            self.state.last = old.state.last;
+            self.state.next = Some(-1);
+            return false;
+        }
+        std::mem::swap(&mut self.state, &mut old.state);
+        true
+    }
+
+    /// Live jump only. Exactly one binary search per lane, then at most 32
+    /// gates in chronological order. No prefix render, even on repeated wraps.
+    fn chase(&mut self, at: i64, hooks: &mut impl Hooks) {
+        let rate = self.map.sample_rate();
+        let state = &mut *self.state;
+        state.transition.replace(state.last, rate);
+        state.voices = Voices::prepare(rate, self.patch.voices);
+        for slot in &mut state.slots {
+            slot.id = None;
+            slot.fade = Fade::default();
+            slot.last = [0.; 2];
+        }
+        hooks.seek(at);
+        state.cursor = self.edges.partition_point(|e| e.at < at);
+        let mut held = [None; SLOTS];
+        for (entry, lane) in held.iter_mut().zip(&self.lanes) {
+            let index = lane.partition_point(|n| n.off <= at);
+            *entry = lane.get(index).copied().filter(|n| n.start < at);
+        }
+        held.sort_unstable_by_key(|n| n.map(|n| (n.start, n.lane)));
+        for note in held.into_iter().flatten() {
+            self.edge(Edge { at, note, on: true }, hooks);
+        }
+        // Settle the final held pitch before a real edge at T can retarget it.
+        // This advances only the inline glide state, never the sample clock or DSP.
+        let state = &mut *self.state;
+        for slot in &mut state.slots {
+            let Some(id) = slot.id else { continue };
+            // No output existed between synthetic attacks. Only the transport
+            // transition should fade these survivors; real T steals follow.
+            slot.fade = Fade::default();
+            state.voices.glide(id, 0.);
+            for (env, p) in slot.env.iter_mut().zip(self.patch.envelopes) {
+                // Resolve the two ADSR stage boundaries in constant work.
+                // A logical unit clock makes both segments zero frames.
+                let instant = Adsr {
+                    attack_s: 0.,
+                    decay_s: 0.001,
+                    ..p
+                };
+                env.next(instant, 1);
+                env.next(instant, 1);
+            }
+        }
+        state.voices.advance(|_, _, _| {});
+    }
+
+    /// Overwrite planar outputs. A negative position means stopped. Exact
+    /// offline ranges must feed the full prefix from zero through this API.
+    pub fn render(&mut self, positions: &[i64], left: &mut [f32], right: &mut [f32]) {
+        self.render_with(positions, left, right, &mut ());
+    }
+
+    pub fn render_with(
+        &mut self,
+        positions: &[i64],
+        left: &mut [f32],
+        right: &mut [f32],
+        hooks: &mut impl Hooks,
+    ) {
+        left.fill(0.);
+        right.fill(0.);
+        for ((&at, l), r) in positions.iter().zip(left).zip(right) {
+            if at < 0 {
+                self.state.next = Some(-1);
+                self.state.last = [0.; 2];
+                continue;
+            }
+            if self.state.next.unwrap_or(0) != at {
+                self.chase(at, hooks);
+            }
+            self.state.next = at.checked_add(1);
+            [*l, *r] = self.sample(at, hooks);
+        }
+    }
+}
+
+fn clean(frame: Stereo, count: &mut u64) -> Stereo {
+    frame.map(|x| {
+        if !x.is_finite() {
+            *count = count.saturating_add(1);
+            0.
+        } else if x.is_subnormal() {
+            0.
+        } else {
+            x
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rizz_core::{TempoBpm, Ticks};
+
+    #[test]
+    fn patterned_oscillator_restarts_on_notes_and_invalidates_changed_topology() {
+        let map = ConstantTempoMap::new(TempoBpm::new(140.).unwrap(), 48000).unwrap();
+        let make = |rate| {
+            let mut patch = Patch::wobble();
+            patch.lfos[0].shape = Shape::Square;
+            patch.lfos[0].rate = Rate::Sync(Division::new(4, Feel::Straight).unwrap());
+            let value = serde_json::json!({"steps":[{"length":"1/4", "rate":rate}]});
+            patch.patterns[0] = Some(Box::new(
+                crate::modulators::rate_pattern(&value, "lfo1.pattern").unwrap(),
+            ));
+            patch
+        };
+        let mut original = ForgeNode::prepare(map, make("1/8T"), &[]).unwrap();
+        let mut same = ForgeNode::prepare(map, make("1/8T"), &[]).unwrap();
+        let mut changed = ForgeNode::prepare(map, make("1/8"), &[]).unwrap();
+        let mut local = make("1/8T");
+        local.global[0] = false;
+        local.lfos[0].origin = Origin::Note;
+        crate::alloc_guard::assert_no_alloc(|| {
+            assert_eq!(original.controls(6856, &mut ()).shared[0], -1.);
+            let frame = original.controls(6857, &mut ());
+            assert_eq!(frame.shared[0], 1.);
+            let mut clock = frame.clock;
+            clock.seed.note_tick = 80;
+            assert_eq!(local.lfo(0, clock), -1.);
+            assert!(same.transfer_from(&mut original));
+            assert!(!changed.transfer_from(&mut same));
+        });
+        local.lfos[0].rate = Rate::FreeHz(4.);
+        assert!(ForgeNode::prepare(map, local, &[]).is_err());
+    }
+
+    #[test]
+    fn rounded_grid_edges_and_eight_bar_wrap() {
+        let map = ConstantTempoMap::new(TempoBpm::new(140.).unwrap(), 48000).unwrap();
+        let mut patch = Patch::wobble();
+        patch.lfos[0].shape = Shape::Square;
+        let n = ForgeNode::prepare(map, patch, &[]).unwrap();
+        let tick = |t| map.ticks_to_samples(Ticks(t)).get();
+        let value = |at| n.controls(at, &mut ()).shared[0];
+        assert_eq!(tick(320), 6857);
+        assert!(value(6856) < 0. && value(6857) > 0.);
+        assert_eq!(value(tick(8 * 3840)), value(0));
+    }
+
+    #[test]
+    fn chase_excludes_released_and_replays_boundary_once() {
+        let map = ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap();
+        let first = CompiledNote {
+            lane: 0,
+            start: 0,
+            off: 100,
+            key: 60,
+            velocity: 64,
+            note_tick: -10,
+        };
+        let mut n = ForgeNode::prepare(
+            map,
+            Patch::wobble(),
+            &[
+                first,
+                CompiledNote {
+                    lane: 1,
+                    off: 200,
+                    ..first
+                },
+                CompiledNote {
+                    start: 100,
+                    off: 200,
+                    key: 65,
+                    ..first
+                },
+            ],
+        )
+        .unwrap();
+        n.render(&[100], &mut [0.], &mut [0.]);
+        assert_eq!(n.state.slots.iter().filter(|s| s.id.is_some()).count(), 2);
+        assert_eq!(n.state.slots[0].sources.env[0], 0.8);
+        assert_eq!(n.state.slots[1].seed.key, 65);
+        assert!(n.state.slots[1].sources.env[0] < 0.01);
+    }
+}

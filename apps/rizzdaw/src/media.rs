@@ -2,7 +2,8 @@
 
 mod bounce;
 mod consolidate;
-mod freeze;
+mod forge;
+pub(crate) mod freeze;
 mod stems;
 mod stream;
 pub(crate) mod stretch;
@@ -160,6 +161,7 @@ pub(crate) struct Media {
     // Shared across reopen, relative retries and subsequent Locate batches.
     fallback_bytes: Arc<std::sync::Mutex<u128>>,
     loading: VecDeque<Batch>,
+    forge: Option<forge::Job>,
     // Keep after `loading`: final teardown must disconnect outstanding
     // publication senders before joining their file owners. Survives load().
     pub(crate) stretch_workers: stretch::Workers,
@@ -185,6 +187,7 @@ impl Media {
             registered: Default::default(),
             fallback_bytes: Default::default(),
             loading: VecDeque::new(),
+            forge: None,
             stretch_workers: Default::default(),
             resampling: None,
             resample_again: false,
@@ -205,15 +208,20 @@ impl Media {
                 .loading
                 .iter()
                 .any(|b| matches!(b.drop, Some(DropAt::Stretch(_))));
-        (usize::from(self.resampling.is_some())
+        (usize::from(self.forge.is_some())
+            + usize::from(self.resampling.is_some())
             + self.loading.iter().map(|b| b.count).sum::<usize>()
             + usize::from(retiring)) as u32
     }
     pub fn importing(&self) -> bool {
-        self.loading.iter().any(|b| b.drop.is_some())
+        self.forge.is_some() || self.loading.iter().any(|b| b.drop.is_some())
     }
 
     pub fn load(&mut self, doc: &Document, source: Option<&Path>, audio: &mut Audio) {
+        // Retain the worker until its unpublished output has been reclaimed.
+        if let Some(job) = &mut self.forge {
+            job.cancel();
+        }
         self.loading.clear();
         self.resampling = None;
         self.resample_again = false;
@@ -551,8 +559,18 @@ impl Media {
                 match freeze::finish(editor, audio, &snapshot, id, results) {
                     Ok(files) => {
                         audio.rebuild = true;
-                        self.notices
-                            .push("Track frozen · Unfreeze in Studio to edit MIDI".into());
+                        self.notices.push(
+                            if editor
+                                .document()
+                                .track(id)
+                                .is_some_and(|t| rizz_engine::freeze::is_frozen(t))
+                            {
+                                "Track frozen · Unfreeze in Studio to edit"
+                            } else {
+                                "Forge source restored"
+                            }
+                            .into(),
+                        );
                         ready = files;
                     }
                     Err(e) => self.notices.push(format!("Freeze cancelled · {e}")),
@@ -625,34 +643,45 @@ impl Media {
             }
             // All paths reaching here are committed. Undo and redo now own
             // both the previous media and these new, immutable backing files.
-            for mut d in ready {
-                if reopen {
-                    audio.pages.bind(d.media.id(), d.paged.take());
-                }
-                d.generated.0 = None;
-                self.notices.append(&mut d.warnings);
-                self.loaded_paths
-                    .insert(d.media.id(), PathBuf::from(d.media.path_absolute()));
-                if batch.locate {
-                    self.located
-                        .insert(d.media.id(), PathBuf::from(d.media.path_absolute()));
-                }
-                if self.registered.get(&d.media.id()) != Some(d.media.content_hash()) {
-                    editor.add_peaks(
-                        d.media.id(),
-                        d.name,
-                        d.media.native_rate(),
-                        d.media.length_frames(),
-                        &d.bins,
-                    );
-                    self.registered
-                        .insert(d.media.id(), d.media.content_hash().clone());
-                }
-                audio.rebuild = true;
+            for d in ready {
+                self.register(editor, audio, d, reopen, batch.locate);
             }
             self.resample(editor.document(), audio);
         }
         Ok(())
+    }
+
+    fn register(
+        &mut self,
+        editor: &mut DocumentController,
+        audio: &mut Audio,
+        mut d: Decoded,
+        reopen: bool,
+        locate: bool,
+    ) {
+        if reopen {
+            audio.pages.bind(d.media.id(), d.paged.take());
+        }
+        d.generated.0 = None;
+        self.notices.append(&mut d.warnings);
+        self.loaded_paths
+            .insert(d.media.id(), PathBuf::from(d.media.path_absolute()));
+        if locate {
+            self.located
+                .insert(d.media.id(), PathBuf::from(d.media.path_absolute()));
+        }
+        if self.registered.get(&d.media.id()) != Some(d.media.content_hash()) {
+            editor.add_peaks(
+                d.media.id(),
+                d.name,
+                d.media.native_rate(),
+                d.media.length_frames(),
+                &d.bins,
+            );
+            self.registered
+                .insert(d.media.id(), d.media.content_hash().clone());
+        }
+        audio.rebuild = true;
     }
 }
 

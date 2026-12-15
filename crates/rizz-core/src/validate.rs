@@ -60,6 +60,8 @@ pub enum IssueKind {
     MissingMedia,
     /// An ID occurs more than once (across all entity kinds).
     DuplicateId,
+    /// A native source has no patch or exceeds the encoded byte limit.
+    NativePatchSize,
     /// A media pool key differs from the entry's own id.
     MediaKeyMismatch,
     /// Media with zero channels or zero native rate.
@@ -206,6 +208,17 @@ pub fn validate(doc: &Document) -> Vec<Issue> {
         }
         for clip in &track.clips {
             check_clip(&mut cx, doc, tid, clip);
+        }
+        if let Some(slot) = track.native_instrument() {
+            let loc = Location::Device(Some(tid), slot.id);
+            cx.id(slot.id.as_uuid(), loc);
+            if !slot.bounded() {
+                cx.err(
+                    IssueKind::NativePatchSize,
+                    loc,
+                    "Invalid native patch size".into(),
+                );
+            }
         }
         for dev in &track.devices {
             check_device(&mut cx, Some(tid), dev);

@@ -23,7 +23,10 @@ use rizz_plugin_clap::host_service::PluginHostService;
 use rizz_ui::model::{Banner, EngineStatusSnapshot, MeterReading, TransportCmd};
 
 const MAX_BLOCK: usize = 4096;
+mod bass;
+mod forge;
 mod pages;
+mod prepared;
 pub mod soak;
 const RESET_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -73,6 +76,12 @@ struct Renderer {
 }
 
 impl AudioRenderer for Renderer {
+    // The bridge calls this even when the format is unchanged and prepare
+    // is skipped. Invalidate work before a replacement's first callback.
+    fn driver_changed(&mut self) {
+        self.engine.invalidate_playback();
+    }
+
     // AudioIo calls prepare exclusively, *off* the callback, before stream.play().
     // The engine internally chunks large device buffers. A size-only change
     // therefore needs neither a new engine nor a new plugin activation.
@@ -98,6 +107,8 @@ pub(crate) struct Audio {
     pub io: AudioIo,
     handle: EngineHandle,
     pub plan: Option<Arc<RenderPlan>>,
+    pub(crate) bass: bass::Readings,
+    draft_bass: bass::Readings,
     collector: Collector,
     replacements: mpsc::Receiver<Result<Replacement, String>>,
     pub pages: pages::Pages,
@@ -113,6 +124,8 @@ pub(crate) struct Audio {
     pub cache: Arc<MediaCache>,
     pub rebuild: bool,
     pending_transport: Vec<TransportCmd>,
+    exact: prepared::Replay,
+    forge: forge::Verifier,
     pub submissions: u64,
 }
 
@@ -173,6 +186,8 @@ impl Audio {
             io,
             handle,
             plan: None,
+            bass: Default::default(),
+            draft_bass: Default::default(),
             collector,
             replacements,
             pages: pages::Pages::new(),
@@ -188,6 +203,8 @@ impl Audio {
             cache: Arc::new(MediaCache::new()),
             rebuild: true,
             pending_transport: Vec::new(),
+            exact: prepared::Replay::default(),
+            forge: forge::Verifier::default(),
             submissions: 0,
         })
     }
@@ -217,6 +234,9 @@ impl Audio {
     }
 
     pub fn transport(&mut self, cmd: TransportCmd) {
+        if self.interrupt_playback(cmd) {
+            return;
+        }
         // A stalled disk may defer submission across many UI frames. Keep
         // the final scrub point and never accumulate an unbounded backlog.
         if self.pages.enabled {
@@ -250,10 +270,14 @@ impl Audio {
 
     pub fn pending(&self) -> bool {
         !matches!(self.recovery, Recovery::Blocked)
-            && (self.rebuild || self.pages.preparing() || !self.pending_transport.is_empty())
+            && (self.rebuild
+                || self.pages.preparing()
+                || self.exact.pending()
+                || !self.pending_transport.is_empty())
     }
 
     fn adopt(&mut self, next: Replacement) {
+        self.cancel_playback();
         // Renderer::prepare has already destroyed the old consumer. Drop
         // the producer (queued plans), UI pin and finally drain the collector.
         self.handle = next.handle;
@@ -267,6 +291,7 @@ impl Audio {
     }
 
     fn block(&mut self, cause: &str) -> String {
+        self.cancel_playback();
         self.pages.cancel();
         self.recovery = Recovery::Blocked;
         self.pending_transport.clear();
@@ -301,6 +326,7 @@ impl Audio {
     /// Poll off-RT. A rate change drops the old collector before host.poll(),
     /// so the host can re-activate the released processors at the new rate.
     pub fn poll(&mut self, doc: &Document) -> Result<bool, String> {
+        self.refresh_playback();
         self.io.poll();
         let mut lost = false;
         while let Some(event) = self.io.try_event() {
@@ -320,6 +346,7 @@ impl Audio {
         }
         let fault = old.fault_reset && matches!(self.recovery, Recovery::Ready);
         if fault {
+            self.cancel_playback();
             self.pages.cancel();
             self.plan = None;
             self.pending_transport.clear();
@@ -412,11 +439,22 @@ impl Audio {
         }
     }
 
-    /// Keep the last *submitted* plan, never a rejected or transitional draft.
+    #[cfg(test)]
     pub fn flush(&mut self, doc: &Document, host: &PluginHostService) -> Result<(), String> {
+        self.flush_project(doc, host, None)
+    }
+
+    /// Keep the last *submitted* plan, never a rejected or transitional draft.
+    pub(crate) fn flush_project(
+        &mut self,
+        doc: &Document,
+        host: &PluginHostService,
+        project: Option<&std::path::Path>,
+    ) -> Result<(), String> {
         // Session polls the host between Audio::poll and this call. If an
         // owner remains, do not compile a temporary pass-through in its place.
         if self.rebuild {
+            self.cancel_playback();
             self.pages.cancel();
         }
         let recovering = match self.recovery {
@@ -463,11 +501,15 @@ impl Audio {
                 return Err(format!("Plugin {id} is still busy. The audio graph was not updated. Check the plugin, then press Play to retry."));
             }
             self.checkout = Checkout::Ready;
+            let Some(patches) = self.forge.poll(doc, project) else {
+                self.forward_stop()?;
+                return Ok(());
+            };
             let provider = pages::Provider {
                 pages: &self.pages,
                 resident: MediaCacheProvider::new(self.cache.clone()),
             };
-            let dsp = DspProcessorFactory::new();
+            let dsp = bass::Factory::verified(patches);
             let plugins = ClapPluginProvider::new(host);
             let draft = match &self.plan {
                 Some(prev) => recompile(doc, &provider, &dsp, &plugins, self.config, prev),
@@ -501,6 +543,7 @@ impl Audio {
             }) {
                 return Err(self.block("a live plugin could not be reactivated"));
             }
+            self.draft_bass = dsp.bind(doc, &plan, self.plan.as_deref(), &self.bass);
             if plan.has_paged_media() {
                 let map =
                     ConstantTempoMap::new(doc.tempo(), self.rate()).map_err(|e| e.to_string())?;
@@ -527,6 +570,7 @@ impl Audio {
             match self.handle.submit_plan(plan.clone()) {
                 Ok(()) => {
                     self.pages.submitted();
+                    self.bass = std::mem::take(&mut self.draft_bass);
                     self.plan = Some(plan);
                     self.rebuild = false;
                     self.submissions += 1;
@@ -545,6 +589,9 @@ impl Audio {
             }
         }
         let notify = recovering && !self.pending_transport.contains(&TransportCmd::Play);
+        if !recovering && self.prepare_playback(doc, project)? {
+            return Ok(());
+        }
         while let Some(&cmd) = self.pending_transport.first() {
             match self.handle.transport(cmd) {
                 Ok(()) => {
@@ -563,7 +610,8 @@ impl Audio {
 
     /// §2.1: perform only after core validation/apply succeeded. Structural
     /// changes (including mute, solo and bypass) still need a plan.
-    pub fn fast_edit(&self, cmd: &EditCommand) -> bool {
+    pub fn fast_edit(&mut self, cmd: &EditCommand) -> bool {
+        self.cancel_playback();
         // The in-flight plan has a different parameter block. Recompile so
         // a newer edit cannot be overwritten on completion.
         if self.pages.preparing() {
@@ -653,7 +701,7 @@ mod tests {
         }
     }
 
-    fn fake_audio() -> (FakeBackend, Audio) {
+    pub(super) fn fake_audio() -> (FakeBackend, Audio) {
         let fake = FakeBackend::new();
         fake.add_device(FakeDevice::new("test", "Test"));
         fake.set_default(Some("test"));
@@ -921,6 +969,341 @@ mod tests {
             host.poll();
             assert!(host.checked_out_instances().is_empty());
         }
+    }
+
+    #[test]
+    fn prepared_playback_verified_forge_matches_linear_and_rejects_stale_media() {
+        use rizz_core::{NativeInstrumentSlot, Passthrough, Track, document::Blake3Hex};
+        use rizz_engine::alloc_guard;
+        use rizz_ui::views::devices::{BassReading, DeviceCardData};
+        use serde_json::json;
+        let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+        let path = temp.path().join("Seek.rizz");
+        let owner = TrackId::new();
+        let id = DeviceId::new();
+        let filter = DeviceId::new();
+        let media = MediaId::new();
+        let file = MediaRef::new(
+            media,
+            "source.wav",
+            Blake3Hex::new("ab".repeat(32)).unwrap(),
+            1,
+            48000,
+            96000,
+        )
+        .unwrap();
+        let pattern = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{"version":1,"tone":"Silk","bars":1,"step":240,"root":0,"scale":"Chromatic","notes":[{"start":0,"duration":960,"key":48,"velocity":100}]}}});
+        let clip = Clip::new(ClipId::new(), media, Ticks(0), Ticks(3840))
+            .unwrap()
+            .with_passthrough(Passthrough::from_json(pattern.to_string()));
+        let graph = json!({(rizz_engine::modulators::KEY):{"version":1,"modulators":[{"slot":1,"source":{"type":"lfo","shape":"sine","sync":"1/8T","retrigger":"transport"},"targets":[{"param":"forge.osc1.level","depth":-0.25,"polarity":"unipolar"}]}]}});
+        let kind = BuiltinKind::AutoFilter;
+        let track = Track::new(owner, "Native", Rgb::new(10, 20, 30))
+            .with_clip(clip.into())
+            .with_devices(vec![
+                DeviceSlot::new(filter, DeviceKind::Builtin(kind)).into(),
+            ])
+            .with_passthrough(Passthrough::from_json(graph.to_string()));
+        let source = (*crate::project::untitled())
+            .clone()
+            .with_media(file.into())
+            .with_tracks(vec![track.into()]);
+        let slot = NativeInstrumentSlot {
+            id,
+            enabled: true,
+            patch_json: json!({"version":1,"set":{"osc1.table":"Basic"}}).to_string(),
+        };
+        let dsp = DspProcessorFactory::new();
+        let worker = rizzdaw_cli::forge::ProjectForge::new(&path, &rizz_persist::NoCodec, &dsp);
+        let doc = worker.convert(&source, owner, slot, 48000).unwrap();
+        rizz_persist::save_atomic(
+            &path,
+            &doc,
+            &Default::default(),
+            &worker,
+            &Default::default(),
+        )
+        .unwrap();
+        let (fake, mut audio) = fake_audio();
+        let host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::new());
+        let flush = |a: &mut Audio| a.flush_project(&doc, &host, Some(&path));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        audio.poll(&doc).unwrap();
+        audio.playback_inputs(Some(1), false);
+        audio.transport(TransportCmd::Play);
+        while audio.plan.is_none() {
+            assert!(Instant::now() < deadline);
+            flush(&mut audio).unwrap();
+            std::thread::yield_now();
+        }
+        let cb = fake.callbacks().unwrap();
+        let render = || {
+            let mut pcm = [0f32; 512];
+            alloc_guard::assert_no_alloc(|| cb.render(&mut pcm, 2));
+            pcm
+        };
+        // At 120 BPM and 48 kHz, 256 ticks is exactly 6400 frames.
+        for _ in 0..25 {
+            render();
+        }
+        let expected = render();
+        assert!(expected.iter().any(|x| x.abs() > 0.001));
+        let original = audio.plan.clone().unwrap();
+        assert!(original.has_modulation());
+        assert_eq!(original.device_available(id), Some(true));
+        let seek = |audio: &mut Audio| {
+            audio.transport(TransportCmd::Seek(Ticks(256)));
+            while audio.handle.prepared_capacity() {
+                assert!(Instant::now() < deadline);
+                flush(audio).unwrap();
+                std::thread::yield_now();
+            }
+        };
+        seek(&mut audio);
+        // A path-only Save As must invalidate even a queued receipt.
+        audio
+            .flush_project(&doc, &host, Some(&path.with_file_name("Other.rizz")))
+            .unwrap();
+        render();
+        audio.poll(&doc).unwrap();
+        assert!(Arc::ptr_eq(&original, audio.plan.as_ref().unwrap()));
+        seek(&mut audio);
+        let actual = render();
+        audio.poll(&doc).unwrap();
+        assert_eq!(audio.status().position_samples, 6656);
+        assert_eq!(
+            actual
+                .iter()
+                .zip(expected)
+                .position(|(x, y)| x.to_bits() != y.to_bits()),
+            None
+        );
+        let live = audio.plan.clone().unwrap();
+        assert!(!Arc::ptr_eq(&original, &live));
+        assert_eq!(live.device_available(id), Some(true));
+        let cards = [DeviceCardData::builtin(filter, kind, &[])];
+        assert!(
+            matches!(audio.bass.poll(&cards,true).as_slice(),[(device,BassReading::AutoFilter(trace))] if *device==filter && trace.len()==1)
+        );
+        let backing = &doc.media()[&doc.tracks()[0].clips()[0].media()];
+        std::fs::write(backing.path_absolute(), b"replaced").unwrap();
+        audio.transport(TransportCmd::Seek(Ticks(120)));
+        while flush(&mut audio).is_ok() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(audio.rebuild && audio.handle.prepared_capacity());
+        render();
+        assert_eq!(audio.status().position_samples, 6912);
+        assert!(Arc::ptr_eq(&live, audio.plan.as_ref().unwrap()));
+    }
+
+    #[test]
+    fn prepared_playback_replaces_observers_only_on_commit_and_keeps_latest_seek() {
+        use rizz_core::{ParamValues, Passthrough, Track};
+        use rizz_ui::views::devices::{BassReading, DeviceCardData};
+        use serde_json::json;
+        let (fake, mut audio) = fake_audio();
+        let host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::new());
+        let id = DeviceId::new();
+        let kind = BuiltinKind::AutoFilter;
+        let slot = DeviceSlot::new(id, DeviceKind::Builtin(kind)).with_params(
+            ParamValues::new()
+                .with("cutoff_hz", 3200.)
+                .with("lfo_depth", 0.),
+        );
+        let fields = json!({(rizz_engine::modulators::KEY):{"version":1,"modulators":[{"slot":1,"source":{"type":"lfo","shape":"sine","sync":"1/4","retrigger":"transport"},"targets":[{"device":id,"param":"resonance","depth":0.1,"polarity":"bipolar"}]}]}});
+        let strip = Track::new(TrackId::new(), "Observed", Rgb::new(4, 5, 6))
+            .with_devices(vec![slot.into()])
+            .with_passthrough(Passthrough::from_json(fields.to_string()));
+        let doc = (*crate::project::untitled())
+            .clone()
+            .with_tracks(vec![strip.into()]);
+        audio.poll(&doc).unwrap();
+        audio.playback_inputs(Some(1), false);
+        audio.flush(&doc, &host).unwrap();
+        let cb = fake.callbacks().unwrap();
+        let draw = || rizz_engine::alloc_guard::assert_no_alloc(|| cb.render(&mut [0f32; 512], 2));
+        let cards = [DeviceCardData::builtin(id, kind, &[])];
+        let check = |audio: &mut Audio| {
+            let readings = audio.bass.poll(&cards, true);
+            let [(device, BassReading::AutoFilter(trace))] = readings.as_slice() else {
+                panic!("no live filter trace")
+            };
+            assert_eq!(*device, id);
+            assert_eq!(trace.len(), 1);
+            assert!((trace[0].1 - 3200.).abs() < 0.1);
+            let _ = audio.bass.poll(&cards, false);
+        };
+        let wait = |audio: &mut Audio| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while audio.handle.prepared_capacity() {
+                assert!(Instant::now() < deadline, "prepared submission timed out");
+                audio.flush(&doc, &host).unwrap();
+                std::thread::yield_now();
+            }
+        };
+        draw();
+        let _ = audio.bass.poll(&cards, false);
+        let initial = audio.plan.clone().unwrap();
+        audio.transport(TransportCmd::Seek(Ticks(480)));
+        audio.transport(TransportCmd::Play);
+        audio.flush(&doc, &host).unwrap();
+        // Interrupt while the private replay is outstanding, then repeat
+        // Play while its replacement is already queued at the callback.
+        audio.transport(TransportCmd::Seek(Ticks(960)));
+        wait(&mut audio);
+        assert!(audio.bass.poll(&cards, true).is_empty());
+        audio.transport(TransportCmd::Seek(Ticks(720)));
+        audio.transport(TransportCmd::Seek(Ticks(960)));
+        audio.transport(TransportCmd::Play);
+        assert_eq!(
+            audio.pending_transport,
+            [TransportCmd::Seek(Ticks(960)), TransportCmd::Play]
+        );
+        draw();
+        assert!(!audio.status().playing);
+        assert!(Arc::ptr_eq(&initial, audio.plan.as_ref().unwrap()));
+        let _ = audio.bass.poll(&cards, false);
+        wait(&mut audio);
+        assert!(audio.bass.poll(&cards, true).is_empty());
+        draw();
+        audio.poll(&doc).unwrap();
+        assert_eq!(audio.status().position_samples, 24256);
+        let live = audio.plan.clone().unwrap();
+        assert!(!Arc::ptr_eq(&initial, &live));
+        check(&mut audio);
+        audio.transport(TransportCmd::Seek(Ticks(120)));
+        wait(&mut audio);
+        audio.cancel_playback();
+        draw();
+        audio.poll(&doc).unwrap();
+        assert!(Arc::ptr_eq(&live, audio.plan.as_ref().unwrap()));
+        assert_eq!(audio.status().position_samples, 24512);
+        check(&mut audio);
+    }
+
+    #[test]
+    fn prepared_playback_cancels_stale_work_and_control_writes_follow_install() {
+        use rizz_core::{Passthrough, Track};
+        use rizz_engine::alloc_guard;
+        use serde_json::json;
+        assert!(alloc_guard::is_installed());
+        let (fake, mut audio) = fake_audio();
+        let host = PluginHostService::new_with_clap(rizz_plugin::ScanCache::new());
+        let original = wet_doc(&audio, PluginInstanceId::new());
+        let device = DeviceId::new();
+        let data = json!({(rizz_engine::modulators::KEY):{"version":1,"modulators":[{"slot":1,"source":{"type":"lfo","shape":"sine","sync":"1/4","retrigger":"transport"},"targets":[{"device":device,"param":"pan","depth":0.1,"polarity":"bipolar"}]}]}});
+        let track: Track = (*original.tracks()[0])
+            .clone()
+            .with_devices(vec![Arc::new(DeviceSlot::new(
+                device,
+                DeviceKind::Builtin(BuiltinKind::GainPan),
+            ))])
+            .with_passthrough(Passthrough::from_json(data.to_string()));
+        let id = track.id();
+        let doc = (*original)
+            .clone()
+            .with_tracks(vec![Arc::new(track)])
+            .with_master(Arc::new((**original.master()).clone().with_devices(vec![])));
+        audio.poll(&doc).unwrap();
+        audio.playback_inputs(Some(1), false);
+        audio.flush(&doc, &host).unwrap();
+        let cb = fake.callbacks().unwrap();
+        let render = || {
+            let mut pcm = [0f32; 512];
+            alloc_guard::assert_no_alloc(|| cb.render(&mut pcm, 2));
+            pcm
+        };
+        render();
+        let initial = audio.plan.clone().unwrap();
+        assert!(initial.has_modulation());
+        let queue = |audio: &mut Audio| {
+            audio.transport(TransportCmd::Seek(Ticks(240)));
+            audio.transport(TransportCmd::Play);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while audio.handle.prepared_capacity() {
+                assert!(Instant::now() < deadline, "prepared submission timed out");
+                audio.flush(&doc, &host).unwrap();
+                std::thread::yield_now();
+            }
+        };
+        queue(&mut audio);
+        audio.playback_inputs(Some(2), true);
+        render();
+        assert!(!audio.status().playing);
+        audio.playback_inputs(Some(2), false);
+        queue(&mut audio);
+        audio.transport(TransportCmd::Stop);
+        audio.flush(&doc, &host).unwrap();
+        render();
+        assert!(!audio.status().playing);
+        queue(&mut audio);
+        assert!(Arc::ptr_eq(&initial, audio.plan.as_ref().unwrap()));
+        let pcm = render();
+        assert!(pcm.iter().any(|v| v.abs() > 0.1));
+        assert_eq!(audio.status().position_samples, 6256);
+        // Commit just before the UI polls. The fast write must settle the
+        // receipt first or it will change only the retired graph.
+        assert!(audio.fast_edit(&EditCommand::SetTrackMix {
+            track: id,
+            mix: TrackMix::Pan(-1.)
+        }));
+        assert!(!Arc::ptr_eq(&initial, audio.plan.as_ref().unwrap()));
+        assert_eq!(initial.track_mix_params(id).unwrap().get(MIX_PAN_SLOT), 0.);
+        for _ in 0..8 {
+            render();
+        }
+        let out = render();
+        assert!(
+            out.as_chunks::<2>()
+                .0
+                .iter()
+                .all(|s| s[0].abs() > 0.1 && s[1].abs() < 1e-5)
+        );
+        assert!(!audio.pending());
+        // A runtime override is independent of the saved document. The
+        // seek starts at 6000, wraps at 6100, then advances 156 from 5000.
+        audio.transport(TransportCmd::SetLoop(Some((Ticks(200), Ticks(244))), true));
+        audio.flush(&doc, &host).unwrap();
+        render();
+        queue(&mut audio);
+        render();
+        audio.poll(&doc).unwrap();
+        assert_eq!(audio.status().position_samples, 5156);
+        let pin = audio.plan.clone().unwrap();
+        queue(&mut audio);
+        assert!(audio.fast_edit(&EditCommand::SetTrackMix {
+            track: id,
+            mix: TrackMix::Pan(1.)
+        }));
+        render();
+        audio.poll(&doc).unwrap();
+        assert!(Arc::ptr_eq(&pin, audio.plan.as_ref().unwrap()));
+        assert_eq!(pin.track_mix_params(id).unwrap().get(MIX_PAN_SLOT), 1.);
+        assert_eq!(audio.status().position_samples, 5412);
+        queue(&mut audio);
+        // Reopening at the same rate reuses the engine. Its queued entry
+        // must be invalid before even the first callback, ahead of UI poll.
+        audio.io.open(AudioSettings::default()).unwrap();
+        let replacement = fake.callbacks().unwrap();
+        alloc_guard::assert_no_alloc(|| replacement.render(&mut [0f32; 512], 2));
+        audio.poll(&doc).unwrap();
+        assert!(Arc::ptr_eq(&pin, audio.plan.as_ref().unwrap()));
+        // The temporary null driver can advance the same loop during open.
+        assert!((5000..6100).contains(&audio.status().position_samples));
+        // A backend fault takes the internal restart path without calling
+        // open or reconnect. Exercise the replacement before any UI poll.
+        queue(&mut audio);
+        let opens = fake.open_count();
+        assert!(fake.inject_fault(rizz_audio_io::StreamFault::Invalidated));
+        audio.io.poll();
+        assert_eq!(fake.open_count(), opens + 1);
+        let restarted = fake.callbacks().unwrap();
+        alloc_guard::assert_no_alloc(|| restarted.render(&mut [0f32; 512], 2));
+        audio.poll(&doc).unwrap();
+        assert!(Arc::ptr_eq(&pin, audio.plan.as_ref().unwrap()));
+        assert_eq!(pin.track_mix_params(id).unwrap().get(MIX_PAN_SLOT), 1.);
     }
 
     #[test]

@@ -29,27 +29,39 @@
 #[cfg(test)]
 #[path = "../tests/common/alloc_guard.rs"]
 mod alloc_guard;
+pub mod auto_filter;
 pub mod chains;
 pub mod chorus;
+pub mod clocked;
 mod compressor;
+pub mod crush;
 pub mod de_esser;
 pub mod delay;
 pub mod distortion;
 pub mod equalizer;
 mod filter;
 pub mod flanger;
+pub mod forge;
 mod gain_pan;
 pub mod gate;
 pub mod imager;
+pub mod key;
 mod latency;
 pub mod limiter;
 pub mod meter;
+pub mod motion;
 pub mod multiband;
+pub mod oversample;
 pub mod phaser;
+pub mod pump;
 pub mod reverb;
 pub mod saturation;
+pub mod shaper;
 mod smoother;
+pub mod squash;
+pub mod template_effect;
 mod util;
+pub mod zdf;
 
 pub use compressor::{Compressor, Detector, compressor_params, static_curve_gain_db};
 pub use filter::{
@@ -67,7 +79,15 @@ use rizz_core::BuiltinKind;
 use rizz_core::params::ParamDesc;
 use rizz_core::processor::Processor;
 
-/// The parameter table of a built-in device kind (§3.3).
+/// Built-ins with a registered processor, in device menu order. Wire IDs
+/// reserved for future releases must not appear in an insertion menu.
+pub fn available_builtins() -> impl Iterator<Item = BuiltinKind> {
+    BuiltinKind::ALL
+        .into_iter()
+        .filter(|&k| !builtin_params(k).is_empty())
+}
+
+/// The parameter table of a built-in device kind (§3.3). Empty for reserved IDs.
 #[must_use]
 pub fn builtin_params(kind: BuiltinKind) -> &'static [ParamDesc] {
     match kind {
@@ -87,14 +107,24 @@ pub fn builtin_params(kind: BuiltinKind) -> &'static [ParamDesc] {
         BuiltinKind::DeEsser => de_esser::params(),
         BuiltinKind::Limiter => limiter::params(),
         BuiltinKind::Imager => imager::params(),
+        BuiltinKind::Pump => pump::params(),
+        BuiltinKind::Shaper => shaper::params(),
+        BuiltinKind::Crush => crush::params(),
+        BuiltinKind::Squash => squash::params(),
+        BuiltinKind::AutoFilter => auto_filter::params(),
+        BuiltinKind::FreqShift | BuiltinKind::Transient | BuiltinKind::Formant => &[],
     }
 }
 
 /// Creates a built-in device instance (non-RT; allocates). Call
 /// [`Processor::set_sample_rate`] before processing.
-#[must_use]
-pub fn create_builtin(kind: BuiltinKind) -> Box<dyn Processor> {
-    match kind {
+///
+/// # Errors
+/// Timed effects require [`clocked::Effect::new`] and a transport clock.
+/// A reserved type has no processor yet. The host reports a missing device
+/// rather than presenting a successful but silent or unity processor.
+pub fn create_builtin(kind: BuiltinKind) -> Result<Box<dyn Processor>, &'static str> {
+    Ok(match kind {
         BuiltinKind::GainPan => Box::new(GainPan::new()),
         BuiltinKind::Filter => Box::new(Filter::new()),
         BuiltinKind::Compressor => Box::new(Compressor::new()),
@@ -111,7 +141,17 @@ pub fn create_builtin(kind: BuiltinKind) -> Box<dyn Processor> {
         BuiltinKind::DeEsser => de_esser::create(),
         BuiltinKind::Limiter => limiter::create(),
         BuiltinKind::Imager => imager::create(),
-    }
+        BuiltinKind::Pump => return Err("Pump requires the transport-aware processor factory"),
+        BuiltinKind::Shaper => shaper::create(),
+        BuiltinKind::Crush => crush::create(),
+        BuiltinKind::Squash => squash::create(),
+        BuiltinKind::AutoFilter => {
+            return Err("Auto Filter requires the transport-aware processor factory");
+        }
+        BuiltinKind::FreqShift | BuiltinKind::Transient | BuiltinKind::Formant => {
+            return Err("This effect is not available in this build");
+        }
+    })
 }
 
 #[cfg(test)]
@@ -120,9 +160,20 @@ mod tests {
 
     #[test]
     fn all_descriptor_tables_are_valid() {
+        assert!(
+            available_builtins()
+                .take(16)
+                .eq(BuiltinKind::ALL.into_iter().take(16))
+        );
         for kind in BuiltinKind::ALL {
             let descs = builtin_params(kind);
-            assert!(!descs.is_empty());
+            if descs.is_empty() {
+                assert!(
+                    create_builtin(kind).is_err(),
+                    "unlisted processor: {kind:?}"
+                );
+                continue;
+            }
             for d in descs {
                 assert_eq!(d.check(), Ok(()), "{kind:?} {}", d.key);
             }
@@ -130,7 +181,12 @@ mod tests {
             keys.sort_unstable();
             keys.dedup();
             assert_eq!(keys.len(), descs.len(), "duplicate keys in {kind:?}");
-            assert_eq!(create_builtin(kind).params(), descs);
+            if let Some(mut effect) = clocked::Effect::new(kind) {
+                assert!(create_builtin(kind).is_err());
+                assert_eq!(effect.processor().params(), descs);
+            } else {
+                assert_eq!(create_builtin(kind).unwrap().params(), descs);
+            }
         }
     }
 }

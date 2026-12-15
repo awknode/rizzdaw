@@ -1,0 +1,23 @@
+# T-240 · independent V3 Linux review · 9425809..267fa6c
+
+**Changes requested before promotion.** References below are to `crates/rizz-dsp/src/forge/env.rs` at 267fa6c.
+
+1. **High — release misses the ±1% requirement** (136–147, 198–209). At 48 kHz, gate off halfway through a linear 100 ms attack (level 0.5), set release to 250 ms, count from 1 until output ≤0.0005. Curves −100/0/+100 crossed at **11811/11988/12000** samples. The acceptable window is 11880–12120. The warp fixes time to zero, not time to −60 dB. Constrain the bend or anchor the threshold and test all three from identical partial levels. The current timing test (305–323) only releases from peak with linear controls. The ordering check (338–351) varies decay too, so even ignoring release curve would pass.
+2. **Medium — delayed decay boundaries** (105–129, 162–173). With the same attack held, 1 ms linear decay and sustain `f32::from_bits(1)`, sample 4801 still outputs 1; sample 4848 outputs 0.02083338 instead of sustain. Sustain starts at 4850. Widened f32 times slightly exceed integer frame counts, and each accumulated phase must reach 1 independently. Round segment lengths to frames and ensure exact completion for constant controls; test the first decay step and sustain arrival, not peak amplitude alone.
+3. **RT follow-up — denormals** (121–134, 187–193). The same probe returned a persistent subnormal `1e-45` at samples 4850–51. Flush tiny stored/output levels or demonstrate guaranteed flushing in every renderer per Forge design. Otherwise fixed-size Copy state, bounded arithmetic, positive warp denominators and constant valid indices/bounds show no apparent panic, allocation/free, lock, I/O or lazy initialization path. Smoothing belongs upstream.
+
+Gate changes affect the next sample. From 0.5, restart/legato/reset produced 0.5001042/0.5002083/0.00020833332 respectively, consistent with full-duration restart, inverse-phase continuation and zero-based attack. Add this distinction to tests: nondecrease alone cannot distinguish restart from legato. A/D/R indices are correct; bends are monotonic rational approximations. The five block sizes are covered structurally, but the guard (420–432) exercises only partial attack and release. Include legato, reset, decay, sustain and idle under guard.
+
+Checks: `git diff --check 9425809..267fa6c` and offline `cargo fmt --check` exited 0. Standalone Rust 1.100.1 `rustc --edition=2024 -O - -o probe` on unchanged source plus a temporary main, then `./probe`, exited 0 with measurements above. No Cargo builds, tests, Clippy, integrated guard or performance runs under review scope.
+
+## Follow-up · 5dd7a32
+
+**Original findings resolved for fixed controls. New high-priority modulation regression.** Repeating the 250 ms probe across every integer release curve from −100 through +100 gave 201/201 crossings within ±1%; extremes and center crossed at 11953/11988/11997. Decay starts at 4801 and reaches flushed zero at 4848. Tests now isolate curves, distinguish retriggers and guard all stages. Saturating frame counts and guarded division present no new panic or blocking path.
+
+**Request correction before promotion:** `Env::progress` divides all elapsed frames by the current duration, so lengthening a release rewinds it. From the same 0.5 level at 48 kHz, run 11900 linear release frames at 0.25 s. Apply only step one of Forge’s 5 ms ramp toward 20 s (`release_s += (20 − 0.25)/240`). Output jumped **0.004166667 → 0.1269279** in one sample without a gate. Preserve normalized phase when duration changes, retain exact fixed-duration boundaries, and test monotonic release during the ramp. Attack and decay share this calculation.
+
+`git diff --check 267fa6c..5dd7a32` and offline `cargo fmt --check` exited 0. Rust 1.100.1 `rustc --edition=2024 --test - -o probe` imported unchanged `env.rs` and `tests/common/alloc_guard.rs`; `./probe --nocapture --test-threads=1` passed nine module tests and one independent sweep. The ramp measurement was diagnostic, not asserted. No Cargo builds or engine integration checks.
+
+## Verdict · 4400878 — approved for V3 integration
+
+Duration changes now preserve normalized phase before advancing one frame. The rewind is resolved; exact attack and decay boundaries still pass. Under the allocation guard, all 201 integer release curves stayed positive and nonincreasing through a 0.25 → 20 → 0.25 s duration ramp starting after frame 11900 (240 frames each way, 48 kHz). All met ±1% timing to −60 dB at fixed 250 ms from level 0.5. `rustc --edition=2024 --test - -o probe` and `./probe --quiet` passed 11 module tests plus the independent sweep; `git diff --check 5dd7a32..4400878` passed. No outstanding V3 review findings.

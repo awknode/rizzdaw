@@ -1,5 +1,6 @@
 //! Files tab. Keep the host's immutable snapshot and filter only on change.
 use crate::theme::signal;
+mod unified;
 use crate::widgets::{Button, ButtonKind};
 use egui::{Color32, Label, RichText, vec2};
 use std::sync::{Arc, Weak};
@@ -17,6 +18,12 @@ const ADD_HINT: &str = "Add at playhead on selected track";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SoundKind {
+    Device(rizz_core::BuiltinKind),
+    Chain(&'static str),
+    Inspire(&'static str),
+    MusicRack(&'static str),
+    DrumKit(&'static str),
+    Style(&'static str),
     Audio,
     Midi,
     Rack,
@@ -117,9 +124,10 @@ pub(in crate::app_shell) struct Results {
     favorites: Weak<Vec<String>>,
     recent: Weak<Vec<String>>,
     focus: Option<egui::Id>,
+    sort: usize,
 }
 
-const CATEGORIES: [&str; 7] = [
+const CATEGORIES: [&str; 12] = [
     "All types",
     "Samples",
     "Loops",
@@ -127,6 +135,11 @@ const CATEGORIES: [&str; 7] = [
     "MIDI",
     "Templates",
     "Songs",
+    "Devices",
+    "Chains",
+    "Inspire",
+    "Styles",
+    "Racks",
 ];
 const SHELVES: [&str; 5] = ["All files", "Factory", "User", "Favorites", "Recent"];
 
@@ -173,10 +186,7 @@ impl Results {
                 };
                 (shelf
                     && (self.category == 0 || sample.category == CATEGORIES[self.category])
-                    && terms.iter().all(|&t| match t.strip_prefix("key:") {
-                        Some(key) => key == normalize(&sample.key),
-                        None => sample.search.contains(t),
-                    }))
+                    && terms.iter().all(|&t| sample.matches_term(t)))
                 .then_some(i)
             }));
         if self.shelf == 4
@@ -184,6 +194,16 @@ impl Results {
         {
             self.rows
                 .sort_by_key(|&i| recent.iter().position(|p| p == &samples[i].path));
+        } else if self.sort != 0 {
+            self.rows.sort_by_cached_key(|&i| {
+                let item = &samples[i];
+                let group = match self.sort {
+                    2 => normalize(&item.category),
+                    3 => normalize(&item.key),
+                    _ => String::new(),
+                };
+                (group, normalize(&item.name), i)
+            });
         }
         true
     }
@@ -195,12 +215,75 @@ impl Results {
         query: &str,
         actions: &mut Vec<DockAction>,
     ) {
-        let popup = egui::Popup::is_any_open(ui.ctx());
+        let popup = egui::Popup::is_any_open(ui.ctx()) || !ui.input(|i| i.focused);
         self.focus = ui.memory(|m| m.focused()).filter(|&id| {
             ui.ctx()
                 .read_response(id)
                 .is_some_and(|r| ui.max_rect().contains(r.rect.center()))
         });
+        // show_rows builds an overscan row even when its centre is outside
+        // the pointer clip. Bound the tools (including the optional wave)
+        // before allocating results above the mixer, not just their labels.
+        // Capture the viewport before the tools' minimum width can expand
+        // the parent layout. An oversized row also moves its trailing button.
+        let viewport_right = ui
+            .available_rect_before_wrap()
+            .right()
+            .min(ui.clip_rect().right());
+        let reserve = 2. * (ROW_HEIGHT + ui.spacing().item_spacing.y);
+        let changed = egui::ScrollArea::vertical()
+            .id_salt("library tools")
+            .min_scrolled_height(32.)
+            .max_height((ui.available_height() - reserve).max(32.))
+            .auto_shrink([false, true])
+            .show(ui, |ui| self.tools(ui, view, query, popup, actions))
+            .inner;
+        if self.rows.is_empty() {
+            return;
+        }
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt("samples")
+            .min_scrolled_height(ROW_HEIGHT)
+            .auto_shrink([false, false]);
+        if changed {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        scroll.show_rows(ui, ROW_HEIGHT, self.rows.len(), |ui, rows| {
+            // Floating scrollbars overlay the right edge when hovered. Reserve
+            // the expanded bar, not just its narrow idle marker.
+            let bar = &ui.spacing().scroll;
+            let gutter = if bar.floating
+                && self.rows.len() as f32 * (ROW_HEIGHT + ui.spacing().item_spacing.y)
+                    > ui.clip_rect().height()
+            {
+                bar.bar_width
+            } else {
+                0.
+            };
+            let visible =
+                (viewport_right.min(ui.clip_rect().right()) - ui.cursor().left() - gutter)
+                    .max(0.)
+                    .min(ui.available_width());
+            for row in rows {
+                let sample = &view.samples[self.rows[row]];
+                // Pointer and focus events refer to the previous layout. Never
+                // transfer the activation to a replacement at the same index.
+                ui.push_id(&sample.path, |ui| {
+                    sample.row(ui, view, popup || changed, actions, visible)
+                });
+            }
+        });
+    }
+
+    fn tools(
+        &mut self,
+        ui: &mut Ui,
+        view: &LibraryView,
+        query: &str,
+        popup: bool,
+        actions: &mut Vec<DockAction>,
+    ) -> bool {
+        ui.spacing_mut().item_spacing.y = 3.;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
             ui.add_space(8.);
@@ -234,7 +317,7 @@ impl Results {
             }
         });
         let folder = view.folder.as_deref().unwrap_or("Factory");
-        let before = (self.shelf, self.category);
+        let before = (self.shelf, self.category, self.sort);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
             ui.add_space(6.);
@@ -245,6 +328,7 @@ impl Results {
             ] {
                 let response = egui::ComboBox::from_id_salt(name)
                     .width(width)
+                    .truncate()
                     .selected_text(options[*index])
                     .show_ui(ui, |ui| {
                         for (i, label) in options.iter().enumerate() {
@@ -257,9 +341,27 @@ impl Results {
                 });
             }
         });
+        ui.horizontal(|ui|{
+            ui.spacing_mut().item_spacing.x=4.;
+            ui.add_space(6.);
+            let order=["Source order","Name","Type","Key"];
+            let width=(ui.available_width()-78.).clamp(64.,120.);
+            let sort=egui::ComboBox::from_id_salt("browser sort").width(width).truncate().selected_text(order[self.sort]).show_ui(ui,|ui|{
+                for (i,label) in order.into_iter().enumerate(){ui.selectable_value(&mut self.sort,i,label);}
+            }).response;
+            ui.ctx().accesskit_node_builder(sort.id,|n|n.set_label(format!("Sort by: {}",order[self.sort])));
+            let notes=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+            let mut key=SoundKind::audition_key(ui.ctx());
+            let pitch=egui::ComboBox::from_id_salt("preview note").width(48.).truncate().selected_text(notes[(key%12) as usize]).show_ui(ui,|ui|{
+                for (i,label) in notes.into_iter().enumerate(){ui.selectable_value(&mut key,60+i as u8,label);}
+            }).response.on_hover_text("Inspire audition note");
+            ui.ctx().accesskit_node_builder(pitch.id,|n|n.set_label(format!("Inspire audition note: {}",notes[(key%12) as usize])));
+            ui.ctx().data_mut(|m|m.insert_temp(egui::Id::unique("audition root"),key));
+            ui.small("?").on_hover_text("Combine type:inspire, genre:house, character:dusty or key:Am with words. Recent always shows the latest items first.");
+        });
         let favorites = Arc::downgrade(&view.favorites);
         let recent = Arc::downgrade(&view.recent);
-        if before != (self.shelf, self.category)
+        if before != (self.shelf, self.category, self.sort)
             || (self.shelf == 3 && !self.favorites.ptr_eq(&favorites))
             || (self.shelf == 4 && !self.recent.ptr_eq(&recent))
         {
@@ -269,7 +371,7 @@ impl Results {
         self.recent = recent;
         let changed = self.update(&view.samples, query);
         let status = if view.status.is_empty() {
-            format!("{} / {} files", self.rows.len(), view.samples.len())
+            format!("{} / {} items", self.rows.len(), view.samples.len())
         } else {
             view.status.clone()
         };
@@ -355,12 +457,12 @@ impl Results {
             } else if view.status.is_empty() {
                 "Choose a folder with audio, MIDI or RizzDAW projects."
             } else {
-                return;
+                return changed;
             };
             egui::Frame::NONE.inner_margin(8).show(ui, |ui| {
                 ui.label(signal::hint(guidance));
             });
-            return;
+            return changed;
         }
         ui.horizontal(|ui| {
             ui.add_space(8.);
@@ -383,19 +485,47 @@ impl Results {
                 .truncate(),
             );
         });
-        let mut scroll = egui::ScrollArea::vertical()
-            .id_salt("samples")
-            .auto_shrink([false, false]);
-        if changed {
-            scroll = scroll.vertical_scroll_offset(0.);
-        }
-        scroll.show_rows(ui, ROW_HEIGHT, self.rows.len(), |ui, rows| {
-            for row in rows {
-                let sample = &view.samples[self.rows[row]];
-                ui.push_id(&sample.path, |ui| sample.row(ui, view, popup, actions));
-            }
-        });
+        changed
     }
+}
+
+#[derive(PartialEq)]
+enum Activation {
+    Apply,
+    Audition,
+    Click,
+}
+
+fn activation(ui: &Ui, r: &egui::Response, blocked: bool) -> Option<Activation> {
+    if blocked || !r.enabled() || ui.ctx().text_edit_focused() {
+        return None;
+    }
+    if r.has_focus() {
+        // egui also synthesizes a click for keyboard input. Classify the
+        // original event first so repeats and shortcuts cannot fall through.
+        let press = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                    ..
+                } if matches!(key, egui::Key::Enter | egui::Key::Space) => {
+                    Some((*key, !*repeat && modifiers.is_none()))
+                }
+                _ => None,
+            })
+        });
+        if let Some((key, plain)) = press {
+            return plain.then_some(if key == egui::Key::Enter {
+                Activation::Apply
+            } else {
+                Activation::Audition
+            });
+        }
+    }
+    r.clicked().then_some(Activation::Click)
 }
 
 impl Sample {
@@ -448,10 +578,28 @@ impl Sample {
         }
     }
 
-    fn row(&self, ui: &mut Ui, view: &LibraryView, popup: bool, actions: &mut Vec<DockAction>) {
+    fn row(
+        &self,
+        ui: &mut Ui,
+        view: &LibraryView,
+        popup: bool,
+        actions: &mut Vec<DockAction>,
+        width: f32,
+    ) {
+        if matches!(
+            self.kind,
+            SoundKind::Device(_)
+                | SoundKind::Chain(_)
+                | SoundKind::Inspire(_)
+                | SoundKind::MusicRack(_)
+                | SoundKind::DrumKit(_)
+                | SoundKind::Style(_)
+        ) {
+            self.native_row(ui, view, popup, actions, width);
+            return;
+        }
         let active = view.preview.as_deref() == Some(&self.path);
-        let (row, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+        let (row, _) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover());
         let container = ui.interact(row, ui.scope_id().with("menu"), Sense::hover());
         let compact = row.width() < 306.;
         let wide = row.width() >= 370.;
@@ -478,7 +626,15 @@ impl Sample {
                 path: self.path.clone(),
             });
         }
-        if !popup && response.clicked() {
+        let activation = activation(ui, &response, popup);
+        if activation == Some(Activation::Apply) {
+            actions.push(match self.kind {
+                SoundKind::Audio => DockAction::AddSample(self.path.clone()),
+                SoundKind::Midi => DockAction::AddMidi(self.path.clone()),
+                SoundKind::Rack => DockAction::LoadKit(self.path.clone()),
+                _ => DockAction::OpenSong(self.path.clone()),
+            });
+        } else if activation.is_some() {
             actions.push(if self.kind == SoundKind::Project {
                 DockAction::OpenSong(self.path.clone())
             } else if view.null_audio {
@@ -569,7 +725,7 @@ impl Sample {
         } else if view.null_audio {
             "Show waveform · null audio"
         } else {
-            "Click, Enter or Space to preview or stop"
+            "Click or Space to preview · Enter to apply"
         };
         let source = if self.factory { "Factory" } else { "User" };
         let detail = format!("{source} · {} · {summary}", self.category);
@@ -663,6 +819,7 @@ mod tests {
 
     #[derive(Default)]
     struct Browser {
+        query: String,
         view: LibraryView,
         results: Results,
         actions: Vec<DockAction>,
@@ -695,6 +852,63 @@ mod tests {
             );
         h.run_steps(3);
         h
+    }
+
+    #[test]
+    fn browser_narrow_results_keep_second_button_clickable_and_ignore_stale_enter() {
+        let mut song = Sample::new("root/Start.rizz".into(), "Start.rizz");
+        song.kind = SoundKind::Project;
+        let mut voice = Sample::new("rizz://Inspire/Prism".into(), "Prism");
+        voice.kind = SoundKind::Inspire("Prism");
+        let view = LibraryView {
+            samples: Arc::new(vec![
+                voice,
+                song,
+                Sample::new("root/More.wav".into(), "More.wav"),
+                Sample::new("root/Extra.wav".into(), "Extra.wav"),
+            ]),
+            ..Default::default()
+        };
+        let mut h = Harness::builder()
+            .with_size(vec2(200., 216.))
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, b: &mut Browser| {
+                    b.results.show(ui, &b.view, &b.query, &mut b.actions);
+                },
+                Browser {
+                    view,
+                    ..Default::default()
+                },
+            );
+        h.run_steps(5);
+        let button = h.get_by_label("Open Start.rizz");
+        assert!(
+            button.rect().right() <= 200. && button.rect().bottom() <= 216.,
+            "{:?}",
+            button.rect()
+        );
+        button.click();
+        h.run_steps(3);
+        assert!(
+            matches!(h.state().actions.as_slice(),[DockAction::OpenSong(p)] if p=="root/Start.rizz")
+        );
+        h.state_mut().actions.clear();
+        h.get_by_label("Prism").focus();
+        h.run_steps(2);
+        h.state_mut().query = "start".into();
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert!(h.query_by_label("Prism").is_none());
+        assert!(h.state().actions.is_empty());
+        assert!(super::super::LibraryAction::take(&h.ctx).is_none());
+        h.get_by_label("Start.rizz").focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert!(
+            matches!(h.state().actions.as_slice(),[DockAction::OpenSong(p)] if p=="root/Start.rizz")
+        );
     }
 
     #[test]
@@ -761,10 +975,15 @@ mod tests {
         assert!(h.state().actions.is_empty());
         h.get_by_label("Clap.wav").focus();
         h.run_steps(2);
-        h.key_press(egui::Key::Enter);
+        h.key_press(egui::Key::Space);
         h.run_steps(2);
         assert!(
             matches!(h.state().actions.as_slice(), [DockAction::Preview(p)] if p == "root/Clap.wav")
+        );
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        assert!(
+            matches!(h.state().actions.last(),Some(DockAction::AddSample(p)) if p=="root/Clap.wav")
         );
     }
 

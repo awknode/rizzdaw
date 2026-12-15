@@ -8,12 +8,18 @@ use serde_json::{Value, json};
 
 use super::{ACTION_LIMIT, PROJECT_LIMIT, RECIPE_LIMIT};
 
+mod motion;
+
 pub(super) const LAST_TICK: i64 = 1_000_000_000;
 pub(super) const WAV_LIMIT: u64 = 16 << 20;
 pub(super) const AUDIO_LIMIT: u64 = 64 << 20;
 static DEFINITIONS: LazyLock<Vec<Value>> = LazyLock::new(definitions);
 
-const BUILTINS: [BuiltinKind; BuiltinKind::ALL.len()] = BuiltinKind::ALL;
+fn builtin_types() -> Vec<&'static str> {
+    rizz_dsp::available_builtins()
+        .map(BuiltinKind::type_str)
+        .collect()
+}
 
 fn parameters(kind: BuiltinKind) -> Value {
     let mut table = json!({});
@@ -90,6 +96,8 @@ fn rack_field() -> Value {
 fn definitions() -> Vec<Value> {
     let track = json!({"type":"string","description":"Track UUID or exact unique name"});
     let route = json!({"type":["string","null"],"description":"Track UUID or exact unique name; null disconnects"});
+    let tap =
+        json!({"enum":["pre","post"],"description":"Before or after the source fader and mute"});
     let name = json!({"type":"string","minLength":1,"maxLength":128});
     let tick = json!({"type":"integer","minimum":0,"maximum":LAST_TICK});
     let clip = json!({"type":"string","description":"Clip UUID or exact unique name within track"});
@@ -100,6 +108,46 @@ fn definitions() -> Vec<Value> {
     let chain = json!({"type":["string","null"],"description":"Track UUID or exact unique name; null for Final Mix"});
     let params = json!({"type":"object","description":"See builtins. Plain numbers or exact choice tokens (also accepts choice indices)."});
     vec![
+        action(
+            "Start a new Forge FX rise at a one-based bar. Sweep cutoff and level to the drop. Snare roll adds a separate four- or eight-bar K8 build.",
+            &["at_bar", "bars", "style"],
+            json!({"at_bar":{"type":"integer","minimum":1,"maximum":LAST_TICK/3840},
+                "bars":{"type":"integer","minimum":1,"maximum":64},"style":{"enum":["noise","pitch","both"]},
+                "to":{"enum":["drop"]},"snare_roll":boolean}),
+            json!({"op":"riser","at_bar":25,"bars":8,"style":"both","to":"drop"}),
+        ),
+        action(
+            "Add a transport-synced wobble to a Forge instrument or a local Auto Filter. Bar range is one-based and inclusive. Omit bars for the whole timeline.",
+            &["track", "pattern"],
+            json!({"track":track,"pattern":{"type":"array","minItems":1,"maxItems":32,"items":{"oneOf":[motion::division(),{"const":"hold"}]},"contains":motion::division(),"description":"At least one synced division such as 1/8T; hold freezes phase"},
+                "step":{"allOf":[motion::division()],"type":"string","default":"1/4"},"depth":{"type":"number","exclusiveMinimum":0,"maximum":1,"default":0.7},"vowel":boolean,
+                "bars":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":1,"maximum":LAST_TICK/3840}}}),
+            json!({"op":"wobble","track":"Bass","pattern":["1/4","1/8","1/8T","1/16"],"step":"1/4","depth":0.7,"vowel":false,"bars":[33,48]}),
+        ),
+        action(
+            "Convert an editable synth track to Forge or edit a supported saved score. Edits in this recipe share one final print per track. Plan validates the score without saving; apply writes up to 64 MiB of compatibility audio beside the new project.",
+            &["track"],
+            json!({"track":track,"preset":{"type":"string","description":"Exact name from forge_presets; replaces the patch before set and route"},
+                "macros":{"type":"object","minProperties":1,"additionalProperties":false,
+                    "description":"With a Wobble or Bass preset only. M1 replaces rate patterns. M3 also sets the one enabled local Shaper, if present.",
+                    "properties":{"M1":number(0.,1.),"M2":number(0.,1.),"M3":number(0.,1.),"M4":number(0.,1.)}},
+                "set":{"type":"object","description":"Exact Forge keys; continuous values normalized to 0..1"},
+                "route":{"type":"array","maxItems":16,"description":"Replace the full matrix. Depth is signed, from -1 to 1."}}),
+            json!({"op":"forge","track":"Bass","preset":"Wobble 1/8T"}),
+        ),
+        action(
+            "Map Rizz Rack macros to Forge controls on a converted track. Use plain endpoints. A macro and a direct lane cannot own the same control.",
+            &["track"],
+            json!({"track":track,"values":{"type":"array","minItems":8,"maxItems":8,"items":number(0.,1.)},
+                "mappings":{"type":"array","maxItems":7,"description":"Replace all mappings. Each has macro (1–8), target (forge.<key>), start and end. [] clears."}}),
+            json!({"op":"forge_rack","track":"Bass","mappings":[{"macro":1,"target":"forge.filter1.cutoff","start":200,"end":8000}]}),
+        ),
+        action(
+            "Insert a named section from a bundled style as new editable parts. Requires existing synth media. at_bar is one-based.",
+            &["style", "section", "bars", "at_bar"],
+            json!({"style":name,"section":name,"bars":{"type":"integer","minimum":1,"maximum":64},"at_bar":{"type":"integer","minimum":1,"maximum":LAST_TICK/3840},"seed":{"type":"integer","minimum":0},"key":name}),
+            json!({"op":"style","style":"minimal","section":"Answer","bars":2,"at_bar":5}),
+        ),
         action(
             "Change one or more channel controls",
             &["track"],
@@ -114,20 +162,52 @@ fn definitions() -> Vec<Value> {
             json!({"op":"bus","name":"Space","role":"room"}),
         ),
         action(
-            "Patch output (group), post-fader send (different bus), or ducking source. No cycles.",
+            "Patch output, sends, duck or insert keys. Arrays replace the list; [] clears. No cycles.",
             &["track"],
             json!({"track":track,"output":route,"send":route,"duck_from":route,
-                "send_db":number(-60.,0.),"duck_db":number(0.,24.)}),
+                "send_db":number(-60.,0.),"duck_db":number(0.,24.),
+                "sends":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,
+                    "required":["to","db","tap"],"properties":{"to":track,"db":number(-60.,6.),"tap":tap}}},
+                "duck":{"type":["object","null"],"additionalProperties":false,"required":["from","db","tap"],
+                    "properties":{"from":track,"db":number(0.,24.),"attack_ms":number(0.1,50.),"release_ms":number(10.,1000.),"tap":tap}},
+                "key":{"type":"array","items":{"type":"object","additionalProperties":false,
+                    "required":["device","from","tap"],"properties":{"device":{"type":"string","description":"Local insert UUID or unique name"},"from":track,"tap":tap}}}}),
             json!({"op":"route","track":"Lead","send":"Space","send_db":-9}),
         ),
         action(
-            "Replace a curve in increasing tick order. Volume/pan are offsets; cutoff in Hz. [] clears.",
-            &["track", "lane", "points"],
+            "Append a named Return, optionally with a native insert",
+            &["name", "effect"],
+            json!({"name":name,"effect":{"enum":["reverb","delay","none"]}}),
+            json!({"op":"add_return","name":"Verb","effect":"reverb"}),
+        ),
+        action(
+            "Wire selected tracks as a group, parallel return or duck. For ducks put the kick first, then the targets. Ghost mutes that trigger; supply a dedicated kick pattern.",
+            &["name", "tracks"],
+            json!({"name":{"enum":rizz_engine::mix::recipes::ALL.iter().map(|r| r.name).collect::<Vec<_>>()},
+                "tracks":{"type":"array","minItems":1,"maxItems":rizz_engine::mix::recipes::MAX_TRACKS,"uniqueItems":true,"items":track}}),
+            json!({"op":"routing_recipe","name":"kick_bass_duck","tracks":["Kick","Bass"]}),
+        ),
+        action(
+            "Append a track modulator. Use a local insert UUID or unique name. For a Forge draft use local LFO or steps with forge: parameters and omit device.",
+            &["track", "source", "targets"],
+            json!({"track":track,
+                "source":motion::source(&track),
+                "targets":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,
+                    "required":["param","depth"],"properties":{"device":{"type":"string"},"param":{"type":"string"},"depth":number(-1.,1.),"polarity":{"enum":["unipolar","bipolar"]}},
+                    "oneOf":[{"required":["device"],"properties":{"param":{"not":{"pattern":"^forge:"}}}},
+                        {"properties":{"device":false,"param":{"enum":["forge:filter1.cutoff","forge:filter2.cutoff","forge:osc1.pos","forge:osc2.pos","forge:osc1.level","forge:osc2.level","forge:glide.time"]}}}]}}}),
+            json!({"op":"modulate","track":"Bass","source":{"type":"lfo","shape":"sine","sync":"1/8T","retrigger":"transport"},"targets":[{"device":"Filter","param":"freq_hz","depth":0.7}]}),
+        ),
+        motion::alternatives(action(
+            "Replace a curve. Use lane + points for volume/pan offsets or cutoff in Hz. For a device or mapped rack macro use target and either points or a generator. [] clears.",
+            &["track"],
             json!({"track":track,"lane":{"enum":["volume","pan","cutoff"]},
-                "points":{"type":"array","maxItems":1024,"items":{"type":"object","required":["tick","value"],
+                "target":{"type":"string","description":"device:Filter/freq_hz (local insert UUID or unique name), rack:macro.1 through rack:macro.8 (normalized 0 to 1), or after forge: forge:filter1.cutoff / filter2.cutoff in Hz, osc1.pos / osc2.pos / osc1.level / osc2.level in 0..1, glide.time in seconds"},
+                "generator":motion::generator(&tick),
+                "points":{"type":"array","maxItems":1024,"items":{"type":"object","additionalProperties":false,"required":["tick","value"],
                     "properties":{"tick":tick,"value":{"type":"number","ranges":{"volume":[-60,12],"pan":[-1,1],"cutoff":[20,20000]}}}}}}),
             json!({"op":"automate","track":"Lead","lane":"cutoff","points":[{"tick":0,"value":300},{"tick":3840,"value":8000}]}),
-        ),
+        )),
         action(
             "Set constant tempo (does not stretch audio)",
             &["bpm"],
@@ -193,7 +273,7 @@ fn definitions() -> Vec<Value> {
         action(
             "Append a built-in device to the chain",
             &["track", "type"],
-            json!({"track":chain,"type":{"enum":BUILTINS.map(BuiltinKind::type_str)},"enabled":boolean,"params":params}),
+            json!({"track":chain,"type":{"enum":builtin_types()},"enabled":boolean,"params":params}),
             json!({"op":"insert","track":"Lead","type":"builtin.filter","params":{"mode":"high_pass","freq_hz":80}}),
         ),
         action(
@@ -205,15 +285,62 @@ fn definitions() -> Vec<Value> {
     ]
 }
 
+fn forge_parameters() -> Value {
+    use rizz_dsp::forge::params::{DESCRIPTORS, RATE_PATTERNS, Taper, V1};
+    let mut controls = json!({});
+    for d in &DESCRIPTORS {
+        let mut entry = match d.taper {
+            Taper::Choice(_) if d.is_boolean() => {
+                json!({"type":"boolean","default":d.default != 0.})
+            }
+            Taper::Choice(values) => {
+                json!({"enum":values,"default":values.get(d.default as usize)})
+            }
+            Taper::Integer => {
+                json!({"type":"integer","minimum":d.min as i32,"maximum":d.max as i32,"default":d.default as i32})
+            }
+            Taper::Log | Taper::Linear => json!({"type":"number","minimum":0,"maximum":1,
+                "default":d.normalize(f64::from(d.default)), "unit":d.unit,
+                "plain":[d.min,d.max],"taper":if d.taper==Taper::Log {"log"} else {"linear"}}),
+        };
+        entry["description"] = json!(d.help);
+        if V1::destination(d.key).is_some() {
+            entry["target"] = json!(format!("forge:{}", d.key));
+        }
+        controls[d.key] = entry;
+    }
+    for pattern in RATE_PATTERNS {
+        controls[pattern] = json!({"type":["object","null"],"description":"Synced LFO rate pattern; steps select length and rate. Use null to remove an inherited pattern."});
+    }
+    controls
+}
+
 pub(super) fn describe() -> Value {
+    use rizz_dsp::forge::presets::{ALL, MACROS, RATES};
+    let presets: Vec<_> = ALL
+        .iter()
+        .map(|p| {
+            json!({
+                "name":p.name,"bank":p.bank,"genre":p.genre,"character":p.character,
+                "tags":p.tags,"key_range":p.key_range,"rates":p.rates,"macros":p.has_macros()
+            })
+        })
+        .collect();
     let mut actions = DEFINITIONS.clone();
     actions.extend(crate::studio::catalog());
     let mut builtins = json!({});
-    for kind in BUILTINS {
+    for kind in rizz_dsp::available_builtins() {
         builtins[kind.type_str()] = parameters(kind);
     }
     json!({
-        "actions":actions,"ppq":PPQ,"builtins":builtins,
+        "actions":actions,"ppq":PPQ,"builtins":builtins,"forge":forge_parameters(),
+        "forge_presets":presets,
+        "forge_macros":{
+            "M1":{"name":MACROS[0],"divisions":RATES,"starts":[0,0.25,0.5,0.75]},
+            "M2":{"name":MACROS[1],"cutoff_depth":[0,0.5]},
+            "M3":{"name":MACROS[2],"filter_drive_db":[0,18],"shaper_drive_db":[0,36]},
+            "M4":{"name":MACROS[3],"osc1.pos":[0,1]}
+        },
         "recipe":{"version":1,"actions":[{"op":"master","volume_db":-3}]},
         "revision":"Optional recipe field: BLAKE3 of original project bytes from inspect",
         "selectors":"Track and clip UUIDs must match an ID and cannot also name another item. Use non-UUID names.",
@@ -230,6 +357,27 @@ pub(super) fn check(op: &str, value: &Value) -> Result<(), String> {
         .find(|s| s["op"] == op)
         .ok_or_else(|| format!("unknown op {op:?}; see actions"))?;
     let fields = value.as_object().ok_or("expected an action object")?;
+    if op == "automate" {
+        if fields.contains_key("target") {
+            if fields.contains_key("lane")
+                || fields.contains_key("points") == fields.contains_key("generator")
+            {
+                return Err(
+                    "automate: target requires exactly one of points or generator, without lane"
+                        .into(),
+                );
+            }
+        } else {
+            for key in ["lane", "points"] {
+                if !fields.contains_key(key) {
+                    return Err(format!("automate: missing field {key}"));
+                }
+            }
+            if fields.contains_key("generator") {
+                return Err("automate: generator requires target".into());
+            }
+        }
+    }
     let required = spec["required"].as_array().ok_or("invalid catalog")?;
     for key in required {
         if !fields.contains_key(key.as_str().ok_or("invalid field")?) {

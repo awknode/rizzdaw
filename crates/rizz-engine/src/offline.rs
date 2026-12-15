@@ -116,6 +116,43 @@ impl OfflineRenderer {
         }
     }
 
+    /// Render simultaneous master and post-fader track audio into equal length
+    /// slices. Keeps all sends, sidechains, mute and solo decisions live. The
+    /// track is tapped before parent summation and final-mix compensation.
+    ///
+    /// # Errors
+    /// Discard both outputs on a length mismatch, missing track, fault, or a
+    /// paged replacement plan, which requires the paged driver.
+    pub fn render_with_track_into(
+        &mut self,
+        track: rizz_core::TrackId,
+        left: &mut [f32],
+        right: &mut [f32],
+        post: &mut [[f32; 2]],
+    ) -> Result<(), &'static str> {
+        if left.len() != right.len() || left.len() != post.len() {
+            return Err("Mismatched capture lengths");
+        }
+        for ((l, r), dst) in left
+            .chunks_mut(self.block)
+            .zip(right.chunks_mut(self.block))
+            .zip(post.chunks_mut(self.block))
+        {
+            let n = dst.len();
+            self.engine
+                .process_with_tap(&mut [l, r], n, Some((track, dst)));
+            if self.engine.is_faulted()
+                || self
+                    .engine
+                    .active_plan()
+                    .is_none_or(|p| p.has_paged_media() || p.find_track(track).is_none())
+            {
+                return Err("Post-fader capture unavailable");
+            }
+        }
+        Ok(())
+    }
+
     /// Renders `frames` frames into new buffers `(left, right)`.
     #[must_use]
     pub fn render(&mut self, frames: usize) -> (Vec<f32>, Vec<f32>) {

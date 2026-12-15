@@ -13,6 +13,8 @@ use crate::error::{LoadWarning, PersistError};
 use crate::mapping::{Extensions, ParamCodec, SCHEMA_VERSION, from_dto, to_dto};
 use crate::migrate::{detect_version, migrate};
 
+pub(crate) mod score_bounds;
+
 /// On-disk encoding of a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FileFormat {
@@ -87,7 +89,8 @@ pub fn to_json_bytes(
     } else {
         serde_json::to_vec(&dto)
     };
-    r.map_err(|e| PersistError::Schema(e.to_string()))
+    let bytes = r.map_err(|e| PersistError::Schema(e.to_string()))?;
+    score_bounds::for_save(bytes, doc)
 }
 
 /// Encodes a document as a `.rizz` container (compact JSON, zstd level 9).
@@ -182,7 +185,10 @@ pub fn decode_json_value(
 pub fn decode_json(bytes: &[u8], codec: &dyn ParamCodec) -> Result<LoadedProject, PersistError> {
     let root: Value =
         serde_json::from_slice(bytes).map_err(|e| PersistError::Json(e.to_string()))?;
-    decode_json_value(root, codec)
+    let checked = score_bounds::CheckedCodec::new(bytes, &root, codec)?;
+    let mut loaded = decode_json_value(root, &checked)?;
+    checked.restore(&mut loaded)?;
+    Ok(loaded)
 }
 
 /// Decodes `.rizz` container bytes (all container checks first).

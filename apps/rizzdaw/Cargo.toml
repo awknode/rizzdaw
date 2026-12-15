@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Deterministic input for the standalone recording journeys only.
+journey-capture = []
+
 [dependencies]
 rizzdaw-cli = { path = "../rizzdaw-cli" }
 rizz-core.workspace = true

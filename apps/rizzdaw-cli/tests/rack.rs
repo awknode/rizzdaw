@@ -182,3 +182,284 @@ fn malformed_or_excessive_input_never_publishes_a_file() {
         .unwrap();
     assert!(load_sample(&path, 48000).unwrap_err().contains("16 MiB"));
 }
+
+#[test]
+fn new_generator_flags_order_and_pad_work_through_the_executable() {
+    let dir = Temp::new();
+    let reply = dir.beat(&["empty", "euclid.wav", "--euclid", "1:3/8/0:100"], b"", 0);
+    assert_eq!(reply["frames"].as_u64(), Some(96_000));
+    let rack: Rack = serde_json::from_value(reply["rack"].clone()).unwrap();
+    rack.validate().unwrap();
+    assert_eq!(
+        rack.pads[0].steps,
+        [100, 0, 0, 100, 0, 0, 100, 0, 100, 0, 0, 100, 0, 0, 100, 0]
+    );
+    assert_eq!((rack.version, rack.length), (2, 16));
+
+    let reply = dir.beat(&["empty", "fill-snare.wav", "--fill", "snare:1"], b"", 0);
+    assert_eq!(reply["frames"].as_u64(), Some(96_000));
+    let rack: Rack = serde_json::from_value(reply["rack"].clone()).unwrap();
+    rack.validate().unwrap();
+    assert!(rack.pads[1].steps[..12].iter().all(|&v| v == 0));
+    assert!(rack.pads[1].steps[12..].iter().all(|&v| v > 0));
+    assert_eq!(&rack.pads[1].expression[0].ratchets[12..], &[1, 1, 2, 2]);
+
+    let reply = dir.beat(&["pulse", "fill-tom.wav", "--fill", "tom:2"], b"", 0);
+    let rack: Rack = serde_json::from_value(reply["rack"].clone()).unwrap();
+    rack.validate().unwrap();
+    assert!(rack.pads[3].steps[8..].iter().all(|&v| v > 0));
+    assert_eq!(rack.pads[3].expression[0].pitch[8], 5);
+    assert_eq!(rack.pads[3].expression[0].pitch[15], -5);
+
+    let reply = dir.beat(&["breaks", "fill-kick.wav", "--fill", "kick:1"], b"", 0);
+    let rack: Rack = serde_json::from_value(reply["rack"].clone()).unwrap();
+    assert!(rack.pads[0].steps[12..].iter().all(|&v| v == 0));
+
+    let reply = dir.beat(&["pulse", "build4.wav", "--build", "4"], b"", 0);
+    assert_eq!(reply["frames"].as_u64(), Some(384_000));
+    assert!(reply.get("racks").is_none());
+    let rack: Rack = serde_json::from_value(reply["rack"].clone()).unwrap();
+    rack.validate().unwrap();
+    assert_eq!((rack.version, rack.length), (2, 64));
+    let counts: Vec<usize> = (0..4)
+        .map(|page| rack.pads[1].page(page).iter().filter(|&&v| v > 0).count())
+        .collect();
+    assert_eq!(counts, vec![2, 4, 8, 16]);
+    assert_eq!(rack.pads[1].expression[3].ratchets[0], 2);
+
+    let reply = dir.beat(&["pulse", "half.wav", "--half-time"], b"", 0);
+    let rack: Rack = serde_json::from_value(reply["rack"].clone()).unwrap();
+    rack.validate().unwrap();
+    assert_eq!(rack.pads[1].steps[8], 118);
+    assert_eq!(rack.pads[1].steps.iter().filter(|&&v| v > 0).count(), 1);
+    assert!(
+        rack.pads[0]
+            .steps
+            .iter()
+            .enumerate()
+            .all(|(step, &v)| step == 0 || step == 8 || v == 0)
+    );
+    assert_eq!(rack.pads[0].steps[0], 121);
+    assert_eq!(rack.pads[0].steps[8], 114);
+
+    let reply = dir.beat(
+        &["pulse", "stem.wav", "--pad", "2", "--fill", "snare:2"],
+        b"",
+        0,
+    );
+    assert_eq!(reply["frames"].as_u64(), Some(96_000));
+    let rack: Rack = serde_json::from_value(reply["rack"].clone()).unwrap();
+    rack.validate().unwrap();
+    for index in [0, 2, 3] {
+        assert!(rack.pads[index].steps.iter().all(|&v| v == 0));
+    }
+    assert!(rack.pads[1].steps[8..].iter().all(|&v| v > 0));
+
+    let reply = dir.beat(
+        &["pulse", "stem8.wav", "--build", "8", "--pad", "2"],
+        b"",
+        0,
+    );
+    assert_eq!(reply["frames"].as_u64(), Some(768_000));
+    let pair = reply["racks"].as_array().unwrap();
+    assert_eq!(pair.len(), 2);
+    for item in pair {
+        let rack: Rack = serde_json::from_value(item.clone()).unwrap();
+        rack.validate().unwrap();
+        for index in [0, 2, 3] {
+            for page in 0..4 {
+                assert!(rack.pads[index].page(page).iter().all(|&v| v == 0));
+            }
+        }
+    }
+
+    let first = dir.beat(
+        &[
+            "empty",
+            "euclid-fill.wav",
+            "--euclid",
+            "1:3/8/0:100",
+            "--fill",
+            "kick:1",
+        ],
+        b"",
+        0,
+    );
+    let second = dir.beat(
+        &[
+            "empty",
+            "fill-euclid.wav",
+            "--fill",
+            "kick:1",
+            "--euclid",
+            "1:3/8/0:100",
+        ],
+        b"",
+        0,
+    );
+    let first_rack: Rack = serde_json::from_value(first["rack"].clone()).unwrap();
+    let second_rack: Rack = serde_json::from_value(second["rack"].clone()).unwrap();
+    assert_eq!(first_rack.pads[0].steps[14], 0);
+    assert_eq!(second_rack.pads[0].steps[14], 100);
+    assert_ne!(first_rack, second_rack);
+    assert_ne!(
+        fs::read(dir.0.join("euclid-fill.wav")).unwrap(),
+        fs::read(dir.0.join("fill-euclid.wav")).unwrap()
+    );
+}
+
+#[test]
+fn build_combinations_with_other_generators_are_rejected_and_single_rack_is_preserved() {
+    let dir = Temp::new();
+    for args in [
+        &["pulse", "reject.wav", "--build", "4", "--fill", "snare:2"][..],
+        &["pulse", "reject.wav", "--fill", "snare:2", "--build", "4"][..],
+        &[
+            "pulse",
+            "reject.wav",
+            "--build",
+            "4",
+            "--euclid",
+            "1:3/8/0:100",
+        ][..],
+        &[
+            "pulse",
+            "reject.wav",
+            "--euclid",
+            "1:3/8/0:100",
+            "--build",
+            "4",
+        ][..],
+        &["pulse", "reject.wav", "--build", "4", "--half-time"][..],
+        &["pulse", "reject.wav", "--half-time", "--build", "4"][..],
+        &["pulse", "reject.wav", "--build", "8", "--fill", "snare:2"][..],
+        &["pulse", "reject.wav", "--fill", "snare:2", "--build", "8"][..],
+        &[
+            "pulse",
+            "reject.wav",
+            "--build",
+            "8",
+            "--euclid",
+            "1:3/8/0:100",
+        ][..],
+        &[
+            "pulse",
+            "reject.wav",
+            "--euclid",
+            "1:3/8/0:100",
+            "--build",
+            "8",
+        ][..],
+        &["pulse", "reject.wav", "--build", "8", "--half-time"][..],
+        &["pulse", "reject.wav", "--half-time", "--build", "8"][..],
+    ] {
+        let reply = dir.beat(args, b"", 64);
+        assert_eq!(reply["error"]["code"], "usage");
+        assert!(!dir.0.join("reject.wav").exists());
+    }
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+    let reply = dir.beat(&["pulse", "single.wav"], b"", 0);
+    assert_eq!(reply["rack"], json!(Rack::preset("pulse").unwrap()));
+    assert!(reply.get("racks").is_none());
+}
+
+#[test]
+fn eight_bar_build_lengths_pair_only_and_deterministic_bytes() {
+    for (bpm_text, expected) in [("120", 768_000_u32), ("137", 672_701), ("140", 658_286)] {
+        let dir = Temp::new();
+        let first = format!("first-{bpm_text}.wav");
+        let second = format!("second-{bpm_text}.wav");
+        let reply = dir.beat(
+            &["pulse", first.as_str(), "--bpm", bpm_text, "--build", "8"],
+            b"",
+            0,
+        );
+        assert_eq!(reply["version"], 1);
+        assert_eq!(reply["ok"], true);
+        assert_eq!(reply["bpm"], bpm_text.parse::<f64>().unwrap());
+        assert_eq!(reply["sample_rate"], 48_000);
+        assert_eq!(reply["frames"].as_u64(), Some(u64::from(expected)));
+        assert_eq!(
+            reply["duration_seconds"].as_f64(),
+            Some(f64::from(expected) / 48_000.0)
+        );
+        assert!(reply.get("rack").is_none());
+        let pair = reply["racks"].as_array().unwrap();
+        assert_eq!(pair.len(), 2);
+        let pulse = Rack::preset("pulse").unwrap();
+        let racks: Vec<Rack> = pair
+            .iter()
+            .map(|item| serde_json::from_value(item.clone()).unwrap())
+            .collect();
+        for (half, rack) in racks.iter().enumerate() {
+            rack.validate().unwrap();
+            assert_eq!((rack.version, rack.length, rack.steps()), (2, 64, 64));
+            let counts: Vec<usize> = (0..4)
+                .map(|page| rack.pads[1].page(page).iter().filter(|&&v| v > 0).count())
+                .collect();
+            assert_eq!(
+                counts,
+                if half == 0 {
+                    vec![2, 2, 4, 4]
+                } else {
+                    vec![8, 8, 16, 16]
+                }
+            );
+            for page in 0..4 {
+                for col in 0..16 {
+                    let expected_ratchet =
+                        if half == 1 && page == 3 && rack.pads[1].page(page)[col] > 0 {
+                            2
+                        } else {
+                            1
+                        };
+                    assert_eq!(
+                        rack.pads[1].expression[page].ratchets[col],
+                        expected_ratchet
+                    );
+                }
+            }
+            for index in [0, 2, 3] {
+                assert_eq!(rack.pads[index], pulse.pads[index]);
+            }
+        }
+        let repeated = dir.beat(
+            &["pulse", second.as_str(), "--bpm", bpm_text, "--build", "8"],
+            b"",
+            0,
+        );
+        assert_eq!(repeated["racks"], reply["racks"]);
+        let first_bytes = fs::read(dir.0.join(&first)).unwrap();
+        let second_bytes = fs::read(dir.0.join(&second)).unwrap();
+        assert_eq!(first_bytes, second_bytes);
+        let mut wav = hound::WavReader::open(dir.0.join(&first)).unwrap();
+        let spec = wav.spec();
+        assert_eq!(
+            (
+                spec.sample_rate,
+                spec.channels,
+                spec.bits_per_sample,
+                spec.sample_format
+            ),
+            (48_000, 2, 32, hound::SampleFormat::Float)
+        );
+        assert_eq!(wav.duration(), expected);
+        // Independent four-bar prints joined at the four-bar seam; the full
+        // length is rounded once and the 137 BPM seam gets its one pad frame.
+        let bpm: f64 = bpm_text.parse().unwrap();
+        let mut rendered = Vec::new();
+        for rack in &racks {
+            rendered.extend(rack.render(bpm, 48_000, None).unwrap());
+        }
+        if bpm_text == "137" {
+            assert_eq!(rendered.len(), expected as usize - 1);
+        }
+        if rendered.len() < expected as usize {
+            rendered.resize(expected as usize, [0.0; 2]);
+        } else {
+            rendered.truncate(expected as usize);
+        }
+        let actual: Vec<f32> = wav.samples::<f32>().map(Result::unwrap).collect();
+        assert!(actual.into_iter().eq(rendered.into_iter().flatten()));
+    }
+}

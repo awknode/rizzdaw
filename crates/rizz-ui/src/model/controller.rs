@@ -280,6 +280,27 @@ impl DocumentController {
         Ok(true)
     }
 
+    /// Commit a validated routing transaction, including any new bus and
+    /// native inserts, as a single undo step. The host computes it synchronously.
+    pub fn commit_routing(&mut self, label: &str, next: Document) -> Result<(), String> {
+        let current = self.document();
+        if self.undo.in_gesture()
+            || next.meta() != current.meta()
+            || next.tracks().len() < current.tracks().len()
+            || next
+                .tracks()
+                .iter()
+                .zip(current.tracks())
+                .any(|(a, b)| a.id() != b.id())
+            || rizz_core::validate::has_errors(&rizz_core::validate(&next))
+        {
+            return Err("Cannot apply this routing change to the current project".into());
+        }
+        self.undo.push(label, Arc::new(next));
+        self.after_document_change();
+        Ok(())
+    }
+
     /// Stage opaque track and clip data together, preserving clip identities,
     /// tie order and selection. Can participate in a host gesture (e.g. paste).
     ///
@@ -318,6 +339,68 @@ impl DocumentController {
 
     fn reproject(&mut self) {
         self.view = project(self.undo.current(), &self.media_order);
+    }
+
+    /// Install a verified instrument print in one history entry. An intervening
+    /// edit followed by Undo can restore the same Arc, but not its generation.
+    pub fn replace_forge_print(
+        &mut self,
+        expected: &Arc<Document>,
+        generation: u64,
+        replacement: &rizz_core::Track,
+        media: &rizz_core::MediaRef,
+        label: &str,
+    ) -> Result<(), String> {
+        if !Arc::ptr_eq(expected, self.document())
+            || self.edit_generation() != Some(generation)
+            || self.undo.in_gesture()
+        {
+            return Err("Project changed during Forge render".into());
+        }
+        let mut tracks = expected.tracks().to_vec();
+        let current = tracks
+            .iter_mut()
+            .find(|t| t.id() == replacement.id())
+            .ok_or("Missing Forge owner")?;
+        let ([before], [after], Some(slot), Some(next_slot)) = (
+            current.clips(),
+            replacement.clips(),
+            current.native_instrument(),
+            replacement.native_instrument(),
+        ) else {
+            return Err("Expected a single verified Forge instrument".into());
+        };
+        if !slot.enabled
+            || !next_slot.enabled
+            || slot.id != next_slot.id
+            || before.id() != after.id()
+            || after.media() != media.id()
+            || expected.media().contains_key(&media.id())
+        {
+            return Err("Forge identity or media conflict".into());
+        }
+        // Only the printed clip and instrument inputs may change. Keep all
+        // mixer settings, inserts, selection and previous media for undo.
+        let updated = (**current)
+            .clone()
+            .with_native_instrument(Some(next_slot.clone()))
+            .with_passthrough(replacement.passthrough().clone())
+            .with_clips(vec![after.clone()]);
+        if updated != *replacement {
+            return Err("Unrelated changes in Forge print".into());
+        }
+        *current = Arc::new(updated);
+        let next = expected
+            .as_ref()
+            .clone()
+            .with_tracks(tracks)
+            .with_media(Arc::new(media.clone()));
+        if rizz_core::validate::has_errors(&rizz_core::validate(&next)) {
+            return Err("Invalid Forge edit · original preserved".into());
+        }
+        self.undo.push(label, Arc::new(next));
+        self.after_document_change();
+        Ok(())
     }
 
     /// Install one offline track render or restore its original sources.
@@ -470,6 +553,7 @@ impl DocumentController {
             "Compressor" | "compressor" => DeviceKind::Builtin(BuiltinKind::Compressor),
             other => DeviceKind::Builtin(
                 BuiltinKind::from_label(other)
+                    .filter(|&kind| !rizz_dsp::builtin_params(kind).is_empty())
                     .ok_or_else(|| format!("Unknown device “{other}”"))?,
             ),
         };

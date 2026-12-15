@@ -39,7 +39,7 @@ fn parameters(slot: DeviceSlot, changes: &Value) -> Result<DeviceSlot, String> {
     Ok(slot.with_params(params))
 }
 
-pub(super) fn edit(doc: &Document, a: &Value, op: &str) -> Result<Document, String> {
+pub fn edit(doc: &Document, a: &Value, op: &str) -> Result<Document, String> {
     let track = a["track"]
         .as_str()
         .map(|s| track_index(doc, s))
