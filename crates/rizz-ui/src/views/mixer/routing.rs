@@ -34,7 +34,11 @@ pub struct Route {
 pub enum RoutingEdit {
     Add(Bus),
     Rename(TrackId, String),
-    Recipe(&'static str),
+    Recipe {
+        name: &'static str,
+        source: TrackId,
+        revision: u64,
+    },
     Intent(crate::vm::mixer::Intent),
     Send {
         track: TrackId,
@@ -42,6 +46,69 @@ pub enum RoutingEdit {
         destination: Option<TrackId>,
         db: f32,
     },
+}
+
+/// Preview from the same revision and role-filtered source list that will
+/// be checked again by the session. Include positions to disambiguate names.
+pub(super) fn duck_preview(
+    ui: &mut Ui,
+    name: &str,
+    strip: &crate::vm::mixer::Strip,
+    routes: &HashMap<TrackId, Route>,
+) -> bool {
+    ui.set_width(260.);
+    let ids = crate::vm::mixer::recipe_targets(
+        name,
+        strip.track,
+        strip.sources.iter().filter_map(|(id, label)| {
+            routes
+                .get(id)
+                .is_some_and(|r| r.bus == Bus::Track)
+                .then_some((*id, label.as_str()))
+        }),
+    );
+    let Some((index, (_, source))) = strip
+        .sources
+        .iter()
+        .enumerate()
+        .find(|(_, (id, _))| *id == strip.track)
+    else {
+        return false;
+    };
+    let ghost = name == "ghost_kick_pump";
+    ui.strong(format!("Trigger · {}. {source}", index + 1));
+    if ghost {
+        ui.colored_label(
+            WARNING,
+            "Mutes this track and its post-fader sends. Use a dedicated kick.",
+        );
+    }
+    ui.separator();
+    if ids.len() == 1 {
+        ui.label("No matching tracks to duck");
+        return false;
+    }
+    if ids.len() > 32 {
+        ui.label("Too many matches. Choose up to 31 targets in a CLI recipe.");
+        return false;
+    }
+    ui.label(format!("Duck {} tracks", ids.len() - 1));
+    egui::ScrollArea::vertical()
+        .max_height(210.)
+        .show(ui, |ui| {
+            for (i, (id, label)) in strip.sources.iter().enumerate() {
+                if ids[1..].contains(id) {
+                    ui.label(format!("{}. {label}", i + 1));
+                }
+            }
+        });
+    ui.separator();
+    ui.button(if ghost {
+        "Mute trigger and apply"
+    } else {
+        "Apply duck"
+    })
+    .clicked()
 }
 
 pub(super) fn send(

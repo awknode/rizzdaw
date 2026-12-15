@@ -169,9 +169,33 @@ impl MixerView {
                 }
                 ui.separator();
                 ui.label("Recipes · selected track");
+                let Some((routes, source, strip)) = self.routes.as_ref().and_then(|routes| {
+                    let id = self.selected?;
+                    let route = routes.get(&id)?;
+                    (route.bus == Bus::Track).then_some((routes, id, self.strips.get(&id)?))
+                }) else {
+                    ui.weak("Select a source track first");
+                    return;
+                };
                 for &(name, label, hint) in crate::vm::mixer::RECIPES {
-                    if ui.button(label).on_hover_text(hint).clicked() {
-                        self.routing_edit = Some(RoutingEdit::Recipe(name));
+                    let apply = if matches!(name, "ghost_kick_pump" | "kick_bass_duck") {
+                        ui.push_id((strip.revision, source, name), |ui| {
+                            let menu = ui.menu_button(label, |ui| {
+                                routing::duck_preview(ui, name, strip, routes)
+                            });
+                            menu.response.on_hover_text(hint);
+                            menu.inner == Some(true)
+                        })
+                        .inner
+                    } else {
+                        ui.button(label).on_hover_text(hint).clicked()
+                    };
+                    if apply {
+                        self.routing_edit = Some(RoutingEdit::Recipe {
+                            name,
+                            source,
+                            revision: strip.revision,
+                        });
                         ui.close();
                     }
                 }
