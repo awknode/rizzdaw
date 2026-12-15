@@ -3,7 +3,8 @@
 Use `plan` before `apply`. These actions accept a track UUID or unique name
 and enabled local built-in inserts by UUID, palette name or stable type.
 Use UUIDs for repeated inserts. Only continuous registry keys are eligible;
-host tempo, discrete parameters, plug-ins, Forge and rack macros are excluded.
+host tempo, discrete parameters, plug-ins and Forge are excluded. Rack macros
+are available to `automate` only.
 
 ```json
 {"version":1,"actions":[
@@ -21,6 +22,24 @@ and swing is zero. Both default to bipolar. `follower` is unipolar, with
 `from` required, 10 ms attack, 100 ms release, 0 dB gain and no focus.
 Self-keys and feedback through outputs, sends, sidechains or other followers
 are rejected. Existing assignments retain their IDs and order.
+
+### Rack automation
+
+Use `rack:macro.1` through `rack:macro.8` on a track with a music rack.
+The rack must be active and the macro mapped to an enabled continuous
+control with distinct endpoints. A reversed mapping is valid: a value of
+0 selects the first endpoint and 1 selects the second, regardless of order.
+Use normalized 0–1 values for points or generator bounds.
+
+```json
+{"op":"automate","track":"Bass","target":"rack:macro.8","points":[{"tick":0,"value":0.25},{"tick":960,"value":1}]}
+```
+
+Each write replaces just that macro's curve. Use `"points":[]` to remove
+it, even after disabling its stage, while the rack is still present.
+The same timing and generator rules below apply to macros and devices.
+
+### Device automation and curve timing
 
 Device automation replaces one lane. Flow supports 64 effect lanes across
 the project, including master and dormant lanes. Replace a lane in place

@@ -367,6 +367,199 @@ fn reopened_lfo_follower_and_generated_lane_change_audio_on_the_musical_grid() {
     );
 }
 
+mod rack_curves {
+    use super::*;
+    use rizz_engine::{
+        automation::Shape,
+        mix::{MusicRack, RackChain, RackControl, RackStage},
+        rack::macro_lanes::{KEY, Lanes},
+    };
+
+    fn fixture() -> MusicRack {
+        let stage = RackStage {
+            kind: BuiltinKind::GainPan,
+            enabled: true,
+            params: [
+                (
+                    "pan".into(),
+                    RackControl {
+                        value: 0.,
+                        mapping: Some((0, -1., 1.)),
+                    },
+                ),
+                (
+                    "gain_db".into(),
+                    RackControl {
+                        value: 0.,
+                        mapping: Some((7, 0., -24.)),
+                    },
+                ),
+            ]
+            .into(),
+        };
+        MusicRack {
+            version: 1,
+            name: "Motion".into(),
+            bypass: false,
+            instrument: false,
+            labels: Default::default(),
+            macros: [0.5; 8],
+            chains: vec![RackChain {
+                name: "Dry".into(),
+                mute: false,
+                gain_db: 0.,
+                pan: 0.,
+                tone: serde_json::from_value(json!("Silk")).unwrap(),
+                keys: [0, 127],
+                velocities: [1, 127],
+                transpose: 0,
+                swing: 0.,
+                beats: 1,
+                stages: vec![stage],
+            }],
+        }
+    }
+
+    fn fields(doc: &Document) -> Value {
+        serde_json::from_str(doc.tracks()[0].passthrough().as_json().unwrap()).unwrap()
+    }
+
+    // Each transaction starts with a fresh input file and no output file.
+    fn input(doc: &Document, rack: &MusicRack) -> Song {
+        let mut song = Song::new();
+        let mut data = fields(doc);
+        data[MusicRack::KEY] = json!(rack);
+        let mut tracks = doc.tracks().to_vec();
+        tracks[0] = (*tracks[0])
+            .clone()
+            .with_passthrough(Passthrough::from_json(data.to_string()))
+            .into();
+        song.doc = doc.clone().with_tracks(tracks);
+        save_atomic(
+            &song.dir.path().join("in.rizz"),
+            &song.doc,
+            &Default::default(),
+            &NoCodec,
+            &Default::default(),
+        )
+        .unwrap();
+        song
+    }
+
+    fn action(n: u8, points: Value) -> Value {
+        json!({"op":"automate","track":"Bass","target":format!("rack:macro.{n}"),"points":points})
+    }
+
+    #[test]
+    fn replace_and_clear_reopened_macros_without_losing_siblings() {
+        let rack = fixture();
+        let song = input(&Song::new().doc, &rack);
+        let one = action(
+            1,
+            json!([{"tick":17,"value":0.25},{"tick":337,"value":0.75}]),
+        );
+        let eight = action(8, json!([{"tick":31,"value":0.5}]));
+        let first = song.run(json!([one, eight, generated("triangle")]));
+        let bank = Lanes::read(&first.tracks()[0]).unwrap();
+        assert_eq!(bank.lanes.len(), 2);
+        assert_eq!(bank.lanes[0].target, "rack.macro.1");
+        assert_eq!(bank.lanes[0].at(177), Some(0.5));
+        assert_eq!(bank.lanes[1].target, "rack.macro.8");
+        let square = json!({"op":"automate","track":"Bass","target":"rack:macro.8","generator":{"shape":"square","min":0,"max":1,"from_tick":17,"to_tick":400,"period":"1/8T"}});
+        let changed = input(&first, &rack).run(json!([square]));
+        let next = Lanes::read(&changed.tracks()[0]).unwrap();
+        assert_eq!(next.lanes.len(), 2);
+        assert_eq!(next.lanes[0], bank.lanes[0]);
+        let points = &next.lanes[1].points;
+        assert!(points.iter().all(|p| p.shape == Shape::Step));
+        assert_eq!(
+            points.iter().map(|p| (p.tick, p.value)).collect::<Vec<_>>(),
+            [(17, 1.), (177, 0.), (337, 1.), (400, 1.)]
+        );
+        let remaining = input(&changed, &rack).run(json!([action(1, json!([]))]));
+        assert_eq!(
+            Lanes::read(&remaining.tracks()[0]).unwrap().lanes,
+            &next.lanes[1..]
+        );
+        let mut disabled = rack.clone();
+        disabled.chains[0].stages[0].enabled = false;
+        let dormant = input(&remaining, &disabled);
+        dormant.reject(json!([eight]));
+        let cleared = dormant.run(json!([action(8, json!([]))]));
+        let mut expected = fields(&first);
+        expected.as_object_mut().unwrap().remove(KEY);
+        expected[MusicRack::KEY] = json!(disabled);
+        assert_eq!(expected["vendor.keep"], 42);
+        assert_eq!(fields(&cleared), expected);
+    }
+
+    #[test]
+    fn invalid_macro_writes_publish_nothing() {
+        let doc = Song::new().doc;
+        let valid = action(8, json!([{"tick":0,"value":0.5}]));
+        for case in ["bypass", "disabled", "constant", "unmapped", "discrete"] {
+            let mut rack = fixture();
+            let stage = &mut rack.chains[0].stages[0];
+            match case {
+                "bypass" => rack.bypass = true,
+                "disabled" => stage.enabled = false,
+                "constant" => stage.params.get_mut("gain_db").unwrap().mapping = Some((7, 0., 0.)),
+                "unmapped" => stage.params.get_mut("gain_db").unwrap().mapping = None,
+                _ => {
+                    stage.kind = BuiltinKind::Filter;
+                    stage.params = [(
+                        "mode".into(),
+                        RackControl {
+                            value: 0.,
+                            mapping: Some((7, 0., 1.)),
+                        },
+                    )]
+                    .into();
+                }
+            }
+            rack.validate().unwrap();
+            let song = input(&doc, &rack);
+            let ops = json!([generated("triangle"), valid]);
+            song.call(&ops, false, false);
+            song.reject(ops);
+        }
+        let song = input(&doc, &fixture());
+        for target in [
+            "rack:macro.0",
+            "rack:macro.01",
+            "rack:macro.9",
+            "rack:macro.2",
+            "forge:filter1.cutoff",
+        ] {
+            let mut bad = valid.clone();
+            bad["target"] = json!(target);
+            song.reject(json!([valid, bad]));
+        }
+        for value in [-0.01, 1.01] {
+            song.reject(json!([valid, action(1, json!([{"tick":0,"value":value}]))]));
+        }
+    }
+
+    #[test]
+    fn inverted_gain_matches_manual_endpoints_on_either_side_of_tick_480() {
+        let doc = Song::new().doc;
+        let mut rack = fixture();
+        let song = input(&doc, &rack);
+        let pcm=render_controls(song.run(json!([{"op":"automate","track":"Bass","target":"rack:macro.8","generator":{"shape":"square","min":0,"max":1,"from_tick":0,"to_tick":960,"period":"1/4"}}])));
+        // At 120 BPM the half-period lands on frame 12000. Compare steady
+        // windows well beyond the 20 ms gain smoother against manual renders.
+        let level = |x: &[f32], at| x[at..at + 512].iter().map(|v| v.abs()).sum::<f32>();
+        for (at, value) in [(9000, 1.), (16000, 0.)] {
+            rack.macros[7] = value;
+            let reference = render_controls(input(&doc, &rack).doc);
+            let expected = level(&reference, at);
+            assert!(expected > 0.001);
+            assert!((level(&pcm, at) / expected - 1.).abs() < 0.001);
+        }
+        assert!((level(&pcm, 9000) / level(&pcm, 16000) - 10_f32.powf(-24. / 20.)).abs() < 0.001);
+    }
+}
+
 fn route(source: Value) -> Value {
     json!({"op":"modulate","track":"Bass","source":source,"targets":[{"device":"Filter","param":"freq_hz","depth":0.5}]})
 }
