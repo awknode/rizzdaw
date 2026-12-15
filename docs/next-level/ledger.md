@@ -320,7 +320,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Effects + Audio | accepted | [Review](../evidence/T-276-review-linux.md): 66 registry tests, 209 combined passes at `2d5d355`, 170 CLI passes and both MCP probes at `6bfc35a`. Saved edits and reprints, all controls, rack mappings and graph guards |
-| V13 | T-277 | A | Audio | active | [Zero-tick gate](../evidence/T-277-review-linux.md): `e7d9585c` J1 33.545× offline vs 40×. 20 stereo files identical. `e0714565` fixes the formatter path; `fd884752` includes prepared sine and compatible live cutoff edits in the scalar comparison |
+| V13 | T-277 | A | Audio + Studio | active | [Prepared sine](../evidence/T-277-review-linux.md) `fd884752`: 35.883× offline vs 40×, 2.714% core. 20 stereo files and 243 hashes identical. Direct mask `31161dde` and Low pair `80450411` in separate verification |
 | K2 | T-278 | F → A | Studio | review | NL2 `8021bdc` scale lock, raw releases, fold, degree transpose and medium-width Generate access |
 | K3 | T-279 | F → A | Studio | review | NL2 `90bfdf7` chord stamps, pentatonic triads, progressions and strum |
 | K6 | T-280 | F → A | Studio | review | NL2 `167700d` step editing, project-scoped drafts and round trip. Slide waits on K4 |
@@ -335,9 +335,11 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | A8 | T-289 | Effects + lead | Audio + Studio | active | NL2 only, `95f6477a` from `068d7811`. Eight revision-bound dry-run templates. Compressed-copy rebind and seven saved-state corrections pending runtime verification |
 | G2 | T-290 | Audio + lead | Effects | active | NL2 only, `54944bd5` from `ba57369b`. Glass Viaduct: repeated seed 7 masters identical, −10.41 LUFS overall, −8.86 in the drop. Reese contrast 8.92–9.87 dB against ≤0.035 dB absolute at zero depth. Compiled registration under test |
 | D1 | T-291 | Studio | Audio | review | `0f2b4f39` → `b2767967`. Five guides and the Make it wobble tour. Site build and keyboard checks passed. G7 showcase and Windows captures outstanding |
-| G3 | T-292 | Studio + lead | Audio | active | NL2 `1c6c589c` from `800e9fbf`. House, techno and UK garage packs. Includes K7 variations in both generation paths |
+| G3 | T-292 | Studio + lead | Audio | active | NL2 `3cfc64a9` from `800e9fbf`. House, techno and UK garage packs. Includes K7 variations in both generation paths |
 | G4 | T-293 | Effects + lead | Audio | active | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass packs, pitch steps before K4 |
-| K5 | T-294 | Audio + lead | Studio + Effects | active | NL2 `b19b1684` from `800e9fbf`. Compile-time MIDI transforms, wire guards, linked freeze and saved Forge rebind; runtime verification pending |
+| K5 | T-294 | Audio + lead | Studio + Effects | active | NL2 `3751c994` from `800e9fbf`. Compile-time MIDI transforms, wire guards, linked freeze and saved Forge rebind. Verification pin `b19b1684` predates the linked media reference fix |
+| K4 | T-295 | Studio | Audio | review | NL2 `eba8d695` from `800e9fbf`. Pattern v2 draft, schema and fixture only. Playback and editing pending |
+| G5 | T-296 | Effects | A | active | NL2 `cd981cf6` from `800e9fbf`. Lo-fi, synthwave and ambient studies. Keys bus, stochastic noise and K5 Arp support pending |
 
 ### Effects and styles design, routing graph · local acceptance
 

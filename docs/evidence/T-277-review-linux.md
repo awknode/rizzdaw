@@ -303,3 +303,33 @@ isolates the shared clock and route traversal without filter work. The
 separate `forge-profile` full chain measured 15.19 ms median mean and
 113.34 ms worst. Heavy still misses deadlines; even direct synthesis
 exceeds the 250 µs budget for the whole J1 block at 40×.
+
+## Prepared shared transport sine · `fd884752` · 2026-12-15
+
+`nl1-sineclock-8052e3e530` ran the pristine task tree
+`9bfeb919eff9d562adb01c1e9b25afc88982fd92` from
+`fd884752ec8398124cf73949ffbc12518ad7fe0d`. The prepared path applies to
+shared transport sine sources with a positive tick period. The scalar
+comparisons cover absolute grid edges, other clocks, rate-pattern, route
+and fine-tuning changes, and live cutoff edits. All three oracle tests
+passed in debug and release. Studio independently reviewed the change.
+
+Formatting, strict DSP, engine and standalone perf Clippy, the perf tests,
+LFO, rate pattern, transport, Forge, modulation, routing time and allocation
+checks passed: 177 Rust test executions, 0 failed, 2 ignored. The ignored
+focus diagnostic was also invoked explicitly in release three times. The
+243 focus hashes and final cutoff readings matched `7dd1a3c7`. The 20
+frozen stereo files had zero changed samples. The direct refresh mask and
+the prepared low-pass experiment are outside this comparison.
+
+| Ordinary `forge`, three repetitions | Median offline | Median mean ms | Worst ms | Median core |
+|---|---:|---:|---:|---:|
+| J1 | 35.883× | 0.271420 | 4.532615 | 2.714% |
+| Heavy | 1.052× | 9.903170 | 25.817478 | 99.032% |
+
+The three J1 runs were 34.890×, 35.883× and 35.901×. The direct J1
+median fell from 281.24 to 263.53 µs/block and the paired `zero − fixed`
+median from 33.75 to 19.70 µs. Heavy's median mean rose slightly from
+9.787447 ms. The separate `forge-profile` chain measured 9.864799 ms median
+mean and 28.328784 ms worst. Keep the J1 improvement for comparison. J1
+remains below 40× and Heavy continues to miss the 10 ms callback deadline.
