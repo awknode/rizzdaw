@@ -110,6 +110,49 @@ fn welcome_desktop_keyboard_and_modal_cancel_pending_work() {
 }
 
 #[test]
+fn switching_starters_expires_the_cache_and_retires_a_late_song() {
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = desktop(dir.path());
+    h.get_by_label("Start from a style").click();
+    h.run_steps(4);
+    let (tx, rx) = mpsc::channel();
+    let cancel = Arc::<AtomicBool>::default();
+    let w = &mut h.state_mut().0;
+    std::fs::write(&w.cli, b"fixture").unwrap();
+    w.cache = Some((stamp(&w.cli).unwrap(), vec![[0.; 2]; 100]));
+    w.worker = Some(Job {
+        rx,
+        cancel: cancel.clone(),
+    });
+    h.run_steps(3);
+    assert!(h.state().0.cache.is_some());
+    h.get_by_label("Dubstep").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(cancel.load(Ordering::Acquire));
+    assert!(tx.send(Ok(Ready::Song("late.rizz".into()))).is_err());
+    let w = &h.state().0;
+    assert_eq!(w.style, Starter::PressureLock);
+    assert!(w.cache.is_none() && w.worker.is_none());
+    h.get_by_label("F minor · 140 BPM · 64 bars");
+    h.get_by_label("Preview 10 seconds");
+    h.get_by_label("Create song");
+    h.get_by_label("Glass Orchard").click();
+    h.run_steps(4);
+    assert_eq!(h.state().0.style, Starter::Orchard);
+    assert!(
+        h.state()
+            .1
+            .as_ref()
+            .unwrap()
+            .session
+            .project_path()
+            .is_none()
+    );
+}
+
+#[test]
 fn welcome_replaced_blank_project_discards_queued_result() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let mut h = desktop(dir.path());
@@ -234,7 +277,9 @@ fn real_companion_preview_creation_and_existing_target() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let root = dir.path().join("Style songs");
     let cancel = AtomicBool::new(false);
-    let Ready::Preview(version, frames) = generate(&cli, &root, true, &cancel).unwrap() else {
+    let Ready::Preview(version, frames) =
+        generate_style(&cli, &root, Starter::Orchard, true, &cancel).unwrap()
+    else {
         panic!("expected stereo preview")
     };
     assert_eq!(frames.len(), 480_000);
@@ -249,7 +294,8 @@ fn real_companion_preview_creation_and_existing_target() {
     std::fs::write(&w.cli, b"replacement").unwrap();
     w.invalidate();
     assert!(w.cache.is_none());
-    let Ready::Song(path) = generate(&cli, &root, false, &cancel).unwrap() else {
+    let Ready::Song(path) = generate_style(&cli, &root, Starter::Orchard, false, &cancel).unwrap()
+    else {
         panic!("expected project")
     };
     let before = std::fs::read(&path).unwrap();
