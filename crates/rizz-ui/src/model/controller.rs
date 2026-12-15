@@ -280,6 +280,27 @@ impl DocumentController {
         Ok(true)
     }
 
+    /// Commit a validated routing transaction, including any new bus and
+    /// native inserts, as a single undo step. The host computes it synchronously.
+    pub fn commit_routing(&mut self, label: &str, next: Document) -> Result<(), String> {
+        let current = self.document();
+        if self.undo.in_gesture()
+            || next.meta() != current.meta()
+            || next.tracks().len() < current.tracks().len()
+            || next
+                .tracks()
+                .iter()
+                .zip(current.tracks())
+                .any(|(a, b)| a.id() != b.id())
+            || rizz_core::validate::has_errors(&rizz_core::validate(&next))
+        {
+            return Err("Cannot apply this routing change to the current project".into());
+        }
+        self.undo.push(label, Arc::new(next));
+        self.after_document_change();
+        Ok(())
+    }
+
     /// Stage opaque track and clip data together, preserving clip identities,
     /// tie order and selection. Can participate in a host gesture (e.g. paste).
     ///
@@ -470,6 +491,7 @@ impl DocumentController {
             "Compressor" | "compressor" => DeviceKind::Builtin(BuiltinKind::Compressor),
             other => DeviceKind::Builtin(
                 BuiltinKind::from_label(other)
+                    .filter(|&kind| !rizz_dsp::builtin_params(kind).is_empty())
                     .ok_or_else(|| format!("Unknown device “{other}”"))?,
             ),
         };

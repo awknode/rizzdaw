@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
-use rizz_core::BuiltinKind::{Compressor, Filter, GainPan};
+use rizz_core::BuiltinKind::{Compressor, Filter, GainPan, Multiband, Reverb};
 use rizz_core::time::TICKS_PER_BAR;
 use rizz_core::{
     BuiltinKind, Clip, ClipId, Db, DeviceId, DeviceKind, DeviceSlot, Document, FadeShape,
@@ -47,18 +47,13 @@ fn channel(seed: usize) -> Vec<f32> {
     samples
 }
 
-fn slot(id: u128, kind: BuiltinKind) -> Arc<DeviceSlot> {
-    // Continuous parameters only; enum-valued modes retain their defaults.
-    let params = match kind {
-        Filter => ParamValues::new().with("freq_hz", 4_000.0).with("q", 0.9),
-        Compressor => ParamValues::new()
-            .with("threshold_db", -24.0)
-            .with("ratio", 4.0),
-        GainPan => ParamValues::new().with("gain_db", -1.0).with("pan", 0.1),
-        // The fixture builds only the three kinds above; the Inspire device
-        // catalog extended BuiltinKind beyond this match.
-        _ => unreachable!("perf fixture uses only filter, compressor and gain-pan"),
-    };
+fn compressor() -> ParamValues {
+    ParamValues::new()
+        .with("threshold_db", -24.0)
+        .with("ratio", 4.0)
+}
+
+fn slot(id: u128, kind: BuiltinKind, params: ParamValues) -> Arc<DeviceSlot> {
     Arc::new(
         DeviceSlot::new(DeviceId::from_u128(id), DeviceKind::Builtin(kind)).with_params(params),
     )
@@ -68,18 +63,28 @@ fn label(lane: usize) -> String {
     format!("Pulse {:02}", lane + 1)
 }
 
-fn document(dir: &Path) -> Result<Document> {
+const CLASSIC: &str = "RizzDAW performance v1";
+const INSPIRE: &str = "RizzDAW performance Inspire v1";
+
+fn document(dir: &Path, inspire: bool) -> Result<Document> {
+    let mut master = vec![slot(BASE + 1, Compressor, compressor())];
+    if inspire {
+        master.push(slot(BASE + 2, Reverb, ParamValues::new().with("mix", 15.0)));
+        master.push(slot(
+            BASE + 3,
+            Multiband,
+            ParamValues::new().with("low_ratio", 3.0),
+        ));
+    }
     let mut doc = Document::new(ProjectMeta::new(
         ProjectId::from_u128(BASE),
-        "RizzDAW performance v1",
+        if inspire { INSPIRE } else { CLASSIC },
         "2026-01-01T00:00:00Z",
         env!("CARGO_PKG_VERSION"),
     ))
     .with_sample_rate_hint(RATE)
     .with_loop(Some((Ticks(0), END)), true)?
-    .with_master(Arc::new(
-        MasterBus::new().with_devices(vec![slot(BASE + 1, Compressor)]),
-    ));
+    .with_master(Arc::new(MasterBus::new().with_devices(master)));
     for lane in 0..TRACKS {
         let id = BASE + 100 * (lane + 1) as u128;
         let name = label(lane);
@@ -98,9 +103,17 @@ fn document(dir: &Path) -> Result<Document> {
         let mut track = Track::new(TrackId::from_u128(id + 1), name, Rgb::new(38, 160, 210))
             .with_volume_db(Db::new(-12.0).context("track volume")?)?
             .with_devices(vec![
-                slot(id + 2, Filter),
-                slot(id + 3, Compressor),
-                slot(id + 4, GainPan),
+                slot(
+                    id + 2,
+                    Filter,
+                    ParamValues::new().with("freq_hz", 4_000.0).with("q", 0.9),
+                ),
+                slot(id + 3, Compressor, compressor()),
+                slot(
+                    id + 4,
+                    GainPan,
+                    ParamValues::new().with("gain_db", -1.0).with("pan", 0.1),
+                ),
             ]);
         for bar in 0..CLIPS {
             let clip = Clip::new(
@@ -119,6 +132,14 @@ fn document(dir: &Path) -> Result<Document> {
 }
 
 pub fn generate(dir: &Path) -> Result<()> {
+    generate_project(dir, false)
+}
+
+pub fn generate_inspire(dir: &Path) -> Result<()> {
+    generate_project(dir, true)
+}
+
+fn generate_project(dir: &Path, inspire: bool) -> Result<()> {
     // Do not clobber a user project or generated files from an earlier run.
     fs::create_dir(dir).context("fixture requires a new directory")?;
     let dir = dir.canonicalize()?;
@@ -130,7 +151,7 @@ pub fn generate(dir: &Path) -> Result<()> {
             WavFormat::Int16,
         )?;
     }
-    let doc = document(&dir)?;
+    let doc = document(&dir, inspire)?;
     let path = dir.join(PROJECT);
     save_atomic(
         &path,
@@ -153,7 +174,11 @@ pub fn load(dir: &Path) -> Result<Arc<Document>> {
     ensure!(
         !loaded.read_only
             && loaded.warnings.is_empty()
-            && *loaded.document == document(&dir.canonicalize()?)?,
+            && *loaded.document
+                == document(
+                    &dir.canonicalize()?,
+                    loaded.document.meta().title == INSPIRE
+                )?,
         "fixture mismatch; generate into a new directory on this machine"
     );
     Ok(loaded.document)
@@ -196,6 +221,23 @@ pub fn plan(doc: &Document, cache: Arc<MediaCache>) -> Result<Arc<RenderPlan>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inspire_adds_two_master_processors_and_compiles() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("inspire-{}", ProjectId::new()));
+        generate_inspire(&dir)?;
+        let doc = load(&dir)?;
+        assert_eq!(doc.meta().title, INSPIRE);
+        let devices = doc.master().devices();
+        assert_eq!(devices.len(), 3);
+        for (device, kind) in devices.iter().zip([Compressor, Reverb, Multiband]) {
+            assert!(device.enabled());
+            assert_eq!(device.kind(), &DeviceKind::Builtin(kind));
+        }
+        plan(&doc, import(&doc)?)?;
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
 
     #[test]
     fn exact_workload_on_disk() -> Result<()> {

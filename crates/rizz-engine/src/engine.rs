@@ -301,6 +301,7 @@ impl Transport {
 /// [`crate::NullAudioIo`] / [`crate::OfflineRenderer`]) and call
 /// [`Engine::process_block`] once per callback.
 pub struct Engine {
+    prepared: crate::prepared::Receiver,
     cfg: EngineConfig,
     plans: Consumer<Arc<RenderPlan>>,
     cmds: Consumer<(u64, TransportCmd)>,
@@ -360,6 +361,7 @@ impl Engine {
             return Err(EngineError::InvalidConfig);
         }
         let (plan_tx, plan_rx) = RingBuffer::new(cfg.plan_queue_capacity);
+        let (prepared_tx, prepared) = crate::prepared::channel(cfg);
         let (cmd_tx, cmd_rx) = RingBuffer::new(cfg.command_queue_capacity);
         let (retire_tx, retire_rx) = RingBuffer::new(cfg.retire_queue_capacity);
         let (meter_tx, meter_rx) = RingBuffer::new(cfg.meter_queue_capacity);
@@ -367,6 +369,7 @@ impl Engine {
         let status = Arc::new(EngineStatus::new());
         status.set_stream_format(cfg.sample_rate, cfg.max_block as u32);
         let engine = Self {
+            prepared,
             cfg,
             plans: plan_rx,
             cmds: cmd_rx,
@@ -388,7 +391,7 @@ impl Engine {
         };
         Ok(EngineParts {
             engine,
-            handle: EngineHandle::new(plan_tx, cmd_tx, status, meter_rx, scope_rx),
+            handle: EngineHandle::new(prepared_tx, plan_tx, cmd_tx, status, meter_rx, scope_rx),
             retired: RetireQueue::new(retire_rx),
         })
     }
@@ -436,9 +439,15 @@ impl Engine {
         self.transport.position
     }
 
+    /// Driver stream reconfiguration, including a same-rate device change.
+    pub fn invalidate_playback(&mut self) {
+        self.prepared.invalidate();
+    }
+
     /// Driver helper: sets the playhead in samples (not while the audio
     /// thread runs elsewhere; the engine is `&mut`).
     pub fn set_position_samples(&mut self, pos: i64) {
+        self.prepared.invalidate();
         self.transport.seek_samples(pos);
     }
 
@@ -446,6 +455,7 @@ impl Engine {
     /// position **without** the start fade, so the very first sample is at
     /// full gain (R-ENG-06; the fade exists to avoid clicks in live play).
     pub fn start_without_fade(&mut self) {
+        self.prepared.invalidate();
         self.transport.playing = true;
         self.transport.stopping = false;
         self.transport.play_start = self.transport.position;
@@ -467,9 +477,19 @@ impl Engine {
     /// (R-RT-03). A host panic switches to silence-and-reset (§8); that last
     /// resort cannot make the panic machinery or its hook RT-safe.
     pub fn process_block(&mut self, out: &mut [&mut [f32]], frames: usize) {
+        self.process_with_tap(out, frames, None);
+    }
+
+    /// The optional offline tap borrows its destination for this call only.
+    pub(crate) fn process_with_tap(
+        &mut self,
+        out: &mut [&mut [f32]],
+        frames: usize,
+        tap: Option<(rizz_core::TrackId, &mut [[f32; 2]])>,
+    ) {
         let t0 = self.clock.now();
         let frames = frames.min(out.iter().map(|c| c.len()).min().unwrap_or(0));
-        let result = catch_unwind(AssertUnwindSafe(|| self.process_inner(out, frames)));
+        let result = catch_unwind(AssertUnwindSafe(|| self.process_inner(out, frames, tap)));
         if let Err(payload) = result {
             // Do not deallocate the payload on the audio thread.
             std::mem::forget(payload);
@@ -590,9 +610,82 @@ impl Engine {
         self.faulted = false;
     }
 
-    fn process_inner(&mut self, out: &mut [&mut [f32]], frames: usize) {
+    /// Private worker engine. Install once, replay linearly, and relinquish
+    /// exclusive access without ever reopening the plan's one-shot claim.
+    pub(crate) fn replay(
+        plan: RenderPlan,
+        target: i64,
+        current: impl Fn() -> bool,
+    ) -> Result<Arc<RenderPlan>, crate::SeekError> {
+        use crate::SeekError;
+        use rizz_core::engine_api::EngineCommandSink;
+        let cfg = plan.config();
+        let EngineParts {
+            mut engine,
+            mut handle,
+            ..
+        } = Self::create(cfg).map_err(|_| SeekError::InvalidPlan)?;
+        handle
+            .submit_plan(Arc::new(plan))
+            .map_err(|_| SeekError::InvalidPlan)?;
+        engine.process_block(&mut [], 0);
+        engine.transport.loop_samples = None;
+        engine.start_without_fade();
+        let mut discard = vec![0.; cfg.max_block];
+        while engine.position_samples() < target {
+            if !current() {
+                return Err(SeekError::Stale);
+            }
+            let before = engine.position_samples();
+            let n = (target - before).min(cfg.max_block as i64) as usize;
+            engine.process_block(&mut [&mut discard], n);
+            if engine.is_faulted() || engine.position_samples() != before + n as i64 {
+                return Err(SeekError::InvalidPlan);
+            }
+        }
+        engine.active.take().ok_or(SeekError::InvalidPlan)
+    }
+
+    fn install_prepared(&mut self) {
+        if self.holding.is_some() {
+            return;
+        }
+        let Some((plan, sample)) = self.prepared.take() else {
+            return;
+        };
+        let Some(sample) = sample else {
+            self.retire_plan(plan);
+            return;
+        };
+        // The worker already claimed and primed every device. Neither hand_over
+        // nor seek_samples is appropriate: both would destroy replayed history.
+        let mut transport = Transport::new(self.cfg.sample_rate);
+        transport.install_plan(None, &plan);
+        // This is a seek within the same revision, not an ordinary document
+        // install. Keep a runtime loop (including an explicit disable) while
+        // using the linear prefix that was replayed without any wraps.
+        transport.loop_override = self.transport.loop_override;
+        transport.resolve_loop(Some(&plan));
+        transport.position = sample;
+        transport.play_start = sample;
+        transport.playing = true;
+        transport.fade_pos = transport.fade_len;
+        self.transport = transport;
+        if let Some(old) = self.active.replace(plan) {
+            self.retire_plan(old);
+        }
+        self.faulted = false;
+    }
+
+    fn process_inner(
+        &mut self,
+        out: &mut [&mut [f32]],
+        frames: usize,
+        mut tap: Option<(rizz_core::TrackId, &mut [[f32; 2]])>,
+    ) {
         // 1. Bound both drains even under concurrent refills. Snapshot
         // commands first so plans submitted before them are visible too.
+        let prepared = self.prepared.pending();
         let commands = self.cmds.slots();
         let ready = self.swap_plans(self.plans.slots());
         // 2. Transport commands.
@@ -605,6 +698,9 @@ impl Engine {
                 break;
             };
             self.transport.apply(order, cmd, plan, self.installed);
+        }
+        if prepared && ready {
+            self.install_prepared();
         }
         // 3. Never-stall fallback (R-RT-03).
         if self.faulted || self.active.is_none() {
@@ -623,8 +719,8 @@ impl Engine {
         let Some(plan) = active.as_deref() else {
             return;
         };
-        // SAFETY: the active plan was claimed by this engine in `swap_plans` and
-        // no other reference into its state exists during this call.
+        // SAFETY: the active plan was claimed in swap_plans or moved from
+        // the consumed private replay engine. No other RT borrow survives.
         let rt = unsafe { plan.rt_mut() };
         if let Some(stream) = &mut rt.stream {
             stream.begin(transport.seek_serial);
@@ -647,10 +743,25 @@ impl Engine {
             );
             if std::mem::take(&mut transport.reset_mix) {
                 rt.history.reset();
-                for t in &mut rt.tracks {
+                for (t, info) in rt.tracks.iter_mut().zip(&plan.tracks) {
+                    if let Some(modulation) = &mut t.modulation {
+                        modulation.reset();
+                    }
                     t.pdc.reset();
                     t.clip_delay.reset();
                     t.signal_delay.reset();
+                    for (device, descriptor) in t.devices.iter_mut().zip(&info.devices) {
+                        if let Some(key) = &mut device.key {
+                            if let Some(meter) = &descriptor.key_peak {
+                                meter.reset();
+                            }
+                            key.main_delay.reset();
+                            key.input.delay.reset();
+                            if let Some(p) = &mut device.proc {
+                                p.reset_detector();
+                            }
+                        }
+                    }
                     for input in t.inputs.iter_mut().chain(&mut t.side) {
                         input.delay.reset();
                     }
@@ -661,7 +772,10 @@ impl Engine {
             }
             clear_sources(rt, n);
             transport.run(plan, rt, n, &mut tgain[..n]);
-            process_graph(plan, rt, n, &tgain[..n], meters, time);
+            let capture = tap
+                .as_mut()
+                .and_then(|(id, dst)| Some((plan.find_track(*id)?, dst.get_mut(off..off + n)?)));
+            process_graph(plan, rt, n, &tgain[..n], meters, time, capture);
             let (ml, mr) = (&rt.master.l[..n], &rt.master.r[..n]);
             for i in 0..n {
                 let l = final_sample(ml[i], &mut clipped);

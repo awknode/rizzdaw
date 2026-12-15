@@ -25,6 +25,11 @@ are original. Don't name a device after a commercial product.
   block rate), generalised from `Compressor::gain_reduction_meter`. It's
   needed by X1, X5 and X10.
 
+X1–X8: follow [CR-016](../changes/CR-016.md) and the [X0 template](effect-template.md).
+Use `template_effect::{Meter, MeterWriter}` for telemetry. Use a separate
+`oversample::Oversampler` per channel for nonlinear processing; account for
+80 frames at `Factor::X2` and 120 at `Factor::X4` in dry and bypass paths.
+
 ## X1 — Squash: multiband upward and downward compression (Astra)
 
 Owns `crates/rizz-dsp/src/squash.rs`.

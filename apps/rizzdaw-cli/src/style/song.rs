@@ -1,0 +1,267 @@
+//! G6. A recipe can select a compiled-in data pack, never a filesystem path.
+//! Reuse the G0 validation and placement plan; `agent` hints are never run.
+use super::{Chain, Result, Value, array, generate, json, number, parse, text};
+use rizz_core::{
+    Clip, ClipId, Db, Document, MediaId, Passthrough, Rgb, TempoBpm, Ticks, Track, TrackId,
+    edit::DeviceTarget, time::TICKS_PER_BAR,
+};
+use rizz_engine::mix::{Patch, Role, validate_graph};
+use std::{collections::BTreeMap, sync::Arc};
+
+const BANK: &[(&str, &[u8])] = &[(
+    "minimal",
+    include_bytes!("../../../../examples/styles/minimal/style.json"),
+)];
+
+fn load(id: &str, seed: u64) -> Result<Value> {
+    let (_, bytes) = BANK
+        .iter()
+        .find(|(name, _)| *name == id)
+        .ok_or("unavailable style; see style list")?;
+    let pack = parse(bytes)?;
+    generate(&pack, seed)
+}
+
+pub(super) fn list() -> Result<Value> {
+    let mut styles = vec![];
+    for (id, _) in BANK {
+        let plan = load(id, 0)?;
+        let meta = &plan["pack"]["meta"];
+        styles.push(json!({"id":id,"name":meta["name"],"bpm":meta["bpm"],"keys":meta["keys"]}));
+    }
+    Ok(json!({"ok":true,"version":1,"styles":styles}))
+}
+
+fn message(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn chain(doc: Document, stages: &Value, target: DeviceTarget) -> Result<Document> {
+    let chain = if let Some(name) = stages.as_str() {
+        Chain::factory(name)?
+    } else {
+        if array(stages).is_empty() {
+            return Ok(doc);
+        }
+        serde_json::from_value(json!({"version":1,"stages":stages})).map_err(message)?
+    };
+    let mut out = Arc::new(doc);
+    for cmd in chain.append(target, 0)? {
+        out = rizz_core::edit::apply(&out, &cmd).map_err(message)?;
+    }
+    Ok(Arc::unwrap_or_clone(out))
+}
+
+fn pitch(key: &str) -> i64 {
+    let n = match key.as_bytes()[0] {
+        b'C' => 0,
+        b'D' => 2,
+        b'E' => 4,
+        b'F' => 5,
+        b'G' => 7,
+        b'A' => 9,
+        _ => 11,
+    };
+    n + match key.as_bytes().get(1) {
+        Some(b'#') => 1,
+        Some(b'b') => -1,
+        _ => 0,
+    }
+}
+
+/// A section edit is pure, like `compose`: use the rate and backing of an
+/// existing live synth clip. Never open project paths or manufacture media.
+fn backing(doc: &Document, role: &str) -> Result<MediaId> {
+    let find = |t: &Arc<Track>| {
+        t.clips().iter().find_map(|c| {
+            let data: Value = serde_json::from_str(c.passthrough().as_json()?).ok()?;
+            let pattern = &data["org.rizzdaw.pattern"];
+            (pattern["instrument"] == "synth"
+                && pattern["version"] == 1
+                && doc.media().contains_key(&c.media()))
+            .then_some(c.media())
+        })
+    };
+    doc.tracks()
+        .iter()
+        .filter(|t| t.name().eq_ignore_ascii_case(role))
+        .find_map(find)
+        .or_else(|| doc.tracks().iter().find_map(find))
+        .ok_or_else(|| "style sections need a project with editable synth media".into())
+}
+
+pub(crate) fn section(doc: &Document, a: &Value) -> Result<Document> {
+    if a["section"].as_str().is_none_or(str::is_empty) {
+        return Err("expected section name".into());
+    }
+    arrange(doc.clone(), a)
+}
+
+pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Document> {
+    let seed = a["seed"].as_u64().unwrap_or(0);
+    let plan = load(text(&a["style"]), seed)?;
+    let pack = &plan["pack"];
+    let meta = &pack["meta"];
+    let requested = a["section"].as_str();
+    let offset = a["at_bar"].as_i64().unwrap_or(1) - 1;
+    let bars = a["bars"]
+        .as_i64()
+        .or_else(|| plan["bars"].as_i64())
+        .ok_or("invalid bars")?;
+    if !(1..=64).contains(&bars) || offset < 0 || offset + bars > 1_000_000_000 / TICKS_PER_BAR {
+        return Err("expected 1–64 bars inside project limits".into());
+    }
+    let key = a.get("key").unwrap_or(&meta["keys"][0]);
+    if !array(&meta["keys"]).contains(key) {
+        return Err("key is not declared by this style".into());
+    }
+    let shift = pitch(text(key)) - pitch(text(&meta["keys"][0]));
+    if requested.is_none() {
+        doc = doc.with_tempo(TempoBpm::new(number(&meta["bpm"]["default"])).map_err(message)?);
+    }
+    let sections = array(&pack["sections"]);
+    let indices: Vec<_> = sections
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| {
+            requested
+                .is_none_or(|name| text(&s["name"]).eq_ignore_ascii_case(name))
+                .then_some(i)
+        })
+        .collect();
+    if indices.is_empty() || requested.is_some() && indices.len() != 1 {
+        return Err("unknown or ambiguous section".into());
+    }
+    let mut rows: BTreeMap<&str, Vec<Arc<Clip>>> = BTreeMap::new();
+    let mut at = 0;
+    let mut count = 0;
+    // Repeat the validated order and truncate the last section at the exact
+    // requested bar, preserving G0's variation selection and energy gain.
+    for i in indices.into_iter().cycle() {
+        if at == bars {
+            break;
+        }
+        let part = &sections[i];
+        let len = (bars - at).min(part["bars"].as_i64().ok_or("section length")?);
+        let name = format!("Part {}", i + 1);
+        for item in array(&part["active"]) {
+            count += 1;
+            if count > 128 {
+                return Err("style exceeds 128 clips".into());
+            }
+            let role = text(item);
+            let mut spec = array(&plan["recipe"]["actions"])
+                .iter()
+                .find(|op| op["op"] == "compose" && op["track"] == role && op["clip"] == name)
+                .ok_or("style entry points require compose sources")?["spec"]
+                .clone();
+            spec["bars"] = json!(len);
+            let mut root = spec["root"].as_i64().unwrap_or(60) + shift;
+            if root < 24 {
+                root += 12;
+            } else if root > 84 {
+                root -= 12;
+            }
+            spec["root"] = json!(root);
+            let midi = rizz_engine::compose::generate(&spec)?;
+            let data =
+                json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":midi}});
+            let media = if requested.is_some() {
+                backing(&doc, role)?
+            } else {
+                MediaId::new()
+            };
+            let gain =
+                Db::new(((number(&part["energy"]) - 1.) * 6.) as f32).ok_or("invalid clip gain")?;
+            let clip = Clip::new(
+                ClipId::new(),
+                media,
+                Ticks((offset + at) * TICKS_PER_BAR),
+                Ticks(len * TICKS_PER_BAR),
+            )
+            .map_err(message)?
+            .with_name(format!("{} {}", text(&part["name"]), offset + at + 1))
+            .with_gain_db(gain)
+            .map_err(message)?
+            .with_passthrough(Passthrough::from_json(data.to_string()));
+            rows.entry(role).or_default().push(Arc::new(clip));
+        }
+        at += len;
+    }
+    let mix = &pack["mix"];
+    let label = |role: &str| {
+        requested.map_or_else(
+            || role.to_owned(),
+            |s| format!("{role} · {s} {}", offset + 1),
+        )
+    };
+    let mut ids = BTreeMap::new();
+    for role in rows
+        .keys()
+        .copied()
+        .chain(array(&mix["buses"]).iter().map(|b| text(&b["name"])))
+    {
+        if doc.tracks().iter().any(|t| t.name() == label(role)) {
+            return Err(format!("track already exists: {}", label(role)));
+        }
+        ids.insert(role, TrackId::new());
+    }
+    if doc.tracks().len() + ids.len() > 256 {
+        return Err("style would exceed 256 tracks".into());
+    }
+    let mut chains = Vec::new();
+    for t in array(&pack["tracks"]) {
+        let role = text(&t["role"]);
+        let Some(clips) = rows.remove(role) else {
+            continue;
+        };
+        let id = ids[role];
+        let m = &t["mix"];
+        let mut patch = Patch {
+            output: ids.get(text(&m["bus"])).copied(),
+            ..Default::default()
+        };
+        if let Some(send) = array(&mix["sends"]).iter().find(|s| s["track"] == role) {
+            patch.send = ids.get(text(&send["send"])).copied();
+            patch.send_db = number(&send["send_db"]) as f32;
+        }
+        if let Some(duck) = array(&mix["ducks"]).iter().find(|s| s["track"] == role)
+            && let Some(source) = ids.get(text(&duck["duck_from"]))
+        {
+            patch.duck_from = Some(*source);
+            patch.duck_db = number(&duck["duck_db"]) as f32;
+        }
+        let track = Track::new(id, label(role), Rgb::new(95, 175, 201))
+            .with_clips(clips)
+            .with_pan(number(&m["pan"]) as f32)
+            .map_err(message)?
+            .with_volume_db(Db::new(number(&m["gain_db"]) as f32).ok_or("invalid gain")?)
+            .map_err(message)?;
+        doc = doc.with_track(Arc::new(patch.apply(&track)?));
+        chains.push((DeviceTarget::Track(id), &t["chain"]));
+    }
+    for bus in array(&mix["buses"]) {
+        let name = text(&bus["name"]);
+        let role = match text(&bus["role"]) {
+            "echo" => Role::Echo,
+            "room" => Role::Room,
+            _ => Role::Group,
+        };
+        let track = Track::new(ids[name], label(name), Rgb::new(189, 141, 217));
+        doc = doc.with_track(Arc::new(
+            Patch {
+                role,
+                ..Default::default()
+            }
+            .apply(&track)?,
+        ));
+    }
+    if requested.is_none() {
+        chains.push((DeviceTarget::Master, &mix["master"]));
+    }
+    for (target, stages) in chains {
+        doc = chain(doc, stages, target)?;
+    }
+    validate_graph(&doc)?;
+    Ok(doc)
+}

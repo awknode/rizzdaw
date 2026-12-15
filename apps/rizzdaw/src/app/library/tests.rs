@@ -3,6 +3,52 @@ use rizzdaw_cli::Staging;
 use std::fs;
 
 #[test]
+fn browser_real_presets_change_pitch_without_touching_disk() {
+    let cancel = AtomicBool::new(false);
+    let found = index::combined(None, &cancel).unwrap();
+    assert!(
+        found
+            .samples
+            .iter()
+            .any(|s| s.kind == SoundKind::Device(rizz_core::BuiltinKind::Pump))
+    );
+    assert!(
+        found
+            .samples
+            .iter()
+            .any(|s| s.kind == SoundKind::Chain("Slate Punch"))
+    );
+    let item = found
+        .samples
+        .iter()
+        .find(|s| s.kind == SoundKind::Inspire("Prism"))
+        .unwrap();
+    let render = |key| {
+        decode(
+            Path::new(&item.path),
+            &cancel,
+            Recipe {
+                tempo: 114.,
+                preset: Some(("Prism", key)),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .frames
+    };
+    let low = render(60);
+    let high = render(72);
+    assert!(low.iter().any(|s| s[0].abs() > 0.001));
+    let crossings = |frames: &[[f32; 2]]| {
+        frames
+            .windows(2)
+            .filter(|p| p[0][0] < 0. && p[1][0] >= 0.)
+            .count()
+    };
+    assert!(crossings(&high) > crossings(&low) * 3 / 2);
+}
+
+#[test]
 fn catalog_preserves_metadata_and_ignores_bad_entries() {
     let dir = Staging::new(&std::env::temp_dir()).unwrap();
     let root = dir.path().join("factory");
@@ -177,6 +223,8 @@ fn browser_keyboard_midi_track_and_dirty_project_guard() {
         3840
     );
     let before = app.session.document().clone();
+    assert!(app.session.is_dirty());
+    let epoch = app.session.studio_epoch();
     h.get_by_label("Open Start.rizz").click();
     h.run_steps(4);
     assert!(h.state().as_ref().unwrap().shell.unsaved_dialog_open());
@@ -184,6 +232,18 @@ fn browser_keyboard_midi_track_and_dirty_project_guard() {
     h.run_steps(4);
     let app = h.state().as_ref().unwrap();
     assert!(!app.shell.unsaved_dialog_open());
+    assert!(Arc::ptr_eq(&before, app.session.document()));
+    assert_eq!(app.session.studio_epoch(), epoch);
+    h.get_by_label("Start.rizz").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(h.state().as_ref().unwrap().shell.unsaved_dialog_open());
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+    let app = h.state().as_ref().unwrap();
+    assert!(!app.shell.unsaved_dialog_open());
+    assert_eq!(app.session.studio_epoch(), epoch);
     assert!(Arc::ptr_eq(&before, app.session.document()));
 }
 

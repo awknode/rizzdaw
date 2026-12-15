@@ -13,6 +13,7 @@ pub mod knob;
 pub mod meter;
 pub mod tabs;
 pub mod toggle;
+pub mod units;
 pub mod value_field;
 pub mod waveform;
 

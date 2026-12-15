@@ -20,6 +20,8 @@ use rizz_persist::{
 };
 use rizz_ui::LayoutState;
 use serde::{Deserialize, Serialize};
+mod forge;
+pub(crate) mod trusted;
 
 #[derive(Clone, Debug)]
 pub struct AppPaths {
@@ -291,9 +293,25 @@ impl Snapshot {
     pub(crate) fn write_export(self, target: &Path) -> Result<(), String> {
         let mut doc = self.doc.as_ref().clone();
         let required = rizzdaw_cli::export_media_ids(&doc);
+        let embedded = forge::embedded(&doc);
         for media in self.doc.media().values() {
             if !required.contains(&media.id()) {
-                doc = doc.without_media(media.id());
+                if embedded.contains(&media.id()) {
+                    // The original pattern media is identity/rate metadata,
+                    // not a second playable clip. It may be offline.
+                    let original = self
+                        .locations
+                        .get(&media.id())
+                        .cloned()
+                        .or_else(|| match resolve_media(media, self.source.as_deref()) {
+                            MediaLocation::Absolute(p) | MediaLocation::Relative(p) => Some(p),
+                            MediaLocation::Missing => None,
+                        })
+                        .unwrap_or_else(|| PathBuf::from(media.path_absolute()));
+                    doc = relocate_media(&doc, media.id(), &original, None);
+                } else {
+                    doc = doc.without_media(media.id());
+                }
                 continue;
             }
             let path = if let Some(path) = self.locations.get(&media.id()) {
@@ -309,7 +327,9 @@ impl Snapshot {
             let path = canonical_path(&path).map_err(|e| e.to_string())?;
             doc = relocate_media(&doc, media.id(), &path, None);
         }
-        save_atomic(target, &doc, &self.ext, &DspCodec, &SaveOptions::default())
+        let dsp = rizz_engine::DspProcessorFactory::new();
+        let codec = forge::Writer::new(&doc, target, &dsp);
+        save_atomic(target, &doc, &self.ext, &codec, &SaveOptions::default())
             .map(|_| ())
             .map_err(|e| format!("Cannot prepare export snapshot: {e}"))
     }
@@ -360,6 +380,8 @@ impl Snapshot {
         {
             return Err("The original project changed or is unavailable. Use Save As.".into());
         }
+        let dsp = rizz_engine::DspProcessorFactory::new();
+        let codec = forge::Writer::new(&doc, &target, &dsp);
         let path = match kind {
             SaveKind::Project | SaveKind::Json => {
                 let format = if kind == SaveKind::Json {
@@ -373,7 +395,7 @@ impl Snapshot {
                     &target,
                     &doc,
                     &ext,
-                    &DspCodec,
+                    &codec,
                     &SaveOptions::with_format(format),
                 )
                 .map_err(|e| e.to_string())?
@@ -383,7 +405,7 @@ impl Snapshot {
                 let (updated, report) = collect_and_save(
                     &doc,
                     &ext,
-                    &DspCodec,
+                    &codec,
                     &target,
                     source.as_deref(),
                     &SaveOptions::with_format(FileFormat::Rizz),
@@ -396,12 +418,23 @@ impl Snapshot {
                 // A detached restore has no project-relative base. Include
                 // the verified absolute fallback in the saved generation.
                 doc = Arc::new(with_verified_media_paths(&doc, source.as_deref()));
+                // Recovery chooses its own generation path. Never resolve a
+                // native backing relative to an unrelated recovery directory.
+                for id in forge::backings(&doc) {
+                    let media = doc.media().get(&id).ok_or("Missing native backing")?;
+                    doc = Arc::new(relocate_media(
+                        &doc,
+                        id,
+                        Path::new(media.path_absolute()),
+                        None,
+                    ));
+                }
                 recovery
                     .owner
                     .write_autosave(
                         &doc,
                         &ext,
-                        &DspCodec,
+                        &codec,
                         &policy,
                         SystemTime::now(),
                         source.as_deref().filter(|p| recovery.origin_matches(p)),

@@ -64,7 +64,9 @@ impl Chain {
             return Err("Expected a v1 chain with 1–32 effects".into());
         }
         for stage in &self.stages {
-            let kind = BuiltinKind::from_type_str(&stage.kind).ok_or("Unsupported effect")?;
+            let kind = BuiltinKind::from_type_str(&stage.kind)
+                .filter(|&kind| !rizz_dsp::builtin_params(kind).is_empty())
+                .ok_or("Unsupported effect")?;
             for (key, &value) in &stage.params {
                 let d = rizz_dsp::builtin_params(kind)
                     .iter()

@@ -9,6 +9,16 @@ use rizz_core::edit::{DeviceTarget, EditCommand};
 use rizz_core::ids::{DeviceId, PluginInstanceId};
 use rizz_core::params::ParamDesc;
 
+/// One UI snapshot for a device. Absence means no host reading. Traces
+/// contain simultaneous (bipolar LFO, cutoff Hz) pairs, oldest first.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BassReading {
+    SquashDb([f32; 3]),
+    PumpTick(f64),
+    AutoFilter(std::sync::Arc<[(f32, f32)]>),
+    CrushWet(f32),
+}
+
 /// One live parameter: its immutable descriptor plus its current plain value.
 ///
 /// `value` must be the same value the audio thread is moving towards (normally
@@ -16,6 +26,8 @@ use rizz_core::params::ParamDesc;
 /// copy. Descriptor order is significant because it is the chain/card order.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DeviceParamData {
+    /// Normalized lower limit, pre-modulation base and upper limit from the active plan.
+    pub modulation: Option<[f32; 3]>,
     /// Static parameter descriptor (range, unit, scale, choices).
     pub desc: ParamDesc,
     /// Current plain value.
@@ -50,6 +62,9 @@ pub struct DeviceCardData {
     pub latency_samples: u32,
     /// Compressor live meter data, present for compressor devices.
     pub compressor: Option<CompressorLiveData>,
+    /// Actual aligned key input: source identity and stereo peak in linear units.
+    /// An absent reading is distinct from a connected but silent source.
+    pub key_peak: Option<(rizz_core::TrackId, f32)>,
 }
 
 impl DeviceCardData {
@@ -64,7 +79,11 @@ impl DeviceCardData {
                     .iter()
                     .find(|(k, _)| k == desc.key)
                     .map_or(desc.default, |(_, v)| desc.clamp(*v));
-                DeviceParamData { desc: *desc, value }
+                DeviceParamData {
+                    desc: *desc,
+                    value,
+                    modulation: None,
+                }
             })
             .collect();
         let title = match kind {
@@ -79,6 +98,7 @@ impl DeviceCardData {
             enabled: true,
             params,
             latency_samples: 0,
+            key_peak: None,
             compressor: (kind == BuiltinKind::Compressor).then_some(CompressorLiveData {
                 detector_input_db: -60.0,
                 gain_reduction_db: 0.0,
@@ -276,6 +296,7 @@ pub fn apply_command_to_data(chain: &mut DeviceChainData, cmd: &EditCommand) {
                     params: Vec::new(),
                     latency_samples: 0,
                     compressor: None,
+                    key_peak: None,
                 },
             };
             chain.devices.insert(at, card);

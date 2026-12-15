@@ -4,6 +4,10 @@
 pub mod audition;
 pub mod chains;
 pub mod clip_gain;
+pub mod forge;
+pub mod listen;
+#[path = "agent/edit/patch.rs"]
+pub mod patch;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};

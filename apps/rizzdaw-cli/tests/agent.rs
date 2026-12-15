@@ -368,6 +368,49 @@ fn guarded_batch_preserves_unknowns_and_reopens() {
 }
 
 #[test]
+fn compose_preserves_long_patterns_through_apply_and_reopen() {
+    for bars in [17, 64] {
+        let s = Session::new();
+        let mut data = s.data("in.rizz.json");
+        data["project"]["tracks"][0]["clips"][0]["org.rizzdaw.pattern"]["midi"]["bars"] =
+            json!(bars);
+        fs::write(s.0.join("in.rizz.json"), data.to_string()).unwrap();
+        let action = |length| {
+            json!({"op":"compose","track":"Lead","spec":{
+            "style":"reese","section":"build","bars":length,"seed":1,"progression":[1]}})
+        };
+        if bars == 17 {
+            let failed = s.apply(json!([action(18)]), false);
+            assert_eq!(
+                failed["error"]["message"],
+                "keep the current pattern length of 17 bars"
+            );
+            assert!(!s.0.join("out.rizz").exists());
+        }
+        let applied = s.apply(json!([action(bars)]), true);
+        let reopened = s.call(
+            &["plan", "out.rizz", "-"],
+            r#"{"version":1,"actions":[{"op":"mix","track":"Lead","pan":0.5}]}"#,
+            true,
+        );
+        let midi = &reopened["state"]["tracks"][0]["clips"][0]["midi"];
+        assert_eq!(midi, &applied["state"]["tracks"][0]["clips"][0]["midi"]);
+        assert_eq!(midi["bars"], bars);
+        let notes = midi["notes"].as_array().unwrap();
+        assert_eq!(notes.len(), 2 * bars as usize);
+        assert_eq!(notes.last().unwrap()["start"], (bars - 1) * 3840 + 3360);
+        for pair in notes.windows(2) {
+            if pair[0]["key"] == pair[1]["key"] {
+                assert!(
+                    pair[0]["start"].as_u64().unwrap() + pair[0]["duration"].as_u64().unwrap()
+                        <= pair[1]["start"].as_u64().unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn uuid_selectors_never_redirect_midi_to_a_namesake() {
     let s = Session::new();
     let mut data = s.data("in.rizz.json");

@@ -2,7 +2,7 @@
 
 mod bounce;
 mod consolidate;
-mod freeze;
+pub(crate) mod freeze;
 mod stems;
 mod stream;
 pub(crate) mod stretch;
@@ -551,8 +551,18 @@ impl Media {
                 match freeze::finish(editor, audio, &snapshot, id, results) {
                     Ok(files) => {
                         audio.rebuild = true;
-                        self.notices
-                            .push("Track frozen · Unfreeze in Studio to edit MIDI".into());
+                        self.notices.push(
+                            if editor
+                                .document()
+                                .track(id)
+                                .is_some_and(|t| rizz_engine::freeze::is_frozen(t))
+                            {
+                                "Track frozen · Unfreeze in Studio to edit"
+                            } else {
+                                "Forge source restored"
+                            }
+                            .into(),
+                        );
                         ready = files;
                     }
                     Err(e) => self.notices.push(format!("Freeze cancelled · {e}")),

@@ -27,7 +27,7 @@ use crate::adapters::{
 };
 use crate::clip_index::{ClipIndex, ClipLookup};
 use crate::config::EngineConfig;
-use crate::mix::{Graph, Role, dsp::Channel};
+use crate::mix::{Graph, Role, dsp::Channel, v2::Tap};
 use crate::rt::{LinearSmoother, MeterAcc, PositionHistory, StereoDelay};
 
 // ---------------------------------------------------------------------------
@@ -199,7 +199,18 @@ impl<T> RtCell<T> {
 pub(crate) enum DeviceProc {
     Instrument(Box<crate::instrument::Player>),
     Builtin(Box<dyn Processor>),
+    Clocked(rizz_dsp::clocked::Effect),
     Plugin(Effect),
+}
+
+impl DeviceProc {
+    pub(crate) fn reset_detector(&mut self) {
+        match self {
+            Self::Builtin(p) => p.reset(),
+            Self::Clocked(p) => p.processor().reset(),
+            Self::Plugin(_) | Self::Instrument(_) => {}
+        }
+    }
 }
 
 /// Keep timing support on native checkouts without changing the frozen
@@ -254,10 +265,13 @@ impl DeviceSig {
 /// Immutable per-device description.
 pub(crate) struct DeviceInfo {
     pub(crate) curves: Vec<crate::automation::Curve>,
+    pub(crate) modulation: Vec<crate::modulators::inserts::Binding>,
     pub(crate) arrival: usize,
     pub(crate) score: Option<Box<crate::instrument::Score>>,
     pub(crate) id: DeviceId,
     pub(crate) sig: DeviceSig,
+    pub(crate) crush_owner: Option<TrackId>,
+    pub(crate) key_peak: Option<Box<crate::key_peak::KeyPeak>>,
     pub(crate) enabled: bool,
     pub(crate) latency: u32,
     pub(crate) has_instance: bool,
@@ -268,6 +282,7 @@ pub(crate) struct DeviceInfo {
 
 /// Mutable per-device state.
 pub(crate) struct DeviceRt {
+    pub(crate) key: Option<Box<InsertKey>>,
     pub(crate) automation: ParamBlock,
     pub(crate) proc: Option<DeviceProc>,
     /// Running dry history and wet warmup (R-DSP-04).
@@ -367,8 +382,22 @@ impl ClipSched {
     }
 }
 
+/// Worker-resolved native source. The counter is shared across edits; the
+/// mutable node itself is exclusively owned by the engine that claimed it.
+pub(crate) struct ForgeInfo {
+    pub(crate) input_delay: usize,
+    pub(crate) id: DeviceId,
+    pub(crate) latency: u32,
+    pub(crate) nonfinite: Arc<AtomicU64>,
+}
+
 /// Immutable per-track description.
 pub(crate) struct TrackInfo {
+    pub(crate) forge: Option<ForgeInfo>,
+    /// Parallel to TrackRt::inputs; None is direct, Some is a send.
+    pub(crate) sends: Vec<Option<Tap>>,
+    pub(crate) side_tap: Tap,
+    pub(crate) pre: bool,
     pub(crate) id: TrackId,
     pub(crate) clips: Vec<ClipSched>,
     pub(crate) clip_index: ClipIndex,
@@ -382,7 +411,7 @@ pub(crate) struct TrackInfo {
     pub(crate) is_bus: bool,
 }
 
-/// Read a predecessor's post-fader stereo pair without consuming it. Each
+/// Read a predecessor's selected stereo pair without consuming it. Each
 /// consumer has its own compensation history (direct, send or detector).
 pub(crate) struct Input {
     pub(crate) source: usize,
@@ -390,8 +419,24 @@ pub(crate) struct Input {
     pub(crate) delay: StereoDelay,
 }
 
+/// A detector joins the main signal at the input to one insert. At most
+/// one of the two compensation lines has storage.
+pub(crate) struct InsertKey {
+    pub(crate) input: Input,
+    pub(crate) tap: Tap,
+    pub(crate) main_delay: StereoDelay,
+}
+
+/// Only live instruments need storage for a compensated input clock.
+pub(crate) struct ForgeRt {
+    pub(crate) node: crate::forge_node::ForgeNode,
+    pub(crate) clock: Vec<i64>,
+}
+
 /// Mutable per-track state.
 pub(crate) struct TrackRt {
+    pub(crate) modulation: Option<Box<crate::modulators::Plan>>,
+    pub(crate) forge: Option<Box<ForgeRt>>,
     pub(crate) devices: Vec<DeviceRt>,
     pub(crate) l: Box<[f32]>,
     pub(crate) r: Box<[f32]>,
@@ -484,6 +529,8 @@ pub struct RenderPlan {
     pub(crate) track_index: Vec<(TrackId, usize)>,
     report: CompileReport,
     claimed: AtomicBool,
+    pub(crate) playback_state: std::sync::atomic::AtomicU8,
+    modulated: bool,
     rt: RtCell<RtState>,
 }
 
@@ -500,6 +547,11 @@ impl fmt::Debug for RenderPlan {
 }
 
 impl RenderPlan {
+    /// At least one live source survived destination and graph resolution.
+    pub fn has_modulation(&self) -> bool {
+        self.modulated
+    }
+
     /// Requires live preparation or the checked paged export driver.
     pub fn has_paged_media(&self) -> bool {
         self.stream.is_some()
@@ -606,29 +658,50 @@ impl RenderPlan {
         self.device(id).map(|d| &d.params)
     }
 
+    /// Source and linear stereo peak at this device's compensated key input.
+    /// Unconnected devices have no reading. Instant attack, 20 dB / 300 ms release.
+    #[must_use]
+    pub fn device_key_peak(&self, id: DeviceId) -> Option<(TrackId, f32)> {
+        Some(self.device(id)?.key_peak.as_ref()?.read())
+    }
+
     /// The device's parameter table (empty for plugins and unavailable devices).
     #[must_use]
     pub fn device_param_descs(&self, id: DeviceId) -> Option<&'static [ParamDesc]> {
         self.device(id).map(|d| d.descs)
     }
 
+    fn forge(&self, id: DeviceId) -> Option<&ForgeInfo> {
+        self.tracks
+            .iter()
+            .filter_map(|t| t.forge.as_ref())
+            .find(|f| f.id == id)
+    }
+
     /// Non-finite samples scrubbed at this device's output so far (R-RT-03).
     /// The counter carries over across recompiles that keep the device.
     #[must_use]
     pub fn device_nonfinite_count(&self, id: DeviceId) -> Option<u64> {
-        self.device(id).map(|d| d.nonfinite.load(Ordering::Relaxed))
+        self.device(id)
+            .map(|d| &d.nonfinite)
+            .or_else(|| self.forge(id).map(|f| &f.nonfinite))
+            .map(|count| count.load(Ordering::Relaxed))
     }
 
     /// Reported latency of a device in samples (R-ENG-05, R-DSP-04).
     #[must_use]
     pub fn device_latency(&self, id: DeviceId) -> Option<u32> {
-        self.device(id).map(|d| d.latency)
+        self.device(id)
+            .map(|d| d.latency)
+            .or_else(|| self.forge(id).map(|f| f.latency))
     }
 
     /// Whether the device has a working processor (`false` = pass-through).
     #[must_use]
     pub fn device_available(&self, id: DeviceId) -> Option<bool> {
-        self.device(id).map(|d| d.has_instance)
+        self.device(id)
+            .map(|d| d.has_instance)
+            .or_else(|| self.forge(id).map(|_| true))
     }
 
     /// The track's mixer block ([`TRACK_MIX_PARAMS`]).
@@ -659,6 +732,23 @@ impl RenderPlan {
     #[must_use]
     pub fn master_latency(&self) -> u32 {
         self.master.latency
+    }
+
+    /// Total render latency on the master clock. The latest track departure
+    /// reaches the master, directly or via a later group in the acyclic graph.
+    /// Includes insert keys and sends as resolved by the compiler.
+    #[must_use]
+    pub fn output_latency(&self) -> usize {
+        self.tracks.iter().map(|t| t.departure).max().unwrap_or(0) + self.master_latency() as usize
+    }
+
+    /// Extra delay needed to align a raw post-fader capture with the master.
+    /// Parent/master inserts and compensation at intermediate buses count;
+    /// the track's own latency is already present in the capture.
+    #[must_use]
+    pub fn post_fader_delay(&self, id: TrackId) -> Option<usize> {
+        let track = &self.tracks[self.find_track(id)?];
+        self.output_latency().checked_sub(track.departure)
     }
 
     /// Claims exclusive access to the real-time state. Succeeds once per plan.
@@ -694,7 +784,7 @@ impl RenderPlan {
 /// A [`CompileReport`] with `errors` if the configuration is invalid or the
 /// document has validation errors, or a required checkout is still busy.
 pub fn compile(
-    doc: &Document,
+    doc: (&Document, &Document, &crate::music_rack::Layers),
     media: &dyn MediaProvider,
     processors: &dyn ProcessorFactory,
     plugins: &dyn PluginProvider,
@@ -728,7 +818,7 @@ pub fn compile(
 /// # Errors
 /// As [`compile`].
 pub fn recompile(
-    doc: &Document,
+    doc: (&Document, &Document, &crate::music_rack::Layers),
     media: &dyn MediaProvider,
     processors: &dyn ProcessorFactory,
     plugins: &dyn PluginProvider,
@@ -781,7 +871,10 @@ fn draft_params(previous: Option<&Arc<ParamBlock>>, draft: ParamBlock) -> Arc<Pa
 }
 
 impl Compiler<'_> {
-    fn run(mut self, doc: &Document) -> Result<RenderPlan, CompileReport> {
+    fn run(
+        mut self,
+        (doc, original, layers): (&Document, &Document, &crate::music_rack::Layers),
+    ) -> Result<RenderPlan, CompileReport> {
         let cfg = self.config;
         if !cfg.is_valid() {
             self.report.error(
@@ -830,7 +923,7 @@ impl Compiler<'_> {
             return Err(self.report);
         };
 
-        let graph = match Graph::build(doc) {
+        let mut graph = match Graph::build(doc) {
             Ok(graph) => graph,
             Err(message) => {
                 self.report.error(CompileIssueKind::Validation, message);
@@ -842,7 +935,7 @@ impl Compiler<'_> {
         }
         let mut tracks = Vec::with_capacity(doc.tracks().len());
         let mut track_rts = Vec::with_capacity(doc.tracks().len());
-        let mut note_budget = 65536;
+        let mut note_budget = 65536_usize;
         let mut lanes = Vec::new();
         for track in doc.tracks() {
             match crate::automation::Lanes::read(track) {
@@ -863,9 +956,15 @@ impl Compiler<'_> {
             }
         }
         let mut has_score = false;
+        let blocked = if doc.tracks().iter().any(|t| t.native_instrument().is_some()) {
+            crate::forge_score::blocked_ids(doc)
+        } else {
+            Default::default()
+        };
         for route in &graph.routes {
             let t = &doc.tracks()[route.document_index];
-            let (mut devices, device_rts) = self.devices(t.devices(), doc.tempo().get() as f32)?;
+            let (mut devices, device_rts) =
+                self.devices(t.devices(), doc.tempo().get() as f32, Some(t.id()))?;
             if devices.iter().skip(1).any(|d| d.score.is_some()) {
                 self.report.error(
                     CompileIssueKind::Validation,
@@ -873,7 +972,8 @@ impl Compiler<'_> {
                 );
                 return Err(self.report);
             }
-            has_score |= devices.first().is_some_and(|d| d.score.is_some());
+            let hosted = devices.first().is_some_and(|d| d.score.is_some());
+            has_score |= hosted;
             let mut score = None;
             if let Some(first) = devices.first_mut()
                 && first.enabled
@@ -886,9 +986,55 @@ impl Compiler<'_> {
                 }
                 score = Some(s);
             }
+            let mut forge = None;
+            let mut forge_info = None;
+            if let Some(slot) = t.native_instrument().filter(|s| s.enabled) {
+                let prepare = || {
+                    if hosted {
+                        return Err("Track already has a hosted instrument");
+                    }
+                    let source =
+                        crate::forge_score::read_indexed(doc, t, slot.id, &time_map, &blocked)?;
+                    let left = note_budget
+                        .checked_sub(source.notes.len())
+                        .ok_or("Plan exceeds 65536 instrument notes")?;
+                    let patch = self.processors.forge_patch(doc, t, &source)?;
+                    let node =
+                        crate::forge_node::ForgeNode::prepare(time_map, patch, &source.notes)
+                            .map_err(|_| "Unsupported Forge patch or score")?;
+                    Ok((node, left))
+                };
+                match prepare() {
+                    Ok((node, left)) => {
+                        let latency = node.latency_frames();
+                        self.reserve_delay(2 * u64::from(latency))?;
+                        let nonfinite = self
+                            .previous
+                            .and_then(|p| p.forge(slot.id))
+                            .map(|old| old.nonfinite.clone())
+                            .unwrap_or_default();
+                        forge_info = Some(ForgeInfo {
+                            input_delay: 0,
+                            id: slot.id,
+                            latency,
+                            nonfinite,
+                        });
+                        forge = Some(Box::new(ForgeRt {
+                            node,
+                            clock: Vec::new(),
+                        }));
+                        note_budget = left;
+                        has_score = true;
+                    }
+                    Err(reason) => self.report.warn(
+                        CompileIssueKind::Validation,
+                        format!("{}: {reason}; using Forge compatibility print", t.name()),
+                    ),
+                }
+            }
             let mut clips = Vec::with_capacity(t.clips().len());
             let mut earlier_end = Ticks::ZERO;
-            for (i, c) in t.clips().iter().enumerate() {
+            for (i, c) in t.clips().iter().enumerate().filter(|_| forge.is_none()) {
                 if i >= 2 {
                     earlier_end = earlier_end.max(t.clips()[i - 2].end());
                 }
@@ -927,7 +1073,8 @@ impl Compiler<'_> {
             if let Some(s) = score {
                 s.finish();
             }
-            let latency: u32 = devices.iter().map(|d| d.latency).sum();
+            let latency = devices.iter().map(|d| d.latency).sum::<u32>()
+                + forge_info.as_ref().map_or(0, |f| f.latency);
             let mix = ParamBlock::from_descs(TRACK_MIX_PARAMS);
             mix.set(MIX_VOLUME_SLOT, volume_param(t.volume_db().get()));
             mix.set(MIX_PAN_SLOT, PAN_DESC.clamp(t.pan()));
@@ -951,6 +1098,8 @@ impl Compiler<'_> {
                 || route.side.is_some();
             let sr = cfg.sample_rate;
             track_rts.push(TrackRt {
+                modulation: None,
+                forge,
                 devices: device_rts,
                 l: vec![0.0; cfg.max_block].into_boxed_slice(),
                 r: vec![0.0; cfg.max_block].into_boxed_slice(),
@@ -971,10 +1120,15 @@ impl Compiler<'_> {
                 clip_delay: StereoDelay::new(0),
                 signal_delay: StereoDelay::new(0),
                 side: None,
-                channel: process.then(|| Box::new(Channel::new(patch, &time_map))),
+                channel: process
+                    .then(|| Box::new(Channel::with_duck(patch, &time_map, route.duck))),
                 meter: MeterAcc::new(sr),
             });
             tracks.push(TrackInfo {
+                forge: forge_info,
+                sends: Vec::new(),
+                side_tap: route.duck.key_tap,
+                pre: false,
                 id: t.id(),
                 clips,
                 clip_index: ClipIndex::default(),
@@ -989,12 +1143,39 @@ impl Compiler<'_> {
             });
         }
 
-        let nodes = self.connect(&graph.routes, &mut tracks, &mut track_rts)?;
+        let mut sources = match crate::modulators::inserts::schedule(
+            original,
+            layers,
+            &mut graph.routes,
+            &mut tracks,
+            &mut track_rts,
+        ) {
+            Ok(sources) => sources,
+            Err(message) => {
+                self.report.error(CompileIssueKind::Validation, message);
+                return Err(self.report);
+            }
+        };
+        // A follower can open a previously hidden key and its upstream inputs.
+        for ((info, rt), route) in tracks.iter_mut().zip(&mut track_rts).zip(&graph.routes) {
+            if route.needed && !route.through {
+                info.to_master = false;
+                if !info.audible && !doc.tracks()[route.document_index].mute() {
+                    info.audible = true;
+                    rt.audible = LinearSmoother::new(
+                        1.,
+                        LinearSmoother::ramp_samples(AUDIBLE_RAMP_MS, cfg.sample_rate),
+                    );
+                }
+            }
+        }
+        crate::modulators::inserts::link_layers(&tracks, &mut sources, layers);
+        let nodes = self.connect(&graph.routes, &mut tracks, &mut track_rts, &mut sources)?;
         // One i64 costs a stereo frame. Keep history even before a lane is
         // added so an edit can automate audio still in the device chains.
         let mut history_len = tracks.iter().map(|t| t.departure).max().unwrap_or(0);
         let (mut mdevices, mut mdevice_rts) =
-            self.devices(doc.master().devices(), doc.tempo().get() as f32)?;
+            self.devices(doc.master().devices(), doc.tempo().get() as f32, None)?;
         let mut master_arrival = history_len;
         for d in &mut mdevices {
             d.arrival = master_arrival;
@@ -1022,8 +1203,67 @@ impl Compiler<'_> {
                 }
             }
         }
-        self.reserve_delay(history_len as u64)?;
+        crate::modulators::inserts::gather(&tracks, &mut sources, layers);
+        let mut control_bytes = 64 * 1024 * 1024;
+        let mut modulated = false;
+        let paths: Vec<_> = tracks
+            .iter()
+            .zip(&sources)
+            .map(|(info, s)| (info.departure, s.path))
+            .collect();
+        for (((track, rt), route), source) in tracks
+            .iter_mut()
+            .zip(&mut track_rts)
+            .zip(&graph.routes)
+            .zip(sources)
+        {
+            let owner = &doc.tracks()[route.document_index];
+            rt.modulation = match crate::modulators::inserts::prepare(
+                (source, &paths),
+                &mut track.devices,
+                &mut rt.devices,
+                cfg.sample_rate,
+                doc.tempo().get(),
+                cfg.max_block,
+                &mut control_bytes,
+            ) {
+                Ok(plan) => plan,
+                Err(reason) => {
+                    self.report.error(
+                        CompileIssueKind::Validation,
+                        format!("{}: {reason}", owner.name()),
+                    );
+                    return Err(self.report);
+                }
+            };
+            modulated |= rt.modulation.is_some();
+        }
+        crate::modulators::inserts::bind_layers(
+            &mut tracks,
+            &mut track_rts,
+            layers,
+            original,
+            &time_map,
+        );
+        // Timed inserts need positions without automation too. Check the
+        // signature: a recompile can acquire its running instance at swap.
+        let mut timed = false;
+        for d in tracks.iter().flat_map(|t| &t.devices).chain(&mdevices) {
+            if d.modulation.iter().any(|b| b.has_macro_lane()) {
+                history_len = history_len.max(d.arrival);
+                timed = true;
+            }
+            if let DeviceSig::Builtin(kind) = d.sig
+                && rizz_dsp::clocked::Effect::requires_time(kind)
+            {
+                history_len = history_len.max(d.arrival);
+                timed = true;
+            }
+        }
+        self.reserve_delay(PositionHistory::storage_frames(history_len, timed))?;
         let position_count = if !lanes.is_empty()
+            || modulated
+            || timed
             || has_score
             || history_len > 0
             || track_rts.iter().any(|rt| rt.channel.is_some())
@@ -1122,12 +1362,14 @@ impl Compiler<'_> {
             track_index,
             report: self.report,
             claimed: AtomicBool::new(false),
+            playback_state: std::sync::atomic::AtomicU8::new(0),
+            modulated,
             rt: RtCell::new(RtState {
                 stream: None,
                 tracks: track_rts,
                 master: master_rt,
                 positions: vec![-1; position_count].into_boxed_slice(),
-                history: PositionHistory::new(history_len),
+                history: PositionHistory::for_plan(history_len, timed),
             }),
         })
     }
@@ -1144,6 +1386,7 @@ impl Compiler<'_> {
         routes: &[crate::mix::Route],
         tracks: &mut [TrackInfo],
         states: &mut [TrackRt],
+        sources: &mut [crate::modulators::inserts::Sources],
     ) -> Result<Vec<PlanNode>, CompileReport> {
         let n = routes.len();
         let mut nodes: Vec<_> = tracks
@@ -1158,21 +1401,71 @@ impl Compiler<'_> {
             deps: Vec::new(),
         });
         let mut arrivals = vec![0; n + 1];
+        for (arrival, track) in arrivals.iter_mut().zip(tracks.iter()) {
+            if let Some(forge) = &track.forge {
+                *arrival = forge.latency;
+            }
+        }
         let mut departures = vec![0; n];
         for (i, route) in routes.iter().enumerate() {
-            let signal = arrivals[i] + tracks[i].latency;
-            let mut arrival = arrivals[i] as usize;
-            for d in &mut tracks[i].devices {
-                d.arrival = arrival;
-                arrival += d.latency as usize;
+            if let (Some(node), Some(state)) = (&mut tracks[i].forge, &mut states[i].forge) {
+                let wait = sources[i].arrival(None, &departures);
+                if wait > 0 {
+                    self.reserve_delay(self.config.max_block as u64)?;
+                    state.clock = vec![-1; self.config.max_block];
+                    node.input_delay = wait as usize;
+                    sources[i].forge_delay = node.input_delay;
+                    arrivals[i] = arrivals[i].max(wait + node.latency);
+                }
+            }
+            let mut signal = arrivals[i];
+            nodes[i].deps.extend(sources[i].taps.iter().map(|t| t.1));
+            for &(source, key) in &route.keys {
+                nodes[i].deps.push(source);
+                tracks[source].pre |= key.tap == Tap::PreFader;
+            }
+            for (d, rt) in tracks[i].devices.iter_mut().zip(&mut states[i].devices) {
+                let follower = sources[i].arrival(Some(d.id), &departures);
+                if follower > signal {
+                    sources[i]
+                        .delays
+                        .push((d.id, self.delay(follower - signal)?));
+                    signal = follower;
+                }
+                if let Some(&(source, key)) = route.keys.iter().find(|(_, k)| k.device == d.id) {
+                    let aligned = signal.max(departures[source]);
+                    d.key_peak = Some(Box::new(crate::key_peak::KeyPeak::new(
+                        key.source,
+                        self.config.sample_rate,
+                    )));
+                    rt.key = Some(Box::new(InsertKey {
+                        input: Input {
+                            source,
+                            gain: 1.,
+                            delay: self.delay(aligned - departures[source])?,
+                        },
+                        tap: key.tap,
+                        main_delay: self.delay(aligned - signal)?,
+                    }));
+                    signal = aligned;
+                }
+                d.arrival = signal as usize;
+                // All intrinsic latency has already been charged to the
+                // bounded delay budget, even on bypassed inserts.
+                signal += d.latency;
             }
             let key = route.side.map_or(0, |j| departures[j]);
             departures[i] = signal.max(key);
             tracks[i].departure = departures[i] as usize;
-            if !tracks[i].clips.is_empty() {
-                states[i].clip_delay = self.delay(arrivals[i])?;
+            if !tracks[i].clips.is_empty() || tracks[i].forge.is_some() {
+                let intrinsic = tracks[i]
+                    .forge
+                    .as_ref()
+                    .map_or(0, |f| f.latency + f.input_delay as u32);
+                states[i].clip_delay = self.delay(arrivals[i] - intrinsic)?;
             }
             if let Some(j) = route.side {
+                tracks[j].pre |= route.duck.key_tap == Tap::PreFader;
                 nodes[i].deps.push(j);
                 states[i].signal_delay = self.delay(departures[i] - signal)?;
                 states[i].side = Some(Input {
@@ -1181,9 +1474,8 @@ impl Compiler<'_> {
                     delay: self.delay(departures[i] - key)?,
                 });
             }
-            for j in [Some(route.output.unwrap_or(n)), route.send]
-                .into_iter()
-                .flatten()
+            for j in
+                std::iter::once(route.output.unwrap_or(n)).chain(route.sends.iter().map(|s| s.0))
             {
                 nodes[j].deps.push(i);
                 arrivals[j] = arrivals[j].max(departures[i]);
@@ -1195,19 +1487,29 @@ impl Compiler<'_> {
             if direct == n {
                 states[i].pdc = self.delay(arrivals[n] - departures[i])?;
             }
-            for j in route.destinations() {
+            let output = route.output.map(|j| (j, None));
+            for (j, send) in output
+                .into_iter()
+                .chain(route.sends.iter().map(|&(j, s)| (j, Some(s))))
+            {
                 // A soloed return needs the upstream copy, not the dry mix.
                 if route.through || routes[j].needed {
+                    let tap = send.map_or(Tap::PostFader, |s| s.tap);
+                    tracks[i].pre |= tap == Tap::PreFader;
+                    tracks[j].sends.push(send.map(|s| s.tap));
                     states[j].inputs.push(Input {
                         source: i,
-                        gain: if j == direct {
-                            1.
-                        } else {
-                            volume_to_linear(route.patch.send_db)
-                        },
+                        gain: send.map_or(1., |s| volume_to_linear(s.db)),
                         delay: self.delay(arrivals[j] - departures[i])?,
                     });
                 }
+            }
+            if tracks[i].pre {
+                let frames = self.config.max_block;
+                self.reserve_delay(frames as u64)?;
+                // Second block of each plane is shared by every pre reader.
+                states[i].l = vec![0.; frames * 2].into_boxed_slice();
+                states[i].r = vec![0.; frames * 2].into_boxed_slice();
             }
         }
         for node in &mut nodes {
@@ -1353,11 +1655,12 @@ impl Compiler<'_> {
         &mut self,
         slots: &[Arc<DeviceSlot>],
         bpm: f32,
+        owner: Option<TrackId>,
     ) -> Result<(Vec<DeviceInfo>, Vec<DeviceRt>), CompileReport> {
         let mut infos = Vec::with_capacity(slots.len());
         let mut rts = Vec::with_capacity(slots.len());
         for slot in slots {
-            let (info, rt) = self.device(slot, bpm)?;
+            let (info, rt) = self.device(slot, bpm, owner)?;
             infos.push(info);
             rts.push(rt);
         }
@@ -1368,6 +1671,7 @@ impl Compiler<'_> {
         &mut self,
         slot: &DeviceSlot,
         bpm: f32,
+        owner: Option<TrackId>,
     ) -> Result<(DeviceInfo, DeviceRt), CompileReport> {
         // Time belongs to this immutable plan. Set it on the draft before
         // comparing against a carried block, never mutate the live block.
@@ -1382,6 +1686,7 @@ impl Compiler<'_> {
         };
         let cfg = self.config;
         let sig = DeviceSig::of(slot.kind());
+        let crush_owner = owner.filter(|_| matches!(sig, DeviceSig::Builtin(BuiltinKind::Crush)));
         let instrument_host = match sig {
             DeviceSig::Plugin { instance, .. } => self
                 .plugins
@@ -1393,6 +1698,7 @@ impl Compiler<'_> {
             let d = p.device(slot.id())?;
             (d.has_instance
                 && d.sig == sig
+                && d.crush_owner == crush_owner
                 && p.config.sample_rate == cfg.sample_rate
                 && p.config.max_block == cfg.max_block)
                 .then_some(d)
@@ -1409,7 +1715,27 @@ impl Compiler<'_> {
             )
         } else {
             match slot.kind() {
-                DeviceKind::Builtin(kind) => match self.processors.create(*kind, slot) {
+                DeviceKind::Builtin(kind)
+                    if let Some(mut clocked) = self.processors.create_clocked_for(*kind, slot) =>
+                {
+                    let p = clocked.processor();
+                    p.set_sample_rate(cfg.sample_rate, cfg.max_block);
+                    let descs = p.params();
+                    let latency = p.latency_samples();
+                    let block = Arc::new(draft_params_for(descs));
+                    (
+                        Some(DeviceProc::Clocked(clocked)),
+                        latency,
+                        descs,
+                        block,
+                        true,
+                    )
+                }
+                DeviceKind::Builtin(kind) => match if *kind == BuiltinKind::Crush {
+                    self.processors.create_crush(slot, crush_owner)
+                } else {
+                    self.processors.create(*kind, slot)
+                } {
                     Ok(mut p) => {
                         p.set_sample_rate(cfg.sample_rate, cfg.max_block);
                         let descs = p.params();
@@ -1506,10 +1832,13 @@ impl Compiler<'_> {
         Ok((
             DeviceInfo {
                 curves: Vec::new(),
+                modulation: Vec::new(),
                 arrival: 0,
                 score: (has_instance && instrument_host.is_some()).then(Box::default),
                 id: slot.id(),
                 sig,
+                crush_owner,
+                key_peak: None,
                 enabled: slot.enabled(),
                 latency,
                 has_instance,
@@ -1518,6 +1847,7 @@ impl Compiler<'_> {
                 nonfinite,
             },
             DeviceRt {
+                key: None,
                 automation: ParamBlock::new(0),
                 proc,
                 bypass: rizz_dsp::BypassState::new(latency),
@@ -1529,7 +1859,7 @@ impl Compiler<'_> {
 }
 
 /// `v * to / from`, rounded half away from zero.
-fn rescale(v: i64, to: u32, from: u32) -> i64 {
+pub(crate) fn rescale(v: i64, to: u32, from: u32) -> i64 {
     if from == 0 {
         return v;
     }

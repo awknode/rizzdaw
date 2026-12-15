@@ -140,6 +140,10 @@ before and after resampling). Supply it on each call; racks never contain paths.
 
 ## Start a new song
 
+Use `rizz_style` with `{}` to list installed style IDs, names and BPM ranges.
+This read-only call takes no paths. For section edits, check `rizz_actions`
+for the `style` recipe fields and preview the change with `rizz_plan`.
+
 Add `--allow-write` to the launch arguments. Call `rizz_new_song` with all six
 fields, choosing a **new** folder name directly under the workshop:
 

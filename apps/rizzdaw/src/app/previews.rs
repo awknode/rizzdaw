@@ -17,7 +17,7 @@ use serde_json::Value;
 #[cfg(test)]
 mod tests;
 
-// A compact 16-bar pattern with all 4096 notes fits inside 256 KiB. Bound
+// A compact 64-bar pattern with all 4096 notes fits inside 256 KiB. Bound
 // both per-recipe parsing and aggregate work when opening a large document.
 const MAX_RECIPE_BYTES: usize = 256 * 1024;
 const MAX_TOTAL_BYTES: usize = 4 * 1024 * 1024;
@@ -182,7 +182,7 @@ fn roll(pattern: &Value) -> Option<Source> {
     let list = midi.get("notes")?.as_array()?;
     if midi.as_object()?.len() != 7
         || midi["version"] != 1
-        || !(1..=16).contains(&bars)
+        || !(1..=u64::from(rizz_engine::music::MAX_PATTERN_BARS)).contains(&bars)
         || midi.get("root")?.as_u64()? >= 12
         || !matches!(
             midi.get("step")?.as_u64()?,

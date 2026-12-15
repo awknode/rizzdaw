@@ -18,6 +18,8 @@ const PLAN_LANES: usize = 256;
 pub(crate) struct Note {
     pub start: i64,
     pub off: i64,
+    /// Absolute musical onset, including the part before a source trim.
+    pub note_tick: i64,
     pub key: u8,
     pub velocity: u8,
 }
@@ -59,6 +61,11 @@ impl SynthBudget {
             return None;
         }
         let data: Value = serde_json::from_str(text).ok()?;
+        // Only the dedicated Forge compiler may replace a compatibility WAV.
+        // This guard also covers hosted instruments and rack pattern layers.
+        if data.get(crate::forge_score::KEY).is_some() {
+            return None;
+        }
         let wrapper = data.get("org.rizzdaw.pattern")?.as_object()?;
         if wrapper.len() != 3
             || wrapper.get("version")?.as_u64()? != 1
@@ -71,7 +78,7 @@ impl SynthBudget {
         let notes = midi.get("notes")?.as_array()?;
         if midi.len() != 7
             || midi.get("version")?.as_u64()? != 1
-            || !(1..=16).contains(&bars)
+            || !(1..=u64::from(crate::music::MAX_PATTERN_BARS)).contains(&bars)
             || midi.get("root")?.as_u64()? >= 12
             || !matches!(
                 midi.get("step")?.as_u64()?,
@@ -88,7 +95,10 @@ impl SynthBudget {
         let tone = serde_json::from_value(midi.get("tone")?.clone()).ok()?;
         // A trim is a sample offset. Recover the original tick anchor for
         // rounding, but retain the exact offset (including sub-tick trims).
-        let origin = clip.start().get() - map.samples_to_ticks(Samples(src)).get();
+        let origin = clip
+            .start()
+            .get()
+            .checked_sub(map.samples_to_ticks(Samples(src)).get())?;
         let base = map.ticks_to_samples(Ticks(origin)).get();
         let frame = |tick| {
             let absolute = origin.checked_add(tick)?;
@@ -117,6 +127,7 @@ impl SynthBudget {
             voices.push(Note {
                 start,
                 off,
+                note_tick: origin.checked_add(on)?,
                 key: key as u8,
                 velocity: velocity as u8,
             });
@@ -152,6 +163,7 @@ impl SynthBudget {
             off,
             key,
             velocity,
+            ..
         } in pattern
         {
             let end = frames.min(off.saturating_add(tone.release_frames(rate) as i64));

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rizz_core::Document;
 
-use super::{Patch, Role};
+use super::v2::{DeviceKey, Patch, Send};
 
 pub(crate) struct Graph {
     /// Topological order. All edge indices refer to this array, not the document.
@@ -13,9 +13,14 @@ pub(crate) struct Graph {
 
 pub(crate) struct Route {
     pub document_index: usize,
-    pub patch: Patch,
-    pub output: Option<usize>,
+    pub patch: super::Patch,
+    pub duck: super::v2::Duck,
+    // The serial scheduler's test fixture models one classic send.
+    #[cfg(test)]
     pub send: Option<usize>,
+    pub output: Option<usize>,
+    pub sends: Vec<(usize, Send)>,
+    pub keys: Vec<(usize, DeviceKey)>,
     pub side: Option<usize>,
     /// The channel is on or after a solo point; all its outputs are live.
     pub through: bool,
@@ -24,8 +29,10 @@ pub(crate) struct Route {
 }
 
 impl Route {
-    pub fn destinations(&self) -> impl Iterator<Item = usize> + use<> {
-        self.output.into_iter().chain(self.send)
+    pub fn destinations(&self) -> impl Iterator<Item = usize> + '_ {
+        self.output
+            .into_iter()
+            .chain(self.sends.iter().map(|s| s.0))
     }
 }
 
@@ -53,6 +60,8 @@ impl Graph {
         let roles: Vec<_> = patches.iter().map(|p| p.role).collect();
         for (i, p) in patches.into_iter().enumerate() {
             let name = tracks[i].name();
+            p.validate_targets(|id| ids.get(&id).map(|&j| roles[j]))
+                .map_err(|e| format!("{name}: {e}"))?;
             let mut resolve = |id, label, fallback| {
                 let target = ids.get(&id).copied();
                 if target.is_none() {
@@ -63,31 +72,54 @@ impl Graph {
             let output = p
                 .output
                 .and_then(|id| resolve(id, "output", "using Final Mix"));
-            let send = p
-                .send
-                .and_then(|id| resolve(id, "send target", "send disabled"));
+            let sends: Vec<_> = p
+                .sends
+                .iter()
+                .filter_map(|&s| resolve(s.target, "send target", "send disabled").map(|j| (j, s)))
+                .collect();
+            let keys: Vec<_> = p
+                .device_keys
+                .iter()
+                .filter_map(|&k| {
+                    resolve(k.source, "device key source", "key disabled").map(|j| (j, k))
+                })
+                .collect();
             let side = p
                 .duck_from
                 .and_then(|id| resolve(id, "sidechain source", "ducking disabled"));
-            if output.is_some_and(|j| roles[j] != Role::Group) {
-                return Err(format!("{name}: choose a group or Final Mix for output"));
-            }
-            if send.is_some_and(|j| roles[j] == Role::Track || output == Some(j)) {
-                return Err(format!("{name}: send to a different group or effect bus"));
-            }
-            for j in output.into_iter().chain(send) {
+            for j in output.into_iter().chain(sends.iter().map(|s| s.0)) {
                 outgoing[i].push(j);
                 degree[j] += 1;
             }
-            if let Some(j) = side {
+            for j in side.into_iter().chain(keys.iter().map(|k| k.0)) {
                 outgoing[j].push(i);
                 degree[i] += 1;
             }
             routes.push(Route {
                 document_index: i,
-                patch: p,
+                duck: p.duck,
+                #[cfg(test)]
+                send: sends.first().map(|s| s.0),
+                // Channel consumes the classic stage settings; Return has
+                // the same dry stage as Group. Routing uses resolved edges.
+                patch: super::Patch {
+                    role: match p.role {
+                        super::v2::Role::Track => super::Role::Track,
+                        super::v2::Role::Group | super::v2::Role::Return => super::Role::Group,
+                        super::v2::Role::Room => super::Role::Room,
+                        super::v2::Role::Echo => super::Role::Echo,
+                    },
+                    send_db: sends.first().map_or(p.idle_send_db, |s| s.1.db),
+                    duck_from: p.duck_from,
+                    duck_db: p.duck.amount_db,
+                    volume: p.volume,
+                    pan: p.pan,
+                    cutoff: p.cutoff,
+                    ..Default::default()
+                },
                 output,
-                send,
+                sends,
+                keys,
                 side,
                 through: !solo || tracks[i].solo(),
                 needed: tracks[i].solo(),
@@ -113,9 +145,15 @@ impl Graph {
             return Err("Routing cycle: check outputs, sends and duck sources".into());
         }
         for route in &mut routes {
-            for edge in [&mut route.output, &mut route.send, &mut route.side]
+            #[cfg(test)]
+            if let Some(j) = &mut route.send {
+                *j = rank[*j];
+            }
+            for edge in [&mut route.output, &mut route.side]
                 .into_iter()
                 .flatten()
+                .chain(route.sends.iter_mut().map(|s| &mut s.0))
+                .chain(route.keys.iter_mut().map(|k| &mut k.0))
             {
                 *edge = rank[*edge];
             }
@@ -126,8 +164,9 @@ impl Graph {
             // inputs to soloed buses and sidechains, not their other outputs.
             for i in 0..n {
                 if routes[i].through {
-                    for j in routes[i].destinations() {
-                        routes[j].through = true;
+                    let (done, later) = routes.split_at_mut(i + 1);
+                    for j in done[i].destinations() {
+                        later[j - i - 1].through = true;
                     }
                 }
             }
@@ -137,11 +176,14 @@ impl Graph {
                 // A key already on a solo path must tap that isolated mix.
                 // Requesting its full inputs would also unmute them at master.
                 // Only off-path keys need their upstream audio opened here.
-                if (routes[i].through || routes[i].needed)
-                    && let Some(j) = routes[i].side
-                    && !routes[j].through
-                {
-                    routes[j].needed = true;
+                let (earlier, rest) = routes.split_at_mut(i);
+                let route = &rest[0];
+                if route.through || route.needed {
+                    for j in route.side.into_iter().chain(route.keys.iter().map(|k| k.0)) {
+                        if !earlier[j].through {
+                            earlier[j].needed = true;
+                        }
+                    }
                 }
             }
         }

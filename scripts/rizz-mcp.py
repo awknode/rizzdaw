@@ -145,6 +145,7 @@ def tools(write, live, transport):
 
     catalog = [
         tool('rizz_actions', 'Discover supported recipe actions, limits and examples.'),
+        tool('rizz_style', 'List installed style IDs, names and BPM ranges for style recipes.'),
         tool('rizz_songs', 'List projects here and one folder deep.'),
         tool('rizz_wavs', 'List WAV files here and one folder deep.'),
         tool('rizz_analyze', 'Measure WAV sample peak, clipping, RMS, correlation and loudness.', wav=wav),
@@ -387,6 +388,8 @@ def execute(config, name, args):
         return failure('io', 'Workshop unavailable.')
     if name == 'rizz_songs':
         return list_files(folder, 'songs', project_name)
+    if name == 'rizz_style':
+        return invoke([config.cli, 'style', 'list'])
     if name == 'rizz_wavs':
         return list_files(folder, 'wavs', wav_name)
     if name == 'rizz_analyze':

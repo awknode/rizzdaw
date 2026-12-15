@@ -70,6 +70,7 @@ fn exercise(batches: Vec<Vec<PluginHostEvent>>, success: bool) -> Vec<PluginInst
         || Ok(script.borrow_mut()),
         &document(),
         &MediaCacheProvider::new(Arc::new(MediaCache::new())),
+        &rizz_engine::DspProcessorFactory,
         EngineConfig::new(48_000, 64),
     );
     let script = script.into_inner();
@@ -194,6 +195,7 @@ fn failed_restore_cannot_promote_a_finished_but_invalidated_pass() {
         || first.take().ok_or_else(|| "restore failed".into()),
         &document(),
         &MediaCacheProvider::new(Arc::new(MediaCache::new())),
+        &rizz_engine::DspProcessorFactory,
         EngineConfig::new(48_000, 64),
     );
     assert_eq!(result.unwrap_err().to_string(), "restore failed");
@@ -248,6 +250,7 @@ fn resident_engine_fault_never_completes_the_staged_wav() {
         || restore(ScanCache::new(), false, &doc),
         &doc,
         &FaultyMedia,
+        &rizz_engine::DspProcessorFactory,
         EngineConfig::new(48_000, 64),
     );
     assert!(result.unwrap_err().to_string().contains("fault"));
@@ -379,6 +382,7 @@ fn late_retry_restores_saved_clap_state_before_replaying_automation() {
         },
         &doc,
         &MediaCacheProvider::new(Arc::new(MediaCache::new())),
+        &rizz_engine::DspProcessorFactory,
         EngineConfig::new(48_000, 64),
     )
     .unwrap();

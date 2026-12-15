@@ -305,6 +305,8 @@ pub(crate) fn save_atomic_checked(
             SaveErrorKind::Encode(PersistError::Schema(e.to_string())),
         )
     })?;
+    let json = project::score_bounds::for_save(json, doc)
+        .map_err(|e| SaveError::new(SaveStep::Serialize, SaveErrorKind::Encode(e)))?;
     check_fault(opts, SaveStep::Serialize)?;
 
     // 2. Compress.

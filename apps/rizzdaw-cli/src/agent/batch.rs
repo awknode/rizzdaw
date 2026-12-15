@@ -77,6 +77,24 @@ fn step(
     Ok(next)
 }
 
+/// Check a proposed critique route through the same selector, catalog and
+/// graph checks as `plan`. Only `route` is admitted; it never resolves files.
+pub(crate) fn route_is_valid(doc: &Arc<Document>, proposal: &Value) -> bool {
+    if proposal["op"] != "route" {
+        return false;
+    }
+    let Ok(action) = serde_json::from_value(proposal.clone()) else {
+        return false;
+    };
+    step(
+        doc,
+        &action,
+        &mut edit::AudioInputs::new(Path::new("")),
+        &mut Extensions::default(),
+    )
+    .is_ok()
+}
+
 pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Result<Value> {
     // Read stdin first so a slow producer cannot hold a stale source snapshot.
     let recipe = recipe(input)?;
@@ -115,7 +133,20 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
     let mut doc = original.clone();
     let mut audio = edit::AudioInputs::new(source);
     let mut timing_change = None;
+    let mut remaining = ACTION_LIMIT;
     for (index, action) in recipe.actions.iter().enumerate() {
+        let cost = if action.value["op"] == "routing_recipe" {
+            rizzdaw_cli::patch::routing_recipe::cost(&action.value)
+                .map_err(|message| invalid_action(index, message))?
+        } else {
+            1
+        };
+        remaining = remaining.checked_sub(cost).ok_or_else(|| {
+            invalid_action(
+                index,
+                format!("Expanded recipe exceeds {ACTION_LIMIT} actions"),
+            )
+        })?;
         doc = step(&doc, action, &mut audio, &mut extensions)
             .map_err(|message| invalid_action(index, message))?;
         // MIDI edits already validate the whole arrangement. Later moves,

@@ -5,6 +5,7 @@
 //! applied here. This keeps the panel independent of the parallel Wave-2 model
 //! redesign and lets T-22 route edits through document/undo/ParamBlock paths.
 
+mod bass;
 mod data;
 mod equalizer;
 mod param_knob;
@@ -19,8 +20,8 @@ use rizz_core::edit::EditCommand;
 use rizz_core::ids::DeviceId;
 
 pub use data::{
-    CompressorLiveData, DeviceCardData, DeviceChainData, DeviceParamData, DevicePickerEntry,
-    DevicePickerKind, FakeDeviceData, apply_command_to_data,
+    BassReading, CompressorLiveData, DeviceCardData, DeviceChainData, DeviceParamData,
+    DevicePickerEntry, DevicePickerKind, FakeDeviceData, apply_command_to_data,
 };
 pub use param_knob::{ParamKnob, format_param_value};
 pub use visuals::{
@@ -41,6 +42,32 @@ fn caption_color(ui: &Ui) -> egui::Color32 {
     ui.visuals()
         .weak_text_color
         .unwrap_or_else(|| TEXT_DIM.gamma_multiply(0.75))
+}
+
+/// The document can be a revision ahead of the audible plan during a rebind.
+/// Never attribute the previous source's samples to the new picker label.
+fn key_level_db(
+    source: Option<rizz_core::TrackId>,
+    reading: Option<(rizz_core::TrackId, f32)>,
+) -> Option<f32> {
+    let (id, peak) = reading?;
+    (source == Some(id) && peak.is_finite() && peak >= 0.).then(|| 20. * peak.max(0.001).log10())
+}
+
+fn paint_key_level(ui: &Ui, button: Rect, db: f32) {
+    // Keep the meter inside the existing button so it cannot widen a narrow
+    // header or take pointer events from the Key menu.
+    let rail = Rect::from_min_max(
+        Pos2::new(button.left() + 3., button.bottom() - 3.),
+        Pos2::new(button.right() - 3., button.bottom() - 1.),
+    );
+    let fill = ((db + 60.) / 60.).clamp(0., 1.);
+    ui.painter().rect_filled(rail, 1., STROKE);
+    if fill > 0. {
+        let mut bar = rail;
+        bar.set_width(rail.width() * fill);
+        ui.painter().rect_filled(bar, 1., ACCENT_A);
+    }
 }
 
 /// User intent emitted by [`DeviceChainView`].
@@ -79,20 +106,56 @@ struct ReorderDrag {
 /// the chain itself is always supplied as input data.
 #[derive(Debug, Default)]
 pub struct DeviceChainView {
+    bass_readings: std::collections::HashMap<DeviceId, BassReading>,
+    key_strip: Option<crate::vm::mixer::Strip>,
+    key_edit: Option<crate::vm::mixer::Intent>,
     gestures: GestureTracker,
+    filter_drag: Option<egui::Id>,
     reorder: Option<ReorderDrag>,
 }
 
 impl DeviceChainView {
+    /// Replace the entire frame so lost and disconnected meters cannot stick.
+    pub fn project_bass_readings(
+        &mut self,
+        values: impl IntoIterator<Item = (DeviceId, BassReading)>,
+    ) {
+        self.bass_readings.clear();
+        self.bass_readings.extend(values);
+    }
+    /// Share the mixer's revision and source choices without coupling the
+    /// device view to the host's patch format.
+    pub fn show_routed(
+        &mut self,
+        ui: &mut Ui,
+        data: &DeviceChainData,
+        strip: Option<&crate::vm::mixer::Strip>,
+    ) -> (Vec<DeviceChainAction>, Option<crate::vm::mixer::Intent>) {
+        self.key_strip = strip
+            .filter(|s| data.target == rizz_core::edit::DeviceTarget::Track(s.track))
+            .cloned();
+        let actions = self.show(ui, data);
+        self.key_strip = None;
+        (actions, self.key_edit.take())
+    }
     /// Creates a device-chain view.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// A hidden panel won't receive the pointer release. Only its current
+    /// owner may close the controller gesture, once.
+    pub(crate) fn interrupt_filter(&mut self) -> bool {
+        self.filter_drag
+            .take()
+            .is_some_and(|id| self.gestures.cancel(id))
+    }
+
     /// Draws the horizontal device chain and returns emitted intent.
     pub fn show(&mut self, ui: &mut Ui, data: &DeviceChainData) -> Vec<DeviceChainAction> {
         let mut out = Vec::new();
+        let previous = self.filter_drag.take();
         egui::ScrollArea::horizontal()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -125,6 +188,14 @@ impl DeviceChainView {
                     ui.add_space(12.0);
                 });
             });
+        // A removed/bypassed card or lost capture may never see drag_stopped.
+        // Close its gesture before any new owner emits edits.
+        if let Some(id) = previous
+            && self.filter_drag != Some(id)
+            && self.gestures.cancel(id)
+        {
+            out.insert(0, DeviceChainAction::EndGesture);
+        }
         out
     }
 
@@ -152,6 +223,31 @@ impl DeviceChainView {
                             .kind(ButtonKind::Secondary)
                             .min_size(Vec2::new(34.0, 34.0)),
                         );
+                        use crate::app_shell::docks::{LibraryAction, LibraryTarget, SoundKind};
+                        if r.enabled()
+                            && !ui.ctx().any_popup_open()
+                            && ui.memory(|m| m.top_modal_layer().is_none())
+                            && let Some(kind) = r.dnd_hover_payload::<SoundKind>()
+                            && matches!(*kind, SoundKind::Device(_) | SoundKind::Chain(_))
+                        {
+                            ui.painter().rect_stroke(
+                                r.rect,
+                                4.,
+                                Stroke::new(2., ACCENT_A),
+                                StrokeKind::Inside,
+                            );
+                            if r.dnd_release_payload::<SoundKind>().is_some() {
+                                LibraryAction::send(
+                                    ui.ctx(),
+                                    *kind,
+                                    LibraryTarget::Slot(
+                                        data.target,
+                                        index,
+                                        data.devices.get(index).map(|d| d.id),
+                                    ),
+                                );
+                            }
+                        }
                         egui::Popup::menu(&r).show(|ui| {
                             ui.set_min_width(170.0);
                             egui::ScrollArea::vertical()
@@ -195,12 +291,62 @@ impl DeviceChainView {
         // their mutable captures must be disjoint. Header intent/reorder state
         // is collected separately and joined in visual order afterwards.
         let mut reorder = self.reorder.take();
+        let strip = self.key_strip.take();
+        let mut binding = None;
         let mut header_actions = Vec::new();
         let mut body_actions = Vec::new();
         Card::new(title).width(width).accent(accent).show(
             ui,
             |ui| {
                 Self::card_header(ui, chain, index, width, &mut reorder, &mut header_actions);
+                if let Some(strip) = &strip
+                    && let Some((_, current)) = strip.keys.iter().find(|(id, _)| *id == device.id)
+                {
+                    ui.push_id((device.id, strip.revision, "key"), |ui| {
+                        let selected = current.map_or("None", |source| {
+                            strip
+                                .sources
+                                .iter()
+                                .find(|s| s.0 == source)
+                                .map_or("Missing", |s| s.1.as_str())
+                        });
+                        let level = key_level_db(*current, device.key_peak);
+                        let response = ui.menu_button(if current.is_some() { "Key •" } else { "Key" }, |ui| {
+                            ui.label(format!("Key source: {selected}"));
+                            if let Some(db) = level {
+                                if db <= -60. {
+                                    ui.label("Input peak: ≤ −60 dBFS");
+                                } else {
+                                    ui.label(format!("Input peak: {db:.1} dBFS"));
+                                }
+                            }
+                            let mut choice = *current;
+                            if ui.selectable_value(&mut choice, None, "None").clicked() {
+                                ui.close();
+                            }
+                            for (source, label) in strip.sources.iter() {
+                                if *source != strip.track
+                                    && ui
+                                        .selectable_value(&mut choice, Some(*source), label)
+                                        .clicked()
+                                {
+                                    ui.close();
+                                }
+                            }
+                            binding = strip.intent(crate::vm::mixer::Action::Key {
+                                device: device.id,
+                                source: choice,
+                            });
+                        })
+                        .response;
+                        if let Some(db) = level {
+                            paint_key_level(ui, response.rect, db);
+                        }
+                        response.on_hover_text(format!(
+                            "Key input: {selected}. Set the Key control to External to use this source."
+                        ));
+                    });
+                }
             },
             |ui| {
                 let device = &chain.devices[index];
@@ -208,29 +354,15 @@ impl DeviceChainView {
                 match kind {
                     Some(BuiltinKind::Equalizer) => equalizer::show(ui, device, &mut body_actions),
                     Some(BuiltinKind::Filter) => {
-                        let settings = filter_settings(&device.params);
-                        let rect =
-                            Rect::from_min_size(ui.cursor().min, Vec2::new(width - 26.0, 76.0));
-                        let (_, response) =
-                            ui.allocate_exact_size(rect.size(), Sense::click_and_drag());
-                        response.widget_info(|| {
-                            WidgetInfo::slider(
-                                device.enabled,
-                                f64::from(settings.freq_hz),
-                                "Filter frequency and gain handle",
-                            )
+                        ui.push_id(("filter", device.id), |ui| {
+                            self.filter_card(
+                                ui,
+                                device,
+                                width,
+                                chain.sample_rate,
+                                &mut body_actions,
+                            );
                         });
-                        paint_filter_curve(ui, rect, &settings, chain.sample_rate, device.enabled);
-                        self.filter_handle_input(
-                            ui,
-                            &response,
-                            rect,
-                            device,
-                            &settings,
-                            &mut body_actions,
-                        );
-                        ui.add_space(4.0);
-                        self.param_rows(ui, device, 5, &mut body_actions);
                     }
                     Some(BuiltinKind::Compressor) => {
                         ui.horizontal(|ui| {
@@ -257,12 +389,15 @@ impl DeviceChainView {
                             let _ = total;
                             ui.add_space(4.0);
                             ui.vertical(|ui| {
-                                self.param_rows(ui, device, 3, &mut body_actions);
+                                // Keep the three key controls together below
+                                // the two rows of main compressor controls.
+                                self.param_rows(ui, device, 4, &mut body_actions);
                             });
                         });
                     }
                     Some(k) if k != BuiltinKind::GainPan => {
-                        let page = sound::panel(ui, device, k, width - 26.);
+                        let reading=self.bass_readings.get(&device.id).filter(|_|device.enabled);
+                        let page = bass::panel(ui,device,k,width-26.,reading).unwrap_or_else(||sound::panel(ui, device, k, width - 26.));
                         let mut controls = device.clone();
                         controls.params = page
                             .into_iter()
@@ -287,6 +422,10 @@ impl DeviceChainView {
             },
         );
         self.reorder = reorder;
+        self.key_strip = strip;
+        if binding.is_some() {
+            self.key_edit = binding;
+        }
         out.extend(header_actions);
         out.extend(body_actions);
     }
@@ -373,47 +512,106 @@ impl DeviceChainView {
         }
     }
 
-    fn filter_handle_input(
+    fn filter_commands(
         &mut self,
-        ui: &Ui,
+        edits: &mut Vec<EditEvent>,
         response: &egui::Response,
-        rect: Rect,
+        label: &str,
+        commands: Vec<EditCommand>,
+    ) {
+        if response.dragged() {
+            self.filter_drag = Some(response.id);
+        }
+        self.gestures.commands(edits, response, label, commands);
+    }
+
+    fn filter_card(
+        &mut self,
+        ui: &mut Ui,
         device: &DeviceCardData,
-        settings: &rizz_dsp::FilterSettings,
+        width: f32,
+        sample_rate: u32,
         out: &mut Vec<DeviceChainAction>,
     ) {
-        let mut cmds = Vec::new();
-        if response.dragged()
-            && let Some(pos) = response.interact_pointer_pos()
-        {
-            let xn = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-            let yn = ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
-            let freq = visuals::norm_to_freq(xn);
-            if (freq - settings.freq_hz).abs() / settings.freq_hz.max(1.0) > 0.0005 {
-                cmds.push(EditCommand::SetParam {
-                    device: device.id,
-                    key: "freq_hz".to_owned(),
-                    value: freq,
-                });
-            }
-            if visuals::filter_uses_gain(settings.mode) {
-                let gain = visuals::filter_y_to_db(yn);
-                if (gain - settings.gain_db).abs() > 0.03 {
-                    cmds.push(EditCommand::SetParam {
-                        device: device.id,
-                        key: "gain_db".to_owned(),
-                        value: gain,
-                    });
-                }
-            }
-        }
+        use crate::vm::filter::{FilterCard, Intent};
+        let card = FilterCard::new(device.id, device.enabled, |key| {
+            visuals::param_value(&device.params, key)
+        });
+        let settings = card.settings();
+        let sense = if device.enabled {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        };
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width - 26.0, 76.0), sense);
+        let dual = visuals::filter_uses_gain(settings.mode);
+        let label = if dual {
+            "Filter frequency and gain handle"
+        } else {
+            "Filter frequency handle"
+        };
+        let help = if !device.enabled {
+            "Filter bypassed. Enable it to edit."
+        } else if dual {
+            "Drag horizontally for frequency and vertically for gain. Focus the Frequency or Gain knob and use arrow keys or Enter."
+        } else {
+            "Drag horizontally for frequency. Focus the Frequency knob and use arrow keys or Enter."
+        };
+        response
+            .widget_info(|| WidgetInfo::slider(device.enabled, f64::from(settings.freq_hz), label));
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_description(help));
+        let response = response.on_hover_text(help);
+        paint_filter_curve(ui, rect, &settings, sample_rate, device.enabled);
+        let interactive = device.enabled && ui.input(|i| i.focused);
         let mut edits = Vec::new();
-        self.gestures
-            .commands(&mut edits, response, "Filter Curve", cmds);
-        out.extend(edits.into_iter().map(DeviceChainAction::from));
-        if response.dragged() {
+        let commands = if interactive
+            && response.dragged()
+            && let Some(p) = response.interact_pointer_pos()
+        {
             ui.ctx().request_repaint();
+            card.commands(Intent::Drag([
+                (p.x - rect.left()) / rect.width(),
+                (p.y - rect.top()) / rect.height(),
+            ]))
+        } else {
+            Vec::new()
+        };
+        if interactive {
+            self.filter_commands(&mut edits, &response, "Filter Curve", commands);
         }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for &(desc, old) in card.controls() {
+                let mut value = old;
+                let response = ui.add(
+                    ParamKnob::new(&mut value, desc)
+                        .modulation(device.param(desc.key).and_then(|p| p.modulation))
+                        .diameter(34.0)
+                        .enabled(device.enabled),
+                );
+                crate::app_shell::control_help::register(&response, device, desc.key, value);
+                if !interactive {
+                    continue;
+                }
+                let commands = if response.changed() {
+                    card.commands(Intent::Set {
+                        key: desc.key,
+                        value,
+                    })
+                } else {
+                    Vec::new()
+                };
+                self.filter_commands(
+                    &mut edits,
+                    &response,
+                    &format!("{} {}", device.title, desc.name),
+                    commands,
+                );
+            }
+        });
+        out.extend(edits.into_iter().map(DeviceChainAction::from));
     }
 
     fn param_rows(
@@ -430,8 +628,15 @@ impl DeviceChainView {
                     let mut value = param.value;
                     let response = ui.add(
                         ParamKnob::new(&mut value, param.desc)
+                            .modulation(param.modulation)
                             .diameter(34.0)
                             .enabled(device.enabled),
+                    );
+                    crate::app_shell::control_help::register(
+                        &response,
+                        device,
+                        param.desc.key,
+                        value,
                     );
                     let cmd =
                         (value.to_bits() != param.value.to_bits()).then(|| EditCommand::SetParam {
@@ -446,6 +651,12 @@ impl DeviceChainView {
                         &format!("{} {}", device.title, param.desc.name),
                         cmd,
                     );
+                    if let Some(help) = rizz_dsp::key::help(param.desc.key)
+                        && BuiltinKind::from_type_str(&device.type_id)
+                            .is_some_and(rizz_dsp::key::supports_key)
+                    {
+                        response.on_hover_text(help);
+                    }
                     out.extend(edits.into_iter().map(DeviceChainAction::from));
                 }
             });
@@ -455,6 +666,7 @@ impl DeviceChainView {
 
 fn card_width(device: &DeviceCardData) -> f32 {
     match BuiltinKind::from_type_str(&device.type_id) {
+        Some(BuiltinKind::Pump | BuiltinKind::AutoFilter | BuiltinKind::Squash) => 580.,
         Some(BuiltinKind::Filter) => 350.0,
         Some(BuiltinKind::Compressor) => 420.0,
         Some(BuiltinKind::GainPan) => 330.0,
@@ -569,6 +781,19 @@ mod tests {
     use super::*;
     use rizz_core::edit::DeviceTarget;
     use rizz_core::ids::TrackId;
+
+    #[test]
+    fn key_meter_rejects_stale_sources_and_preserves_silence() {
+        let kick = TrackId::from_u128(41);
+        let snare = TrackId::from_u128(42);
+        let reading = Some((kick, 0.5));
+        assert!((key_level_db(Some(kick), reading).unwrap() + 6.0206).abs() < 0.001);
+        assert_eq!(key_level_db(Some(snare), reading), None);
+        assert_eq!(key_level_db(None, reading), None);
+        assert_eq!(key_level_db(Some(kick), None), None);
+        assert_eq!(key_level_db(Some(kick), Some((kick, f32::NAN))), None);
+        assert!((key_level_db(Some(kick), Some((kick, 0.))).unwrap() + 60.).abs() < 0.001);
+    }
 
     #[test]
     fn picker_entry_creates_builtin_add_command() {

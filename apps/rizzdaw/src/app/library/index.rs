@@ -61,7 +61,69 @@ pub(super) fn combined(user: Option<&Path>, cancel: &AtomicBool) -> Result<Index
             Err(e) => index.notice = e,
         }
     }
+    add_native(&mut index.samples);
     Ok(index)
+}
+
+fn add_native(items: &mut Vec<Sample>) {
+    let mut add = |kind: SoundKind, category: &str, name: &str, tags: &str| {
+        let mut s = Sample::new(format!("rizz://{category}/{name}"), name);
+        s.kind = kind;
+        s.name = name.into();
+        s.category = category.into();
+        s.tags = tags.into();
+        s.factory = true;
+        if matches!(kind, SoundKind::Style(_)) {
+            s.key = "Dm Am".into();
+            s.bpm = Some(114.);
+        }
+        s.index_metadata();
+        items.push(s);
+    };
+    for kind in rizz_dsp::available_builtins() {
+        add(
+            SoundKind::Device(kind),
+            "Devices",
+            kind.label(),
+            "native effect",
+        );
+    }
+    for &(group, name, _) in rizz_dsp::chains::FACTORY {
+        add(SoundKind::Chain(name), "Chains", name, group);
+    }
+    for &name in &crate::session::rack::factory::NAMES {
+        if let Ok(rack) = super::racks::music(name) {
+            add(
+                SoundKind::MusicRack(name),
+                "Racks",
+                name,
+                if rack.instrument {
+                    "instrument layered"
+                } else {
+                    "parallel FX"
+                },
+            );
+        }
+    }
+    for &(name, title) in super::racks::KITS {
+        if super::racks::kit(name).is_ok() {
+            add(SoundKind::DrumKit(name), "Kits", title, "drum pattern");
+        }
+    }
+    for tone in crate::midi::Tone::presets() {
+        add(
+            SoundKind::Inspire(tone.name()),
+            "Inspire",
+            tone.name(),
+            tone.bank(),
+        );
+    }
+    add(
+        SoundKind::Style("minimal"),
+        "Styles",
+        "Glass Orchard",
+        "study light · Dm Am · 114 BPM · new song",
+    );
 }
 
 fn kind(relative: &str) -> Option<SoundKind> {
@@ -100,6 +162,7 @@ fn user_item(path: &str, relative: &str) -> Option<Sample> {
             return None;
         }
         SoundKind::Project => "Songs",
+        _ => return None,
     }
     .into();
     for token in parts {

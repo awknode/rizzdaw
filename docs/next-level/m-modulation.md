@@ -36,6 +36,10 @@ Write `docs/modulation-design.md` and a CR draft. Owner pre-approved scope.
 
 ## M1 — Modulator DSP library (Flash, Astra review)
 
+Follow [CR-013](../changes/CR-013.md) and the M1 signatures, source
+conventions and executable contracts in [M0](../modulation-design.md).
+Preserve the stereo follower's complete filter state across partitions.
+
 Owns `crates/rizz-dsp/src/motion/{steps.rs,follower.rs,random.rs}`. The
 LFO comes from V4.
 
@@ -54,6 +58,11 @@ LFO comes from V4.
   - random repeats for the same seed and tick.
 
 ## M2 — Engine wiring (Astra)
+
+Implement [M0's M2 contracts](../modulation-design.md) including timeline,
+latency and restored device identity. Require the no-op mutation to fail.
+Pass the plain base and unclamped normalized sum to Forge; it adds voice
+routes before the only clamp, taper and destination smoothing (CR-013).
 
 Owns new `crates/rizz-engine/src/modulators.rs` and its tests. The
 integrator wires `plan.rs` and `render.rs`.

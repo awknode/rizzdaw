@@ -8,12 +8,18 @@ use serde_json::{Value, json};
 
 use super::{ACTION_LIMIT, PROJECT_LIMIT, RECIPE_LIMIT};
 
+mod motion;
+
 pub(super) const LAST_TICK: i64 = 1_000_000_000;
 pub(super) const WAV_LIMIT: u64 = 16 << 20;
 pub(super) const AUDIO_LIMIT: u64 = 64 << 20;
 static DEFINITIONS: LazyLock<Vec<Value>> = LazyLock::new(definitions);
 
-const BUILTINS: [BuiltinKind; BuiltinKind::ALL.len()] = BuiltinKind::ALL;
+fn builtin_types() -> Vec<&'static str> {
+    rizz_dsp::available_builtins()
+        .map(BuiltinKind::type_str)
+        .collect()
+}
 
 fn parameters(kind: BuiltinKind) -> Value {
     let mut table = json!({});
@@ -90,6 +96,8 @@ fn rack_field() -> Value {
 fn definitions() -> Vec<Value> {
     let track = json!({"type":"string","description":"Track UUID or exact unique name"});
     let route = json!({"type":["string","null"],"description":"Track UUID or exact unique name; null disconnects"});
+    let tap =
+        json!({"enum":["pre","post"],"description":"Before or after the source fader and mute"});
     let name = json!({"type":"string","minLength":1,"maxLength":128});
     let tick = json!({"type":"integer","minimum":0,"maximum":LAST_TICK});
     let clip = json!({"type":"string","description":"Clip UUID or exact unique name within track"});
@@ -100,6 +108,12 @@ fn definitions() -> Vec<Value> {
     let chain = json!({"type":["string","null"],"description":"Track UUID or exact unique name; null for Final Mix"});
     let params = json!({"type":"object","description":"See builtins. Plain numbers or exact choice tokens (also accepts choice indices)."});
     vec![
+        action(
+            "Insert a named section from a bundled style as new editable parts. Requires existing synth media. at_bar is one-based.",
+            &["style", "section", "bars", "at_bar"],
+            json!({"style":name,"section":name,"bars":{"type":"integer","minimum":1,"maximum":64},"at_bar":{"type":"integer","minimum":1,"maximum":LAST_TICK/3840},"seed":{"type":"integer","minimum":0},"key":name}),
+            json!({"op":"style","style":"minimal","section":"Answer","bars":2,"at_bar":5}),
+        ),
         action(
             "Change one or more channel controls",
             &["track"],
@@ -114,20 +128,50 @@ fn definitions() -> Vec<Value> {
             json!({"op":"bus","name":"Space","role":"room"}),
         ),
         action(
-            "Patch output (group), post-fader send (different bus), or ducking source. No cycles.",
+            "Patch output, sends, duck or insert keys. Arrays replace the list; [] clears. No cycles.",
             &["track"],
             json!({"track":track,"output":route,"send":route,"duck_from":route,
-                "send_db":number(-60.,0.),"duck_db":number(0.,24.)}),
+                "send_db":number(-60.,0.),"duck_db":number(0.,24.),
+                "sends":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,
+                    "required":["to","db","tap"],"properties":{"to":track,"db":number(-60.,6.),"tap":tap}}},
+                "duck":{"type":["object","null"],"additionalProperties":false,"required":["from","db","tap"],
+                    "properties":{"from":track,"db":number(0.,24.),"attack_ms":number(0.1,50.),"release_ms":number(10.,1000.),"tap":tap}},
+                "key":{"type":"array","items":{"type":"object","additionalProperties":false,
+                    "required":["device","from","tap"],"properties":{"device":{"type":"string","description":"Local insert UUID or unique name"},"from":track,"tap":tap}}}}),
             json!({"op":"route","track":"Lead","send":"Space","send_db":-9}),
         ),
         action(
-            "Replace a curve in increasing tick order. Volume/pan are offsets; cutoff in Hz. [] clears.",
-            &["track", "lane", "points"],
+            "Append a named Return, optionally with a native insert",
+            &["name", "effect"],
+            json!({"name":name,"effect":{"enum":["reverb","delay","none"]}}),
+            json!({"op":"add_return","name":"Verb","effect":"reverb"}),
+        ),
+        action(
+            "Wire selected tracks as a group, parallel return or duck. For ducks put the kick first, then the targets. Ghost mutes that trigger; supply a dedicated kick pattern.",
+            &["name", "tracks"],
+            json!({"name":{"enum":rizz_engine::mix::recipes::ALL.iter().map(|r| r.name).collect::<Vec<_>>()},
+                "tracks":{"type":"array","minItems":1,"maxItems":rizz_engine::mix::recipes::MAX_TRACKS,"uniqueItems":true,"items":track}}),
+            json!({"op":"routing_recipe","name":"kick_bass_duck","tracks":["Kick","Bass"]}),
+        ),
+        action(
+            "Append a track modulator to continuous built-in controls. Use a local insert UUID or unique name.",
+            &["track", "source", "targets"],
+            json!({"track":track,
+                "source":motion::source(&track),
+                "targets":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,
+                    "required":["device","param","depth"],"properties":{"device":{"type":"string"},"param":{"type":"string"},"depth":number(-1.,1.),"polarity":{"enum":["unipolar","bipolar"]}}}}}),
+            json!({"op":"modulate","track":"Bass","source":{"type":"lfo","shape":"sine","sync":"1/8T","retrigger":"transport"},"targets":[{"device":"Filter","param":"freq_hz","depth":0.7}]}),
+        ),
+        motion::alternatives(action(
+            "Replace a curve. Use lane + points for volume/pan offsets or cutoff in Hz. For device:<insert>/<parameter> use target and either points or a generator. [] clears.",
+            &["track"],
             json!({"track":track,"lane":{"enum":["volume","pan","cutoff"]},
-                "points":{"type":"array","maxItems":1024,"items":{"type":"object","required":["tick","value"],
+                "target":{"type":"string","description":"device:Filter/freq_hz, local insert UUID or unique name"},
+                "generator":motion::generator(&tick),
+                "points":{"type":"array","maxItems":1024,"items":{"type":"object","additionalProperties":false,"required":["tick","value"],
                     "properties":{"tick":tick,"value":{"type":"number","ranges":{"volume":[-60,12],"pan":[-1,1],"cutoff":[20,20000]}}}}}}),
             json!({"op":"automate","track":"Lead","lane":"cutoff","points":[{"tick":0,"value":300},{"tick":3840,"value":8000}]}),
-        ),
+        )),
         action(
             "Set constant tempo (does not stretch audio)",
             &["bpm"],
@@ -193,7 +237,7 @@ fn definitions() -> Vec<Value> {
         action(
             "Append a built-in device to the chain",
             &["track", "type"],
-            json!({"track":chain,"type":{"enum":BUILTINS.map(BuiltinKind::type_str)},"enabled":boolean,"params":params}),
+            json!({"track":chain,"type":{"enum":builtin_types()},"enabled":boolean,"params":params}),
             json!({"op":"insert","track":"Lead","type":"builtin.filter","params":{"mode":"high_pass","freq_hz":80}}),
         ),
         action(
@@ -209,7 +253,7 @@ pub(super) fn describe() -> Value {
     let mut actions = DEFINITIONS.clone();
     actions.extend(crate::studio::catalog());
     let mut builtins = json!({});
-    for kind in BUILTINS {
+    for kind in rizz_dsp::available_builtins() {
         builtins[kind.type_str()] = parameters(kind);
     }
     json!({
@@ -230,6 +274,27 @@ pub(super) fn check(op: &str, value: &Value) -> Result<(), String> {
         .find(|s| s["op"] == op)
         .ok_or_else(|| format!("unknown op {op:?}; see actions"))?;
     let fields = value.as_object().ok_or("expected an action object")?;
+    if op == "automate" {
+        if fields.contains_key("target") {
+            if fields.contains_key("lane")
+                || fields.contains_key("points") == fields.contains_key("generator")
+            {
+                return Err(
+                    "automate: target requires exactly one of points or generator, without lane"
+                        .into(),
+                );
+            }
+        } else {
+            for key in ["lane", "points"] {
+                if !fields.contains_key(key) {
+                    return Err(format!("automate: missing field {key}"));
+                }
+            }
+            if fields.contains_key("generator") {
+                return Err("automate: generator requires target".into());
+            }
+        }
+    }
     let required = spec["required"].as_array().ok_or("invalid catalog")?;
     for key in required {
         if !fields.contains_key(key.as_str().ok_or("invalid field")?) {

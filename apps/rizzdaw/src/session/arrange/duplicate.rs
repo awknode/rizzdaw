@@ -1,7 +1,10 @@
 //! A track copy shares media, never a device instance or a linked editor group.
 use super::{CROSSFADE, Clip, ClipId, DocumentController, Edit, ModelAction, Track, UiModel};
 use rizz_core::edit::{DeviceTarget, TrackMix};
-use rizz_core::{DeviceId, DeviceKind, Passthrough, PluginInstanceId, TrackId};
+use rizz_core::{
+    ConstantTempoMap, DeviceId, DeviceKind, Document, Passthrough, PluginInstanceId, TrackId,
+};
+use rizz_engine::forge_score;
 use rizz_engine::mix::{Patch, Role, validate_graph};
 use rizz_ui::model::{Selection, linked};
 use serde_json::{Map, Value, json};
@@ -13,12 +16,20 @@ fn encoded(fields: Map<String, Value>) -> Passthrough {
     Passthrough::from_json(data.to_string())
 }
 
-pub(super) fn copy_clip(c: &Clip, ids: &HashMap<ClipId, ClipId>) -> Result<Clip, String> {
+pub(super) fn copy_clip(
+    c: &Clip,
+    ids: &HashMap<ClipId, ClipId>,
+    score: Option<Value>,
+) -> Result<Clip, String> {
     let mut copy = c.clone().with_id(ids[&c.id()]);
     let Some(text) = c.passthrough().as_json() else {
         return Ok(copy);
     };
     let mut data: Map<String, Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if let Some(original) = data.get_mut(forge_score::KEY) {
+        *original =
+            score.ok_or("Cannot safely duplicate a detached Forge score. Original retained.")?;
+    }
     if let Some(value) = data.get(linked::KEY) {
         if value["version"] != 1
             || value.as_object().is_none_or(|m| m.len() != 2)
@@ -59,9 +70,10 @@ fn devices(
     source: &Track,
     track: TrackId,
     commands: &mut Vec<Edit>,
+    native: Option<(DeviceId, DeviceId)>,
 ) -> Result<Passthrough, String> {
     let mut instances = HashMap::new();
-    let mut device_ids = HashMap::new();
+    let mut device_ids: HashMap<_, _> = native.into_iter().collect();
     for (index, slot) in source.devices().iter().enumerate() {
         // No command can attach an opaque device envelope. Never silently
         // discard future settings or put them in a non-undoable side map.
@@ -99,6 +111,11 @@ fn devices(
     let mut data: Map<String, Value> =
         serde_json::from_str(source.passthrough().as_json().unwrap_or("{}"))
             .map_err(|e| e.to_string())?;
+    if data.contains_key("org.rizzdaw.forge") {
+        return Err(
+            "Cannot safely duplicate an unsupported Forge patch. Original retained.".into(),
+        );
+    }
     if let Some(steps) = data.get_mut("org.rizzdaw.live-params") {
         let target = steps["instance"]
             .as_str()
@@ -121,6 +138,36 @@ fn devices(
             .ok_or("Restore the missing effect before duplicating its automation.")?;
     }
     lanes.apply(&source.clone().with_passthrough(encoded(data)))
+}
+
+/// Copy a modelled native instrument, remapping both levels of clip IDs.
+/// The two tracks may share the immutable print until the save worker
+/// refreshes the digest, which includes the new score identities.
+fn native_score(
+    doc: &Document,
+    source: &Track,
+    old: DeviceId,
+    new: DeviceId,
+) -> Result<Value, String> {
+    let wrapper = source.clips().first().ok_or("Missing Forge print")?;
+    let rate = doc
+        .media()
+        .get(&wrapper.media())
+        .ok_or("Missing Forge media")?
+        .native_rate();
+    let map = ConstantTempoMap::new(doc.tempo(), rate).map_err(|e| e.to_string())?;
+    let score = forge_score::read(doc, source, old, &map, &mut Default::default())?;
+    let ids = score
+        .clips
+        .iter()
+        .map(|c| (c.id(), ClipId::new()))
+        .collect();
+    let clips = score
+        .clips
+        .iter()
+        .map(|c| copy_clip(c, &ids, None))
+        .collect::<Result<Vec<_>, _>>()?;
+    forge_score::extension(doc, new, &clips, score.render_key).map_err(str::to_owned)
 }
 
 pub(super) fn track(editor: &mut DocumentController) -> Result<(), String> {
@@ -170,14 +217,24 @@ pub(super) fn track(editor: &mut DocumentController) -> Result<(), String> {
         .iter()
         .map(|c| (c.id(), ClipId::new()))
         .collect();
-    for c in source.clips() {
-        commands.push(Edit::AddClip {
+    let mut native = None;
+    let mut replacement = None;
+    if let Some(slot) = source.native_instrument() {
+        let mut new = slot.clone();
+        new.id = DeviceId::new();
+        replacement = Some(native_score(doc, source, slot.id, new.id)?);
+        native = Some((slot.id, new.id));
+        commands.push(Edit::SetNativeInstrument {
             track,
-            clip: copy_clip(c, &ids)?,
+            slot: Some(new),
         });
     }
+    for c in source.clips() {
+        let clip = copy_clip(c, &ids, replacement.take())?;
+        commands.push(Edit::AddClip { track, clip });
+    }
     let patched = patch.apply(source)?;
-    let fields = devices(&patched, track, &mut commands)?;
+    let fields = devices(&patched, track, &mut commands, native)?;
     // Stage metadata and commands together. Publish only after graph validation.
     let mut next = editor.clone();
     next.apply(ModelAction::BeginGesture("Duplicate track".into()))?;

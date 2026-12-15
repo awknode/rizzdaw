@@ -374,7 +374,7 @@ fn transform_clips(
                     let copy_id = *copies
                         .get(&clip.id())
                         .ok_or("Missing copy identity for duplicated clip.")?;
-                    let remapped = copy_clip(clip, copies)?;
+                    let remapped = copy_clip(clip, copies, None)?;
                     let copied = slice(
                         doc,
                         clip,
