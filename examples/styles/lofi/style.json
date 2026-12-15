@@ -8,7 +8,7 @@
   "tracks":[
     {"role":"chords","source":{"compose":{"style":"chords","tone":"Silk","root":50,"scale":"minor","progression":[1,4,6,3,4,1,7,5]}},
      "chain":[
-       {"type":"builtin.crush","enabled":true,"params":{"bits":9,"rate_hz":9200,"jitter":7,"mix":42}},
+       {"type":"builtin.crush","enabled":true,"params":{"bits":9,"rate_hz":9200,"jitter":0,"mix":42}},
        {"type":"builtin.saturation","enabled":true,"params":{"mode":0,"drive_db":6,"tone":-24,"mix":65,"output_db":-4}}
      ],"mix":{"gain_db":-7,"pan":0,"bus":"Keys"}},
     {"role":"bass","source":{"compose":{"style":"bass","tone":"Hollow","root":50,"scale":"minor","progression":[1,4,6,3,4,1,7,5]}},

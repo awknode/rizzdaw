@@ -28,7 +28,7 @@ class ReceiptDrawer(unittest.TestCase):
         crush, tape = TRACKS['chords']['chain']
         self.assertEqual((crush['type'], tape['type']), ('builtin.crush', 'builtin.saturation'))
         self.assertTrue(all(d['enabled'] and d['params']['mix'] > 0 for d in (crush, tape)))
-        self.assertLess(crush['params']['bits'], 12)
+        self.assertEqual(crush['params'], {'bits': 9, 'rate_hz': 9200, 'jitter': 0, 'mix': 42})
         self.assertGreater(tape['params']['drive_db'], 0)
         patch = TRACKS['fx']['source']['forge']['set']
         self.assertEqual((patch['osc1.table'], patch['osc2.level']), ('Library Air', 0))
