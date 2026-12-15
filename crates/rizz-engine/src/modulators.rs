@@ -693,6 +693,7 @@ struct Output {
     routes: Vec<Route>,
 }
 pub struct Plan {
+    globals: Vec<(usize, usize)>,
     pub(crate) delays: Vec<(DeviceId, crate::rt::StereoDelay)>,
     owner: TrackId,
     rate: u32,
@@ -804,6 +805,7 @@ impl Resolved {
             });
         }
         Ok(Plan {
+            globals: Vec::new(),
             delays: Vec::new(),
             owner: self.owner,
             rate,
