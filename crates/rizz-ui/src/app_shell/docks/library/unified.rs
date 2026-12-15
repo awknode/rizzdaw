@@ -155,11 +155,15 @@ impl Sample {
                 | SoundKind::Device(_)
                 | SoundKind::Chain(_)
                 | SoundKind::MusicRack(_)
-                | SoundKind::DrumKit(_) => actions.push(if view.null_audio {
-                    DockAction::InspectSound(self.path.clone())
-                } else {
-                    self.preview_action(view.preview.as_deref() == Some(&self.path))
-                }),
+                | SoundKind::DrumKit(_) => {
+                    let active = view.preview.as_deref() == Some(&self.path);
+                    // A second Space also cancels an in-flight silent render.
+                    actions.push(if view.null_audio && !active {
+                        DockAction::InspectSound(self.path.clone())
+                    } else {
+                        self.preview_action(active)
+                    });
+                }
                 _ => return,
             }
         }
