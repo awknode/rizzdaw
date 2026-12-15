@@ -1,4 +1,5 @@
 use super::*;
+mod specialists;
 use egui_kittest::{Harness, kittest::Queryable};
 use rizz_core::{Rgb, TrackId, edit::EditCommand};
 use rizz_ui::{
