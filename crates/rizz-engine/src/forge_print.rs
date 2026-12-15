@@ -106,6 +106,24 @@ impl<'a> BoundSource<'a> {
         Ok(self)
     }
 
+    /// Check the full score, clock, patch and local graph for a dry run. This
+    /// consumes the binding so no stale plan can be used to publish later.
+    pub fn preflight(
+        self,
+        doc: &Document,
+        clips: &[Clip],
+        rate: u32,
+        occupied: &BTreeSet<ClipId>,
+    ) -> Result<PrintPlan> {
+        let plan = PrintPlan::prepare(doc, self.slot.id, clips, rate, &self.inputs, occupied)?;
+        if let Some(local) = self.local {
+            local::Motion::compile(local, rate, doc.tempo().get())?;
+        }
+        ForgeNode::prepare(plan.map, self.patch, &plan.notes)
+            .map_err(|_| invalid("Invalid Forge patch or schedule"))?;
+        Ok(plan)
+    }
+
     /// Prepare and publish through the same resolved patch. Never accept a
     /// second, independently supplied `Patch` between keying and rendering.
     pub fn publish(

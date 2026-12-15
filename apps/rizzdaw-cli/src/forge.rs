@@ -98,6 +98,33 @@ impl<'a> ProjectForge<'a> {
         }
     }
 
+    fn conversion_track(doc: &Document, owner: TrackId) -> io::Result<&Track> {
+        let track = doc
+            .track(owner)
+            .ok_or_else(|| invalid("Missing Forge owner"))?;
+        let fields: Value = serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))?;
+        if track.native_instrument().is_some() || fields.get("org.rizzdaw.forge").is_some() {
+            return Err(invalid("Cannot replace an existing instrument"));
+        }
+        Ok(track)
+    }
+
+    /// Validate a new conversion without reading or writing media. Only
+    /// original synth clips are accepted; existing prints require verification.
+    pub fn plan_conversion(
+        &self,
+        doc: &Document,
+        owner: TrackId,
+        slot: &NativeInstrumentSlot,
+        rate: u32,
+    ) -> io::Result<rizz_engine::forge_print::PrintPlan> {
+        let track = Self::conversion_track(doc, owner)?;
+        let clips: Vec<_> = track.clips().iter().map(|clip| (**clip).clone()).collect();
+        let (shadow, _) = Self::print_shadow(doc, track, slot, &clips)?;
+        self.bind(track, slot)?
+            .preflight(&shadow, &clips, rate, &Default::default())
+    }
+
     /// Make a dedicated instrument track from existing editable synth clips.
     /// Only return a complete, reverified snapshot. The caller must still
     /// atomically save it or install it as one edit against the same revision.
@@ -108,13 +135,7 @@ impl<'a> ProjectForge<'a> {
         slot: NativeInstrumentSlot,
         rate: u32,
     ) -> io::Result<Document> {
-        let track = doc
-            .track(owner)
-            .ok_or_else(|| invalid("Missing Forge owner"))?;
-        let fields: Value = serde_json::from_str(track.passthrough().as_json().unwrap_or("{}"))?;
-        if track.native_instrument().is_some() || fields.get("org.rizzdaw.forge").is_some() {
-            return Err(invalid("Cannot replace an existing instrument"));
-        }
+        let track = Self::conversion_track(doc, owner)?;
         let clips: Vec<_> = track.clips().iter().map(|clip| (**clip).clone()).collect();
         self.publish(doc, track, slot, rate, &clips, None)
     }
@@ -162,15 +183,12 @@ impl<'a> ProjectForge<'a> {
         self.publish(doc, track, slot, rate, &score.clips, Some(wrapper))
     }
 
-    fn publish(
-        &self,
+    fn print_shadow(
         doc: &Document,
         track: &Track,
-        slot: NativeInstrumentSlot,
-        rate: u32,
+        slot: &NativeInstrumentSlot,
         clips: &[Clip],
-        previous: Option<&Clip>,
-    ) -> io::Result<Document> {
+    ) -> io::Result<(Document, usize)> {
         let owner = track.id();
         if !(1..=256).contains(&clips.len()) {
             return Err(invalid("Expected 1–256 instrument clips"));
@@ -188,7 +206,6 @@ impl<'a> ProjectForge<'a> {
                 ));
             }
         }
-        let source = self.bind(track, &slot)?;
         let mut tracks = doc.tracks().to_vec();
         let index = tracks
             .iter()
@@ -200,11 +217,26 @@ impl<'a> ProjectForge<'a> {
             .clone()
             .with_clips(vec![])
             .with_native_instrument(Some(slot.clone()));
-        tracks[index] = Arc::new(base.clone());
-        let shadow = doc.clone().with_tracks(tracks.clone());
+        tracks[index] = Arc::new(base);
+        let shadow = doc.clone().with_tracks(tracks);
         if rizz_core::validate::has_errors(&rizz_core::validate(&shadow)) {
             return Err(invalid("Invalid Forge identity or project"));
         }
+        Ok((shadow, index))
+    }
+
+    fn publish(
+        &self,
+        doc: &Document,
+        track: &Track,
+        slot: NativeInstrumentSlot,
+        rate: u32,
+        clips: &[Clip],
+        previous: Option<&Clip>,
+    ) -> io::Result<Document> {
+        let owner = track.id();
+        let (shadow, index) = Self::print_shadow(doc, track, &slot, clips)?;
+        let source = self.bind(track, &slot)?;
         let folder = self
             .project
             .parent()
@@ -243,7 +275,8 @@ impl<'a> ProjectForge<'a> {
                 .with_fades(Ticks::ZERO, Ticks::ZERO, old.fade_shape())
                 .map_err(|_| invalid("Invalid print fades"))?;
         }
-        tracks[index] = Arc::new(base.with_clip(Arc::new(wrapper)));
+        let mut tracks = shadow.tracks().to_vec();
+        tracks[index] = Arc::new((*tracks[index]).clone().with_clip(Arc::new(wrapper)));
         let candidate = shadow.with_media(Arc::new(reference)).with_tracks(tracks);
         if rizz_core::validate::has_errors(&rizz_core::validate(&candidate)) {
             return Err(invalid("Invalid converted Forge project"));
