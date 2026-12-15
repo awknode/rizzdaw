@@ -98,7 +98,7 @@ scheduled separately, at most four jobs across the host.
 | U0 | T-221 | A | A | accepted | Hidden Filter gesture `4adba94`, 24 unit and 11 view tests; [25 ranked findings](../evidence/T-221-ux-audit.md) and [re-review](../evidence/T-221-review-linux.md) `fcad558`; `291875b` → `06f889c` |
 | K8 | T-222 | F | F | accepted | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; 7 Studio generator tests passed at `fa8e817` |
 | T5 | T-223 | F | F | blocked | `352bcc9` needs atomic multi-cue undo and modulation coverage |
-| D2 | T-224 | I | A | active | [Windows worksheet](../handoff/next-level-nl1-windows.md) and [sidechain and mixer captures](../evidence/nl1-visuals). At `fde4711`, all 11 PowerShell snippets parsed. Native execution still required |
+| D2 | T-224 | I | A | active | [Windows worksheet](../handoff/next-level-nl1-windows.md) and [sidechain and mixer captures](../evidence/nl1-visuals). Eight J1 projects verified at `9d52486`. All 12 PowerShell blocks parsed at `3ce308a`. Native execution still required |
 
 ### Routing and windows · 2026-12-14
 
@@ -713,3 +713,16 @@ T-265 `177583e`, T-266 `71a4fa9` and T-268 `6409db5` accounted for
 1,215,640 KiB. Reconfirmed all nine local and remote tips and their ancestry
 in `5b3f25d` after retirement. T-219 and T-258 retain ignored artifacts;
 T-267 awaits publication of its acceptance row.
+
+### Post-publication checks · `7cf8af5`
+
+Audio's [trusted reader follow-up](../evidence/nl1-admission-review.md)
+and the CLI modulation tests are integrated, with `406e2ba` and `46ece8d`
+backed up on their task branches. Earlier frozen batches hit two compiler
+errors; the [test record](../evidence/next-level-nl1-linux.md) distinguishes
+the passing checks from the blocked commands. Studio is checking the
+combined corrections and the M3 and U2 edit paths. Audio has T-270 macro
+automation from `5749c37` and T-250 latency and old-project comparisons.
+The historical comparison uses two release CLIs built independently from
+v0.9.0 and the candidate. `3ce308a` adds native recording, browser and
+capture checks. No advance in the acceptance count at this checkpoint.

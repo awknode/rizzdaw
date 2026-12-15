@@ -889,3 +889,66 @@ passed the complete pinned audit. After fast-forwarding the preview from
 `1d97a8c`, `git ls-remote origin refs/heads/preview/next-level-nl1 refs/heads/main`
 confirmed the full SHA above and `745e4ab7b9a8dacdb54354b0b149d28aeaf4f8f8`
 respectively. Native checks remain in the [Windows worksheet](../handoff/next-level-nl1-windows.md).
+
+## After `5b3f25d` · trusted loading, rack recording and retained projects
+
+The [rack recording review](nl1-rack-lanes-host-review.md) covers 139 passes
+and one ignored test from `nl1-writepass-8e4dc6dd9c` at `91f8f92`, plus the
+subsequent last-lane deletion fix. Two other frozen batches had compiler
+errors. They are separate from the published Linux gate.
+
+### `nl1-admission-526b87b3d7` · `5b3f25d` + `2218803` + `c959719`
+
+Formatting passed. The UI, engine and isolated CLI export commands below
+passed 10, 67 and one test respectively, with one engine profile ignored.
+These include the guarded eight-bar wrap to the origin grid and a mid-note
+swap. See the [coverage assessment](nl1-admission-review.md).
+
+```sh
+cargo fmt --check
+cargo test --locked -p rizz-ui --lib -- app_shell::transport app_shell::dialogs --test-threads=1
+cargo test --locked -p rizz-engine --test forge_score --test forge_print --test forge_wobble --test modulation_inserts --test rt_safety --no-fail-fast
+cargo test --locked -p rizzdaw-cli --test forge_export --no-fail-fast
+```
+
+The following commands exited 101. The first used a removed variable in a
+test diagnostic (E0425); the others used an unsupported string conversion
+for a modal ID (E0277). `46ece8d` includes the diagnostic fix and the
+project-wide 64-lane Flow check; `406e2ba` uses `egui::Id::unique`.
+
+```sh
+cargo test --locked -p rizzdaw-cli --test modulation --test agent --test route_v2 --test forge_host --no-fail-fast
+cargo test --locked -p rizzdaw --lib -- app::trusted app::mix_tests::project_menu app::library project:: snapshot forge prepared_playback --test-threads=1
+cargo clippy --locked -p rizz-engine -p rizz-audio-io -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D warnings
+```
+
+### `nl1-stylecapture-3519fc5adf` · `147fac3` + `9d52486` + `f70f277`
+
+The commands below passed. The runner exported `RIZZ_TEST_CLI` pointing to
+its debug CLI and `RIZZ_J1_CAPTURE` pointing to a new absolute folder inside
+its private target. The UI ran 11 tests, including the narrow results case.
+Both release tests passed, including rejection of existing capture paths.
+The runner checked all eight nonempty `.rizz` files before its temporary
+target was removed. To keep a copy, use the Windows worksheet's capture
+command with a fresh folder. The sustained wide saw measured 7.00/7.50 Hz
+and 27.55 dB; the square measured 7.00/7.50 Hz and 23.58/26.16 dB.
+
+```sh
+cargo fmt --check
+cargo build --locked -p rizzdaw-cli
+cargo test --locked -p rizz-ui --lib -- app_shell::docks::library --test-threads=1
+cargo test --release --locked -p rizzdaw-cli --test forge_j1 -- --include-ignored --nocapture --test-threads=1
+```
+
+The earlier modal ID in this snapshot also blocked these commands (101):
+
+```sh
+cargo test --locked -p rizzdaw --lib -- app::library --test-threads=1
+cargo test --locked -p rizzdaw --bin rizzdaw -- welcome::tests --test-threads=1
+cargo clippy --locked -p rizzdaw-cli -p rizzdaw -p rizz-ui --all-targets -- -D warnings
+```
+
+`7cf8af5` includes both corrections. Its source trees match the combined
+host test base `8bc943d` (only the ledger and rack review differ). New runs
+are required for the blocked checks. At `3ce308a` the PowerShell parser
+accepted all 12 worksheet blocks. No Windows run is claimed.
