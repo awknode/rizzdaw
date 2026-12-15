@@ -125,17 +125,7 @@ impl Lanes {
 impl Lane {
     /// Replace at a coincident tick. A rejected insertion leaves the lane intact.
     pub fn put(&mut self, point: Point) -> Result<(), String> {
-        if point.tick < 0 || !point.value.is_finite() {
-            return Err("Invalid automation point".into());
-        }
-        match self.points.binary_search_by_key(&point.tick, |p| p.tick) {
-            Ok(i) => self.points[i] = point,
-            Err(_) if self.points.len() >= MAX_POINTS => {
-                return Err("Lane full · remove a point first".into());
-            }
-            Err(i) => self.points.insert(i, point),
-        }
-        Ok(())
+        put_point(&mut self.points, point)
     }
 
     #[must_use]
@@ -144,8 +134,23 @@ impl Lane {
     }
 }
 
-// Same evaluator in the graph (ticks) and renderer (converted sample times).
-pub(crate) fn evaluate(points: &[Point], at: i64) -> Option<f64> {
+/// Editor insertion shared by effect and instrument lanes. Off-thread only.
+pub fn put_point(points: &mut Vec<Point>, point: Point) -> Result<(), String> {
+    if point.tick < 0 || !point.value.is_finite() {
+        return Err("Invalid automation point".into());
+    }
+    match points.binary_search_by_key(&point.tick, |p| p.tick) {
+        Ok(i) => points[i] = point,
+        Err(_) if points.len() >= MAX_POINTS => {
+            return Err("Lane full · remove a point first".into());
+        }
+        Err(i) => points.insert(i, point),
+    }
+    Ok(())
+}
+
+/// Same evaluator in the graph (ticks) and renderer (converted sample times).
+pub fn evaluate(points: &[Point], at: i64) -> Option<f64> {
     evaluate_at(points, at, |tick| tick)
 }
 

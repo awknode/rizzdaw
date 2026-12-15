@@ -142,6 +142,7 @@ pub struct Session {
     studio_epoch: u64,
     failed_rebuild: Option<u64>,
     lanes: lanes::Editor,
+    last_forge: Option<lanes::ForgeId>,
     source: Option<PathBuf>,
     saved: Option<Arc<Document>>,
     read_only: bool,
@@ -196,6 +197,7 @@ impl Session {
             studio_epoch: 1,
             failed_rebuild: None,
             lanes: lanes::Editor::default(),
+            last_forge: None,
             source: None,
             saved: Some(doc),
             read_only: false,
@@ -379,6 +381,7 @@ impl Session {
         self.extensions = Arc::new(ext);
         self.saved_extensions = self.extensions.clone();
         self.studio_epoch += 1;
+        self.last_forge = None;
         self.stretch_panel = Default::default();
         self.saved = (!recovered).then(|| doc.clone());
         self.editor = DocumentController::new(doc);

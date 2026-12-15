@@ -5,6 +5,9 @@ use egui::{Color32, Pos2, Stroke, Ui, pos2};
 use rizz_core::{Rgb, TrackId};
 use rizz_engine::automation::{Lane, Lanes, MAX_LANES, Parameter, Point, Shape};
 
+mod forge;
+pub(super) use forge::Id as ForgeId;
+
 #[cfg(test)]
 mod tests;
 
@@ -20,7 +23,8 @@ enum Mode {
 #[derive(Default)]
 pub(super) struct Editor {
     epoch: u64,
-    target: Option<(DeviceId, u32)>,
+    target: Option<Selection>,
+    drag_generation: Option<u64>,
     selected: Option<i64>,
     drag: Option<Point>,
     shape: Shape,
@@ -45,6 +49,33 @@ struct Target {
     manual: Option<f64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Selection {
+    Effect(DeviceId, u32),
+    Forge(forge::Id),
+}
+
+struct Axis {
+    min: f64,
+    max: f64,
+    value: f64,
+    master: bool,
+}
+
+#[derive(Clone)]
+struct Curve {
+    points: Vec<Point>,
+}
+
+impl Curve {
+    fn at(&self, tick: i64) -> Option<f64> {
+        rizz_engine::automation::evaluate(&self.points, tick)
+    }
+    fn put(&mut self, point: Point) -> Result<(), String> {
+        rizz_engine::automation::put_point(&mut self.points, point)
+    }
+}
+
 impl Target {
     fn matches(&self, lane: &Lane) -> bool {
         lane.device == self.device && lane.parameter == self.parameter
@@ -55,8 +86,8 @@ impl Editor {
     fn graph(
         &mut self,
         ui: &mut Ui,
-        t: &Target,
-        lane: &mut Lane,
+        t: &Axis,
+        lane: &mut Curve,
         playhead: i64,
     ) -> Result<(), String> {
         let (outer, response) = ui.allocate_exact_size(
@@ -177,8 +208,8 @@ impl Editor {
     fn buttons(
         &mut self,
         ui: &mut Ui,
-        lane: &mut Lane,
-        t: &Target,
+        lane: &mut Curve,
+        t: &Axis,
         tick: i64,
     ) -> Result<(), String> {
         ui.horizontal_wrapped(|ui| -> Result<(), String> {
@@ -236,7 +267,7 @@ impl Editor {
         })
         .inner?;
         ui.weak("Click to add · drag to move · right-click a point to delete · shape applies to next segment");
-        if t.owner.is_none() {
+        if t.master {
             ui.weak(
                 "Master lanes live on the Master automation track. Keep that track to retain them.",
             );
@@ -247,11 +278,10 @@ impl Editor {
     fn timeline(
         &mut self,
         ui: &mut Ui,
-        s: &mut Session,
-        t: &Target,
-        lane: &mut Lane,
+        t: &Axis,
+        points: &[Point],
         tick: i64,
-    ) -> Result<(), String> {
+    ) -> Result<Option<Vec<Point>>, String> {
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::DragValue::new(&mut self.start)
@@ -266,22 +296,22 @@ impl Editor {
             if ui.button("At playhead").clicked() {
                 self.start = tick / 960 * 960;
             }
-            ui.label(format!("{} pts · {tick} ticks", lane.points.len()));
+            ui.label(format!("{} pts · {tick} ticks", points.len()));
         });
         if let Some(take) = &self.take {
-            let mut preview = take.merge()?;
+            let mut preview = Curve {
+                points: take.merge()?.points,
+            };
             ui.add_enabled_ui(false, |ui| self.graph(ui, t, &mut preview, tick))
                 .inner?;
-            return Ok(());
+            return Ok(None);
         }
-        let before = lane.clone();
-        self.graph(ui, t, lane, tick)?;
-        self.buttons(ui, lane, t, tick)?;
-        if before != *lane {
-            s.commit_lane(t, lane.clone())?;
-            self.error.clear();
-        }
-        Ok(())
+        let mut lane = Curve {
+            points: points.to_vec(),
+        };
+        self.graph(ui, t, &mut lane, tick)?;
+        self.buttons(ui, &mut lane, t, tick)?;
+        Ok((points != lane.points).then_some(lane.points))
     }
 
     fn record(
@@ -381,15 +411,17 @@ impl Editor {
         &mut self,
         s: &mut Session,
         ui: &mut Ui,
-        old: Option<(DeviceId, u32)>,
+        old: Option<Selection>,
         targets: &[Target],
         lanes: &[Lane],
+        instruments: &[forge::Control],
     ) -> Result<(), String> {
         if old != self.target {
             self.mode = Mode::Read;
             self.observed = None;
             self.selected = None;
             self.drag = None;
+            self.drag_generation = None;
             self.value = None;
             self.error.clear();
         }
@@ -398,11 +430,14 @@ impl Editor {
             self.mode = Mode::Read;
             self.error.clear();
         }
+        if let Some(Selection::Forge(id)) = self.target {
+            return self.instrument(s, ui, id, instruments);
+        }
         let Some(t) = targets
             .iter()
-            .find(|t| Some((t.device, t.id)) == self.target)
+            .find(|t| Some(Selection::Effect(t.device, t.id)) == self.target)
         else {
-            ui.label("Select a continuous control on an available track or master effect.");
+            ui.label("Select a continuous Forge or effect control.");
             return Ok(());
         };
         let tick = s.editor.playhead_ticks().max(0);
@@ -418,11 +453,23 @@ impl Editor {
         if !lane.points.is_empty() {
             self.record(ui, s, t, &lane, tick)?;
         }
-        self.timeline(ui, s, t, &mut lane, tick)
+        let axis = Axis {
+            min: t.min,
+            max: t.max,
+            value: t.value,
+            master: t.owner.is_none(),
+        };
+        if let Some(points) = self.timeline(ui, &axis, &lane.points, tick)? {
+            lane.points = points;
+            s.commit_lane(t, lane)?;
+            self.error.clear();
+        }
+        Ok(())
     }
 
     fn show(&mut self, s: &mut Session, ui: &mut Ui) -> Result<(), String> {
         let targets = s.lane_targets();
+        let instruments = forge::controls(s.document());
         let mut lanes = Vec::new();
         for track in s.document().tracks() {
             lanes.extend(Lanes::read(track)?.lanes);
@@ -432,18 +479,53 @@ impl Editor {
             self.target = targets
                 .iter()
                 .find(|t| lanes.iter().any(|l| t.matches(l)))
-                .or(targets.first())
-                .map(|t| (t.device, t.id));
+                .map(|t| Selection::Effect(t.device, t.id))
+                .or_else(|| {
+                    instruments
+                        .iter()
+                        .find(|t| !t.points.is_empty())
+                        .map(|t| Selection::Forge(t.id))
+                })
+                .or_else(|| targets.first().map(|t| Selection::Effect(t.device, t.id)))
+                .or_else(|| instruments.first().map(|t| Selection::Forge(t.id)));
+        }
+        if let Some(id) = s
+            .last_forge
+            .filter(|id| instruments.iter().any(|t| t.id == *id))
+            && ui
+                .add_enabled(
+                    self.take.is_none(),
+                    egui::Button::new("Use last touched Forge control"),
+                )
+                .clicked()
+        {
+            self.target = Some(Selection::Forge(id));
         }
         let label = targets
             .iter()
-            .find(|t| Some((t.device, t.id)) == self.target)
-            .map_or("Choose an effect control", |t| t.label.as_str());
+            .find(|t| Some(Selection::Effect(t.device, t.id)) == self.target)
+            .map(|t| t.label.as_str())
+            .or_else(|| {
+                instruments
+                    .iter()
+                    .find(|t| Some(Selection::Forge(t.id)) == self.target)
+                    .map(|t| t.label.as_str())
+            })
+            .unwrap_or("Choose a control");
         ui.add_enabled_ui(self.take.is_none(), |ui| {
             egui::ComboBox::from_id_salt("effect-target")
                 .selected_text(label)
                 .width(ui.available_width().max(120.))
                 .show_ui(ui, |ui| {
+                    for t in &instruments {
+                        let mark = if t.points.is_empty() { "" } else { "● " };
+                        ui.selectable_value(
+                            &mut self.target,
+                            Some(Selection::Forge(t.id)),
+                            format!("{mark}{}", t.label),
+                        )
+                        .on_hover_text(t.help);
+                    }
                     for t in &targets {
                         let mark = if lanes.iter().any(|l| t.matches(l)) {
                             "● "
@@ -452,13 +534,13 @@ impl Editor {
                         };
                         ui.selectable_value(
                             &mut self.target,
-                            Some((t.device, t.id)),
+                            Some(Selection::Effect(t.device, t.id)),
                             format!("{mark}{}", t.label),
                         );
                     }
                 });
         });
-        self.edit(s, ui, old, &targets, &lanes)
+        self.edit(s, ui, old, &targets, &lanes, &instruments)
     }
 }
 
@@ -569,7 +651,7 @@ impl Session {
         }
         self.lanes = Editor {
             epoch: self.studio_epoch(),
-            target: Some((device, param)),
+            target: Some(Selection::Effect(device, param)),
             beats: 16,
             ..Editor::default()
         };
