@@ -125,6 +125,39 @@ and a swap at ramp step N−1, exercise 32-slot reuse, and compare stereo
 filter outputs and section states to scalar processing through divergence.
 The published-preview stereo comparison and V9 integration are separate.
 
+## Third production pass · `b5a56c9fbb4495082c5647898956c0ad06a779c1`
+
+Same 48 kHz / 480-frame fixture, 32 warmup and 600 measured blocks. Each
+row gives the three consecutive release runs in order. Times are wall ms.
+
+| Case | Offline × | Mean callback | Max callback | Load % |
+|---|---|---|---|---|
+| J1 | 25.403 / 24.362 / 26.763 | 0.386686 / 0.392727 / 0.391506 | 0.699736 / 1.342936 / 0.730814 | 3.867 / 3.927 / 3.915 |
+| Heavy | 0.733 / 0.722 / 0.750 | 13.653280 / 14.171406 / 13.280026 | 32.522523 / 41.072593 / 20.178846 | 136.533 / 141.714 / 132.800 |
+| Dry | 1.221 / 1.213 / 1.251 | 8.342744 / 8.030720 / 7.832447 | 22.883302 / 20.418296 / 11.877364 | 83.427 / 80.307 / 78.324 |
+| Single unison | 0.952 / 1.059 / 1.065 | 9.684032 / 9.655458 / 9.237471 | 18.500450 / 19.903544 / 17.994399 | 96.840 / 96.555 / 92.375 |
+| Four per track | 0.912 / 0.947 / 0.952 | 10.673353 / 10.726764 / 10.690790 | 28.086139 / 26.247893 / 27.979861 | 106.734 / 107.268 / 106.908 |
+
+Compared with `5912355`, J1 median throughput rose 9.8% to **25.403×**,
+still below 40×. Median mean callback fell 7.0% to **0.391506 ms** (3.915%);
+all three means met 5%. Heavy rose from 0.679× to 0.733× and fell from
+14.061230 to 13.653280 ms, still over the 10 ms deadline. All five median
+throughputs improved, but four-per-track barely moved (0.944× to 0.947×).
+Worst J1 and heavy blocks regressed from 1.088058 and 41.050112 ms to
+1.342936 and 41.072593 ms. Elapsed maxima include scheduling noise.
+
+Shared target resolution now updates history in one pass. Global-only
+routes avoid per-voice local source setup. Sustain follows current levels
+without recalculating segment timing. Gate and chase still initialize all
+controls, and changing bases and pending glide ramps still advance per sample.
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py forgepulse` succeeded
+once. Log `nl1-forgepulse-359ebdbced.log`, lines 1014–1030. Both format and
+strict Clippy stages passed; 241 test executions passed, one modulation
+profile ignored. Guarded tests include edited sustain and release, slot-31
+residual decay through lower-slot reuse and 192 kHz inactive cascade state.
+Merged V9 and external stereo comparisons remain separate.
+
 ## Baseline follow-up
 
 Reducing saw notes saved 12.398 ms per callback on average, reducing unison
