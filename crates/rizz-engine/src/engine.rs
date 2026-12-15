@@ -439,6 +439,11 @@ impl Engine {
         self.transport.position
     }
 
+    /// Driver stream reconfiguration, including a same-rate device change.
+    pub fn invalidate_playback(&mut self) {
+        self.prepared.invalidate();
+    }
+
     /// Driver helper: sets the playhead in samples (not while the audio
     /// thread runs elsewhere; the engine is `&mut`).
     pub fn set_position_samples(&mut self, pos: i64) {

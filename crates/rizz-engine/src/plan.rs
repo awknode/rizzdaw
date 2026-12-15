@@ -529,6 +529,8 @@ pub struct RenderPlan {
     pub(crate) track_index: Vec<(TrackId, usize)>,
     report: CompileReport,
     claimed: AtomicBool,
+    pub(crate) playback_state: std::sync::atomic::AtomicU8,
+    modulated: bool,
     rt: RtCell<RtState>,
 }
 
@@ -545,6 +547,11 @@ impl fmt::Debug for RenderPlan {
 }
 
 impl RenderPlan {
+    /// At least one live source survived destination and graph resolution.
+    pub fn has_modulation(&self) -> bool {
+        self.modulated
+    }
+
     /// Requires live preparation or the checked paged export driver.
     pub fn has_paged_media(&self) -> bool {
         self.stream.is_some()
@@ -1345,6 +1352,8 @@ impl Compiler<'_> {
             track_index,
             report: self.report,
             claimed: AtomicBool::new(false),
+            playback_state: std::sync::atomic::AtomicU8::new(0),
+            modulated,
             rt: RtCell::new(RtState {
                 stream: None,
                 tracks: track_rts,
