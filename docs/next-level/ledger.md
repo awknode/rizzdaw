@@ -119,11 +119,11 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
 | B5 | T-230 | F | A | accepted | [Approved](../evidence/nl1-queue-review.md) `712e143` → `204e18f`; 11 agent + 5 route tests passed, including sibling preservation, exact bounds and v1 send/duck. Full NightDrive v1 recipe applied and reopened at `08087d9` |
 | B6 | T-231 | F → A | A | accepted | Shared controls `4367321` → [review](../evidence/nl1-critique-mixer-review.md) → `e7cbb0e` + `57c5658` passed. [Control re-review](../evidence/nl1-editor-preflight-review.md) and [RT tap approval](../evidence/nl1-routing-style-review.md) |
-| B7 | T-232 | F → lead | A | active | B5 + B6 accepted. Lead leases routing recipes, CLI op and Return menu |
+| B7 | T-232 | F → lead | A | review | `a349ae2` → `9018aa7` five recipes, CLI and Return menu. 99 passes, one reader fixture corrected; rerun and review pending |
 | B8 | T-262 | F → A | A | accepted | Original T-233 reservation fulfilled by `task/T-262-nl-b8`, one assignment only. J7 engine numbers and four-call CLI `0bdb035` passed at `57c5658`; [review](../evidence/nl1-routing-style-review.md) `5c369b1` |
 | W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
 | W1 | T-235 | F → A | A | accepted | Local Linux: `7b4c632` → `3150398`, [review](../evidence/nl1-queue-review.md), 3 host + 12 mixer journeys passed, 1 ignored; 31 UI cases passed at `74d6e9f`. [Detach and return capture](https://github.com/mojomast/rizzdaw/tree/ef9903522cfcff96b415cf91844af3e212cdfe2f/docs/evidence/nl1-visuals). J8 native Windows still open |
-| W2 | T-236 | F → lead | A | active | `c23bb11` group folding, layout and minimap model based on B7 `650cd21`; lead wiring the detached view |
+| W2 | T-236 | F → lead | A | active | `021677f` → `44ef4dc` group folding, minimaps and pinned Returns. New 1920×1080 GPU test `9d24ba4` needs execution; native J8 open |
 | W3 | T-237 | F | F | blocked | W1; NL2 extra panels |
 
 NL1 gates: J1–J3, J7 (except plugins) and J8. For routing v1 retain
@@ -308,7 +308,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | V11 | T-261 | lead | A | accepted | [Review](../evidence/nl1-bank-review.md) `dbf568f`. `10752b9` → `cc59768`. All 48 recipes under 5.6 ms each in release, with mip levels. T-260 remains unallocated. |
 | G6 | T-263 | A | A | accepted | `688b5fb` → `19a5554` style list, new-song and section insertion for minimal pack. CLI + MCP passed `57c5658`. [Review](../evidence/nl1-routing-style-review.md) `5c369b1`. G1 supplies dubstep content |
 | G8 | T-264 | A | A | accepted | `900742f` seven procedural sounds. [Review](../evidence/nl1-editor-preflight-review.md) → `372729a` fresh output and exclusive WAVs, three tests and assets passed; [approval](../evidence/nl1-panels-preflight-review.md) `4f5f8a7` |
-| X9 | T-265 | A | A | active | `ebe79f9` chains, docs, visualizations and real telemetry; desktop recheck pending |
+| X9 | T-265 | A | A | active | `ebe79f9` chains, docs, visualizations and real telemetry. [Review](../evidence/nl1-clocked-identity-review.md) `af75ab3` requires slot identity before follower reordering |
 | U3 | T-266 | A | A | active | `71a4fa9` registry hover, F1, offline guide packaging correction; recheck pending |
 | U5 | T-267 | A | A | active | `234e339` shared controls and device knobs; live ranges depend on M2 |
 | U1 | T-268 | F → A | A | active | Studio: first-run gallery and nonblocking tour, G6 available |

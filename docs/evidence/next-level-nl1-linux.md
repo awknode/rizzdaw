@@ -632,3 +632,14 @@ agent exposure and hands-on macro checks are still open.
 The isolated archive lacked the Markdown referenced by U3; UI, desktop and
 strict Clippy were blocked. `71a4fa9` packages the guide in the UI crate;
 these stages require a rerun.
+
+### Routing recipes · `a8a2e4e`, first run
+
+`nl1-recipes-5427f316f6.log`, base `85a5589`: 99 Rust passes, one failed,
+zero ignored. Formatting and strict engine, CLI, UI and desktop Clippy
+passed. The new parallel chain committed one undoable edit. Duplicate
+IDs, expansion limits and send exhaustion failed without publication.
+The CLI journey stopped at the EQ mode assertion: `NoCodec` preserves the
+discrete `high_pass` token without exposing a numeric choice. `a349ae2`
+uses `inspect` with the production codec and verifies the Return and EQ
+IDs first. Rerun both duck measurements before accepting the card.
