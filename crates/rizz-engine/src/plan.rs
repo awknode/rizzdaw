@@ -1697,7 +1697,7 @@ impl Compiler<'_> {
         } else {
             match slot.kind() {
                 DeviceKind::Builtin(kind)
-                    if let Some(mut clocked) = self.processors.create_clocked(*kind) =>
+                    if let Some(mut clocked) = self.processors.create_clocked_for(*kind, slot) =>
                 {
                     let p = clocked.processor();
                     p.set_sample_rate(cfg.sample_rate, cfg.max_block);

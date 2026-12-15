@@ -76,6 +76,16 @@ pub trait ProcessorFactory {
         None
     }
 
+    /// Bind a new clocked instance to its slot before scheduling reorders
+    /// tracks. Factories without observers keep their existing dispatch.
+    fn create_clocked_for(
+        &self,
+        kind: BuiltinKind,
+        _slot: &DeviceSlot,
+    ) -> Option<rizz_dsp::clocked::Effect> {
+        self.create_clocked(kind)
+    }
+
     /// Resolve the native instrument on a worker. A host opting in must
     /// validate registry keys, render digest and backing media contents.
     ///

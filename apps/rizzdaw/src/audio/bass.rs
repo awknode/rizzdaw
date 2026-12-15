@@ -58,7 +58,6 @@ impl Tap {
 #[derive(Default)]
 pub(super) struct Factory {
     direct: RefCell<HashMap<DeviceId, Tap>>,
-    clocked: RefCell<Vec<Tap>>,
 }
 impl ProcessorFactory for Factory {
     fn create(&self, kind: K, slot: &DeviceSlot) -> Result<Box<dyn Processor>, String> {
@@ -89,20 +88,22 @@ impl ProcessorFactory for Factory {
         Ok(p)
     }
     fn create_clocked(&self, kind: K) -> Option<Effect> {
-        let mut p = DspProcessorFactory.create_clocked(kind)?;
+        DspProcessorFactory.create_clocked(kind)
+    }
+    fn create_clocked_for(&self, kind: K, slot: &DeviceSlot) -> Option<Effect> {
+        let mut p = self.create_clocked(kind)?;
         let tap = match &mut p {
             Effect::AutoFilter(f) => Tap::Filter(f.trace()),
             Effect::Pump(p) => Tap::Tick(p.playhead()),
         };
-        self.clocked.borrow_mut().push(tap);
+        self.direct.borrow_mut().insert(slot.id(), tap);
         Some(p)
     }
 }
 
 impl Factory {
-    // create_clocked lacks a slot argument. The compiler visits track_ids()
-    // in render order, then master, skipping carried instances. Check the
-    // entire new sequence before binding; never assume document track order.
+    // New observers arrive with their device IDs. A carried processor does
+    // not call the factory, so it keeps its matching observer across edits.
     pub(super) fn bind(
         self,
         doc: &Document,
@@ -115,11 +116,9 @@ impl Factory {
                 && p.config().max_block == plan.config().max_block
         });
         let mut taps = self.direct.into_inner();
-        let mut needed = Vec::new();
-        let tracks: HashMap<_, _> = doc.tracks().iter().map(|t| (t.id(), t)).collect();
-        let slots = plan
-            .track_ids()
-            .filter_map(|id| tracks.get(&id))
+        let slots = doc
+            .tracks()
+            .iter()
             .flat_map(|t| t.devices())
             .chain(doc.master().devices());
         for slot in slots {
@@ -130,21 +129,11 @@ impl Factory {
             if taps.contains_key(&id) || plan.device_available(id) != Some(true) {
                 continue;
             }
-            if previous.is_some()
+            if previous.is_some_and(|p| p.device_available(id) == Some(true))
                 && let Some(t) = old.taps.get(&id).filter(|t| t.kind() == *kind)
             {
                 taps.insert(id, t.clone());
-            } else if Effect::requires_time(*kind)
-                && !previous.is_some_and(|p| {
-                    p.device_param_descs(id) == Some(rizz_dsp::builtin_params(*kind))
-                })
-            {
-                needed.push((id, *kind));
             }
-        }
-        let new = self.clocked.into_inner();
-        if needed.iter().map(|v| v.1).eq(new.iter().map(Tap::kind)) {
-            taps.extend(needed.into_iter().map(|v| v.0).zip(new));
         }
         Readings {
             taps,
