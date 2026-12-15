@@ -77,6 +77,11 @@ any Windows handoff. Record the results in
 - [ ] Every control has an accessible label, a tooltip from the parameter
       registry help text, and keyboard access.
 - [ ] Text doesn't clip at 1280×720, or at 1024 px wide in compact layouts.
+- [ ] In both the docked and detached Mixer, add a pre-fader send, set a
+      ghost-kick duck with **Use muted trigger**, and select a compressor
+      **Key**. Check each edit undoes in one step. Check the Key meter follows
+      the selected source, the canvas has a dashed key line and the send
+      marker shows Pre/Post. Collapse eight sends to two and expand again.
 
 ## Windows handoff
 
