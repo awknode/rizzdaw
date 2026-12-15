@@ -969,3 +969,20 @@ and variation activation plus two Clippy findings. The corrected pins are
 in `nl1-composer-df46c181f7` for recheck. Studio has the frozen M4 and MIDI
 reviews. The third V13 optimization is backed up at `6a24588`; combined
 testing with V9 uses a new merged tree, separate from the first 66 passes.
+
+### Published `cd34ad1` · 52/64 NL1 · 2026-12-15
+
+[All 23 Linux stages](../evidence/next-level-nl1-linux.md) passed on the
+exact SHA now on origin. The workspace passed 1,932 tests with 32 ignored.
+Both release MCP probes and the J1/M7 audio regressions passed. T-270
+`7304e93` and T-276 `6bfc35a` cleared the retirement dry runs after live
+branch and preview checks. SHA-pinned retirement released 88,860 KiB;
+both task branches remain available. The preview's tracked checkout is
+clean. The native Windows checks are outstanding.
+
+Studio's M4 review found a displayed/inserted point mismatch, a missing
+test import and a stale-file cleanup risk. `7541513` uses the displayed
+value and pins both the old and fresh WAVs, with cache eviction on reset
+and stale output. A7 `6639b0c` stages bar-bounded patterns, an Auto Filter
+mix control and an optional K8 build in the same rollback directory as
+the generated Forge score. Both task tips are backed up on origin.

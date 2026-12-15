@@ -1107,3 +1107,29 @@ At 48 kHz and 64/256/480 frames the M2 Filter used 1.35/1.29/1.26% of
 the period. The 8×8×8 stress graph used 71.31/68.15/67.26%. These are
 Linux motion measurements. The separate V13 four-note Forge baseline and
 the native Windows qualification remain open.
+
+## Published `cd34ad1` · 2026-12-15 · 52/64 NL1
+
+`nl1-gate-cd34ad179f` ran at `cd34ad179fb941fb81cc467509294eb9ccedc113`.
+All 23 stages exited zero in 25 min 36.9 s of stage time (37 min 13.693 s
+including the queue). `audit_preview.py` checked all recorded revisions,
+the V9 and M5 regressions, protected routing files, render parity, the
+two MCP transcripts and live ancestry. `git ls-remote origin` confirmed
+the exact tested commit on `preview/next-level-nl1` and `745e4ab` on main.
+
+| Check | Result |
+|---|---|
+| Formatting, perf and journey build checks, strict Clippy, CLI build | Passed |
+| Locked workspace | 1,932 passed, 0 failed, 32 ignored |
+| Persistence fault injection | 85 passed |
+| Deny, clean-room, cpal and assets | Passed |
+| Standalone perf and GUI journeys | 6 and 18 passed |
+| Release CLI and MCP | Both stdio probes passed, including read-only plan, revision guards, Forge rack motion, no-clobber apply and reopen |
+| Release Forge | 2 passed. C1 triplets measured 7.00/7.50 Hz at 140/150 BPM. Wide saw swing 27.55 dB at both tempi, square 23.58/26.16 dB. All eight M7 beats detected within 3%. |
+| Motion profile | 1 passed. At 48 kHz, blocks 64/256/480, Filter used 1.35/1.29/1.30% of the period, 512 routes used 70.42/66.33/64.39%. |
+| Afterglow | 384,000 stereo PCM24 frames at 48 kHz. Identical at 64/512/4096, SHA-256 `90629d6cf3f8682c27274705f4c2d896eb5d26df45f05e369c6f42494844d6af` |
+| Showcase, parity, factory and styles | Showcase passed, 80 renders and 120 comparisons passed, factory bytes matched, 6 style tests passed |
+
+This publication adds [V9 and M5](T-276-review-linux.md). Desktop Forge
+editing, V13 optimizations and A7 sound design have separate task builds.
+Native tests use the [Windows worksheet](../handoff/next-level-nl1-windows.md).
