@@ -513,3 +513,42 @@ in the same pass. Median paired mean CPU differences versus Dry were
 These include graph overhead. Each workload produced a single stereo hash
 across its five passes. The baseline trace SHA-256 is
 `40ae0120b145afe6e4000c904f61f5a7cf21830933d9de4000f697685efb23db`.
+
+## Full-engine mirrored history comparison · `2286dac7` · Linux
+
+`nl1-thread-2286dac7cb` used the same instrumentation, workload order and
+sample counts as `nl1-thread-d6006efb1b`. `trace_compare.py` rechecked both
+source trees, script and probe identities, regenerated both summaries and
+matched the five interleaved stereo BLAKE3 hashes across revisions. Each
+of the 25 windows per build also passed the engine's offline/live comparison.
+Trial trace SHA-256:
+`c22064f77c22bc20bc74fcdada4ade3db68b0fe4efb38e6e4363c2070d62186b`.
+
+| Workload | Wall ≥10 ms | CPU ≥10 ms | Wall ≥10, CPU <10 | Both ≥10, no observed event |
+|---|---:|---:|---:|---:|
+| Dry | 66 | 8 | 58 | 1 |
+| Shaper | 165 | 60 | 105 | 13 |
+| Squash | 53 | 3 | 50 | 0 |
+| Full chain | 283 | 83 | 200 | 42 |
+| J1 | 0 | 0 | 0 | 0 |
+
+| Full chain (ms) | p50 | p95 | p99 | p99.9 | Max |
+|---|---:|---:|---:|---:|---:|
+| Wall | 8.910494 | 11.066084 | 18.068573 | 35.645221 | 47.869543 |
+| Thread CPU | 8.872362 | 9.656904 | 11.332985 | 15.447001 | 17.541980 |
+
+Full-chain thread CPU reached 10 ms on 83/3,000 blocks, down from 234.
+Elapsed overruns fell from 349 to 283, but p99 wall time rose from 13.872684
+to 18.068573 ms. The worst elapsed block (pass 3, block 340, frame 178560)
+used 9.866604 ms CPU and registered five involuntary switches. Of 200
+wall-only overruns, 199 coincided with involuntary switches. The other
+(pass 1, block 372) registered five voluntary switches and five minor faults.
+The two full runs were sequential and even Dry changed from 42 to 66 wall
+overruns, so comparisons of the tails include host variation.
+
+Median paired CPU cost above Dry fell from 3.092376 to 2.694265 ms for
+Shaper and from 4.297704 to 3.831943 ms for the full chain. The CPU saving
+supports further evaluation. Keep the revision private: the extra history
+requires 10,320 bytes per stereo instance, and both upper CPU and wall
+percentiles still exceed the period. A separate in-place reset trial at
+`383a2add` covers the ring boundary and first block after a reset.
