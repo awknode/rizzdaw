@@ -110,6 +110,82 @@ fn wavs(root: &Path) -> usize {
         .count()
 }
 
+// Pause after decode and before polling, without modifying production timing.
+fn staged(s: &Session, root: &Path, old: &Path) -> (std::path::PathBuf, MediaId) {
+    let until = Instant::now() + Duration::from_secs(60);
+    while !s.media.forge_ready() {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    let path = fs::read_dir(root)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|path| path != old && path.extension().is_some_and(|ext| ext == "wav"))
+        .expect("expected one new print");
+    let id = path
+        .file_stem()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .strip_prefix("forge-")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(s.audio.cache.native(id).is_some());
+    (path, id)
+}
+
+#[cfg(unix)]
+#[test]
+fn forge_substituted_print_never_enters_history_or_gets_unlinked() {
+    for replace_input in [false, true] {
+        let root = Staging::new(&std::env::temp_dir()).unwrap();
+        let (mut s, id) = fixture(root.path());
+        let initial = s.document().clone();
+        let old =
+            Path::new(initial.media()[&initial.tracks()[0].clips()[0].media()].path_absolute());
+        s.commit_forge_lane(id, vec![point(400.)]).unwrap();
+        let (output, media) = staged(&s, root.path(), old);
+        let target = if replace_input { old } else { output.as_path() };
+        let sentinel = root.path().join("unrelated");
+        fs::write(&sentinel, b"preserve this file").unwrap();
+        fs::rename(&sentinel, target).unwrap();
+        settle(&mut s);
+        assert!(Arc::ptr_eq(s.document(), &initial));
+        assert_eq!(s.undo_len(), 0);
+        assert_eq!(fs::read(target).unwrap(), b"preserve this file");
+        assert_eq!(output.exists(), !replace_input);
+        assert!(s.audio.cache.native(media).is_none());
+        assert!(s.audio.cache.get(media, s.audio.rate()).is_none());
+    }
+}
+
+#[test]
+fn forge_session_reset_and_teardown_reclaim_only_the_staged_cache_and_print() {
+    for reset in [true, false] {
+        let root = Staging::new(&std::env::temp_dir()).unwrap();
+        let (mut s, id) = fixture(root.path());
+        let initial = s.document().clone();
+        let old =
+            Path::new(initial.media()[&initial.tracks()[0].clips()[0].media()].path_absolute());
+        let cache = s.audio.cache.clone();
+        s.commit_forge_lane(id, vec![point(400.)]).unwrap();
+        let (output, media) = staged(&s, root.path(), old);
+        if reset {
+            s.new_confirmed().unwrap();
+            settle(&mut s);
+            assert!(s.document().track(id.owner).is_none());
+            assert_eq!(s.undo_len(), 0);
+        } else {
+            drop(s);
+        }
+        assert!(old.exists());
+        assert!(!output.exists());
+        assert!(cache.native(media).is_none());
+    }
+}
+
 #[test]
 fn forge_selector_creates_exact_plain_lane_and_remembers_only_live_controls() {
     let root = Staging::new(&std::env::temp_dir()).unwrap();

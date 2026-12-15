@@ -3,9 +3,24 @@
 use super::*;
 use rizz_core::Track;
 use rizz_engine::{DspProcessorFactory, forge_node::lanes::Lanes};
-use rizzdaw_cli::forge::ProjectForge;
+use rizzdaw_cli::forge::{PendingPrint, ProjectForge};
 
-type Output = Result<(Arc<Track>, Decoded), String>;
+// Hold the exact cache used for decode. Reset replaces the session's cache
+// before a late worker finishes. The result can also outlive the session.
+struct Cached {
+    cache: Arc<MediaCache>,
+    unpublished: Option<MediaId>,
+}
+
+impl Drop for Cached {
+    fn drop(&mut self) {
+        if let Some(id) = self.unpublished {
+            self.cache.evict(id);
+        }
+    }
+}
+
+type Output = Result<(Arc<Track>, Decoded, PendingPrint, Cached), String>;
 
 pub(super) struct Job {
     original: Arc<Document>,
@@ -44,7 +59,7 @@ impl Media {
             .spawn(move || {
                 let dsp = DspProcessorFactory::new();
                 let host = ProjectForge::new(&path, &rizz_persist::NoCodec, &dsp);
-                let result = host
+                let (result, pending) = host
                     .automate(&doc, owner, &lanes)
                     .map_err(|e| e.to_string())?;
                 let track = result.track(owner).ok_or("Missing rendered track")?;
@@ -56,7 +71,6 @@ impl Media {
                     .get(&wrapper.media())
                     .ok_or("Missing rendered media")?;
                 let path = PathBuf::from(media.path_absolute());
-                let pending = Unpublished(Some(path.clone()));
                 let options = ImportOptions {
                     media_id: Some(media.id()),
                     engine_rate: Some(rate),
@@ -64,10 +78,13 @@ impl Media {
                     cache: None,
                 };
                 let mut decoded = decode(&path, Some(media), options, &cache)?;
-                decoded.generated = pending;
+                let cached = Cached {
+                    cache,
+                    unpublished: Some(media.id()),
+                };
                 // Retain the print's verified relative path for Save As and Collect.
                 decoded.media = (**media).clone();
-                Ok((track.clone(), decoded))
+                Ok((track.clone(), decoded, pending, cached))
             })
             .map_err(|e| e.to_string())?;
         self.forge = Some(Job {
@@ -100,7 +117,7 @@ impl Media {
             .worker
             .join()
             .unwrap_or_else(|_| Err("Forge worker stopped".into()));
-        let (track, file) = match result {
+        let (track, file, pending, mut cached) = match result {
             Ok(pair) => pair,
             Err(e) => {
                 if !job.cancelled {
@@ -109,8 +126,10 @@ impl Media {
                 return;
             }
         };
-        let commit = if job.cancelled {
+        let commit = if job.cancelled || !Arc::ptr_eq(&cached.cache, &audio.cache) {
             Err("Project changed during Forge render".into())
+        } else if !pending.current() {
+            Err("Forge media changed during render · original edit retained".into())
         } else {
             editor.replace_forge_print(
                 &job.original,
@@ -121,11 +140,17 @@ impl Media {
             )
         };
         if let Err(e) = commit {
-            audio.cache.evict(file.media.id());
             self.notices.push(e);
             return;
         }
+        pending.keep();
+        cached.unpublished = None;
         self.register(editor, audio, file, false, false);
         self.resample(editor.document(), audio);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn forge_ready(&self) -> bool {
+        self.forge.as_ref().is_some_and(|j| j.worker.is_finished())
     }
 }
