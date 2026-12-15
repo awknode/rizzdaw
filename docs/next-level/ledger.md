@@ -314,7 +314,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | U1 | T-268 | F → A | A | accepted | [Factory chooser review](../evidence/nl1-shelf-review.md). Eight startup tests passed at `6409db5`, including Signal Hill full mix, real companion preview, creation and target protection. [First-run guide](../first-run.md) |
 | U2 | T-269 | F → A | A | active | [Unsaved-project guard](../evidence/nl1-snapshot-host-review.md) passed twice. `e315ed4` passed both narrow browser selections plus keyboard, rack drop and project transition checks. Forge presets await V12 |
 | M5 | T-270 | A | lead | active | `95cfc01` + `a29693a` passed [built-in actions](../agent-modulation.md) and all six generators. `1cdc388` discovery and rendered audio checks pending. Macro and Forge targets await bindings |
-| M3 | T-271 | A | lead | active | M2 accepted. Rack macro lanes, recording and mapped stage playback. Preserve the existing Flow wire and compensated clocks |
+| M3 | T-271 | A | lead | review | [Recording and playback](../evidence/nl1-rack-lanes-host-review.md) `91f8f92`: 139 passed, one ignored. Final lane clear, 512-frame partition and monitor expiry at `aa27794` under verification. Plan/render lease released |
 | X6 | T-272 | A | lead | active | NL2 Effects queue 1/4. Frequency shift, ring modulation, measured latency and image suppression |
 | X7 | T-273 | F → A | lead | queued | NL2 Effects queue 2/4. Transient shaping and zero-latency drum and sine checks |
 | X8 | T-274 | F → A | lead | queued | NL2 Effects queue 3/4. Vowel and comb processing; V2 and X0 accepted |
