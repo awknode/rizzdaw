@@ -9,8 +9,10 @@ use rizz_core::edit::DeviceTarget;
 use rizz_core::params::{ParamDesc, ParamUnit};
 use rizz_core::{BuiltinKind, DeviceId, DeviceKind, DeviceSlot, Document};
 use rizzdaw_rune::design::{CAPTION, Direction, LABEL, NUMBER, SECTION, Tokens};
+use rizzdaw_rune::mixer::{Action as MixerAction, Strip as MixerStrip};
 use rune::{
-    Color, El, LineCap, Phase, ScrollSpec, Shape, TextStyle, canvas, col, el, row, spacer, text,
+    Align, Color, El, LineCap, Phase, ScrollSpec, Shape, Side, TextStyle, canvas, col, el, row,
+    spacer, text,
 };
 
 use super::{Studio, art::Style, board};
@@ -35,6 +37,9 @@ pub struct State {
     /// rack so it can share the board's target-chain and lock semantics without
     /// routing through the arrangement's clip context menu.
     pub(super) board_menu: Option<board::NodeMenu>,
+    /// Open source picker for a device key input. The popup is mounted outside
+    /// the clipped pedal enclosure but anchors to this device's KEY badge.
+    pub(super) key_menu: Option<DeviceId>,
 }
 
 impl State {
@@ -42,6 +47,7 @@ impl State {
         self.device = device;
         self.reveal = device;
         self.band = 0;
+        self.key_menu = None;
     }
 
     /// Fresh state for another chain. The board's scroll mirror survives:
@@ -92,6 +98,349 @@ fn button(
             action(s);
             tx.instant();
         })
+}
+
+fn key_badge_key(device: DeviceId) -> String {
+    format!("fx-key-{device}")
+}
+
+fn key_strip(s: &Studio, target: DeviceTarget) -> Option<MixerStrip> {
+    let DeviceTarget::Track(track) = target else {
+        return None;
+    };
+    s.song
+        .ctl
+        .mixer_strips()
+        .into_iter()
+        .find(|strip| strip.track == track)
+}
+
+fn key_badge(
+    colors: PedalColors,
+    device: DeviceId,
+    device_name: &str,
+    source: Option<&str>,
+    locked: bool,
+    compact: bool,
+) -> El {
+    let assigned = source.is_some();
+    let (w, h) = if compact { (49.0, 22.0) } else { (58.0, 25.0) };
+    let jack_size = if compact { 11.0 } else { 13.0 };
+    let center_size = jack_size * 0.42;
+    let center_inset = (jack_size - center_size) / 2.0;
+    let state = source.map_or("unassigned".to_owned(), |name| {
+        format!("assigned to {name}")
+    });
+    let mut face = row()
+        .key(key_badge_key(device))
+        .role("button")
+        .label(format!("{device_name} key input"))
+        .a11y_value(state.clone())
+        .size(w, h)
+        .center()
+        .center_y()
+        .gap(4.0)
+        .radius(6.0)
+        .fill(Color::BLACK.alpha(if assigned { 0.34 } else { 0.24 }))
+        .border(
+            1.0,
+            if assigned {
+                colors.accent
+            } else {
+                colors.ink.alpha(0.30)
+            },
+        )
+        .child(
+            el().size(jack_size, jack_size)
+                .radius(jack_size / 2.0)
+                .fill(colors.metal.mix(Color::BLACK, 0.28))
+                .border(0.8, Color::BLACK.alpha(0.58))
+                .child(
+                    el().size(center_size, center_size)
+                        .radius(center_size / 2.0)
+                        .absolute(center_inset, center_inset)
+                        .fill(if assigned {
+                            colors.accent
+                        } else {
+                            Color::BLACK.alpha(0.86)
+                        }),
+                ),
+        )
+        .child(text("KEY").font(COMPACT_CAPTION).color(if assigned {
+            colors.accent
+        } else {
+            colors.ink
+        }));
+    if locked {
+        return face
+            .disabled(true)
+            .help(format!("Key input is {state}. Frozen track is read only."));
+    }
+    face = face
+        .focusable(true)
+        .focus_ring(1.6, 0.8, colors.ink)
+        .hover_border(colors.ink)
+        .help(format!(
+            "Key input is {state}. Click to choose a sidechain source track."
+        ))
+        .on_press(move |s: &mut Studio, tx: &mut rune::Tx| {
+            if s.fx.key_menu == Some(device) {
+                s.fx.key_menu = None;
+            } else {
+                s.fx.board_menu = None;
+                s.fx.key_menu = Some(device);
+                tx.focus(format!("fx-key-popup-{device}"), true);
+            }
+            tx.instant();
+        });
+    face
+}
+
+fn close_key_menu(s: &mut Studio, tx: &mut rune::Tx, restore_focus: bool) {
+    let device = s.fx.key_menu.take();
+    if restore_focus && let Some(device) = device {
+        tx.focus(key_badge_key(device), false);
+    }
+    tx.instant();
+}
+
+fn choose_key_source(
+    s: &mut Studio,
+    track: rizz_core::TrackId,
+    device: DeviceId,
+    source: Option<rizz_core::TrackId>,
+    tx: &mut rune::Tx,
+) {
+    let intent = s
+        .song
+        .ctl
+        .mixer_strips()
+        .into_iter()
+        .find(|strip| strip.track == track)
+        .and_then(|strip| strip.intent(MixerAction::Key { device, source }));
+    if let Some(intent) = intent {
+        s.run(|c| c.apply_mixer_intent(intent));
+    }
+    s.fx.key_menu = None;
+    tx.focus(key_badge_key(device), false);
+    tx.instant();
+}
+
+struct KeyChoiceSpec {
+    key: String,
+    name: String,
+    caption: String,
+    selected: bool,
+    size: [f32; 2],
+    help: String,
+}
+
+fn key_choice(
+    t: Tokens,
+    spec: KeyChoiceSpec,
+    action: impl Fn(&mut Studio, &mut rune::Tx) + 'static,
+) -> El {
+    let KeyChoiceSpec {
+        key,
+        name,
+        caption,
+        selected,
+        size,
+        help,
+    } = spec;
+    el().key(key)
+        .role("button")
+        .label(name)
+        .size(size[0], size[1])
+        .radius(4.0)
+        .fill(if selected {
+            t.accent.alpha(0.28)
+        } else {
+            Color::BLACK.alpha(0.0)
+        })
+        .border(
+            1.0,
+            if selected {
+                t.accent
+            } else {
+                t.stroke.alpha(0.0)
+            },
+        )
+        .child(
+            text(caption)
+                .font(CAPTION)
+                .color(if selected { t.accent } else { t.text })
+                .max_lines(1)
+                .absolute(8.0, (size[1] - 12.0) / 2.0),
+        )
+        .focusable(true)
+        .focus_ring(1.5, 0.5, t.text)
+        .hover_fill(t.raised)
+        .help(help)
+        .on_press(move |s: &mut Studio, tx: &mut rune::Tx| action(s, tx))
+}
+
+fn key_popup(strip: &MixerStrip, device: DeviceId, device_name: &str, t: Tokens) -> El {
+    let owner = strip.track;
+    let current = strip
+        .keys
+        .iter()
+        .find_map(|(id, source)| (*id == device).then_some(*source))
+        .flatten();
+    let choices: Vec<_> = strip
+        .sources
+        .iter()
+        .filter(|(id, _)| *id != strip.track)
+        .cloned()
+        .collect();
+    let width = 232.0;
+    let inner = width - 20.0;
+    let row_h = 22.0;
+    let row_step = 24.0;
+    let list_content_h = if choices.is_empty() {
+        row_h
+    } else {
+        choices.len() as f32 * row_step
+    };
+    let list_h = list_content_h.min(128.0);
+    let list_y = 42.0;
+    let disconnect_h = if current.is_some() { 29.0 } else { 0.0 };
+    let height = list_y + list_h + disconnect_h + 9.0;
+    let mut popup = el()
+        .key(format!("fx-key-popup-{device}"))
+        .role("dialog")
+        .label(format!("{device_name} key source picker"))
+        .focusable(true)
+        .focus_ring(2.0, 1.0, t.text)
+        .on_press(|_: &mut Studio, _: &mut rune::Tx| {})
+        .on_escape(|s: &mut Studio, tx| close_key_menu(s, tx, true))
+        .size(width, height)
+        .fill(t.panel)
+        .radius(7.0)
+        .border(1.0, t.stroke)
+        .clip_rounded(7.0)
+        .shadow(8.0, 24.0, t.background.alpha(0.5))
+        .anchored_fit(key_badge_key(device), Side::Bottom, Align::Start, 4.0)
+        .anchored_margin(6.0)
+        .child(
+            text(format!("KEY  /  {device_name}"))
+                .font(COMPACT_CAPTION)
+                .color(t.secondary)
+                .absolute(10.0, 9.0)
+                .a11y_hidden(),
+        )
+        .child(
+            text("CONTROL INPUT")
+                .font(COMPACT_CAPTION)
+                .color(t.accent)
+                .absolute(10.0, 24.0)
+                .a11y_hidden(),
+        );
+
+    if choices.is_empty() {
+        popup = popup.child(
+            text("No source tracks")
+                .font(CAPTION)
+                .color(t.secondary)
+                .absolute(10.0, list_y + 5.0),
+        );
+    } else {
+        let mut rows = el().key(format!("fx-key-sources-{device}"));
+        for (row, (source, name)) in choices.iter().enumerate() {
+            let source = *source;
+            let selected = current == Some(source);
+            rows = rows.child(
+                key_choice(
+                    t,
+                    KeyChoiceSpec {
+                        key: format!("fx-key-source-{device}-{source}"),
+                        name: format!("Use {name} as the {device_name} key input"),
+                        caption: name.clone(),
+                        selected,
+                        size: [inner, row_h],
+                        help: format!(
+                            "Route the post-fader signal from {name} into this control input."
+                        ),
+                    },
+                    move |s: &mut Studio, tx: &mut rune::Tx| {
+                        choose_key_source(s, owner, device, Some(source), tx)
+                    },
+                )
+                .absolute(0.0, row as f32 * row_step),
+            );
+        }
+        popup = popup.child(
+            el().key(format!("fx-key-source-scroll-{device}"))
+                .size(inner, list_h)
+                .scroll(ScrollSpec::default())
+                .scroll_edge_fade(4.0)
+                .child(rows.size(inner, list_content_h))
+                .absolute(10.0, list_y),
+        );
+    }
+
+    if current.is_some() {
+        popup = popup.child(
+            key_choice(
+                t,
+                KeyChoiceSpec {
+                    key: format!("fx-key-disconnect-{device}"),
+                    name: format!("Disconnect the {device_name} key input"),
+                    caption: "Disconnect".to_owned(),
+                    selected: false,
+                    size: [inner, 21.0],
+                    help: "Remove this sidechain assignment.".to_owned(),
+                },
+                move |s: &mut Studio, tx: &mut rune::Tx| {
+                    choose_key_source(s, owner, device, None, tx)
+                },
+            )
+            .absolute(10.0, list_y + list_h + 5.0),
+        );
+    }
+    popup
+}
+
+fn key_overlay(s: &Studio, w: f32, h: f32, t: Tokens) -> El {
+    let Some(device) = s.fx.key_menu else {
+        return el();
+    };
+    if s.fx.master {
+        return el();
+    }
+    let Some(track) = s.song.doc().tracks().get(s.track) else {
+        return el();
+    };
+    let target = DeviceTarget::Track(track.id());
+    let Some(strip) = key_strip(s, target) else {
+        return el();
+    };
+    let Some(slot) = track.devices().iter().find(|slot| slot.id() == device) else {
+        return el();
+    };
+    let DeviceKind::Builtin(kind) = slot.kind() else {
+        return el();
+    };
+    if !strip.keys.iter().any(|(id, _)| *id == device) {
+        return el();
+    }
+    let scrim = el()
+        .key("fx-key-scrim")
+        .role("none")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .hover_passes_below()
+        .press_on_down()
+        .on_press(|s: &mut Studio, tx: &mut rune::Tx| close_key_menu(s, tx, false))
+        .on_wheel(|s: &mut Studio, _, tx| {
+            close_key_menu(s, tx, false);
+            true
+        });
+    el().key("fx-key-layer")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .child(scrim)
+        .child(key_popup(&strip, device, kind.label(), t))
 }
 
 const LIBRARY: f32 = 286.;
@@ -253,6 +602,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         )
     };
     out.child(board::menu_overlay(s, t, board_origin, w, h, locked))
+        .child(key_overlay(s, w, h, t))
 }
 
 #[derive(Clone, Copy)]
@@ -340,6 +690,94 @@ pub(super) fn dark(c: Color, amount: f32) -> Color {
     c.mix(Color::BLACK, amount)
 }
 
+fn arc_span_points(size: f32, inset: f32, start: f32, end: f32) -> Vec<[f32; 2]> {
+    let start = start.clamp(0.0, 1.0);
+    let end = end.clamp(start, 1.0);
+    let span = end - start;
+    let steps = ((48.0 * span).ceil() as usize).max(1);
+    let radius = size / 2.0 - inset;
+    let zero = 135f32.to_radians();
+    let sweep = 270f32.to_radians();
+    let mut points = Vec::with_capacity(steps + 1);
+    for i in 0..=steps {
+        let value = start + span * i as f32 / steps as f32;
+        let angle = zero + sweep * value;
+        let (sin, cos) = angle.sin_cos();
+        points.push([size / 2.0 + radius * cos, size / 2.0 + radius * sin]);
+    }
+    points
+}
+
+fn radial_arc_segment(
+    size: f32,
+    inset: f32,
+    value: f32,
+    inner: f32,
+    outer: f32,
+) -> ([f32; 2], [f32; 2]) {
+    let centre = size / 2.0;
+    let radius = size / 2.0 - inset;
+    let angle = (135.0 + 270.0 * value.clamp(0.0, 1.0)).to_radians();
+    let (sin, cos) = angle.sin_cos();
+    (
+        [
+            centre + (radius - inner) * cos,
+            centre + (radius - inner) * sin,
+        ],
+        [
+            centre + (radius + outer) * cos,
+            centre + (radius + outer) * sin,
+        ],
+    )
+}
+
+/// Outer M2 travel arc with radial end ticks and a pre-modulation base dot.
+/// It is deliberately drawn in a slightly larger canvas overflowing the knob
+/// face: the manual pointer, value arc and hit target remain unchanged, while
+/// the control-voltage range reads as a separate outer control input rather
+/// than another value track.
+fn modulation_ring_shape(size: f32, [low, base, high]: [f32; 3], arc: Color, tick: Color) -> Shape {
+    let stroke = (size * 0.035).clamp(1.6, 2.5);
+    let inset = stroke / 2.0 + 0.9;
+    let mut shape = Shape::new();
+    if high - low > 0.001 {
+        shape = shape.stroke_with(
+            arc_span_points(size, inset, low, high),
+            false,
+            stroke,
+            LineCap::Round,
+            arc,
+        );
+    }
+    for value in [low, high] {
+        let (a, b) = radial_arc_segment(size, inset, value, 3.4, 1.3);
+        shape = shape.segment(a, b, (stroke * 0.72).max(1.2), LineCap::Round, tick);
+    }
+    // Unlike the manual pointer this dot follows the render plan's applied
+    // base, so automation can move it independently without making the manual
+    // control appear to write itself.
+    let (_, end) = radial_arc_segment(size, inset, base, 0.0, 1.0);
+    let radius = (stroke * 0.82).max(1.8);
+    shape.rounded_rect(
+        [end[0] - radius, end[1] - radius, radius * 2.0, radius * 2.0],
+        radius,
+        tick,
+    )
+}
+
+/// Speech for real normalized M2 travel. The control's ordinary value remains
+/// its accessible value; the modulation base and possible range are appended
+/// as a separate description rather than being folded into that value.
+fn modulation_speech(desc: ParamDesc, [low, base, high]: [f32; 3]) -> String {
+    let unit = |normalized| display(desc, desc.denormalize(normalized));
+    format!(
+        "Modulation base {}, range {} to {}",
+        unit(base),
+        unit(low),
+        unit(high)
+    )
+}
+
 fn find_desc(params: &'static [ParamDesc], key: &str) -> ParamDesc {
     params
         .iter()
@@ -405,7 +843,13 @@ fn pointer_shape(size: f32, value: f32, color: Color) -> Shape {
     )
 }
 
-fn knob_face(size: f32, normalized: f32, colors: PedalColors, enabled: bool) -> El {
+fn knob_face(
+    size: f32,
+    normalized: f32,
+    colors: PedalColors,
+    enabled: bool,
+    modulation: Option<([f32; 3], &str)>,
+) -> El {
     let track_color = Color::BLACK.alpha(if enabled { 0.42 } else { 0.25 });
     let arc_color = if enabled {
         colors.accent
@@ -434,11 +878,24 @@ fn knob_face(size: f32, normalized: f32, colors: PedalColors, enabled: bool) -> 
     let body = size - 2.0 * body_inset;
     let cap_inset = size * 0.37;
     let cap = size - 2.0 * cap_inset;
-    el().size(size, size)
+    let mut out = el()
+        .size(size, size)
         .radius(size / 2.0)
         .fill(colors.shadow())
-        .shadow(2.0, 8.0, Color::BLACK.alpha(0.34))
-        .child(canvas(track).size(size, size).absolute(0.0, 0.0))
+        .shadow(2.0, 8.0, Color::BLACK.alpha(0.34));
+    if let Some((range, key)) = modulation {
+        let ring_size = size + 8.0;
+        let ring_arc = light(colors.accent, 0.28).alpha(if enabled { 0.92 } else { 0.42 });
+        let ring_tick = colors.ink.alpha(if enabled { 0.88 } else { 0.38 });
+        out = out.child(
+            canvas(modulation_ring_shape(ring_size, range, ring_arc, ring_tick))
+                .key(format!("fx-mod-ring-{key}"))
+                .size(ring_size, ring_size)
+                .absolute(-4.0, -4.0)
+                .a11y_hidden(),
+        );
+    }
+    out.child(canvas(track).size(size, size).absolute(0.0, 0.0))
         .child(canvas(value_shape).size(size, size).absolute(0.0, 0.0))
         .child(
             el().size(body, body)
@@ -468,6 +925,7 @@ struct ParamControl {
     desc: ParamDesc,
     value: f32,
     readout: String,
+    modulation: Option<String>,
     readonly: bool,
     drag_travel: f32,
     draggable: bool,
@@ -480,6 +938,7 @@ fn wire_parameter_control(control: El, t: Tokens, spec: ParamControl) -> El {
         desc,
         value,
         readout,
+        modulation,
         readonly,
         drag_travel,
         draggable,
@@ -506,6 +965,11 @@ fn wire_parameter_control(control: El, t: Tokens, spec: ParamControl) -> El {
                 display(desc, desc.default)
             )
         });
+    if let Some(range) = modulation {
+        // The base value remains the control's value; the configured swing is
+        // a separate description, matching the view-model speech contract.
+        control = control.append_control_description(range);
+    }
     control = if boolean {
         control.checked(value >= 0.5)
     } else {
@@ -1338,7 +1802,23 @@ impl Rack<'_> {
             readout = "read only".into();
         }
         let enabled = slot.enabled() && !unknown;
-        let face = knob_face(size, normalized, colors, enabled);
+        // The pinned render plan is the only source of range truth. It already
+        // excludes disabled/missing devices, invalid/discrete destinations,
+        // external processors and targets with no real M2 binding, and its
+        // base reflects automation when a lane is driving the parameter.
+        let range = enabled
+            .then(|| s.song.ctl.builtin_modulation_range(device, key))
+            .flatten()
+            .filter(|&[low, base, high]| {
+                !desc.is_discrete() && 0.0 <= low && low <= base && base <= high && high <= 1.0
+            });
+        let face = knob_face(
+            size,
+            normalized,
+            colors,
+            enabled,
+            range.map(|range| (range, key)),
+        );
         let face = wire_parameter_control(
             face,
             self.t,
@@ -1348,6 +1828,7 @@ impl Rack<'_> {
                 desc,
                 value,
                 readout: readout.clone(),
+                modulation: range.map(|range| modulation_speech(desc, range)),
                 readonly: self.locked || unknown,
                 drag_travel: 145.0,
                 draggable: true,
@@ -1435,6 +1916,7 @@ impl Rack<'_> {
                 desc,
                 value,
                 readout: display(desc, value),
+                modulation: None,
                 readonly,
                 drag_travel: 34.0,
                 draggable: false,
@@ -1583,6 +2065,7 @@ impl Rack<'_> {
                 desc,
                 value,
                 readout: readout.clone(),
+                modulation: None,
                 readonly,
                 drag_travel: 34.0,
                 draggable: false,
@@ -1675,6 +2158,7 @@ impl Rack<'_> {
                 desc,
                 value,
                 readout,
+                modulation: None,
                 readonly: self.locked || unknown,
                 drag_travel: 92.0,
                 draggable: true,
@@ -3558,7 +4042,22 @@ impl Rack<'_> {
             .h(24.0),
         );
 
-        let header = row()
+        let mut key_visible = false;
+        let mut key_source = None;
+        if let Some(strip) = key_strip(s, target)
+            && let Some((_, source)) = strip.keys.iter().find(|(id, _)| *id == device)
+        {
+            key_visible = true;
+            key_source = source.and_then(|source| {
+                strip
+                    .sources
+                    .iter()
+                    .find(|(id, _)| *id == source)
+                    .map(|(_, name)| name.clone())
+            });
+        }
+
+        let mut header = row()
             .h(header_h)
             .center_y()
             .gap(if compact { 6.0 } else { 10.0 })
@@ -3572,9 +4071,18 @@ impl Rack<'_> {
                     .font(SECTION)
                     .color(if bypass { t.warning } else { colors.ink })
                     .max_lines(1),
-            )
-            .child(spacer())
-            .child(operations);
+            );
+        if key_visible {
+            header = header.child(key_badge(
+                colors,
+                device,
+                kind.label(),
+                key_source.as_deref(),
+                self.locked,
+                compact,
+            ));
+        }
+        let header = header.child(spacer()).child(operations);
 
         let content = self
             .pedal_content(s, slot, *kind, params, colors, compact)
@@ -3649,6 +4157,8 @@ fn display(desc: ParamDesc, v: f32) -> String {
 mod tests {
     use super::*;
     use rune::{Cx, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
+    use std::fs;
+    use std::path::PathBuf;
 
     #[test]
     fn track_and_master_edits_and_live_drag_history() -> anyhow::Result<()> {
@@ -3723,6 +4233,101 @@ mod tests {
             (1440., 240.),
             Env::new(true, 1.),
         ))
+    }
+
+    struct Fixture(PathBuf);
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn copy_afterglow(dir: &std::path::Path) -> anyhow::Result<PathBuf> {
+        let example =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow");
+        for file in [
+            "Afterglow.rizz.json",
+            "break.wav",
+            "sub.wav",
+            "chords.wav",
+            "glass.wav",
+        ] {
+            fs::copy(example.join(file), dir.join(file))?;
+        }
+        Ok(dir.join("Afterglow.rizz.json"))
+    }
+
+    fn modulated_test_runtime() -> anyhow::Result<(Fixture, Runtime<Studio>, DeviceId)> {
+        let dir = std::env::temp_dir().join(format!("fx-mod-{}", rizz_core::ProjectId::new()));
+        fs::create_dir(&dir)?;
+        let path = copy_afterglow(&dir)?;
+        let mut file: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+        let device = DeviceId::new();
+        file["project"]["tracks"][1]["devices"] = serde_json::json!([{
+            "type": "builtin.compressor",
+            "enabled": true,
+            "id": device.to_string(),
+        }]);
+        file["project"]["tracks"][1][rizz_engine::modulators::KEY] = serde_json::json!({
+            "version": 1,
+            "modulators": [{
+                "slot": 0,
+                "source": {
+                    "type": "lfo",
+                    "sync": "1/4",
+                    "retrigger": "transport",
+                    "shape": "sine"
+                },
+                "targets": [{
+                    "device": device.to_string(),
+                    "param": "threshold_db",
+                    "depth": 0.25,
+                    "polarity": "bipolar"
+                }, {
+                    "device": device.to_string(),
+                    "param": "detector",
+                    "depth": 0.5,
+                    "polarity": "unipolar"
+                }]
+            }, {
+                "slot": 1,
+                "source": {
+                    "type": "lfo",
+                    "sync": "1/8",
+                    "retrigger": "transport",
+                    "shape": "triangle"
+                },
+                "targets": [{
+                    "device": device.to_string(),
+                    "param": "threshold_db",
+                    "depth": 0.15,
+                    "polarity": "unipolar"
+                }]
+            }]
+        });
+        fs::write(&path, serde_json::to_vec(&file)?)?;
+        let score = crate::score::Score::load(&path, true)?;
+        let rt = Runtime::new(
+            Studio::new(score),
+            large_test_view,
+            (1100., 760.),
+            Env::new(true, 1.),
+        );
+        Ok((Fixture(dir), rt, device))
+    }
+
+    fn a11y_node_by_key<'a>(
+        node: &'a serde_json::Value,
+        key: &str,
+    ) -> Option<&'a serde_json::Value> {
+        if node["key"].as_str() == Some(key) {
+            return Some(node);
+        }
+        node["children"]
+            .as_array()?
+            .iter()
+            .find_map(|child| a11y_node_by_key(child, key))
     }
 
     fn rect(rt: &Runtime<Studio>, key: &str) -> Option<[f32; 4]> {
@@ -4175,6 +4780,183 @@ mod tests {
         rt.click("fx-mb-band-2");
         assert!(rt.find("fx-param-low_threshold_db").is_none());
         assert!(rt.find("fx-param-high_threshold_db").is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn pinned_render_plan_range_sums_polarities_and_clamps_normalized_travel() -> anyhow::Result<()>
+    {
+        let (_fixture, mut rt, device) = modulated_test_runtime()?;
+        rt.click("fx-next-track");
+        let desc = rizz_dsp::compressor_params()
+            .iter()
+            .copied()
+            .find(|desc| desc.key == "threshold_db")
+            .unwrap();
+        let close = |a: f32, b: f32| assert!((a - b).abs() < 0.0001, "{a} != {b}");
+
+        // The first fixture modulator contributes ±0.25 normalized travel and
+        // the second contributes +0.15 unipolar travel. The default threshold
+        // is normalized 0.7, so the summed high end exercises the same 0..1
+        // clamp as audio-rate composition.
+        let [low, base, high] = rt
+            .state
+            .song
+            .ctl
+            .builtin_modulation_range(device, "threshold_db")
+            .expect("valid built-in modulation range");
+        let expected_base = desc.normalize(desc.default);
+        close(base, expected_base);
+        close(low, (expected_base - 0.25).clamp(0.0, 1.0));
+        close(high, (expected_base + 0.40).clamp(0.0, 1.0));
+        assert_eq!(
+            high, 1.0,
+            "fixture should prove normalized endpoint clamping"
+        );
+        assert!(
+            rt.state
+                .song
+                .ctl
+                .builtin_modulation_range(device, "ratio")
+                .is_none(),
+            "untargeted parameters have no M2 range"
+        );
+        assert!(
+            rt.state
+                .song
+                .ctl
+                .builtin_modulation_range(device, "detector")
+                .is_none(),
+            "the fixture's discrete target is invalid and must not produce M2 display data"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn modulation_ring_renders_only_for_valid_targets_and_speaks_range_separately()
+    -> anyhow::Result<()> {
+        let (_fixture, mut rt, _device) = modulated_test_runtime()?;
+        rt.click("fx-next-track");
+
+        assert!(
+            rt.find("fx-mod-ring-threshold_db").is_some(),
+            "valid bipolar target should render an outer modulation ring"
+        );
+        assert!(
+            rt.find("fx-mod-ring-ratio").is_none(),
+            "untargeted parameters must not render a ring"
+        );
+
+        let tree = rt.accessibility_json();
+        let node = a11y_node_by_key(&tree, "fx-param-threshold_db").expect("threshold a11y node");
+        let value = node["value"].as_str().unwrap_or_default();
+        assert!(
+            !value.contains("Modulation base") && !value.contains("range"),
+            "manual value mixed with modulation metadata: {value}"
+        );
+        let description = node["description"].as_str().unwrap_or_default();
+        assert!(
+            description.starts_with("Modulation base ")
+                && description.contains(", range ")
+                && description.contains(" to "),
+            "base/range are not a separate accessible description: {description}"
+        );
+
+        rt.click("fx-bypass");
+        assert!(
+            rt.find("fx-mod-ring-threshold_db").is_none(),
+            "disabled devices have no live M2 binding and must omit the ring"
+        );
+
+        let mut plain = test_runtime()?;
+        plain.click("fx-next-track");
+        plain.click("fx-add-compressor");
+        assert!(
+            plain.find("fx-mod-ring-threshold_db").is_none(),
+            "an unmodulated compressor must omit the ring"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn key_badge_source_picker_round_trip_and_remove_coupling() -> anyhow::Result<()> {
+        let mut rt = test_runtime()?;
+        rt.click("fx-next-track");
+        rt.click("fx-add-compressor");
+        let owner = rt.state.song.doc().tracks()[1].id();
+        let source = rt.state.song.doc().tracks()[0].id();
+        let source_name = rt.state.song.doc().tracks()[0].name().to_owned();
+        let device = rt.state.song.doc().tracks()[1].devices()[0].id();
+        let badge = key_badge_key(device);
+        assert!(
+            rt.find(&badge).is_some(),
+            "compressor should expose its KEY jack"
+        );
+
+        let tree = rt.accessibility_json();
+        let node = a11y_node_by_key(&tree, &badge).expect("key badge a11y node");
+        assert_eq!(node["name"].as_str(), Some("Compressor key input"));
+        assert_eq!(node["value"].as_str(), Some("unassigned"));
+
+        rt.click(&badge);
+        assert!(rt.find(&format!("fx-key-popup-{device}")).is_some());
+        rt.click(&format!("fx-key-source-{device}-{source}"));
+        let patch = rizz_engine::mix::v2::Patch::read(rt.state.song.doc().track(owner).unwrap())
+            .map_err(anyhow::Error::msg)?;
+        assert_eq!(
+            patch
+                .device_keys
+                .iter()
+                .find(|key| key.device == device)
+                .map(|key| key.source),
+            Some(source)
+        );
+        assert!(rt.find(&format!("fx-key-popup-{device}")).is_none());
+        let tree = rt.accessibility_json();
+        let node = a11y_node_by_key(&tree, &badge).expect("assigned key badge a11y node");
+        let expected_value = format!("assigned to {source_name}");
+        assert_eq!(node["value"].as_str(), Some(expected_value.as_str()));
+
+        // Reopen and disconnect through the same semantic mixer intent path.
+        rt.click(&badge);
+        rt.click(&format!("fx-key-disconnect-{device}"));
+        let patch = rizz_engine::mix::v2::Patch::read(rt.state.song.doc().track(owner).unwrap())
+            .map_err(anyhow::Error::msg)?;
+        assert!(patch.device_keys.iter().all(|key| key.device != device));
+
+        // Rebind, then use the pedal's ordinary remove control. The binding is
+        // coupled to removal rather than stranded in the routing patch.
+        rt.click(&badge);
+        rt.click(&format!("fx-key-source-{device}-{source}"));
+        rt.click("fx-remove");
+        assert!(
+            rt.state
+                .song
+                .doc()
+                .track(owner)
+                .unwrap()
+                .devices()
+                .is_empty()
+        );
+        let patch = rizz_engine::mix::v2::Patch::read(rt.state.song.doc().track(owner).unwrap())
+            .map_err(anyhow::Error::msg)?;
+        assert!(patch.device_keys.iter().all(|key| key.device != device));
+
+        // The routing contract exposes exactly the keyable compressor/gate/
+        // pump family. Squash has an internal keyed processor mode but is not
+        // in `supports_key`, so it must not grow a routing jack here.
+        for add in ["pump", "gate"] {
+            rt.click(&format!("fx-add-{add}"));
+            let device = rt.state.song.doc().tracks()[1].devices()[0].id();
+            assert!(
+                rt.find(&key_badge_key(device)).is_some(),
+                "{add} should expose its KEY jack"
+            );
+            rt.click("fx-remove");
+        }
+        rt.click("fx-add-squash");
+        let squash = rt.state.song.doc().tracks()[1].devices()[0].id();
+        assert!(rt.find(&key_badge_key(squash)).is_none());
         Ok(())
     }
 }
