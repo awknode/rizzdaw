@@ -1,6 +1,8 @@
 //! Collect edits by owner. Plan validates the final score without file access;
 //! apply prints once per owner in a new, rollback-owned project subdirectory.
 use std::{
+    cell::RefCell,
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -9,28 +11,96 @@ use std::{
 use rizz_core::{DeviceId, Document, NativeInstrumentSlot, ProjectId, Track, TrackId};
 use rizz_engine::DspProcessorFactory;
 use rizz_persist::ParamCodec;
-use rizzdaw_cli::{forge::ProjectForge, forge_edit, patch::text};
+use rizzdaw_cli::{
+    forge::{ProjectForge, RecipeScore},
+    forge_edit,
+    patch::text,
+};
 use serde_json::{Value, json};
 
 use super::{BuiltinParamCodec, Failure, Result, edit};
+
+/// Let persistence identify supported, bounded v1 records before the action
+/// loop. A rejected raw record must not turn into an editable slot when an
+/// unrelated edit repacks its track. Never activate the old media here.
+#[derive(Default)]
+pub(super) struct Saved(RefCell<BTreeMap<TrackId, NativeInstrumentSlot>>);
+
+impl ParamCodec for Saved {
+    fn choices(&self, ty: &str, key: &str) -> Option<&'static [&'static str]> {
+        BuiltinParamCodec.choices(ty, key)
+    }
+
+    fn models_number(&self, ty: &str, key: &str) -> bool {
+        BuiltinParamCodec.models_number(ty, key)
+    }
+
+    fn accepts_forge(&self, _: &Document, track: &Track, slot: &NativeInstrumentSlot) -> bool {
+        self.0.borrow_mut().insert(track.id(), slot.clone());
+        false
+    }
+}
 
 struct Draft {
     index: usize,
     owner: TrackId,
     slot: NativeInstrumentSlot,
+    score: Option<RecipeScore>,
 }
 
-#[derive(Default)]
-pub(super) struct Drafts(Vec<Draft>);
+pub(super) struct Drafts<'a> {
+    original: &'a Document,
+    saved: BTreeMap<TrackId, NativeInstrumentSlot>,
+    active: Vec<Draft>,
+}
 
-impl Drafts {
+impl<'a> Drafts<'a> {
+    pub(super) fn new(saved: Saved, original: &'a Document) -> Self {
+        Self {
+            original,
+            saved: saved.0.into_inner(),
+            active: Vec::new(),
+        }
+    }
+
+    fn select(
+        &mut self,
+        owner: TrackId,
+        index: usize,
+    ) -> std::result::Result<Option<&mut Draft>, String> {
+        if !self.active.iter().any(|d| d.owner == owner)
+            && let Some(slot) = self.saved.get(&owner)
+        {
+            if self
+                .saved
+                .iter()
+                .any(|(&id, other)| id != owner && other.id == slot.id)
+            {
+                return Err("track: ambiguous saved Forge identity".into());
+            }
+            let factory = DspProcessorFactory::new();
+            let host = ProjectForge::new(Path::new(""), &BuiltinParamCodec, &factory);
+            let score =
+                RecipeScore::read(&host, self.original, owner, slot).map_err(|e| e.to_string())?;
+            self.active.push(Draft {
+                index,
+                owner,
+                slot: slot.clone(),
+                score: Some(score),
+            });
+        }
+        Ok(self.active.iter_mut().find(|d| d.owner == owner))
+    }
+
     pub(super) fn require_owner(
-        &self,
+        &mut self,
         doc: &Document,
+        index: usize,
         action: &Value,
     ) -> std::result::Result<(), String> {
         let owner = doc.tracks()[edit::track_index(doc, text(action, "track")?)?].id();
-        if self.0.iter().any(|d| d.owner == owner) {
+        if let Some(draft) = self.select(owner, index)? {
+            draft.index = index;
             Ok(())
         } else {
             Err("target: apply forge to this track earlier in this recipe".into())
@@ -44,16 +114,17 @@ impl Drafts {
         action: &Value,
     ) -> std::result::Result<(), String> {
         let owner = doc.tracks()[edit::track_index(doc, text(action, "track")?)?].id();
-        let old = self.0.iter_mut().find(|d| d.owner == owner);
+        let old = self.select(owner, index)?;
         let previous = old.as_ref().map(|d| d.slot.patch_json.as_str());
         let patch_json = forge_edit::patch(previous, action)?;
         if let Some(draft) = old {
             draft.slot.patch_json = patch_json;
             draft.index = index;
         } else {
-            self.0.push(Draft {
+            self.active.push(Draft {
                 index,
                 owner,
+                score: None,
                 slot: NativeInstrumentSlot {
                     id: DeviceId::new(),
                     enabled: true,
@@ -68,10 +139,12 @@ impl Drafts {
         let factory = DspProcessorFactory::new();
         let host = ProjectForge::new(Path::new(""), &BuiltinParamCodec, &factory);
         let mut remaining = super::super::catalog::AUDIO_LIMIT;
-        for d in &self.0 {
-            let plan = host
-                .plan_conversion(doc, d.owner, &d.slot, rate(doc))
-                .map_err(|e| super::invalid_action(d.index, e.to_string()))?;
+        for d in &self.active {
+            let plan = match &d.score {
+                Some(score) => score.plan(&host, doc, &d.slot),
+                None => host.plan_conversion(doc, d.owner, &d.slot, rate(doc)),
+            }
+            .map_err(|e| super::invalid_action(d.index, e.to_string()))?;
             let bytes = plan.span().frames as u64 * 8 + 4096;
             remaining = remaining.checked_sub(bytes).ok_or_else(|| {
                 super::invalid_action(
@@ -84,7 +157,7 @@ impl Drafts {
     }
 
     pub(super) fn project(&self, doc: &Document, state: &mut Value) -> Result<()> {
-        for d in &self.0 {
+        for d in &self.active {
             let i = doc
                 .tracks()
                 .iter()
@@ -99,7 +172,7 @@ impl Drafts {
     }
 
     pub(super) fn changed(&self) -> bool {
-        !self.0.is_empty()
+        !self.active.is_empty()
     }
 
     pub(super) fn render(&self, doc: &Document, dir: &Path) -> Result<(Document, Prints)> {
@@ -119,10 +192,12 @@ impl Drafts {
         let project = prints.folder.join("snapshot");
         let factory = DspProcessorFactory::new();
         let host = ProjectForge::new(&project, &BuiltinParamCodec, &factory);
-        for d in &self.0 {
-            result = host
-                .convert(&result, d.owner, d.slot.clone(), rate(doc))
-                .map_err(|e| super::invalid_action(d.index, e.to_string()))?;
+        for d in &self.active {
+            result = match &d.score {
+                Some(score) => score.publish(&host, &result, &d.slot),
+                None => host.convert(&result, d.owner, d.slot.clone(), rate(doc)),
+            }
+            .map_err(|e| super::invalid_action(d.index, e.to_string()))?;
             let clip = result
                 .track(d.owner)
                 .and_then(|t| t.clips().first())
@@ -188,10 +263,13 @@ impl ParamCodec for Prints {
         // Verification must only open a generated path, even during readback
         // when the rest of the input still contains opaque track extensions.
         let path = self.folder.join(format!("forge-{media}.wav"));
+        let Some(reference) = doc.media().get(media) else {
+            return false;
+        };
         let factory = DspProcessorFactory::new();
         let host = ProjectForge::new(&path, &BuiltinParamCodec, &factory);
         host.bind(track, slot)
-            .and_then(|bound| bound.verify(doc, track.id(), rate(doc), *media, &path))
+            .and_then(|bound| bound.verify(doc, track.id(), reference.native_rate(), *media, &path))
             .is_ok()
     }
 }

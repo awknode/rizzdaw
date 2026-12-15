@@ -47,15 +47,19 @@ the WAV. **Project → Open trusted Forge project…** checks the source and
 backing before enabling live synthesis. `inspect` reports saved settings
 without checking media.
 
-Use `forge` before automation or modulation on that track. Local LFO and
+For a first conversion, use `forge` before automation or modulation on that
+track. On an enabled saved Forge track, you can change just the automation
+or use `forge` to change settings. The CLI checks the embedded notes, timing
+and render key, then prints fresh audio from those notes. It never reads the
+old WAV for these edits. Moving or trimming the backing clip, an unsupported
+patch or a stale score blocks the edit. Local LFO and
 step sources can target Forge directly. Omit `device` and use a `forge:`
 parameter. The compatibility print requires a self-contained graph, so
 followers and insert targets are excluded on these tracks.
-Repeated edits to the same
-track in a recipe share one print of the final score, even across a rename.
+Repeated edits to the same track in a recipe share one print of the final
+score, even across a rename.
 The total print allowance is 64 MiB including tail and header reservations.
-Conversion rejects existing instruments, frozen sources, hosted plug-ins
-and unresolved inputs. Keep the original MIDI project for further recipes.
+Conversion rejects frozen sources, hosted plug-ins and unresolved inputs.
 
 Continuous patch `set` values are normalized. In contrast, automation drives
 the plain base before modulation: `forge:filter1.cutoff` and

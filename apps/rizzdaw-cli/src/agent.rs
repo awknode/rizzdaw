@@ -77,6 +77,10 @@ fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
 }
 
 fn load(path: &Path) -> Result<(String, LoadedProject)> {
+    load_with(path, &BuiltinParamCodec)
+}
+
+fn load_with(path: &Path, codec: &dyn rizz_persist::ParamCodec) -> Result<(String, LoadedProject)> {
     let bytes = read_file(path, PROJECT_LIMIT)?;
     if container::has_magic(&bytes)
         && container::read_header(&bytes)
@@ -86,7 +90,7 @@ fn load(path: &Path) -> Result<(String, LoadedProject)> {
     {
         return Err(Failure::project("expanded project exceeds 32 MiB"));
     }
-    let loaded = rizz_persist::decode_any(&bytes, &BuiltinParamCodec).map_err(Failure::project)?;
+    let loaded = rizz_persist::decode_any(&bytes, codec).map_err(Failure::project)?;
     validate_graph(&loaded.document).map_err(Failure::project)?;
     Ok((blake3::hash(&bytes).to_string(), loaded))
 }

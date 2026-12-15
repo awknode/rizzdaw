@@ -109,7 +109,7 @@ fn definitions() -> Vec<Value> {
     let params = json!({"type":"object","description":"See builtins. Plain numbers or exact choice tokens (also accepts choice indices)."});
     vec![
         action(
-            "Convert an editable synth track to Forge. Edits in this recipe share one final print per track. Plan validates the score without saving; apply writes up to 64 MiB of compatibility audio beside the new project.",
+            "Convert an editable synth track to Forge or edit a supported saved score. Edits in this recipe share one final print per track. Plan validates the score without saving; apply writes up to 64 MiB of compatibility audio beside the new project.",
             &["track"],
             json!({"track":track,"preset":{"type":"string"},"set":{"type":"object","description":"Exact Forge keys; continuous values normalized to 0..1"},
                 "route":{"type":"array","maxItems":16,"description":"Replace the full matrix. Depth is signed, from -1 to 1."}}),

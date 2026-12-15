@@ -108,7 +108,8 @@ pub(crate) fn route_is_valid(doc: &Arc<Document>, proposal: &Value) -> bool {
 pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Result<Value> {
     // Read stdin first so a slow producer cannot hold a stale source snapshot.
     let recipe = recipe(input)?;
-    let (revision, loaded) = load(source)?;
+    let saved = forge::Saved::default();
+    let (revision, loaded) = super::load_with(source, &saved)?;
     if loaded.read_only {
         return Err(Failure::project(rizz_persist::READ_ONLY_BANNER));
     }
@@ -136,7 +137,7 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
         .map_err(Failure::project)?;
     let mut doc = original.clone();
     let mut audio = edit::AudioInputs::new(source);
-    let mut forge = forge::Drafts::default();
+    let mut forge = forge::Drafts::new(saved, &original);
     let mut timing_change = None;
     let mut remaining = ACTION_LIMIT;
     for (index, action) in recipe.actions.iter().enumerate() {
@@ -175,7 +176,7 @@ pub(super) fn execute(source: &Path, input: &Path, output: Option<&Path>) -> Res
             });
         if forge_lane || forge_motion {
             forge
-                .require_owner(&doc, &action.value)
+                .require_owner(&doc, index, &action.value)
                 .map_err(|e| invalid_action(index, e))?;
         }
         doc = step(&doc, action, &mut audio, &mut extensions)

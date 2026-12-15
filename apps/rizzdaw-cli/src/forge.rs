@@ -16,6 +16,9 @@ use rizz_persist::{ParamCodec, paths::MediaLocation};
 use serde_json::{Value, json};
 use std::{cell::RefCell, io, path::Path, sync::Arc};
 
+mod reprint;
+pub use reprint::RecipeScore;
+
 /// One worker's resolver, shared by open, save verification and plan compile.
 /// Only immutable generated tables are cached. Every verification reads the
 /// current document, sample rate, score, media reference and file contents.
