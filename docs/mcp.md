@@ -2,7 +2,7 @@
 
 Use any [MCP stdio client](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
 that supports protocol `2025-06-18`. You'll need Python 3.10+ (standard library
-only) and a build of `rizzdaw-cli` with `actions`, `new-song`, `beat`, `analyze`
+only) and a build of `rizzdaw-cli` with `actions`, `style list`, `new-song`, `beat`, `analyze`
 and `align`. Configure the client
 to launch this command, replacing the example paths with absolute local paths:
 
@@ -16,6 +16,37 @@ Set `python3` as the executable and pass each argument separately, including
 paths with spaces. The process waits for JSON-RPC on stdin. It starts **read-only**.
 For a demo, copy `examples/afterglow` into a private workshop and point `--folder`
 at the directory containing `Afterglow-Mix.rizz.json`.
+
+## From a style to a reviewed copy
+
+Start with `tools/list` for this session. Call `rizz_style` with `{}` for
+installed IDs, names and BPM ranges. It runs `style list`; it doesn't load
+a directory or create a song. Check `rizz_actions` for supported edits.
+`forge_presets` names select sounds, not arrangement styles.
+
+For example, create the four-bar [Glass Orchard study](agent-guide.md#a-four-bar-listening-loop)
+inside the workshop with the CLI. If `minimal` is listed, call `rizz_songs`
+and `rizz_inspect` with `{}` and `{"song":"Orchard/Song.rizz"}` respectively.
+Check the file and revision, then try `rizz_plan` with this replacement for
+the guide's fader edit. It adds two bars after the original four and needs
+existing synth media:
+
+```json
+{
+  "song":"Orchard/Song.rizz",
+  "recipe":{"version":1,"revision":"REPLACE_WITH_INSPECT_REVISION",
+    "actions":[{"op":"style","style":"minimal","section":"Answer","key":"Am","at_bar":5,"bars":2,"seed":7}]}
+}
+```
+
+Review the new tracks and warnings. To keep them, enable `--allow-write`
+and send the same arguments to `rizz_apply` with `"output":"Longer.rizz"`
+alongside `song`. Inspect `Orchard/Longer.rizz` for its own revision.
+Use the [CLI listening loop](agent-guide.md#a-four-bar-listening-loop)
+to render and compare the copies. When comparing the shared opening use
+four bars; to hear the extra section render six. For a suggested fix, take
+one non-null `fix` recipe, add the reviewed copy's revision, and plan it
+against that copy before saving another sibling.
 
 ## Pair with a running desktop (optional)
 
@@ -140,9 +171,8 @@ before and after resampling). Supply it on each call; racks never contain paths.
 
 ## Start a new song
 
-Use `rizz_style` with `{}` to list installed style IDs, names and BPM ranges.
-This read-only call takes no paths. For section edits, check `rizz_actions`
-for the `style` recipe fields and preview the change with `rizz_plan`.
+`rizz_new_song` makes the plain three-track starter. It doesn't accept a
+style ID. For a seeded style start use the [CLI](agent-guide.md#a-four-bar-listening-loop).
 
 Add `--allow-write` to the launch arguments. Call `rizz_new_song` with all six
 fields, choosing a **new** folder name directly under the workshop:
@@ -212,7 +242,7 @@ the copy's returned path is `New idea/New take.rizz`.
   directory. Project copies and beat WAVs require a filesystem with hard links.
   Where `rizz_actions` offers `audio`, its `file` must be a bare WAV filename
   beside the source project, even for `rizz_plan`.
-- The CLI commands are `actions`, `inspect`, `plan`, `apply`, `new-song`, `beat`,
+- The CLI commands include `style list`, `actions`, `inspect`, `plan`, `apply`, `new-song`, `beat`,
   `analyze` and `align`. The bridge passes recipes and rack objects on stdin. There is no network
   listener, plugin execution or project render tool.
 - The client sends `initialize`, then `notifications/initialized`, then
