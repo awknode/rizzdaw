@@ -6,6 +6,7 @@ use rizz_core::time::TimeMap;
 use rizz_core::{
     Clip, ClipId, ConstantTempoMap, Document, Passthrough, Samples, Ticks, Track, TrackId,
 };
+use rizz_engine::{modulators, rack::macro_lanes};
 use rizz_ui::model::DocumentController;
 use rizz_ui::model::sections::Cue;
 use serde::{Deserialize, Serialize};
@@ -17,7 +18,6 @@ const SECTIONS: &str = "org.rizzdaw.sections";
 const EFFECT_LANES: &str = "org.rizzdaw.effect-lanes";
 const MIX: &str = "org.rizzdaw.mix";
 const LIVE_PARAMS: &str = "org.rizzdaw.live-params";
-const MODULATORS: &str = "org.rizzdaw.modulators";
 const PROTECTED: &str = "Unrecognized section data. Editing is disabled to preserve it.";
 const LAST_TICK: i64 = 1_000_000 * 3840;
 
@@ -144,17 +144,42 @@ fn track_map(track: &Track) -> Result<Option<Map<String, Value>>, String> {
 }
 
 fn transform_track(track: &Track, op: TimeOp) -> Result<Option<Passthrough>, String> {
-    let Some(map) = track_map(track)? else {
+    let Some(mut map) = track_map(track)? else {
         return Ok(None);
     };
-    if map.contains_key(MODULATORS) {
-        return Err(
-            "Track modulation timing has no accepted format yet. Nothing changed; data preserved."
-                .into(),
-        );
+    // M2 rates and phases follow transport; followers follow their input.
+    if map.contains_key(modulators::KEY) {
+        modulators::read(track).map_err(|e| format!("Unsupported modulation: {e}"))?;
     }
     let mut patched = track.clone();
     let mut changed = false;
+    if map.contains_key(macro_lanes::KEY) {
+        let mut bank = macro_lanes::Lanes::read(track)?;
+        for lane in &mut bank.lanes {
+            if let Some(points) = shifted_points(op, &lane.points, |p| p.tick, |p, t| p.tick = t)? {
+                lane.points = points;
+                changed = true;
+            }
+        }
+        if changed {
+            bank.lanes.retain(|lane| !lane.points.is_empty());
+            // Dormant lanes survive rack removal. The authoring API requires
+            // a rack, so validate and replace only the existing envelope.
+            bank.validate()?;
+            if bank.lanes.is_empty() {
+                map.remove(macro_lanes::KEY);
+            } else {
+                map.insert(
+                    macro_lanes::KEY.into(),
+                    serde_json::to_value(bank).map_err(|e| e.to_string())?,
+                );
+            }
+            patched = patched.with_passthrough(Passthrough::from_json(
+                Value::Object(map.clone()).to_string(),
+            ));
+            macro_lanes::Lanes::read(&patched)?;
+        }
+    }
     if map.contains_key(EFFECT_LANES) {
         let mut lanes = rizz_engine::automation::Lanes::read(track)?;
         let mut lane_changed = false;

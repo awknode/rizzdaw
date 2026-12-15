@@ -6,6 +6,7 @@ use rizz_core::{
 };
 use rizz_engine::automation::{Lane, Lanes, Parameter, Point, Shape};
 use rizz_engine::mix::{Patch, Point as MixPoint};
+use rizz_engine::{modulators, rack::macro_lanes};
 use serde_json::{Value, json};
 
 fn make_editor(clips: &[(i64, i64)], cues: bool) -> DocumentController {
@@ -489,6 +490,81 @@ fn empty_effect_lane_is_removed_but_other_data_is_kept() {
     let meta = json_of(track.passthrough().as_json());
     assert_eq!(meta["future"], json!({"keep": [7, 8]}));
     assert!(meta.get("org.rizzdaw.mix").is_some());
+}
+
+#[test]
+fn transport_graph_stays_relative_while_macro_points_follow_song_time() {
+    let base = make_editor(&[(0, 10000)], true);
+    let graph = json!({"version":1,"modulators":[{"slot":0,"source":{"type":"lfo","shape":"square","sync":"1/64","retrigger":"transport"},"targets":[{"param":"rack.macro.8","depth":0.125,"polarity":"bipolar"}]}]});
+    let fields = json!({(modulators::KEY):graph,"other":[true,42],(macro_lanes::KEY):{"version":1,"lanes":[{"target":"rack.macro.8","points":[{"tick":3840,"value":0.25,"shape":"step"},{"tick":7680,"value":0.75,"shape":"linear"}]},{"target":"rack.macro.2","points":[{"tick":5000,"value":0.5,"shape":"step"}]}]}});
+    let with_fields = |v: &Value| {
+        let other = Track::new(TrackId::new(), "Modulated", Rgb::new(3, 4, 5))
+            .with_passthrough(Passthrough::from_json(v.to_string()));
+        DocumentController::new(Arc::new(
+            (**base.document()).clone().with_track(Arc::new(other)),
+        ))
+    };
+    for (op, expected, count) in [
+        (
+            TimeOp::Insert {
+                at: 3840,
+                len: 3840,
+            },
+            vec![(7680, 0.25, Shape::Step), (11520, 0.75, Shape::Linear)],
+            2,
+        ),
+        (
+            TimeOp::Delete {
+                at: 3840,
+                len: 3840,
+            },
+            vec![(3840, 0.75, Shape::Linear)],
+            1,
+        ),
+        (
+            TimeOp::Duplicate {
+                start: 3840,
+                end: 7680,
+            },
+            vec![
+                (3840, 0.25, Shape::Step),
+                (7680, 0.25, Shape::Step),
+                (11520, 0.75, Shape::Linear),
+            ],
+            2,
+        ),
+    ] {
+        let mut editor = with_fields(&fields);
+        let before = editor.document().clone();
+        time::apply(&mut editor, op).unwrap();
+        let track = &editor.document().tracks()[1];
+        assert!(modulators::read(track).unwrap().is_some());
+        let updated = json_of(track.passthrough().as_json());
+        assert_eq!(updated[modulators::KEY], graph);
+        assert_eq!(updated["other"], json!([true, 42]));
+        let bank = macro_lanes::Lanes::read(track).unwrap();
+        assert_eq!(bank.lanes.len(), count);
+        assert_eq!(
+            bank.lanes[0]
+                .points
+                .iter()
+                .map(|p| (p.tick, p.value, p.shape))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_ne!(spans(&editor), spans(&base));
+        editor.apply(ModelAction::Undo).unwrap();
+        assert!(Arc::ptr_eq(editor.document(), &before));
+        for key in [modulators::KEY, macro_lanes::KEY] {
+            let mut bad = fields.clone();
+            bad[key]["version"] = json!(2);
+            let mut editor = with_fields(&bad);
+            let before = editor.document().clone();
+            assert!(time::apply(&mut editor, op).is_err());
+            assert!(Arc::ptr_eq(editor.document(), &before));
+            assert_eq!(editor.undo_len(), 0);
+        }
+    }
 }
 
 #[test]
