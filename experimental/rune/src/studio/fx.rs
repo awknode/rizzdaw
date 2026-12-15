@@ -26,11 +26,15 @@ pub struct State {
     /// Horizontal scroll offset of the pedalboard strip, mirrored from the
     /// viewport so drop targeting can map pointer x into content space.
     pub(super) board_scroll: Rc<Cell<f32>>,
+    /// Node the board should scroll into view once it is measured. Set when
+    /// the selection changes; cleared when the reveal request fires.
+    pub(super) reveal: Option<DeviceId>,
 }
 
 impl State {
     pub(super) fn select(&mut self, device: Option<DeviceId>) {
         self.device = device;
+        self.reveal = device;
         self.band = 0;
     }
 

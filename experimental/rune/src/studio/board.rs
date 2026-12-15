@@ -509,11 +509,15 @@ fn node(
             s.fx.select(Some(id));
             tx.instant();
         });
-    if selected {
-        // A freshly inserted node mounts already selected: keep it visible at
-        // the end of a chain that overflows the strip.
-        face = face.on_mount(move |_: &mut Studio, tx: &mut rune::Tx| {
-            tx.scroll_into_view_in("fx-board-strip", format!("board-node-{id}"));
+    if s.fx.reveal == Some(id) {
+        // A freshly inserted or freshly clicked node is revealed once it has a
+        // measured rect: mount-time scroll requests fire before layout knows
+        // where the node is, so the reveal waits for the first layout pass.
+        face = face.on_layout_tx(move |s: &mut Studio, _, tx: &mut rune::Tx| {
+            if s.fx.reveal == Some(id) {
+                s.fx.reveal = None;
+                tx.scroll_into_view_in("fx-board-strip", format!("board-node-{id}"));
+            }
         });
     }
     if !locked && !external {
@@ -581,6 +585,7 @@ mod tests {
 
     /// Geometry: gap indices snap to the cable-run centers, boundaries fall
     /// halfway across each node.
+
     #[test]
     fn insertion_index_geometry() {
         assert_eq!(insertion_at(0.0, 3), 0);
