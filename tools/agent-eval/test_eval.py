@@ -54,6 +54,12 @@ def drop():
            'sub_mono half_time_snare wobble tilt_db_per_octave').split()
     d['critique'] = {'revision': d['final'], 'range': dict(first_bar=1, last_bar=32),
                      'findings': [dict(id=k, severity='ok', measured=1) for k in ids]}
+    for name in ('Snare', 'Hats'):
+        d['inspect']['tracks'].append(dict(name=name, id=name, mute=False, clips=[dict(end_ticks=122880)]))
+    roles = {t['name'].lower(): dict(track=t['name'], severity='ok', peak_dbfs=-12)
+             for t in d['inspect']['tracks']}
+    d['critique']['findings'].append(dict(id='section_activity.1', severity='ok',
+        target=dict(section='Drop', active=list(roles)), measured=dict(roles=roles)))
     steps = [dict(length='1/4', rate=r) for r in ('1/8', '1/8T')]
     bass = d['inspect']['tracks'][2]
     bass.update(forge={'patch': {'set': {}, 'route': []}}, score_ends=[122880], motion=[dict(
@@ -260,6 +266,26 @@ class Replay(unittest.TestCase):
         for raw in ['{"op":1,"op":2}', '[1e400]', '[NaN]']:
             with self.assertRaises(ValueError):
                 decode(raw)
+
+    def test_drop_critique_requires_one_complete_section(self):
+        r = drop()
+        findings = r['observations']['critique']['findings']
+        section = findings[-1]
+        section['severity'] = 'low'
+        r['observations']['inspect']['tracks'][-1]['name'] = 'Hat'
+        section['measured']['roles']['hats'].update(track='Hat', severity='low', peak_dbfs=-70)
+        self.assertTrue(score(r)['passed'])
+        for change in (lambda f: f.pop(), lambda f: f.append(deepcopy(f[-1])),
+                       lambda f: f[-1].update(id='section_activity.2'),
+                       lambda f: f[-1]['target'].update(section='Intro'),
+                       lambda f: f[-1]['target']['active'].pop(),
+                       lambda f: f[-1]['measured']['roles'].pop('snare'),
+                       lambda f: f[-1]['measured']['roles']['kick'].update(track='Bass'),
+                       lambda f: f[-1]['measured']['roles']['bass'].update(peak_dbfs=None),
+                       lambda f: f[-1]['measured']['roles']['sub'].update(severity='missing')):
+            altered = deepcopy(r)
+            change(altered['observations']['critique']['findings'])
+            self.assertIn('drop_activity', score(altered)['failures'])
 
     def test_drop_programmed_kicks(self):
         r = drop()

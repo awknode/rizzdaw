@@ -84,7 +84,10 @@ support swing and v2 pad cycles. Nonzero source offsets, missing racks,
 humanization, other grooves, expression and pad mute/solo are unsupported.
 The critique must cover bars 1–32, include the core mix,
 half-time and wobble findings and contain only measured `ok`, `low` or
-`high` findings.
+`high` findings. The sole section finding must be `section_activity.1`
+for Drop, with all five active roles (kick, snare, hats, sub, bass),
+distinct inspected tracks and finite measured peaks. A measured `low`
+role is allowed; missing evidence fails.
 
 The bass stem's `journey` division and measured Hz must match the
 programmed division within 3%. Use the bar reading for uniform bars and

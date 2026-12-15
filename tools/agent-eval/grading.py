@@ -161,6 +161,33 @@ def kick_grid(clips, tempo, rate):
     return samples, len({t // 384000 for t in hits})
 
 
+def drop_activity(findings, tracks):
+    """A full-song critique can have the right range but the wrong role schedule."""
+    sections = [f for f in findings if f['id'].startswith('section_activity.')]
+    if len(sections) != 1 or sections[0]['id'] != 'section_activity.1':
+        return False
+    target = sections[0].get('target')
+    measured = sections[0].get('measured')
+    if not isinstance(target, dict) or target.get('section') != 'Drop' or not isinstance(measured, dict):
+        return False
+    expected = {'kick', 'snare', 'hats', 'sub', 'bass'}
+    active, roles = target.get('active'), measured.get('roles')
+    if not (isinstance(active, list) and len(active) == len(expected) and set(active) == expected
+            and isinstance(roles, dict) and set(roles) == expected):
+        return False
+    for role, row in roles.items():
+        if not (isinstance(row, dict) and row.get('severity') in ('ok', 'low')
+                and number(row.get('peak_dbfs')) and isinstance(row.get('track'), str)):
+            return False
+        # Mirror critique's normalized role match, including the singular Hat alias.
+        names = ('hat', 'hats') if role == 'hats' else (role,)
+        matches = [t['name'] for key, t in tracks.items()
+                   if ''.join(c for c in key if c.isalnum()) in names]
+        if matches != [row['track']]:
+            return False
+    return True
+
+
 def grade(task, data):
     checks = {}
 
@@ -271,12 +298,14 @@ def grade(task, data):
             check('weakest_kick_dip_db_60ms', min(dips) if dips and all(map(number, dips)) else None, 3, 200)
             findings = data['critique']['findings']
             required = {'tempo_bpm', 'integrated_lufs', 'true_peak_estimate_dbtp', 'clipped_samples',
-                        'sidechain_dip_db', 'sub_mono', 'half_time_snare', 'wobble', 'tilt_db_per_octave'}
+                        'sidechain_dip_db', 'sub_mono', 'half_time_snare', 'wobble', 'tilt_db_per_octave',
+                        'section_activity.1'}
             require('critique_complete', data['critique']['revision'] == data['final']
                     and data['critique']['range'] == {'first_bar': 1, 'last_bar': 32}
                     and required <= {f['id'] for f in findings} and all(
                         f['id'] and f['severity'] in ('low', 'high', 'ok') and f['measured'] is not None
                         for f in findings))
+            require('drop_activity', drop_activity(findings, tracks))
             require('bass_and_sub', all(tracks[k]['clips'] and not tracks[k]['mute'] for k in ('bass', 'sub')))
             check('sub_stem_peak', data['sub']['summary']['sample_peak_dbfs'], -60, 6)
             for role in ('bass', 'sub'):
