@@ -1,7 +1,7 @@
 //! Native startup only. CLI, plugin helpers and headless hosts bypass this wrapper.
 use rizz_ui::model::UiModel;
 use rizz_ui::vm::welcome::{self, Page, STEPS};
-use rizzdaw::{AppOptions, RecoveryPolicy, RizzApp, capture::Audition};
+use rizzdaw::{AppOptions, RecoveryPolicy, RizzApp, Starter, capture::Audition};
 use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -98,17 +98,28 @@ fn run(command: &mut Command, cancel: &AtomicBool) -> Result<(), String> {
 }
 
 fn generate(cli: &Path, root: &Path, preview: bool, cancel: &AtomicBool) -> Result<Ready, String> {
+    generate_style(cli, root, Starter::Orchard, preview, cancel)
+}
+
+fn generate_style(
+    cli: &Path,
+    root: &Path,
+    style: Starter,
+    preview: bool,
+    cancel: &AtomicBool,
+) -> Result<Ready, String> {
     let version = stamp(cli).ok_or("Companion CLI unavailable")?;
     std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let staging = preview
         .then(|| rizzdaw_cli::Staging::new(root))
         .transpose()
         .map_err(|e| e.to_string())?;
-    let folder = staging
-        .as_ref()
-        .map_or(root, |s| s.path())
-        .join(format!("Glass Orchard {}", uuid::Uuid::new_v4()));
-    generate_at(cli, &folder, preview, cancel, version)
+    let folder = staging.as_ref().map_or(root, |s| s.path()).join(format!(
+        "{} {}",
+        style.title(),
+        uuid::Uuid::new_v4()
+    ));
+    generate_at(cli, &folder, preview, cancel, version, style)
 }
 
 fn generate_at(
@@ -117,19 +128,12 @@ fn generate_at(
     preview: bool,
     cancel: &AtomicBool,
     version: Stamp,
+    style: Starter,
 ) -> Result<Ready, String> {
     if folder.symlink_metadata().is_ok() {
         return Err("Style output already exists".into());
     }
-    run(
-        Command::new(cli)
-            .args([
-                "new-song", "--style", "minimal", "--key", "Dm", "--bars", "8", "--seed", "7",
-                "--out",
-            ])
-            .arg(folder),
-        cancel,
-    )?;
+    run(Command::new(cli).args(style.command()).arg(folder), cancel)?;
     let path = folder.join("Song.rizz");
     if !path.is_file() {
         return Err("Missing generated song".into());
@@ -138,21 +142,29 @@ fn generate_at(
         return Ok(Ready::Song(path));
     }
     let wav = folder.join("preview.wav");
-    run(
-        Command::new(cli)
-            .arg("render")
-            .arg(path)
-            .arg(&wav)
-            .args(["--rate", "48000"]),
-        cancel,
-    )?;
+    let mut render = Command::new(cli);
+    render
+        .arg("render")
+        .arg(path)
+        .arg(&wav)
+        .args(["--rate", "48000"]);
+    // Keep the master and sidechain history from zero. Start audition at
+    // bar 25 so Space previews the wobble rather than the intro alone.
+    let start = match style {
+        Starter::Orchard => 0,
+        Starter::PressureLock => {
+            render.args(["--range", "32"]);
+            (24 * 4 * 60 * 48_000 + 70) / 140
+        }
+    };
+    run(&mut render, cancel)?;
     if stamp(cli) != Some(version) {
         return Err("Companion changed during preview".into());
     }
-    read_preview(&wav, version)
+    read_preview(&wav, version, start)
 }
 
-fn read_preview(wav: &Path, version: Stamp) -> Result<Ready, String> {
+fn read_preview(wav: &Path, version: Stamp, start: u32) -> Result<Ready, String> {
     if !wav.symlink_metadata().is_ok_and(|m| m.is_file()) {
         return Err("Expected a regular preview file".into());
     }
@@ -160,6 +172,9 @@ fn read_preview(wav: &Path, version: Stamp) -> Result<Ready, String> {
     let spec = input.spec();
     if spec.channels != 2 || spec.sample_rate != 48000 {
         return Err("Expected a stereo 48 kHz preview".into());
+    }
+    if start > 0 {
+        input.seek(start).map_err(|e| e.to_string())?;
     }
     let samples = match spec.sample_format {
         hound::SampleFormat::Float => input
@@ -197,8 +212,9 @@ fn read_preview(wav: &Path, version: Stamp) -> Result<Ready, String> {
 impl Welcome {
     pub fn connect_browser(&self, app: &mut RizzApp) {
         let cli = self.cli.clone();
-        app.set_style_preview(move |cancel| {
-            let Ready::Preview(_, frames) = generate(&cli, &std::env::temp_dir(), true, cancel)?
+        app.set_style_preview(move |style, cancel| {
+            let Ready::Preview(_, frames) =
+                generate_style(&cli, &std::env::temp_dir(), style, true, cancel)?
             else {
                 return Err("Expected a style preview".into());
             };

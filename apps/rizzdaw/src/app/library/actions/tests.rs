@@ -45,7 +45,10 @@ fn browser_style_space_previews_without_creating_a_song_or_losing_edits() {
                     );
                     app.shell.layout.browser_open = true;
                     app.shell.layout.browser_tab = rizz_ui::app_shell::layout::BrowserTab::Files;
-                    app.set_style_preview(|_| Ok(vec![[0.25, -0.25]; 48000]));
+                    app.set_style_preview(|style, _| {
+                        assert_eq!(style, crate::Starter::Orchard);
+                        Ok(vec![[0.25, -0.25]; 48000])
+                    });
                     (app, id)
                 });
                 app.arrangement(ui, Workspace::default());
@@ -97,7 +100,7 @@ fn browser_style_project_switch_cancels_running_preview_and_rejects_late_audio()
     app.files.view.samples = Arc::new(index.samples);
     let (started, ready) = mpsc::channel();
     let (observed, stopped) = mpsc::channel();
-    app.set_style_preview(move |cancel| {
+    app.set_style_preview(move |_, cancel| {
         started.send(()).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while !cancel.load(std::sync::atomic::Ordering::Relaxed) {
@@ -174,6 +177,18 @@ fn browser_clean_style_enter_emits_one_new_song_request_without_launching_cli() 
         h.state().1.as_slice(),
         [LibraryAction {
             kind: SoundKind::Style("minimal"),
+            target: LibraryTarget::NewSong
+        }]
+    ));
+    h.state_mut().1.clear();
+    h.get_by_label("Dubstep · Pressure Lock").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(matches!(
+        h.state().1.as_slice(),
+        [LibraryAction {
+            kind: SoundKind::Style("dubstep"),
             target: LibraryTarget::NewSong
         }]
     ));
@@ -656,6 +671,10 @@ fn dirty_style_request_and_late_song_cannot_replace_user_edits() {
     let (tx, result) = mpsc::channel();
     tx.send(Ok(dir.path().join("Song.rizz"))).unwrap();
     app.files.style = Some(PendingStyle {
+        id: "dubstep",
+        epoch: app.session.studio_epoch(),
+        generation: app.session.edit_generation(),
+        path: app.session.project_path().map(PathBuf::from),
         original: before.clone(),
         result,
     });

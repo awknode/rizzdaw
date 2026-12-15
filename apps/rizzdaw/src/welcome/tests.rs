@@ -201,6 +201,31 @@ fn demo_picker_opens_the_factory_mix_instead_of_its_starter() {
 }
 
 #[test]
+#[ignore = "release companion: renders the full Pressure Lock project and a ten-second drop preview"]
+fn pressure_lock_browser_plays_the_drop_and_removes_staging() {
+    let cli = PathBuf::from(std::env::var_os("RIZZ_TEST_CLI").expect("set the release companion"));
+    let dir = Staging::new(&std::env::temp_dir()).unwrap();
+    let root = dir.path().join("Style songs");
+    let cancel = AtomicBool::new(false);
+    let Ready::Preview(_, frames) =
+        generate_style(&cli, &root, Starter::PressureLock, true, &cancel).unwrap()
+    else {
+        panic!("expected stereo preview")
+    };
+    assert_eq!(frames.len(), 480_000);
+    assert_eq!(frames.last(), Some(&[0., 0.]));
+    // Distinguish the full drop from the quiet intro or a silent source.
+    let power: f64 = frames
+        .iter()
+        .flatten()
+        .map(|&v| f64::from(v).powi(2))
+        .sum::<f64>()
+        / 960_000.;
+    assert!(power > 0.01, "drop below -20 dBFS RMS: {power}");
+    assert_eq!(std::fs::read_dir(root).unwrap().count(), 0);
+}
+
+#[test]
 fn real_companion_preview_creation_and_existing_target() {
     let Some(cli) = std::env::var_os("RIZZ_TEST_CLI").map(PathBuf::from) else {
         return;
@@ -233,7 +258,15 @@ fn real_companion_preview_creation_and_existing_target() {
     assert!(!app.session.document().tracks().is_empty());
     assert_eq!(app.session.document().tempo().get(), 114.);
     assert_eq!(
-        generate_at(&cli, path.parent().unwrap(), false, &cancel, version).unwrap_err(),
+        generate_at(
+            &cli,
+            path.parent().unwrap(),
+            false,
+            &cancel,
+            version,
+            Starter::Orchard
+        )
+        .unwrap_err(),
         "Style output already exists"
     );
     assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -265,7 +298,7 @@ fn stereo_preview_is_bounded_fades_and_expires_with_companion() {
         wav.finalize().unwrap();
     };
     write(480001, 1.5);
-    let Ready::Preview(_, frames) = read_preview(&path, version).unwrap() else {
+    let Ready::Preview(_, frames) = read_preview(&path, version, 0).unwrap() else {
         panic!()
     };
     assert_eq!(frames.len(), 480000);
@@ -278,11 +311,19 @@ fn stereo_preview_is_bounded_fades_and_expires_with_companion() {
     w.invalidate();
     assert!(w.cache.is_none());
     write(48, 0.5);
-    assert!(read_preview(&path, version).is_err());
+    assert!(read_preview(&path, version, 0).is_err());
     write(480000, f32::NAN);
-    assert!(read_preview(&path, version).is_err());
+    assert!(read_preview(&path, version, 0).is_err());
     assert_eq!(
-        generate_at(&w.cli, dir.path(), false, &AtomicBool::new(false), version).unwrap_err(),
+        generate_at(
+            &w.cli,
+            dir.path(),
+            false,
+            &AtomicBool::new(false),
+            version,
+            Starter::Orchard
+        )
+        .unwrap_err(),
         "Style output already exists"
     );
     assert_eq!(std::fs::read(w.cli).unwrap(), b"replacement");
