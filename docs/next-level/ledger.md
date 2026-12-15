@@ -149,9 +149,13 @@ Keep all four checks for a full pass. `--all-targets` typechecks tests,
 including ignored `cfg(windows)` cases. Conflicting externs are errors.
 
 `nl1-win-msvc-cabbce6317` passed the seven-package MSVC metadata subset at
-`cabbce63171f446a3b57c97339059ca143aa56dd`. The GNU workspace, perf and GUI
-journey checks cover packages requiring target C or assembly via `zstd-sys`
-and `blake3`. Native MSVC linking, execution, plugin windows, actual device
+`cabbce63171f446a3b57c97339059ca143aa56dd`. At that same revision,
+`nl1-win-gnu-cabbce6317` ran `bash scripts/check-windows-targets.sh gnu`
+with rustc 1.100.1 and MinGW-w64. All three `--all-targets` checks passed
+(workspace, perf, GUI journeys), including `zstd-sys` and `blake3`. Cargo
+reported four unused workspace dependencies; no extern conflict or compiler
+crash. This run predates recorder hardening and exact-file plugin discovery.
+Native MSVC linking, execution, plugin windows, actual device
 lifecycle, driver errors, display scaling and the physical soak still require
 the [Windows worksheet](../handoff/next-level-nl1-windows.md).
 
@@ -1271,6 +1275,10 @@ These are disk sizes. A single agent recipe still needs its own preflight.
   `rizzdaw-cli style dubstep --out Take --key Em --seed 8` succeeded with the
   same binary in `nl1-guide-take-800e9fbf20`. `rizzdaw-cli inspect Take/Song.rizz`
   reopened 64 bars, eight tracks, 140 BPM without warnings or file changes.
+- The [one-hour Linux null soak](../evidence/next-level-nl1-linux.md#release-performance-and-linux-null-soak)
+  at `800e9fbf` captured 361 RSS/FD samples. RSS slope −2.8492 MiB/h, FDs
+  constant at three. Timing failed: 3,364.581 s of audio, 5,515 callback
+  misses. Backend and engine counts may overlap. Physical checks remain open.
 - `nl1-motion-720e8c06b9` at `720e8c06` ran `cargo test --locked -p rizz-engine
   --test modulation_inserts --test rt_safety --test transport --test routing_time
   --no-fail-fast -- --test-threads=1`: 51 passed, zero failed, one ignored.
