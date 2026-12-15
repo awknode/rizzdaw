@@ -1,6 +1,8 @@
 //! Studio insert rack. Only interaction state lives here; the chain, parameter
 //! values and bypass state are always read from the current history snapshot.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use rizz_core::edit::DeviceTarget;
@@ -9,20 +11,39 @@ use rizz_core::{BuiltinKind, DeviceId, DeviceKind, DeviceSlot, Document};
 use rizzdaw_rune::design::{CAPTION, Direction, LABEL, NUMBER, SECTION, Tokens};
 use rune::{Color, El, LineCap, Phase, Shape, canvas, col, el, row, spacer, text};
 
-use super::{Studio, art::Style};
+use super::{Studio, art::Style, board};
 
 #[derive(Default)]
 pub struct State {
     master: bool,
-    device: Option<DeviceId>,
+    pub(super) device: Option<DeviceId>,
     band: usize,
     drag_start: Option<Arc<Document>>,
+    /// Insertion gap a board drag hovers over, in pre-drop chain indices.
+    pub(super) insertion: Option<usize>,
+    /// Device currently dragged on the pedalboard (dimmed at its old seat).
+    pub(super) dragging: Option<DeviceId>,
+    /// Horizontal scroll offset of the pedalboard strip, mirrored from the
+    /// viewport so drop targeting can map pointer x into content space.
+    pub(super) board_scroll: Rc<Cell<f32>>,
 }
 
 impl State {
-    fn select(&mut self, device: Option<DeviceId>) {
+    pub(super) fn select(&mut self, device: Option<DeviceId>) {
         self.device = device;
         self.band = 0;
+    }
+
+    /// Fresh state for another chain. The board's scroll mirror survives:
+    /// the strip viewport is a retained element whose scroll offset persists
+    /// across rebuilds, so dropping the mirror would desync drop targeting.
+    fn switch_chain(&mut self, master: bool) {
+        let scroll = self.board_scroll.clone();
+        *self = State {
+            master,
+            board_scroll: scroll,
+            ..Default::default()
+        };
     }
 }
 
@@ -63,7 +84,6 @@ fn button(
         })
 }
 
-const CHAIN: f32 = 242.;
 const LIBRARY: f32 = 286.;
 
 struct Rack<'a> {
@@ -122,16 +142,13 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .fill(t.background)
         .child(
             button(t, "fx-track", "Track", 80., !master, track.is_some(), |s| {
-                s.fx = State::default()
+                s.fx.switch_chain(false)
             })
             .absolute(14., 12.),
         )
         .child(
             button(t, "fx-master", "Master", 80., master, true, |s| {
-                s.fx = State {
-                    master: true,
-                    ..Default::default()
-                }
+                s.fx.switch_chain(true)
             })
             .absolute(100., 12.),
         )
@@ -147,7 +164,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                     && i < s.song.doc().tracks().len()
                 {
                     s.select_track(i);
-                    s.fx = State::default();
+                    s.fx.switch_chain(false);
                 }
             })
             .absolute(x, 12.),
@@ -156,31 +173,49 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let hint = if locked {
         "Frozen track   /   read only"
     } else {
-        "Drag vertically or sideways   ·   Shift for fine control   ·   double-click resets"
+        "Drag pedals to reorder   ·   drag vertically for control   ·   Shift fine   ·   double-click resets"
     };
     let height = h - 66.;
-    panel
-        .child(
-            text(hint)
-                .font(CAPTION)
-                .color(if locked { t.warning } else { t.secondary })
-                .absolute((w - LIBRARY).max(382.), 20.),
-        )
-        .child(rack.chain(height).absolute(14., 54.))
-        .child(
-            rack.inspector(s, w - CHAIN - LIBRARY - 52., height)
-                .absolute(CHAIN + 26., 54.),
-        )
-        .child(rack.library(height).absolute(w - LIBRARY - 14., 54.))
+    let panel = panel.child(
+        text(hint)
+            .font(CAPTION)
+            .color(if locked { t.warning } else { t.secondary })
+            .absolute((w - LIBRARY).max(382.), 20.),
+    );
+    // The pedalboard replaces the chain list. On the tall Devices page it is a
+    // full-width strip across the top with the inspector dominant beneath it;
+    // in the compact bottom slot it is a full-height left column so the pedal
+    // inspector keeps every point of vertical space it has today.
+    if h < 620.0 {
+        let board_w = ((w - LIBRARY - 52.) * 0.30).clamp(230., 330.);
+        panel
+            .child(board::view(s, t, target, slots, locked, board_w, height).absolute(14., 54.))
+            .child(
+                rack.inspector(s, (w - board_w - LIBRARY - 52.).max(1.), height)
+                    .absolute(board_w + 26., 54.),
+            )
+            .child(rack.library(height).absolute(w - LIBRARY - 14., 54.))
+    } else {
+        let strip = (height * 0.24).clamp(122., 168.);
+        let below_y = 54. + strip + 10.;
+        let below_h = (h - below_y - 12.).max(1.);
+        panel
+            .child(board::view(s, t, target, slots, locked, w - 28., strip).absolute(14., 54.))
+            .child(
+                rack.inspector(s, (w - LIBRARY - 42.).max(1.), below_h)
+                    .absolute(14., below_y),
+            )
+            .child(rack.library(below_h).absolute(w - LIBRARY - 14., below_y))
+    }
 }
 
 #[derive(Clone, Copy)]
-struct PedalColors {
-    enclosure: Color,
-    edge: Color,
-    accent: Color,
-    ink: Color,
-    metal: Color,
+pub(super) struct PedalColors {
+    pub(super) enclosure: Color,
+    pub(super) edge: Color,
+    pub(super) accent: Color,
+    pub(super) ink: Color,
+    pub(super) metal: Color,
 }
 
 impl PedalColors {
@@ -197,7 +232,7 @@ impl PedalColors {
     }
 }
 
-fn pedal_colors(kind: BuiltinKind) -> PedalColors {
+pub(super) fn pedal_colors(kind: BuiltinKind) -> PedalColors {
     let ink = Color::srgb(0xf4ead7);
     let metal = Color::srgb(0xa8adb0);
     let (enclosure, accent) = match kind {
@@ -233,11 +268,11 @@ fn pedal_colors(kind: BuiltinKind) -> PedalColors {
     }
 }
 
-fn light(c: Color, amount: f32) -> Color {
+pub(super) fn light(c: Color, amount: f32) -> Color {
     c.mix(Color::WHITE, amount)
 }
 
-fn dark(c: Color, amount: f32) -> Color {
+pub(super) fn dark(c: Color, amount: f32) -> Color {
     c.mix(Color::BLACK, amount)
 }
 
@@ -661,66 +696,6 @@ fn footswitch(
 }
 
 impl Rack<'_> {
-    fn chain(&self, h: f32) -> El {
-        let t = self.t;
-        let count = self.slots.len();
-        let rows = ((h - 92.) / 36.).floor().max(1.) as usize;
-        let start = self.index / rows * rows;
-        let mut list = el()
-            .size(CHAIN, h)
-            .fill(t.panel)
-            .radius(t.panel_radius)
-            .child(
-                text(format!("SIGNAL CHAIN    /    {count}"))
-                    .font(LABEL)
-                    .color(t.secondary)
-                    .absolute(14., 15.),
-            );
-        if count == 0 {
-            return list.child(
-                text("No inserts")
-                    .font(SECTION)
-                    .color(t.secondary)
-                    .absolute(14., 54.),
-            );
-        }
-        for (i, slot) in self.slots.iter().enumerate().skip(start).take(rows) {
-            let name = match slot.kind() {
-                DeviceKind::Builtin(kind) => kind.label(),
-                DeviceKind::Clap { .. } => "External",
-            };
-            let id = slot.id();
-            let state = if slot.enabled() { "" } else { "   /   Off" };
-            list = list.child(
-                button(
-                    t,
-                    format!("fx-device-{i}"),
-                    &format!("{:02}    {name}{state}", i + 1),
-                    CHAIN - 24.,
-                    i == self.index,
-                    true,
-                    move |s| s.fx.select(Some(id)),
-                )
-                .absolute(12., 45. + (i - start) as f32 * 36.),
-            );
-        }
-        if rows < count {
-            for (key, label, x, i) in [
-                ("fx-chain-prev", "‹ Previous", 12., start.checked_sub(rows)),
-                ("fx-chain-next", "Next ›", 124., Some(start + rows)),
-            ] {
-                let id = i.and_then(|i| self.slots.get(i)).map(|slot| slot.id());
-                list = list.child(
-                    button(t, key, label, 106., false, id.is_some(), move |s| {
-                        s.fx.select(id)
-                    })
-                    .absolute(x, h - 42.),
-                );
-            }
-        }
-        list
-    }
-
     fn library(&self, h: f32) -> El {
         let t = self.t;
         let target = self.target;
@@ -737,28 +712,35 @@ impl Rack<'_> {
             );
         for (i, kind) in BuiltinKind::ALL.into_iter().enumerate() {
             let key = kind.type_str().trim_start_matches("builtin.");
-            library = library.child(
-                button(
-                    t,
-                    format!("fx-add-{key}"),
-                    kind.label(),
-                    128.,
-                    false,
-                    !self.locked,
-                    move |s| {
-                        let mut added = None;
-                        s.run(|c| {
-                            added = Some(c.insert_builtin(target, index, kind)?);
-                            Ok(())
-                        });
-                        if added.is_some() {
-                            s.fx.select(added);
-                        }
-                    },
-                )
-                .label(format!("Add {}", kind.label()))
-                .absolute(12. + (i % 2) as f32 * 134., 45. + (i / 2) as f32 * 38.),
-            );
+            let mut add = button(
+                t,
+                format!("fx-add-{key}"),
+                kind.label(),
+                128.,
+                false,
+                !self.locked,
+                move |s| {
+                    let mut added = None;
+                    s.run(|c| {
+                        added = Some(c.insert_builtin(target, index, kind)?);
+                        Ok(())
+                    });
+                    if added.is_some() {
+                        s.fx.select(added);
+                    }
+                },
+            )
+            .label(format!(
+                "Add {}  ·  click appends, drag onto the board inserts",
+                kind.label()
+            ));
+            // Click appends at the end; dragging the same tile onto the board
+            // inserts at the gap under the pointer.
+            if !self.locked {
+                add = add.drag_payload(board::LibraryDrag { kind });
+            }
+            library = library
+                .child(add.absolute(12. + (i % 2) as f32 * 134., 45. + (i / 2) as f32 * 38.));
         }
         library
     }

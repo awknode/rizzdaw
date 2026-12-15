@@ -19,6 +19,8 @@ type Session = Studio;
 mod art;
 #[path = "../studio/automation.rs"]
 mod automation;
+#[path = "../studio/board.rs"]
+mod board;
 #[path = "../studio/bottom.rs"]
 mod bottom;
 #[path = "../studio/bounce.rs"]
