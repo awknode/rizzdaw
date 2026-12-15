@@ -39,11 +39,22 @@ Enter assigns the focused voice or inserts the effect or chain. Drag to the
 desired arrangement lane, or drop an effect or chain on a device **+** to
 choose the insertion point. Undo removes the entire insertion.
 
-Focus Glass Orchard and press **Space** to hear the first ten seconds in
-D minor at the style's 114 BPM. Press Space again to stop. This uses the
-same temporary render as the first-run chooser. Click or press **Enter** to
-create a fresh project with the sibling `rizzdaw-cli`; save your work first.
-Forge presets are not in this catalog yet.
+### Glass Orchard: preview or create
+
+Use Tab to focus the **Glass Orchard** result. **Space** auditions ten seconds
+in D minor at 114 BPM while keeping your edits. Press Space again to cancel
+preparation or stop playback. Switching projects cancels the preview and
+discards late audio. With null audio you get a silent waveform. Move focus
+back to the arrangement before using Space for transport.
+
+**Click or Enter** requests a new song. Save first and let pending operations
+finish. If you edit the current song during creation, the browser reports
+where to open the generated project manually. Both actions require the
+companion `rizzdaw-cli` beside the desktop executable. Preview uses temporary
+files; creation writes a fresh folder under **Style songs**.
+
+Forge preset browsing is pending V12. The separate J1 listening projects
+are opened as projects, not selected as browser presets.
 
 ## Factory racks and beats
 
