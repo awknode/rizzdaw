@@ -550,6 +550,141 @@ fn browser_rack_lane_drop_rejects_duplicates_and_preserves_shelf_on_new_project(
 }
 
 #[test]
+fn browser_midi_enter_inserts_on_selected_track_and_rejects_overlap() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let path = dir.path().join("Notes.mid");
+    std::fs::write(
+        &path,
+        b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x0c\0\x90\x3c\x64\x60\x80\x3c\0\0\xff\x2f\0",
+    )
+    .unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 850.))
+        .build_ui_state(
+            |ui, state: &mut Option<(RizzApp, TrackId)>| {
+                let (app, _) = state.get_or_insert_with(|| {
+                    let (mut app, id) = setup(ui.ctx(), dir.path());
+                    let mut item = Sample::new(path.to_str().unwrap().into(), "Notes.mid");
+                    item.kind = SoundKind::Midi;
+                    item.category = "MIDI".into();
+                    app.files.view.samples = Arc::new(vec![item]);
+                    app.shell.layout.browser_open = true;
+                    app.shell.layout.browser_tab = rizz_ui::app_shell::layout::BrowserTab::Files;
+                    (app, id)
+                });
+                app.arrangement(ui, Workspace::default());
+            },
+            None,
+        );
+    h.run_steps(4);
+    h.get_by_label("Notes.mid").focus();
+    h.run_steps(2);
+    let before = h.state().as_ref().unwrap().0.session.document().clone();
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let (app, id) = h.state_mut().as_mut().unwrap();
+    assert!(app.session.media.importing());
+    settle_browser_midi(app);
+    assert_eq!(app.session.document().tracks().len(), before.tracks().len());
+    let clips = app.session.document().track(*id).unwrap().clips();
+    assert_eq!(clips.len(), 1);
+    assert_eq!(clips[0].start().get(), 0);
+    assert!(
+        app.files
+            .place_midi(&mut app.session, path.to_str().unwrap(), 960, Some(*id))
+            .unwrap_err()
+            .contains("unoccupied")
+    );
+    app.session.apply(ModelAction::Undo).unwrap();
+    assert_eq!(app.session.document(), &before);
+}
+
+fn settle_browser_midi(app: &mut RizzApp) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while app.session.media.importing() {
+        assert!(std::time::Instant::now() < deadline);
+        app.session.tick().unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    if let Some((rx, _permit)) = app.files.midi.take() {
+        rx.try_recv().unwrap().unwrap();
+    }
+}
+
+#[test]
+fn browser_midi_drop_binds_lane_and_rejects_cancel_or_edit_undo_aba() {
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let ctx = egui::Context::default();
+    let (mut app, selected) = setup(&ctx, dir.path());
+    let path = dir.path().join("Keys.mid");
+    std::fs::write(
+        &path,
+        b"MThd\0\0\0\x06\0\0\0\x01\0\x60MTrk\0\0\0\x0c\0\x90\x3c\x64\x60\x80\x3c\0\0\xff\x2f\0",
+    )
+    .unwrap();
+    let mut item = Sample::new(path.to_str().unwrap().into(), "Keys.mid");
+    item.kind = SoundKind::Midi;
+    app.files.view.samples = Arc::new(vec![item]);
+    let add = |id| {
+        ModelAction::Edit(EditCommand::AddTrack {
+            id,
+            name: "Other".into(),
+            color: Rgb::new(50, 90, 80),
+            index: None,
+        })
+    };
+    let lane = TrackId::new();
+    app.session.apply(add(lane)).unwrap();
+    app.session
+        .apply(ModelAction::Select(Selection {
+            track: Some(selected),
+            clips: vec![],
+        }))
+        .unwrap();
+    let mut p = MidiPlacement {
+        source: MidiSource {
+            path: path.to_str().unwrap().into(),
+            epoch: app.session.studio_epoch(),
+            generation: app.session.edit_generation().unwrap(),
+        },
+        track: Some(lane),
+        tick: Some(1920),
+    };
+    let before = app.session.document().clone();
+    app.browser_midi(&ctx, p.clone()).unwrap();
+    app.files.cancel_midi();
+    settle_browser_midi(&mut app);
+    assert_eq!(app.session.document(), &before);
+    app.browser_midi(&ctx, p.clone()).unwrap();
+    app.session.apply(add(TrackId::new())).unwrap();
+    app.session.apply(ModelAction::Undo).unwrap();
+    let (rx, _permit) = app.files.midi.take().unwrap();
+    settle_browser_midi(&mut app);
+    assert!(rx.try_recv().unwrap().is_err());
+    assert_eq!(app.session.document(), &before);
+    assert!(app.browser_midi(&ctx, p.clone()).is_err());
+    p.source.generation = app.session.edit_generation().unwrap();
+    app.browser_midi(&ctx, p).unwrap();
+    settle_browser_midi(&mut app);
+    assert_eq!(
+        app.session.document().track(lane).unwrap().clips()[0]
+            .start()
+            .get(),
+        1920
+    );
+    assert!(
+        app.session
+            .document()
+            .track(selected)
+            .unwrap()
+            .clips()
+            .is_empty()
+    );
+    app.session.apply(ModelAction::Undo).unwrap();
+    assert_eq!(app.session.document(), &before);
+}
+
+#[test]
 fn browser_enter_guards_pending_import_and_clean_open_changes_epoch_once() {
     let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let song = dir.path().join("Target.rizz");
