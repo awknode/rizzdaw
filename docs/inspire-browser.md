@@ -4,7 +4,8 @@ Open **Files** in the left browser (Ctrl+K → **Toggle Browser** if hidden).
 Start with **Factory** or choose **Folder…** to include a local folder and
 its subfolders. **Refresh** rescans both sources. Use **All files** to switch
 between Factory, User, Favorites and Recent, and **All types** to narrow the
-list to Samples, Loops, Kits, MIDI, Templates or Songs.
+list to Samples, Loops, Kits, MIDI, Templates, Songs, Devices, Chains,
+Inspire, Styles, Racks or Forge.
 
 When the mixer leaves little height, scroll the controls above the results
 separately to reach the waveform and loop settings. After changing filters,
@@ -17,32 +18,39 @@ unsaved edits trigger the same confirmation. **Cancel** keeps the current song.
 * The sparkle beside each entry toggles a favorite. Favorites and the 64 most
   recently used paths are local settings, shared across projects. Only paths
   in the current index appear. Switch back to a previous folder to see its
-  favorites again.
-* Focus a sound name and press **Space**, or click it. Enter applies it. Check the
+  favorites again. Recent moves a path to the top when playback starts, a
+  silent preview waveform arrives, or the browser action succeeds. A failed
+  decode, cancelled request or rejected drop doesn't promote it. A successful
+  preview still counts if you later cancel a different action. Importing
+  external audio outside Files doesn't add a sound to this list.
+* Focus a sound name and press **Space** to audition it. Check the
   waveform, duration and playback position above the list. Activate the same
   sound again or use **Stop** to end playback. Use Tab to reach the separate
   row actions. With null audio, selecting a sound displays the waveform silently.
 
 ## Native sounds and effects
 
-Files also indexes the registered native Devices, factory Chains, Inspire
-voices and Glass Orchard style. Search terms combine: try `type:chain bass`,
-`genre:house character:dusty` or `type:style key:Dm`. Genre and character
-search the tags supplied by the source. Sort by source, name, type or key;
-Recent always keeps the newest entry first. The sparkle saves a favorite.
+Search terms combine: try `type:chain bass`, `genre:house character:dusty`
+or `type:style key:Dm`. Sort by source, name, type, key, genre or character;
+Recent always keeps the newest entry first. **Kits** can include other file
+kinds: `type:midi` finds a MIDI file even in a Kits folder. Genre and character
+are separate fields. Catalog strings `genre` and `character` take precedence
+over scoped tags and recognized legacy words. Other words remain searchable.
 
 Select a track before applying a native sound. Click an Inspire voice to
 audition it. Focus an effect or chain and press Space to hear four beats of
 Prism through its native processors at project tempo, followed by a one-second
 tail. The note selector sets the audition root. Auditions don't edit tracks.
-Enter assigns the focused voice or inserts the effect or chain. Drag to the
+Enter assigns the focused voice or inserts the effect or chain. Clicking an
+effect or chain also **inserts** it; use Space to hear it first. Drag to the
 desired arrangement lane, or drop an effect or chain on a device **+** to
 choose the insertion point. Undo removes the entire insertion.
 
-### Glass Orchard: preview or create
+### Starter styles: preview or create
 
-Use Tab to focus the **Glass Orchard** result. **Space** auditions ten seconds
-in D minor at 114 BPM while keeping your edits. Press Space again to cancel
+Use Tab to focus a style such as **Glass Orchard** or, where installed,
+**Pressure Lock**. **Space** auditions the starter in its own key and tempo
+(D minor at 114 BPM for Glass Orchard), keeping your edits. Press Space again to cancel
 preparation or stop playback. Switching projects cancels the preview and
 discards late audio. With null audio you get a silent waveform. Move focus
 back to the arrangement before using Space for transport.
@@ -53,8 +61,13 @@ where to open the generated project manually. Both actions require the
 companion `rizzdaw-cli` beside the desktop executable. Preview uses temporary
 files; creation writes a fresh folder under **Style songs**.
 
-Forge preset browsing is pending V12. The separate J1 listening projects
-are opened as projects, not selected as browser presets.
+### Forge presets
+
+Try `type:forge bank:wobble key:C1`. Forge key search checks the preset's
+playable note range. Click or press Space to hear the chosen pitch class in
+the preset's register at project tempo. **Enter** on a selected track or a
+drop on a lane requests a Forge draft. Resolve existing edits first. Opening
+the draft counts as use; choose **Apply** in Forge to commit the track edit.
 
 ## Factory racks and beats
 
@@ -69,24 +82,42 @@ previous track. Use the rack editor to replace an existing rack deliberately.
 Search `type:kit` for **Pulse beat**, **House beat** and **Breaks beat**
 alongside indexed kits. Click or press Space to audition a bar at project
 tempo. Enter loads the beat in Drums; use **Undo beat** there to restore the
-previous beat. Loading a beat does not insert a clip. The browser omits the
+previous beat. Kits and starter styles have dedicated destinations; neither
+is a lane drag. Loading a beat does not insert a clip. The browser omits the
 silent empty drum template and skips unavailable presets.
 
 ## Preview and use
 
+The note selector defaults to C. Choose the tonic yourself; Files doesn't
+infer project harmony or change major/minor mode. It affects Inspire, Forge,
+effects, music racks and tonal audio with a clear key hint. For audio the
+shortest shift is −6 to +5 semitones (F♯ to C goes down six, B♭m to C goes
+up two). The waveform label shows the shift or why pitch stayed original:
+unclear key, percussion or insufficient tonal evidence, or a fit limit.
+Changing tonic stops a dependent audition; start it again to hear the change.
+MIDI notes, drum kits and style previews don't transpose with this control.
+
 **Sync loops** fits whole loops with a BPM tag to the project tempo on audition,
-using Sampler's pitch-preserving fit. An eight-second loop at 90 BPM takes six
+independently of the tonic. An eight-second loop at 90 BPM takes six
 seconds at 120 BPM. Loops repeat until stopped; without a BPM tag or with Sync
-off they repeat at source speed. Preview runs through the default output and
+off they retain their original duration. One-shots keep their preview duration
+even with a BPM tag. Preview runs through the default output and
 starts immediately, independently of transport position. It doesn't change
 the project. After changing the tempo, audition again.
 
-* **Audio**: drag to the timeline, or use **+** at the playhead on the selected
+* **Audio**: drag to the timeline, or use **Enter** or **+** at the playhead on the selected
   track. These import the original. For a permanent tempo fit use Sampler's
   region fit and print. The waveform button loads a WAV into Sampler with its
-  usual draft replacement check. Right-click for the audio actions.
-* **MIDI**: preview with the built-in synth at project tempo. **+** adds an
-  editable MIDI clip on a new track at the playhead, keeping the Studio draft.
+  usual draft replacement check. You can also drop a WAV onto the Sampler
+  launcher, the open Sampler editor or a Drums pad row. Recent updates after
+  the clip, sample or pad is installed. Right-click for the audio actions.
+* **MIDI**: preview with the built-in synth at project tempo. **Enter** places
+  an editable clip on the selected track at the playhead. Drag to an existing
+  lane for a snapped start (hold Alt to bypass snapping). Choose a free time
+  range on an editable regular track without a rack, bus or native instrument
+  assignment, including Forge. **+** adds a new track at the playhead instead.
+  The Studio draft stays separate. Escape cancels a pending placement before
+  commit; one Undo removes a completed placement.
   The same note import limits apply as in Studio (metrical type 0/1, up to
   16 bars, 4096 notes and 2 MiB).
 * **Songs and templates**: activate the project name or folder button to open
@@ -114,7 +145,8 @@ Development builds also look in the source checkout's `examples/factory/`.
 Missing or invalid entries are skipped. A partial index can also indicate an
 unreadable directory or scan limit (12 levels, 50,000 entries, 10,000 files).
 
-Audio previews are bounded to regular files up to 8 MiB and 1024 decode packets
+Audio previews accept regular files up to 8 MiB and 1024 decode progress callbacks
 at 8–192 kHz. One-shots preview up to six seconds. Loops must fit 24 seconds;
-sync accepts 80 ms–24 s input and output and ¼–4× duration. If preview fails,
+Sync accepts 80 ms–24 s input and output and ¼–4× duration. These are preview
+limits; decoding can read the whole source before duration checks. If preview fails,
 try disabling Sync, or import the original to Arrange.
