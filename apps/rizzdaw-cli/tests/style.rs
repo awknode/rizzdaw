@@ -168,6 +168,86 @@ fn save_blank(root: &Path) -> Vec<u8> {
 }
 
 #[test]
+fn g5_studies_are_listed_once_at_their_authored_tempos() {
+    let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let list = cli(temp.path(), &["style", "list"], None, true);
+    let styles = list["styles"].as_array().unwrap();
+    for (id, name, bpm) in [
+        ("lofi", "Receipt Drawer", 80),
+        ("synthwave", "Flyover Lights", 100),
+        ("ambient", "Tidal Glass", 72),
+    ] {
+        let mut matches = styles.iter().filter(|s| s["id"] == id);
+        let entry = matches.next().unwrap();
+        assert_eq!(entry["name"], name);
+        assert_eq!(entry["bpm"]["default"], bpm);
+        assert!(matches.next().is_none());
+    }
+}
+
+#[test]
+fn g5_sections_plan_on_blank_projects_without_replacing_the_master() {
+    let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path();
+    let original = save_blank(root);
+    for (id, bpm, section, bars, roles) in [
+        (
+            "lofi",
+            80,
+            "Pocket",
+            4,
+            &["chords", "bass", "perc", "fx"][..],
+        ),
+        (
+            "synthwave",
+            100,
+            "Overpass",
+            4,
+            &["kick", "snare", "bass", "lead"][..],
+        ),
+        ("ambient", 72, "Reflection", 2, &["pad", "chords"][..]),
+    ] {
+        let mut recipe = json!({"version":1,"actions":[
+            {"op":"tempo","bpm":bpm},
+            {"op":"style","style":id,"section":section,"bars":bars,"at_bar":1,"seed":7}
+        ]});
+        let preview = cli(root, &["plan", "Blank.rizz", "-"], Some(&recipe), true);
+        let state = &preview["state"];
+        assert_eq!(state["master"]["devices"], json!([]));
+        let tracks = state["tracks"].as_array().unwrap();
+        let part = |role: &str| tracks.iter().find(|t| t["name"] == role).unwrap();
+        assert_eq!(tracks.len(), roles.len() + usize::from(id == "lofi"));
+        for role in roles {
+            let clips = part(role)["clips"].as_array().unwrap();
+            assert_eq!(clips.first().unwrap()["start_ticks"], 0);
+            assert_eq!(clips.last().unwrap()["end_ticks"], bars * 3840);
+        }
+        if id == "lofi" {
+            assert_eq!(part("chords")["mix"]["output"], part("Keys")["id"]);
+            let chain = &part("chords")["devices"];
+            assert_eq!(chain[0]["type"], "builtin.crush");
+            assert_eq!(chain[0]["params"]["jitter"].as_f64(), Some(0.));
+            assert_eq!(chain[1]["type"], "builtin.saturation");
+        } else if id == "synthwave" {
+            assert_eq!(part("bass")["mix"]["duck_from"], part("kick")["id"]);
+            let chain = &part("snare")["devices"];
+            assert_eq!(chain[0]["type"], "builtin.reverb");
+            assert_eq!(chain[1]["type"], "builtin.gate");
+        }
+        recipe["actions"][1]["roles"] = json!([roles[0]]);
+        let rejected = cli(root, &["plan", "Blank.rizz", "-"], Some(&recipe), false);
+        assert!(
+            rejected["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("dubstep section")
+        );
+    }
+    assert_eq!(fs::read(root.join("Blank.rizz")).unwrap(), original);
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+}
+
+#[test]
 fn dubstep_section_charges_one_cutoff_lane_across_repeated_builds() {
     let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let root = temp.path();
