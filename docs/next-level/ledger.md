@@ -85,7 +85,7 @@ scheduled separately, at most four jobs across the host.
 | Card | Task | Builder | Review | State | Scope / evidence |
 |---|---|---|---|---|---|
 | Q1 | T-210 | I | A | accepted | [Independent review](../evidence/T-210-review-linux.md) `a94ba05` → `b4f9aca` + locks `f7741f7`; both locked gates check the separate manifests; 6 perf tests and 16 standalone journeys passed |
-| Q2 | T-211 | F → A | A | review | `839fb5e` → `0b5edc0` (FFI, callback acknowledgement and recorder joins); [re-review](../evidence/T-211-review-linux.md) `87b2454`, staged `1c1e8bb` |
+| Q2 | T-211 | F → A | A | review | [Re-review](../evidence/T-211-review-linux.md) `87b2454` → `b204ff3` separate post-play and first-packet recorder slopes. Windows-only; review and execution pending |
 | Q3 | T-212 | F | A | accepted | Linux: `28743e5`, pins `bf13256`, [approval](../evidence/T-212-review-linux.md) `215cd3a`; 74 pristine, 9 pinned at `fa8e817`. Native WASAPI priority checks remain open |
 | Q4 | T-213 | A | A | blocked | Math policy proposed; awaiting owner decision |
 | Q5 | T-214 | F | F | accepted | Instrumentation: `41eb63e`, help `20c6107`, [real report](../evidence/T-214-linux.md) `a507d16`, [re-review](../evidence/T-214-review-linux.md) `88bf824` → `f0fe11f`. Null run correctly rejected. Physical WASAPI gate open |
@@ -119,11 +119,11 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B4 | T-229 | A | A | blocked | B3; NL2 plugin keys and Windows verification |
 | B5 | T-230 | F | A | accepted | [Approved](../evidence/nl1-queue-review.md) `712e143` → `204e18f`; 11 agent + 5 route tests passed, including sibling preservation, exact bounds and v1 send/duck. Full NightDrive v1 recipe applied and reopened at `08087d9` |
 | B6 | T-231 | F → A | A | accepted | Shared controls `4367321` → [review](../evidence/nl1-critique-mixer-review.md) → `e7cbb0e` + `57c5658` passed. [Control re-review](../evidence/nl1-editor-preflight-review.md) and [RT tap approval](../evidence/nl1-routing-style-review.md) |
-| B7 | T-232 | F → lead | A | review | `a349ae2` rerun passed all five CLI renders and both ≥3 dB dips. [Core review](../evidence/nl1-b7-recipe-review.md) → `c299aea` numbered desktop targets, stale revision guard and one-step undo passed. UI re-review pending |
+| B7 | T-232 | F → lead | A | accepted | `a349ae2` rerun passed all five CLI renders and both ≥3 dB dips. [Core review](../evidence/nl1-b7-recipe-review.md) → `c299aea` numbered desktop targets, stale revision guard and one-step undo passed. [UI approval](../evidence/nl1-library-review.md) `b7d6971` |
 | B8 | T-262 | F → A | A | accepted | Original T-233 reservation fulfilled by `task/T-262-nl-b8`, one assignment only. J7 engine numbers and four-call CLI `0bdb035` passed at `57c5658`; [review](../evidence/nl1-routing-style-review.md) `5c369b1` |
 | W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
 | W1 | T-235 | F → A | A | accepted | Local Linux: `7b4c632` → `3150398`, [review](../evidence/nl1-queue-review.md), 3 host + 12 mixer journeys passed, 1 ignored; 31 UI cases passed at `74d6e9f`. [Detach and return capture](https://github.com/mojomast/rizzdaw/tree/ef9903522cfcff96b415cf91844af3e212cdfe2f/docs/evidence/nl1-visuals). J8 native Windows still open |
-| W2 | T-236 | F → lead | A | active | [Review](../evidence/nl1-continuity-review.md) → `b39ab88` paired identities, minimap, rename and undo. `b95739e` clamped offset. GPU verification and native J8 open |
+| W2 | T-236 | F → lead | A | active | [Review](../evidence/nl1-continuity-review.md) → [interaction and undo approval](../evidence/nl1-library-review.md). `a3f241a` footer visibility and inline sends. GPU recheck and native J8 open |
 | W3 | T-237 | F | F | blocked | W1; NL2 extra panels |
 
 NL1 gates: J1–J3, J7 (except plugins) and J8. For routing v1 retain
@@ -311,8 +311,8 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X9 | T-265 | A | A | accepted | [Identity finding](../evidence/nl1-clocked-identity-review.md) → `177583e` stable slot observers. [Re-review](../evidence/nl1-continuity-review.md) and fresh/carried reversal regression. Prepared observer handover `3ee7678` and [host approval](../evidence/nl1-playback-host-review.md) |
 | U3 | T-266 | A | A | accepted | `71a4fa9` registry help and offline guide packaging. Hover, F1 and registry coverage passed. 16 offline anchors checked; [review](../evidence/nl1-playback-host-review.md) `ea09167` |
 | U5 | T-267 | A → lead | A | active | `234e339` device controls passed. `e574d3b` live built-in traversal bounds and pre-modulation Flow base, awaiting tests and review |
-| U1 | T-268 | F → A | A | active | `53ea61e` first-run style and tour, post-batch lint correction. Studio testing startup and preview lifecycle |
-| U2 | T-269 | F → A | A | active | `459b942` unified library, font correction after eight failures. Studio wiring real drag and insertion targets |
+| U1 | T-268 | F → A | A | active | `10006bc` first-run style and tour. Four startup checks passed. Studio verifying first run and accessibility |
+| U2 | T-269 | F → A | A | active | `77edc4d` arrangement and device-slot drops, undo and style guard. `8664e6c` desktop dispatch. Rechecking keyboard and ComboBox labels |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -635,3 +635,12 @@ first 1920×1080 capture exposed clipped overviews; `a3f241a` reserves the
 footer and checks both bounds. Audio is profiling the M2 workload and
 verifying local Forge modulation. Studio is wiring the browser and startup
 paths. [Batch evidence](../evidence/next-level-nl1-linux.md).
+
+### B7 · 43/64 NL1 accepted locally
+
+`b7d6971` closes the desktop target disclosure finding. `a349ae2` verifies
+the Return EQ through the production codec and both rendered dips. The
+native preview, stale selection guard and one-step undo tests passed in
+`nl1-panorama-87896ce447`. The five recipes are in [routing.md](../routing.md).
+At `1ecb9a8` the browser uses the desktop action dispatcher. The correction
+to the unnamed selectors and this final hook need a combined recheck.

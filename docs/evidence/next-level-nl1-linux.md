@@ -677,3 +677,12 @@ The numbers below are separate filtered runs, not additive coverage.
 showed the bottom of both minimaps clipped even though the navigation
 assertions passed. `a3f241a` reserves the footer and tests the lower bounds.
 Review the replacement image before accepting W2. J8 still requires Windows.
+
+### Startup and unified browser · `nl1-library-44fa9ab144`
+
+34 passed and 15 failed. Four startup tests passed, including the ten-second
+preview, launch flags and demo handling. Arrangement and device-slot drops,
+chain undo and dirty style guards passed. The fifteen failures encountered
+an unnamed selector. `77edc4d` labels both selectors. `8664e6c` connects the
+desktop action handler. Strict Clippy stopped at the W2 accessor on the
+original base. Recheck the corrected integration before U1/U2 acceptance.
