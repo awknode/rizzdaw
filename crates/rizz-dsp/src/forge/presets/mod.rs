@@ -33,6 +33,7 @@ enum Color {
     Slide(f64),
     Snap(f64),
     Bend(f64),
+    Swell(f64, f64),
 }
 use Color::*;
 
@@ -77,6 +78,10 @@ impl Preset {
         let mut extra = String::new();
         match self.color {
             Plain=>(),
+            Swell(attack,release)=>{
+                copies=3;
+                write!(s,r#", "env1.attack":{},"env1.release":{release},"osc1.random":0.6,"osc1.spread":0.9"#,attack/10.).unwrap();
+            }
             Pattern=>{
                 s.push_str(r#", "lfo1.phase":0.25"#);
                 if rate.is_none(){

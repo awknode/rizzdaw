@@ -51,4 +51,68 @@ library! {
     "Short Straw", "garage", "pluck", "Square Sail", 0.81, 0.56, 0.18, 0.14, 0.03, ["1/16"], Snap(0.46);
     "Bounce Pass", "funk", "pluck", "Byte Pebble", 0.27, 0.62, 0.29, 0.16, 0.09, ["1/8T"], Snap(0.55);
 }
+"Lead" "lead" [48,88] => {
+    "Copper Kite", "pop", "brass", "Side Lit", 0.51, 0.81, 0.22, 0.05, 0.06, ["1/4"], Stack(3,6.);
+    "Thin Line", "electro", "wire", "Needle Flag", 0.91, 0.89, 0.14, 0.08, 0., ["1/8"], Bend(0.19);
+    "Porch Light", "soul", "reed", "Portico", 0.61, 0.74, 0.28, 0.07, 0.1, ["1/4"], Plain;
+    "Paper Halo", "pop", "choral", "Paper Tenor", 0.59, 0.8, 0.16, 0.05, 0., ["1/4"], Mouth(0.15);
+    "Old Radio", "funk", "nasal", "Square Sail", 0.73, 0.66, 0.47, 0.11, 0.07, ["1/8"], Slide(0.08);
+    "Arc Lamp", "trance", "sparkling", "Glass Pennant", 0.58, 0.94, 0.09, 0.04, 0., ["1/8T"], Stack(5,12.);
+    "Market Cry", "dance", "vocal", "Helium Arcade", 0.27, 0.82, 0.27, 0.08, 0.04, ["1/8"], Mouth(-0.2);
+    "Scoreboard", "chip", "square", "Basic", 1., 0.96, 0., 0.03, 0., ["1/16"], Plain;
+    "Slalom", "funk", "gliding", "Felt Tooth", 0.49, 0.72, 0.38, 0.09, 0.09, ["1/4"], Slide(0.16);
+    "Night Ferry", "house", "siren", "Southbound", 0.41, 0.79, 0.35, 0.14, 0.13, ["1/4"], Stack(2,9.);
+    "Lucky Coin", "chip", "bright", "Pixel Kite", 0.71, 0.88, 0.17, 0.06, 0.03, ["1/16"], Bend(0.22);
+    "Rivet Gun", "electro", "steely", "Cold Rivet", 0.42, 0.77, 0.29, 0.12, 0.16, ["1/8T"], Bend(0.46);
+    "Switchback", "breaks", "frayed", "Rope Burn", 0.32, 0.7, 0.33, 0.15, 0.11, ["1/8"], Mouth(0.22);
+    "Gold Finch", "folk", "flute", "Clay Whistle", 0.86, 0.73, 0.12, 0.06, 0., ["1/4"], Plain;
+    "Bright Exit", "trance", "open", "Sunlit Loft", 0.66, 0.93, 0.08, 0.05, 0.05, ["1/8"], Stack(4,16.);
+    "Hard Candy", "pop", "glossy", "Raster Bloom", 0.48, 0.85, 0.2, 0.12, 0.02, ["1/8T"], Stack(3,10.);
+}
+"Pad" "pad" [36,76] => {
+    "Cloud Map", "ambient", "airy", "Library Air", 0.28, 0.73, 0.13, 0.12, 0., ["1/4"], Swell(0.86,0.81);
+    "Dusk Loom", "ambient", "velvet", "Velvet Mouth", 0.76, 0.61, 0.21, 0.06, 0.04, ["1/4"], Swell(0.58,0.74);
+    "Kilometer Zero", "cinematic", "low", "Slow Braid", 0.31, 0.49, 0.24, 0.09, 0.1, ["1/4"], Swell(1.1,0.85);
+    "High Window", "ambient", "glass", "Wire Chime", 0.54, 0.86, 0.08, 0.11, 0., ["1/8"], Swell(0.43,0.82);
+    "Ochre Hills", "folk", "wood", "Portico", 0.39, 0.62, 0.19, 0.04, 0.08, ["1/4"], Swell(0.27,0.69);
+    "Night Service", "soul", "organ", "Floodlit Hall", 0.82, 0.75, 0.11, 0.05, 0.03, ["1/8T"], Swell(0.18,0.72);
+    "Open Sea", "cinematic", "vast", "Underpass Choir", 0.24, 0.78, 0.14, 0.08, 0., ["1/4"], Swell(1.25,0.87);
+    "Circuit Garden", "wave", "digital", "Grid Runner", 0.67, 0.67, 0.28, 0.14, 0.02, ["1/8"], Swell(0.31,0.77);
+    "Cinder Sky", "industrial", "gravel", "Night Gravel", 0.45, 0.56, 0.34, 0.11, 0.13, ["1/4"], Swell(0.66,0.76);
+    "Soft Focus", "pop", "warm", "Felt Tooth", 0.23, 0.59, 0.18, 0.05, 0.05, ["1/4"], Swell(0.21,0.7);
+    "Salt Flats", "wave", "hollow", "Square Sail", 0.92, 0.68, 0.24, 0.09, 0.03, ["1/8"], Swell(0.39,0.73);
+    "Canal Mist", "ambient", "breath", "Skyline Alto", 0.52, 0.64, 0.1, 0.07, 0., ["1/4"], Swell(0.94,0.84);
+    "Polar Loop", "cinematic", "icy", "Nickel Frost", 0.61, 0.84, 0.12, 0.08, 0., ["1/8T"], Swell(0.49,0.8);
+    "Pine Resin", "house", "strings", "Basic", 0.49, 0.69, 0.17, 0.16, 0.06, ["1/4"], Swell(0.14,0.67);
+    "Radar Veil", "trance", "pulsing", "Storm Cable", 0.55, 0.72, 0.29, 0.19, 0.04, ["1/16"], Swell(0.36,0.71);
+    "Clear Morning", "ambient", "pure", "Quiet Nave", 0.34, 0.8, 0.09, 0.04, 0., ["1/4"], Swell(0.72,0.79);
+}
+"Pluck/Keys" "keys" [36,84] => {
+    "Rain Chain", "ambient", "bell", "Plate Rain", 0.32, 0.84, 0.15, 0.06, 0., ["1/4"], Snap(0.69);
+    "Chalk Tip", "house", "dry", "Felt Tooth", 0.37, 0.66, 0.31, 0.1, 0.04, ["1/8"], Snap(0.47);
+    "Bird Wire", "pop", "tine", "Wire Chime", 0.28, 0.79, 0.18, 0.05, 0.02, ["1/8T"], Snap(0.63);
+    "Pocket Pipes", "soul", "organ", "Gold Keys", 0.62, 0.71, 0.12, 0.04, 0.09, ["1/4"], Plain;
+    "Balsa Hammer", "folk", "wood", "Quiet Nave", 0.71, 0.63, 0.24, 0.03, 0.06, ["1/4"], Snap(0.52);
+    "Green Marble", "pop", "mallet", "Tin Harbor", 0.21, 0.74, 0.17, 0.07, 0., ["1/8"], Snap(0.57);
+    "Thread Needle", "trance", "sharp", "Needle Flag", 0.68, 0.88, 0.26, 0.1, 0.05, ["1/16"], Snap(0.48);
+    "Switch Cap", "chip", "click", "Two Rungs", 0.41, 0.83, 0.1, 0.08, 0., ["1/8"], Snap(0.39);
+    "Brass Stud", "funk", "punch", "Side Lit", 0.59, 0.7, 0.37, 0.12, 0.14, ["1/8T"], Snap(0.54);
+    "Porcelain", "ambient", "glassy", "Glass Pennant", 0.22, 0.91, 0.06, 0.03, 0., ["1/4"], Snap(0.74);
+    "Counterweight", "house", "chunky", "Southbound", 0.38, 0.6, 0.33, 0.13, 0.08, ["1/8"], Snap(0.56);
+    "Fifth Street", "soul", "full", "Blue Shutters", 0.78, 0.78, 0.1, 0.06, 0.12, ["1/4"], Stack(2,4.);
+    "Bamboo Peg", "folk", "hollow", "Basic", 0.95, 0.57, 0.19, 0.04, 0.03, ["1/4"], Snap(0.51);
+    "Neon Sign", "wave", "bright", "Amber Cursor", 0.52, 0.81, 0.22, 0.09, 0.07, ["1/8"], Snap(0.61);
+    "Linen Wrap", "soul", "muted", "Velvet Mouth", 0.29, 0.54, 0.13, 0.06, 0.05, ["1/4"], Snap(0.68);
+    "Coin Toss", "breaks", "ringing", "Cold Rivet", 0.77, 0.86, 0.28, 0.09, 0.02, ["1/16"], Snap(0.59);
+}
+"Supersaw" "supersaw" [40,84] => {
+    "Onramp", "trance", "tight", "Basic", 0.5, 0.84, 0.18, 0.07, 0.02, ["1/8"], Stack(5,9.);
+    "Parade Float", "dance", "wide", "Basic", 0.5, 0.93, 0.1, 0.05, 0.08, ["1/4"], Stack(7,24.);
+    "Warm Front", "wave", "soft", "Felt Tooth", 0.5, 0.69, 0.24, 0.12, 0.06, ["1/4"], Stack(9,16.);
+    "Orange Flare", "dance", "brassy", "Side Lit", 0.5, 0.79, 0.31, 0.13, 0.1, ["1/8T"], Stack(6,19.);
+    "Glass Roof", "trance", "sheen", "Glass Pennant", 0.5, 0.96, 0.08, 0.03, 0., ["1/16"], Stack(11,27.);
+    "High Tide", "house", "dark", "Square Sail", 0.5, 0.63, 0.27, 0.16, 0.11, ["1/4"], Stack(8,13.);
+    "White Heat", "dance", "dense", "Needle Flag", 0.5, 0.87, 0.15, 0.09, 0.12, ["1/8"], Stack(16,36.);
+    "Sky Bridge", "trance", "anthem", "Basic", 0.5, 0.77, 0.21, 0.18, 0.04, ["1/4"], Stack(13,31.);
+}
 }
