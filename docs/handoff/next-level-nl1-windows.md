@@ -281,13 +281,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Rack or browser checks failed' }
 
 ## Forge editing and live cost · V9 and V13 candidates
 
-Run the first block once the preview includes `56e3a1d`. Use `$capture`
+Run the first block once the preview includes `6bfc35a`. Use `$capture`
 from the trusted-project checks above and the release CLI built from the
 same revision. This exercises a saved instrument, an inverted macro range,
 and an automation edit without replacing the original project.
 
 ```powershell
-git merge-base --is-ancestor 56e3a1d HEAD
+git merge-base --is-ancestor 6bfc35a HEAD
 if ($LASTEXITCODE -ne 0) { throw 'V9 recipe integration required' }
 cargo test --locked -p rizzdaw-cli --test forge --test agent --test modulation -- --test-threads=1
 if ($LASTEXITCODE -ne 0) { throw 'Forge recipe tests failed' }
@@ -319,6 +319,9 @@ if ($LASTEXITCODE -ne 0 -or !$result.ok) { throw 'Apply failed' }
 $after = & $cli inspect $edited | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or !$after.ok) { throw 'Reopen failed' }
 $bass = $after.tracks[0]
+if ($bass.forge_rack.bypass -ne $false -or $bass.forge_rack.mappings[0].start -ne 8000 -or
+    $bass.forge_rack.mappings[0].end -ne 200 -or
+    $bass.forge_rack.mappings[0].target -ne 'forge.filter1.cutoff') { throw 'Inverted mapping lost' }
 if (!$bass.forge.id -or $bass.forge.id -ne $before.tracks[0].forge.id -or
     $bass.clips.Count -ne 1 -or $bass.clips[0].id -ne $before.tracks[0].clips[0].id -or
     $bass.forge_rack.automation.lanes[0].points[1].tick -ne 3840) { throw 'Mapped score changed identity or lost its lane' }
@@ -333,17 +336,21 @@ and repeat with the old absolute path unavailable.
 
 Run the second block on a preview containing the V13 fixture. Keep the
 machine plugged in, close other workloads and record CPU, power plan,
-sample rate, compiler and commit. Retain all three runs, including maxima.
+sample rate, compiler and commit. One release invocation measures all five
+workloads three times. Retain all 15 rows, including maxima.
 
 ```powershell
-git merge-base --is-ancestor f0538fc HEAD
+git merge-base --is-ancestor 886d48b HEAD
 if ($LASTEXITCODE -ne 0) { throw 'V13 live fixture required' }
-foreach ($run in 1..3) {
-    $log = Join-Path $env:TEMP ("rizz-forge-$run-" + [guid]::NewGuid() + '.txt')
-    cargo run --locked --release --manifest-path benches/perf/Cargo.toml -- forge | Tee-Object -FilePath $log
-    if ($LASTEXITCODE -ne 0) { throw "Forge measurement $run failed" }
-    Get-FileHash -LiteralPath $log -Algorithm SHA256
+$log = Join-Path $env:TEMP ('rizz-forge-' + [guid]::NewGuid() + '.txt')
+cargo run --locked --release --manifest-path benches/perf/Cargo.toml -- forge | Tee-Object -FilePath $log
+if ($LASTEXITCODE -ne 0) { throw 'Forge measurement failed' }
+$rows = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^forge \S+ tracks=\d+ .*offline=.*mean=.*max=.*core=' })
+$cases = @($rows | Group-Object { ($_ -split ' ')[1] })
+if ($cases.Count -ne 5 -or @($cases | Where-Object Count -ne 3).Count -gt 0) {
+    throw 'Expected three passes for each of five workloads'
 }
+Get-FileHash -LiteralPath $log -Algorithm SHA256
 ```
 
 The J1 workload holds four notes at 48 kHz / 480 frames. Compare offline
