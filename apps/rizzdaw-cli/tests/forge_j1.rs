@@ -84,13 +84,25 @@ fn verified_c1_wobble() {
         let doc = (*original).clone().with_tracks(vec![Arc::new(bass)]);
         let factory = DspProcessorFactory::new();
         let worker = ProjectForge::new(&path, &NoCodec, &factory);
-        for unison in [1, 16] {
+        // In addition to the wide saw sweep and 16-copy stress case, use
+        // a dark square for the one-beat rate measurements. Its odd partials
+        // are separated by 65 Hz. The low-pass sweep (49–129 Hz) keeps its
+        // fifth and higher harmonics on the sloping side of the filter,
+        // where log cutoff closely tracks the dB envelope. A wide sweep
+        // flattens the top of the envelope for much of a single quarter.
+        for (unison, pattern) in [(1, false), (16, false), (1, true)] {
             let id = DeviceId::new();
-            let patch = json!({"version":1,"set":{
+            let mut patch = json!({"version":1,"set":{
                 "osc1.table":"Basic","osc1.pos":0.5,"osc1.unison":unison,"osc1.level":0.45,
                 "filter1.mode":"low","filter1.cutoff":0.534,"filter1.resonance":0.35,
                 "lfo1.global":true,"lfo1.origin":"transport","lfo1.shape":"sine","lfo1.sync":"1/8T","lfo1.bipolar":true},
                 "route":[{"slot":1,"source":"lfo1","dest":"filter1.cutoff","depth":0.32}]});
+            if pattern {
+                patch["set"]["osc1.pos"] = json!(1.0);
+                patch["set"]["filter1.cutoff"] = json!(0.2);
+                patch["set"]["lfo1.phase"] = json!(0.25);
+                patch["route"][0]["depth"] = json!(0.07);
+            }
             let slot = NativeInstrumentSlot {
                 id,
                 enabled: true,
@@ -99,7 +111,11 @@ fn verified_c1_wobble() {
             let converted = worker
                 .convert(&doc, track.id(), slot.clone(), RATE)
                 .unwrap();
-            let saved = path.with_file_name(format!("C1-{unison}.rizz"));
+            let saved = path.with_file_name(if pattern {
+                "C1-square.rizz".into()
+            } else {
+                format!("C1-{unison}.rizz")
+            });
             save_atomic(
                 &saved,
                 &converted,
@@ -129,19 +145,21 @@ fn verified_c1_wobble() {
             let result = wobble::detect(&envelope, tempo);
             let peak_db = 20. * peak.log10();
             println!(
-                "J1 {bpm} BPM: {:?} Hz, {:.2} dB swing, {peak_db:.2} dBFS",
+                "J1 {bpm} BPM (pattern source: {pattern}): {:?} Hz, {:.2} dB swing, {peak_db:.2} dBFS",
                 result.rate_hz, result.peak_to_trough_db
             );
             assert!((result.rate_hz.unwrap() / expected - 1.).abs() <= 0.02);
             assert!(result.peak_to_trough_db >= 12. && peak_db <= -0.3);
-            mismatches.extend(check_retimed_patch(
-                &host,
-                &live,
-                &saved,
-                track.id(),
-                id,
-                &full[0],
-            ));
+            if pattern {
+                mismatches.extend(check_retimed_patch(
+                    &host,
+                    &live,
+                    &saved,
+                    track.id(),
+                    id,
+                    &full[0],
+                ));
+            }
             for block in [64, 256, 480, 512, 4096] {
                 for (start, end) in [(0, frame(8)), (frame(2), frame(6))] {
                     if block == 512 && start == 0 {
