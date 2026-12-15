@@ -310,7 +310,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G8 | T-264 | A | A | accepted | `900742f` seven procedural sounds. [Review](../evidence/nl1-editor-preflight-review.md) → `372729a` fresh output and exclusive WAVs, three tests and assets passed; [approval](../evidence/nl1-panels-preflight-review.md) `4f5f8a7` |
 | X9 | T-265 | A | A | accepted | [Identity finding](../evidence/nl1-clocked-identity-review.md) → `177583e` stable slot observers. [Re-review](../evidence/nl1-continuity-review.md) and fresh/carried reversal regression. Prepared observer handover `3ee7678` and [host approval](../evidence/nl1-playback-host-review.md) |
 | U3 | T-266 | A | A | accepted | `71a4fa9` registry help and offline guide packaging. Hover, F1 and registry coverage passed. 16 offline anchors checked; [review](../evidence/nl1-playback-host-review.md) `ea09167` |
-| U5 | T-267 | A → lead | A | active | [Relative drag review](../evidence/nl1-snapshot-review.md) and EQ range, reset, exact entry and Shift tests passed. [Rack travel](../evidence/nl1-rack-travel.md) `2a57f7e` passed. `7b0040c` fixes missing test fonts; rerun pending. Forge editor follows in V10 |
+| U5 | T-267 | A → lead | A | accepted | [Relative drag review](../evidence/nl1-snapshot-review.md) and [rack controls review](../evidence/nl1-rack-controls-review.md). All 11 targeted results confirmed on `5b3f25d`, including `7b0040c` exact percentage entry and reset. V10 consumes shared controls for the Forge editor |
 | U1 | T-268 | F → A | A | accepted | [Factory chooser review](../evidence/nl1-shelf-review.md). Eight startup tests passed at `6409db5`, including Signal Hill full mix, real companion preview, creation and target protection. [First-run guide](../first-run.md) |
 | U2 | T-269 | F → A | A | active | [Unsaved-project guard](../evidence/nl1-snapshot-host-review.md) passed twice. `e315ed4` passed both narrow browser selections plus keyboard, rack drop and project transition checks. Forge presets await V12 |
 | M5 | T-270 | A | lead | active | `95cfc01` + `a29693a` passed [built-in actions](../agent-modulation.md) and all six generators. `1cdc388` discovery and rendered audio checks pending. Macro and Forge targets await bindings |
@@ -679,3 +679,11 @@ commands separately. Their initial [batch](../evidence/next-level-nl1-linux.md)
 covered the reader and actions before the final menu and catalog edits.
 `2e8d469` updates the worksheet with the respective revision requirements.
 T-271 has the single M3 rack automation plan/render lease.
+
+### U5 · 48/64 NL1 accepted locally
+
+The corrected interaction harness verified 37.5% entry and Home reset. The
+compiled rack test verified the 25–100% range around an applied 75% base.
+The [review](../evidence/nl1-rack-controls-review.md) records the eleven
+checks against `5b3f25d`. That candidate contains the implementation; this
+acceptance is in the subsequent ledger.
