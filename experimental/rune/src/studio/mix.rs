@@ -8,7 +8,7 @@ use rizzdaw_rune::{
     controller::Telemetry,
     controls::{Control, EntryError, Input, Meter, Parameter},
     design::{CAPTION, Direction, HAIRLINE, LABEL, NUMBER, SECTION, Tokens},
-    mixer::{Action, SendSlot, Strip as RoutingStrip},
+    mixer::{Action, ReturnKind, SendSlot, Strip as RoutingStrip},
 };
 use rune::{
     Align, Color, El, Key, LineCap, ScrollSpec, Shape, Side, TextEdit, TextStyle, Tx, canvas, el,
@@ -67,6 +67,7 @@ struct RoutingEntry {
 enum RoutingPopup {
     Send { track: TrackId, index: usize },
     Duck { track: TrackId },
+    AddReturn,
 }
 
 impl RoutingPopup {
@@ -74,6 +75,7 @@ impl RoutingPopup {
         match self {
             Self::Send { track, index } => send_target_key(track, index),
             Self::Duck { track } => duck_row_key(track),
+            Self::AddReturn => "mix-add-return".into(),
         }
     }
 }
@@ -2413,19 +2415,110 @@ fn duck_popup(s: &Studio, strip: &RoutingStrip, t: Tokens) -> El {
     popup
 }
 
+fn choose_add_return(s: &mut Studio, kind: ReturnKind, tx: &mut Tx) {
+    let mut added = None;
+    s.run(|c| {
+        added = Some(c.add_return(kind)?);
+        Ok(())
+    });
+    s.mix.popup = None;
+    if let Some(id) = added {
+        let key = format!("mix-strip-{id}");
+        tx.scroll_into_view(key.clone());
+        tx.focus(key, false);
+    }
+    tx.instant();
+}
+
+fn add_return_popup(t: Tokens) -> El {
+    let width = 208.0;
+    let inner = width - 20.0;
+    let row_h = 21.0;
+    let row_step = row_h + 2.0;
+    let height = 34.0 + row_step * 4.0 + 7.0;
+    let mut popup = popup_frame(
+        width,
+        height,
+        "mix-add-return".into(),
+        "Add a return or group".into(),
+        t,
+    )
+    .child(
+        text("Add return")
+            .font(MICRO)
+            .color(t.secondary)
+            .absolute(10.0, 9.0)
+            .a11y_hidden(),
+    );
+    for (row, (kind, label, help)) in [
+        (
+            ReturnKind::Reverb,
+            "Reverb return",
+            "Add a dry Return bus with a Reverb insert explicitly set to 100% wet.",
+        ),
+        (
+            ReturnKind::Delay,
+            "Delay return",
+            "Add a dry Return bus with a Delay insert explicitly set to 100% wet.",
+        ),
+        (
+            ReturnKind::Empty,
+            "Empty return",
+            "Add a dry Return bus with no insert.",
+        ),
+        (
+            ReturnKind::Group,
+            "Group",
+            "Add a group bus in the channel bank. Tracks can use it as their output.",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let key = format!(
+            "mix-add-return-{}",
+            match kind {
+                ReturnKind::Reverb => "reverb",
+                ReturnKind::Delay => "delay",
+                ReturnKind::Empty => "empty",
+                ReturnKind::Group => "group",
+            }
+        );
+        popup = popup.child(
+            route_text_button(
+                key,
+                format!("Add {label}"),
+                label,
+                false,
+                [inner, row_h],
+                help.into(),
+                t,
+            )
+            .on_press(move |s: &mut Studio, tx: &mut Tx| choose_add_return(s, kind, tx))
+            .absolute(10.0, 30.0 + row as f32 * row_step),
+        );
+    }
+    popup
+}
+
 fn routing_overlay(s: &Studio, w: f32, h: f32, t: Tokens, strips: &[RoutingStrip]) -> El {
     let Some(popup) = s.mix.popup else {
         return el();
     };
-    let track = match popup {
-        RoutingPopup::Send { track, .. } | RoutingPopup::Duck { track } => track,
-    };
-    let Some(strip) = strips.iter().find(|strip| strip.track == track) else {
-        return el();
-    };
     let popup_el = match popup {
-        RoutingPopup::Send { index, .. } => send_popup(s, strip, index, t),
-        RoutingPopup::Duck { .. } => duck_popup(s, strip, t),
+        RoutingPopup::Send { track, index } => {
+            let Some(strip) = strips.iter().find(|strip| strip.track == track) else {
+                return el();
+            };
+            send_popup(s, strip, index, t)
+        }
+        RoutingPopup::Duck { track } => {
+            let Some(strip) = strips.iter().find(|strip| strip.track == track) else {
+                return el();
+            };
+            duck_popup(s, strip, t)
+        }
+        RoutingPopup::AddReturn => add_return_popup(t),
     };
     let scrim = el()
         .key("mix-routing-scrim")
@@ -3034,6 +3127,21 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 .absolute(t.inset + 210.0, 20.0),
         )
         .child(
+            route_text_button(
+                "mix-add-return".into(),
+                "Add a return or group".into(),
+                "+ Return",
+                false,
+                [76.0, 22.0],
+                "Add a Reverb, Delay or empty return, or create a group bus.".into(),
+                t,
+            )
+            .on_press(|s: &mut Studio, tx: &mut Tx| {
+                open_routing_popup(s, RoutingPopup::AddReturn, tx)
+            })
+            .absolute((w - t.inset - 76.0).max(t.inset), 14.0),
+        )
+        .child(
             el().absolute(t.inset, 56.0)
                 .size(console_w, strip_h)
                 .fill(t.panel)
@@ -3395,6 +3503,29 @@ mod tests {
         rt.frame(0.016);
         assert!(!rt.state.mix.folded_groups.contains(&group));
         assert!(rt.find(&format!("mix-strip-{}", originals[0])).is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn add_return_menu_creates_wet_modern_return_in_right_bank() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        let before_count = rt.state.song.doc().tracks().len();
+        let before_undo = rt.state.song.ctl.undo_stack().undo_len();
+        rt.click("mix-add-return");
+        rt.frame(0.016);
+        assert_eq!(rt.state.mix.popup, Some(RoutingPopup::AddReturn));
+        rt.click("mix-add-return-reverb");
+        rt.frame(0.016);
+        assert_eq!(rt.state.mix.popup, None);
+        assert_eq!(rt.state.song.doc().tracks().len(), before_count + 1);
+        assert_eq!(rt.state.song.ctl.undo_stack().undo_len(), before_undo + 1);
+        let track = rt.state.song.doc().tracks().last().unwrap();
+        let patch = v2::Patch::read(track).unwrap();
+        assert_eq!(patch.role, v2::Role::Return);
+        assert_eq!(track.devices().len(), 1);
+        assert_eq!(track.devices()[0].params().get("mix"), Some(100.0));
+        assert!(rt.find(&format!("mix-strip-{}", track.id())).is_some());
         Ok(())
     }
 
