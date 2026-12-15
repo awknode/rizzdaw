@@ -220,7 +220,7 @@ fn legacy_to_v2(doc: &Document, a: &Value, p: &mut Patch) -> Result<(), String> 
     Ok(())
 }
 
-pub(super) fn patch(doc: &Document, track: &Track, a: &Value) -> Result<Track, String> {
+pub fn patch(doc: &Document, track: &Track, a: &Value) -> Result<Track, String> {
     let v2_fields = ["sends", "duck", "key"]
         .iter()
         .any(|key| a.get(*key).is_some());
@@ -252,7 +252,7 @@ pub(super) fn patch(doc: &Document, track: &Track, a: &Value) -> Result<Track, S
     p.apply(track)
 }
 
-pub(super) fn add_return(doc: &Document, a: &Value) -> Result<Document, String> {
+pub fn add_return(doc: &Document, a: &Value) -> Result<Document, String> {
     let name = track_name(doc, text(a, "name")?, None)?;
     let kind = match text(a, "effect")? {
         "reverb" => Some(BuiltinKind::Reverb),

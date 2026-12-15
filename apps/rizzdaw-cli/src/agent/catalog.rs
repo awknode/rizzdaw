@@ -145,6 +145,13 @@ fn definitions() -> Vec<Value> {
             json!({"op":"add_return","name":"Verb","effect":"reverb"}),
         ),
         action(
+            "Wire selected tracks as a group, parallel return or duck. For ducks put the kick first, then the targets. Ghost mutes that trigger; supply a dedicated kick pattern.",
+            &["name", "tracks"],
+            json!({"name":{"enum":rizz_engine::mix::recipes::ALL.iter().map(|r| r.name).collect::<Vec<_>>()},
+                "tracks":{"type":"array","minItems":1,"maxItems":rizz_engine::mix::recipes::MAX_TRACKS,"uniqueItems":true,"items":track}}),
+            json!({"op":"routing_recipe","name":"kick_bass_duck","tracks":["Kick","Bass"]}),
+        ),
+        action(
             "Replace a curve in increasing tick order. Volume/pan are offsets; cutoff in Hz. [] clears.",
             &["track", "lane", "points"],
             json!({"track":track,"lane":{"enum":["volume","pan","cutoff"]},

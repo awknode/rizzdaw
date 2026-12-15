@@ -33,6 +33,7 @@ pub struct Route {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RoutingEdit {
     Add(Bus),
+    Recipe(&'static str),
     Intent(crate::vm::mixer::Intent),
     Send {
         track: TrackId,

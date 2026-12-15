@@ -98,6 +98,66 @@ fn route(patch: &Patch) -> Route {
 }
 
 #[test]
+fn mixer_parallel_recipe_is_one_undoable_transaction() {
+    use super::{EditCommand, ModelAction, Rgb, RizzApp, Selection, TrackId, UiModel, Workspace};
+    use egui_kittest::{Harness, kittest::Queryable};
+    use rizz_engine::mix::v2::Tap;
+    let dir = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280., 800.))
+        .build_ui_state(
+            |ui, state: &mut Option<RizzApp>| {
+                let app =
+                    state.get_or_insert_with(|| RizzApp::null_audio(ui.ctx(), dir.path()).unwrap());
+                app.arrangement(ui, Workspace::default());
+            },
+            None,
+        );
+    let id = TrackId::new();
+    let session = &mut h.state_mut().as_mut().unwrap().session;
+    session
+        .apply(ModelAction::Edit(EditCommand::AddTrack {
+            id,
+            name: "Kit".into(),
+            color: Rgb::new(120, 160, 150),
+            index: None,
+        }))
+        .unwrap();
+    session
+        .apply(ModelAction::Select(Selection {
+            track: Some(id),
+            clips: vec![],
+        }))
+        .unwrap();
+    let before = session.document().clone();
+    let depth = session.undo_len();
+    h.run_steps(4);
+    for label in ["Full mixer", "+ Return", "Parallel crush"] {
+        h.get_by_label(label).click();
+        h.run_steps(4);
+    }
+    let session = &mut h.state_mut().as_mut().unwrap().session;
+    assert_eq!(session.undo_len(), depth + 1);
+    let tracks = session.document().tracks();
+    assert_eq!(tracks.len(), 2);
+    let send = Patch::read(&tracks[0]).unwrap().sends[0];
+    assert_eq!((send.tap, send.target), (Tap::PreFader, tracks[1].id()));
+    assert_eq!(tracks[1].devices().len(), 2);
+    session
+        .apply(ModelAction::Command(super::CommandId::Undo))
+        .unwrap();
+    assert_eq!(session.document(), &before);
+    assert!(
+        rizz_ui::vm::mixer::RECIPES
+            .iter()
+            .map(|r| (r.0, r.1))
+            .eq(rizz_engine::mix::recipes::ALL
+                .iter()
+                .map(|r| (r.name, r.label)))
+    );
+}
+
+#[test]
 fn mixer_pre_send_and_ghost_trigger_use_one_undo_each() {
     use super::{EditCommand, ModelAction, Rgb, RizzApp, TrackId, UiModel, Workspace};
     use egui_kittest::{Harness, kittest::Queryable};
@@ -163,6 +223,7 @@ pub(super) fn read(track: &rizz_core::Track) -> Option<Route> {
 
 pub(super) fn apply(session: &mut Session, edit: RoutingEdit) -> Result<(), String> {
     match edit {
+        RoutingEdit::Recipe(name) => session.apply_routing_recipe(name),
         RoutingEdit::Intent(intent) => session.apply_mixer_intent(intent),
         RoutingEdit::Add(bus) => session
             .add_return(match bus {

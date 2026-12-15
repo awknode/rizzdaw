@@ -194,6 +194,47 @@ impl Session {
         rename: Option<(TrackId, &str)>,
         edit: impl Fn(&Track) -> Result<Option<Passthrough>, String>,
     ) -> Result<(), String> {
+        self.prepare_mix_edit()?;
+        if self
+            .editor
+            .edit_track_data(label, add, rename, edit, validate_graph)?
+        {
+            self.finish_mix_edit();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_routing_recipe(&mut self, name: &str) -> Result<(), String> {
+        let recipe = rizz_engine::mix::recipes::ALL
+            .iter()
+            .find(|r| r.name == name)
+            .ok_or("Unknown routing recipe")?;
+        let selected = self
+            .selection()
+            .track
+            .ok_or("Select a source track first")?;
+        self.prepare_mix_edit()?;
+        let ids = rizz_ui::vm::mixer::recipe_targets(
+            name,
+            selected,
+            self.document().tracks().iter().filter_map(|t| {
+                let patch = v2::Patch::read(t).ok()?;
+                (patch.role == v2::Role::Track).then_some((t.id(), t.name()))
+            }),
+        );
+        let next = rizzdaw_cli::patch::routing_recipe::apply(self.document(), name, &ids)?;
+        self.editor.commit_routing(recipe.label, next)?;
+        self.finish_mix_edit();
+        Ok(())
+    }
+
+    fn finish_mix_edit(&mut self) {
+        // Routing and point data have no fast parameter slots.
+        self.audio.rebuild = true;
+        self.plugins.reconcile(self.editor.document());
+    }
+
+    fn prepare_mix_edit(&mut self) -> Result<(), String> {
         if self.read_only {
             return Err(rizz_persist::project::READ_ONLY_BANNER.into());
         }
@@ -216,14 +257,6 @@ impl Session {
                 .is_none()
         {
             return Err("Wait for pending plugin edits to finish, then retry".into());
-        }
-        if self
-            .editor
-            .edit_track_data(label, add, rename, edit, validate_graph)?
-        {
-            // Routing and point data have no fast parameter slots.
-            self.audio.rebuild = true;
-            self.plugins.reconcile(self.editor.document());
         }
         Ok(())
     }
