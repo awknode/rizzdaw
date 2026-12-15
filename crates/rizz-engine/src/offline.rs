@@ -121,7 +121,7 @@ impl OfflineRenderer {
     /// track is tapped before parent summation and final-mix compensation.
     ///
     /// # Errors
-    /// Discard both outputs on a length mismatch, missing track, fault, or a
+    /// Discard both outputs on empty buffers, a length mismatch, missing track, fault, or a
     /// paged replacement plan, which requires the paged driver.
     pub fn render_with_track_into(
         &mut self,
@@ -130,6 +130,9 @@ impl OfflineRenderer {
         right: &mut [f32],
         post: &mut [[f32; 2]],
     ) -> Result<(), &'static str> {
+        if left.is_empty() {
+            return Err("Empty track capture");
+        }
         if left.len() != right.len() || left.len() != post.len() {
             return Err("Mismatched capture lengths");
         }
@@ -210,7 +213,8 @@ impl PagedRenderer {
     }
 
     /// Worker-only simultaneous master and post-fader stem, including all
-    /// routed detector inputs. Both outputs must be discarded on any error.
+    /// routed detector inputs. Requires nonempty buffers: a fresh plan is
+    /// installed by the first block. Discard both outputs on any error.
     pub fn render_with_track_into(
         &mut self,
         track: rizz_core::TrackId,
@@ -218,7 +222,7 @@ impl PagedRenderer {
         right: &mut [f32],
         post: &mut [[f32; 2]],
     ) -> Result<(), Error> {
-        if left.len() != post.len() {
+        if left.is_empty() || left.len() != post.len() {
             return Err(Error::Range);
         }
         self.render(left, right, Some((track, post)))
@@ -243,18 +247,19 @@ impl PagedRenderer {
         let mut offset = 0;
         for (lout, rout) in left.chunks_mut(r.block).zip(right.chunks_mut(r.block)) {
             let n = lout.len();
-            self.worker.offline(
-                r.engine.position_samples(),
-                self.range,
-                n,
-                std::mem::take(&mut self.seek),
-            )?;
+            let before = r.engine.position_samples();
+            self.worker
+                .offline(before, self.range, n, std::mem::take(&mut self.seek))?;
             let stem = tap
                 .as_mut()
                 .map(|(id, out)| (*id, &mut out[offset..offset + n]));
             r.engine
                 .process_with_tap(&mut [&mut r.buf_l[..n], &mut r.buf_r[..n]], n, stem);
+            // Don't let the next page demand silently follow a stalled or
+            // misadvanced linear clock. A loop can legitimately wrap here.
             if r.engine.is_faulted()
+                || (self.range.is_none()
+                    && before.checked_add(n as i64) != Some(r.engine.position_samples()))
                 || r.engine.active_plan().is_none_or(|p| {
                     p.stream_stats().missing_frames != 0
                         || tap

@@ -117,6 +117,18 @@ fn offline_requires_checked_driver_and_matches_resident() {
     let mut resident = OfflineRenderer::new(Arc::new(p.compile(512)), 512).unwrap();
     let mut stem = vec![[0.; 2]; 30100];
     let mut reference = stem.clone();
+    for id in [track_id, rizz_core::TrackId::new()] {
+        assert!(
+            stream
+                .render_with_track_into(id, &mut [], &mut [], &mut [])
+                .is_err()
+        );
+        assert!(
+            resident
+                .render_with_track_into(id, &mut [], &mut [], &mut [])
+                .is_err()
+        );
+    }
     assert!(
         stream
             .render_with_track_into(track_id, &mut [0.; 2], &mut [0.; 2], &mut [[0.; 2]])
@@ -127,9 +139,16 @@ fn offline_requires_checked_driver_and_matches_resident() {
         .unwrap();
     actual.0.fill(0.);
     actual.1.fill(0.);
-    stream
-        .render_with_track_into(track_id, &mut actual.0, &mut actual.1, &mut stem)
-        .unwrap();
+    for range in [0..8191, 8191..8193, 8193..16385, 16385..30100] {
+        stream
+            .render_with_track_into(
+                track_id,
+                &mut actual.0[range.clone()],
+                &mut actual.1[range.clone()],
+                &mut stem[range],
+            )
+            .unwrap();
+    }
     assert_eq!(actual, expected);
     assert!(reference[8192][0] != 0. && reference[8192][1] != 0.);
     assert_eq!(stem, reference);
