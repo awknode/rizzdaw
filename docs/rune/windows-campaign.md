@@ -509,3 +509,17 @@ Clean detached checkout, full handoff worksheet. Headlines:
 - Caveats: root check.ps1 not run on merged tree; journey-capture
   feature is cfg-hygiene-only in rune (not usable); routing-v2 probe
   programmatic (no genuine v2 fixture in repo).
+
+## U9 waves 1+2 merged — combined branch carries features (127a1e9c)
+
+- task/windows-rune-nl1 now contains: NL1 compat layer + routing v2
+  mixer (sends/duck/returns bank, 10 new tests) + bespoke NL1 pedals
+  (5 live devices designed, 3 honest reserved placeholders).
+- Merged-tree gates: fmt PASS, clippy -D warnings zero, 272 tests pass
+  (110 studio, 146 lib, 3 nl1_compat, device/mixer/review bins),
+  release build PASS, acceptance 8/8.
+- Discoveries for upstream coordination: X6-X8 (FreqShift/Transient/
+  Formant) registration never landed in the NL1 preview — CR-draft
+  written; Squash publishes key param but supports_key omits it.
+- Root gate red only for known upstream items (extern blocker, W2
+  snapshots) — reproduced independently by two agents.
