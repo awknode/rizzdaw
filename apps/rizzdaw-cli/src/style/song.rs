@@ -17,6 +17,10 @@ const BANK: &[(&str, &[u8])] = &[
         "dubstep",
         include_bytes!("../../../../examples/styles/dubstep/style.json"),
     ),
+    (
+        "dnb",
+        include_bytes!("../../../../examples/styles/dnb/style.json"),
+    ),
 ];
 
 fn load(id: &str, seed: u64) -> Result<Value> {
@@ -145,13 +149,15 @@ pub(crate) fn arrange(mut doc: Document, a: &Value) -> Result<Arrangement> {
     if indices.is_empty() || requested.is_some() && indices.len() != 1 {
         return Err("unknown or ambiguous section".into());
     }
-    let generated = a["style"] == "dubstep";
+    // Both packs carry their own rack and synth sources. Keep the original
+    // minimal section contract, which reuses an existing synth backing.
+    let generated = matches!(text(&a["style"]), "dubstep" | "dnb");
     // A long drop can exceed the per-recipe print limit. A role subset
     // uses the same seeded plan; it never substitutes a cheaper voice.
     let subset = a.get("roles").map(array);
     if let Some(roles) = subset {
         let active = array(&sections[indices[0]]["active"]);
-        if !generated
+        if a["style"] != "dubstep"
             || requested.is_none()
             || roles.is_empty()
             || roles.len() > active.len()

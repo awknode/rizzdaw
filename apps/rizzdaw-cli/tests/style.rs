@@ -168,6 +168,42 @@ fn save_blank(root: &Path) -> Vec<u8> {
 }
 
 #[test]
+fn dnb_discovery_and_standalone_roller_preserve_the_bass_pair() {
+    let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path();
+    let styles = cli(root, &["style", "list"], None, true);
+    let pack = styles["styles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "dnb")
+        .unwrap();
+    assert_eq!(pack["name"], "Glass Viaduct");
+    assert_eq!(pack["bpm"], json!({"min":172,"default":174,"max":176}));
+    assert_eq!(pack["keys"], json!(["Dm"]));
+
+    let original = save_blank(root);
+    let mut recipe = json!({"version":1,"actions":[
+        {"op":"tempo","bpm":174},
+        {"op":"style","style":"dnb","section":"Roller","bars":4,"at_bar":1,"seed":7}
+    ]});
+    let preview = cli(root, &["plan", "Blank.rizz", "-"], Some(&recipe), true);
+    let tracks = preview["state"]["tracks"].as_array().unwrap();
+    let part = |role: &str| tracks.iter().find(|t| t["name"] == role).unwrap();
+    assert_eq!(tracks.len(), 6);
+    for (role, db) in [("bass", 4.), ("sub", 6.)] {
+        assert_eq!(part(role)["mix"]["duck_from"], part("kick")["id"]);
+        assert_eq!(part(role)["mix"]["duck_db"].as_f64(), Some(db));
+    }
+    assert_eq!(part("perc")["clips"].as_array().unwrap().len(), 4);
+    // Role slices are a Dubstep-only recipe feature.
+    recipe["actions"][1]["roles"] = json!(["kick", "bass"]);
+    cli(root, &["plan", "Blank.rizz", "-"], Some(&recipe), false);
+    assert_eq!(fs::read(root.join("Blank.rizz")).unwrap(), original);
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+}
+
+#[test]
 fn dubstep_section_charges_one_cutoff_lane_across_repeated_builds() {
     let temp = rizzdaw_cli::Staging::new(&std::env::temp_dir()).unwrap();
     let root = temp.path();
