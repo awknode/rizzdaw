@@ -360,7 +360,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G4 | T-293 | Effects + lead | Audio | review | NL2 `a65a2d7c` from `800e9fbf`. Trap and future bass, pitch steps before K4. Generation, blank inserts and repeated renders passed at `ac5f9ca7` |
 | K5 | T-294 | Audio + lead | Studio + Effects | active | NL2 `b19b1684` passed 86 persistence and 29 CLI agent tests. Desktop and engine test compilation failed. Linked media reference fix `3751c994` and test lifetime fix `70027cf4` in verification |
 | K4 | T-295 | Studio + lead | Audio | review | NL2 `4dbb8d4d` from `800e9fbf`. Independently reviewed draft and test-only pattern v2 wire validator. 16 offline and 12 prototype cases. Production admission, ownership, playback and editing pending |
-| G5 | T-296 | Effects | Audio | active | NL2 `cd981cf6` from `800e9fbf`. Lo-fi, synthwave and ambient studies reviewed. Keys bus, stochastic noise and K5 Arp support pending |
+| G5 | T-296 | Effects | Audio | active | NL2 `192c3a7e` from `800e9fbf`. Lo-fi, synthwave and ambient registered for native trials. Independent review complete. Shared Keys processing, stochastic noise, K5 Arp and listening pending |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -1285,3 +1285,24 @@ These are disk sizes. A single agent recipe still needs its own preflight.
   Both passed. Actual catalog resolution, owner and nested score limits,
   opaque persistence, pre-trim transition capacity and hosted event delivery
   still need verification before enabling v2.
+
+### Shared browser and MIDI controls · private integration
+
+- Browser activation and insert planning `64823457` → `27303f5b` integrated
+  at `5e79fe08`. The review identified an equal-length reorder that retains
+  the adjacent device. Slot drops now also check the pre-paint epoch and
+  generation. `nl1-browser-27303f5b63` copied the unchanged VM file into
+  a temporary archive as `rizz-dsp/tests/frontend_browser.rs`. `cargo test
+  --locked -p rizz-dsp --test frontend_browser -- --test-threads=1` passed
+  three cases. `cargo clippy --locked -p rizz-dsp --test frontend_browser
+  -- -D warnings` passed.
+- V1 draft `434512ec` → `e7cd0014` integrated at `4975ccc0`. K1 parity
+  covered 7,680 pitch / root / scale combinations. The independent review
+  found desktop admission could interpret a positional note array or
+  object-form scale as a supported score. Both now refuse editing, as the
+  synth compiler already did. `nl1-pattern-e7cd0014ce`: `cargo test --locked
+  -p rizz-engine --lib -- music:: compose:: inspire:: --test-threads=1`
+  passed 17 cases and `cargo clippy --locked -p rizz-engine --lib --tests
+  -- -D warnings` passed. See [migration notes](frontend-consumption.md#midi-draft-integration).
+- Both follow the `d6006efb` verification pin. Integrated app, GUI and
+  Windows checks are still required for this work.
