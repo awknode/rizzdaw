@@ -56,7 +56,7 @@ cargo test --locked -p rizz-engine --test synth --test bass_effects --test wobbl
   The Auto Filter pink-noise fixture uses 1/8 at 140 BPM (4.667 Hz, ±3%);
   keep its result separate from J1's Forge 1/8T measurement.
 
-## G8, G6, verified sources and routing · candidate `1d97a8c`
+## G8, G6, verified sources and routing · published preview `1d97a8c`
 
 Run on a preview that contains this candidate. Capture the exact checkout
 SHA and retained command output. Use a disposable, writable project folder.
@@ -86,6 +86,42 @@ cargo test --locked -p rizzdaw --lib -- session::mix mixer --test-threads=1
   sources during playback and confirm no stale peak, and no key in the mix.
   The scripted J7 fixture exercises four commands; record model trials and
   native listening results separately.
+
+## Follow-up checks for the next preview
+
+These commands require the later J1 test, B7 recipes and W2 mixer.
+First check that the preview under test includes `b39ab88`. Record the
+SHA and test output, including the names of ignored tests.
+
+```powershell
+git merge-base --is-ancestor b39ab88 HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Use a preview containing the updated mixer' }
+cargo test --release --locked -p rizzdaw-cli --test forge_j1 -- --include-ignored --nocapture --test-threads=1
+cargo test --locked -p rizzdaw-cli --test routing_recipe -- --nocapture
+cargo test --locked -p rizzdaw --lib -- audio::bass prepared_playback mixer --test-threads=1
+cargo test --locked -p rizzdaw --test mixer_window -- --test-threads=1
+$env:RIZZ_W2_CAPTURE = Join-Path $env:TEMP ("rizz-mixer-" + [guid]::NewGuid())
+cargo test --locked -p rizz-ui --lib -- views::mixer --test-threads=1
+Write-Output $env:RIZZ_W2_CAPTURE
+Remove-Item Env:RIZZ_W2_CAPTURE
+```
+
+- J1's explicit patch should measure 7.00 and 7.50 Hz (±2% at 140 and
+  150 BPM), at least 12 dB peak-to-trough in 200–2000 Hz. Compare all
+  partitions and the range against the full render. Report the audible
+  factory-preset and macro journey separately.
+- Select a dedicated arranged kick. Review the numbered **Ghost kick pump**
+  list with Bass, Sub, Pad and an unrelated track. Verify the mute warning,
+  cancel without an edit, apply, then undo once. **Kick / bass duck** must
+  leave the kick audible and exclude Pad. Both CLI dips must reach 3 dB.
+- In **L**, inspect all eight send rows and the duck and insert controls.
+  Test **Less**, **+6**, inline naming, undo, folding, clip hold and both
+  overviews. Keep Master visible. Save the 1920×1080 fixture beside the
+  native mixed-DPI captures in J8.
+- Compare two Auto Filters with different cutoffs before and after follower
+  scheduling, undo, seek and stop. Check each card shows its own reading.
+  On a modulated resident built-in project seek while playing, then stop or
+  edit before the seek completes. Check for stale playback and stale meters.
 
 ## Q2 / Q3 · WASAPI stream ownership
 
