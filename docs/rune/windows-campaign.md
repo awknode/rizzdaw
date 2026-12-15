@@ -523,6 +523,13 @@ Clean detached checkout, full handoff worksheet. Headlines:
   written; Squash publishes key param but supports_key omits it.
 - Root gate red only for known upstream items (extern blocker, W2
   snapshots) — reproduced independently by two agents.
+- Upstream coordination: a5f84cdf merged (canonical Win32 probe sharing)
+  — extern blocker resolved without local patch. Linux confirmed: all 18
+  pedal keys in the X6-X8 CR match DSP implementations; Squash processes
+  external keys (allowlist omission being fixed upstream); key-detector
+  telemetry EXISTS as RenderPlan::device_key_peak(DeviceId) — aligned
+  detector levels, not gain reduction. Key-metering UI unblocked for a
+  fast-follow after wave 3 integration.
 ## Wave 3 — control surfaces, macro lanes, Forge (complete)
 
 Merged into `task/windows-rune-nl1` at `c4913f2c` (three merge commits:
