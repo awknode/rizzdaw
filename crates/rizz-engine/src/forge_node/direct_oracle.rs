@@ -100,6 +100,10 @@ fn held_with_lanes(level: f32, routed: bool, automation: lanes::Lanes) -> ForgeN
         dest: ParamId(4),
         depth: 0.25,
     });
+    held_patch(patch)
+}
+
+fn held_patch(patch: Patch) -> ForgeNode {
     let note = CompiledNote {
         start: 0,
         off: 8000,
@@ -150,6 +154,68 @@ fn direct_refreshes_unrouted_automation_inside_a_block() {
         assert_eq!(block.state.slots[0].values[4], 0.5);
         assert!(l.iter().any(|x| x.abs() > 0.0001));
         assert_eq!((block.invalid_samples(), scalar.invalid_samples()), (0, 0));
+    });
+}
+
+#[test]
+fn direct_rack_bypass_transfers_an_unfinished_cutoff_ramp() {
+    use crate::{mix::MusicRack, rack::macro_lanes};
+    use rizz_core::{Passthrough, Rgb, Track, TrackId};
+    use serde_json::json;
+    let mapped = |bypass: bool| {
+        let fields = json!({
+            (MusicRack::KEY): {"version":1,"name":"Cutoff","bypass":bypass,"instrument":true,
+                "labels":["Sweep","","","","","","",""],"macros":[0,0,0,0,0,0,0,0],
+                "chains":[{"name":"Voice","mute":false,"gain_db":0,"pan":0,"tone":"Silk",
+                    "keys":[0,127],"velocities":[1,127],"transpose":0,"swing":0,"beats":1,"stages":[]}]},
+            (lanes::RACK_KEY): {"version":1,"mappings":[{"macro":1,
+                "target":"forge.filter1.cutoff","start":10000,"end":100}]},
+            (macro_lanes::KEY): {"version":1,"lanes":[{"target":"rack.macro.1","points":[
+                {"tick":0,"value":0,"shape":"step"},{"tick":1,"value":1,"shape":"step"}]}]}
+        });
+        let track = Track::new(TrackId::new(), "Rack", Rgb::new(0, 0, 0))
+            .with_passthrough(Passthrough::from_json(fields.to_string()));
+        let mut patch = Patch::wobble();
+        patch.routes[0] = None;
+        patch.rack = Some(lanes::RackInputs::read(&track).unwrap().unwrap());
+        held_patch(patch)
+    };
+    // Continuous host control: no rack, saved curves, or state transfer.
+    struct Sweep;
+    impl Hooks for Sweep {
+        fn controls(&mut self, inputs: &mut [TrackInput; CONTROLS]) {
+            inputs[0].base_plain = match inputs[0].sample {
+                0..25 => 10_000.,
+                25..145 => 100.,
+                _ => 800.,
+            };
+        }
+    }
+    let (mut active, mut bypass, mut returned) = (mapped(false), mapped(true), mapped(false));
+    let mut host = held(0.75, false);
+    crate::alloc_guard::assert_no_alloc(|| {
+        let mut check = |node: &mut ForgeNode, at: &[i64]| {
+            let (mut l, mut r, mut a, mut b) = ([0.; 240], [0.; 240], [0.; 240], [0.; 240]);
+            node.render(at, &mut l, &mut r);
+            host.render_with(at, &mut a, &mut b, &mut Sweep);
+            assert_eq!(l.map(f32::to_bits), a.map(f32::to_bits));
+            assert_eq!(r.map(f32::to_bits), b.map(f32::to_bits));
+            assert!(l.iter().any(|x| x.abs() > 0.0001));
+            assert_eq!((node.invalid_samples(), host.invalid_samples()), (0, 0));
+        };
+        let opening = array::from_fn::<_, 145, _>(|i| i as i64);
+        check(&mut active, &opening);
+        assert_ne!(active.state.slots[0].pending & 1, 0);
+        assert!(bypass.transfer_from(&mut active));
+        check(
+            &mut bypass,
+            &array::from_fn::<_, 240, _>(|i| 145 + i as i64),
+        );
+        assert_eq!(bypass.cutoff_hz(0), 800.);
+        assert_eq!(bypass.state.slots[0].pending & 1, 0);
+        assert!(returned.transfer_from(&mut bypass));
+        check(&mut returned, &opening);
+        assert_ne!(returned.state.slots[0].pending & 1, 0);
     });
 }
 
