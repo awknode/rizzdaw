@@ -200,10 +200,13 @@ Shapers are ambiguous. Leave M3 out to preserve that insert.
 
 ## A standalone 32-bar drop
 
-Check `actions` for `style.roles` and `style list` for `dubstep`. With the
-section writer, start from an empty saved 48 kHz project. Plan and apply the
-following recipes separately to keep each batch of generated audio below
-64 MiB. Use the first result as the second input. Use new sibling filenames.
+Check `actions` for `style.roles` and `style list` for `dubstep`. In the
+desktop, choose **New Project** and **Save As…** `Blank.rizz` in a new
+folder. Run `rizzdaw-cli inspect Blank.rizz` there and check that `tracks`
+and `media` are empty and `sample_rate_hint` is 48000. Plan and apply the
+recipes separately to keep each batch of generated audio below 64 MiB.
+Add `revision` beside `version` in each recipe before planning. Use the
+revision of `Blank.rizz` for the first recipe and save as `Beat.rizz`.
 
 ```json
 {"version":1,"actions":[
@@ -212,6 +215,9 @@ following recipes separately to keep each batch of generated audio below
   {"op":"insert","track":null,"type":"builtin.limiter","params":{"drive_db":12.5,"ceiling_db":-1.6}}
 ]}
 ```
+
+Inspect `Beat.rizz` and use its new revision for this second recipe. Plan
+and apply against `Beat.rizz`, saving as `Drop.rizz` in the same folder.
 
 ```json
 {"version":1,"actions":[

@@ -43,10 +43,19 @@ Review the new tracks and warnings. To keep them, enable `--allow-write`
 and send the same arguments to `rizz_apply` with `"output":"Longer.rizz"`
 alongside `song`. Inspect `Orchard/Longer.rizz` for its own revision.
 Use the [CLI listening loop](agent-guide.md#a-four-bar-listening-loop)
-to render and compare the copies. When comparing the shared opening use
-four bars; to hear the extra section render six. For a suggested fix, take
-one non-null `fix` recipe, add the reviewed copy's revision, and plan it
-against that copy before saving another sibling.
+to compare the shared four-bar opening, then render six bars. With
+`--allow-review`, measure the new Answer separately using `rizz_listen`:
+
+```json
+{"song":"Orchard/Longer.rizz","range":"5:6"}
+```
+
+Check that `revision` matches the inspected copy. Add the exact new track
+name from `rizz_inspect` as `track` to isolate its post-fader signal. The
+four-bar `minimal` critique cannot grade these extra bars. For a suggested
+fix to the opening, take one non-null `fix` recipe, add the reviewed copy's
+revision, and plan it against that copy before saving another sibling.
+Measure both ranges again, since a fader edit can affect the whole song.
 
 ## Pair with a running desktop (optional)
 
@@ -112,6 +121,11 @@ and the measured revision before acting on it.
 ```json
 {"song":"Orchard/Song.rizz","style":"minimal","range":"1:4"}
 ```
+
+For the [standalone 32-bar drop](agent-guide.md#a-standalone-32-bar-drop),
+use the CLI's `critique ... --section Drop`. The bridge compares against
+the full song's section order, which begins with the Intro. It has no
+section override.
 
 Both take inclusive first:last bars. Read `revision` and `report` in the
 result. A listen report omits dense spectral frames; the
