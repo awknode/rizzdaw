@@ -320,18 +320,18 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X8 | T-274 | F → A | lead | review | NL2 `17c6221` passed shifted vowel and maximal comb feedback checks. Synced morph requires host binding |
 | X10 | T-275 | F → A | lead | review | NL2 `5021ff4` verified [live mixer readings](../evidence/nl2-effects-review-linux.md) for six dynamics types, including keyed and prepared playback. 336 passed, one ignored |
 | V9 | T-276 | F → A | Effects + Audio | accepted | [Review](../evidence/T-276-review-linux.md): 66 registry tests, 209 combined passes at `2d5d355`, 170 CLI passes and both MCP probes at `6bfc35a`. Saved edits and reprints, all controls, rack mappings and graph guards |
-| V13 | T-277 | A | Audio | active | Studio: [fourth optimization](../evidence/T-277-review-linux.md) reaches 3.454% J1 callback load. 27.687× offline remains short of 40×. Heavy averages 11.819 ms |
+| V13 | T-277 | A | Audio | active | [Fifth pass](../evidence/T-277-review-linux.md) `3ef940e5` matches all 432,416 samples; J1 3.387%, 29.678× offline vs 40×. Heavy 11.288 ms. Sixth pass and Shaper candidates under review |
 | K2 | T-278 | F → A | Studio | review | NL2 `8021bdc` scale lock, raw releases, fold, degree transpose and medium-width Generate access |
 | K3 | T-279 | F → A | Studio | review | NL2 `90bfdf7` chord stamps, pentatonic triads, progressions and strum |
 | K6 | T-280 | F → A | Studio | review | NL2 `167700d` step editing, project-scoped drafts and round trip. Slide waits on K4 |
 | K9 | T-281 | F → A | Studio | review | NL2 `9af59bf` variation compare, distinct alternates, F1–F3 and undo |
 | V12 | T-282 | F → A | lead | accepted | [Factory bank review](../evidence/T-282-review-linux.md) `0d377bf` → `e64baae2`: 384 renders, 128 named presets, 48 with performance mappings, 84 discovery checks and both MCP probes |
 | M4 | T-283 | lead | Studio | accepted | [Desktop automation](../evidence/T-283-review-linux.md) `54e29ea` → `500b861`: 108 tests passed. Selector, interpolation, verified print and undo, reopen, replacement and cache reclamation covered |
-| V10 | T-284 | F → A | lead | active | `fd3dc597` passed 137 host and integration tests; two ignored. `5becffdb` adds U2 draft selection. `cfdbe465` includes the filter graph, help and Shaper corrections; recapture pending |
+| V10 | T-284 | F → A | lead | active | Corrected Filter capture and 39 UI tests passed. `6e0e675b` guards unsaved settings across delayed preset loads, conflicts and project replacement. Browser handoff retest pending |
 | A7 | T-285 | lead | Audio | accepted | [Sound design review](../evidence/T-285-review-linux.md) `a9c84a4`: 154 passed, one ignored. All eight interior rates passed. Activation beat diagnostic remains biased. |
-| G1 | T-286 | Studio + lead | A | active | `427bbf9e` adds verified page capture; `41e9ef9e` includes editable generated sections, standalone Drop critique and two-apply bootstrap test. J2 outstanding |
-| A6 | T-287 | Studio → Effects | lead | active | `a83323d7` passed 18 offline tests and synthetic replay. Full scheduled kick coverage and live J3/J7 trials outstanding |
-| A9 | T-288 | F → A | lead | active | `c109076f` standalone drop guide and opt-in [MCP review draft](../changes/CR-draft-T-288.md). Private CLI adapter and stdio verification pending |
+| G1 | T-286 | Studio + lead | A | active | Two-apply 32-bar section and desktop drop audition passed. `602643d6` retunes Pressure Lock and compares regenerated masters. J2, sub register and build generation under review |
+| A6 | T-287 | Studio → Effects | lead | active | `49771c7a` passed 25 offline tests. Revision-linked J3 CLI bootstrap added. Live J3/J7 trials outstanding |
+| A9 | T-288 | F → A | lead | active | [MCP review](../changes/CR-draft-T-288.md) `8f5e889a` passed CLI and stdio probes. `2c038485` adds deadline, response ID, stale fix and section checks; 22 Python tests passed |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -1049,3 +1049,23 @@ binding error. `5a449001` fixes the two panel indices. `6ad98a3e` allows
 clearing a pending Shaper edit. `cfdbe465` adds contextual registry help.
 The combined V10/U2/G1 checks target Git tree
 `bba589eba9e019f9a2486929300dfcd7f0cba579`. These are task builds.
+
+### Draft guards and saved-copy review · 2026-12-15
+
+`nl1-studiomix-be8ef11f78`: 206 passed, seven failed, five ignored.
+The release-only standalone Drop test created and reopened both 32-bar
+scores, and the welcome test played the first drop. Corrected Filter
+captures show independent low/high curves at 800/125 Hz. The full seed-7
+J2 run on `41e9ef9e` failed: 18/24 snares, 5/24 rate bars, 52/54 matched
+kicks, 149 extras and 20 passing dips. The saved project revision stayed
+stable. No scoring thresholds were changed for the next mix.
+
+`nl1-draftretry-c6c8dfbe2f` on `5ed8c471` + `f0b82dd5` passed 97, failed
+one and ignored two. Both saved-audio fixtures and all UI tests passed;
+the deferred Forge browser draft did not open at the expected frame.
+The next guard tests include an actual WAV and late style completion.
+
+`nl1-workshop-e392105c4d` on `8f5e889a` passed 36 Rust tests, 19 Python
+tests, strict Clippy, `scripts/check-mcp.py` with a release CLI, and
+the Forge stdio probe. The subsequent workshop changes require fresh
+integrated verification. No live models were used.

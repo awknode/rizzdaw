@@ -128,3 +128,43 @@ The [fourth profile](https://github.com/mojomast/rizzdaw/blob/d8cbdd879616b2926e
 measured 3.454% J1 mean core load and **27.687×** offline, short of 40×.
 The eight-track stress case averaged **11.819 ms** against a 10 ms deadline;
 worst callback rose from 41.073 to 47.578 ms. Keep V13 on its task branch.
+
+## Fifth stereo comparison, factory bank and cost attribution
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/compare_forge.py 3ef940e5d06e1076f18e52618a837dcbea98b8ff`
+ran as `nl1-forgeab-58f505ce03`. **20/20 files matched, zero differences
+across 432,416 samples.** Sorted concatenation SHA-256:
+`1f85cbc214f97ebc0bcf0a48a927fa1185a9df4053fc649afd0ce8cc0d754acf`.
+Review covered coefficient indexing, warped negative steps, the large-table
+fallback and preparation outside the callback. One expanded nine-frame bank
+uses 3,244,032 bytes of table payload, up from 811,008 bytes.
+
+`batch.py forgefive` ran as `nl1-forgefive-c5ca2030ae` on Git tree
+`1db374a19611a1568dcc781c2537673beb0b07f2` (`068d7811` plus `3ef940e5`).
+89 executions passed, zero failed or ignored, including 384 C1/C3/C5
+stereo renders. Formatting and strict Clippy passed. The separate production
+`batch.py forgepulse` at the same DSP revision passed 250 executions, one
+ignored. J1 reached **29.678×** offline, 3.387% mean core load, 2.028 ms
+worst. Heavy reached 0.898× offline, 11.288 ms mean and 35.502 ms worst.
+
+`batch.py forgeprofile` at `85894ecd`, log `nl1-forgeprofile-2e74dc0699`,
+completed three rotations of the diagnostic. The job failed strict Clippy
+on constant `chunks_exact`; `b7a8dba6` uses `as_chunks` for the clocks.
+The timed release command was `cargo run --locked --release --manifest-path
+benches/perf/Cargo.toml -- forge-profile`:
+
+| Engine | Median offline × | Median mean callback, ms | Worst, ms |
+|---|---:|---:|---:|
+| Heavy dry | 1.679 | 5.778 | 14.054 |
+| Heavy Shaper | 0.964 | 10.202 | 22.666 |
+| Heavy Squash | 1.438 | 6.935 | 12.319 |
+| Heavy chain | 0.883 | 11.402 | 29.697 |
+| J1 | 29.144 | 0.345 | 0.555 |
+
+Median paired differences from dry across eight tracks: Shaper +4.561 ms,
+Squash +1.128 ms. A separate direct J1 node loop took 0.334 ms/block,
+96.63% of the corresponding offline time. These comparisons include
+scheduling and differences between loops. Sharing one Basic bank cut median
+cold preparation from 19.922 to 2.799 ms and matched the eight independent
+banks' stereo hash. Direct render time was similar (5.707 vs 5.636 ms).
+J1 remains below 40× offline and Heavy exceeds the 10 ms device period.
