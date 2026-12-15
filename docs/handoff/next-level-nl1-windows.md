@@ -4,6 +4,31 @@ The integrated SHA, final task list, [Linux evidence](../evidence/next-level-nl1
 and completed acceptance runs must accompany the eventual handoff. This
 worksheet collects native checks while the preview is still being built.
 
+## Published Linux checkpoint · `068d7811` · 55/64
+
+Use [this exact preview](https://github.com/mojomast/rizzdaw/commit/068d781190f8289186d45c14f54674f9955ba09b)
+when comparing with the [23-stage run](../next-level/ledger.md#published-068d7811--5564-nl1--2026-12-15).
+This checkpoint adds V12, A7 and M4. Record Windows outcomes separately.
+
+- Run `cargo test --locked --release -p rizzdaw-cli --test forge_presets -- --nocapture --test-threads=1`.
+  Check all 128 presets at C1, C3 and C5. Compare 384 audible, unclipped bars
+  with the [bank measurements](../evidence/T-282-review-linux.md). Check the
+  48 mapped presets in `actions`. On Crosswalk verify that setting M1 to
+  0.75 removes the rate pattern and selects 1/16 after save/reopen.
+- On a copy of the trusted rate-pattern project below, add a Flow curve for
+  `forge.filter1.cutoff`. Edit a point, play through a wrap, undo, redo and
+  save. Reopen via trusted open and ordinary Open. Compare both stereo
+  renders; retain the saved file and its relative backing directory together.
+  Compare [the M4 evidence](../evidence/T-283-review-linux.md).
+- Run the [A7 fixtures](../evidence/T-285-review-linux.md) at both tempi.
+  Record the first activation beat separately from complete interior bars.
+  Check the riser ending and the first clean sample after a bounded effect.
+
+The later V10 editor, U2 Forge audition and G1 Pressure Lock checks need
+their own integrated SHA. For device sign-off retain both Q2 slopes, the
+Q5 hardware soak, and J8 captures at each display scale. The real plugin
+sidechain matrix is tracked under NL2 in Routing below.
+
 ## Reproduce the gate
 
 Record the exact preview SHA, MSVC toolchain, OS build, active endpoints,
