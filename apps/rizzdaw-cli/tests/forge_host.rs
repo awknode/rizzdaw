@@ -78,6 +78,7 @@ fn moved_print_plays_live_and_modified_backing_cannot_replace_the_project() {
             .to_string_lossy()
             .starts_with("forge-")
     }));
+    local_print(&host, &doc, &slot, &source);
     let converted = host.convert(&doc, id, slot.clone(), 48000).unwrap();
     assert!(doc.track(id).unwrap().native_instrument().is_none());
     assert!(host.convert(&converted, id, slot.clone(), 48000).is_err());
@@ -208,6 +209,114 @@ fn moved_print_plays_live_and_modified_backing_cannot_replace_the_project() {
             .native_instrument()
             .is_none()
     );
+}
+
+fn local_print(
+    host: &ProjectForge<'_>,
+    doc: &rizz_core::Document,
+    slot: &NativeInstrumentSlot,
+    path: &std::path::Path,
+) {
+    use rizz_engine::modulators::KEY;
+    let doc = doc
+        .clone()
+        .with_tempo(rizz_core::TempoBpm::new(140.).unwrap());
+    let owner = doc.tracks()[0].id();
+    let graph = json!({"version":1,"modulators":[{"slot":2,"source":{"type":"lfo","shape":"sine","sync":"1/4","retrigger":"transport","pattern":{"steps":[{"length":"1/4","rate":"1/8T"},{"length":"1/4","rate":"hold"}]}},"targets":[{"param":"forge.osc1.level","depth":-0.8,"polarity":"unipolar"}]}]});
+    let replace = |base: &rizz_core::Document, g: serde_json::Value| {
+        let t = base.track(owner).unwrap();
+        let mut fields: serde_json::Value =
+            serde_json::from_str(t.passthrough().as_json().unwrap()).unwrap();
+        fields[KEY] = g;
+        base.clone().with_tracks(vec![Arc::new(
+            (**t)
+                .clone()
+                .with_passthrough(Passthrough::from_json(fields.to_string())),
+        )])
+    };
+    let mut follower = graph.clone();
+    follower["modulators"][0]["source"] =
+        json!({"type":"follower","from":owner,"attack_ms":1,"release_ms":50,"gain_db":0});
+    let mut rack = graph.clone();
+    rack["modulators"][0]["targets"][0]["param"] = json!("rack.macro.1");
+    for bad in [follower, rack] {
+        assert!(host.bind(&replace(&doc, bad).tracks()[0], slot).is_err());
+    }
+    let convert = |g| {
+        host.convert(&replace(&doc, g), owner, slot.clone(), 48000)
+            .unwrap()
+    };
+    let live = convert(graph.clone());
+    let file = path.with_file_name("Motion.rizz");
+    let save = |d: &rizz_core::Document| {
+        save_atomic(&file, d, &Default::default(), host, &SaveOptions::default())
+    };
+    save(&live).unwrap();
+    let bytes = fs::read(&file).unwrap();
+    let reopened = open_project(&file, host).unwrap();
+    let old = open_project(&file, &NoCodec).unwrap();
+    let media = &old.document.media()[&old.document.tracks()[0].clips()[0].media()];
+    let cache = Arc::new(rizz_media::MediaCache::new());
+    rizz_media::import_blocking(
+        &file.with_file_name(media.path_relative().unwrap()),
+        &rizz_media::ImportOptions {
+            media_id: Some(media.id()),
+            engine_rate: Some(48000),
+            peaks: None,
+            cache: Some(cache.clone()),
+        },
+    )
+    .unwrap();
+    let decoded = MediaCacheProvider::new(cache);
+    let render = |d: &rizz_core::Document, block, active: bool| {
+        let plan = compile(
+            d,
+            &decoded,
+            host,
+            &NoPlugins,
+            EngineConfig::new(48000, block),
+        )
+        .unwrap();
+        assert_eq!(plan.has_modulation(), active);
+        assert_eq!(plan.device_available(slot.id), active.then_some(true));
+        let mut driver = OfflineRenderer::new(Arc::new(plan), block).unwrap();
+        let (mut l, mut r) = (vec![0.; 48000], vec![0.; 48000]);
+        driver.render_into(&mut l, &mut r);
+        l.extend(r);
+        l
+    };
+    let expected = render(&old.document, 512, false);
+    assert!(expected.iter().any(|x| x.abs() > 0.001));
+    for block in [64, 71, 480, 4096] {
+        let actual = render(&reopened.document, block, true);
+        assert_eq!(
+            actual
+                .iter()
+                .zip(&expected)
+                .position(|(x, y)| x.to_bits() != y.to_bits()),
+            None
+        );
+    }
+    let mut depth = graph.clone();
+    depth["modulators"][0]["targets"][0]["depth"] = json!(-0.1);
+    let mut pattern = graph;
+    pattern["modulators"][0]["source"]["pattern"]["steps"][0]["rate"] = json!("1/4");
+    for changed in [depth, pattern] {
+        let stale = replace(&live, changed.clone());
+        assert!(save(&stale).is_err());
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+        let fresh = convert(changed);
+        let pcm = render(&fresh, 256, true);
+        assert!(
+            pcm.iter()
+                .zip(&expected)
+                .any(|(x, y)| (x - y).abs() > 0.001)
+        );
+        assert_ne!(
+            fresh.media()[&fresh.tracks()[0].clips()[0].media()].content_hash(),
+            media.content_hash()
+        );
+    }
 }
 
 fn regeneration(

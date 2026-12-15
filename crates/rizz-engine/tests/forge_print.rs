@@ -509,6 +509,55 @@ fn same_table_name_with_changed_frames_cannot_reuse_a_print() {
 }
 
 #[test]
+fn local_motion_keys_owner_and_structural_edits_even_at_zero_depth() {
+    use rizz_engine::{forge_patch::RecipeBanks, forge_print::BoundSource, modulators::KEY};
+    let (p, id, clips, _) = fixture();
+    let patch = json!({"version":1,"set":{"osc1.table":"Basic"}});
+    let slot = rizz_core::NativeInstrumentSlot {
+        id,
+        enabled: true,
+        patch_json: patch.to_string(),
+    };
+    let tmp = Temp::new();
+    let mut banks = RecipeBanks::default();
+    let mut print = |owner: rizz_core::Track, sync: &str, name: &str| {
+        let fields = json!({(KEY):{"version":1,"modulators":[{"slot":0,"source":{"type":"random","sync":sync,"mode":"smooth"},"targets":[{"param":"forge.osc1.pos","polarity":"bipolar","depth":0}]}]}});
+        let owner = owner.with_passthrough(Passthrough::from_json(fields.to_string()));
+        let inputs = Inputs {
+            patch: patch.clone(),
+            automation: json!([]),
+            macros: json!({}),
+            modulators: json!([]),
+            upstream: json!([]),
+        };
+        let doc = p.doc.clone().with_tracks(vec![owner.clone().into()]);
+        let (plan, hash) = BoundSource::from_catalog(&slot, inputs, &mut banks)
+            .unwrap()
+            .with_local_modulation(&owner)
+            .unwrap()
+            .publish(
+                &doc,
+                &clips,
+                48000,
+                &Default::default(),
+                &tmp.0.join(name),
+                &mut (),
+            )
+            .unwrap();
+        (plan.render_key().clone(), hash)
+    };
+    let owner = common::track(vec![]);
+    let initial = print(owner.clone(), "1/4", "original.wav");
+    for edited in [
+        print(owner, "1/8", "sync.wav"),
+        print(common::track(vec![]), "1/4", "seed.wav"),
+    ] {
+        assert_eq!(initial.1, edited.1);
+        assert_ne!(initial.0, edited.0);
+    }
+}
+
+#[test]
 fn ordered_key_and_source_validation() {
     let (p, id, clips, mut inputs) = fixture();
     let plan = |clips: &[Clip], inputs: &Inputs| {
