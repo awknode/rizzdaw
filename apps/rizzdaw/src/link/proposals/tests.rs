@@ -5,6 +5,7 @@ use rizzdaw_cli::Staging;
 
 impl Review {
     pub(super) fn queue_test_decision(&mut self, id: Uuid, decision: Decision) {
+        self.reviewing = Some(id);
         let receipt = self.receipts.iter().find(|r| r.id == id).unwrap();
         self.decision = Some(Intent {
             target: receipt.target(self.epoch),
@@ -26,6 +27,7 @@ fn decisions_from_other_pairings_or_targets_do_not_consume_the_receipt() {
         "pending"
     );
     let key = review.receipts[0].target(review.epoch);
+    review.reviewing = Some(id);
     for target in [
         Target {
             pairing: key.pairing ^ 1,
@@ -57,6 +59,26 @@ fn decisions_from_other_pairings_or_targets_do_not_consume_the_receipt() {
     review.decide(s, true);
     assert!(matches!(review.receipts[0].state, State::Rejected));
     assert_eq!(s.undo_len(), undo);
+
+    let next = Uuid::new_v4();
+    assert_eq!(
+        review.execute(s, Request::Submit(review.epoch, next, payload))["state"],
+        "pending"
+    );
+    review.reviewing = Some(next);
+    review.prepare = Some(next);
+    review.poll_preview(s, true, &mut Default::default());
+    assert!(review.preview.is_some());
+    review.decision = Some(Intent {
+        target: key,
+        decision: Decision::Accept,
+    });
+    review.decide(s, true);
+    assert_eq!(review.reviewing, Some(next));
+    assert!(review.preview.is_some());
+    assert_eq!(review.pending_count(), 1);
+    assert_eq!(s.undo_len(), undo);
+    review.cancel_preview();
 }
 
 #[test]

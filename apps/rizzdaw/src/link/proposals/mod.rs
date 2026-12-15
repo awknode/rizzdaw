@@ -400,11 +400,13 @@ impl Review {
         let Some(intent) = self.decision.take() else {
             return;
         };
-        let Some(index) = self
-            .receipts
-            .iter()
-            .position(|r| r.target(self.epoch) == intent.target)
-        else {
+        // A delayed click for an older receipt must not close another
+        // operation's player, even when both belong to the same pairing.
+        let Some(index) = self.receipts.iter().position(|r| {
+            self.reviewing == Some(r.id)
+                && r.target(self.epoch) == intent.target
+                && matches!(r.state, State::Pending { .. })
+        }) else {
             return;
         };
         self.reviewing = None;
