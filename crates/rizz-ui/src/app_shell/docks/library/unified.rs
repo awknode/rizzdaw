@@ -47,10 +47,6 @@ impl SoundKind {
                 .unwrap_or(60)
         })
     }
-
-    pub fn take_recent(ctx: &egui::Context) -> Option<String> {
-        ctx.data_mut(|m| m.remove_temp::<String>(egui::Id::unique("browser recent")))
-    }
 }
 
 impl Sample {
@@ -59,7 +55,10 @@ impl Sample {
             return self.search.contains(term);
         };
         match field {
-            "key" => self.key.eq_ignore_ascii_case(query),
+            "key" => self
+                .key
+                .split_whitespace()
+                .any(|k| k.eq_ignore_ascii_case(query)),
             "type" => {
                 self.category.eq_ignore_ascii_case(query)
                     || self
@@ -134,38 +133,45 @@ impl Sample {
             theme::body(11.),
             TEXT_DIM,
         );
-        if popup || !r.enabled() || ui.ctx().text_edit_focused() {
+        if popup || !r.enabled() || ui.ctx().text_edit_focused() || !ui.input(|i| i.focused) {
             return;
         }
         if r.drag_started() && !matches!(self.kind, SoundKind::Style(_)) {
             r.dnd_set_drag_payload(self.kind);
         }
-        let enter =
-            r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.is_none());
-        if enter || r.clicked() {
+        let pressed = |key| {
+            r.has_focus() && ui.input(|i|i.modifiers.is_none()&&i.events.iter().any(|e|matches!(e,egui::Event::Key{key:k,pressed:true,repeat:false,..} if *k==key)))
+        };
+        let enter = pressed(egui::Key::Enter);
+        let space = pressed(egui::Key::Space);
+        if enter
+            || space
+            || r.clicked_by(egui::PointerButton::Primary)
+            || (r.clicked()
+                && !ui.input(|i| i.key_down(egui::Key::Enter) || i.key_down(egui::Key::Space)))
+        {
             match self.kind {
                 SoundKind::Style(_) => {
                     LibraryAction::send(ui.ctx(), self.kind, LibraryTarget::NewSong)
                 }
                 _ if enter => LibraryAction::send(ui.ctx(), self.kind, LibraryTarget::Selected),
-                SoundKind::Device(k) => actions.push(DockAction::Insert(k.label().into())),
-                SoundKind::Chain(name) => {
-                    actions.push(DockAction::Chain(super::super::ChainAction::Factory(name)))
+                SoundKind::Device(_) | SoundKind::Chain(_) if !space => {
+                    LibraryAction::send(ui.ctx(), self.kind, LibraryTarget::Selected)
                 }
-                SoundKind::Inspire(_) => actions.push(if view.null_audio {
-                    DockAction::InspectSound(self.path.clone())
-                } else {
-                    self.preview_action(view.preview.as_deref() == Some(&self.path))
-                }),
+                SoundKind::Inspire(_) | SoundKind::Device(_) | SoundKind::Chain(_) => {
+                    actions.push(if view.null_audio {
+                        DockAction::InspectSound(self.path.clone())
+                    } else {
+                        self.preview_action(view.preview.as_deref() == Some(&self.path))
+                    })
+                }
                 _ => return,
             }
-            ui.ctx()
-                .data_mut(|m| m.insert_temp(egui::Id::unique("browser recent"), self.path.clone()));
         }
         r.on_hover_text(match self.kind {
             SoundKind::Style(_) => "Create and open a fresh song with the companion CLI",
             SoundKind::Inspire(_) => "Click to audition · Enter to assign · Drag to a track",
-            _ => "Click or Enter to insert on the selected track",
+            _ => "Space to audition · Click or Enter to insert on the selected track",
         });
     }
 }

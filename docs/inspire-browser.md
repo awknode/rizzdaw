@@ -12,10 +12,31 @@ list to Samples, Loops, Kits, MIDI, Templates or Songs.
   recently used paths are local settings, shared across projects. Only paths
   in the current index appear. Switch back to a previous folder to see its
   favorites again.
-* Focus a sound name and press **Enter** or **Space**, or click it. Check the
+* Focus a sound name and press **Space**, or click it. Enter applies it. Check the
   waveform, duration and playback position above the list. Activate the same
   sound again or use **Stop** to end playback. Use Tab to reach the separate
   row actions. With null audio, selecting a sound displays the waveform silently.
+
+## Native sounds and effects
+
+Files also indexes the registered native Devices, factory Chains, Inspire
+voices and Glass Orchard style. Search terms combine: try `type:chain bass`,
+`genre:house character:dusty` or `type:style key:Dm`. Genre and character
+search the tags supplied by the source. Sort by source, name, type or key;
+Recent always keeps the newest entry first. The sparkle saves a favorite.
+
+Select a track before applying a native sound. Click an Inspire voice to
+audition it. Focus an effect or chain and press Space to hear four beats of
+Prism through its native processors at project tempo, followed by a one-second
+tail. The note selector sets the audition root. Auditions don't edit tracks.
+Enter assigns the focused voice or inserts the effect or chain. Drag to the
+desired arrangement lane, or drop an effect or chain on a device **+** to
+choose the insertion point. Undo removes the entire insertion.
+
+Glass Orchard creates a fresh project with the sibling `rizzdaw-cli`; save
+before creating it. Style preview is in the first-run chooser. The Kits
+category supports indexed drum racks and kit samples. Forge presets and
+general instrument racks still need a registered source and assignment path.
 
 ## Preview and use
 
