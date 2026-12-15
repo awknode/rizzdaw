@@ -85,7 +85,7 @@ scheduled separately, at most four jobs across the host.
 | Card | Task | Builder | Review | State | Scope / evidence |
 |---|---|---|---|---|---|
 | Q1 | T-210 | I | A | accepted | [Independent review](../evidence/T-210-review-linux.md) `a94ba05` → `b4f9aca` + locks `f7741f7`; both locked gates check the separate manifests; 6 perf tests and 16 standalone journeys passed |
-| Q2 | T-211 | F → A | A | review | [Re-review](../evidence/T-211-review-linux.md) `87b2454` → `b204ff3` separate post-play and first-packet recorder slopes. Windows-only; review and execution pending |
+| Q2 | T-211 | F → A | A | review | [Re-review](../evidence/T-211-review-linux.md) `87b2454` → `b204ff3` separate post-play and first-packet recorder slopes. [Probe review](../evidence/nl1-audition-review.md) passed. Both 150-cycle runs require WASAPI evidence |
 | Q3 | T-212 | F | A | accepted | Linux: `28743e5`, pins `bf13256`, [approval](../evidence/T-212-review-linux.md) `215cd3a`; 74 pristine, 9 pinned at `fa8e817`. Native WASAPI priority checks remain open |
 | Q4 | T-213 | A | A | blocked | Math policy proposed; awaiting owner decision |
 | Q5 | T-214 | F | F | accepted | Instrumentation: `41eb63e`, help `20c6107`, [real report](../evidence/T-214-linux.md) `a507d16`, [re-review](../evidence/T-214-review-linux.md) `88bf824` → `f0fe11f`. Null run correctly rejected. Physical WASAPI gate open |
@@ -123,7 +123,7 @@ after the ready wobble critical path. Bases are pinned at assignment.
 | B8 | T-262 | F → A | A | accepted | Original T-233 reservation fulfilled by `task/T-262-nl-b8`, one assignment only. J7 engine numbers and four-call CLI `0bdb035` passed at `57c5658`; [review](../evidence/nl1-routing-style-review.md) `5c369b1` |
 | W0 | T-234 | A | A | accepted | `1420981` → `0c13c46`; [review](../evidence/T-234-review-linux.md) `5df0396`; merged `ff15c9a` |
 | W1 | T-235 | F → A | A | accepted | Local Linux: `7b4c632` → `3150398`, [review](../evidence/nl1-queue-review.md), 3 host + 12 mixer journeys passed, 1 ignored; 31 UI cases passed at `74d6e9f`. [Detach and return capture](https://github.com/mojomast/rizzdaw/tree/ef9903522cfcff96b415cf91844af3e212cdfe2f/docs/evidence/nl1-visuals). J8 native Windows still open |
-| W2 | T-236 | F → lead | A | review | [Interaction and undo approval](../evidence/nl1-library-review.md). `a3f241a` footer and inline sends passed 85 tests and strict Clippy. [GPU capture](https://github.com/mojomast/rizzdaw/blob/4a70774/docs/evidence/nl1-visuals/mixer-large-a3f241a.png). Final review and native J8 open |
+| W2 | T-236 | F → lead | A | accepted | [Interaction and undo](../evidence/nl1-library-review.md) and [footer review](../evidence/nl1-audition-review.md). `a3f241a` passed 85 tests and strict Clippy. [GPU capture](https://github.com/mojomast/rizzdaw/blob/4a70774/docs/evidence/nl1-visuals/mixer-large-a3f241a.png). J8 multi-monitor and DPI checks remain native |
 | W3 | T-237 | F | F | blocked | W1; NL2 extra panels |
 
 NL1 gates: J1–J3, J7 (except plugins) and J8. For routing v1 retain
@@ -295,9 +295,9 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | X5 | T-247 | F → A | A | accepted | Pump `560ca80` (10 tests), transport and exact v1 budget `d785cbf` (42 tests). [Timing approval](../evidence/T-247-timing-review-linux.md) `3cb5c04` → `8da74d6`; nine clocked and 19 RT tests passed again in the Audio batch |
 | V6 | T-248 | F → A | A | review | NL2; sine FM correction `ef4d9d6` [approved](../evidence/T-248-review-linux.md) `1333163` → `b68c4a7`. Inactive |
 | V7 | T-249 | F | A | review | NL2; post-voice slots approved `6641594` → `380d76b`; CR-016 migration `c115927`. 11 tests passed at `060d30a` |
-| V8 | T-250 | A | A | active | [Node approval](../evidence/T-250-review-linux.md) `6811286`. `645c7af` mixed/frozen guards, `0ba7c41` verified print regeneration passed. Audio verifying local modulator inputs. External inputs and application save/freeze integration pending |
-| M2 | T-251 | A | A | active | [Prepared engine](../evidence/T-251-prepared-review.md) and [rack approval](../evidence/nl1-welcome-preflight-review.md). `b2fd724` desktop replay, `3ee7678` receipt-based telemetry and interrupted seeks passed. Audio leases plan/render for profiling |
-| M7 | T-252 | F → A | A | active | V4→A3 detector `6b93460` passed both tempos. `642a3a6` → `74d6e9f` clocks reviewed and tested. Save/reopen and tick-2000 seek `0c0b2aa` → `fc7921f` passed. Registry and A7 pending |
+| V8 | T-250 | A | A | active | [Node approval](../evidence/T-250-review-linux.md) `6811286`. `0ba7c41` regeneration and `647f40c` local modulation print tests passed. External inputs, desktop save, freeze and opt-in export under review |
+| M2 | T-251 | A | A | active | [Prepared engine](../evidence/T-251-prepared-review.md) and [rack approval](../evidence/nl1-welcome-preflight-review.md). `2810c0e` guarded release profile passed. Audio leases plan/render for prepared playback guards |
+| M7 | T-252 | F → A | A | active | V4→A3 detector `6b93460` passed both tempos. Pattern binding `7a579a7` reviewed. Actual C1 rate edit `9408f64` misidentified beat 5. Retesting a rate-only edit `c689985` at both tempos; A7 integration pending |
 | A4 | T-253 | F | F + A | accepted | [Re-review](../evidence/T-253-review-linux.md) `206c659`; blended-peak rule and flat chroma fix `36ecfe4` → `597dd65`. All nine cases passed in `060d30a`, including exact flat chroma. Listening CLI `9bc24e3` |
 | X1 | T-254 | A | A | accepted | [DSP approval](../evidence/T-254-review-linux.md) `6c27a5b`; [host approval](../evidence/nl1-insert-host-review.md) `79bdfff`. Curves, crest and telemetry passed, including production dispatch `8bcbfda` with corrected source span |
 | X2 | T-255 | F → A | A | accepted | `9fd27ee` DSP approved. Shaper through `33bfeb7`. [Host review](../evidence/nl1-bass-host-review.md) `c01a0cb`; 120-frame PDC, bypass and partitions passed `c8b90d5` |
@@ -310,9 +310,9 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | G8 | T-264 | A | A | accepted | `900742f` seven procedural sounds. [Review](../evidence/nl1-editor-preflight-review.md) → `372729a` fresh output and exclusive WAVs, three tests and assets passed; [approval](../evidence/nl1-panels-preflight-review.md) `4f5f8a7` |
 | X9 | T-265 | A | A | accepted | [Identity finding](../evidence/nl1-clocked-identity-review.md) → `177583e` stable slot observers. [Re-review](../evidence/nl1-continuity-review.md) and fresh/carried reversal regression. Prepared observer handover `3ee7678` and [host approval](../evidence/nl1-playback-host-review.md) |
 | U3 | T-266 | A | A | accepted | `71a4fa9` registry help and offline guide packaging. Hover, F1 and registry coverage passed. 16 offline anchors checked; [review](../evidence/nl1-playback-host-review.md) `ea09167` |
-| U5 | T-267 | A → lead | A | active | `234e339` device controls passed. `e574d3b` live built-in traversal bounds and pre-modulation Flow base, awaiting tests and review |
-| U1 | T-268 | F → A | A | active | `10006bc` first-run style and tour. Four startup checks passed. Studio verifying first run and accessibility |
-| U2 | T-269 | F → A | A | active | `77edc4d` arrangement and device-slot drops, undo and style guard. `8664e6c` desktop dispatch. Rechecking keyboard and ComboBox labels |
+| U5 | T-267 | A → lead | A | active | `234e339` device controls passed. [Review](../evidence/nl1-profile-review.md) of `e574d3b` found EQ omitted. `ed47484` + `d093666` EQ controls and Shift transitions await recheck |
+| U1 | T-268 | F → A | A | active | `5c78e31` startup, tour, CLI and cancellation safeguards. Six startup tests passed; [first-run guide](../first-run.md). Factory demo coverage and final review pending |
+| U2 | T-269 | F → A | A | active | `8664e6c` desktop dispatch and `d61c1f8` native audition. Enter and drag tests passed. One unsaved-project prompt failure under investigation |
 
 ### Effects and styles design, routing graph · local acceptance
 
@@ -644,3 +644,11 @@ native preview, stale selection guard and one-step undo tests passed in
 `nl1-panorama-87896ce447`. The five recipes are in [routing.md](../routing.md).
 At `1ecb9a8` the browser uses the desktop action dispatcher. The correction
 to the unnamed selectors and this final hook need a combined recheck.
+
+### W2 · 44/64 NL1 accepted locally
+
+After `b4ac8c1` reviewed the corrected footer and send rows, the detached
+mixer's Linux scope is accepted. Keep J8 multi-monitor, DPI, restore and
+input checks open. The same review cleared the Q2 test design; its two
+handle slopes still need a real Windows recording device. The public preview
+at `1d97a8c` predates these changes. See [batch results](../evidence/next-level-nl1-linux.md).
