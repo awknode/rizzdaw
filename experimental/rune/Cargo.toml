@@ -8,6 +8,12 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
 
+[features]
+# The capture worker is shared with the desktop app through #[path] modules.
+# Its journey-only synthetic input path is compiled out here, but the feature
+# must exist in this crate for the cfgs in that shared source to be well-formed.
+journey-capture = []
+
 [dependencies]
 anyhow = "1"
 cpal = { version = "=0.18.2", features = ["realtime"] }

@@ -9,7 +9,7 @@ use rizz_core::edit::DeviceTarget;
 use rizz_core::params::{ParamDesc, ParamUnit};
 use rizz_core::{BuiltinKind, DeviceId, DeviceKind, DeviceSlot, Document};
 use rizzdaw_rune::design::{CAPTION, Direction, LABEL, NUMBER, SECTION, Tokens};
-use rune::{Color, El, LineCap, Phase, Shape, canvas, col, el, row, spacer, text};
+use rune::{Color, El, LineCap, Phase, ScrollSpec, Shape, canvas, col, el, row, spacer, text};
 
 use super::{Studio, art::Style, board};
 
@@ -294,6 +294,24 @@ pub(super) fn pedal_colors(kind: BuiltinKind) -> PedalColors {
         BuiltinKind::Equalizer => (0x4f5752, 0xc7e6bb),
         BuiltinKind::Filter => (0x46525a, 0x9ed4ff),
         BuiltinKind::Imager => (0x4c465a, 0xcfc4ff),
+        // NL1 bass processors stay in the drive-adjacent orange/red/rust
+        // family, split by hue and lightness so they do not read as copies
+        // of Saturation or Distortion on the board.
+        BuiltinKind::Squash => (0x7f4c17, 0xffb23f),
+        BuiltinKind::Shaper => (0x641d36, 0xff5e8a),
+        BuiltinKind::Crush => (0x4f2b1f, 0xff9270),
+        // Auto Filter belongs with the slate filter hardware but carries a
+        // cooler cyan accent than the static Filter pedal.
+        BuiltinKind::AutoFilter => (0x2e5060, 0x65d6e7),
+        // Pump and Transient are dynamics-adjacent graphite/olive hardware;
+        // their pale readout accents separate them from Compressor and Gate.
+        BuiltinKind::Pump => (0x24262b, 0xdbe4ef),
+        BuiltinKind::Transient => (0x3d4034, 0xd7e39a),
+        // Frequency Shifter and Formant sit beside the modulation family in
+        // indigo and magenta-violet rather than Chorus teal, Flanger blue or
+        // Phaser violet.
+        BuiltinKind::FreqShift => (0x272d68, 0x8792ff),
+        BuiltinKind::Formant => (0x5a2b60, 0xf09aff),
     };
     let enclosure = Color::srgb(enclosure);
     PedalColors {
@@ -461,7 +479,20 @@ fn wire_parameter_control(control: El, t: Tokens, spec: ParamControl) -> El {
         .key(format!("fx-param-{key}"))
         .role(if boolean { "switch" } else { "slider" })
         .label(desc.name)
-        .a11y_value(readout);
+        .a11y_value(readout)
+        .help(if boolean {
+            format!(
+                "{}. Press or use focused arrow keys to toggle. Double-click resets to {}.",
+                desc.name,
+                display(desc, desc.default)
+            )
+        } else {
+            format!(
+                "{}. Drag vertically; hold Shift for fine adjustment. Focused arrows or wheel step the value. Double-click resets to {}.",
+                desc.name,
+                display(desc, desc.default)
+            )
+        });
     control = if boolean {
         control.checked(value >= 0.5)
     } else {
@@ -902,6 +933,44 @@ fn pedal_motif(kind: BuiltinKind, colors: PedalColors, pedal_w: f32, pedal_h: f3
             ];
             shape = engraved(shape, points, 1.8, accent);
         }
+        // Compatibility pedals use one restrained circuit-rail engraving until
+        // their bespoke hardware motifs land. It is deliberately schematic —
+        // three stages on a signal rail — rather than a fake response curve.
+        BuiltinKind::Squash
+        | BuiltinKind::Shaper
+        | BuiltinKind::Crush
+        | BuiltinKind::AutoFilter
+        | BuiltinKind::Pump
+        | BuiltinKind::FreqShift
+        | BuiltinKind::Transient
+        | BuiltinKind::Formant => {
+            shape = shape.line(
+                [width * 0.10, cy],
+                [width * 0.90, cy],
+                1.1,
+                LineCap::Round,
+                faint,
+            );
+            for (stage, x) in [0.26_f32, 0.50, 0.74].into_iter().enumerate() {
+                let x = width * x;
+                let tall = height * if stage == 1 { 0.24 } else { 0.18 };
+                shape = shape
+                    .segment(
+                        [x, cy - tall],
+                        [x, cy + tall],
+                        if stage == 1 { 2.0 } else { 1.4 },
+                        LineCap::Round,
+                        if stage == 1 { accent } else { faint },
+                    )
+                    .segment(
+                        [x - width * 0.035, cy],
+                        [x + width * 0.035, cy],
+                        1.2,
+                        LineCap::Round,
+                        ink,
+                    );
+            }
+        }
     }
     canvas(shape)
         .size(width, height)
@@ -1003,7 +1072,7 @@ impl Rack<'_> {
                     .color(t.secondary)
                     .absolute(14., 15.),
             );
-        for (i, kind) in BuiltinKind::ALL.into_iter().enumerate() {
+        for (i, kind) in rizz_dsp::available_builtins().enumerate() {
             let key = kind.type_str().trim_start_matches("builtin.");
             let mut add = button(
                 t,
@@ -1981,6 +2050,77 @@ impl Rack<'_> {
         }
     }
 
+    /// Data-driven compatibility pedal for devices that do not have bespoke
+    /// hardware layouts yet. Every published descriptor remains editable with
+    /// the same knob control machinery as the bespoke pedals; large grids use
+    /// the pedal's own scroll viewport instead of overflowing the enclosure.
+    fn generic_layout(
+        &self,
+        kind: BuiltinKind,
+        s: &Studio,
+        slot: &DeviceSlot,
+        params: &'static [ParamDesc],
+        colors: PedalColors,
+        compact: bool,
+    ) -> El {
+        if params.is_empty() {
+            return col()
+                .items_center()
+                .justify_center()
+                .gap(if compact { 4.0 } else { 7.0 })
+                .child(text("Reserved built-in").font(SECTION).color(colors.ink))
+                .child(
+                    text(format!(
+                        "{} is preserved in projects, but this build does not publish an editable processor for it.",
+                        kind.label()
+                    ))
+                    .font(CAPTION)
+                    .color(colors.ink.mix(colors.enclosure, 0.28))
+                    .wrap(),
+                );
+        }
+
+        let (_, standard, small) = knob_sizes(compact);
+        let size = if params.len() <= 8 { standard } else { small };
+        let scrollable = if compact {
+            params.len() > 4
+        } else {
+            params.len() > 16
+        };
+        let mut grid = col()
+            .items_center()
+            .justify_center()
+            .gap(if compact { 5.0 } else { 9.0 });
+        if scrollable {
+            grid = grid.child(
+                text(format!(
+                    "{} controls   ·   wheel over empty enamel to scroll",
+                    params.len()
+                ))
+                .font(CAPTION)
+                .color(colors.ink.mix(colors.enclosure, 0.22)),
+            );
+        }
+        for chunk in params.chunks(4) {
+            let mut controls = Vec::with_capacity(chunk.len());
+            for desc in chunk.iter().copied() {
+                controls.push(self.knob(s, slot, desc, desc.name, size, colors));
+            }
+            grid = grid.child(self.control_row(controls, compact));
+        }
+        if !scrollable {
+            return grid;
+        }
+        col()
+            .key(format!("fx-generic-scroll-{}", kind.type_str()))
+            .role("group")
+            .label(format!("{} parameter grid", kind.label()))
+            .w_full()
+            .h_full()
+            .scroll(ScrollSpec::default())
+            .child(grid)
+    }
+
     /// First migrated pedal: the classic drive box. Hero drive in the middle,
     /// tone and output at its sides, mode and parallel mix as smaller controls.
     fn saturation_layout(
@@ -2065,6 +2205,14 @@ impl Rack<'_> {
             BuiltinKind::Multiband => self.multiband_layout(s, slot, params, colors, compact),
             BuiltinKind::Limiter => self.limiter_layout(s, slot, params, colors, compact),
             BuiltinKind::Imager => self.imager_layout(s, slot, params, colors, compact),
+            BuiltinKind::Squash
+            | BuiltinKind::Shaper
+            | BuiltinKind::Crush
+            | BuiltinKind::AutoFilter
+            | BuiltinKind::Pump
+            | BuiltinKind::FreqShift
+            | BuiltinKind::Transient
+            | BuiltinKind::Formant => self.generic_layout(kind, s, slot, params, colors, compact),
         }
     }
 
@@ -2432,6 +2580,35 @@ mod tests {
         assert!(value(&rt, "phase_invert_l") < 0.5);
         key_press(&mut rt, Key::Right, false);
         assert!(value(&rt, "phase_invert_l") >= 0.5);
+        Ok(())
+    }
+
+    #[test]
+    fn nl1_generic_pedals_render_descriptor_controls() -> anyhow::Result<()> {
+        let mut rt = test_runtime()?;
+        rt.click("fx-next-track");
+        // Reserved NL1 wire identities stay out of the insertion library until
+        // their processors exist; implemented devices use the generic pedal.
+        for reserved in ["fx-add-freq_shift", "fx-add-transient", "fx-add-formant"] {
+            assert!(rt.find(reserved).is_none(), "{reserved} should be hidden");
+        }
+        for (key, kind) in [
+            ("squash", BuiltinKind::Squash),
+            ("shaper", BuiltinKind::Shaper),
+            ("crush", BuiltinKind::Crush),
+            ("auto_filter", BuiltinKind::AutoFilter),
+            ("pump", BuiltinKind::Pump),
+        ] {
+            rt.click(&format!("fx-add-{key}"));
+            let slot = rt.state.song.doc().tracks()[1].devices()[0].clone();
+            assert_eq!(slot.kind(), &DeviceKind::Builtin(kind));
+            let descs = rizz_dsp::builtin_params(kind);
+            assert!(!descs.is_empty());
+            let control = format!("fx-param-{}", descs[0].key);
+            assert!(rt.find(&control).is_some(), "missing {control}");
+            rt.click("fx-remove");
+        }
+        assert!(rt.state.song.doc().tracks()[1].devices().is_empty());
         Ok(())
     }
 
