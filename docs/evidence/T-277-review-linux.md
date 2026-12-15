@@ -168,3 +168,28 @@ scheduling and differences between loops. Sharing one Basic bank cut median
 cold preparation from 19.922 to 2.799 ms and matched the eight independent
 banks' stereo hash. Direct render time was similar (5.707 vs 5.636 ms).
 J1 remains below 40× offline and Heavy exceeds the 10 ms device period.
+
+## Sixth pass · interrupted ramps and oscillator morph cache
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py forgesix` tested
+`03c09ed718c9b1220f06df1a97737dec3f2ebb6d` in `nl1-forgesix-69874496d3`.
+**257 passed, zero failed, one ignored**, including the independent stereo
+test, allocation guards, release Forge and filter tests. Workspace and perf
+formatting and strict Clippy passed. All 20 stereo outputs matched the
+frozen reference, zero differing samples. The benchmark workload is unchanged.
+
+| Production fixture | Pass | Offline × | Callback mean ms | Max ms | One core % |
+|---|---:|---:|---:|---:|---:|
+| J1 | 1 | 28.760 | 0.352915 | 1.380474 | 3.529 |
+| J1 | 2 | 29.649 | 0.360196 | 5.078392 | 3.602 |
+| J1 | 3 | 29.521 | 0.355253 | 0.631106 | 3.553 |
+| Heavy | 1 | 0.867 | 11.416846 | 28.217101 | 114.168 |
+| Heavy | 2 | 0.868 | 11.242992 | 16.062090 | 112.430 |
+| Heavy | 3 | 0.861 | 11.704512 | 53.623136 | 117.045 |
+
+Production medians do not establish an improvement over pass five. The
+separate `forge-profile` diagnostic reported 0.328190 ms/block for J1
+direct nodes, 5.858504 ms for Heavy dry and a paired +4.633526 ms for
+Shaper. Diagnostic J1 pass two reached 6.995% core and a 28.896 ms maximum.
+Keep both the missed deadlines and offline target open. The subsequent
+Shaper interpolation experiments are outside this build.
