@@ -42,6 +42,7 @@ pub mod equalizer;
 mod filter;
 pub mod flanger;
 pub mod forge;
+pub mod formant;
 pub mod freq_shift;
 mod gain_pan;
 pub mod gate;
