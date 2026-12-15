@@ -87,6 +87,40 @@ fn flac_round_trip_16_and_24_bit() {
 }
 
 #[test]
+fn preview_flac_caps_real_frames_at_packet_boundaries_without_limiting_import() {
+    use rizz_media::decode::{Preview, decode_preview};
+    use std::sync::atomic::AtomicBool;
+    let dir = TempDir::new("preview-flac");
+    let path = dir.file("long.flac");
+    let cancel = AtomicBool::default();
+    // Neither six nor 24 seconds coincides with a 4096-frame block at 8 kHz.
+    for frames in [192_000, 192_001] {
+        let left = sine(220., 0.5, 8000, frames);
+        let right = noise(7, 0.25, frames);
+        write_flac(&path, &[left, right], 8000, 16).unwrap();
+        let shot = decode_preview(&path, Preview::OneShot, &cancel).unwrap();
+        let full = decode_file(&path).unwrap();
+        assert_eq!(full.buffer.frames(), frames);
+        assert_eq!(shot.native_rate(), 8000);
+        assert_eq!(shot.buffer.frames(), 48_000);
+        for ch in 0..2 {
+            assert_eq!(shot.buffer.channel(ch), &full.buffer.channel(ch)[..48_000]);
+        }
+        let cycle = decode_preview(&path, Preview::Loop, &cancel);
+        if frames == 192_000 {
+            assert_eq!(cycle.unwrap().buffer, full.buffer);
+        } else {
+            assert!(matches!(cycle, Err(MediaError::Unsupported(e)) if e.contains("24 seconds")));
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+    assert!(matches!(
+        decode_preview(&path, Preview::OneShot, &AtomicBool::new(true)),
+        Err(MediaError::Cancelled)
+    ));
+}
+
+#[test]
 fn flac_mono_short() {
     let dir = TempDir::new("flac-mono");
     let sig = dc(0.25, 100);

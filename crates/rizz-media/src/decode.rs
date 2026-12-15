@@ -8,6 +8,7 @@
 use std::fs::File;
 use std::io::{Cursor, ErrorKind};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymError;
@@ -108,7 +109,71 @@ pub fn decode_file_with_progress(
 ) -> Result<DecodedAudio, MediaError> {
     let file = File::open(path)?;
     let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
-    decode_stream(path, mss, None, progress)
+    decode_stream(path, mss, None, None, progress)
+}
+
+/// Browser-only native PCM policy. Never use a partial preview for import.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preview {
+    /// Stop at the first six seconds, including a partial final packet.
+    OneShot,
+    /// Reject a loop exceeding 24 seconds instead of cutting it short.
+    Loop,
+}
+
+/// Decode an audition on a worker. Bound retained planes by actual decoded
+/// frames, independently of header duration or compression ratio. Codec and
+/// container allocations precede packet inspection and are not bounded here.
+///
+/// # Errors
+/// As for [`decode_file_with_progress`], plus cancellation, format changes,
+/// rates outside 8–192 kHz and preview packet or duration limits.
+pub fn decode_preview(
+    path: &Path,
+    mode: Preview,
+    cancel: &AtomicBool,
+) -> Result<DecodedAudio, MediaError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(MediaError::Cancelled);
+    }
+    let file = File::open(path)?;
+    let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
+    decode_stream(path, mss, None, Some((mode, cancel)), &mut |_| true)
+}
+
+impl Preview {
+    fn limit(self, rate: u32) -> Result<usize, MediaError> {
+        if !(8_000..=192_000).contains(&rate) {
+            return Err(MediaError::Unsupported(
+                "unsupported preview sample rate".into(),
+            ));
+        }
+        Ok(rate as usize
+            * match self {
+                Self::OneShot => 6,
+                Self::Loop => 24,
+            })
+    }
+
+    fn packet(
+        self,
+        limit: usize,
+        retained: usize,
+        planes: usize,
+        frames: usize,
+    ) -> Result<usize, MediaError> {
+        // Conversion copies every source plane, including channels we drop.
+        if planes == 0 || planes > 32 || frames > 262_144 / planes {
+            return Err(MediaError::Unsupported("preview packet too large".into()));
+        }
+        let remaining = limit.saturating_sub(retained);
+        if self == Self::Loop && frames > remaining {
+            return Err(MediaError::Unsupported(
+                "use loops up to 24 seconds for preview".into(),
+            ));
+        }
+        Ok(frames.min(remaining))
+    }
 }
 
 pub(crate) fn decode_snapshot(
@@ -120,13 +185,14 @@ pub(crate) fn decode_snapshot(
         Box::new(Cursor::new(bytes)),
         MediaSourceStreamOptions::default(),
     );
-    decode_stream(path, mss, Some(expected), &mut |_| true)
+    decode_stream(path, mss, Some(expected), None, &mut |_| true)
 }
 
 fn decode_stream(
     path: &Path,
     mss: MediaSourceStream,
     expected: Option<&rizz_core::MediaRef>,
+    preview: Option<(Preview, &AtomicBool)>,
     progress: &mut dyn FnMut(f32) -> bool,
 ) -> Result<DecodedAudio, MediaError> {
     let mut hint = Hint::new();
@@ -161,6 +227,12 @@ fn decode_stream(
     let track_id = track.id;
     let expected_frames = track.num_frames;
 
+    if let Some((mode, _)) = preview
+        && let Some(rate) = params.sample_rate.filter(|&r| r != 0)
+    {
+        mode.limit(rate)?;
+    }
+
     let mut decoder = symphonia::default::get_codecs()
         .make_audio_decoder(&params, &AudioDecoderOptions::default())
         .map_err(map_err)?;
@@ -172,16 +244,28 @@ fn decode_stream(
     let mut skipped = 0u64;
     let mut decoded_packets = 0u64;
     let mut frames = 0u64;
+    let mut preview_packets = 0;
 
     loop {
+        if preview.is_some_and(|(_, cancel)| cancel.load(Ordering::Relaxed)) {
+            return Err(MediaError::Cancelled);
+        }
         let packet = match format.next_packet() {
             Ok(Some(p)) => p,
             Ok(None) => break,
             // A truncated final packet ends the stream.
             Err(SymError::IoError(e)) if e.kind() == ErrorKind::UnexpectedEof => break,
-            Err(SymError::ResetRequired) => break,
+            Err(SymError::ResetRequired) if preview.is_none() => break,
             Err(e) => return Err(map_err(e)),
         };
+        if preview.is_some() {
+            preview_packets += 1;
+            if preview_packets > 1024 {
+                return Err(MediaError::Unsupported(
+                    "too many packets for preview".into(),
+                ));
+            }
+        }
         if packet.track_id != track_id {
             continue;
         }
@@ -197,6 +281,40 @@ fn decode_stream(
                     source_channels = planes as u16;
                 }
                 let keep = planes.min(MAX_CHANNELS);
+                if let Some((mode, cancel)) = preview {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(MediaError::Cancelled);
+                    }
+                    let limit = mode.limit(sample_rate)?;
+                    if spec.rate() != sample_rate || planes != usize::from(source_channels) {
+                        return Err(MediaError::Unsupported("changing preview format".into()));
+                    }
+                    let take = mode.packet(limit, frames as usize, planes, buf.frames())?;
+                    if take == 0 {
+                        continue;
+                    }
+                    buf.copy_to_vecs_planar::<f32>(&mut scratch);
+                    if out.is_empty() {
+                        out.resize_with(keep, Vec::new);
+                    }
+                    for (i, dst) in out.iter_mut().enumerate() {
+                        let src = scratch
+                            .get(i)
+                            .and_then(|p| p.get(..take))
+                            .ok_or_else(|| MediaError::Corrupt("short preview plane".into()))?;
+                        if dst.len() + take > dst.capacity() {
+                            let capacity = (dst.len() * 2).max(dst.len() + take).min(limit);
+                            dst.try_reserve_exact(capacity - dst.len())
+                                .map_err(|_| MediaError::Corrupt("preview PCM too large".into()))?;
+                        }
+                        dst.extend_from_slice(src);
+                    }
+                    frames += take as u64;
+                    if mode == Preview::OneShot && frames as usize == limit {
+                        break;
+                    }
+                    continue;
+                }
                 if let Some(saved) = expected
                     && (spec.rate() != saved.native_rate()
                         || keep != usize::from(saved.channels())
@@ -233,7 +351,9 @@ fn decode_stream(
                     return Err(MediaError::Cancelled);
                 }
             }
-            Err(SymError::DecodeError(_)) | Err(SymError::IoError(_)) => skipped += 1,
+            Err(SymError::DecodeError(_)) | Err(SymError::IoError(_)) if preview.is_none() => {
+                skipped += 1
+            }
             Err(e) => return Err(map_err(e)),
         }
     }
@@ -279,10 +399,25 @@ fn decode_stream(
 
 #[cfg(test)]
 mod tests {
+    use super::Preview;
     use symphonia::core::codecs::audio::well_known::{
         CODEC_ID_FLAC, CODEC_ID_MP3, CODEC_ID_PCM_F32LE, CODEC_ID_PCM_F64LE, CODEC_ID_PCM_S16LE,
         CODEC_ID_PCM_S24LE, CODEC_ID_PCM_S32LE, CODEC_ID_VORBIS,
     };
+
+    #[test]
+    fn preview_checks_all_source_planes_before_converting_a_packet() {
+        let mode = Preview::Loop;
+        assert!(mode.limit(7999).is_err());
+        assert!(mode.limit(192001).is_err());
+        assert_eq!(mode.limit(192000).unwrap(), 4_608_000);
+        assert_eq!(Preview::OneShot.limit(192000).unwrap(), 1_152_000);
+        assert_eq!(mode.packet(192000, 0, 4, 65536).unwrap(), 65536);
+        assert!(mode.packet(192000, 0, 4, 65537).is_err());
+        assert!(mode.packet(192000, 0, 0, 0).is_err());
+        assert!(mode.packet(192000, 0, 33, 1).is_err());
+        assert!(mode.packet(192000, 192000, 2, 1).is_err());
+    }
 
     /// MP3 and OGG Vorbis cannot be produced by test code (no encoder with an
     /// allowed license), so at least verify the decoders are compiled in
