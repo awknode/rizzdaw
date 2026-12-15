@@ -1045,10 +1045,26 @@ mod tests {
                 inputs[0].offset = if at < 90 { 0.12 } else { -0.08 };
                 inputs[5].base_plain = if at < 140 { 0. } else { 0.6 };
                 inputs[2].offset = if at % 70 < 30 { 0.1 } else { 0. };
+                inputs[1].offset = -0.125;
+                inputs[6].base_plain = 0.003;
             }
         }
-        let make = || {
+        let make = |rate, parallel| {
             let mut p = Patch::wobble();
+            p.parallel = parallel;
+            p.envelopes[0].release_s = 0.005;
+            p.routes[4] = Some(Route {
+                source: Source::Constant,
+                via: None,
+                dest: ParamId(1),
+                depth: 0.125,
+            });
+            p.routes[5] = Some(Route {
+                source: Source::Lfo(1),
+                via: Some(Source::Key),
+                dest: ParamId(4),
+                depth: 0.15,
+            });
             p.global[2] = false;
             p.lfos[2].origin = Origin::Note;
             p.routes[1] = Some(Route {
@@ -1079,7 +1095,7 @@ mod tests {
                 note_tick: 0,
             };
             ForgeNode::prepare(
-                ConstantTempoMap::new(TempoBpm::DEFAULT, 48000).unwrap(),
+                ConstantTempoMap::new(TempoBpm::DEFAULT, rate).unwrap(),
                 p,
                 &[
                     a,
@@ -1095,21 +1111,51 @@ mod tests {
             )
             .unwrap()
         };
-        let mut fast = make();
-        let mut reference = make();
-        reference.dependencies.local.fill(true);
-        reference.dependencies.env.fill(true);
-        reference.dependencies.lfo.fill(true);
-        let times: Vec<_> = (0..450).chain(190..1050).collect();
-        let mut expected = vec![0.; times.len()];
-        let mut actual = expected.clone();
-        let mut right = actual.clone();
-        crate::alloc_guard::assert_no_alloc(|| {
-            reference.render_with(&times, &mut expected, &mut right, &mut Motion);
-            fast.render_with(&times, &mut actual, &mut right, &mut Motion);
-        });
-        assert!(expected.iter().any(|x| x.abs() > 0.001));
-        assert_eq!(actual, expected);
+        for (rate, parallel, split) in [(44100, false, 360), (48000, true, 379)] {
+            let mut fast = make(rate, parallel);
+            let mut swapped = make(rate, parallel);
+            let mut reference = make(rate, parallel);
+            reference.dependencies.local.fill(true);
+            reference.dependencies.env.fill(true);
+            reference.dependencies.lfo.fill(true);
+            let times: Vec<_> = (0..450).chain(190..1300).collect();
+            let mut expected = vec![0.; times.len()];
+            let mut actual = expected.clone();
+            let mut right = actual.clone();
+            let mut expected_right = actual.clone();
+            crate::alloc_guard::assert_no_alloc(|| {
+                reference.render_with(&times, &mut expected, &mut expected_right, &mut Motion);
+                fast.render_with(
+                    &times[..split],
+                    &mut actual[..split],
+                    &mut right[..split],
+                    &mut Motion,
+                );
+                // Oscillator two has completed N-1 steps of its five ms opening.
+                assert!(swapped.transfer_from(&mut fast));
+                swapped.render_with(
+                    &times[split..],
+                    &mut actual[split..],
+                    &mut right[split..],
+                    &mut Motion,
+                );
+            });
+            assert!(expected.iter().any(|x| x.abs() > 0.001));
+            assert!(
+                expected
+                    .iter()
+                    .zip(&expected_right)
+                    .any(|(l, r)| (l - r).abs() > 1e-5)
+            );
+            assert!(!swapped.has_pending_tail());
+            for (a, b) in actual
+                .iter()
+                .chain(&right)
+                .zip(expected.iter().chain(&expected_right))
+            {
+                assert_eq!(a.to_bits(), b.to_bits());
+            }
+        }
     }
 
     #[test]
