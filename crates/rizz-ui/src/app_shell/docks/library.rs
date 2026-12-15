@@ -224,6 +224,12 @@ impl Results {
         // show_rows builds an overscan row even when its centre is outside
         // the pointer clip. Bound the tools (including the optional wave)
         // before allocating results above the mixer, not just their labels.
+        // Capture the viewport before the tools' minimum width can expand
+        // the parent layout. An oversized row also moves its trailing button.
+        let viewport_right = ui
+            .available_rect_before_wrap()
+            .right()
+            .min(ui.clip_rect().right());
         let reserve = 2. * (ROW_HEIGHT + ui.spacing().item_spacing.y);
         let changed = egui::ScrollArea::vertical()
             .id_salt("library tools")
@@ -243,11 +249,14 @@ impl Results {
             scroll = scroll.vertical_scroll_offset(0.);
         }
         scroll.show_rows(ui, ROW_HEIGHT, self.rows.len(), |ui, rows| {
+            let visible = (viewport_right - ui.cursor().left()).max(0.);
+            ui.set_max_width(ui.available_width().min(visible));
             for row in rows {
                 let sample = &view.samples[self.rows[row]];
                 // Pointer and focus events refer to the previous layout. Never
                 // transfer the activation to a replacement at the same index.
                 ui.push_id(&sample.path, |ui| {
+                    ui.set_max_width(ui.available_width().min(visible));
                     sample.row(ui, view, popup || changed, actions)
                 });
             }
