@@ -269,3 +269,49 @@ fn routing_v2_eight_sends_returns_and_duck_survive_a_rune_save_copy() -> Result<
     );
     Ok(())
 }
+
+#[test]
+fn routing_v1_examples_keep_legacy_wire_shape_and_reader_behavior() -> Result<()> {
+    let scratch = Scratch::new("routing-v1")?;
+    let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/afterglow");
+    for entry in fs::read_dir(&example)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            fs::copy(entry.path(), scratch.0.join(entry.file_name()))?;
+        }
+    }
+    let source = scratch.0.join("Afterglow-Mix.rizz.json");
+    let before_wire: Value = serde_json::from_str(&fs::read_to_string(&source)?)?;
+
+    let ctl = Controller::open(&source, true)?;
+    let chords = ctl.project().tracks()[2].clone();
+    let legacy = mix::Patch::read(&chords).map_err(anyhow::Error::msg)?;
+    assert_eq!(legacy.version, 1);
+    assert!(legacy.send.is_some());
+    assert_eq!(legacy.send_db, -9.0);
+    assert_eq!(legacy.volume.len(), 4);
+    let promoted = v2::Patch::read(&chords).map_err(anyhow::Error::msg)?;
+    assert_eq!(promoted.version, 2);
+    assert_eq!(promoted.sends.len(), 1);
+    assert_eq!(promoted.sends[0].tap, v2::Tap::PostFader);
+
+    let copy = ctl.save_copy()?;
+    let after_wire: Value = serde_json::from_slice(&container::decode(&fs::read(&copy)?)?)?;
+    let before_tracks = before_wire["project"]["tracks"].as_array().unwrap();
+    let after_tracks = after_wire["project"]["tracks"].as_array().unwrap();
+    assert_eq!(before_tracks.len(), after_tracks.len());
+    for (before, after) in before_tracks.iter().zip(after_tracks) {
+        assert_eq!(after["org.rizzdaw.mix"], before["org.rizzdaw.mix"]);
+    }
+
+    let reopened = Controller::open(&copy, true)?;
+    for (before, after) in ctl
+        .project()
+        .tracks()
+        .iter()
+        .zip(reopened.project().tracks())
+    {
+        assert_eq!(after.passthrough(), before.passthrough());
+    }
+    Ok(())
+}
