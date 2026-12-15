@@ -8,6 +8,8 @@ use rizz_core::{Passthrough, Track};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+pub mod capture;
+
 pub const KEY: &str = "org.rizzdaw.rack-macro-lanes";
 const LIMIT: usize = 1024 * 1024;
 
@@ -26,6 +28,16 @@ pub struct Lane {
 }
 
 impl Lane {
+    fn validate_points(&self) -> Result<(), String> {
+        if !(1..=MAX_POINTS).contains(&self.points.len())
+            || !self.points.iter().all(valid)
+            || self.points.windows(2).any(|w| w[0].tick >= w[1].tick)
+        {
+            return Err("Use 1–4096 increasing ticks with values in 0..1".into());
+        }
+        Ok(())
+    }
+
     pub fn at(&self, tick: i64) -> Option<f64> {
         automation::evaluate(&self.points, tick)
     }
@@ -89,12 +101,7 @@ impl Lanes {
                 return Err("Duplicate macro lane".into());
             }
             seen[i] = true;
-            if !(1..=MAX_POINTS).contains(&lane.points.len())
-                || !lane.points.iter().all(valid)
-                || lane.points.windows(2).any(|w| w[0].tick >= w[1].tick)
-            {
-                return Err("Use 1–4096 increasing ticks with values in 0..1".into());
-            }
+            lane.validate_points()?;
         }
         Ok(())
     }
