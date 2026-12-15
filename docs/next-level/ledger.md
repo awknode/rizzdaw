@@ -97,7 +97,7 @@ scheduled separately, at most four jobs across the host.
 | G0 | T-220 | A | A | accepted | Validation and budget fixes `25491f5`, [re-review](../evidence/T-220-review-linux.md) `e6f1b8d`, staged `a24c68f` + [CR-017](../changes/CR-017.md) |
 | U0 | T-221 | A | A | accepted | Hidden Filter gesture `4adba94`, 24 unit and 11 view tests; [25 ranked findings](../evidence/T-221-ux-audit.md) and [re-review](../evidence/T-221-review-linux.md) `fcad558`; `291875b` → `06f889c` |
 | K8 | T-222 | F | F | accepted | Corrected split builds, cycles and CLI tests `470cbed`, [approval](../evidence/T-222-review-linux.md) `01a65eb`, merged `5d3248c`; 7 Studio generator tests passed at `fa8e817` |
-| T5 | T-223 | F → A | lead | review | NL2 `9081c5e` stages one undo across clips, loops, lanes and cue sheets. `e673e64` passed 20 desktop tests and strict Clippy on rerun. Later `56936ae` Forge automation guard awaits execution |
+| T5 | T-223 | F → A | lead | review | NL2 `5a7d556` passed 64 tests plus strict Clippy, one release profile ignored. v2 timeline, paired-clip and late Forge automation cases confirmed; staged for NL2 integration |
 | D2 | T-224 | I | A | active | [Windows worksheet](../handoff/next-level-nl1-windows.md) and [sidechain and mixer captures](../evidence/nl1-visuals). Eight J1 projects verified at `9d52486`. All 14 PowerShell blocks parsed at `fc84c9a`. Native execution still required |
 
 ### Routing and windows · 2026-12-14
@@ -852,3 +852,23 @@ the published acceptance rows, worktree contents and active processes.
 Dry runs and SHA-pinned removal succeeded for T-267 `7b0040c`, T-250
 `ba9c276` and T-271 `546f3aa` (273,520 KiB total). Rechecked that all three
 local branch tips are retained and ancestors of the published preview.
+
+### Timeline and optimized Forge review · 2026-12-15
+
+The `timeline` rerun (`nl1-timeline-d82a1d4451`, `5a7d556` over `4364ccc`)
+passed 9 controller/UI, 26 arrange/live-parameter, and 29 engine tests.
+One release-only profile was ignored. Formatting and strict UI/desktop
+Clippy passed. The lead reviewed the v2 reader/writer and checked the
+partner test before clip transformation. A pair must move, copy or be
+removed together. Unsupported partial edits abort before any history
+entry. The mixed v1/v2 undo case retains sends and detector keys. Rendered
+44.1 kHz cuts inside fades and late Forge automation guards passed. Long
+ramps use anchor timing rather than inserted boundary samples. Origin holds
+`5a7d55678d90ad37c88f8db819c4c38ff8fcd05e` on T-223 for NL2.
+
+The independent V13 review of `fa2ff27` found no static hot-path blocker.
+The same optimized arithmetic was used by both arms of one test, and one
+matrix test retained only a left-channel reference. The lead queued a
+separate release comparison against `b75e376` with an identical probe in
+two isolated source archives. The comparison checks both channels including
+signed zero. Measurements and acceptance are pending.
