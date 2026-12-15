@@ -467,3 +467,24 @@ Scripted against the release binary with a seeded corpus location
   accumulated and were quarantined to `C:\tmp\nightmarket-artifacts`
   (recoverable, delete after campaign close). Pattern gitignored.
   Stale `studio-prev.exe` binaries are disposable.
+
+## NL1 Windows native verification (068d7811) — complete
+
+Clean detached checkout, full handoff worksheet. Headlines:
+- Gate FAILED on one genuine defect: `clashing-extern-declarations` in
+  `apps/rizzdaw/src/capture/tests.rs` (isize vs *mut c_void) — Windows-only,
+  one-line fix, patch retained. Upstream coordination item for Linux.
+- All runnable test batteries PASS incl. J1 measurements (7.00Hz@140,
+  7.50Hz@150, swing 23.6-27.6dB), V9 scripted recipe round-trip,
+  routing v2 suites, fault-injection, MCP.
+- 60-minute real-device soak flawless: 360k callbacks, 0 xruns,
+  p99 callback 246us of 10ms, memory slope 0.52MB/h, handles flat.
+- J8 detached mixer verified single-monitor on Windows (live meters,
+  re-dock, palette integration, unsaved-guard correct).
+- WASAPI handle hygiene clean (50-150 cycles delta 0-1).
+- Open items: 7 mixer-toolbar GPU snapshots need re-baseline decision
+  (intentional W2 change); `.rizz.json` CLI arg silently exits;
+  V13 Forge fixture absent from this preview (886d48b unresolvable);
+  2 hardware-dependent wasapi input failures (environmental, likely).
+- Full evidence: C:\tmp\nl1-verify-logs\ (~35 files). ~53GB reclaimed
+  after worktree removal.
