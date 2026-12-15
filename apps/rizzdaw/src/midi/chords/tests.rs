@@ -1,0 +1,91 @@
+use super::*;
+
+#[test]
+fn c_major_voicings_and_inversions() {
+    let p = Pattern {
+        scale: Scale::Major,
+        ..Pattern::default()
+    };
+    let mut s = Stamp::default();
+    for (voice, expected) in [
+        (Voice::Close, [60, 64, 67]),
+        (Voice::Open, [60, 67, 76]),
+        (Voice::Drop2, [52, 60, 67]),
+        (Voice::Spread, [48, 64, 79]),
+    ] {
+        s.voice = voice;
+        assert_eq!(s.keys(&p).unwrap(), expected);
+    }
+    s.voice = Voice::Close;
+    for (q, expected) in [
+        (Quality::Sus2, vec![60, 62, 67]),
+        (Quality::Sus4, vec![60, 65, 67]),
+        (Quality::Add9, vec![60, 64, 67, 74]),
+        (Quality::Seventh, vec![60, 64, 67, 71]),
+    ] {
+        s.quality = q;
+        assert_eq!(s.keys(&p).unwrap(), expected);
+    }
+    s.inversion = 3;
+    assert_eq!(s.keys(&p).unwrap(), [71, 72, 76, 79]);
+    s.degree = 2;
+    s.inversion = 1;
+    assert_eq!(s.keys(&p).unwrap(), [65, 69, 72, 74]);
+    assert_eq!(name(&s.keys(&p).unwrap()), "Dm7");
+}
+
+#[test]
+fn strum_rounds_absolute_starts_and_keeps_release() {
+    let p = Pattern::default();
+    for down in [true, false] {
+        let s = Stamp {
+            ms: 120,
+            down,
+            ..Stamp::default()
+        };
+        let out = s.stage(&p, 120., &[1]).unwrap();
+        assert_eq!(
+            out.notes.iter().map(|n| n.start).collect::<Vec<_>>(),
+            [0, 115, 230]
+        );
+        assert_eq!(out.notes[0].key, if down { 67 } else { 60 });
+        assert!(out.notes.iter().all(|n| n.start + n.duration == 960));
+        assert_eq!(lane(&out), [(0, "C".to_owned())]);
+    }
+}
+
+#[test]
+fn f_minor_progression_is_one_edit_or_none() {
+    let mut studio = MidiStudio::default();
+    studio.pattern.scale = Scale::Minor;
+    studio.pattern.root = 5;
+    let original = studio.pattern.clone();
+    let progression = [1, 6, 3, 7];
+    assert!(
+        studio
+            .stamp(
+                Stamp {
+                    beat: 7,
+                    ..Stamp::default()
+                },
+                120.,
+                &progression
+            )
+            .is_err()
+    );
+    assert!(studio.undo.is_empty());
+    assert_eq!(studio.pattern, original);
+    studio.stamp(Stamp::default(), 120., &progression).unwrap();
+    assert_eq!(
+        studio
+            .pattern
+            .notes
+            .iter()
+            .map(|n| n.key)
+            .collect::<Vec<_>>(),
+        [65, 68, 72, 73, 77, 80, 68, 72, 75, 75, 79, 82]
+    );
+    assert_eq!(studio.undo.len(), 1);
+    studio.history(false);
+    assert_eq!(studio.pattern, original);
+}
