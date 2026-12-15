@@ -49,7 +49,7 @@ pub(crate) fn bind(
             match rule {
                 "clip_floor" => clip_floor(track, &args),
                 "place_fill" => place_fill(track, &args),
-                "duck" => duck(track, source(doc, &args["key"])?, &args),
+                "duck" => duck(doc, track, source(doc, &args["key"])?, &args),
                 "insert" => insert(doc, track, template, &args),
                 "vowel" => motion::vowel(track, template, &args),
                 _ => Err("unsupported intent rule".into()),
@@ -155,7 +155,7 @@ fn place_fill(track: &Track, args: &Value) -> Actions {
     ])
 }
 
-fn duck(track: &Track, key: &Track, args: &Value) -> Actions {
+fn duck(doc: &Document, track: &Track, key: &Track, args: &Value) -> Actions {
     if track.id() == key.id() {
         return Err("choose distinct bass and kick tracks".into());
     }
@@ -165,22 +165,24 @@ fn duck(track: &Track, key: &Track, args: &Value) -> Actions {
     }
     let depth = args["depth_db"].as_i64().ok_or("missing duck amount")? as f32;
     // Sort local intervals only; the document need not store its clips in time order.
-    let intervals = |t: &Track| {
-        let mut spans: Vec<_> = t
-            .clips()
-            .iter()
-            .filter(|c| c.gain_db().get().is_finite())
-            .map(|c| {
-                let at = c.start().get();
-                (at, at.saturating_add(c.length().get()))
-            })
-            .collect();
+    let intervals = |t: &Track| -> Result<Vec<(i64, i64)>, String> {
+        let span = |c: &rizz_core::Clip| {
+            let at = c.start().get();
+            c.gain_db()
+                .get()
+                .is_finite()
+                .then_some((at, at.saturating_add(c.length().get())))
+        };
+        let mut spans: Vec<_> = match motion::score(doc, t)? {
+            Some(score) => score.clips.iter().filter_map(span).collect(),
+            None => t.clips().iter().filter_map(|c| span(c)).collect(),
+        };
         spans.sort_unstable();
-        spans
+        Ok(spans)
     };
-    let beats = intervals(key);
+    let beats = intervals(key)?;
     let mut i = 0;
-    for (a, b) in intervals(track) {
+    for (a, b) in intervals(track)? {
         while i < beats.len() && beats[i].1 <= a {
             i += 1;
         }

@@ -182,34 +182,103 @@ fn talking_bass_recognizes_a7_formant_motion_by_destination_and_rate() {
     );
 }
 
-#[test]
-fn build_signature_requires_both_the_score_and_the_drum_snapshot() {
-    use rizz_engine::rack::Rack;
+// A structurally valid score with one bar of wrapper padding on either side.
+fn printed(name: &str, shape: &str, duration: i64) -> (Document, Track, MediaId) {
     let (doc, track) = fixture();
     let media = track.clips()[0].media();
     let device = DeviceId::new();
     let lane = |target: &str, low: f64, high: f64| {
         json!({"target":target,"points":[
-        {"tick":3840,"value":low,"shape":"linear"},{"tick":19199,"value":high,"shape":"linear"}]})
+        {"tick":3840,"value":low,"shape":shape},{"tick":19199,"value":high,"shape":"linear"}]})
     };
     let fields = json!({"org.rizzdaw.forge":{"id":device,"version":1,"enabled":true,"patch":{"version":1,"set":{"osc1.table":"White Rapids","osc2.level":0.}}},
         "org.rizzdaw.forge-lanes":{"version":1,"lanes":[lane("forge.filter1.cutoff",160.,14000.),lane("forge.osc1.level",0.01,0.42),lane("forge.osc1.pos",0.1,0.95)]}});
-    let score = json!({"org.rizzdaw.forge-score":{"version":1,"device":device,"clips":[{"start":3840,"length":15360}]}});
-    let make = |name: &str, data: Value| {
-        let clip = Clip::new(ClipId::new(), media, Ticks(3840), Ticks(15360))
-            .unwrap()
-            .with_passthrough(Passthrough::from_json(data.to_string()));
-        Track::new(TrackId::new(), name, Rgb::new(0, 0, 0)).with_clip(clip.into())
-    };
-    let rise =
-        make("FX Rise 2", score).with_passthrough(Passthrough::from_json(fields.to_string()));
-    let doc = doc.with_track(rise.into());
+    let pattern = json!({"org.rizzdaw.pattern":{"version":1,"instrument":"synth","midi":{
+        "version":1,"bars":4,"step":240,"root":0,"scale":"Chromatic","tone":"Silk",
+        "notes":[{"start":0,"duration":duration,"key":48,"velocity":100}]}}});
+    let source = Clip::new(ClipId::new(), media, Ticks(3840), Ticks(15360))
+        .unwrap()
+        .with_passthrough(Passthrough::from_json(pattern.to_string()));
+    let score = rizz_engine::forge_score::extension(
+        &doc,
+        device,
+        &[source],
+        Blake3Hex::new("02".repeat(32)).unwrap(),
+    )
+    .unwrap();
+    let print = MediaId::new();
+    let doc = doc.with_media(
+        MediaRef::new(
+            print,
+            "print.wav",
+            Blake3Hex::new("03".repeat(32)).unwrap(),
+            2,
+            48000,
+            576000,
+        )
+        .unwrap()
+        .into(),
+    );
+    let wrapper = Clip::new(ClipId::new(), print, Ticks(0), Ticks(23040))
+        .unwrap()
+        .with_passthrough(Passthrough::from_json(
+            json!({"org.rizzdaw.forge-score":score}).to_string(),
+        ));
+    let track = Track::new(TrackId::new(), name, Rgb::new(0, 0, 0))
+        .with_clip(wrapper.into())
+        .with_passthrough(Passthrough::from_json(fields.to_string()));
+    (doc, track, media)
+}
+
+#[test]
+fn sidechain_ignores_both_ends_of_forge_wrapper_padding() {
+    for (printed_name, other) in [("Bass", "Kick"), ("Kick", "Bass")] {
+        let (doc, track, media) = printed(printed_name, "linear", 15360);
+        let doc = doc.with_track(track.into());
+        for start in [0, 3840, 19200] {
+            let clip = Clip::new(ClipId::new(), media, Ticks(start), Ticks(3840)).unwrap();
+            let key = Track::new(TrackId::new(), other, Rgb::new(0, 0, 0)).with_clip(clip.into());
+            let result = propose(&doc.clone().with_track(key.into()), "sidechain-bass", &[]);
+            if start == 3840 {
+                assert!(result.unwrap().is_some());
+            } else {
+                assert!(result.unwrap_err().contains("no overlapping"));
+            }
+        }
+    }
+}
+
+#[test]
+fn build_signature_requires_linear_ramps_full_note_and_drum_snapshot() {
+    use rizz_engine::rack::Rack;
     let args = ["first=2", "bars=4"];
-    assert!(propose(&doc, "add-build", &args).is_err());
     let mut rack = Rack::preset("empty").unwrap();
     crate::rack::apply_build(&mut rack, 4).unwrap();
-    let roll = make("Snare Build 2", json!({"org.rizzdaw.rack":rack}));
-    let doc = doc.with_track(roll.into());
+    let build = |shape: &str, duration: i64| {
+        let (doc, rise, media) = printed("FX Rise 2", shape, duration);
+        let doc = doc.with_track(rise.into());
+        assert!(propose(&doc, "add-build", &args).is_err());
+        let clip = Clip::new(ClipId::new(), media, Ticks(3840), Ticks(15360))
+            .unwrap()
+            .with_passthrough(Passthrough::from_json(
+                json!({"org.rizzdaw.rack":rack}).to_string(),
+            ));
+        let roll =
+            Track::new(TrackId::new(), "Snare Build 2", Rgb::new(0, 0, 0)).with_clip(clip.into());
+        doc.with_track(roll.into())
+    };
+    let doc = build("linear", 15360);
     assert!(propose(&doc, "add-build", &args).unwrap().is_none());
     assert!(propose(&doc, "add-build", &["first=2", "bars=8"]).is_err());
+    for altered in [
+        build("step", 15360),
+        build("curved", 15360),
+        build("linear", 960),
+    ] {
+        assert!(
+            propose(&altered, "add-build", &args)
+                .unwrap_err()
+                .contains("build differs")
+        );
+    }
 }

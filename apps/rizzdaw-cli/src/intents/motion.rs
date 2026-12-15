@@ -1,6 +1,6 @@
 //! Musical generators and the saved-state signatures of their results.
 use super::{Actions, BAR, span};
-use rizz_core::{BuiltinKind, DeviceId, DeviceKind, Document, Track};
+use rizz_core::{BuiltinKind, ConstantTempoMap, DeviceId, DeviceKind, Document, Track};
 use rizz_engine::{automation, forge_node::lanes::Lanes, modulators, rack::Rack};
 use serde_json::{Value, json};
 
@@ -145,7 +145,7 @@ pub(super) fn build(doc: &Document, args: &Value) -> Actions {
         let drums = &doc.tracks()[crate::agent::track_index(doc, &roll)?];
         if !fx.mute()
             && !drums.mute()
-            && noise_rise(fx, start, end)?
+            && noise_rise(doc, fx, start, end)?
             && snare_roll(drums, start, bars)?
         {
             return Ok(vec![]);
@@ -157,7 +157,34 @@ pub(super) fn build(doc: &Document, args: &Value) -> Actions {
     ])
 }
 
-fn noise_rise(track: &Track, start: i64, end: i64) -> Result<bool, String> {
+// Validate the wrapper and its source metadata at the original media rate.
+// This is a settings check; it neither resolves nor authenticates a WAV.
+pub(super) fn score(
+    doc: &Document,
+    track: &Track,
+) -> Result<Option<rizz_engine::forge_score::Prepared>, String> {
+    let data = fields(track)?;
+    let device = if let Some(native) = track.native_instrument() {
+        native.id
+    } else if let Some(slot) = data.get("org.rizzdaw.forge") {
+        serde_json::from_value(slot["id"].clone()).map_err(|_| "invalid Forge device")?
+    } else {
+        return Ok(None);
+    };
+    let [wrapper] = track.clips() else {
+        return Err("expected one Forge print".into());
+    };
+    let media = doc
+        .media()
+        .get(&wrapper.media())
+        .ok_or("missing Forge media")?;
+    let map = ConstantTempoMap::new(doc.tempo(), media.native_rate())
+        .map_err(|_| "invalid Forge rate")?;
+    let score = rizz_engine::forge_score::read(doc, track, device, &map, &mut Default::default())?;
+    Ok(Some(score))
+}
+
+fn noise_rise(doc: &Document, track: &Track, start: i64, end: i64) -> Result<bool, String> {
     let data = fields(track)?;
     let slot = &data["org.rizzdaw.forge"];
     let settings = &slot["patch"]["set"];
@@ -169,14 +196,20 @@ fn noise_rise(track: &Track, start: i64, end: i64) -> Result<bool, String> {
         return Ok(false);
     }
     // A printed wrapper can include release padding. Match the source score.
-    let wrapper: Value =
-        serde_json::from_str(track.clips()[0].passthrough().as_json().unwrap_or("{}"))
-            .map_err(|_| "unreadable Forge score")?;
-    let score = &wrapper["org.rizzdaw.forge-score"];
-    if score["version"] != 1
-        || !slot["id"].is_string()
-        || score["device"] != slot["id"]
-        || !matches!(score["clips"].as_array().map(Vec::as_slice), Some([clip]) if clip["start"] == start && clip["length"] == end-start)
+    let score = score(doc, track)?.ok_or("missing Forge score")?;
+    let [clip] = score.clips.as_slice() else {
+        return Ok(false);
+    };
+    let source: Value = serde_json::from_str(clip.passthrough().as_json().unwrap_or("{}"))
+        .map_err(|_| "unreadable Forge source")?;
+    let length = end - start;
+    if clip.start().get() != start
+        || clip.length().get() != length
+        || clip.source_offset().get() != 0
+        || source["org.rizzdaw.pattern"]
+            != json!({"version":1,"instrument":"synth","midi":{
+            "version":1,"bars":length/BAR,"step":240,"root":0,"scale":"Chromatic","tone":"Silk",
+            "notes":[{"start":0,"duration":length,"key":48,"velocity":100}]}})
     {
         return Ok(false);
     }
@@ -190,7 +223,7 @@ fn noise_rise(track: &Track, start: i64, end: i64) -> Result<bool, String> {
         lanes.lanes.iter().any(|lane| {
             lane.target == name
                 && matches!(lane.points.as_slice(), [a,b]
-                if (a.tick, a.value, b.tick, b.value) == (start, low, end - 1, high))
+                if a.shape == automation::Shape::Linear && (a.tick, a.value, b.tick, b.value) == (start, low, end - 1, high))
         })
     }))
 }
