@@ -209,6 +209,10 @@ pub(super) struct Library {
 }
 
 impl Library {
+    pub(super) fn creating_song(&self) -> bool {
+        self.style.is_some()
+    }
+
     pub fn new(root: Option<&Path>) -> Self {
         let mut library = Self {
             epoch: None,
