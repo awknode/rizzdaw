@@ -99,6 +99,20 @@ impl Session {
         Ok(())
     }
 
+    pub(super) fn commit_mix_at_generation(
+        &mut self,
+        label: &str,
+        generation: u64,
+        edit: impl Fn(&Track) -> Result<Option<Passthrough>, String>,
+    ) -> Result<(), String> {
+        // Preparation may checkpoint dirty plugin state into its own undo step.
+        self.prepare_mix_edit()?;
+        if self.edit_generation() != Some(generation) {
+            return Err("Project edited during pass · discard the pass".into());
+        }
+        self.commit_prepared_mix(label, None, None, edit)
+    }
+
     pub(crate) fn apply_routing_recipe(
         &mut self,
         name: &str,

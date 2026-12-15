@@ -52,7 +52,9 @@ impl Pass {
     /// clear the slot on success. Drop the slot to discard without editing.
     ///
     /// # Errors
-    /// Rejects invalid input, stale passes and point overflow. A failed sample
+    /// Rejects invalid recording frames (even on rewind), stale passes, point
+    /// overflow and guards that would split a changing Curved segment. Stop,
+    /// Read and Touch release ignore their frame's point. A failed sample
     /// discards the pass; stale and unmergeable passes remain for discard.
     pub fn update(
         slot: &mut Option<Self>,
@@ -99,12 +101,19 @@ impl Pass {
         } = action
             && mode != Mode::Read
             && (mode != Mode::Touch || touched)
-            && pass
+        {
+            if !super::valid(&point) {
+                *slot = None;
+                return Err("Expected a nonnegative tick and normalized macro value".into());
+            }
+            if pass
                 .written
                 .points
                 .last()
-                .is_none_or(|q| point.tick >= q.tick)
-        {
+                .is_some_and(|q| point.tick < q.tick)
+            {
+                return pass.merged().map(Outcome::Commit);
+            }
             if let Err(e) = pass.sample(point) {
                 *slot = None;
                 return Err(e);
@@ -136,17 +145,21 @@ impl Pass {
             .retain(|p| p.tick < first.tick || p.tick > last.tick);
         for tick in [first.tick - 1, last.tick.saturating_add(1)] {
             if tick >= 0 && tick != last.tick && !lane.points.iter().any(|p| p.tick == tick) {
-                let shape = self
-                    .original
-                    .points
-                    .iter()
-                    .rev()
-                    .find(|p| p.tick <= tick)
-                    .map_or(Shape::Step, |p| p.shape);
+                // A new endpoint would restart smoothstep on the untouched
+                // side, even though the value at the guard itself is exact.
+                let original = &self.original.points;
+                let i = original.partition_point(|p| p.tick < tick);
+                let left = original[..i].last();
+                if let (Some(a), Some(b)) = (left, original.get(i))
+                    && a.shape == Shape::Curved
+                    && a.value != b.value
+                {
+                    return Err("Cannot split a Curved macro segment · discard the pass".into());
+                }
                 lane.put(Point {
                     tick,
                     value: self.original.at(tick).ok_or("Missing macro lane")?,
-                    shape,
+                    shape: left.map_or(Shape::Step, |p| p.shape),
                 })?;
             }
         }
@@ -230,6 +243,82 @@ mod tests {
             };
             assert_eq!(result.points.len(), 5);
             assert_eq!(result.points[2], point(50, 0.8));
+        }
+    }
+
+    #[test]
+    fn active_invalid_rewinds_discard_but_valid_rewind_and_unsampled_ends_commit() {
+        let owner = TrackId::new();
+        let original = lane();
+        let start = frame(Mode::Write, 10, 0.75, false);
+        for bad in [
+            frame(Mode::Write, -1, 0.1, false),
+            frame(Mode::Latch, 2, f64::NAN, false),
+            frame(Mode::Touch, 2, 1.1, true),
+        ] {
+            let mut slot = None;
+            Pass::update(&mut slot, owner, 1, &original, start).unwrap();
+            assert!(Pass::update(&mut slot, owner, 1, &original, bad).is_err());
+            assert!(slot.is_none());
+        }
+        for end in [
+            frame(Mode::Write, 2, 0.1, false),
+            frame(Mode::Read, -1, f64::NAN, true),
+            frame(Mode::Touch, -1, f64::NAN, false),
+            Action::Frame {
+                mode: Mode::Write,
+                point: point(-1, f64::NAN),
+                playing: false,
+                touched: true,
+            },
+            Action::Finish,
+        ] {
+            let mut slot = None;
+            Pass::update(&mut slot, owner, 1, &original, start).unwrap();
+            let Outcome::Commit(result) =
+                Pass::update(&mut slot, owner, 1, &original, end).unwrap()
+            else {
+                panic!("expected punch-out");
+            };
+            assert_eq!(result.points.len(), 5);
+            assert_eq!(
+                result.points[1..4],
+                [point(9, 0.09), point(10, 0.75), point(11, 0.11)]
+            );
+        }
+    }
+
+    #[test]
+    fn refuse_curved_splits_on_either_side_but_allow_adjacent_punches() {
+        let owner = TrackId::new();
+        let mut original = lane();
+        original.points[0].shape = Shape::Curved;
+        assert_eq!(original.at(25), Some(0.15625));
+        assert_eq!(original.at(50), Some(0.5));
+        assert_eq!(original.at(75), Some(0.84375));
+        // Both guards interior, left only, right only (including endpoint edits).
+        for tick in [51, 100, 0] {
+            let mut slot = None;
+            let start = frame(Mode::Write, tick, 0.25, false);
+            Pass::update(&mut slot, owner, 1, &original, start).unwrap();
+            let error = Pass::update(&mut slot, owner, 1, &original, Action::Finish).unwrap_err();
+            assert!(error.contains("Curved"));
+            assert!(slot.is_some());
+        }
+        original.points.push(point(200, 0.));
+        let mut slot = None;
+        let start = frame(Mode::Write, 101, 0.25, false);
+        Pass::update(&mut slot, owner, 1, &original, start).unwrap();
+        let Outcome::Commit(result) =
+            Pass::update(&mut slot, owner, 1, &original, Action::Finish).unwrap()
+        else {
+            panic!("existing left guard must preserve the whole curve");
+        };
+        assert_eq!(result.at(100), Some(1.));
+        assert_eq!(result.at(101), Some(0.25));
+        assert_eq!(result.at(102), Some(0.98));
+        for tick in (0..=100).chain(102..=200) {
+            assert!((result.at(tick).unwrap() - original.at(tick).unwrap()).abs() < 1e-12);
         }
     }
 
