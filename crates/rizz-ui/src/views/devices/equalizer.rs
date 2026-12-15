@@ -8,7 +8,7 @@ use rizz_core::{edit::EditCommand, params::ParamDesc};
 use rizz_dsp::equalizer::{self, BANDS, Band, MODES, ROWS};
 
 use super::{
-    DeviceCardData, DeviceChainAction as Action, freq_to_norm, norm_to_freq,
+    DeviceCardData, DeviceChainAction as Action, ParamKnob, freq_to_norm, norm_to_freq,
     visuals::filter_uses_gain,
 };
 use crate::app_shell::control_help::register;
@@ -298,12 +298,28 @@ fn handles(
             *selected = i;
         }
         let [_, _, freq, gain, q, _] = ROWS[i];
+        if response.double_clicked() {
+            let start = actions.len();
+            set(device, freq, freq.default, actions);
+            if filter_uses_gain(b.mode) {
+                set(device, gain, gain.default, actions);
+            }
+            if actions.len() != start {
+                actions.insert(start, Action::BeginGesture(name.clone()));
+                actions.push(Action::EndGesture);
+            }
+        }
         if response.drag_started() {
             actions.push(Action::BeginGesture(name.clone()));
         }
         if response.dragged()
             && let Some(pointer) = response.interact_pointer_pos()
         {
+            let pointer = if ui.input(|input| input.modifiers.shift) {
+                pos + response.drag_delta() * 0.1
+            } else {
+                pointer
+            };
             let t = (pointer.x - plot.left()) / plot.width();
             set(device, freq, norm_to_freq(t), actions);
             if filter_uses_gain(b.mode) {
@@ -332,6 +348,33 @@ fn handles(
         };
         let active = i == *selected || response.hovered() || response.has_focus();
         let p = ui.painter();
+        if device.enabled && b.enabled && active {
+            let axis = |desc: ParamDesc, horizontal: bool| {
+                let Some([low, base, high]) = device.param(desc.key).and_then(|p| p.modulation)
+                else {
+                    return;
+                };
+                if !(0. <= low && low <= base && base <= high && high <= 1.) {
+                    return;
+                }
+                let point = |v| {
+                    if horizontal {
+                        pos2(egui::lerp(plot.x_range(), v), pos.y)
+                    } else {
+                        pos2(pos.x, egui::lerp(plot.bottom()..=plot.top(), v))
+                    }
+                };
+                p.line_segment(
+                    [point(low), point(high)],
+                    Stroke::new(2., theme::signal::AQUA),
+                );
+                p.circle_filled(point(base), 2.5, TEXT);
+            };
+            axis(freq, true);
+            if filter_uses_gain(b.mode) {
+                axis(gain, false);
+            }
+        }
         if active {
             p.circle_filled(pos, 13., c.gamma_multiply(0.23));
             p.circle_stroke(pos, 10.5, Stroke::new(1., TEXT));
@@ -347,31 +390,22 @@ fn handles(
         response
             .on_hover_cursor(egui::CursorIcon::Grab)
             .on_hover_text(format!(
-                "{name} • {:.0} Hz • Q {:.2}\nDrag to adjust • Wheel for Q",
+                "{name} • {:.0} Hz • Q {:.2}\nDrag to adjust • Shift for fine • Wheel for Q\nDouble-click to reset • Ctrl-click a dial to type",
                 b.hz, b.q
             ));
     }
 }
 
-fn numeric(
-    ui: &mut Ui,
-    device: &DeviceCardData,
-    d: ParamDesc,
-    speed: f32,
-    actions: &mut Vec<Action>,
-) {
-    let mut value = device.param(d.key).map_or(d.default, |p| p.value);
-    let mut drag = egui::DragValue::new(&mut value)
-        .speed(speed)
-        .range(d.min..=d.max);
-    drag = match d.unit {
-        rizz_core::params::ParamUnit::Hz => drag.suffix(" Hz").fixed_decimals(1),
-        rizz_core::params::ParamUnit::Db => drag.suffix(" dB").fixed_decimals(2),
-        _ => drag.prefix("Q  ").fixed_decimals(2),
-    };
-    let r = ui.add_sized(vec2(92., 22.), drag);
+fn numeric(ui: &mut Ui, device: &DeviceCardData, d: ParamDesc, actions: &mut Vec<Action>) {
+    let param = device.param(d.key);
+    let mut value = param.map_or(d.default, |p| p.value);
+    let r = ui.add(
+        ParamKnob::new(&mut value, d)
+            .inline()
+            .enabled(device.enabled && ui.is_enabled())
+            .modulation(param.and_then(|p| p.modulation)),
+    );
     register(&r, device, d.key, value);
-    r.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), f64::from(value), d.name));
     if r.drag_started() {
         actions.push(Action::BeginGesture(d.name.into()));
     }
@@ -414,11 +448,14 @@ fn controls(ui: &mut Ui, device: &DeviceCardData, i: usize, b: Band, actions: &m
                 }
             });
         register(&menu.response, device, mode.key, shape(b) as f32);
-        numeric(ui, device, freq, b.hz * 0.005, actions);
-        ui.add_enabled_ui(filter_uses_gain(b.mode), |ui| {
-            numeric(ui, device, gain, 0.1, actions)
+        ui.ctx().accesskit_node_builder(menu.response.id, |node| {
+            node.set_label(format!("Band {} shape: {}", i + 1, SHAPES[shape(b)]));
         });
-        numeric(ui, device, q, 0.01, actions);
+        numeric(ui, device, freq, actions);
+        ui.add_enabled_ui(filter_uses_gain(b.mode), |ui| {
+            numeric(ui, device, gain, actions)
+        });
+        numeric(ui, device, q, actions);
     });
 }
 
@@ -499,7 +536,9 @@ pub(super) fn show(ui: &mut Ui, device: &DeviceCardData, actions: &mut Vec<Actio
             draw_plot(ui, frame, plot, &spectrum, &settings, device.enabled);
         }
         handles(ui, device, plot, &settings, &mut selected, actions);
-        controls(ui, device, selected, settings[selected], actions);
+        ui.push_id(selected, |ui| {
+            controls(ui, device, selected, settings[selected], actions)
+        });
     });
     ui.data_mut(|d| d.insert_temp(id, selected));
 }
@@ -547,6 +586,54 @@ mod tests {
     }
 
     #[test]
+    fn band_knobs_report_travel_and_honor_exact_entry_and_reset() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let mut device = card();
+        let freq = device.param_mut("band5_freq_hz").unwrap();
+        freq.value = 200.;
+        freq.modulation = Some([0., 1., 1.]);
+        let mut h = Harness::builder()
+            .with_size(vec2(580., 245.))
+            .with_step_dt(1. / 60.)
+            .with_context_setup(theme::install)
+            .build_ui_state(
+                |ui, state: &mut (DeviceCardData, Vec<Action>)| {
+                    let mut actions = vec![];
+                    show(ui, &state.0, &mut actions);
+                    for action in actions {
+                        if let Action::Command(EditCommand::SetParam { key, value, .. }) = &action {
+                            state.0.param_mut(key).unwrap().value = *value;
+                        }
+                        state.1.push(action);
+                    }
+                },
+                (device, vec![]),
+            );
+        h.run_steps(3);
+        assert!(
+            h.query_by_value("200 Hz, modulation base 20.00 kHz, range 20 Hz to 20.00 kHz")
+                .is_some()
+        );
+        assert!(h.get_by_label("Band 5 Q").rect().right() <= 580.);
+        for _ in 0..2 {
+            h.get_by_label("Band 5 frequency").click();
+            h.run_steps(3);
+        }
+        assert_eq!(h.state().0.param("band5_freq_hz").unwrap().value, 1000.);
+        h.get_by_label("Band 5 gain")
+            .click_modifiers(egui::Modifiers::COMMAND);
+        h.run_steps(4);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.run_steps(3);
+        h.event(Event::Text("-6dB".into()));
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert_eq!(h.state().0.param("band5_gain_db").unwrap().value, -6.);
+        assert_eq!(h.state().1.len(), 2);
+    }
+
+    #[test]
     fn live_master_spectrum_and_drag_emit_expected_actions() {
         let ctx = egui::Context::default();
         theme::install(&ctx);
@@ -556,10 +643,14 @@ mod tests {
         set_equalizer_spectrum(&ctx, 48000, &db);
         let spectrum = ctx.data(|d| d.get_temp::<Spectrum>(spectrum_id())).unwrap();
         assert_eq!(spectrum.level(1500., 1525.), 0.75);
-        let frame = |events, scroll| {
+        let frame = |events, scroll, shift| {
             let mut actions = Vec::new();
             let input = RawInput {
                 events,
+                modifiers: egui::Modifiers {
+                    shift,
+                    ..Default::default()
+                },
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(576., 240.))),
                 ..Default::default()
             };
@@ -571,7 +662,7 @@ mod tests {
             output.textures_delta.clear();
             actions
         };
-        frame(vec![], 0.);
+        frame(vec![], 0., false);
         let id = Id::unique(("eq-handle", device.id, 4_usize));
         let pos = ctx.read_response(id).unwrap().rect.center();
         let end = pos + vec2(24., -10.);
@@ -581,13 +672,36 @@ mod tests {
             button: PointerButton::Primary,
             modifiers: Default::default(),
         };
-        frame(vec![Event::PointerMoved(pos), button(pos, true)], 0.);
-        let actions = frame(vec![Event::PointerMoved(end)], 0.);
+        frame(vec![Event::PointerMoved(pos), button(pos, true)], 0., false);
+        let actions = frame(vec![Event::PointerMoved(end)], 0., false);
         assert!(matches!(actions.first(), Some(Action::BeginGesture(_))));
         assert!(actions.iter().any(|a| matches!(a, Action::Command(EditCommand::SetParam{key,value,..}) if key == "band5_gain_db" && *value > 0.)));
         assert!(actions.iter().any(|a| matches!(a, Action::Command(EditCommand::SetParam{key,value,..}) if key == "band5_freq_hz" && *value > 1000.)));
-        assert_eq!(frame(vec![button(end, false)], 0.), [Action::EndGesture]);
-        let wheel = frame(vec![Event::PointerMoved(pos)], 5.);
+        assert_eq!(
+            frame(vec![button(end, false)], 0., false),
+            [Action::EndGesture]
+        );
+        let wheel = frame(vec![Event::PointerMoved(pos)], 5., false);
         assert!(wheel.iter().any(|a| matches!(a, Action::Command(EditCommand::SetParam{key,value,..}) if key == "band5_q" && *value > 0.71)));
+        frame(vec![Event::PointerMoved(pos), button(pos, true)], 0., true);
+        let fine = frame(vec![Event::PointerMoved(end)], 0., true);
+        let gain = |events: &[Action]| {
+            events
+                .iter()
+                .find_map(|a| match a {
+                    Action::Command(EditCommand::SetParam { key, value, .. })
+                        if key == "band5_gain_db" =>
+                    {
+                        Some(*value)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert!((gain(&fine) - 0.1 * gain(&actions)).abs() < 1e-5);
+        assert_eq!(
+            frame(vec![button(end, false)], 0., true),
+            [Action::EndGesture]
+        );
     }
 }

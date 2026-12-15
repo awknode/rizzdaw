@@ -22,6 +22,7 @@ use crate::widgets::value_field::{begin_exact_entry, entry_with, exact_entry_act
 /// - enumerated parameters step through their stable choices.
 #[must_use = "add it with `ui.add(...)`"]
 pub struct ParamKnob<'a> {
+    inline: bool,
     modulation: Option<[f32; 3]>,
     value: &'a mut f32,
     desc: ParamDesc,
@@ -33,6 +34,7 @@ impl<'a> ParamKnob<'a> {
     /// A knob editing the plain `value` described by `desc`.
     pub fn new(value: &'a mut f32, desc: ParamDesc) -> Self {
         Self {
+            inline: false,
             value,
             desc,
             modulation: None,
@@ -50,6 +52,14 @@ impl<'a> ParamKnob<'a> {
     /// Knob diameter in points.
     pub fn diameter(mut self, diameter: f32) -> Self {
         self.diameter = diameter;
+        self
+    }
+
+    /// Compact EQ strip: keep the taper, gestures and accessible name of
+    /// the full control, but put the editable readout beside the dial.
+    pub(super) fn inline(mut self) -> Self {
+        self.inline = true;
+        self.diameter = 20.;
         self
     }
 
@@ -78,7 +88,11 @@ impl Widget for ParamKnob<'_> {
             "key_hp_hz" => 66.0,
             _ => 56.0,
         };
-        let size = Vec2::new(d.max(min_width), d + 34.0);
+        let size = if self.inline {
+            Vec2::new(98., 24.)
+        } else {
+            Vec2::new(d.max(min_width), d + 34.0)
+        };
         let sense = if self.enabled {
             Sense::click_and_drag()
         } else {
@@ -88,10 +102,17 @@ impl Widget for ParamKnob<'_> {
         let id = response.id;
         let desc = self.desc;
         let old = *self.value;
-        let readout_rect = Rect::from_min_size(
-            Pos2::new(rect.left(), rect.bottom() - 16.0),
-            Vec2::new(rect.width(), 16.0),
-        );
+        let readout_rect = if self.inline {
+            Rect::from_min_max(
+                rect.min + Vec2::new(d + 5., 3.),
+                rect.max - Vec2::new(0., 3.),
+            )
+        } else {
+            Rect::from_min_size(
+                Pos2::new(rect.left(), rect.bottom() - 16.0),
+                Vec2::new(rect.width(), 16.0),
+            )
+        };
 
         if exact_entry_active(ui, id) {
             let range = f64::from(desc.min)..=f64::from(desc.max);
@@ -166,7 +187,11 @@ impl Widget for ParamKnob<'_> {
             response.mark_changed();
         }
         let value = *self.value;
-        let text = format_param_value(&desc, value);
+        let text = if self.inline && desc.key.ends_with("_q") {
+            format!("Q {value:.2}")
+        } else {
+            format_param_value(&desc, value)
+        };
         let label = desc.name.to_owned();
         let enabled = self.enabled;
         let span = self.modulation.filter(|&[low, base, high]| {
@@ -188,7 +213,11 @@ impl Widget for ParamKnob<'_> {
             let st = InteractState::new(ui, &response, self.enabled);
             let n = desc.normalize(value);
             let anim_t = theme::animate(ui.ctx(), id.with("t"), n, 0.06);
-            let center = Pos2::new(rect.center().x, rect.top() + 14.0 + d * 0.5);
+            let center = if self.inline {
+                rect.left_center() + Vec2::new(d * 0.5 + 2., 0.)
+            } else {
+                Pos2::new(rect.center().x, rect.top() + 14.0 + d * 0.5)
+            };
             let bipolar = desc.min < 0.0 && desc.max > 0.0;
             paint_knob(ui, center, d, anim_t, bipolar, &st);
             if let Some(range) = span {
@@ -200,13 +229,15 @@ impl Widget for ParamKnob<'_> {
             } else {
                 TEXT_DIM.gamma_multiply(0.5)
             };
-            p.text(
-                Pos2::new(rect.center().x, rect.top()),
-                Align2::CENTER_TOP,
-                desc.name,
-                theme::medium(theme::FONT_SMALL),
-                dim,
-            );
+            if !self.inline {
+                p.text(
+                    Pos2::new(rect.center().x, rect.top()),
+                    Align2::CENTER_TOP,
+                    desc.name,
+                    theme::medium(theme::FONT_SMALL),
+                    dim,
+                );
+            }
             if !exact_entry_active(ui, id) {
                 p.text(
                     readout_rect.center(),
