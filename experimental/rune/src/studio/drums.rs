@@ -1,5 +1,6 @@
 //! Drum source editor. The current document owns all cells, including undo.
 use super::{Palette, Studio};
+use rizz_core::ClipId;
 use rizz_engine::rack::Groove;
 use rune::{El, Tx, el};
 
@@ -9,6 +10,32 @@ pub struct State {
     bank: usize,
     bar: usize,
     row: usize,
+    stroke: Option<Stroke>,
+}
+
+/// A drag-paint across step cells. The value is fixed when the stroke starts:
+/// Paint mode always writes the chosen velocity; Toggle mode erases when the
+/// first cell held a hit and paints when it was empty, so a click and a stroke
+/// over one cell always write the same value and never double-apply. Cells are
+/// previewed live and published once at pointer-up inside a single undo
+/// gesture; a cancelled stroke publishes nothing.
+struct Stroke {
+    clip: ClipId,
+    value: u8,
+    cells: Vec<(usize, usize)>,
+    last: (usize, usize),
+}
+
+impl Stroke {
+    fn enter(&mut self, pad: usize, step: usize) {
+        if !self.cells.contains(&(pad, step)) {
+            self.cells.push((pad, step));
+        }
+    }
+
+    fn value(&self, pad: usize, step: usize) -> Option<u8> {
+        self.cells.contains(&(pad, step)).then_some(self.value)
+    }
 }
 
 impl Default for State {
@@ -19,6 +46,7 @@ impl Default for State {
             bank: 0,
             bar: 0,
             row: 0,
+            stroke: None,
         }
     }
 }
@@ -220,6 +248,11 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
     let left = 146. * u;
     let pitch = (w - left - 14. * u) / 16.;
     let height = (h - 268. * u) / 4.;
+    let mut cycles = [0u8; 4];
+    for (row, slot) in cycles.iter_mut().enumerate().take(rows) {
+        *slot = rack.pads[bank * 4 + row].cycle;
+    }
+    let stroke = s.drums.stroke.as_ref().filter(|stroke| stroke.clip == id);
     for col in 0..16 {
         let x = left + col as f32 * pitch;
         let down = col % 4 == 0;
@@ -269,7 +302,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             } else {
                 step % usize::from(pad.cycle)
             };
-            let value = pad.page(source / 16)[source % 16];
+            let value = stroke
+                .and_then(|stroke| stroke.value(pad_index, source))
+                .unwrap_or_else(|| pad.page(source / 16)[source % 16]);
             let hit = value != 0;
             let target = if paint || !hit { velocity } else { 0 };
             let width = pitch - if col % 4 == 3 { 10. * u } else { 5. * u };
@@ -300,6 +335,78 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
                     s.drums.row = row;
                     s.run(|ctl| ctl.set_drum_step(id, pad_index, step, target));
                     tx.instant();
+                })
+                .on_secondary_press(move |s: &mut Studio, _, tx| {
+                    if hit {
+                        s.select_clip(lane, index);
+                        s.drums.row = row;
+                        s.run(|ctl| ctl.set_drum_step(id, pad_index, step, 0));
+                        tx.instant();
+                    }
+                })
+                .on_drag(move |s: &mut Studio, d, tx| {
+                    tx.instant();
+                    if d.cancelled() {
+                        s.drums.stroke = None;
+                        return;
+                    }
+                    if d.phase == rune::Phase::Down {
+                        s.drums.stroke = Some(Stroke {
+                            clip: id,
+                            value: target,
+                            cells: Vec::new(),
+                            last: (col, row),
+                        });
+                    }
+                    let Some(mut stroke) = s.drums.stroke.take().filter(|st| st.clip == id) else {
+                        return;
+                    };
+                    let gx = col as f32 * pitch + d.x;
+                    let gy = row as f32 * height + d.y;
+                    let now_col = (gx / pitch).floor().clamp(0., 15.) as usize;
+                    let now_row = (gy / height).floor().clamp(0., rows as f32 - 1.) as usize;
+                    // Fill a fast horizontal sweep inside one row; diagonal
+                    // jumps paint only the cell under the pointer.
+                    if now_row == stroke.last.1 {
+                        let (a, b) = if now_col <= stroke.last.0 {
+                            (now_col, stroke.last.0)
+                        } else {
+                            (stroke.last.0, now_col)
+                        };
+                        for c in a..=b {
+                            let abs = bar * 16 + c;
+                            let cycle = cycles[now_row];
+                            let src = if cycle == 0 {
+                                abs
+                            } else {
+                                abs % usize::from(cycle)
+                            };
+                            stroke.enter(bank * 4 + now_row, src);
+                        }
+                    } else {
+                        let abs = bar * 16 + now_col;
+                        let cycle = cycles[now_row];
+                        let src = if cycle == 0 {
+                            abs
+                        } else {
+                            abs % usize::from(cycle)
+                        };
+                        stroke.enter(bank * 4 + now_row, src);
+                    }
+                    stroke.last = (now_col, now_row);
+                    if d.phase == rune::Phase::Up {
+                        s.select_clip(lane, index);
+                        s.drums.row = now_row.min(rows - 1);
+                        if !stroke.cells.is_empty() {
+                            s.song.ctl.begin_gesture("Paint drum steps");
+                            for &(pad, step) in &stroke.cells {
+                                s.run(|ctl| ctl.set_drum_step(id, pad, step, stroke.value));
+                            }
+                            s.song.ctl.end_gesture();
+                        }
+                    } else {
+                        s.drums.stroke = Some(stroke);
+                    }
                 });
             if hit {
                 cell = cell
@@ -412,9 +519,9 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
         .child(
             p.label(
                 if paint {
-                    "Paint sets hits to the chosen velocity."
+                    "Drag paints at the chosen velocity · right-click erases."
                 } else {
-                    "Select a pad or click a step to toggle a hit."
+                    "Click toggles a hit · drag paints or erases · right-click erases."
                 },
                 12.,
                 600.,
@@ -484,4 +591,147 @@ pub fn view(s: &Studio, p: &Palette, w: f32, h: f32) -> El {
             p.label(format!("1/16 · {steps} steps"), 12., 650., p.accent)
                 .absolute(970. * u, bottom + 6. * u),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Score;
+    use rune::{Cx, Env, Runtime};
+    use std::path::Path;
+
+    fn drum_clip(s: &Studio) -> Option<(usize, usize, ClipId)> {
+        for (i, track) in s.song.doc().tracks().iter().enumerate() {
+            for (j, clip) in track.clips().iter().enumerate() {
+                if clip
+                    .passthrough()
+                    .as_json()
+                    .is_some_and(|json| json.contains("\"org.rizzdaw.rack\""))
+                {
+                    return Some((i, j, clip.id()));
+                }
+            }
+        }
+        None
+    }
+
+    fn studio_runtime() -> anyhow::Result<Runtime<Studio>> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/night-market/Night Market.rizz.json");
+        let song = Score::load(&path, true)?;
+        Ok(Runtime::new(
+            Studio::new(song),
+            |s, _: &mut Cx<Studio>| {
+                let p = Palette::new(s.style, 1100., 620., 1.);
+                view(s, &p, 1100., 620.)
+            },
+            (1100., 620.),
+            Env::new(true, 1.),
+        ))
+    }
+
+    fn step_value(s: &Studio, id: ClipId, pad: usize, step: usize) -> u8 {
+        let rack = s.song.ctl.drum_rack(id).expect("drum clip");
+        let voice = &rack.pads[pad];
+        let source = if voice.cycle == 0 {
+            step
+        } else {
+            step % usize::from(voice.cycle)
+        };
+        voice.page(source / 16)[source % 16]
+    }
+
+    #[test]
+    fn drag_paints_a_row_of_hits_as_one_undo_step() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        let (_, _, id) = drum_clip(&rt.state).expect("night market has drum clips");
+        assert_eq!(step_value(&rt.state, id, 0, 0), 0, "fixture starts empty");
+        let start = rt.find("drum-step-0-0").expect("first kick cell");
+        let end = rt.find("drum-step-0-3").expect("fourth kick cell");
+        rt.pointer_down(start.0, start.1);
+        rt.frame(0.016);
+        assert_eq!(
+            step_value(&rt.state, id, 0, 0),
+            0,
+            "the stroke previews in memory before any edit"
+        );
+        rt.pointer_move((start.0 + end.0) / 2., start.1);
+        rt.frame(0.016);
+        rt.pointer_move(end.0, end.1);
+        rt.frame(0.016);
+        rt.pointer_up(end.0, end.1);
+        rt.frame(0.016);
+        for step in 0..4 {
+            assert_eq!(step_value(&rt.state, id, 0, step), 100, "step {step}");
+        }
+        assert_eq!(step_value(&rt.state, id, 0, 4), 0, "the stroke stops");
+        assert!(rt.state.song.ctl.undo()?, "one undo for the whole stroke");
+        for step in 0..4 {
+            assert_eq!(step_value(&rt.state, id, 0, step), 0);
+        }
+        assert!(rt.state.song.ctl.redo()?);
+        assert_eq!(step_value(&rt.state, id, 0, 3), 100);
+        Ok(())
+    }
+
+    #[test]
+    fn click_toggles_one_step_without_a_stroke_edit() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        let (_, _, id) = drum_clip(&rt.state).expect("drum clip");
+        assert_eq!(step_value(&rt.state, id, 0, 0), 0);
+        rt.click("drum-step-0-0");
+        rt.frame(0.016);
+        assert_eq!(step_value(&rt.state, id, 0, 0), 100);
+        assert_eq!(
+            step_value(&rt.state, id, 0, 1),
+            0,
+            "a click is not a stroke"
+        );
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(step_value(&rt.state, id, 0, 0), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn right_click_erases_a_hit_and_a_cancelled_stroke_publishes_nothing() -> anyhow::Result<()> {
+        let mut rt = studio_runtime()?;
+        rt.frame(0.0);
+        let (_, _, id) = drum_clip(&rt.state).expect("drum clip");
+        // Hat row (pad 2) carries the fixture's hits.
+        let hit_step = (0..16)
+            .find(|&step| step_value(&rt.state, id, 2, step) != 0)
+            .expect("fixture hats have hits");
+        rt.click(&format!("drum-paint"));
+        rt.frame(0.016);
+        let before = step_value(&rt.state, id, 2, hit_step);
+        let key = format!("drum-step-2-{hit_step}");
+        let (x, y) = rt.find(&key).expect("hit cell");
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.016);
+        assert_eq!(step_value(&rt.state, id, 2, hit_step), 0);
+        assert!(rt.state.song.ctl.undo()?);
+        assert_eq!(step_value(&rt.state, id, 2, hit_step), before);
+
+        // Escape mid-stroke: the preview is discarded without any edit.
+        let undo_depth_was_dirty = rt.state.song.ctl.undo_stack().is_dirty();
+        let start = rt.find("drum-step-0-0").expect("kick cell");
+        let end = rt.find("drum-step-0-3").expect("kick cell");
+        rt.pointer_down(start.0, start.1);
+        rt.pointer_move(end.0, end.1);
+        rt.frame(0.016);
+        rt.key(rune::KeyEvent::from(rune::Key::Escape));
+        rt.pointer_up(end.0, end.1);
+        rt.frame(0.016);
+        assert_eq!(step_value(&rt.state, id, 0, 0), 0);
+        assert_eq!(step_value(&rt.state, id, 0, 2), 0);
+        assert!(!rt.state.song.ctl.undo()?, "cancel must not leave edits");
+        assert_eq!(
+            rt.state.song.ctl.undo_stack().is_dirty(),
+            undo_depth_was_dirty
+        );
+        Ok(())
+    }
 }
