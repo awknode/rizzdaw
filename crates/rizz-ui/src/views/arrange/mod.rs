@@ -1932,7 +1932,7 @@ impl ArrangeView {
         alt: bool,
     ) {
         use crate::app_shell::docks::{
-            LibraryAction, LibraryTarget, MidiDestination, MidiPlacement, MidiSource, SoundKind,
+            LibraryMailbox, LibraryTarget, MidiDestination, MidiPlacement, MidiSource, SoundKind,
         };
         let native = lanes_resp.dnd_hover_payload::<SoundKind>().is_some();
         let midi = lanes_resp.dnd_hover_payload::<MidiSource>().is_some();
@@ -1990,7 +1990,7 @@ impl ArrangeView {
             if let Some(track) = track_at(pos.y)
                 && let Some(kind) = lanes_resp.dnd_release_payload::<SoundKind>()
             {
-                LibraryAction::send(ui.ctx(), *kind, LibraryTarget::Track(track));
+                LibraryMailbox::send(ui.ctx(), *kind, LibraryTarget::Track(track));
             }
             return;
         }

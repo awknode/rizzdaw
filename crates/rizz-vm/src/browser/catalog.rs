@@ -1,0 +1,357 @@
+//! Shared sound metadata and catalogue search. Exact shelf identities are distinct from normalized text.
+use super::SoundKind;
+pub const ROOTS: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+#[derive(Debug)]
+pub struct Sample {
+    pub path: String,
+    pub name: String,
+    pub kind: SoundKind,
+    pub category: String,
+    pub factory: bool,
+    pub bpm: Option<f64>,
+    pub key: String,
+    pub tags: String,
+    pub genre: String,
+    pub character: String,
+    pub directory: String,
+    forge: Option<&'static rizz_dsp::forge::presets::Preset>,
+    search: String,
+}
+
+impl Sample {
+    /// Constructed on the index worker. Keep the exact path for import.
+    pub fn new(path: String, relative: &str) -> Self {
+        let (directory, name) = relative.rsplit_once(['/', '\\']).unwrap_or(("", relative));
+        Self {
+            path,
+            name: name.into(),
+            directory: directory.into(),
+            search: normalize(relative),
+            kind: SoundKind::Audio,
+            forge: None,
+            category: "Samples".into(),
+            factory: false,
+            bpm: None,
+            key: String::new(),
+            tags: String::new(),
+            genre: String::new(),
+            character: String::new(),
+        }
+    }
+
+    pub fn index_metadata(&mut self) {
+        if self.forge.is_none() {
+            self.index_facets();
+        }
+        self.search.push_str(&normalize(&format!(
+            " {} {} {} {} {} {}",
+            self.name,
+            self.category,
+            self.genre,
+            self.character,
+            self.summary(),
+            if self.factory { "factory" } else { "user" }
+        )));
+    }
+
+    pub fn summary(&self) -> String {
+        let mut parts = vec![];
+        if let Some(bpm) = self.bpm {
+            parts.push(format!("{bpm} BPM"));
+        }
+        for field in [&self.key, &self.tags, &self.directory] {
+            if !field.is_empty() {
+                parts.push(field.clone());
+            }
+        }
+        parts.join(" · ")
+    }
+}
+
+fn normalize(text: &str) -> String {
+    text.replace('\\', "/")
+        .replace('♯', "#")
+        .replace('♭', "b")
+        .to_lowercase()
+}
+
+impl Sample {
+    pub fn preset(&self) -> Option<&'static rizz_dsp::forge::presets::Preset> {
+        self.forge
+    }
+    /// Category also describes where a file was found. In particular a Kits
+    /// folder may contain audio, MIDI, projects and actual drum recipes.
+    pub fn sound_type(&self) -> &'static str {
+        match self.kind {
+            SoundKind::Audio if self.category == "Loops" => "loop",
+            SoundKind::Audio => "sample",
+            SoundKind::Midi => "midi",
+            SoundKind::Project if self.category == "Templates" => "template",
+            SoundKind::Project => "song",
+            SoundKind::Rack | SoundKind::DrumKit(_) => "kit",
+            SoundKind::Device(_) => "device",
+            SoundKind::Chain(_) => "chain",
+            SoundKind::Inspire(_) => "inspire",
+            SoundKind::Forge(_) => "forge",
+            SoundKind::MusicRack(_) => "rack",
+            SoundKind::Style(_) => "style",
+        }
+    }
+
+    /// Prefer explicit fields or scoped tokens. Only recognized words in
+    /// legacy flat tags become facets; keep all other words in free search.
+    fn index_facets(&mut self) {
+        let tags = normalize(&self.tags);
+        let scoped = |prefix: &str| {
+            tags.split([' ', ',', ';'])
+                .filter_map(|s| s.strip_prefix(prefix))
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        if self.genre.is_empty() {
+            self.genre = scoped("genre:");
+        }
+        if self.character.is_empty() {
+            self.character = scoped("character:");
+        }
+        let infer_genre = self.genre.is_empty();
+        let infer_character = self.character.is_empty();
+        let mut words = tags;
+        if !self.factory || matches!(self.kind, SoundKind::DrumKit(_)) {
+            words.push_str(&normalize(&format!(" {} {}", self.directory, self.name)));
+        }
+        let words = words
+            .replace("hip hop", "hip-hop")
+            .replace("half time", "half-time");
+        for word in words.split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | ':')) {
+            let values = match word {
+                "house" | "techno" | "garage" | "dubstep" | "trap" | "ambient" | "downtempo"
+                | "disco" | "funk" | "soul" | "hip-hop" | "hiphop" | "pop" | "breaks" | "dnb"
+                | "rock" | "jazz" | "drum-and-bass" | "trance" | "electronic"
+                    if infer_genre =>
+                {
+                    &mut self.genre
+                }
+                "bright" | "dark" | "warm" | "dusty" | "deep" | "light" | "liquid" | "swing"
+                | "half-time" | "straight" | "wobble" | "growl" | "layered" | "parallel"
+                | "soft" | "hard" | "wide" | "clean" | "punchy" | "gritty" | "smooth"
+                | "island"
+                    if infer_character =>
+                {
+                    &mut self.character
+                }
+                _ => continue,
+            };
+            if !values.split_whitespace().any(|v| v == word) {
+                if !values.is_empty() {
+                    values.push(' ');
+                }
+                values.push_str(word);
+            }
+        }
+    }
+
+    /// Factory identity is the full catalog name, including any slash in a
+    /// division. The path is a shelf key, never a filesystem lookup.
+    pub fn forge(p: &'static rizz_dsp::forge::presets::Preset) -> Self {
+        let note = |key: u8| {
+            let pitch = ROOTS[usize::from(key % 12)];
+            format!("{pitch}{}", i16::from(key / 12) - 1)
+        };
+        let [lo, hi] = p.key_range;
+        let mut item = Self::new(format!("rizz://Forge/{}", p.name), "");
+        item.kind = SoundKind::Forge(p.name);
+        item.name = p.name.into();
+        item.category = "Forge".into();
+        item.factory = true;
+        item.forge = Some(p);
+        item.key = format!("{}–{}", note(lo), note(hi));
+        item.tags = format!("{} · {} · {} · {}", p.bank, p.genre, p.character, item.key);
+        item.index_metadata();
+        item.search.push(' ');
+        item.search.push_str(&normalize(&p.tags.join(" ")));
+        item
+    }
+
+    pub fn matches_term(&self, term: &str) -> bool {
+        let Some((field, query)) = term.split_once(':') else {
+            return self.search.contains(term);
+        };
+        if let Some(p) = self.forge {
+            let tag = |value: &str| {
+                value
+                    .split_whitespace()
+                    .any(|word| word.eq_ignore_ascii_case(query))
+            };
+            match field {
+                "genre" => return tag(p.genre),
+                "character" => return tag(p.character),
+                "bank" => {
+                    return tag(p.bank)
+                        || p.tags
+                            .first()
+                            .is_some_and(|s| s.eq_ignore_ascii_case(query));
+                }
+                "key" => {
+                    let [lo, hi] = p.key_range;
+                    let pitch_len = if query.as_bytes().get(1) == Some(&b'#') {
+                        2
+                    } else {
+                        1
+                    };
+                    let Some((pitch, octave)) = query.split_at_checked(pitch_len) else {
+                        return false;
+                    };
+                    let Some(i) = ROOTS
+                        .iter()
+                        .position(|root| root.eq_ignore_ascii_case(pitch))
+                    else {
+                        return false;
+                    };
+                    if octave.is_empty() {
+                        return (lo..=hi).any(|k| usize::from(k % 12) == i);
+                    }
+                    return octave.parse::<i8>().is_ok_and(|n| {
+                        let key = (i16::from(n) + 1) * 12 + i as i16;
+                        (i16::from(lo)..=i16::from(hi)).contains(&key)
+                    });
+                }
+                _ => {}
+            }
+        }
+        match field {
+            "key" => self
+                .key
+                .split_whitespace()
+                .any(|k| k.eq_ignore_ascii_case(query)),
+            "type" => {
+                let kind = query.strip_suffix('s').unwrap_or(query);
+                self.sound_type() == kind
+                    || matches!(
+                        (kind, self.kind),
+                        ("audio", SoundKind::Audio)
+                            | ("project", SoundKind::Project)
+                            | ("effect", SoundKind::Device(_))
+                    )
+            }
+            "character" | "genre" => {
+                let values = if field == "genre" {
+                    &self.genre
+                } else {
+                    &self.character
+                };
+                !query.is_empty()
+                    && values
+                        .split([' ', ',', ';'])
+                        .any(|v| v.eq_ignore_ascii_case(query))
+            }
+            _ => self.search.contains(term),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub enum Shelf<'a> {
+    #[default]
+    All,
+    Factory,
+    User,
+    Favorites(&'a [String]),
+    Recent(&'a [String]),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+    #[default]
+    Original,
+    Name,
+    Type,
+    Key,
+    Genre,
+    Character,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Filter<'a> {
+    pub category: Option<&'a str>,
+    pub shelf: Shelf<'a>,
+    pub sort: Sort,
+}
+
+impl Filter<'_> {
+    /// Results are indices into this immutable snapshot only. Recent takes precedence over sorting.
+    pub fn search(self, samples: &[Sample], query: &str, rows: &mut Vec<usize>) {
+        let normalized = normalize(query);
+        let terms: Vec<_> = normalized.split_whitespace().collect();
+        rows.clear();
+        rows.extend(samples.iter().enumerate().filter_map(|(i, sample)| {
+            let shelf = match self.shelf {
+                Shelf::Factory => sample.factory,
+                Shelf::User => !sample.factory,
+                Shelf::Favorites(items) | Shelf::Recent(items) => items.contains(&sample.path),
+                Shelf::All => true,
+            };
+            (shelf
+                && self.category.is_none_or(|category| {
+                    sample.category == category
+                        || sample
+                            .sound_type()
+                            .eq_ignore_ascii_case(category.trim_end_matches('s'))
+                })
+                && terms.iter().all(|&t| sample.matches_term(t)))
+            .then_some(i)
+        }));
+        if let Shelf::Recent(recent) = self.shelf {
+            rows.sort_by_key(|&i| recent.iter().position(|p| p == &samples[i].path));
+        } else if self.sort != Sort::Original {
+            rows.sort_by_cached_key(|&i| {
+                let item = &samples[i];
+                let group = match self.sort {
+                    Sort::Type => normalize(item.sound_type()),
+                    Sort::Key => normalize(&item.key),
+                    Sort::Genre => normalize(item.forge.map_or(item.genre.as_str(), |p| p.genre)),
+                    Sort::Character => {
+                        normalize(item.forge.map_or(item.character.as_str(), |p| p.character))
+                    }
+                    _ => String::new(),
+                };
+                (group, normalize(&item.name), i)
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn combined_query_keeps_recent_order_and_distinct_same_name_files() {
+        let items = ["Rain", "Wind", "Room"].map(|dir| {
+            let path = format!("{dir}/Pad.wav");
+            let mut item = Sample::new(path.clone(), &path);
+            item.tags = "genre:ambient character:warm".into();
+            item.key = if dir == "Wind" { "A" } else { "F#" }.into();
+            item.index_metadata();
+            item
+        });
+        let recent = [
+            items[2].path.clone(),
+            items[1].path.clone(),
+            items[0].path.clone(),
+        ];
+        let mut rows = vec![99];
+        let filter = Filter {
+            category: Some("Samples"),
+            shelf: Shelf::Recent(&recent),
+            sort: Sort::Name,
+        };
+        filter.search(&items, "PAD genre:ambient key:F♯ character:warm", &mut rows);
+        assert_eq!(rows, [2, 0]);
+        filter.search(&items, "type:midi", &mut rows);
+        assert!(rows.is_empty());
+    }
+}

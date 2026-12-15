@@ -3,6 +3,8 @@ use rizz_core::ids::{DeviceId, TrackId};
 use std::sync::Arc;
 
 pub mod layout;
+#[cfg(feature = "engine")]
+pub mod routing;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SendSlot {
@@ -164,8 +166,8 @@ impl Strip {
         self.intent(intent.action) == Some(intent)
     }
 }
-#[cfg(test)]
-pub(crate) fn fixture() -> Strip {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn fixture() -> Strip {
     let source = TrackId::from_u128(2);
     Strip {
         revision: 4,

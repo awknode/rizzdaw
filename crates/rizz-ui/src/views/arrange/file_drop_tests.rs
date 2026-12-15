@@ -97,7 +97,7 @@ fn browser_midi_lane_uses_the_arrange_grid_and_never_imports_audio() {
 
 #[test]
 fn browser_chain_drop_resolves_actual_lane_without_importing_files() {
-    use crate::app_shell::docks::{LibraryAction, LibraryTarget, SoundKind};
+    use crate::app_shell::docks::{LibraryAction, LibraryMailbox, LibraryTarget, SoundKind};
     let ctx = Context::default();
     crate::theme::install(&ctx);
     let mut view = ArrangeView::default();
@@ -116,7 +116,7 @@ fn browser_chain_drop_resolves_actual_lane_without_importing_files() {
     let mut frame = |input| {
         draw(&ctx, input, |ui| {
             view.show(ui, ui.max_rect(), &model, &mut intents);
-            if let Some(action) = LibraryAction::take(&ctx) {
+            if let Some(action) = LibraryMailbox::take(&ctx) {
                 received = Some(action);
             }
         });

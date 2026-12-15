@@ -1,4 +1,6 @@
-use super::super::{LibraryAction, LibraryTarget};
+#[cfg(test)]
+use super::super::LibraryAction;
+use super::super::{LibraryMailbox, LibraryTarget};
 use super::*;
 #[cfg(test)]
 use rizz_core::{
@@ -6,7 +8,7 @@ use rizz_core::{
     edit::{DeviceTarget, EditCommand},
 };
 
-impl SoundKind {
+impl LibraryView {
     pub fn audition_key(ctx: &egui::Context) -> u8 {
         ctx.data(|m| {
             m.get_temp::<u8>(egui::Id::unique("audition root"))
@@ -15,179 +17,18 @@ impl SoundKind {
     }
 }
 
-impl Sample {
-    /// Category also describes where a file was found. In particular a Kits
-    /// folder may contain audio, MIDI, projects and actual drum recipes.
-    pub(super) fn sound_type(&self) -> &'static str {
-        match self.kind {
-            SoundKind::Audio if self.category == "Loops" => "loop",
-            SoundKind::Audio => "sample",
-            SoundKind::Midi => "midi",
-            SoundKind::Project if self.category == "Templates" => "template",
-            SoundKind::Project => "song",
-            SoundKind::Rack | SoundKind::DrumKit(_) => "kit",
-            SoundKind::Device(_) => "device",
-            SoundKind::Chain(_) => "chain",
-            SoundKind::Inspire(_) => "inspire",
-            SoundKind::Forge(_) => "forge",
-            SoundKind::MusicRack(_) => "rack",
-            SoundKind::Style(_) => "style",
-        }
-    }
-
-    /// Prefer explicit fields or scoped tokens. Only recognized words in
-    /// legacy flat tags become facets; keep all other words in free search.
-    pub(super) fn index_facets(&mut self) {
-        let tags = normalize(&self.tags);
-        let scoped = |prefix: &str| {
-            tags.split([' ', ',', ';'])
-                .filter_map(|s| s.strip_prefix(prefix))
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        if self.genre.is_empty() {
-            self.genre = scoped("genre:");
-        }
-        if self.character.is_empty() {
-            self.character = scoped("character:");
-        }
-        let infer_genre = self.genre.is_empty();
-        let infer_character = self.character.is_empty();
-        let mut words = tags;
-        if !self.factory || matches!(self.kind, SoundKind::DrumKit(_)) {
-            words.push_str(&normalize(&format!(" {} {}", self.directory, self.name)));
-        }
-        let words = words
-            .replace("hip hop", "hip-hop")
-            .replace("half time", "half-time");
-        for word in words.split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | ':')) {
-            let values = match word {
-                "house" | "techno" | "garage" | "dubstep" | "trap" | "ambient" | "downtempo"
-                | "disco" | "funk" | "soul" | "hip-hop" | "hiphop" | "pop" | "breaks" | "dnb"
-                | "rock" | "jazz" | "drum-and-bass" | "trance" | "electronic"
-                    if infer_genre =>
-                {
-                    &mut self.genre
-                }
-                "bright" | "dark" | "warm" | "dusty" | "deep" | "light" | "liquid" | "swing"
-                | "half-time" | "straight" | "wobble" | "growl" | "layered" | "parallel"
-                | "soft" | "hard" | "wide" | "clean" | "punchy" | "gritty" | "smooth"
-                | "island"
-                    if infer_character =>
-                {
-                    &mut self.character
-                }
-                _ => continue,
-            };
-            if !values.split_whitespace().any(|v| v == word) {
-                if !values.is_empty() {
-                    values.push(' ');
-                }
-                values.push_str(word);
-            }
-        }
-    }
-
-    /// Factory identity is the full catalog name, including any slash in a
-    /// division. The path is a shelf key, never a filesystem lookup.
-    pub fn forge(p: &'static rizz_dsp::forge::presets::Preset) -> Self {
-        let note = |key: u8| {
-            let pitch = ROOTS[usize::from(key % 12)];
-            format!("{pitch}{}", i16::from(key / 12) - 1)
-        };
-        let [lo, hi] = p.key_range;
-        let mut item = Self::new(format!("rizz://Forge/{}", p.name), "");
-        item.kind = SoundKind::Forge(p.name);
-        item.name = p.name.into();
-        item.category = "Forge".into();
-        item.factory = true;
-        item.forge = Some(p);
-        item.key = format!("{}–{}", note(lo), note(hi));
-        item.tags = format!("{} · {} · {} · {}", p.bank, p.genre, p.character, item.key);
-        item.index_metadata();
-        item.search.push(' ');
-        item.search.push_str(&normalize(&p.tags.join(" ")));
-        item
-    }
-
-    pub(super) fn matches_term(&self, term: &str) -> bool {
-        let Some((field, query)) = term.split_once(':') else {
-            return self.search.contains(term);
-        };
-        if let Some(p) = self.forge {
-            let tag = |value: &str| {
-                value
-                    .split_whitespace()
-                    .any(|word| word.eq_ignore_ascii_case(query))
-            };
-            match field {
-                "genre" => return tag(p.genre),
-                "character" => return tag(p.character),
-                "bank" => {
-                    return tag(p.bank)
-                        || p.tags
-                            .first()
-                            .is_some_and(|s| s.eq_ignore_ascii_case(query));
-                }
-                "key" => {
-                    let [lo, hi] = p.key_range;
-                    let pitch_len = if query.as_bytes().get(1) == Some(&b'#') {
-                        2
-                    } else {
-                        1
-                    };
-                    let Some((pitch, octave)) = query.split_at_checked(pitch_len) else {
-                        return false;
-                    };
-                    let Some(i) = ROOTS
-                        .iter()
-                        .position(|root| root.eq_ignore_ascii_case(pitch))
-                    else {
-                        return false;
-                    };
-                    if octave.is_empty() {
-                        return (lo..=hi).any(|k| usize::from(k % 12) == i);
-                    }
-                    return octave.parse::<i8>().is_ok_and(|n| {
-                        let key = (i16::from(n) + 1) * 12 + i as i16;
-                        (i16::from(lo)..=i16::from(hi)).contains(&key)
-                    });
-                }
-                _ => {}
-            }
-        }
-        match field {
-            "key" => self
-                .key
-                .split_whitespace()
-                .any(|k| k.eq_ignore_ascii_case(query)),
-            "type" => {
-                let kind = query.strip_suffix('s').unwrap_or(query);
-                self.sound_type() == kind
-                    || matches!(
-                        (kind, self.kind),
-                        ("audio", SoundKind::Audio)
-                            | ("project", SoundKind::Project)
-                            | ("effect", SoundKind::Device(_))
-                    )
-            }
-            "character" | "genre" => {
-                let values = if field == "genre" {
-                    &self.genre
-                } else {
-                    &self.character
-                };
-                !query.is_empty()
-                    && values
-                        .split([' ', ',', ';'])
-                        .any(|v| v.eq_ignore_ascii_case(query))
-            }
-            _ => self.search.contains(term),
-        }
-    }
-
-    pub(super) fn native_row(
+pub(super) trait NativeRow {
+    fn native_row(
+        &self,
+        ui: &mut Ui,
+        view: &LibraryView,
+        popup: bool,
+        actions: &mut Vec<DockAction>,
+        width: f32,
+    );
+}
+impl NativeRow for Sample {
+    fn native_row(
         &self,
         ui: &mut Ui,
         view: &LibraryView,
@@ -257,11 +98,11 @@ impl Sample {
             let space = activation == super::Activation::Audition;
             match self.kind {
                 SoundKind::Style(_) if !space => {
-                    LibraryAction::send(ui.ctx(), self.kind, LibraryTarget::NewSong)
+                    LibraryMailbox::send(ui.ctx(), self.kind, LibraryTarget::NewSong)
                 }
-                _ if enter => LibraryAction::send(ui.ctx(), self.kind, LibraryTarget::Selected),
+                _ if enter => LibraryMailbox::send(ui.ctx(), self.kind, LibraryTarget::Selected),
                 SoundKind::Device(_) | SoundKind::Chain(_) if !space => {
-                    LibraryAction::send(ui.ctx(), self.kind, LibraryTarget::Selected)
+                    LibraryMailbox::send(ui.ctx(), self.kind, LibraryTarget::Selected)
                 }
                 SoundKind::Style(_)
                 | SoundKind::Inspire(_)
@@ -315,7 +156,7 @@ mod tests {
         assert!(
             r.rows
                 .iter()
-                .all(|&i| items[i].forge.unwrap().character == "growl")
+                .all(|&i| items[i].preset().unwrap().character == "growl")
         );
         for query in [
             "genre:growl",
@@ -336,7 +177,7 @@ mod tests {
             };
             sorted.update(&items, "type:forge");
             let key = |i: usize| {
-                let p = items[i].forge.unwrap();
+                let p = items[i].preset().unwrap();
                 (
                     if sort == 4 { p.genre } else { p.character },
                     normalize(p.name),
@@ -380,7 +221,7 @@ mod tests {
             .build_ui_state(
                 move |ui, received| {
                     view.show(ui, &data);
-                    if let Some(action) = LibraryAction::take(ui.ctx()) {
+                    if let Some(action) = LibraryMailbox::take(ui.ctx()) {
                         *received = Some(action);
                     }
                 },

@@ -26,6 +26,7 @@ rizz-persist.workspace = true
 rizz-plugin.workspace = true
 rizz-plugin-clap.workspace = true
 rizz-ui.workspace = true
+rizz-vm = { workspace = true, features = ["engine"] }
 eframe = { workspace = true, features = ["wgpu", "accesskit", "x11", "wayland"] }
 egui.workspace = true
 serde.workspace = true

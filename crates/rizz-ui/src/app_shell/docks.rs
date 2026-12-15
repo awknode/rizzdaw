@@ -93,21 +93,22 @@ impl MidiPlacement {
 }
 
 // Desktop-only, single-pass activation mailbox.
-impl LibraryAction {
+pub struct LibraryMailbox;
+impl LibraryMailbox {
     fn id(ctx: &egui::Context) -> egui::Id {
         egui::Id::unique((ctx.viewport_id(), "library activation"))
     }
     pub(crate) fn send(ctx: &egui::Context, kind: SoundKind, target: LibraryTarget) {
         let id = Self::id(ctx);
         let pass = ctx.cumulative_pass_nr();
-        ctx.data_mut(|m| m.insert_temp(id, (pass, Self { kind, target })));
+        ctx.data_mut(|m| m.insert_temp(id, (pass, LibraryAction { kind, target })));
     }
-    pub fn take(ctx: &egui::Context) -> Option<Self> {
+    pub fn take(ctx: &egui::Context) -> Option<LibraryAction> {
         let id = Self::id(ctx);
         let pass = ctx.cumulative_pass_nr();
         ctx.data_mut(|m| {
-            let pending = m.get_temp::<(u64, Self)>(id);
-            m.remove::<(u64, Self)>(id);
+            let pending = m.get_temp::<(u64, LibraryAction)>(id);
+            m.remove::<(u64, LibraryAction)>(id);
             pending
                 .filter(|(p, _)| *p == pass)
                 .map(|(_, action)| action)
