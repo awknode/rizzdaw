@@ -327,7 +327,7 @@ and native gates remain separate. This brings local NL1 acceptance to 9/64.
 | K9 | T-281 | F → A | Studio | review | NL2 `9af59bf` variation compare, distinct alternates, F1–F3 and undo |
 | V12 | T-282 | F → A | lead | accepted | [Factory bank review](../evidence/T-282-review-linux.md) `0d377bf` → `e64baae2`: 384 renders, 128 named presets, 48 with performance mappings, 84 discovery checks and both MCP probes |
 | M4 | T-283 | lead | Studio | accepted | [Desktop automation](../evidence/T-283-review-linux.md) `54e29ea` → `500b861`: 108 tests passed. Selector, interpolation, verified print and undo, reopen, replacement and cache reclamation covered |
-| V10 | T-284 | F → A | lead | review | `3af998cc` → `26f2a919`. [Four reviewed pages and guarded drafts](../evidence/T-284-review-linux.md) passed. Related Flow and desktop checks pending |
+| V10 | T-284 | F → A | lead | accepted | `3af998cc` → `26f2a919`. [Four reviewed pages and guarded drafts](../evidence/T-284-review-linux.md) passed; 135 host checks passed on `901a40a5`, two external fixtures ignored |
 | A7 | T-285 | lead | Audio | accepted | [Sound design review](../evidence/T-285-review-linux.md) `a9c84a4`: 154 passed, one ignored. All eight interior rates passed. Activation beat diagnostic remains biased. |
 | G1 | T-286 | Studio + lead | A | active | `ba57369b` → `58ca3a32`. [Both J2 drops](../evidence/T-286-pressure-linux.md) passed, repeated masters identical. Desktop verification and human genre listening pending |
 | A6 | T-287 | Studio → Effects | lead | active | `d16fb0d8` → `cde7f81d`. 33 offline tests; scripted [J3](../evidence/T-286-pressure-linux.md) and [J7](../evidence/T-287-routing-linux.md) passed. Actual model trials outstanding |
@@ -1102,3 +1102,15 @@ All 46 engine checks passed. Both MCP probes, 24 workshop and seven style
 tests also passed. See [the six failures](../evidence/T-284-review-linux.md).
 The U2 specialist, Welcome cancellation and browser history changes after
 that build are included in the follow-up host check.
+
+### V10 · 57/64 NL1 accepted locally · 2026-12-15
+
+The [editor evidence](../evidence/T-284-review-linux.md) records all eight
+successful follow-up stages. The independent filter bindings, registry help,
+keyboard navigation, close veto and retry changes passed. All four captures
+match the reviewed gallery. `3af998cc` is on origin and in this history.
+The desktop checks include all six failed cases from `0609c773`. Repeated
+debug arrangement timing varied above and below the limit. Retain the full
+gate and compare with the published revision before attributing the cause.
+J1 live gestures and native Windows checks remain open. The published
+Linux checkpoint is `068d7811` (55 cards).

@@ -62,7 +62,43 @@ for `arrange_build_times_32_tracks` reached 104.35 ms p95 against a
 storage exhaustion: teardown, substituted print (OS error 28) and the
 selector's history count. The separate ignored Pressure Lock audition
 failed with companion status 4. A CLI roll test reported OS error 28.
-Recheck those failures with isolated temporary storage before sign-off.
+
+## Disk-backed host checks · `901a40a5` · 2026-12-15
+
+`nl1-studiohost-901a40a519` ran on commit
+`901a40a5193f29ae6a70fd42c86a8ab6f0cbe8fc`, tree
+`704f51043c33914bd7656d5597c9479bf6e39394`. The combined code matches
+`ea5f4e45` outside `docs/`. This run used an isolated disk-backed `TMPDIR`,
+one test thread, Xvfb and the [same release companion](T-288-review-linux.md).
+`cargo fmt --all -- --check` and
+`cargo clippy --locked -p rizzdaw -p rizz-ui --all-targets -- -D warnings`
+passed. The earlier workspace Clippy check also passed on `0609c773`.
+
+| Command | Passed | Ignored |
+|---|---:|---:|
+| `cargo test --locked -p rizz-ui --lib -- browser library forge guard` | 35 | 0 |
+| `cargo test --locked -p rizzdaw --lib -- app::library forge session::lanes` | 68 | 2 |
+| `cargo test --locked -p rizzdaw --bin rizzdaw -- welcome::tests --include-ignored --test-threads=1` | 11 | 0 |
+| `cargo test --locked -p rizz-ui --test shell -- --test-threads=1` | 19 | 0 |
+| `cargo test --locked -p rizz-ui --test arrange_perf -- --nocapture --test-threads=1` | 1 | 0 |
+| `cargo test --locked -p rizzdaw-cli --test agent -- two_roll_chunks_share_the_absolute_rounded_drop_grid` | 1 | 0 |
+
+**135 passed, zero failed.** Both ignored tests need external Flow/CLAP
+fixtures. All six previous failures passed here. The four pages again
+matched the gallery byte for byte. The checks cover independent filter
+curves, step and matrix keyboard labels, rate help, Grit unlinking,
+failed Apply and retry, a subsequent dirty close after a veto, and
+generation completing as the user releases Cancel. The companion generated
+480,000 stereo frames for the Pressure Lock drop, above −20 dBFS RMS,
+ending at zero, and cleared its staging area.
+
+The debug arrangement test measured p50 19.34 ms, p95 46.38 ms, p99
+62.79 ms and max 92.84 ms. The original `0609c773` binary (SHA-256
+`74bfb21e0c2eefaf171a8cb573a8ad378b8d1eb444e23e85786f204e5439f143`)
+also ran three times with `arrange_build_times_32_tracks --exact --nocapture --test-threads=1`.
+Its p95 values were 44.63, 54.32 and **135.34 ms**: the third run failed.
+The 100 ms ceiling is unchanged. A single passing host rerun cannot
+establish a stable timing margin or attribute the variance to a code change.
 
 ## Scope
 
