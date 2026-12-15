@@ -109,3 +109,22 @@ tree `0c8a5626743cc44205f66a61cfcfe449861c2b11` (`bb0902c` plus `6a24588`),
 also running `cargo test --locked --release -p rizz-engine --test forge_wobble -- --test-threads=1`.
 **84 passed, zero failed or ignored**; formatting and strict Clippy passed.
 This was a separate build. The preview at `cd34ad1` still uses the earlier DSP.
+
+## Fourth stereo comparison and factory bank
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/compare_forge.py d2bf4fcacfd9859f7e9b49550013fc3a32bc6eec`
+completed in `nl1-forgeab-a6a49accac`. All 20 files matched the pinned
+reference exactly: **zero differences across 432,416 samples**. Audio's
+independent review of the cached bases, interpolation coordinates, reused
+slot history and paired coefficients found no blocking discrepancy.
+
+`python3 -B /tmp/opencode/nl1-8894eaf/two-astra/batch.py forgefour` tested
+tree `87b4447d41128a66b4c436af3fa5368cb87e6a32` (`216812c9` plus `d8cbdd87`)
+in `nl1-forgefour-fe79df919d`. All 88 executions passed, none ignored,
+including three release preset tests and 384 stereo bars. The range of
+linear peaks was 0.00545462 to 0.14950351. Formatting and strict Clippy passed.
+
+The [fourth profile](https://github.com/mojomast/rizzdaw/blob/d8cbdd879616b2926e2248456f6275335de5f85c/docs/evidence/T-277-forge-cost-linux.md)
+measured 3.454% J1 mean core load and **27.687×** offline, short of 40×.
+The eight-track stress case averaged **11.819 ms** against a 10 ms deadline;
+worst callback rose from 41.073 to 47.578 ms. Keep V13 on its task branch.
