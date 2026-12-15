@@ -46,7 +46,7 @@ fn measure_two_phase(label: &str, mut cycle: impl FnMut()) {
         if i == 49 {
             sleep(Duration::from_millis(300));
             after_50 = handle_count();
-            eprintln!("cycle 50: handles {after_50} (baseline {baseline})");
+            eprintln!("{label}: cycle 50 handles {after_50} (baseline {baseline})");
         } else if i == 149 {
             sleep(Duration::from_millis(300));
             after_150 = handle_count();
@@ -61,22 +61,43 @@ fn one_cycle(host: &cpal::Host) {
     let device = host.default_output_device().expect("default output");
     let supported = device.default_output_config().expect("default config");
     let config = supported.config();
-    let failed = Arc::new(AtomicBool::default());
-    let error = failed.clone();
+    match supported.sample_format() {
+        SampleFormat::U8 => output_cycle::<u8>(&device, config),
+        SampleFormat::I16 => output_cycle::<i16>(&device, config),
+        SampleFormat::I24 => output_cycle::<cpal::I24>(&device, config),
+        SampleFormat::I32 => output_cycle::<i32>(&device, config),
+        SampleFormat::I64 => output_cycle::<i64>(&device, config),
+        SampleFormat::F32 => output_cycle::<f32>(&device, config),
+        SampleFormat::F64 => output_cycle::<f64>(&device, config),
+        other => panic!("unsupported default WASAPI output format: {other}"),
+    }
+}
+
+fn output_cycle<T: SizedSample>(device: &cpal::Device, config: StreamConfig) {
+    let progress = Arc::new(Progress::default());
+    let output = progress.clone();
+    let error = progress.clone();
     let stream = device
         .build_output_stream(
             config,
-            |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                data.fill(0.0);
+            move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+                data.fill(T::EQUILIBRIUM);
+                if !data.is_empty() {
+                    output.received.store(true, Relaxed);
+                }
             },
-            move |_| error.store(true, Relaxed),
+            move |_| error.failed.store(true, Relaxed),
             None,
         )
         .expect("build output stream");
     stream.play().expect("play");
     sleep(Duration::from_millis(20));
+    progress.wait_for_data("output");
     drop(stream);
-    assert!(!failed.load(Relaxed), "output stream reported an error");
+    assert!(
+        !progress.failed.load(Relaxed),
+        "output stream reported an error"
+    );
 }
 
 fn default_input(host: &cpal::Host) -> (cpal::Device, cpal::SupportedStreamConfig) {
@@ -89,9 +110,27 @@ fn default_input(host: &cpal::Host) -> (cpal::Device, cpal::SupportedStreamConfi
 struct Progress {
     received: AtomicBool,
     failed: AtomicBool,
+    signal: AtomicBool,
 }
 
-fn build_capture_typed<T: SizedSample>(
+impl Progress {
+    fn wait_for_data(&self, direction: &str) {
+        let start = Instant::now();
+        while !self.received.load(Relaxed) {
+            assert!(
+                !self.failed.load(Relaxed),
+                "{direction} stream error before data"
+            );
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "timeout: no nonempty {direction} callback"
+            );
+            sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+fn build_capture_typed<T: SizedSample + PartialEq>(
     device: &cpal::Device,
     config: StreamConfig,
 ) -> Result<(Stream, Arc<Progress>), cpal::Error> {
@@ -102,6 +141,9 @@ fn build_capture_typed<T: SizedSample>(
         config,
         move |data: &[T], _: &InputCallbackInfo| {
             if !data.is_empty() {
+                if !input.signal.load(Relaxed) && data.iter().any(|&x| x != T::EQUILIBRIUM) {
+                    input.signal.store(true, Relaxed);
+                }
                 input.received.store(true, Relaxed);
             }
         },
@@ -129,19 +171,16 @@ fn build_capture(
     }
 }
 
-fn input_cycle(device: &cpal::Device, supported: &cpal::SupportedStreamConfig, settle: bool) {
+fn input_cycle(
+    device: &cpal::Device,
+    supported: &cpal::SupportedStreamConfig,
+    settle: bool,
+) -> bool {
     let (stream, progress) = build_capture(device, supported.config(), supported.sample_format())
         .expect("build input stream");
     stream.play().expect("play input");
     // play only queues a command. Require data before initiating teardown.
-    let start = Instant::now();
-    while !progress.received.load(Relaxed) && !progress.failed.load(Relaxed) {
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "no input callback"
-        );
-        sleep(Duration::from_millis(1));
-    }
+    progress.wait_for_data("input");
     if settle {
         sleep(Duration::from_millis(20));
     }
@@ -150,6 +189,19 @@ fn input_cycle(device: &cpal::Device, supported: &cpal::SupportedStreamConfig, s
         !progress.failed.load(Relaxed),
         "input stream reported an error"
     );
+    progress.signal.load(Relaxed)
+}
+
+fn input_cycles(label: &str, settle: bool) {
+    let host = cpal::host_from_id(cpal::HostId::Wasapi).expect("wasapi host");
+    let mut silent = 0;
+    measure_two_phase(label, || {
+        let (device, supported) = default_input(&host);
+        if !input_cycle(&device, &supported, settle) {
+            silent += 1;
+        }
+    });
+    eprintln!("{label}: {silent} silent streams including five warmups; all received data");
 }
 
 /// One host instance reused across cycles (the controller's usage pattern).
@@ -164,22 +216,14 @@ fn cpal_raw_cycles_shared_host() {
 #[test]
 #[ignore]
 fn cpal_raw_input_cycles_shared_host() {
-    let host = cpal::host_from_id(cpal::HostId::Wasapi).expect("wasapi host");
-    measure_two_phase("raw input cycles", || {
-        let (device, supported) = default_input(&host);
-        input_cycle(&device, &supported, true);
-    });
+    input_cycles("raw input cycles", true);
 }
 
 /// Capture start-then-immediate-stop cycles (input direction).
 #[test]
 #[ignore]
 fn cpal_raw_input_start_immediate_stop_cycles() {
-    let host = cpal::host_from_id(cpal::HostId::Wasapi).expect("wasapi host");
-    measure_two_phase("capture immediate-stop cycles", || {
-        let (device, supported) = default_input(&host);
-        input_cycle(&device, &supported, false);
-    });
+    input_cycles("capture immediate-stop after first packet", false);
 }
 
 /// A rejected capture configuration that passes cpal's front-door validation
@@ -223,5 +267,6 @@ fn cpal_raw_rejected_capture_config_initializes_in_worker() {
         );
     });
     // Recover on the same endpoint even if the system default changed.
-    input_cycle(&device, &supported, true);
+    let signal = input_cycle(&device, &supported, true);
+    eprintln!("post-rejection input recovered: nonzero samples={signal}");
 }
