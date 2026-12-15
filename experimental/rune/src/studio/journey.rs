@@ -473,7 +473,7 @@ fn night_market_from_click_to_reopen() -> anyhow::Result<()> {
     assert_eq!(copies.len(), 1, "expected exactly one save-copy output");
     let copy = &copies[0];
     drop(rt);
-    let reopened = Score::load(&copy, true)?;
+    let reopened = Score::load(copy, true)?;
     assert_eq!(reopened.doc().tracks()[2].volume_db().get(), -9.);
     assert_eq!(reopened.doc().tracks()[2].clips()[0].gain_db().get(), -3.);
     assert_eq!(baseline, fs::read(source)?);

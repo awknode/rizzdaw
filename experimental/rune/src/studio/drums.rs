@@ -703,7 +703,7 @@ mod tests {
         let hit_step = (0..16)
             .find(|&step| step_value(&rt.state, id, 2, step) != 0)
             .expect("fixture hats have hits");
-        rt.click(&format!("drum-paint"));
+        rt.click("drum-paint");
         rt.frame(0.016);
         let before = step_value(&rt.state, id, 2, hit_step);
         let key = format!("drum-step-2-{hit_step}");
