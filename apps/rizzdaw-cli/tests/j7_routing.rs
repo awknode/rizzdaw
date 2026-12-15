@@ -99,19 +99,18 @@ fn empty_to_parallel_returns_muted_ghost_and_key_in_four_calls() {
     }
     let recipe = json!({"version":1,"actions":actions});
     call(root, &["plan", "empty.rizz.json", "-"], &recipe);
-    assert!(!root.join("mix.rizz.json").exists());
+    assert!(!root.join("mix.rizz").exists());
     call(
         root,
-        &["apply", "empty.rizz.json", "-", "mix.rizz.json"],
+        &["apply", "empty.rizz.json", "-", "mix.rizz"],
         &recipe,
     );
     assert_eq!(fs::read(root.join("empty.rizz.json")).unwrap(), bytes);
-    let mix: Value =
-        serde_json::from_slice(&fs::read(root.join("mix.rizz.json")).unwrap()).unwrap();
-    let tracks = mix["project"]["tracks"].as_array().unwrap();
+    let mix = call(root, &["inspect", "mix.rizz"], &Value::Null);
+    let tracks = mix["tracks"].as_array().unwrap();
     assert_eq!(tracks.len(), 8);
     let track = |name: &str| tracks.iter().find(|t| t["name"] == name).unwrap();
-    let route = |name: &str| &track(name)["org.rizzdaw.mix"];
+    let route = |name: &str| &track(name)["mix"];
     for name in ["Bass", "Pad"] {
         assert_eq!(route(name)["duck_from"], track("Ghost")["id"]);
         assert_eq!(route(name)["duck"]["key_tap"], "PreFader");
@@ -123,12 +122,7 @@ fn empty_to_parallel_returns_muted_ghost_and_key_in_four_calls() {
     );
     assert_eq!(route("Drums")["sends"][0]["tap"], "PreFader");
     assert_eq!(track("Space")["devices"].as_array().unwrap().len(), 2);
-    call(
-        root,
-        &["plan", "mix.rizz.json", "-"],
-        &json!({"version":1,"actions":[{"op":"master","volume_db":-1}]}),
-    );
-    let report = call(root, &["listen", "mix.rizz.json"], &Value::Null);
+    let report = call(root, &["listen", "mix.rizz"], &Value::Null);
     assert!(
         report["summary"]["sidechain_dip_db"]
             .as_f64()

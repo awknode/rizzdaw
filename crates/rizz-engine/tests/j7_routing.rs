@@ -161,9 +161,6 @@ fn gain_after_reverb_scales_the_entire_wet_tail() {
     let mut p = song();
     let fx =
         Arc::new(builtin(BuiltinKind::Reverb).with_params(ParamValues::new().with("mix", 100.)));
-    let gain = Arc::new(
-        builtin(BuiltinKind::GainPan).with_params(ParamValues::new().with("gain_db", -6.)),
-    );
     let target = p.add_track(bus(track(vec![])).with_devices(vec![fx.clone()]));
     let media = p.mono(impulse(83000));
     let patch = Patch {
@@ -180,9 +177,16 @@ fn gain_after_reverb_scales_the_entire_wet_tail() {
             .unwrap(),
     );
     let wet = native(&p, 512, 48000);
-    p.replace_track(p.track(target).with_devices(vec![fx, gain]));
-    let scaled = native(&p, 97, 48000);
-    for (x, y) in [(wet.0, scaled.0), (wet.1, scaled.1)] {
+    // The native GainPan also applies constant-power balance. Measure each
+    // channel at unity pan gain, so the only level change is the -6 dB trim.
+    for (pan, x) in [(-1., wet.0), (1., wet.1)] {
+        let gain = Arc::new(
+            builtin(BuiltinKind::GainPan)
+                .with_params(ParamValues::new().with("gain_db", -6.).with("pan", pan)),
+        );
+        p.replace_track(p.track(target).with_devices(vec![fx.clone(), gain]));
+        let (left, right) = native(&p, 97, 48000);
+        let y = if pan < 0. { left } else { right };
         assert!(x[500..].iter().any(|v| v.abs() > 1e-4));
         for (a, b) in x.iter().zip(y) {
             assert!((b - 0.5011872 * a).abs() < 1e-6);
